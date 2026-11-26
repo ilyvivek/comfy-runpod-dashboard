@@ -1,9 +1,10 @@
 """Body Types — saved, reusable "locked physique, free person" definitions.
 
-USER REQUEST (2026-09-27, Mods_to_make.md line 11): the user wants a body type
-that stays constant while the PERSON varies — so each image with that body type
-looks like a DIFFERENT person with the same body. This is the INVERSE of a
-character (which locks the person).
+PERMANENT ARCHITECTURE (user decision 2026-11-26): a body type stays constant
+while the PERSON varies — each image with that body type looks like a DIFFERENT
+person with the same body (the INVERSE of a character, which locks the person).
+Its identity comes from a TRAINED `body_lora` + its `trigger_word`, NOT from a
+locked physique-LoRA stack (that field is gone).
 
 A body type stores:
 - a descriptive LABEL/NAME (the body type's label in the library);
@@ -34,12 +35,6 @@ import time
 from pathlib import Path
 from typing import Any
 
-# Shared physique-LoRA normalizer (fix 2026-09-27): converts the AI's compact
-# string form ("file@strength") to the canonical object form and preserves the
-# existing entry's url/model_type. characters.py has no dependency on this
-# module, so this import is safe (no circular import).
-from backend.characters import normalize_physique_loras
-
 logger = logging.getLogger("BodyTypes")
 
 BODY_TYPES_FILENAME = "body_types.json"
@@ -62,8 +57,8 @@ DEFAULT_PHYSIQUE_ATTRIBUTES = (
 DEFAULT_FREE_ATTRIBUTES = ("face", "hair", "eye_color", "skin_tone", "seed")
 
 _FIELDS = (
-    "name", "gender", "base_family", "physique", "attributes", "ranges",
-    "free_attributes", "physique_loras", "models", "settings", "negative_prompt",
+    "name", "gender", "base_family", "base_model", "physique", "attributes",
+    "ranges", "free_attributes", "body_lora", "trigger_word",
     # REFERENCE IMAGE (Stage 5 gap fix, 2026-10-02): an optional stored reference
     # picture showing this physique. "" = none.
     "reference_image",
@@ -140,27 +135,6 @@ def _unique_name(name: str, existing: set[str]) -> str:
     return f"{base} {secrets.token_hex(2)}"
 
 
-def _physique_loras_from_payload(payload: dict[str, Any]) -> Any:
-    """Return the physique-LoRA list from a create/update payload.
-
-    FIX 2026-10-01 (seen live): the AI sent its locked LoRAs under the key
-    "loras" (compact "file@strength" strings) on a create_body_type action;
-    create_body_type only read "physique_loras", so the whole locked stack was
-    silently dropped (the Petite Gym-Toned body type saved with no LoRAs).
-    Accept "loras" as an alias whenever "physique_loras" is absent or empty —
-    a body type has no other LoRA store, so the alias is unambiguous.
-    """
-    phys = payload.get("physique_loras")
-    if phys:
-        return phys
-    if payload.get("loras"):
-        logger.info(
-            "[BodyTypes] Payload carried its LoRAs under 'loras' — treating them as physique_loras."
-        )
-        return payload.get("loras")
-    return phys
-
-
 def create_body_type(payload: dict[str, Any]) -> dict[str, Any]:
     """Create a body type from a payload. Returns the stored record."""
     data = load_body_types()
@@ -175,18 +149,16 @@ def create_body_type(payload: dict[str, Any]) -> dict[str, Any]:
         "name": name,
         "gender": str(payload.get("gender") or "").strip(),
         # BASE FAMILY (2026-09-27): the model family the physique LoRAs are
-        # trained for (e.g. "Krea-2", "SDXL"). The AI MUST pick a base model of
-        # this family so the locked physique LoRAs actually apply. Empty = the
-        # AI is free to choose any base.
+        # trained for (e.g. "Krea-2", "SDXL"). The AI MUST pick a base of this
+        # family. Empty = the AI is free to choose any base.
         "base_family": str(payload.get("base_family") or "").strip(),
+        "base_model": str(payload.get("base_model") or "").strip(),
         "physique": str(payload.get("physique") or "").strip(),
         "attributes": payload.get("attributes") or {},
         "ranges": payload.get("ranges") or {},
         "free_attributes": payload.get("free_attributes") or list(DEFAULT_FREE_ATTRIBUTES),
-        "physique_loras": normalize_physique_loras(_physique_loras_from_payload(payload)),
-        "models": payload.get("models") or [],
-        "settings": payload.get("settings") or {},
-        "negative_prompt": str(payload.get("negative_prompt") or "").strip(),
+        "body_lora": payload.get("body_lora") or None,
+        "trigger_word": str(payload.get("trigger_word") or "").strip(),
         # REFERENCE IMAGE (Stage 5 gap fix, 2026-10-02): an optional stored
         # reference picture showing this physique. "" = none.
         "reference_image": str(payload.get("reference_image") or "").strip(),
@@ -214,15 +186,6 @@ def update_body_type(body_id: str, payload: dict[str, Any]) -> dict[str, Any] | 
         {"version": rec.get("version", 1), "ts": time.time(), "definition": snapshot}
     )
     rec["history"] = rec["history"][-20:]
-    # NORMALIZE physique_loras (fix 2026-09-27): the AI may send the compact
-    # string form ("file@strength"); convert it to the canonical object form and
-    # keep the existing entry's url/model_type so a strength-only refinement
-    # never drops the download URL.
-    if "physique_loras" in payload or "loras" in payload:
-        payload = dict(payload)
-        payload["physique_loras"] = normalize_physique_loras(
-            _physique_loras_from_payload(payload), rec.get("physique_loras")
-        )
     for key in _FIELDS:
         if key in payload:
             rec[key] = payload[key]

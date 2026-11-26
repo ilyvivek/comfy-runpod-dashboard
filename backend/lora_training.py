@@ -739,13 +739,14 @@ async def _drive_training(
 
         # 7) ATTACH the trained LoRA to its target record (user decision 2026-11-26):
         # a character LoRA goes on the character's character_lora field; a
-        # body-type LoRA joins the body type's physique_loras. Best-effort — the
-        # LoRA is already in the library, so a missing target is never fatal.
+        # body-type LoRA goes on the body type's body_lora field. The record also
+        # gets the trigger word, so the AI knows how to activate it. Best-effort —
+        # the LoRA is already in the library, so a missing target is never fatal.
         try:
             if target_kind == "character" and target_id:
                 from backend.characters import get_character, update_character
                 if get_character(target_id):
-                    update_character(target_id, {"character_lora": f"{lora_name}.safetensors"})
+                    update_character(target_id, {"character_lora": f"{lora_name}.safetensors", "trigger_word": trigger})
                     logger.info("[LoRATrain] Run %s: attached '%s' to character '%s'.", run_id, lora_name, target_id)
                 else:
                     logger.warning("[LoRATrain] Run %s: target character '%s' not found — the LoRA stays in the library only.", run_id, target_id)
@@ -753,9 +754,7 @@ async def _drive_training(
                 from backend.body_types import get_body_type, update_body_type
                 _bt = get_body_type(target_id)
                 if _bt:
-                    _loras = list(_bt.get("physique_loras") or [])
-                    _loras.append({"filename": f"{lora_name}.safetensors", "strength": 1.0})
-                    update_body_type(target_id, {"physique_loras": _loras})
+                    update_body_type(target_id, {"body_lora": f"{lora_name}.safetensors", "trigger_word": trigger})
                     logger.info("[LoRATrain] Run %s: attached '%s' to body type '%s'.", run_id, lora_name, target_id)
                 else:
                     logger.warning("[LoRATrain] Run %s: target body type '%s' not found — the LoRA stays in the library only.", run_id, target_id)

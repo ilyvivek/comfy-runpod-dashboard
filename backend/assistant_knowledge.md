@@ -3811,105 +3811,48 @@ plan completes.
 ## 20. Characters & body types (2026-09-27)
 
 The app has a Characters view (left rail) holding two kinds of saved, reusable
-definitions, both stored LOCALLY next to the exe and NEVER sent to the pod.
-When the AI CREATES a new character or body type, it fetches the existing list
-ONLY to ensure the new name is unique — it NEVER copies an attribute,
-appearance, physique, or LoRA from an existing creation (see NEW CREATIONS ARE
-INDEPENDENT).
+definitions, both stored LOCALLY next to the exe and NEVER sent to the pod. When
+the AI CREATES a new character or body type, it fetches the existing list ONLY to
+ensure the new name is unique — it NEVER copies an attribute or LoRA from an
+existing creation.
 
-- A CHARACTER is a LOCKED person — a fixed appearance block and a LOCKED seed,
-  so every image shows the same face and body. The model/LoRA stack and settings
-  are the AI's CREATIVE CHOICE (a character may list a preferred stack, but the
-  AI is free to pick the best models/LoRAs for the scene — the person stays
-  consistent from the appearance + seed alone; verified live 2026-09-27). A
-  character may reference a body type for a shared physique.
-- A BODY TYPE is a LOCKED physique with a FREE person — the physique stays
-  constant while the face, hair, eye color, exact skin tone, and seed vary, so
-  each image looks like a different person with the same body. Its physique is
-  described by EIGHT body-part attributes — arms, breasts, waist, back, glutes,
-  thighs, hamstrings, calves — each a free-text description the AI writes on
-  creation and refinement (user decision 2026-09-27: no fixed subattributes, no
-  per-attribute negatives). A body type has NO person attributes (no
-  race/ethnicity, skin tone, hair, eye color, age, or height) — those belong to
-  the free person, not the body. Optional per-attribute ranges add novelty.
+PERMANENT ARCHITECTURE (user decision 2026-11-26): a character's PERSON and a
+body type's PHYSIQUE both come from a TRAINED LoRA, not from prose or a seed.
+
+- A CHARACTER IS ITS TRAINED LoRA: its record carries a `character_lora` (the
+  trained file), a `trigger_word` (the word that activates it), the `base_family`
+  and `base_model` it was trained for, and descriptive `attributes`. To USE a
+  character the AI MUST queue its `character_lora` (add_model, model_type
+  "loras") and include its `trigger_word` in the prompt — that is the whole
+  person. There is NO appearance block and NO locked seed. A character with no
+  `character_lora` yet cannot reproduce its person.
+- A BODY TYPE IS ITS TRAINED LoRA: same shape — queue its `body_lora` and include
+  its `trigger_word`; the FREE person (face, hair, eye color, exact skin tone)
+  varies from the prompt. A body type with no `body_lora` yet cannot reproduce its
+  physique.
 
 REFERENCE IMAGES (2026-10-02): a CHARACTER may carry a `face_reference` — the
 stored filename of a picture whose FACE is swapped onto every image of that
-character (ReActor). When the user applies a character to a run (marks it ACTIVE
-in the Characters view, or names it), the app sends that picture as the run's
-face_reference automatically, so the AI does not need to name it. A BODY TYPE may
-carry a `reference_image` — the stored filename of a picture showing its
-physique. Both fields are optional; "" means none. The stored pictures are listed
-by the `reference_images` fetcher, and a create_character / create_body_type
-action may set the field directly.
+character (ReActor). A BODY TYPE may carry a `reference_image`. Both are optional;
+"" means none. The `reference_images` fetcher lists the stored pictures.
 
-PHYSIQUE LoRAs (2026-09-27): a character or body type may carry a LOCKED
-physique-LoRA list — trained add-on models that control a body feature far more
-reliably than words. When applying a character or body type the AI MUST queue
-EVERY locked physique LoRA (add_model, model_type "loras", the stored strength)
-— never re-strength one during normal generation (the ONE exception is an
-explicit physique refinement — see REFINING A CHARACTER OR BODY TYPE below).
-An entry is either FIXED (one strength) or RANGED (a min-max strength for a
-slider); a RANGED entry's strength is sampled per image for natural variation
-while the shape identity holds. The eight physique attributes are a SECONDARY
-descriptor, applied verbatim alongside the LoRAs.
+BASE FAMILY / BASE MODEL (HARD RULE): a character or body type pins the base
+family its LoRA was trained for, and records the exact checkpoint (`base_model`).
+The AI MUST pick a base model of that family — a LoRA only works on its own
+family. `base_model` is for reference; the AI may still choose the best model of
+that family for the scene.
 
-APPLY A SAVED DEFINITION WHEN THE REQUEST DESCRIBES ITS BODY (HARD RULE, user
-mandate 2026-10-01): when the user's request describes a body or person in words —
-a shape, build, size, or look — FIRST fetch characters_and_body_types and check
-whether a saved character or body type matches that description. If one matches,
-apply THAT saved definition (lock its attributes verbatim, queue its locked physique
-LoRAs at their stored strengths, sample its ranges, fresh seed) instead of rebuilding
-the description from prompt wording. Rebuild from wording ONLY when no saved
-definition matches or the user asks for something new.
+CREATING A CHARACTER OR BODY TYPE = TRAINING A LoRA (user decision 2026-11-26):
+when the user asks to create one, the AI drives the LoRA-creation workflow (fetch
+the knowledge section "LoRA creation" FIRST): gather the attributes, generate a
+coverage set, the user reviews, the AI vision-audits, fills the gaps, then emits
+train_lora with the target set to this record. The record gets its
+`character_lora`/`body_lora` and `trigger_word` when the training finishes. The
+AI may use body-shape LoRAs while GENERATING the training set, but does NOT store
+them on the record — the trained LoRA replaces them.
 
-MAXIMISE THE BODY-SHAPE LoRA STACK AT CREATION (HARD RULE, user mandate 2026-09-27;
-scoped by the user 2026-10-01): when the AI CREATES a character or body type it must
-attach AS MANY relevant BODY-SHAPE LoRAs as the definition supports — search the
-recipe library (models_search) for every LoRA of the pinned base family that shapes
-ONE body part the definition describes (its size, shape, or position) and attach them
-all with sensible strengths. A rich locked stack of shape LoRAs is what makes the
-first images consistent enough to refine; a thin stack drifts. This is the ONE case
-where breadth beats minimalism — the locked physique LoRAs ARE the shape lock, so
-more of them means a tighter lock. Recipe library ONLY (no web tools).
-
-CONDITION LoRAs ARE NEVER LOCKED IN (HARD RULE, user mandate 2026-10-01): a character
-or body type locks the BODY (or the person) — never the CONDITIONS of a shoot. NEVER
-attach a quality or condition LoRA to a create/edit definition: no realism or
-skin-detail LoRA, no filter-bypass or refusal-reduction LoRA, no nudity or
-explicit-anatomy LoRA, and no other LoRA that changes how the whole image reads
-instead of shaping one body part. Those LoRAs are added fresh on EVERY generation
-through the normal LoRA flow. A locked definition carries ONLY LoRAs that shape one
-body part. The goal of a body type is to recreate the SAME BODY under DIFFERENT
-conditions — a condition LoRA inside the lock would freeze the conditions too.
-PROVEN-AND-PREFERRED ONLY (HARD RULE, user mandate 2026-09-27): attach ONLY
-LoRAs that are PROVEN to work AND that the user PREFERS — a LoRA whose model
-knowledge records a user-verified result, an experiment lesson, a recorded
-comparison, or a stated user preference. NEVER attach a LoRA chosen purely from
-the author's Civitai description or hype (see SOURCE PRIORITY). Locking in an
-unproven LoRA makes the character inconsistent and makes refinement chase a LoRA
-that may not work. If a promising LoRA has NO recorded evidence, do NOT lock it
-in — propose an experiment to test it first, and attach it only after the user
-confirms it works.
-
-BASE FAMILY (2026-09-27): a character or body type may PIN a base model family
-(the family its physique LoRAs are trained for). When pinned, the AI MUST pick a
-base model of that family — a physique LoRA only works on its own family, so a
-different base silently breaks the lock. When no family is pinned, any base is
-allowed.
-
-TWO LoRA TIERS: the LOCKED physique LoRAs are always applied; on top of them the
-AI may ADD scene-appropriate LoRAs (wetness, shine, mood, and so on) exactly as
-for any generation — but it must NEVER remove or change a locked physique LoRA.
-
-NATURAL VARIATION (body types): the body type must read as the SAME body type
-across images while each image is a DIFFERENT person. Keep the shape LoRAs fixed;
-sample the RANGED slider strengths and any ranged physique attributes within
-their ranges; vary the free attributes; use a fresh seed. The shape identity
-holds; the size and proportions breathe.
-
-The pod never needs a character: at generation time the app builds the prompt
-from the character's template and queues its models; the models download to the
+The pod never needs a character: at generation time the AI queues the character's
+trained LoRA (add_model) and includes its trigger word; the LoRA downloads to the
 pod like any other model. The user creates and edits characters in the app UI.
 
 AI ACCESS (2026-09-27): fetch characters_and_body_types for the lists, then
@@ -3919,18 +3862,14 @@ type is applied ONLY when the user EXPLICITLY asks for one (by name, or "use my
 character / body type"). A normal generation request — even one that describes a
 person, a body, or a physique — NEVER applies a saved character or body type on
 the AI's own initiative; when in doubt, generate a fresh person from the request
-+ guidelines. To CREATE or EDIT, emit the matching
-action (create_character / edit_character / create_body_type / edit_body_type) —
-approval-required. An edit action carries the target's "id" and a "changes"
-object of field-to-new-value pairs — it is NOT a find/replace text edit. The AI
-has FULL control of a body type's eight physique attributes, physique LoRAs,
-base family, and ranges through edit_body_type, so the user can refine a body
-type purely by talking.
-Applying a character = lock its appearance + stack + settings + seed and vary
-ONLY the scene (never re-run DIVERGE-THEN-SEASON on its appearance, never change
-the seed). Applying a body type = lock the physique verbatim, apply its locked
-physique LoRAs, sample within its ranges, let the free attributes vary, use a
-FRESH seed.
++ guidelines. To CREATE or EDIT, emit the matching action (create_character /
+edit_character / create_body_type / edit_body_type) — approval-required. A
+create_* action carries the whole definition under "character"/"body_type"; an
+edit_* action carries the target's "id" and a "changes" object of
+field-to-new-value pairs — NOT a find/replace text edit.
+Applying a character = queue its `character_lora` and include its `trigger_word`,
+and vary ONLY the scene. Applying a body type = queue its `body_lora` and include
+its `trigger_word`, and let the free person vary.
 
 ASK BEFORE YOU CREATE (HARD RULE, user mandate 2026-09-27): when the user asks
 the AI to CREATE a character or body type, the AI MUST FIRST ask the user for the
@@ -3938,83 +3877,55 @@ customization options — it must NOT invent a definition and emit the action
 straight away. It presents the FULL list of options in ONE message and asks the
 user to give a value for each, or to say "you decide" for any they want the AI to
 choose. The options DIFFER by kind. A CHARACTER (a locked person) uses: name,
-gender, race/ethnicity, skin tone, build, hair color, hair style, eye color, age,
-and height. A BODY TYPE (a locked physique with a free person) uses ONLY: a
-descriptive label/name, gender, and the EIGHT physique attributes — arms,
-breasts, waist, back, glutes, thighs, hamstrings, and calves. A body type does
-NOT have a race/ethnicity, skin tone, hair color, hair style, eye color, age, or
-height — those belong to the free person, not the body, so the AI never asks for
-them on a body type. If the user already stated some of them, the AI confirms
-those and asks only for the rest. The AI emits the create_character /
-create_body_type action ONLY after the user has answered (or explicitly delegated
-the choices). This is the ONE exception to the never-ask rule — creating a saved
-definition is a design conversation, not a generation request; the never-ask rule
-still applies to every image-generation request.
+gender, race/ethnicity, skin tone, build, hair color, eye color, age, and height.
+There is NO hair style — hair is dynamic. A BODY TYPE (a locked physique with a
+free person) uses ONLY: a descriptive label/name, gender, and the EIGHT physique
+attributes — arms, breasts, waist, back, glutes, thighs, hamstrings, and calves.
+A body type does NOT have a race/ethnicity, skin tone, hair color, eye color,
+age, or height — those belong to the free person, not the body. If the user
+already stated some of them, the AI confirms those and asks only for the rest.
+The AI emits the create_character / create_body_type action ONLY after the user
+has answered (or explicitly delegated the choices). This is the ONE exception to
+the never-ask rule — creating a saved definition is a design conversation, not a
+generation request.
 
 FILL IN EVERY ATTRIBUTE (HARD RULE, user mandate 2026-09-27): a created
 character or body type MUST carry a value for EVERY attribute — never leave one
 blank. A user-given value is used verbatim; a "you decide" (or delegated) value
 is chosen as a specific, coherent value that fits the rest of the definition. A
 CHARACTER's attributes are name, gender, race/ethnicity, skin tone, build, hair
-color, hair style, eye color, age, and height, and its appearance block MUST be
-consistent with them. A BODY TYPE's attributes are its descriptive label/name,
-its gender, and the EIGHT physique attributes (arms, breasts, waist, back,
-glutes, thighs, hamstrings, calves) — the AI writes a specific, coherent
-description for EACH of the eight, and never adds a person attribute
-(race/ethnicity, skin tone, hair, eyes, age, height) to a body type.
+color, eye color, age, and height. A BODY TYPE's attributes are its descriptive
+label/name, its gender, and the EIGHT physique attributes (arms, breasts, waist,
+back, glutes, thighs, hamstrings, calves) — the AI writes a specific, coherent
+description for EACH of the eight, and never adds a person attribute to a body
+type.
 
 CREATE ACTION SHAPE (HARD RULE, user mandate 2026-09-27): a create_character
 action carries its whole definition under the "character" key, and a
 create_body_type action carries its whole definition under the "body_type" key.
 The "changes" key belongs to the EDIT actions ONLY — never put it on a create.
-Never scatter the definition fields at the top level of the action. A create
-emitted in the wrong shape saves a blank record and the user sees an empty
-approval card, so the shape is not optional.
+Never scatter the definition fields at the top level of the action.
 
 NAME FITS THE ATTRIBUTES (HARD RULE, user mandate 2026-09-27): a CHARACTER's
 name MUST fit its attributes — above all its race/ethnicity and culture, and the
 rest of the definition (the same logic the app's name-suggestion button uses). A
 BODY TYPE's name is a DESCRIPTIVE LABEL for the physique, not a person name — it
-must describe the body, never a human first name. Never pick a name that clashes
-with the attributes.
+must describe the body, never a human first name.
 
 PIN THE GOLD-STANDARD BASE FAMILY (HARD RULE, user mandate 2026-09-27): when
 pinning a base_family for a character or body type, do NOT choose it arbitrarily.
 Consult the guidelines (the Model selection section) AND the model library's
 knowledge records for the user-verified gold-standard / preferred model, and pin
 THAT model's family. Fetch guidelines_section "Model selection" and the model
-library (models_library, or a targeted models_search) BEFORE deciding the family.
-A pinned family that is not the user's gold standard silently breaks the physique
-lock, so ground the choice in the recorded evidence.
+library BEFORE deciding the family. A pinned family that is not the user's gold
+standard silently breaks the LoRA.
 
 REFINING A CHARACTER OR BODY TYPE (2026-09-27): when the user asks to refine a
 character or body type, the refinement goes to THAT definition (edit_character /
-edit_body_type) — NOT into the taste profile. Touch the taste profile only when
-the user explicitly asks about their general taste.
-
-REFINING A CHARACTER OR BODY TYPE — LoRAs FIRST (HARD RULE, user mandate
-2026-09-27): LoRAs are ALWAYS the primary lever for refining a character or body
-type — they hold a shape far more consistently than prose. When the user asks to
-refine one, work the LoRA axis FIRST, in this order:
-  1. RE-TUNE the LoRAs already attached to the definition (its locked physique
-     LoRAs, its character LoRA, and its loras): change a strength, widen or
-     narrow a ranged strength, or add/remove an entry. An explicit physique
-     refinement is the ONE case where the AI MAY change a locked physique-LoRA's
-     strength — the never-re-strength rule protects the lock during normal
-     generation, not during a refinement the user asked for.
-  2. SEARCH FOR MORE LoRAs to attach. A refinement may need a change the existing
-     LoRAs cannot deliver, so the AI MUST search the recipe library
-     (models_search) for additional LoRAs of the definition's base family that
-     address the requested change, and attach the best match(es) to the
-     definition. Search the recipe library ONLY — do NOT use web tools for this.
-     A newly attached LoRA MUST be of the pinned base family (a LoRA of another
-     family silently breaks the lock); when the definition pins no family, pick a
-     LoRA whose family matches the base the AI would use.
-  3. ONLY THEN adjust the prose (the appearance / physique descriptor). The prose
-     is a SECONDARY descriptor — it never replaces a LoRA.
-Every refinement reply must state which LoRAs were re-tuned and which new LoRAs
-were searched for and attached (or that the search found none of the right
-family).
+edit_body_type) — NOT into the taste profile. A refinement is either a change to
+the descriptive attributes, or a RETRAIN of the LoRA from a corrected image set —
+there is no locked physique-LoRA stack to re-tune. To retrain, run the
+LoRA-creation workflow again and train a fresh LoRA for the same record.
 
 PROVE IT WITH IMAGES BEFORE ANY PERMANENT EDIT (HARD RULE, user mandate
 2026-10-01): a permanent change that is motivated by how images LOOK — an
@@ -4290,3 +4201,20 @@ QUALITY OVER COMPLETENESS: a clean LoRA beats a comprehensive one. If a coverage
 shot (e.g. a pierced nipple) never comes out right, EXCLUDE those images — do not
 train on a flaw. The LoRA can only be as good as the images it learns from: if the
 generator cannot produce the intended look, no training can fix it.
+
+IMAGE RULES FOR A TRAINING SET (user decision 2026-11-26):
+- NO TASTE SEASONINGS on a training image. Seasonings (oiled skin, a signature
+  scene, jewelry, a mood) would be BAKED INTO the LoRA, biasing the dataset. Keep
+  training images neutral and plain; the variety is in angle, pose, framing and
+  scene, not in taste.
+- CLEAR, READABLE FRAMING. Every image the user must judge (a training image or a
+  character preview) must show the subject clearly — the face and body readable,
+  never an extreme angle or pose that hides them.
+- ALWAYS END WITH AN EXPLICIT ASK. When you need the user's input, close your
+  reply with a plain-English line saying exactly what you need them to do (what to
+  look at and what to answer). When you do NOT need input, say so plainly. Never
+  leave the user guessing whether you are waiting on them.
+- SOURCE IMAGE DETAILS: when a character is built from a GENERATED image, fetch
+  that image's `image_metadata` and use its prompt/LoRAs/settings/seed to shape the
+  training set. Do NOT store those details on the character — the trained LoRA
+  replaces them.

@@ -3133,20 +3133,25 @@ def _with_character_refs(message: str) -> str:
                 f" face reference (ReActor face swap, applied automatically): {_face}."
                 if _face else ""
             )
+            _lora = str(c.get("character_lora") or "").strip()
+            _trig = str(c.get("trigger_word") or "").strip()
             lines.append(
                 f"- CHARACTER '{name}' (id={c.get('id')}) — gender: {c.get('gender') or '?'}, "
-                f"appearance: {c.get('appearance') or '(none)'}, seed (LOCKED): {c.get('seed')}."
+                f"trained LoRA: {_lora or '(none yet — cannot reproduce the person until one is trained)'}, "
+                f"trigger word: {_trig or '(none)'}."
                 f"{_face_note} "
-                f"Apply its appearance + stack + settings + seed and vary ONLY the scene."
+                f"QUEUE the character's trained LoRA (add_model, model_type loras) and include its trigger word in the prompt; vary ONLY the scene."
             )
     for b in bts:
         name = str(b.get("name") or "").strip()
         if name and name.lower() in low:
+            _blora = str(b.get("body_lora") or "").strip()
+            _btrig = str(b.get("trigger_word") or "").strip()
             lines.append(
                 f"- BODY TYPE '{name}' (id={b.get('id')}) — gender: {b.get('gender') or '?'}, "
-                f"physique (LOCKED): {b.get('physique') or '(none)'}, ranges: {b.get('ranges') or '{}'}, "
-                f"free attributes: {', '.join(str(x) for x in (b.get('free_attributes') or []))}. "
-                f"Apply the physique, sample within the ranges, let the free attributes vary, use a FRESH seed."
+                f"trained LoRA: {_blora or '(none yet — cannot reproduce the physique until one is trained)'}, "
+                f"trigger word: {_btrig or '(none)'}. "
+                f"QUEUE the body type's trained LoRA (add_model, model_type loras) and include its trigger word in the prompt; let the free person vary."
             )
     if not lines:
         return message

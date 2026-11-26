@@ -4280,7 +4280,6 @@ const CHARACTER_ATTRS = [
     ["skin_tone", "Skin tone"],
     ["build", "Build"],
     ["hair_color", "Hair color"],
-    ["hair_style", "Hair style"],
     ["eye_color", "Eye color"],
     ["age", "Age"],
     ["height", "Height"],

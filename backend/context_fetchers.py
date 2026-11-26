@@ -1121,17 +1121,16 @@ def _physique_lora_str(l: Any) -> str:
 
 
 def _character_summary_line(c: dict[str, Any]) -> str:
-    """One token-efficient line for a character (id · name · gender · physique · lora · refs)."""
+    """One token-efficient line for a character (id · name · gender · build · lora)."""
     bits = [str(c.get("id") or "?")]
     bits.append(str(c.get("name") or "(unnamed)"))
     if c.get("gender"):
         bits.append(str(c["gender"]))
     attrs = c.get("attributes") or {}
-    phys = attrs.get("build") or c.get("appearance") or ""
+    phys = attrs.get("build") or ""
     if phys:
         bits.append(str(phys)[:60])
-    if c.get("character_lora"):
-        bits.append("lora:yes")
+    bits.append("lora:yes" if c.get("character_lora") else "lora:none")
     refs = c.get("reference_images") or []
     if refs:
         bits.append(f"refs:{len(refs)}")
@@ -1156,6 +1155,7 @@ def _body_type_summary_line(b: dict[str, Any]) -> str:
         bits.append(str(b["physique"])[:60])
     if b.get("ranges"):
         bits.append("ranges:" + ",".join(str(k) for k in b["ranges"].keys()))
+    bits.append("lora:yes" if b.get("body_lora") else "lora:none")
     if b.get("reference_image"):
         bits.append("ref:yes")
     return " · ".join(bits)
@@ -1184,27 +1184,19 @@ async def _f_character_get(query: str, seen: set[str]) -> FetcherResult:
     if c.get("gender"):
         lines.append(f"  gender: {c['gender']}")
     if c.get("base_family"):
-        lines.append(f"  base family (PINNED): {c['base_family']} — pick a base model of this family so the physique LoRAs apply")
+        lines.append(f"  base family (PINNED): {c['base_family']} — pick a base model of this family (the trained LoRA only works on its family)")
+    if c.get("base_model"):
+        lines.append(f"  base model (trained on): {c['base_model']}")
     if c.get("attributes"):
         lines.append("  attributes: " + "; ".join(f"{k}={v}" for k, v in c["attributes"].items()))
-    if c.get("appearance"):
-        lines.append(f"  appearance (LOCKED): {c['appearance']}")
-    if c.get("negative_prompt"):
-        lines.append(f"  negative prompt: {c['negative_prompt']}")
-    if c.get("models"):
-        lines.append("  models: " + ", ".join(str(m.get("filename") or m) for m in c["models"]))
-    if c.get("loras"):
-        lines.append("  loras: " + ", ".join(str(l.get("filename") or l) for l in c["loras"]))
-    if c.get("physique_loras"):
-        lines.append("  physique loras (LOCKED — always apply): " + ", ".join(_physique_lora_str(l) for l in c["physique_loras"]))
+    if c.get("trigger_word"):
+        lines.append(f"  trigger word (include in the prompt): {c['trigger_word']}")
     if c.get("character_lora"):
-        lines.append(f"  character lora: {c['character_lora']}")
+        lines.append(f"  character lora (QUEUE this add_model + use the trigger word): {c['character_lora']}")
+    else:
+        lines.append("  character lora: NONE YET — this character cannot reproduce its person until a LoRA is trained for it.")
     if c.get("body_type_id"):
         lines.append(f"  body type: {c['body_type_id']}")
-    if c.get("settings"):
-        lines.append("  settings: " + ", ".join(f"{k}={v}" for k, v in c["settings"].items()))
-    if c.get("seed") is not None:
-        lines.append(f"  seed (LOCKED): {c['seed']}")
     if c.get("reference_images"):
         lines.append("  reference images: " + ", ".join(str(r) for r in c["reference_images"]))
     if c.get("face_reference"):
@@ -1237,10 +1229,12 @@ async def _f_body_type_get(query: str, seen: set[str]) -> FetcherResult:
     if b.get("gender"):
         lines.append(f"  gender: {b['gender']}")
     if b.get("base_family"):
-        lines.append(f"  base family (PINNED): {b['base_family']} — pick a base model of this family so the physique LoRAs apply")
+        lines.append(f"  base family (PINNED): {b['base_family']} — pick a base model of this family (the trained LoRA only works on its family)")
+    if b.get("base_model"):
+        lines.append(f"  base model (trained on): {b['base_model']}")
     attrs = b.get("attributes") or {}
     if attrs:
-        lines.append("  physique (LOCKED — apply every attribute verbatim):")
+        lines.append("  physique attributes:")
         for k, v in attrs.items():
             lines.append(f"    {k}: {v}")
     if b.get("physique"):
@@ -1249,14 +1243,12 @@ async def _f_body_type_get(query: str, seen: set[str]) -> FetcherResult:
         lines.append("  ranges (sample within each): " + "; ".join(f"{k}: {v}" for k, v in b["ranges"].items()))
     if b.get("free_attributes"):
         lines.append("  free attributes (MUST vary every image): " + ", ".join(str(x) for x in b["free_attributes"]))
-    if b.get("physique_loras"):
-        lines.append("  physique loras (LOCKED — always apply): " + ", ".join(_physique_lora_str(l) for l in b["physique_loras"]))
-    if b.get("models"):
-        lines.append("  models: " + ", ".join(str(m.get("filename") or m) for m in b["models"]))
-    if b.get("settings"):
-        lines.append("  settings: " + ", ".join(f"{k}={v}" for k, v in b["settings"].items()))
-    if b.get("negative_prompt"):
-        lines.append(f"  negative prompt: {b['negative_prompt']}")
+    if b.get("trigger_word"):
+        lines.append(f"  trigger word (include in the prompt): {b['trigger_word']}")
+    if b.get("body_lora"):
+        lines.append(f"  body lora (QUEUE this add_model + use the trigger word): {b['body_lora']}")
+    else:
+        lines.append("  body lora: NONE YET — this body type cannot reproduce its physique until a LoRA is trained for it.")
     if b.get("reference_image"):
         lines.append(f"  reference image (a picture of this physique): {b['reference_image']}")
     if b.get("notes"):

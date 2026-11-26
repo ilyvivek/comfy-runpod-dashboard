@@ -1,16 +1,16 @@
 """Characters — saved, reusable "locked person" definitions.
 
-USER REQUEST (2026-09-27, Mods_to_make.md line 11): the user wants to create a
-character in the app and reuse it so every image shows the SAME person with the
-SAME physique. A character is a saved definition: a locked appearance block, a
-fixed model/LoRA stack, locked settings, a LOCKED seed, reference images, and
-notes.
+PERMANENT ARCHITECTURE (user decision 2026-11-26): a character's IDENTITY comes
+from a TRAINED LoRA, not from prose. A character is a saved definition: a name,
+descriptive attributes, a trained `character_lora` + its `trigger_word`, the
+`base_family`/`base_model` the LoRA was trained for, reference images, a
+thumbnail, and notes. There is NO appearance block, NO locked seed, and NO locked
+physique-LoRA stack — the trained LoRA IS the person.
 
 A character is stored LOCALLY (characters.json next to the exe) and is NEVER
-sent to the pod. At generation time the AI copies the locked appearance block
-VERBATIM into the prompt and appends the scene, then queues the character's
-models; the models download to the pod like any other model. The pod never knows
-a "character" exists.
+sent to the pod. At generation time the AI queues the character's trained LoRA
+(add_model) and includes its trigger word in the prompt; the LoRA downloads to
+the pod like any other model. The pod never knows a "character" exists.
 
 The file lives NEXT TO THE EXE (like recipe_library.json / experiment_history.json)
 so it survives restarts and is not wiped by PyInstaller's temp folder.
@@ -34,18 +34,21 @@ CHARACTERS_FILENAME = "characters.json"
 _ID_RE = re.compile(r"[^a-z0-9_]+")
 _ID_MAX = 40
 
-# The attribute set (user decision 2026-09-27): gender, race, skin tone, build,
-# hair color, hair style, eye color, age, height. Custom attributes are allowed.
+# The attribute set (user decision 2026-09-27; hair style removed 2026-11-26 —
+# hair is dynamic): gender, race, skin tone, build, hair color, eye color, age,
+# height. Custom attributes are allowed.
 DEFAULT_ATTRIBUTES = (
-    "gender", "race", "skin_tone", "build", "hair_color", "hair_style",
+    "gender", "race", "skin_tone", "build", "hair_color",
     "eye_color", "age", "height",
 )
 
-# The fields a character record carries (used by create/update).
+# The fields a character record carries (used by create/update). PERMANENT
+# ARCHITECTURE (user decision 2026-11-26): the person comes from the trained
+# `character_lora` + its `trigger_word`; there is no appearance block, no locked
+# seed and no locked physique-LoRA stack.
 _FIELDS = (
-    "name", "gender", "base_family", "attributes", "appearance",
-    "negative_prompt", "models", "loras", "physique_loras",
-    "character_lora", "body_type_id", "settings", "seed", "reference_images",
+    "name", "gender", "base_family", "base_model", "attributes",
+    "trigger_word", "character_lora", "body_type_id", "reference_images",
     # FACE REFERENCE (Stage 5, 2026-10-02): a stored reference picture whose
     # FACE is swapped onto every image of this character (ReActor). "" = none.
     "face_reference",
@@ -259,21 +262,16 @@ def create_character(payload: dict[str, Any]) -> dict[str, Any]:
         "id": cid,
         "name": name,
         "gender": str(payload.get("gender") or "").strip(),
-        # BASE FAMILY (2026-09-27): the model family the physique LoRAs are
-        # trained for (e.g. "Krea-2", "SDXL"). The AI MUST pick a base model of
-        # this family so the locked physique LoRAs actually apply. Empty = the
+        # BASE FAMILY / BASE MODEL (2026-11-26): the family and the exact
+        # checkpoint the trained character LoRA was built for. The AI MUST pick a
+        # base of this family (a LoRA only works on its own family). Empty = the
         # AI is free to choose any base.
         "base_family": str(payload.get("base_family") or "").strip(),
         "attributes": payload.get("attributes") or {},
-        "appearance": str(payload.get("appearance") or "").strip(),
-        "negative_prompt": str(payload.get("negative_prompt") or "").strip(),
-        "models": payload.get("models") or [],
-        "loras": payload.get("loras") or [],
-        "physique_loras": normalize_physique_loras(payload.get("physique_loras")),
+        "base_model": str(payload.get("base_model") or "").strip(),
+        "trigger_word": str(payload.get("trigger_word") or "").strip(),
         "character_lora": payload.get("character_lora") or None,
         "body_type_id": str(payload.get("body_type_id") or "").strip(),
-        "settings": payload.get("settings") or {},
-        "seed": payload.get("seed"),
         "reference_images": payload.get("reference_images") or [],
         "face_reference": str(payload.get("face_reference") or "").strip(),
         "notes": str(payload.get("notes") or "").strip(),
@@ -301,15 +299,6 @@ def update_character(char_id: str, payload: dict[str, Any]) -> dict[str, Any] | 
         {"version": rec.get("version", 1), "ts": time.time(), "definition": snapshot}
     )
     rec["history"] = rec["history"][-20:]
-    # NORMALIZE physique_loras (fix 2026-09-27): the AI may send the compact
-    # string form ("file@strength"); convert it to the canonical object form and
-    # keep the existing entry's url/model_type so a strength-only refinement
-    # never drops the download URL.
-    if "physique_loras" in payload:
-        payload = dict(payload)
-        payload["physique_loras"] = normalize_physique_loras(
-            payload.get("physique_loras"), rec.get("physique_loras")
-        )
     for key in _FIELDS:
         if key in payload:
             rec[key] = payload[key]

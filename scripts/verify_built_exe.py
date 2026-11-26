@@ -122,7 +122,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # hamstrings, calves) — free-text each, no subattributes/negatives.
         ("body type 8 physique attributes (2026-09-27)", "hamstrings", "string"),
         # 2026-09-27 (fix, seen live): the shared physique-LoRA normalizer.
-        ("body type physique lora normalization (2026-09-27)", "normalize_physique_loras", "name"),
+        ("body type trained lora field (2026-11-26)", "body_lora", "string"),
         # 2026-10-02 (Stage 5 gap fix): a body type can carry a reference image
         # (a stored picture of its physique).
         ("body type reference image (2026-10-02)", "reference_image", "string"),
@@ -723,7 +723,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("create_character action reference (2026-09-27)", "create_character", "string"),
         # 2026-09-27 (physique-LoRA feature): the locked physique-LoRA rules +
         # the "refine the character, not the taste profile" rule.
-        ("physique loras instruction (2026-09-27)", "PHYSIQUE LoRAs (the shape lock", "string"),
+        ("character is its trained lora (2026-11-26)", "A CHARACTER IS ITS TRAINED LoRA", "string"),
         ("refine character not taste profile (2026-09-27)", "REFINING A CHARACTER OR BODY TYPE", "string"),
         # 2026-09-27 (user decision): a body type uses the physique-only
         # attribute set (name/label + gender + the EIGHT physique attributes).
@@ -766,10 +766,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-27 (user request): a character carries ONE locked appearance
         # block — the AI copies it VERBATIM and appends the scene (the redundant
         # prompt_template field was removed).
-        ("copy appearance verbatim rule (2026-09-27)", "copy its appearance block", "string"),
+        ("body type is its trained lora (2026-11-26)", "A BODY TYPE IS ITS TRAINED LoRA", "string"),
         # 2026-09-27 (user mandate): refining a character/body type is LoRA-FIRST
         # (re-tune attached LoRAs, then search the library for more, then prose).
-        ("lora-first refinement rule (2026-09-27)", "REFINING A CHARACTER OR BODY TYPE — LoRAs FIRST", "string"),
+        ("refining a definition (2026-11-26)", "REFINING A CHARACTER OR BODY TYPE (HARD RULE)", "string"),
         # 2026-09-25 (regression fix, seen live): the plan's final step must be
         # enqueue_generation (the queue returns instantly); the legacy `generate`
         # blocks the whole run. Per-LoRA strengths must ride in the enqueue
@@ -1081,15 +1081,15 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-27 (user mandate): experiment THOROUGHNESS (no cap) + the
         # character LoRA-stack-at-creation rule + the source-priority rule.
         ("experiment thoroughness rule (2026-09-27)", "THOROUGHNESS OVER BREVITY", "string"),
-        ("character LoRA stack at creation (2026-09-27)", "MAXIMISE THE BODY-SHAPE LoRA STACK AT CREATION", "string"),
+        ("creating a definition trains a lora (2026-11-26)", "CREATING A CHARACTER OR BODY TYPE = TRAINING A LoRA", "string"),
         ("source priority rule (2026-09-27)", "SOURCE PRIORITY — THE USER AND YOUR OWN NOTES OUTWEIGH OUTSIDE CLAIMS", "string"),
         # 2026-09-27 (user mandate): the character LoRA stack must be PROVEN +
         # user-PREFERRED only — never a LoRA chosen from the author's notes.
-        ("character LoRA proven-and-preferred gate (2026-09-27)", "PROVEN-AND-PREFERRED ONLY", "string"),
+        ("base family base model rule (2026-11-26)", "BASE FAMILY / BASE MODEL (HARD RULE)", "string"),
         # 2026-09-27 (user mandate): new creations are INDEPENDENT of past
         # creations, and an experiment is designed from the current request +
         # the open questions only (comparability is within-batch).
-        ("new creations are independent (2026-09-27)", "NEW CREATIONS ARE INDEPENDENT", "string"),
+        ("new creations are independent (2026-11-26)", "NEVER copy an attribute or LoRA from", "string"),
         ("experiment is independent (2026-09-27)", "AN EXPERIMENT IS INDEPENDENT", "string"),
         # 2026-09-27 (user mandate): an experiment's BASELINE is the user's
         # preferred image (the preferences are held constant and only the tested
@@ -1179,11 +1179,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("character_get fetcher (2026-09-27)", "character_get needs a character id or name", "string"),
         # 2026-09-27 (physique-LoRA feature): the base-family + physique-LoRA
         # renderers in character_get / body_type_get.
-        ("physique lora renderer (2026-09-27)", "physique loras (LOCKED", "string"),
+        ("body lora renderer (2026-11-26)", "body lora (QUEUE this add_model", "string"),
         ("base family renderer (2026-09-27)", "base family (PINNED)", "string"),
         # 2026-09-27 (user decision): body_type_get renders the eight physique
         # attributes one per line.
-        ("body type attribute renderer (2026-09-27)", "apply every attribute verbatim", "string"),
+        ("body type attribute renderer (2026-11-26)", "physique attributes:", "string"),
         # 2026-09-27 (user request): the redundant prompt-template line was
         # removed from character_get — appearance is the single locked block.
         ("prompt template line REMOVED (2026-09-27)", "prompt template: ", "absent"),
@@ -1816,7 +1816,7 @@ def main() -> int:
         ("dist/assistant_knowledge.md", "PIN THE GOLD-STANDARD BASE FAMILY"),
         # 2026-09-27 (user mandate): the LoRA-first refinement rule in the dist
         # knowledge + guidelines copies.
-        ("dist/assistant_knowledge.md", "REFINING A CHARACTER OR BODY TYPE — LoRAs FIRST"),
+        ("dist/assistant_knowledge.md", "CREATING A CHARACTER OR BODY TYPE = TRAINING A LoRA"),
         ("dist/assistant_guidelines.md", "Refining a character or body type is LoRA-FIRST"),
         # 2026-09-27 (fix, seen live): the Krea-2 encoder type rule is now
         # punctuation-insensitive and encoder variants are explicitly allowed.
@@ -1826,14 +1826,14 @@ def main() -> int:
         # LoRA-stack-at-creation rule + the source-priority rule, in both dist
         # copies (backend + dist kept in sync).
         ("dist/assistant_knowledge.md", "THOROUGH app-plan of test generations"),
-        ("dist/assistant_knowledge.md", "MAXIMISE THE BODY-SHAPE LoRA STACK AT CREATION"),
+        ("dist/assistant_knowledge.md", "A CHARACTER IS ITS TRAINED LoRA"),
         ("dist/assistant_knowledge.md", "SOURCE PRIORITY (user mandate 2026-09-27)"),
         ("dist/assistant_guidelines.md", "Design experiment batches THOROUGHLY"),
         ("dist/assistant_guidelines.md", "Creating a character or body type is LoRA-BROAD"),
         ("dist/assistant_guidelines.md", "SOURCE PRIORITY — THE USER AND YOUR OWN NOTES OUTWEIGH OUTSIDE CLAIMS"),
         # 2026-09-27 (user mandate): the character LoRA stack must be PROVEN +
         # user-PREFERRED only (both dist copies).
-        ("dist/assistant_knowledge.md", "PROVEN-AND-PREFERRED ONLY"),
+        ("dist/assistant_knowledge.md", "A BODY TYPE IS ITS TRAINED LoRA"),
         ("dist/assistant_guidelines.md", "Attach ONLY LoRAs PROVEN to work AND PREFERRED by the user"),
         # 2026-09-27 (user mandate): the experiment baseline / two-part-check
         # rules in the dist knowledge manual + guidelines (backend + dist synced).
