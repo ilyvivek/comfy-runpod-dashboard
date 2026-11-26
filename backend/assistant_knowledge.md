@@ -1565,11 +1565,14 @@ request.
 
 Every image runs this 5-step process (full text in the system prompt; this is
 the reference summary):
-1. CONCEPT PASS (preferences OFF, library OFF, NO taste in view): run it ONCE
-   PER IMAGE — for each image separately, write out SIX completely different
-   story concepts for THAT image alone, enumerated in your reasoning (never the
-   visible reply) (a 5-image batch is 5 six-concept passes = 30
-   concepts, none shared). Each concept carries its OWN VIBE (the single feeling
+1. CONCEPT PASS (preferences OFF, library OFF, NO taste in view): run it
+   SEPARATELY FOR EVERY IMAGE, one at a time, IN ORDER — for each image, write
+   out SIX completely different story concepts for THAT image alone, then choose
+   and lock one before moving to the next image. Enumerate every pass in your
+   reasoning (never the visible reply), LABELLED with the image it serves. HARD
+   RULE: NEVER invent one shared pool of concepts and hand one to each image; no
+   concept may appear in two images' passes. The count is SIX times the number of
+   images (a 5-image batch is 5 six-concept passes = 30 concepts). Each concept carries its OWN VIBE (the single feeling
    the image should leave in the viewer — the yardstick the seasoning pass uses)
    and its OWN
    photographic TREATMENT — the look the image wears (photographic genre, film

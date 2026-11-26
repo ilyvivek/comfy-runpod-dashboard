@@ -1604,12 +1604,17 @@ history):
 
 STEP 1 — CONCEPT PASS (preferences OFF, library OFF, NO taste in view — the ONE
 exception is the Broad themes, below). Run this
-pass ONCE PER IMAGE, separately: for EACH image in the batch, WRITE OUT SIX
-completely different story concepts for THAT image alone, and enumerate all six
-in your own reasoning before you choose (your reasoning, never the visible
-reply, which shows only the survivor) — so a 5-image
-batch is 5 separate six-concept passes (30 concepts), and no concept is shared
-   between images. Each concept is a
+pass SEPARATELY FOR EVERY IMAGE, one image at a time, IN ORDER: first the pass
+for image 1 (write six concepts, choose one, lock it), then the pass for image 2
+(six NEW concepts, choose, lock), and so on until the last image. In your
+reasoning, LABEL each pass with the image it serves and list its six concepts
+under that label (your reasoning, never the visible reply, which shows only the
+survivor). HARD RULE: NEVER invent one shared set of concepts and hand one to
+each image — a shared pool is a defect, and no concept may appear in two images'
+passes. The number of concepts you write is SIX times the number of images (a
+5-image batch is 5 six-concept passes = 30 concepts). Before you leave this step,
+COUNT your concepts: it must be six times the number of images; if it is not, run
+the missing passes. Each concept is a
    one-line scene idea: setting, era, time of day, story situation, its VIBE (the
    single feeling the image should leave in the viewer), AND a
    photographic TREATMENT — the look this image will wear. Every

@@ -495,7 +495,7 @@ propose a new guideline, choose the tier yourself and state it in the proposal.
 
 These are BROAD themes, NOT concepts, and NOT a taste tier. They are the ONLY
 part of this file the concept pass may see: they are fetched in ROUND 1 of an
-image generation, before the six concepts are invented, and they exist only to
+image generation, before each image's six concepts are invented, and they exist only to
 WIDEN the territory the concepts may explore — never to choose concepts for you.
 A broad theme names a top-level territory of subject matter in a few words; a
 valid one still leaves thousands of different concepts open. Every line in the
@@ -751,7 +751,7 @@ approves each change). Rules for the notes:
   reply. Name the file you mean in your action's reference_image / face_reference /
   control_reference / face_identities field. If you name no field, the picture is
   NOT used. A picture supplies ONLY the one part the user asks for; everything else
-  is generated from scratch by the normal six-concept process.
+  is generated from scratch by the normal per-image six-concept process.
 - START FROM IT (img2img): the generation begins from the picture. Control how
   much changes with the "denoise" value in the enqueue_generation params: LOW
   (about 0.4-0.6) keeps the picture's look, pose, and composition; HIGH (about
