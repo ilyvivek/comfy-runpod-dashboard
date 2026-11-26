@@ -1367,6 +1367,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-10-02 (Stage 3): LoRA training — verified trainer + arch.
         ("training arch (2026-10-02)", "krea2", "string"),
         ("training trainer repo (2026-10-02)", "https://github.com/ostris/ai-toolkit", "string"),
+        # 2026-11-26 (fix, seen live): the training bootstrap upgrades PyAV so
+        # ComfyUI can start (the image's old av crashed the trainer pod).
+        ("training PyAV upgrade (2026-11-26)", "could not upgrade PyAV (av)", "string"),
     ],
     "backend.recipe_library": [
         # 2026-09-27 (fix, seen live): the CLIPLoader type test is now

@@ -301,6 +301,16 @@ def build_training_bootstrap() -> str:
         'python3 /tmp/pod_status.py stage "Installing ComfyUI" 2>/dev/null || true',
         f"if [ ! -f {COMFYUI_DIR}/main.py ]; then timeout 300 git clone --depth 1 https://github.com/comfyanonymous/ComfyUI {COMFYUI_DIR} || echo '[bootstrap] WARNING: ComfyUI clone FAILED'; fi",
         f"if [ -f {COMFYUI_DIR}/requirements.txt ] && [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then timeout 600 pip install -q -r {COMFYUI_DIR}/requirements.txt && touch {COMFYUI_DIR}/requirements.txt.installed || echo '[bootstrap] WARNING: ComfyUI pip FAILED'; fi",
+        # PyAV UPGRADE (fix 2026-11-26, seen live): the base image ships an OLD
+        # `av`, and current ComfyUI imports `av.video.reformatter.ColorPrimaries`
+        # at startup — with the old PyAV ComfyUI CRASHES instantly (ImportError),
+        # port 8188 never opens, and the pod is killed as "ComfyUI did not become
+        # ready". The GENERATION bootstrap avoids this because it installs the
+        # custom nodes (the video helper's requirements pull a newer PyAV); the
+        # training bootstrap is a full custom script with no custom nodes, so it
+        # must upgrade PyAV itself. Only `av` is upgraded (never torch), so the
+        # CUDA build is untouched.
+        "pip install -q --upgrade av 2>/dev/null || echo '[bootstrap] WARNING: could not upgrade PyAV (av) — ComfyUI may fail to start'",
         # ai-toolkit (the trainer).
         'python3 /tmp/pod_status.py stage "Installing the LoRA trainer (ai-toolkit)" 2>/dev/null || true',
         "if [ ! -d /ai-toolkit ]; then timeout 300 git clone --depth 1 https://github.com/ostris/ai-toolkit /ai-toolkit || echo '[bootstrap] WARNING: ai-toolkit clone FAILED'; fi",
