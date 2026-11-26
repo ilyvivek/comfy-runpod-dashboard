@@ -461,6 +461,25 @@ async def _f_guidelines_essential(query: str, seen: set[str]) -> FetcherResult:
     return _render_items("[ESSENTIAL] guidelines (apply to EVERY image):", items, seen)
 
 
+async def _f_guidelines_occasional(query: str, seen: set[str]) -> FetcherResult:
+    """EVERY [OCCASIONAL] preference in the guidelines file, grouped by section.
+
+    A user preference can live in ANY section — the jewelry line sits in
+    "Subject & anatomy priorities", which the seasoning round never re-read, so
+    it stayed invisible at seasoning time. Returning them ALL in one fetch means
+    no preference is missed, whichever section holds it.
+    """
+    secs = _index_file(_guidelines_path())
+    items: list[tuple[str, list[str]]] = []
+    for s in secs:
+        hits = [ln for ln in s["lines"] if "[OCCASIONAL]" in ln]
+        if hits:
+            items.append((f"occasional::{s['title']}", [f"  ## {s['title']}"] + [f"  {h.strip()}" for h in hits]))
+    if not items:
+        return ("(no [OCCASIONAL] lines found in the guidelines file — 0)", 0, [])
+    return _render_items("[OCCASIONAL] preferences (draw the ones that fit the image; skip the rest):", items, seen)
+
+
 async def _f_open_questions(query: str, seen: set[str]) -> FetcherResult:
     """The experiment queue in ONE fetch (user decision 2026-10-01).
 
@@ -1245,6 +1264,7 @@ FETCHERS: dict[str, Fetcher] = {
     "guidelines_toc": _f_guidelines_toc,
     "guidelines_section": _f_guidelines_section,
     "guidelines_essential": _f_guidelines_essential,
+    "guidelines_occasional": _f_guidelines_occasional,
     "open_questions": _f_open_questions,
     "knowledge_toc": _f_knowledge_toc,
     "knowledge_section": _f_knowledge_section,
@@ -1296,6 +1316,7 @@ CATALOG_LINES: list[str] = [
     "guidelines_toc — section list of the guidelines file [repeat: no — complete set]",
     "guidelines_section — one full verbatim guidelines section by name [repeat: yes — new section]",
     "guidelines_essential — the [ESSENTIAL] tier lines only [repeat: no — complete set]",
+    "guidelines_occasional — EVERY [OCCASIONAL] tier line in the file, grouped by section (the full seasoning rack, so no preference is missed) [repeat: no — complete set]",
     "open_questions — the experiment queue (unconfirmed hypotheses). Fetch it ONLY when the user asks for an experiment — NEVER include it in a normal image generation's fetch block [repeat: no — complete set]",
     "knowledge_toc — the reference manual's section list [repeat: no — complete set]",
     "knowledge_section — one full verbatim manual section by number/title [repeat: yes — new section]",
@@ -1343,6 +1364,7 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "characters_and_body_types, reference_images. IMMEDIATELY after this round — before ANY other fetch — "
     "in your visible reply, state ONLY the concept you selected for each image, its vibe, and why (STEP 5 PART A — never the discarded ones). The six-concept divergence happens in your REASONING, never the visible reply: for EVERY image write six concepts one line each under the image's label, then the two survivors, then your choice — never mentally and never one shared pool (this write-out is required process and is EXEMPT from Speed discipline, never verbosity); the count is six times the number of images. That choice is LOCKED, and the concept pass must never see the user's likes. SEASONING ROUND "
     "(taste LAST, in its OWN round, after the concept is written): ONLY NOW fetch the user's taste — "
+"guidelines_occasional (EVERY [OCCASIONAL] preference in the file, so no preference is missed), "
     "guidelines_section \"Genre & scene affinities\", "
     "guidelines_section \"Mood, lighting & atmosphere\", guidelines_section \"Composition & camera\", "
     "taste_profile — so taste SEASONS the LOCKED concept and never seeds it, and may nudge the world but "

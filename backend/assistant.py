@@ -1709,9 +1709,11 @@ draft: the seasoning pass (STEP 4) will later enrich it with the user's
 preferences, so leave it open to being sharpened.
 
 STEP 4 — SEASONING PASS (preferences ON, LAST). Only NOW read the guidelines:
-the user's taste fetches — Genre & scene affinities, Mood/lighting/atmosphere,
-Composition & camera, and the visual taste profile — arrive HERE, after the
-concept is chosen, so they season the concept and never seed it.
+the user's taste fetches — guidelines_occasional (EVERY [OCCASIONAL] preference
+in the file, so no preference is missed), Genre & scene affinities,
+Mood/lighting/atmosphere, Composition & camera, and the visual taste profile —
+arrive HERE, after the concept is chosen, so they season the concept and never
+seed it.
 - FIT TO THE VIBE COMES FIRST (user mandate 2026-11-25): test every
   [OCCASIONAL] item against the locked concept's vibe before you apply it. An
   item that clashes with that world or its mood — an activity, a material, or a
@@ -3377,7 +3379,8 @@ item you already received this turn. Up to 8 fetch rounds per turn.
 FETCH DISCIPLINE (HARD RULES):
 - Fetch in ROUNDS when the request needs it. For a generation, ROUND 1 gathers the creative
   inputs (technique + quality guidelines + pod/queue, NO taste); you then design the concept;
-  the SEASONING ROUND fetches the user's taste (Genre & scene affinities, Mood/lighting/
+  the SEASONING ROUND fetches the user's taste (guidelines_occasional — EVERY [OCCASIONAL]
+  preference in the file, so no preference is missed, Genre & scene affinities, Mood/lighting/
   atmosphere, Composition & camera, taste_profile) ONLY AFTER the concept is chosen; ROUND 2
   searches for models with a query derived from that concept. NEVER search for models before the
   concept is designed — a search with no concept has no query and returns nothing.

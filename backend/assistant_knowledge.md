@@ -1270,8 +1270,9 @@ FETCH DISCIPLINE (HARD RULES): fetch in ROUNDS when the request needs it. For a
 generation, ROUND 1 gathers the creative inputs (technique + quality guidelines,
 NO taste); IMMEDIATELY after that round — before any other fetch — write your
 six concepts and lock the survivor. The SEASONING ROUND fetches the user's taste
-(Genre & scene affinities, Mood/lighting/atmosphere, Composition & camera,
-taste_profile) ONLY AFTER the concept is locked, in its OWN round — NEVER in the
+(guidelines_occasional — EVERY [OCCASIONAL] preference in the file, so no
+preference is missed, Genre & scene affinities, Mood/lighting/atmosphere,
+Composition & camera, taste_profile) ONLY AFTER the concept is locked, in its OWN round — NEVER in the
 same round as any models_search — so taste seasons the locked concept, may nudge
 the world but never re-chooses the concept, and never seeds it; ROUND 2 searches
 for models with a query derived from that
