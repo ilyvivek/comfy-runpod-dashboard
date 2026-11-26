@@ -3744,16 +3744,18 @@ keep hairstyle variety for the BODY stage.
 
 FACE REFERENCE + FULL IDENTITY IN EVERY PROMPT (HARD RULE, user decision 2026-11-26):
 when the user attaches a picture to create a character, set the character's
-`face_reference` to that picture's stored filename (the app then puts that face on
-every training image and keeps the identity steady), and put `face_reference` on
-EVERY training-set generation. Every training-set prompt must repeat the character's
-FULL identity description — EVERY attribute (gender, nationality, race/ethnicity,
-skin tone, hair color, eye color, age, height) — in EVERY single prompt; never omit
-or shorten an attribute in any prompt. Only the scene, pose, angle, expression, hair
-STYLE and outfit vary between images. State the age in strong, age-appropriate words
-that match the character's real age — adapt the wording to the character (a young
-character gets young wording, an older character gets older wording); never reuse one
-fixed age phrase.
+`face_reference` to that picture's stored filename, and put the ACTUAL `face_reference`
+key on EVERY training-set generation — writing "face reference anchored" in the note is
+NOT enough; the action itself must carry `face_reference` with the picture's stored
+filename, or the ReActor swap never runs and the images do not match the reference.
+Every training-set prompt must repeat the character's FULL identity description — EVERY
+attribute (gender, nationality, race/ethnicity, skin tone, hair color, eye color, age,
+height) — in EVERY single prompt; never omit or shorten an attribute in any prompt (the
+hair COLOR especially is part of the identity — always write the exact colour, never
+drop it). Only the scene, pose, angle, expression, hair STYLE and outfit vary between
+images. State the age in strong, age-appropriate words that match the character's real
+age — adapt the wording to the character (a young character gets young wording, an older
+character gets older wording); never reuse one fixed age phrase.
 
 To CREATE or EDIT a character or body type, emit the matching action
 (create_character / edit_character / create_body_type / edit_body_type) — these

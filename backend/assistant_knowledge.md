@@ -4118,13 +4118,15 @@ THE WORKFLOW (one conversation with the user):
    across every image. EVERY prompt must repeat the character's FULL identity
    description — EVERY attribute (gender, nationality, race/ethnicity, skin tone,
    hair color, eye color, age, height) — in EVERY single prompt; never omit or
-   shorten an attribute in any prompt. Only the scene, pose, angle, expression, hair
+   shorten an attribute in any prompt (the hair COLOR is part of the identity —
+   always write the exact colour). Only the scene, pose, angle, expression, hair
    STYLE and outfit vary. Set the character's `face_reference` to the attached
-   reference picture's stored filename, and put `face_reference` on EVERY
-   training-set generation, so the same face is anchored into every image. State the
-   age in strong, age-appropriate words that match the character's real age — adapt
-   the wording (a young character gets young wording, an older character gets older
-   wording); never reuse one fixed age phrase. Aim
+   reference picture's stored filename, and put the ACTUAL `face_reference` key on
+   EVERY training-set generation — the note is not enough; the action must carry the
+   key, or the ReActor swap never runs. State the age in strong, age-appropriate
+   words that match the character's real age — adapt the wording (a young character
+   gets young wording, an older character gets older wording); never reuse one fixed
+   age phrase. Aim
    to COVER THE WHOLE COVERAGE CHECKLIST below. Tag each entry with its role and its
    caption (see CAPTIONS).
 4. THE USER REVIEWS. The images appear in the generations panel as they always do.

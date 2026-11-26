@@ -3137,6 +3137,46 @@ def _character_face_reference(active_character_id: str, message: str) -> str:
     return ""
 
 
+def _plan_character_face_reference(plan: list) -> str:
+    """The stored face_reference of the character a PLAN targets (fix 2026-11-26).
+
+    A character's face_reference was resolved only from the ACTIVE character or a name
+    in the goal. A LoRA/training run whose target was NOT the active character and
+    whose goal did not name it (seen live 2026-11-26: target "Elin", goal "Done")
+    carried NO face reference, so the ReActor swap never ran and the training images
+    did not match the reference. Scan the plan's steps for a targeted character and
+    return its stored face_reference ("" when none applies).
+    """
+    wanted: list[str] = []
+    for step in (plan or []):
+        act = step.get("action") if isinstance(step, dict) else None
+        if not isinstance(act, dict):
+            continue
+        for cand in (act.get("target"), act.get("character")):
+            if isinstance(cand, dict):
+                cid = str(cand.get("id") or cand.get("character_id") or cand.get("name") or "").strip()
+            elif isinstance(cand, str):
+                cid = cand.strip()
+            else:
+                cid = ""
+            if cid:
+                wanted.append(cid)
+    if not wanted:
+        return ""
+    try:
+        from backend.characters import list_characters
+        chars = list_characters()
+    except Exception:
+        return ""
+    low = " ".join(wanted).lower()
+    for c in chars:
+        cid = str(c.get("id") or "").strip()
+        name = str(c.get("name") or "").strip()
+        if ((cid and cid.lower() in low) or (name and name.lower() in low)) and str(c.get("face_reference") or "").strip():
+            return str(c["face_reference"]).strip()
+    return ""
+
+
 def _with_character_refs(message: str) -> str:
     """CHARACTER / BODY-TYPE NAME RESOLUTION (user request 2026-09-27, Mods_to_make.md
     line 11): the user can name a saved character or body type in chat (e.g.
@@ -3781,6 +3821,13 @@ async def agent_start(req: AgentRunStartRequest) -> dict[str, Any]:
     _face_reference = str(req.face_reference or "").strip()
     if not _face_reference:
         _face_reference = _character_face_reference(req.active_character, req.goal)
+        if not _face_reference:
+            # PLAN-TARGET FALLBACK (fix 2026-11-26): the run may TARGET a character that
+            # is not the active one and is not named in the goal (seen live: a training
+            # run targeted "Elin" while the goal was just "Done") — then no face
+            # reference reached the run, the ReActor swap never ran, and the images did
+            # not match the reference. Use the targeted character's stored face_reference.
+            _face_reference = _plan_character_face_reference(req.plan)
         if _face_reference:
             logger.info(
                 "[Server] Agent run: applying character face reference '%s' (no explicit face chip set).",
