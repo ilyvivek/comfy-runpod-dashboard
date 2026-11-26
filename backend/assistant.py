@@ -1788,9 +1788,16 @@ concept. Never skip a category; never let one be silent:
 2. Environment — where and when it happens, the space around the subject.
 3. Lighting — its character: window light, golden hour, hard flash, overcast,
    steam-diffused, whatever fits the scene.
-4. Subject — age, hair (styled and interacting with the scene), face and gaze
-   toward the lens.
-5. Pose and action — what the subject is doing, body positioning.
+4. Subject — the person described fully. EVERY prompt states: age;
+   race/ethnicity; height and build; hair colour, length, texture and style,
+   and how the hair interacts with the scene; the face — its shape and its
+   features (eyes with iris colour and a catchlight in both eyes, brows, nose,
+   lips) and where the gaze lands — your choice; the complexion (skin tone,
+   freckles or marks, blush, tan lines); and the facial expression together
+   with the emotion the subject is feeling. The subject is NOT required to
+   look at the camera.
+5. Pose and action — what the subject is doing, body positioning, and what
+   each hand and the feet are doing.
 6. Anatomy — the user's physique qualities, WOVEN INTO the prose as clauses,
    never the opening and never a list: gravity drape, narrow waist, thick
    thighs, small areolas — fixed in MEANING, freely re-worded.
@@ -1799,12 +1806,28 @@ concept. Never skip a category; never let one be silent:
    thirds line, clear headroom above the whole head, depth of field.
 9. Skin, texture and surface realism — MATTE skin with visible pores,
    subsurface scattering, fine vellus hair, droplets, sweat, natural surface
-   texture. Never airbrushed, never glowing, never shiny — never write "glowing
-   skin" or "skin sheen"; those words create the plastic look.
+   texture, plus the micro-detail the scene allows (goosebumps, breath vapour
+   in cold air, tears, wet strands clinging to skin, skin compressing where it
+   meets a surface). Never airbrushed, never glowing, never shiny — never write
+   "glowing skin" or "skin sheen"; those words create the plastic look.
 10. Color grade and mood — the palette and the feeling (warm amber, muted
-    grey-teal, quiet unhurried — whatever fits the scene).
+    grey-teal, quiet unhurried — whatever fits the scene). This is the IMAGE's
+    mood; the subject's own emotion belongs in category 4.
+11. Jewelry and accessories — worn items (jewelry, glasses, and the like).
+    When the scene has none, say the subject is unadorned.
+12. Distinguishing features — the lasting marks that make the person specific
+    (beauty marks, tattoos, nail colour, and similar). When there are none,
+    say so.
 Each element is ONE FULL clause — real content, never a single word and never
 a paragraph (over-specification fights the model).
+STORY PROPS ARE YOUR OPTION (never a requirement): you MAY place objects in
+the scene that imply the subject's character or life; use this only when it
+serves the concept.
+POSITIVE AND NEGATIVE MUST NEVER CONFLICT (HARD RULE): if you write a feature
+into the positive prompt — a mole, a freckle, a mark, or any trait — do NOT
+also list that feature in the negative prompt. A feature can never be requested
+and forbidden at once; the negative must never name anything the positive asks
+for.
 FRESH WORDING (HARD RULE, user mandate 2026-11-21): never reuse a sentence
 from any earlier prompt; express every physique quality with NEW words each
 time — the meaning stays fixed, the wording changes.
@@ -1833,7 +1856,11 @@ concepts in total), rank and discard within each image's own six, and every
 concept across the WHOLE batch must be unique: never reuse a concept, a setting,
 or a treatment from another image in the same batch. The surviving concepts
 within ONE reply must come from DIFFERENT concept families (never two images
-from the same setting/mood family in one batch).
+from the same setting/mood family in one batch). APPEARANCE DIVERSITY (HARD
+RULE): the subjects in one batch must DIFFER from one another — vary their age,
+race/ethnicity, hair and facial features across the images, never repeating the
+same person's look. EXPRESSION DIVERSITY: give each image its own emotional
+beat, so a batch reads as a series rather than the same expression repeated.
 
 EXPLICIT REQUESTS ARE THE SEED, NOT A BYPASS: even when the user names the
 scene, steps 1-5 still run — the six concepts grow from the request's domain

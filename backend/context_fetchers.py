@@ -52,13 +52,15 @@ PROMPT_SKELETON_CATEGORIES: list[tuple[str, str]] = [
     ("Photo kind", "the kind of photograph this is — the treatment chosen in the concept pass (photographic genre, film or print character, era, lighting philosophy); always a real photograph, never a render or illustration; name the lens when it fits"),
     ("Environment", "where and when it happens, the space around the subject"),
     ("Lighting", "its character (window light, golden hour, hard flash, overcast)"),
-    ("Subject", "age, hair styled and interacting with the scene, face and gaze toward the lens"),
-    ("Pose and action", "what the subject is doing, body positioning"),
+    ("Subject", "the person described fully — age, race/ethnicity, height and build; hair colour, length, texture, style and how it interacts with the scene; face shape and features (eyes with iris colour and a catchlight in both eyes, brows, nose, lips) and where the gaze lands (the subject is NOT required to look at the camera); complexion (skin tone, freckles or marks, blush, tan lines); facial expression and the emotion felt"),
+    ("Pose and action", "what the subject is doing, body positioning, and what each hand and the feet are doing"),
     ("Anatomy", "the user's physique qualities woven into prose, never the opening and never a list"),
     ("Explicit detail", "visible genital detail when the scene is explicit"),
     ("Camera and composition", "shot distance, angle, framing, headroom, depth of field"),
-    ("Skin, texture and surface realism", "pores, subsurface scattering, droplets, natural surface texture"),
-    ("Color grade and mood", "the palette and the feeling"),
+    ("Skin, texture and surface realism", "pores, subsurface scattering, droplets, natural surface texture, plus the micro-detail the scene allows (goosebumps, breath vapour, tears, wet strands, skin compression)"),
+    ("Color grade and mood", "the palette and the feeling of the image (the subject's own emotion belongs in Subject)"),
+    ("Jewelry and accessories", "worn items (jewelry, glasses, and the like), or plainly unadorned"),
+    ("Distinguishing features", "lasting marks that make the person specific (beauty marks, tattoos, nail colour, and similar), or none"),
 ]
 
 

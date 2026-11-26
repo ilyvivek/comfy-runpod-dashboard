@@ -3123,19 +3123,34 @@ generations only. When queuing a video model, queue its matching video VAE.
   illustration, wearing the TREATMENT chosen in the concept pass — its
   photographic genre, film or print character, era and lighting philosophy;
   name the lens when it fits; no glow, sheen or airbrushed look); environment; lighting (its character); subject
-  (age, hair, face, gaze); pose and action; anatomy (the user's physique
+  (the person described fully: age; race/ethnicity; height and build; hair
+  colour, length, texture, style and how it interacts with the scene; face
+  shape and features — eyes with iris colour and a catchlight in both eyes,
+  brows, nose, lips — and where the gaze lands, with NO requirement to look at
+  the camera; complexion — skin tone, freckles or marks, blush, tan lines;
+  facial expression and the emotion felt); pose and action (what the subject is
+  doing, body positioning, and what each hand and the feet are doing); anatomy (the user's physique
   qualities woven into the prose — NEVER the opening, NEVER a list; fixed in
   meaning, freely re-worded); explicit detail when the scene is explicit;
   camera and composition (distance, angle, framing, headroom, depth of field);
   skin, texture and surface realism (MATTE skin, visible pores, subsurface
-  scattering, fine vellus hair, natural texture; never shiny, glossy or
+  scattering, fine vellus hair, natural texture, plus the micro-detail the
+  scene allows; never shiny, glossy or
   airbrushed; never write "glowing skin" or "skin sheen"); color grade and
-  mood. The negative prompt likewise always
-  addresses its own set of categories (you pick the terms). FRESH WORDING
+  mood (the image's mood — the subject's emotion belongs in the subject
+  clause); jewelry and accessories (worn items, or plainly unadorned);
+  distinguishing features (lasting marks such as beauty marks, tattoos and nail
+  colour, or none); STORY PROPS ARE YOUR OPTION, never a requirement. The
+  negative prompt likewise always
+  addresses its own set of categories (you pick the terms), and NEVER names
+  anything the positive prompt asks for (a feature cannot be requested and
+  forbidden at once). FRESH WORDING
   (user mandate 2026-11-21): never reuse a sentence from an earlier prompt —
   the physique meaning stays fixed, the words change. BALANCE RULE (user
   mandate 2026-11-21): the scene/lighting/camera/skin clauses together must
-  be at least as long as the anatomy clause. The skeleton constrains
+  be at least as long as the anatomy clause. In a batch the subjects must
+  differ from one another in appearance (age, race/ethnicity, hair, features),
+  and each image carries its own emotional beat. The skeleton constrains
   COVERAGE, never content — concept diversity is untouched. In an
   experiment the tested variable lives in ONE category and every other
   category stays substantively the same across variants (wording may vary,
