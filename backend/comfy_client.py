@@ -28,7 +28,7 @@ from backend.video_stitch import segment_index, stitch_segments
 logger = logging.getLogger("ComfyClient")
 
 # Model types ComfyUI CANNOT list through /object_info (fix 2026-11-25, seen
-# live): the face-swap files (inswapper_128.onnx, buffalo_l.zip) are read by the
+# live): the face-swap files (reswapper_256.onnx, buffalo_l.zip) are read by the
 # ReActor node from models/insightface/, which is NOT a ComfyUI model folder, so
 # list_models_by_type() can NEVER see them. The model-visibility gate must SKIP
 # these types — the boot/launch download (and the completed live download) is the

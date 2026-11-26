@@ -2225,7 +2225,7 @@ def build_workflow_from_models(
                     "source_image": [_load_id, 0],
                     "swap_model": SWAP_MODEL_NAME,
                     "facedetection": "retinaface_resnet50",
-                    # FACE RESTORE (user request 2026-11-26): inswapper_128 pastes a
+                    # FACE RESTORE (user request 2026-11-26): the swap pastes the face
                     # 128px face back, which is soft at 2048-wide output. CodeFormer
                     # sharpens it while keeping skin texture (GFPGAN over-smoothed and
                     # erased the freckles); `codeformer_weight` trades restoration for

@@ -3771,6 +3771,18 @@ confidence number or percentage. One line per image, exactly:
 Then ONE short block: the coverage still MISSING (checklist gaps) and the NEXT batch you
 will generate. Nothing else — no restating the prompt, no design commentary.
 
+ATTRACTIVENESS IN THE PROMPTS (user decision 2026-11-26): keep the FRAMING and LIGHTING
+as they are, but make the FACE read attractive. Two things: (1) add a short, generic
+beauty clause to every character prompt (words like beautiful, photogenic, striking
+features); and (2) store a short, generic BEAUTY note on the character in its `notes`
+field describing what you actually SEE in the reference picture, so HER own appeal
+carries over. NEVER change an identity attribute to do this.
+
+STARTING THE TRAINING (HARD RULE, user decision 2026-11-26): emit train_lora as a SINGLE
+action — NO app-plan is needed (a training runs on its OWN pod), and there is NO approval
+card (the LoRA-creation conversation IS the consent). Just emit the train_lora action with
+the kept photos, their captions, the trigger word, the target and the base model.
+
 To CREATE or EDIT a character or body type, emit the matching action
 (create_character / edit_character / create_body_type / edit_body_type) — these
 are approval-required (permanent changes). Propose a targeted change when editing

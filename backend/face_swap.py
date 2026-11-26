@@ -8,7 +8,7 @@ external identifiers):
 - Node pack: https://github.com/Gourieff/ComfyUI-ReActor (GitHub API HTTP 200,
   1372 stars, default branch "main"). Its main node class_type is
   "ReActorFaceSwap" (read from the repo's nodes.py NODE_CLASS_MAPPINGS).
-- inswapper_128.onnx: https://huggingface.co/datasets/Gourieff/ReActor/resolve/main/models/inswapper_128.onnx
+- reswapper_256.onnx: https://huggingface.co/datasets/Gourieff/ReActor/resolve/main/models/inswapper_128.onnx
   (HEAD HTTP 200, 554,253,681 bytes ~ 529 MB) -> ComfyUI/models/insightface/
 - buffalo_l.zip (the insightface face-DETECTION models): https://huggingface.co/datasets/Gourieff/ReActor/resolve/main/models/buffalo_l.zip
   (HEAD HTTP 200, 288,621,354 bytes ~ 275 MB) -> unzipped into
@@ -39,12 +39,17 @@ REACTOR_PACK_URL = "https://github.com/Gourieff/ComfyUI-ReActor"
 REACTOR_PACK_NAME = "ComfyUI-ReActor"
 
 FACE_SWAP_CLASS = "ReActorFaceSwap"
-SWAP_MODEL_NAME = "inswapper_128.onnx"
+# reswapper_256 (user decision 2026-11-26): the 256-px swap model — DOUBLE the
+# resolution of inswapper_128, so the pasted face carries far more detail. The
+# inswapper_128 swap was the detail ceiling (the restore could only sharpen it).
+# Same folder as before (models/insightface/). Verified live on the ReActor HF
+# dataset: reswapper_256.onnx, 554,298,280 bytes.
+SWAP_MODEL_NAME = "reswapper_256.onnx"
 
 INSWAPPER_URL = (
-    "https://huggingface.co/datasets/Gourieff/ReActor/resolve/main/models/inswapper_128.onnx"
+    "https://huggingface.co/datasets/Gourieff/ReActor/resolve/main/models/reswapper_256.onnx"
 )
-INSWAPPER_SIZE_MB = 554253681 / (1024.0 * 1024.0)
+INSWAPPER_SIZE_MB = 554298280 / (1024.0 * 1024.0)
 
 BUFFALO_URL = (
     "https://huggingface.co/datasets/Gourieff/ReActor/resolve/main/models/buffalo_l.zip"
@@ -65,14 +70,14 @@ FACE_MODEL_TYPE = "insightface"
 FACE_SWAP_EXTRA_PIP = ["onnxruntime-gpu"]
 FACE_SWAP_EXTRA_PIP_FALLBACK = ["onnxruntime"]
 
-# ---- Face restore (fixes the soft 128px swap, user request 2026-11-26) ----
-# ReActor's swap is inswapper_128 — a 128x128 face pasted back and upscaled, so a
-# swapped face is SOFT at the app's 2048-wide outputs. ReActor runs a face-restore
-# model over the swapped face to sharpen it; with "none" the face stays soft. We use
-# CodeFormer, NOT GFPGAN: GFPGAN over-smooths the skin (it erased the freckles and
-# pores the user wants — seen live 2026-11-26). CodeFormer keeps far more skin
-# texture at a moderate `codeformer_weight`. The file must be on the pod, so the
-# bootstrap downloads it to models/facerestore_models/ (the folder ReActor reads).
+# ---- Face restore (fixes the soft swap, user request 2026-11-26) ----
+# ReActor's swap pastes the source face back at its model resolution, so a swapped
+# face is SOFT at the app's 2048-wide outputs. ReActor runs a face-restore model over
+# the swapped face to sharpen it; with "none" the face stays soft. We use CodeFormer,
+# NOT GFPGAN: GFPGAN over-smooths the skin (it erased the freckles and pores the user
+# wants — seen live 2026-11-26). CodeFormer keeps far more skin texture at a moderate
+# `codeformer_weight`. The file must be on the pod, so the bootstrap downloads it to
+# models/facerestore_models/ (the folder ReActor reads).
 RESTORE_MODEL_NAME = "codeformer-v0.1.0.pth"
 RESTORE_MODEL_URL = (
     "https://huggingface.co/datasets/Gourieff/ReActor/resolve/main/models/facerestore_models/codeformer-v0.1.0.pth"

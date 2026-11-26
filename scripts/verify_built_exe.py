@@ -1349,7 +1349,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
     "backend.face_swap": [
         # 2026-10-02 (Stage 2): ReActor face swap — verified identifiers.
         ("face-swap node class (2026-10-02)", "ReActorFaceSwap", "string"),
-        ("face-swap model file (2026-10-02)", "inswapper_128.onnx", "string"),
+        ("face-swap model file (2026-10-02)", "reswapper_256.onnx", "string"),
     ],
     "backend.face_identity": [
         # 2026-10-02 (user request "images with other people" / "my own body"):

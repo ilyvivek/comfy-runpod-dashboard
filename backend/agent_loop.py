@@ -1863,6 +1863,31 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # LORA TRAINING-SET MARKER (user decision 2026-11-26): every image this
         # action queues is tagged so the gallery's "LoRA Training" tab can show it.
         _tset_group = group or "training"
+        # ORIGINAL REFERENCE IN THE SET (user decision 2026-11-26): when the set is
+        # built from a specific reference picture, the ORIGINAL (non-cropped) picture is
+        # the most detailed, most real image of the person — always copy it into the set
+        # (tagged with the group) so it can be trained on too. The CROP is swap-only and
+        # is never added.
+        _ref_name = str(action.get("reference_image") or action.get("face_reference") or "").strip()
+        if _ref_name:
+            try:
+                import shutil as _shutil
+                import time as _time
+                from pathlib import Path as _Path
+                from backend.reference_images import resolve_reference_path as _rrp
+                from backend.data_paths import data_dir as _dd
+                from backend.image_metadata import write_training_set_metadata as _wts
+                _src = _rrp(_ref_name)
+                if _src and _src.is_file():
+                    _day = _Path(_dd()) / "outputs" / _time.strftime("%Y-%m-%d")
+                    _day.mkdir(parents=True, exist_ok=True)
+                    _dst = _day / f"{_time.strftime('%H%M%S')}_{_src.name}"
+                    if not _dst.exists():
+                        _shutil.copyfile(_src, _dst)
+                    _wts(_dst, _tset_group)
+                    logger.info("[AgentLoop] generate_training_set: added the ORIGINAL reference '%s' to the training set as '%s'.", _ref_name, _dst.name)
+            except Exception as _ref_exc:
+                logger.warning("[AgentLoop] generate_training_set: could not add the original reference to the set (%s).", _ref_exc)
         base_seed = action.get("base_seed")
         added = 0
         for i, entry in enumerate(entries):

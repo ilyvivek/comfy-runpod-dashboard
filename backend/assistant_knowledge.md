@@ -3979,7 +3979,7 @@ The ways a picture can be used (all verified live 2026-10-02):
    image. It is a post-process that works with ANY model, so it is the quick
    way to put a specific face into a new scene. The app builds
    LoadImage -> ReActorFaceSwap -> SaveImage. The pod needs the ReActor node
-   pack + the inswapper_128 + buffalo_l model files (the app adds them
+   pack + the reswapper_256 + buffalo_l model files (the app adds them
    automatically).
 3. MATCH THIS POSE (Krea-2 pose ControlNet) — the generation follows the
    picture's body pose. It needs a Krea-2 diffusion model and two extra node
@@ -4140,6 +4140,13 @@ THE WORKFLOW (one conversation with the user):
    an invented confidence number or percentage: one line per image, exactly
    "image N — KEEP or DROP — the one reason — the coverage it fills or the killer it
    hits", then ONE short block naming the coverage still MISSING and the NEXT batch.
+   ATTRACTIVENESS (user decision 2026-11-26): keep the framing and lighting, but make
+   the FACE read attractive — add a short generic beauty clause to every character
+   prompt, and store a short generic BEAUTY note on the character in its `notes` field
+   describing what you actually SEE in the reference picture. Never change an identity
+   attribute to do this. STARTING THE TRAINING: emit train_lora as a SINGLE action — no
+   app-plan (a training runs on its own pod) and no approval card (the conversation IS
+   the consent).
 6. FILL THE GAPS. If the set is short, generate MORE (never cap how many rounds),
    then repeat 4-5. Do NOT proceed until the set is genuinely sufficient.
 7. TRAIN. Emit the train_lora action with the kept photos (stored filenames), their
