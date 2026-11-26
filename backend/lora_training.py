@@ -305,6 +305,9 @@ def build_training_bootstrap() -> str:
         'python3 /tmp/pod_status.py stage "Installing the LoRA trainer (ai-toolkit)" 2>/dev/null || true',
         "if [ ! -d /ai-toolkit ]; then timeout 300 git clone --depth 1 https://github.com/ostris/ai-toolkit /ai-toolkit || echo '[bootstrap] WARNING: ai-toolkit clone FAILED'; fi",
         "if [ -d /ai-toolkit ]; then cd /ai-toolkit && timeout 900 pip install -q -r requirements.txt || echo '[bootstrap] WARNING: ai-toolkit pip FAILED (training will report the error)'; fi",
+        # DIAGNOSTIC (fix 2026-11-26): record whether the trainer entrypoint
+        # exists, so a failed clone is visible in the bootstrap log.
+        'if [ -f /ai-toolkit/run.py ]; then echo "[bootstrap] ai-toolkit run.py present"; else echo "[bootstrap] WARNING: /ai-toolkit/run.py is MISSING — the clone failed"; fi',
         'echo "[bootstrap] TIMING: trainer ready at $(( $(date +%s) - BOOT_T0 )) s"',
         # ---- ComfyUI dependency repair (fix 2026-11-26, revised after a live
         # failure). Current ComfyUI imports `av.video.reformatter.ColorPrimaries`
@@ -583,6 +586,14 @@ async def _drive_training(run_id: str, photos: list[str], name: str, trigger: st
                 logger.info("[LoRATrain] Run %s: %s", run_id, new_line)
             _update_run(run_id, **fields)
             if st.get("done"):
+                # TRAINER EXIT (diagnostic fix 2026-11-26): a fast trainer failure
+                # used to be invisible — only the LAST log line was logged, so a
+                # real error (bad config, missing dep, gated model) never reached
+                # the dashboard log. Log the last lines of the trainer log so the
+                # reason is readable from the log alone.
+                _lines = [ln for ln in tail.strip().splitlines() if ln.strip()][-18:]
+                if _lines:
+                    logger.info("[LoRATrain] Run %s trainer exited — last %d log line(s):\n%s", run_id, len(_lines), "\n".join(_lines))
                 break
 
         # 5) DOWNLOAD the finished LoRA through ComfyUI's /view.
@@ -636,6 +647,15 @@ async def _drive_training(run_id: str, photos: list[str], name: str, trigger: st
             logger.info("[LoRATrain] Run %s ended while not active (cancelled/finished) — not marking it failed.", run_id)
             return
         logger.error("[LoRATrain] Run %s FAILED: %s", run_id, exc)
+        # Surface the trainer log so the failure is diagnosable from the log alone.
+        try:
+            with _runs_lock:
+                _t = (_runs.get(run_id) or {}).get("log_tail") or ""
+            _lines = [ln for ln in _t.strip().splitlines() if ln.strip()][-18:]
+            if _lines:
+                logger.info("[LoRATrain] Run %s log tail on failure:\n%s", run_id, "\n".join(_lines))
+        except Exception:
+            pass
         _set_run(run_id, "failed", error=str(exc), finished_ts=time.time(), boot_stage=f"Failed: {exc}")
         try:
             await manager.terminate_pod(reason="training failed")
