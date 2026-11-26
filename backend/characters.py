@@ -267,9 +267,16 @@ def create_character(payload: dict[str, Any]) -> dict[str, Any]:
     # height (no physique/build).
     attrs = payload.get("attributes")
     attrs = dict(attrs) if isinstance(attrs, dict) else {}
+    # The AI sometimes writes the human LABEL "race/ethnicity" as the key instead of
+    # the stored key "race" (seen live 2026-11-26: the form then showed race blank).
+    # Accept either spelling, inside the attributes object or beside it.
+    if not attrs.get("race") and attrs.get("race/ethnicity"):
+        attrs["race"] = attrs.pop("race/ethnicity")
     for _k in ("nationality", "race", "skin_tone", "hair_color", "eye_color", "age", "height"):
         if not attrs.get(_k) and payload.get(_k) not in (None, ""):
             attrs[_k] = payload[_k]
+    if not attrs.get("race") and payload.get("race/ethnicity") not in (None, ""):
+        attrs["race"] = payload["race/ethnicity"]
     record: dict[str, Any] = {
         "id": cid,
         "name": name,

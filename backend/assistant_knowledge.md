@@ -3909,7 +3909,7 @@ The "changes" key belongs to the EDIT actions ONLY — never put it on a create.
 Never scatter the definition fields at the top level of the action. Inside
 "character", name, gender, base_family, base_model and trigger_word sit directly
 under the "character" key, and the identity fields sit INSIDE an "attributes"
-object: nationality, race/ethnicity, skin_tone, hair_color, eye_color, age,
+object: nationality, race, skin_tone, hair_color, eye_color, age,
 height. Never write those identity fields beside "attributes" — a character saved
 with an empty "attributes" object shows the user a blank card.
 
@@ -4108,9 +4108,8 @@ THE WORKFLOW (one conversation with the user):
    attribute before generating anything: name, gender, nationality, race, skin
    tone, hair color, eye color, age (adult), and height; plus any must-keep marks
    (tattoos, piercings, beauty marks — anything present in EVERY image becomes part
-   of the trigger), and the NSFW specifics the LoRA must reproduce. For a body type,
-   collect the eight physique attributes. Ask ONCE, up front — the same answers
-   drive the record AND every training image.
+   of the trigger). For a body type, collect the eight physique attributes. Ask ONCE,
+   up front — the same answers drive the record AND every training image.
 3. GENERATE THE TRAINING IMAGES WITH COVERAGE. Use the SAME model you would use
    for a normal generation, and build the set with the generate_training_set action
    (one shared skeleton + a list of coverage entries) so the models/params are

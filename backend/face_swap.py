@@ -53,6 +53,16 @@ BUFFALO_SIZE_MB = 288621354 / (1024.0 * 1024.0)
 # model to models/<type>/<filename>, so type == folder name).
 FACE_MODEL_TYPE = "insightface"
 
+# ---- Runtime pip deps the pack's OWN requirements.txt forgets (verified 2026-11-26) ----
+# ReActor's requirements.txt lists albumentations, onnx, opencv-python, numpy,
+# segment_anything, ultralytics and colour-science — but NOT onnxruntime, which its
+# nodes.py imports at line 10 (its vendored reactor_core needs no insightface). With
+# no onnxruntime the pack fails to import, ReActorFaceSwap never registers, and every
+# face-swap job 409s ("ComfyUI is missing ReActorFaceSwap") — seen live 2026-11-26.
+# The pod bootstrap installs these explicitly AFTER the pack's own requirements.
+FACE_SWAP_EXTRA_PIP = ["onnxruntime-gpu"]
+FACE_SWAP_EXTRA_PIP_FALLBACK = ["onnxruntime"]
+
 
 def face_swap_models() -> list[dict[str, str]]:
     """The two face-swap model files as launch/job model entries.

@@ -24,6 +24,11 @@ import httpx
 from backend.config import CIVITAI_API_KEY, HF_TOKEN, RUNPOD_API_KEY
 from backend.civitai import is_civitai_url, resolve_final_download_url
 from backend.agent_loop import _sanitize as _sanitize_payload  # session 67: defense-in-depth for httpx json=
+from backend.face_swap import (
+    REACTOR_PACK_URL,
+    FACE_SWAP_EXTRA_PIP,
+    FACE_SWAP_EXTRA_PIP_FALLBACK,
+)
 
 
 # IN-FLIGHT LIVE-DOWNLOAD DEDUPE (fix 2026-10-01, seen live 18:58 run pod
@@ -1369,6 +1374,19 @@ class RunPodManager:
                 f'|| echo "[bootstrap] WARNING: pip install FAILED for {name} — the node may not load"\n'
                 f"fi"
             )
+            # REACTOR RUNTIME DEP (fix 2026-11-26, verified live): the ReActor pack's
+            # OWN requirements.txt OMITS onnxruntime, which its nodes.py imports at
+            # line 10 — so the pack fails to import and ReActorFaceSwap never registers,
+            # making every face-swap job 409. Its vendored reactor_core needs no
+            # insightface. Install the GPU build (the pod has CUDA); fall back to the
+            # CPU build so the import at least succeeds.
+            if node_url.rstrip("/").removesuffix(".git") == REACTOR_PACK_URL.rstrip("/").removesuffix(".git"):
+                lines.append(
+                    'echo "[bootstrap] Installing the ReActor runtime dependency (onnxruntime)..."\n'
+                    f'timeout 600 pip install -q {" ".join(FACE_SWAP_EXTRA_PIP)} '
+                    f'|| timeout 600 pip install -q {" ".join(FACE_SWAP_EXTRA_PIP_FALLBACK)} '
+                    '|| echo "[bootstrap] WARNING: onnxruntime install FAILED for ReActor — the face-swap node will not load"'
+                )
 
         lines += [
             "",

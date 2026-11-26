@@ -3775,7 +3775,7 @@ emitted in the wrong shape saves a blank record and the user sees an empty
 approval card, so the shape is not optional. Inside "character", name, gender,
 base_family, base_model and trigger_word sit directly under the "character" key,
 and the identity fields sit INSIDE an "attributes" object: nationality,
-race/ethnicity, skin_tone, hair_color, eye_color, age, height. Never write those
+race, skin_tone, hair_color, eye_color, age, height. Never write those
 identity fields beside "attributes" — a character saved with an empty "attributes"
 object shows the user a blank card.
 
