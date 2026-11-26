@@ -36,6 +36,7 @@ import json
 import logging
 import math
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -2424,6 +2425,13 @@ def update_model_url(filename: str, new_url: str) -> dict[str, Any]:
     return {"ok": True, "filename": filename, "url": new_url}
 
 
+# CONCURRENT-WRITE LOCK (blind-spot fix 2026-11-26): with several training pods
+# finishing at once, two register_trained_lora calls could both load the library,
+# each add its own entry, and the second save would clobber the first. Serialize
+# the load-modify-save.
+_library_write_lock = threading.Lock()
+
+
 def register_trained_lora(filename: str, url: str, purpose: str = "") -> dict[str, Any]:
     """Record a LOCALLY-TRAINED LoRA (Stage 3, 2026-10-02) in the library.
 
@@ -2438,23 +2446,24 @@ def register_trained_lora(filename: str, url: str, purpose: str = "") -> dict[st
     url = str(url or "").strip()
     if not filename or not url.startswith(("http://", "https://")):
         return {"ok": False, "error": "A trained LoRA needs a filename and a real http(s) URL."}
-    data = load_library()
-    data.setdefault("models", {})
-    now = time.time()
-    entry = data["models"].get(filename) or {}
-    entry.update({
-        "filename": filename,
-        "type": "loras",
-        "url": url,
-        "url_status": "manual",
-        "directory": "",
-        "purpose": str(purpose or entry.get("purpose") or "").strip(),
-        "added_ts": entry.get("added_ts") or now,
-        "updated_ts": now,
-        "trained_locally": True,
-    })
-    data["models"][filename] = entry
-    save_library(data)
+    with _library_write_lock:
+        data = load_library()
+        data.setdefault("models", {})
+        now = time.time()
+        entry = data["models"].get(filename) or {}
+        entry.update({
+            "filename": filename,
+            "type": "loras",
+            "url": url,
+            "url_status": "manual",
+            "directory": "",
+            "purpose": str(purpose or entry.get("purpose") or "").strip(),
+            "added_ts": entry.get("added_ts") or now,
+            "updated_ts": now,
+            "trained_locally": True,
+        })
+        data["models"][filename] = entry
+        save_library(data)
     logger.info("[RecipeLib] Registered TRAINED LoRA '%s' (type=loras, url %.120s, purpose=%.80s).", filename, url, purpose)
     return {"ok": True, "filename": filename, "url": url}
 

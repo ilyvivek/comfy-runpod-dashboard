@@ -4674,17 +4674,54 @@ async def training_start(req: TrainingStartRequest) -> dict[str, Any]:
 
 @app.get("/api/training/status")
 async def training_status() -> dict[str, Any]:
-    """The training run's current status (the Train a Person window polls this)."""
+    """The LATEST training run's status (the Train a Person window polls this)."""
     from backend.lora_training import get_status
     return get_status()
 
 
+@app.get("/api/training/runs")
+async def training_runs() -> dict[str, Any]:
+    """EVERY training run — active first, newest first (the Characters-page panel).
+
+    MULTI-POD (2026-11-26): any number of training pods can run alongside the
+    single generation pod, so the UI lists them all here.
+    """
+    from backend.lora_training import get_runs
+    return {"runs": get_runs()}
+
+
 @app.post("/api/training/cancel")
-async def training_cancel() -> dict[str, Any]:
-    """The user's Cancel button: terminate the training pod, stop billing."""
+async def training_cancel(run_id: str = "") -> dict[str, Any]:
+    """Cancel ONE training run's pod (or EVERY active run when no run id is given).
+
+    USER-TRIGGERED ONLY — the AI can never cancel a training."""
     from backend.lora_training import cancel_training
-    logger.info("[Server] Training cancel requested by the user.")
-    return await cancel_training()
+    logger.info("[Server] Training cancel requested (run_id=%s).", run_id or "(all active)")
+    return await cancel_training(run_id)
+
+
+@app.post("/api/training/forget-finished")
+async def training_forget_finished() -> dict[str, Any]:
+    """Drop every FINISHED run from the list (the Characters-page 'Clear finished')."""
+    from backend.lora_training import forget_finished_runs
+    return {"ok": True, "cleared": forget_finished_runs()}
+
+
+class GalleryPhotoRequest(BaseModel):
+    """Browse Gallery: a generated gallery image to copy into the training photos."""
+    name: str = Field(description="A gallery output filename (e.g. 140500_abc.png)")
+
+
+@app.post("/api/training/gallery-photo")
+async def training_gallery_photo(req: GalleryPhotoRequest) -> dict[str, Any]:
+    """Browse Gallery: copy a generated gallery image into the reference store so
+    it can be used as a training photo. Returns the new stored filename."""
+    from backend.reference_images import save_reference_image
+    path = await asyncio.to_thread(_resolve_output_file, req.name)
+    data = await asyncio.to_thread(path.read_bytes)
+    stored = await asyncio.to_thread(save_reference_image, data, path.name)
+    logger.info("[Server] Browse Gallery: copied gallery image '%s' into the training photos as '%s'.", path.name, stored)
+    return {"ok": True, "filename": stored}
 
 
 @app.get("/api/models/library")

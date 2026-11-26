@@ -36,6 +36,14 @@ from backend.agent_loop import _sanitize as _sanitize_payload  # session 67: def
 _LIVE_DL_INFLIGHT: dict[str, float] = {}
 _LIVE_DL_INFLIGHT_WINDOW_S = 15.0
 
+# MULTI-POD SUPPORT (2026-11-26): EVERY pod id this app session has created —
+# the generation pod AND every training pod. The generation manager tracks its
+# own ids in self._all_pod_ids, but training pods live on their OWN
+# RunPodManager instances, so the stray-pod scanner and terminate_foreign_pod
+# must consult this SHARED set — otherwise the app's own training pods are
+# wrongly flagged as strays.
+_SESSION_POD_IDS: set[str] = set()
+
 
 class PodSoldOutError(RuntimeError):
     """Raised when the user's selected GPU is sold out and the app must ask the
@@ -443,8 +451,12 @@ def _vram_floor_for_set(
 class RunPodManager:
     """Singleton that owns the single ephemeral pod session."""
 
-    def __init__(self) -> None:
+    def __init__(self, training: bool = False) -> None:
         self.state = PodState()
+        # TRAINING MANAGER (2026-11-26): a per-training-pod instance. It never
+        # starts the idle watchdog (see create_pod) — a training run is a long,
+        # user-started session with no generation activity to reset the timer.
+        self._is_training_pod = bool(training)
         self._poll_task: Optional[asyncio.Task] = None
         self._watchdog_task: Optional[asyncio.Task] = None
         self._client = httpx.AsyncClient(timeout=30.0)
@@ -715,7 +727,7 @@ class RunPodManager:
                 "desired_status": desired,
                 "gpu": str(gpu_id or p.get("gpuTypeDisplayName") or p.get("gpuType") or "?"),
                 "cost_per_hr": p.get("cost") if isinstance(p.get("cost"), (int, float)) else p.get("costPerHr"),
-                "is_mine": bool(self.state.pod_id and str(p.get("id")) == self.state.pod_id),
+                "is_mine": str(p.get("id")) in _SESSION_POD_IDS,
             })
         running = [p for p in pods if p["desired_status"] == "RUNNING"]
         logger.info(
@@ -734,8 +746,8 @@ class RunPodManager:
         _delete_one_pod (DELETE /v1/pods/{id}, HTTP 204). Refuses to run on
         the CURRENT session pod — that has its own path with state cleanup.
         """
-        if self.state.pod_id and str(pod_id) == str(self.state.pod_id):
-            return {"ok": False, "error": "That is this session's own pod — use the main Terminate button."}
+        if str(pod_id) in _SESSION_POD_IDS:
+            return {"ok": False, "error": "That is this app session's own pod — terminate it from its own control (the main Terminate button or the training panel)."}
         ok = await self._delete_one_pod(pod_id)
         if ok:
             return {"ok": True}
@@ -2222,6 +2234,7 @@ class RunPodManager:
                 pod = resp.json()
                 self.state.pod_id = pod["id"]
                 self._all_pod_ids.add(pod["id"])
+                _SESSION_POD_IDS.add(pod["id"])
                 self.state.cost_per_hr = pod.get("cost") if isinstance(pod.get("cost"), (int, float)) else gpu.get("cost_per_hr", 0)
                 self.state.proxy_base_url = f"https://{pod['id']}-{COMFYUI_PORT}.proxy.runpod.net"
                 self.state.status = "starting"
@@ -2368,7 +2381,8 @@ class RunPodManager:
 
         # Start background poller + idle watchdog.
         self._poll_task = asyncio.create_task(self._poll_loop())
-        self._watchdog_task = asyncio.create_task(self._idle_watchdog())
+        if not self._is_training_pod:
+            self._watchdog_task = asyncio.create_task(self._idle_watchdog())
         # LIVE-DOWNLOAD WATCHER (fix 2026-09-01, seen live 08:20 run): polls
         # the pod's /downloads endpoint while the pod is up so a model added to
         # a running pod shows live progress and a stalled live download fires
@@ -2463,18 +2477,10 @@ class RunPodManager:
                         continue
                 except Exception:
                     pass  # queue module unavailable — fall through to the limit
-                # LORA TRAINING (Stage 3, 2026-10-02): never kill a pod that is
-                # actively TRAINING — a training run is a long paid session the
-                # USER deliberately started, and killing it mid-training would
-                # waste everything. The training driver terminates the pod
-                # itself when the run finishes (or fails), so $0-idle still holds.
-                try:
-                    from backend.lora_training import is_training_active
-                    if is_training_active():
-                        await asyncio.sleep(check_interval)
-                        continue
-                except Exception:
-                    pass  # training module unavailable — fall through to the limit
+                # MULTI-POD (2026-11-26): training pods are their OWN managers
+                # now, so the generation pod's idle limit is INDEPENDENT of any
+                # training — no training check belongs here (it would wrongly
+                # keep an idle GENERATION pod alive while a training runs).
                 logger.warning("[PodManager] IDLE LIMIT REACHED: no activity for %.1f minutes (limit %d minutes) — auto-terminating pod %s to stop billing.", idle_for / 60, IDLE_TERMINATE_MINUTES, self.state.pod_id)
                 await self.terminate_pod(reason="idle watchdog")
                 return
@@ -2505,6 +2511,7 @@ class RunPodManager:
                     resp = await client.delete(f"{REST_URL}/pods/{pod_id}", headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
                 if resp.status_code in (200, 202, 204):
                     logger.info("[PodManager] Pod %s terminated successfully (HTTP %d). Billing stopped for this pod.", pod_id, resp.status_code)
+                    _SESSION_POD_IDS.discard(pod_id)
                     return True
                 if resp.status_code in (404, 410):
                     logger.info(
@@ -2512,6 +2519,7 @@ class RunPodManager:
                         "so this counts as terminated — no manual check needed.",
                         pod_id, resp.status_code, resp.text[:200],
                     )
+                    _SESSION_POD_IDS.discard(pod_id)
                     return True
                 raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:300]}")
             except Exception as exc:

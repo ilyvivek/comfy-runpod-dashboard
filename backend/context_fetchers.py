@@ -821,6 +821,55 @@ async def _f_queue_state(query: str, seen: set[str]) -> FetcherResult:
     return "\n".join(lines), len(jobs), []
 
 
+async def _f_training_pods(query: str, seen: set[str]) -> FetcherResult:
+    """READ-ONLY: the LoRA training pods (running + recently finished).
+
+    The AI can SEE every training run and report its state, GPU, cost, progress
+    and last log line. It can NEVER start, cancel, or otherwise control a
+    training — ONLY the user can (user mandate 2026-11-26). The pod id and any
+    secret are NEVER included.
+    """
+    import time as _time
+    from backend.lora_training import get_runs
+    runs = get_runs()
+    if not runs:
+        return "TRAINING PODS: none — no LoRA training has been started this session.", 0, []
+    lines = [f"TRAINING PODS: {len(runs)} run(s). You can SEE these and report on them, but you can NEVER start, cancel or control a training — only the user can."]
+    for r in runs[:12]:
+        started = r.get("started_ts") or 0.0
+        ended = r.get("finished_ts") or (_time.time() if started else 0.0)
+        elapsed = ""
+        if started:
+            mins = max(0, int((ended - started) / 60))
+            elapsed = f"{mins // 60}h {mins % 60}m" if mins >= 60 else f"{mins}m"
+        cost = ""
+        price = float(r.get("cost_per_hr") or 0.0)
+        if started and price > 0:
+            cost = f"≈ ${((ended - started) / 3600.0) * price:.2f} spent"
+        bits = [
+            f"state={r.get('status')}",
+            f"name='{r.get('name')}'",
+            f"gpu={r.get('gpu_label') or 'picking…'}",
+        ]
+        if elapsed:
+            bits.append(f"elapsed={elapsed}")
+        if cost:
+            bits.append(cost)
+        if r.get("progress"):
+            bits.append(f"progress={r.get('progress')}")
+        bits.append(f"steps={r.get('steps')}")
+        bits.append(f"photos={r.get('photo_count')}")
+        lines.append(f"    run {r.get('run_id')}: " + " · ".join(bits))
+        last = str(r.get("last_progress_line") or "").strip()
+        if last:
+            lines.append(f"      last log line: {last[:160]}")
+        if r.get("status") == "failed" and r.get("error"):
+            lines.append(f"      FAILED: {str(r['error'])[:200]}")
+        if r.get("status") == "done" and r.get("lora_filename"):
+            lines.append(f"      finished LoRA: {r['lora_filename']}")
+    return "\n".join(lines), len(runs), []
+
+
 async def _f_logs_tail(query: str, seen: set[str]) -> FetcherResult:
     from backend.assistant import get_recent_logs, _filter_ai_behavior_logs
     try:
@@ -1277,6 +1326,7 @@ FETCHERS: dict[str, Fetcher] = {
     "recipes_search": _f_recipes_search,
     "favorites_recipes": _f_favorites_recipes,
     "queue_state": _f_queue_state,
+    "training_pods": _f_training_pods,
     "logs_tail": _f_logs_tail,
     "thinking_history": _f_thinking_history,
     "pod_logs": _f_pod_logs,
@@ -1329,6 +1379,7 @@ CATALOG_LINES: list[str] = [
     "recipes_search — fuzzy search of recipe NAMES; each match's model stack + strengths + settings + notes (prompt/negative/seed WITHHELD) [repeat: yes — new query]",
     "favorites_recipes — the user's FAVORITED images as tool knowledge only: base, LoRAs + strengths, settings, recurrence across favorites, plus the STYLE wording only (lighting/camera/surface realism); subject, scene and seed are WITHHELD — designs are never shown [repeat: no — complete set]",
     "queue_state — generation queue jobs [repeat: yes — live data]",
+    "training_pods — the LoRA training pods (running + recently finished): name · state · GPU · elapsed · cost · progress · last log line. READ-ONLY: you can SEE them and report on them, but you can NEVER start, cancel or control a training — only the user can [repeat: yes — live data]",
     "logs_tail — recent app log lines (your own prior turns are filtered out) [repeat: yes — live data]",
     "pod_logs — archived pod-side logs for a pod [repeat: yes — new pod]",
     "image_metadata — one image's full metadata [repeat: yes — new image]",
@@ -1455,6 +1506,7 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "- reproduce a named recipe: recipe_get, pod_state (recipe_get returns TOOL KNOWLEDGE only — the design is still built fresh from the request; never copy a stored prompt/seed)",
     "- learn from my favorites: favorites_recipes (the model stack, strengths, settings and STYLE wording of the user's starred images — never the design, subject or seed). Propose model-knowledge notes + quality guidelines from it; never copy a favorite's scene or prompt.",
     "- physique-focused design / body type: recipes_search (physique/body recipes — tool knowledge only), guidelines_section \"Subject & anatomy priorities\", guidelines_section \"LoRA usage\", models_search",
+    "- training pods (\"how is my training going\", \"are my LoRAs ready\", \"what is the training doing\"): training_pods. You can SEE every LoRA training run (its state, GPU, cost, progress and last log line) and report on it, but you can NEVER start, cancel or control a training — ONLY the user can do that",
     "- general chat: none",
 ]
 

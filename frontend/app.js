@@ -834,11 +834,20 @@ function initTraining() {
     });
     const trig = $("training-trigger");
     if (trig) trig.addEventListener("input", () => { trig.dataset.touched = "1"; });
-    const pterm = $("pod-panel-terminate");
-    if (pterm) pterm.addEventListener("click", cancelTraining);
-    // Show the homepage Pod panel if a training is already running (e.g. after
+    const browse = $("training-browse-gallery");
+    if (browse) browse.addEventListener("click", browseGalleryForTraining);
+    // TRAINING PODS panel (Characters page) controls.
+    const pClear = $("training-pods-clear");
+    if (pClear) pClear.addEventListener("click", async () => {
+        try { await api("/api/training/forget-finished", { method: "POST", body: "{}" }); } catch (err) { /* ignore */ }
+        _lastPodsJson = "";
+        pollTrainingPods();
+    });
+    const pAll = $("training-pods-terminate-all");
+    if (pAll) pAll.addEventListener("click", () => cancelTraining(""));
+    // Show the Training pods panel if a training is already running (e.g. after
     // an app reload mid-training).
-    pollTrainingPanel();
+    pollTrainingPods();
 }
 
 function openTraining() {
@@ -927,17 +936,29 @@ async function startTraining() {
     };
     const res = await api("/api/training/start", { method: "POST", body: JSON.stringify(body) });
     if (!res || !res.ok) { toast(`Could not start training: ${(res && res.error) || "unknown error"}`, "error"); return; }
-    toast("Training started — the GPU is auto-picked and the pod is launching. This takes a while.", "ok");
+    toast("Training started — the GPU is auto-picked and the pod is launching. Track it on the Characters page.", "ok");
     log(`Training started for '${name}' (${trainingSelected.size} photos, ${steps} steps).`, "ok");
-    pollTrainingStatus();
-    pollTrainingPanel();
+    // USER REQUEST 2026-11-26: the window CLOSES on Start and the progress lives
+    // on the Characters page (the Training pods panel).
+    closeTraining();
+    switchView("characters");
+    _lastPodsJson = "";
+    pollTrainingPods();
 }
 
-async function cancelTraining() {
-    const res = await api("/api/training/cancel", { method: "POST", body: "{}" });
-    if (res && res.ok) { toast("Training cancelled — the pod is being terminated.", "ok"); }
+async function cancelTraining(runId) {
+    // Also used as a click handler (no run id) — treat a non-string as "all".
+    const rid = (typeof runId === "string") ? runId : "";
+    const url = rid ? `/api/training/cancel?run_id=${encodeURIComponent(rid)}` : "/api/training/cancel";
+    const res = await api(url, { method: "POST", body: "{}" });
+    if (res && res.ok) {
+        toast(rid ? "Training cancelled — its pod is being terminated." : "All trainings cancelled — their pods are being terminated.", "ok");
+    } else {
+        toast(`Could not cancel: ${(res && res.error) || "unknown error"}`, "error");
+    }
     pollTrainingStatus();
-    pollTrainingPanel();
+    _lastPodsJson = "";
+    pollTrainingPods();
 }
 
 async function pollTrainingStatus() {
@@ -978,61 +999,230 @@ async function pollTrainingStatus() {
     }
 }
 
-/* ============ HOMEPAGE POD PANEL (user request 2026-11-26) ============
-   A dedicated Pod panel on the homepage (the chat view), shown ONLY while a
-   LoRA training pod is running. It shows the state, the auto-picked GPU and
-   price, the elapsed time and running cost, and the live training log tail,
-   with a Terminate button. Hidden the moment training ends. */
-let podPanelTimer = null;
+/* ============ TRAINING PODS PANEL (Characters page, user request 2026-11-26) ============
+   EVERY running (and recently finished) LoRA training pod, each with its OWN
+   indicators — kept SEPARATE from the top-bar boot lights. Any number of
+   training pods can run alongside the single generation pod. */
+let trainingPodsTimer = null;
+let _lastPodsJson = "";
+const _trainingNotified = new Set();
+const _TRAIN_PHASES = [
+    ["launching", "Launching"],
+    ["uploading", "Uploading photos"],
+    ["training", "Training"],
+    ["downloading", "Saving LoRA"],
+];
+const _TRAIN_ACTIVE = ["launching", "uploading", "training", "downloading"];
 
-function renderTrainingPanel(st) {
-    const panel = $("chat-pod-panel");
-    if (!panel) return;
-    const active = st && ["launching", "uploading", "training", "downloading"].includes(st.status);
-    if (!active) {
-        panel.classList.remove("open");
-        panel.setAttribute("aria-hidden", "true");
-        return;
+function _trainingPodRow(r) {
+    const row = document.createElement("div");
+    row.className = "training-pod-row";
+    const active = _TRAIN_ACTIVE.includes(r.status);
+
+    const head = document.createElement("div");
+    head.className = "training-pod-head";
+    const title = document.createElement("span");
+    title.className = "training-pod-name";
+    title.textContent = r.name || r.run_id || "training";
+    const state = document.createElement("span");
+    state.className = "training-pod-state " + (active ? "active" : (r.status === "failed" ? "failed" : "done"));
+    state.textContent = r.status || "";
+    head.appendChild(title);
+    head.appendChild(state);
+    if (active) {
+        const cancel = document.createElement("button");
+        cancel.className = "btn btn-ghost btn-small";
+        cancel.textContent = "Cancel";
+        cancel.addEventListener("click", () => cancelTraining(r.run_id));
+        head.appendChild(cancel);
     }
-    panel.classList.add("open");
-    panel.setAttribute("aria-hidden", "false");
-    const map = {
-        launching: "Launching the training pod…",
-        uploading: "Uploading the photos…",
-        training: "Training the LoRA…",
-        downloading: "Downloading + saving the finished LoRA…",
-    };
-    const statusEl = $("pod-panel-status");
-    if (statusEl) statusEl.textContent = map[st.status] || st.status;
-    const specs = $("pod-panel-specs");
-    if (specs) {
-        const parts = [];
-        if (st.gpu_label) parts.push(st.gpu_label);
-        const price = Number(st.cost_per_hr || 0);
-        if (price > 0) parts.push(`$${price.toFixed(2)}/hr`);
-        if (st.started_ts) {
-            const mins = Math.max(0, Math.floor((Date.now() / 1000 - st.started_ts) / 60));
-            const h = Math.floor(mins / 60);
-            const m = mins % 60;
-            parts.push(`running ${h > 0 ? `${h}h ${m}m` : `${m}m`}`);
-            if (price > 0) parts.push(`≈ $${((mins / 60) * price).toFixed(2)} so far`);
-        }
-        if (st.name) parts.push(`'${st.name}'`);
-        specs.textContent = parts.join(" · ");
+    row.appendChild(head);
+
+    // The run's OWN phase indicators (never the top-bar boot lights).
+    const lights = document.createElement("div");
+    lights.className = "training-pod-lights";
+    const order = { launching: 0, uploading: 1, training: 2, downloading: 3 };
+    const cur = order[r.status];
+    for (const [key, label] of _TRAIN_PHASES) {
+        const l = document.createElement("span");
+        l.className = "training-pod-light";
+        l.title = label;
+        if (cur === undefined) {
+            if (r.status === "done") l.classList.add("done");
+            else if (r.status === "failed") l.classList.add("failed");
+        } else if (order[key] < cur) l.classList.add("done");
+        else if (order[key] === cur) l.classList.add("active");
+        lights.appendChild(l);
     }
-    const logEl = $("pod-panel-log");
-    if (logEl) logEl.textContent = st.log_tail || st.last_progress_line || "";
+    row.appendChild(lights);
+
+    const meta = document.createElement("div");
+    meta.className = "training-pod-meta";
+    const bits = [];
+    if (r.gpu_label) bits.push(r.gpu_label);
+    const price = Number(r.cost_per_hr || 0);
+    if (price > 0) bits.push(`$${price.toFixed(2)}/hr`);
+    if (r.started_ts) {
+        const end = r.finished_ts || (Date.now() / 1000);
+        const mins = Math.max(0, Math.floor((end - r.started_ts) / 60));
+        bits.push(`running ${mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`}`);
+        if (price > 0) bits.push(`≈ $${((mins / 60) * price).toFixed(2)}`);
+    }
+    if (r.progress) bits.push(r.progress);
+    if (r.steps) bits.push(`${r.steps} steps`);
+    meta.textContent = bits.join(" · ");
+    row.appendChild(meta);
+
+    const stage = document.createElement("p");
+    stage.className = "hint training-pod-stage";
+    stage.textContent = r.boot_stage || "";
+    row.appendChild(stage);
+
+    if (r.status === "failed" && r.error) {
+        const err = document.createElement("p");
+        err.className = "hint training-pod-error";
+        err.textContent = `Failed: ${r.error}`;
+        row.appendChild(err);
+    }
+    if (r.status === "done" && r.lora_filename) {
+        const ok = document.createElement("p");
+        ok.className = "hint training-pod-done";
+        ok.textContent = `✓ ${r.lora_filename} is in your model library.`;
+        row.appendChild(ok);
+    }
+
+    const logWrap = document.createElement("div");
+    logWrap.className = "training-pod-log-wrap";
+    const pre = document.createElement("pre");
+    pre.className = "training-log";
+    pre.textContent = r.log_tail || r.last_progress_line || "";
+    logWrap.appendChild(pre);
+    row.appendChild(logWrap);
+    return row;
 }
 
-async function pollTrainingPanel() {
-    if (podPanelTimer) { clearTimeout(podPanelTimer); podPanelTimer = null; }
-    let st = null;
-    try { st = await api("/api/training/status"); } catch (err) { st = null; }
-    if (st) renderTrainingPanel(st);
-    // Keep polling while a training is active; stop when it ends (panel hides).
-    if (st && ["launching", "uploading", "training", "downloading"].includes(st.status)) {
-        podPanelTimer = setTimeout(pollTrainingPanel, 5000);
+function renderTrainingPods(runs) {
+    const card = $("training-pods-card");
+    const list = $("training-pods-list");
+    const total = $("training-pods-total");
+    if (!card || !list) return;
+    if (!runs.length) { card.hidden = true; list.innerHTML = ""; return; }
+    card.hidden = false;
+    let totalCost = 0;
+    for (const r of runs) {
+        if (!r.started_ts) continue;
+        const end = r.finished_ts || (Date.now() / 1000);
+        totalCost += Math.max(0, (end - r.started_ts) / 3600) * Number(r.cost_per_hr || 0);
     }
+    if (total) total.textContent = `Total spent so far ≈ $${totalCost.toFixed(2)}`;
+    list.innerHTML = "";
+    for (const r of runs) list.appendChild(_trainingPodRow(r));
+}
+
+async function pollTrainingPods() {
+    if (trainingPodsTimer) { clearTimeout(trainingPodsTimer); trainingPodsTimer = null; }
+    let data = null;
+    try { data = await api("/api/training/runs"); } catch (err) { data = null; }
+    const runs = (data && Array.isArray(data.runs)) ? data.runs : [];
+    // Re-render only when something changed (avoids flicker + log scroll jumps).
+    const json = JSON.stringify(runs);
+    if (json !== _lastPodsJson) { _lastPodsJson = json; renderTrainingPods(runs); }
+    // Finish notifications — once per run, wherever the user is.
+    for (const r of runs) {
+        const rid = r.run_id;
+        if (!rid || _trainingNotified.has(rid)) continue;
+        if (r.status === "done") {
+            _trainingNotified.add(rid);
+            toast(`Training '${r.name}' finished — '${r.lora_filename || r.name}' was added to your library.`, "ok");
+        } else if (r.status === "failed") {
+            _trainingNotified.add(rid);
+            toast(`Training '${r.name}' failed: ${r.error || "unknown error"}`, "error");
+        }
+    }
+    const active = runs.some((r) => _TRAIN_ACTIVE.includes(r.status));
+    trainingPodsTimer = setTimeout(pollTrainingPods, active ? 5000 : 15000);
+}
+
+/* Browse gallery: pick generated images and copy them into the training photos. */
+async function browseGalleryForTraining() {
+    let items = [];
+    try { items = await api("/api/outputs"); } catch (err) { items = []; }
+    if (!Array.isArray(items) || !items.length) { toast("Your gallery is empty — generate some images first.", "warn"); return; }
+    const picked = new Set();
+    const ov = document.createElement("div");
+    ov.className = "feedback-overlay";
+    const modal = document.createElement("div");
+    modal.className = "feedback-modal glass training-modal";
+    const head = document.createElement("div");
+    head.className = "feedback-header";
+    const h = document.createElement("h2");
+    h.className = "card-title";
+    h.style.margin = "0";
+    h.innerHTML = '<span class="title-accent"></span>Browse gallery';
+    const closeBtn = document.createElement("button");
+    closeBtn.className = "btn btn-ghost btn-small";
+    closeBtn.textContent = "✕";
+    head.appendChild(h);
+    head.appendChild(closeBtn);
+    modal.appendChild(head);
+    const main = document.createElement("div");
+    main.className = "feedback-main training-main";
+    const hint = document.createElement("p");
+    hint.className = "hint";
+    hint.textContent = "Pick images to copy into this training's photos. They are copied into your reference pictures.";
+    main.appendChild(hint);
+    const grid = document.createElement("div");
+    grid.className = "reference-grid";
+    for (const it of items) {
+        const tile = document.createElement("div");
+        tile.className = "reference-tile";
+        tile.title = it.name || "";
+        const img = document.createElement("img");
+        img.loading = "lazy";
+        img.src = it.thumb || it.url;
+        img.alt = it.name || "";
+        tile.appendChild(img);
+        tile.addEventListener("click", () => {
+            if (picked.has(it.name)) { picked.delete(it.name); tile.classList.remove("selected"); }
+            else { picked.add(it.name); tile.classList.add("selected"); }
+        });
+        grid.appendChild(tile);
+    }
+    main.appendChild(grid);
+    const actions = document.createElement("div");
+    actions.className = "training-actions";
+    const addBtn = document.createElement("button");
+    addBtn.className = "btn btn-primary";
+    addBtn.textContent = "Add selected";
+    addBtn.addEventListener("click", async () => {
+        if (!picked.size) { toast("Pick at least one image.", "warn"); return; }
+        addBtn.disabled = true;
+        let added = 0;
+        for (const nm of picked) {
+            try {
+                const res = await api("/api/training/gallery-photo", { method: "POST", body: JSON.stringify({ name: nm }) });
+                if (res && res.ok && res.filename) { trainingSelected.add(res.filename); added += 1; }
+            } catch (err) {
+                log(`Could not add gallery image ${nm}: ${err?.message || err}`, "warn");
+            }
+        }
+        await loadReferenceImages();
+        renderTrainingGrid();
+        toast(`Added ${added} gallery image(s) to the training photos.`, "ok");
+        ov.remove();
+    });
+    const cancelBtn = document.createElement("button");
+    cancelBtn.className = "btn btn-ghost";
+    cancelBtn.textContent = "Close";
+    cancelBtn.addEventListener("click", () => ov.remove());
+    actions.appendChild(addBtn);
+    actions.appendChild(cancelBtn);
+    main.appendChild(actions);
+    modal.appendChild(main);
+    ov.appendChild(modal);
+    closeBtn.addEventListener("click", () => ov.remove());
+    ov.addEventListener("click", (ev) => { if (ev.target === ov) ov.remove(); });
+    document.body.appendChild(ov);
 }
 
 /* ===================== PERSON BUILDER (Stage 5, 2026-10-02) =====================

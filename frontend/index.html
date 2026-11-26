@@ -280,27 +280,6 @@
                     </div>
                 </aside>
 
-                <!-- ============ POD PANEL (user request 2026-11-26) ============
-                     Shown on the homepage ONLY while a LoRA training pod is
-                     running. It shows the pod state, the auto-picked GPU + price,
-                     the elapsed time and running cost, and the live training log
-                     tail, with a Terminate button. Hidden the moment training
-                     ends. It is absolutely positioned in the empty LEFT gap
-                     beside the centred chat (the same place as the Current
-                     Generations panel — training and generation never run at
-                     once, so they never collide). -->
-                <aside class="chat-pod-panel" id="chat-pod-panel" aria-hidden="true">
-                    <div class="glass card chat-pod-card">
-                        <div class="card-title-row">
-                            <h2 class="card-title"><span class="title-accent"></span>Pod</h2>
-                            <button class="btn btn-danger btn-small" id="pod-panel-terminate" title="Cancel training and terminate the pod (stops billing)">Terminate</button>
-                        </div>
-                        <p class="hint" id="pod-panel-status">Starting…</p>
-                        <div class="pod-panel-specs" id="pod-panel-specs"></div>
-                        <pre class="training-log" id="pod-panel-log"></pre>
-                    </div>
-                </aside>
-
                 <!-- ============ QUEUE PANEL (Mods_to_make.md line 3, 2026-09-27) ============
                      The queue moved OUT of its own rail view and INTO the chat view, to
                      the RIGHT of the AI panel. It is ABSOLUTELY positioned in the empty
@@ -457,6 +436,25 @@
                     <p class="hint">A body type is a locked physique with a free person — each image looks like a different person with the same body.</p>
                     <div id="body-types-list"></div>
                     <p class="hint" id="body-types-empty" hidden>No body types yet — click "New body type" to create one.</p>
+                </div>
+
+                <!-- ============ TRAINING PODS (user request 2026-11-26) ============
+                     EVERY running (and recently finished) LoRA training pod, each
+                     with its OWN indicators — kept SEPARATE from the top-bar boot
+                     lights. Any number of training pods can run alongside the
+                     single generation pod. The Train-a-person window closes on
+                     Start and its progress lives HERE. -->
+                <div class="glass card" id="training-pods-card" hidden>
+                    <div class="card-title-row">
+                        <h2 class="card-title"><span class="title-accent"></span>Training pods</h2>
+                        <div class="character-actions-row">
+                            <span class="hint" id="training-pods-total"></span>
+                            <button class="btn btn-ghost btn-small" id="training-pods-clear" title="Remove finished trainings from this list">Clear finished</button>
+                            <button class="btn btn-danger btn-small" id="training-pods-terminate-all" title="Cancel every running training and terminate their pods (stops billing)">Terminate all</button>
+                        </div>
+                    </div>
+                    <p class="hint">Each training runs on its own pod, alongside your one generation pod. Each pod stops on its own when its training finishes.</p>
+                    <div id="training-pods-list"></div>
                 </div>
             </section>
 
@@ -880,12 +878,13 @@
                 <div class="reference-upload-row">
                     <input type="file" id="training-file" accept="image/*" multiple hidden>
                     <button class="btn btn-ghost btn-small" id="training-upload-btn">⬆ Upload photos</button>
+                    <button class="btn btn-ghost btn-small" id="training-browse-gallery" title="Pick photos from your generated gallery">🖼 Browse gallery</button>
                     <span class="hint" id="training-photo-count">0 selected</span>
                 </div>
                 <div class="reference-grid" id="training-grid"></div>
                 <div class="training-actions">
                     <button class="btn btn-primary" id="training-start">Start training</button>
-                    <button class="btn btn-ghost" id="training-cancel" hidden>Cancel training</button>
+                    <button class="btn btn-ghost" id="training-cancel" hidden>Cancel all trainings</button>
                 </div>
                 <div class="training-progress" id="training-progress" hidden>
                     <p class="hint" id="training-status-line">Starting…</p>

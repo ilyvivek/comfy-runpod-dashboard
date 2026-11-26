@@ -33,8 +33,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import shlex
+import threading
 import time
+import uuid
 from typing import Any
 
 import httpx
@@ -61,39 +64,105 @@ TRAINING_MIN_VRAM_GB = 24
 # Poll cadence for the pod-side training status.
 _POLL_SECONDS = 20.0
 
-_state: dict[str, Any] = {
-    "status": "idle",  # idle|launching|uploading|training|downloading|done|failed|cancelled
-    "name": "",
-    "trigger_word": "",
-    "steps": 0,
-    "photo_count": 0,
-    "pod_id": "",
-    "started_ts": 0.0,
-    "finished_ts": 0.0,
-    "error": "",
-    "lora_filename": "",
-    "lora_url": "",
-    "log_tail": "",
-    "last_progress_line": "",
-    "gpu_label": "",     # the GPU the ladder actually chose (for the homepage pod panel)
-    "cost_per_hr": 0.0,
-}
+# MULTI-POD (2026-11-26): every training run is its OWN entry here, each owning
+# its OWN RunPodManager instance (its own pod, proxy URL, status and log). Runs
+# are independent of each other AND of the single generation pod, so the app can
+# run one generation pod plus any number of training pods at once.
+_runs: dict[str, dict[str, Any]] = {}
+_runs_lock = threading.Lock()
+
+# The fields sent to the UI / the AI fetcher. NEVER includes the manager object,
+# the asyncio task, or any secret. The pod id IS included (the panel shows it
+# for diagnostics) but the AI fetcher deliberately strips it.
+_RUN_PUBLIC_FIELDS = (
+    "run_id", "status", "name", "trigger_word", "steps", "photo_count",
+    "pod_id", "gpu_label", "cost_per_hr", "started_ts", "finished_ts",
+    "error", "lora_filename", "lora_url", "log_tail", "last_progress_line",
+    "boot_stage", "progress",
+)
+_ACTIVE_STATUSES = ("launching", "uploading", "training", "downloading")
+
+# Best-effort "step N/M" progress from the trainer log.
+_STEP_RE = re.compile(r"(\d+)\s*/\s*(\d+)")
+
+
+def _new_run_id() -> str:
+    return f"tr_{uuid.uuid4().hex[:8]}"
+
+
+def _public_run(run: dict[str, Any]) -> dict[str, Any]:
+    return {k: run.get(k) for k in _RUN_PUBLIC_FIELDS}
 
 
 def is_training_active() -> bool:
-    """True while a training run owns the pod (launching -> downloading)."""
-    return _state["status"] in ("launching", "uploading", "training", "downloading")
+    """True while ANY training run is active (launching -> downloading)."""
+    with _runs_lock:
+        return any(r.get("status") in _ACTIVE_STATUSES for r in _runs.values())
+
+
+def active_run_count() -> int:
+    with _runs_lock:
+        return sum(1 for r in _runs.values() if r.get("status") in _ACTIVE_STATUSES)
+
+
+def get_runs() -> list[dict[str, Any]]:
+    """Every run — active first, newest first (the Characters-page panel)."""
+    with _runs_lock:
+        runs = list(_runs.values())
+    runs.sort(key=lambda r: (0 if r.get("status") in _ACTIVE_STATUSES else 1, -(r.get("started_ts") or 0)))
+    return [_public_run(r) for r in runs]
 
 
 def get_status() -> dict[str, Any]:
-    return dict(_state)
+    """The LATEST run's status (the Train-a-person window polls this)."""
+    with _runs_lock:
+        if not _runs:
+            return {"status": "idle"}
+        latest = max(_runs.values(), key=lambda r: r.get("started_ts") or 0)
+        return _public_run(latest)
 
 
-def _set_status(status: str, **extra: Any) -> None:
-    _state["status"] = status
-    for k, v in extra.items():
-        _state[k] = v
-    logger.info("[LoRATrain] Status -> %s %s", status, " ".join(f"{k}={v}" for k, v in extra.items()) if extra else "")
+def _run_is_active(run_id: str) -> bool:
+    with _runs_lock:
+        run = _runs.get(run_id)
+        return bool(run and run.get("status") in _ACTIVE_STATUSES)
+
+
+def _update_run(run_id: str, **fields: Any) -> None:
+    with _runs_lock:
+        run = _runs.get(run_id)
+        if run:
+            run.update(fields)
+
+
+def _set_run(run_id: str, status: str, **extra: Any) -> None:
+    with _runs_lock:
+        run = _runs.get(run_id)
+        if not run:
+            return
+        run["status"] = status
+        run.update(extra)
+    logger.info("[LoRATrain] Run %s -> %s %s", run_id, status, " ".join(f"{k}={v}" for k, v in extra.items()) if extra else "")
+
+
+def forget_finished_runs() -> int:
+    """Drop every FINISHED run from the list (the 'Clear finished' button)."""
+    with _runs_lock:
+        gone = [rid for rid, r in _runs.items() if r.get("status") not in _ACTIVE_STATUSES]
+        for rid in gone:
+            _runs.pop(rid, None)
+    if gone:
+        logger.info("[LoRATrain] Cleared %d finished run(s) from the list.", len(gone))
+    return len(gone)
+
+
+def _progress_from_log(tail: str) -> str:
+    """Best-effort 'step N/M' progress from the trainer log (QoL, 2026-11-26)."""
+    for line in reversed((tail or "").splitlines()[-40:]):
+        mm = _STEP_RE.search(line)
+        if mm:
+            return f"step {mm.group(1)}/{mm.group(2)}"
+    return ""
 
 
 def build_training_config(
@@ -262,53 +331,74 @@ async def start_training(
     cost_per_hr: float = 0.0,
 ) -> dict[str, Any]:
     """Start a training run. USER-TRIGGERED ONLY — called by the /api/training/start
-    endpoint, never by the AI and never automatically."""
-    from backend.runpod_manager import runpod_manager
-    from backend.generation_queue import generation_queue
+    endpoint, never by the AI and never automatically.
 
-    if is_training_active():
-        return {"ok": False, "error": "A training run is already active. Wait for it to finish or cancel it first."}
-    if runpod_manager.state.pod_id and runpod_manager.state.status not in ("offline", "error", "terminating"):
-        return {"ok": False, "error": "A pod is already running. Terminate it first — training needs its own pod."}
-    if generation_queue.has_pending():
-        return {"ok": False, "error": "The generation queue still has pending jobs — training would take over the pod. Clear the queue first."}
+    MULTI-POD (2026-11-26): each run gets its OWN RunPodManager instance, so any
+    number of training pods can run alongside the single generation pod. This
+    function never touches the generation singleton.
+    """
+    from backend.runpod_manager import RunPodManager
+
     photos = [str(p).strip() for p in (photo_filenames or []) if str(p).strip()]
     if len(photos) < 3:
         return {"ok": False, "error": "Pick at least 3 photos of the person (5-15 clear, well-lit, front-facing photos train best)."}
     safe_name = "".join(c for c in str(name or "").strip() if c.isalnum() or c in "-_") or "person_lora"
     trig = str(trigger_word or "").strip() or safe_name.lower()
 
-    _set_status(
-        "launching",
-        name=safe_name,
-        trigger_word=trig,
-        steps=int(steps or 2000),
-        photo_count=len(photos),
-        error="",
-        lora_filename="",
-        lora_url="",
-        log_tail="",
-        last_progress_line="",
-        started_ts=time.time(),
-        finished_ts=0.0,
-    )
+    # UNIQUE NAME (blind-spot fix 2026-11-26): two runs with the same name would
+    # write the same LoRA filename. Suffix a counter so each run is distinct.
+    with _runs_lock:
+        taken = {r.get("name") for r in _runs.values()}
+    unique_name = safe_name
+    _n = 2
+    while unique_name in taken:
+        unique_name = f"{safe_name}_{_n}"
+        _n += 1
+
+    run_id = _new_run_id()
+    manager = RunPodManager(training=True)
+    run: dict[str, Any] = {
+        "run_id": run_id,
+        "status": "launching",
+        "name": unique_name,
+        "trigger_word": trig,
+        "steps": int(steps or 2000),
+        "photo_count": len(photos),
+        "pod_id": "",
+        "gpu_label": "",
+        "cost_per_hr": 0.0,
+        "started_ts": time.time(),
+        "finished_ts": 0.0,
+        "error": "",
+        "lora_filename": "",
+        "lora_url": "",
+        "log_tail": "",
+        "last_progress_line": "",
+        "boot_stage": "Starting…",
+        "progress": "",
+        "manager": manager,
+        "task": None,
+    }
+    with _runs_lock:
+        _runs[run_id] = run
+
     logger.info(
-        "[LoRATrain] Training STARTED by the user: name='%s' trigger='%s' steps=%d photos=%d (GPU auto-picked, >= %d GB).",
-        safe_name, trig, int(steps or 2000), len(photos), TRAINING_MIN_VRAM_GB,
+        "[LoRATrain] Run %s STARTED by the user: name='%s' trigger='%s' steps=%d photos=%d (GPU auto-picked, >= %d GB).",
+        run_id, unique_name, trig, int(steps or 2000), len(photos), TRAINING_MIN_VRAM_GB,
     )
     try:
         # GPU AUTO-PICK (user request 2026-11-26): training uses the SAME ladder
         # a generation uses — the cheapest reliable card that meets the floor.
         # Training passes no models, so it declares its own floor (24 GB for the
         # 12B trainer) via min_vram_gb; the ladder then picks from the catalog.
-        catalog = await runpod_manager.list_gpu_types()
+        catalog = await manager.list_gpu_types()
         candidates = [g for g in catalog if (g.get("vram_gb") or 0) >= TRAINING_MIN_VRAM_GB]
         if not candidates:
             raise RuntimeError(
                 "No GPU with at least 24 GB of VRAM is available right now — training a 12B model "
                 "needs a big card. Try again later."
             )
-        state = await runpod_manager.create_pod(
+        state = await manager.create_pod(
             gpu_id="",
             gpu_label="",
             cost_per_hr=0.0,
@@ -320,57 +410,81 @@ async def start_training(
             min_vram_gb=TRAINING_MIN_VRAM_GB,
             bootstrap_override=build_training_bootstrap(),
         )
-        _state["pod_id"] = state.pod_id or ""
-        # Record the ACTUAL GPU the ladder chose (for the homepage pod panel).
+        # Record the ACTUAL GPU the ladder chose (for the Characters-page panel).
         _chosen = next((g for g in catalog if g.get("id") == (state.gpu_id or "")), None)
-        _state["gpu_label"] = (_chosen or {}).get("label") or ""
-        _state["cost_per_hr"] = float(state.cost_per_hr or 0.0)
-        logger.info("[LoRATrain] Training pod GPU: %s ($%.2f/hr).", _state["gpu_label"] or state.gpu_id or "?", _state["cost_per_hr"])
-        asyncio.create_task(_drive_training(photos, safe_name, trig, caption, int(steps or 2000)))
-        return {"ok": True, "status": get_status()}
+        _set_run(run_id, "launching",
+                 pod_id=state.pod_id or "",
+                 gpu_label=(_chosen or {}).get("label") or "",
+                 cost_per_hr=float(state.cost_per_hr or 0.0),
+                 boot_stage="Pod launched — installing ComfyUI and the trainer…")
+        logger.info("[LoRATrain] Run %s pod GPU: %s ($%.2f/hr).", run_id, run["gpu_label"] or state.gpu_id or "?", run["cost_per_hr"])
+        task = asyncio.create_task(_drive_training(run_id, photos, unique_name, trig, caption, int(steps or 2000)))
+        _update_run(run_id, task=task)
+        return {"ok": True, "run_id": run_id, "run": _public_run(run)}
     except Exception as exc:
-        _set_status("failed", error=str(exc), finished_ts=time.time())
-        return {"ok": False, "error": str(exc)}
+        _set_run(run_id, "failed", error=str(exc), finished_ts=time.time())
+        return {"ok": False, "error": str(exc), "run_id": run_id}
 
 
-async def cancel_training() -> dict[str, Any]:
-    """The user's Cancel button: terminate the training pod, stop billing."""
-    from backend.runpod_manager import runpod_manager
-    if not is_training_active():
-        return {"ok": False, "error": "No training is running."}
-    logger.info("[LoRATrain] Training CANCELLED by the user — terminating the pod.")
-    try:
-        await runpod_manager.terminate_pod(reason="training cancelled by the user")
-    except Exception as exc:
-        logger.warning("[LoRATrain] Cancel terminate failed: %s", exc)
-    _set_status("cancelled", finished_ts=time.time())
-    return {"ok": True, "status": get_status()}
+async def cancel_training(run_id: str = "") -> dict[str, Any]:
+    """The user's Cancel: terminate ONE run's pod (or EVERY active run when no
+    run id is given). Stops billing for those pods. Never touches the
+    generation pod."""
+    with _runs_lock:
+        if run_id:
+            targets = [r for r in _runs.values() if r.get("run_id") == run_id and r.get("status") in _ACTIVE_STATUSES]
+        else:
+            targets = [r for r in _runs.values() if r.get("status") in _ACTIVE_STATUSES]
+    if not targets:
+        return {"ok": False, "error": "No matching training is running."}
+    for run in targets:
+        rid = run.get("run_id")
+        logger.info("[LoRATrain] Run %s CANCELLED by the user — terminating its pod.", rid)
+        _set_run(rid, "cancelled", finished_ts=time.time(), boot_stage="Cancelled.")
+        try:
+            await run["manager"].terminate_pod(reason="training cancelled by the user")
+        except Exception as exc:
+            logger.warning("[LoRATrain] Run %s cancel terminate failed: %s", rid, exc)
+    return {"ok": True, "cancelled": len(targets)}
 
 
-async def _drive_training(photos: list[str], name: str, trigger: str, caption: str, steps: int) -> None:
-    """The async driver: wait for ComfyUI -> upload photos -> start the trainer
-    -> poll -> download the LoRA -> re-host -> register -> terminate the pod."""
-    from backend.runpod_manager import runpod_manager, STATUS_PORT
-    from backend.main import _relay_boot_stage, _relay_boot_progress, _relay_pod_ready
+async def _drive_training(run_id: str, photos: list[str], name: str, trigger: str, caption: str, steps: int) -> None:
+    """The async driver for ONE run: wait for ComfyUI -> upload photos -> start
+    the trainer -> poll -> download the LoRA -> re-host -> register -> terminate
+    THIS RUN's own pod (never the generation pod)."""
+    from backend.runpod_manager import STATUS_PORT
     from backend.comfy_client import ComfyClient
+
+    with _runs_lock:
+        run = _runs.get(run_id)
+    if not run:
+        return
+    manager = run["manager"]
 
     def _status_url(path: str) -> str:
         """The pod's port-8189 status-server URL (the SAME proxy pattern the
         boot-progress poller uses — verified in runpod_manager)."""
-        return f"https://{runpod_manager.state.pod_id}-{STATUS_PORT}.proxy.runpod.net/{path}"
+        return f"https://{manager.state.pod_id}-{STATUS_PORT}.proxy.runpod.net/{path}"
 
-    pod_id = _state.get("pod_id") or ""
+    async def _on_boot(stage: int, label: str, status: str) -> None:
+        # Per-run boot stage — training pods have their OWN indicators and never
+        # touch the generation boot lights (user request 2026-11-26).
+        _update_run(run_id, boot_stage=f"{label}" if status == "done" else f"{label} ({status})")
+
+    async def _on_boot_progress(data: dict[str, Any]) -> None:
+        _update_run(run_id, progress=str(data.get("label") or data.get("stage") or ""))
+
     try:
-        # 1) WAIT for ComfyUI (the boot lights + stall popup work exactly like
-        #    a generation launch — the same relays drive them).
-        ready = await runpod_manager.wait_until_comfy_ready(timeout=1800.0, on_boot=_relay_boot_stage, on_progress=_relay_boot_progress)
+        # 1) WAIT for ComfyUI on THIS run's pod. The per-run timeout is the only
+        #    boot bound (training pods are kept OFF the global stall machinery),
+        #    so a stuck pod is caught here and the run terminates its own pod.
+        ready = await manager.wait_until_comfy_ready(timeout=1800.0, on_boot=_on_boot, on_progress=_on_boot_progress)
         if not ready:
             raise RuntimeError("ComfyUI did not become ready on the training pod in time.")
-        await _relay_pod_ready(True)
 
         # 2) UPLOAD the photos through ComfyUI's /upload/image.
-        _set_status("uploading")
-        base_url = runpod_manager.state.proxy_base_url
+        _set_run(run_id, "uploading", boot_stage="Uploading the photos…")
+        base_url = manager.state.proxy_base_url
         if not base_url:
             raise RuntimeError("The training pod has no proxy URL — cannot upload the photos.")
         client = ComfyClient(base_url)
@@ -380,7 +494,7 @@ async def _drive_training(photos: list[str], name: str, trigger: str, caption: s
             for p in photos:
                 local = resolve_reference_path(p)
                 if not local:
-                    logger.warning("[LoRATrain] Photo '%s' is not in the local store — skipped.", p)
+                    logger.warning("[LoRATrain] Run %s: photo '%s' is not in the local store — skipped.", run_id, p)
                     continue
                 pod_name = await client.upload_image(local)
                 if pod_name:
@@ -389,10 +503,10 @@ async def _drive_training(photos: list[str], name: str, trigger: str, caption: s
             await client.close()
         if len(uploaded) < 3:
             raise RuntimeError(f"Only {len(uploaded)} of {len(photos)} photo(s) uploaded — training needs at least 3.")
-        logger.info("[LoRATrain] Uploaded %d photo(s) to the pod.", len(uploaded))
+        logger.info("[LoRATrain] Run %s: uploaded %d photo(s) to its pod.", run_id, len(uploaded))
 
         # 3) START the trainer through the pod's status server (port 8189).
-        _set_status("training")
+        _set_run(run_id, "training", boot_stage="Training the LoRA…")
         lora_name = name
         config_yaml = build_training_config(lora_name, trigger, steps, caption)
         train_cmd = build_train_command(uploaded, lora_name, caption)
@@ -402,13 +516,13 @@ async def _drive_training(photos: list[str], name: str, trigger: str, caption: s
             body = resp.json()
             if not body.get("ok"):
                 raise RuntimeError(f"The pod refused to start the trainer: {body.get('error') or 'unknown error'}")
-        logger.info("[LoRATrain] Trainer started on the pod (%d step(s)).", steps)
+        logger.info("[LoRATrain] Run %s: trainer started (%d step(s)).", run_id, steps)
 
         # 4) POLL until the trainer exits (log only on CHANGE — rule 10b).
         last_line = ""
         deadline = time.time() + max(3600.0, steps * 12.0)  # generous outer bound; the user can cancel
         while True:
-            if not is_training_active():
+            if not _run_is_active(run_id):
                 return  # cancelled while polling
             if time.time() > deadline:
                 raise RuntimeError("The training ran past its maximum time — cancel it or let it finish and retry.")
@@ -419,20 +533,24 @@ async def _drive_training(photos: list[str], name: str, trigger: str, caption: s
                     r.raise_for_status()
                     st = r.json()
             except Exception as exc:
-                logger.warning("[LoRATrain] Status poll failed (will retry): %s", exc)
+                logger.warning("[LoRATrain] Run %s status poll failed (will retry): %s", run_id, exc)
                 continue
             tail = str(st.get("log_tail") or "")
-            _state["log_tail"] = tail[-4000:]
             new_line = tail.strip().splitlines()[-1][:200] if tail.strip() else ""
+            prog = _progress_from_log(tail)
+            fields: dict[str, Any] = {"log_tail": tail[-4000:]}
+            if prog:
+                fields["progress"] = prog
             if new_line and new_line != last_line:
                 last_line = new_line
-                _state["last_progress_line"] = new_line
-                logger.info("[LoRATrain] %s", new_line)
+                fields["last_progress_line"] = new_line
+                logger.info("[LoRATrain] Run %s: %s", run_id, new_line)
+            _update_run(run_id, **fields)
             if st.get("done"):
                 break
 
         # 5) DOWNLOAD the finished LoRA through ComfyUI's /view.
-        _set_status("downloading")
+        _set_run(run_id, "downloading", boot_stage="Downloading + saving the finished LoRA…")
         import tempfile
         import urllib.parse
         from pathlib import Path
@@ -441,9 +559,9 @@ async def _drive_training(photos: list[str], name: str, trigger: str, caption: s
         async with httpx.AsyncClient(timeout=300.0) as hc:
             r = await hc.get(view_url)
             r.raise_for_status()
-            tmp = Path(tempfile.gettempdir()) / f"trained_{fname}"
+            tmp = Path(tempfile.gettempdir()) / f"trained_{run_id}_{fname}"
             tmp.write_bytes(r.content)
-        logger.info("[LoRATrain] Downloaded the trained LoRA (%.1f MB).", tmp.stat().st_size / (1024 * 1024))
+        logger.info("[LoRATrain] Run %s: downloaded the trained LoRA (%.1f MB).", run_id, tmp.stat().st_size / (1024 * 1024))
 
         # 6) RE-HOST it so it has a real download URL, then register it.
         # HuggingFace first (the user's existing repo), Zenodo as the fallback —
@@ -451,7 +569,7 @@ async def _drive_training(photos: list[str], name: str, trigger: str, caption: s
         from backend.model_hosting import upload_local_file
         up = await upload_local_file("hf", str(tmp), fname)
         if not up.get("ok"):
-            logger.warning("[LoRATrain] HuggingFace re-host failed (%s) — trying Zenodo.", up.get("error"))
+            logger.warning("[LoRATrain] Run %s: HuggingFace re-host failed (%s) — trying Zenodo.", run_id, up.get("error"))
             up = await upload_local_file("zenodo", str(tmp), fname)
         try:
             tmp.unlink(missing_ok=True)
@@ -468,14 +586,15 @@ async def _drive_training(photos: list[str], name: str, trigger: str, caption: s
         if not reg.get("ok"):
             raise RuntimeError(f"Could not register the trained LoRA in the library: {reg.get('error')}")
 
-        # 7) DONE — terminate the pod (billing stops).
-        _set_status("done", lora_filename=f"{lora_name}.safetensors", lora_url=lora_url, finished_ts=time.time())
-        logger.info("[LoRATrain] Training DONE: '%s' is in the library (%.140s). Terminating the pod.", lora_name, lora_url)
-        await runpod_manager.terminate_pod(reason="training finished")
+        # 7) DONE — terminate THIS run's pod (billing stops).
+        _set_run(run_id, "done", lora_filename=f"{lora_name}.safetensors", lora_url=lora_url, finished_ts=time.time(),
+                 boot_stage="Done — the LoRA is in your model library.")
+        logger.info("[LoRATrain] Run %s DONE: '%s' is in the library (%.140s). Terminating its pod.", run_id, lora_name, lora_url)
+        await manager.terminate_pod(reason="training finished")
     except Exception as exc:
-        logger.error("[LoRATrain] Training FAILED: %s", exc)
-        _set_status("failed", error=str(exc), finished_ts=time.time())
+        logger.error("[LoRATrain] Run %s FAILED: %s", run_id, exc)
+        _set_run(run_id, "failed", error=str(exc), finished_ts=time.time(), boot_stage=f"Failed: {exc}")
         try:
-            await runpod_manager.terminate_pod(reason="training failed")
+            await manager.terminate_pod(reason="training failed")
         except Exception as term_exc:
-            logger.warning("[LoRATrain] Failed-pod terminate also failed: %s", term_exc)
+            logger.warning("[LoRATrain] Run %s failed-pod terminate also failed: %s", run_id, term_exc)
