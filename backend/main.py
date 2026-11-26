@@ -4643,13 +4643,21 @@ async def saved_references_delete(req: SavedReferenceDeleteRequest) -> dict[str,
 # ------------------------------------------------------------------ LoRA training (Stage 3)
 
 class TrainingStartRequest(BaseModel):
-    """The user's "Start training" click (Train a Person window). The AI can
-    NEVER call this — training is a long paid GPU session, user-triggered only."""
-    name: str = Field(description="Short name for the person LoRA (also the trigger word when no trigger is given)")
-    photo_filenames: list[str] = Field(default=[], description="Stored reference-image filenames of the person's photos (3+)")
+    """A training request. Sent by the user's "Start training" button OR by the
+    agent's train_lora action — the LoRA-creation conversation IS the consent
+    (user decision 2026-11-26), so there is no separate approval card."""
+    name: str = Field(description="Short name for the LoRA (also the trigger word when no trigger is given)")
+    photo_filenames: list[str] = Field(default=[], description="Stored reference-image filenames of the training photos (3+)")
     trigger_word: str = Field(default="", description="The trigger word captions use (defaults to the name)")
-    caption: str = Field(default="", description="Short description in every photo's caption (defaults to the trigger word)")
+    caption: str = Field(default="", description="Shared fallback caption when no per-image caption is given")
+    captions: list[str] = Field(default=[], description="Per-image captions aligned with photo_filenames (what each image shows that VARIES)")
     steps: int = Field(default=2000, description="Training steps (500-4000 is a good range)")
+    lora_type: str = Field(default="", description="What the LoRA is: character | body_type | style | concept | part | other")
+    target_kind: str = Field(default="", description="character | body_type | (empty) — the record the LoRA attaches to on finish")
+    target_id: str = Field(default="", description="The target record's id")
+    base_model: str = Field(default="", description="The Krea-2 base checkpoint the LoRA is trained for")
+    note: str = Field(default="", description="A plain-English note about how to use the trained LoRA")
+    started_by: str = Field(default="user", description="'user' (the button) or 'agent' (the AI conversation)")
     gpu_id: str = Field(default="", description="The GPU for the training pod (the user's pick)")
     gpu_label: str = Field(default="")
     cost_per_hr: float = Field(default=0.0)
@@ -4657,15 +4665,22 @@ class TrainingStartRequest(BaseModel):
 
 @app.post("/api/training/start")
 async def training_start(req: TrainingStartRequest) -> dict[str, Any]:
-    """Start a LoRA training run on a dedicated pod. USER-TRIGGERED ONLY."""
+    """Start a LoRA training run on a dedicated pod (user button OR the agent)."""
     from backend.lora_training import start_training
-    logger.info("[Server] Training start requested: name='%s' photos=%d steps=%d (GPU auto-picked).", req.name, len(req.photo_filenames), req.steps)
+    logger.info("[Server] Training start requested by %s: name='%s' photos=%d steps=%d (GPU auto-picked).", req.started_by or "user", req.name, len(req.photo_filenames), req.steps)
     return await start_training(
         name=req.name,
         photo_filenames=req.photo_filenames,
         trigger_word=req.trigger_word,
         caption=req.caption,
         steps=req.steps,
+        captions=req.captions,
+        lora_type=req.lora_type,
+        target_kind=req.target_kind,
+        target_id=req.target_id,
+        base_model=req.base_model,
+        note=req.note,
+        started_by=req.started_by,
         gpu_id=req.gpu_id,
         gpu_label=req.gpu_label,
         cost_per_hr=req.cost_per_hr,
@@ -4694,7 +4709,7 @@ async def training_runs() -> dict[str, Any]:
 async def training_cancel(run_id: str = "") -> dict[str, Any]:
     """Cancel ONE training run's pod (or EVERY active run when no run id is given).
 
-    USER-TRIGGERED ONLY — the AI can never cancel a training."""
+    Only the USER can cancel a training — the AI can never cancel one."""
     from backend.lora_training import cancel_training
     logger.info("[Server] Training cancel requested (run_id=%s).", run_id or "(all active)")
     return await cancel_training(run_id)

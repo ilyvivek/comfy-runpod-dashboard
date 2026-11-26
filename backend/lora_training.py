@@ -1,10 +1,12 @@
 """LoRA training (Stage 3 of the reference-image plan) — train a person LoRA
 from the user's photos on a dedicated pod.
 
-USER-TRIGGERED ONLY (user mandate): training is a LONG paid GPU session. The
-ONLY way a training starts is the user clicking "Start training" in the Train
-a Person window (POST /api/training/start). The AI can NEVER start one, and
-the app never starts one on its own.
+AGENT- OR USER-TRIGGERED (user decision 2026-11-26): training is a LONG paid
+GPU session. It starts when the user clicks "Start training" in the Train a
+Person window (POST /api/training/start), OR when the user's LoRA-creation
+conversation with the AI reaches the point of training — that conversation IS
+the consent, so the agent's train_lora action starts a run with no separate
+approval card. The app never starts a training on its own.
 
 How it works (all identifiers VERIFIED live 2026-10-02, read-only probes):
 - Trainer: ostris/ai-toolkit (https://github.com/ostris/ai-toolkit) — its own
@@ -85,7 +87,7 @@ _RUN_PUBLIC_FIELDS = (
     "run_id", "status", "name", "trigger_word", "steps", "photo_count",
     "pod_id", "gpu_label", "cost_per_hr", "started_ts", "finished_ts",
     "error", "lora_filename", "lora_url", "log_tail", "last_progress_line",
-    "boot_stage", "progress",
+    "boot_stage", "progress", "lora_type", "target_kind", "target_id",
 )
 _ACTIVE_STATUSES = ("launching", "uploading", "training", "downloading")
 
@@ -242,11 +244,19 @@ meta:
     return yaml
 
 
-def build_train_command(uploaded_names: list[str], lora_name: str, caption: str) -> str:
+def build_train_command(uploaded_names: list[str], lora_name: str, caption: str, captions: list[str] | None = None) -> str:
     """The pod-side shell command: copy the uploaded photos into the dataset
     folder with captions, run the trainer, copy the finished LoRA into
-    /ComfyUI/output so the dashboard can download it via /view."""
+    /ComfyUI/output so the dashboard can download it via /view.
+
+    PER-IMAGE CAPTIONS (user decision 2026-11-26): `captions`, when given, is
+    aligned with `uploaded_names` — photo i gets captions[i]. A per-image caption
+    is what keeps the trigger word from absorbing the scene/hair/pose (the same
+    note on every photo makes the trainer bake those in). When no per-image
+    caption is supplied, the shared `caption` is used for every photo.
+    """
     cap = str(caption or "").strip()
+    caps = [str(c or "").strip() for c in (captions or [])]
     parts = [
         "mkdir -p /tmp/train_dataset",
     ]
@@ -261,7 +271,8 @@ def build_train_command(uploaded_names: list[str], lora_name: str, caption: str)
                 ext = e
                 break
         parts.append(f'cp {shlex.quote(f"/ComfyUI/input/{uname}")} {shlex.quote(f"/tmp/train_dataset/{base}{ext}")}')
-        parts.append(f'printf \'%s\\n\' {shlex.quote(cap)} > {shlex.quote(f"/tmp/train_dataset/{base}.txt")}')
+        this_cap = caps[i - 1] if (i - 1) < len(caps) and caps[i - 1] else cap
+        parts.append(f'printf \'%s\\n\' {shlex.quote(this_cap)} > {shlex.quote(f"/tmp/train_dataset/{base}.txt")}')
     parts.append("cd /ai-toolkit")
     # python3 + -u: the bootstrap installs every dependency with python3's pip,
     # and -u keeps the trainer's output unbuffered so a hard crash still shows
@@ -363,12 +374,20 @@ async def start_training(
     trigger_word: str,
     caption: str,
     steps: int,
+    captions: list[str] | None = None,
+    lora_type: str = "",
+    target_kind: str = "",
+    target_id: str = "",
+    base_model: str = "",
+    note: str = "",
+    started_by: str = "user",
     gpu_id: str = "",
     gpu_label: str = "",
     cost_per_hr: float = 0.0,
 ) -> dict[str, Any]:
-    """Start a training run. USER-TRIGGERED ONLY — called by the /api/training/start
-    endpoint, never by the AI and never automatically.
+    """Start a training run. Called by /api/training/start (the user's button) OR
+    by the agent's train_lora action — the LoRA-creation conversation IS the
+    consent, so no separate approval card (user decision 2026-11-26).
 
     MULTI-POD (2026-11-26): each run gets its OWN RunPodManager instance, so any
     number of training pods can run alongside the single generation pod. This
@@ -413,6 +432,12 @@ async def start_training(
         "last_progress_line": "",
         "boot_stage": "Starting…",
         "progress": "",
+        "lora_type": str(lora_type or "").strip(),
+        "target_kind": str(target_kind or "").strip(),
+        "target_id": str(target_id or "").strip(),
+        "base_model": str(base_model or "").strip(),
+        "note": str(note or "").strip(),
+        "started_by": str(started_by or "user").strip(),
         "manager": manager,
         "task": None,
     }
@@ -465,7 +490,11 @@ async def start_training(
                  cost_per_hr=float(state.cost_per_hr or 0.0),
                  boot_stage="Pod launched — installing ComfyUI and the trainer…")
         logger.info("[LoRATrain] Run %s pod GPU: %s ($%.2f/hr).", run_id, run["gpu_label"] or state.gpu_id or "?", run["cost_per_hr"])
-        task = asyncio.create_task(_drive_training(run_id, photos, unique_name, trig, caption, int(steps or 2000)))
+        task = asyncio.create_task(_drive_training(
+            run_id, photos, unique_name, trig, caption, int(steps or 2000),
+            captions=captions, lora_type=lora_type, target_kind=target_kind,
+            target_id=target_id, base_model=base_model, note=note, started_by=started_by,
+        ))
         _update_run(run_id, task=task)
         return {"ok": True, "run_id": run_id, "run": _public_run(run)}
     except Exception as exc:
@@ -499,7 +528,11 @@ async def cancel_training(run_id: str = "") -> dict[str, Any]:
     return {"ok": True, "cancelled": len(targets)}
 
 
-async def _drive_training(run_id: str, photos: list[str], name: str, trigger: str, caption: str, steps: int) -> None:
+async def _drive_training(
+    run_id: str, photos: list[str], name: str, trigger: str, caption: str, steps: int,
+    captions: list[str] | None = None, lora_type: str = "", target_kind: str = "",
+    target_id: str = "", base_model: str = "", note: str = "", started_by: str = "user",
+) -> None:
     """The async driver for ONE run: wait for ComfyUI -> upload photos -> start
     the trainer -> poll -> download the LoRA -> re-host -> register -> terminate
     THIS RUN's own pod (never the generation pod)."""
@@ -568,7 +601,7 @@ async def _drive_training(run_id: str, photos: list[str], name: str, trigger: st
         _set_run(run_id, "training", boot_stage="Training the LoRA…")
         lora_name = name
         config_yaml = build_training_config(lora_name, trigger, steps, caption)
-        train_cmd = build_train_command(uploaded, lora_name, caption)
+        train_cmd = build_train_command(uploaded, lora_name, caption, captions)
         async with httpx.AsyncClient(timeout=60.0) as hc:
             resp = await hc.post(_status_url("train"), json={"config_yaml": config_yaml, "train_cmd": train_cmd})
             resp.raise_for_status()
@@ -648,14 +681,56 @@ async def _drive_training(run_id: str, photos: list[str], name: str, trigger: st
             raise RuntimeError(f"Could not re-host the trained LoRA: {up.get('error')}")
         lora_url = str(up.get("url") or "")
         from backend.recipe_library import register_trained_lora
+        _kind = str(lora_type or "").strip() or "lora"
+        _purpose = (
+            f"Locally trained {_kind} LoRA for Krea-2 (trigger word: {trigger}; "
+            f"trained from {len(uploaded)} photo(s) on {time.strftime('%Y-%m-%d')})."
+        )
+        if note:
+            _purpose += f" Notes: {str(note).strip()}"
         reg = register_trained_lora(
             f"{lora_name}.safetensors", lora_url,
-            purpose=f"Locally trained person LoRA (trigger word: {trigger}; trained from {len(uploaded)} photo(s) on {time.strftime('%Y-%m-%d')}).",
+            purpose=_purpose,
+            trigger_words=[trigger] if trigger else None,
+            extra={
+                "lora_type": _kind,
+                "base_family": "Krea-2",
+                "trained_from": str(started_by or "user").strip(),
+                "dataset_size": len(uploaded),
+                "target_kind": str(target_kind or "").strip(),
+                "target_id": str(target_id or "").strip(),
+                "base_model": str(base_model or "").strip(),
+            },
         )
         if not reg.get("ok"):
             raise RuntimeError(f"Could not register the trained LoRA in the library: {reg.get('error')}")
 
-        # 7) DONE — terminate THIS run's pod (billing stops).
+        # 7) ATTACH the trained LoRA to its target record (user decision 2026-11-26):
+        # a character LoRA goes on the character's character_lora field; a
+        # body-type LoRA joins the body type's physique_loras. Best-effort — the
+        # LoRA is already in the library, so a missing target is never fatal.
+        try:
+            if target_kind == "character" and target_id:
+                from backend.characters import get_character, update_character
+                if get_character(target_id):
+                    update_character(target_id, {"character_lora": f"{lora_name}.safetensors"})
+                    logger.info("[LoRATrain] Run %s: attached '%s' to character '%s'.", run_id, lora_name, target_id)
+                else:
+                    logger.warning("[LoRATrain] Run %s: target character '%s' not found — the LoRA stays in the library only.", run_id, target_id)
+            elif target_kind == "body_type" and target_id:
+                from backend.body_types import get_body_type, update_body_type
+                _bt = get_body_type(target_id)
+                if _bt:
+                    _loras = list(_bt.get("physique_loras") or [])
+                    _loras.append({"filename": f"{lora_name}.safetensors", "strength": 1.0})
+                    update_body_type(target_id, {"physique_loras": _loras})
+                    logger.info("[LoRATrain] Run %s: attached '%s' to body type '%s'.", run_id, lora_name, target_id)
+                else:
+                    logger.warning("[LoRATrain] Run %s: target body type '%s' not found — the LoRA stays in the library only.", run_id, target_id)
+        except Exception as _attach_exc:
+            logger.warning("[LoRATrain] Run %s: could not attach the trained LoRA to its target (%s) — it is still in the library.", run_id, _attach_exc)
+
+        # 8) DONE — terminate THIS run's pod (billing stops).
         _set_run(run_id, "done", lora_filename=f"{lora_name}.safetensors", lora_url=lora_url, finished_ts=time.time(),
                  boot_stage="Done — the LoRA is in your model library.")
         logger.info("[LoRATrain] Run %s DONE: '%s' is in the library (%.140s). Terminating its pod.", run_id, lora_name, lora_url)

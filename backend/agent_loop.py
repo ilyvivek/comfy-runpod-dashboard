@@ -123,6 +123,12 @@ BACKEND_EXECUTABLE = {
     "delete_recipe",
     "import_recipe",
     "delete_resolved_url",
+    # LoRA CREATION (user decision 2026-11-26): the agent drives the whole
+    # LoRA-creation workflow. train_lora starts a paid training run with NO
+    # separate approval card — the LoRA-creation conversation IS the consent.
+    # generate_training_set queues a whole coverage set from one shared skeleton.
+    "train_lora",
+    "generate_training_set",
 }
 
 # Actions that are pure frontend form fills — the backend broadcasts them and
@@ -1785,6 +1791,90 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         recipe = dict(action.get("recipe") or {})
         recipe_id = add_recipe(recipe)
         return f"Recipe imported ({recipe_id})."
+
+    if action_type == "train_lora":
+        # LORA CREATION (user decision 2026-11-26): the agent starts a paid
+        # training run. The LoRA-creation conversation IS the consent — NO
+        # approval card (train_lora is NOT in GUARDED_ACTIONS). Photos are stored
+        # reference-image filenames (the user's attachments); start_training
+        # resolves them from EITHER store.
+        from backend.lora_training import start_training
+        _photos = [str(p).strip() for p in (action.get("photos") or action.get("photo_filenames") or []) if str(p).strip()]
+        _caps = [str(c or "").strip() for c in (action.get("captions") or [])]
+        _tgt = action.get("target") if isinstance(action.get("target"), dict) else {}
+        _tgt_kind = str(action.get("target_kind") or _tgt.get("kind") or "").strip()
+        _tgt_id = str(action.get("target_id") or _tgt.get("id") or "").strip()
+        _res = await start_training(
+            name=str(action.get("name") or "").strip(),
+            photo_filenames=_photos,
+            trigger_word=str(action.get("trigger_word") or "").strip(),
+            caption=str(action.get("caption") or "").strip(),
+            steps=int(action.get("steps") or 2000),
+            captions=_caps,
+            lora_type=str(action.get("lora_type") or "").strip(),
+            target_kind=_tgt_kind,
+            target_id=_tgt_id,
+            base_model=str(action.get("base_model") or "").strip(),
+            note=str(action.get("note") or "").strip(),
+            started_by="agent",
+        )
+        if not _res.get("ok"):
+            raise RuntimeError(str(_res.get("error") or "Could not start the LoRA training."))
+        return (
+            f"LoRA training started ({_res.get('run_id')}) from {len(_photos)} photo(s) — "
+            "the GPU is auto-picked and the pod is launching. Track it in the Training pods panel."
+        )
+
+    if action_type == "generate_training_set":
+        # SHARED-SKELETON TRAINING SET (user decision 2026-11-26): ONE action
+        # holds the SHARED models + params ONCE, plus a short list of coverage
+        # entries. The app expands it into one queued job per entry, so the model
+        # + param block is written once instead of once per image (a big cut in
+        # output size for a 15-30 image training set). Each entry is tagged with
+        # its coverage role/intent so the image carries its own note.
+        models = [dict(m) for m in (action.get("models") or [])]
+        base_params = dict(action.get("params") or {})
+        entries = action.get("entries") or action.get("shots") or []
+        if not models:
+            raise RuntimeError("generate_training_set needs a shared models list.")
+        if not isinstance(entries, list) or not entries:
+            raise RuntimeError("generate_training_set needs a non-empty 'entries' list of coverage shots.")
+        group = str(action.get("group") or action.get("experiment_group") or "").strip()
+        base_seed = action.get("base_seed")
+        added = 0
+        for i, entry in enumerate(entries):
+            entry = entry if isinstance(entry, dict) else {"prompt": str(entry)}
+            prompt = str(entry.get("prompt") or entry.get("prompt_add") or "").strip()
+            params = dict(base_params)
+            if prompt:
+                base_prompt = str(params.get("prompt") or "").strip()
+                params["prompt"] = (base_prompt + " " + prompt).strip() if base_prompt else prompt
+            seed = entry.get("seed")
+            if seed is None and base_seed is not None:
+                try:
+                    seed = int(base_seed) + i
+                except (TypeError, ValueError):
+                    seed = None
+            if seed is not None:
+                params["seed"] = seed
+            role = str(entry.get("role") or entry.get("shot") or f"shot-{i + 1}").strip()
+            intent = str(entry.get("intent") or entry.get("caption") or role).strip()
+            params["intent"] = intent
+            if group:
+                params["experiment_group"] = group
+                params["experiment_role"] = "variant"
+                params["experiment_variable"] = str(action.get("variable") or "training coverage").strip()
+                params["experiment_run_id"] = _active_run_id
+            await generation_queue.add_job(
+                source="ai", models=models, params=params,
+                recipe_id="", workflow="", run_id=_active_run_id,
+                reference_image=str(action.get("reference_image") or ""),
+                face_reference=str(action.get("face_reference") or _server_face_reference or ""),
+                control_reference=str(action.get("control_reference") or _server_control_reference or ""),
+                face_identities=normalize_identities(action.get("face_identities") or _server_face_identities),
+            )
+            added += 1
+        return f"Queued {added} training image(s) (group '{group or 'training'}') — the pod generates them in order and the set stays up until it drains."
 
     # CHARACTERS & BODY TYPES (2026-09-27, Mods_to_make.md line 11): the AI can
     # propose creating/editing a saved character or body type. These are

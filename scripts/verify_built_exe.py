@@ -365,6 +365,8 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("shared model-host allowlist (2026-09-27)", "ALLOWED_MODEL_HOSTS", "name"),
         ("model-host allowlist helper (2026-09-27)", "is_allowed_model_host", "name"),
         ("modelscope host allowed (2026-09-27)", "modelscope.ai", "string"),
+        # 2026-11-26: the app's own trained-LoRA Zenodo fallback must be accepted.
+        ("zenodo host allowed (2026-11-26)", "zenodo.org", "string"),
     ],
     "backend.config": [
         # 2026-09-24 (Mods_to_make.md line 9): the OpenRouter key is re-read
@@ -1140,7 +1142,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("reference pictures block (2026-10-02)", "REFERENCE PICTURES (user request 2026-10-02)", "string"),
         ("face-swap mode (2026-10-02)", "SWAP THIS FACE (ReActor)", "string"),
         ("pose-control mode (2026-10-02)", "MATCH THIS POSE (Krea-2 pose ControlNet)", "string"),
-        ("training is user-only (2026-10-02)", "NEVER start a training yourself", "string"),
+        ("LoRA creation by the agent (2026-11-26)", "CREATING A LoRA (user decision 2026-11-26)", "string"),
     ],
     "backend.context_fetchers": [
         # 2026-10-02 (Mods_to_make.md line 25): the opt-in thinking_history fetcher.

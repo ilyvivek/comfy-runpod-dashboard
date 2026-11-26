@@ -2432,7 +2432,10 @@ def update_model_url(filename: str, new_url: str) -> dict[str, Any]:
 _library_write_lock = threading.Lock()
 
 
-def register_trained_lora(filename: str, url: str, purpose: str = "") -> dict[str, Any]:
+def register_trained_lora(
+    filename: str, url: str, purpose: str = "", trigger_words: list[str] | None = None,
+    extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Record a LOCALLY-TRAINED LoRA (Stage 3, 2026-10-02) in the library.
 
     The training pipeline (backend/lora_training.py) downloads the finished
@@ -2462,6 +2465,21 @@ def register_trained_lora(filename: str, url: str, purpose: str = "") -> dict[st
             "updated_ts": now,
             "trained_locally": True,
         })
+        # The trigger word is what ACTIVATES a person LoRA in the prompt. Store
+        # it in the same structured field every other LoRA uses so the AI appends
+        # it automatically — the free-text purpose alone was not enough (the AI
+        # could not activate the trained LoRA; seen live 2026-11-26).
+        trigs = [str(t).strip() for t in (trigger_words or []) if str(t).strip()]
+        if trigs:
+            entry["trigger_words"] = trigs
+        # EXTRA PROVENANCE (user decision 2026-11-26): the LoRA TYPE (character /
+        # body_type / style / concept / part), the base family, whether it came
+        # from the AI conversation or the user's button, the dataset size, and
+        # the target record. This is the note a future agent or the user reads
+        # to know HOW to use the trained LoRA.
+        for _k, _v in (extra or {}).items():
+            if _v not in (None, "", [], {}):
+                entry[_k] = _v
         data["models"][filename] = entry
         save_library(data)
     logger.info("[RecipeLib] Registered TRAINED LoRA '%s' (type=loras, url %.120s, purpose=%.80s).", filename, url, purpose)

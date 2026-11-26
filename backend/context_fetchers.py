@@ -822,19 +822,20 @@ async def _f_queue_state(query: str, seen: set[str]) -> FetcherResult:
 
 
 async def _f_training_pods(query: str, seen: set[str]) -> FetcherResult:
-    """READ-ONLY: the LoRA training pods (running + recently finished).
+    """READ-ONLY view: the LoRA training pods (running + recently finished).
 
     The AI can SEE every training run and report its state, GPU, cost, progress
-    and last log line. It can NEVER start, cancel, or otherwise control a
-    training — ONLY the user can (user mandate 2026-11-26). The pod id and any
-    secret are NEVER included.
+    and last log line, and it can START one with the train_lora action (the
+    LoRA-creation conversation IS the consent). It can never CANCEL or otherwise
+    control a running training — only the user can. The pod id and any secret
+    are NEVER included.
     """
     import time as _time
     from backend.lora_training import get_runs
     runs = get_runs()
     if not runs:
         return "TRAINING PODS: none — no LoRA training has been started this session.", 0, []
-    lines = [f"TRAINING PODS: {len(runs)} run(s). You can SEE these and report on them, but you can NEVER start, cancel or control a training — only the user can."]
+    lines = [f"TRAINING PODS: {len(runs)} run(s). You can SEE these and report on them; you can START a training with the train_lora action (the LoRA-creation conversation is the consent), but you can NEVER cancel or control a running training — only the user can."]
     for r in runs[:12]:
         started = r.get("started_ts") or 0.0
         ended = r.get("finished_ts") or (_time.time() if started else 0.0)
@@ -1379,7 +1380,7 @@ CATALOG_LINES: list[str] = [
     "recipes_search — fuzzy search of recipe NAMES; each match's model stack + strengths + settings + notes (prompt/negative/seed WITHHELD) [repeat: yes — new query]",
     "favorites_recipes — the user's FAVORITED images as tool knowledge only: base, LoRAs + strengths, settings, recurrence across favorites, plus the STYLE wording only (lighting/camera/surface realism); subject, scene and seed are WITHHELD — designs are never shown [repeat: no — complete set]",
     "queue_state — generation queue jobs [repeat: yes — live data]",
-    "training_pods — the LoRA training pods (running + recently finished): name · state · GPU · elapsed · cost · progress · last log line. READ-ONLY: you can SEE them and report on them, but you can NEVER start, cancel or control a training — only the user can [repeat: yes — live data]",
+    "training_pods — the LoRA training pods (running + recently finished): name · state · GPU · elapsed · cost · progress · last log line. You can SEE them and report on them, and you can START one with the train_lora action (the LoRA-creation conversation is the consent); you can NEVER cancel or control a running training — only the user can [repeat: yes — live data]",
     "logs_tail — recent app log lines (your own prior turns are filtered out) [repeat: yes — live data]",
     "pod_logs — archived pod-side logs for a pod [repeat: yes — new pod]",
     "image_metadata — one image's full metadata [repeat: yes — new image]",
@@ -1506,7 +1507,7 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "- reproduce a named recipe: recipe_get, pod_state (recipe_get returns TOOL KNOWLEDGE only — the design is still built fresh from the request; never copy a stored prompt/seed)",
     "- learn from my favorites: favorites_recipes (the model stack, strengths, settings and STYLE wording of the user's starred images — never the design, subject or seed). Propose model-knowledge notes + quality guidelines from it; never copy a favorite's scene or prompt.",
     "- physique-focused design / body type: recipes_search (physique/body recipes — tool knowledge only), guidelines_section \"Subject & anatomy priorities\", guidelines_section \"LoRA usage\", models_search",
-    "- training pods (\"how is my training going\", \"are my LoRAs ready\", \"what is the training doing\"): training_pods. You can SEE every LoRA training run (its state, GPU, cost, progress and last log line) and report on it, but you can NEVER start, cancel or control a training — ONLY the user can do that",
+    "- training pods (\"how is my training going\", \"are my LoRAs ready\", \"what is the training doing\"): training_pods. You can SEE every LoRA training run (its state, GPU, cost, progress and last log line) and report on it, and you can START a training with the train_lora action; you can NEVER cancel or control a running training — only the user can",
     "- general chat: none",
 ]
 
