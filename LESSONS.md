@@ -27,6 +27,7 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-26** - AGENT-DRIVEN LORA CREATION (Added agent-driven LoRA creation: train_lora + generate_training_set (live Tier-0), per-image captions, a LoRA-creation knowledge section, a permanent character architecture (identity = trained LoRA), piecewise stages + resume, and a build-verify marker pass.)
 - **2026-11-26** - MULTI-POD LORA TRAINING + TRAINING-POD BOOT FIX (Each LoRA training run now owns its own pod so many run alongside the one generation pod; the training UI moved to the Characters page; the training pod's ComfyUI boot crash (old PyAV) is fixed and verified; the trainer still exits code 1 and its log is now captured for the next session.)
 - **2026-11-26** - SIX-CONCEPTS-PER-IMAGE: CONTRADICTION, EXEMPTION, PREREQUISITE (Three more instruction-only iterations on the six-concepts-per-image rule: removed a self-contradiction I had introduced (six written out vs show only selected), exempted the write-out from the SPEED FACT / Speed discipline / WRITE EACH THING ONCE, and made it a prerequisite (no selected concept until the six for every image are written). Rebuilt and committed each time; the last full run wrote concepts for all five images.)
 - **2026-11-25** - THE JEWELRY SEASONING ROUND (The seasoning round fetched only four named sections, so any [OCCASIONAL] preference stored elsewhere was invisible when seasonings were drawn; a new guidelines_occasional fetcher now returns EVERY [OCCASIONAL] line in the file in one fetch, and the jewelry then rendered with no nudge.; real cost USD 0.167341 / 58 steps / 95.5% cache hit)
@@ -70,6 +71,11 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **NEW AGENT ACTIONS MUST GO IN THE LIVE TIER-0 ACTION LIST (ACTION_INSTRUCTIONS/SYSTEM_PROMPT IS DEAD CODE)**
+- **NEW KNOWLEDGE MUST BE A '## N' HEADING TO APPEAR IN knowledge_toc AND BE FETCHABLE**
+- **AN ATTACHED IMAGE'S FILENAME IS NOT CARRIED INTO LATER TURNS - the agent guesses it and image_metadata returns empty; carry prior attachments forward**
+- **A LARGE ATTACHED IMAGE SET MADE THE VISION PROVIDER 404 AND KILLED THE AUDIT - batch the audit**
+- **REWORDING TEXT QUOTED BY verify_built_exe.py BREAKS THE BUILD - update every marker in the same pass**
 - **ON A 'ComfyUI DID NOT BECOME READY' FAILURE READ dist/pod_logs/<pod>/.../comfyui.log FIRST - the pod-side log had the exact ImportError**
 - **A SPAWNED SUBPROCESS'S EXIT MUST ALWAYS LOG ITS LAST LINES - a fast trainer failure was silently swallowed**
 - **A BOOTSTRAP DEPENDENCY UPGRADE RUNS TOO EARLY AND A LATER pip INSTALL CAN UNDO IT - run the repair LAST, immediately before the service starts**
@@ -420,4 +426,7 @@ REAL COST: USD 0.167341 / 58 steps / 95.5% cache hit (user-supplied).
 
 
 ## 2026-11-26 - MULTI-POD LORA TRAINING + TRAINING-POD BOOT FIX
+
+
+## 2026-11-26 - AGENT-DRIVEN LORA CREATION
 

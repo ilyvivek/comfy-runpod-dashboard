@@ -595,6 +595,7 @@ needed. Keep each entry one numbered line naming the behavior and the evidence d
 43. **A PREFERENCE THE AI MUST DRAW AT SEASONING TIME MUST BE IN THE SEASONING ROUND'S FETCH SET - a fixed section list silently hides any [OCCASIONAL] item stored elsewhere (seen live 2026-11-26: the jewelry line in 'Subject & anatomy priorities' needed an explicit 'follow my jewelry preferences' nudge); fetch ALL tagged preference lines in one fetch (guidelines_essential + guidelines_occasional), never a hardcoded section list.**
 44. **WHEN A RULE THE MODEL UNDERSTANDS IS STILL SKIPPED, LOOK FOR A CONFLICTING RULE TO EXEMPT (brevity/speed/write-once) BEFORE REWORDING IT AGAIN; and for a multi-step reasoning requirement, make it an ORDERING prerequisite (you may not state X until Y is written), not just a statement (2026-11-26).**
 45. **ON ANY 'did not become ready' POD FAILURE, READ THE POD-SIDE LOG FIRST (dist/pod_logs/<pod>/.../comfyui.log or bootstrap.log) - the app-side message only says 'not ready', the pod log names the exact cause (seen live 2026-11-26: an old-PyAV ImportError). AND a spawned subprocess's exit must always log its last lines (a fast trainer failure was silently swallowed; seen live 2026-11-26).**
+46. **PUT A NEW AGENT ACTION IN THE LIVE TIER-0 ACTION LIST AND NEW KNOWLEDGE UNDER A '## N' HEADING - text added to ACTION_INSTRUCTIONS or as a plain list item is invisible to the model (seen live 2026-11-26).**
 
 ## 13. External identifiers — verify before relying on them
 
