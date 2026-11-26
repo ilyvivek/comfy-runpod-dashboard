@@ -1339,7 +1339,7 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "guidelines_section \"Subject & anatomy priorities\", guidelines_section \"Prompting notes\", "
     "guidelines_section \"Speed discipline\", "
     "characters_and_body_types, reference_images. IMMEDIATELY after this round — before ANY other fetch — "
-    "in your visible reply, state the concept you selected for each image (run the concept pass SEPARATELY FOR EVERY IMAGE — six concepts per image, never one shared pool; the count is six times the number of images), its vibe, and why (STEP 5 PART A — show only "
+    "in your visible reply, state the concept you selected for each image (the concept pass runs SEPARATELY FOR EVERY IMAGE: six concepts per image written out one line each under the image's label, then a line naming the four discarded and the one kept, never mentally and never one shared pool; the count is six times the number of images), its vibe, and why (STEP 5 PART A — show only "
     "the selected concept, never the discarded ones); that choice is LOCKED, and the concept pass must never see the user's likes. SEASONING ROUND "
     "(taste LAST, in its OWN round, after the concept is written): ONLY NOW fetch the user's taste — "
     "guidelines_section \"Genre & scene affinities\", "

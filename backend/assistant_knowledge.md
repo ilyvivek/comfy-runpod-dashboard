@@ -1568,8 +1568,11 @@ the reference summary):
 1. CONCEPT PASS (preferences OFF, library OFF, NO taste in view): run it
    SEPARATELY FOR EVERY IMAGE, one at a time, IN ORDER — for each image, write
    out SIX completely different story concepts for THAT image alone, then choose
-   and lock one before moving to the next image. Enumerate every pass in your
-   reasoning (never the visible reply), LABELLED with the image it serves. HARD
+   and lock one before moving to the next image. WRITE each image's six concepts
+   OUT in your reasoning (never the visible reply) as SIX SHORT ONE-LINE entries
+   under the image's label, then a line naming the four discarded and the one
+   kept — never "mentally" or in your head, and the six lines must appear for
+   EVERY image. HARD
    RULE: NEVER invent one shared pool of concepts and hand one to each image; no
    concept may appear in two images' passes. The count is SIX times the number of
    images (a 5-image batch is 5 six-concept passes = 30 concepts). Each concept carries its OWN VIBE (the single feeling
