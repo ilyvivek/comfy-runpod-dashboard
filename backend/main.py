@@ -1995,6 +1995,14 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 _face_local = _fip(req.face_reference)
                 if not _face_local:
                     raise HTTPException(status_code=400, detail=f"Face reference image '{req.face_reference}' was not found in the local store.")
+                # FACE CROP + UPSCALE (user request 2026-11-26): a reference picture is
+                # often a full-body shot, so the face the swap reads is small. Crop the
+                # face out and upscale it so the swap gets a big, clean source face.
+                try:
+                    from backend.face_crop import crop_face_for_swap as _crop_face
+                    _face_local = _crop_face(_face_local)
+                except Exception as _fc_exc:
+                    logger.warning("[Server] Face crop skipped (%s) — using the reference picture as-is.", _fc_exc)
                 _face_client = ComfyClient(runpod_manager.state.proxy_base_url)
                 try:
                     face_pod_name = await _face_client.upload_image(_face_local)
@@ -2019,6 +2027,13 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                         status_code=400,
                         detail=f"Identity picture '{_identity_name}' was not found in the local store.",
                     )
+                # FACE CROP + UPSCALE (user request 2026-11-26): same reason as the face
+                # reference above — give each swap a big, clean source face.
+                try:
+                    from backend.face_crop import crop_face_for_swap as _crop_identity
+                    _identity_local = _crop_identity(_identity_local)
+                except Exception as _ic_exc:
+                    logger.warning("[Server] Face crop skipped for identity '%s' (%s) — using it as-is.", _identity_name, _ic_exc)
                 _identity_client = ComfyClient(runpod_manager.state.proxy_base_url)
                 try:
                     _identity_pod_name = await _identity_client.upload_image(_identity_local)

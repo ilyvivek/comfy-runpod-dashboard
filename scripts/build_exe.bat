@@ -45,6 +45,7 @@ REM are untouched.
     --add-data "%CD%\backend\open_questions.json;backend" ^
     --add-data "%CD%\backend\custom_node_registry.json;backend" ^
     --add-data "%CD%\backend\pod_status_helper.py;backend" ^
+    --add-data "%CD%\backend\face_detection_yunet_2023mar.onnx;backend" ^
     --hidden-import uvicorn.logging ^
     --hidden-import uvicorn.loops.auto ^
     --hidden-import uvicorn.protocols.http.auto ^
@@ -69,6 +70,8 @@ REM are untouched.
     --hidden-import backend.model_catalog ^
     --hidden-import backend.assistant_usage ^
     --hidden-import backend.context_fetchers ^
+    --hidden-import backend.face_crop ^
+    --hidden-import cv2 ^
     --hidden-import backend.open_questions ^
     --hidden-import backend.gpu_preferences ^
     --hidden-import backend.gpu_stats ^

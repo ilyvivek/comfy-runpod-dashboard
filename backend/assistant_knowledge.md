@@ -4114,7 +4114,16 @@ THE WORKFLOW (one conversation with the user):
    for a normal generation, and build the set with the generate_training_set action
    (one shared skeleton + a list of coverage entries) so the models/params are
    written once. For a CHARACTER, keep the SAME seed and the SAME locked identity
-   across every image, and vary ONLY hair/outfit/accessories/scene/pose/angle. Aim
+   across every image. EVERY prompt must repeat the character's FULL identity
+   description — EVERY attribute (gender, nationality, race/ethnicity, skin tone,
+   hair color, eye color, age, height) — in EVERY single prompt; never omit or
+   shorten an attribute in any prompt. Only the scene, pose, angle, expression, hair
+   STYLE and outfit vary. Set the character's `face_reference` to the attached
+   reference picture's stored filename, and put `face_reference` on EVERY
+   training-set generation, so the same face is anchored into every image. State the
+   age in strong, age-appropriate words that match the character's real age — adapt
+   the wording (a young character gets young wording, an older character gets older
+   wording); never reuse one fixed age phrase. Aim
    to COVER THE WHOLE COVERAGE CHECKLIST below. Tag each entry with its role and its
    caption (see CAPTIONS).
 4. THE USER REVIEWS. The images appear in the generations panel as they always do.
