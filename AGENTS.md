@@ -597,6 +597,7 @@ needed. Keep each entry one numbered line naming the behavior and the evidence d
 45. **ON ANY 'did not become ready' POD FAILURE, READ THE POD-SIDE LOG FIRST (dist/pod_logs/<pod>/.../comfyui.log or bootstrap.log) - the app-side message only says 'not ready', the pod log names the exact cause (seen live 2026-11-26: an old-PyAV ImportError). AND a spawned subprocess's exit must always log its last lines (a fast trainer failure was silently swallowed; seen live 2026-11-26).**
 46. **PUT A NEW AGENT ACTION IN THE LIVE TIER-0 ACTION LIST AND NEW KNOWLEDGE UNDER A '## N' HEADING - text added to ACTION_INSTRUCTIONS or as a plain list item is invisible to the model (seen live 2026-11-26).**
 47. **WHEN A CUSTOM-NODE PACK READS A MODEL FROM ITS OWN FOLDER, VERIFY THE FOLDER IN THE PACK'S SOURCE BEFORE WIRING IT - ReActor reads inswapper from models/insightface but reswapper from models/reswapper; the wrong folder fails at the node with 'Model file not found' (seen live 2026-11-26).**
+48. **WHEN FIXING AN AI-BEHAVIOR RULE, WRITE IT IN THE LIVE TIER0_SYSTEM_PROMPT (or the fetched knowledge/guidelines) AND PROVE IT REACHED THE MODEL with a build-verify marker - never ACTION_INSTRUCTIONS/SYSTEM_PROMPT, which are dead code; a fix that never reached the model is not a fix (2026-11-26, second occurrence of trap 39).**
 
 ## 13. External identifiers — verify before relying on them
 

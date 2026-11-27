@@ -27,6 +27,7 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-26** - Open-question edit shape: move the fix from dead code to the live Tier-0 prompt (The AI emitted 26 open-question removals as find/replace, so every card was malformed and nothing saved; the shape now lives in the live Tier-0 prompt and the exact model-append tokens are named. Removals applied; fix committed and build-verified (pending user verification).)
 - **2026-11-26** - LoRA creation: face swap, plan format, and training fixes (Fixed the LoRA-creation workflow end to end: ReActor deps + per-family model folders, reswapper_256 + CodeFormer restore, generate_training_set/train_lora as plans, reference-image metadata lookup, character attributes/form, attractiveness prompts, original-image default, in-chat training card.)
 - **2026-11-26** - AGENT-DRIVEN LORA CREATION (Added agent-driven LoRA creation: train_lora + generate_training_set (live Tier-0), per-image captions, a LoRA-creation knowledge section, a permanent character architecture (identity = trained LoRA), piecewise stages + resume, and a build-verify marker pass.)
 - **2026-11-26** - MULTI-POD LORA TRAINING + TRAINING-POD BOOT FIX (Each LoRA training run now owns its own pod so many run alongside the one generation pod; the training UI moved to the Characters page; the training pod's ComfyUI boot crash (old PyAV) is fixed and verified; the trainer still exits code 1 and its log is now captured for the next session.)
@@ -72,6 +73,8 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **A FIX PLACED IN ACTION_INSTRUCTIONS/SYSTEM_PROMPT IS DEAD CODE - the live prompt is TIER0_SYSTEM_PROMPT + request-type map + fetcher catalog + TIER0_SYSTEM_PROMPT_TAIL, so a shape fix there never reaches the model (seen live 2026-11-26)**
+- **AN OPEN-QUESTIONS EDIT USES op/section/kind/text, NEVER find/replace - a find-shaped edit renders a MALFORMED card and silently saves nothing (26 removals lost, 2026-11-26)**
 - **ReActor swap models live in PER-FAMILY folders - reswapper_256.onnx goes in models/reswapper/, inswapper_128 in models/insightface/; the wrong folder fails at the swap node with Model file not found (2026-11-26)**
 - **ReActor's own requirements.txt OMITS onnxruntime, so the pack fails to import and ReActorFaceSwap never registers (2026-11-26)**
 - **ComfyUI cannot list the insightface/reswapper/hyperswap/facerestore_models folders, so a job waits forever for a model that IS on the pod unless those types are in NON_LISTABLE_MODEL_TYPES (2026-11-26)**
@@ -437,4 +440,7 @@ REAL COST: USD 0.167341 / 58 steps / 95.5% cache hit (user-supplied).
 
 
 ## 2026-11-26 - LoRA creation: face swap, plan format, and training fixes
+
+
+## 2026-11-26 - Open-question edit shape: move the fix from dead code to the live Tier-0 prompt
 
