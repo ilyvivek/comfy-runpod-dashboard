@@ -59,6 +59,12 @@ BUFFALO_SIZE_MB = 288621354 / (1024.0 * 1024.0)
 # The ComfyUI models subfolder both files land in (the bootstrap downloads a
 # model to models/<type>/<filename>, so type == folder name).
 FACE_MODEL_TYPE = "insightface"
+# reswapper/hyperswap swap models live in their OWN folders — verified in ReActor's
+# scripts/reactor_swapper.py: insightface_path = models/insightface, reswapper_path =
+# models/reswapper, hyperswap_path = models/hyperswap. Putting the 256-px swap in the
+# insightface folder makes the swap node fail with "Model file not found:
+# /ComfyUI/models/reswapper/reswapper_256.onnx" (seen live 2026-11-26).
+RESWAPPER_MODEL_TYPE = "reswapper"
 
 # ---- Runtime pip deps the pack's OWN requirements.txt forgets (verified 2026-11-26) ----
 # ReActor's requirements.txt lists albumentations, onnx, opencv-python, numpy,
@@ -95,7 +101,7 @@ def face_swap_models() -> list[dict[str, str]]:
     """
     return [
         {
-            "type": FACE_MODEL_TYPE,
+            "type": RESWAPPER_MODEL_TYPE,
             "url": INSWAPPER_URL,
             "filename": SWAP_MODEL_NAME,
         },

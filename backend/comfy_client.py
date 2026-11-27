@@ -39,7 +39,7 @@ logger = logging.getLogger("ComfyClient")
 # (GFPGANv1.4.pth) is read by ReActor from models/facerestore_models/, which is
 # ALSO not a ComfyUI model folder — same reason. Without it, a training-set job
 # waited forever for GFPGAN and never generated.
-NON_LISTABLE_MODEL_TYPES = frozenset({"insightface", "facerestore_models"})
+NON_LISTABLE_MODEL_TYPES = frozenset({"insightface", "reswapper", "hyperswap", "facerestore_models"})
 
 # RESULT-FETCH RETRY (user decision 2026-11-24): how long to keep asking the pod
 # for a finished run before calling it failed. A 502/503/504 from the pod proxy
