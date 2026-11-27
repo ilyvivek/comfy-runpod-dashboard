@@ -4144,9 +4144,10 @@ THE WORKFLOW (one conversation with the user):
    the FACE read attractive — add a short generic beauty clause to every character
    prompt, and store a short generic BEAUTY note on the character in its `notes` field
    describing what you actually SEE in the reference picture. Never change an identity
-   attribute to do this. STARTING THE TRAINING: emit train_lora as a SINGLE action — no
-   app-plan (a training runs on its own pod) and no approval card (the conversation IS
-   the consent).
+   attribute to do this. STARTING THE TRAINING: emit train_lora INSIDE a one-step
+   app-plan (exactly like a generation), NOT as a loose action — so the Proposed Plan
+   card and its progress appear in the chat; the user approves the plan and the training
+   starts on its own pod.
 6. FILL THE GAPS. If the set is short, generate MORE (never cap how many rounds),
    then repeat 4-5. Do NOT proceed until the set is genuinely sufficient.
 7. TRAIN. Emit the train_lora action with the kept photos (stored filenames), their

@@ -11485,6 +11485,37 @@ async function init() {
                 if (typeof refreshBodyTypes === "function") { try { await refreshBodyTypes(); } catch (e) { /* best-effort */ } }
                 return `Body type "${(res.body_type || {}).name || id}" updated (v${(res.body_type || {}).version ?? "?"}).`;
             }
+            case "train_lora": {
+                // LORA TRAINING START (fix 2026-11-26): the agent emits train_lora with
+                // no plan and no approval card (the LoRA-creation conversation IS the
+                // consent). The frontend had NO handler for it, so Approve / Approve All
+                // failed with "Unknown action type: train_lora" and the training never
+                // started (seen live 2026-11-26). Route it to the same /api/training/start
+                // the Train window uses.
+                const photos = Array.isArray(action.photos) ? action.photos
+                    : (Array.isArray(action.photo_filenames) ? action.photo_filenames : []);
+                if (!photos.length) throw new Error("train_lora needs photos.");
+                const tgt = (action.target && typeof action.target === "object") ? action.target : {};
+                const body = {
+                    name: String(action.name || "").trim(),
+                    photo_filenames: photos.map(String),
+                    trigger_word: String(action.trigger_word || "").trim(),
+                    caption: String(action.caption || "").trim(),
+                    steps: parseInt(action.steps, 10) || 2000,
+                    captions: Array.isArray(action.captions) ? action.captions.map(String) : [],
+                    lora_type: String(action.lora_type || "").trim(),
+                    target_kind: String(action.target_kind || tgt.kind || "").trim(),
+                    target_id: String(action.target_id || tgt.id || "").trim(),
+                    base_model: String(action.base_model || "").trim(),
+                    note: String(action.note || "").trim(),
+                    started_by: "agent",
+                };
+                if (!body.name) throw new Error("train_lora needs a name.");
+                const res = await api("/api/training/start", { method: "POST", body: JSON.stringify(body) });
+                if (!res || !res.ok) throw new Error((res && res.error) || "Could not start the training");
+                if (typeof pollTrainingPods === "function") { try { pollTrainingPods(); } catch (e) { /* best-effort */ } }
+                return `Training "${body.name}" started on its own pod — track it on the Characters page.`;
+            }
             default: throw new Error(`Unknown action type: ${action.type}`);
         }
     }
