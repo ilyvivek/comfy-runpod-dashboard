@@ -657,6 +657,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("memory edits block in LIVE tier0 (2026-09-30)", "MEMORY EDITS (the `edit` action — HARD RULES, session 223 2026-09-30)", "string"),
         ("structured append rule in LIVE tier0 (2026-09-30)", "STRUCTURED APPEND form", "string"),
         ("never resend the same find (2026-09-30)", "NEVER RESEND THE SAME TEXT", "string"),
+        # 2026-11-26 (seen live 19:13): the AI removed 26 open questions with a
+        # find/replace shape, so every card was malformed and nothing saved. The
+        # LIVE Tier 0 now carries the open-questions shape (op/section/kind/text)
+        # and the exact model-append field tokens.
+        ("open-questions shape in LIVE tier0 (2026-11-26)", "An OPEN QUESTION uses the STRUCTURED form", "string"),
+        ("exact model-append tokens in LIVE tier0 (2026-11-26)", "weaknesses, use_when, purpose", "string"),
         ("collapsed-substring splice fallback (2026-09-30)", "collapsed-substring splice", "string"),
         # 2026-10-01 session 225 (edits failed AGAIN, seen live 11:30): the AI's
         # `find` ended with a period the file did not have, so every match
