@@ -5668,7 +5668,7 @@ async def _run_context_fetches(
 # PLAN-REFRESH GATE (user mandate 2026-11-27): a plan that launches a pod or
 # spends money must be built on a SAME-TURN read of the live pod + queue state.
 # Detection is exact: the turn's fetch receipts name every fetcher it ran, so we
-# know whether the LAST fetch round requested pod_state AND queue_state together.
+# know whether pod_state AND queue_state were fetched anywhere in the turn.
 # The gate gives the model ONE corrective round, then REFUSES the plan (the run
 # never starts) so a stale-state plan can never relaunch a running pod or
 # double-bill.
@@ -5690,9 +5690,9 @@ def _fetch_keys_of(fetches: list[Any]) -> set[str]:
     return {str(next(iter(f.keys()))) for f in (fetches or []) if isinstance(f, dict) and f}
 
 
-def _plan_refresh_satisfied(last_fetch_keys: set[str]) -> bool:
-    """True when the last fetch round read BOTH pod_state and queue_state."""
-    return _PLAN_REFRESH_KEYS.issubset(set(last_fetch_keys or ()))
+def _plan_refresh_satisfied(turn_fetch_keys: set[str]) -> bool:
+    """True when pod_state AND queue_state were both fetched this turn."""
+    return _PLAN_REFRESH_KEYS.issubset(set(turn_fetch_keys or ()))
 
 
 def _plan_refresh_instruction() -> str:
@@ -6273,7 +6273,7 @@ async def chat(
     _fetch_results_texts: list[str] = []
     # Mods_to_make.md line 23 (2026-10-02): exact token usage from OpenRouter.
     _last_usage: dict[str, Any] = {}
-    _last_fetch_keys: set[str] = set()   # fetcher names of the LAST fetch round (plan-refresh gate)
+    _turn_fetch_keys: set[str] = set()   # fetcher names fetched so far THIS turn (plan-refresh gate)
     _plan_refresh_corrected = False      # one corrective "re-read pod/queue" round per turn
     _plan_blocked_reason = ""            # non-empty when the plan was refused (plan-refresh gate)
     async with httpx.AsyncClient(timeout=90.0) as client:
@@ -6367,7 +6367,7 @@ async def chat(
                     _fetch_rounds += 1
                     results, receipts = await _run_context_fetches(_fetches, _sent_items)
                     _all_receipts.extend(receipts)
-                    _last_fetch_keys = _fetch_keys_of(_fetches)
+                    _turn_fetch_keys |= _fetch_keys_of(_fetches)
                     _fetch_results_texts.append(results)
                     _fetch_no_progress = _fetch_round_had_no_progress(receipts)
                     logger.info("[ContextFetch] round %d/8: executed %d fetch(es); feeding results back to the model.", _fetch_rounds, len(_fetches))
@@ -6482,9 +6482,9 @@ async def chat(
             # pod or spends money must be built on a SAME-TURN read of the live pod
             # + queue state. If not, give the model ONE corrective round; if it
             # still is not, REFUSE the plan so the run never starts (no relaunch of
-            # a running pod, no double billing). `_last_fetch_keys` holds the
-            # fetchers of the LAST fetch round this turn.
-            if plan and _plan_has_pod_billing_action(plan) and not _plan_refresh_satisfied(_last_fetch_keys):
+            # a running pod, no double billing). `_turn_fetch_keys` holds EVERY
+            # fetcher read so far this turn (any order).
+            if plan and _plan_has_pod_billing_action(plan) and not _plan_refresh_satisfied(_turn_fetch_keys):
                 if not _plan_refresh_corrected:
                     _plan_refresh_corrected = True
                     logger.warning(
@@ -6664,7 +6664,7 @@ async def chat_stream(
     _fetch_results_texts: list[str] = []
     # Mods_to_make.md line 23 (2026-10-02): exact token usage from OpenRouter.
     _last_usage: dict[str, Any] = {}
-    _last_fetch_keys: set[str] = set()   # fetcher names of the LAST fetch round (plan-refresh gate)
+    _turn_fetch_keys: set[str] = set()   # fetcher names fetched so far THIS turn (plan-refresh gate)
     _plan_refresh_corrected = False      # one corrective "re-read pod/queue" round per turn
     _plan_blocked_reason = ""            # non-empty when the plan was refused (plan-refresh gate)
     async with httpx.AsyncClient(timeout=120.0) as client:
@@ -6814,7 +6814,7 @@ async def chat_stream(
                             _fetch_rounds += 1
                             results, receipts = await _run_context_fetches(_fetches, _sent_items)
                             _all_receipts.extend(receipts)
-                            _last_fetch_keys = _fetch_keys_of(_fetches)
+                            _turn_fetch_keys |= _fetch_keys_of(_fetches)
                             _fetch_results_texts.append(results)
                             _fetch_no_progress = _fetch_round_had_no_progress(receipts)
                             logger.info("[ContextFetch] round %d/8: executed %d fetch(es); feeding results back to the model.", _fetch_rounds, len(_fetches))
@@ -6925,8 +6925,9 @@ async def chat_stream(
                     # read of the live pod + queue state. If not, give the model ONE
                     # corrective round; if it still is not, REFUSE the plan so the
                     # run never starts (no relaunch of a running pod, no double
-                    # billing). `_last_fetch_keys` holds the LAST fetch round's keys.
-                    if plan and _plan_has_pod_billing_action(plan) and not _plan_refresh_satisfied(_last_fetch_keys):
+                    # billing). `_turn_fetch_keys` holds EVERY fetcher read so far
+                    # this turn (any order).
+                    if plan and _plan_has_pod_billing_action(plan) and not _plan_refresh_satisfied(_turn_fetch_keys):
                         if not _plan_refresh_corrected:
                             _plan_refresh_corrected = True
                             logger.warning(

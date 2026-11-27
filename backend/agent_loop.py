@@ -385,6 +385,7 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
     _fetch_no_progress = False        # set when a fetch round added nothing new
     _fetch_finalize_forced = False    # set once a final, fetch-free answer was forced
     _prev_fetch_keys: set[str] = set()  # fetcher names the previous round requested (fix 2026-11-23)
+    _turn_fetch_keys: set[str] = set()  # fetcher names fetched ANY round this turn (plan-refresh gate)
     _sent_items: dict[str, set[str]] = {}  # per-fetcher item keys already sent (dedupe)
     try:
         async with httpx.AsyncClient(timeout=OPENROUTER_TIMEOUT) as client:
@@ -432,6 +433,7 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
                             _receipts, _fetch_keys, _prev_fetch_keys
                         )
                         _prev_fetch_keys = set(_fetch_keys)
+                        _turn_fetch_keys |= set(_fetch_keys)
                         logger.info("[ContextFetch] agent round %d/8: executed %d fetch(es); feeding results back.", fetch_rounds, len(fetches))
                         messages.append({"role": "assistant", "content": reply})
                         messages.append({"role": "user", "content": _fetch_results_message(results)})
@@ -502,7 +504,7 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
                         "plan": [],
                         "error": "The AI kept requesting context fetches after being told to stop — reply carried no fix actions.",
                     }
-                return {"reply": clean, "actions": actions, "plan": plan, "last_fetch_keys": set(_prev_fetch_keys)}
+                return {"reply": clean, "actions": actions, "plan": plan, "turn_fetch_keys": set(_turn_fetch_keys)}
     except Exception as exc:
         logger.warning("[AgentLoop] Model call failed: %s", exc)
         return {"error": str(exc)}
@@ -2563,14 +2565,14 @@ async def _run_agent(session: AgentSession) -> None:
                 _plan_refresh_satisfied as _refresh_ok,
                 _plan_refresh_instruction as _refresh_msg,
             )
-            _last_keys = assemble.get("last_fetch_keys") or set()
+            _last_keys = assemble.get("turn_fetch_keys") or set()
             if session.plan and _has_pb(session.plan) and not _refresh_ok(_last_keys):
                 logger.warning(
                     "[AgentLoop] Run %s assembled a pod/billing plan without a same-turn pod_state+queue_state read — one corrective round.",
                     session.run_id,
                 )
                 _retry = await _call_model(session, _refresh_msg())
-                _last_keys = _retry.get("last_fetch_keys") or set()
+                _last_keys = _retry.get("turn_fetch_keys") or set()
                 if _retry.get("plan"):
                     session.plan = [_sanitize(dict(s)) for s in _retry["plan"]]
                     session.messages.append({"role": "assistant", "content": _retry.get("reply") or ""})
