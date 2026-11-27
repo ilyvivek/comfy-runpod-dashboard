@@ -2713,6 +2713,11 @@ body.resizing .topbar { transition: none; }
 .training-pod-log-wrap { margin-top: 6px; }
 .training-pod-log-wrap .training-log { max-height: 220px; overflow: auto; margin: 0; }
 #training-pods-list { margin-top: 4px; }
+
+/* IN-CHAT TRAINING PROGRESS CARD (user request 2026-11-27): the same training rows,
+   shown in the conversation next to the plan that started them. */
+.chat-training-card { margin: 10px 0; padding: 12px 14px; }
+.chat-training-head { font-weight: 600; margin-bottom: 6px; }
 .reference-tile.selected { outline: 2px solid #38bdf8; outline-offset: -2px; }
 
 /* ---------- Chat queue panel (Mods_to_make.md line 3, 2026-09-27) ----------

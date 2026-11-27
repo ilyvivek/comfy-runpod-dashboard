@@ -1121,6 +1121,42 @@ function renderTrainingPods(runs) {
     if (total) total.textContent = `Total spent so far ≈ $${totalCost.toFixed(2)}`;
     list.innerHTML = "";
     for (const r of runs) list.appendChild(_trainingPodRow(r));
+    _renderChatTrainingCard(runs);
+}
+
+/* IN-CHAT TRAINING PROGRESS CARD (user request 2026-11-27): a LoRA training runs on
+   its OWN pod, so its progress lived ONLY on the Characters page. The user wants the
+   SAME progress shown in the current conversation, next to the plan that started it.
+   This reuses the character-page row renderer (_trainingPodRow) so both show identical
+   state/GPU/cost/progress/log, and updates in place every poll (no flicker). */
+function _renderChatTrainingCard(runs) {
+    const box = $("assistant-messages");
+    if (!box) return;
+    const active = runs.filter((r) => _TRAIN_ACTIVE.includes(r.status));
+    const show = active.length ? active : runs.slice(0, 2);
+    let card = $("chat-training-card");
+    if (!show.length) { if (card) card.hidden = true; return; }
+    if (!card) {
+        card = document.createElement("div");
+        card.id = "chat-training-card";
+        card.className = "glass card chat-training-card";
+        const h = document.createElement("div");
+        h.className = "chat-training-head";
+        h.textContent = "LoRA training";
+        card.appendChild(h);
+        const list = document.createElement("div");
+        list.id = "chat-training-list";
+        card.appendChild(list);
+        box.appendChild(card);
+    }
+    card.hidden = false;
+    const list = $("chat-training-list");
+    const json = JSON.stringify(show);
+    if (list.dataset.json === json) return;
+    list.dataset.json = json;
+    list.innerHTML = "";
+    for (const r of show) list.appendChild(_trainingPodRow(r));
+    box.scrollTop = box.scrollHeight;
 }
 
 async function pollTrainingPods() {
