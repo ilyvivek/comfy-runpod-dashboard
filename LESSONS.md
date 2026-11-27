@@ -27,6 +27,7 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-26** - LoRA creation: face swap, plan format, and training fixes (Fixed the LoRA-creation workflow end to end: ReActor deps + per-family model folders, reswapper_256 + CodeFormer restore, generate_training_set/train_lora as plans, reference-image metadata lookup, character attributes/form, attractiveness prompts, original-image default, in-chat training card.)
 - **2026-11-26** - AGENT-DRIVEN LORA CREATION (Added agent-driven LoRA creation: train_lora + generate_training_set (live Tier-0), per-image captions, a LoRA-creation knowledge section, a permanent character architecture (identity = trained LoRA), piecewise stages + resume, and a build-verify marker pass.)
 - **2026-11-26** - MULTI-POD LORA TRAINING + TRAINING-POD BOOT FIX (Each LoRA training run now owns its own pod so many run alongside the one generation pod; the training UI moved to the Characters page; the training pod's ComfyUI boot crash (old PyAV) is fixed and verified; the trainer still exits code 1 and its log is now captured for the next session.)
 - **2026-11-26** - SIX-CONCEPTS-PER-IMAGE: CONTRADICTION, EXEMPTION, PREREQUISITE (Three more instruction-only iterations on the six-concepts-per-image rule: removed a self-contradiction I had introduced (six written out vs show only selected), exempted the write-out from the SPEED FACT / Speed discipline / WRITE EACH THING ONCE, and made it a prerequisite (no selected concept until the six for every image are written). Rebuilt and committed each time; the last full run wrote concepts for all five images.)
@@ -71,6 +72,10 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **ReActor swap models live in PER-FAMILY folders - reswapper_256.onnx goes in models/reswapper/, inswapper_128 in models/insightface/; the wrong folder fails at the swap node with Model file not found (2026-11-26)**
+- **ReActor's own requirements.txt OMITS onnxruntime, so the pack fails to import and ReActorFaceSwap never registers (2026-11-26)**
+- **ComfyUI cannot list the insightface/reswapper/hyperswap/facerestore_models folders, so a job waits forever for a model that IS on the pod unless those types are in NON_LISTABLE_MODEL_TYPES (2026-11-26)**
+- **A face swap rebuilds the face at the swap model's resolution and every face-restore model smooths the skin - the swap is the detail ceiling (2026-11-26)**
 - **NEW AGENT ACTIONS MUST GO IN THE LIVE TIER-0 ACTION LIST (ACTION_INSTRUCTIONS/SYSTEM_PROMPT IS DEAD CODE)**
 - **NEW KNOWLEDGE MUST BE A '## N' HEADING TO APPEAR IN knowledge_toc AND BE FETCHABLE**
 - **AN ATTACHED IMAGE'S FILENAME IS NOT CARRIED INTO LATER TURNS - the agent guesses it and image_metadata returns empty; carry prior attachments forward**
@@ -429,4 +434,7 @@ REAL COST: USD 0.167341 / 58 steps / 95.5% cache hit (user-supplied).
 
 
 ## 2026-11-26 - AGENT-DRIVEN LORA CREATION
+
+
+## 2026-11-26 - LoRA creation: face swap, plan format, and training fixes
 
