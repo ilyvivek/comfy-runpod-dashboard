@@ -1462,6 +1462,49 @@ function log(message, level = "info") {
     } catch { /* never break the UI on a logging failure */ }
 }
 
+/* Render a compact table INSIDE the in-app log box (report "GPU Race Logging",
+   2026-11-27). Used for the launch race's requested pods so GPU / VRAM / cloud /
+   price are readable at a glance. Styles are inline so no CSS file is touched. */
+function logRaceTable(rows) {
+    const box = $("log");
+    if (!box || !Array.isArray(rows) || !rows.length) return;
+    const wrap = document.createElement("div");
+    wrap.className = "log-ok";
+    const title = document.createElement("div");
+    title.textContent = `GPU race — requested ${rows.length} pod(s):`;
+    wrap.appendChild(title);
+    const table = document.createElement("table");
+    table.style.cssText = "border-collapse:collapse;margin:2px 0 6px 0;font-size:11px;";
+    const head = document.createElement("tr");
+    for (const h of ["GPU", "VRAM", "Cloud", "$/hr"]) {
+        const th = document.createElement("th");
+        th.textContent = h;
+        th.style.cssText = "text-align:left;padding:1px 12px 2px 0;border-bottom:1px solid currentColor;opacity:0.75;font-weight:600;";
+        head.appendChild(th);
+    }
+    table.appendChild(head);
+    for (const r of rows) {
+        const tr = document.createElement("tr");
+        const cells = [
+            r.name || "—",
+            r.vram_gb ? `${r.vram_gb} GB` : "—",
+            r.cloud || "—",
+            `$${Number(r.price || 0).toFixed(2)}`,
+        ];
+        for (const v of cells) {
+            const td = document.createElement("td");
+            td.textContent = v;
+            td.style.cssText = "padding:1px 12px 1px 0;vertical-align:top;";
+            tr.appendChild(td);
+        }
+        table.appendChild(tr);
+    }
+    wrap.appendChild(table);
+    box.appendChild(wrap);
+    box.scrollTop = box.scrollHeight;
+    while (box.children.length > 300) box.removeChild(box.firstChild);
+}
+
 function toast(message, kind = "") {
     const t = $("toast");
     t.textContent = message;
@@ -2555,7 +2598,6 @@ function resetBootStages() {
     // SLOW-BOOT flag (user request 2026-09-24): each new launch starts with a
     // clean failure banner state.
     window.__slowBootCounted = false;
-    window.__raceLogged = false;  // re-arm the GPU-race log line for this launch
     // Light 1 starts working the moment the launch begins.
     _setSetupLight(1, "active", "Creating launch template...");
     log("Pod launch started — tracking boot progress (template → pod running → ComfyUI online → models downloaded).");
@@ -2754,14 +2796,6 @@ function handleBootProgress(data) {
         if ((data.failed_files || []).length) {
             log(`Download FAILED on the pod: ${(data.failed_files).join(", ")}. The model will be missing — check the assistant panel.`, "err");
         }
-    }
-    // GPU RACE REQUESTED LIST (report "GPU Race Logging", 2026-11-27): show the
-    // exact pods the launch race fired at (label with VRAM + price). Backend
-    // [PodManager] lines never reach this in-app log, so the list rides the boot
-    // event. Logged once per launch.
-    if (Array.isArray(data.race_candidates) && data.race_candidates.length && !window.__raceLogged) {
-        window.__raceLogged = true;
-        log(`GPU race — requested ${data.race_candidates.length} pod(s): ${data.race_candidates.join("; ")}`, "ok");
     }
 }
 
@@ -3190,6 +3224,12 @@ function handleProgressEvent(event) {
     } else if (type === "boot_stage") {
         setBootStage(data.stage || 0, data.status || "done", data.label);
         log(`Boot progress — stage ${data.stage}: ${data.label}`, data.status === "failed" ? "err" : "ok");
+        // GPU RACE REQUESTED LIST (report "GPU Race Logging", 2026-11-27): the
+        // launch race relays the requested pods HERE (at race time), rendered as
+        // a small table so GPU / VRAM / cloud / price are readable at a glance.
+        if (Array.isArray(data.race_candidates) && data.race_candidates.length) {
+            logRaceTable(data.race_candidates);
+        }
     } else if (type === "pod_launch_started") {
         // UI MERGE (user mandate 2026-09-24, Mods_to_make.md "Now" line 3): an
         // AI-agent pod launch has no button press, so the backend tells us to
@@ -3199,7 +3239,6 @@ function handleProgressEvent(event) {
         // still-active card first (a re-launch) so it stays as a record.
         if (activeProgressCard) freezeProgressCard("ended");
         createProgressCard(window.__lastPlanCard || null);
-        window.__raceLogged = false;  // re-arm the GPU-race log line for this launch
         // Scope the card to its run so it only tracks ITS OWN jobs.
         if (activeProgressCard) {
             activeProgressCard.runId = (window.__lastPlanCard && window.__lastPlanCard._runId) || "";

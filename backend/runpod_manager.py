@@ -2201,20 +2201,28 @@ class RunPodManager:
         _race_winner: Optional[tuple[dict[str, Any], str, str, float, str]] = None
         if (not self._is_training_pod) and not bootstrap_override and len(options) >= 2:
             _race_candidates = options[:RACE_MAX_PODS]
-            # Keep the requested-pod list so the DASHBOARD APP LOG can show it
-            # (report "GPU Race Logging", 2026-11-27): backend logger lines never
-            # reach the in-app log box, so this is relayed through the boot event.
+            # Keep the requested-pod list as STRUCTURED rows so the DASHBOARD APP
+            # LOG can render it as a table (report "GPU Race Logging",
+            # 2026-11-27): backend logger lines never reach the in-app log box,
+            # so the list is relayed on the boot-stage event (at RACE TIME, not
+            # late in the boot) and the frontend draws a small table.
             self._race_candidates_log = [
-                f"{g['label']} @{c} ${_pair_price(g, c):.2f}/hr" for g, c in _race_candidates
+                {
+                    "name": str(g.get("label") or g.get("id") or "").split(" · ")[0],
+                    "vram_gb": int(g.get("vram_gb") or 0),
+                    "cloud": c,
+                    "price": round(_pair_price(g, c), 2),
+                }
+                for g, c in _race_candidates
             ]
             logger.info(
                 "[PodManager] PARALLEL LAUNCH RACE: firing %d deploy request(s) at once (top %d by rank): %s",
                 len(_race_candidates), RACE_MAX_PODS,
-                self._race_candidates_log,
+                [f"{r['name']} {r['vram_gb']}GB @{r['cloud']} ${r['price']:.2f}/hr" for r in self._race_candidates_log],
             )
             if on_boot:
                 try:
-                    await on_boot(1, f"Racing {len(_race_candidates)} GPUs — keeping the cheapest that accepts…", "active")
+                    await on_boot(1, f"Racing {len(_race_candidates)} GPUs — keeping the cheapest that accepts…", "active", {"race_candidates": self._race_candidates_log})
                 except Exception as exc:
                     logger.warning("[PodManager] Boot-progress callback failed for the race stage: %s", exc)
 
@@ -3220,11 +3228,6 @@ class RunPodManager:
             # files are done, so the dashboard can show "3 of 5 models".
             "files_total": len(files),
             "files_done": len([f for f in files if f.get("status") == "done"]),
-            # GPU RACE REQUESTED LIST (report "GPU Race Logging", 2026-11-27):
-            # the exact pods requested in the launch race (label with VRAM +
-            # price), so the IN-APP log can show them (backend logger lines never
-            # reach the app's log box).
-            "race_candidates": self._race_candidates_log,
         }
         sig = (event["stage"], event["detail"], event["current_file"], pct, stalled, terminating, tuple(event["failed_files"]), tuple(event["stalled_files"]))
         if sig == self._boot_last_sig:

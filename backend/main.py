@@ -335,15 +335,23 @@ _pod_ready_announced: bool = False
 _relayed_stall_files: set[str] = set()
 
 
-async def _relay_boot_stage(stage: int, label: str, status: str) -> None:
-    """Relay staged boot progress (template → running → ComfyUI → models)."""
+async def _relay_boot_stage(stage: int, label: str, status: str, extra: Optional[dict] = None) -> None:
+    """Relay staged boot progress (template → running → ComfyUI → models).
+
+    `extra` carries optional structured payloads for specific stages — the launch
+    race passes {"race_candidates": [...]} so the in-app log can render the
+    requested GPUs as a table (report "GPU Race Logging", 2026-11-27).
+    """
     global _pod_ready_announced
     if stage <= 1:
         # A new launch is starting — re-arm the one-shot ready announcement
         # and forget the previous session's already-relayed stalls.
         _pod_ready_announced = False
         _relayed_stall_files.clear()
-    await broadcast({"type": "boot_stage", "data": {"stage": stage, "total": 4, "label": label, "status": status}})
+    data: dict[str, Any] = {"stage": stage, "total": 4, "label": label, "status": status}
+    if isinstance(extra, dict):
+        data.update(extra)
+    await broadcast({"type": "boot_stage", "data": data})
 
 
 async def _relay_pod_launch_started(source: str) -> None:
