@@ -527,10 +527,11 @@ hands the error to you to diagnose and fix (add_model with
                                                     "fps" (frames per second, a positive number). The backend then
                                                     builds a video graph — the SAME model set rules apply
                                                     (diffusion model + text encoder + vae, or a checkpoint; plus
-                                                    any LoRAs). Supported video model families (detected from the
-                                                    model FILENAME): Wan 2.1 / Wan 2.2, MiniMax H3, LTX-Video.
-                                                    REFERENCE PICTURE (user decision 2026-11-24): an attached picture on a MINIMAX H3 video job is used TWICE by the app — it is the frame-0 guide (the clip starts exactly on it) AND the identity reference the prompt names <Picture 1>, so the person's look is held through the whole clip. Describe how the scene MOVES from that starting image; never re-describe the still itself. Only MiniMax H3 accepts an attached picture on a video job
-                                                    a Wan or LTX video job must be text-to-video with NO reference picture, and a face or pose picture is never allowed on any video job. A request to make a video from the attached picture is image-to-video: plan the video normally (never ask which picture — only one is attached). When the app attaches a RECIPE block for the picture, build the concept and the motion from that prompt and those settings — never guess what the picture shows.
+                                                    any LoRAs).                                                     Supported video model families (detected from the
+                                                    model FILENAME): Wan 2.1 / Wan 2.2, Wan VACE, Wan Animate
+                                                    (2.1 and 2.2), MiniMax H3, LTX-Video.
+                                                    REFERENCE PICTURE (user decision 2026-11-24, extended 2026-11-27): an attached picture on a video job is wired by the app as the clip's reference / frame-0 image on EVERY family that takes one — MiniMax H3 (frame-0 guide plus the identity reference the prompt names <Picture 1>), Wan 2.1 and Wan 2.2 (the start image), Wan VACE (the identity reference the clip follows) and Wan Animate (the character to animate). Describe how the scene MOVES from that starting image; never re-describe the still itself. LTX-Video takes no picture (text-to-video only), and a face or pose picture is never allowed on any video job. A request to make a video from the attached picture is image-to-video: plan the video normally (never ask which picture — only one is attached). When the app attaches a RECIPE block for the picture, build the concept and the motion from that prompt and those settings — never guess what the picture shows.
+                                                    VIDEO QUALITY STAGES (optional job params, 2026-11-27 — set them only when the user asks for maximum realism or smoother motion, never by default): hold_identity true (Wan 2.1 image-to-video only — pads with the reference so identity drifts less); refine a number between 0.2 and 0.35 (a second low-denoise pass with the same video model that re-renders fine detail; costs roughly half a normal generation again and applies to single-pass clips only); interpolate 2 or 4 (frame interpolation for smoother motion, written at the raised frame rate — REQUIRES a frame-interpolation model queued in the same plan with model_type "frame_interpolation", or the build fails with a clear message).
                                                     VIDEO PROMPT STRUCTURE (HARD RULE): write a video prompt as SIX labeled sections in this order, in complete sentences — never comma-separated tags, never a keyword dump, never a plot summary:
                                                     1. subject_definitions: one line per referenced thing — its label, what it supplies, and what to keep. An attached picture is <Picture 1>; further attached pictures would be <Picture 2>, <Picture 3> in attachment order. Never name a label whose asset is not attached.
                                                     2. summary: one short paragraph beginning with the task type in square brackets — [keyframe completion] when the attached picture is the frame the clip starts on, [reference generation] when attached pictures guide identity or detail without being a frame.
@@ -3950,8 +3951,9 @@ enqueue_generation steps, in THIS order:
   picture.
 The opening image step MUST be the FIRST enqueue step of the plan; the video
 step MUST come after it. Never set "auto_first_frame" when a picture is attached
-(that picture is already the first frame), and never set it on a Wan or LTX
-video (those families stay text-to-video).
+(that picture is already the first frame), and never set it on an LTX video
+(LTX is text-to-video only) — on a Wan, VACE or Animate video it is allowed and
+becomes that clip's start/reference image.
 THE APP SUPPLIES THAT OPENING IMAGE AS <Picture 1>: at run time the video job
 receives the still as its frame-0 guide AND as the <Picture 1> identity
 reference, so the video prompt must define <Picture 1>, start the summary with

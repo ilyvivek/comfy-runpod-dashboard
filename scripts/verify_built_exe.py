@@ -490,6 +490,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # inputs its MiniMax H3 reference nodes accept, renames them, and falls
         # back to the always-supported first_frame graph instead of failing.
         ("pod node schema adaptation (2026-11-24)", "Node-schema adaptation failed", "string"),
+        # 2026-11-27 (H3 reference fix): the picture goes into the node's
+        # AUTOGROW group as a slot->image dict, not as a flat per-slot keyword.
+        ("H3 reference group-dict adapter (2026-11-27)", "takes its picture group", "string"),
         ("minimax first_frame fallback (2026-11-24)", "rewritten to the first_frame fallback", "string"),
         # 2026-11-24 (reference sheet): the AI-facing sheet note, and the video
         # guard that starts the clip from the sheet's first photo (never the grid).
@@ -1411,6 +1414,14 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # also set a model's download URL (user-approved card, http-s validated).
         ("edit_model_notes url handler (2026-09-23)", "User-approved URL update on model", "string"),
         ("edit_model_notes url validation (2026-09-23)", "must start with http:// or https://", "string"),
+        # 2026-11-27 (video model coverage): VACE / Wan Animate graphs, the
+        # same-model detail pass, frame interpolation, and the H3 reference
+        # group dict all live in the builder.
+        ("video family VACE wiring (2026-11-27)", "WanVaceToVideo", "string"),
+        ("video family Animate wiring (2026-11-27)", "WanAnimate2ToVideo", "string"),
+        ("video detail pass (2026-11-27)", "Video DETAIL PASS on", "string"),
+        ("frame interpolation stage (2026-11-27)", "FrameInterpolationModelLoader", "string"),
+        ("H3 reference group dict (2026-11-27)", "ref_images", "string"),
         # 2026-09-24 (seen live: 10+ failed pods): the realismByStableYogi
         # family (v25/v30/...) are raw Krea-2 UNETs — the v30 file slipped the
         # "krea2"-substring check, was queued as a checkpoint, and every
@@ -1702,7 +1713,12 @@ def main() -> int:
         # 2026-11-24 (video quality): the attached picture is the frame-0 guide AND
         # the <Picture 1> identity reference; the six-section prompt rule and the
         # generated-audio rules are stated in the knowledge mirror.
-        ("dist/assistant_knowledge.md", "REFERENCE PICTURE (user decision 2026-11-24)"),
+        ("dist/assistant_knowledge.md", "REFERENCE PICTURE (user decision 2026-11-24, extended"),
+        # 2026-11-27 (more video families + quality stages): VACE / Wan Animate are
+        # supported, every image-taking family wires the attached picture, and the
+        # optional detail-pass / interpolation params are documented.
+        ("dist/assistant_knowledge.md", "Wan VACE (filenames containing \"vace\")"),
+        ("dist/assistant_knowledge.md", "VIDEO QUALITY STAGES (optional job params, 2026-11-27)"),
         ("dist/assistant_knowledge.md", "PROMPT STRUCTURE — SIX SECTIONS (HARD RULE, user decision 2026-11-24)"),
         ("dist/assistant_knowledge.md", "Never write \"N/A\" here."),
         # 2026-11-24 (image-to-video from a generated image): the Animate button

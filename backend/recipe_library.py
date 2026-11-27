@@ -1470,6 +1470,12 @@ def _detect_video_family(filenames: list[str]) -> str:
         return "minimax"
     if "ltxv" in blob or "ltx" in blob:
         return "ltx"
+    # VACE (reference-to-video) and Wan Animate (identity + motion transfer) are
+    # their own Wan checkpoints, detected before the plain Wan rule (2026-11-27).
+    if "vace" in blob:
+        return "vace"
+    if "animate" in blob:
+        return "animate2" if ("2.2" in blob or "animate2" in blob or "animate-2" in blob) else "animate"
     if "wan" in blob:
         return "wan22" if "2.2" in blob else "wan"
     return ""
@@ -1478,8 +1484,19 @@ def _detect_video_family(filenames: list[str]) -> str:
 # Video-family canvas defaults + step grids (verified from each node's own
 # INPUT_TYPES defaults; the canvas follows the FAMILY, never the image model).
 _VIDEO_FAMILY_DEFAULTS: dict[str, dict[str, Any]] = {
-    "wan": {"width": 832, "height": 480, "fps": 16, "step": 16, "clip_type": "wan"},
-    "wan22": {"width": 1280, "height": 704, "fps": 16, "step": 32, "clip_type": "wan"},
+    "wan": {"width": 832, "height": 480, "fps": 16, "step": 16, "clip_type": "wan",
+            "frame_block": 4, "frame_offset": 1, "frame_min": 5},
+    "wan22": {"width": 1280, "height": 704, "fps": 16, "step": 32, "clip_type": "wan",
+              "frame_block": 4, "frame_offset": 1, "frame_min": 5},
+    # VACE / Wan Animate are Wan-family checkpoints: same text encoder (umt5),
+    # same VAE, same 4k+1 frame grid (verified 2026-11-27 against ComfyUI master
+    # comfy_extras/nodes_wan.py: WanVaceToVideo / WanAnimateToVideo).
+    "vace": {"width": 832, "height": 480, "fps": 16, "step": 16, "clip_type": "wan",
+             "frame_block": 4, "frame_offset": 1, "frame_min": 5},
+    "animate": {"width": 832, "height": 480, "fps": 16, "step": 16, "clip_type": "wan",
+                "frame_block": 4, "frame_offset": 1, "frame_min": 5},
+    "animate2": {"width": 1280, "height": 704, "fps": 16, "step": 32, "clip_type": "wan",
+                 "frame_block": 4, "frame_offset": 1, "frame_min": 5},
     # MiniMax H3 defaults verified 2026-11-24 against Comfy-Org's official
     # video_minimax_h3_t2v template: 24 fps, a 32-pixel canvas grid, the
     # res_multistep sampler with the simple scheduler (the template's own
@@ -1518,6 +1535,10 @@ def build_workflow_from_models(
     fps: float = 0.0,
     segment_frames: int = 0,
     minimax_legacy: bool = False,
+    hold_identity: bool = False,
+    refine: float = 0.0,
+    interpolate: int = 0,
+    interpolate_model: str = "",
 ) -> dict[str, Any]:
     """Build a FRESH text2img (or text2video when frames>0) API-format graph
     from the EXACT queued model files.
@@ -1599,11 +1620,18 @@ def build_workflow_from_models(
                 "frame-0 guide plus the <Picture 1> identity reference). Remove the face/control "
                 "picture from the video job and retry."
             )
-        if reference_image and _video_family != "minimax":
+        # REFERENCE PICTURE ON A VIDEO (2026-11-27): every family whose ComfyUI
+        # conditioning node takes an image now accepts the attached picture as
+        # its reference / frame-0 image - MiniMax H3 (the ref_images group),
+        # Wan 2.1 (WanImageToVideo.start_image), Wan 2.2
+        # (Wan22ImageToVideoLatent.start_image), Wan VACE
+        # (WanVaceToVideo.reference_image) and Wan Animate
+        # (WanAnimateToVideo.reference_image). LTX-Video stays text-to-video:
+        # its node has no image input.
+        if reference_image and _video_family == "ltx":
             raise ValueError(
-                "IMAGE-TO-VIDEO (starting a video from an attached picture) is supported only for "
-                f"MiniMax H3 videos right now; this video is a '{_video_family or 'unknown'}' model. "
-                "Remove the reference picture (text-to-video) or queue a MiniMax H3 video model."
+                "LTX-Video takes no picture - it is text-to-video only. Remove the reference "
+                "picture, or queue a MiniMax H3, Wan 2.1/2.2, Wan VACE or Wan Animate video model."
             )
 
     # RESOLUTION (user decision 2026-10-01; de-framed 2026-10-02): the AI MAY
@@ -1937,7 +1965,7 @@ def build_workflow_from_models(
                     "inputs": {
                         "clip": clip_ref, "vae": vae_ref, "prompt": prompt,
                         "width": width, "height": height, "length": _frames,
-                        "ref_image_size": "match", "ref_image_1": ["20", 0],
+                        "ref_image_size": "match", "ref_images": {"ref_image_1": ["20", 0]},
                     },
                 }
                 graph["22"] = {
@@ -2016,7 +2044,7 @@ def build_workflow_from_models(
                             "inputs": {
                                 "clip": clip_ref, "vae": vae_ref, "prompt": prompt,
                                 "width": width, "height": height, "length": _seg,
-                                "ref_image_size": "match", "ref_image_1": ["20", 0],
+                                "ref_image_size": "match", "ref_images": {"ref_image_1": ["20", 0]},
                             },
                         }
                         graph[_n_guide] = {
@@ -2087,6 +2115,11 @@ def build_workflow_from_models(
                     "computer, so a crash can only cost the segment that was rendering.",
                     _n, _seg, _frames, _total,
                 )
+                if refine or int(interpolate) > 1:
+                    logger.warning(
+                        "[RecipeLib] A detail pass / frame interpolation was requested on a SEGMENTED clip - "
+                        "both are applied only to single-pass clips; this long clip is generated without them.",
+                    )
                 return graph
         else:
             graph["6"] = {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": clip_ref}}
@@ -2103,12 +2136,63 @@ def build_workflow_from_models(
                 _pos, _neg, _latent = ["24", 0], ["24", 1], ["25", 0]
             elif _video_family == "wan22":
                 # Wan 2.2: the node builds ONLY the (48-channel) latent;
-                # conditioning comes from the standard CLIPTextEncode.
+                # conditioning comes from the standard CLIPTextEncode. An
+                # attached picture becomes the clip's start image (I2V).
                 graph["25"] = {
                     "class_type": "Wan22ImageToVideoLatent",
                     "inputs": {"vae": vae_ref, "width": width, "height": height, "length": _frames, "batch_size": 1},
                 }
+                if reference_image:
+                    graph["20"] = {"class_type": "LoadImage", "inputs": {"image": reference_image}}
+                    graph["25"]["inputs"]["start_image"] = ["20", 0]
                 _pos, _neg, _latent = ["6", 0], ["7", 0], ["25", 0]
+            elif _video_family == "vace":
+                # Wan VACE: reference image (+ optional control video) -> the
+                # clip follows the reference identity. trim_latent removes the
+                # reference frames the node pads in front of the clip.
+                if reference_image:
+                    graph["20"] = {"class_type": "LoadImage", "inputs": {"image": reference_image}}
+                graph["25"] = {
+                    "class_type": "WanVaceToVideo",
+                    "inputs": {
+                        "positive": ["6", 0], "negative": ["7", 0], "vae": vae_ref,
+                        "width": width, "height": height, "length": _frames,
+                        "batch_size": 1, "strength": 1.0,
+                    },
+                }
+                if reference_image:
+                    graph["25"]["inputs"]["reference_image"] = ["20", 0]
+                graph["26"] = {"class_type": "TrimVideoLatent", "inputs": {"samples": ["25", 2], "trim_amount": ["25", 3]}}
+                _pos, _neg, _latent = ["25", 0], ["25", 1], ["26", 0]
+            elif _video_family in ("animate", "animate2"):
+                # Wan Animate: the reference picture drives identity. Wan 2.2
+                # Animate uses WanAnimate2ToVideo (its pose branch is optional
+                # and left to future work); Wan 2.1 Animate uses
+                # WanAnimateToVideo.
+                if reference_image:
+                    graph["20"] = {"class_type": "LoadImage", "inputs": {"image": reference_image}}
+                if _video_family == "animate2":
+                    graph["25"] = {
+                        "class_type": "WanAnimate2ToVideo",
+                        "inputs": {
+                            "positive": ["6", 0], "negative": ["7", 0], "vae": vae_ref,
+                            "width": width, "height": height, "length": _frames,
+                            "batch_size": 1, "video_frame_offset": 0,
+                        },
+                    }
+                else:
+                    graph["25"] = {
+                        "class_type": "WanAnimateToVideo",
+                        "inputs": {
+                            "positive": ["6", 0], "negative": ["7", 0], "vae": vae_ref,
+                            "width": width, "height": height, "length": _frames,
+                            "batch_size": 1, "continue_motion_max_frames": 5, "video_frame_offset": 0,
+                        },
+                    }
+                if reference_image:
+                    graph["25"]["inputs"]["reference_image"] = ["20", 0]
+                graph["26"] = {"class_type": "TrimVideoLatent", "inputs": {"samples": ["25", 2], "trim_amount": ["25", 3]}}
+                _pos, _neg, _latent = ["25", 0], ["25", 1], ["26", 0]
             else:  # wan (2.1)
                 graph["25"] = {
                     "class_type": "WanImageToVideo",
@@ -2117,6 +2201,13 @@ def build_workflow_from_models(
                         "width": width, "height": height, "length": _frames, "batch_size": 1,
                     },
                 }
+                if reference_image:
+                    graph["20"] = {"class_type": "LoadImage", "inputs": {"image": reference_image}}
+                    graph["25"]["inputs"]["start_image"] = ["20", 0]
+                    if hold_identity:
+                        # SVI-style anti-drift padding: fills the padding frames
+                        # with the reference so identity holds without pinning.
+                        graph["25"]["inputs"]["ref_pad_image"] = ["20", 0]
                 _pos, _neg, _latent = ["25", 0], ["25", 1], ["25", 2]
         graph["3"] = {
             "class_type": "KSampler",
@@ -2127,11 +2218,51 @@ def build_workflow_from_models(
             },
         }
         graph["8"] = {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": vae_ref}}
+        _frames_out = ["8", 0]
+        _out_fps = _fps
+        # DETAIL PASS (opt-in, 2026-11-27): re-encode the decoded frames and run
+        # ONE more low-denoise pass with the SAME video model, which re-renders
+        # fine detail and holds it steady across frames. The generated audio is
+        # untouched (it is decoded from the original samples).
+        if refine and float(refine) > 0:
+            graph["40"] = {"class_type": "VAEEncode", "inputs": {"pixels": _frames_out, "vae": vae_ref}}
+            graph["41"] = {
+                "class_type": "KSampler",
+                "inputs": {
+                    "seed": int(seed) + 7, "steps": max(4, int(_steps) // 2), "cfg": _cfg,
+                    "sampler_name": sampler, "scheduler": scheduler,
+                    "denoise": float(refine), "model": model_ref,
+                    "positive": _pos, "negative": _neg, "latent_image": ["40", 0],
+                },
+            }
+            graph["42"] = {"class_type": "VAEDecode", "inputs": {"samples": ["41", 0], "vae": vae_ref}}
+            _frames_out = ["42", 0]
+            logger.info(
+                "[RecipeLib] Video DETAIL PASS on: frames re-rendered once with the same model at denoise %.2f.",
+                float(refine),
+            )
+        # FRAME INTERPOLATION (opt-in, 2026-11-27): ComfyUI's own RIFE/FILM node
+        # raises the frame count for smoother motion; the clip is written at the
+        # raised fps. Needs a frame-interpolation model queued.
+        if int(interpolate) > 1:
+            if not str(interpolate_model or "").strip():
+                raise ValueError(
+                    "Frame interpolation was requested but no frame-interpolation model is queued. "
+                    "Queue one (models_search 'rife' or 'film') with model_type 'frame_interpolation'."
+                )
+            graph["45"] = {"class_type": "FrameInterpolationModelLoader", "inputs": {"model_name": str(interpolate_model)}}
+            graph["46"] = {"class_type": "FrameInterpolate", "inputs": {"interp_model": ["45", 0], "images": _frames_out, "multiplier": int(interpolate)}}
+            _frames_out = ["46", 0]
+            _out_fps = _fps * int(interpolate)
+            logger.info(
+                "[RecipeLib] Frame interpolation on (x%d) - the clip is written at %.0f fps.",
+                int(interpolate), _out_fps,
+            )
         graph["9"] = {
             "class_type": "VHS_VideoCombine",
             "inputs": {
-                "images": ["8", 0],
-                "frame_rate": _fps,
+                "images": _frames_out,
+                "frame_rate": _out_fps,
                 "loop_count": 0,
                 "filename_prefix": "ComfyRunPod",
                 "format": "video/h264-mp4",
@@ -2158,6 +2289,12 @@ def build_workflow_from_models(
             text_encoders[0]["filename"] if text_encoders else "-",
             vaes[0]["filename"] if vaes else "-",
             len(loras), width, height, _frames, _fps, steps, cfg, sampler, scheduler,
+        )
+        logger.info(
+            "[RecipeLib] Video stages: reference=%s detail_pass=%s interpolation=x%d.",
+            "yes" if reference_image else "no",
+            ("%.2f" % float(refine)) if refine else "off",
+            int(interpolate) if int(interpolate) > 1 else 1,
         )
         return graph
 

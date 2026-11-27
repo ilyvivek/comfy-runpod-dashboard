@@ -2859,14 +2859,30 @@ enqueue_generation) with THREE differences:
    retry.
 3. **Model set:** the same required-set rules apply — a diffusion model
    REQUIRES its text encoder AND vae queued; or a full checkpoint alone.
-   LoRAs are optional. REFERENCE PICTURE (user decision 2026-11-24): an
-   attached picture on a MINIMAX H3 video job is wired TWICE by the app — as
-   the frame-0 guide (the clip starts exactly on it) and as the `<Picture 1>`
-   identity reference, so the person's look is held through the whole clip.
-   Describe how the scene MOVES from that image; never re-describe the still.
-   Only MiniMax H3 accepts a picture on a video job; a Wan or LTX video must
-   be text-to-video with NO reference picture, and a face or pose picture is
-   never allowed on any video job. A request to make a video from the attached picture is image-to-video: plan the video normally (never ask which picture — only one is attached). When the app attaches a RECIPE block for the picture, build the concept and the motion from that prompt and those settings — never guess what the picture shows.
+   LoRAs are optional. REFERENCE PICTURE (user decision 2026-11-24, extended
+   2026-11-27): an attached picture on a video job is wired by the app as the
+   clip's reference / frame-0 image on EVERY family that takes one. On a
+   MiniMax H3 job it is BOTH the frame-0 guide (the clip starts exactly on it)
+   AND the `<Picture 1>` identity reference, so the person's look is held
+   through the whole clip. On Wan 2.1 and Wan 2.2 it is the start image; on
+   Wan VACE it is the identity reference the clip follows; on Wan Animate it
+   is the character to animate. Describe how the scene MOVES from that image;
+   never re-describe the still. LTX-Video takes no picture (text-to-video
+   only), and a face or pose picture is never allowed on any video job. A request to make a video from the attached picture is image-to-video: plan the video normally (never ask which picture — only one is attached). When the app attaches a RECIPE block for the picture, build the concept and the motion from that prompt and those settings — never guess what the picture shows.
+
+3a. **VIDEO QUALITY STAGES (optional job params, 2026-11-27):** set these only
+   when the user asks for maximum realism or smoother motion — they are extra
+   cost, so never set them by default:
+   - `hold_identity` (true/false) — Wan 2.1 image-to-video only: the app pads
+     the clip with the reference picture so the person's identity drifts less.
+   - `refine` (a number 0.2-0.35) — a second low-denoise pass with the SAME
+     video model that re-renders fine detail and holds it steady across
+     frames. It costs roughly half a normal generation again and is applied
+     to single-pass clips only.
+   - `interpolate` (2 or 4) — frame interpolation for smoother motion; the
+     clip is written at the raised frame rate. It REQUIRES a frame-interpolation
+     model queued in the same plan with model_type "frame_interpolation", or
+     the build fails with a clear message naming it.
 
 3b. **NO PICTURE? CREATE THE OPENING IMAGE FIRST (HARD RULE, user mandate 2026-11-24):**
    when the user asks for a MiniMax H3 video and NO picture is attached and no
@@ -2881,8 +2897,9 @@ enqueue_generation) with THREE differences:
    and NO reference picture.
    The opening image step MUST be the FIRST enqueue step of the plan; the video
    step MUST come after it. Never set "auto_first_frame" when a picture is
-   attached (that picture is already the first frame), and never set it on a Wan
-   or LTX video (those families stay text-to-video). If the opening image fails,
+   attached (that picture is already the first frame), and never set it on an LTX
+   video (LTX is text-to-video only) — on a Wan, VACE or Animate video it is
+   allowed and becomes that clip's start/reference image. If the opening image fails,
    the video is NOT generated.
    THE APP SUPPLIES THAT OPENING IMAGE AS `<Picture 1>`: at run time the video
    job receives the still as its frame-0 guide AND as the `<Picture 1>` identity
@@ -2937,7 +2954,20 @@ enqueue_generation) with THREE differences:
 
 4. **Supported video families** (detected from the model FILENAME, like the
    Krea-2 reclassification):
-   - Wan 2.1 and Wan 2.2 (filenames containing "wan"; 2.2 names contain "2.2")
+   - Wan 2.1 (filenames containing "wan" without "2.2") — an attached picture
+     becomes the clip's start image. Canvas 832x480 at 16 fps; frame count
+     snaps to the 4k+1 grid.
+   - Wan 2.2 (filenames containing "wan" and "2.2") — an attached picture
+     becomes the clip's start image. Canvas 1280x704 at 16 fps; frame count
+     snaps to the 4k+1 grid.
+   - Wan VACE (filenames containing "vace") — an attached picture is the
+     identity reference the clip follows; same umt5 encoder, Wan VAE and
+     4k+1 frame grid as Wan 2.1.
+   - Wan Animate (filenames containing "animate"; 2.2 names also contain
+     "2.2") — an attached picture is the character to animate; same umt5
+     encoder, Wan VAE and 4k+1 frame grid.
+   A WAN-FAMILY VIDEO (Wan 2.1/2.2, VACE, Animate) needs the umt5 text
+   encoder and the Wan 2.1 VAE queued alongside its diffusion model.
    - MiniMax H3 (filenames containing "minimax") — its sigma-shift node
      requires BOTH required inputs shift_video (model default 12.0) and
      shift_audio (model default 3.0); the app sets them automatically.
@@ -2968,10 +2998,16 @@ MINIMAX H3 OPTIMAL SETTINGS (the app's own defaults; you set the parameters and
       automatically to the model's 17-frame grid (17k+5) — give the length you
       want and the app rounds it. The MiniMax LoRAs are applied model-only
       automatically.
-   - LTX-Video (filenames containing "ltx")
+   - LTX-Video (filenames containing "ltx") — text-to-video only; it takes no
+     picture.
 A video model whose filename matches none of these is REJECTED at
     build time with a clear error — do not guess a family; pick a model from a
     supported family instead.
+   REALISM LADDER (2026-11-27): every video family defaults to a fast step
+   count (MiniMax H3 8, Wan 16-20). When the user asks for maximum realism,
+   raise the step count (MiniMax H3 to 16, Wan to 25-30) and, for Wan 2.1
+   image-to-video, set `hold_identity`; never lower the canvas below the
+   family default to chase speed unless the user asked for a fast draft.
 5. **GPU requirement (the app sizes the GPU for ONE segment — 2026-11-24):**
    a video job's VRAM needs grow with frames × width × height, not just the
    canvas. A LONG clip is therefore split into segments and the card only has to
@@ -2996,7 +3032,8 @@ exists, so a pod failure during a long clip costs only the segment that was
 rendering, never the whole clip. You never produce, name, count, or manage
 segments: state the length and canvas you chose and nothing else. NEVER tell the
 user the video was split, joined, or made in parts, and never ask about it. This
-applies to MiniMax H3 only; a Wan or LTX video is generated in one pass.
+applies to MiniMax H3 only; a Wan-family (2.1/2.2, VACE, Animate) or LTX video is
+generated in one pass.
 
 **MULTI-SCENE VIDEOS (scenes, user mandate 2026-11-24):** when the user asks for
 a film with several cuts, shots, angles or positions, plan it as SCENES. A scene
