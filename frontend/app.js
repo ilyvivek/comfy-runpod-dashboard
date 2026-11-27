@@ -2555,6 +2555,7 @@ function resetBootStages() {
     // SLOW-BOOT flag (user request 2026-09-24): each new launch starts with a
     // clean failure banner state.
     window.__slowBootCounted = false;
+    window.__raceLogged = false;  // re-arm the GPU-race log line for this launch
     // Light 1 starts working the moment the launch begins.
     _setSetupLight(1, "active", "Creating launch template...");
     log("Pod launch started — tracking boot progress (template → pod running → ComfyUI online → models downloaded).");
@@ -2753,6 +2754,14 @@ function handleBootProgress(data) {
         if ((data.failed_files || []).length) {
             log(`Download FAILED on the pod: ${(data.failed_files).join(", ")}. The model will be missing — check the assistant panel.`, "err");
         }
+    }
+    // GPU RACE REQUESTED LIST (report "GPU Race Logging", 2026-11-27): show the
+    // exact pods the launch race fired at (label with VRAM + price). Backend
+    // [PodManager] lines never reach this in-app log, so the list rides the boot
+    // event. Logged once per launch.
+    if (Array.isArray(data.race_candidates) && data.race_candidates.length && !window.__raceLogged) {
+        window.__raceLogged = true;
+        log(`GPU race — requested ${data.race_candidates.length} pod(s): ${data.race_candidates.join("; ")}`, "ok");
     }
 }
 
@@ -3190,6 +3199,7 @@ function handleProgressEvent(event) {
         // still-active card first (a re-launch) so it stays as a record.
         if (activeProgressCard) freezeProgressCard("ended");
         createProgressCard(window.__lastPlanCard || null);
+        window.__raceLogged = false;  // re-arm the GPU-race log line for this launch
         // Scope the card to its run so it only tracks ITS OWN jobs.
         if (activeProgressCard) {
             activeProgressCard.runId = (window.__lastPlanCard && window.__lastPlanCard._runId) || "";

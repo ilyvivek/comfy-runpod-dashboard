@@ -486,6 +486,7 @@ class RunPodManager:
         self._boot_last_growth = 0.0     # unix time of the last byte growth
         self._boot_stall_warned = False  # warned the user about a stall already
         self._boot_last_sig = None       # last broadcast progress signature
+        self._race_candidates_log = None  # the GPUs requested in the launch race (relayed to the app log)
         self._boot_progress_seen = False # got at least one status response
         self._boot_no_progress_warned = False  # warned that NO setup progress ever arrived
         self._boot_active_since: Optional[float] = None  # first time a download showed active
@@ -2200,10 +2201,16 @@ class RunPodManager:
         _race_winner: Optional[tuple[dict[str, Any], str, str, float, str]] = None
         if (not self._is_training_pod) and not bootstrap_override and len(options) >= 2:
             _race_candidates = options[:RACE_MAX_PODS]
+            # Keep the requested-pod list so the DASHBOARD APP LOG can show it
+            # (report "GPU Race Logging", 2026-11-27): backend logger lines never
+            # reach the in-app log box, so this is relayed through the boot event.
+            self._race_candidates_log = [
+                f"{g['label']} @{c} ${_pair_price(g, c):.2f}/hr" for g, c in _race_candidates
+            ]
             logger.info(
                 "[PodManager] PARALLEL LAUNCH RACE: firing %d deploy request(s) at once (top %d by rank): %s",
                 len(_race_candidates), RACE_MAX_PODS,
-                [f"{g['label']} ({g.get('vram_gb') or 0:.0f} GB VRAM) @{c} ${_pair_price(g, c):.2f}/hr" for g, c in _race_candidates],
+                self._race_candidates_log,
             )
             if on_boot:
                 try:
@@ -2299,8 +2306,8 @@ class RunPodManager:
                 "env": env_map,
                 "startJupyter": False,
             }
-            logger.info("[PodManager] Deploy attempt %d/%d: cloud=%s, gpu=%s (vram=%s GB, $%.2f/hr for this cloud), disk=%d GB, %d model(s), %d custom node(s), volume=0 GB (ephemeral), %d env var(s).",
-                        attempt_idx, total_attempts, cloud_type, gpu["label"], gpu.get("vram_gb") or 0, _pair_price(gpu, cloud_type), disk_gb, len(models), len(custom_nodes), len(env_map))
+            logger.info("[PodManager] Deploy attempt %d/%d: cloud=%s, gpu=%s ($%.2f/hr for this cloud), disk=%d GB, %d model(s), %d custom node(s), volume=0 GB (ephemeral), %d env var(s).",
+                        attempt_idx, total_attempts, cloud_type, gpu["label"], _pair_price(gpu, cloud_type), disk_gb, len(models), len(custom_nodes), len(env_map))
             logger.info("[PodManager] Calling RunPod API (machine-to-machine): deploying pod via REST at %s/pods — this is an app-to-API call, not a web page.", REST_URL)
             # CONCURRENT-ADD MERGE (fix 2026-09-24, seen live 23:41 run): each
             # deploy attempt used to REPLACE the whole state, wiping every model
@@ -3213,6 +3220,11 @@ class RunPodManager:
             # files are done, so the dashboard can show "3 of 5 models".
             "files_total": len(files),
             "files_done": len([f for f in files if f.get("status") == "done"]),
+            # GPU RACE REQUESTED LIST (report "GPU Race Logging", 2026-11-27):
+            # the exact pods requested in the launch race (label with VRAM +
+            # price), so the IN-APP log can show them (backend logger lines never
+            # reach the app's log box).
+            "race_candidates": self._race_candidates_log,
         }
         sig = (event["stage"], event["detail"], event["current_file"], pct, stalled, terminating, tuple(event["failed_files"]), tuple(event["stalled_files"]))
         if sig == self._boot_last_sig:
