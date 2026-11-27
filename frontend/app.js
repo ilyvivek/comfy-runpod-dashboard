@@ -12296,6 +12296,8 @@ async function init() {
             let planDropped = false;
             let rawPlan = "";
             let planError = "";
+            let planBlocked = false;
+            let planBlockedReason = "";
             let fetchReceipts = [];
             let done = false;
             let turnUsage = null;   // Mods_to_make.md line 23 (2026-10-02): exact tokens for this turn
@@ -12389,6 +12391,8 @@ async function init() {
                         planDropped = !!evt.plan_dropped;
                         rawPlan = typeof evt.raw_plan === "string" ? evt.raw_plan : "";
                         planError = typeof evt.plan_error === "string" ? evt.plan_error : "";
+                        planBlocked = !!evt.plan_blocked;
+                        planBlockedReason = typeof evt.plan_blocked_reason === "string" ? evt.plan_blocked_reason : "";
                         // PROMPT VIEWER (user request 2026-09-26): stash the exact
                         // prompt parts on this user message's button.
                         if (Array.isArray(evt.prompt_parts)) userMsg._promptParts = evt.prompt_parts;
@@ -12486,6 +12490,26 @@ async function init() {
                 box.appendChild(dropCard);
                 transcriptLines.push("   [PLAN LOST: the AI's plan could not be decoded — see the error card]");
                 log("[Dashboard] The AI's plan could not be decoded — showing a visible error card.", "err");
+            }
+
+            // PLAN-REFRESH GATE (user mandate 2026-11-27): the backend refused a
+            // plan that launches a pod / generates without first re-reading the
+            // live pod and queue state. Show a clear card so the run never starts
+            // silently and the user knows to ask again.
+            if (planBlocked) {
+                const blockCard = document.createElement("div");
+                blockCard.className = "action-card plan-dropped-card";
+                const blockTitle = document.createElement("div");
+                blockTitle.className = "action-title";
+                blockTitle.textContent = "⚠ The plan was withheld";
+                blockCard.appendChild(blockTitle);
+                const blockBody = document.createElement("div");
+                blockBody.className = "action-note";
+                blockBody.textContent = (planBlockedReason || "The app refused this plan because it did not re-read the live pod and queue state first.").slice(0, 400);
+                blockCard.appendChild(blockBody);
+                box.appendChild(blockCard);
+                transcriptLines.push("   [PLAN WITHHELD: the plan did not re-read the live pod and queue state first]");
+                log("[Dashboard] The AI's plan was withheld — it did not re-read the live pod and queue state first.", "err");
             }
 
             assistantHistory.push({ role: "user", content: text });

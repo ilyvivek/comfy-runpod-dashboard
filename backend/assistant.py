@@ -3238,6 +3238,12 @@ the reply does not restate the prompt text. The plan's steps carry actions only.
 
 PLAN SHAPE (HARD RULE — the ORDER is mandatory): set_prompt → set_negative_prompt →
 add_model (real URLs) → build_workflow → launch_pod → enqueue_generation.
+- PLAN REFRESH PREREQUISITE (HARD RULE, user mandate 2026-11-27): you may NOT emit an app-plan that contains
+  launch_pod, generate, enqueue_generation, or train UNLESS you fetched pod_state AND queue_state in THIS SAME
+  TURN and they were the last thing you fetched this turn. A pod or queue read from an EARLIER turn does NOT
+  count — the live state changes between turns (a pod you launched on a previous turn is running now), and a
+  plan built on a previous turn's state is FORBIDDEN. If you emit such a plan without a same-turn
+  pod_state+queue_state read, the app REFUSES the plan and nothing runs.
 - BE APP-STATE-AWARE — APP/POD STATE IS ALWAYS YOUR LAST FETCH (user mandate 2026-09-28, broadened
   2026-11-24 — HARD RULE): in EVERY reply that fetches anything, the LAST thing you fetch must be
   pod_state AND queue_state (together), fetched AFTER every model, setting, guideline, and log fetch.
@@ -5659,6 +5665,46 @@ async def _run_context_fetches(
     return await context_fetchers.run_fetches(fetches, sent_items)
 
 
+# PLAN-REFRESH GATE (user mandate 2026-11-27): a plan that launches a pod or
+# spends money must be built on a SAME-TURN read of the live pod + queue state.
+# Detection is exact: the turn's fetch receipts name every fetcher it ran, so we
+# know whether the LAST fetch round requested pod_state AND queue_state together.
+# The gate gives the model ONE corrective round, then REFUSES the plan (the run
+# never starts) so a stale-state plan can never relaunch a running pod or
+# double-bill.
+_POD_BILLING_ACTIONS = {"launch_pod", "generate", "enqueue_generation", "train"}
+_PLAN_REFRESH_KEYS = {"pod_state", "queue_state"}
+
+
+def _plan_has_pod_billing_action(plan: list[Any]) -> bool:
+    """True when the plan contains a pod-lifecycle or billing step."""
+    for step in (plan or []):
+        act = (step or {}).get("action") if isinstance(step, dict) else None
+        if isinstance(act, dict) and str(act.get("type") or "") in _POD_BILLING_ACTIONS:
+            return True
+    return False
+
+
+def _fetch_keys_of(fetches: list[Any]) -> set[str]:
+    """The fetcher names in one context-fetch block/round."""
+    return {str(next(iter(f.keys()))) for f in (fetches or []) if isinstance(f, dict) and f}
+
+
+def _plan_refresh_satisfied(last_fetch_keys: set[str]) -> bool:
+    """True when the last fetch round read BOTH pod_state and queue_state."""
+    return _PLAN_REFRESH_KEYS.issubset(set(last_fetch_keys or ()))
+
+
+def _plan_refresh_instruction() -> str:
+    """The ONE corrective user message when a pod/billing plan lacks a fresh read."""
+    return (
+        "Your plan was NOT run: it contains a pod or billing step (launch_pod / generate / "
+        "enqueue_generation / train) but you did not read the live pod and queue state in THIS turn. "
+        "Fetch pod_state AND queue_state NOW as your final fetch, then re-send the SAME plan. Change "
+        "nothing else; just read the live state first, then re-emit the plan."
+    )
+
+
 def _fetch_results_message(results_text: str) -> str:
     """The user-message wrapper appended after a context-fetch round."""
     return (
@@ -6227,6 +6273,9 @@ async def chat(
     _fetch_results_texts: list[str] = []
     # Mods_to_make.md line 23 (2026-10-02): exact token usage from OpenRouter.
     _last_usage: dict[str, Any] = {}
+    _last_fetch_keys: set[str] = set()   # fetcher names of the LAST fetch round (plan-refresh gate)
+    _plan_refresh_corrected = False      # one corrective "re-read pod/queue" round per turn
+    _plan_blocked_reason = ""            # non-empty when the plan was refused (plan-refresh gate)
     async with httpx.AsyncClient(timeout=90.0) as client:
         # NETWORK-RETRY loop. In-turn round-trips (context-fetch / web-tool /
         # JSON retry / empty retry) decrement `attempt` before continuing so
@@ -6318,6 +6367,7 @@ async def chat(
                     _fetch_rounds += 1
                     results, receipts = await _run_context_fetches(_fetches, _sent_items)
                     _all_receipts.extend(receipts)
+                    _last_fetch_keys = _fetch_keys_of(_fetches)
                     _fetch_results_texts.append(results)
                     _fetch_no_progress = _fetch_round_had_no_progress(receipts)
                     logger.info("[ContextFetch] round %d/8: executed %d fetch(es); feeding results back to the model.", _fetch_rounds, len(_fetches))
@@ -6428,6 +6478,35 @@ async def chat(
                 _prompt_labels.append("Retry instruction — send a visible answer")
                 attempt -= 1
                 continue
+            # PLAN-REFRESH GATE (user mandate 2026-11-27): a plan that launches a
+            # pod or spends money must be built on a SAME-TURN read of the live pod
+            # + queue state. If not, give the model ONE corrective round; if it
+            # still is not, REFUSE the plan so the run never starts (no relaunch of
+            # a running pod, no double billing). `_last_fetch_keys` holds the
+            # fetchers of the LAST fetch round this turn.
+            if plan and _plan_has_pod_billing_action(plan) and not _plan_refresh_satisfied(_last_fetch_keys):
+                if not _plan_refresh_corrected:
+                    _plan_refresh_corrected = True
+                    logger.warning(
+                        "[Assistant] Plan carries a pod/billing step but this turn did not end on a "
+                        "pod_state+queue_state read — asking the model to re-read and re-send (one corrective round)."
+                    )
+                    messages.append({"role": "assistant", "content": reply})
+                    _prompt_labels.append("AI reply — plan without a fresh pod/queue read")
+                    messages.append({"role": "user", "content": _plan_refresh_instruction()})
+                    _prompt_labels.append("Instruction — re-read pod/queue, re-send plan")
+                    attempt -= 1
+                    continue
+                logger.error(
+                    "[Assistant] Plan STILL lacks a same-turn pod_state+queue_state read — refusing the plan so the run never starts."
+                )
+                _plan_blocked_reason = (
+                    "The app refused this plan: it launches a pod or generates without first re-reading "
+                    "the live pod and queue state in this same turn. Re-reading is required so a plan can "
+                    "never relaunch a pod that is already running (double cost). Ask the AI to try again."
+                )
+                plan = []
+                actions = []
             _log_ai_behavior(clean_reply, reasoning, actions, plan)
             _scan_reply_for_confusion(clean_reply)
             record_thinking(reasoning, clean_reply)
@@ -6435,6 +6514,8 @@ async def chat(
                 "reply": clean_reply,
                 "actions": actions,
                 "plan": plan,
+                "plan_blocked": bool(_plan_blocked_reason),
+                "plan_blocked_reason": _plan_blocked_reason,
                 "reasoning": reasoning,
                 "usage": _last_usage,
                 "selection": _selection_info,
@@ -6583,6 +6664,9 @@ async def chat_stream(
     _fetch_results_texts: list[str] = []
     # Mods_to_make.md line 23 (2026-10-02): exact token usage from OpenRouter.
     _last_usage: dict[str, Any] = {}
+    _last_fetch_keys: set[str] = set()   # fetcher names of the LAST fetch round (plan-refresh gate)
+    _plan_refresh_corrected = False      # one corrective "re-read pod/queue" round per turn
+    _plan_blocked_reason = ""            # non-empty when the plan was refused (plan-refresh gate)
     async with httpx.AsyncClient(timeout=120.0) as client:
         # NETWORK-RETRY loop. In-turn round-trips (context-fetch / web-tool /
         # JSON retry / empty retry) decrement `attempt` before continuing so
@@ -6730,6 +6814,7 @@ async def chat_stream(
                             _fetch_rounds += 1
                             results, receipts = await _run_context_fetches(_fetches, _sent_items)
                             _all_receipts.extend(receipts)
+                            _last_fetch_keys = _fetch_keys_of(_fetches)
                             _fetch_results_texts.append(results)
                             _fetch_no_progress = _fetch_round_had_no_progress(receipts)
                             logger.info("[ContextFetch] round %d/8: executed %d fetch(es); feeding results back to the model.", _fetch_rounds, len(_fetches))
@@ -6835,6 +6920,35 @@ async def chat_stream(
                         _prompt_labels.append("Retry instruction — send a visible answer")
                         attempt -= 1
                         continue
+                    # PLAN-REFRESH GATE (user mandate 2026-11-27): a plan that
+                    # launches a pod or spends money must be built on a SAME-TURN
+                    # read of the live pod + queue state. If not, give the model ONE
+                    # corrective round; if it still is not, REFUSE the plan so the
+                    # run never starts (no relaunch of a running pod, no double
+                    # billing). `_last_fetch_keys` holds the LAST fetch round's keys.
+                    if plan and _plan_has_pod_billing_action(plan) and not _plan_refresh_satisfied(_last_fetch_keys):
+                        if not _plan_refresh_corrected:
+                            _plan_refresh_corrected = True
+                            logger.warning(
+                                "[Assistant] Plan carries a pod/billing step but this turn did not end on a "
+                                "pod_state+queue_state read — asking the model to re-read and re-send (one corrective round)."
+                            )
+                            messages.append({"role": "assistant", "content": reply})
+                            _prompt_labels.append("AI reply — plan without a fresh pod/queue read")
+                            messages.append({"role": "user", "content": _plan_refresh_instruction()})
+                            _prompt_labels.append("Instruction — re-read pod/queue, re-send plan")
+                            attempt -= 1
+                            continue
+                        logger.error(
+                            "[Assistant] Plan STILL lacks a same-turn pod_state+queue_state read — refusing the plan so the run never starts."
+                        )
+                        _plan_blocked_reason = (
+                            "The app refused this plan: it launches a pod or generates without first re-reading "
+                            "the live pod and queue state in this same turn. Re-reading is required so a plan can "
+                            "never relaunch a pod that is already running (double cost). Ask the AI to try again."
+                        )
+                        plan = []
+                        actions = []
                     _log_ai_behavior(clean_reply, reasoning, actions, plan)
                     _scan_reply_for_confusion(clean_reply)
                     record_thinking(reasoning, clean_reply)
@@ -6850,6 +6964,8 @@ async def chat_stream(
                         "raw_reply": reply,
                         "actions": actions,
                         "plan": plan,
+                        "plan_blocked": bool(_plan_blocked_reason),
+                        "plan_blocked_reason": _plan_blocked_reason,
                         "reasoning": reasoning,
                         "usage": _last_usage,
                         "selection": _selection_info,

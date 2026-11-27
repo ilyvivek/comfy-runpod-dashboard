@@ -502,7 +502,7 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
                         "plan": [],
                         "error": "The AI kept requesting context fetches after being told to stop — reply carried no fix actions.",
                     }
-                return {"reply": clean, "actions": actions, "plan": plan}
+                return {"reply": clean, "actions": actions, "plan": plan, "last_fetch_keys": set(_prev_fetch_keys)}
     except Exception as exc:
         logger.warning("[AgentLoop] Model call failed: %s", exc)
         return {"error": str(exc)}
@@ -2527,7 +2527,9 @@ async def _run_agent(session: AgentSession) -> None:
             assemble = await _call_model(session, (
                 f"Your goal: {session.goal}\n\n"
                 "Assemble an ordered plan (an app-plan block) of building-block "
-                "actions to reach this goal. Read the live app state first. "
+                "actions to reach this goal. Read the live app state first: fetch pod_state AND "
+                "queue_state as your LAST fetch — a plan that launches a pod or generates is REFUSED "
+                "without a same-turn pod_state+queue_state read. "
                 "Billing actions (launch_pod, generate, etc.) are fine to "
                 "include — the agent runs them AUTONOMOUSLY with no approval "
                 "cards. Any pod you launch is auto-terminated when the plan "
@@ -2552,6 +2554,37 @@ async def _run_agent(session: AgentSession) -> None:
             session.plan = [_sanitize(dict(s)) for s in assemble["plan"]]
             session.messages.append({"role": "assistant", "content": assemble.get("reply") or ""})
             logger.info("[AgentLoop] Run %s assembled a %d-step plan from the goal.", session.run_id, len(session.plan))
+            # PLAN-REFRESH GATE (user mandate 2026-11-27): an assembled plan may not
+            # launch a pod / generate without a SAME-TURN read of the live pod +
+            # queue state. ONE corrective round, then REFUSE (fail loudly) instead
+            # of relaunching a running pod or double-billing.
+            from backend.assistant import (
+                _plan_has_pod_billing_action as _has_pb,
+                _plan_refresh_satisfied as _refresh_ok,
+                _plan_refresh_instruction as _refresh_msg,
+            )
+            _last_keys = assemble.get("last_fetch_keys") or set()
+            if session.plan and _has_pb(session.plan) and not _refresh_ok(_last_keys):
+                logger.warning(
+                    "[AgentLoop] Run %s assembled a pod/billing plan without a same-turn pod_state+queue_state read — one corrective round.",
+                    session.run_id,
+                )
+                _retry = await _call_model(session, _refresh_msg())
+                _last_keys = _retry.get("last_fetch_keys") or set()
+                if _retry.get("plan"):
+                    session.plan = [_sanitize(dict(s)) for s in _retry["plan"]]
+                    session.messages.append({"role": "assistant", "content": _retry.get("reply") or ""})
+                if (_retry.get("error")
+                        or not session.plan
+                        or (_has_pb(session.plan) and not _refresh_ok(_last_keys))):
+                    session.status = "failed"
+                    session.last_error = (
+                        "The agent refused to run: the assembled plan launches a pod or generates "
+                        "without first re-reading the live pod and queue state."
+                    )
+                    logger.error("[AgentLoop] Run %s plan refused (stale pod/queue state) — run failed.", session.run_id)
+                    await _broadcast({"type": "agent_run_done", "data": {**session.to_dict(), "outcome": "plan_blocked", "error": session.last_error}})
+                    return
 
         # 1) PLAN APPROVAL REMOVED (user mandate 2026-09-21): the agent runs
         # AUTONOMOUSLY — no plan approval card, no per-step approval cards.

@@ -720,6 +720,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-28 (Mods_to_make.md line 15): fetch pod/queue state before
         # planning and never add launch_pod when a pod is already running.
         ("app-state-aware before plan (2026-09-28, reworded 2026-11-24)", "APP/POD STATE IS ALWAYS YOUR LAST FETCH", "string"),
+        # 2026-11-27 (user mandate): a pod/billing plan MUST be built on a
+        # SAME-TURN pod_state+queue_state read; the app refuses a stale-state plan.
+        ("plan refresh prerequisite (2026-11-27)", "PLAN REFRESH PREREQUISITE", "string"),
         # 2026-09-28 (Mods_to_make.md line 9): image analysis is on request, not
         # mandatory.
         ("image analysis on request (2026-09-28, reworded 2026-09-30)", "ANALYSIS IS NEVER AUTOMATIC", "string"),
