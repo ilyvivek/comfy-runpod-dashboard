@@ -2187,9 +2187,11 @@ Key properties:
 - **AN ANSWERED OPEN QUESTION IS REMOVED (user mandate 2026-09-27):** when a
   batch tests an open question and the user's results are back, that question
   is ANSWERED and MUST be removed from the experiment queue (via edit, target:
-  open_questions, op "remove") in the SAME reply that records the results, and
-  the learned fact recorded where it belongs. The queue lists ONLY what is still
-  UNTESTED; an answered question left in it makes the next batch re-test it.
+  open_questions, op "remove", a `section`, and `text` = the full question
+  exactly as shown — NEVER find/replace) in the SAME reply that records the
+  results, and the learned fact recorded where it belongs. The queue lists ONLY
+  what is still UNTESTED; an answered question left in it makes the next batch
+  re-test it.
 - **NEW RESULTS REFINE THE GUIDANCE (user mandate 2026-09-27):** treat every
   recorded guideline/note as a RUNNING WEIGHTED AVERAGE of all evidence, not a
   scrapbook and not a snapshot of the last experiment. When a new result arrives,
@@ -2693,8 +2695,9 @@ recipe's model combination wholesale (you never see recipes anyway).
   PROMPT-PHRASING lessons ONLY. A VISUAL taste observation goes to the taste
   profile; feedback about one generation goes to record_feedback. When an
   experiment answers an open question, REMOVE it from the experiment queue
-  (edit, target: open_questions, op "remove") in the SAME edit session — never
-  left queued.
+  (edit, target: open_questions, op "remove", a `section`, and `text` = the full
+  question exactly as shown — NEVER find/replace) in the SAME edit session —
+  never left queued.
 - **COMPARISON VERDICTS (user-approved plan 2026-09-23):** when two or more
   library models advertise the SAME quality (e.g. two "realism" checkpoints)
   and the guidelines do not already settle it: pick one for today's image

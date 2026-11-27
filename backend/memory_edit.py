@@ -167,6 +167,11 @@ def _apply_model_knowledge(
     append = str(append or "").strip()
     if append:
         field = str(field or "").strip() or "comparisons"
+        # ALIAS (2026-11-26, seen live: the AI wrote the display label "use when"
+        # with a space, which the app rejected and the note was lost). Map any
+        # snapshot label to its library field token before validating, so a
+        # human-readable label can never silently fail the append.
+        field = _LABEL_TO_FIELD.get(field, field)
         if field == "civitai_summary":
             return {"ok": False, "error": (
                 "The `author says` field is the model author's own description and is READ-ONLY — "

@@ -3141,12 +3141,19 @@ FORBIDDEN: set_workflow (always build fresh via build_workflow), use_recipe, set
 MEMORY EDITS (the `edit` action — HARD RULES, session 223 2026-09-30):
 - A note or result on a MODEL uses the STRUCTURED APPEND form: the edit action carries the
   target model:<filename>, a `field` name, and an `append` text — and NO find and NO replace.
-  `field` is ONE of: comparisons (a head-to-head result or a lesson learned), strengths,
-  weaknesses, use when, purpose. The app appends your text to that field; this form can never
-  fail on anchoring or labels. Use it for EVERY model-knowledge note or result.
+  `field` is ONE of these EXACT tokens, spelled with the underscore where shown: comparisons (a
+  head-to-head result or a lesson learned), strengths, weaknesses, use_when, purpose. The app
+  appends your text to that field; this form can never fail on anchoring or labels. Use it for
+  EVERY model-knowledge note or result. The display label "use when" (with a space) is NOT a
+  valid token — write `use_when`.
 - On a model, `author says` is the author's own Civitai description — READ-ONLY: never edit
   it, never append to it, never anchor a `find` on it. A model's head line (filename | url |
   strength | loader) is app plumbing — never anchor a `find` on it either.
+- An OPEN QUESTION uses the STRUCTURED form (NO find/replace): the edit action carries target
+  open_questions, an `op` (exactly the word "add" or the word "remove"), a `section` (the exact
+  section heading the question sits under), a `kind` (one of: visual, model, lora, prompt,
+  setting), and `text` (the FULL question exactly as shown) — and NO find and NO replace. A
+  find/replace aimed at open_questions renders an empty card and is discarded, losing the idea.
 - Guidelines / knowledge / taste_profile edits are find/replace: `find` must be copied
   VERBATIM from text you FETCHED this conversation (fetch guidelines_section first — never
   quote from memory), and it must appear exactly once. VERBATIM MEANS CHARACTER-FOR-CHARACTER,
@@ -3179,7 +3186,8 @@ WHERE KNOWLEDGE IS RECORDED (user decision 2026-10-01 — pick the RIGHT home be
 - A VISUAL taste observation (what the user's images should look like) goes to the taste
   profile; feedback about one generation goes to record_feedback.
 - When an experiment answers an open question, REMOVE it from the experiment queue (edit,
-  target: open_questions, op "remove") in the SAME edit session — never left queued.
+  target: open_questions, op "remove", a `section`, and `text` = the full question exactly as
+  shown — NEVER find/replace) in the SAME edit session — never left queued.
 
 PLAN RULES: every image is designed FROM SCRATCH (never reuse a prior design); complete model
 sets in the SAME plan; the Selected-concept block is emitted ONCE, before the model search, and
