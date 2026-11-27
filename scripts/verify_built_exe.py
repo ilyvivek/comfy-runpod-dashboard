@@ -128,6 +128,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("body type reference image (2026-10-02)", "reference_image", "string"),
     ],
     "backend.comfy_client": [
+        # 2026-11-27 (graph pre-flight): the full /object_info read used to
+        # confirm a graph's node classes exist on the pod before a paid run.
+        ("object_info pre-flight read (2026-11-27)", "node-schema pre-flight will be skipped", "string"),
         # 2026-10-02 (reference-image feature): the client can upload a local
         # picture to the pod's ComfyUI input folder for img2img.
         ("reference-image upload (2026-10-02)", "Uploaded reference image", "string"),
@@ -398,6 +401,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("raw-UNET source reclassification (2026-09-26)", "classifying it as diffusion_models", "string"),
     ],
     "backend.agent_loop": [
+        # 2026-11-27 (graph-as-data, Layer 1): an enqueue step may carry a
+        # complete inline graph; it is passed to the job and submitted verbatim.
+        ("inline graph on enqueue (2026-11-27)", "carries an INLINE GRAPH", "string"),
         # 2026-11-27 (video first-try fix, seen live 14:59): the model wrote
         # "auto_first_frame" on the ACTION instead of inside "params"; the job is
         # built from "params" alone, so it was dropped and the paid video ran as
@@ -488,6 +494,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("stall history success resets chain (2026-09-26)", "consecutive-stall chain is reset", "string"),
     ],
     "backend.main": [
+        # 2026-11-27 (graph pre-flight, Layer 2): a graph using a node class the
+        # pod lacks is refused with the missing node + its pack named.
+        ("graph pre-flight node classes (2026-11-27)", "GRAPH PRE-FLIGHT: the pod's ComfyUI has NO node class", "string"),
+        # 2026-11-27 (graph-as-data, Layer 1): an agent-supplied inline graph is
+        # submitted verbatim and the app's builder is skipped.
+        ("inline graph source (2026-11-27)", "AGENT-SUPPLIED INLINE GRAPH", "string"),
         # 2026-11-25 (reports round): a small cached JPEG preview endpoint so the
         # gallery / Current Generations panel / viewer strip never load the
         # full-resolution file for a tile.
@@ -612,6 +624,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("character name resolution in chat (2026-09-27)", "_with_character_refs", "name"),
     ],
     "backend.assistant": [
+        # 2026-11-27 (graph-as-data, Layer 1): the inline graph field + the new
+        # video fetchers are documented in the live Tier-0 prompt.
+        ("inline graph field doc (2026-11-27)", "INLINE GRAPH FIELD (2026-11-27)", "string"),
         # 2026-11-25 (report "Not using selected endpoint"): the model+endpoint
         # selection is now persisted to the ONE data store and restored at
         # startup, so the first message no longer races the frontend's restore.
@@ -1161,7 +1176,18 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("LoRA creation by the agent (2026-11-26)", "CREATING A LoRA (user decision 2026-11-26)", "string"),
         ("train_lora in the live action list (2026-11-26)", "train_lora (START a LoRA training", "string"),
     ],
+    "backend.graph_validate": [
+        # 2026-11-27 (graph pre-flight, Layer 2): the new module that checks a
+        # graph's node classes, model files and LoRA base models before a run.
+        ("graph pre-flight module (2026-11-27)", "missing_node_classes", "name"),
+        ("graph pre-flight LoRA check (2026-11-27)", "lora_base_mismatches", "name"),
+    ],
     "backend.context_fetchers": [
+        # 2026-11-27 (video memory + reuse): three video fetchers.
+        ("video fetchers (2026-11-27)", "video_workflows", "string"),
+        ("video LoRA fetcher (2026-11-27)", "video_loras", "string"),
+        # 2026-11-27 (video memory): the per-family defaults fetcher.
+        ("video settings fetcher (2026-11-27)", "VIDEO SETTINGS", "string"),
         # 2026-10-02 (Mods_to_make.md line 25): the opt-in thinking_history fetcher.
         ("thinking_history fetcher (2026-10-02)", "thinking_history", "string"),
         # 2026-10-02 (Mods_to_make.md lines 3/5): re-fetch app/pod state if
@@ -1728,6 +1754,12 @@ def main() -> int:
         # 2026-11-27 (video first-try fix): the field-placement rule is stated in
         # the knowledge mirror so the agent writes video fields inside params.
         ("dist/assistant_knowledge.md", "INSIDE the enqueue_generation params object, never on the action itself."),
+        # 2026-11-27 (video memory + graph-as-data): the dedicated video section
+        # in the knowledge mirror, the new guidelines sections, and the video
+        # open-questions sections.
+        ("dist/assistant_knowledge.md", "Video generation — the graph-as-data route (2026-11-27)"),
+        ("dist/assistant_guidelines.md", "the user's saved video preferences (length or duration,"),
+        ("dist/open_questions.json", "Video motion & camera"),
         ("dist/assistant_knowledge.md", "PROMPT STRUCTURE — SIX SECTIONS (HARD RULE, user decision 2026-11-24)"),
         ("dist/assistant_knowledge.md", "Never write \"N/A\" here."),
         # 2026-11-24 (image-to-video from a generated image): the Animate button

@@ -504,6 +504,7 @@ hands the error to you to diagnose and fix (add_model with
                                                      vae ("A diffusion model REQUIRES a text encoder AND a vae
                                                      queued too"), RE-QUEUE the missing type(s) with add_model
                                                      and retry — do NOT search for them and give up.
+                                                    INLINE GRAPH FIELD (2026-11-27): the action may ALSO carry a "graph" field holding a COMPLETE API-format graph (node id -> class_type + inputs). The app submits that graph VERBATIM, skips its builder, and pre-flight-checks every node class and model file first — this is how ANY model, ANY LoRAs and ANY custom-node pack the builder does not know are run. It may instead name a stored workflow in the action's "workflow" field. Fetch video_workflows to REUSE a proven video graph rather than authoring one; fetch video_loras for video LoRAs by base model.
                                                     COMPARISON EXPERIMENTS (user request 2026-09-24): an A-vs-B
                                                     test ALSO carries the comparison tags as TOP-LEVEL fields
                                                     on the action object (siblings of "intent" — NEVER text

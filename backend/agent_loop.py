@@ -1488,6 +1488,17 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                 "moved into the job so it is not ignored (the job is built from 'params' only).",
                 ", ".join(_moved_fields),
             )
+        # AGENT-SUPPLIED INLINE GRAPH (Layer 1, 2026-11-27): a complete API-format
+        # graph on the action is passed to the job and submitted VERBATIM (the app
+        # skips its builder). This is the route that covers any model, any LoRAs
+        # and any custom-node pack the app's own builder does not know.
+        _action_graph = action.get("graph")
+        if isinstance(_action_graph, dict) and _action_graph:
+            params["_inline_graph"] = _action_graph
+            logger.warning(
+                "[AgentLoop] enqueue_generation carries an INLINE GRAPH (%d node(s)) — the app will submit it verbatim and skip its builder.",
+                len(_action_graph),
+            )
         # SETTINGS FILL (user decision 2026-11-27, seen live 2026-11-26 22:24):
         # the model sometimes writes full settings for the FIRST job of a batch
         # and only a prompt for the later jobs. Fill any MISSING setting from the

@@ -1877,7 +1877,19 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
     # API-format graph is submitted verbatim — the recipe already contains its
     # LoraLoader nodes, so the LoRA chain insertion below is skipped for it.
     is_recipe = bool(req.recipe_id)
-    if is_recipe:
+    # AGENT-SUPPLIED INLINE GRAPH (Layer 1, 2026-11-27): the agent may attach a
+    # complete API-format graph to a job (params["_inline_graph"]). It is used
+    # exactly as supplied and the app's builder is skipped — this is what lets
+    # ANY checkpoint, ANY LoRAs and ANY custom-node pack run without app code for
+    # that architecture. The graph pre-flight below still validates it first.
+    _inline_graph = (req.params or {}).get("_inline_graph")
+    if isinstance(_inline_graph, dict) and _inline_graph:
+        workflow = _inline_graph
+        logger.info(
+            "[Server] Generation from an AGENT-SUPPLIED INLINE GRAPH (%d node(s)) — the app's builder is skipped and the graph is submitted exactly as supplied.",
+            len(workflow),
+        )
+    elif is_recipe:
         from backend.recipe_library import get_recipe_full
         recipe = get_recipe_full(req.recipe_id)
         if not recipe or not recipe.get("workflow_graph"):
@@ -2132,6 +2144,41 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
         logger.error("[Server] Node-schema adaptation failed (%s) — submitting the graph as built.", _adapt_exc)
 
     # WORKFLOW↔MODEL-SET PRE-FLIGHT (fix 2026-08-31, seen live 2026-08-30
+    # GRAPH PRE-FLIGHT — NODE CLASSES (Layer 2, 2026-11-27): a built, library or
+    # agent-supplied graph can use a custom node this pod's ComfyUI does not have.
+    # Ask the pod's /object_info (cached per pod) and fail with a clear message
+    # naming the missing node and its pack BEFORE the job spends time. Tolerant:
+    # a failed probe never blocks a generation.
+    try:
+        from backend.graph_validate import (
+            graph_class_types as _gct,
+            missing_node_classes as _missing_nodes,
+            describe_missing_nodes as _describe_nodes,
+            lora_base_mismatches as _lora_base_warnings,
+        )
+        from backend.recipe_library import load_library as _load_lib
+        _pod_info = await _active_client.object_info()
+        _classes = _gct(workflow)
+        _missing_classes = _missing_nodes(workflow, _pod_info)
+        if _missing_classes:
+            _detail = _describe_nodes(_missing_classes)
+            logger.error("[Server] GRAPH PRE-FLIGHT: the pod's ComfyUI has NO node class(es) the workflow uses: %s", _detail)
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "The pod's ComfyUI does not have these node class(es) the workflow uses: " + _detail +
+                    ". Install the pack with add_custom_node (then relaunch the pod) or choose a graph whose nodes the pod already has."
+                ),
+            )
+        for _lora_warning in _lora_base_warnings(workflow, (_load_lib().get("models") or {})):
+            logger.warning("[Server] GRAPH PRE-FLIGHT: %s", _lora_warning)
+        if _pod_info:
+            logger.info("[Server] GRAPH PRE-FLIGHT passed: %d node class(es) checked, all present on the pod.", len(_classes))
+    except HTTPException:
+        raise
+    except Exception as _pf_exc:
+        logger.warning("[Server] GRAPH PRE-FLIGHT could not run (%s: %s) — proceeding anyway.", type(_pf_exc).__name__, _pf_exc)
+
     # 23:54:31): the AI queued a checkpoint + LoRAs + VAE but selected a
     # pre-existing workflow that needed a DIFFERENT diffusion model + text
     # encoder, so ComfyUI rejected it with `value_not_in_list` and a paid pod
@@ -6508,6 +6555,17 @@ _LOADER_FIELD_TYPE = {
     "vae_name": "vae",
     "lora_name": "loras",
     "lora": "loras",
+    # EXTRA LOADER FIELDS (2026-11-27, graph-as-data): a supplied graph may use a
+    # second text encoder (DualCLIPLoader) or a ControlNet. Include them so the
+    # pre-submission model check covers every loader a custom graph can carry.
+    # "model_name" is deliberately NOT here: it belongs to BOTH UpscaleModelLoader
+    # (models/upscale_models) and FrameInterpolationModelLoader
+    # (models/frame_interpolation), so a field-only map would look in the wrong
+    # folder and false-fail a valid job. backend/graph_validate.py resolves that
+    # field per NODE CLASS instead.
+    "clip_name1": "text_encoders",
+    "clip_name2": "text_encoders",
+    "control_net_name": "controlnet",
 }
 
 

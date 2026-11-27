@@ -54,6 +54,12 @@ _HISTORY_RETRY_DELAYS_S = (3.0, 5.0, 8.0, 10.0, 12.0, 15.0)
 # class on every job after the first.
 _SAMPLER_ENUM_CACHE: dict[str, dict[str, dict[str, list[str]]]] = {}
 
+# PER-POD FULL SCHEMA CACHE (graph pre-flight, 2026-11-27): /object_info lists
+# every node class the pod's ComfyUI has plus each loader's model-file enums. It
+# changes only when a pack or model is installed, so cache it per pod URL for a
+# short window instead of re-fetching for every job. Value: (fetched_at, data).
+_OBJECT_INFO_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+
 
 class ComfyClient:
     """One client instance per generation session, bound to the pod's proxy URL."""
@@ -620,6 +626,35 @@ class ComfyClient:
             rewired,
         )
         return inserted
+
+    async def object_info(self, max_age_s: float = 300.0) -> dict[str, Any]:
+        """The pod's FULL /object_info — every node class and its input schema.
+
+        Used by the graph pre-flight (backend/graph_validate.py) to confirm that
+        a graph's node classes actually exist on this ComfyUI build, and to read
+        each loader's model-file enum. Cached per pod URL for `max_age_s` seconds
+        so a burst of jobs costs one round trip. Returns {} when the schema
+        cannot be read — callers MUST treat an empty dict as "unknown", never as
+        "the pod has no nodes".
+        """
+        import time as _time
+        cached = _OBJECT_INFO_CACHE.get(self.base_url)
+        if cached and (_time.time() - cached[0]) < max_age_s and cached[1]:
+            return cached[1]
+        for endpoint in ("/object_info", "/api/object_info"):
+            try:
+                resp = await self._http.get(f"{self.base_url}{endpoint}")
+                if resp.status_code != 200:
+                    logger.warning("[ComfyClient] %s returned HTTP %d — node-schema pre-flight will be skipped.", endpoint, resp.status_code)
+                    continue
+                data = resp.json() or {}
+                if isinstance(data, dict) and data:
+                    _OBJECT_INFO_CACHE[self.base_url] = (_time.time(), data)
+                    logger.info("[ComfyClient] /object_info read: %d node class(es) available on the pod.", len(data))
+                    return data
+            except Exception as exc:
+                logger.warning("[ComfyClient] %s fetch failed (%s) — node-schema pre-flight will be skipped.", endpoint, exc)
+        return cached[1] if cached else {}
 
     async def list_models_by_type(self, model_type: str) -> list[str]:
         """Ask ComfyUI which files it can ACTUALLY see for a model type.

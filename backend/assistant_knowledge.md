@@ -4375,3 +4375,36 @@ filename, or source "reference" with an attached picture's stored filename — p
 short title, a plain-English description of WHICH part of the picture is the reference
 and why, and a category (your best choice from the library's categories; the user can
 change it on the card).
+
+## 24. Video generation — the graph-as-data route (2026-11-27)
+
+- THE APP'S VIDEO BUILDER covers the known families (MiniMax H3, Wan 2.1/2.2,
+  Wan VACE, Wan Animate 2.1/2.2, LTX). Any OTHER architecture, and the
+  reference-to-video (ref2va) / MiniMaxH3Director routes, run through an
+  AGENT-SUPPLIED GRAPH: an enqueue_generation step may carry a complete
+  API-format graph in its params under the key "_inline_graph", or name a
+  stored workflow in its "workflow" field. The app submits that graph VERBATIM
+  and skips its builder — so any checkpoint, any LoRAs and any custom-node pack
+  can run without app code for that architecture. Prefer REUSING a stored graph
+  (fetch video_workflows) over authoring one from scratch.
+- EVERY GRAPH IS PRE-FLIGHT-CHECKED before a paid run: the app reads the pod's
+  /object_info and refuses the job with a clear message naming the missing NODE
+  CLASS (and its pack) or the missing MODEL FILE. A LoRA whose recorded base
+  model disagrees with the selected checkpoint is logged as a warning.
+- VIDEO FETCHERS: video_settings (per-family canvas/fps/steps defaults plus a
+  pointer to the saved preferences), video_loras (video LoRAs filtered by base
+  model, with URL and purpose), video_workflows (the stored video graphs and
+  their recipes, so a proven graph is reused).
+- VIDEO MEMORY LIVES APART FROM IMAGES: the user's saved video preferences are
+  in the guidelines "Video parameters" section; video taste and the realism bar
+  (quality held through the WHOLE clip) are in the guidelines "Video
+  generation" section; video experiments and their verdicts go in the
+  open-questions sections "Video generation", "Video LoRA usage" and "Video
+  motion & camera".
+- VIDEO REALISM LEVERS, in order: (1) the reference conditioning (the attached
+  picture is wired as the clip's reference / frame-0 image on every family that
+  takes one); (2) H3-specific realism/motion LoRAs queued on the job (fetch
+  video_loras with base model "MiniMax H3"); (3) the higher-quality int8 text
+  encoder and checkpoint over the fp8 pruned ones; (4) the optional job stages
+  hold_identity / refine / interpolate; (5) a proven stored graph
+  (video_workflows) instead of a fresh one.

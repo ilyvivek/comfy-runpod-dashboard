@@ -221,6 +221,30 @@ BUILTIN_CLASS_TYPES: set[str] = {
     "UnCLIPCheckpointLoader",
     "UNETLoader",
     "UpscaleModelLoader",
+    # VIDEO CORE NODES (2026-11-27, verified against ComfyUI master's own
+    # comfy_extras/nodes_minimax_h3.py, nodes_wan.py and
+    # nodes_frame_interpolation.py). These ship WITH ComfyUI, so the graph
+    # pre-flight must not report them as missing custom nodes. Pack-provided
+    # nodes (VHS_*, DaSiWa_*, MiniMaxH3Director, ...) are deliberately NOT here:
+    # VHS_* resolves locally in _match_class, and the rest resolve through
+    # ComfyUI-Manager's registry — a genuinely missing pack must still be named.
+    "MiniMaxH3ImageToVideo",
+    "MiniMaxH3ReferenceToVideo",
+    "MiniMaxH3AddGuide",
+    "MiniMaxH3SigmaShift",
+    "MiniMaxH3ImageConditioning",
+    "VAEDecodeAudio",
+    "CreateVideo",
+    "SaveVideo",
+    "WanImageToVideo",
+    "Wan22ImageToVideoLatent",
+    "WanVaceToVideo",
+    "WanAnimateToVideo",
+    "WanAnimate2ToVideo",
+    "WanFirstLastFrameToVideo",
+    "TrimVideoLatent",
+    "FrameInterpolationModelLoader",
+    "FrameInterpolate",
 }
 
 

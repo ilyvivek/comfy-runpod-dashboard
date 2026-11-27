@@ -631,6 +631,25 @@ Guidelines:
   (standing method rule, 2026-11-24)
 - EVERY JOB CARRIES ITS OWN SETTINGS (standing method rule, user mandate 2026-10-02): the queue worker rebuilds each job's graph from that job's own enqueue params alone — the build_workflow settings never reach the queued jobs, so every enqueue_generation step must carry its own lora_strengths, steps, cfg, sampler and scheduler (plus seed and width/height when set). COPY, NEVER RETYPE: build every later job's params by copying the first job's params object and changing only the prompt, negative_prompt and seed. You may not emit the plan until every enqueue_generation step already contains its full settings, written one step at a time. A job that omits them runs on the app's fallback and the plan card shows it as model defaults.
 
+## Video parameters
+
+Guidelines:
+
+- (none saved yet) — the user's saved video preferences (length or duration,
+  frames-per-second, resolution) are recorded HERE, only when the user
+  explicitly says to save/remember them. The rule that governs how they are
+  used is the SAVED VIDEO PARAMETERS rule under Workflow settings.
+
+## Video generation
+
+Guidelines:
+
+- (none learned yet) — video-specific taste: motion style and pacing, camera
+  movement likes and dislikes, the realism bar for a clip (quality held through
+  the WHOLE video, not only the first frame), and the preferred video
+  checkpoints and LoRAs per act. Video experiment verdicts are recorded here
+  and in the "Video generation" open-questions section.
+
 ## LoRA usage
 
 Guidelines:

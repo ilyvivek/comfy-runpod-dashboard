@@ -61,6 +61,7 @@ REM are untouched.
     --hidden-import backend.url_repair ^
     --hidden-import backend.civarchive ^
     --hidden-import backend.generation_queue ^
+    --hidden-import backend.graph_validate ^
     --hidden-import backend.experiments ^
     --hidden-import backend.characters ^
     --hidden-import backend.body_types ^

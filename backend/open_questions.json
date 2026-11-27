@@ -1,5 +1,8 @@
 {
   "sections": {
+    "Video generation": [],
+    "Video LoRA usage": [],
+    "Video motion & camera": [],
     "Model selection": [
       {
         "kind": "model",

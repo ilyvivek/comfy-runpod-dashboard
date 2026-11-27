@@ -1015,6 +1015,114 @@ async def _f_images_recent(query: str, seen: set[str]) -> FetcherResult:
     return _render_items(f"{len(gens)} recent output(s) (newest first):", items, seen)
 
 
+async def _f_video_settings(query: str, seen: set[str]) -> FetcherResult:
+    """The per-family VIDEO defaults, plus a pointer to the saved preferences.
+
+    Video memory lives apart from images: the user's SAVED video preferences
+    (length, fps, resolution) are in the guidelines "Video parameters" section,
+    and video taste (motion, realism bar, preferred checkpoints/LoRAs) is in
+    "Video generation" (2026-11-27).
+    """
+    from backend.recipe_library import _VIDEO_FAMILY_DEFAULTS
+    q = (query or "").strip().lower()
+    items: list[tuple[str, list[str]]] = []
+    for fam, defaults in _VIDEO_FAMILY_DEFAULTS.items():
+        if q and q not in fam.lower():
+            continue
+        items.append((fam, [
+            f"  {fam}: canvas {defaults.get('width')}x{defaults.get('height')} @ {defaults.get('fps')} fps, "
+            f"default steps {defaults.get('step')}, text-encoder type '{defaults.get('clip_type') or '(model default)'}'"
+        ]))
+    if not items:
+        return (f"(no video family matched '{query}' — 0)", 0, [])
+    header = (
+        "VIDEO SETTINGS — per-family defaults (canvas / fps / steps / encoder type). "
+        "The user's SAVED video preferences live in the guidelines 'Video parameters' section "
+        "(fetch guidelines_section 'Video parameters'); video taste is in 'Video generation'."
+    )
+    return _render_items(header, items, seen)
+
+
+async def _f_video_loras(query: str, seen: set[str]) -> FetcherResult:
+    """Video LoRAs from the model library, filtered by base model.
+
+    Answers "which video LoRAs exist and for which base model" without a broad
+    model search, so the agent can queue a matching realism/motion stack.
+    """
+    from backend.recipe_library import load_library
+    data = load_library()
+    models = data.get("models") or {}
+    q = (query or "").strip().lower()
+    video_tokens = ("h3", "minimax", "wan", "ltx", "hunyuan", "cogvideo", "video")
+    items: list[tuple[str, list[str]]] = []
+    for filename, record in models.items():
+        if not isinstance(record, dict) or str(record.get("type") or "").lower() != "loras":
+            continue
+        base = str(record.get("base_model") or "")
+        hay = f"{filename} {base}".lower()
+        if q:
+            if q not in hay:
+                continue
+        elif not any(t in hay for t in video_tokens):
+            continue
+        purpose = " ".join(str(record.get("civitai_summary") or record.get("notes") or "").split())[:150]
+        items.append((str(filename), [
+            f"  {filename} — base model: {base or '(unknown)'}; url: {record.get('url') or '(none)'}"
+            + (f"; {purpose}" if purpose else "")
+        ]))
+    if not items:
+        return (f"(no video LoRA matched '{query}' — 0)", 0, [])
+    return _render_items(f"{len(items)} video LoRA(s) (base model + URL + purpose):", items, seen)
+
+
+async def _f_video_workflows(query: str, seen: set[str]) -> FetcherResult:
+    """Stored VIDEO graphs in the library — REUSE one instead of authoring one.
+
+    Lists every recipe whose stored workflow graph contains video nodes, with
+    its node classes and LoRAs, so the agent can pick a proven graph (for example
+    the reference-to-video / MiniMaxH3Director showcase recipes) and run it with
+    use_recipe or an enqueue step's "workflow" id.
+    """
+    from backend.recipe_library import load_library
+    data = load_library()
+    workflows = data.get("workflows") or {}
+    recipes = data.get("recipes") or {}
+    video_nodes = {
+        "MiniMaxH3ImageToVideo", "MiniMaxH3ReferenceToVideo", "MiniMaxH3ImageConditioning",
+        "MiniMaxH3Director", "WanImageToVideo", "Wan22ImageToVideoLatent", "WanVaceToVideo",
+        "WanAnimateToVideo", "WanAnimate2ToVideo", "WanFirstLastFrameToVideo", "VHS_VideoCombine",
+    }
+    q = (query or "").strip().lower()
+    items: list[tuple[str, list[str]]] = []
+    for recipe_id, recipe in recipes.items():
+        if not isinstance(recipe, dict):
+            continue
+        name = str(recipe.get("name") or "")
+        if q and q not in f"{recipe_id} {name}".lower():
+            continue
+        workflow_id = str(recipe.get("workflow_id") or "")
+        workflow = workflows.get(workflow_id) or {}
+        graph = workflow.get("graph") or {}
+        classes = {str(n.get("class_type") or "") for n in graph.values() if isinstance(n, dict)}
+        if not (classes & video_nodes):
+            continue
+        loras = sorted({
+            str((n.get("inputs") or {}).get("lora_name") or "")
+            for n in graph.values()
+            if isinstance(n, dict) and str(n.get("class_type")) == "LoraLoader"
+        } - {""})
+        items.append((str(recipe_id), [
+            f"  {recipe_id} — '{name or recipe_id}' (workflow {workflow_id or '(none)'}, {len(graph)} node(s)); "
+            f"nodes: {', '.join(sorted(classes))[:220]}; LoRAs: {', '.join(loras)[:200] or '(none)'}"
+        ]))
+    if not items:
+        return (f"(no stored video workflow matched '{query}' — 0)", 0, [])
+    return _render_items(
+        f"{len(items)} stored VIDEO workflow(s) — reuse one with use_recipe, or name its workflow id in a job's \"workflow\" field:",
+        items, seen,
+    )
+
+
 async def _f_experiments_history(query: str, seen: set[str]) -> FetcherResult:
     from backend.experiments import list_groups
     groups = list_groups()
@@ -1346,6 +1454,9 @@ FETCHERS: dict[str, Fetcher] = {
     "body_type_get": _f_body_type_get,
     "characters_and_body_types": _f_characters_and_body_types,
     "reference_images": _f_reference_images,
+    "video_settings": _f_video_settings,
+    "video_loras": _f_video_loras,
+    "video_workflows": _f_video_workflows,
 }
 
 # One line per fetcher — printed in Tier 0 so the AI always knows what exists.
@@ -1396,6 +1507,9 @@ CATALOG_LINES: list[str] = [
     "body_type_get — one body type's full definition by id/name [repeat: yes — new body type]",
     "characters_and_body_types — both lists in one fetch [repeat: no — complete set]",
     "reference_images — the user's stored reference pictures (filenames only) [repeat: no — complete set]",
+    "video_settings — per-family video defaults (canvas/fps/steps/encoder) + where the saved video preferences live [repeat: no — complete set]",
+    "video_loras — video LoRAs from the model library filtered by base model, with URL + purpose [repeat: yes — new query]",
+    "video_workflows — stored VIDEO graphs/recipes in the library (node classes + LoRAs) so a proven graph can be REUSED [repeat: yes — new query]",
     "web tools — read-only lookups (max 3/turn, via the ```web-tool block): the block key is the "
     "BARE tool name — search, fetch, node_pack, model_info — never prefixed with web_",
 ]
