@@ -1132,14 +1132,14 @@ async def _f_video_workflows(query: str, seen: set[str]) -> FetcherResult:
         ]).lower()
         if q and q not in _haystack:
             continue
-        items.append((str(recipe_id), [
-            f"  {recipe_id} — '{str(recipe.get('name') or recipe_id)}' (workflow {workflow_id or '(none)'}, {len(graph)} node(s)); "
+        items.append((workflow_id or str(recipe_id), [
+            f"  WORKFLOW ID {workflow_id or '(none)'} — pass THIS id in a job's \"workflow\" field (recipe {recipe_id} '{str(recipe.get('name') or recipe_id)}', {len(graph)} node(s)); "
             f"nodes: {', '.join(sorted(classes))[:220]}; LoRAs: {', '.join(loras)[:200] or '(none)'}"
         ]))
     if not items:
         return (f"(no stored video workflow matched '{query}' — 0)", 0, [])
     return _render_items(
-        f"{len(items)} stored VIDEO workflow(s) — reuse one with use_recipe, or name its workflow id in a job's \"workflow\" field:",
+        f"{len(items)} stored VIDEO workflow(s) — run one by passing its WORKFLOW ID (wf_...) in a job's \"workflow\" field; the rc_ id is only the recipe label:",
         items, seen,
     )
 

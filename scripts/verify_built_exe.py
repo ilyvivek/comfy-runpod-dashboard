@@ -500,6 +500,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-11-27 (graph-as-data, Layer 1): an agent-supplied inline graph is
         # submitted verbatim and the app's builder is skipped.
         ("inline graph source (2026-11-27)", "AGENT-SUPPLIED INLINE GRAPH", "string"),
+        # 2026-11-27 (seen live 17:01): a VIDEO job may name the recipe id; the
+        # app resolves it to the recipe's stored VIDEO graph (images unaffected).
+        ("recipe id video graph fallback (2026-11-27)", "was a RECIPE id", "string"),
         # 2026-11-25 (reports round): a small cached JPEG preview endpoint so the
         # gallery / Current Generations panel / viewer strip never load the
         # full-resolution file for a tile.
@@ -1200,6 +1203,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-11-27 (seen live 16:14): the fetcher must NOT print a step count
         # that contradicts the family's own generation knowledge.
         ("video settings no step count (2026-11-27)", "the STEP COUNT is NOT here", "string"),
+        # 2026-11-27 (seen live 17:01): the fetcher must name the WORKFLOW id to
+        # pass, not the recipe id (the agent passed rc_ and got a 404).
+        ("video workflow id label (2026-11-27)", "pass THIS id in a job's", "string"),
         # 2026-10-02 (Mods_to_make.md line 25): the opt-in thinking_history fetcher.
         ("thinking_history fetcher (2026-10-02)", "thinking_history", "string"),
         # 2026-10-02 (Mods_to_make.md lines 3/5): re-fetch app/pod state if

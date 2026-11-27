@@ -2128,11 +2128,37 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             from backend.recipe_library import get_workflow_full
             lib_workflow = get_workflow_full(req.workflow)
             if not lib_workflow or not lib_workflow.get("graph"):
-                logger.error("[Server] Library workflow not found or has no graph: %s (expected a saved library workflow id).", req.workflow)
-                raise HTTPException(status_code=404, detail=f"Workflow '{req.workflow}' not found in the library.")
-            workflow = lib_workflow["graph"]
-            logger.info("[Server] Generation from LIBRARY WORKFLOW %s '%s' (%d node(s)).",
-                        req.workflow, lib_workflow.get("name") or req.workflow, len(workflow))
+                # ACCEPT A RECIPE ID FOR A VIDEO GRAPH (fix 2026-11-27, seen live
+                # 17:01): the agent may name the recipe id (rc_...) instead of the
+                # workflow id (wf_...). Resolve it to the recipe's stored graph —
+                # but ONLY when that graph is a VIDEO graph, so image generation
+                # is completely unaffected.
+                _rc_graph: dict[str, Any] = {}
+                try:
+                    from backend.recipe_library import get_recipe_full as _get_recipe_full
+                    _rc = _get_recipe_full(req.workflow)
+                    _rc_graph = (_rc or {}).get("workflow_graph") or {}
+                except Exception:
+                    _rc_graph = {}
+                _rc_video_nodes = {
+                    "MiniMaxH3ImageToVideo", "MiniMaxH3ReferenceToVideo", "MiniMaxH3ImageConditioning",
+                    "MiniMaxH3Director", "WanImageToVideo", "Wan22ImageToVideoLatent", "WanVaceToVideo",
+                    "WanAnimateToVideo", "WanAnimate2ToVideo", "WanFirstLastFrameToVideo",
+                }
+                _rc_classes = {str(_n.get("class_type") or "") for _n in _rc_graph.values() if isinstance(_n, dict)}
+                if _rc_graph and (_rc_classes & _rc_video_nodes):
+                    workflow = _rc_graph
+                    logger.info(
+                        "[Server] Workflow id '%s' was a RECIPE id — using the recipe's stored VIDEO graph (%d node(s)).",
+                        req.workflow, len(workflow),
+                    )
+                else:
+                    logger.error("[Server] Library workflow not found or has no graph: %s (expected a saved library workflow id).", req.workflow)
+                    raise HTTPException(status_code=404, detail=f"Workflow '{req.workflow}' not found in the library.")
+            else:
+                workflow = lib_workflow["graph"]
+                logger.info("[Server] Generation from LIBRARY WORKFLOW %s '%s' (%d node(s)).",
+                            req.workflow, lib_workflow.get("name") or req.workflow, len(workflow))
 
     # NODE-SCHEMA ADAPTATION (seen live 2026-11-24): the pod may run a different
     # ComfyUI build than the one the graph was written against. Ask the pod which

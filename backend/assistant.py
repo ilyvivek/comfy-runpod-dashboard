@@ -3165,7 +3165,7 @@ set from ONE shared skeleton: "models" + "params" written once + an "entries" li
 coverage shots — use this INSTEAD of many enqueue_generation steps for a training set),
 record_feedback, request_raw_access,
 add_listener, remove_listener, delete_recipe, import_recipe, set_disk, build_workflow.
-FORBIDDEN: set_workflow (always build fresh via build_workflow), use_recipe, set_gpu.
+FORBIDDEN for IMAGES: set_workflow (an image ALWAYS builds fresh via build_workflow) and use_recipe; set_gpu is always forbidden. VIDEO GRAPH EXCEPTION (user decision 2026-11-27): a VIDEO job MAY reuse a stored video graph by naming its WORKFLOW id (wf_...) in the job's "workflow" field (a recipe id rc_... also works). Image generation is completely unchanged.
 
 MEMORY EDITS (the `edit` action — HARD RULES, session 223 2026-09-30):
 - A note or result on a MODEL uses the STRUCTURED APPEND form: the edit action carries the
