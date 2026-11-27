@@ -599,6 +599,7 @@ needed. Keep each entry one numbered line naming the behavior and the evidence d
 47. **WHEN A CUSTOM-NODE PACK READS A MODEL FROM ITS OWN FOLDER, VERIFY THE FOLDER IN THE PACK'S SOURCE BEFORE WIRING IT - ReActor reads inswapper from models/insightface but reswapper from models/reswapper; the wrong folder fails at the node with 'Model file not found' (seen live 2026-11-26).**
 48. **WHEN FIXING AN AI-BEHAVIOR RULE, WRITE IT IN THE LIVE TIER0_SYSTEM_PROMPT (or the fetched knowledge/guidelines) AND PROVE IT REACHED THE MODEL with a build-verify marker - never ACTION_INSTRUCTIONS/SYSTEM_PROMPT, which are dead code; a fix that never reached the model is not a fix (2026-11-26, second occurrence of trap 39).**
 49. **A NEW AGENT ACTION NEEDS A FRONTEND applyAction HANDLER (AND AN EMIT PATH) - an action the AI emits but the frontend cannot apply fails SILENTLY (Approve/Approve All logs 'Unknown action type: X' and nothing happens); the fix is a frontend case that calls the matching API, and for a paid action prefer emitting it as a one-step app-plan so it reuses the working plan/approve path (seen live 2026-11-26: train_lora).**
+50. **WHEN A GATE REQUIRES A PIECE OF LIVE STATE BEFORE A PAID ACTION, REQUIRE IT ANYWHERE IN THE TURN, NOT AS THE LAST ACTION - requiring last false-rejects a valid plan that fetched the state then fetched something harmless (seen live 2026-11-27).**
 
 ## 13. External identifiers — verify before relying on them
 

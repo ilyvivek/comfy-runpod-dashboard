@@ -27,6 +27,7 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-26** - Plan-refresh gate: refuse pod/billing plans built on stale pod/queue state (Gate added in chat + agent-loop assemble (one corrective round, then refusal); trigger relaxed to accept the read anywhere in the turn; real cost $0.131411 / 52 steps / 94.6% cache hit)
 - **2026-11-26** - Open-question edit shape: move the fix from dead code to the live Tier-0 prompt (The AI emitted 26 open-question removals as find/replace, so every card was malformed and nothing saved; the shape now lives in the live Tier-0 prompt and the exact model-append tokens are named. Removals applied; fix committed and build-verified (pending user verification).)
 - **2026-11-26** - LoRA creation: face swap, plan format, and training fixes (Fixed the LoRA-creation workflow end to end: ReActor deps + per-family model folders, reswapper_256 + CodeFormer restore, generate_training_set/train_lora as plans, reference-image metadata lookup, character attributes/form, attractiveness prompts, original-image default, in-chat training card.)
 - **2026-11-26** - AGENT-DRIVEN LORA CREATION (Added agent-driven LoRA creation: train_lora + generate_training_set (live Tier-0), per-image captions, a LoRA-creation knowledge section, a permanent character architecture (identity = trained LoRA), piecewise stages + resume, and a build-verify marker pass.)
@@ -73,6 +74,8 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **A GATE THAT REQUIRES A LIVE-STATE FETCH TO BE THE LAST ACTION FALSE-REJECTS VALID WORK - require the fetch anywhere in the turn (2026-11-27)**
+- **A FETCH ROUND THAT HITS THE 8-ROUND CAP IS STRIPPED AND NOT EXECUTED - do not count a stripped fetch as a fresh read (2026-11-27)**
 - **A FIX PLACED IN ACTION_INSTRUCTIONS/SYSTEM_PROMPT IS DEAD CODE - the live prompt is TIER0_SYSTEM_PROMPT + request-type map + fetcher catalog + TIER0_SYSTEM_PROMPT_TAIL, so a shape fix there never reaches the model (seen live 2026-11-26)**
 - **AN OPEN-QUESTIONS EDIT USES op/section/kind/text, NEVER find/replace - a find-shaped edit renders a MALFORMED card and silently saves nothing (26 removals lost, 2026-11-26)**
 - **ReActor swap models live in PER-FAMILY folders - reswapper_256.onnx goes in models/reswapper/, inswapper_128 in models/insightface/; the wrong folder fails at the swap node with Model file not found (2026-11-26)**
@@ -444,3 +447,9 @@ REAL COST: USD 0.167341 / 58 steps / 95.5% cache hit (user-supplied).
 
 ## 2026-11-26 - Open-question edit shape: move the fix from dead code to the live Tier-0 prompt
 
+
+## 2026-11-26 - Plan-refresh gate: refuse pod/billing plans built on stale pod/queue state
+
+WHAT WENT WELL: batched reads, one planned pass, one rebuild and one commit per round; the log located the exact fetch order in two reads. WHAT COULD HAVE BEEN OPTIMIZED: the first trigger (last-fetch) cost a round-trip; requiring the read anywhere in the turn from the start would have avoided it. THE MEASURE: 52 steps / $0.131411 / In 447,111 / Out 20,316 / Reason 64,758 / Cache R 7,877,248 / W 0 / 94.6% hit.
+
+REAL COST: $0.131411 / 52 steps / 94.6% cache hit (user-supplied).
