@@ -55,7 +55,6 @@ REM are untouched.
     --hidden-import uvicorn.lifespan.on ^
     --hidden-import backend.agent_loop ^
     --hidden-import backend.agent_listeners ^
-    --hidden-import backend.model_blacklist ^
     --hidden-import backend.hf_upload ^
     --hidden-import backend.model_hosting ^
     --hidden-import backend.pod_logs_archive ^

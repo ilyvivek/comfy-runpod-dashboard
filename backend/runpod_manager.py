@@ -139,6 +139,15 @@ REST_INVALID_GPU_IDS = {
 CAPACITY_RETRY_S = 45.0
 CAPACITY_RETRY_PAUSE_S = 5.0
 CAPACITY_RETRY_MIN_SCORE = 0.65
+# PARALLEL LAUNCH RACE (user mandate 2026-11-27): fire deploys to the top few
+# ranked GPUs at once and keep the CHEAPEST one whose deploy is ACCEPTED within
+# this window; terminate every other accepted pod immediately. "Accepted" = the
+# deploy returned a pod id (NOT ComfyUI-ready). This is the ONLY time more than
+# one pod is deliberately created at once (besides LoRA training pods). It does
+# NOT kill anything: a loser is a pod we ourselves created and immediately
+# terminate, and losers are NEVER recorded as boot failures.
+RACE_MAX_PODS = 5
+RACE_REQUEST_TIMEOUT_S = 10.0
 _CAPACITY_MARKERS = (
     "no instances currently available",
     "no longer any instances",
@@ -2177,8 +2186,85 @@ class RunPodManager:
             except Exception:
                 return 0.0
 
+        # ===== PARALLEL LAUNCH RACE (user mandate 2026-11-27) =====
+        # Fire the deploy to the TOP FEW ranked GPUs AT ONCE and keep the
+        # CHEAPEST one whose deploy is ACCEPTED (a pod id came back) within the
+        # observation window; terminate every other accepted pod immediately so
+        # only ONE pod ever proceeds into the boot steps. "Accepted" is a weak
+        # signal on purpose (the user's decision): a pod that is accepted but
+        # later fails to boot is handled by the existing boot timeout + GPU
+        # score, exactly like a single-pod launch, and the losers are NEVER
+        # recorded as boot failures. Disabled for training pods (their own
+        # manager) and when the ladder holds only ONE option (a manual pick with
+        # no fallback chosen — the pick is respected).
+        _race_winner: Optional[tuple[dict[str, Any], str, str, float, str]] = None
+        if (not self._is_training_pod) and not bootstrap_override and len(options) >= 2:
+            _race_candidates = options[:RACE_MAX_PODS]
+            logger.info(
+                "[PodManager] PARALLEL LAUNCH RACE: firing %d deploy request(s) at once (top %d by rank): %s",
+                len(_race_candidates), RACE_MAX_PODS,
+                [f"{g['label']} ({g.get('vram_gb') or 0:.0f} GB VRAM) @{c} ${_pair_price(g, c):.2f}/hr" for g, c in _race_candidates],
+            )
+            if on_boot:
+                try:
+                    await on_boot(1, f"Racing {len(_race_candidates)} GPUs — keeping the cheapest that accepts…", "active")
+                except Exception as exc:
+                    logger.warning("[PodManager] Boot-progress callback failed for the race stage: %s", exc)
+
+            async def _race_attempt(gpu: dict[str, Any], cloud_type: str) -> Optional[tuple[dict[str, Any], str, str, float, str]]:
+                try:
+                    _body = {
+                        "name": f"comfy-race-{int(time.time() * 1000)}-{gpu['id'][:8]}",
+                        "templateId": template_id,
+                        "gpu": {"id": gpu["id"], "count": 1},
+                        "cloud": cloud_type,
+                        "disk": disk_gb,
+                        "ports": [f"{COMFYUI_PORT}/http", f"{STATUS_PORT}/http"],
+                        "env": env_map,
+                        "startJupyter": False,
+                    }
+                    async with httpx.AsyncClient(timeout=RACE_REQUEST_TIMEOUT_S) as client:
+                        resp = await client.post(f"{REST_URL}/pods", json=_sanitize_payload(_body), headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
+                    if resp.status_code >= 400:
+                        logger.info("[PodManager] RACE: %s @%s rejected (HTTP %d): %s", gpu["label"], cloud_type, resp.status_code, _redact(resp.text[:300]))
+                        return None
+                    pod = resp.json()
+                    pid = pod.get("id")
+                    if not pid:
+                        logger.warning("[PodManager] RACE: %s @%s returned no pod id — ignoring.", gpu["label"], cloud_type)
+                        return None
+                    # REGISTER IMMEDIATELY so the exit failsafe owns this pod from
+                    # the instant it exists — no orphan can survive a crash.
+                    self._all_pod_ids.add(pid)
+                    _SESSION_POD_IDS.add(pid)
+                    cost = pod.get("cost") if isinstance(pod.get("cost"), (int, float)) else gpu.get("cost_per_hr", 0)
+                    proxy = f"https://{pid}-{COMFYUI_PORT}.proxy.runpod.net"
+                    logger.info("[PodManager] RACE: %s @%s ACCEPTED — pod id %s ($%.4f/hr).", gpu["label"], cloud_type, pid, float(cost or 0))
+                    return (gpu, cloud_type, pid, float(cost or 0), proxy)
+                except Exception as exc:
+                    logger.warning("[PodManager] RACE: %s @%s deploy call failed: %s", gpu["label"], cloud_type, exc)
+                    return None
+
+            _race_results = await asyncio.gather(*[_race_attempt(g, c) for g, c in _race_candidates], return_exceptions=True)
+            _accepted = [r for r in _race_results if isinstance(r, tuple) and r]
+            if _accepted:
+                _accepted.sort(key=lambda r: r[3])  # cheapest ACTUAL $/hr first
+                _race_winner = _accepted[0]
+                _losers = _accepted[1:]
+                logger.info(
+                    "[PodManager] RACE: %d of %d accepted. KEEPING the cheapest: %s @%s ($%.2f/hr). Terminating %d loser(s) immediately.",
+                    len(_accepted), len(_race_candidates), _race_winner[0]["label"], _race_winner[1], _race_winner[3], len(_losers),
+                )
+                if _losers:
+                    await asyncio.gather(*[self._delete_one_pod(l[2]) for l in _losers], return_exceptions=True)
+                    for _l in _losers:
+                        self._all_pod_ids.discard(_l[2])
+                    logger.info("[PodManager] RACE: %d loser pod(s) terminated and de-registered (they are NEVER counted as boot failures).", len(_losers))
+            else:
+                logger.warning("[PodManager] RACE: none of the %d raced GPUs accepted — falling back to the sequential ladder (existing retry).", len(_race_candidates))
+
         attempt_idx = 0
-        while _pending_options:
+        while _pending_options and _race_winner is None:
             gpu, cloud_type = _pending_options.pop(0)
             attempt_idx += 1
             # LADDER PROGRESS (fix 2026-09-28, Mods_to_make.md line 3): the boot
@@ -2213,8 +2299,8 @@ class RunPodManager:
                 "env": env_map,
                 "startJupyter": False,
             }
-            logger.info("[PodManager] Deploy attempt %d/%d: cloud=%s, gpu=%s ($%.2f/hr for this cloud), disk=%d GB, %d model(s), %d custom node(s), volume=0 GB (ephemeral), %d env var(s).",
-                        attempt_idx, total_attempts, cloud_type, gpu["label"], _pair_price(gpu, cloud_type), disk_gb, len(models), len(custom_nodes), len(env_map))
+            logger.info("[PodManager] Deploy attempt %d/%d: cloud=%s, gpu=%s (vram=%s GB, $%.2f/hr for this cloud), disk=%d GB, %d model(s), %d custom node(s), volume=0 GB (ephemeral), %d env var(s).",
+                        attempt_idx, total_attempts, cloud_type, gpu["label"], gpu.get("vram_gb") or 0, _pair_price(gpu, cloud_type), disk_gb, len(models), len(custom_nodes), len(env_map))
             logger.info("[PodManager] Calling RunPod API (machine-to-machine): deploying pod via REST at %s/pods — this is an app-to-API call, not a web page.", REST_URL)
             # CONCURRENT-ADD MERGE (fix 2026-09-24, seen live 23:41 run): each
             # deploy attempt used to REPLACE the whole state, wiping every model
@@ -2345,6 +2431,46 @@ class RunPodManager:
                 logger.error("[PodManager] Pod creation FAILED on attempt %d: %s", attempt_idx, _redact(str(exc)))
                 self._creating = False
                 raise
+
+        if _race_winner is not None:
+            # RACE WON (user mandate 2026-11-27): the cheapest ACCEPTED pod of
+            # the race becomes the ONE session pod; the losers are already
+            # terminated. Record it exactly like a normal single-pod success.
+            _wgpu, _wcloud, _wpid, _wcost, _wproxy = _race_winner
+            _winner_merged = _merge_model_sets(models, self.state.queued_models)
+            self.state = PodState(
+                status="starting",
+                gpu_label=_wgpu["label"],
+                cost_per_hr=_wcost,
+                created_at=time.time(),
+                last_activity=time.time(),
+                template_id=template_id,
+                queued_models=_winner_merged,
+                boot_models=list(models),
+            )
+            self.state.pod_id = _wpid
+            self.state.proxy_base_url = _wproxy
+            self.state.gpu_id = _wgpu.get("id", "")
+            self.state.cloud_type = _wcloud
+            try:
+                from backend.gpu_stats import record_launch
+                record_launch(_wgpu.get("id", ""), _wcloud, _wgpu.get("label", ""))
+            except Exception as _gs_exc:
+                logger.info("[PodManager] GPU stats launch record failed (%s) — stats only, launch continues.", _gs_exc)
+            try:
+                from backend.pod_logs_archive import start as _archive_start
+                _archive_start(_wpid)
+            except Exception as exc:
+                logger.warning("[PodManager] Could not start pod-side log archive for pod %s: %s (archiving disabled; rest of the app is unaffected).", _wpid, exc)
+            logger.info("[PodManager] RACE WINNER is now the session pod: %s @%s id=%s at %s.", _wgpu["label"], _wcloud, _wpid, _wproxy)
+            if on_boot:
+                try:
+                    await on_boot(1, f"{_wgpu['label']} @ {_wcloud} accepted (cheapest of the race) — booting", "active")
+                except Exception as exc:
+                    logger.warning("[PodManager] Boot-progress callback failed for the race-winner stage: %s", exc)
+            # Clear last_error so the post-loop "all attempts exhausted" branch
+            # does NOT fire — the race succeeded.
+            last_error = ""
 
         if last_error:
             # If the user hasn't chosen a fallback strategy yet, the ladder was

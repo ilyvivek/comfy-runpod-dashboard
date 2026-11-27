@@ -351,11 +351,9 @@ async def _f_gpu_preferences(query: str, seen: set[str]) -> FetcherResult:
 async def _f_models_library(query: str, seen: set[str]) -> FetcherResult:
     import random
     from backend.recipe_library import catalog_for_assistant
-    from backend.model_blacklist import blacklisted_filenames
     cat = catalog_for_assistant()
     bb = cat.get("building_blocks") or {}
-    bl = blacklisted_filenames()
-    models = [(k, m) for (k, m) in _iter_models(bb) if m.get("filename") not in bl]
+    models = [(k, m) for (k, m) in _iter_models(bb)]
     random.shuffle(models)
     items = [(str(m.get("filename") or ""), _render_model(kind, m)) for kind, m in models]
     text, count, keys = _render_items(
@@ -372,12 +370,10 @@ async def _f_models_library(query: str, seen: set[str]) -> FetcherResult:
 
 async def _f_models_search(query: str, seen: set[str]) -> FetcherResult:
     from backend.recipe_library import catalog_for_assistant
-    from backend.model_blacklist import blacklisted_filenames
     q = (query or "").strip().lower()
     cat = catalog_for_assistant()
     bb = cat.get("building_blocks") or {}
-    bl = blacklisted_filenames()
-    models = [(k, m) for (k, m) in _iter_models(bb) if m.get("filename") not in bl]
+    models = [(k, m) for (k, m) in _iter_models(bb)]
     total = len(models)
     if not q:
         return (f"(models_search needs a query — {total} model(s) exist; use models_library for the full list)", 0, [])
@@ -1073,12 +1069,6 @@ async def _f_tracking_episode(query: str, seen: set[str]) -> FetcherResult:
     return ("(episodes are CONSENT-GATED — they reach you only when the user submits feedback, which attaches that one episode to the next message; they are never fetched automatically)", 0, [])
 
 
-async def _f_blacklist_status(query: str, seen: set[str]) -> FetcherResult:
-    from backend.model_blacklist import blacklisted_filenames
-    n = len(blacklisted_filenames())
-    return (f"{n} model(s) are hidden from your view (names are never shown).", n, [])
-
-
 async def _f_stall_history(query: str, seen: set[str]) -> FetcherResult:
     from backend.stall_history import get_stalled_urls
     fn = (query or "").strip()
@@ -1347,7 +1337,6 @@ FETCHERS: dict[str, Fetcher] = {
     "experiments_history": _f_experiments_history,
     "experiment_get": _f_experiment_get,
     "tracking_episode": _f_tracking_episode,
-    "blacklist_status": _f_blacklist_status,
     "stall_history": _f_stall_history,
     "nodes_search": _f_nodes_search,
     "env_status": _f_env_status,
@@ -1398,7 +1387,6 @@ CATALOG_LINES: list[str] = [
     "images_recent — recent outputs list [repeat: yes — live data]",
     "experiments_history / experiment_get — experiment groups (fetch ONLY when the user EXPLICITLY asks to compare with a past experiment; never for designing a new one) [repeat: yes — new group]",
     "tracking_episode — consent-gated episode for one image (states the gate) [repeat: no]",
-    "blacklist_status — count only (names never shown) [repeat: no — complete set]",
     "stall_history — stalled URLs for a model filename [repeat: yes — new filename]",
     "nodes_search — custom-node registry lookup [repeat: yes — new node]",
     "env_status — which API tokens are configured (never the secrets) [repeat: no — complete set]",

@@ -1380,19 +1380,6 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             "filename": str(action.get("filename") or "").strip(),
             "size_mb": float(action.get("size_mb") or 0),
         }
-        # BLACKLIST WARNING (user mandate 2026-09-01): the blacklist is ADVISORY
-        # — it hides models from the AI's snapshot and warns the user, but it
-        # NEVER blocks usage. If the AI somehow queues a blacklisted model, log
-        # a warning and continue (the model is still queued).
-        try:
-            from backend.model_blacklist import is_blacklisted
-            if model["filename"] and is_blacklisted(model["filename"]):
-                logger.warning(
-                    "[AgentLoop] add_model: '%s' is blacklisted (hidden from the AI) — queuing anyway (blacklist is advisory, not a restriction).",
-                    model["filename"],
-                )
-        except Exception as exc:
-            logger.warning("[AgentLoop] Blacklist check failed (non-fatal): %s", exc)
         queued = runpod_manager.state.queued_models or []
         dupe = any(
             m.get("url") == url or (model["filename"] and str(m.get("filename") or "") == model["filename"])
@@ -2034,7 +2021,35 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             digest = "(tracking unavailable)"
         return f"[RAW DATA ACCESS — the user APPROVED your request]\n{digest}\n(scope: {action.get('scope') or 'recent tracking'})"
 
-
+    if action_type == "save_reference":
+        # AGENT-PROPOSED SAVED REFERENCE (user report 2026-11-27): the agent
+        # proposes saving a picture; the user approves (and may EDIT the title,
+        # description and category) via the frontend card, which calls
+        # /api/saved-references directly. This server-side handler exists so the
+        # action never crashes a plan or a self-correct round.
+        from backend.saved_references import save_saved_reference
+        from backend.reference_images import resolve_reference_path
+        _src_kind = str(action.get("source") or "output").strip().lower()
+        _src_name = str(action.get("name") or action.get("filename") or "").strip()
+        if not _src_name:
+            raise RuntimeError("save_reference needs the image's filename in 'name'.")
+        _raw = b""
+        _stored_name = ""
+        if _src_kind == "output":
+            from backend.main import _resolve_output_file
+            _p = _resolve_output_file(_src_name)
+            _raw = _p.read_bytes()
+            _stored_name = _p.name
+        else:
+            _p = resolve_reference_path(_src_name)
+            if not _p:
+                raise RuntimeError(f"Reference image '{_src_name}' was not found.")
+            _raw = _p.read_bytes()
+            _stored_name = _p.name
+        _res = save_saved_reference([(_raw, _stored_name)] if _raw else [], str(action.get("title") or ""), str(action.get("description") or ""), str(action.get("category") or ""))
+        if not _res.get("ok"):
+            raise RuntimeError(f"The reference could not be saved: {_res.get('reason') or 'unknown'}")
+        return f"Saved reference '{action.get('title') or _stored_name}'."
 
     raise RuntimeError(f"AgentLoop cannot execute action type '{action_type}' server-side.")
 

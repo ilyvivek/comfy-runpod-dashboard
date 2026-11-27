@@ -171,7 +171,7 @@ EVERY conversation, in EVERY mode, MUST be brainstormed, designed, planned, impl
   and run `scripts\verify_built_exe.py` manually before debugging any other code.
   **CRITICAL:** NEVER delete the WHOLE `dist\` folder — it holds the user's LIVE data
   (`.env` with API keys, `recipe_library.json`, `model_tracking.json`,
-  `model_blacklist.json`, `custom_node_registry.json`, the live
+  `custom_node_registry.json`, the live
   `assistant_guidelines.md`/`assistant_knowledge.md`, `outputs/`,
   `civitai-red-downloads/`, `recipe_sources/`). Only `build\` and the exe itself need
   deleting; PyInstaller recreates the exe.
@@ -600,6 +600,7 @@ needed. Keep each entry one numbered line naming the behavior and the evidence d
 48. **WHEN FIXING AN AI-BEHAVIOR RULE, WRITE IT IN THE LIVE TIER0_SYSTEM_PROMPT (or the fetched knowledge/guidelines) AND PROVE IT REACHED THE MODEL with a build-verify marker - never ACTION_INSTRUCTIONS/SYSTEM_PROMPT, which are dead code; a fix that never reached the model is not a fix (2026-11-26, second occurrence of trap 39).**
 49. **A NEW AGENT ACTION NEEDS A FRONTEND applyAction HANDLER (AND AN EMIT PATH) - an action the AI emits but the frontend cannot apply fails SILENTLY (Approve/Approve All logs 'Unknown action type: X' and nothing happens); the fix is a frontend case that calls the matching API, and for a paid action prefer emitting it as a one-step app-plan so it reuses the working plan/approve path (seen live 2026-11-26: train_lora).**
 50. **WHEN A GATE REQUIRES A PIECE OF LIVE STATE BEFORE A PAID ACTION, REQUIRE IT ANYWHERE IN THE TURN, NOT AS THE LAST ACTION - requiring last false-rejects a valid plan that fetched the state then fetched something harmless (seen live 2026-11-27).**
+51. **A REPORT'S FIX IS NOT DONE UNTIL ITS STATUS IS FLIPPED - the SAME task that implements a report's fix MUST change that report's `Status:` line to `PENDING VERIFICATION` (or `TRACKING` when the block carries `Track After Fix: yes`), and before ending the task RE-READ `dist/Reports_to_make.md` and confirm no report whose fix just shipped is still `OPEN` (seen live 2026-11-27: the "Opening attached image" fix shipped on 11-27 with the code comment "user report 2026-11-27" yet its block still read `OPEN`).**
 
 ## 13. External identifiers — verify before relying on them
 

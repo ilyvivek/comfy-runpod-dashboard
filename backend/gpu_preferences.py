@@ -20,7 +20,7 @@ Both remaining settings are USER-ONLY: the AI agent can never add/remove entries
 and never picks GPUs at all (user mandate 2026-08-31). Nothing here kills or
 terminates pods — this only reorders/skips deploy ATTEMPTS (AGENTS.md 5a).
 
-Storage: ONE JSON file next to the exe (same pattern as model_blacklist.json).
+Storage: ONE JSON file next to the exe (the ONE data store).
 All log messages are prefixed [GpuPrefs] and written in plain English.
 """
 import json

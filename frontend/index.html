@@ -194,9 +194,10 @@
                                 <span class="stall-icon">⚠</span>
                                 <span class="boot-stall-text" id="boot-stall-text"></span>
                                 <button class="btn btn-small stall-terminate" id="btn-stall-terminate">Terminate pod</button>
+                                <button class="btn btn-small stall-retry" id="btn-stall-retry" title="Re-run the same plan on a fresh GPU launch">Retry</button>
                             </div>
                             <div class="stall-reopen-row">
-                                <button class="btn btn-ghost btn-small stall-reopen-btn" id="btn-stall-reopen" hidden title="Reopen the model-download stall popup (search a new URL, blacklist, upload to HuggingFace)">⚠ Stall actions</button>
+                                <button class="btn btn-ghost btn-small stall-reopen-btn" id="btn-stall-reopen" hidden title="Reopen the model-download actions (search a new URL, upload to HuggingFace)">⚠ Stall actions</button>
                             </div>
                         </div>
                         <!-- OPEN LOGS (user request 2026-09-28): the Logs button sits in
@@ -1380,8 +1381,6 @@
                             <input class="input" id="stall-replace-url" placeholder="Paste alternative download URL">
                             <button class="btn btn-ghost btn-small" id="stall-replace">Replace</button>
                         </div>
-                        <button class="btn btn-ghost" id="stall-blacklist">Blacklist this model</button>
-                        <button class="btn btn-ghost" id="stall-override">Override — queue anyway</button>
                         <div class="stall-replace-row">
                             <label class="field-label" for="stall-upload-provider">Upload to:</label>
                             <select class="input" id="stall-upload-provider">

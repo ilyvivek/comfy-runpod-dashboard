@@ -306,44 +306,10 @@ async def _relay_boot_progress(data: dict[str, Any]) -> None:
             asyncio.create_task(_repair_and_broadcast())
         except Exception as exc:
             logger.warning("[Server] Auto-repair kickoff failed (non-fatal): %s", exc)
-    # STALL RELAY (2026-09-01): the pod only knows filenames — enrich the
-    # event with the queued model's full metadata (url, type, size_mb) so
-    # the frontend popup can show WHICH model stalled and where it was
-    # downloading from. Popup-only: the download is NOT killed.
-    stalled_names = data.get("stalled_files") or []
-    if stalled_names:
-        queued = runpod_manager.state.queued_models or []
-        for name in stalled_names:
-            if name in _relayed_stall_files:
-                logger.info("[Server] Stall for '%s' already relayed this session — not repeating the popup.", name)
-                continue
-            match = next((m for m in queued if (m.get("filename") or "") == name), None)
-            if match:
-                _relayed_stall_files.add(name)
-                data["stalled_model"] = {
-                    "filename": name,
-                    "url": match.get("url", ""),
-                    "type": match.get("type", ""),
-                    "size_mb": match.get("size_mb", 0),
-                }
-                # STALL OBSERVATION (redesign 2026-09-26): a stall is a SPEED
-                # event, usually caused by the NODE, not the URL. Record it as
-                # an observation (with the GPU+cloud pair) — the URL is only
-                # branded never-again after 2 consecutive stalls on 2 DIFFERENT
-                # trusted GPUs (see backend/stall_history.py).
-                _record_download_observation(name, True)
-                # GPU STATS (2026-09-24): count the stall against the GPU+cloud
-                # pair this pod runs on (diagnostics only — nothing decides from it).
-                try:
-                    from backend.gpu_stats import record_stall
-                    record_stall(runpod_manager.state.gpu_id, runpod_manager.state.cloud_type)
-                except Exception as exc:
-                    logger.info("[Server] GPU stats stall record failed (%s) — stats only.", exc)
-                logger.warning(
-                    "[Server] Stall detected for model '%s' (url=%.120s, type=%s) — relaying to frontend popup.",
-                    name, match.get("url", ""), match.get("type", ""),
-                )
-                break  # one popup per event
+    # STALL RELAY REMOVED (user request 2026-11-27, report "Model blacklisting"):
+    # the slow-download window that produced `stalled_files` is gone, so there is
+    # no per-model stall to relay to a popup. The boot-progress event is still
+    # broadcast (progress, stage, and the 5-minute zero-byte warn/terminate).
     await broadcast({"type": "boot_progress", "data": data})
 
 
@@ -425,7 +391,6 @@ async def _relay_live_download(data: dict[str, Any]) -> None:
     active = data.get("active") or []
     done = data.get("done") or []
     failed = data.get("failed") or []
-    stalled = data.get("stalled") or []
     if active:
         for a in active:
             logger.info(
@@ -479,32 +444,7 @@ async def _relay_live_download(data: dict[str, Any]) -> None:
             asyncio.create_task(_repair_live())
         except Exception as exc:
             logger.warning("[Server] Live auto-repair kickoff failed (non-fatal): %s", exc)
-    # STALL RELAY (same enrichment as boot progress): the pod only knows
-    # filenames — attach the queued model's url/type/size so the popup can
-    # show WHICH model stalled and where it was downloading from.
-    if stalled:
-        queued = runpod_manager.state.queued_models or []
-        for name in stalled:
-            if name in _relayed_stall_files:
-                logger.info("[Server] Stall for '%s' already relayed this session — not repeating the popup.", name)
-                continue
-            match = next((m for m in queued if (m.get("filename") or "") == name), None)
-            if match:
-                _relayed_stall_files.add(name)
-                data["stalled_model"] = {
-                    "filename": name,
-                    "url": match.get("url", ""),
-                    "type": match.get("type", ""),
-                    "size_mb": match.get("size_mb", 0),
-                }
-                # STALL OBSERVATION (redesign 2026-09-26): same as the boot
-                # relay — a live stall is an observation, not a verdict.
-                _record_download_observation(name, True)
-                logger.warning(
-                    "[Server] LIVE download stalled for model '%s' (url=%.120s, type=%s) — relaying to frontend popup.",
-                    name, match.get("url", ""), match.get("type", ""),
-                )
-                break  # one popup per event
+    # STALL RELAY REMOVED (user request 2026-11-27): no per-model stall popup.
     await broadcast({"type": "live_download", "data": data})
 
 
@@ -1599,7 +1539,24 @@ def _repoint_links(workflow: dict[str, Any], old_id: str, new_id: str) -> None:
 
 
 def _ref_image_input(node_inputs: dict[str, Any]) -> tuple[str | None, Any]:
-    """The picture input a reference node carries, and the link it holds."""
+    """The picture input a reference node carries, and the link it holds.
+
+    A ComfyUI V3 AUTOGROW group (``ref_images``) carries a DICT of
+    slot-name -> image, e.g. ``{"ref_image_1": ["20", 0]}``; an older flat build
+    carries the slot key directly (``ref_image_1``). Both are returned as
+    (key, link) so the fallback rewriter and the schema adapter see the picture
+    either way (fix 2026-11-27).
+    """
+    for k in _MM_REF_IMAGE_KEYS:
+        value = node_inputs.get(k)
+        if isinstance(value, dict):
+            first = next((v for v in value.values()
+                          if isinstance(v, list) and len(v) == 2), None)
+            if first is not None:
+                return k, first
+            continue
+        if isinstance(value, list) and len(value) == 2:
+            return k, value
     key = next((k for k in node_inputs if k in _MM_REF_IMAGE_KEYS), None)
     return key, (node_inputs.get(key) if key else None)
 
@@ -1767,19 +1724,12 @@ async def _adapt_minimax_reference_graph(workflow: dict[str, Any]) -> dict[str, 
                 # 2026-11-27), after the submit-time fallback has already passed.
                 # Such a pod uses the proven first_frame shape instead; the clip
                 # still starts on the attached still.
-                if slot not in names:
-                    logger.warning(
-                        "[Server] The pod's MiniMaxH3ReferenceToVideo advertises the picture group '%s' but not its "
-                        "slot '%s' — this pod rejects that slot during execution, so the graph uses the first_frame "
-                        "shape. The clip still starts on the attached still.",
-                        target, slot,
-                    )
-                    return _minimax_legacy_graph(workflow, ref_id, ref_inputs, image_link)
-                logger.info(
-                    "[Server] The pod's MiniMaxH3ReferenceToVideo lists its picture slot '%s' — filling it so the "
-                    "video keeps the identity reference.",
-                    slot,
-                )
+                # The node's group input is a DICT of slot-name -> image. The
+                # flat per-slot key is NOT accepted by the V3 API: the group
+                # stays empty and the stray key reaches execute() as a keyword
+                # (verified 2026-11-27 against comfy_extras/nodes_minimax_h3.py
+                # and comfy_api/latest/_io.py). Write the nested dict so the pod
+                # keeps the identity reference.
                 audio_loader = None
                 if "audio_vae" in names:
                     audio_loader = next(
@@ -1793,15 +1743,16 @@ async def _adapt_minimax_reference_graph(workflow: dict[str, Any]) -> dict[str, 
                     old_key, old_link = _ref_image_input(node_i)
                     if old_link is None:
                         continue
-                    node_i[slot] = old_link
-                    if old_key and old_key != slot:
+                    if old_key and old_key != target:
                         node_i.pop(old_key, None)
+                    node_i[target] = {slot: old_link}
                     if audio_loader:
                         node_i.setdefault("audio_vae", [audio_loader, 0])
                     workflow[rid]["inputs"] = node_i
                 logger.info(
-                    "[Server] The pod's MiniMaxH3ReferenceToVideo fills its slot '%s' (not '%s') on %d node(s) — rewired the picture into that slot.",
-                    slot, image_key or "?", len(ref_ids),
+                    "[Server] The pod's MiniMaxH3ReferenceToVideo takes its picture group '%s' as a dict — wired "
+                    "slot '%s' on %d node(s) so the video keeps the identity reference.",
+                    target, slot, len(ref_ids),
                 )
             elif target and image_link is not None and target not in _MM_REF_IMAGE_GROUPS:
                 for rid in ref_ids:
@@ -2113,6 +2064,11 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                         status_code=409,
                         detail="A diffusion model (UNETLoader) REQUIRES a text encoder (CLIPLoader) AND a vae (VAELoader) to be queued too. Queue the missing type(s) first: " + ", ".join(missing),
                     )
+            interp_model_name = next(
+                (str(m.get("filename") or "") for m in queued
+                 if str(m.get("type") or "").lower() == "frame_interpolation"),
+                "",
+            )
             workflow = build_workflow_from_models(
                 models=queued,
                 prompt=str(_p.get("prompt") or ""),
@@ -2139,6 +2095,13 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 # builder splits the clip into that many-frame segments chained
                 # last-frame->first-frame and joins them into ONE mp4.
                 segment_frames=int(_p.get("_video_segment_frames") or 0),
+                # VIDEO QUALITY STAGES (2026-11-27): identity hold on Wan I2V,
+                # an optional same-model detail pass, and optional frame
+                # interpolation (the interpolation model must be queued).
+                hold_identity=bool(_p.get("hold_identity")),
+                refine=float(_p.get("refine") or 0.0),
+                interpolate=int(_p.get("interpolate") or 0),
+                interpolate_model=interp_model_name,
             )
             logger.info("[Server] Generation from FRESH WORKFLOW built from the %d queued model(s) (no pre-existing workflow selected).", len(queued))
         else:
@@ -4121,16 +4084,9 @@ async def pod_models_sync(req: PodModelsRequest) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------ Stall popup actions
-# (2026-09-01) The stall popup's buttons call these. The blacklist is ADVISORY
-# (hides models from the AI + warns the user — never blocks). The replace
-# endpoint updates the LOCAL RECIPE DATABASE (models[filename].url) so future
-# pod sessions use the new link — it has NOTHING to do with the active pod.
-
-class BlacklistRequest(BaseModel):
-    filename: str
-    reason: str = ""
-    added_by: str = "user"
-
+# (2026-09-01) The stall popup's buttons call these. The replace endpoint
+# updates the LOCAL RECIPE DATABASE (models[filename].url) so future pod
+# sessions use the new link — it has NOTHING to do with the active pod.
 
 class ReplaceUrlRequest(BaseModel):
     filename: str
@@ -4151,30 +4107,6 @@ class UploadToHostRequest(BaseModel):
     filename: str
     original_url: str = ""
     provider: str = "zenodo"
-
-
-@app.post("/api/pod/models/blacklist")
-async def pod_models_blacklist_add(req: BlacklistRequest) -> dict[str, Any]:
-    """Add a model to the blacklist (advisory — hides it from the AI, warns the user)."""
-    from backend.model_blacklist import add
-    result = add(req.filename, req.reason, added_by=req.added_by)
-    if not result.get("ok"):
-        raise HTTPException(status_code=400, detail=result.get("error", "Could not blacklist the model."))
-    if req.added_by != "user":
-        logger.warning(
-            "[Server] Model blacklisted AUTOMATICALLY by %s (not the user): '%s' (reason: %s).",
-            req.added_by, req.filename, result["entry"]["reason"],
-        )
-    else:
-        logger.info("[Server] Model blacklisted by the user: '%s' (reason: %s).", req.filename, result["entry"]["reason"])
-    return result
-
-
-@app.get("/api/pod/models/blacklist")
-async def pod_models_blacklist_get() -> dict[str, Any]:
-    """Return the full blacklist (for UI management)."""
-    from backend.model_blacklist import list_blacklisted
-    return {"ok": True, "blacklisted": list_blacklisted()}
 
 
 @app.get("/api/hf/status")
@@ -4729,7 +4661,42 @@ async def reference_images_from_output(req: ReferenceFromOutputRequest) -> dict[
     return {"ok": True, "filename": stored}
 
 
+@app.get("/api/attachment-recipe")
+async def attachment_recipe(name: str) -> dict[str, Any]:
+    """The generation recipe embedded in an ATTACHED picture.
 
+    ATTACHMENT VIEWER (user report 2026-11-27): clicking an attached image opens
+    the full viewer; its Details pane reads the recipe straight from the file,
+    because a copy of an app-generated PNG carries its whole ComfyUI graph
+    inside. Resolves the file in EITHER the working reference store or the saved
+    references store (backend/reference_images.resolve_reference_path). Returns
+    the SAME shape the gallery metadata uses ({name, summary, graph}), or
+    {found: false} when the file has no embedded recipe (an uploaded photo, a
+    composed sheet, a video). Runs off the event loop — reading a PNG is IO.
+    """
+    import asyncio as _asyncio
+    from backend.reference_images import resolve_reference_path
+    from backend.image_metadata import recipe_for_path, extract_generation_info
+
+    safe = Path(str(name or "")).name
+    if not safe or safe != str(name or ""):
+        raise HTTPException(status_code=400, detail="A bare file name is required.")
+    p = resolve_reference_path(safe)
+    if not p:
+        raise HTTPException(status_code=404, detail=f"Attached image '{safe}' was not found in the local store.")
+    summary = await _asyncio.to_thread(recipe_for_path, p)
+    graph: Any = None
+    if summary and p.suffix.lower() == ".png":
+        try:
+            info = await _asyncio.to_thread(extract_generation_info, p)
+            graph = (info or {}).get("graph")
+        except Exception as exc:
+            logger.info("[Server] Could not read the raw graph for attached image '%s': %s", safe, exc)
+    if not summary:
+        logger.info("[Server] Attached image '%s' has no embedded generation recipe (uploaded photo, sheet, or video).", safe)
+        return {"found": False, "name": safe}
+    logger.info("[Server] Attachment recipe read for '%s' (%d model row(s) in the summary).", safe, len(summary.get("models") or []))
+    return {"found": True, "name": safe, "summary": summary, "graph": graph}
 
 
 # ------------------------------------------------------------------ Saved references (2026-11-25)
@@ -4934,9 +4901,7 @@ async def models_library(type: str = "", q: str = "", limit: int = 300) -> dict[
     on the filename + knowledge. Never exposes secrets.
     """
     from backend.recipe_library import catalog_for_assistant
-    from backend.model_blacklist import blacklisted_filenames
     bb = (catalog_for_assistant().get("building_blocks") or {})
-    bl = blacklisted_filenames()
     want = (type or "").strip().lower()
     query = (q or "").strip().lower()
     out: list[dict[str, Any]] = []
@@ -4948,7 +4913,7 @@ async def models_library(type: str = "", q: str = "", limit: int = 300) -> dict[
             if not isinstance(m, dict):
                 continue
             fn = str(m.get("filename") or "")
-            if not fn or fn in bl:
+            if not fn:
                 continue
             purpose = str(m.get("purpose") or m.get("civitai_summary") or "")
             base = str(m.get("base_model") or "")

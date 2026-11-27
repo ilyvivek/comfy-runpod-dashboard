@@ -521,10 +521,8 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("active character request field (2026-10-02)", "active_character", "name"),
         # 2026-09-28 (Mods_to_make.md line 5): the GPU launch-order endpoint.
         ("gpu launch-order endpoint (2026-09-28)", "/api/gpu/launch-order", "string"),
-        # 2026-09-27 (fix, seen live): the stall relay is deduped per pod session
-        # (the pod keeps the stalled flag set, so every poll re-relayed it and
-        # inflated the GPU stall counter).
-        ("stall relay dedupe (2026-09-27)", "already relayed this session", "string"),
+        # 2026-11-27: the stall relay and its dedupe were removed together with
+        # the model blacklist / slow-download window (report "Model blacklisting").
         # 2026-09-25 (user-approved plan): visual-taste apply + log endpoints.
         ("visual-taste apply endpoint (2026-09-25)", "/api/assistant/visual-taste/apply", "string"),
         ("visual-taste log endpoint (2026-09-25)", "/api/assistant/visual-taste/log", "string"),

@@ -444,6 +444,30 @@ function attachSrc(a) {
     return base + encodeURIComponent(a ? a.filename : "");
 }
 
+/* ATTACHMENT VIEWER HELPERS (user report 2026-11-27): flatten a message's
+   attachments into ONE viewer list where each attached FILE is its own page. */
+function attachmentItemFor(a, filename) {
+    const base = a.source === "saved" ? "/api/saved-references/" : "/api/reference-images/";
+    return {
+        name: filename,
+        url: base + encodeURIComponent(filename),
+        thumb: "",
+        mtime: 0,
+        source: a.source || "reference",
+        filename,
+        label: a.label || filename,
+        attach: true,
+    };
+}
+
+function flattenAttachments(list) {
+    const out = [];
+    for (const a of (list || [])) {
+        for (const fn of (a.filenames || [a.filename]).filter(Boolean)) out.push(attachmentItemFor(a, fn));
+    }
+    return out;
+}
+
 async function modelSupportsVision() {
     try {
         if (!_attachModelsCache) _attachModelsCache = await api("/api/assistant/models");
@@ -470,6 +494,7 @@ function renderAttachTray() {
     if (!tray) return;
     tray.innerHTML = "";
     tray.hidden = state.attachments.length === 0;
+    const flat = flattenAttachments(state.attachments);
     for (const a of state.attachments) {
         const wrap = document.createElement("div");
         wrap.className = "attach-thumb";
@@ -481,7 +506,14 @@ function renderAttachTray() {
             + `<span class="attach-num">${a.number}</span>`
             + (count > 1 ? `<span class="attach-count">${count}</span>` : "")
             + `<button class="attach-x" title="Remove">✕</button>`;
-        wrap.querySelector(".attach-x").addEventListener("click", () => removeAttachment(a.number));
+        wrap.querySelector(".attach-x").addEventListener("click", (ev) => { ev.stopPropagation(); removeAttachment(a.number); });
+        // CLICK TO VIEW (user report 2026-11-27): open the full viewer on THIS
+        // attachment; paging walks every attached file in this message.
+        const _media = wrap.querySelector("img, video");
+        if (_media) _media.addEventListener("click", () => {
+            const idx = flat.findIndex((it) => it.filename === a.filename && it.source === (a.source || "reference"));
+            openAttachmentViewer(flat, idx < 0 ? 0 : idx);
+        });
         tray.appendChild(wrap);
     }
     updateVisionBanner();
@@ -530,6 +562,7 @@ function renderSentAttachments(userMsg, attachments) {
     if (!attachments || !attachments.length) return;
     const row = document.createElement("div");
     row.className = "attach-tray";
+    const flat = flattenAttachments(attachments);
     for (const a of attachments) {
         const wrap = document.createElement("div");
         wrap.className = "attach-thumb";
@@ -538,6 +571,13 @@ function renderSentAttachments(userMsg, attachments) {
             ? `<video src="${attachSrc(a)}" muted></video>`
             : `<img src="${attachSrc(a)}" alt="" />`)
             + `<span class="attach-num">${a.number}</span>`;
+        // CLICK TO VIEW (user report 2026-11-27): open the full viewer on THIS
+        // attachment; paging walks every attached file in this message.
+        const _media = wrap.querySelector("img, video");
+        if (_media) _media.addEventListener("click", () => {
+            const idx = flat.findIndex((it) => it.filename === a.filename && it.source === (a.source || "reference"));
+            openAttachmentViewer(flat, idx < 0 ? 0 : idx);
+        });
         row.appendChild(wrap);
     }
     userMsg.appendChild(row);
@@ -2291,6 +2331,8 @@ function wireProgressCard(root) {
     if (gpuBtn) gpuBtn.addEventListener("click", openGpuOrderWindow);
     const stallTerm = root.querySelector(".stall-terminate");
     if (stallTerm) stallTerm.addEventListener("click", terminatePod);
+    const stallRetry = root.querySelector(".stall-retry");
+    if (stallRetry) stallRetry.addEventListener("click", retryFailedLaunch);
     const reopen = root.querySelector(".stall-reopen-btn");
     if (reopen) reopen.addEventListener("click", reopenStallPopup);
 }
@@ -2681,9 +2723,11 @@ function handleBootProgress(data) {
     // its URL in the local recipe database, blacklist it, or upload to HF.
     // Popup-only: the download is NOT killed; the pod may still auto-terminate
     // after 5 minutes, but the popup persists because it is about the model.
-    if (data.stalled_model) {
-        showStallPopup(data.stalled_model);
-    }
+    // STALL POPUP AUTO-FIRE REMOVED (user request 2026-11-27, report "Model
+    // blacklisting"): the slow-download window that flagged a model as stalled
+    // is gone, so the popup no longer opens automatically on a slow download.
+    // The popup stays reachable for a genuinely broken URL via the dead-URL
+    // "Resolve URL" button and the "⚠ Stall actions" reopen button.
 
     // SLOW-BOOT FAILURE BANNER (user request 2026-09-24): when startup crosses
     // the failure threshold the backend records ONE failure for this GPU+cloud
@@ -2816,6 +2860,37 @@ async function onStallTerminate() {
     await terminatePod();
 }
 
+/* RETRY A FAILED POD LAUNCH (report "Retrying failed GPU", 2026-11-27).
+   The boot-failure banner's Retry button reuses the EXACT last agent plan and
+   settings: it clears the failed-launch state, terminates the failed pod, then
+   re-runs the same plan (the failure happens at the launch step, BEFORE any
+   generation, so re-running the plan cannot double-generate). Already-queued
+   models are de-duplicated by add_model, so queueing is not repeated. */
+async function retryFailedLaunch() {
+    const last = window.__lastAgentRun;
+    if (!last || !Array.isArray(last.plan) || !last.plan.length) {
+        toast("There is no agent plan to retry.", "info");
+        return;
+    }
+    window.__slowBootCounted = false;
+    for (const b of document.querySelectorAll(".boot-stall-banner")) b.hidden = true;
+    log("[Dashboard] Retry requested — clearing the failed launch and re-running the same plan.", "warn");
+    try { await terminatePod(); } catch (err) { log(`[Dashboard] Retry: terminate failed (continuing): ${err?.message || err}`, "warn"); }
+    try {
+        const res = await api("/api/agent/start", { method: "POST", body: JSON.stringify(last) });
+        if (res && res.run_id) {
+            toast("Retrying the same plan on a fresh launch…", "info");
+            log(`[Dashboard] Retry: re-running the agent plan (run ${res.run_id}).`, "ok");
+        } else {
+            toast("Retry could not start the plan.", "error");
+            log("[Dashboard] Retry: /api/agent/start returned no run id.", "err");
+        }
+    } catch (err) {
+        toast(`Retry failed: ${err?.message || err}`, "error");
+        log(`[Dashboard] Retry FAILED: ${err?.message || err}`, "err");
+    }
+}
+
 async function onStallSearchUrl() {
     if (!currentStallModel) return;
     const btn = $("stall-search-url");
@@ -2904,35 +2979,10 @@ async function onStallReplace() {
     }
 }
 
-async function onStallBlacklist() {
-    if (!currentStallModel) return;
-    try {
-        const res = await api("/api/pod/models/blacklist", {
-            method: "POST",
-            body: JSON.stringify({ filename: currentStallModel.filename, reason: "Download stalled/failed repeatedly", added_by: "stall" }),
-        });
-        if (res && res.ok) {
-            showStallStatus(`'${currentStallModel.filename}' blacklisted — hidden from the AI.`, "success");
-            toast(`'${currentStallModel.filename}' blacklisted — hidden from the AI.`, "success");
-            log(`Stall blacklist: '${currentStallModel.filename}' added to the blacklist.`, "ok");
-        } else {
-            showStallStatus(`Blacklist failed: ${res?.error || "unknown"}`, "error");
-        }
-    } catch (err) {
-        const msg = err?.message || String(err);
-        showStallStatus(`Blacklist failed: ${msg}`, "error");
-        log(`Stall blacklist FAILED for '${currentStallModel.filename}': ${msg}`, "err");
-    }
-}
-
-function onStallOverride() {
-    if (!currentStallModel) return;
-    addModelRow(currentStallModel.type || "checkpoints", currentStallModel.url || "", currentStallModel.filename || "");
-    syncServerQueue();
-    toast("Model queued anyway — the blacklist entry stays (one-time override).", "warn");
-    log(`Stall override: '${currentStallModel.filename}' queued despite the blacklist.`, "warn");
-    hideStallPopup();
-}
+/* MODEL BLACKLIST ACTIONS REMOVED (user request 2026-11-27, report "Model
+   blacklisting"): the blacklist feature is gone, so the stall popup no longer
+   offers "Blacklist this model" / "Override — queue anyway". The URL repair
+   actions (search / replace / upload) remain. */
 
 const PROVIDER_LABELS = { zenodo: "Zenodo", r2: "Cloudflare R2", hf: "HuggingFace" };
 
@@ -3178,9 +3228,8 @@ function handleProgressEvent(event) {
         }
         if (done.length) log(`Live download complete: ${done.map((x) => x.name).join(", ")}`, "ok");
         if (failed.length) log(`Live download FAILED: ${failed.map((x) => x.name).join(", ")}`, "err");
-        if (d.stalled_model) {
-            showStallPopup(d.stalled_model);
-        }
+        // STALL POPUP AUTO-FIRE REMOVED (user request 2026-11-27): the
+        // slow-download window is gone; no per-model stall popup fires here.
         // Drive the LEFT setup column's model light + bar from the live data.
         if (active.length || done.length || failed.length) {
             ensureActiveProgressCardForSetup();
@@ -3752,31 +3801,9 @@ function triggerLiveDownload(action) {
     return ` (downloading on the running pod)`;
 }
 
-// BLACKLIST CACHE (2026-09-01): loaded once at startup so addModelRow can warn
-// the user without a fetch per row. Advisory only — never blocks usage.
-let blacklistCache = new Set();
-
-async function loadBlacklistCache() {
-    try {
-        const res = await api("/api/pod/models/blacklist", { method: "GET" });
-        if (res && res.ok && res.blacklisted) {
-            blacklistCache = new Set(Object.keys(res.blacklisted));
-            log(`Blacklist loaded: ${blacklistCache.size} model(s) hidden from the AI.`, "ok");
-        }
-    } catch (err) {
-        log(`Could not load the blacklist: ${err?.message || err}`, "warn");
-    }
-}
-
 function addModelRow(type = "checkpoints", url = "", filename = "", sizeMb = 0) {
     const row = document.createElement("div");
     row.className = "model-row";
-    // BLACKLIST WARNING (user mandate 2026-09-01): advisory only — the model is
-    // still added, but the user is told it is hidden from the AI.
-    if (filename && blacklistCache.has(filename)) {
-        toast(`'${filename}' is blacklisted (hidden from the AI). You can still use it — this is just a warning.`, "warn");
-        log(`Model '${filename}' is blacklisted — added anyway (advisory warning).`, "warn");
-    }
 
     const typeSel = document.createElement("select");
     typeSel.className = "input";
@@ -5481,12 +5508,16 @@ async function saveOutputCopy(name) {
     }
 }
 
-async function deleteOutput(name) {
+async function deleteOutput(name, rowEl) {
     if (!confirm(`Delete "${name}" from local storage? This cannot be undone.`)) return;
     try {
         await api("/api/outputs", { method: "DELETE", body: JSON.stringify({ name }) });
         toast(`Deleted ${name}`);
         log(`[Dashboard] Deleted output ${name}.`);
+        // Remove the inline card from the current-generations panel at once
+        // (report "Image deletion", 2026-11-27): refreshGallery() only rebuilds
+        // the gallery view, so the chat panel's card stayed until a reload.
+        if (rowEl && rowEl.parentNode) rowEl.parentNode.removeChild(rowEl);
         await refreshGallery();
     } catch (err) {
         toast(`Delete failed: ${err?.message || err}`, "err");
@@ -5500,6 +5531,12 @@ async function deleteOutput(name) {
    trigger a viewer action). */
 
 let viewerIndex = -1;            // current position in galleryItems
+// VIEWER SOURCE (user report 2026-11-27): the viewer can browse the GALLERY or
+// a MESSAGE'S ATTACHED PICTURES. "gallery" uses galleryItems; "attachment" uses
+// viewerAttachItems (each attached file is its own page).
+let viewerSource = "gallery";
+let viewerAttachItems = [];
+function viewerList() { return viewerSource === "attachment" ? viewerAttachItems : galleryItems; }
 let viewerZoom = 1.0;            // 1 = fit-to-window
 let viewerPanX = 0, viewerPanY = 0;
 let viewerRotation = 0;          // degrees, 0/90/180/270 (Mods_to_make.md line 5)
@@ -5529,7 +5566,7 @@ function viewerMedia() {
 /* ANIMATE from the viewer (user mandate 2026-11-24): make a video that starts
    from the image currently open in the viewer. */
 function viewerAnimate() {
-    const item = galleryItems[viewerIndex];
+    const item = viewerList()[viewerIndex];
     if (!item || viewerIsVideo) return;
     animateImageToVideo(item.name);
 }
@@ -5540,8 +5577,25 @@ function viewerAnimate() {
    the full-size file downloads. Tiles keep the small 360 px thumbnail. */
 const VIEWER_PREVIEW_SIZE = 1280;
 
+/* GALLERY ENTRY POINT (existing callers): opens the viewer over the gallery. */
 function openViewer(index, opts = {}) {
-    if (!galleryItems.length) return;
+    viewerSource = "gallery";
+    viewerAttachItems = [];
+    return _openViewer(index, opts);
+}
+
+/* ATTACHMENT ENTRY POINT (user report 2026-11-27): open the FULL viewer over a
+   message's attached pictures; each attached file is its own page. */
+function openAttachmentViewer(items, index) {
+    if (!Array.isArray(items) || !items.length) return;
+    viewerSource = "attachment";
+    viewerAttachItems = items;
+    return _openViewer(index);
+}
+
+function _openViewer(index, opts = {}) {
+    const _items = viewerList();
+    if (!_items.length) return;
     const rateWasOpen = !$("viewer-rate-pane").hidden;
     // DETAILS PANE PERSISTS ACROSS NAVIGATION (Mods_to_make.md line 7, 2026-09-27):
     // switching images must NOT close the Details pane — it should stay open and
@@ -5549,8 +5603,8 @@ function openViewer(index, opts = {}) {
     // reset block below always closes it, so remember the state and re-open it at
     // the end (mirrors how the Rate pane survives navigation via rateWasOpen).
     const detailsWasOpen = viewerDetailsOpen;
-    viewerIndex = Math.max(0, Math.min(index, galleryItems.length - 1));
-    const item = galleryItems[viewerIndex];
+    viewerIndex = Math.max(0, Math.min(index, _items.length - 1));
+    const item = _items[viewerIndex];
     const bustUrl = `${item.url}?v=${item.mtime || 0}`;
     viewerIsVideo = /\.(mp4|webm)$/i.test(item.name);
     const img = $("viewer-image");
@@ -5599,7 +5653,7 @@ function openViewer(index, opts = {}) {
         const pre = new Image();
         pre.decoding = "async";
         pre.onload = () => {
-            if (galleryItems[viewerIndex] !== item) return;  // a fast nav moved on
+            if (viewerList()[viewerIndex] !== item) return;  // a fast nav moved on
             img.onerror = null;
             img.src = pre.src;
         };
@@ -5627,12 +5681,21 @@ function openViewer(index, opts = {}) {
     // Experiment Viewer is its own overlay — it never bleeds into the viewer.
     const expBtn = $("viewer-open-experiment");
     if (expBtn) expBtn.hidden = true;
+    // ATTACHMENT MODE (user report 2026-11-27): hide the actions that only make
+    // sense for a gallery OUTPUT (rate / experiment / animate / save-ref /
+    // ask-ai / analyze). Details, zoom, rotate, paging and the strip still work.
+    for (const _id of ["viewer-rate", "viewer-save-ref", "viewer-ask-ai", "viewer-analyze"]) {
+        const _b = $(_id);
+        if (_b) _b.hidden = (viewerSource === "attachment");
+    }
+    const _anBtn = $("viewer-animate");
+    if (_anBtn) _anBtn.hidden = viewerIsVideo || viewerSource === "attachment";
     $("viewer-overlay").hidden = false;
     renderViewerStrip();
     renderViewerDetails();
     applyViewerTransform();
     ensureViewerMeta().then(() => updateExperimentButton());
-    log(`[Dashboard] Viewer opened: ${item.name} (${viewerIndex + 1}/${galleryItems.length}).`);
+    log(`[Dashboard] Viewer opened: ${item.name} (${viewerIndex + 1}/${_items.length}).`);
     // Re-open the rate pane for the NEW image when navigating with it open,
     // or when the caller asked for it (openFeedbackModal).
     if (opts.openRate || rateWasOpen) viewerOpenRate(opts.existingFeedback);
@@ -5647,7 +5710,7 @@ function openViewer(index, opts = {}) {
    viewer as a right-side panel; there is no separate rating window) ---- */
 
 function viewerOpenRate(existing) {
-    const item = galleryItems[viewerIndex];
+    const item = viewerList()[viewerIndex];
     viewerRateOutput = item ? item.name : "";
     // Show WHICH image this feedback will be saved against (user request
     // 2026-09-20): the filename under the "Rate this image" header updates
@@ -5793,7 +5856,7 @@ function viewerToggleAsk() {
 
 function currentViewerExperiment() {
     // The current image's experiment link (from its PNG metadata), or null.
-    const item = galleryItems[viewerIndex];
+    const item = viewerList()[viewerIndex];
     if (!item) return null;
     const meta = (viewerMetaCache || []).find((m) => m.name === item.name);
     const exp = meta && meta.summary && meta.summary.experiment;
@@ -6928,8 +6991,8 @@ function viewerZoomFit() {
 }
 
 function viewerNav(delta) {
-    if (!galleryItems.length) return;
-    openViewer(viewerIndex + delta);
+    if (!viewerList().length) return;
+    _openViewer(viewerIndex + delta);
 }
 
 // The strip renders only this many previews either side of the current image.
@@ -6952,11 +7015,12 @@ function renderViewerStrip() {
     // WINDOWED STRIP (same report): one <img> per library item meant 1485 image
     // requests at once. Only a window around the current image is built;
     // openViewer() re-renders it as the user navigates.
-    const total = galleryItems.length;
+    const _items = viewerList();
+    const total = _items.length;
     const start = Math.max(0, viewerIndex - VIEWER_STRIP_WINDOW);
     const end = Math.min(total, viewerIndex + VIEWER_STRIP_WINDOW + 1);
     for (let i = start; i < end; i += 1) {
-        const item = galleryItems[i];
+        const item = _items[i];
         const thumb = document.createElement("img");
         // loading MUST be set BEFORE src, or the browser ignores it and fetches
         // every preview immediately (the ordering bug behind the flood).
@@ -6965,7 +7029,7 @@ function renderViewerStrip() {
         thumb.alt = item.name;
         thumb.title = item.name;
         thumb.className = i === viewerIndex ? "viewer-strip-thumb active" : "viewer-strip-thumb";
-        thumb.addEventListener("click", () => openViewer(i));
+        thumb.addEventListener("click", () => _openViewer(i));
         strip.appendChild(thumb);
     }
     // Scroll the active thumbnail into the middle of the (vertical) strip.
@@ -6981,6 +7045,10 @@ function renderViewerStrip() {
    the cache so a stale entry can be re-fetched when the current image is
    missing from it. */
 async function ensureViewerMeta(force = false) {
+    // ATTACHMENTS: gallery metadata never covers a reference/saved file, so the
+    // attachment path reads the recipe from the file itself (see
+    // ensureAttachmentRecipe). Return an empty list so nothing mismatches.
+    if (viewerSource === "attachment") return viewerMetaCache || [];
     if (viewerMetaCache && !force) return viewerMetaCache;
     try {
         viewerMetaCache = await api("/api/outputs/metadata?limit=25");
@@ -7013,19 +7081,45 @@ function renderViewerRateIntent() {
     }
 }
 
+async function ensureAttachmentRecipe(name) {
+    // Load one attached file's recipe (read from the file itself) into the same
+    // cache the gallery path uses, so Details + Copy Prompt work unchanged.
+    viewerMetaCache = viewerMetaCache || [];
+    if (viewerMetaCache.some((m) => m.name === name)) return;
+    try {
+        const res = await api(`/api/attachment-recipe?name=${encodeURIComponent(name)}`);
+        if (res && res.found && res.summary) {
+            viewerMetaCache.push({ name, summary: res.summary, graph: res.graph || null });
+        } else {
+            viewerMetaCache.push({ name, summary: {}, graph: null });
+        }
+    } catch (err) {
+        viewerMetaCache.push({ name, summary: {}, graph: null });
+        log(`[Dashboard] Could not read the attached image's recipe: ${err?.message || err}`, "warn");
+    }
+}
+
 function renderViewerDetails() {
     const body = $("viewer-details-body");
     if (!body) return;
-    const item = galleryItems[viewerIndex];
+    const item = viewerList()[viewerIndex];
     if (!item) { body.innerHTML = ""; return; }
     const fb = (item.feedback && typeof item.feedback === "object") ? item.feedback : null;
     const meta = (viewerMetaCache || []).find((m) => m.name === item.name);
-    // METADATA REFRESH (fix 2026-09-21, seen live in the 18:46 experiment):
-    // if the current image is NOT in the cache, the cache is stale (it was
-    // fetched before this image existed). Force a fresh fetch ONCE per image
-    // (viewerMetaRefreshedFor guards against a loop for images that genuinely
-    // have no embedded metadata) and re-render.
-    if (!meta && viewerMetaRefreshedFor !== item.name) {
+    // ATTACHMENTS (user report 2026-11-27): the recipe is read from the attached
+    // file itself; show a hint until it arrives, then re-render.
+    if (viewerSource === "attachment") {
+        if (!meta) {
+            body.innerHTML = '<p class="hint">Reading the attached image\u2019s recipe\u2026</p>';
+            ensureAttachmentRecipe(item.name).then(() => renderViewerDetails());
+            return;
+        }
+    } else if (!meta && viewerMetaRefreshedFor !== item.name) {
+        // METADATA REFRESH (fix 2026-09-21, seen live in the 18:46 experiment):
+        // if the current image is NOT in the cache, the cache is stale (it was
+        // fetched before this image existed). Force a fresh fetch ONCE per image
+        // (viewerMetaRefreshedFor guards against a loop for images that genuinely
+        // have no embedded metadata) and re-render.
         viewerMetaRefreshedFor = item.name;
         ensureViewerMeta(true).then(() => renderViewerDetails());
     }
@@ -7140,7 +7234,7 @@ function viewerToggleFullscreen() {
 }
 
 function viewerCopyPrompt() {
-    const meta = (viewerMetaCache || []).find((m) => m.name === (galleryItems[viewerIndex] || {}).name);
+    const meta = (viewerMetaCache || []).find((m) => m.name === (viewerList()[viewerIndex] || {}).name);
     const prompt = (meta && meta.summary && meta.summary.positive) || "";
     if (!prompt) { toast("No prompt found for this image.", "error"); return; }
     copyToClipboard(prompt);
@@ -7148,7 +7242,7 @@ function viewerCopyPrompt() {
 }
 
 function viewerCopyAll() {
-    const item = galleryItems[viewerIndex];
+    const item = viewerList()[viewerIndex];
     const meta = (viewerMetaCache || []).find((m) => m.name === (item || {}).name);
     const s = (meta && meta.summary) || {};
     const lines = [
@@ -9260,7 +9354,7 @@ function appendInlineImageCards(files, imageIds) {
         delBtn.className = "msg-image-menu-btn";
         delBtn.textContent = "🗑";
         delBtn.title = "Delete from local storage";
-        delBtn.addEventListener("click", () => deleteOutput(name));
+        delBtn.addEventListener("click", () => deleteOutput(name, row));
         menu.appendChild(delBtn);
         if (!isVideo) {
             const animBtn = document.createElement("button");
@@ -9525,6 +9619,7 @@ async function init() {
     $("btn-start").addEventListener("click", () => startPod());
     $("btn-terminate").addEventListener("click", terminatePod);
     $("btn-stall-terminate").addEventListener("click", terminatePod);
+    $("btn-stall-retry")?.addEventListener("click", retryFailedLaunch);
     $("btn-generate").addEventListener("click", generate);
     // GENERATION QUEUE (user mandate 2026-09-21): batch box + panel controls.
     $("btn-queue-batch").addEventListener("click", queueBatchPrompts);
@@ -9558,8 +9653,6 @@ async function init() {
     $("stall-replace-url").addEventListener("keydown", (e) => {
         if (e.key === "Enter") { e.preventDefault(); onStallReplace(); }
     });
-    $("stall-blacklist").addEventListener("click", onStallBlacklist);
-    $("stall-override").addEventListener("click", onStallOverride);
     $("stall-upload-hf").addEventListener("click", onStallUploadProvider);
     $("btn-stall-reopen").addEventListener("click", reopenStallPopup);
     $("btn-refresh-pod-log").addEventListener("click", refreshPodLog);
@@ -10452,6 +10545,7 @@ async function init() {
     function _actionIcon(type) {
         switch (type) {
             case "edit": return "✎";
+            case "save_reference": return "⭐";
             case "add_model": return "📦";
             case "add_custom_node": return "🧩";
             case "search_civitai": return "🔍";
@@ -10535,7 +10629,7 @@ async function init() {
             pendingCards.add(card);
             card._applyAll = async () => {
                 const actionToApply = { ...action };
-                for (const key of ["value", "url", "model_type", "find", "replace", "text", "append", "op", "section", "kind"]) {
+                for (const key of ["value", "url", "model_type", "find", "replace", "text", "append", "op", "section", "kind", "title", "description", "category", "name", "source"]) {
                     if (edits[key]) actionToApply[key] = edits[key]();
                 }
                 const result = await applyAction(actionToApply);
@@ -10857,6 +10951,67 @@ async function init() {
             info.textContent = lines.join("\n");
             info.style.whiteSpace = "pre-line";
             card.appendChild(info);
+        } else if (action.type === "save_reference") {
+            // AGENT-PROPOSED SAVED REFERENCE (user report 2026-11-27): the agent
+            // proposes saving a picture; the card is EDITABLE (title,
+            // description, category) and shows a thumbnail. Nothing is saved
+            // until the user approves.
+            const srcKind = String(action.source || "output").toLowerCase();
+            const srcName = String(action.name || action.filename || "").trim();
+            const info = document.createElement("div");
+            info.className = "diff-box";
+            info.textContent = `+ Save "${srcName || "(no image named)"}" into your saved references — edit the details below, then approve.`;
+            card.appendChild(info);
+            if (srcName) {
+                const thumbWrap = document.createElement("div");
+                thumbWrap.style.cssText = "margin:6px 0;cursor:pointer;display:inline-block;";
+                const img = document.createElement("img");
+                img.alt = "";
+                img.title = "Click to view full size";
+                img.style.cssText = "max-width:170px;max-height:170px;border-radius:10px;border:1px solid rgba(255,255,255,0.14);display:block;";
+                if (srcKind === "output") {
+                    api(`/api/outputs/one?name=${encodeURIComponent(srcName)}`).then((it) => {
+                        if (!it) return;
+                        img.src = it.thumb || it.url || "";
+                        thumbWrap.addEventListener("click", () => { if (typeof openViewerByFilename === "function") openViewerByFilename(srcName); });
+                    }).catch((err) => log(`Could not load the proposed image preview: ${err?.message || err}`, "warn"));
+                } else {
+                    const base = srcKind === "saved" ? "/api/saved-references/" : "/api/reference-images/";
+                    const url = base + encodeURIComponent(srcName);
+                    img.src = url;
+                    thumbWrap.addEventListener("click", () => openAttachmentViewer([{ name: srcName, url, thumb: "", mtime: 0, source: srcKind, filename: srcName, attach: true }], 0));
+                }
+                thumbWrap.appendChild(img);
+                card.appendChild(thumbWrap);
+            }
+            const tLabel = document.createElement("div");
+            tLabel.className = "diff-edit-label add"; tLabel.textContent = "Title (editable)";
+            const tInput = document.createElement("input"); tInput.className = "input"; tInput.value = String(action.title || "");
+            const dLabel = document.createElement("div");
+            dLabel.className = "diff-edit-label add"; dLabel.textContent = "Description (editable)";
+            const dArea = document.createElement("textarea"); dArea.className = "diff-edit-area add"; dArea.rows = 3; dArea.value = String(action.description || "");
+            const cLabel = document.createElement("div");
+            cLabel.className = "diff-edit-label add"; cLabel.textContent = "Category (editable)";
+            const cSel = document.createElement("select"); cSel.className = "input";
+            card.appendChild(tLabel); card.appendChild(tInput);
+            card.appendChild(dLabel); card.appendChild(dArea);
+            card.appendChild(cLabel); card.appendChild(cSel);
+            edits.title = () => tInput.value;
+            edits.description = () => dArea.value;
+            edits.category = () => cSel.value;
+            (async () => {
+                let cats = _savedRefCats || [];
+                if (!cats.length) {
+                    try { const data = await api("/api/saved-references"); cats = data.categories || []; _savedRefCats = cats; } catch { /* keep empty */ }
+                }
+                cSel.innerHTML = "";
+                for (const c of cats) {
+                    const o = document.createElement("option"); o.value = c; o.textContent = c;
+                    if (c === action.category) o.selected = true;
+                    cSel.appendChild(o);
+                }
+            })();
+            card._summary = `save a reference from "${srcName}"`;
         } else {
             const info = document.createElement("div");
             info.className = "diff-box";
@@ -10916,7 +11071,14 @@ async function init() {
                 approve.disabled = true;
                 deny.disabled = true;
                 try {
-                    const result = await applyAction(action);
+                    // MERGE EDITED FIELDS (user report 2026-11-27): a card-level
+                    // Approve must apply the user's EDITED values, not the raw
+                    // proposal (the save-reference card is editable).
+                    const actionToApply = { ...action };
+                    for (const key of ["value", "url", "model_type", "find", "replace", "text", "append", "op", "section", "kind", "title", "description", "category", "name", "source"]) {
+                        if (edits[key]) actionToApply[key] = edits[key]();
+                    }
+                    const result = await applyAction(actionToApply);
                     log(`Assistant action APPROVED and applied: ${action.type} — ${JSON.stringify(action)} — ${result}`, "ok");
                     resolveCard(true);
                 } catch (err) {
@@ -11551,6 +11713,25 @@ async function init() {
                 if (!res || !res.ok) throw new Error((res && res.error) || "Could not start the training");
                 if (typeof pollTrainingPods === "function") { try { pollTrainingPods(); } catch (e) { /* best-effort */ } }
                 return `Training "${body.name}" started on its own pod — track it on the Characters page.`;
+            }
+            case "save_reference": {
+                const srcKind = String(action.source || "output").toLowerCase();
+                const srcName = String(action.name || action.filename || "").trim();
+                if (!srcName) throw new Error("No image was named to save.");
+                const sources = srcKind === "output"
+                    ? [{ kind: "output", name: srcName }]
+                    : [{ kind: "reference", filename: srcName }];
+                const body = {
+                    title: String(action.title || "").trim(),
+                    description: String(action.description || "").trim(),
+                    category: String(action.category || "").trim(),
+                    sources,
+                };
+                if (!body.category) throw new Error("Pick a category before saving.");
+                const res = await api("/api/saved-references", { method: "POST", body: JSON.stringify(body) });
+                if (!res || !res.ok) throw new Error((res && res.error) || "save failed");
+                toast(`Saved reference “${body.title || body.category}”.`, "success");
+                return `Saved reference “${body.title || body.category}”.`;
             }
             default: throw new Error(`Unknown action type: ${action.type}`);
         }
@@ -12663,29 +12844,34 @@ async function init() {
                             _ci++;
                         }
                     }
+                    const agentPayload = {
+                        goal: goalText,
+                        plan,
+                        messages: assistantHistory.slice(-12),
+                        user_gpu_id: userGpuId,
+                        use_baked_image: useBakedImage,
+                        strict_gpu: strictGpu,
+                        // ATTACHMENTS (user mandate 2026-11-25): the numbered
+                        // pictures/clips attached to this run; the AI decides
+                        // how each is used and names the FILENAME it wants — the
+                        // app never pre-decides a use.
+                        attachments: (state.lastSentAttachments || []).map((a) => ({ number: a.number, filenames: a.filenames, kind: a.kind })),
+                        chat_attachments: (state.chatAttachments || []).map((a) => ({ number: a.number, filenames: a.filenames, kind: a.kind })),
+                        face_identities: [],
+                        // ACTIVE CHARACTER (Stage 5 gap fix, 2026-10-02): the
+                        // character the user marked active in the Characters
+                        // view. The backend turns its stored face_reference
+                        // into the run's face_reference when no face chip is
+                        // set, so a character's face is applied automatically.
+                        active_character: activeCharacterId || "",
+                    };
+                    // RETRY SUPPORT (report "Retrying failed GPU", 2026-11-27):
+                    // keep the EXACT run request so a failed pod launch can be
+                    // retried with the same plan and settings.
+                    window.__lastAgentRun = agentPayload;
                     const res = await api("/api/agent/start", {
                         method: "POST",
-                        body: JSON.stringify({
-                            goal: goalText,
-                            plan,
-                            messages: assistantHistory.slice(-12),
-                            user_gpu_id: userGpuId,
-                            use_baked_image: useBakedImage,
-                            strict_gpu: strictGpu,
-                            // ATTACHMENTS (user mandate 2026-11-25): the numbered
-                            // pictures/clips attached to this run; the AI decides
-                            // how each is used and names the FILENAME it wants — the
-                            // app never pre-decides a use.
-                            attachments: (state.lastSentAttachments || []).map((a) => ({ number: a.number, filenames: a.filenames, kind: a.kind })),
-                            chat_attachments: (state.chatAttachments || []).map((a) => ({ number: a.number, filenames: a.filenames, kind: a.kind })),
-                            face_identities: [],
-                            // ACTIVE CHARACTER (Stage 5 gap fix, 2026-10-02): the
-                            // character the user marked active in the Characters
-                            // view. The backend turns its stored face_reference
-                            // into the run's face_reference when no face chip is
-                            // set, so a character's face is applied automatically.
-                            active_character: activeCharacterId || "",
-                        }),
+                        body: JSON.stringify(agentPayload),
                     });
                     if (res && res.run_id) {
                         planCard._runId = res.run_id;
@@ -13399,7 +13585,6 @@ async function addCustomNode() {
     await refreshRecipes();
     await refreshCustomNodes();
     await refreshBakedImages();
-    await loadBlacklistCache();
     // BAKED-IMAGE TOGGLE (user mandate 2026-09-01): the toggle is SESSION-ONLY
     // and NEVER persisted. It always defaults to OFF on every app start — even
     // if the user toggles it ON, closing and reopening resets it to OFF. The

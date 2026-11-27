@@ -247,18 +247,9 @@ def cmd_watch_live(name, logpath, pid, dest, url=""):
     _append_download(name, "active", downloaded_mb=0, total_mb=round(total_mb or 0, 1), speed_mbs=0, eta_seconds=0, stalled=0)
     last_size = 0.0
     last_t = time.time()
-    # Same POPUP-ONLY stall thresholds as cmd_watch (user mandate 2026-09-01):
-    # they NEVER kill the download — they only set the "stalled" flag so the
-    # backend can relay WHICH model stalled to the frontend popup.
-    SLOW_MBS = 100.0
-    SLOW_FLAG_S = 60
-    NO_PROGRESS_S = 30
-    HARD_TIMEOUT_S = 60
-    slow_since = None
-    no_progress_since = time.time()
-    started = time.time()
-    stalled_flag = False
-    prev_done = 0.0
+    # SLOW-DOWNLOAD WINDOW REMOVED (user request 2026-11-27, report "Model
+    # blacklisting"): the pod-side stall flag is gone; live progress is still
+    # reported, but a download is never flagged as "stalled".
     while True:
         time.sleep(1)
         try:
@@ -309,38 +300,13 @@ def cmd_watch_live(name, logpath, pid, dest, url=""):
             eta = max(0, (total_mb - done) / speed)
         elif eta_text:
             eta = _eta_secs(eta_text)
-        # ---- STALL DETECTION (POPUP-ONLY — never kills, never terminates) ----
-        slow = speed < SLOW_MBS
-        if slow:
-            if slow_since is None:
-                slow_since = now
-            slow_secs = now - slow_since
-        else:
-            slow_since = None
-            slow_secs = 0
-        if done > prev_done:
-            no_progress_since = now
-        prev_done = done
-        no_progress_secs = now - no_progress_since
-        hard_secs = now - started
-        stalled = 0
-        if not stalled_flag and (slow_secs >= SLOW_FLAG_S or no_progress_secs >= NO_PROGRESS_S or hard_secs >= HARD_TIMEOUT_S):
-            stalled_flag = True
-            stalled = 1
-            reason = (
-                f"below {SLOW_MBS} MB/s for {int(slow_secs)}s"
-                if slow_secs >= SLOW_FLAG_S
-                else f"no file growth for {int(no_progress_secs)}s"
-                if no_progress_secs >= NO_PROGRESS_S
-                else f"exceeded {int(HARD_TIMEOUT_S)}s hard timeout"
-            )
-            _log_download(logpath, f"STALLED {name}: {reason} — flagged for the dashboard popup (download NOT killed).")
+        # ---- STALL DETECTION REMOVED (user request 2026-11-27) ----
         # NEVER report 100% while the download is still running (fix 2026-09-21):
         # a false "done" made the app move to "Waiting for ComfyUI" mid-download.
         shown_done = done
         if total_mb and shown_done >= total_mb:
             shown_done = max(0.0, total_mb - 0.1)
-        _append_download(name, "active", downloaded_mb=round(shown_done, 1), total_mb=round(total_mb or 0, 1), speed_mbs=round(speed, 1), eta_seconds=round(eta or 0), stalled=stalled)
+        _append_download(name, "active", downloaded_mb=round(shown_done, 1), total_mb=round(total_mb or 0, 1), speed_mbs=round(speed, 1), eta_seconds=round(eta or 0), stalled=0)
     # Process ended: success = destination present AND no .aria2 control file.
     if os.path.exists(dest + ".aria2") or not os.path.exists(dest):
         _append_download(name, "failed", downloaded_mb=0, total_mb=round(total_mb or 0, 1), speed_mbs=0, eta_seconds=0, stalled=0)
@@ -457,23 +423,12 @@ def cmd_watch(name, logpath, pid, dest, url=""):
     cmd_file(name, "active", 0, round(total_mb or 0, 1), 0, 0)
     last_size = 0.0
     last_t = time.time()
-    # STALL DETECTION (user mandate 2026-09-01): POPUP-ONLY. These thresholds
-    # NEVER kill the download and NEVER terminate the pod — they only set the
-    # "stalled" flag in boot_status.json so the backend can relay WHICH model
-    # stalled to the frontend popup. The pod keeps booting; the backend's own
-    # 5-minute auto-terminate (in runpod_manager) remains the ONLY kill.
-    # Thresholds (user-specified): speed below 100 MB/s for 60 s, OR no file
-    # growth for 30 s (clock starts at download start), OR a flat 60 s hard
-    # timeout. Datacenter downloads run at GB/s, so <100 MB/s is genuinely slow.
-    SLOW_MBS = 100.0
-    SLOW_FLAG_S = 60
-    NO_PROGRESS_S = 30
-    HARD_TIMEOUT_S = 60
-    slow_since = None
-    no_progress_since = time.time()  # starts at download start (user mandate)
-    started = time.time()
-    stalled_flag = False  # set the "stalled" flag only ONCE per file
-    prev_done = 0.0  # last iteration's file size, for the no-progress check
+    # SLOW-DOWNLOAD WINDOW REMOVED (user request 2026-11-27, report "Model
+    # blacklisting"): the pod-side stall detection that flagged a model as
+    # "stalled" (speed / no-growth / hard-timeout) is gone. Downloads fail
+    # because of bad GPU nodes, not bad model hosts, so this per-model window
+    # and its stall popup were removed. The backend's 5-minute zero-byte
+    # auto-terminate (runpod_manager) remains the ONLY kill.
     while True:
         time.sleep(1)
         try:
@@ -535,42 +490,10 @@ def cmd_watch(name, logpath, pid, dest, url=""):
             shown_done = max(0.0, total_mb - 0.1)
         cmd_file(name, "active", round(shown_done, 1), round(total_mb or 0, 1), round(speed, 1), round(eta or 0))
 
-        # ---- STALL DETECTION (POPUP-ONLY — never kills, never terminates) ----
-        # 1. SPEED-BASED: below 100 MB/s for 60 s -> stalled.
-        slow = speed < SLOW_MBS
-        if slow:
-            if slow_since is None:
-                slow_since = now
-            slow_secs = now - slow_since
-        else:
-            slow_since = None
-            slow_secs = 0
-        # 2. NO-PROGRESS: file size hasn't grown for 30 s (clock starts at
-        #    download start, per user mandate 2026-09-01). Uses prev_done (the
-        #    size from the PREVIOUS iteration) — last_size is already advanced
-        #    by the speed block above, so comparing against it would never fire.
-        if done > prev_done:
-            no_progress_since = now
-        prev_done = done
-        no_progress_secs = now - no_progress_since
-        # 3. HARD TIMEOUT: flat 60 s absolute backstop (user mandate — NOT
-        #    scaled to file size).
-        hard_secs = now - started
-        if not stalled_flag and (slow_secs >= SLOW_FLAG_S or no_progress_secs >= NO_PROGRESS_S or hard_secs >= HARD_TIMEOUT_S):
-            stalled_flag = True
-            reason = (
-                f"below {SLOW_MBS} MB/s for {int(slow_secs)}s"
-                if slow_secs >= SLOW_FLAG_S
-                else f"no file growth for {int(no_progress_secs)}s"
-                if no_progress_secs >= NO_PROGRESS_S
-                else f"exceeded {int(HARD_TIMEOUT_S)}s hard timeout"
-            )
-            _log_download(logpath, f"STALLED {name}: {reason} — flagged for the dashboard popup (download NOT killed).")
-            # Write the stalled flag into the file entry (5th value slot).
-            shown_done = done
-            if total_mb and shown_done >= total_mb:
-                shown_done = max(0.0, total_mb - 0.1)
-            cmd_file(name, "active", round(shown_done, 1), round(total_mb or 0, 1), round(speed, 1), round(eta or 0), 1)
+        # ---- STALL DETECTION REMOVED (user request 2026-11-27) ----
+        # The slow-download window no longer flags a model as "stalled"; only
+        # live progress is written. The backend's 5-minute zero-byte
+        # auto-terminate (runpod_manager) remains the ONLY kill.
     # Process ended: success = destination present AND no .aria2 control file.
     if os.path.exists(dest + ".aria2") or not os.path.exists(dest):
         cmd_file(name, "failed", 0, round(total_mb or 0, 1), 0, 0)

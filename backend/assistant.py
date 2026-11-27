@@ -240,6 +240,8 @@ GUARDED_ACTIONS = {
     "edit_character",
     "create_body_type",
     "edit_body_type",
+    # Saved references (a permanent saved library entry the agent may propose)
+    "save_reference",
     # Reactive listeners (registering a listener is a persistent change)
     "add_listener",
     "remove_listener",
@@ -780,6 +782,8 @@ VIDEO PACK REQUIREMENT (HARD RULE):
 - {"type": "import_recipe", "recipe": {...}}        — library management only (the user
                                                     normally imports via the dashboard UI).
 - {"type": "set_disk", "disk_gb": 30}               — set the container disk size for the next launch
+- {"type": "save_reference", "source": "output|reference", "name": "the exact image filename", "title": "a short name", "description": "which part of the picture is the reference and why", "category": "one of the saved-reference categories"}
+                                                    — PROPOSE saving a picture into the user's SAVED REFERENCES. Emit this ONLY as a standalone action, never as a plan step: the app shows an EDITABLE approval card (the user may change the title, description and category before saving) with a thumbnail of the picture. "source" is "output" for an app-generated image (name = its exact output filename) or "reference" for an attached picture (name = its stored filename). NOTHING is saved until the user approves.
 - AUTONOMOUS EXECUTION (user mandate 2026-09-21): the agent runs EVERY step
   with NO approval cards — launch_pod, terminate_pod, generate, add_model,
   memory edits, listeners, etc. all execute automatically.
@@ -4202,27 +4206,6 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
         for _bb_key in list(bb_settings.keys()):
             _random.shuffle(bb_settings[_bb_key])
         lines.append("  LIST ORDER IS RANDOM (anti-bias, user mandate 2026-09-24): the model/LoRA/setting lists below are SHUFFLED every run on purpose. Position means NOTHING — never favor a model because it appears early or late in a list. MANDATORY READING RULE (user mandate 2026-09-24): because the order is random, you CANNOT rely on memory or position — you MUST actually READ THROUGH EVERY model and LoRA in the lists below, with their knowledge-record descriptions (purpose, base, triggers, strengths/weaknesses, works with/conflicts), BEFORE choosing. Evaluate every candidate against the scene you designed, then select the best-fitting models for THIS prompt. Skipping models without reading them is a selection FAILURE — the best model for the scene may be anywhere in the shuffled list.")
-        # BLACKLIST FILTER (user mandate 2026-09-01): blacklisted models are
-        # HIDDEN from the AI — it never sees them in the building blocks, so it
-        # can never recommend or queue them. The blacklist is advisory (the user
-        # can still use a blacklisted model manually); this only hides it from
-        # the AI's view.
-        try:
-            from backend.model_blacklist import blacklisted_filenames
-            _bl = blacklisted_filenames()
-            if _bl:
-                bb_ckpts = [c for c in bb_ckpts if c.get("filename") not in _bl]
-                bb_diffusion = [c for c in bb_diffusion if c.get("filename") not in _bl]
-                bb_text = [c for c in bb_text if c.get("filename") not in _bl]
-                bb_loras = [l for l in bb_loras if l.get("filename") not in _bl]
-                bb_vaes = [v for v in bb_vaes if v.get("filename") not in _bl]
-                # BLACKLIST SILENCE (user mandate 2026-09-23): the old log line
-                # "N blacklisted model(s) hidden" leaked INTO the snapshot's log
-                # tail, and the AI wasted thinking guessing which model was
-                # hidden (seen live in the 19:01 run). NO log line may reveal
-                # that a blacklist exists — the hiding is invisible to the AI.
-        except Exception as exc:
-            logger.warning("[Assistant] Blacklist filter failed (non-fatal): %s", exc)
         lines.append(f"- BUILDING BLOCKS (compose your combinations from these — each carries its REAL download URL): {len(bb_ckpts)} checkpoint(s), {len(bb_diffusion)} diffusion model(s), {len(bb_text)} text encoder(s), {len(bb_loras)} LoRA(s), {len(bb_vaes)} VAE(s).")
         lines.append("  EDITABLE MEMORY: each model's knowledge line below is editable via an `edit` action with target `model:<filename>` — copy a `field: value` segment VERBATIM as `find`.")
         # LOADER-REQUIREMENT HINTS (fix 2026-09-01): each building block now

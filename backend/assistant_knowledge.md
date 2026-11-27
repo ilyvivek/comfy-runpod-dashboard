@@ -139,7 +139,17 @@ desktop_app.py (pywebview window)
      genuinely fatal errors (auth 401/403, local network) abort. If a launch
      fails with "Something went wrong", it is a RunPod-side blip — retry or
      let the ladder walk; do NOT change models/GPU.
-
+   - PARALLEL LAUNCH RACE (2026-11-27): for an AUTO launch (no GPU manually
+     picked), the app now fires deploys to the top 5 ranked GPUs AT ONCE and
+     keeps the CHEAPEST one whose deploy is ACCEPTED (a pod id came back),
+     terminating every other accepted pod immediately — so only ONE pod boots.
+     "Accepted" means the deploy was taken, NOT that ComfyUI is up: a pod that
+     is accepted but later fails to boot is handled by the normal boot timeout
+     and GPU score, exactly like a single-pod launch, and the terminated extras
+     are never counted as boot failures. A MANUAL GPU pick skips the race (the
+     pick is respected). If none of the five accepts, the app falls back to the
+     normal sequential ladder. You do NOT control any of this — just know that a
+     launch may briefly create a few pods that the app cleans up by itself.
    - TEMPLATE-500 RETRY (2026-09-24): RunPod's template-save endpoint
      intermittently answers HTTP 500 "Error saving template. Please contact
      support or try again later." The app now retries twice with a short
@@ -3096,10 +3106,10 @@ generations only. When queuing a video model, queue its matching video VAE.
   downloading in the background — so downloads overlap GPU work for EVERY
   queued image, not just the next one. PREFER reusing models already on the
   pod to avoid re-downloads.
-- **LIVE-DOWNLOAD PROGRESS + STALL POPUP (fix 2026-09-01, seen live 08:20
-  run):** a live download shows progress and a STALLED live download fires the
-  SAME stall popup as a boot download (Terminate / Replace URL / Blacklist /
-  Upload to HF). The queue worker's model-presence wait is the same machinery.
+- **LIVE-DOWNLOAD PROGRESS (fix 2026-09-01, seen live 08:20 run):** a live
+  download shows progress in the dashboard, and a FAILED live download offers
+  the same repair actions as a boot failure (Terminate / Replace URL / Upload
+  to HF). The queue worker's model-presence wait is the same machinery.
 - **EXPERIMENT INTENT (user mandate 2026-09-20):** EVERY experiment
   enqueue_generation step MUST carry an `intent` field — 1–2 plain-English
   sentences saying what THIS test changes and what the user should look for.
@@ -3560,17 +3570,15 @@ still "growing" so it was never flagged. Seen live: the qwen3vl text encoder
 (4.8 GB from HuggingFace) dropped to 0.5 MB/s at 99% and ComfyUI never
 launched for minutes. Two fixes:
 
-- **Per-download stall detector (pod_status_helper.py `cmd_watch`):** POPUP-ONLY
-  (user mandate 2026-09-01) — the thresholds NEVER kill the download and NEVER
-  terminate the pod; they only set a `"stalled": true` flag in the file's
-  boot_status.json entry so the backend can relay WHICH model stalled to the
-  frontend popup. Thresholds: speed below **100 MB/s** for **60 s**, OR no file
-  growth for **30 s** (clock starts at download start), OR a flat **60 s** hard
-  timeout. The pod keeps booting; the backend's own 5-minute zero-byte-growth
-  auto-terminate remains the ONLY kill mechanism. The stall reason is written
-  into the download's log so the popup is self-diagnosing in `/alllogs`.
-  The frontend popup lets the user replace the model's URL in the local recipe
-  database, blacklist it, or upload it to HuggingFace.
+- **Per-download stall detector REMOVED (user request 2026-11-27, report "Model
+  blacklisting"):** the pod-side slow-download window (speed / no-growth /
+  hard-timeout thresholds that set a per-file `"stalled"` flag) is GONE — a slow
+  download no longer flags a model or fires a popup. Downloads fail because of
+  bad GPU nodes, not bad model hosts, so that per-model window was removed. The
+  backend's own 5-minute zero-byte-growth auto-terminate remains the ONLY kill
+  mechanism. The repair popup still opens for a genuinely BROKEN URL (the
+  dead-URL "Resolve URL" button): the user can replace the model's URL in the
+  local recipe database or upload it to HuggingFace.
 - **HuggingFace pre-resolution (runpod_manager.py `resolve_hf_download_url`):**
   HuggingFace `resolve/main/...` links answer HTTP 302/307 redirecting to a
   CDN. The backend now pre-resolves them to the final CDN URL before embedding
@@ -3642,25 +3650,8 @@ civitai.red URLs to their final presigned R2 link (which then needs no auth
 header) and attaches the bearer header when the URL is still a Civitai
 address.
 
-## 18. Model blacklist (user mandate 2026-09-01)
+## 18. Model URL repair (user mandate 2026-09-21)
 
-The user can blacklist models that repeatedly stall or fail to download. The
-blacklist is ADVISORY, not a restriction:
-
-- **Blacklisted models are HIDDEN from you.** They are filtered out of the
-  snapshot's BUILDING BLOCKS (checkpoints/LoRAs/VAEs), so you will never see
-  them and must never recommend or queue them. If a model you expect is
-  missing from the snapshot, it is blacklisted — choose a different model.
-- **The user can still use a blacklisted model manually** (the stall popup's
-  "Override — queue anyway" adds it without removing the blacklist entry).
-- If you somehow queue a blacklisted model, the app logs a warning and queues
-  it anyway — the blacklist never blocks usage, it only hides.
-- **NEVER AUTO-BLACKLIST (user mandate 2026-09-21):** NOTHING is blacklisted
-  without the user's DIRECT EXPLICIT PERMISSION. A model with a broken download
-  URL is NOT hidden from you — the app AUTO-CORRECTS the URL (see below). The
-  recipe library exists to USE the models; a bad URL is a data problem to fix,
-  never a reason to hide the model. Only the user can blacklist a model (stall
-  popup / blacklist UI), and only then is it hidden from your snapshot.
 - **AUTO-URL-REPAIR (2026-09-21, user mandate):** when a model download FAILS
   on the pod (boot or live), the app AUTOMATICALLY searches for a working
   replacement URL for the SAME model (Civitai search by filename, HF
@@ -3675,12 +3666,13 @@ blacklist is ADVISORY, not a restriction:
   rejected and the self-correct loop re-prompts you. NEVER invent a URL: only
   use the exact URLs from the snapshot's BUILDING BLOCKS section.
 
-## 19. Stall popup (user mandate 2026-09-01)
+## 19. Model URL repair popup (user mandate 2026-09-01)
 
-When a model download is flagged as stalled during pod setup, the frontend
-shows a popup with the model's name, URL, and type. The popup is about the
-MODEL and its URL in the local recipe database — NOT the pod session. It
-persists even if the pod is later auto-terminated. The user can:
+When a model's URL is broken (a dead link that failed at add_model time, or a
+failed download), the frontend shows a popup with the model's name, URL, and
+type. The popup is about the MODEL and its URL in the local recipe database —
+NOT the pod session. It persists even if the pod is later auto-terminated. The
+user can:
 
 - **Terminate pod** — stop billing immediately.
 - **Search for new URL with AI** — searches for a working download URL.
@@ -3751,9 +3743,6 @@ persists even if the pod is later auto-terminated. The user can:
 - **Replace URL** — updates the model's URL in the LOCAL RECIPE DATABASE
   (`models[filename].url`) so FUTURE pod sessions use the new link. It does
   NOT touch the active pod.
-- **Blacklist this model** — hides it from you (see §18).
-- **Override — queue anyway** — adds the model to the queue without removing
-  the blacklist entry.
 - **Upload to <provider>** (USER DECISION 2026-09-23) — a dropdown picks the
   hosting provider; the app downloads the model from its URL to a temp file on
   the local computer, uploads it to the chosen provider, deletes the temp file,
@@ -3798,16 +3787,13 @@ persists even if the pod is later auto-terminated. The user can:
   (pre-signed S3 PUT, unchanged) — fine for smaller files, may need the same
   streaming fix if a huge model is re-hosted to HF.
 
-**The stall popup fires during AGENT and MANUAL generations too (fix
+**Live download progress fires during AGENT and MANUAL generations too (fix
 2026-09-20, seen live 17:15 run):** the AgentLoop's generate path and the
 manual Generate path used to wait for ComfyUI WITHOUT the live-progress relay,
-so during an AI/manual run NO download progress and NO stall popup reached the
-dashboard (the user watched a 1-2 MB/s download crawl for 10+ minutes with no
-window). Both paths now pass the shared boot-progress relay, so the Live
-Progress panel streams download percent/speed/ETA and the stall popup appears
-~1 minute into a slow download (anything under 100 MB/s for 60 s is flagged
-stalled by the pod-side watcher). If the user reports a slow boot with no
-popup, the exe is STALE — rebuild.
+so during an AI/manual run NO download progress reached the dashboard (the user
+watched a slow download crawl for 10+ minutes with no window). Both paths now
+pass the shared boot-progress relay, so the Live Progress panel streams
+download percent/speed/ETA during a slow boot.
 
 ## 19. Prompt-before-generate rule
 
@@ -4316,3 +4302,23 @@ FACE-STAGE HAIR (user decision 2026-11-26): for the FACE stage, use a hairstyle
 that EXPOSES the facial structure — hair back or up, ears and jawline visible —
 so the face LoRA learns the FACE, not the hair. Keep hairstyle VARIETY for the
 BODY stage.
+
+## 23. Saved references — the agent proposes, the user saves (2026-11-27)
+
+The saved-references library holds pictures the user reuses as references. You may
+PROPOSE saving a picture into it with the save_reference action, but the USER always
+decides: the proposal appears as an EDITABLE approval card, showing a thumbnail of the
+picture, where the user can change the title, the description and the category before
+saving. Nothing is saved until the user approves.
+
+WHEN TO PROPOSE: when a picture is worth keeping — a result the user praised, or an
+attached picture the user wants to reuse. Do not propose constantly.
+
+EMIT IT AS A STANDALONE ACTION, never as a plan step. A plan step cannot carry the
+editable card, so a plan-embedded save_reference would not let the user edit it.
+
+WHAT TO PROVIDE: the image's EXACT filename — source "output" with the output
+filename, or source "reference" with an attached picture's stored filename — plus a
+short title, a plain-English description of WHICH part of the picture is the reference
+and why, and a category (your best choice from the library's categories; the user can
+change it on the card).
