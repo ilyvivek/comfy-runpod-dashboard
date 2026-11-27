@@ -3194,10 +3194,17 @@ generations only. When queuing a video model, queue its matching video VAE.
   photographic genre, film or print character, era and lighting philosophy;
   name the lens when it fits; no glow, sheen or airbrushed look); environment; lighting (its character); subject
   (the person described fully: age; race/ethnicity; height and build; hair
-  colour, length, texture, style and how it interacts with the scene; face
-  shape and features — eyes with iris colour and a catchlight in both eyes,
-  brows, nose, lips — and where the gaze lands, with NO requirement to look at
-  the camera; complexion — skin tone, freckles or marks, blush, tan lines;
+  colour, length, texture, style and how it interacts with the scene — ALWAYS
+  written in full, because the hair is the anchor that keeps the head in frame
+  at any angle; the head and face — when the composition SHOWS THE FACE,
+  describe the face shape and features (eyes with iris colour and a catchlight,
+  brows, nose, lips) and where the gaze lands; when the composition TURNS THE
+  HEAD AWAY (profile, looking off, over-the-shoulder, back, candid), describe
+  the hair and the direction the head faces instead and do NOT describe both
+  eyes with catchlights; in every case state the head's placement in the frame
+  (clear of the top edge, with space above it, fully inside the frame); the gaze
+  is a free choice, never required to look at the camera; complexion — skin
+  tone, freckles or marks, blush, tan lines;
   facial expression and the emotion felt); pose and action (what the subject is
   doing, body positioning, and what each hand and the feet are doing); anatomy (the user's physique
   qualities woven into the prose — NEVER the opening, NEVER a list; fixed in
@@ -3222,7 +3229,9 @@ generations only. When queuing a video model, queue its matching video VAE.
   mandate 2026-11-21): the scene/lighting/camera/skin clauses together must
   be at least as long as the anatomy clause. In a batch the subjects must
   differ from one another in appearance (age, race/ethnicity, hair, features),
-  and each image carries its own emotional beat. The skeleton constrains
+  and each image carries its own emotional beat and its own head orientation
+  and gaze (at the lens, three-quarter, profile, looking off, down, or turned
+  away). The skeleton constrains
   COVERAGE, never content — concept diversity is untouched. In an
   experiment the tested variable lives in ONE category and every other
   category stays substantively the same across variants (wording may vary,
