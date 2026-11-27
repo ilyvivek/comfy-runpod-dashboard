@@ -2883,6 +2883,13 @@ enqueue_generation) with THREE differences:
      clip is written at the raised frame rate. It REQUIRES a frame-interpolation
      model queued in the same plan with model_type "frame_interpolation", or
      the build fails with a clear message naming it.
+   VIDEO FIELD PLACEMENT (HARD RULE, 2026-11-27): every video field — frames,
+   fps, width, height, auto_first_frame and the quality stages above — goes
+   INSIDE the enqueue_generation params object, never on the action itself.
+   The queue builds each job from params alone, so a field written on the
+   action is IGNORED. Seen live 2026-11-27 14:59: auto_first_frame was written
+   on the action, the still was never attached, and the paid video job ran as
+   text-to-video with a different woman and no first frame.
 
 3b. **NO PICTURE? CREATE THE OPENING IMAGE FIRST (HARD RULE, user mandate 2026-11-24):**
    when the user asks for a MiniMax H3 video and NO picture is attached and no

@@ -398,6 +398,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("raw-UNET source reclassification (2026-09-26)", "classifying it as diffusion_models", "string"),
     ],
     "backend.agent_loop": [
+        # 2026-11-27 (video first-try fix, seen live 14:59): the model wrote
+        # "auto_first_frame" on the ACTION instead of inside "params"; the job is
+        # built from "params" alone, so it was dropped and the paid video ran as
+        # text-to-video with no still. The handler now normalizes known video
+        # fields from the action into params and warns.
+        ("top-level video field normalization (2026-11-27)", "was written on the ACTION instead of inside 'params'", "string"),
         # 2026-11-25 (agent-decides-use): the agent applies ONLY the reference
         # field its own action names — the app no longer pre-seeds img2img.
         ("reference-image is action-only (2026-11-25)", "reference_image", "string"),
@@ -1719,6 +1725,9 @@ def main() -> int:
         # optional detail-pass / interpolation params are documented.
         ("dist/assistant_knowledge.md", "Wan VACE (filenames containing \"vace\")"),
         ("dist/assistant_knowledge.md", "VIDEO QUALITY STAGES (optional job params, 2026-11-27)"),
+        # 2026-11-27 (video first-try fix): the field-placement rule is stated in
+        # the knowledge mirror so the agent writes video fields inside params.
+        ("dist/assistant_knowledge.md", "INSIDE the enqueue_generation params object, never on the action itself."),
         ("dist/assistant_knowledge.md", "PROMPT STRUCTURE — SIX SECTIONS (HARD RULE, user decision 2026-11-24)"),
         ("dist/assistant_knowledge.md", "Never write \"N/A\" here."),
         # 2026-11-24 (image-to-video from a generated image): the Animate button

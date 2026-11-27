@@ -1467,6 +1467,27 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # fixed 2026-10-02.)
         models = [dict(m) for m in (action.get("models") or [])]
         params = dict(action.get("params") or {})
+        # TOP-LEVEL VIDEO FIELDS (fix 2026-11-27, seen live 14:59): the model
+        # sometimes writes the video fields on the ACTION instead of inside
+        # "params" (seen live: "auto_first_frame": true at the top level). The
+        # job is built from "params" alone, so the field was silently dropped and
+        # a paid video job ran as TEXT-TO-VIDEO with no still - the clip did not
+        # start on the generated image. Normalize every known video field into
+        # "params" when it is missing there, and say so loudly, so a misplaced
+        # field can never be silent again.
+        _moved_fields: list[str] = []
+        for _k in ("prompt", "negative_prompt", "auto_first_frame", "frames", "fps",
+                   "width", "height", "scene_group", "scene_index",
+                   "hold_identity", "refine", "interpolate"):
+            if params.get(_k) in (None, "") and action.get(_k) not in (None, ""):
+                params[_k] = action.get(_k)
+                _moved_fields.append(_k)
+        if _moved_fields:
+            logger.warning(
+                "[AgentLoop] enqueue_generation: %s was written on the ACTION instead of inside 'params' — "
+                "moved into the job so it is not ignored (the job is built from 'params' only).",
+                ", ".join(_moved_fields),
+            )
         # SETTINGS FILL (user decision 2026-11-27, seen live 2026-11-26 22:24):
         # the model sometimes writes full settings for the FIRST job of a batch
         # and only a prompt for the later jobs. Fill any MISSING setting from the
