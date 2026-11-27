@@ -3282,7 +3282,7 @@ add_model (real URLs) → build_workflow → launch_pod → enqueue_generation.
   Use the legacy `generate` action ONLY when there is genuinely no queue: `generate` BLOCKS the
   whole run until the image is saved (minutes), which stalls the plan. build_workflow only BUILDS
   the graph; it does NOT generate. A plan that stops at build_workflow produces NO image.
-- Put the per-LoRA strengths in the FINAL enqueue_generation step's params under the key
+- Put the per-LoRA strengths in EVERY enqueue_generation step's params under the key
   "lora_strengths" (an object mapping each LoRA filename to its numeric strength) — a strength
   written ONLY into build_workflow.params is DROPPED (the LoRAs then run at the shared default).
   Keep steps/cfg in build_workflow.params too so the graph is built with them.
@@ -3326,7 +3326,7 @@ AGENT PLAN EXECUTION (how the app runs your plan):
 - EVERY ENQUEUE JOB CARRIES ITS OWN COMPLETE SETTINGS (HARD RULE, user mandate 2026-10-02): the
   queue worker rebuilds each job's graph from THAT JOB's own params ALONE. The build_workflow
   step's settings are only for the pre-built graph and NEVER reach the queued jobs. So the
-  enqueue_generation params MUST repeat "prompt", "negative_prompt", AND every numeric setting
+  enqueue_generation params MUST repeat "prompt", "negative_prompt", "lora_strengths", AND every numeric setting
   you chose — "steps", "cfg", "sampler", "scheduler" (and "seed" if you set one; plus
   "width"/"height" if you set a canvas size). In a plan with several jobs this applies to EVERY
   job, not only the first. When a job's params do not carry steps or cfg, the app silently runs
@@ -3334,7 +3334,7 @@ AGENT PLAN EXECUTION (how the app runs your plan):
   and the plan card shows that image as model defaults; a job whose params omit the prompt renders
   an empty prompt with no subject. set_prompt / build_workflow alone are NOT enough. BEFORE you
   emit the block, read the whole plan again and check EVERY enqueue_generation step on its own —
-  each one must carry its own prompt, negative_prompt, steps, cfg, sampler, and scheduler inside
+  each one must carry its own prompt, negative_prompt, lora_strengths, steps, cfg, sampler, and scheduler inside
   its own params (plus seed and width/height when you set them). One job missing them ruins that
   one image while the others look right. When a job's params carry no steps/cfg/sampler/scheduler,
   the plan card shows "(model defaults)" in its Settings field and that image runs on the generic
@@ -3342,7 +3342,7 @@ AGENT PLAN EXECUTION (how the app runs your plan):
   LATER job's params by copying the FIRST job's params object and changing ONLY the prompt,
   negative_prompt and seed — never retype the settings from memory and never emit a later job whose
   params carry only a prompt. ORDERING PREREQUISITE (HARD RULE): you may not emit the plan until
-  EVERY enqueue_generation step already contains its full settings — prompt, negative_prompt,
+  EVERY enqueue_generation step already contains its full settings — prompt, negative_prompt, lora_strengths,
   steps, cfg, sampler, scheduler (plus seed and width/height when set) — written one step at a time.
 - THE ENQUEUE JOB MUST CARRY ITS OWN MODELS (HARD RULE): the enqueue_generation ACTION must
   carry a TOP-LEVEL "models" list — a SIBLING of "params" and "intent", NOT inside "params".

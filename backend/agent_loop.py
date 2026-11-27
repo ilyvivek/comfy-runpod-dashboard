@@ -1493,6 +1493,17 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                     params[_k] = _server_batch_settings.get(_k, _DEF_IMG[_k])
             if params.get("seed") is None and _server_batch_settings.get("seed") is not None:
                 params["seed"] = _server_batch_settings["seed"]
+            # PER-LORA STRENGTHS FILL (fix 2026-11-27, seen live 13:50): the AI
+            # wrote lora_strengths on ONE job only, so the later jobs rebuilt
+            # their graphs with NO strengths and every LoRA ran at the shared
+            # 0.8 default (areola 0.8 instead of -10 = big areolas, saggy 0.8 =
+            # saggy implants). Inherit the batch's lora_strengths from the plan's
+            # own build_workflow settings so a job that omits them still renders
+            # on the intended strengths.
+            if not params.get("lora_strengths"):
+                _fill_ls = _server_batch_settings.get("lora_strengths")
+                if isinstance(_fill_ls, dict) and _fill_ls:
+                    params["lora_strengths"] = dict(_fill_ls)
         intent = str(action.get("intent") or "").strip()
         if intent:
             params["intent"] = intent
@@ -1658,7 +1669,8 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         scheduler = str(params.get("scheduler") or _form.get("scheduler") or _DEF_IMG["scheduler"])
         seed = int(params.get("seed") or _form.get("seed") or 0)
         # Record the batch's settings so a later settings-less enqueue job inherits them.
-        _server_batch_settings = {"steps": steps, "cfg": cfg, "sampler": sampler, "scheduler": scheduler, "seed": seed}
+        _batch_lora_strengths = params.get("lora_strengths")
+        _server_batch_settings = {"steps": steps, "cfg": cfg, "sampler": sampler, "scheduler": scheduler, "seed": seed, "lora_strengths": dict(_batch_lora_strengths) if isinstance(_batch_lora_strengths, dict) else {}}
         denoise = float(params.get("denoise") or 1.0)
         graph = build_workflow_from_models(
             models=models,
