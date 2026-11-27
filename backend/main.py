@@ -2144,11 +2144,21 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
         logger.error("[Server] Node-schema adaptation failed (%s) — submitting the graph as built.", _adapt_exc)
 
     # WORKFLOW↔MODEL-SET PRE-FLIGHT (fix 2026-08-31, seen live 2026-08-30
-    # GRAPH PRE-FLIGHT — NODE CLASSES (Layer 2, 2026-11-27): a built, library or
-    # agent-supplied graph can use a custom node this pod's ComfyUI does not have.
-    # Ask the pod's /object_info (cached per pod) and fail with a clear message
-    # naming the missing node and its pack BEFORE the job spends time. Tolerant:
-    # a failed probe never blocks a generation.
+    # GRAPH PRE-FLIGHT — VIDEO GRAPHS ONLY (user decision 2026-11-27): the
+    # pre-flight protects the graph-as-data VIDEO route. It is deliberately a
+    # NO-OP for a non-video graph, so IMAGE generation behaves exactly as it did
+    # before this feature — no new check, no new fetch, no new failure, for
+    # images. Video is detected from the graph's node classes or the job's
+    # frames param.
+    _PF_VIDEO_CLASSES = {
+        "MiniMaxH3ImageToVideo", "MiniMaxH3ReferenceToVideo", "MiniMaxH3ImageConditioning",
+        "MiniMaxH3Director", "WanImageToVideo", "Wan22ImageToVideoLatent", "WanVaceToVideo",
+        "WanAnimateToVideo", "WanAnimate2ToVideo", "WanFirstLastFrameToVideo",
+    }
+    _pf_classes = {str(_n.get("class_type") or "") for _n in workflow.values() if isinstance(_n, dict)}
+    _pf_is_video = bool(_pf_classes & _PF_VIDEO_CLASSES) or bool(_p.get("frames"))
+    if not _pf_is_video:
+        logger.info("[Server] GRAPH PRE-FLIGHT skipped: this is not a video graph (image generation is unchanged).")
     try:
         from backend.graph_validate import (
             graph_class_types as _gct,
@@ -2164,14 +2174,12 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
         # in the log). Build a short-lived client from the pod URL when needed.
         _pf_client = _active_client
         _pf_own_client = False
-        if _pf_client is None:
-            _pf_base = getattr(_rpm.state, "proxy_base_url", "") or ""
-            if not _pf_base:
-                raise RuntimeError("no pod URL available for the graph pre-flight")
+        _pf_base = getattr(_rpm.state, "proxy_base_url", "") or ""
+        if _pf_is_video and _pf_client is None and _pf_base:
             _pf_client = ComfyClient(_pf_base)
             _pf_own_client = True
         try:
-            _pod_info = await _pf_client.object_info()
+            _pod_info = (await _pf_client.object_info()) if (_pf_is_video and _pf_client is not None) else {}
         finally:
             if _pf_own_client:
                 await _pf_client.close()
@@ -2187,7 +2195,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                     ". Install the pack with add_custom_node (then relaunch the pod) or choose a graph whose nodes the pod already has."
                 ),
             )
-        for _lora_warning in _lora_base_warnings(workflow, (_load_lib().get("models") or {})):
+        for _lora_warning in (_lora_base_warnings(workflow, (_load_lib().get("models") or {})) if _pf_is_video else []):
             logger.warning("[Server] GRAPH PRE-FLIGHT: %s", _lora_warning)
         if _pod_info:
             logger.info("[Server] GRAPH PRE-FLIGHT passed: %d node class(es) checked, all present on the pod.", len(_classes))
@@ -6572,17 +6580,6 @@ _LOADER_FIELD_TYPE = {
     "vae_name": "vae",
     "lora_name": "loras",
     "lora": "loras",
-    # EXTRA LOADER FIELDS (2026-11-27, graph-as-data): a supplied graph may use a
-    # second text encoder (DualCLIPLoader) or a ControlNet. Include them so the
-    # pre-submission model check covers every loader a custom graph can carry.
-    # "model_name" is deliberately NOT here: it belongs to BOTH UpscaleModelLoader
-    # (models/upscale_models) and FrameInterpolationModelLoader
-    # (models/frame_interpolation), so a field-only map would look in the wrong
-    # folder and false-fail a valid job. backend/graph_validate.py resolves that
-    # field per NODE CLASS instead.
-    "clip_name1": "text_encoders",
-    "clip_name2": "text_encoders",
-    "control_net_name": "controlnet",
 }
 
 

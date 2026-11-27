@@ -629,7 +629,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("inline graph field doc (2026-11-27)", "INLINE GRAPH FIELD (2026-11-27)", "string"),
         # 2026-11-27 (seen live 16:14): the Tier-0 carve-out allowing a stored
         # video GRAPH to be reused (the recipe rule is about prompts/scenes).
-        ("stored video graph reuse rule (2026-11-27)", "REUSING A STORED VIDEO GRAPH IS ALLOWED (2026-11-27)", "string"),
+        ("stored video graph reuse rule (2026-11-27)", "REUSING A STORED VIDEO GRAPH IS ALLOWED — VIDEO JOBS ONLY", "string"),
         # 2026-11-25 (report "Not using selected endpoint"): the model+endpoint
         # selection is now persisted to the ONE data store and restored at
         # startup, so the first message no longer races the frontend's restore.
@@ -1772,7 +1772,7 @@ def main() -> int:
         ("dist/assistant_knowledge.md", "Video generation — the graph-as-data route (2026-11-27)"),
         # 2026-11-27 (seen live 16:14): reusing a stored video GRAPH is allowed;
         # the "never copy a recipe" rule is about prompts/scenes/seeds only.
-        ("dist/assistant_knowledge.md", "REUSING A STORED VIDEO GRAPH IS ALLOWED (2026-11-27)"),
+        ("dist/assistant_knowledge.md", "REUSING A STORED VIDEO GRAPH IS ALLOWED (2026-11-27, VIDEO JOBS ONLY)"),
         ("dist/assistant_guidelines.md", "the user's saved video preferences (length or duration,"),
         ("dist/open_questions.json", "Video motion & camera"),
         ("dist/assistant_knowledge.md", "PROMPT STRUCTURE — SIX SECTIONS (HARD RULE, user decision 2026-11-24)"),

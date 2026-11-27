@@ -984,11 +984,16 @@ bridge):
   the app actually applies them)
 - `set_lora_trigger` — set LoRA trigger words
 - `set_lora_strength` — set LoRA strength
-- `set_workflow` — FORBIDDEN (user mandate 2026-08-31). You NEVER select a
-  stored workflow. Stored workflows are READ-ONLY reference material. You
-  ALWAYS build a fresh workflow from the models you selected (build_workflow).
-  You NEVER run a stored graph. NOTE (2026-09-21): the snapshot does not list
-  stored workflows — you do not need them, you always build fresh.
+- `set_workflow` — FORBIDDEN for IMAGE generation (user mandate 2026-08-31): you
+  NEVER select a stored workflow for an IMAGE; you ALWAYS build a fresh image
+  workflow from the models you selected (build_workflow). VIDEO GRAPH EXCEPTION
+  (user decision 2026-11-27): for a VIDEO job ONLY, you MAY reuse a stored video
+  GRAPH by naming its workflow id in the enqueue job's "workflow" field, or by
+  supplying the graph itself. This is the only way to run a video architecture
+  the app's builder cannot produce (reference-to-video, Director,
+  cache/attention-optimized graphs, any custom-node pack). It NEVER applies to an
+  image — image generation always builds fresh, exactly as before.
+  NOTE (2026-09-21): the snapshot does not list stored workflows.
 - `collect_feedback` — open the structured rating form for an image
 
 **Model actions** (queue models for the pod; NOT guarded — they only queue,
@@ -1002,8 +1007,10 @@ no money):
   LoRA, VAE). NO LIMIT (user mandate 2026-09-21): you may queue ANY number of
   models/LoRAs for one image — the building-blocks list is truncated for
   brevity only, never a usage cap.
-- `use_recipe` — FORBIDDEN (user decision 2026-09-24). You ALWAYS design and
-  build a fresh image from the BUILDING BLOCKS. Never emit use_recipe.
+- `use_recipe` — FORBIDDEN for IMAGE generation (user decision 2026-09-24). You
+  ALWAYS design and build a fresh IMAGE from the BUILDING BLOCKS. Never emit
+  use_recipe for an image. (The VIDEO GRAPH EXCEPTION under set_workflow above
+  applies to video jobs only.)
 - `clear_models` — remove all model rows
 
 **Pod actions** (run automatically — no approval):
@@ -1041,7 +1048,8 @@ no money):
   workflow you built.
 - `build_workflow` — MANDATORY: build a FRESH workflow from the EXACT queued
   model files and make it the active generation source. You ALWAYS do this for
-  a generation — never select a stored workflow (set_workflow is FORBIDDEN).
+  a generation — never select a stored workflow for an IMAGE (set_workflow is
+  FORBIDDEN for images; the VIDEO-only exception is under set_workflow above).
   The graph's loader inputs are literally the queued filenames, so ComfyUI can
   NEVER reject it with "value not in list" (see the WORKFLOW SELECTION POLICY
   below). The backend picks the right loader per type (CheckpointLoaderSimple
@@ -2100,8 +2108,9 @@ workflow `tmp471k_f21`, which needed a DIFFERENT diffusion model
   never reject it. The backend picks the right loader per type:
   CheckpointLoaderSimple (checkpoints), UNETLoader (diffusion_models),
   CLIPLoader (text_encoders), VAELoader (vae), LoraLoader chain (loras).
-  Never select a stored workflow (set_workflow is FORBIDDEN) — stored
-  workflows are read-only reference material only.
+  Never select a stored workflow for an IMAGE (set_workflow is FORBIDDEN for
+  images; a VIDEO job may reuse a stored video graph — see the set_workflow
+  exception) — stored workflows are read-only reference material for images.
 - **"Use" (user-side) is the only way a stored graph runs** — the AI always
   builds fresh and never reproduces a stored design (user decision 2026-09-24).
 - **Queue a COMPLETE model set (generic rule).** A checkpoint supplies
@@ -2544,8 +2553,10 @@ recipe's model combination wholesale (you never see recipes anyway).
   library data via the dashboard UI (the Import flow and edit panels). The
   AI's ONLY write path to library data is user-approved `edit_model_notes`
   proposals.
-- **use_recipe is FORBIDDEN** (user decision 2026-09-24): the AI ALWAYS designs
-  and builds a fresh image from the BUILDING BLOCKS. Never emit use_recipe.
+- **use_recipe is FORBIDDEN for images** (user decision 2026-09-24): the AI
+  ALWAYS designs and builds a fresh IMAGE from the BUILDING BLOCKS. Never emit
+  use_recipe for an image. (A VIDEO job may reuse a stored video graph — the
+  VIDEO-only exception under set_workflow above.)
 - **PREFERENCE TIERS (user mandate 2026-09-23):** the guidelines file tags
   every taste rule [ESSENTIAL] or [OCCASIONAL]. [ESSENTIAL] = apply to every
   image (body-shape baseline as PROMPT words, skin texture, explicit NSFW).
@@ -2580,7 +2591,9 @@ recipe's model combination wholesale (you never see recipes anyway).
   the user asks to replicate or riff on a saved image, or when the request is
   about a body type or physique. Fetch favorites_recipes ONLY when the user
   asks to learn from their favorites.
-- **REUSING A STORED VIDEO GRAPH IS ALLOWED (2026-11-27):** the "never copy a
+- **REUSING A STORED VIDEO GRAPH IS ALLOWED (2026-11-27, VIDEO JOBS ONLY):**
+  image generation is completely unchanged — an image ALWAYS builds a fresh
+  workflow and never selects a stored one. For a VIDEO job, the "never copy a
   stored recipe" rule above is about PROMPTS, SCENES, COMPOSITIONS and SEEDS —
   it never forbids reusing a stored WORKFLOW GRAPH. When the app's own video
   builder cannot produce the architecture (reference-to-video, Director,
