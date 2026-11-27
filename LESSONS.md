@@ -27,6 +27,7 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-27** - REPORTS PENDING-VERIFICATION PASS (Verified all seven PENDING reports to FIXED from live log and on-disk evidence, gave two TRACKING verdicts WORKING, and changed no code; real cost $0.029652 / 19 steps / 93.5% cache hit)
 - **2026-11-27** - REPORTS ROUND: BLACKLIST + STALL WINDOW REMOVAL, RETRY BUTTON, GPU LOGGING (Removed the model blacklist feature and the pod-side slow-download stall window (kept URL repair and the GPU blacklist), added a failed-launch Retry button and VRAM/price launch logging, fixed current-generations image deletion, flipped 5 implemented reports, and added a rule that a report's fix is not done until its status flips.)
 - **2026-11-26** - Plan-refresh gate: refuse pod/billing plans built on stale pod/queue state (Gate added in chat + agent-loop assemble (one corrective round, then refusal); trigger relaxed to accept the read anywhere in the turn; real cost $0.131411 / 52 steps / 94.6% cache hit)
 - **2026-11-26** - Open-question edit shape: move the fix from dead code to the live Tier-0 prompt (The AI emitted 26 open-question removals as find/replace, so every card was malformed and nothing saved; the shape now lives in the live Tier-0 prompt and the exact model-append tokens are named. Removals applied; fix committed and build-verified (pending user verification).)
@@ -75,6 +76,7 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **A VERIFICATION PASS CANNOT TRUST THE REPORTS FILE TO STAY STILL: the app or another session can rewrite a block and flip a status WHILE you verify, so scope to the blocks present at the FIRST read and never touch a block whose status changed under you (seen live 2026-11-27: a new OPEN report appeared and an OPEN report became PENDING VERIFICATION mid-pass)**
 - **A REPORT'S FIX IS NOT DONE UNTIL ITS STATUS FLIPS - flip to PENDING VERIFICATION in the same task and re-read the file before ending (2026-11-27)**
 - **THE POD-SIDE SLOW-DOWNLOAD WINDOW IS POPUP-ONLY AND PER-MODEL - the 180s boot budget and 5-min zero-byte auto-terminate are separate and stay (section 5a) (2026-11-27)**
 - **A GATE THAT REQUIRES A LIVE-STATE FETCH TO BE THE LAST ACTION FALSE-REJECTS VALID WORK - require the fetch anywhere in the turn (2026-11-27)**
@@ -460,3 +462,9 @@ REAL COST: $0.131411 / 52 steps / 94.6% cache hit (user-supplied).
 
 ## 2026-11-27 - REPORTS ROUND: BLACKLIST + STALL WINDOW REMOVAL, RETRY BUTTON, GPU LOGGING
 
+
+## 2026-11-27 - REPORTS PENDING-VERIFICATION PASS
+
+WHAT WENT WELL: batched the reports-procedure and reports-file read, then ran focused log greps; all seven verdicts came from live log and on-disk evidence with no guesses. WHAT COULD HAVE BEEN OPTIMIZED: the reports file was rewritten by another session during the pass, forcing a re-read to notice it; checking the file LastWriteTime and git status up front would have saved that request. THE MEASURE: 19 steps, 117090 input, 1676544 cache-read, 7594 output, 24860 reasoning, 93.5 percent hit rate, 0.029652 dollars.
+
+REAL COST: $0.029652 / 19 steps / 93.5% cache hit (user-supplied).
