@@ -503,6 +503,24 @@ def search_node_pack(node_name: str) -> str:
     node_name = str(node_name or "").strip()
     if not node_name:
         return "No node name was provided to search for."
+    # CORE NODES (fix 2026-11-27, seen live 16:14): a class that ships WITH
+    # ComfyUI needs no custom-node pack — say so instead of "no pack found"
+    # (the agent correctly noticed FrameInterpolate/VHS_ were reported missing).
+    if node_name in BUILTIN_CLASS_TYPES:
+        return (
+            f"'{node_name}' is a BUILT-IN ComfyUI node — it needs no custom-node pack. "
+            "If a pod lacks it, that pod's ComfyUI is too old and must be updated."
+        )
+    # LOCAL VERIFIED PACKS (fix 2026-11-27): resolve through the same local
+    # class->URL map the pre-flight uses, so a known pack (VHS_* ->
+    # ComfyUI-VideoHelperSuite) is named even when the Manager registry's
+    # title/pattern match misses it.
+    try:
+        _local_url = _match_class([], node_name)
+    except Exception:
+        _local_url = ""
+    if _local_url:
+        return f"'{node_name}' is provided by the pack at {_local_url} (resolved from the app's local verified mapping)."
     try:
         import httpx
         resp = httpx.get(MANAGER_REGISTRY_URL, timeout=20.0)

@@ -627,6 +627,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-11-27 (graph-as-data, Layer 1): the inline graph field + the new
         # video fetchers are documented in the live Tier-0 prompt.
         ("inline graph field doc (2026-11-27)", "INLINE GRAPH FIELD (2026-11-27)", "string"),
+        # 2026-11-27 (seen live 16:14): the Tier-0 carve-out allowing a stored
+        # video GRAPH to be reused (the recipe rule is about prompts/scenes).
+        ("stored video graph reuse rule (2026-11-27)", "REUSING A STORED VIDEO GRAPH IS ALLOWED (2026-11-27)", "string"),
         # 2026-11-25 (report "Not using selected endpoint"): the model+endpoint
         # selection is now persisted to the ONE data store and restored at
         # startup, so the first message no longer races the frontend's restore.
@@ -1182,12 +1185,21 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("graph pre-flight module (2026-11-27)", "missing_node_classes", "name"),
         ("graph pre-flight LoRA check (2026-11-27)", "lora_base_mismatches", "name"),
     ],
+    "backend.custom_node_registry": [
+        # 2026-11-27 (seen live 16:14): the registry must answer for a core node
+        # ("built-in, needs no pack") and for a locally verified pack (VHS_*),
+        # instead of reporting "no pack found" for both.
+        ("registry core-node answer (2026-11-27)", "is a BUILT-IN ComfyUI node", "string"),
+    ],
     "backend.context_fetchers": [
         # 2026-11-27 (video memory + reuse): three video fetchers.
         ("video fetchers (2026-11-27)", "video_workflows", "string"),
         ("video LoRA fetcher (2026-11-27)", "video_loras", "string"),
         # 2026-11-27 (video memory): the per-family defaults fetcher.
         ("video settings fetcher (2026-11-27)", "VIDEO SETTINGS", "string"),
+        # 2026-11-27 (seen live 16:14): the fetcher must NOT print a step count
+        # that contradicts the family's own generation knowledge.
+        ("video settings no step count (2026-11-27)", "the STEP COUNT is NOT here", "string"),
         # 2026-10-02 (Mods_to_make.md line 25): the opt-in thinking_history fetcher.
         ("thinking_history fetcher (2026-10-02)", "thinking_history", "string"),
         # 2026-10-02 (Mods_to_make.md lines 3/5): re-fetch app/pod state if
@@ -1758,6 +1770,9 @@ def main() -> int:
         # in the knowledge mirror, the new guidelines sections, and the video
         # open-questions sections.
         ("dist/assistant_knowledge.md", "Video generation — the graph-as-data route (2026-11-27)"),
+        # 2026-11-27 (seen live 16:14): reusing a stored video GRAPH is allowed;
+        # the "never copy a recipe" rule is about prompts/scenes/seeds only.
+        ("dist/assistant_knowledge.md", "REUSING A STORED VIDEO GRAPH IS ALLOWED (2026-11-27)"),
         ("dist/assistant_guidelines.md", "the user's saved video preferences (length or duration,"),
         ("dist/open_questions.json", "Video motion & camera"),
         ("dist/assistant_knowledge.md", "PROMPT STRUCTURE — SIX SECTIONS (HARD RULE, user decision 2026-11-24)"),

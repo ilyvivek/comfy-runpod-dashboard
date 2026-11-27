@@ -1031,14 +1031,16 @@ async def _f_video_settings(query: str, seen: set[str]) -> FetcherResult:
             continue
         items.append((fam, [
             f"  {fam}: canvas {defaults.get('width')}x{defaults.get('height')} @ {defaults.get('fps')} fps, "
-            f"default steps {defaults.get('step')}, text-encoder type '{defaults.get('clip_type') or '(model default)'}'"
+            f"text-encoder type '{defaults.get('clip_type') or '(model default)'}'"
+            + (f", default sampler {defaults.get('sampler')}/{defaults.get('scheduler')}" if defaults.get("sampler") else "")
         ]))
     if not items:
         return (f"(no video family matched '{query}' — 0)", 0, [])
     header = (
-        "VIDEO SETTINGS — per-family defaults (canvas / fps / steps / encoder type). "
-        "The user's SAVED video preferences live in the guidelines 'Video parameters' section "
-        "(fetch guidelines_section 'Video parameters'); video taste is in 'Video generation'."
+        "VIDEO SETTINGS — per-family canvas, fps, encoder type and default sampler (the STEP COUNT is "
+        "NOT here: it comes from the family's own generation knowledge and your judgement — never assume a "
+        "number from this list). The user's SAVED video preferences live in the guidelines 'Video parameters' "
+        "section (fetch guidelines_section 'Video parameters'); video taste is in 'Video generation'."
     )
     return _render_items(header, items, seen)
 
@@ -1526,7 +1528,7 @@ CATALOG_LINES: list[str] = [
     "body_type_get — one body type's full definition by id/name [repeat: yes — new body type]",
     "characters_and_body_types — both lists in one fetch [repeat: no — complete set]",
     "reference_images — the user's stored reference pictures (filenames only) [repeat: no — complete set]",
-    "video_settings — per-family video defaults (canvas/fps/steps/encoder) + where the saved video preferences live [repeat: no — complete set]",
+    "video_settings — per-family video canvas/fps/sampler/encoder defaults + where the saved video preferences live [repeat: no — complete set]",
     "video_loras — video LoRAs from the model library filtered by base model, with URL + purpose [repeat: yes — new query]",
     "video_workflows — stored VIDEO graphs/recipes in the library (node classes + LoRAs) so a proven graph can be REUSED [repeat: yes — new query]",
     "web tools — read-only lookups (max 3/turn, via the ```web-tool block): the block key is the "

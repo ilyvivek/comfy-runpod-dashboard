@@ -2157,7 +2157,24 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             lora_base_mismatches as _lora_base_warnings,
         )
         from backend.recipe_library import load_library as _load_lib
-        _pod_info = await _active_client.object_info()
+        from backend.runpod_manager import runpod_manager as _rpm
+        # CLIENT FALLBACK (fix 2026-11-27, seen live 16:19): _active_client is
+        # None until the generation task starts, so the pre-flight silently never
+        # ran ("AttributeError: 'NoneType' object has no attribute 'object_info'"
+        # in the log). Build a short-lived client from the pod URL when needed.
+        _pf_client = _active_client
+        _pf_own_client = False
+        if _pf_client is None:
+            _pf_base = getattr(_rpm.state, "proxy_base_url", "") or ""
+            if not _pf_base:
+                raise RuntimeError("no pod URL available for the graph pre-flight")
+            _pf_client = ComfyClient(_pf_base)
+            _pf_own_client = True
+        try:
+            _pod_info = await _pf_client.object_info()
+        finally:
+            if _pf_own_client:
+                await _pf_client.close()
         _classes = _gct(workflow)
         _missing_classes = _missing_nodes(workflow, _pod_info)
         if _missing_classes:

@@ -2580,6 +2580,15 @@ recipe's model combination wholesale (you never see recipes anyway).
   the user asks to replicate or riff on a saved image, or when the request is
   about a body type or physique. Fetch favorites_recipes ONLY when the user
   asks to learn from their favorites.
+- **REUSING A STORED VIDEO GRAPH IS ALLOWED (2026-11-27):** the "never copy a
+  stored recipe" rule above is about PROMPTS, SCENES, COMPOSITIONS and SEEDS —
+  it never forbids reusing a stored WORKFLOW GRAPH. When the app's own video
+  builder cannot produce the architecture (reference-to-video, Director,
+  cache/attention-optimized graphs, or any custom-node pack), REUSE a stored
+  video graph: fetch video_workflows, choose the graph, and run it by naming its
+  workflow id in the enqueue job (or by supplying the graph itself). You still
+  design the PROMPT and the settings fresh for the current request — you are
+  reusing the PIPELINE, never the content.
 - **LEARN FROM FAVORITES (direct action, user mandate 2026-09-30):** when the
   user asks to learn from their favorites, fetch favorites_recipes. It returns
   the model stack, strengths and settings of their starred images (never the
