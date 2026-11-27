@@ -1097,9 +1097,6 @@ async def _f_video_workflows(query: str, seen: set[str]) -> FetcherResult:
     for recipe_id, recipe in recipes.items():
         if not isinstance(recipe, dict):
             continue
-        name = str(recipe.get("name") or "")
-        if q and q not in f"{recipe_id} {name}".lower():
-            continue
         workflow_id = str(recipe.get("workflow_id") or "")
         workflow = workflows.get(workflow_id) or {}
         graph = workflow.get("graph") or {}
@@ -1111,8 +1108,30 @@ async def _f_video_workflows(query: str, seen: set[str]) -> FetcherResult:
             for n in graph.values()
             if isinstance(n, dict) and str(n.get("class_type")) == "LoraLoader"
         } - {""})
+        # QUERY MATCHES THE GRAPH CONTENT TOO (fix 2026-11-27, seen live 16:04):
+        # a name-only match returned 0 for the query "minimax h3" although the
+        # stored video graphs ARE H3 graphs — their recipe names are opaque. Match
+        # the query against the recipe id/name, the workflow name, the recipe's
+        # model list, the graph's node classes, and the model/LoRA filenames
+        # inside the graph, so a family name finds its graphs.
+        try:
+            from backend.graph_validate import graph_model_files as _graph_model_files
+            _model_files = [f for files in _graph_model_files(graph).values() for f in files]
+        except Exception:
+            _model_files = []
+        _haystack = " ".join([
+            str(recipe_id),
+            str(recipe.get("name") or ""),
+            str(workflow.get("name") or ""),
+            " ".join(str(m.get("filename") or "") for m in (recipe.get("models") or []) if isinstance(m, dict)),
+            " ".join(sorted(classes)),
+            " ".join(loras),
+            " ".join(_model_files),
+        ]).lower()
+        if q and q not in _haystack:
+            continue
         items.append((str(recipe_id), [
-            f"  {recipe_id} — '{name or recipe_id}' (workflow {workflow_id or '(none)'}, {len(graph)} node(s)); "
+            f"  {recipe_id} — '{str(recipe.get('name') or recipe_id)}' (workflow {workflow_id or '(none)'}, {len(graph)} node(s)); "
             f"nodes: {', '.join(sorted(classes))[:220]}; LoRAs: {', '.join(loras)[:200] or '(none)'}"
         ]))
     if not items:
