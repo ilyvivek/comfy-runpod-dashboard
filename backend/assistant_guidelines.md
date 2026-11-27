@@ -665,6 +665,7 @@ Guidelines:
 
 - [ESSENTIAL] Every image is explicit NSFW (explicit sexual content / full nudity) — the app's core mandate, never downgraded. (standing rule)
 - Entangled multi-figure poses risk unnatural body twists (one figure's hips appearing rotated relative to the torso) — disambiguate each body's orientation in the prompt and keep an anti-distortion term for multi-person scenes. (method note, applies whenever multi-figure is used)
+- [ESSENTIAL] DEFAULT BREAST SHAPE - PIERCED, SAGGED AND SMALL-AREOLA (user mandate): the default breast shape is a FOUR-PART PACKAGE and every image with a visible chest queues ALL FOUR levers together - Pierced_nipples_-_Krea2_epoch_15 at 0.7, saggy-krea-turbo at about 0.25, areola_size_krea2_loraholic at -10, and breast_size_v2_krea2_loraholic at a combined size of about 2.0-3.0. Name the pierced nipples in the prompt and write a soft, jiggly, pendulous gravity hang; the areola lever at -10 is an integral part of the shape, never dropped. Only a scene that genuinely hides the chest may skip the package. (evidence: 8/10 - user-stated standing preference)
 
 ## Experimentation strategy
 
