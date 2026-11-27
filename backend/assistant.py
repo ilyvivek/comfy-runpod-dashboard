@@ -3320,8 +3320,12 @@ AGENT PLAN EXECUTION (how the app runs your plan):
   its own params (plus seed and width/height when you set them). One job missing them ruins that
   one image while the others look right. When a job's params carry no steps/cfg/sampler/scheduler,
   the plan card shows "(model defaults)" in its Settings field and that image runs on the generic
-  fallback — a MISSING setting is never acceptable, so re-read each enqueue_generation step and ADD
-  any missing numeric setting before you emit the plan.
+  fallback — a MISSING setting is never acceptable. COPY, NEVER RETYPE (HARD RULE): build every
+  LATER job's params by copying the FIRST job's params object and changing ONLY the prompt,
+  negative_prompt and seed — never retype the settings from memory and never emit a later job whose
+  params carry only a prompt. ORDERING PREREQUISITE (HARD RULE): you may not emit the plan until
+  EVERY enqueue_generation step already contains its full settings — prompt, negative_prompt,
+  steps, cfg, sampler, scheduler (plus seed and width/height when set) — written one step at a time.
 - THE ENQUEUE JOB MUST CARRY ITS OWN MODELS (HARD RULE): the enqueue_generation ACTION must
   carry a TOP-LEVEL "models" list — a SIBLING of "params" and "intent", NOT inside "params".
   Each entry is a model object with "filename", "type" (the exact ComfyUI folder), and "url".

@@ -4067,8 +4067,8 @@ async function generate() {
             prompt: $("prompt-input").value.trim(),
             negative_prompt: $("negative-input").value.trim(),
             seed: parseInt($("seed-input").value, 10) || 0,
-            steps: parseInt($("steps-input").value, 10) || 25,
-            cfg: parseFloat($("cfg-input").value) || 7,
+            steps: parseInt($("steps-input").value, 10) || 12,
+            cfg: parseFloat($("cfg-input").value) || 1,
             lora_trigger: $("trigger-input").value.trim() || undefined,
             lora_strength: parseFloat($("lora-strength-input").value) || 0.8,
             // AI-set settings carried through to the fresh-workflow builder
@@ -4128,8 +4128,8 @@ async function queueBatchPrompts() {
                 prompt,
                 negative_prompt: $("negative-input").value.trim(),
                 seed: parseInt($("seed-input").value, 10) || 0,
-                steps: parseInt($("steps-input").value, 10) || 25,
-                cfg: parseFloat($("cfg-input").value) || 7,
+                steps: parseInt($("steps-input").value, 10) || 12,
+                cfg: parseFloat($("cfg-input").value) || 1,
                 lora_strength: parseFloat($("lora-strength-input").value) || 0.8,
                 sampler: state.sampler || undefined,
                 scheduler: state.scheduler || undefined,
@@ -11095,10 +11095,10 @@ async function init() {
                     combos.push({
                         checkpoint: ckpt,
                         lora: lora || null,
-                        steps: 28,
-                        cfg: 7.0,
-                        sampler: "dpmpp_2m",
-                        scheduler: "karras",
+                        steps: 12,
+                        cfg: 1.0,
+                        sampler: "euler",
+                        scheduler: "simple",
                     });
                 }
                 if (!combos.length) return "Browse finished: no checkpoint found to build combinations from.";

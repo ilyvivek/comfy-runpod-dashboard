@@ -1911,7 +1911,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
         # the queued models + the submitted params. This also makes the manual
         # Generate button work after the AI queues models.
         if not req.workflow:
-            from backend.recipe_library import build_workflow_from_models
+            from backend.recipe_library import build_workflow_from_models, DEFAULT_IMAGE_SETTINGS as _DEF_IMG
             _p = dict(req.params or {})
             # REFERENCE IMAGE (user request 2026-10-02): upload the attached
             # picture to the pod's ComfyUI input folder so the fresh-workflow
@@ -2092,10 +2092,10 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 models=queued,
                 prompt=str(_p.get("prompt") or ""),
                 negative_prompt=str(_p.get("negative_prompt") or ""),
-                steps=int(_p.get("steps") or 28),
-                cfg=float(_p.get("cfg") or 7.0),
-                sampler=str(_p.get("sampler") or "dpmpp_2m"),
-                scheduler=str(_p.get("scheduler") or "karras"),
+                steps=int(_p.get("steps") or _DEF_IMG["steps"]),
+                cfg=float(_p.get("cfg") or _DEF_IMG["cfg"]),
+                sampler=str(_p.get("sampler") or _DEF_IMG["sampler"]),
+                scheduler=str(_p.get("scheduler") or _DEF_IMG["scheduler"]),
                 # RESOLUTION ALWAYS FOLLOWS THE MODEL (user mandate 2026-09-20):
                 # 0 = let build_workflow_from_models use the SELECTED model's max
                 # at 16:9 (Krea-2 -> 2K 2048x1152 since 2026-09-20).

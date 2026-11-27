@@ -879,7 +879,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
     # launch_pod runs before use_recipe/set_workflow in the same call. That
     # error propagated as "Object of type function is not JSON serializable"
     # and killed the agent run.
-    global _server_selected_recipe, _server_workflow_id, _server_disk_gb_value
+    global _server_selected_recipe, _server_workflow_id, _server_disk_gb_value, _server_batch_settings
     # BUG-#5c (live-confirmed 2026-09-02): _server_disk_gb_value is set by the
     # set_disk action handler below; without this global declaration Python
     # treats any read as a local uninitialized variable, raising
@@ -1479,6 +1479,19 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # fixed 2026-10-02.)
         models = [dict(m) for m in (action.get("models") or [])]
         params = dict(action.get("params") or {})
+        # SETTINGS FILL (user decision 2026-11-27, seen live 2026-11-26 22:24):
+        # the model sometimes writes full settings for the FIRST job of a batch
+        # and only a prompt for the later jobs. Fill any MISSING setting from the
+        # plan's own build_workflow settings first, then from the app default, so
+        # a settings-less job never falls to the old Flux-era 28/7.0/dpmpp_2m/
+        # karras. Skipped for recipe jobs (the recipe's stored graph owns them).
+        if not action.get("recipe_id"):
+            from backend.recipe_library import DEFAULT_IMAGE_SETTINGS as _DEF_IMG
+            for _k in ("steps", "cfg", "sampler", "scheduler"):
+                if params.get(_k) in (None, ""):
+                    params[_k] = _server_batch_settings.get(_k, _DEF_IMG[_k])
+            if params.get("seed") is None and _server_batch_settings.get("seed") is not None:
+                params["seed"] = _server_batch_settings["seed"]
         intent = str(action.get("intent") or "").strip()
         if intent:
             params["intent"] = intent
@@ -1612,13 +1625,14 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
 
     if action_type == "build_workflow":
         global _server_workflow_id
+
         # WORKFLOW↔MODEL-SET GUARANTEE (fix 2026-08-31, seen live 2026-08-30
         # 23:54:31): build a FRESH graph from the EXACT queued model files so
         # ComfyUI can never reject it with value_not_in_list. The graph's
         # loader inputs are literally the queued filenames, and the bootstrap
         # downloads exactly what is queued. Saves it to the library and makes
         # it the ACTIVE workflow for the next generate.
-        from backend.recipe_library import build_workflow_from_models, save_ai_workflow
+        from backend.recipe_library import build_workflow_from_models, save_ai_workflow, DEFAULT_IMAGE_SETTINGS as _DEF_IMG
         from backend.runpod_manager import runpod_manager
         models = [dict(m) for m in (runpod_manager.state.queued_models or [])]
         if not models:
@@ -1637,11 +1651,13 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # CURRENT FORM STATE first, and only then to turbo-appropriate
         # defaults (12 steps, cfg 1, euler/normal) — never the Flux-era 28/7.
         _form = _server_form_state or {}
-        steps = int(params.get("steps") or _form.get("steps") or 12)
-        cfg = float(params.get("cfg") or _form.get("cfg") or 1.0)
-        sampler = str(params.get("sampler") or _form.get("sampler") or "euler")
-        scheduler = str(params.get("scheduler") or _form.get("scheduler") or "normal")
+        steps = int(params.get("steps") or _form.get("steps") or _DEF_IMG["steps"])
+        cfg = float(params.get("cfg") or _form.get("cfg") or _DEF_IMG["cfg"])
+        sampler = str(params.get("sampler") or _form.get("sampler") or _DEF_IMG["sampler"])
+        scheduler = str(params.get("scheduler") or _form.get("scheduler") or _DEF_IMG["scheduler"])
         seed = int(params.get("seed") or _form.get("seed") or 0)
+        # Record the batch's settings so a later settings-less enqueue job inherits them.
+        _server_batch_settings = {"steps": steps, "cfg": cfg, "sampler": sampler, "scheduler": scheduler, "seed": seed}
         denoise = float(params.get("denoise") or 1.0)
         graph = build_workflow_from_models(
             models=models,
@@ -2030,6 +2046,12 @@ _active_run_id: str = ""
 # graph — previously every generation reused the workflow's baked-in
 # baseline (the 4 identical experiment images).
 _server_form_state: dict[str, Any] = {}
+# BATCH SETTINGS (user decision 2026-11-27): the settings the plan's OWN
+# build_workflow step was built with (steps/cfg/sampler/scheduler/seed). A
+# settings-less enqueue_generation job inherits THESE before any fixed default,
+# so a multi-image batch where the model dropped the settings from the later
+# jobs still renders on the batch's intended settings.
+_server_batch_settings: dict[str, Any] = {}
 # USER GPU CONTROL (user mandate 2026-08-31): the GPU the USER selected in the
 # dashboard dropdown, passed into start_agent_run. The AI can NEVER change it.
 # Empty = the user left it on auto — the app auto-picks (VRAM-aware).
@@ -2086,8 +2108,9 @@ def reset_agent_context() -> None:
     the next generation skipped add_model, then build_workflow failed with
     "No models are queued").
     """
-    global _server_form_state, _server_workflow_id, _server_selected_recipe, _server_face_identities, _server_plan_needs_face
+    global _server_form_state, _server_batch_settings, _server_workflow_id, _server_selected_recipe, _server_face_identities, _server_plan_needs_face
     _server_form_state = {}
+    _server_batch_settings = {}
     _server_workflow_id = ""
     _server_selected_recipe = ""
     # FACE IDENTITIES (user request 2026-10-02): a stale identity list would put

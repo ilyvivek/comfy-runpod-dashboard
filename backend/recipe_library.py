@@ -51,6 +51,19 @@ VIDEO_EXTENSIONS = (".mp4", ".mov", ".m4v")
 
 LIBRARY_FILENAME = "recipe_library.json"
 
+# DEFAULT IMAGE SETTINGS (user decision 2026-11-27): the ONE fixed set the app
+# uses whenever a generation's params omit steps/cfg/sampler/scheduler — the
+# user's Krea-2 turbo preset. Replaces the old Flux-era generic 28/7.0/
+# dpmpp_2m/karras, which rendered badly and slowly on a turbo model (CFG must be
+# 1). Used by the fresh-workflow build (main.py), the build_workflow action, and
+# the enqueue_generation settings fill (agent_loop.py).
+DEFAULT_IMAGE_SETTINGS: dict[str, Any] = {
+    "steps": 12,
+    "cfg": 1.0,
+    "sampler": "euler",
+    "scheduler": "simple",
+}
+
 # Folder (next to the exe / project root) where imported recipe SOURCE images
 # are stored so a recipe can always show the image it came from (user mandate
 # 2026-08-28). Kept out of the library JSON so the JSON stays small and the

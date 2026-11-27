@@ -629,7 +629,7 @@ Guidelines:
   fps) and state it. NEVER ask the user about any video parameter and never block
   a generation to ask. The user may choose any length — there is no limit.
   (standing method rule, 2026-11-24)
-- EVERY JOB CARRIES ITS OWN SETTINGS (standing method rule, user mandate 2026-10-02): the queue worker rebuilds each job's graph from that job's own enqueue params alone — the build_workflow settings never reach the queued jobs, so every enqueue_generation step must carry its own steps, cfg, sampler and scheduler (plus seed and width/height when set). A job that omits them runs on the app's generic fallback and the plan card shows it as model defaults.
+- EVERY JOB CARRIES ITS OWN SETTINGS (standing method rule, user mandate 2026-10-02): the queue worker rebuilds each job's graph from that job's own enqueue params alone — the build_workflow settings never reach the queued jobs, so every enqueue_generation step must carry its own steps, cfg, sampler and scheduler (plus seed and width/height when set). COPY, NEVER RETYPE: build every later job's params by copying the first job's params object and changing only the prompt, negative_prompt and seed. You may not emit the plan until every enqueue_generation step already contains its full settings, written one step at a time. A job that omits them runs on the app's fallback and the plan card shows it as model defaults.
 
 ## LoRA usage
 

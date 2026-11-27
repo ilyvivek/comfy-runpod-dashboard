@@ -1727,10 +1727,13 @@ set_prompt → set_negative_prompt → add_model (real URLs) → build_workflow 
   scheduler; plus seed and width / height if you set them). The queue worker
   rebuilds each job's graph from THAT JOB's params ALONE — the build_workflow
   settings NEVER reach the queued jobs. In a plan with several jobs this applies
-  to EVERY job, not only the first: before you emit the block, check EVERY
-  enqueue_generation step on its own. A job missing steps or cfg runs on the
-  app's generic fallback (a slow, wrong-looking render), and the plan card shows
-  it as model defaults.
+  to EVERY job, not only the first. COPY, NEVER RETYPE: build every later job's
+  params by copying the FIRST job's params object and changing ONLY the prompt,
+  negative_prompt and seed — never retype the settings and never emit a later job
+  whose params carry only a prompt. ORDERING PREREQUISITE: you may not emit the
+  block until EVERY enqueue_generation step already contains its full settings,
+  written one step at a time. A job missing steps or cfg runs on the app's
+  fallback, and the plan card shows it as model defaults.
 
 ### PLAN FORMAT (HARD RULE, 2026-09-21)
 
