@@ -1674,6 +1674,26 @@ def _legacy_from_current(workflow: dict[str, Any]) -> dict[str, Any] | None:
     return _minimax_legacy_graph(workflow, ref_id, inputs, image_link)
 
 
+def _minimax_ref_execution_rejection(workflow: dict[str, Any], exc: BaseException) -> bool:
+    """True when the pod rejected a MiniMax H3 reference node DURING execution.
+
+    ComfyUI validates /prompt shallowly: it returns a prompt_id for a graph
+    whose node inputs it rejects seconds later while executing. That error
+    arrives from the progress stream, not from submit_workflow, so the
+    submit-time fallback never fires (seen live 2026-11-27: the paid video job
+    failed on node 21 with "unexpected keyword argument 'ref_image_1'").
+    """
+    text = str(exc or "")
+    if "MiniMaxH3ReferenceToVideo" not in text:
+        return False
+    if "unexpected keyword argument" not in text and "execution error" not in text.lower():
+        return False
+    return any(
+        isinstance(node, dict) and node.get("class_type") == "MiniMaxH3ReferenceToVideo"
+        for node in (workflow or {}).values()
+    )
+
+
 def _mm_group_for_input(key: str, groups: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
     """The autogrow group a picture input belongs to (by its slot prefix)."""
     for gid, group in groups.items():
@@ -1740,20 +1760,25 @@ async def _adapt_minimax_reference_graph(workflow: dict[str, Any]) -> dict[str, 
                         group["min"], target,
                     )
                     return _minimax_legacy_graph(workflow, ref_id, ref_inputs, image_link)
-                # The pod advertises the picture as an AUTOGROW group whose slot
-                # is <prefix>1. ComfyUI folds autogrow slots into the node at
-                # SUBMIT time even though /object_info does not always list them
-                # statically — so a slot missing from `names` is NOT proof the
-                # pod rejects it (seen live 2026-11-24: pre-emptively falling back
-                # dropped the identity reference on a pod that would have taken
-                # it). ATTEMPT the slot; if the pod truly rejects it, the
-                # submit-time first_frame fallback catches it and a working video
-                # is still guaranteed.
+                # A slot may be used ONLY when the pod's own schema LISTS it. A
+                # pod that advertises the group but not the slot rejects that
+                # slot DURING EXECUTION (ComfyUI returns a prompt_id, then fails
+                # the node with "unexpected keyword argument" — seen live
+                # 2026-11-27), after the submit-time fallback has already passed.
+                # Such a pod uses the proven first_frame shape instead; the clip
+                # still starts on the attached still.
+                if slot not in names:
+                    logger.warning(
+                        "[Server] The pod's MiniMaxH3ReferenceToVideo advertises the picture group '%s' but not its "
+                        "slot '%s' — this pod rejects that slot during execution, so the graph uses the first_frame "
+                        "shape. The clip still starts on the attached still.",
+                        target, slot,
+                    )
+                    return _minimax_legacy_graph(workflow, ref_id, ref_inputs, image_link)
                 logger.info(
-                    "[Server] The pod's MiniMaxH3ReferenceToVideo names its picture group '%s' — attempting its "
-                    "slot '%s' (not statically listed) so the video can keep the identity reference. If the pod "
-                    "rejects it, the submit-time fallback still guarantees a working video.",
-                    target, slot,
+                    "[Server] The pod's MiniMaxH3ReferenceToVideo lists its picture slot '%s' — filling it so the "
+                    "video keeps the identity reference.",
+                    slot,
                 )
                 audio_loader = None
                 if "audio_vae" in names:
@@ -1775,8 +1800,8 @@ async def _adapt_minimax_reference_graph(workflow: dict[str, Any]) -> dict[str, 
                         node_i.setdefault("audio_vae", [audio_loader, 0])
                     workflow[rid]["inputs"] = node_i
                 logger.info(
-                    "[Server] The pod's MiniMaxH3ReferenceToVideo fills '%s' from its slot '%s' (not '%s') on %d node(s) — rewired the picture into that slot.",
-                    target, slot, image_key or "?", len(ref_ids),
+                    "[Server] The pod's MiniMaxH3ReferenceToVideo fills its slot '%s' (not '%s') on %d node(s) — rewired the picture into that slot.",
+                    slot, image_key or "?", len(ref_ids),
                 )
             elif target and image_link is not None and target not in _MM_REF_IMAGE_GROUPS:
                 for rid in ref_ids:
@@ -2565,13 +2590,39 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
         # PER-PROMPT OUTCOME (generation queue, 2026-09-21): the queue worker
         # awaits this prompt's completion event; the outcome dict is what it
         # reads. Recorded in the finally block below.
+        nonlocal injected
+        _exec_prompt_id = prompt_id
         _outcome: dict[str, Any] = {"ok": False, "error": "generation ended without a result"}
         try:
-            await _active_client.listen_progress(prompt_id, on_event=lambda e: asyncio.create_task(broadcast(e)))
+            try:
+                await _active_client.listen_progress(_exec_prompt_id, on_event=lambda e: asyncio.create_task(broadcast(e)))
+            except Exception as _exec_exc:
+                # EXECUTION-TIME H3 FALLBACK (seen live 2026-11-27): ComfyUI
+                # accepts /prompt shallowly and rejects a node input seconds
+                # later while executing, so the submit-time fallback above never
+                # sees it. Rewrite the SAME graph to the first_frame shape and
+                # resubmit ONCE so a paid video job still produces a clip.
+                _fallback_graph = None
+                try:
+                    if _minimax_ref_execution_rejection(injected, _exec_exc):
+                        _fallback_graph = _legacy_from_current(injected)
+                except Exception as _fb_exc:
+                    logger.warning("[Server] Could not prepare the execution-time first_frame fallback: %s", _fb_exc)
+                if _fallback_graph is None:
+                    raise
+                _exec_prompt_id = await _active_client.submit_workflow(_fallback_graph)
+                injected = _fallback_graph
+                logger.warning(
+                    "[Server] The pod rejected the reference-conditioned video graph at EXECUTION time (%s) — "
+                    "resubmitted the first_frame fallback graph (prompt_id=%s); the clip still starts on the attached still.",
+                    _exec_exc, _exec_prompt_id,
+                )
+                await broadcast({"type": "workflow_accepted", "data": {"prompt_id": prompt_id}})
+                await _active_client.listen_progress(_exec_prompt_id, on_event=lambda e: asyncio.create_task(broadcast(e)))
             # GALLERY DOWNLOAD STARTED (user request 2026-09-26): the image is
             # about to be fetched from the pod to the local gallery.
             await broadcast({"type": "gallery_download_started", "data": {"prompt_id": prompt_id}})
-            saved = await _active_client.download_outputs(prompt_id)
+            saved = await _active_client.download_outputs(_exec_prompt_id)
             # VIDEO / NON-PNG RECIPE (user request 2026-11-24): an MP4 cannot carry
             # a PNG text chunk, so the recipe is written in a sidecar JSON beside
             # every non-PNG output. The viewer's Details pane then shows the
@@ -4676,6 +4727,9 @@ async def reference_images_from_output(req: ReferenceFromOutputRequest) -> dict[
         raise HTTPException(status_code=400, detail="That output is not an image, so it cannot be a video's first frame.")
     logger.info("[Server] Output image '%s' copied into the reference store as '%s' (image-to-video first frame).", req.name, stored)
     return {"ok": True, "filename": stored}
+
+
+
 
 
 # ------------------------------------------------------------------ Saved references (2026-11-25)

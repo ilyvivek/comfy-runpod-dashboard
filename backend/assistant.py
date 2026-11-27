@@ -3238,6 +3238,10 @@ the reply does not restate the prompt text. The plan's steps carry actions only.
 
 PLAN SHAPE (HARD RULE — the ORDER is mandatory): set_prompt → set_negative_prompt →
 add_model (real URLs) → build_workflow → launch_pod → enqueue_generation.
+- build_workflow takes NO models list (HARD RULE 2026-11-27): there is no "models"
+  key in its params. Queue every model with its own add_model step FIRST; build_workflow
+  then builds from exactly that queued set. A models array written inside build_workflow
+  params is IGNORED and the build fails with "No models are queued".
 - PLAN REFRESH PREREQUISITE (HARD RULE, user mandate 2026-11-27): you may NOT emit an app-plan that contains
   launch_pod, generate, enqueue_generation, or train UNLESS you fetched pod_state AND queue_state in THIS SAME
   TURN and they were the last thing you fetched this turn. A pod or queue read from an EARLIER turn does NOT
@@ -4452,6 +4456,7 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
 # of each JSON object, strips ONLY the block, and preserves text before AND
 # after it. Multiple blocks of both kinds are all extracted and merged.
 _ACTIONS_FENCE = "```app-actions"
+_ACTIONS_FENCE_RE = re.compile(r"```app-actions\s*(\{.*)", re.DOTALL)
 _PLAN_FENCE = "```app-plan"
 # GENERIC app-plan fence (2026-09-22, seen live 15:16): kept for the
 # markdown/YAML fallback flag in _extract_actions.
@@ -5162,6 +5167,29 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
     """
     plan_blocks = _find_fenced_blocks(reply, _PLAN_FENCE)
     action_blocks = _find_fenced_blocks(reply, _ACTIONS_FENCE)
+    # TRUNCATED-ACTIONS RECOVERY (seen live 2026-11-27): a self-correct fix can
+    # be cut off mid-JSON by the model's token budget. A brace-balanced scan
+    # rejects the unfinished object, so the WHOLE fix was dropped and the loop
+    # retried the same failed step until the run died. Repair the raw fence the
+    # same way the plan path does and use the recovered actions.
+    if not action_blocks:
+        _actions_fence_match = _ACTIONS_FENCE_RE.search(reply)
+        _raw_actions_fence = (_actions_fence_match.group(1).strip() if _actions_fence_match else "")
+        if _raw_actions_fence:
+            _recovered_actions = _repair_actions_json(_raw_actions_fence)
+            _recovered_ok = (
+                isinstance(_recovered_actions, dict)
+                and isinstance(_recovered_actions.get("actions"), list)
+            ) or (
+                isinstance(_recovered_actions, list)
+                and _recovered_actions
+                and all(isinstance(_item, dict) for _item in _recovered_actions)
+            )
+            if _recovered_ok:
+                logger.warning(
+                    "[Assistant] app-actions block was UNBALANCED (cut off mid-JSON) — REPAIRED it instead of dropping the fix.",
+                )
+                action_blocks = [(_raw_actions_fence, 0, 0)]
 
     # GENERIC FENCE FALLBACK (2026-09-22, seen live 15:16): an app-plan fence
     # whose content is Markdown/YAML contains no JSON object, so
@@ -5314,8 +5342,8 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
                 error_text = error_text or (
                     "INCOMPLETE generation plan: it builds/generates but queues NO models and launches NO pod "
                     "(the pod is offline and the queue is empty). A generation plan MUST include the add_model "
-                    "step(s) (diffusion model + text encoder + vae, real URLs) AND a launch_pod step BEFORE "
-                    "build_workflow/generate."
+                    "step(s) (diffusion model + text encoder + vae, real URLs), then build_workflow, then a "
+                    "launch_pod step: add_model steps FIRST, launch_pod AFTER build_workflow."
                 )
                 plan = []
                 logger.warning(

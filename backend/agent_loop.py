@@ -373,12 +373,13 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
     # kwarg WITHOUT a `default=` hook, so _safe_json (which only wraps
     # explicit json.dumps calls) cannot help here. Wrapping the payload in
     # _sanitize str()s any non-serializable value before httpx sees it.
-    # GENEROUS max_tokens (fix 2026-11-23, seen live: self-correct replies came
-    # back "(empty)"): the active OpenRouter model is a REASONING model that can
-    # spend the whole budget on thinking and emit content=null. A generous cap
-    # (1200) fits reasoning + the fix actions; without it the queue sees an
-    # empty reply and the job stays failed (AGENTS.md 18 known fact).
-    payload = _sanitize({"model": _active_model, "messages": messages, "max_tokens": 1200, **_reasoning_effort_payload()})
+    # GENEROUS max_tokens (fix 2026-11-23, raised 2026-11-27 after a live
+    # failure): the active OpenRouter model is a REASONING model that spends the
+    # budget on thinking before it writes anything. At 1200 a multi-model fix
+    # came back as "(empty)" (4,864 chars of reasoning filled the whole cap) and
+    # later fixes were cut off mid-JSON, so the loop retried the same failed
+    # step until the run died. 4000 fits the reasoning PLUS a full fix block.
+    payload = _sanitize({"model": _active_model, "messages": messages, "max_tokens": 4000, **_reasoning_effort_payload()})
 
     web_calls = 0
     fetch_rounds = 0
@@ -2021,6 +2022,8 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             digest = "(tracking unavailable)"
         return f"[RAW DATA ACCESS — the user APPROVED your request]\n{digest}\n(scope: {action.get('scope') or 'recent tracking'})"
 
+
+
     raise RuntimeError(f"AgentLoop cannot execute action type '{action_type}' server-side.")
 
 
@@ -2703,6 +2706,10 @@ async def _run_agent(session: AgentSession) -> None:
                     "re-running them causes duplicate model queues, a second launch_pod that "
                     "fails, and DUPLICATE generation jobs. After your fix, the loop continues "
                     "with the ORIGINAL plan's remaining steps.\n\n"
+                    "ORDER WAS THE BUG (2026-11-27): if the failing step was OUT OF ORDER with "
+                    "the steps around it (for example build_workflow ran before the add_model "
+                    "steps that queue its models), re-emitting the corrected steps in the RIGHT "
+                    "order IS the fix - the minimal-fix rule does not forbid it.\n\n"
                     "WORKFLOW↔MODEL MISMATCH (fix 2026-08-31): if the error is a "
                     "'value not in list' / 'workflow references model file(s) that are "
                     "not queued' / ComfyUI rejected the workflow because a loader input "

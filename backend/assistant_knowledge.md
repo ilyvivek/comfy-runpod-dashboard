@@ -139,6 +139,7 @@ desktop_app.py (pywebview window)
      genuinely fatal errors (auth 401/403, local network) abort. If a launch
      fails with "Something went wrong", it is a RunPod-side blip — retry or
      let the ladder walk; do NOT change models/GPU.
+
    - TEMPLATE-500 RETRY (2026-09-24): RunPod's template-save endpoint
      intermittently answers HTTP 500 "Error saving template. Please contact
      support or try again later." The app now retries twice with a short
@@ -2077,6 +2078,12 @@ workflow `tmp471k_f21`, which needed a DIFFERENT diffusion model
 (`krea2TurboOfficialComfy_krea2TurboInt8`) and a text encoder
 (`qwen3vl_4b_fp8_scaled`) that were never queued. Rules to prevent this:
 
+- **build_workflow takes NO models list (2026-11-27):** the queue is filled
+  ONLY by add_model steps. A models array written inside build_workflow params
+  is IGNORED, and the build fails with "No models are queued". Emit every
+  add_model step BEFORE build_workflow; the build then uses exactly the queued
+  set. The build-from-models ENDPOINT accepts a model list, but the agent
+  ACTION does not.
 - **ALWAYS build a fresh workflow from the queued model set** with the
   `build_workflow` action (or `POST /api/workflows/build-from-models`). The
   graph's loader inputs are literally the queued filenames, so ComfyUI can
