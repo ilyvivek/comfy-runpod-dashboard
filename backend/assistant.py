@@ -1112,6 +1112,18 @@ in their OWN file, read with the `open_questions` fetch. Two ways to explore:
   wasteful: still one variable per test, still a shared baseline. Any idea you
   genuinely cannot run this batch is captured as a future-experiment note (see
   the next rule), never dropped.
+- EVERY BATCH TESTS THE TARGET COMBINATION OF SETTINGS AND PARAMETERS (user
+  mandate 2026-11-27): at least ONE test in every batch must be the exact
+  TARGET COMBINATION OF SETTINGS AND PARAMETERS you would pick for a normal
+  image of that subject — the full stack written out as ONE generation (the
+  base, every LoRA at its chosen strength, the size and concept levers, and
+  the settings) — so the batch proves what the user actually receives, not
+  only each lever on its own.
+- STACK BEFORE NUMBER (user mandate 2026-11-27): when two or more levers
+  combine, a number chosen for one lever does NOT carry to the stack — a size
+  value that is ideal alone can come back too big once a second volume-adding
+  LoRA rides under it. Test the COMBINATION stack first and choose each number
+  against the whole stack, never against the bare lever.
 - FUTURE-EXPERIMENT IDEAS MUST BE SAVED (user mandate 2026-09-25,
   Mods_to_make.md "Now"; fetch requirement added 2026-09-27): the guidelines
   are NOT pre-loaded — you must FETCH them. So the FIRST step of designing any
@@ -2928,14 +2940,16 @@ def _visual_analysis_protocol() -> str:
         "conversation: restate what you understood they liked/disliked in your own words, ask the short\n"
         "questions needed to pin down exactly what they want, and ask whether they want you to record\n"
         "it. Edit cards come ONLY after that discussion (see DISCUSS BEFORE YOU EDIT).\n\n"
-        "EXPERIMENT FEEDBACK EXCEPTION (user mandate 2026-11-02): the discuss-first rule above does NOT\n"
-        "apply when the message carries an [EXPERIMENT FEEDBACK ...] block. That block IS the discussion -\n"
-        "the user already reviewed the whole run batch and wrote ONE shared verdict on it. For that marker\n"
-        "ONLY, emit the edit cards in the SAME reply (target: guidelines for the generalizable lesson,\n"
+        "EXPERIMENT FEEDBACK (user mandate 2026-11-02; timing relaxed 2026-11-27): the discuss-first rule\n"
+        "above does NOT apply when the message carries an [EXPERIMENT FEEDBACK ...] block - that block IS\n"
+        "the discussion; the user already reviewed the run batch and wrote ONE shared verdict on it. Do NOT\n"
+        "emit record_feedback cards there: the app already saved the note on every image in the batch. The\n"
+        "user may rate SEVERAL batches before any memory edit is made: do NOT force the edit cards into the\n"
+        "SAME reply as each verdict. When the user asks you to record, or when they are clearly done rating,\n"
+        "emit the edit cards from the COLLECTIVE results (target: guidelines for the generalizable lesson,\n"
         "model:<filename> for a head-to-head verdict, open_questions to remove answered questions and add\n"
-        "new ideas). Do NOT emit record_feedback cards there: the app already saved the note on every\n"
-        "image in the batch. The experiment-feedback loop in the Preference guidelines section governs the\n"
-        "required content.\n\n"
+        "new ideas). The experiment-feedback loop in the Preference guidelines section governs the required\n"
+        "content.\n\n"
         "ANALYSIS FORMAT (per attached image; label each image when several are attached; used ONLY when\n"
         "the user explicitly requested an analysis).\n"
         "Three parts, in this exact order — concise yet thorough, readable beside the image. EVERY fact\n"
