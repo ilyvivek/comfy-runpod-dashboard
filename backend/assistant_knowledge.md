@@ -3276,19 +3276,20 @@ generations only. When queuing a video model, queue its matching video VAE.
   photographic genre, film or print character, era and lighting philosophy;
   name the lens when it fits; no glow, sheen or airbrushed look); environment; lighting (its character); subject
   (the person described fully: age; race/ethnicity; height and build; hair
-  colour, length, texture, style and how it interacts with the scene — described
-  in full in EVERY prompt and used as the anchor that holds the whole head
-  inside the frame (the hair fills the space above the head), never shortened;
-  the head and face — when the composition SHOWS THE FACE, describe the face
-  shape and features (eyes with iris colour and a catchlight, brows, nose,
-  lips) and where the gaze lands; when the composition TURNS THE HEAD AWAY
-  (profile, looking off, over-the-shoulder, back, candid), describe the hair
-  and the direction the head faces instead and do NOT describe both eyes with
-  catchlights; in every case state the head's placement in the frame (the whole
-  head inside the frame, clear of the top edge, with space above it); the gaze
-  is a free choice, never required to look at the camera; complexion — skin
-  tone, freckles or marks, blush, tan lines;
-  facial expression and the emotion felt); pose and action (what the subject is
+  colour, length, texture, style and how it interacts with the scene — written
+  out in full; the head and face — when the composition SHOWS THE FACE,
+  describe the face shape and features (eyes with iris colour and a catchlight,
+  brows, nose, lips) and where the gaze lands; when the composition TURNS THE
+  HEAD AWAY (profile, looking off, over-the-shoulder, back, candid), describe
+  the hair and the direction the head faces instead and do NOT describe both
+  eyes with catchlights; the gaze is a free choice, never required to look at
+  the camera; complexion — skin tone, freckles or marks, blush, tan lines;
+  facial expression and the emotion felt; write out EVERY feature that must
+  appear in the picture — the hair style, the facial features, and for a
+  full-body shot the whole body down to the hands and feet — because writing a
+  feature out is what puts it in the picture, and a feature left out can be
+  dropped; never state what the frame should contain or where the subject sits
+  in it); pose and action (what the subject is
   doing, body positioning, and what each hand and the feet are doing); anatomy (the user's physique
   qualities woven into the prose — NEVER the opening, NEVER a list; fixed in
   meaning, freely re-worded); explicit detail when the scene is explicit;
