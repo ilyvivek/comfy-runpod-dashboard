@@ -3288,8 +3288,7 @@ generations only. When queuing a video model, queue its matching video VAE.
   appear in the picture — the hair style, the facial features, and for a
   full-body shot the whole body down to the hands and feet — because writing a
   feature out is what puts it in the picture, and a feature left out can be
-  dropped; never state what the frame should contain or where the subject sits
-  in it); pose and action (what the subject is
+  dropped); pose and action (what the subject is
   doing, body positioning, and what each hand and the feet are doing); anatomy (the user's physique
   qualities woven into the prose — NEVER the opening, NEVER a list; fixed in
   meaning, freely re-worded); explicit detail when the scene is explicit;
