@@ -3219,8 +3219,18 @@ function handleProgressEvent(event) {
     } else if (type === "scene_film") {
         // SCENE FILM (user decision 2026-11-24): all scenes are done and joined
         // into ONE film with hard cuts.
+        // UPDATE THE PANEL ON THE SPOT (user mandate 2026-11-28): the scene clips
+        // were deleted server-side and joined into the film, so drop their inline
+        // cards from the Current Generations panel and refresh the gallery, so
+        // only the film remains (the stills and any unrelated outputs stay).
         const _sfile = (data && data.file) || "";
-        if (_sfile) log(`Scene film ready: ${_sfile}`, "ok");
+        const _sremoved = Array.isArray(data && data.removed) ? data.removed : [];
+        if (_sremoved.length) removeInlineImageCards(_sremoved);
+        if (viewActive("gallery")) refreshGallery();
+        if (_sfile) {
+            log(`Scene film ready: ${_sfile}`, "ok");
+            toast("Scene film ready — the individual clips were joined into one video.", "success");
+        }
     } else if (type === "boot_stage") {
         setBootStage(data.stage || 0, data.status || "done", data.label);
         log(`Boot progress — stage ${data.stage}: ${data.label}`, data.status === "failed" ? "err" : "ok");
@@ -9252,6 +9262,25 @@ function initGpuOrderWindow() {
 function scrollGenPanelToBottom(box, panelList) {
     const scroller = (panelList && (box === panelList || panelList.contains(box))) ? panelList : box;
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
+}
+
+/* REMOVE inline result cards by filename (user mandate 2026-11-28): when the app
+   joins scene clips into one film, the clip cards are dropped from the Current
+   Generations panel so only the film remains. Matches a video's title or an
+   image's alt (both hold the filename). */
+function removeInlineImageCards(names) {
+    const wanted = new Set((Array.isArray(names) ? names : []).map((n) => String(n || "")));
+    if (!wanted.size) return;
+    const roots = [$("chat-gen-list"), $("assistant-messages")].filter(Boolean);
+    let removed = 0;
+    roots.forEach((root) => {
+        root.querySelectorAll(".msg.msg-image").forEach((card) => {
+            const media = card.querySelector("video[title], img[alt]");
+            const nm = media ? (media.getAttribute("title") || media.getAttribute("alt") || "") : "";
+            if (nm && wanted.has(nm)) { card.remove(); removed += 1; }
+        });
+    });
+    if (removed) log(`[Dashboard] Removed ${removed} inline card(s) for the stitched scene clip(s).`);
 }
 
 function appendInlineImageCards(files, imageIds) {

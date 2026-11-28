@@ -310,8 +310,10 @@ def stitch_scenes(paths: list[Path]) -> Path | None:
     """Join finished SCENE videos into ONE film with hard cuts (stream copy).
 
     A scene boundary is a real cut, so the audio is NOT faded there — the picture
-    and sound are simply copied back to back. The individual scene files are kept
-    as well (the user may want a scene on its own). Returns the combined film.
+    and sound are simply copied back to back. After a successful join the
+    individual scene files are REMOVED (user mandate 2026-11-28): they are parts
+    of the film, so only the film should remain. Any other output is untouched.
+    Returns the combined film.
     """
     scenes = [Path(p) for p in paths]
     if len(scenes) < 2:
@@ -364,4 +366,16 @@ def stitch_scenes(paths: list[Path]) -> Path | None:
             pass
         return None
     logger.info("[VideoStitch] Joined %d scene(s) into ONE film: %s.", len(scenes), dest.name)
+    # REMOVE THE STITCHED SCENE CLIPS (user mandate 2026-11-28): once the film
+    # exists the individual scene clips are redundant parts of it, so the panel
+    # should show only the film. Best effort — a locked file is harmless and
+    # simply stays (the app already told the panel which names to drop).
+    for path in scenes:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning(
+                "[VideoStitch] Joined the film but could not remove the scene file %s (%s) — it is harmless.",
+                path.name, exc,
+            )
     return dest

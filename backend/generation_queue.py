@@ -453,7 +453,17 @@ class GenerationQueue:
                 "[GenQueue] Scene group '%s': joined %d scene(s) into ONE film with hard cuts: %s",
                 group, len(mp4s), film,
             )
-            await self._broadcast({"type": "scene_film", "data": {"group": group, "file": str(film)}})
+            await self._broadcast({
+                "type": "scene_film",
+                "data": {
+                    "group": group,
+                    "file": str(film),
+                    # The scene clips were deleted by stitch_scenes; name them so
+                    # the panel drops their inline cards at once (user mandate
+                    # 2026-11-28) and only the film remains.
+                    "removed": [p.name for p in mp4s],
+                },
+            })
 
     # ------------------------------------------------------------------ Worker
 

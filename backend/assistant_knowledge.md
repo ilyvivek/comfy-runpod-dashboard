@@ -3131,7 +3131,9 @@ this:
 - Each scene video job carries that scene's motion prompt, "scene_group" (same
   value), "scene_index" (its scene number), "auto_first_frame": true, and its
   seconds; it does NOT carry a reference picture — the app uses that scene's
-  still automatically.
+  still automatically. Put "scene_group" and "scene_index" INSIDE the params
+  object (beside the prompt and frames), NEVER as top-level fields on the
+  enqueue_generation action — a top-level field is not where the app reads them.
 - The app PAUSES after the stills (up to 30 seconds) for the user to approve
   them before the first scene's video render, and the user may approve earlier.
   Do not warn the user about the pause and never tell them to relaunch a pod.
