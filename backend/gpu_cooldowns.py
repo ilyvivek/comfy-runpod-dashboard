@@ -89,12 +89,19 @@ def _pair(data: dict[str, Any], key: str) -> dict[str, Any]:
             "level": 0,              # how many times a cooldown already fired (doubles duration)
             "cooldown_until_ts": 0.0,
             "last_reason": "",
+            "manual": False,         # True while a USER-set cooldown is active
         }
     p = pairs[key]
     p.setdefault("streak", 0)
     p.setdefault("level", 0)
     p.setdefault("cooldown_until_ts", 0.0)
     p.setdefault("last_reason", "")
+    p.setdefault("manual", False)
+    # A manual cooldown that has run out stops being manual (lazy expiry).
+    if p["manual"] and float(p["cooldown_until_ts"] or 0.0) <= time.time():
+        p["manual"] = False
+        p["cooldown_until_ts"] = 0.0
+        p["last_reason"] = ""
     return p
 
 
@@ -110,6 +117,10 @@ def record_outcome(gpu_id: str, cloud: str, ok: bool, reason: str = "") -> None:
     key = _key(gpu_id, cloud)
     data = load()
     p = _pair(data, key)
+    # A USER-set (manual) cooldown must survive boot outcomes — only the user's
+    # clear/reset or the timer's own expiry ends it (2026-11-28: a boot success
+    # on the same pair silently wiped a just-set manual cooldown).
+    manual_active = bool(p.get("manual"))
     if ok:
         if p["streak"] or p["level"] or p["cooldown_until_ts"]:
             logger.info(
@@ -118,11 +129,18 @@ def record_outcome(gpu_id: str, cloud: str, ok: bool, reason: str = "") -> None:
             )
         p["streak"] = 0
         p["level"] = 0
-        p["cooldown_until_ts"] = 0.0
-        p["last_reason"] = ""
+        if manual_active:
+            logger.info(
+                "[GpuCooldown] Boot SUCCESS on %s — the USER's manual cooldown stays active until %s.",
+                key, time.strftime("%H:%M:%S", time.localtime(p["cooldown_until_ts"])),
+            )
+        else:
+            p["cooldown_until_ts"] = 0.0
+            p["last_reason"] = ""
     else:
         p["streak"] += 1
-        p["last_reason"] = str(reason or "").strip() or "startup too slow"
+        if not manual_active:
+            p["last_reason"] = str(reason or "").strip() or "startup too slow"
         if p["streak"] >= FAILURES_TO_TRIGGER and time.time() >= p["cooldown_until_ts"]:
             duration = _duration_for_level(p["level"])
             until = time.time() + duration
@@ -190,6 +208,7 @@ def set_manual(gpu_id: str, cloud: str, seconds: float) -> dict[str, Any]:
     until = time.time() + secs
     p["cooldown_until_ts"] = until
     p["last_reason"] = "manual cooldown (user)"
+    p["manual"] = True
     save(data)
     logger.warning(
         "[GpuCooldown] MANUAL cooldown set by the user for %s: %.0f min (until %s). "
