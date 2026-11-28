@@ -5150,14 +5150,18 @@ async function openFeedbackModal(output, url, existing) {
     openViewer(idx, { openRate: true, existingFeedback: existing });
 }
 
-/* Render the 12 feedback criteria as a scannable 2-column list in the
-   feedback window (user mandate 2026-09-20: text-only feedback — the list
-   gives the user ideas for what to write about; nothing is rated). */
-function renderFeedbackCriteria() {
+/* Render the feedback criteria as a scannable 2-column list in the feedback
+   window (user mandate 2026-09-20: text-only feedback — the list gives the
+   user ideas for what to write about; nothing is rated).
+   VIDEO CRITERIA (user mandate 2026-11-28): the motion criteria carry media
+   "video" and are shown ONLY when the open item is a clip; every other
+   criterion applies to both, so a still image never shows the motion list. */
+function renderFeedbackCriteria(isVideo) {
     const box = $("feedback-criteria");
     if (!box) return;
     box.replaceChildren();
-    const list = Array.isArray(feedbackCriteria) ? feedbackCriteria : [];
+    const all = Array.isArray(feedbackCriteria) ? feedbackCriteria : [];
+    const list = all.filter((c) => (isVideo ? true : (c && c.media !== "video")));
     if (!list.length) return;
     const half = Math.ceil(list.length / 2);
     const cols = [document.createElement("div"), document.createElement("div")];
@@ -5804,7 +5808,7 @@ function viewerOpenRate(existing) {
     // re-render the intent so the rate pane shows the intent even on the
     // first open of a freshly-generated image.
     ensureViewerMeta().then(() => renderViewerRateIntent());
-    renderFeedbackCriteria();
+    renderFeedbackCriteria(viewerIsVideo);
     // Mutually exclusive with the Details, Ask-AI and Compare panes.
     viewerDetailsOpen = false;
     $("viewer-details-pane").hidden = true;

@@ -546,7 +546,11 @@ async def _f_taste_calibration_log(query: str, seen: set[str]) -> FetcherResult:
 async def _f_feedback_criteria(query: str, seen: set[str]) -> FetcherResult:
     from backend.model_tracking import get_feedback_criteria
     crit = get_feedback_criteria()
-    items = [(str(c.get("key")), [f"  {c.get('key')}: {c.get('label')} — {c.get('description')}"]) for c in crit]
+    items = [(
+        str(c.get("key")),
+        [f"  {c.get('key')}: {c.get('label')} — {c.get('description')}"
+         + (" [VIDEO ONLY — a motion criterion; it does not apply to a still image]" if c.get("media") == "video" else "")],
+    ) for c in crit]
     return _render_items("FEEDBACK CRITERIA (the per-criterion list the visual analysis predicts against):", items, seen)
 
 
@@ -573,7 +577,8 @@ async def _f_prompt_blueprint(query: str, seen: set[str]) -> FetcherResult:
         crit = []
         lines.append(f"  (criteria list unavailable: {exc})")
     for c in crit:
-        lines.append(f"  - \"{c.get('key')}\" ({c.get('label')}): {c.get('description')}")
+        _media = " [VIDEO ONLY — a motion criterion; it does not apply to a still image]" if c.get("media") == "video" else ""
+        lines.append(f"  - \"{c.get('key')}\" ({c.get('label')}): {c.get('description')}{_media}")
     text = "\n".join(lines)
     return text, 2, []
 
@@ -1637,6 +1642,7 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "- app status: pod_state, queue_state",
     "- brainstorm/discuss: none required",
     "- experiment design: DESIGN IT AS A NORMAL GENERATION FIRST — fetch the SAME full set as a create-image request (prompt_blueprint, guidelines_essential, guidelines_section \"Model selection\", guidelines_section \"Prompt design\", guidelines_section \"Negative prompt design\", guidelines_section \"Workflow settings (steps / CFG / sampler / resolution)\", guidelines_section \"LoRA usage\", guidelines_section \"Composition & camera\", guidelines_section \"Mood, lighting & atmosphere\", guidelines_section \"Subject & anatomy priorities\", guidelines_section \"Genre & scene affinities\", guidelines_section \"Prompting notes\", guidelines_section \"Speed discipline\", taste_profile, characters_and_body_types, reference_images, favorites_recipes) so the baseline and every variant are normal-quality images meeting EVERY normal-image standard (framing, face-in-frame, headroom, skin, negatives) — then ALSO fetch open_questions (the current experiment queue — read it BEFORE designing so you can append only NEW future-experiment ideas), guidelines_section Experimentation strategy, and models_search (or models_library fallback) for the tested variable; characters_and_body_types (+ character_get / body_type_get when the user references a saved one to anchor the baseline) is already in the create-image set — the CONSTANTS of the batch are the user's STANDING PREFERENCES (the [ESSENTIAL] items + the pinned gold-standard family + the locked physique LoRAs + the filter-bypass LoRA), so fetch them and hold them identical across every test; the VARIABLE comes from the CURRENT request + the open questions ONLY; do NOT fetch or reuse a PAST experiment's subject, character, model, seed, prompt, or baseline (an experiment is INDEPENDENT in subject/seed/baseline; comparability lives WITHIN a batch — but before re-testing a variable, check the verdict on its LAST test in tracking; a variable whose last test has no verdict must NOT be re-run) — and EVERY enqueue_generation step MUST carry the structured experiment_group / experiment_role / experiment_variable tags as TOP-LEVEL fields (never inside the intent text). When the user has a favorite, REPLAY that favorite's recipe as the experiment baseline and vary ONE variable; after the run, report the delta vs the favorite. At least ONE test in the batch MUST be the TARGET COMBINATION OF SETTINGS AND PARAMETERS you would pick for a normal image of that subject — the full stack written out as ONE generation — so the batch proves what the user actually receives, not only each lever alone.",
+    "- video experiment design: fetch guidelines_section \"Video generation\", guidelines_section \"Video parameters\", video_settings, video_loras, video_workflows, open_questions, and guidelines_section Experimentation strategy. Test ONE motion variable at a time (the video LoRA stack and strengths, the text-encoder or checkpoint, the steps / sampler, a quality stage such as hold_identity / refine / interpolate, the prompt's motion and lock wording, or the reference conditioning) with the SAME seed AND the SAME starting image held constant across the whole batch (for image-to-video, make ONE opening still and start every clip in the batch from it). Keep each clip SHORT so the batch stays affordable, and judge the WHOLE clip, not its first frame. Run a baseline plus AS MANY variant clips as the question needs — never cap the batch at two. Every clip is a normal-quality video (six-section prompt, the user's standing video preferences held constant) with the per-clip intent and the experiment_group / experiment_role / experiment_variable tags on every enqueue_generation.",
     "- feedback episode: guidelines_section (META-GUIDELINES), taste_profile",
     "- reproduce a named recipe: recipe_get, pod_state (recipe_get returns TOOL KNOWLEDGE only — the design is still built fresh from the request; never copy a stored prompt/seed)",
     "- learn from my favorites: favorites_recipes (the model stack, strengths, settings and STYLE wording of the user's starred images — never the design, subject or seed). Propose model-knowledge notes + quality guidelines from it; never copy a favorite's scene or prompt.",

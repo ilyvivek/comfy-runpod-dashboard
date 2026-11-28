@@ -60,6 +60,18 @@ FEEDBACK_CRITERIA: list[dict[str, str]] = [
     {"key": "genitals", "label": "Genitals", "description": "How well the genitals are rendered — anatomy, detail, and believability (user request 2026-09-25)."},
     {"key": "composition", "label": "Composition", "description": "Rule of thirds, leading lines, visual flow, and how the elements are arranged in the frame (user request 2026-09-25)."},
     {"key": "artistic_style", "label": "Artistic style", "description": "The stylistic choices — grain, film look, and the type of image/photography (user request 2026-09-25)."},
+    # VIDEO CRITERIA (user mandate 2026-11-28): a clip is judged for MOTION, not
+    # only for its look. These carry media "video" so the feedback window shows
+    # them ONLY when the open item is a clip, and the AI knows they never apply
+    # to a still image. Every criterion above applies to both.
+    {"key": "motion_realism", "label": "Motion realism", "media": "video", "description": "How believable the movement is — weight, physics and natural pacing, not warped or melting."},
+    {"key": "temporal_consistency", "label": "Temporal consistency", "media": "video", "description": "The picture stays stable frame to frame — no flicker, shimmering or morphing between frames."},
+    {"key": "identity_lock", "label": "Identity lock", "media": "video", "description": "The subject stays the same person through the whole clip — the face and body do not drift."},
+    {"key": "anatomy_stability", "label": "Anatomy stability", "media": "video", "description": "Hands, fingers, limbs and genitals stay correct and stable throughout the motion."},
+    {"key": "camera_move", "label": "Camera move", "media": "video", "description": "The camera movement is smooth and intentional, not drifting or jittering."},
+    {"key": "quality_through_clip", "label": "Quality held through the clip", "media": "video", "description": "The image quality and detail at the end match the start — no decay."},
+    {"key": "pacing", "label": "Pacing", "media": "video", "description": "The action unfolds at a natural speed — neither rushed nor frozen."},
+    {"key": "audio_fit", "label": "Audio fit", "media": "video", "description": "The generated sound and any speech match the visible action and the mouth."},
 ]
 
 

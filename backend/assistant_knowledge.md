@@ -4430,3 +4430,17 @@ change it on the card).
   encoder and checkpoint over the fp8 pruned ones; (4) the optional job stages
   hold_identity / refine / interpolate; (5) a proven stored graph
   (video_workflows) instead of a fresh one.
+- VIDEO EXPERIMENTS (user mandate 2026-11-28): a video experiment tests ONE
+  motion variable the same way an image experiment tests one still variable.
+  Fetch the video design set first (the guidelines "Video generation" and
+  "Video parameters" sections, video_settings, video_loras, video_workflows and
+  open_questions) before you design it. Hold the SAME seed AND the SAME starting
+  image constant across the whole batch (for image-to-video, make ONE opening
+  still and start every clip in the batch from it); keep each clip SHORT so the
+  batch stays affordable; judge the WHOLE clip, not its first frame. Vary exactly
+  one of: the video LoRA stack and strengths, the text-encoder or checkpoint, the
+  steps / sampler, a quality stage (hold_identity, refine, interpolate), the
+  prompt's motion and lock wording, or the reference conditioning. A batch is a
+  baseline plus AS MANY variant clips as the question needs — it is never capped
+  at two. The verdict lesson is recorded in the guidelines "Video generation"
+  section; future video experiment ideas go in the video open-questions sections.

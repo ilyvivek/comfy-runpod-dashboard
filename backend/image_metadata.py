@@ -545,6 +545,31 @@ def recent_generations(limit: int = 5, include_graph: bool = False) -> list[dict
         logger.warning("[ImageMeta] Could not scan the outputs folder: %s.", exc)
         return results
 
+    # VIDEO EXPERIMENT LINK (user mandate 2026-11-28): a PNG carries its
+    # experiment link (group / role / variable / image ID) in a tEXt chunk, but
+    # an MP4 cannot. The link is recorded in the experiment history instead, so
+    # build a filename -> link map ONCE and attach it to every non-PNG output —
+    # the viewer's Rate pane then shows the role and short ID for a video
+    # exactly like an image.
+    _exp_by_name: dict[str, dict[str, Any]] = {}
+    try:
+        from backend import experiments as _experiments
+        for _g in _experiments.load_history().get("groups") or []:
+            if not isinstance(_g, dict):
+                continue
+            for _img in _g.get("images") or []:
+                _fn = str(_img.get("filename") or "") if isinstance(_img, dict) else ""
+                if _fn:
+                    _exp_by_name[_fn] = {
+                        "group": str(_g.get("group_id") or ""),
+                        "role": str(_img.get("role") or ""),
+                        "variable": str(_g.get("variable") or ""),
+                        "image_id": str(_img.get("image_id") or ""),
+                        "run_id": str(_img.get("run_id") or ""),
+                    }
+    except Exception as exc:
+        logger.warning("[ImageMeta] Could not load the experiment history for video links: %s", exc)
+
     for f in output_files[:limit]:
         # ONE FILE READ PER IMAGE (fix 2026-11-25): the recipe, the intent and
         # the experiment link all live in the same PNG, so read its text chunks
@@ -566,8 +591,11 @@ def recent_generations(limit: int = 5, include_graph: bool = False) -> list[dict
         # viewer can offer the Experiment view and show the image's short ID.
         # BLINDING REMOVED (user decision 2026-09-25): a blinded field in an
         # old chunk is dropped here so it can never resurface.
-        experiment = read_experiment_metadata(f, chunks)
+        # A PNG carries its link in a tEXt chunk; a video (non-PNG) has no chunk,
+        # so its link comes from the experiment history map built above.
+        experiment = read_experiment_metadata(f, chunks) if is_png else _exp_by_name.get(f.name)
         if experiment:
+            experiment = dict(experiment)
             experiment.pop("blinded", None)
             summary["experiment"] = experiment
         entry: dict[str, Any] = {

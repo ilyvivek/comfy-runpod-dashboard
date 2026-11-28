@@ -2928,7 +2928,12 @@ def _visual_analysis_protocol() -> str:
     """
     try:
         from backend.model_tracking import get_feedback_criteria
-        crit_lines = [f'  - "{c["key"]}" ({c["label"]}): {c["description"]}' for c in get_feedback_criteria()]
+        # The visual analysis judges a STILL image, so the video-only criteria
+        # (media "video") are excluded here — they belong to the clip feedback.
+        crit_lines = [
+            f'  - "{c["key"]}" ({c["label"]}): {c["description"]}'
+            for c in get_feedback_criteria() if c.get("media") != "video"
+        ]
     except Exception as exc:
         logger.error("[Assistant] Could not render the feedback criteria for the visual protocol (%s).", exc)
         crit_lines = []
@@ -3254,6 +3259,17 @@ like, so the user's preferences are held CONSTANT and only the tested variable c
   tags (experiment_group, experiment_role, experiment_variable); ordinary generations carry NO
   intent. After the user rates, record a PREFERENCE-REGRESSION LESSON on the variable's model when
   the variable damaged a liked quality, so it is never proposed again as if it were free.
+- A VIDEO EXPERIMENT TESTS A MOTION VARIABLE (the same shape as an image experiment, one variable at
+  a time). Fetch the video design set FIRST: guidelines_section "Video generation", guidelines_section
+  "Video parameters", video_settings, video_loras, video_workflows, and open_questions. Hold the SAME
+  seed AND the SAME starting image constant across the whole batch (for image-to-video, make ONE
+  opening still and start every clip in the batch from it). Keep each clip SHORT so the batch stays
+  affordable. Judge the WHOLE clip, not its first frame. Vary exactly ONE of: the video LoRA stack
+  (which motion/realism LoRAs and their strengths), the text-encoder or checkpoint, the steps /
+  sampler, a quality stage (hold_identity, refine, interpolate), the prompt's motion and lock wording,
+  or the reference conditioning. A batch is a baseline plus AS MANY variant clips as the question
+  needs — it is NEVER capped at two. The verdict lesson goes in the guidelines "Video generation"
+  section; future video experiment ideas go in the video open-questions sections.
 
 WRITE EACH THING ONCE (HARD RULE): the concept is stated ONCE, in the Selected-concept block
 before the model search. The FINAL reply carries the app-plan block ONLY — it repeats no part of
