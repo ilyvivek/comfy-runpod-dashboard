@@ -493,6 +493,22 @@ class GenerationQueue:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
+                # DELIBERATE STOP (user report 2026-11-28, "Auto fix inappropriately"):
+                # a pod terminated ON PURPOSE during this job (the user's Terminate
+                # button, the boot-failure Retry button, the exit failsafe, the idle
+                # watchdog) must NOT be treated as a generation failure — mark the job
+                # cancelled and skip the AI self-correct entirely.
+                from backend.runpod_manager import runpod_manager as _rpm
+                if getattr(_rpm, "_last_terminate_ts", 0.0) >= (job.started_at or 0.0):
+                    job.status = "cancelled"
+                    job.error = "Stopped on purpose (pod terminated) — not a failure."
+                    job.finished_at = time.time()
+                    logger.info(
+                        "[GenQueue] Job %s stopped because the pod was terminated on purpose — marked cancelled; the AI self-correct was skipped.",
+                        job.job_id,
+                    )
+                    await self._broadcast_queue()
+                    continue
                 job.status = "failed"
                 job.error = str(exc)
                 job.finished_at = time.time()

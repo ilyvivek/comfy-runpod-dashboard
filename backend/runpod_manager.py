@@ -487,6 +487,11 @@ class RunPodManager:
         self._boot_stall_warned = False  # warned the user about a stall already
         self._boot_last_sig = None       # last broadcast progress signature
         self._race_candidates_log = None  # the GPUs requested in the launch race (relayed to the app log)
+        # DELIBERATE-TERMINATE TIMESTAMP (user report 2026-11-28, "Auto fix
+        # inappropriately"): unix seconds of the last terminate_pod() call. Lets
+        # the generation queue and the agent loop tell a user stop apart from a
+        # real generation failure and skip the AI self-correct.
+        self._last_terminate_ts: float = 0.0
         self._boot_progress_seen = False # got at least one status response
         self._boot_no_progress_warned = False  # warned that NO setup progress ever arrived
         self._boot_active_since: Optional[float] = None  # first time a download showed active
@@ -2205,6 +2210,9 @@ class RunPodManager:
         # manager) and when the ladder holds only ONE option (a manual pick with
         # no fallback chosen — the pick is respected).
         _race_winner: Optional[tuple[dict[str, Any], str, str, float, str]] = None
+        # Why each candidate that did NOT accept was dropped (relayed to the
+        # in-app log — report "GPU race table", 2026-11-27).
+        _race_reasons: dict[tuple[str, str], str] = {}
         if (not self._is_training_pod) and not bootstrap_override and len(options) >= 2:
             _race_candidates = options[:RACE_MAX_PODS]
             # Keep the requested-pod list as STRUCTURED rows so the DASHBOARD APP
@@ -2248,11 +2256,13 @@ class RunPodManager:
                         resp = await client.post(f"{REST_URL}/pods", json=_sanitize_payload(_body), headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
                     if resp.status_code >= 400:
                         logger.info("[PodManager] RACE: %s @%s rejected (HTTP %d): %s", gpu["label"], cloud_type, resp.status_code, _redact(resp.text[:300]))
+                        _race_reasons[(gpu["label"], cloud_type)] = f"rejected by RunPod (HTTP {resp.status_code})"
                         return None
                     pod = resp.json()
                     pid = pod.get("id")
                     if not pid:
                         logger.warning("[PodManager] RACE: %s @%s returned no pod id — ignoring.", gpu["label"], cloud_type)
+                        _race_reasons[(gpu["label"], cloud_type)] = "no pod id returned"
                         return None
                     # REGISTER IMMEDIATELY so the exit failsafe owns this pod from
                     # the instant it exists — no orphan can survive a crash.
@@ -2264,6 +2274,7 @@ class RunPodManager:
                     return (gpu, cloud_type, pid, float(cost or 0), proxy)
                 except Exception as exc:
                     logger.warning("[PodManager] RACE: %s @%s deploy call failed: %s", gpu["label"], cloud_type, exc)
+                    _race_reasons[(gpu["label"], cloud_type)] = f"deploy call failed ({exc})"
                     return None
 
             _race_results = await asyncio.gather(*[_race_attempt(g, c) for g, c in _race_candidates], return_exceptions=True)
@@ -2283,6 +2294,33 @@ class RunPodManager:
                     logger.info("[PodManager] RACE: %d loser pod(s) terminated and de-registered (they are NEVER counted as boot failures).", len(_losers))
             else:
                 logger.warning("[PodManager] RACE: none of the %d raced GPUs accepted — falling back to the sequential ladder (existing retry).", len(_race_candidates))
+
+            # GPU RACE RESULT RELAY (user report 2026-11-27, "GPU race table"):
+            # report WHICH pod won and why every other candidate did not, so the
+            # in-app log shows the full outcome beside the requested list. Rows
+            # line up with _race_candidates (same order as the gather results).
+            _race_results_log = []
+            for _ri, (_rg, _rc) in enumerate(_race_candidates):
+                _rrow = dict(self._race_candidates_log[_ri])
+                _rres = _race_results[_ri] if _ri < len(_race_results) else None
+                if isinstance(_rres, tuple) and _rres:
+                    if _race_winner is not None and _rres[2] == _race_winner[2]:
+                        _rrow["outcome"] = "SELECTED — cheapest pod that accepted"
+                    else:
+                        _rrow["outcome"] = "not selected — a cheaper pod accepted first"
+                else:
+                    _rrow["outcome"] = "not selected — " + _race_reasons.get((_rg["label"], _rc), "did not accept")
+                _race_results_log.append(_rrow)
+            if on_boot:
+                try:
+                    await on_boot(
+                        1,
+                        f"Race complete — kept {(_race_winner[0]['label'] if _race_winner else 'none')}",
+                        "active",
+                        {"race_results": _race_results_log},
+                    )
+                except Exception as exc:
+                    logger.warning("[PodManager] Race-results callback failed: %s", exc)
 
         attempt_idx = 0
         while _pending_options and _race_winner is None:
@@ -2703,6 +2741,13 @@ class RunPodManager:
         if self.state.status == "terminating":
             logger.info("[PodManager] Termination already in progress.")
             return self.state
+
+        # DELIBERATE-TERMINATE TIMESTAMP (user report 2026-11-28, "Auto fix
+        # inappropriately"): record WHEN a deliberate terminate happened so the
+        # generation queue and the agent loop can tell a user stop (or the
+        # boot-failure Retry button, the exit failsafe, the idle watchdog) apart
+        # from a real generation failure, and skip the AI self-correct.
+        self._last_terminate_ts = time.time()
 
         pod_ids = list(self._all_pod_ids)
         if not pod_ids:

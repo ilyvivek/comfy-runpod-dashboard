@@ -1505,6 +1505,50 @@ function logRaceTable(rows) {
     while (box.children.length > 300) box.removeChild(box.firstChild);
 }
 
+/* GPU RACE RESULTS (user report 2026-11-27, "GPU race table"): after the race
+   finishes, show WHICH pod won and WHY each loser lost (rejected by RunPod, or
+   accepted but not the cheapest). Same inline-table style as logRaceTable. */
+function logRaceResultsTable(rows) {
+    const box = $("log");
+    if (!box || !Array.isArray(rows) || !rows.length) return;
+    const wrap = document.createElement("div");
+    wrap.className = "log-ok";
+    const title = document.createElement("div");
+    title.textContent = "GPU race — result:";
+    wrap.appendChild(title);
+    const table = document.createElement("table");
+    table.style.cssText = "border-collapse:collapse;margin:2px 0 6px 0;font-size:11px;";
+    const head = document.createElement("tr");
+    for (const h of ["GPU", "VRAM", "Cloud", "$/hr", "Outcome"]) {
+        const th = document.createElement("th");
+        th.textContent = h;
+        th.style.cssText = "text-align:left;padding:1px 12px 2px 0;border-bottom:1px solid currentColor;opacity:0.75;font-weight:600;";
+        head.appendChild(th);
+    }
+    table.appendChild(head);
+    for (const r of rows) {
+        const tr = document.createElement("tr");
+        const cells = [
+            r.name || "—",
+            r.vram_gb ? `${r.vram_gb} GB` : "—",
+            r.cloud || "—",
+            `$${Number(r.price || 0).toFixed(2)}`,
+            r.outcome || "—",
+        ];
+        for (const v of cells) {
+            const td = document.createElement("td");
+            td.textContent = v;
+            td.style.cssText = "padding:1px 12px 1px 0;vertical-align:top;";
+            tr.appendChild(td);
+        }
+        table.appendChild(tr);
+    }
+    wrap.appendChild(table);
+    box.appendChild(wrap);
+    box.scrollTop = box.scrollHeight;
+    while (box.children.length > 300) box.removeChild(box.firstChild);
+}
+
 function toast(message, kind = "") {
     const t = $("toast");
     t.textContent = message;
@@ -2743,6 +2787,12 @@ function handleBootProgress(data) {
     // crossed (window.__slowBootCounted), the SAME yellow banner shows the
     // boot-failure note persistently — even while downloads keep moving — so
     // the counted failure is visible the whole time the pod is starting.
+    // BANNER IMMEDIACY (user report 2026-11-28): set the counted flag BEFORE the
+    // banner block so the failure banner appears in the SAME tick as the toast.
+    // Previously the flag was set AFTER this block, so the banner lagged one
+    // boot-progress event behind the bottom-of-screen notification.
+    if (window.__slowBootCounted === undefined) window.__slowBootCounted = false;
+    if (data.slow_boot) window.__slowBootCounted = true;
     const banner = getProgressEl(".boot-stall-banner");
     const bannerText = getProgressEl(".boot-stall-text");
     if (banner) {
@@ -2782,11 +2832,8 @@ function handleBootProgress(data) {
         log(`BOOT FAILURE counted: ComfyUI was not ready within ${mins} min on ${data.gpu || "the current GPU"} (${data.cloud || ""}). This failure is saved for that GPU + cloud pair no matter what happens next.`, "err");
         toast(`Boot failure counted for ${data.gpu || "GPU"} — not ready within ${mins} min.`, "error");
     }
-    // Keep a session flag so the yellow banner STAYS visible once the
-    // threshold has been crossed (the boot-progress events keep arriving and
-    // would otherwise hide the stall banner each tick).
-    if (window.__slowBootCounted === undefined) window.__slowBootCounted = false;
-    if (data.slow_boot) window.__slowBootCounted = true;
+    // (The counted flag is set ABOVE, before the banner block, so the banner
+    // appears immediately — user report 2026-11-28.)
 
     // Log only on meaningful change so the log stays readable.
     const sig = `${data.stage}|${data.current_file}|${pct}|${(data.failed_files || []).join(",")}`;
@@ -3239,6 +3286,11 @@ function handleProgressEvent(event) {
         // a small table so GPU / VRAM / cloud / price are readable at a glance.
         if (Array.isArray(data.race_candidates) && data.race_candidates.length) {
             logRaceTable(data.race_candidates);
+        }
+        // GPU RACE RESULT (user report 2026-11-27, "GPU race table"): the race
+        // outcome (winner + why each loser lost) is relayed right after the race.
+        if (Array.isArray(data.race_results) && data.race_results.length) {
+            logRaceResultsTable(data.race_results);
         }
     } else if (type === "pod_launch_started") {
         // UI MERGE (user mandate 2026-09-24, Mods_to_make.md "Now" line 3): an
@@ -8652,6 +8704,10 @@ function renderGpuPrefChips() {
 // corrected score is what the app auto-picks by, so it is the default sort.
 let gpuStatsSortKey = localStorage.getItem("gpuStatsSortKey") || "corrected";
 let gpuStatsSortAsc = localStorage.getItem("gpuStatsSortDir") === "asc";
+// SHOW ALL (user report 2026-11-27, "List of GPUs"): when on, the reliability
+// panel also lists every catalog GPU (both allowed clouds), not only the pairs
+// that already have stats. Persisted so the choice survives a reload.
+let gpuStatsShowAll = localStorage.getItem("gpuStatsShowAll") === "1";
 
 function gpuStatsSortPairs(pairs) {
     const key = gpuStatsSortKey;
@@ -8709,6 +8765,33 @@ async function refreshGpuStats() {
     if (!card || !rowsBox) return;
     const res = await api("/api/gpu/stats");
     let pairs = Array.isArray(res?.pairs) ? res.pairs : [];
+    // SHOW ALL (user report 2026-11-27, "List of GPUs"): also list EVERY catalog
+    // GPU (both allowed clouds) ranked in the app's order, so GPUs never used are
+    // visible with their score. Real pairs win; unused ones are synthesized from
+    // the catalog's own score data (0.5 = never booted).
+    if (gpuStatsShowAll) {
+        const have = new Set(pairs.map((p) => `${p.gpu_id}|${String(p.cloud || "").toUpperCase()}`));
+        const catalog = Array.isArray(state.gpus) ? state.gpus : [];
+        for (const g of catalog) {
+            if (!(g.cost_per_hr > 0) || gpuFullyBlacklisted(g)) continue;
+            for (const cloud of gpuAllowedClouds(g)) {
+                const key = `${g.id}|${cloud}`;
+                if (have.has(key)) continue;
+                have.add(key);
+                pairs.push({
+                    gpu_id: g.id,
+                    label: g.label,
+                    cloud,
+                    score: (Number.isFinite(g.success_ratio) ? g.success_ratio : 0.5),
+                    avg_boot_s: (g.avg_boot_s != null ? g.avg_boot_s : null),
+                    launches: 0, boots_ok: 0, boot_failures: 0,
+                    stalls: 0, generations_ok: 0, errors: 0,
+                    cooldown_remaining_s: 0,
+                    _unused: true,
+                });
+            }
+        }
+    }
     rowsBox.replaceChildren();
     if (!pairs.length) {
         card.hidden = true;
@@ -10133,6 +10216,19 @@ async function init() {
         gpuRefreshBtn.addEventListener("click", () => {
             refreshGpuStats();
             log("GPU reliability numbers refreshed.", "ok");
+        });
+    }
+    // SHOW ALL / HIDE UNUSED (user report 2026-11-27, "List of GPUs"): toggle
+    // between the pairs-with-stats view and the full catalog ranked by score.
+    const gpuShowAllBtn = $("btn-gpu-showall");
+    if (gpuShowAllBtn) {
+        const paintShowAll = () => { gpuShowAllBtn.textContent = gpuStatsShowAll ? "Hide Unused" : "Show All"; };
+        paintShowAll();
+        gpuShowAllBtn.addEventListener("click", () => {
+            gpuStatsShowAll = !gpuStatsShowAll;
+            localStorage.setItem("gpuStatsShowAll", gpuStatsShowAll ? "1" : "0");
+            paintShowAll();
+            refreshGpuStats();
         });
     }
 
@@ -12075,9 +12171,30 @@ async function init() {
         };
         addRow("Prompt", prompt || "(not set)");
         addRow("Negative prompt", negative || "(not set)");
-        addRow("Models", models.length
-            ? models.map((m) => `${m.filename || "(name unknown)"}${m.type ? ` [${m.type}]` : ""}`).join("\n")
-            : "(none)");
+        // MODELS + LoRA STRENGTHS (user report 2026-11-28, "Lora strength in
+        // proposed plan"): each LoRA's strength is shown on ITS OWN line inside
+        // the Models section — there is NO separate "LoRA strengths" section.
+        // A strength is matched to its model line by filename (or basename).
+        const loraStrengths = (params.lora_strengths && typeof params.lora_strengths === "object") ? params.lora_strengths : {};
+        const _loraBase = (s) => String(s || "").replace(/\\/g, "/").split("/").pop();
+        const _strengthFor = (filename) => {
+            const b = _loraBase(filename);
+            for (const [k, v] of Object.entries(loraStrengths)) {
+                if (_loraBase(k) === b) return v;
+            }
+            return null;
+        };
+        const modelLines = models.map((m) => {
+            const st = _strengthFor(m.filename);
+            return `${m.filename || "(name unknown)"}${m.type ? ` [${m.type}]` : ""}${st != null ? ` @${st}` : ""}`;
+        });
+        // A LoRA strength with no matching model line is still shown (as its own
+        // LoRA line) so no strength is ever hidden.
+        const _modelBases = new Set(models.map((m) => _loraBase(m.filename)));
+        for (const [fn, st] of Object.entries(loraStrengths)) {
+            if (!_modelBases.has(_loraBase(fn))) modelLines.push(`${fn} [loras] @${st}`);
+        }
+        addRow("Models", modelLines.length ? modelLines.join("\n") : "(none)");
         const settings = [];
         if (params.steps !== undefined) settings.push(`steps=${params.steps}`);
         if (params.cfg !== undefined) settings.push(`cfg=${params.cfg}`);
@@ -12103,10 +12220,8 @@ async function init() {
             row.appendChild(v);
             body.appendChild(row);
         }
-        if (params.lora_strengths && typeof params.lora_strengths === "object") {
-            const parts = Object.entries(params.lora_strengths).map(([k, v]) => `${k}=${v}`);
-            if (parts.length) addRow("LoRA strengths", parts.join(", "));
-        }
+        // (LoRA strengths are shown inline in the Models row above — user report
+        // 2026-11-28: no separate "LoRA strengths" section.)
         details.appendChild(body);
         return details;
     }

@@ -2719,6 +2719,20 @@ async def _run_agent(session: AgentSession) -> None:
                 session.last_error = err
                 session.results.append({"step_num": step_num, "action": step.get("action", {}), "result": err, "ok": False})
                 logger.warning("[AgentLoop] Run %s STEP %d/%d FAILED: %s", session.run_id, step_num, len(session.plan), err[:400])
+                # DELIBERATE STOP (user report 2026-11-28, "Auto fix inappropriately"):
+                # if the pod was terminated ON PURPOSE during this run (user Terminate,
+                # the boot-failure Retry button, the exit failsafe, the idle watchdog),
+                # the step failure is not a bug — stop the run instead of burning a
+                # self-correct round on an intentional stop.
+                from backend.runpod_manager import runpod_manager as _rpm
+                if getattr(_rpm, "_last_terminate_ts", 0.0) >= (session.created_ts or 0.0):
+                    session.status = "cancelled"
+                    logger.info(
+                        "[AgentLoop] Run %s: the pod was terminated on purpose — stopping the run without a self-correct round.",
+                        session.run_id,
+                    )
+                    await _broadcast({"type": "agent_run_done", "data": {**session.to_dict(), "outcome": "stopped"}})
+                    return
                 # DEAD-URL RESOLVE BUTTON (user mandate 2026-09-23): the failed
                 # step's action is included so the frontend can offer a
                 # "Resolve URL" button (opens the stall popup) when the failure

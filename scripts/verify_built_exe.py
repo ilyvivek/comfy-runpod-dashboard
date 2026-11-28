@@ -74,6 +74,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-10-01 (user decision): a queued job on a REUSED pod that needs
         # more VRAM than the running GPU has now warns LOUDLY (never kills).
         ("vram pre-flight warning (2026-10-01)", "needs ~%.1f GB of VRAM but the running GPU", "string"),
+        # 2026-11-28 (report "Auto fix inappropriately"): a deliberate pod stop
+        # (user Terminate / Retry button / exit failsafe / idle watchdog) marks
+        # the job cancelled and SKIPS the AI self-correct.
+        ("deliberate-stop skips AI self-correct (2026-11-28)", "stopped because the pod was terminated on purpose", "string"),
     ],
     "backend.characters": [
         # 2026-09-27 (Mods_to_make.md line 11): saved "locked person" characters.
@@ -320,6 +324,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # list responses wrapped+paged; status/startedAt renames).
         ("REST API v2 base URL (2026-11-21)", "https://api.runpod.io/v2", "string"),
         ("REST v2 pod deploy body (2026-11-21)", "startJupyter", "string"),
+        # 2026-11-27 (report "GPU race table"): the race relays WHICH pod won and
+        # why each loser lost, so the in-app log can show the outcome.
+        ("race results relay (2026-11-27)", "SELECTED — cheapest pod that accepted", "string"),
     ],
     "backend.image_builder": [
         ("GHCR image size query (2026-09-22)", "_ghcr_image_size_gb", "name"),
@@ -480,6 +487,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # ONE fetch round only (8 rounds of the same fetchers produced no fix).
         ("self-correct one-fetch-round rule (2026-09-28)", "HARD RULE — ONE FETCH ROUND ONLY", "string"),
         ("self-correct no-refetch rule (2026-09-28)", "Do NOT request the same fetchers again", "string"),
+        # 2026-11-28 (report "Auto fix inappropriately"): a deliberate pod stop
+        # during a run stops the run instead of burning a self-correct round.
+        ("deliberate-stop stops run (2026-11-28)", "the pod was terminated on purpose", "string"),
     ],
     "backend.stall_history": [
         # 2026-09-26 (user mandate): the stall history was REDESIGNED — a URL is
