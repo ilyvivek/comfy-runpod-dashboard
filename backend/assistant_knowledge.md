@@ -3276,15 +3276,16 @@ generations only. When queuing a video model, queue its matching video VAE.
   photographic genre, film or print character, era and lighting philosophy;
   name the lens when it fits; no glow, sheen or airbrushed look); environment; lighting (its character); subject
   (the person described fully: age; race/ethnicity; height and build; hair
-  colour, length, texture, style and how it interacts with the scene — ALWAYS
-  written in full, because the hair is the anchor that keeps the head in frame
-  at any angle; the head and face — when the composition SHOWS THE FACE,
-  describe the face shape and features (eyes with iris colour and a catchlight,
-  brows, nose, lips) and where the gaze lands; when the composition TURNS THE
-  HEAD AWAY (profile, looking off, over-the-shoulder, back, candid), describe
-  the hair and the direction the head faces instead and do NOT describe both
-  eyes with catchlights; in every case state the head's placement in the frame
-  (clear of the top edge, with space above it, fully inside the frame); the gaze
+  colour, length, texture, style and how it interacts with the scene — described
+  in full in EVERY prompt and used as the anchor that holds the whole head
+  inside the frame (the hair fills the space above the head), never shortened;
+  the head and face — when the composition SHOWS THE FACE, describe the face
+  shape and features (eyes with iris colour and a catchlight, brows, nose,
+  lips) and where the gaze lands; when the composition TURNS THE HEAD AWAY
+  (profile, looking off, over-the-shoulder, back, candid), describe the hair
+  and the direction the head faces instead and do NOT describe both eyes with
+  catchlights; in every case state the head's placement in the frame (the whole
+  head inside the frame, clear of the top edge, with space above it); the gaze
   is a free choice, never required to look at the camera; complexion — skin
   tone, freckles or marks, blush, tan lines;
   facial expression and the emotion felt); pose and action (what the subject is
