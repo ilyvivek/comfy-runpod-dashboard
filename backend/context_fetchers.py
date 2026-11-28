@@ -506,7 +506,10 @@ async def _f_open_questions(query: str, seen: set[str]) -> FetcherResult:
     if not items:
         return ("(no open questions recorded — 0)", 0, [])
     return _render_items(
-        "OPEN QUESTIONS — the experiment queue (unconfirmed hypotheses; fetch this ONLY to design an experiment):",
+        "OPEN QUESTIONS — the experiment queue (unconfirmed hypotheses; fetch this ONLY to design an experiment). "
+        "REMINDER: when you record a batch's result, in the SAME reply REMOVE (op \"remove\") every question that "
+        "result answers and UPDATE (op \"replace\") any question whose premise it changed — an answered question "
+        "left queued makes the next batch re-test what you already learned:",
         items, seen,
     )
 

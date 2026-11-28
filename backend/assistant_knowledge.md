@@ -2220,7 +2220,11 @@ Key properties:
   exactly as shown — NEVER find/replace) in the SAME reply that records the
   results, and the learned fact recorded where it belongs. The queue lists ONLY
   what is still UNTESTED; an answered question left in it makes the next batch
-  re-test it.
+  re-test it. This is an ORDERING PREREQUISITE, not a reminder: you may NOT
+  present a result as recorded until the question it answered is removed or
+  updated in that SAME reply. SELF-CHECK before ending the reply: list each
+  queued question, mark it answered or still-open, and emit remove/replace for
+  every answered one.
 - **NEW RESULTS REFINE THE GUIDANCE (user mandate 2026-09-27):** treat every
   recorded guideline/note as a RUNNING WEIGHTED AVERAGE of all evidence, not a
   scrapbook and not a snapshot of the last experiment. When a new result arrives,
@@ -2260,7 +2264,9 @@ and stale lines replaced — anything less is incomplete.
   model record, NEVER into the queue; and an open question is never written as a
   guideline line. When a batch's verdicts answer a question, REMOVE it (op
   "remove") in the same reply; a new idea that supersedes an existing question
-  REPLACES the old one instead of duplicating it.
+  REPLACES the old one instead of duplicating it — with op "replace" (`text` =
+  the old question exactly as shown, `new_text` = its replacement) or, when the
+  section changes, op "remove" then op "add".
 - **DISTRIBUTE A CONCLUSION ACROSS THE SECTIONS (user mandate 2026-11-24):** a
   multi-faceted verdict is filed one facet per governing guidelines section (LoRA
   usage for a LoRA/strength facet, Negative prompt design for a negative facet,
@@ -2690,6 +2696,12 @@ recipe's model combination wholesale (you never see recipes anyway).
   anchoring or labels. Use it for EVERY model-knowledge note or result;
   find/replace on a model's knowledge line is ONLY for rewriting text that is
   already there.
+  SUPERSEDE FORM (user mandate 2026-11-28): when a new result SUPERSEDES text
+  already recorded in a field, do NOT append a second contradictory statement.
+  Emit op "supersede" with `field`, `find` = the exact segment being retired
+  (verbatim from that field), and `replace` = the text that takes its place
+  (empty removes it). The app archives the retired text, so the field stays ONE
+  coherent statement and no prior evidence is destroyed.
   IF YOU STILL USE FIND/REPLACE on a model's knowledge line: NEVER invent a new
   label (e.g. "USER-VERIFIED", "NOTES", "RESULT") — an unrecognized label is
   DROPPED and the edit fails. The `replace` must keep the SAME label as the

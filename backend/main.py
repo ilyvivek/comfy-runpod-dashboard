@@ -5382,6 +5382,9 @@ class MemoryEditRequest(BaseModel):
     section: str = ""
     kind: str = ""
     text: str = ""
+    # open_questions op "replace" (2026-11-28): `text` is the question being
+    # replaced and `new_text` is its replacement.
+    new_text: str = ""
 
 
 @app.post("/api/assistant/edit/apply")
@@ -5393,7 +5396,7 @@ async def assistant_edit_apply(req: MemoryEditRequest) -> dict[str, Any]:
                 req.target, req.find, req.replace, req.append, req.op, req.section)
     return apply_edit(req.target, req.find, req.replace, req.reason, req.episodes, req.round,
                       field=req.field, append=req.append, op=req.op, section=req.section,
-                      kind=req.kind, text=req.text)
+                      kind=req.kind, text=req.text, new_text=req.new_text)
 
 
 # ---------------- END VISUAL TASTE ANALYSIS ----------------

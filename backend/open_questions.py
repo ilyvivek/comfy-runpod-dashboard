@@ -155,6 +155,40 @@ def remove(section: str, text: str) -> dict[str, Any]:
     return {"ok": True, "message": f"Open question removed from '{section}'."}
 
 
+def replace(section: str, old_text: str, kind: str, new_text: str) -> dict[str, Any]:
+    """Update ONE open question in place (structured, no find/replace anchoring).
+
+    ONE card that swaps a queued question's text (and optionally its kind)
+    without a separate remove + add. Matches the old text by normalized
+    comparison, so the AI copies the question exactly as the fetch showed it.
+    """
+    section = str(section or "").strip()
+    old_text = str(old_text or "").strip()
+    new_text = str(new_text or "").strip()
+    if not section or not old_text or not new_text:
+        return {"ok": False, "error": "Updating an open question needs the section, the old text (in `text`) and the new text (in `new_text`)."}
+    kind = str(kind or "").strip().lower()
+    if kind and kind not in VALID_KINDS:
+        return {"ok": False, "error": f"Unknown question kind '{kind}'. Valid kinds: {', '.join(VALID_KINDS)}."}
+    data = load()
+    sections = data.get("sections") or {}
+    qs = sections.get(section)
+    if not isinstance(qs, list):
+        return {"ok": False, "error": f"No open questions recorded for section '{section}'."}
+    norm = _norm(old_text)
+    hit = next((q for q in qs if isinstance(q, dict) and _norm(q.get("text")) == norm), None)
+    if hit is None:
+        return {"ok": False, "error": f"That open question was not found in '{section}' — copy its text exactly as shown."}
+    hit["text"] = new_text
+    if kind:
+        hit["kind"] = kind
+    hit["updated_ts"] = time.time()
+    sections[section] = qs
+    save(data)
+    logger.info("[OpenQuestions] Replaced an open question in '%s'.", section)
+    return {"ok": True, "message": f"Open question updated in '{section}'."}
+
+
 def render_for_ai() -> str:
     """Render every section's open questions as plain text for the AI."""
     data = load()

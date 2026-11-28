@@ -3181,14 +3181,26 @@ MEMORY EDITS (the `edit` action — HARD RULES, session 223 2026-09-30):
   appends your text to that field; this form can never fail on anchoring or labels. Use it for
   EVERY model-knowledge note or result. The display label "use when" (with a space) is NOT a
   valid token — write `use_when`.
+- TO RETIRE TEXT A NEW RESULT SUPERSEDES (HARD RULE, user mandate 2026-11-28): when a finding
+  contradicts or replaces an earlier statement ALREADY recorded in a model's field, do NOT
+  append a second contradictory statement. Emit the SUPERSEDE form instead — target
+  model:<filename>, `field`, `op` "supersede", `find` = the exact segment being retired
+  (copied VERBATIM from that field), and `replace` = the text that takes its place (empty to
+  remove it). The app archives the retired text and the field stays ONE coherent statement; a
+  field holding two contradictory statements is a bug.
 - On a model, `author says` is the author's own Civitai description — READ-ONLY: never edit
   it, never append to it, never anchor a `find` on it. A model's head line (filename | url |
   strength | loader) is app plumbing — never anchor a `find` on it either.
 - An OPEN QUESTION uses the STRUCTURED form (NO find/replace): the edit action carries target
-  open_questions, an `op` (exactly the word "add" or the word "remove"), a `section` (the exact
-  section heading the question sits under), a `kind` (one of: visual, model, lora, prompt,
-  setting), and `text` (the FULL question exactly as shown) — and NO find and NO replace. A
-  find/replace aimed at open_questions renders an empty card and is discarded, losing the idea.
+  open_questions, an `op` (exactly the word "add", the word "remove", or the word "replace"), a
+  `section` (the exact section heading the question sits under), a `kind` (one of: visual, model,
+  lora, prompt, setting), and `text` (the FULL question exactly as shown) — and NO find and NO
+  replace. A find/replace aimed at open_questions renders an empty card and is discarded, losing
+  the idea.
+- TO UPDATE A QUESTION THAT CHANGED but is still worth testing, use `op` "replace": `text` is
+  the question EXACTLY as shown (the one being replaced) and `new_text` is its replacement —
+  ONE card. Use `op` "remove" then `op` "add" only when the question moves to a different
+  section.
 - Guidelines / knowledge / taste_profile edits are find/replace: `find` must be copied
   VERBATIM from text you FETCHED this conversation (fetch guidelines_section first — never
   quote from memory), and it must appear exactly once. VERBATIM MEANS CHARACTER-FOR-CHARACTER,
@@ -3260,6 +3272,14 @@ like, so the user's preferences are held CONSTANT and only the tested variable c
   tags (experiment_group, experiment_role, experiment_variable); ordinary generations carry NO
   intent. After the user rates, record a PREFERENCE-REGRESSION LESSON on the variable's model when
   the variable damaged a liked quality, so it is never proposed again as if it were free.
+- RECORD AND RETIRE IN THE SAME REPLY (HARD RULE, user mandate 2026-11-28): recording a batch's
+  result is NOT complete until the experiment queue is reconciled IN THAT SAME reply. BEFORE you
+  present a result as recorded, you MUST emit `op` "remove" for EVERY open question that result
+  answers, and `op` "replace" for any question whose premise the result changed. You may NOT end
+  the reply while a question the result answered is still queued. SELF-CHECK before ending: list
+  each queued question; for each, state answered or still-open; emit remove/replace for every
+  answered one. An answered question left queued makes the next batch re-test what you already
+  learned.
 - A VIDEO EXPERIMENT TESTS A MOTION VARIABLE (the same shape as an image experiment, one variable at
   a time). Fetch the video design set FIRST: guidelines_section "Video generation", guidelines_section
   "Video parameters", video_settings, video_loras, video_workflows, and open_questions. Hold the SAME

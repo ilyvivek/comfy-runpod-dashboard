@@ -24,6 +24,8 @@ The optional ``round`` field (taste_profile only) records one calibration round
 from __future__ import annotations
 
 import logging
+import re
+import time
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -148,10 +150,11 @@ def _apply_model_knowledge(
     replace: str,
     field: str = "",
     append: str = "",
+    op: str = "",
 ) -> dict[str, Any]:
     """Apply ONE edit to a model's canonical knowledge line.
 
-    TWO forms:
+    THREE forms:
       1. STRUCTURED APPEND (session 223, 2026-09-30): ``append`` carries the new
          text and ``field`` names the writable knowledge field (default
          ``comparisons``). NO find/replace, NO anchoring, NO labels to invent —
@@ -160,10 +163,16 @@ def _apply_model_knowledge(
          222 and 2026-09-30 19:41).
       2. FIND/REPLACE: the classic verbatim find/replace on the rendered line
          (for MODIFYING existing text).
+      3. SUPERSEDE (2026-11-28): ``op`` "supersede" retires ONE exact segment
+         already in a field (``find``) and puts ``replace`` in its place (empty
+         removes it) — so a field never stacks two contradictory statements. The
+         retired text is archived, never destroyed.
     """
     from backend.recipe_library import load_library, set_model_knowledge_field
 
     filename = str(filename or "").strip()
+    if str(op or "").strip().lower() == "supersede":
+        return _supersede_model_knowledge(filename, field, find, replace)
     append = str(append or "").strip()
     if append:
         field = str(field or "").strip() or "comparisons"
@@ -257,6 +266,57 @@ def _apply_model_knowledge(
     return {"ok": True, "message": f"Model knowledge updated ({', '.join(applied)}).", "applied": applied}
 
 
+def _supersede_model_knowledge(filename: str, field: str, old: str, new: str) -> dict[str, Any]:
+    """Retire one segment of a model's knowledge field and archive it.
+
+    Structured (op "supersede"): ``old`` is the exact segment being retired
+    (copied verbatim from that field) and ``new`` is the text that takes its
+    place (empty removes it). The retired text is appended to the entry's
+    ``superseded`` archive so prior evidence is never destroyed, and the field is
+    left holding ONE coherent statement instead of two contradictory ones.
+    """
+    from backend.recipe_library import load_library, save_library, set_model_knowledge_field
+
+    if not filename:
+        return {"ok": False, "error": "The model target needs a filename (target: model:<filename>)."}
+    field = _LABEL_TO_FIELD.get(str(field or "").strip(), str(field or "").strip())
+    if field not in _APPENDABLE_KNOWLEDGE_FIELDS:
+        return {"ok": False, "error": (
+            f"Field '{field}' cannot be superseded. Writable fields: "
+            f"{', '.join(_APPENDABLE_KNOWLEDGE_FIELDS)}."
+        )}
+    old = str(old or "")
+    new = str(new or "")
+    if not old.strip():
+        return {"ok": False, "error": "A supersede needs the `old` text — the exact segment to retire, copied verbatim from that field."}
+    entry = (load_library().get("models") or {}).get(filename)
+    if not isinstance(entry, dict):
+        return {"ok": False, "error": f"Model '{filename}' is not in the library."}
+    existing = str(entry.get(field) or "")
+    if old not in existing:
+        return {"ok": False, "error": (
+            f"The `old` text was not found in this model's '{field}' field — copy it exactly as shown in the knowledge line."
+        )}
+    new_value = re.sub(r"\s+", " ", existing.replace(old, new, 1)).strip()
+    res = set_model_knowledge_field(filename, field, new_value)
+    if not res.get("ok"):
+        return res
+    try:
+        data = load_library()
+        e = (data.get("models") or {}).get(filename)
+        if isinstance(e, dict):
+            hist = e.get("superseded")
+            if not isinstance(hist, list):
+                hist = []
+            hist.append({"field": field, "text": old, "ts": time.time()})
+            e["superseded"] = hist
+            save_library(data)
+    except Exception as exc:
+        logger.warning("[MemoryEdit] Supersede applied but the retired text could not be archived: %s", exc)
+    logger.info("[MemoryEdit] Model knowledge SUPERSEDE on '%s' applied: %s", filename, field)
+    return {"ok": True, "message": f"Model knowledge updated (superseded text in {field}).", "applied": [field]}
+
+
 def _apply_taste_profile(find: str, replace: str, round_obj: dict[str, Any] | None) -> dict[str, Any]:
     """Apply ONE line edit to the visual taste profile (+ optional round)."""
     from backend.visual_taste import apply_profile_updates, record_calibration_round
@@ -310,24 +370,29 @@ def _apply_taste_profile(find: str, replace: str, round_obj: dict[str, Any] | No
     return result
 
 
-def _apply_open_question(op: str, section: str, kind: str, text: str) -> dict[str, Any]:
-    """Apply ONE approved open-question edit (structured add/remove, no anchoring).
+def _apply_open_question(op: str, section: str, kind: str, text: str, new_text: str = "") -> dict[str, Any]:
+    """Apply ONE approved open-question edit (structured add/remove/replace).
 
     Open questions live in their OWN file (open_questions.json). The AI proposes
-    an add or a remove; the user approves; the app applies it. No find/replace —
-    this removes the anchoring failure class entirely.
+    an add, a remove, or a replace; the user approves; the app applies it. No
+    find/replace — this removes the anchoring failure class entirely.
     """
-    from backend.open_questions import add as _add, remove as _remove
+    from backend.open_questions import add as _add, remove as _remove, replace as _replace
 
     op = str(op or "add").strip().lower()
     if op == "remove":
         return _remove(section, text)
+    if op == "replace":
+        # ONE card that swaps a queued question's text: `text` is the question
+        # exactly as shown (the one being replaced) and `new_text` is its
+        # replacement.
+        return _replace(section, text, kind, new_text)
     # ALIAS (fix 2026-11-24, seen live: the AI wrote op "append", which failed
     # the whole add and silently dropped the idea). Treat "append" as "add" —
     # both mean "queue a new question". Any other unknown op is still rejected.
     if op in ("add", "append", ""):
         return _add(section, kind, text)
-    return {"ok": False, "error": f"Unknown open-question op '{op}'. Use 'add' or 'remove'."}
+    return {"ok": False, "error": f"Unknown open-question op '{op}'. Use 'add', 'remove' or 'replace'."}
 
 
 def apply_edit(
@@ -343,6 +408,7 @@ def apply_edit(
     section: str = "",
     kind: str = "",
     text: str = "",
+    new_text: str = "",
 ) -> dict[str, Any]:
     """Dispatch ONE user-approved ``edit`` action to the right store.
 
@@ -353,7 +419,7 @@ def apply_edit(
     if not target:
         return {"ok": False, "error": f"The edit action needs a 'target' ({VALID_TARGETS_HINT})."}
     if target == "open_questions":
-        return _apply_open_question(op, section, kind, text)
+        return _apply_open_question(op, section, kind, text, new_text)
     if target == "guidelines":
         from backend.assistant import apply_guidelines_edit
         from backend.model_tracking import mark_episodes_distilled
@@ -369,5 +435,5 @@ def apply_edit(
     if target == "taste_profile":
         return _apply_taste_profile(find, replace, round)
     if target.startswith("model:"):
-        return _apply_model_knowledge(target[len("model:"):], find, replace, field=field, append=append)
+        return _apply_model_knowledge(target[len("model:"):], find, replace, field=field, append=append, op=op)
     return {"ok": False, "error": f"Unknown edit target '{target}'. Valid targets: {VALID_TARGETS_HINT}."}

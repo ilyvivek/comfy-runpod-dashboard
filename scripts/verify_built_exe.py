@@ -741,6 +741,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # emitted add_model with only a url, so the LoRAs typed as checkpoints.
         # The instruction now requires filename + model_type on every add_model.
         ("add_model must carry filename+model_type (2026-09-25)", "EVERY add_model STEP MUST CARRY BOTH", "string"),
+        # 2026-11-28 (user mandate): recording an experiment result must remove
+        # the open question it answers in the SAME reply (ordering prerequisite),
+        # and a superseded model claim is retired rather than stacked.
+        ("record-and-retire rule in LIVE tier0 (2026-11-28)", "RECORD AND RETIRE IN THE SAME REPLY", "string"),
+        ("model supersede op in LIVE tier0 (2026-11-28)", "TO RETIRE TEXT A NEW RESULT SUPERSEDES", "string"),
         # 2026-09-27 (Mods_to_make.md lines 3 + 7): the discard now uses the
         # same most-unique/creative criterion; a question gets a prose answer.
         ("discard least unique (2026-09-27)", "DISCARD THE LEAST UNIQUE", "string"),
@@ -1309,6 +1314,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-10-01 (user decision): the open-questions fetcher + the design map
         # now use the separate file (renamed from guidelines_open_questions).
         ("open_questions in design map (2026-10-01)", "open_questions (the current experiment queue", "string"),
+        # 2026-11-28 (user mandate): the open-questions fetch now ends with the
+        # record-and-retire reminder (remove/replace answered questions).
+        ("open-questions fetch reminder (2026-11-28)", "REMINDER: when you record a batch's result", "string"),
     ],
     # 2026-09-25 (user mandate): ONE data store — every data file lives in the
     # exe's folder; source mode resolves to dist/ too (no duplicate stores).
@@ -1352,6 +1360,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-10-01 (user decision): the open_questions edit target — a
         # structured add/remove, no find/replace.
         ("open questions edit target (2026-10-01)", "Unknown open-question op", "string"),
+        # 2026-11-28 (user mandate): op "supersede" retires one segment of a model
+        # field and archives it, so a field never stacks two contradictions.
+        ("model supersede op (2026-11-28)", "Model knowledge SUPERSEDE on", "string"),
+        ("supersede helper (2026-11-28)", "_supersede_model_knowledge", "name"),
     ],
     "backend.open_questions": [
         # 2026-10-01 (user decision): open questions moved OUT of the guidelines
@@ -1361,6 +1373,8 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("open questions migration (2026-10-01)", "migrate_from_guidelines", "name"),
         ("open questions add (2026-10-01)", "Open question added to", "string"),
         ("open questions remove (2026-10-01)", "Open question removed from", "string"),
+        # 2026-11-28 (user mandate): op "replace" updates one question in place.
+        ("open questions replace op (2026-11-28)", "Open question updated in", "string"),
     ],
     "backend.model_tracking": [
         # 2026-09-24 (Mods_to_make.md "Now"): Color grading feedback criterion.

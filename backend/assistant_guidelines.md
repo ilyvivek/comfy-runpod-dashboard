@@ -744,6 +744,12 @@ Guidelines:
   the visible reply: what changed in the tested variable and what stayed as the
   favorite's liked quality. Judge the pixels first, then ask the user to
   confirm. (user mandate 2026-11-22)
+- RECORD AND RETIRE IN ONE REPLY (user mandate 2026-11-28): recording a batch's
+  result is not complete until the experiment queue is reconciled in the SAME
+  reply. Before you present a result as recorded, REMOVE (op "remove") every open
+  question that result answers, and update (op "replace") any question whose
+  premise it changed. An answered question left queued makes the next batch
+  re-test what you already learned. (standing method rule)
 
 ## Prompting notes (user mandate 2026-09-25 — YOUR OWN prompting lessons)
 

@@ -10211,11 +10211,17 @@ async function init() {
             case "terminate_pod": return "terminate the pod";
             case "generate": return "start a generation";
             case "enqueue_generation": return `queue an image generation (${(action.models || []).length} model(s))`;
-            case "edit": return action.target === "open_questions"
-                ? `${String(action.op || "add").toLowerCase() === "remove" ? "remove" : "add"} an open question ${String(action.op || "add").toLowerCase() === "remove" ? "from" : "to"} '${action.section || "?"}': "${String(action.text || "").slice(0, 400)}"`
-                : action.append
-                ? `append to ${action.target || "?"} field '${action.field || "comparisons"}': "${String(action.append).slice(0, 400)}"`
-                : `edit ${action.target || "?"}: replace "${String(action.find || "").slice(0, 400)}" with "${String(action.replace || "").slice(0, 400)}"`;
+            case "edit": {
+                const eOp = String(action.op || "add").toLowerCase();
+                if (action.target === "open_questions") {
+                    if (eOp === "remove") return `remove an open question from '${action.section || "?"}': "${String(action.text || "").slice(0, 400)}"`;
+                    if (eOp === "replace") return `update an open question in '${action.section || "?"}': "${String(action.text || "").slice(0, 200)}" -> "${String(action.new_text || "").slice(0, 200)}"`;
+                    return `add an open question to '${action.section || "?"}': "${String(action.text || "").slice(0, 400)}"`;
+                }
+                if (eOp === "supersede") return `supersede text in ${action.target || "?"} field '${action.field || "comparisons"}': retire "${String(action.find || "").slice(0, 200)}" -> "${String(action.replace || "").slice(0, 200)}"`;
+                if (action.append) return `append to ${action.target || "?"} field '${action.field || "comparisons"}': "${String(action.append).slice(0, 400)}"`;
+                return `edit ${action.target || "?"}: replace "${String(action.find || "").slice(0, 400)}" with "${String(action.replace || "").slice(0, 400)}"`;
+            }
             case "request_raw_access": return `request permission to view raw data (${action.scope || "recent tracking history"})`;
             case "request_visual_log": return `request permission to view the visual calibration log${action.criterion ? ` (criterion: ${action.criterion})` : ""}`;
             case "record_feedback": return `record feedback on ${action.output}`;
@@ -10900,6 +10906,21 @@ async function init() {
                         `Remove from '${section}'`, text,
                         "Question text (must match exactly)", text,
                         (v) => applyAction({ ...action, text: v }));
+                } else if (op === "replace") {
+                    // UPDATE IN PLACE (user mandate 2026-11-28): one card that
+                    // swaps a queued question's text — `text` is the question
+                    // exactly as shown (the one being replaced) and `new_text`
+                    // is its replacement.
+                    const newText = String(action.new_text || "");
+                    card._summary = `update an open question in '${section}'`;
+                    addEditableDiff(card, edits, "text",
+                        `Question to replace in '${section}' (must match exactly)`, text,
+                        "Old question text", text,
+                        (v) => applyAction({ ...action, text: v }));
+                    addEditableDiff(card, edits, "new_text",
+                        `Replacement question in '${section}'`, "",
+                        "New question text", newText,
+                        (v) => applyAction({ ...action, new_text: v }));
                 } else {
                     card._summary = `add an open question to '${section}'${kind ? ` [${kind}]` : ""}`;
                     addEditableDiff(card, edits, "text",
@@ -10908,6 +10929,30 @@ async function init() {
                         (v) => applyAction({ ...action, text: v }));
                 }
                 log(`[Dashboard] Edit card rendered (open question): op=${op}, section=${section}, kind=${kind}, text=${text.length} chars.`);
+                attachBatchApply();
+                return card;
+            }
+            if (String(action.op || "").toLowerCase() === "supersede" && target.startsWith("model:")) {
+                // SUPERSEDE (user mandate 2026-11-28): retire ONE exact segment
+                // already in a model field and put new text in its place (empty
+                // removes it) — so the field never stacks two contradictions.
+                const fieldName = String(action.field || "").trim() || "comparisons";
+                card._summary = `supersede text in the ${targetLabel} field '${fieldName}'`;
+                addEditableDiff(card, edits, "find",
+                    `Segment to retire in the '${fieldName}' field (must match exactly)`, action.find || "",
+                    "Retired segment", action.find || "",
+                    (v) => applyAction({ ...action, find: v }));
+                addEditableDiff(card, edits, "replace",
+                    `Replacement text for the '${fieldName}' field (empty removes it)`, "",
+                    "Replacement text", action.replace || "",
+                    (v) => applyAction({ ...action, replace: v }));
+                log(`[Dashboard] Edit card rendered (supersede): target=${target}, field=${fieldName}, find=${String(action.find || "").length} chars, replace=${String(action.replace || "").length} chars.`);
+                if (Array.isArray(action.episodes) && action.episodes.length) {
+                    const ep = document.createElement("div");
+                    ep.className = "action-note";
+                    ep.textContent = `Distills ${action.episodes.length} episode(s) — marked consumed on approval.`;
+                    card.appendChild(ep);
+                }
                 attachBatchApply();
                 return card;
             }
@@ -11599,6 +11644,9 @@ async function init() {
                         section: action.section || "",
                         kind: action.kind || "",
                         text: action.text || "",
+                        // open_questions op "replace" (2026-11-28): `text` is
+                        // the question being replaced, `new_text` its replacement.
+                        new_text: action.new_text || "",
                     }),
                 });
                 if (!res.ok) throw new Error(res.error || "Edit rejected");
