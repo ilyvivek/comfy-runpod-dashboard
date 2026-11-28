@@ -111,15 +111,27 @@ def _parse_kind(text: str) -> tuple[str, str]:
     return "", str(text or "").strip()
 
 
+def _strip_kind_tag(text: Any) -> str:
+    """Drop a leading '[kind]' tag from a question's text.
+
+    The fetch renders every question as "[kind] text" and the AI is told to
+    copy the question EXACTLY as shown, so the tag arrives inside the text.
+    The tag belongs in the separate `kind` field and must never be stored in
+    (or matched against) the text itself.
+    """
+    return _parse_kind(str(text or ""))[1]
+
+
 def add(section: str, kind: str, text: str) -> dict[str, Any]:
     """Append ONE open question to a section (dedupe by normalized text)."""
     section = str(section or "").strip()
+    tag_kind, text = _parse_kind(text)
     text = str(text or "").strip()
     if not section:
         return {"ok": False, "error": "An open question needs a section (the guidelines section it belongs to)."}
     if not text:
         return {"ok": False, "error": "An open question needs text."}
-    kind = str(kind or "").strip().lower()
+    kind = str(kind or "").strip().lower() or tag_kind
     if kind and kind not in VALID_KINDS:
         return {"ok": False, "error": f"Unknown question kind '{kind}'. Valid kinds: {', '.join(VALID_KINDS)}."}
     data = load()
@@ -137,7 +149,7 @@ def add(section: str, kind: str, text: str) -> dict[str, Any]:
 def remove(section: str, text: str) -> dict[str, Any]:
     """Remove ONE open question from a section (match by normalized text)."""
     section = str(section or "").strip()
-    text = str(text or "").strip()
+    text = _strip_kind_tag(text)
     if not section or not text:
         return {"ok": False, "error": "Removing an open question needs both the section and the question text."}
     data = load()
@@ -163,11 +175,13 @@ def replace(section: str, old_text: str, kind: str, new_text: str) -> dict[str, 
     comparison, so the AI copies the question exactly as the fetch showed it.
     """
     section = str(section or "").strip()
+    tag_kind, old_text = _parse_kind(old_text)
+    _, new_text = _parse_kind(new_text)
     old_text = str(old_text or "").strip()
     new_text = str(new_text or "").strip()
     if not section or not old_text or not new_text:
         return {"ok": False, "error": "Updating an open question needs the section, the old text (in `text`) and the new text (in `new_text`)."}
-    kind = str(kind or "").strip().lower()
+    kind = str(kind or "").strip().lower() or tag_kind
     if kind and kind not in VALID_KINDS:
         return {"ok": False, "error": f"Unknown question kind '{kind}'. Valid kinds: {', '.join(VALID_KINDS)}."}
     data = load()

@@ -1385,6 +1385,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("open questions remove (2026-10-01)", "Open question removed from", "string"),
         # 2026-11-28 (user mandate): op "replace" updates one question in place.
         ("open questions replace op (2026-11-28)", "Open question updated in", "string"),
+        # 2026-11-28: the fetch renders each question as "[kind] text", so the
+        # AI copies the tag; add/remove/replace strip it before matching.
+        ("open questions kind-tag strip (2026-11-28)", "copy the question EXACTLY as shown, so the tag arrives inside the text.", "string"),
     ],
     "backend.model_tracking": [
         # 2026-09-24 (Mods_to_make.md "Now"): Color grading feedback criterion.
