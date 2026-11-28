@@ -2258,7 +2258,7 @@ class RunPodManager:
             )
             if on_boot:
                 try:
-                    await on_boot(1, f"Racing {len(_race_candidates)} GPUs — keeping the cheapest that accepts…", "active", {"race_candidates": self._race_candidates_log})
+                    await on_boot(1, f"Racing {len(_race_candidates)} GPUs — keeping the highest-scoring that accepts…", "active", {"race_candidates": self._race_candidates_log})
                 except Exception as exc:
                     logger.warning("[PodManager] Boot-progress callback failed for the race stage: %s", exc)
 
@@ -2302,11 +2302,15 @@ class RunPodManager:
             _race_results = await asyncio.gather(*[_race_attempt(g, c) for g, c in _race_candidates], return_exceptions=True)
             _accepted = [r for r in _race_results if isinstance(r, tuple) and r]
             if _accepted:
-                _accepted.sort(key=lambda r: r[3])  # cheapest ACTUAL $/hr first
+                # HIGHEST-SCORE WINS (user report 2026-11-28, "GPU race selection"):
+                # the race already WAITS for every deploy (asyncio.gather, one
+                # 10 s window each) and returns them in score order, so the FIRST
+                # accepted is the highest-scoring pod that took the race — never
+                # the one that merely answered first, and never the cheapest.
                 _race_winner = _accepted[0]
                 _losers = _accepted[1:]
                 logger.info(
-                    "[PodManager] RACE: %d of %d accepted. KEEPING the cheapest: %s @%s ($%.2f/hr). Terminating %d loser(s) immediately.",
+                    "[PodManager] RACE: %d of %d accepted. KEEPING the highest-scoring: %s @%s ($%.2f/hr). Terminating %d loser(s) immediately.",
                     len(_accepted), len(_race_candidates), _race_winner[0]["label"], _race_winner[1], _race_winner[3], len(_losers),
                 )
                 if _losers:
@@ -2327,9 +2331,9 @@ class RunPodManager:
                 _rres = _race_results[_ri] if _ri < len(_race_results) else None
                 if isinstance(_rres, tuple) and _rres:
                     if _race_winner is not None and _rres[2] == _race_winner[2]:
-                        _rrow["outcome"] = "SELECTED — cheapest pod that accepted"
+                        _rrow["outcome"] = "SELECTED — highest-scoring pod that accepted"
                     else:
-                        _rrow["outcome"] = "not selected — a cheaper pod accepted first"
+                        _rrow["outcome"] = "not selected — a higher-scoring pod accepted"
                 else:
                     _rrow["outcome"] = "not selected — " + _race_reasons.get((_rg["label"], _rc), "did not accept")
                 _race_results_log.append(_rrow)
@@ -2565,7 +2569,7 @@ class RunPodManager:
             logger.info("[PodManager] RACE WINNER is now the session pod: %s @%s id=%s at %s.", _wgpu["label"], _wcloud, _wpid, _wproxy)
             if on_boot:
                 try:
-                    await on_boot(1, f"{_wgpu['label']} @ {_wcloud} accepted (cheapest of the race) — booting", "active")
+                    await on_boot(1, f"{_wgpu['label']} @ {_wcloud} accepted (highest-scoring of the race) — booting", "active")
                 except Exception as exc:
                     logger.warning("[PodManager] Boot-progress callback failed for the race-winner stage: %s", exc)
             # Clear last_error so the post-loop "all attempts exhausted" branch

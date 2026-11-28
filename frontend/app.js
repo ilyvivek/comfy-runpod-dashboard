@@ -60,6 +60,11 @@ const state = {
     // ENDPOINT SELECTION (user request 2026-11-01): running real spend for
     // this chat, accumulated from OpenRouter's exact usage.cost.
     chatCostTotal: 0,
+    // CONVERSATION ID (user report 2026-11-28, "Cost tracking"): one id per chat
+    // (a fresh one on Clear Chat / app start). Every turn sends it so the app can
+    // sum and average WHOLE-conversation costs for the endpoint picker's
+    // new-chat estimate.
+    conversationId: (crypto.randomUUID ? crypto.randomUUID() : `conv-${Date.now()}-${Math.random().toString(16).slice(2)}`),
 };
 
 /* ---------------- Token usage (Mods_to_make.md line 23, 2026-10-02) ----------------
@@ -2964,6 +2969,18 @@ async function retryFailedLaunch() {
     }
     window.__slowBootCounted = false;
     for (const b of document.querySelectorAll(".boot-stall-banner")) b.hidden = true;
+    // CLEAN UP THE FAILED ATTEMPT (user report 2026-11-28, "Retry failed GPU"):
+    // the previous attempt's jobs stayed queued, so the re-run double-enqueued
+    // them and the stale ones failed. Clear them, and freeze the old card so the
+    // panel starts clean before the fresh launch.
+    try {
+        await api("/api/queue/cancel-all", { method: "POST" });
+        await api("/api/queue/clear", { method: "POST" });
+        log("[Dashboard] Retry: cleared the failed attempt's queued jobs before re-running.", "warn");
+    } catch (err) {
+        log(`[Dashboard] Retry: could not clear the old queue (continuing): ${err?.message || err}`, "warn");
+    }
+    if (activeProgressCard) freezeProgressCard("failed");
     log("[Dashboard] Retry requested — clearing the failed launch and re-running the same plan.", "warn");
     try { await terminatePod(); } catch (err) { log(`[Dashboard] Retry: terminate failed (continuing): ${err?.message || err}`, "warn"); }
     try {
@@ -3281,14 +3298,18 @@ function handleProgressEvent(event) {
     } else if (type === "boot_stage") {
         setBootStage(data.stage || 0, data.status || "done", data.label);
         log(`Boot progress — stage ${data.stage}: ${data.label}`, data.status === "failed" ? "err" : "ok");
-        // GPU RACE REQUESTED LIST (report "GPU Race Logging", 2026-11-27): the
-        // launch race relays the requested pods HERE (at race time), rendered as
-        // a small table so GPU / VRAM / cloud / price are readable at a glance.
-        if (Array.isArray(data.race_candidates) && data.race_candidates.length) {
-            logRaceTable(data.race_candidates);
+        // BILLING-START TIMER RESET (user report 2026-11-28, "Time in Generation
+        // card"): stage 2 is "Pod is running (billing active)" — the exact moment
+        // billing starts. Reset the active card's timer so it then counts the
+        // REAL billed uptime instead of including the boot wait.
+        if (data.stage === 2 && data.status !== "failed" && activeProgressCard) {
+            activeProgressCard.startedAt = Date.now();
+            log("[Dashboard] Billing started — the generation card timer reset to track the actual billed time.", "ok");
         }
         // GPU RACE RESULT (user report 2026-11-27, "GPU race table"): the race
         // outcome (winner + why each loser lost) is relayed right after the race.
+        // The requested-list table was REMOVED (user report 2026-11-28, "Duplicate
+        // GPU Race tables"): the results table already carries GPU/VRAM/cloud/$.
         if (Array.isArray(data.race_results) && data.race_results.length) {
             logRaceResultsTable(data.race_results);
         }
@@ -6428,6 +6449,7 @@ async function expAnalyzeTurn(text) {
             body: JSON.stringify({
                 message: clean,
                 history: safeHistory,
+                conversation_id: state.conversationId,
                 ...(expAnalyzeImages.length ? { image_data: expAnalyzeImages.slice() } : {}),
             }),
         });
@@ -6904,6 +6926,7 @@ async function sendViewerAnalyze(text) {
             body: JSON.stringify({
                 message: clean,
                 history: safeHistory,
+                conversation_id: state.conversationId,
                 ...(viewerAnalyzeImage ? { image_data: viewerAnalyzeImage } : {}),
             }),
         });
@@ -10547,6 +10570,9 @@ async function init() {
         state.chatTokensTotal = 0;
         state.lastContextTokens = 0;
         state.chatCostTotal = 0;
+        // CONVERSATION ID (user report 2026-11-28, "Cost tracking"): a fresh chat
+        // starts a NEW conversation so its cost is tracked separately.
+        state.conversationId = (crypto.randomUUID ? crypto.randomUUID() : `conv-${Date.now()}-${Math.random().toString(16).slice(2)}`);
         // ATTACHMENTS (user report 2026-11-25): a fresh chat restarts the
         // attachment numbering at 1 and clears the tray.
         state.attachCounter = 0;
@@ -12691,6 +12717,7 @@ async function init() {
                     message: text,
                     history: safeHistory,
                     ui_state: uiState,
+                    conversation_id: state.conversationId,
                     ...(pendingAssistantImageData
                         ? { image_data: pendingAssistantImageData }
                         : (includeImageData ? { image_data: includeImageData } : {})),
@@ -13376,7 +13403,27 @@ async function init() {
                 modelSelect.appendChild(opt);
                 // Unknown model list — do not grey out the option.
                 assistantModelVision = true;
-                updateIncludeImagesOption();
+    updateIncludeImagesOption();
+
+    // AUTOFIX TOGGLE (user report 2026-11-28, "Disable autofix"): switches the AI
+    // self-correct loop on/off. Default OFF; the choice is persisted server-side.
+    const autofixChk = $("assistant-autofix");
+    if (autofixChk) {
+        api("/api/assistant/autofix").then((r) => {
+            autofixChk.checked = !!(r && r.enabled);
+        }).catch(() => { /* keep default OFF */ });
+        autofixChk.addEventListener("change", async (e) => {
+            const on = !!e.target.checked;
+            try {
+                await api("/api/assistant/autofix", { method: "POST", body: JSON.stringify({ enabled: on }) });
+                log(`[Dashboard] AI auto-fix (self-correct) ${on ? "ON" : "OFF"}.`, "ok");
+                toast(`Auto-fix ${on ? "enabled" : "disabled"}.`, "success");
+            } catch (err) {
+                log(`[Dashboard] Could not set auto-fix: ${err?.message || err}`, "err");
+                e.target.checked = !on;
+            }
+        });
+    }
                 renderEndpointOptions(active, selection, null);
                 return;
             }
@@ -13438,7 +13485,13 @@ async function init() {
         endpointSelect.replaceChildren();
         const rec = res && res.recommended ? res.recommended : null;
         const recEndpoint = rec && rec.endpoint ? rec.endpoint : null;
-        const recCost = rec && rec.expected_cost != null ? Number(rec.expected_cost) : null;
+        // NEW-CHAT COST PROJECTION (user report 2026-11-28, "Cost tracking"): the
+        // "est $" is the average WHOLE-CONVERSATION cost for this model/endpoint
+        // (backend `conversation_estimate`), not the price of one request. Falls
+        // back to the per-request rate-card estimate when no chat history exists.
+        const recCost = rec && rec.conversation_estimate != null
+            ? Number(rec.conversation_estimate)
+            : (rec && rec.expected_cost != null ? Number(rec.expected_cost) : null);
         const autoOpt = document.createElement("option");
         autoOpt.value = "__auto__";
         if (recEndpoint) {

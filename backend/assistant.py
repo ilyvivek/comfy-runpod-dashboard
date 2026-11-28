@@ -78,6 +78,10 @@ _last_usage_by_model: dict[str, dict[str, Any]] = {}
 _last_endpoint_by_model: dict[str, dict[str, Any]] = {}
 # How long an endpoint is kept for cache continuity before it is reconsidered.
 ENDPOINT_STICKY_SECONDS = 600.0
+# The CURRENT chat's conversation id (user report 2026-11-28, "Cost tracking"):
+# every ledger row written while a turn runs carries it, so whole-conversation
+# costs can be summed and averaged for the endpoint picker's new-chat estimate.
+_active_conversation_id: str = ""
 
 # PERSIST THE SELECTION (fix 2026-11-25, report "Not using selected endpoint"):
 # _active_selection is runtime-only, so on a fresh start it reset to "auto" and
@@ -1845,10 +1849,13 @@ concept. Never skip a category; never let one be silent:
    race/ethnicity; height and build; hair colour, length, texture and style,
    and how the hair interacts with the scene; the face — its shape and its
    features (eyes with iris colour and a catchlight in both eyes, brows, nose,
-   lips) and where the gaze lands — your choice; the complexion (skin tone,
-   freckles or marks, blush, tan lines); and the facial expression together
-   with the emotion the subject is feeling. The subject is NOT required to
-   look at the camera.
+   lips) and where the gaze lands; the complexion (skin tone, freckles or
+   marks, blush, tan lines); and the facial expression together with the
+   emotion the subject is feeling. The look direction is REQUIRED and stated
+   plainly for EVERY subject — where each gaze goes (at the lens, three-quarter,
+   profile, looking off, down, or turned away), including candid shots where the
+   subject is NOT looking at the camera. Never leave the look direction unstated
+   and never default it to the camera.
 5. Pose and action — what the subject is doing, body positioning, and what
    each hand and the feet are doing.
 6. Anatomy — the user's physique qualities, WOVEN INTO the prose as clauses,
@@ -6167,6 +6174,7 @@ def _record_call_usage(
         "record_type": "request",
         "request_id": generation_id or uuid.uuid4().hex,
         "turn_id": turn_id,
+        "conversation_id": _active_conversation_id,
         "attempt": attempt,
         "stream": bool(stream),
         "status": status,
@@ -6649,6 +6657,7 @@ async def chat_stream(
     history: list[dict[str, str]],
     ui_state: dict[str, Any] | None = None,
     image_data: str | None = None,
+    conversation_id: str | None = None,
 ) -> Any:
     """Stream one assistant turn to OpenRouter as Server-Sent Events.
 
@@ -6675,8 +6684,9 @@ async def chat_stream(
     system = "".join(text for _label, text in _sys_parts)
     # LOG-TAIL POLICY: record the user's message (kept for the logs_tail fetcher
     # and diagnostics; the snapshot is no longer auto-attached to the prompt).
-    global _snapshot_user_message
+    global _snapshot_user_message, _active_conversation_id
     _snapshot_user_message = message or ""
+    _active_conversation_id = str(conversation_id or "")
     # VISUAL ANALYSIS PROTOCOL (cache-friendly, user decision 2026-09-25): the
     # protocol rides on the USER-message side (not the SYSTEM message) so the
     # static Tier 0 prefix stays byte-identical for the provider's prompt cache.

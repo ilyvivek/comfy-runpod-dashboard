@@ -512,6 +512,20 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
     return {"error": "Model call exhausted retries."}
 
 
+def _autofix_enabled() -> bool:
+    """True when the AI self-correct (autofix) loop is switched ON.
+
+    User report 2026-11-28 ("Disable autofix"): default OFF, toggled in the AI
+    settings menu. Both self-correct paths (a failed plan step here, and a failed
+    queued job in generation_queue) check this before asking the model to fix.
+    """
+    try:
+        from backend.generation_queue import generation_queue
+        return bool(generation_queue.autofix_enabled)
+    except Exception:
+        return False
+
+
 async def self_correct_generation_failure(job: dict[str, Any], error: str) -> dict[str, Any]:
     """AI self-correct for a FAILED QUEUE generation (user mandate 2026-09-22).
 
@@ -2732,6 +2746,17 @@ async def _run_agent(session: AgentSession) -> None:
                         session.run_id,
                     )
                     await _broadcast({"type": "agent_run_done", "data": {**session.to_dict(), "outcome": "stopped"}})
+                    return
+                # AUTOFIX TOGGLE (user report 2026-11-28, "Disable autofix"): when
+                # the user has switched the self-correct loop OFF (the default), a
+                # failed step ends the run instead of asking the AI to fix it.
+                if not _autofix_enabled():
+                    session.status = "failed"
+                    logger.info(
+                        "[AgentLoop] Run %s: step failed and autofix is OFF — ending the run without a self-correct round.",
+                        session.run_id,
+                    )
+                    await _broadcast({"type": "agent_run_done", "data": {**session.to_dict(), "outcome": "failed", "error": err}})
                     return
                 # DEAD-URL RESOLVE BUTTON (user mandate 2026-09-23): the failed
                 # step's action is included so the frontend can offer a

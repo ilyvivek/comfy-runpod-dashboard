@@ -6,12 +6,18 @@ the AI never sees or changes this.
 """
 import json
 import logging
+import shutil
 from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger("gallery_favorites")
 
 FAVORITES_FILENAME = "gallery_favorites.json"
+
+# FAVES FOLDER MIRROR (user report 2026-11-28, "Copying faves"): a favorited
+# image is copied into this folder, and removed from it when the image is
+# unfavorited or deleted.
+FAVES_DIR = Path(r"C:\Users\Public\Downloads\ComfyUI Faves")
 
 
 def _path() -> Path:
@@ -66,3 +72,34 @@ def toggle(name: str) -> dict[str, Any]:
         "Starred" if favorited else "Unstarred", name, len(names),
     )
     return {"ok": True, "favorited": favorited, "favorites": names}
+
+
+def _faves_dir() -> Path:
+    """The faves folder, created if missing (best effort)."""
+    try:
+        FAVES_DIR.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        logger.warning("[GalleryFavorites] Could not create the faves folder %s: %s", FAVES_DIR, exc)
+    return FAVES_DIR
+
+
+def mirror_to_faves(src: Path) -> None:
+    """Copy a favorited image into the faves folder (user report 2026-11-28)."""
+    src = Path(src)
+    try:
+        dest = _faves_dir() / src.name
+        shutil.copy2(src, dest)
+        logger.info("[GalleryFavorites] Copied '%s' into the faves folder.", src.name)
+    except OSError as exc:
+        logger.warning("[GalleryFavorites] Could not copy '%s' into the faves folder: %s", src, exc)
+
+
+def remove_from_faves(name: str) -> None:
+    """Delete an image from the faves folder (unfavorite or delete)."""
+    try:
+        dest = FAVES_DIR / str(name)
+        if dest.exists():
+            dest.unlink()
+            logger.info("[GalleryFavorites] Removed '%s' from the faves folder.", name)
+    except OSError as exc:
+        logger.warning("[GalleryFavorites] Could not remove '%s' from the faves folder: %s", name, exc)

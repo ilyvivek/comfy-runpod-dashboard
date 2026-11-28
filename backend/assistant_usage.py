@@ -203,3 +203,65 @@ def summarize_usage(days: int = 7, limit: int = 50) -> dict[str, Any]:
         "recent": recent_sorted,
         "ledger": str(ledger_path()),
     }
+
+
+def conversation_averages(days: int = 30) -> dict[str, Any]:
+    """Average TOTAL cost of a whole conversation, per model and per endpoint.
+
+    A "conversation" is one chat: every ledger row sharing a `conversation_id`
+    (user report 2026-11-28, "Cost tracking"). Rows written before conversation
+    ids existed are ignored. Returns the average whole-conversation cost in USD
+    per model and per provider slug, so the endpoint picker can show what a NEW
+    chat with that model/endpoint typically costs.
+    """
+    rows = _latest_by_request(_read_rows())
+    cutoff = datetime.now(timezone.utc) - timedelta(days=max(1, int(days)))
+
+    convs: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        cid = str(row.get("conversation_id") or "").strip()
+        if not cid:
+            continue
+        try:
+            ts_dt = datetime.fromisoformat(str(row.get("ts") or "").replace("Z", "+00:00"))
+        except (ValueError, TypeError):
+            ts_dt = None
+        if ts_dt is not None and ts_dt.astimezone(timezone.utc) < cutoff:
+            continue
+        cost = _num(row.get("cost_actual"))
+        if cost is None:
+            cost = _num(row.get("cost_modelled")) or 0.0
+        c = convs.setdefault(cid, {"cost": 0.0, "models": {}, "providers": {}})
+        c["cost"] += cost
+        m = str(row.get("model_resolved") or "unknown")
+        c["models"][m] = c["models"].get(m, 0.0) + cost
+        p = str(row.get("provider_slug") or row.get("provider") or "unknown")
+        c["providers"][p] = c["providers"].get(p, 0.0) + cost
+
+    by_model: dict[str, dict[str, Any]] = {}
+    by_provider: dict[str, dict[str, Any]] = {}
+    for c in convs.values():
+        for m, cost in c["models"].items():
+            g = by_model.setdefault(m, {"conversations": 0, "total": 0.0})
+            g["conversations"] += 1
+            g["total"] += cost
+        for p, cost in c["providers"].items():
+            g = by_provider.setdefault(p, {"conversations": 0, "total": 0.0})
+            g["conversations"] += 1
+            g["total"] += cost
+
+    def _avg(groups: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+        return {
+            k: {
+                "conversations": v["conversations"],
+                "avg_cost": round(v["total"] / v["conversations"], 6) if v["conversations"] else None,
+            }
+            for k, v in groups.items()
+        }
+
+    return {
+        "days": max(1, int(days)),
+        "conversations": len(convs),
+        "by_model": _avg(by_model),
+        "by_provider": _avg(by_provider),
+    }

@@ -3283,11 +3283,14 @@ generations only. When queuing a video model, queue its matching video VAE.
   colour, length, texture, style and how it interacts with the scene — written
   out in full; the head and face — when the composition SHOWS THE FACE,
   describe the face shape and features (eyes with iris colour and a catchlight,
-  brows, nose, lips) and where the gaze lands; when the composition TURNS THE
-  HEAD AWAY (profile, looking off, over-the-shoulder, back, candid), describe
-  the hair and the direction the head faces instead and do NOT describe both
-  eyes with catchlights; the gaze is a free choice, never required to look at
-  the camera; complexion — skin tone, freckles or marks, blush, tan lines;
+  brows, nose, lips) and where the gaze lands — the look direction is REQUIRED
+  and stated plainly for EVERY person in the image (at the lens, three-quarter,
+  profile, looking off, down, or turned away), never left unstated and never
+  defaulted to the camera, including candid shots where she is not looking at
+  the camera; when the composition TURNS THE HEAD AWAY (profile, looking off,
+  over-the-shoulder, back, candid), describe the hair and the direction the head
+  faces instead and do NOT describe both eyes with catchlights; complexion —
+  skin tone, freckles or marks, blush, tan lines;
   facial expression and the emotion felt; write out EVERY feature that must
   appear in the picture — the hair style, the facial features, and for a
   full-body shot the whole body down to the hands and feet — because writing a

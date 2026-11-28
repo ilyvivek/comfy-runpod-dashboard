@@ -3181,9 +3181,22 @@ class GalleryFavoriteRequest(BaseModel):
 
 @app.post("/api/gallery/favorites/toggle")
 async def gallery_favorites_toggle(req: GalleryFavoriteRequest) -> dict[str, Any]:
-    """Star or unstar one gallery image (USER-ONLY — the AI never sees this)."""
-    from backend.gallery_favorites import toggle
-    return toggle(req.name)
+    """Star or unstar one gallery image (USER-ONLY — the AI never sees this).
+
+    FAVES FOLDER MIRROR (user report 2026-11-28, "Copying faves"): starring an
+    image copies it into C:\\Users\\Public\\Downloads\\ComfyUI Faves; unstarring
+    deletes it from that folder.
+    """
+    from backend.gallery_favorites import toggle, mirror_to_faves, remove_from_faves
+    result = toggle(req.name)
+    try:
+        if result.get("favorited"):
+            mirror_to_faves(_resolve_output_file(req.name))
+        else:
+            remove_from_faves(req.name)
+    except Exception as exc:
+        logger.warning("[Server] Could not mirror favorite '%s' to the faves folder: %s", req.name, exc)
+    return result
 
 
 @app.get("/api/experiments/batch/{group_id}/{filename}")
@@ -3429,6 +3442,11 @@ class AssistantChatRequest(BaseModel):
     # one, image_metadata returned empty, and it could not set a face_reference —
     # the identity drifted. With it, the AI can name any earlier file by number.
     chat_attachments: list[dict[str, Any]] = Field(default_factory=list)
+    # CONVERSATION ID (user report 2026-11-28, "Cost tracking"): the chat's
+    # conversation id, sent with every turn so whole-conversation costs can be
+    # summed and averaged for the endpoint picker's new-chat estimate. A new chat
+    # (Clear Chat / app start) mints a fresh id.
+    conversation_id: str | None = None
 
 
 # BATCHED VISION (user decision 2026-11-26): at most this many attached pictures
@@ -3699,7 +3717,7 @@ async def assistant_chat_stream(req: AssistantChatRequest) -> StreamingResponse:
         # images attached via the "Include images in messages" option.
         _msg = _with_attachment_numbers_note(_with_reference_image_note(_with_character_refs(_with_attached_image_context(_with_experiment_refs(req.message.strip()), req.image_filenames)), req.attachments), req.attachments, req.chat_attachments)
         _image_data = req.image_data or _vision_image_data(req.attachments, [])
-        async for evt in chat_stream(_msg, req.history, req.ui_state, _image_data):
+        async for evt in chat_stream(_msg, req.history, req.ui_state, _image_data, req.conversation_id):
             yield f"data: {json.dumps(evt, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(
@@ -3784,6 +3802,21 @@ async def assistant_endpoints(model: str, force: int = 0, vision: int = 0, strea
     except Exception as exc:
         logger.warning("[Server] Endpoint recommendation failed for %s: %s", model, exc)
         recommended = {"note": f"recommendation failed: {exc}"}
+    # NEW-CHAT COST PROJECTION (user report 2026-11-28, "Cost tracking"): the
+    # picker's "est $" must show what a whole NEW chat typically costs with this
+    # model/endpoint — the average total cost of past conversations (per endpoint,
+    # falling back to per model). Until conversations are recorded it stays None.
+    try:
+        from backend.assistant_usage import conversation_averages
+        _avgs = conversation_averages(days=30)
+        _ep = recommended.get("endpoint") if isinstance(recommended.get("endpoint"), dict) else None
+        _ep_slug = (_ep or {}).get("provider_slug") or (_ep or {}).get("slug")
+        _ep_avg = (_avgs.get("by_provider") or {}).get(_ep_slug, {}).get("avg_cost") if _ep_slug else None
+        _model_avg = (_avgs.get("by_model") or {}).get(model, {}).get("avg_cost")
+        recommended["conversation_estimate"] = _ep_avg if _ep_avg is not None else _model_avg
+    except Exception as exc:
+        logger.warning("[Server] Conversation cost estimate failed for %s: %s", model, exc)
+        recommended["conversation_estimate"] = None
     return {
         "ok": True,
         "model": model,
@@ -3793,6 +3826,25 @@ async def assistant_endpoints(model: str, force: int = 0, vision: int = 0, strea
         "fetched_at": result.get("fetched_at"),
         "note": result.get("note"),
     }
+
+
+class AutofixToggleRequest(BaseModel):
+    enabled: bool = False
+
+
+@app.get("/api/assistant/autofix")
+async def assistant_autofix_get() -> dict[str, Any]:
+    """The AI autofix (self-correct) toggle — OFF by default (user report 2026-11-28)."""
+    from backend.generation_queue import generation_queue
+    return {"ok": True, "enabled": bool(generation_queue.autofix_enabled)}
+
+
+@app.post("/api/assistant/autofix")
+async def assistant_autofix_set(req: AutofixToggleRequest) -> dict[str, Any]:
+    """Turn the AI self-correct (autofix) loop on or off (user report 2026-11-28)."""
+    from backend.generation_queue import generation_queue
+    generation_queue.set_autofix(req.enabled)
+    return {"ok": True, "enabled": bool(generation_queue.autofix_enabled)}
 
 
 class AssistantModelSetRequest(BaseModel):
@@ -5665,11 +5717,21 @@ async def outputs_download(req: OutputActionRequest) -> FileResponse:
 
 @app.delete("/api/outputs")
 async def outputs_delete(req: OutputActionRequest) -> dict[str, Any]:
-    """Delete an output file from local storage."""
+    """Delete an output file from local storage.
+
+    FAVES FOLDER MIRROR (user report 2026-11-28, "Copying faves"): if the image
+    was a favorite, its copy in the faves folder is deleted too.
+    """
     path = _resolve_output_file(req.name)
     try:
         path.unlink()
         logger.info("[Server] Deleted output: %s", req.name)
+        try:
+            from backend.gallery_favorites import load as _load_favs, remove_from_faves
+            if req.name in _load_favs():
+                remove_from_faves(req.name)
+        except Exception as exc:
+            logger.warning("[Server] Could not clean '%s' from the faves folder: %s", req.name, exc)
         return {"ok": True, "deleted": req.name}
     except OSError as exc:
         logger.warning("[Server] Could not delete %s: %s", req.name, exc)

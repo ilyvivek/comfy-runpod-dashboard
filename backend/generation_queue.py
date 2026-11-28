@@ -48,6 +48,38 @@ logger = logging.getLogger("GenQueue")
 # hopeless job cannot loop forever.
 MAX_JOB_SELF_CORRECT = 2
 
+# AUTOFIX SETTING (user report 2026-11-28, "Disable autofix"): the self-correct
+# loop is OFF by default and the user toggles it in the AI settings menu. The
+# choice is persisted next to the exe so it survives a restart.
+_AUTOFIX_SETTINGS_FILE = "app_settings.json"
+
+
+def _load_autofix_setting() -> bool:
+    """Read the persisted autofix toggle (default OFF)."""
+    try:
+        from backend.data_paths import data_file
+        import json as _json
+        path = data_file(_AUTOFIX_SETTINGS_FILE)
+        if path.exists():
+            raw = _json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict) and "autofix_enabled" in raw:
+                return bool(raw.get("autofix_enabled"))
+    except Exception as exc:
+        logger.warning("[GenQueue] Could not read the autofix setting: %s", exc)
+    return False
+
+
+def _save_autofix_setting(enabled: bool) -> None:
+    """Persist the autofix toggle (best effort)."""
+    try:
+        from backend.data_paths import data_file
+        import json as _json
+        data_file(_AUTOFIX_SETTINGS_FILE).write_text(
+            _json.dumps({"autofix_enabled": bool(enabled)}, indent=2), encoding="utf-8"
+        )
+    except Exception as exc:
+        logger.warning("[GenQueue] Could not save the autofix setting: %s", exc)
+
 # PHANTOM-DOWNLOAD REPORT (fix 2026-09-28, seen live 14:08 run): the settle
 # guard must never block a job on a stale "active" entry that shows no real
 # progress. Each such filename is reported ONCE (not on every 5 s poll) so the
@@ -136,6 +168,11 @@ class GenerationQueue:
         # the queue panel has a toggle). Turning it OFF leaves the pod running
         # after the queue is done.
         self.auto_terminate_on_drain = True
+        # AUTOFIX / SELF-CORRECT (user report 2026-11-28, "Disable autofix"): when
+        # ON, a failed AI job is handed to the model to fix and retried; when OFF
+        # (the DEFAULT), a failure just stops. The user switches it in the AI
+        # settings menu. Loaded from the persisted settings file below.
+        self.autofix_enabled = _load_autofix_setting()
         # WARMUP (speed fix 2026-09-29, C1): pod ids already warmed (a tiny
         # 1-step generation that preloads the models into VRAM). Once per pod.
         self._warmed_pods: set[str] = set()
@@ -523,7 +560,7 @@ class GenerationQueue:
                 # HERE, after the agent run that enqueued it has finished — so a
                 # failure never reached the AI's self-correct loop. Hand it to
                 # the AI, apply its fix, and RETRY the job (capped).
-                if job.source == "ai" and job.self_correct_attempts < MAX_JOB_SELF_CORRECT:
+                if self.autofix_enabled and job.source == "ai" and job.self_correct_attempts < MAX_JOB_SELF_CORRECT:
                     job.self_correct_attempts += 1
                     try:
                         from backend.agent_loop import self_correct_generation_failure
@@ -1484,6 +1521,15 @@ class GenerationQueue:
         """
         self.auto_terminate_on_drain = bool(enabled)
         logger.info("[GenQueue] Auto-terminate on queue drain %s.", "ENABLED" if self.auto_terminate_on_drain else "DISABLED")
+
+    def set_autofix(self, enabled: bool) -> None:
+        """Enable/disable the AI self-correct (autofix) loop (user report 2026-11-28).
+
+        Default OFF. Persisted so the choice survives a restart.
+        """
+        self.autofix_enabled = bool(enabled)
+        _save_autofix_setting(self.autofix_enabled)
+        logger.info("[GenQueue] AI autofix (self-correct) %s.", "ENABLED" if self.autofix_enabled else "DISABLED")
 
     def _model_size_mb(self, filename: str) -> float:
         """Best-known size (MB) for a model filename: the recipe library's

@@ -326,7 +326,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("REST v2 pod deploy body (2026-11-21)", "startJupyter", "string"),
         # 2026-11-27 (report "GPU race table"): the race relays WHICH pod won and
         # why each loser lost, so the in-app log can show the outcome.
-        ("race results relay (2026-11-27)", "SELECTED — cheapest pod that accepted", "string"),
+        ("race results relay (2026-11-27)", "SELECTED — highest-scoring pod that accepted", "string"),
     ],
     "backend.image_builder": [
         ("GHCR image size query (2026-09-22)", "_ghcr_image_size_gb", "name"),
