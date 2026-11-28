@@ -10122,42 +10122,51 @@ async function init() {
         });
     }
 
-    // PRICE GUARD (user mandate 2026-11-24): load the saved per-hour cap into
-    // the box and save on click. The backend enforces it on EVERY launch: the
-    // deploy ladder never attempts a GPU above the cap.
-    const priceInput = $("gpu-max-price");
-    const priceSave = $("btn-gpu-max-price-save");
-    if (priceInput) {
-        try {
-            const pricePrefs = await api("/api/gpu/preferences");
-            const cap = Number(pricePrefs?.max_price_hr) || 0;
-            priceInput.value = cap;
-            log(`Price guard loaded: ${cap > 0 ? "$" + cap.toFixed(2) + "/hr cap" : "no cap"}.`);
-        } catch (err) {
-            log(`Could not load the price guard (no cap kept): ${err?.message || String(err)}`, "err");
-        }
+    // PRICE GUARD (user mandate 2026-11-24; split image/video 2026-11-28): two
+    // independent per-hour caps — one for IMAGE jobs, one for VIDEO jobs. Load
+    // both into their boxes and save each on click. The backend enforces the
+    // matching cap on EVERY launch (image launches use the image cap, video the
+    // video cap).
+    try {
+        const pricePrefs = await api("/api/gpu/preferences");
+        const imgCap = Number(pricePrefs?.max_price_hr_image) || 0;
+        const vidCap = Number(pricePrefs?.max_price_hr_video) || 0;
+        const imgInput = $("gpu-max-price-image");
+        const vidInput = $("gpu-max-price-video");
+        if (imgInput) imgInput.value = imgCap;
+        if (vidInput) vidInput.value = vidCap;
+        log(`Price guard loaded: images ${imgCap > 0 ? "$" + imgCap.toFixed(2) + "/hr cap" : "no cap"}; videos ${vidCap > 0 ? "$" + vidCap.toFixed(2) + "/hr cap" : "no cap"}.`);
+    } catch (err) {
+        log(`Could not load the price guard (no cap kept): ${err?.message || String(err)}`, "err");
     }
-    if (priceInput && priceSave) {
-        priceSave.addEventListener("click", async () => {
-            const cap = Number(priceInput.value);
+    const priceCapFields = [
+        { input: "gpu-max-price-image", button: "btn-gpu-max-price-image-save", media: "image", label: "Images", key: "max_price_hr_image" },
+        { input: "gpu-max-price-video", button: "btn-gpu-max-price-video-save", media: "video", label: "Videos", key: "max_price_hr_video" },
+    ];
+    for (const spec of priceCapFields) {
+        const input = $(spec.input);
+        const button = $(spec.button);
+        if (!input || !button) continue;
+        button.addEventListener("click", async () => {
+            const cap = Number(input.value);
             if (!(cap >= 0)) {
-                toast("Enter a price cap in dollars per hour (0 = no cap).", "error");
+                toast(`Enter a price cap in dollars per hour for ${spec.label.toLowerCase()} (0 = no cap).`, "error");
                 return;
             }
             try {
                 const res = await api("/api/gpu/preferences", {
                     method: "POST",
-                    body: JSON.stringify({ action: "set_max_price", value: cap }),
+                    body: JSON.stringify({ action: "set_max_price", media: spec.media, value: cap }),
                 });
                 if (!res || res.ok === false) {
-                    toast(`Price cap not saved: ${res?.error || "unknown error"}`, "error");
+                    toast(`${spec.label} price cap not saved: ${res?.error || "unknown error"}`, "error");
                     return;
                 }
-                const saved = Number(res.max_price_hr) || 0;
-                log(`Price guard saved: ${saved > 0 ? "$" + saved.toFixed(2) + "/hr - no GPU above it will be attempted" : "no cap"}.`, "ok");
-                toast("Price cap saved.", "success");
+                const saved = Number(res[spec.key]) || 0;
+                log(`${spec.label} price guard saved: ${saved > 0 ? "$" + saved.toFixed(2) + "/hr - no GPU above it will be attempted" : "no cap"}.`, "ok");
+                toast(`${spec.label} price cap saved.`, "success");
             } catch (err) {
-                toast(`Price cap not saved: ${err?.message || String(err)}`, "error");
+                toast(`${spec.label} price cap not saved: ${err?.message || String(err)}`, "error");
             }
         });
     }

@@ -48,7 +48,7 @@ def _empty_store() -> dict[str, Any]:
     # session is a BOOT FAILURE when its whole startup (deploy -> ComfyUI ready)
     # took longer than this. USER-OWNED, editable in the UI. Two consecutive
     # boot failures put a pair on an automatic cooldown (backend/gpu_cooldowns.py).
-    return {"blacklist": {}, "boot_failure_threshold_s": 180.0, "max_price_hr": 0.0}
+    return {"blacklist": {}, "boot_failure_threshold_s": 180.0, "max_price_hr_image": 0.0, "max_price_hr_video": 0.0}
 
 
 def load() -> dict[str, Any]:
@@ -72,6 +72,24 @@ def load() -> dict[str, Any]:
                 "[GpuPrefs] Removed the retired GPU favorites list (%d entr(y/ies)) — "
                 "auto-selection now uses the measured performance ratio.",
                 len(dropped) if isinstance(dropped, list) else 0,
+            )
+            save(base)
+        # MIGRATION (2026-11-28): the single max_price_hr cap was SPLIT into an
+        # image cap and a video cap. Carry the old value into BOTH so the user's
+        # current cap is preserved until they set the two independently.
+        if "max_price_hr" in data:
+            try:
+                _legacy_cap = float(data.get("max_price_hr") or 0.0)
+            except (TypeError, ValueError):
+                _legacy_cap = 0.0
+            if "max_price_hr_image" not in data:
+                base["max_price_hr_image"] = _legacy_cap
+            if "max_price_hr_video" not in data:
+                base["max_price_hr_video"] = _legacy_cap
+            base.pop("max_price_hr", None)
+            logger.info(
+                "[GpuPrefs] Split the price cap into image + video: carried $%.2f/hr into both (set them independently in the GPU panel).",
+                _legacy_cap,
             )
             save(base)
         return base
@@ -137,17 +155,20 @@ def set_boot_failure_threshold_s(seconds: float) -> dict[str, Any]:
     return {"ok": True, "boot_failure_threshold_s": seconds}
 
 
-def max_price_hr() -> float:
-    """The user's maximum allowed price per pod hour (0 = no cap).
+def max_price_hr(media: str = "image") -> float:
+    """The user's maximum allowed price per pod hour for ONE medium (0 = no cap).
 
-    PRICE GUARD (user mandate 2026-11-24): the deploy ladder never attempts a
-    GPU/cloud option priced above this. When every fitting option costs more,
-    the launch STOPS with a plain reason instead of silently deploying an
-    expensive card. The user sets it in the GPU panel.
+    PRICE GUARD (user mandate 2026-11-24; split image/video 2026-11-28): the
+    deploy ladder never attempts a GPU/cloud option priced above this. The IMAGE
+    cap governs image launches, the VIDEO cap governs video launches; each is set
+    independently in the GPU panel. When every fitting option costs more, the
+    launch STOPS with a plain reason instead of silently deploying an expensive
+    card.
     """
+    key = "max_price_hr_video" if str(media or "").strip().lower().startswith("vid") else "max_price_hr_image"
     data = load()
     try:
-        val = float(data.get("max_price_hr") or 0.0)
+        val = float(data.get(key) or 0.0)
     except (TypeError, ValueError):
         val = 0.0
     if val <= 0:
@@ -156,8 +177,10 @@ def max_price_hr() -> float:
     return min(val, 100.0)
 
 
-def set_max_price_hr(value: float) -> dict[str, Any]:
-    """Store the user's maximum price per pod hour (0 disables the guard)."""
+def set_max_price_hr(value: float, media: str = "image") -> dict[str, Any]:
+    """Store the user's maximum price per pod hour for ONE medium (0 disables it)."""
+    key = "max_price_hr_video" if str(media or "").strip().lower().startswith("vid") else "max_price_hr_image"
+    label = "video" if key.endswith("video") else "image"
     try:
         value = float(value)
     except (TypeError, ValueError):
@@ -165,13 +188,13 @@ def set_max_price_hr(value: float) -> dict[str, Any]:
     if value < 0.0 or value > 100.0:
         return {"ok": False, "error": "The price cap must be between $0 (no cap) and $100 per hour."}
     data = load()
-    data["max_price_hr"] = value
+    data[key] = value
     save(data)
     if value > 0:
-        logger.info("[GpuPrefs] Price guard set: no GPU above $%.2f/hr will ever be attempted.", value)
+        logger.info("[GpuPrefs] Price guard set: no GPU above $%.2f/hr will be attempted for %s jobs.", value, label)
     else:
-        logger.info("[GpuPrefs] Price guard OFF (no per-hour cap).")
-    return {"ok": True, "max_price_hr": value}
+        logger.info("[GpuPrefs] Price guard OFF (no per-hour cap) for %s jobs.", label)
+    return {"ok": True, key: value, "media": label}
 
 
 def blacklisted_pairs() -> set[str]:

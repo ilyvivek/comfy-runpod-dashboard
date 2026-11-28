@@ -541,13 +541,18 @@
                             <button class="btn btn-ghost btn-small" id="btn-gpu-threshold-save" title="Save this threshold. It only feeds the cooldown stats — it never kills a pod.">Save</button>
                         </div>
 
-                        <!-- PRICE GUARD (user mandate 2026-11-24): the deploy ladder never attempts a
-                             GPU above this price. A launch that would need one stops and says so.
-                             0 = no cap. -->
-                        <label class="field-label" for="gpu-max-price">Max price per GPU hour ($, 0 = no cap)</label>
+                        <!-- PRICE GUARD (user mandate 2026-11-24; split image/video 2026-11-28):
+                             the deploy ladder never attempts a GPU above the price set for that
+                             medium. A launch that would need one stops and says so. 0 = no cap. -->
+                        <label class="field-label" for="gpu-max-price-image">Max price per GPU hour for IMAGES ($, 0 = no cap)</label>
                         <div class="gpu-pref-row">
-                            <input id="gpu-max-price" class="input input-inline" type="number" value="0" min="0" max="100" step="0.05">
-                            <button class="btn btn-ghost btn-small" id="btn-gpu-max-price-save" title="The deploy ladder will never attempt a GPU that costs more than this per hour; if only pricier GPUs are available the launch stops instead of overspending.">Save</button>
+                            <input id="gpu-max-price-image" class="input input-inline" type="number" value="0" min="0" max="100" step="0.05">
+                            <button class="btn btn-ghost btn-small" id="btn-gpu-max-price-image-save" title="For IMAGE jobs: the deploy ladder will never attempt a GPU that costs more than this per hour; if only pricier GPUs are available the launch stops instead of overspending.">Save</button>
+                        </div>
+                        <label class="field-label" for="gpu-max-price-video">Max price per GPU hour for VIDEOS ($, 0 = no cap)</label>
+                        <div class="gpu-pref-row">
+                            <input id="gpu-max-price-video" class="input input-inline" type="number" value="0" min="0" max="100" step="0.05">
+                            <button class="btn btn-ghost btn-small" id="btn-gpu-max-price-video-save" title="For VIDEO jobs: the deploy ladder will never attempt a GPU that costs more than this per hour; if only pricier GPUs are available the launch stops instead of overspending.">Save</button>
                         </div>
 
                         <label class="toggle-row" for="strict-gpu" title="When ON and a GPU is picked, ONLY that GPU is tried. If it is sold out, the launch fails instead of silently picking another GPU.">

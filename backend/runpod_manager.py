@@ -148,6 +148,12 @@ CAPACITY_RETRY_MIN_SCORE = 0.65
 # terminate, and losers are NEVER recorded as boot failures.
 RACE_MAX_PODS = 5
 RACE_REQUEST_TIMEOUT_S = 10.0
+# BATCH-RACE RETRY BUDGET (user report 2026-11-28, "Failed GPU Race"): when a
+# whole batch of RACE_MAX_PODS is rejected, race the NEXT batch; when a full
+# sweep of the ladder finds nothing, restart from the top and keep sweeping until
+# this many seconds have passed. This is a LAUNCH-RETRY bound only — it never
+# kills or terminates a pod and is NOT a stall threshold (AGENTS.md 5a).
+RACE_RETRY_S = 180.0
 _CAPACITY_MARKERS = (
     "no instances currently available",
     "no longer any instances",
@@ -1898,12 +1904,15 @@ class RunPodManager:
             self._creating = False
             self.state.status = "error"
             raise
-        # PRICE GUARD (user mandate 2026-11-24): read the persisted cap and
-        # drop every ladder option above it. A launch that needs a pricier card
-        # STOPS with a plain reason instead of silently overspending.
+        # PRICE GUARD (user mandate 2026-11-24; split image/video 2026-11-28): read
+        # the persisted cap for THIS launch's medium and drop every ladder option
+        # above it. A video launch uses the video cap, an image launch the image
+        # cap. A launch that needs a pricier card STOPS with a plain reason
+        # instead of silently overspending.
+        _is_video_launch = any((_f or 0) > 0 for _f in (per_job_frames or []))
         try:
             from backend.gpu_preferences import max_price_hr as _max_price_pref
-            _price_cap = float(_max_price_pref() or 0.0)
+            _price_cap = float(_max_price_pref("video" if _is_video_launch else "image") or 0.0)
         except Exception as _pg_exc:  # never let the setting break a launch
             logger.warning("[PodManager] Price guard unavailable (%s) - launching with no cap.", _pg_exc)
             _price_cap = 0.0
@@ -1918,8 +1927,8 @@ class RunPodManager:
                     _too_pricey.append(f"{_g['label']} @{_c}=${_opt_price:.2f}/hr")
             if _too_pricey:
                 logger.warning(
-                    "[PodManager] Price guard: %d option(s) cost more than your $%.2f/hr cap and were NOT attempted: %s",
-                    len(_too_pricey), _price_cap, ", ".join(_too_pricey[:12]),
+                    "[PodManager] Price guard (%s): %d option(s) cost more than your $%.2f/hr cap and were NOT attempted: %s",
+                    "video" if _is_video_launch else "image", len(_too_pricey), _price_cap, ", ".join(_too_pricey[:12]),
                 )
                 if any(_g.get("id") == gpu_id and _pair_price(_g, _c) > _price_cap + 1e-9 for _g, _c in options):
                     logger.warning(
@@ -2213,8 +2222,21 @@ class RunPodManager:
         # Why each candidate that did NOT accept was dropped (relayed to the
         # in-app log — report "GPU race table", 2026-11-27).
         _race_reasons: dict[tuple[str, str], str] = {}
-        if (not self._is_training_pod) and not bootstrap_override and len(options) >= 2:
-            _race_candidates = options[:RACE_MAX_PODS]
+        # BATCH RACE (user report 2026-11-28, "Failed GPU Race"): race the ladder
+        # in batches of RACE_MAX_PODS, walking DOWN the score-ordered list (batch 1
+        # = ranks 1-5, batch 2 = ranks 6-10, …). A batch with no acceptance is
+        # followed by the NEXT batch; a full sweep with no acceptance restarts from
+        # the top and keeps sweeping until RACE_RETRY_S elapses. This replaces the
+        # old one-shot race + sequential one-at-a-time fallback: for a normal
+        # generation the ONLY way a pod is started is the race. Disabled for
+        # training pods, the bootstrap-override path, and a single-option manual
+        # pick (the pick is respected, unchanged).
+        _race_enabled = (not self._is_training_pod) and not bootstrap_override and len(options) >= 2
+
+        async def _race_batch(_race_candidates: list[tuple[dict[str, Any], str]]) -> Optional[tuple[dict[str, Any], str, str, float, str]]:
+            """Race ONE batch of candidates at once; return the cheapest accepted
+            winner (terminating every other accepted pod), or None if none accept."""
+            nonlocal _race_winner
             # Keep the requested-pod list as STRUCTURED rows so the DASHBOARD APP
             # LOG can render it as a table (report "GPU Race Logging",
             # 2026-11-27): backend logger lines never reach the in-app log box,
@@ -2293,7 +2315,7 @@ class RunPodManager:
                         self._all_pod_ids.discard(_l[2])
                     logger.info("[PodManager] RACE: %d loser pod(s) terminated and de-registered (they are NEVER counted as boot failures).", len(_losers))
             else:
-                logger.warning("[PodManager] RACE: none of the %d raced GPUs accepted — falling back to the sequential ladder (existing retry).", len(_race_candidates))
+                logger.warning("[PodManager] RACE: batch of %d — none accepted. Racing the next batch of GPUs.", len(_race_candidates))
 
             # GPU RACE RESULT RELAY (user report 2026-11-27, "GPU race table"):
             # report WHICH pod won and why every other candidate did not, so the
@@ -2321,9 +2343,28 @@ class RunPodManager:
                     )
                 except Exception as exc:
                     logger.warning("[PodManager] Race-results callback failed: %s", exc)
+            return _race_winner
+
+        if _race_enabled:
+            _race_deadline = time.time() + RACE_RETRY_S
+            _sweep = 0
+            while _race_winner is None and time.time() < _race_deadline:
+                _sweep += 1
+                if _sweep > 1:
+                    logger.info("[PodManager] RACE: a full sweep of the ladder found nothing — restarting the race from the top (sweep %d).", _sweep)
+                for _bstart in range(0, len(options), RACE_MAX_PODS):
+                    if _race_winner is not None or time.time() >= _race_deadline:
+                        break
+                    _race_winner = await _race_batch(options[_bstart:_bstart + RACE_MAX_PODS])
+            if _race_winner is None:
+                last_error = "no GPU accepted within the race retry window"
+                logger.warning(
+                    "[PodManager] RACE: raced all %d option(s) within the price cap across %d sweep(s) in %.0f s — none accepted.",
+                    len(options), _sweep, RACE_RETRY_S,
+                )
 
         attempt_idx = 0
-        while _pending_options and _race_winner is None:
+        while _pending_options and _race_winner is None and not _race_enabled:
             gpu, cloud_type = _pending_options.pop(0)
             attempt_idx += 1
             # LADDER PROGRESS (fix 2026-09-28, Mods_to_make.md line 3): the boot

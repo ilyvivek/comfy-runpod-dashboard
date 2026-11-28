@@ -860,7 +860,8 @@ class GpuPreferenceRequest(BaseModel):
     cloud: str = ""  # required for blacklist / unblacklist (COMMUNITY | SECURE)
     label: str = ""
     reason: str = ""
-    value: float = 0.0  # used by set_threshold: the boot-failure threshold in SECONDS
+    value: float = 0.0  # set_threshold: boot-failure seconds; set_max_price: $/hr
+    media: str = "image"  # set_max_price: which cap to set ("image" or "video")
 
 
 @app.get("/api/gpu/preferences")
@@ -875,8 +876,12 @@ async def get_gpu_preferences() -> dict[str, Any]:
         # BOOT-FAILURE THRESHOLD (user request 2026-09-24): shown in the UI so
         # the user can tune what counts as a too-slow startup.
         "boot_failure_threshold_s": boot_failure_threshold_s(),
-        # PRICE GUARD (user mandate 2026-11-24): 0 = no cap.
-        "max_price_hr": max_price_hr(),
+        # PRICE GUARD (user mandate 2026-11-24; split image/video 2026-11-28):
+        # a separate cap per medium; 0 = no cap.
+        "max_price_hr_image": max_price_hr("image"),
+        "max_price_hr_video": max_price_hr("video"),
+        # Kept for backward compatibility (older frontends read this): the image cap.
+        "max_price_hr": max_price_hr("image"),
     }
 
 
@@ -895,9 +900,10 @@ async def set_gpu_preference(req: GpuPreferenceRequest) -> dict[str, Any]:
         # request's value field (seconds).
         result = gp.set_boot_failure_threshold_s(req.value or 180.0)
     elif action == "set_max_price":
-        # PRICE GUARD (user mandate 2026-11-24): carried in the request's value
-        # field (dollars per pod hour; 0 disables the cap).
-        result = gp.set_max_price_hr(req.value or 0.0)
+        # PRICE GUARD (user mandate 2026-11-24; split image/video 2026-11-28):
+        # carried in the request's value field (dollars per pod hour; 0 disables
+        # the cap). The media field picks the image cap or the video cap.
+        result = gp.set_max_price_hr(req.value or 0.0, media=req.media)
     else:
         result = {"ok": False, "error": f"Unknown action '{req.action}' (use blacklist/unblacklist/set_threshold/set_max_price)."}
     if result.get("ok"):
