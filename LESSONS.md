@@ -27,6 +27,7 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-28** - Verification sweep, retry cleanup, random piercing style (Ran the pending-verification pass; promoted 8 reports, marked Retry failed GPU a Verified Failure, fixed the failed-launch Retry to clear the generation panel, and made the nipple-piercing style a random ESSENTIAL choice. Rebuilt the exe.)
 - **2026-11-28** - PREFERENCE RECORDING REVIEW 2026-11-28 (Reviewed how a ~100-item preference list was recorded into dist/assistant_guidelines.md; added missing liked items (two-women sensual kiss, just-married kiss, airplane, pool-in-a-jet, Indian, doctor), made the extreme close-up a volunteered [OCCASIONAL] framing, kept the agent's cinematic Broad theme and added the user's verbatim movie line, and moved trans-cis porn from Broad themes to [OCCASIONAL].)
 - **2026-11-28** - Open reports round 2026-11-28 (Implemented 9 open reports: whole-conversation cost projection, mandatory per-subject gaze, GPU race keeps highest score, clean retry (clear jobs + freeze card), billing-start timer reset, autofix toggle default-off, single race table, faves-folder mirror; plus a standalone one-time faves copy script. Exe rebuilt, all markers in bundle; committed 3a4e8a3 + c302188.)
 - **2026-11-28** - OPEN REPORTS ROUND 2026-11-28 (Shipped the deliberate-pod-stop fix (no AI self-correct on user stop/Retry/failsafe), instant boot-failure banner, inline LoRA strengths in the plan card, GPU race results table, and the Show All GPUs button; confirmed open-questions and saved-references already implemented; diagnosed pod failures and speed (the ~21 GB boot model download dominates, not bad nodes).)
@@ -80,6 +81,8 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **THE NEWEST EXE IS UNVERIFIED UNTIL A GENERATION RUNS ON IT - compare the run timestamp with the build time, not the report date**
+- **AN OCCASIONAL ITEM MEANS THE MODEL MAY DRAW NONE - anything wanted on EVERY image must be ESSENTIAL, and a mandatory RANDOM choice must be the stated exception to fit-the-scene**
 - **AN ITEM THE USER WANTS VOLUNTEERED NEEDS ITS OWN [OCCASIONAL] LINE - recording the extreme close-up of breasts only as an exception inside the [ESSENTIAL] head-in-frame rule lets the AI do it when asked but never offer it (2026-11-28)**
 - **RECORDING A LONG PREFERENCE LIST: VERIFY EACH SPECIFIC ITEM SURVIVED - a named animal plus matching eye colour was generalized to 'any species, never one specific animal', and 'two women kissing' was dropped entirely (2026-11-28)**
 - **THE Broad themes LIST IS FOR SUBJECT-MATTER TERRITORIES - tone and quality items (something really funny; high-budget cinematic quality) are a mismatch that dilutes its purpose (2026-11-28)**
@@ -505,4 +508,7 @@ REAL COST: 0.072412 USD / 35 steps / 95.6 percent cache hit (user-supplied).
 
 
 ## 2026-11-28 - PREFERENCE RECORDING REVIEW 2026-11-28
+
+
+## 2026-11-28 - Verification sweep, retry cleanup, random piercing style
 

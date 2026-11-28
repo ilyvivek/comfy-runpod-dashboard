@@ -2494,6 +2494,21 @@ function closeGenPanel() {
     }
     _syncChatWidthForGenPanel();
 }
+/* CLEAR THE CURRENT GENERATIONS PANEL (shared by the Clear button and the failed-
+   launch Retry). Removes every card — the plan block, live/frozen generation
+   cards, result images — and resets the live pointers so a removed card is never
+   updated after it is gone. A RUNNING job is left alone: the pod keeps working
+   and its card re-appears on the next progress update. */
+function clearGenerationPanel() {
+    const genList = $("chat-gen-list");
+    if (genList) genList.innerHTML = "";
+    closeGenPanel();
+    if (activeProgressCard && activeProgressCard.timer) clearInterval(activeProgressCard.timer);
+    activeProgressCard = null;
+    activeGenBlock = null;
+    activeAgentActionsBody = null;
+    window.__lastPlanCard = null;
+}
 /* The chatbox narrows from the LEFT only while the Current Generations panel is
    actually open (report 2026-11-24): its right edge stays put and its left edge
    moves right to make equal room for the panel. A hidden or empty panel leaves
@@ -2971,8 +2986,10 @@ async function retryFailedLaunch() {
     for (const b of document.querySelectorAll(".boot-stall-banner")) b.hidden = true;
     // CLEAN UP THE FAILED ATTEMPT (user report 2026-11-28, "Retry failed GPU"):
     // the previous attempt's jobs stayed queued, so the re-run double-enqueued
-    // them and the stale ones failed. Clear them, and freeze the old card so the
-    // panel starts clean before the fresh launch.
+    // them and the stale ones failed. Clear the old queue AND clear the panel's
+    // stale generation cards so the fresh launch starts with a clean panel
+    // (user re-test 2026-11-28: freezing the old card left it sitting beside the
+    // new one, so the old "Generation Ended" cards were never removed).
     try {
         await api("/api/queue/cancel-all", { method: "POST" });
         await api("/api/queue/clear", { method: "POST" });
@@ -2980,7 +2997,7 @@ async function retryFailedLaunch() {
     } catch (err) {
         log(`[Dashboard] Retry: could not clear the old queue (continuing): ${err?.message || err}`, "warn");
     }
-    if (activeProgressCard) freezeProgressCard("failed");
+    clearGenerationPanel();
     log("[Dashboard] Retry requested — clearing the failed launch and re-running the same plan.", "warn");
     try { await terminatePod(); } catch (err) { log(`[Dashboard] Retry: terminate failed (continuing): ${err?.message || err}`, "warn"); }
     try {
@@ -10594,14 +10611,7 @@ async function init() {
     // next progress update. The live-generation pointers are reset so a removed
     // card is never updated after it is gone.
     $("btn-gen-clear")?.addEventListener("click", () => {
-        const genList = $("chat-gen-list");
-        if (genList) genList.innerHTML = "";
-        closeGenPanel();
-        if (activeProgressCard && activeProgressCard.timer) clearInterval(activeProgressCard.timer);
-        activeProgressCard = null;
-        activeGenBlock = null;
-        activeAgentActionsBody = null;
-        window.__lastPlanCard = null;
+        clearGenerationPanel();
         log("Current Generations panel cleared — the running job is left alone.", "ok");
         toast("Generations panel cleared.", "success");
     });
