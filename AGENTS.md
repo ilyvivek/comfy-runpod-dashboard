@@ -1287,3 +1287,24 @@ The load-bearing points, so a partial memory never drives a wrong action:
    committing only your own files (never `git add -A`, never `dist/`).
 6. A new feature's close offers tracking as a TRACKING report, inside ONE close
    block with the harness offer (§8a/§22) and the token/price ask (§25).
+
+---
+
+## 27. Experiment analysis - answer EVERY question, every time (user mandate 2026-11-28)
+
+When the user asks to analyze an experiment (any phrasing: "check the experiment",
+"analyze the experiment", "did it track the results", "did it record properly", etc.),
+the reply MUST explicitly answer ALL of the following, in plain English, with evidence
+(the log line, the `file:line`, the on-disk data), and never only some:
+
+1. Did everything run smoothly AND did the experiment run properly? (ONE question: every
+   job carried its intended stack, seed and settings - or did any job fall back to
+   defaults and invalidate its cell?)
+2. Was the experimental design good?
+3. Did the AI analyze the results well?
+4. Did it track the results properly and thoroughly?
+5. Will the tracked results make the future agent design prompts and images that align
+   with the experiment?
+
+PLUS, always: was the general intent of experiments achieved - a VALID, recorded,
+actionable finding that will improve future generations (not merely images produced)?

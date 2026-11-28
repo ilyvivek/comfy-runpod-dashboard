@@ -3280,6 +3280,11 @@ like, so the user's preferences are held CONSTANT and only the tested variable c
   each queued question; for each, state answered or still-open; emit remove/replace for every
   answered one. An answered question left queued makes the next batch re-test what you already
   learned.
+- FETCH THE QUEUE FRESH BEFORE YOU EDIT IT (HARD RULE, user mandate 2026-11-28): fetch
+  open_questions IN THE SAME reply that carries your remove/replace, and copy each question's
+  `text` from THAT fetch — never from a copy you saw in an earlier turn. The queue may have changed
+  since you last looked (a question may already have been replaced or removed), and a stale `text`
+  fails the edit with "that open question was not found".
 - A VIDEO EXPERIMENT TESTS A MOTION VARIABLE (the same shape as an image experiment, one variable at
   a time). Fetch the video design set FIRST: guidelines_section "Video generation", guidelines_section
   "Video parameters", video_settings, video_loras, video_workflows, and open_questions. Hold the SAME

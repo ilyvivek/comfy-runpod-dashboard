@@ -2224,7 +2224,11 @@ Key properties:
   present a result as recorded until the question it answered is removed or
   updated in that SAME reply. SELF-CHECK before ending the reply: list each
   queued question, mark it answered or still-open, and emit remove/replace for
-  every answered one.
+  every answered one. FETCH THE QUEUE FRESH IN THAT SAME REPLY BEFORE YOU COMPOSE
+  ANY remove/replace: copy each question's `text` from THAT fetch, never from a
+  copy you saw in an earlier turn — the queue may have changed since you last
+  looked, and a stale `text` fails the edit with "that open question was not
+  found".
 - **NEW RESULTS REFINE THE GUIDANCE (user mandate 2026-09-27):** treat every
   recorded guideline/note as a RUNNING WEIGHTED AVERAGE of all evidence, not a
   scrapbook and not a snapshot of the last experiment. When a new result arrives,

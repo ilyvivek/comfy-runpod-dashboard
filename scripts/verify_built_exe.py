@@ -643,6 +643,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-11-27 (seen live 16:14): the Tier-0 carve-out allowing a stored
         # video GRAPH to be reused (the recipe rule is about prompts/scenes).
         ("stored video graph reuse rule (2026-11-27)", "REUSING A STORED VIDEO GRAPH IS ALLOWED — VIDEO JOBS ONLY", "string"),
+        # 2026-11-28: the Tier-0 RECORD-AND-RETIRE rule now also requires fetching the
+        # open-question queue FRESH in the same reply before composing an edit (a stale
+        # copy from an earlier turn failed live with "that open question was not found").
+        ("fetch the queue fresh before editing (2026-11-28)", "FETCH THE QUEUE FRESH BEFORE YOU EDIT IT", "string"),
         # 2026-11-25 (report "Not using selected endpoint"): the model+endpoint
         # selection is now persisted to the ONE data store and restored at
         # startup, so the first message no longer races the frontend's restore.
