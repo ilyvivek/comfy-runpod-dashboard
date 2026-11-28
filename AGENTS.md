@@ -605,6 +605,7 @@ needed. Keep each entry one numbered line naming the behavior and the evidence d
 53. **WHEN A USER ASKS TO REMOVE AN AI-BEHAVIOR BIAS THAT EXISTS FOR A REASON, DECOUPLE THE UNWANTED EFFECT FROM THE PROTECTED MECHANISM INSTEAD OF DELETING THE RULE - keep the part that prevents the real failure (for example head-in-frame anti-crop) and remove only the side effect that caused the bias (2026-11-27).**
 54. **A DELIBERATE POD STOP MUST BE DISTINGUISHABLE FROM A REAL FAILURE - record a terminate timestamp on the pod manager and check it in every self-correct path (generation queue + agent loop) so an intentional stop never triggers the AI fix loop (2026-11-28).**
 55. **A RETRY OR RE-RUN OF A FAILED LAUNCH MUST CLEAR THE FAILED RUN'S QUEUED JOBS AND FREEZE ITS CARD BEFORE RE-RUNNING THE PLAN - the generation queue persists across pod terminations, so a naive re-run double-enqueues every job and the stale ones then fail (seen live 2026-11-28).**
+56. **WHEN A USER HANDS OVER A LONG PREFERENCE LIST TO RECORD, VERIFY EVERY ITEM LANDED AS AN EXPLICIT NAMED ITEM - never generalize a specific detail away or silently drop an item, and give any item the user wants VOLUNTEERED its own [OCCASIONAL] line rather than only an exception inside an [ESSENTIAL] rule (2026-11-28).**
 
 ## 13. External identifiers — verify before relying on them
 

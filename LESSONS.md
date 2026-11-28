@@ -27,6 +27,7 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-28** - PREFERENCE RECORDING REVIEW 2026-11-28 (Reviewed how a ~100-item preference list was recorded into dist/assistant_guidelines.md; added missing liked items (two-women sensual kiss, just-married kiss, airplane, pool-in-a-jet, Indian, doctor), made the extreme close-up a volunteered [OCCASIONAL] framing, kept the agent's cinematic Broad theme and added the user's verbatim movie line, and moved trans-cis porn from Broad themes to [OCCASIONAL].)
 - **2026-11-28** - Open reports round 2026-11-28 (Implemented 9 open reports: whole-conversation cost projection, mandatory per-subject gaze, GPU race keeps highest score, clean retry (clear jobs + freeze card), billing-start timer reset, autofix toggle default-off, single race table, faves-folder mirror; plus a standalone one-time faves copy script. Exe rebuilt, all markers in bundle; committed 3a4e8a3 + c302188.)
 - **2026-11-28** - OPEN REPORTS ROUND 2026-11-28 (Shipped the deliberate-pod-stop fix (no AI self-correct on user stop/Retry/failsafe), instant boot-failure banner, inline LoRA strengths in the plan card, GPU race results table, and the Show All GPUs button; confirmed open-questions and saved-references already implemented; diagnosed pod failures and speed (the ~21 GB boot model download dominates, not bad nodes).)
 - **2026-11-27** - VARY HEAD ORIENTATION AND GAZE; ANCHOR HEAD-IN-FRAME (Found and removed the instruction cause of the every-image camera-facing pose; head-in-frame kept, face free to turn; verified present in the parallel rebuild.; real cost 0.072412 USD / 35 steps / 95.6 percent cache hit)
@@ -79,6 +80,9 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **AN ITEM THE USER WANTS VOLUNTEERED NEEDS ITS OWN [OCCASIONAL] LINE - recording the extreme close-up of breasts only as an exception inside the [ESSENTIAL] head-in-frame rule lets the AI do it when asked but never offer it (2026-11-28)**
+- **RECORDING A LONG PREFERENCE LIST: VERIFY EACH SPECIFIC ITEM SURVIVED - a named animal plus matching eye colour was generalized to 'any species, never one specific animal', and 'two women kissing' was dropped entirely (2026-11-28)**
+- **THE Broad themes LIST IS FOR SUBJECT-MATTER TERRITORIES - tone and quality items (something really funny; high-budget cinematic quality) are a mismatch that dilutes its purpose (2026-11-28)**
 - **Retrying a failed launch without clearing the failed run's queued jobs double-enqueues them (the queue persists across terminations) - clear them first**
 - **A reworded AI-facing string quoted by a build-verify marker needs the marker updated in the same pass**
 - **The endpoint picker's per-request est figure is useless for cost awareness - whole-conversation cost needs a conversation id sent with every turn**
@@ -498,4 +502,7 @@ REAL COST: 0.072412 USD / 35 steps / 95.6 percent cache hit (user-supplied).
 
 
 ## 2026-11-28 - Open reports round 2026-11-28
+
+
+## 2026-11-28 - PREFERENCE RECORDING REVIEW 2026-11-28
 
