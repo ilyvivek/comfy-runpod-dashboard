@@ -27,7 +27,7 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
-- **2026-11-28** - MANUAL GPU COOLDOWN WIPED BY BOOT SUCCESS (A manual A40 cooldown set at 07:47 was wiped 31s later by the in-flight pod's boot SUCCESS, so the 07:59 auto-pick relaunched A40. Manual cooldowns are now flagged and survive boot outcomes.)
+- **2026-11-28** - OPEN REPORTS ROUND 2026-11-28 (Shipped the deliberate-pod-stop fix (no AI self-correct on user stop/Retry/failsafe), instant boot-failure banner, inline LoRA strengths in the plan card, GPU race results table, and the Show All GPUs button; confirmed open-questions and saved-references already implemented; diagnosed pod failures and speed (the ~21 GB boot model download dominates, not bad nodes).)
 - **2026-11-27** - VARY HEAD ORIENTATION AND GAZE; ANCHOR HEAD-IN-FRAME (Found and removed the instruction cause of the every-image camera-facing pose; head-in-frame kept, face free to turn; verified present in the parallel rebuild.; real cost 0.072412 USD / 35 steps / 95.6 percent cache hit)
 - **2026-11-27** - REPORTS PENDING-VERIFICATION PASS (Verified all seven PENDING reports to FIXED from live log and on-disk evidence, gave two TRACKING verdicts WORKING, and changed no code; real cost $0.029652 / 19 steps / 93.5% cache hit)
 - **2026-11-27** - REPORTS ROUND: BLACKLIST + STALL WINDOW REMOVAL, RETRY BUTTON, GPU LOGGING (Removed the model blacklist feature and the pod-side slow-download stall window (kept URL repair and the GPU blacklist), added a failed-launch Retry button and VRAM/price launch logging, fixed current-generations image deletion, flipped 5 implemented reports, and added a rule that a report's fix is not done until its status flips.)
@@ -78,7 +78,9 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
-- **a manual GPU cooldown and an automatic one share the same cooldown_until_ts field, so a later boot SUCCESS silently wiped the user's 5h manual cooldown**
+- **A POD TERMINATED ON PURPOSE MUST NOT TRIGGER THE AI SELF-CORRECT - record a deliberate-terminate timestamp and check it in the generation queue AND the agent loop (2026-11-28)**
+- **THE 3-MIN POD FAILURES ARE THE BOOT MODEL DOWNLOAD (~21 GB), NOT BAD NODES - on community nodes it crosses the 180 s score mark and the user often terminates right after the warning (2026-11-28)**
+- **AN IN-APP BANNER WHOSE FLAG IS SET AFTER ITS OWN BLOCK LAGS ONE EVENT BEHIND THE TOAST - set the flag before the block (2026-11-28)**
 - **THE CAMERA-FACING IMAGE BIAS: an [ESSENTIAL] face-visible rule plus a describe-the-face-to-hold-the-head-in-frame method note plus a catchlight-in-both-eyes skeleton line force a front-facing posed subject on EVERY image; decouple head-in-frame from face-at-camera (anchor on the hair when the head is turned, always state the head placement), never by adding more rules (2026-11-27).**
 - **THE VERIFY WALKER MISSES NESTED TUPLES: scripts/verify_built_exe.py _collect descends only ONE tuple level, so a marker whose string sits inside a list-of-tuples (e.g. PROMPT_SKELETON_CATEGORIES) is reported MISSING though it is bundled; recurse fully before trusting a MISSING verdict (2026-11-27).**
 - **A VERIFICATION PASS CANNOT TRUST THE REPORTS FILE TO STAY STILL: the app or another session can rewrite a block and flip a status WHILE you verify, so scope to the blocks present at the FIRST read and never touch a block whose status changed under you (seen live 2026-11-27: a new OPEN report appeared and an OPEN report became PENDING VERIFICATION mid-pass)**
@@ -488,5 +490,5 @@ THE MEASURE: 35 steps, 235851 input, 5155456 cache-read, 0 cache-write, 14761 ou
 REAL COST: 0.072412 USD / 35 steps / 95.6 percent cache hit (user-supplied).
 
 
-## 2026-11-28 - MANUAL GPU COOLDOWN WIPED BY BOOT SUCCESS
+## 2026-11-28 - OPEN REPORTS ROUND 2026-11-28
 
