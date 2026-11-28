@@ -604,6 +604,7 @@ needed. Keep each entry one numbered line naming the behavior and the evidence d
 52. **WHEN A STRING LOOKUP IN A BUILT ARTIFACT REPORTS MISSING, PROVE THE WALKER RECURSES INTO NESTED TUPLES BEFORE BELIEVING IT - a list-of-tuples compiles its inner tuples as tuple constants that a one-level walk skips (seen live 2026-11-27).**
 53. **WHEN A USER ASKS TO REMOVE AN AI-BEHAVIOR BIAS THAT EXISTS FOR A REASON, DECOUPLE THE UNWANTED EFFECT FROM THE PROTECTED MECHANISM INSTEAD OF DELETING THE RULE - keep the part that prevents the real failure (for example head-in-frame anti-crop) and remove only the side effect that caused the bias (2026-11-27).**
 54. **A DELIBERATE POD STOP MUST BE DISTINGUISHABLE FROM A REAL FAILURE - record a terminate timestamp on the pod manager and check it in every self-correct path (generation queue + agent loop) so an intentional stop never triggers the AI fix loop (2026-11-28).**
+55. **A RETRY OR RE-RUN OF A FAILED LAUNCH MUST CLEAR THE FAILED RUN'S QUEUED JOBS AND FREEZE ITS CARD BEFORE RE-RUNNING THE PLAN - the generation queue persists across pod terminations, so a naive re-run double-enqueues every job and the stale ones then fail (seen live 2026-11-28).**
 
 ## 13. External identifiers — verify before relying on them
 

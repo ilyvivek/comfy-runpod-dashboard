@@ -27,6 +27,7 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-28** - Open reports round 2026-11-28 (Implemented 9 open reports: whole-conversation cost projection, mandatory per-subject gaze, GPU race keeps highest score, clean retry (clear jobs + freeze card), billing-start timer reset, autofix toggle default-off, single race table, faves-folder mirror; plus a standalone one-time faves copy script. Exe rebuilt, all markers in bundle; committed 3a4e8a3 + c302188.)
 - **2026-11-28** - OPEN REPORTS ROUND 2026-11-28 (Shipped the deliberate-pod-stop fix (no AI self-correct on user stop/Retry/failsafe), instant boot-failure banner, inline LoRA strengths in the plan card, GPU race results table, and the Show All GPUs button; confirmed open-questions and saved-references already implemented; diagnosed pod failures and speed (the ~21 GB boot model download dominates, not bad nodes).)
 - **2026-11-27** - VARY HEAD ORIENTATION AND GAZE; ANCHOR HEAD-IN-FRAME (Found and removed the instruction cause of the every-image camera-facing pose; head-in-frame kept, face free to turn; verified present in the parallel rebuild.; real cost 0.072412 USD / 35 steps / 95.6 percent cache hit)
 - **2026-11-27** - REPORTS PENDING-VERIFICATION PASS (Verified all seven PENDING reports to FIXED from live log and on-disk evidence, gave two TRACKING verdicts WORKING, and changed no code; real cost $0.029652 / 19 steps / 93.5% cache hit)
@@ -78,6 +79,9 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **Retrying a failed launch without clearing the failed run's queued jobs double-enqueues them (the queue persists across terminations) - clear them first**
+- **A reworded AI-facing string quoted by a build-verify marker needs the marker updated in the same pass**
+- **The endpoint picker's per-request est figure is useless for cost awareness - whole-conversation cost needs a conversation id sent with every turn**
 - **A POD TERMINATED ON PURPOSE MUST NOT TRIGGER THE AI SELF-CORRECT - record a deliberate-terminate timestamp and check it in the generation queue AND the agent loop (2026-11-28)**
 - **THE 3-MIN POD FAILURES ARE THE BOOT MODEL DOWNLOAD (~21 GB), NOT BAD NODES - on community nodes it crosses the 180 s score mark and the user often terminates right after the warning (2026-11-28)**
 - **AN IN-APP BANNER WHOSE FLAG IS SET AFTER ITS OWN BLOCK LAGS ONE EVENT BEHIND THE TOAST - set the flag before the block (2026-11-28)**
@@ -491,4 +495,7 @@ REAL COST: 0.072412 USD / 35 steps / 95.6 percent cache hit (user-supplied).
 
 
 ## 2026-11-28 - OPEN REPORTS ROUND 2026-11-28
+
+
+## 2026-11-28 - Open reports round 2026-11-28
 
