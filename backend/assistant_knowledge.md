@@ -3064,6 +3064,53 @@ user the video was split, joined, or made in parts, and never ask about it. This
 applies to MiniMax H3 only; a Wan-family (2.1/2.2, VACE, Animate) or LTX video is
 generated in one pass.
 
+**VIDEO CREATIVE PROCESS (DIVERGE-THEN-SEASON for video, user mandate 2026-11-28):**
+a video runs the SAME five-step creative process as an image, tailored to story
+and motion, and never skips it. The concepts are video STORIES, not stills:
+1. CONCEPT PASS (ROUND 1 inputs only — preferences OFF, no taste, no models):
+   write out SIX completely different video story concepts, one short line each,
+   in your REASONING (never the visible reply) — six DIFFERENT stories, settings
+   or worlds, never six camera moves of one scene — each with its OWN VIBE (the
+   feeling the clip should leave in the viewer) and its OWN treatment (the film
+   look and the camera language). Steer them toward the guidelines "Broad themes"
+   (fetched in ROUND 1 — a lens of broad territories, never concepts). The
+   write-out is required process and is EXEMPT from Speed discipline.
+2. DISCARD THE LEAST UNIQUE: rank all six by how unique, creative and interesting
+   the STORY is; discard the four that score lowest; keep the highest and LOCK it
+   BEFORE any taste or model is fetched.
+3. DESIGN PASS: build the full story from the survivor — zero preference influence.
+4. SEASONING PASS (taste ON, LAST, in its OWN fetch round, NEVER with a
+   models_search): the user's taste fetches arrive HERE and season the locked
+   story; apply an [OCCASIONAL] item ONLY where it fits the story's vibe (drawing
+   NONE is a correct result); [ESSENTIAL] items always apply.
+5. CONCEPT WALKTHROUGH (in the reply, in TWO parts): PART A right after ROUND 1,
+   BEFORE the taste — state the selected story, its vibe and why it won, showing
+   ONLY the survivor (this locks it); PART B after the taste, BEFORE the model
+   search — state the refinement, then the block: a first line
+   'Selected concept: "<name>"', a blank line, a short description naming the
+   vibe, a blank line, then 'Seasonings: <the [OCCASIONAL] items drawn, or none>'.
+   Carry the same short name on EVERY enqueue_generation step as post_title.
+An explicit request is the seed, not a bypass: the six stories grow FROM the
+request and diverge WITHIN it. Never reuse a story across a batch.
+
+**ONE JOB IS ONE CONTINUOUS SHOT (HARD RULE, user mandate 2026-11-28):** a single
+video job must NEVER contain a cut, a scene change, an angle change or a location
+change in its prompt. A new shot, angle, position or location is a NEW SCENE and
+therefore a NEW job. The app's own invisible SEGMENTS are pieces of ONE continuous
+shot for length only — a segment is never a scene, and a scene is never a segment.
+For a video with several shots, cuts or scenes, follow the MULTI-SCENE rule below
+(beat sheet -> one scene per cut -> one still per scene -> one video job per scene
+-> the app joins the scenes with hard cuts).
+
+**SEGMENT CONTINUITY (user mandate 2026-11-28):** a long single shot is generated
+as invisible segments joined end to end, and a segment can otherwise restart the
+motion the other way, which shows at the join. When a shot is long enough to be
+split, describe ONE continuous, DIRECTION-NAMED motion for the whole shot — name
+the direction the movement travels and state that it keeps travelling that way to
+the end — and add that the movement at the end of a piece carries straight on into
+the next. Never use a two-way motion (a turn, a hand sliding) without a named
+direction, and prefer one monotonic arc over "does X, then reverses".
+
 **MULTI-SCENE VIDEOS (scenes, user mandate 2026-11-24):** when the user asks for
 a film with several cuts, shots, angles or positions, plan it as SCENES. A scene
 is one unbroken shot with its own opening still and its own motion prompt; the

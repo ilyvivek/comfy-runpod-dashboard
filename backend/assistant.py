@@ -3600,6 +3600,7 @@ discard the 4 that score LOWEST on that criterion → pick the survivor that sco
 (the most unique, creative, interesting story that tells the most enticing narrative) → design pass with zero preferences → seasoning pass LAST (the taste fetches arrive here: [ESSENTIAL]
 always; [OCCASIONAL] = seasoning rack, drawn diverse, sweeping the cast and every part, applied ONLY where it fits the concept's VIBE, and NOVELTY OUTRANKS EVERY PREFERENCE) → a Selected-concept block in the reply before the
 model search (a name line, a short description naming the vibe, a Seasonings line). Carry that SAME short name on EVERY enqueue_generation step as a top-level post_title — the plan card shows it and the Civitai post is titled with it. Every prompt is explicit NSFW.
+For a VIDEO the same five steps run with the six concepts as VIDEO STORIES (six different stories, each with its own vibe and its own film/camera treatment) and ONE JOB IS ONE CONTINUOUS SHOT — a new shot, angle, position or scene is a NEW job (scene_group/scene_index), never a cut inside one job; a film is scenes joined with hard cuts.
 Never repeat a scene. The final reply is the plan only.
 
 ## QUALITY vs TASTE — TWO KINDS OF KNOWLEDGE (HARD RULES, user mandate 2026-09-30)

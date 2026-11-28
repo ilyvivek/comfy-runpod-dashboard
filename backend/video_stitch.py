@@ -18,6 +18,7 @@ Every log line is prefixed [VideoStitch] and written in plain English.
 from __future__ import annotations
 
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -35,6 +36,13 @@ _TAIL_LINES = 6
 # The fade applied at each join. Short enough to be inaudible as a fade, long
 # enough to remove the click and the room-tone jump.
 _JOIN_FADE_S = 0.12
+
+# NO CONSOLE WINDOW (user report 2026-11-28): every ffmpeg call here is a quick
+# background step, but on Windows a plain subprocess.run opens a black console
+# window for each one (the user saw "a bunch of terminal windows with ffmpeg"
+# flash while a segmented clip was joined). CREATE_NO_WINDOW hides them; on
+# non-Windows the flag does not exist, so it stays 0.
+_NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
 
 def ffmpeg_exe() -> str:
@@ -73,7 +81,7 @@ def _ffmpeg_tail(stderr: bytes) -> str:
 
 def _run_ffmpeg(cmd: list[str]) -> tuple[bool, str]:
     try:
-        proc = subprocess.run(cmd, capture_output=True, timeout=_STITCH_TIMEOUT_S)
+        proc = subprocess.run(cmd, capture_output=True, timeout=_STITCH_TIMEOUT_S, creationflags=_NO_WINDOW)
     except Exception as exc:
         return False, str(exc)
     if proc.returncode != 0:
@@ -97,7 +105,7 @@ def _duration_s(ffmpeg: str, path: Path) -> float:
     try:
         proc = subprocess.run(
             [ffmpeg, "-hide_banner", "-i", str(path)],
-            capture_output=True, timeout=90,
+            capture_output=True, timeout=90, creationflags=_NO_WINDOW,
         )
     except Exception:
         return 0.0

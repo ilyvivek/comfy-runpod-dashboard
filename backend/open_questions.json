@@ -1,6 +1,12 @@
 {
   "sections": {
-    "Video generation": [],
+    "Video generation": [
+      {
+        "kind": "setting",
+        "text": "SEGMENT-SEAM MOTION CONTINUITY (user report 2026-11-28): in a long single shot the app joins invisible segments and the join is visible because the motion REVERSES direction there (a hand travelling one way restarts the other way). TEST how to keep ONE continuous motion across the join: name the motion's DIRECTION in the prompt and state it keeps travelling that way to the end, add that the movement carries straight on into the next piece, use one monotonic arc instead of a two-way motion, and try the SAME seed for every segment (the app varies the seed per segment today) against the current per-segment seed. Hold the opening still, canvas and stack fixed, and judge the motion's continuity AT the join, not only the first frame. (user report)",
+        "added_ts": 1795839500.0
+      }
+    ],
     "Video LoRA usage": [],
     "Video motion & camera": [],
     "Model selection": [

@@ -1579,7 +1579,11 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "of companion URLs without first checking the library, and never choose a self-contained checkpoint "
     "route MERELY to avoid the companion fetch.",
     "- create video(s) — VIDEO GENERATION (user mandate 2026-11-23): the image-creation route applies "
-    "verbatim (three rounds, model/settings fetches, then pod_state + queue_state LAST), plus: models_search "
+    "verbatim (three rounds, model/settings fetches, then pod_state + queue_state LAST) — with the video "
+    "creative process (the six concepts are VIDEO STORIES, each with its own vibe and its own film/camera "
+    "treatment; the guidelines \"Broad themes\" in ROUND 1, the taste LAST in its own round) and the HARD RULE "
+    "that ONE JOB IS ONE CONTINUOUS SHOT (a new shot, angle, position or scene is a NEW job tagged "
+    "scene_group/scene_index, never a cut inside one job; a film is scenes joined with hard cuts) — plus: models_search "
     "targeting a video-capable family (Wan 2.1 / Wan 2.2, MiniMax H3, or LTX-Video — detect the family "
     "from the model FILENAME) with its companion text encoder + VAE when it is a diffusion model; "
     "a MINIMAX H3 PRUNED CHECKPOINT is typed checkpoints, NOT a diffusion model, but it ALSO needs "
