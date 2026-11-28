@@ -1502,10 +1502,13 @@ _VIDEO_FAMILY_DEFAULTS: dict[str, dict[str, Any]] = {
     # res_multistep sampler with the simple scheduler (the template's own
     # KSamplerSelect + BasicScheduler defaults — euler gives noticeably softer
     # video), and a 17-frame temporal block (lengths snap to 17k+5, min 5).
-    # Default canvas is the model's NATIVE 1344x768 (user decision 2026-11-24:
-    # quality first — 864x480 threw away detail). The agent may lower it for speed.
+    # Default canvas is 2048x1152 — the SAME 2K canvas as the images (user
+    # decision 2026-11-28: a video is always 2K, matching the still it starts
+    # from). It sits above the model's native 1344x768; lower it ONLY for an
+    # explicit speed/draft request. NOTE: at 2K a 48 GB card splits the clip
+    # into short segments (see the segmentation sizing).
     "minimax": {
-        "width": 1344, "height": 768, "fps": 24, "step": 32, "clip_type": "minimax",
+        "width": 2048, "height": 1152, "fps": 24, "step": 32, "clip_type": "minimax",
         "sampler": "res_multistep", "scheduler": "simple",
         "frame_block": 17, "frame_offset": 5, "frame_min": 5,
     },

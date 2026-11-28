@@ -146,7 +146,16 @@ def plan_segment_frames(
     if total <= 0:
         return 0
     snapped_total = grid_snap_up(total)
-    resident = _floor_gb(models, width, height, None)
+    # TEXT-ENCODER OFFLOAD (user mandate 2026-11-28): the pod launches ComfyUI
+    # with --disable-smart-memory, so the (large) text encoder is freed from VRAM
+    # after the prompt is encoded and is NOT resident while the sampler runs. Size
+    # the segment budget from the resident set WITHOUT the text encoder, so the
+    # freed ~15 GB buys much longer segments (fewer joins) on the same card. The
+    # cheapest-card choice (target_card_vram_gb) still counts the FULL set, since
+    # the text encoder must still LOAD at boot.
+    _resident_models = [m for m in models
+                        if (m.get("type") or "").lower() != "text_encoders"]
+    resident = _floor_gb(_resident_models if _resident_models else models, width, height, None)
     if resident <= 0:
         return snapped_total
     _asked = float(card_vram_gb or 0.0)

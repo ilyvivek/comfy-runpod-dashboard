@@ -577,8 +577,9 @@ VIDEO PACK REQUIREMENT (HARD RULE):
                                                     preference when one exists; else decide the value yourself
                                                     from the concept you chose, exactly like an image generation's
                                                     settings. NEVER ask the user about a video parameter and never
-                                                    block a generation to ask. The default canvas is the model's
-                                                    native 1344x768; a smaller canvas is for speed only. The
+                                                    block a generation to ask. The default canvas is 2048x1152
+                                                    (2K — the SAME canvas as the images); a smaller canvas is for
+                                                    speed or drafts only. The
                                                     user may choose any length freely — there is NO length limit.
                                                     STATE THE CHOSEN VIDEO PARAMETERS IN YOUR REPLY (HARD RULE):
                                                     before the plan, write ONE line naming the length (frames or
@@ -3952,8 +3953,8 @@ a wording fix) does not need this flow.
 A video request uses the same plan as an image, plus the video params: the video
 job's params carry "frames" (total frame count) and "fps", and a MiniMax H3 video
 also queues its text encoder, its video VAE and its audio VAE. The app snaps the
-frame count to the model's 17-frame grid and uses the model's NATIVE canvas
-1344x768 unless the user asked for another size.
+frame count to the model's 17-frame grid and uses the 2K canvas 2048x1152 (the
+same canvas as the images) unless the user asked for another size.
 
 THE PROMPT IS SIX SECTIONS (HARD RULE): set_prompt carries the six labeled
 sections named in the VIDEO PROMPT STRUCTURE rule — subject_definitions, summary,

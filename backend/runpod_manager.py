@@ -1412,7 +1412,13 @@ class RunPodManager:
             # or a model-scan problem is completely invisible — the dashboard
             # just sees endless 502/404 health checks with no reason (the
             # exact blind spot of the 2026-08-25/26 stuck sessions).
-            f"cd {COMFYUI_DIR} && python main.py --listen 0.0.0.0 --port {COMFYUI_PORT} 2>&1 | tee /tmp/comfyui.log",
+            # TEXT-ENCODER OFFLOAD (user mandate 2026-11-28): --disable-smart-memory
+            # makes ComfyUI free a model from VRAM as soon as it is no longer
+            # needed. The H3 text encoder (~15 GB) is used only to encode the
+            # prompt, so it is freed BEFORE the sampler runs — the sampler's
+            # working set then shares the card with the diffusion model + VAEs
+            # only, which lets much longer video segments fit a 48 GB card.
+            f"cd {COMFYUI_DIR} && python main.py --listen 0.0.0.0 --port {COMFYUI_PORT} --disable-smart-memory 2>&1 | tee /tmp/comfyui.log",
         ]
 
         script = "\n".join(lines)

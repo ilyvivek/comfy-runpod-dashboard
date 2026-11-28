@@ -3020,10 +3020,9 @@ MINIMAX H3 OPTIMAL SETTINGS (the app's own defaults; you set the parameters and
       half the generation time, use the 4-step turbo LoRA
       minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16 at steps 4 instead of
       the 8-step turbo LoRA at steps 8. The canvas is a multiple of 32; the
-      app's default is 1344x768 (the official 768p canvas, just over 1 MP) and
-      864x480 is the small fast option for drafts. RAISE nothing for quality —
-      the default is already the model's native canvas. State
-      the canvas and length you pick. The frame count is snapped UP
+      app's default is 2048x1152 (2K — the SAME canvas as the images, so the
+      video matches the still it starts from), and 864x480 is the small fast
+      option for drafts. State the canvas and length you pick. The frame count is snapped UP
       automatically to the model's 17-frame grid (17k+5) — give the length you
       want and the app rounds it. The MiniMax LoRAs are applied model-only
       automatically.
