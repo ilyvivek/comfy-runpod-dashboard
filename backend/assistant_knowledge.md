@@ -1672,7 +1672,10 @@ the reference summary):
    concept, and where none fit the vibe), then
 the chosen concept in EXACTLY this shape: a first line 'Selected concept:
     "<name>"', a blank line, a short description paragraph stating the vibe and
-    the frozen moment (what is happening right now and the charge it carries), a
+    the frozen moment (what is happening right now and the charge it carries),
+    ordered MOST IMPORTANT → LEAST IMPORTANT (the subject and the moment first,
+    then what carries the image — the act, pose, camera, light — then styling
+    and flavor last), a
     blank line, then
     'Seasonings: <the [OCCASIONAL] items drawn, or none>'. Keep both parts
     concise, for each image. The FINAL reply ends with the plan block; the preamble comes before it.
@@ -1824,15 +1827,12 @@ enqueue_generation.
   string value is on ONE line with no double-quote, no backslash, no markdown
   emphasis, and only plain ASCII characters, and the block is the LAST thing in
   the reply. A plan that fails this self-check is dropped and NOTHING runs.
-- **MODEL-SELECTION RATIONALE (HARD RULE, user mandate 2026-09-23):** the
-  visible reply BEFORE the app-plan block MUST include a one-line rationale
-  for EACH AND EVERY model and LoRA the plan queues — what it contributes to
-  THIS image and why it beats the alternatives you weighed (one bullet per
-  model/LoRA; if a model is reused because it is genuinely the best fit again,
-  say so and name what made it the best fit — never a generic "best quality"
-  line). State the rationale ONCE, in the reply — the plan's steps carry actions
-  only. The user reads these rationales to tune the selection policy; a plan
-  without per-model rationales is an INCOMPLETE reply.
+- **MODEL-SELECTION IS SILENT (HARD RULE, user decision 2026-11-29 — supersedes the rationale
+  rule):** choose each model and LoRA by what it contributes to THIS image and why it fits THIS
+  prompt better than the alternatives you weighed — and make that choice in your reasoning. Do NOT
+  print a rationale, a model list, or a model set in your visible reply: the plan card shows the
+  chosen models, so a printed rationale would only duplicate it. The visible preamble covers the
+  concept, the seasonings, and nothing about the models.
 - **EVERY IMAGE IS DESIGNED FROM SCRATCH (HARD RULE, user mandate 2026-09-23):**
   each new image is designed independently — NEVER copy the model set that is
   already queued/downloaded on a running pod just because it is there. A
