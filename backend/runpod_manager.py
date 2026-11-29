@@ -1151,6 +1151,7 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
             f"( timeout 600 pip install -q -r {COMFYUI_DIR}/requirements.txt "
             f"&& touch {COMFYUI_DIR}/requirements.txt.installed ) & "
             f"PIP_PID=$!; fi",
+            'echo "[bootstrap] TIMING: ComfyUI deps install STARTED in the background at $(( $(date +%s) - BOOT_T0 )) s (overlapped with the model downloads)"',
             # __CUSTOM_NODES_BG_PLACEHOLDER__
         ]
 
