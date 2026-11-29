@@ -209,7 +209,17 @@ COMFYUI_PORT = 8188
 # and by the startup sweep — so idle cost stays $0.00 (the volume is storage-only
 # while it exists; it NEVER touches pod termination — AGENTS.md 5a).
 FAST_BOOT_VOLUME_PREFIX = "crdfb-"          # namespace for session volumes
-FAST_BOOT_VOLUME_GB = 40                    # models + ComfyUI + custom nodes + headroom
+# Volume sizing: 40 GB fits models (~21 GB) + ComfyUI + custom nodes + headroom.
+# (The per-GPU-family venv expansion is planned but not yet shipped; it will
+# raise this constant to ~55 GB when it lands.)
+FAST_BOOT_VOLUME_GB = 40
+# MAX FRESH VOLUMES PER SESSION (2026-11-29, seen live: 7 orphaned volumes):
+# the DC-hop loop must never create an unbounded stream of volumes — a catalog
+# that misreports stock (LOW counted as stock) sent it hopping through 7 DCs in
+# ~3 minutes, each hop creating a fresh volume that was then kept "for reuse".
+# The approved design keeps ONE volume per DC for reuse; this caps how many
+# FRESH volumes a single burst may create before falling back to EPHEMERAL.
+FAST_BOOT_MAX_VOLUMES_PER_SESSION = 3
 FAST_BOOT_DEFAULT_TIMEOUT_MIN = 60.0        # idle timeout fallback (settings override)
 # Candidate data centers for the session volume (verified exist in Secure Cloud
 # 2026-11-29; dc_stats.json ranking drives the real choice once data exists).
@@ -533,10 +543,16 @@ class RunPodManager:
         self._fast_boot_volume: Optional[dict[str, Any]] = None   # {"id","dc","size"}
         self._fast_boot_dc = ""
         self._fast_boot_retired: dict[str, dict] = {}  # dc -> volume kept for reuse
+        # SHUTDOWN FLAG (2026-11-29, seen live: 7 orphaned volumes): app close /
+        # terminate-all sets this; the DC-hop loop checks it before creating a
+        # NEW volume, so a shutdown in the middle of a hop cannot spawn another
+        # volume that nothing will ever clean up.
+        self._shutting_down = False
         self._nv_available_dcs: list[str] = []  # learned from the API's 400 hint
         self._live_dc_avail: dict[str, Any] = {}   # catalog stock snapshot
         self._live_dc_avail_ts = 0.0
         self._session_pod_count = 0
+        self._session_volume_created = 0      # fresh volumes this burst (cap 2026-11-29)
         self._fast_boot_filled = False        # the session volume has ComfyUI+models
         self._session_dc_rejection_recorded = False  # one availability trial per session
         self._session_dc_stats: dict[str, Any] = {"attempts": 0, "accepted": 0, "rejected": 0, "boots_ok": 0}
@@ -859,6 +875,10 @@ class RunPodManager:
         """
         terminated: list[str] = []
         failed: list[str] = []
+        # SHUTDOWN FLAG (2026-11-29, seen live): set it FIRST so the DC-hop loop
+        # stops creating volumes the moment close begins — a volume created after
+        # this line is a volume nothing will clean up.
+        self._shutting_down = True
         # 1) The session pod (if any) — full state cleanup.
         if self.state.pod_id:
             try:
@@ -894,10 +914,16 @@ class RunPodManager:
         )
         # FAST-BOOT CLEANUP (2026-11-29): app close / time-lock / explicit
         # terminate-all also deletes the session network volume — idle cost is
-        # $0.00 when nothing is running, including storage.
+        # $0.00 when nothing is running, including storage. 2026-11-29 FIX: the
+        # gate was `if self._fast_boot_volume:` — during a DC hop the CURRENT
+        # volume is temporarily None (it was retired and the next one was still
+        # being created), so a close mid-hop SKIPPED cleanup entirely and every
+        # retired volume stayed billing. Now this ALWAYS runs: it is one cheap
+        # account-wide list + delete that is a no-op when no crdfb- volume
+        # exists, and it also catches volumes created in the close race that
+        # never made it into either in-memory map.
         try:
-            if self._fast_boot_volume:
-                await self._fast_boot_cleanup(reason)
+            await self._fast_boot_cleanup(reason)
         except Exception as exc:
             logger.warning("[PodManager] FAST BOOT: volume cleanup failed (%s).", exc)
         return {"ok": not failed, "terminated": terminated, "failed": failed, "error": None}
@@ -2649,6 +2675,10 @@ f"PIP_PID=\"\"; if [ ! -f {_cdir}/requirements.txt.installed ]; then "
                 _fb_hop_dcs = list(await self._rank_fast_boot_dcs(gpu_candidates))
                 _fb_hop_tried = [self._fast_boot_dc] if self._fast_boot_dc else []
             while True:
+                if self._shutting_down:
+                    logger.warning("[PodManager] FAST BOOT: shutdown began during the race — stopping the DC-hop loop WITHOUT creating another volume.")
+                    _race_winner = None
+                    break
                 _race_winner = await _race_batch(options)
                 if _race_winner is not None:
                     break
@@ -2687,6 +2717,10 @@ f"PIP_PID=\"\"; if [ ! -f {_cdir}/requirements.txt.installed ]; then "
                     logger.info("[PodManager] FAST BOOT: hop re-rank failed (%s) — continuing with the previous list.", _fb_exc)
                 _next_vol = None
                 while _fb_hop_dcs:
+                    if self._shutting_down:
+                        logger.warning("[PodManager] FAST BOOT: shutdown began during the hop — no NEW volume will be created.")
+                        _next_vol = None
+                        break
                     _cand = _fb_hop_dcs.pop(0)
                     if _cand in _fb_hop_tried:
                         continue
@@ -2696,13 +2730,34 @@ f"PIP_PID=\"\"; if [ ! -f {_cdir}/requirements.txt.installed ]; then "
                         _next_vol = _kept
                         logger.info("[PodManager] FAST BOOT: reusing the kept volume %s in %s for this attempt.", _kept.get("id"), _cand)
                         break
+                    # FRESH-VOLUME CAP (2026-11-29, seen live: 7 orphaned volumes
+                    # from one burst): one burst may create at most
+                    # FAST_BOOT_MAX_VOLUMES_PER_SESSION fresh volumes, then it
+                    # falls back to EPHEMERAL instead of minting more.
+                    if self._session_volume_created >= FAST_BOOT_MAX_VOLUMES_PER_SESSION:
+                        logger.warning("[PodManager] FAST BOOT: hit the %d-volume-per-burst cap — falling back to an EPHEMERAL pod (no NEW volume).",
+                                       FAST_BOOT_MAX_VOLUMES_PER_SESSION)
+                        _next_vol = None
+                        break
                     _next_vol = await self._create_volume(
                         f"{FAST_BOOT_VOLUME_PREFIX}{int(time.time())}", FAST_BOOT_VOLUME_GB, _cand)
                     if _next_vol:
+                        self._session_volume_created += 1
                         break
                 if _next_vol:
                     self._fast_boot_volume = _next_vol
                     self._fast_boot_dc = str(_next_vol.get("dc") or "")
+                    # CLOSE RACE (2026-11-29): a volume created in the tiny
+                    # window after terminate-all's cleanup ran is in NEITHER map
+                    # — nothing would ever delete it. If shutdown began while we
+                    # were creating it, delete it IMMEDIATELY.
+                    if self._shutting_down:
+                        logger.warning("[PodManager] FAST BOOT: shutdown began while creating volume %s in %s — deleting it at once.", _next_vol.get("id"), self._fast_boot_dc)
+                        await self._delete_volume(str(_next_vol.get("id") or ""))
+                        self._fast_boot_volume = None
+                        self._fast_boot_dc = ""
+                        _race_winner = None
+                        break
                     logger.warning("[PodManager] FAST BOOT: hopping to DC %s with a fresh volume — ONE race there.", self._fast_boot_dc)
                     continue
                 logger.warning("[PodManager] FAST BOOT: EVERY candidate data center failed — falling back to an EPHEMERAL pod (no volume) via the full ladder. Fast Boot stays ON for the next generation.")
@@ -3184,7 +3239,13 @@ f"PIP_PID=\"\"; if [ ! -f {_cdir}/requirements.txt.installed ]; then "
         GET /v2/catalog/datacenters?include=GPU_AVAILABILITY returns, for every
         data center, its networkVolumeTypes (non-empty = CAN host a volume) and
         gpuAvailability [{id, name, availability: NONE|LOW|MEDIUM|HIGH}].
-        Cached briefly so one session's hops share a single snapshot."""
+        Cached briefly so one session's hops share a single snapshot.
+        2026-11-29 FIX (seen live): LOW no longer counts as stock. When the
+        fleet is effectively sold out the catalog reports LOW for everything,
+        and treating LOW as stock sent the app hopping through 7 DCs creating a
+        volume each; every race there was then rejected ("no longer any
+        instances available"). Only MEDIUM / HIGH are deployable stock — a DC
+        with no MEDIUM/HIGH GPU is treated as sold out and skipped instantly."""
         now = time.time()
         if self._live_dc_avail and (now - self._live_dc_avail_ts) < max_age_s:
             return self._live_dc_avail
@@ -3213,7 +3274,7 @@ f"PIP_PID=\"\"; if [ ! -f {_cdir}/requirements.txt.installed ]; then "
                     if not isinstance(g, dict):
                         continue
                     lvl = str(g.get("availability") or "").upper()
-                    if lvl and lvl != "NONE":
+                    if lvl in ("MEDIUM", "HIGH"):
                         gpus[str(g.get("id") or "")] = lvl
                 out[dc_id] = {"nv": bool(nv_types), "gpus": gpus}
             self._live_dc_avail = out
@@ -3271,6 +3332,15 @@ f"PIP_PID=\"\"; if [ ! -f {_cdir}/requirements.txt.installed ]; then "
             ranked.append((dc, round(dc_stats.dc_rank_value(dc, cheapest), 2),
                            stock_count, level_w, _rnd.random() * 1e-3))
         if not ranked:
+            if live:
+                # Live catalog data exists and NO DC has MEDIUM/HIGH stock for
+                # these GPUs — the fleet is sold out right now. Return [] so the
+                # caller launches EPHEMERAL immediately (no volume, no racing a
+                # drought). 2026-11-29 FIX: this used to fall through to "rank
+                # every DC" which sent the hop loop through 7 sold-out DCs,
+                # creating a billing volume in each one.
+                logger.warning("[PodManager] FAST BOOT: live catalog shows NO data center with MEDIUM/HIGH stock for these GPUs — launching EPHEMERAL (no volume, no drought race).")
+                return []
             ranked = [(dc, round(dc_stats.dc_rank_value(dc, cheapest), 2), 0, 0, _rnd.random() * 1e-3)
                       for dc in dcs]
         # STOCK-AWARE TIE-BREAK (user decision 2026-11-29): when performance ranks
@@ -3348,9 +3418,22 @@ f"PIP_PID=\"\"; if [ ! -f {_cdir}/requirements.txt.installed ]; then "
         for _r in list(self._fast_boot_retired.values()):
             await self._delete_volume(str(_r.get("id") or ""))
         self._fast_boot_retired.clear()
-        if not vol:
-            return
-        await self._delete_volume(str(vol.get("id") or ""))
+        if vol:
+            await self._delete_volume(str(vol.get("id") or ""))
+        # BELT-AND-BRACES (2026-11-29, seen live: a mid-hop close left 6 retired
+        # volumes billing for hours): the two maps above are the complete set the
+        # session created, but a close race can desync them — so ALSO sweep the
+        # whole account for any remaining crdfb- volume and delete it. Idle cost
+        # must be $0.00 no matter what in-memory state says. Runs even when the
+        # current volume was None (mid-hop) — that gap is exactly when the leak
+        # happened.
+        try:
+            listing = await self._list_volumes()
+            for _v in listing:
+                if str(_v.get("name") or "").startswith(FAST_BOOT_VOLUME_PREFIX):
+                    await self._delete_volume(str(_v.get("id") or ""))
+        except Exception as exc:
+            logger.warning("[PodManager] FAST BOOT: final account-wide crdfb- volume sweep failed (%s) — the startup sweep will retry on the next launch.", exc)
 
     async def fast_boot_startup_sweep(self) -> dict[str, Any]:
         """Startup cleanup (2026-11-29): delete leftover session volumes from a
