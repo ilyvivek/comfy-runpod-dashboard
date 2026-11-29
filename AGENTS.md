@@ -608,6 +608,7 @@ needed. Keep each entry one numbered line naming the behavior and the evidence d
 56. **WHEN A USER HANDS OVER A LONG PREFERENCE LIST TO RECORD, VERIFY EVERY ITEM LANDED AS AN EXPLICIT NAMED ITEM - never generalize a specific detail away or silently drop an item, and give any item the user wants VOLUNTEERED its own [OCCASIONAL] line rather than only an exception inside an [ESSENTIAL] rule (2026-11-28).**
 57. **AN ITEM THE USER WANTS ON EVERY IMAGE MUST BE AN ESSENTIAL LINE - OCCASIONAL means the model may draw none; when such a mandatory item must be chosen at RANDOM rather than to fit the scene, say so explicitly as the one exception to the fit-the-scene rule**
 58. **AFTER ANY MULTI-BLOCK EDIT BATCH NEAR A BUILD-VERIFY MARKER SOURCE LINE, PROVE THE MARKER STRING SURVIVED IN git diff BEFORE BUILDING - a splice that eats an adjacent line surfaces only as a STALE BUNDLE after the build (seen live 2026-11-29).**
+59. **59. WHEN A USER ASKS FOR ONE GENERALIZABLE RULE, STATE THE PROCESS PRINCIPLE - never enumerate content options and never add a quota; enumeration and quotas cause closed-minded behaviour and get rewritten (2026-11-29).**
 
 ## 13. External identifiers — verify before relying on them
 

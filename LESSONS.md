@@ -27,6 +27,7 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-29** - Creative standard, experiment loop and design output blocks (Unified frozen-moment creative standard + batch-spread range rule (no quotas); open experiment loop with confirm rounds and close-time write-up; two JSON design blocks (collapsed concepts accordion + per-image cards) rendering on fence close and never removed; removed the multi-figure fear line; dropped the model rationale; merged the plan status line.)
 - **2026-11-28** - REPORTS BATCH: RACE SCORES, CARD GPU TIMING, PLAN INDICATOR, FREEZE, BOOT OVERLAP (Six reports fixed: corrected-score column in race table (M1), no GPU label until race winner (M2), plan run line waits for all image downloads with per-image status only (M4), mid-stream plan-refresh abort (M5), frame-batched stream render (M6), backgrounded custom-node installs (M9); exe rebuilt with all markers; commit 520ccff; user verification pending.)
 - **2026-11-28** - Verification sweep, retry cleanup, random piercing style (Ran the pending-verification pass; promoted 8 reports, marked Retry failed GPU a Verified Failure, fixed the failed-launch Retry to clear the generation panel, and made the nipple-piercing style a random ESSENTIAL choice. Rebuilt the exe.)
 - **2026-11-28** - PREFERENCE RECORDING REVIEW 2026-11-28 (Reviewed how a ~100-item preference list was recorded into dist/assistant_guidelines.md; added missing liked items (two-women sensual kiss, just-married kiss, airplane, pool-in-a-jet, Indian, doctor), made the extreme close-up a volunteered [OCCASIONAL] framing, kept the agent's cinematic Broad theme and added the user's verbatim movie line, and moved trans-cis porn from Broad themes to [OCCASIONAL].)
@@ -82,6 +83,9 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **STATE A PROCESS PRINCIPLE, NEVER A LIST OF CONTENT OPTIONS OR A QUOTA, WHEN THE USER ASKS FOR A GENERALIZABLE RULE**
+- **CONFIRM A REPORTED ERROR IN THE APP'S OWN LOGS BEFORE 'FIXING' IT - it may come from the coding agent, not the app**
+- **A DONE EVENT'S reply CARRIES ONLY THE LAST ROUND - never re-render the accumulated stream segments from it or earlier blocks pop and vanish**
 - **A SPLICE EDIT CAN SILENTLY CONSUME A BUILD-VERIFY MARKER SOURCE LINE (pip-overlap TIMING echo died under the node-bg splice, surfaced only as STALE BUNDLE after the build)**
 - **BUILD-VERIFY FAILURE: READ THE MARKER NAME BEFORE DELETING THE BUILD DIR**
 - **THE NEWEST EXE IS UNVERIFIED UNTIL A GENERATION RUNS ON IT - compare the run timestamp with the build time, not the report date**
@@ -518,4 +522,7 @@ REAL COST: 0.072412 USD / 35 steps / 95.6 percent cache hit (user-supplied).
 
 
 ## 2026-11-28 - REPORTS BATCH: RACE SCORES, CARD GPU TIMING, PLAN INDICATOR, FREEZE, BOOT OVERLAP
+
+
+## 2026-11-29 - Creative standard, experiment loop and design output blocks
 
