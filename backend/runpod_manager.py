@@ -201,6 +201,19 @@ FALLBACK_GPU_CATALOG = [
 
 COMFYUI_DIR = "/ComfyUI"
 COMFYUI_PORT = 8188
+# FAST-BOOT NETWORK VOLUME (user-approved design 2026-11-29): when Fast Boot Mode
+# is ON, every pod of a generation burst mounts a session-scoped network volume
+# that persists ComfyUI + the base model set. The FIRST pod fills it (normal
+# 3-5 min boot); every later pod mounts it ready (~30-60 s). The volume exists
+# ONLY while a burst is active: it is deleted on app close, on the idle timeout,
+# and by the startup sweep — so idle cost stays $0.00 (the volume is storage-only
+# while it exists; it NEVER touches pod termination — AGENTS.md 5a).
+FAST_BOOT_VOLUME_PREFIX = "crdfb-"          # namespace for session volumes
+FAST_BOOT_VOLUME_GB = 40                    # models + ComfyUI + custom nodes + headroom
+FAST_BOOT_DEFAULT_TIMEOUT_MIN = 60.0        # idle timeout fallback (settings override)
+# Candidate data centers for the session volume (verified exist in Secure Cloud
+# 2026-11-29; dc_stats.json ranking drives the real choice once data exists).
+DEFAULT_FAST_BOOT_DCS = ["US-KS-2", "US-TX-3", "EU-RO-1", "US-EAST-1", "EU-SE-1"]
 # Second HTTP port exposing LIVE SETUP PROGRESS. The bootstrap starts a tiny
 # status server on it BEFORE anything else, and the dashboard polls it through
 # the RunPod proxy during the readiness wait — so the user can SEE downloads
@@ -473,6 +486,22 @@ class RunPodManager:
 
     def __init__(self, training: bool = False) -> None:
         self.state = PodState()
+        # FAST-BOOT NETWORK VOLUME (2026-11-29): session-scoped volume state. The
+        # volume exists only while a fast-boot burst is active; it is deleted on
+        # app close, on the idle timeout, and by the startup sweep.
+        try:
+            from backend.generation_queue import load_fast_boot_setting
+            _fbs = load_fast_boot_setting()
+            self.fast_boot_enabled = bool(_fbs.get("enabled"))
+            self.fast_boot_timeout_min = float(_fbs.get("timeout_min") or FAST_BOOT_DEFAULT_TIMEOUT_MIN)
+        except Exception:
+            self.fast_boot_enabled = True
+            self.fast_boot_timeout_min = FAST_BOOT_DEFAULT_TIMEOUT_MIN
+        self._fast_boot_volume: Optional[dict[str, Any]] = None   # {"id","dc","size"}
+        self._fast_boot_dc = ""
+        self._session_pod_count = 0
+        self._session_dc_stats: dict[str, Any] = {"attempts": 0, "accepted": 0, "rejected": 0, "boots_ok": 0}
+        self._last_pod_end_ts = 0.0
         # TRAINING MANAGER (2026-11-26): a per-training-pod instance. It never
         # starts the idle watchdog (see create_pod) — a training run is a long,
         # user-started session with no generation activity to reset the timer.
@@ -824,6 +853,14 @@ class RunPodManager:
             "[PodManager] terminate_all_pods (%s): terminated %d pod(s) %s; %d failed %s.",
             reason, len(terminated), terminated, len(failed), failed,
         )
+        # FAST-BOOT CLEANUP (2026-11-29): app close / time-lock / explicit
+        # terminate-all also deletes the session network volume — idle cost is
+        # $0.00 when nothing is running, including storage.
+        try:
+            if self._fast_boot_volume:
+                await self._fast_boot_cleanup(reason)
+        except Exception as exc:
+            logger.warning("[PodManager] FAST BOOT: volume cleanup failed (%s).", exc)
         return {"ok": not failed, "terminated": terminated, "failed": failed, "error": None}
 
     # ------------------------------------------------------------------ Bootstrap script
@@ -833,6 +870,7 @@ class RunPodManager:
         models: list[dict[str, str]],
         custom_nodes: list[str],
         baked_manifest: Optional[dict[str, Any]] = None,
+        fast_boot: bool = False,
     ) -> str:
         """Build the bash startup script that runs INSIDE the pod.
 
@@ -1035,6 +1073,13 @@ class RunPodManager:
             # invisible and got billed to the "tarball" time. Log it separately
             # so the boot-time split is exact.
             'echo "[bootstrap] TIMING: download tools (apt) ready at $(( $(date +%s) - BOOT_T0 )) s"',
+            # FAST-BOOT VOLUME (2026-11-29): /workspace is the network volume
+            # when FAST_BOOT=1 (a no-op otherwise — the env var is absent in
+            # normal ephemeral launches). When the ready marker exists the pod
+            # symlinks /ComfyUI to the volume and SKIPS setup + boot downloads.
+            'FAST_BOOT="${FAST_BOOT:-0}"',
+            "FAST_BOOT_MARKER=/workspace/.comfy-ready",
+            'if [ "$FAST_BOOT" = "1" ] && [ -f "$FAST_BOOT_MARKER" ] && [ ! -e /ComfyUI ]; then ln -s /workspace/ComfyUI /ComfyUI; fi',
             "# __MODEL_DOWNLOADS_PLACEHOLDER__",
             # ---- Get ComfyUI ITSELF ----
             # Verified 2026-08: the runpod/pytorch base image does NOT ship
@@ -1276,6 +1321,17 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
         # launches the downloads first, and the ComfyUI fetch/pip then run
         # concurrently while the downloads proceed in the background.
         _dl_marker = "# __MODEL_DOWNLOADS_PLACEHOLDER__"
+        # FAST-BOOT SKIP (2026-11-29): when the volume is ALREADY filled
+        # (.comfy-ready exists), the boot-time model downloads are SKIPPED — the
+        # volume already has the base set. Any per-run extras are downloaded LIVE
+        # after ComfyUI is ready by the queue (only the missing ones, into the
+        # volume). The FILL pod runs the normal download block.
+        if fast_boot:
+            dl_lines = [
+                'if [ "${FAST_BOOT:-0}" != "1" ] || [ ! -f "$FAST_BOOT_MARKER" ]; then',
+                *dl_lines,
+                "fi",
+            ]
         try:
             _dl_idx = lines.index(_dl_marker)
             lines[_dl_idx:_dl_idx + 1] = dl_lines
@@ -1448,6 +1504,17 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
             # prompt, so it is freed BEFORE the sampler runs — the sampler's
             # working set then shares the card with the diffusion model + VAEs
             # only, which lets much longer video segments fit a 48 GB card.
+            # FAST-BOOT FILL (2026-11-29): the FIRST pod of a fast-boot burst
+            # persists ComfyUI + every downloaded model onto the network volume
+            # ONCE, then writes the ready marker. Every later pod sees the
+            # marker, symlinks /ComfyUI to the volume, and skips setup+downloads.
+            'if [ "${FAST_BOOT:-0}" = "1" ] && [ ! -f "$FAST_BOOT_MARKER" ]; then',
+            '  echo "[bootstrap] FAST BOOT FILL: copying ComfyUI + models to the network volume (one-time)..."',
+            "  mkdir -p /workspace",
+            '  cp -a /ComfyUI /workspace/ 2>/dev/null || echo "[bootstrap] WARNING: FAST BOOT FILL copy failed — the volume will not persist models."',
+            '  touch "$FAST_BOOT_MARKER"',
+            '  echo "[bootstrap] FAST BOOT FILL done — the volume now has ComfyUI + models."',
+            "fi",
             f"cd {COMFYUI_DIR} && python main.py --listen 0.0.0.0 --port {COMFYUI_PORT} --disable-smart-memory 2>&1 | tee /tmp/comfyui.log",
         ]
 
@@ -1698,6 +1765,24 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
                 "default base image + FULL bootstrap (ComfyUI will be cloned). Build/record the base image "
                 "(scripts\\build_image.bat or the Rebuild button) to use the pre-built image."
             )
+        # FAST-BOOT NETWORK VOLUME (2026-11-29): when Fast Boot Mode is ON, create
+        # the session network volume BEFORE the template is built, then pin every
+        # deploy attempt to SECURE + the volume's data center. A failure here is
+        # NON-FATAL: the session falls back to the normal ephemeral launch.
+        self._fast_boot_volume = None
+        self._fast_boot_dc = ""
+        if self.fast_boot_enabled:
+            try:
+                _fbv = await self._ensure_fast_boot_volume(gpu_candidates, on_boot)
+                self._fast_boot_volume = _fbv
+                self._fast_boot_dc = str(_fbv.get("dc") or "") if _fbv else ""
+                if _fbv:
+                    logger.info("[PodManager] FAST BOOT: network volume %s ready in DC %s (size %s GB) — every pod this burst will mount it.",
+                                _fbv.get("id"), self._fast_boot_dc, _fbv.get("size"))
+            except Exception as exc:
+                logger.warning("[PodManager] FAST BOOT: could not create the network volume (%s) — deploying EPHEMERAL without a volume this session (normal boot speed).", exc)
+                self._fast_boot_volume = None
+                self._fast_boot_dc = ""
         try:
             if bootstrap_override:
                 # LORA TRAINING (Stage 3, 2026-10-02): a training pod runs a
@@ -1708,7 +1793,11 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
                 logger.info("[PodManager] Using a CUSTOM bootstrap script (%d bytes) — training pod.", len(bootstrap_override))
                 bootstrap = bootstrap_override
             else:
-                bootstrap = await self.generate_bootstrap_script(models, custom_nodes, baked_manifest=baked_manifest)
+                bootstrap = await self.generate_bootstrap_script(
+                    models, custom_nodes,
+                    baked_manifest=baked_manifest,
+                    fast_boot=bool(self._fast_boot_volume),
+                )
         except Exception:
             self._creating = False
             self.state.status = "error"
@@ -1785,6 +1874,11 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
             env_map["HF_TOKEN"] = HF_TOKEN
         if CIVITAI_API_KEY:
             env_map["CIVITAI_API_KEY"] = CIVITAI_API_KEY
+        # FAST-BOOT (2026-11-29): tells the pod-side bootstrap to use the network
+        # volume at /workspace (the pod itself decides fill vs. skip-setup from
+        # the ready marker — robust against crashes and restarts).
+        if self._fast_boot_volume:
+            env_map["FAST_BOOT"] = "1"
 
         # Build ONE globally price-sorted option ladder across BOTH clouds
         # (user request, 2026-08): every (GPU, cloud) pair is ranked by its
@@ -1873,6 +1967,20 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
             except Exception as _gs_exc:  # never let the score break a launch
                 logger.warning("[PodManager] GPU performance score unavailable (%s) — using the plain price ladder.", _gs_exc)
             options = user_options + rest_options
+            options_full = list(options)  # kept for the fast-boot exhaustion fallback
+            # FAST-BOOT CLOUD RULE (2026-11-29): a network volume is SECURE-only
+            # and pinned to one data center, so in fast-boot mode the ladder is
+            # restricted to SECURE pairs (Community GPUs cannot mount a volume).
+            # If no SECURE pair fits, the launch falls back to EPHEMERAL (the
+            # full ladder below) rather than stranding the session.
+            if self._fast_boot_volume:
+                _fb_secure = [(g, c) for (g, c) in options if c == "SECURE"]
+                if not _fb_secure:
+                    logger.warning("[PodManager] FAST BOOT: no SECURE options in the ladder — deploying EPHEMERAL without the volume (normal boot speed).")
+                    self._fast_boot_volume = None
+                    self._fast_boot_dc = ""
+                else:
+                    options = _fb_secure
             # BLACKLISTED PAIR FILTER: each blacklisted (GPU, cloud) attempt is
             # dropped with a loud, countable log line.
             _kept: list[tuple[dict[str, Any], str]] = []
@@ -2306,23 +2414,31 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
                         "name": f"comfy-race-{int(time.time() * 1000)}-{gpu['id'][:8]}",
                         "templateId": template_id,
                         "gpu": {"id": gpu["id"], "count": 1},
-                        "cloud": cloud_type,
+                        "cloud": "SECURE" if self._fast_boot_volume else cloud_type,
                         "disk": disk_gb,
                         "ports": [f"{COMFYUI_PORT}/http", f"{STATUS_PORT}/http"],
                         "env": env_map,
                         "startJupyter": False,
                     }
+                    # FAST-BOOT (2026-11-29): pin the pod to the volume's data
+                    # center and mount the session network volume at /workspace
+                    # (verified against api.runpod.io/v2/openapi.json 2026-11-29).
+                    if self._fast_boot_volume:
+                        _body["dataCenterIds"] = [self._fast_boot_dc]
+                        _body["mounts"] = {"network": [{"volumeId": self._fast_boot_volume.get("id"), "path": "/workspace"}]}
                     async with httpx.AsyncClient(timeout=RACE_REQUEST_TIMEOUT_S) as client:
                         resp = await client.post(f"{REST_URL}/pods", json=_sanitize_payload(_body), headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
                     if resp.status_code >= 400:
                         logger.info("[PodManager] RACE: %s @%s rejected (HTTP %d): %s", gpu["label"], cloud_type, resp.status_code, _redact(resp.text[:300]))
                         _race_reasons[(gpu["label"], cloud_type)] = f"rejected by RunPod (HTTP {resp.status_code})"
+                        self._record_dc_rejected(gpu, cloud_type)
                         return None
                     pod = resp.json()
                     pid = pod.get("id")
                     if not pid:
                         logger.warning("[PodManager] RACE: %s @%s returned no pod id — ignoring.", gpu["label"], cloud_type)
                         _race_reasons[(gpu["label"], cloud_type)] = "no pod id returned"
+                        self._record_dc_rejected(gpu, cloud_type)
                         return None
                     # REGISTER IMMEDIATELY so the exit failsafe owns this pod from
                     # the instant it exists — no orphan can survive a crash.
@@ -2335,6 +2451,7 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
                 except Exception as exc:
                     logger.warning("[PodManager] RACE: %s @%s deploy call failed: %s", gpu["label"], cloud_type, exc)
                     _race_reasons[(gpu["label"], cloud_type)] = f"deploy call failed ({exc})"
+                    self._record_dc_rejected(gpu, cloud_type)
                     return None
 
             _race_results = await asyncio.gather(*[_race_attempt(g, c) for g, c in _race_candidates], return_exceptions=True)
@@ -2404,6 +2521,21 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
                     "[PodManager] RACE: raced all %d option(s) within the price cap across %d sweep(s) in %.0f s — none accepted.",
                     len(options), _sweep, RACE_RETRY_S,
                 )
+                # FAST-BOOT EXHAUSTION FALLBACK (2026-11-29): the pinned DC
+                # accepted NOTHING. Penalize the DC, drop the volume FOR THIS
+                # LAUNCH, and fall back to the normal ephemeral ladder in ANY
+                # cloud so the session is never stranded.
+                if self._fast_boot_volume:
+                    try:
+                        from backend import dc_stats
+                        dc_stats.record_exhausted(self._fast_boot_dc)
+                    except Exception as _fb_exc:
+                        logger.info("[DcStats] exhausted record failed (%s) — stats only.", _fb_exc)
+                    logger.warning("[PodManager] FAST BOOT: DC %s exhausted — falling back to an EPHEMERAL pod (no volume) via the full ladder.", self._fast_boot_dc)
+                    self._fast_boot_volume = None
+                    self._fast_boot_dc = ""
+                    _race_enabled = False
+                    _pending_options = list(options_full)
 
         attempt_idx = 0
         while _pending_options and _race_winner is None and not _race_enabled:
@@ -2435,12 +2567,18 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
                 "name": f"comfy-ephemeral-{int(time.time())}",
                 "templateId": template_id,
                 "gpu": {"id": gpu["id"], "count": 1},
-                "cloud": cloud_type,
+                "cloud": "SECURE" if self._fast_boot_volume else cloud_type,
                 "disk": disk_gb,
                 "ports": [f"{COMFYUI_PORT}/http", f"{STATUS_PORT}/http"],
                 "env": env_map,
                 "startJupyter": False,
             }
+            # FAST-BOOT (2026-11-29): pin to the volume's data center + mount the
+            # session network volume at /workspace (verified against the live
+            # api.runpod.io/v2/openapi.json 2026-11-29).
+            if self._fast_boot_volume:
+                body["dataCenterIds"] = [self._fast_boot_dc]
+                body["mounts"] = {"network": [{"volumeId": self._fast_boot_volume.get("id"), "path": "/workspace"}]}
             logger.info("[PodManager] Deploy attempt %d/%d: cloud=%s, gpu=%s ($%.2f/hr for this cloud), disk=%d GB, %d model(s), %d custom node(s), volume=0 GB (ephemeral), %d env var(s).",
                         attempt_idx, total_attempts, cloud_type, gpu["label"], _pair_price(gpu, cloud_type), disk_gb, len(models), len(custom_nodes), len(env_map))
             logger.info("[PodManager] Calling RunPod API (machine-to-machine): deploying pod via REST at %s/pods — this is an app-to-API call, not a web page.", REST_URL)
@@ -2494,6 +2632,11 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
                     record_launch(gpu.get("id", ""), cloud_type, gpu.get("label", ""))
                 except Exception as _gs_exc:
                     logger.info("[PodManager] GPU stats launch record failed (%s) — stats only, launch continues.", _gs_exc)
+                # FAST-BOOT DC TRACKING (2026-11-29): the FIRST pod of a burst is
+                # the FILL pod (it pays the one-time ~21 GB setup); every later
+                # pod mounts the ready volume (~30-60 s).
+                self._session_pod_count += 1
+                self._record_dc_accepted(gpu, cloud_type)
                 logger.info("[PodManager] Pod created on attempt %d: cloud=%s, gpu=%s, id=%s, actual cost $%.4f/hr, ComfyUI will be at %s (session pods so far: %d).",
                             attempt_idx, cloud_type, gpu["label"], pod["id"], self.state.cost_per_hr, self.state.proxy_base_url, len(self._all_pod_ids))
                 # POD-SIDE LOG ARCHIVE (2026-09-01, user mandate): once a pod is
@@ -2513,6 +2656,7 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
                 last_error = str(exc)
                 self.state.status = "error"
                 self.state.error = _redact(last_error)
+                self._record_dc_rejected(gpu, cloud_type)
                 if _is_capacity_error(last_error):
                     # CAPACITY RETRY (user mandate 2026-11-24): a PROVEN GPU
                     # that is momentarily sold out keeps its place at the head
@@ -2599,6 +2743,10 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
                 record_launch(_wgpu.get("id", ""), _wcloud, _wgpu.get("label", ""))
             except Exception as _gs_exc:
                 logger.info("[PodManager] GPU stats launch record failed (%s) — stats only, launch continues.", _gs_exc)
+            # FAST-BOOT DC TRACKING (2026-11-29): same fill-vs-skip accounting as
+            # the sequential success path, for the race winner.
+            self._session_pod_count += 1
+            self._record_dc_accepted(_wgpu, _wcloud)
             try:
                 from backend.pod_logs_archive import start as _archive_start
                 _archive_start(_wpid)
@@ -2776,6 +2924,253 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
         """Record that generation activity just happened (resets the idle timer)."""
         self.state.last_activity = time.time()
 
+    # ------------------------------------------------------------------ Fast-boot network volume
+
+    async def _list_volumes(self) -> list[dict[str, Any]]:
+        """List network volumes on the account (REST v2 — verified 2026-11-29
+        against the live OpenAPI: GET /v2/network-volumes and
+        /v2/network-volumes/{id} with PATCH/DELETE)."""
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                resp = await client.get(f"{REST_URL}/network-volumes",
+                                        headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
+            if resp.status_code >= 400:
+                logger.warning("[PodManager] FAST BOOT: network-volume list failed (HTTP %d): %s",
+                               resp.status_code, _redact(resp.text[:300]))
+                return []
+            data = resp.json()
+            vols = data.get("data", data) if isinstance(data, dict) else data
+            if isinstance(vols, dict):
+                for key in ("networkVolumes", "items", "volumes"):
+                    if isinstance(vols.get(key), list):
+                        vols = vols[key]
+                        break
+                else:
+                    vols = []
+            if not isinstance(vols, list):
+                return []
+            return [v for v in vols if isinstance(v, dict)]
+        except Exception as exc:
+            logger.warning("[PodManager] FAST BOOT: network-volume list error (%s).", exc)
+            return []
+
+    async def _create_volume(self, name: str, size_gb: int, dc: str) -> Optional[dict[str, Any]]:
+        """Create ONE network volume in a data center (REST v2, verified
+        2026-11-29: POST /v2/network-volumes {name, size, dataCenter})."""
+        body = {"name": name, "size": int(size_gb), "dataCenter": dc}
+        try:
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                resp = await client.post(f"{REST_URL}/network-volumes", json=_sanitize_payload(body),
+                                         headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
+            if resp.status_code >= 400:
+                logger.warning("[PodManager] FAST BOOT: volume create rejected (HTTP %d): %s",
+                               resp.status_code, _redact(resp.text[:300]))
+                return None
+            vol = resp.json()
+            entry = vol.get("data") if isinstance(vol, dict) else None
+            vid = (entry or vol).get("id") if isinstance(entry or vol, dict) else None
+            if not vid:
+                logger.warning("[PodManager] FAST BOOT: volume create returned no id (%s).", _redact(str(vol)[:200]))
+                return None
+            logger.info("[PodManager] FAST BOOT: network volume %s created in %s (%d GB).", vid, dc, size_gb)
+            return {"id": vid, "dc": dc, "size": size_gb}
+        except Exception as exc:
+            logger.warning("[PodManager] FAST BOOT: volume create error (%s).", exc)
+            return None
+
+    async def _delete_volume(self, volume_id: str) -> bool:
+        """DELETE one network volume (REST v2, verified 2026-11-29). The volume
+        survives pod termination; deleting it returns idle cost to $0.00."""
+        if not volume_id:
+            return False
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                resp = await client.delete(f"{REST_URL}/network-volumes/{volume_id}",
+                                           headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
+            ok = resp.status_code < 400
+            if ok:
+                logger.warning("[PodManager] FAST BOOT: network volume %s DELETED (idle cost back to $0.00).", volume_id)
+            else:
+                logger.warning("[PodManager] FAST BOOT: volume delete failed (HTTP %d): %s",
+                               resp.status_code, _redact(resp.text[:300]))
+            return ok
+        except Exception as exc:
+            logger.warning("[PodManager] FAST BOOT: volume delete error (%s).", exc)
+            return False
+
+    def _pick_fast_boot_dc(self, gpu_candidates: list[dict[str, Any]] | None) -> str:
+        """Choose the data center for this session's network volume.
+
+        Ranked by the fast-boot unified DC score (backend/dc_stats.py) minus a
+        relative cost premium: TESTED DCs use their REAL average setup cost
+        (price_hr x boot seconds, setup window only); UNTESTED DCs estimate it
+        as the cheapest fitting GPU's $/hr times the fleet-average setup time,
+        so unknown DCs are explored cheapest-first — exactly like untested GPUs.
+        Near-ties get a tiny random jitter so two similar DCs do not stalemate.
+        DCs on a temporary cooldown are skipped; if every DC is cooling down the
+        best one is still chosen (cooldowns only reorder picks, never block).
+        """
+        from backend import dc_stats
+        cheapest: float | None = None
+        for g in gpu_candidates or []:
+            p = float(g.get("secure_price") or g.get("cost_per_hr") or 0.0)
+            if p > 0 and (cheapest is None or p < cheapest):
+                cheapest = p
+        import random as _rnd
+        try:
+            dcs = [str(d) for d in (dc_stats.load().get("dces") or {}).keys() if str(d)]
+        except Exception:
+            dcs = []
+        if not dcs:
+            dcs = list(DEFAULT_FAST_BOOT_DCS)
+        ranked = []
+        for dc in dcs:
+            if dc_stats.dc_cooldown_remaining(dc) > 0:
+                logger.info("[PodManager] FAST BOOT: DC %s skipped — temporary cooldown active (%.0f min left).",
+                            dc, dc_stats.dc_cooldown_remaining(dc) / 60.0)
+                continue
+            ranked.append((dc, dc_stats.dc_rank_value(dc, cheapest) - _rnd.random() * 1e-3))
+        if not ranked:
+            ranked = [(dc, dc_stats.dc_rank_value(dc, cheapest) - _rnd.random() * 1e-3) for dc in dcs]
+        ranked.sort(key=lambda r: r[1], reverse=True)
+        best = ranked[0][0] if ranked else ""
+        logger.info("[PodManager] FAST BOOT: DC pick order: %s -> %s.",
+                    ", ".join(f"{d} (rank {r:.4f})" for d, r in ranked[:5]), best)
+        return best
+
+    async def _ensure_fast_boot_volume(self, gpu_candidates: list[dict[str, Any]] | None,
+                                       on_boot: Optional[Any] = None) -> Optional[dict[str, Any]]:
+        """Pick a DC and create the session network volume (REST v2). Returns
+        the volume dict, or None on failure (the launch then falls back to the
+        normal ephemeral path — Fast Boot is an optimization, never a blocker)."""
+        dc = self._pick_fast_boot_dc(gpu_candidates)
+        if not dc:
+            return None
+        if on_boot:
+            try:
+                await on_boot(1, f"Fast Boot: creating the network volume in {dc}…", "active")
+            except Exception:
+                pass
+        return await self._create_volume(f"{FAST_BOOT_VOLUME_PREFIX}{int(time.time())}", FAST_BOOT_VOLUME_GB, dc)
+
+    async def _fast_boot_cleanup(self, reason: str) -> None:
+        """Record the session's DC outcome in the stats, then DELETE the session
+        volume. Idle cost returns to $0.00."""
+        try:
+            if self._fast_boot_dc and (self._session_dc_stats.get("attempts") or 0) > 0:
+                st = self._session_dc_stats
+                clean = (st.get("accepted") or 0) > 0 and (st.get("boots_ok") or 0) > 0 and not (st.get("rejected") or 0)
+                ragged = (st.get("accepted") or 0) > 0 and (st.get("boots_ok") or 0) > 0 and (st.get("rejected") or 0)
+                from backend import dc_stats
+                dc_stats.record_session_end(self._fast_boot_dc, bool(clean), bool(ragged))
+        except Exception as exc:
+            logger.info("[DcStats] session-end record failed (%s) — stats only.", exc)
+        vol = self._fast_boot_volume
+        self._fast_boot_volume = None
+        self._fast_boot_dc = ""
+        if not vol:
+            return
+        await self._delete_volume(str(vol.get("id") or ""))
+
+    async def fast_boot_startup_sweep(self) -> dict[str, Any]:
+        """Startup cleanup (2026-11-29): delete leftover session volumes from a
+        crashed previous session so idle cost is $0.00. Only when NO pod is
+        running (a stray pod may still mount a volume — the stray-pod scanner
+        terminates those pods first; this sweep never touches pods)."""
+        deleted: list[str] = []
+        try:
+            listing = await self.list_all_pods()
+            pods = listing.get("pods") or [] if isinstance(listing, dict) else []
+            live = [str(p.get("id") or "") for p in pods
+                    if str(p.get("desired_status", "")).upper() not in ("EXITED", "TERMINATED")]
+            if live:
+                logger.info("[PodManager] FAST BOOT: startup sweep SKIPPED the volumes — %d pod(s) still running (the stray-pod scanner handles those first).", len(live))
+                return {"ok": True, "deleted": deleted, "skipped": True}
+        except Exception as exc:
+            logger.warning("[PodManager] FAST BOOT: startup sweep pod check failed (%s) — sweeping anyway.", exc)
+        for v in await self._list_volumes():
+            vid = str(v.get("id") or "")
+            vname = str(v.get("name") or "")
+            if vname.startswith(FAST_BOOT_VOLUME_PREFIX) and vid:
+                if await self._delete_volume(vid):
+                    deleted.append(vid)
+        logger.warning("[PodManager] FAST BOOT: startup sweep deleted %d leftover session volume(s).", len(deleted))
+        return {"ok": True, "deleted": deleted}
+
+    async def _volume_idle_watchdog(self, check_interval: float = 60.0) -> None:
+        """Auto-delete the session network volume after the configured idle
+        timeout of NO generation activity (no pod running AND no queued jobs).
+        STORAGE-only cleanup — this NEVER terminates a pod (AGENTS.md 5a) and a
+        re-fill costs only ~3-5 min on the next burst, so a generous timeout is
+        the right trade (the volume costs ~$0.004/hr for 40 GB)."""
+        while True:
+            await asyncio.sleep(check_interval)
+            try:
+                if not self._fast_boot_volume:
+                    continue
+                timeout_min = float(self.fast_boot_timeout_min or FAST_BOOT_DEFAULT_TIMEOUT_MIN)
+                active_pods = [p for p in getattr(self, "_all_pod_ids", set())] or [self.state.pod_id] if self.state.pod_id else []
+                if active_pods:
+                    continue
+                try:
+                    from backend.generation_queue import generation_queue
+                    if generation_queue.has_pending():
+                        continue
+                except Exception:
+                    pass
+                if self._last_pod_end_ts <= 0:
+                    continue
+                idle_s = time.time() - self._last_pod_end_ts
+                if idle_s >= timeout_min * 60:
+                    logger.warning(
+                        "[PodManager] FAST BOOT: no generation activity for %.0f min (limit %.0f) — deleting the session network volume (idle cost $0.00).",
+                        idle_s / 60.0, timeout_min,
+                    )
+                    await self._fast_boot_cleanup("idle timeout")
+            except Exception as exc:
+                logger.info("[PodManager] FAST BOOT: volume idle check error (%s).", exc)
+
+    # DC recording wrappers — guarded by "is a fast-boot volume active?", so the
+    # legacy (fast-boot-off) universe is NEVER touched by these calls.
+    def _record_dc_rejected(self, gpu: dict[str, Any], cloud_type: str) -> None:
+        if not self._fast_boot_volume:
+            return
+        self._session_dc_stats["attempts"] = int(self._session_dc_stats.get("attempts") or 0) + 1
+        self._session_dc_stats["rejected"] = int(self._session_dc_stats.get("rejected") or 0) + 1
+        try:
+            from backend import dc_stats
+            dc_stats.record_rejected(self._fast_boot_dc, gpu.get("id", ""), cloud_type)
+        except Exception as exc:
+            logger.info("[DcStats] rejection record failed (%s) — stats only.", exc)
+
+    def _record_dc_accepted(self, gpu: dict[str, Any], cloud_type: str) -> None:
+        if not self._fast_boot_volume:
+            return
+        self._session_dc_stats["attempts"] = int(self._session_dc_stats.get("attempts") or 0) + 1
+        self._session_dc_stats["accepted"] = int(self._session_dc_stats.get("accepted") or 0) + 1
+        try:
+            from backend import dc_stats
+            dc_stats.record_accepted(self._fast_boot_dc, gpu.get("id", ""), cloud_type, gpu.get("label", ""))
+        except Exception as exc:
+            logger.info("[DcStats] accepted record failed (%s) — stats only.", exc)
+
+    def _record_dc_boot(self, boot_seconds: float | None, ok: bool, price_hr: float = 0.0) -> None:
+        if not self._fast_boot_volume:
+            return
+        if ok:
+            self._session_dc_stats["boots_ok"] = int(self._session_dc_stats.get("boots_ok") or 0) + 1
+        try:
+            from backend import dc_stats
+            dc_stats.record_boot(self._fast_boot_dc, self.state.gpu_id or "", self.state.cloud_type or "SECURE",
+                                 boot_seconds, ok, float(price_hr or 0.0), self.state.gpu_label or "")
+        except Exception as exc:
+            logger.info("[DcStats] boot record failed (%s) — stats only.", exc)
+
+    def _is_fill_pod(self) -> bool:
+        """True when the FIRST pod of this burst is booting (it pays the one-time
+        ComfyUI + model setup; every later pod mounts the ready volume)."""
+        return self._session_pod_count == 1
+
     async def _delete_one_pod(self, pod_id: str) -> bool:
         """DELETE one pod from RunPod. Returns True on success (with one retry).
 
@@ -2815,12 +3210,17 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
 
     async def terminate_pod(self, reason: str = "user request") -> PodState:
         """Destroy EVERY pod created this session. Idempotent — safe to call multiple times.
-
         CRITICAL (fixed 2026-08-25): a race could create more than one pod
         before the guard trips. We track every pod id in _all_pod_ids and
         terminate ALL of them here, so no pod is ever left running (which
         would silently double the cost).
+        FAST-BOOT (2026-11-29): sets the volume-idle anchor — the network
+        volume's idle timeout counts from the moment the last pod ends.
         """
+        # FAST-BOOT volume-idle anchor (2026-11-29): storage-only timeout, never
+        # a pod-termination threshold — it only schedules the session volume's
+        # deletion after this many minutes with no pod + no queue + no generation.
+        self._last_pod_end_ts = time.time()
         if self.state.status == "terminating":
             logger.info("[PodManager] Termination already in progress.")
             return self.state
@@ -3497,6 +3897,10 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
                     record_outcome(self.state.gpu_id, self.state.cloud_type, ok=False,
                                    reason=f"ComfyUI was not ready at the {_fail_threshold_s:.0f} s mark (still booting)")
                     record_boot_failure(self.state.gpu_id, self.state.cloud_type, None)
+                    # FAST-BOOT (2026-11-29): over-threshold OR never-ready is the
+                    # SAME failure trial for the DC/GPU-universe (binary by
+                    # threshold — identical to gpu_stats semantics).
+                    self._record_dc_boot(None, False)
                 except Exception as _cd_exc:
                     logger.info("[PodManager] GPU cooldown threshold record failed (%s) — cooldowns only.", _cd_exc)
                 if on_progress:
@@ -3583,6 +3987,11 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
                             from backend.gpu_stats import record_boot
                             record_boot(self.state.gpu_id, self.state.cloud_type,
                                         timeout - (deadline - time.time()))
+                            # FAST-BOOT (2026-11-29): success trial + real setup
+                            # cost (price_hr x boot seconds — the setup window
+                            # only, never generation time).
+                            self._record_dc_boot(timeout - (deadline - time.time()), True,
+                                                 float(self.state.cost_per_hr or 0.0))
                         except Exception as _gs_exc:
                             logger.info("[PodManager] GPU stats boot record failed (%s) — stats only.", _gs_exc)
                     else:

@@ -54,31 +54,68 @@ MAX_JOB_SELF_CORRECT = 2
 _AUTOFIX_SETTINGS_FILE = "app_settings.json"
 
 
-def _load_autofix_setting() -> bool:
-    """Read the persisted autofix toggle (default OFF)."""
+def _load_app_settings() -> dict:
+    """Read the persisted app settings dict (next to the exe). A missing or
+    corrupt file returns an empty dict so callers fall back to their defaults."""
     try:
         from backend.data_paths import data_file
         import json as _json
         path = data_file(_AUTOFIX_SETTINGS_FILE)
         if path.exists():
             raw = _json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(raw, dict) and "autofix_enabled" in raw:
-                return bool(raw.get("autofix_enabled"))
+            if isinstance(raw, dict):
+                return dict(raw)
     except Exception as exc:
-        logger.warning("[GenQueue] Could not read the autofix setting: %s", exc)
-    return False
+        logger.warning("[GenQueue] Could not read the app settings file: %s", exc)
+    return {}
+
+
+def _save_app_settings(values: dict) -> None:
+    """Merge `values` into the persisted app settings dict (best effort). This
+    is the ONLY writer — the autofix and fast-boot toggles share the file."""
+    try:
+        from backend.data_paths import data_file
+        import json as _json
+        path = data_file(_AUTOFIX_SETTINGS_FILE)
+        merged = _load_app_settings()
+        merged.update(values)
+        path.write_text(_json.dumps(merged, indent=2), encoding="utf-8")
+    except Exception as exc:
+        logger.warning("[GenQueue] Could not save the app settings file: %s", exc)
+
+
+def _load_autofix_setting() -> bool:
+    """Read the persisted autofix toggle (default OFF)."""
+    return bool(_load_app_settings().get("autofix_enabled"))
 
 
 def _save_autofix_setting(enabled: bool) -> None:
     """Persist the autofix toggle (best effort)."""
+    _save_app_settings({"autofix_enabled": bool(enabled)})
+
+
+# FAST-BOOT SETTING (user-approved design 2026-11-29): Fast Boot Mode gives
+# every pod of a generation burst a ~30-60 s boot by mounting a session-scoped
+# network volume (filled once by the first pod, deleted on app close / idle
+# timeout / startup sweep — so idle cost stays $0.00). Default ON; persisted in
+# the SAME app_settings.json so OFF stays OFF across restarts. timeout_min is
+# the VOLUME idle timeout (storage-only cleanup — never a pod termination).
+def load_fast_boot_setting() -> dict:
+    """Read the persisted fast-boot settings: {"enabled": bool, "timeout_min": float}."""
+    raw = _load_app_settings()
     try:
-        from backend.data_paths import data_file
-        import json as _json
-        data_file(_AUTOFIX_SETTINGS_FILE).write_text(
-            _json.dumps({"autofix_enabled": bool(enabled)}, indent=2), encoding="utf-8"
-        )
-    except Exception as exc:
-        logger.warning("[GenQueue] Could not save the autofix setting: %s", exc)
+        timeout = float(raw.get("fast_boot_timeout_min", 60.0))
+    except (TypeError, ValueError):
+        timeout = 60.0
+    return {"enabled": bool(raw.get("fast_boot_enabled", True)), "timeout_min": max(5.0, timeout)}
+
+
+def save_fast_boot_setting(enabled: bool, timeout_min: float) -> None:
+    """Persist the fast-boot toggle + volume idle timeout (best effort)."""
+    _save_app_settings({
+        "fast_boot_enabled": bool(enabled),
+        "fast_boot_timeout_min": max(5.0, float(timeout_min or 60.0)),
+    })
 
 # PHANTOM-DOWNLOAD REPORT (fix 2026-09-28, seen live 14:08 run): the settle
 # guard must never block a job on a stale "active" entry that shows no real
@@ -173,6 +210,12 @@ class GenerationQueue:
         # (the DEFAULT), a failure just stops. The user switches it in the AI
         # settings menu. Loaded from the persisted settings file below.
         self.autofix_enabled = _load_autofix_setting()
+        # FAST BOOT MODE (2026-11-29, user-approved design): default ON; the user
+        # toggles it in the AI settings menu; the choice persists next to the exe
+        # (app_settings.json) so OFF stays OFF across restarts.
+        _fb = load_fast_boot_setting()
+        self.fast_boot_enabled = bool(_fb.get("enabled"))
+        self.fast_boot_timeout_min = float(_fb.get("timeout_min"))
         # WARMUP (speed fix 2026-09-29, C1): pod ids already warmed (a tiny
         # 1-step generation that preloads the models into VRAM). Once per pod.
         self._warmed_pods: set[str] = set()
@@ -1530,6 +1573,17 @@ class GenerationQueue:
         self.autofix_enabled = bool(enabled)
         _save_autofix_setting(self.autofix_enabled)
         logger.info("[GenQueue] AI autofix (self-correct) %s.", "ENABLED" if self.autofix_enabled else "DISABLED")
+
+    def set_fast_boot(self, enabled: bool, timeout_min: float = 60.0) -> None:
+        """Enable/disable Fast Boot Mode and set the network-volume idle timeout
+        (user-approved design 2026-11-29). Persisted so the choice survives a
+        restart; timeout is storage-only cleanup and never terminates a pod.
+        """
+        self.fast_boot_enabled = bool(enabled)
+        self.fast_boot_timeout_min = max(5.0, float(timeout_min or 60.0))
+        save_fast_boot_setting(self.fast_boot_enabled, self.fast_boot_timeout_min)
+        logger.info("[GenQueue] Fast Boot Mode %s (volume idle timeout %.0f min).",
+                    "ENABLED" if self.fast_boot_enabled else "DISABLED", self.fast_boot_timeout_min)
 
     def _model_size_mb(self, filename: str) -> float:
         """Best-known size (MB) for a model filename: the recipe library's

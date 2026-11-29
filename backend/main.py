@@ -650,6 +650,20 @@ async def on_startup() -> None:
 
     asyncio.create_task(_baked_image_self_heal())
 
+    # FAST-BOOT NETWORK VOLUME (2026-11-29): the startup sweep deletes leftover
+    # session volumes from a crashed previous session (idle cost $0.00), and the
+    # idle watchdog auto-deletes the volume after the configured quiet time.
+    # Both are best-effort and NEVER touch pods (AGENTS.md 5a).
+    try:
+        await runpod_manager.fast_boot_startup_sweep()
+    except Exception as exc:
+        logger.warning("[Server] Fast-boot startup sweep failed (%s).", exc)
+    try:
+        asyncio.create_task(runpod_manager._volume_idle_watchdog())
+        logger.info("[Server] Fast-boot volume idle watchdog started (default timeout 60 min).")
+    except Exception as exc:
+        logger.warning("[Server] Fast-boot volume idle watchdog could not start (%s).", exc)
+
     # MODEL-KNOWLEDGE CATCH-UP SWEEP (user-approved plan 2026-09-23): any
     # library model that still has no auto-knowledge (its earlier enrichment
     # failed transiently) gets a quiet background retry. Throttled and
@@ -3845,6 +3859,32 @@ async def assistant_autofix_set(req: AutofixToggleRequest) -> dict[str, Any]:
     from backend.generation_queue import generation_queue
     generation_queue.set_autofix(req.enabled)
     return {"ok": True, "enabled": bool(generation_queue.autofix_enabled)}
+
+
+class FastBootToggleRequest(BaseModel):
+    enabled: bool = True
+    timeout_min: float = 60.0
+
+
+@app.get("/api/assistant/fast-boot")
+async def assistant_fast_boot_get() -> dict[str, Any]:
+    """Fast Boot Mode toggle + network-volume idle timeout (2026-11-29). Default
+    ON; persisted next to the exe (app_settings.json), like the autofix toggle."""
+    from backend.generation_queue import generation_queue
+    return {"ok": True,
+            "enabled": bool(generation_queue.fast_boot_enabled),
+            "timeout_min": float(generation_queue.fast_boot_timeout_min)}
+
+
+@app.post("/api/assistant/fast-boot")
+async def assistant_fast_boot_set(req: FastBootToggleRequest) -> dict[str, Any]:
+    """Turn Fast Boot Mode on/off and set the volume idle timeout
+    (2026-11-29, user-approved design)."""
+    from backend.generation_queue import generation_queue
+    generation_queue.set_fast_boot(bool(req.enabled), float(req.timeout_min))
+    return {"ok": True,
+            "enabled": bool(generation_queue.fast_boot_enabled),
+            "timeout_min": float(generation_queue.fast_boot_timeout_min)}
 
 
 class AssistantModelSetRequest(BaseModel):

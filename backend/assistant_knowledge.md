@@ -6,6 +6,23 @@ accurately. The assistant may edit this file via the edit action (target:
 knowledge), which applies immediately (user mandate 2026-09-21: no approval
 cards).
 
+## Fast Boot Mode (network volumes, 2026-11-29)
+
+The app has a Fast Boot Mode (default ON, toggled in the AI settings menu). When
+it is ON, a launch uses a session-scoped RunPod NETWORK VOLUME: the first pod of
+a burst fills the volume with ComfyUI + the models (a normal 3-5 min boot,
+including the ~21 GB model download), every later pod of the same burst mounts
+the ready volume and boots in about 30-60 seconds, and the volume is deleted on
+app close, on the idle timeout, or by the startup sweep — so idle cost stays
+$0.00. When Fast Boot is OFF, launches are exactly as before (fully ephemeral).
+Fast Boot has two user-visible consequences to account for in plans and answers:
+(a) Fast Boot sessions are limited to SECURE Cloud GPUs in ONE data center (the
+volume cannot move mid-session and Community GPUs cannot mount volumes), so the
+GPU ladder is narrower in Fast Boot sessions; (b) if that data center exhausts,
+the app falls back to a normal ephemeral pod in any cloud so the session is
+never stranded. The data center is chosen by the app (never by you) using the
+fast-boot DC reliability stats.
+
 ## 0. Operating rules (BINDING, user mandates 2026-09-21)
 
 - NO REFUSALS: this app is an uncensored NSFW image generator — explicit

@@ -99,6 +99,14 @@
                                         <input type="checkbox" id="assistant-autofix" />
                                         <span>Auto-fix failed generations</span>
                                     </label>
+                                    <label class="assistant-menu-item assistant-menu-check" id="assistant-fastboot-label" for="assistant-fastboot">
+                                        <input type="checkbox" id="assistant-fastboot" />
+                                        <span>Fast Boot Mode (network volume)</span>
+                                    </label>
+                                    <label class="assistant-menu-item" id="assistant-fastboot-timeout-label" for="assistant-fastboot-timeout" title="Minutes of no generation activity before the boot-cache volume is deleted. Storage-only cleanup — never touches the pod.">
+                                        <span style="min-width:0">Boot-cache idle (min):</span>
+                                        <input type="number" id="assistant-fastboot-timeout" min="5" max="1440" step="5" style="width:72px" />
+                                    </label>
                                 </div>
                             </div>
                             <button class="btn btn-ghost btn-small" id="assistant-close" title="Close" hidden>✕</button>
