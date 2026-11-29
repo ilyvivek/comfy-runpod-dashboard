@@ -1710,6 +1710,10 @@ the reference summary):
     "description" (the finalized image text ordered MOST IMPORTANT → LEAST IMPORTANT: the subject
     and the frozen moment first, then what carries the image — the act, pose, camera, light —
     then styling and flavor last), and "role"/"variable" when it is an experiment step. The
+    visible reply ALSO presents the SELECTED concept in plain prose (a 'Selected concept:
+    "<name>"' line, a description paragraph naming the vibe and the frozen moment ordered
+    most-important-first, and a 'Seasonings: ...' line) — the chosen concept is a product,
+    never only process. The
     ```app-plan block stays LAST, separate, and machine-authoritative.
 Multi-image batches: the concept sequence runs SEPARATELY and FULLY for EACH
 image — for a batch of N images you invent SIX concepts for EVERY image (6 x N
