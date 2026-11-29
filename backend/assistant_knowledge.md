@@ -1649,7 +1649,9 @@ the reference summary):
    render — difficulty is a reason to plan the anatomy (separate bodies, per-figure orientation,
    camera to the joining), never a reason to change the idea. When the request names content — an
    act, a pairing, a scene — every concept contains that content, and a request for sex is never
-   answered with a solo or merely-implied image.
+   answered with a solo or merely-implied image. THE SPREAD APPLIES TO THE FINAL FIVE, NOT ONLY
+   THE REASONING: the plan that actually runs must show the same independence as the designs —
+   never re-inflate a single idea when the final plan is written.
 2. DISCARD THE LEAST UNIQUE: rank all six by how unique/creative/interesting
    the story is; discard the FOUR that score LOWEST on that criterion; pick the
    survivor that scores HIGHEST (the most unique, creative, interesting story
