@@ -246,6 +246,33 @@ class _PodArchive:
                 continue
             self._write_diff(source_name, text)
 
+        # CONTAINER LOG (fix 2026-11-29, user report "I thought pod logs are
+        # saved"): the in-pod reporter only exists once the bootstrap starts, so
+        # a pod stuck in image pull / an early stall left NOTHING on disk (seen
+        # live: only meta.json). GET /v2/pods/{id}/logs returns the container's
+        # own output from the moment RunPod starts it — it is the only evidence
+        # when the pod never reaches the bootstrap.
+        try:
+            from backend.runpod_manager import REST_URL, RUNPOD_API_KEY  # lazy: avoid a cycle
+            async with httpx.AsyncClient(timeout=10.0) as hc:
+                resp = await hc.get(f"{REST_URL}/pods/{self.pod_id}/logs",
+                                    headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
+            if resp.status_code == 200:
+                payload = resp.json()
+                if isinstance(payload, dict):
+                    lines = payload.get("logs") or payload.get("data") or payload.get("lines") or []
+                    text = "\n".join(str(x) for x in lines) if isinstance(lines, list) else str(lines)
+                elif isinstance(payload, list):
+                    text = "\n".join(str(x) for x in payload)
+                else:
+                    text = str(payload)
+                if text.strip():
+                    self._write_diff("container", _redact(text))
+            else:
+                self._written_hashes["container"] = f"http_{resp.status_code}"
+        except Exception as exc:
+            self._written_hashes["container"] = f"err_{exc.__class__.__name__}"
+
     def _write_diff(self, source_name: str, text: str) -> None:
         """Append only the new tail of the source to the local file.
 

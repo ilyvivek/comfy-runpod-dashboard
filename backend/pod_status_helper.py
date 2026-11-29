@@ -34,7 +34,14 @@ import time
 
 STATUS_FILE = "/tmp/boot_status.json"
 PORT = 8189
-COMFYUI_DIR = "/ComfyUI"
+# FAST-BOOT (2026-11-29): with a network volume attached (FAST_BOOT=1) ComfyUI,
+# models, and the venv live on the volume at /workspace/ComfyUI, so every helper
+# path (live downloads, disk checks, model listings) must follow.
+COMFYUI_DIR = os.environ.get("COMFYUI_DIR") or ("/workspace/ComfyUI" if os.environ.get("FAST_BOOT") == "1" else "/ComfyUI")
+# OUTPUTS STAY EPHEMERAL (2026-11-29): generated files go to the container disk,
+# NEVER the volume — otherwise every session's images would accumulate on the
+# paid volume. ComfyUI is launched with --output-directory /tmp/comfy-output.
+OUTPUT_DIR = "/tmp/comfy-output"
 # RACE FIX (2026-10-01, seen live 14:46 run pod adthk5e0gcgyer): the bootstrap
 # launches N download watchers in parallel and EVERY one of them
 # read-modify-writes the SAME status file. A plain read-then-write lets two
@@ -555,7 +562,7 @@ def cmd_server():
 
                 q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
                 prefix = (q.get("prefix") or [""])[0].replace("/", "").replace("\\", "").replace("..", "")
-                out_dir = f"{COMFYUI_DIR}/output"
+                out_dir = OUTPUT_DIR
                 files = []
                 try:
                     for path in sorted(_glob.glob(f"{out_dir}/{prefix}*")):
@@ -589,7 +596,7 @@ def cmd_server():
 
                 q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
                 name = os.path.basename((q.get("name") or [""])[0])
-                target = f"{COMFYUI_DIR}/output/{name}"
+                target = f"{OUTPUT_DIR}/{name}"
                 if not name or not os.path.isfile(target):
                     data = _json.dumps({"ok": False, "error": "no output file named %r" % name}).encode()
                     self.send_response(404)

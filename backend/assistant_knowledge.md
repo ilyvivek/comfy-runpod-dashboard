@@ -19,9 +19,9 @@ Fast Boot has two user-visible consequences to account for in plans and answers:
 (a) Fast Boot sessions are limited to SECURE Cloud GPUs in ONE data center (the
 volume cannot move mid-session and Community GPUs cannot mount volumes), so the
 GPU ladder is narrower in Fast Boot sessions; (b) if that data center has no
-stock, the app deletes its volume and hops to the next data center that
-CURRENTLY has these GPUs in stock (racing every fitting GPU three times per data
-center) and only falls back to a normal ephemeral pod in any cloud after every
+stock, the app fires ONE race with every fitting GPU in that data center, then
+deletes its volume and hops to the next data center that CURRENTLY has these GPUs
+in stock, and only falls back to a normal ephemeral pod in any cloud after every
 candidate data center failed — so the session is never stranded. The data center
 is chosen by the app (never by you) using live GPU stock plus the fast-boot DC
 reliability stats.

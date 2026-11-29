@@ -72,7 +72,8 @@ def _stats_path() -> Path:
 
 
 def _empty_store() -> dict[str, Any]:
-    return {"dces": {}, "gpus": {}}
+    return {"dces": {}, "gpus": {},
+            "race_waste": {"events": 0, "loser_pods": 0, "total_usd": 0.0, "longest_s": 0.0}}
 
 
 def load() -> dict[str, Any]:
@@ -285,6 +286,23 @@ def record_boot(dc: str, gpu_id: str, cloud: str, boot_seconds: float | None,
         save(data)
         logger.info("[DcStats] Fast-boot FAILURE: %s (%s @ %s) — DC failures %d, pair failures %d.",
                     dc, label or gpu_id or "?", cloud or "?", e["failures"], ge["boot_failures"])
+
+
+def record_race_waste(usd: float, loser_pods: int, longest_s: float) -> None:
+    """Record the REAL cost of firing ALL candidates at once (user request
+    2026-11-29): every accepted loser pod billed from acceptance until it was
+    terminated. Persisted so the waste is MEASURED, never guessed."""
+    data = load()
+    rw = data.setdefault("race_waste", {})
+    rw["events"] = int(rw.get("events") or 0) + 1
+    rw["loser_pods"] = int(rw.get("loser_pods") or 0) + int(loser_pods or 0)
+    rw["total_usd"] = round(float(rw.get("total_usd") or 0.0) + float(usd or 0.0), 6)
+    rw["longest_s"] = round(max(float(rw.get("longest_s") or 0.0), float(longest_s or 0.0)), 1)
+    rw["last_event_ts"] = time.time()
+    save(data)
+    logger.warning("[DcStats] RACE WASTE: %d loser pod(s) billed up to %.0f s — $%.4f this race; $%.4f cumulative across %d race(s).",
+                   int(loser_pods or 0), float(longest_s or 0.0), float(usd or 0.0),
+                   float(rw["total_usd"]), int(rw["events"]))
 
 
 def record_session_end(dc: str, clean: bool, ragged: bool) -> None:

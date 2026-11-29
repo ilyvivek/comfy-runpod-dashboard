@@ -909,6 +909,11 @@ class RunPodManager:
         baked_manifest: Optional[dict[str, Any]] = None,
         fast_boot: bool = False,
     ) -> str:
+        # FAST-BOOT (2026-11-29, user decision): with a network volume, EVERYTHING
+        # lives on the volume — the FILL pod downloads/builds straight into
+        # /workspace/ComfyUI (no copy step, and an interrupted fill keeps every
+        # completed file), and skip-setup pods reuse that path directly.
+        _cdir = "/workspace/ComfyUI" if fast_boot else COMFYUI_DIR
         """Build the bash startup script that runs INSIDE the pod.
 
         models: list of {"type": "checkpoints"|"vae"|"loras"|"upscale_models"|..., "url": "...", "filename": "..."}
@@ -1110,15 +1115,18 @@ class RunPodManager:
             # invisible and got billed to the "tarball" time. Log it separately
             # so the boot-time split is exact.
             'echo "[bootstrap] TIMING: download tools (apt) ready at $(( $(date +%s) - BOOT_T0 )) s"',
-            # FAST-BOOT VOLUME (2026-11-29): /workspace is the network volume
-            # when FAST_BOOT=1 (a no-op otherwise — the env var is absent in
-            # normal ephemeral launches). When the ready marker exists the pod
-            # symlinks /ComfyUI to the volume and SKIPS setup + boot downloads.
-            'FAST_BOOT="${FAST_BOOT:-0}"',
-            "FAST_BOOT_MARKER=/workspace/.comfy-ready",
-            'if [ "$FAST_BOOT" = "1" ] && [ -f "$FAST_BOOT_MARKER" ]; then',
-            '  if [ ! -e /ComfyUI ]; then ln -s /workspace/ComfyUI /ComfyUI; fi',
-            '  python3 /tmp/pod_status.py stage "Boot cache ready — skipping setup and downloads" 2>/dev/null || true',
+            # FAST-BOOT VOLUME (2026-11-29): /workspace is the network volume when
+            # FAST_BOOT=1 (absent otherwise). A ready marker means this pod mounts
+            # the filled volume and goes STRAIGHT to ComfyUI; the block CONFIRMS
+            # the volume is present, readable, and usable — in the pod log and the
+            # dashboard's boot stages.
+            'if [ "$FAST_BOOT" = "1" ]; then',
+            '  echo "[bootstrap] FAST BOOT ACCESS: /workspace mount —"; df -h /workspace 2>/dev/null | tail -n1 || true',
+            '  echo "[bootstrap] FAST BOOT ACCESS: marker=$([ -f "$FAST_BOOT_MARKER" ] && echo YES || echo NO) main.py=$([ -f /workspace/ComfyUI/main.py ] && echo YES || echo NO) checkpoints=$(ls /workspace/ComfyUI/models/checkpoints 2>/dev/null | wc -l) loras=$(ls /workspace/ComfyUI/models/loras 2>/dev/null | wc -l)"',
+            '  if [ -f "$FAST_BOOT_MARKER" ]; then',
+            '    python3 /tmp/pod_status.py stage "Boot cache ready — skipping setup and downloads" 2>/dev/null || true',
+            '    echo "[bootstrap] FAST BOOT: boot cache ready — skipping downloads, pip, and node installs; launching ComfyUI directly."',
+            "  fi",
             "fi",
             "# __MODEL_DOWNLOADS_PLACEHOLDER__",
             # ---- Get ComfyUI ITSELF ----
@@ -1180,7 +1188,7 @@ class RunPodManager:
             'python3 /tmp/pod_status.py detail "$_P_LABEL - ${_P_EL} s elapsed" 2>/dev/null || true; '
             "fi; done ) &",
             "COMFY_HB_PID=$!",
-            f"if [ ! -f {COMFYUI_DIR}/main.py ]; then "
+            f"if [ ! -f {_cdir}/main.py ]; then "
             'COMFY_TARBALL="https://codeload.github.com/comfyanonymous/ComfyUI/tar.gz/refs/heads/master"; '
             "for attempt in 1 2; do "
             'echo "[bootstrap] ComfyUI tarball attempt $attempt/2 ..."; '
@@ -1193,8 +1201,8 @@ class RunPodManager:
             # touched — AGENTS.md 5a).
             'if timeout 120 curl -fsSL --retry 2 --retry-all-errors --connect-timeout 15 '
             '-o /tmp/comfyui.tar.gz "$COMFY_TARBALL" 2>"$CURL_LOG" '
-            f"&& mkdir -p {COMFYUI_DIR} "
-            f"&& tar -xzf /tmp/comfyui.tar.gz -C {COMFYUI_DIR} --strip-components=1; then "
+            f"&& mkdir -p {_cdir} "
+            f"&& tar -xzf /tmp/comfyui.tar.gz -C {_cdir} --strip-components=1; then "
             'rm -f /tmp/comfyui.tar.gz "$CURL_LOG"; echo "[bootstrap] ComfyUI source extracted from the tarball (attempt $attempt)."; '
             # TARBALL DIAGNOSTICS (user request 2026-09-24, Mods_to_make.md):
             # surface the tarball outcome (success/failure + which path won) as a
@@ -1208,7 +1216,7 @@ class RunPodManager:
             'python3 /tmp/pod_status.py detail "ComfyUI tarball attempt $attempt FAILED (exit $CURL_RC)" 2>/dev/null || true; '
             "rm -f /tmp/comfyui.tar.gz; "
             "done; fi",
-            f"if [ ! -f {COMFYUI_DIR}/main.py ]; then "
+            f"if [ ! -f {_cdir}/main.py ]; then "
             'echo "[bootstrap] Falling back to git clone of ComfyUI (up to 5 min)..."; '
             'python3 /tmp/pod_status.py detail "ComfyUI tarball failed — using the git clone fallback" 2>/dev/null || true; '
             'echo "$(date +%s)|Cloning ComfyUI (git clone fallback)" > "$COMFY_PHASE_FILE"; '
@@ -1218,7 +1226,7 @@ class RunPodManager:
             # never deletes the downloaded models).
             "rm -rf /tmp/comfy_src; "
             f"timeout 300 git clone --depth 1 https://github.com/comfyanonymous/ComfyUI /tmp/comfy_src "
-            f"&& cp -a /tmp/comfy_src/. {COMFYUI_DIR}/ "
+            f"&& cp -a /tmp/comfy_src/. {_cdir}/ "
             f"|| {{ echo '[bootstrap] FATAL: could not obtain ComfyUI (tarball + git clone both failed)'; exit 1; }}; fi",
             'echo "[bootstrap] TIMING: ComfyUI source ready at $(( $(date +%s) - BOOT_T0 )) s"',
             # OVERLAP THE PIP INSTALL WITH THE MODEL DOWNLOADS (fix 2026-09-22,
@@ -1232,9 +1240,9 @@ class RunPodManager:
             # whole pip time on most nodes.
             'echo "$(date +%s)|Installing ComfyUI Python dependencies" > "$COMFY_PHASE_FILE"',
             'python3 /tmp/pod_status.py detail "Installing ComfyUI Python dependencies (pip, overlapped with the downloads)" 2>/dev/null || true',
-f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
-            f"( timeout 600 pip install -q -r {COMFYUI_DIR}/requirements.txt "
-            f"&& touch {COMFYUI_DIR}/requirements.txt.installed ) & "
+f"PIP_PID=\"\"; if [ ! -f {_cdir}/requirements.txt.installed ]; then "
+            f"( timeout 600 pip install -q -r {_cdir}/requirements.txt "
+            f"&& touch {_cdir}/requirements.txt.installed ) & "
             f"PIP_PID=$!; fi",
             'echo "[bootstrap] TIMING: ComfyUI deps install STARTED in the background at $(( $(date +%s) - BOOT_T0 )) s (overlapped with the model downloads)"',
             # __CUSTOM_NODES_BG_PLACEHOLDER__
@@ -1255,7 +1263,7 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
             # CLIPLoader (models/text_encoders). Without these dirs the files
             # were downloaded to models/checkpoints/ and ComfyUI rejected the
             # graph with "unet_name/clip_name not in []".
-            f"mkdir -p {COMFYUI_DIR}/models/{{checkpoints,diffusion_models,text_encoders,vae,loras,upscale_models,controlnet,clip,clip_vision,embeddings,insightface,reswapper,facerestore_models}}",
+            f"mkdir -p {_cdir}/models/{{checkpoints,diffusion_models,text_encoders,vae,loras,upscale_models,controlnet,clip,clip_vision,embeddings,insightface,reswapper,facerestore_models}}",
             "",
             "# ---- Download models at datacenter speed (aria2c, 16 connections) ----",
             'echo "$(date +%s)|Downloading models" > "$COMFY_PHASE_FILE"',
@@ -1299,7 +1307,7 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
                     "This looks like a placeholder from an AI plan instead of a real picked model. "
                     "Nothing was launched and nothing is billed — pick a model from the browse results and try again."
                 )
-            dest = f"{COMFYUI_DIR}/models/{mtype}/{filename}"
+            dest = f"{_cdir}/models/{mtype}/{filename}"
             headers: list[str] = []
             # Auth tokens are passed as POD ENVIRONMENT VARIABLES (see create_pod),
             # never embedded in the script — so they can never leak into logs.
@@ -1343,7 +1351,7 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
                 f'DL_LOG="/tmp/dl_${{DL_N}}.log"\n'
                 f'DL_DEST={shlex.quote(dest)}\n'
                 f'echo "[bootstrap] Downloading {filename} ({mtype})..."\n'
-                f"aria2c -x16 -s16 -k1M --file-allocation=none --summary-interval=2 {header_str} "
+                f"aria2c -c -x16 -s16 -k1M --file-allocation=none --summary-interval=2 {header_str} "
                 f'-d "$(dirname {shlex.quote(dest)})" -o {shlex.quote(filename)} {shlex.quote(url)} > "$DL_LOG" 2>&1 &\n'
                 f'DL_PID=$!\n'
                 f'python3 /tmp/pod_status.py watch {shlex.quote(filename)} "$DL_LOG" $DL_PID {shlex.quote(dest)} {shlex.quote(url)} 2>/dev/null &\n'
@@ -1413,11 +1421,11 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
             # path its README documents), so unzip the archive once when the
             # folder is not there yet. Non-fatal on failure — the face-swap node
             # reports a clear error if the detection models are missing.
-            f'if [ -f {COMFYUI_DIR}/models/insightface/buffalo_l.zip ] && [ ! -d {COMFYUI_DIR}/models/insightface/models/buffalo_l ]; then\n'
+            f'if [ -f {_cdir}/models/insightface/buffalo_l.zip ] && [ ! -d {_cdir}/models/insightface/models/buffalo_l ]; then\n'
             f'  echo "[bootstrap] Unzipping the insightface face-detection models (buffalo_l)..."\n'
-            f'  mkdir -p {COMFYUI_DIR}/models/insightface/models\n'
-            f'  (cd {COMFYUI_DIR}/models/insightface && unzip -q -o buffalo_l.zip -d models/ || echo "[bootstrap] WARNING: buffalo_l unzip FAILED — the face-swap node will report a missing detection model")\n'
-            f'  ls {COMFYUI_DIR}/models/insightface/models/buffalo_l/ 2>/dev/null || true\n'
+            f'  mkdir -p {_cdir}/models/insightface/models\n'
+            f'  (cd {_cdir}/models/insightface && unzip -q -o buffalo_l.zip -d models/ || echo "[bootstrap] WARNING: buffalo_l unzip FAILED — the face-swap node will report a missing detection model")\n'
+            f'  ls {_cdir}/models/insightface/models/buffalo_l/ 2>/dev/null || true\n'
             f'fi',
             # AWAIT THE BACKGROUNDED PIP INSTALL (see the overlap note above).
             # It ran concurrently with the downloads; ComfyUI cannot start until
@@ -1454,7 +1462,7 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
                 fname = bm.get("filename")
                 mtype = bm.get("type") or "models"
                 size_mb = bm.get("size_mb") or 0.0
-                dest = f"{COMFYUI_DIR}/models/{mtype}/{fname}"
+                dest = f"{_cdir}/models/{mtype}/{fname}"
                 lines.append(
                     f'if [ ! -f {shlex.quote(dest)} ]; then '
                     f'echo "[bootstrap] WARNING: baked model {fname} is MISSING on disk (expected at {dest}) — it will be re-downloaded."; '
@@ -1496,12 +1504,12 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
             node_bg_lines.append(f'python3 /tmp/pod_status.py detail "Installing custom node {name} (backgrounded)" 2>/dev/null || true')
             node_bg_lines.append("( ")
             node_bg_lines.append(f'echo "[bootstrap] Installing custom node {name}..."')
-            node_bg_lines.append(f'if [ -d {COMFYUI_DIR}/custom_nodes/{shlex.quote(name)} ]; then rm -rf {COMFYUI_DIR}/custom_nodes/{shlex.quote(name)}; fi')
-            node_bg_lines.append(f"timeout 180 git clone --depth 1 {shlex.quote(node_url)} {COMFYUI_DIR}/custom_nodes/{shlex.quote(name)} || echo \"[bootstrap] WARNING: clone FAILED for {name} — its nodes will be missing\"")
-            node_bg_lines.append(f'if [ -f "{COMFYUI_DIR}/custom_nodes/{shlex.quote(name)}/requirements.txt" ]; then')
+            node_bg_lines.append(f'if [ -d {_cdir}/custom_nodes/{shlex.quote(name)} ]; then rm -rf {_cdir}/custom_nodes/{shlex.quote(name)}; fi')
+            node_bg_lines.append(f"timeout 180 git clone --depth 1 {shlex.quote(node_url)} {_cdir}/custom_nodes/{shlex.quote(name)} || echo \"[bootstrap] WARNING: clone FAILED for {name} — its nodes will be missing\"")
+            node_bg_lines.append(f'if [ -f "{_cdir}/custom_nodes/{shlex.quote(name)}/requirements.txt" ]; then')
             node_bg_lines.append(f'  python3 /tmp/pod_status.py detail "Installing Python deps for custom node {name}" 2>/dev/null || true')
             node_bg_lines.append(f'  echo "[bootstrap] Installing python deps for {name}..."')
-            node_bg_lines.append(f"  timeout 300 pip install -q -r {COMFYUI_DIR}/custom_nodes/{shlex.quote(name)}/requirements.txt || echo \"[bootstrap] WARNING: pip install FAILED for {name} — the node may not load\"")
+            node_bg_lines.append(f"  timeout 300 pip install -q -r {_cdir}/custom_nodes/{shlex.quote(name)}/requirements.txt || echo \"[bootstrap] WARNING: pip install FAILED for {name} — the node may not load\"")
             node_bg_lines.append("fi")
             # REACTOR RUNTIME DEP (fix 2026-11-26, verified live): the ReActor pack's
             # OWN requirements.txt OMITS onnxruntime, which its nodes.py imports at
@@ -1516,6 +1524,16 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
             node_bg_lines.append("NODE_PIDS+=($!)")
         # SPLICE THE NODE BLOCK right after the pip background start (the ComfyUI
         # source exists by then) so the clones + installs overlap the downloads.
+        if fast_boot:
+            # FAST-BOOT SKIP (2026-11-29, seen live): a READY volume already has
+            # every custom node cloned and its deps installed. Re-cloning and
+            # re-pip-ing them on every pod was THE reason skip-setup pods sat for
+            # minutes at "Waiting for ComfyUI". Skip the whole node block.
+            node_bg_lines = [
+                'if [ "${FAST_BOOT:-0}" != "1" ] || [ ! -f "$FAST_BOOT_MARKER" ]; then',
+                *node_bg_lines,
+                "fi",
+            ]
         _nodes_marker = "# __CUSTOM_NODES_BG_PLACEHOLDER__"
         try:
             _nn_idx = lines.index(_nodes_marker)
@@ -1549,22 +1567,17 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
             # ONCE, then writes the ready marker. Every later pod sees the
             # marker, symlinks /ComfyUI to the volume, and skips setup+downloads.
             'if [ "${FAST_BOOT:-0}" = "1" ] && [ ! -f "$FAST_BOOT_MARKER" ]; then',
-            '  echo "[bootstrap] FAST BOOT FILL: persisting ComfyUI + models to the network volume (one-time)..."',
-            "  mkdir -p /workspace",
-            "  FILL_OK=1",
-            '  cp -a /ComfyUI /workspace/ || FILL_OK=0',
-            # MARKER GATE (fix 2026-11-29, seen live): the marker was touched even
-            # when the copy failed, so the NEXT pod trusted a partial volume and
-            # stalled at "Waiting for ComfyUI". Only a COMPLETE copy (code +
-            # installed deps present) may mark the volume ready.
-            '  if [ "$FILL_OK" = "1" ] && [ -f /workspace/ComfyUI/main.py ] && [ -f /workspace/ComfyUI/requirements.txt.installed ]; then',
+            # FILL STRAIGHT INTO THE VOLUME (user decision 2026-11-29): the setup
+            # above already wrote ComfyUI + models + deps to /workspace/ComfyUI,
+            # so there is NOTHING to copy — verify and mark the volume ready.
+            '  if [ -f /workspace/ComfyUI/main.py ] && [ -f /workspace/ComfyUI/requirements.txt.installed ]; then',
             '    touch "$FAST_BOOT_MARKER"',
-            '    echo "[bootstrap] FAST BOOT FILL done — the volume has ComfyUI + models + installed deps."',
+            '    echo "[bootstrap] FAST BOOT FILL complete — the volume holds ComfyUI + models + deps (built directly, no copy)."',
             '  else',
-            '    echo "[bootstrap] WARNING: FAST BOOT FILL incomplete — the volume was NOT marked ready; the next pod redoes setup."',
+            '    echo "[bootstrap] WARNING: FAST BOOT FILL incomplete — volume NOT marked ready; the next pod redoes setup."',
             "  fi",
             "fi",
-            f"cd {COMFYUI_DIR} && python main.py --listen 0.0.0.0 --port {COMFYUI_PORT} --disable-smart-memory 2>&1 | tee /tmp/comfyui.log",
+            f"cd {_cdir} && mkdir -p /tmp/comfy-output && python main.py --listen 0.0.0.0 --port {COMFYUI_PORT} --disable-smart-memory --output-directory /tmp/comfy-output 2>&1 | tee /tmp/comfyui.log",
         ]
 
         script = "\n".join(lines)
@@ -2476,8 +2489,8 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
                 for g, c in _race_candidates
             ]
             logger.info(
-                "[PodManager] PARALLEL LAUNCH RACE: firing %d deploy request(s) at once (top %d by rank): %s",
-                len(_race_candidates), RACE_MAX_PODS,
+                "[PodManager] PARALLEL LAUNCH RACE: firing ALL %d deploy request(s) at once: %s",
+                len(_race_candidates),
                 [f"{r['name']} {r['vram_gb']}GB @{r['cloud']} ${r['price']:.2f}/hr" for r in self._race_candidates_log],
             )
             if on_boot:
@@ -2525,7 +2538,7 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
                     cost = pod.get("cost") if isinstance(pod.get("cost"), (int, float)) else gpu.get("cost_per_hr", 0)
                     proxy = f"https://{pid}-{COMFYUI_PORT}.proxy.runpod.net"
                     logger.info("[PodManager] RACE: %s @%s ACCEPTED — pod id %s ($%.4f/hr).", gpu["label"], cloud_type, pid, float(cost or 0))
-                    return (gpu, cloud_type, pid, float(cost or 0), proxy)
+                    return (gpu, cloud_type, pid, float(cost or 0), proxy, time.time())
                 except Exception as exc:
                     logger.warning("[PodManager] RACE: %s @%s deploy call failed: %s", gpu["label"], cloud_type, exc)
                     _race_reasons[(gpu["label"], cloud_type)] = f"deploy call failed ({exc})"
@@ -2547,10 +2560,27 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
                     len(_accepted), len(_race_candidates), _race_winner[0]["label"], _race_winner[1], _race_winner[3], len(_losers),
                 )
                 if _losers:
+                    # WASTED-SPEND RECORDING (user decision 2026-11-29): every
+                    # accepted loser billed from its acceptance until termination.
+                    # Compute it, log it, and persist it so the cost of firing ALL
+                    # candidates at once is measurable (not guessed).
+                    _now = time.time()
+                    _waste = 0.0
+                    _longest = 0.0
+                    for _l in _losers:
+                        _secs = max(0.0, _now - float(_l[5] if len(_l) > 5 else _now))
+                        _longest = max(_longest, _secs)
+                        _waste += float(_l[3] or 0.0) * (_secs / 3600.0)
                     await asyncio.gather(*[self._delete_one_pod(l[2]) for l in _losers], return_exceptions=True)
                     for _l in _losers:
                         self._all_pod_ids.discard(_l[2])
                     logger.info("[PodManager] RACE: %d loser pod(s) terminated and de-registered (they are NEVER counted as boot failures).", len(_losers))
+                    logger.warning("[PodManager] RACE COST: %d loser pod(s) billed for up to %.0f s before termination — estimated WASTED spend $%.4f (recorded).", len(_losers), _longest, _waste)
+                    try:
+                        from backend import dc_stats
+                        dc_stats.record_race_waste(_waste, len(_losers), _longest)
+                    except Exception as _rw_exc:
+                        logger.info("[DcStats] race-waste record failed (%s) — stats only.", _rw_exc)
             else:
                 logger.warning("[PodManager] RACE: batch of %d — none accepted. Racing the next batch of GPUs.", len(_race_candidates))
 
@@ -2583,69 +2613,32 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
             return _race_winner
 
         if _race_enabled:
-            # FAST-BOOT DC HOPPING (user-approved 2026-11-29): the live catalog
-            # says which DCs HAVE these GPUs in stock, so dead DCs are skipped
-            # instantly. Per DC we race every eligible GPU THREE full cycles,
-            # then delete the volume, create a fresh one in the next DC with
-            # stock, and race there. Ephemeral is the LAST resort — only after
-            # every candidate DC failed. The fallback pod runs and terminates
-            # normally, and Fast Boot stays ON for the next generation.
+            # ONE RACE, ALL CANDIDATES (user decision 2026-11-29): fire EVERY eligible
+            # pair at once — all GPUs in the selected DC when Fast Boot is ON, every
+            # pair within the price cap when it is OFF. One race is the definitive
+            # availability answer for that DC/cloud set, so the app hops (or fails)
+            # immediately instead of re-racing. Accepted losers are terminated at
+            # once and their wasted spend is RECORDED (RACE COST log + dc_stats).
             _fb_hop_dcs: list[str] = []
             _fb_hop_tried: list[str] = []
             if self._fast_boot_volume:
                 _fb_hop_dcs = list(await self._rank_fast_boot_dcs(gpu_candidates))
                 _fb_hop_tried = [self._fast_boot_dc] if self._fast_boot_dc else []
-            _race_cand_ids = {str(g.get("id") or "") for g in (gpu_candidates or []) if g.get("id")}
-            _fb_cycles = FAST_BOOT_DC_CYCLES
-            _fb_max_batches = FAST_BOOT_DC_CYCLES * max(1, (len(options) + RACE_MAX_PODS - 1) // max(1, RACE_MAX_PODS))
-            _fb_batches = 0
-            _race_deadline = time.time() + RACE_RETRY_S
             while True:
-                if self._fast_boot_volume:
-                    # ADAPTIVE CYCLES (user note 2026-11-29: cycles cost time):
-                    # ONE full cycle when the DC reports 3+ fitting GPUs in stock,
-                    # two for 2, and the full cap (3) only when the map is marginal.
-                    _info = (self._live_dc_avail.get(self._fast_boot_dc) or {})
-                    _gmap = _info.get("gpus") or {}
-                    _stock = sum(1 for g in (_race_cand_ids or set(_gmap)) if g in _gmap)
-                    _fb_cycles = 1 if _stock >= 3 else (2 if _stock == 2 else FAST_BOOT_DC_CYCLES)
-                    _fb_max_batches = _fb_cycles * max(1, (len(options) + RACE_MAX_PODS - 1) // max(1, RACE_MAX_PODS))
-                    _fb_batches = 0
-                else:
-                    _race_deadline = time.time() + RACE_RETRY_S
-                _sweep = 0
-                while _race_winner is None and (
-                        _fb_batches < _fb_max_batches if self._fast_boot_volume else time.time() < _race_deadline):
-                    _sweep += 1
-                    if _sweep > 1:
-                        logger.info("[PodManager] RACE: a full sweep of the ladder found nothing — restarting the race from the top (sweep %d).", _sweep)
-                    for _bstart in range(0, len(options), RACE_MAX_PODS):
-                        if _race_winner is not None:
-                            break
-                        if self._fast_boot_volume:
-                            if _fb_batches >= _fb_max_batches:
-                                break
-                        elif time.time() >= _race_deadline:
-                            break
-                        _race_winner = await _race_batch(options[_bstart:_bstart + RACE_MAX_PODS])
-                        _fb_batches += 1
+                _race_winner = await _race_batch(options)
                 if _race_winner is not None:
                     break
-                last_error = "no GPU accepted within the race retry window"
                 if not self._fast_boot_volume:
-                    logger.warning(
-                        "[PodManager] RACE: raced all %d option(s) within the price cap across %d sweep(s) in %.0f s — none accepted.",
-                        len(options), _sweep, RACE_RETRY_S,
-                    )
+                    last_error = "all GPUs within the price cap rejected in the one race"
+                    logger.warning("[PodManager] RACE: all %d candidate(s) within the price cap were rejected in ONE race — none accepted.", len(options))
                     break
-                # FAST-BOOT: this DC has no usable stock (or the cycles ran dry).
+                last_error = "all GPUs in the selected data center rejected in the one race"
                 try:
                     from backend import dc_stats
                     dc_stats.record_exhausted(self._fast_boot_dc)
                 except Exception as _fb_exc:
                     logger.info("[DcStats] exhausted record failed (%s) — stats only.", _fb_exc)
-                logger.warning("[PodManager] FAST BOOT: DC %s has no stock for these GPUs after %d cycle(s) — deleting its volume and trying the next data center.",
-                               self._fast_boot_dc, _fb_cycles)
+                logger.warning("[PodManager] FAST BOOT: DC %s rejected ALL %d candidate GPU(s) in one race — deleting its volume and trying the next data center.", self._fast_boot_dc, len(options))
                 _stale_vol = self._fast_boot_volume
                 self._fast_boot_volume = None
                 self._fast_boot_dc = ""
@@ -2674,8 +2667,7 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
                 if _next_vol:
                     self._fast_boot_volume = _next_vol
                     self._fast_boot_dc = str(_next_vol.get("dc") or "")
-                    logger.warning("[PodManager] FAST BOOT: hopping to DC %s with a fresh volume — racing its GPUs (%d cycles).",
-                                   self._fast_boot_dc, FAST_BOOT_DC_CYCLES)
+                    logger.warning("[PodManager] FAST BOOT: hopping to DC %s with a fresh volume — ONE race there.", self._fast_boot_dc)
                     continue
                 logger.warning("[PodManager] FAST BOOT: EVERY candidate data center failed — falling back to an EPHEMERAL pod (no volume) via the full ladder. Fast Boot stays ON for the next generation.")
                 _race_enabled = False
@@ -2867,7 +2859,7 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
             # RACE WON (user mandate 2026-11-27): the cheapest ACCEPTED pod of
             # the race becomes the ONE session pod; the losers are already
             # terminated. Record it exactly like a normal single-pod success.
-            _wgpu, _wcloud, _wpid, _wcost, _wproxy = _race_winner
+            _wgpu, _wcloud, _wpid, _wcost, _wproxy, _waccepted_ts = _race_winner
             _winner_merged = _merge_model_sets(models, self.state.queued_models)
             self.state = PodState(
                 status="starting",
@@ -4136,22 +4128,23 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
             _clock_start = self.state.running_since if self.state.running_since > 0 else t_start
             _elapsed = time.time() - _clock_start
             if not _failure_recorded and not self.state.comfy_ready and _elapsed >= _fail_threshold_s:
-                _failure_recorded = True
-                logger.warning(
-                    "[PodManager] BOOT FAILURE recorded at the %.0f s mark (user threshold %.0f s) — ComfyUI was not ready in time. The failure counts for this GPU+cloud pair no matter what happens next (the pod keeps booting and may still generate).",
-                    _elapsed, _fail_threshold_s,
-                )
-                # FAST-BOOT FILL EXEMPTION (fix 2026-11-29, seen live): the FILL pod downloads
-                # ~21 GB AND persists it to the volume, so it legitimately exceeds the
-                # normal edge threshold (the user's 180 s setting). A slow fill is a
-                # CDN/volume matter, not a bad node — do NOT count it as a GPU/DC
-                # boot failure. The pod keeps booting; a genuinely dead fill still
-                # records never-ready below.
+                # FAST-BOOT FILL EXEMPTION (fix 2026-11-29, seen live): the FILL pod
+                # downloads ~21 GB straight onto the volume, so it legitimately
+                # exceeds the edge threshold (the user's 180 s setting). A slow fill
+                # is a CDN/volume matter, not a bad node — do NOT mark it failed
+                # (marking it also used to SKIP the eventual success record, leaving
+                # the DC with zero successes). The pod keeps booting; a genuinely
+                # dead fill still records never-ready below.
                 _fb_is_fill = bool(self._fast_boot_volume) and not self._fast_boot_filled
-                try:
-                    if _fb_is_fill:
-                        logger.info("[PodManager] FAST BOOT FILL: still setting up at the %.0f s mark — EXPECTED for the fill pod (downloads ~21 GB then persists it to the volume); NOT counted as a boot failure.", _fail_threshold_s)
-                    else:
+                if _fb_is_fill:
+                    logger.info("[PodManager] FAST BOOT FILL: still setting up at the %.0f s mark — EXPECTED for the fill pod; NOT counted as a boot failure (success records when ComfyUI is ready).", _elapsed)
+                else:
+                    _failure_recorded = True
+                    logger.warning(
+                        "[PodManager] BOOT FAILURE recorded at the %.0f s mark (user threshold %.0f s) — ComfyUI was not ready in time. The failure counts for this GPU+cloud pair no matter what happens next (the pod keeps booting and may still generate).",
+                        _elapsed, _fail_threshold_s,
+                    )
+                    try:
                         from backend.gpu_cooldowns import record_outcome
                         from backend.gpu_stats import record_boot_failure
                         record_outcome(self.state.gpu_id, self.state.cloud_type, ok=False,
@@ -4161,8 +4154,8 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
                         # SAME failure trial for the DC/GPU-universe (binary by
                         # threshold — identical to gpu_stats semantics).
                         self._record_dc_boot(None, False)
-                except Exception as _cd_exc:
-                    logger.info("[PodManager] GPU cooldown threshold record failed (%s) — cooldowns only.", _cd_exc)
+                    except Exception as _cd_exc:
+                        logger.info("[PodManager] GPU cooldown threshold record failed (%s) — cooldowns only.", _cd_exc)
                 if on_progress:
                     try:
                         await on_progress({
