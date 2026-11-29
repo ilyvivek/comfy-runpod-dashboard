@@ -1808,7 +1808,7 @@ function createTransientActivity(fenceType) {
         : fenceType === "app-actions" ? AGENT_ICON_EDIT
         : fenceType === "concepts" || fenceType === "design" ? AGENT_ICON_CARDS
         : AGENT_ICON_WEB;
-    const label = fenceType === "app-plan" ? "Plan running…"
+    const label = fenceType === "app-plan" ? "Preparing a plan…"
         : fenceType === "app-actions" ? "Preparing edits…"
         : fenceType === "concepts" ? "Writing the concept pass…"
         : fenceType === "design" ? "Finalizing the image designs…"
@@ -3995,6 +3995,26 @@ function makePlanStatusLine(kind, text) {
 
 function setPlanStatusLine(el, kind, text) {
     if (!el) return;
+    // MERGED BLOCK (user decision 2026-11-29): the app-plan agent-activity block
+    // doubles as the run line — update its label + spinner in place so one block
+    // reads "Preparing a plan…" → "Plan running..." → completed/failed.
+    const actLabel = el.querySelector(".agent-activity-label");
+    if (actLabel) {
+        actLabel.textContent = text;
+        el.classList.toggle("streaming", kind === "sending");
+        el.classList.remove("agent-activity-transient-done");
+        let sp = el.querySelector(".agent-activity-spinner");
+        if (kind === "sending") {
+            if (!sp) {
+                sp = document.createElement("span");
+                sp.className = "agent-activity-spinner";
+                el.appendChild(sp);
+            }
+        } else if (sp) {
+            sp.remove();
+        }
+        return;
+    }
     el.className = "plan-status " + kind;
     const icon = el.querySelector(".plan-status-icon");
     if (icon) icon.textContent = kind === "sending" ? "" : (kind === "failed" ? "✕" : "✓");
@@ -12861,6 +12881,7 @@ const summary = document.createElement("summary");
         // and action cards still render from the parsed `done` event below.
         const streamSegs = [];        // { type, el, fenceType, content }
         let streamFinalized = false;  // set at `done` — blocks late rAF re-renders
+        let planTransientEl = null;   // the app-plan note — becomes the run line
         const pendingFetchCards = []; // fetch cards awaiting their receipts
         const renderStream = (rawText) => {
             const segs = splitByFences(rawText);
@@ -13234,6 +13255,10 @@ const summary = document.createElement("summary");
                     s.rendered = true;
                     continue;
                 }
+                // The app-plan block becomes the RUN LINE (user decision
+                // 2026-11-29): keep it live (spinner) so the plan-send code can
+                // drive "Preparing a plan…" → "Plan running..." → completed/failed.
+                if (s.fenceType === "app-plan") { planTransientEl = s.el; continue; }
                 // PERSIST (user decision 2026-11-29): a working-card becomes a
                 // static note — never removed — even when the real plan / action
                 // cards render below it.
@@ -13514,10 +13539,20 @@ const summary = document.createElement("summary");
                         // TRANSFORM the "sending" line into "Agent run started"
                         // (user request 2026-09-28) — no separate card.
                         setPlanStatusLine(planCard._planStatus, "started", "Agent run started");
-                        // PLAN RUNNING LINE REMOVED (user decision 2026-11-29): the
-                        // app-plan transient note already carries the "Plan running…"
-                        // label, so the separate status line was a duplicate. The
-                        // plan card's own per-image ✅/❌ marks are unaffected.
+                        // MERGED RUN LINE (user decision 2026-11-29): the app-plan
+                        // block that read "Preparing a plan…" is reused as the plan
+                        // run line — it switches to "Plan running..." now that the
+                        // Proposed plan card is rendered, then to completed/failed
+                        // when the run ends (setPlanStatusLine drives it in place).
+                        if (planTransientEl) {
+                            planCard._runLine = planTransientEl;
+                            setPlanStatusLine(planTransientEl, "sending", "Plan running...");
+                        } else {
+                            const runLine = makePlanStatusLine("sending", "Plan running...");
+                            planCard._runLine = runLine;
+                            const _runMsgBox = $("assistant-messages");
+                            if (_runMsgBox) _runMsgBox.appendChild(runLine);
+                        }
                         log(`[Dashboard] Agent run started: ${res.run_id} (${plan.length} step(s)).`, "ok");
                     } else {
                         planCard._markStatus("fail", `⚠ Could not start the agent run: ${(res && res.error) || "unknown error"}`);
