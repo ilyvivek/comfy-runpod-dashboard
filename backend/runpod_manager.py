@@ -318,6 +318,7 @@ class PodState:
     disk_total_gb: float = 0.0
     disk_used_gb: float = 0.0
     disk_free_gb: float = 0.0
+    disk_alloc_gb: float = 0.0  # the pod's OWN allocated disk (set at launch)
 
     def to_dict(self) -> dict[str, Any]:
         now = time.time()
@@ -531,6 +532,7 @@ class RunPodManager:
             self.fast_boot_timeout_min = FAST_BOOT_DEFAULT_TIMEOUT_MIN
         self._fast_boot_volume: Optional[dict[str, Any]] = None   # {"id","dc","size"}
         self._fast_boot_dc = ""
+        self._fast_boot_retired: dict[str, dict] = {}  # dc -> volume kept for reuse
         self._nv_available_dcs: list[str] = []  # learned from the API's 400 hint
         self._live_dc_avail: dict[str, Any] = {}   # catalog stock snapshot
         self._live_dc_avail_ts = 0.0
@@ -2429,6 +2431,7 @@ f"PIP_PID=\"\"; if [ ! -f {_cdir}/requirements.txt.installed ]; then "
                 total_model_mb,
             )
 
+        self.state.disk_alloc_gb = float(disk_gb)
         total_attempts = len(options)
         logger.info("[PodManager] Option ladder (performance order, VRAM floor applied): %s",
                     [f"{g['label']} @{c}=${_pair_price(g, c):.2f}" for g, c in options[:8]] + (["..."] if len(options) > 8 else []))
@@ -2666,7 +2669,14 @@ f"PIP_PID=\"\"; if [ ! -f {_cdir}/requirements.txt.installed ]; then "
                 self._fast_boot_filled = False
                 self._session_dc_rejection_recorded = False
                 if _stale_vol:
-                    await self._delete_volume(str(_stale_vol.get("id") or ""))
+                    # KEEP THE CACHE (fix 2026-11-29, seen live): deleting it here
+                    # threw away an already-downloaded ~21 GB volume, so the next DC
+                    # re-downloaded everything. Retire it (per DC) and REUSE it if a
+                    # later attempt returns here; session cleanup deletes them all.
+                    _ret_dc = str(_stale_vol.get("dc") or "")
+                    self._fast_boot_retired[_ret_dc] = _stale_vol
+                    logger.info("[PodManager] FAST BOOT: keeping volume %s in %s for reuse (NOT deleted — it may hold downloaded models).",
+                                _stale_vol.get("id"), _ret_dc)
                 # REFRESH STOCK ON EVERY HOP (user decision 2026-11-29): stock
                 # moves second-by-second, so re-read the catalog before choosing
                 # the next DC (this also drops any DC that just went to NONE).
@@ -2681,6 +2691,11 @@ f"PIP_PID=\"\"; if [ ! -f {_cdir}/requirements.txt.installed ]; then "
                     if _cand in _fb_hop_tried:
                         continue
                     _fb_hop_tried.append(_cand)
+                    _kept = self._fast_boot_retired.pop(_cand, None)
+                    if _kept:
+                        _next_vol = _kept
+                        logger.info("[PodManager] FAST BOOT: reusing the kept volume %s in %s for this attempt.", _kept.get("id"), _cand)
+                        break
                     _next_vol = await self._create_volume(
                         f"{FAST_BOOT_VOLUME_PREFIX}{int(time.time())}", FAST_BOOT_VOLUME_GB, _cand)
                     if _next_vol:
@@ -3291,6 +3306,10 @@ f"PIP_PID=\"\"; if [ ! -f {_cdir}/requirements.txt.installed ]; then "
                 if dc in tried:
                     continue
                 tried.add(dc)
+                _kept = self._fast_boot_retired.pop(dc, None)
+                if _kept:
+                    logger.info("[PodManager] FAST BOOT: reusing the kept volume %s in %s (downloads already on it).", _kept.get("id"), dc)
+                    return _kept
                 if on_boot:
                     try:
                         await on_boot(1, f"Fast Boot: creating the network volume in {dc}…", "active")
@@ -3324,6 +3343,11 @@ f"PIP_PID=\"\"; if [ ! -f {_cdir}/requirements.txt.installed ]; then "
         self._fast_boot_dc = ""
         self._fast_boot_filled = False
         self._session_dc_rejection_recorded = False
+        # Delete EVERY session volume — the current one AND any volume retired on
+        # a DC hop (kept there so a returning launch could resume its downloads).
+        for _r in list(self._fast_boot_retired.values()):
+            await self._delete_volume(str(_r.get("id") or ""))
+        self._fast_boot_retired.clear()
         if not vol:
             return
         await self._delete_volume(str(vol.get("id") or ""))
@@ -4767,9 +4791,20 @@ f"PIP_PID=\"\"; if [ ! -f {_cdir}/requirements.txt.installed ]; then "
         total_mb = float(data.get("total_mb") or 0.0)
         free_mb = float(data.get("free_mb") or 0.0)
         used_mb = float(data.get("used_mb") or 0.0)
-        self.state.disk_total_gb = total_mb / 1024.0
-        self.state.disk_free_gb = free_mb / 1024.0
-        self.state.disk_used_gb = used_mb / 1024.0
+        # DISK-LABEL FIX (2026-11-29, user screenshot "hundreds of thousands GB"):
+        # the reporter measures a filesystem whose statvfs can report the HOST
+        # volume (hundreds of GB / TB), not the pod's disk — the card then showed
+        # absurd numbers. Report the pod's OWN allocated disk as the total and
+        # clamp usage to it, so "Disk X / Y GB" is always meaningful.
+        alloc_gb = float(getattr(self.state, "disk_alloc_gb", 0.0) or 0.0)
+        total_gb = total_mb / 1024.0
+        used_gb = used_mb / 1024.0
+        if alloc_gb > 0:
+            total_gb = alloc_gb
+            used_gb = min(used_gb, alloc_gb)
+        self.state.disk_total_gb = total_gb
+        self.state.disk_used_gb = used_gb
+        self.state.disk_free_gb = max(0.0, total_gb - used_gb)
         return {"total_mb": total_mb, "free_mb": free_mb, "used_mb": used_mb}
 
     async def _watch_live_downloads_loop(self, on_progress=None) -> None:
