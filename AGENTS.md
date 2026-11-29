@@ -609,6 +609,12 @@ needed. Keep each entry one numbered line naming the behavior and the evidence d
 57. **AN ITEM THE USER WANTS ON EVERY IMAGE MUST BE AN ESSENTIAL LINE - OCCASIONAL means the model may draw none; when such a mandatory item must be chosen at RANDOM rather than to fit the scene, say so explicitly as the one exception to the fit-the-scene rule**
 58. **AFTER ANY MULTI-BLOCK EDIT BATCH NEAR A BUILD-VERIFY MARKER SOURCE LINE, PROVE THE MARKER STRING SURVIVED IN git diff BEFORE BUILDING - a splice that eats an adjacent line surfaces only as a STALE BUNDLE after the build (seen live 2026-11-29).**
 59. **59. WHEN A USER ASKS FOR ONE GENERALIZABLE RULE, STATE THE PROCESS PRINCIPLE - never enumerate content options and never add a quota; enumeration and quotas cause closed-minded behaviour and get rewritten (2026-11-29).**
+60. **DEFINE EVERY BASH VARIABLE AT THE TOP OF A GENERATED SCRIPT BEFORE ANY USE - with set -u one undefined variable aborts the whole setup silently (seen live 2026-11-29: pods sat at 'Preparing pod', zero downloads)**
+61. **NEVER MAKE A BOOTSTRAP'S pip WAIT FATAL AND NEVER GATE THE PERSISTENCE MARKER ON pip - a pip failure then exits after the downloads, the volume is never marked, and every later pod re-downloads everything (seen live 2026-11-29)**
+62. **ON A FAST-BOOT DC HOP RETIRE THE VOLUME PER DC AND REUSE IT - deleting it discards already-downloaded models and forces a full re-fill (seen live 2026-11-29)**
+63. **DEDUPE REPEATED IDENTICAL EVENT TRIALS PER SESSION BEFORE THEY REACH A SCORE - hundreds of trials from one short availability drought destroyed a DC score (seen live 2026-11-29)**
+64. **TAKE PROVIDER IDENTIFIERS FROM THE PROVIDER'S OWN ERROR OR CATALOG, NEVER FROM MEMORY - an invented data-center list made every volume creation fail (seen live 2026-11-29)**
+65. **A USER'S CORRECTION OF A STATEMENT YOU MADE IS NOT AN INSTRUCTION TO CHANGE BEHAVIOR - do not ship an unrequested redesign in response to a clarification (seen live 2026-11-29: adaptive cycles replaced a design the user had specified)**
 
 ## 13. External identifiers — verify before relying on them
 
