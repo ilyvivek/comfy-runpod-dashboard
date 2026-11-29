@@ -13719,6 +13719,68 @@ const summary = document.createElement("summary");
         };
     }
 
+    // ASSISTANT TOGGLES (2026-11-29 fix): the autofix + fast-boot toggles used to
+    // live INSIDE loadAssistantModels()'s empty-list branch, so they only
+    // initialized when the model list was empty (never, in practice) — the
+    // fast-boot toggle therefore never loaded its saved state and never saved.
+    // They now live in ONE idempotent init that runs at startup.
+    function initAssistantToggles() {
+        const autofixChk = $("assistant-autofix");
+        if (autofixChk) {
+            api("/api/assistant/autofix").then((r) => {
+                autofixChk.checked = !!(r && r.enabled);
+            }).catch(() => { /* keep default OFF */ });
+            autofixChk.addEventListener("change", async (e) => {
+                const on = !!e.target.checked;
+                try {
+                    await api("/api/assistant/autofix", { method: "POST", body: JSON.stringify({ enabled: on }) });
+                    log(`[Dashboard] AI auto-fix (self-correct) ${on ? "ON" : "OFF"}.`, "ok");
+                    toast(`Auto-fix ${on ? "enabled" : "disabled"}.`, "success");
+                } catch (err) {
+                    log(`[Dashboard] Could not set auto-fix: ${err?.message || err}`, "err");
+                    e.target.checked = !on;
+                }
+            });
+        }
+        // FAST BOOT MODE (user-approved design 2026-11-29): toggle + boot-cache
+        // idle timeout. Default ON; persisted server-side (app_settings.json).
+        const fastbootChk = $("assistant-fastboot");
+        const fastbootTimeout = $("assistant-fastboot-timeout");
+        if (fastbootChk) {
+            api("/api/assistant/fast-boot").then((r) => {
+                if (r) {
+                    fastbootChk.checked = !!r.enabled;
+                    if (fastbootTimeout && typeof r.timeout_min === "number") {
+                        fastbootTimeout.value = r.timeout_min;
+                    }
+                }
+            }).catch(() => { /* keep the server default */ });
+            fastbootChk.addEventListener("change", async (e) => {
+                const on = !!e.target.checked;
+                try {
+                    const t = fastbootTimeout ? Number(fastbootTimeout.value) || 60 : 60;
+                    await api("/api/assistant/fast-boot", { method: "POST", body: JSON.stringify({ enabled: on, timeout_min: t }) });
+                    log(`[Dashboard] Fast Boot Mode ${on ? "ON" : "OFF"}.`, "ok");
+                    toast(`Fast Boot ${on ? "enabled" : "disabled"}.`, "success");
+                } catch (err) {
+                    log(`[Dashboard] Could not set Fast Boot: ${err?.message || err}`, "err");
+                    e.target.checked = !on;
+                }
+            });
+            if (fastbootTimeout) {
+                fastbootTimeout.addEventListener("change", async () => {
+                    const t = Number(fastbootTimeout.value) || 60;
+                    try {
+                        await api("/api/assistant/fast-boot", { method: "POST", body: JSON.stringify({ enabled: fastbootChk.checked, timeout_min: t }) });
+                        log(`[Dashboard] Fast Boot cache idle timeout set to ${t} min.`, "ok");
+                    } catch (err) {
+                        log(`[Dashboard] Could not set the Fast Boot timeout: ${err?.message || err}`, "err");
+                    }
+                });
+            }
+        }
+    }
+
     async function loadAssistantModels() {
         try {
             const res = await api("/api/assistant/models");
@@ -13739,63 +13801,6 @@ const summary = document.createElement("summary");
                 // Unknown model list — do not grey out the option.
                 assistantModelVision = true;
     updateIncludeImagesOption();
-
-    // AUTOFIX TOGGLE (user report 2026-11-28, "Disable autofix"): switches the AI
-    // self-correct loop on/off. Default OFF; the choice is persisted server-side.
-    const autofixChk = $("assistant-autofix");
-    if (autofixChk) {
-        api("/api/assistant/autofix").then((r) => {
-            autofixChk.checked = !!(r && r.enabled);
-        }).catch(() => { /* keep default OFF */ });
-        autofixChk.addEventListener("change", async (e) => {
-            const on = !!e.target.checked;
-            try {
-                await api("/api/assistant/autofix", { method: "POST", body: JSON.stringify({ enabled: on }) });
-                log(`[Dashboard] AI auto-fix (self-correct) ${on ? "ON" : "OFF"}.`, "ok");
-                toast(`Auto-fix ${on ? "enabled" : "disabled"}.`, "success");
-            } catch (err) {
-                log(`[Dashboard] Could not set auto-fix: ${err?.message || err}`, "err");
-                e.target.checked = !on;
-            }
-        });
-    }
-    // FAST BOOT MODE (user-approved design 2026-11-29): toggle + boot-cache idle
-    // timeout. Default ON; persisted server-side (app_settings.json).
-    const fastbootChk = $("assistant-fastboot");
-    const fastbootTimeout = $("assistant-fastboot-timeout");
-    if (fastbootChk) {
-        api("/api/assistant/fast-boot").then((r) => {
-            if (r) {
-                fastbootChk.checked = !!r.enabled;
-                if (fastbootTimeout && typeof r.timeout_min === "number") {
-                    fastbootTimeout.value = r.timeout_min;
-                }
-            }
-        }).catch(() => { /* keep the server default */ });
-        fastbootChk.addEventListener("change", async (e) => {
-            const on = !!e.target.checked;
-            try {
-                const t = fastbootTimeout ? Number(fastbootTimeout.value) || 60 : 60;
-                await api("/api/assistant/fast-boot", { method: "POST", body: JSON.stringify({ enabled: on, timeout_min: t }) });
-                log(`[Dashboard] Fast Boot Mode ${on ? "ON" : "OFF"}.`, "ok");
-                toast(`Fast Boot ${on ? "enabled" : "disabled"}.`, "success");
-            } catch (err) {
-                log(`[Dashboard] Could not set Fast Boot: ${err?.message || err}`, "err");
-                e.target.checked = !on;
-            }
-        });
-        if (fastbootTimeout) {
-            fastbootTimeout.addEventListener("change", async () => {
-                const t = Number(fastbootTimeout.value) || 60;
-                try {
-                    await api("/api/assistant/fast-boot", { method: "POST", body: JSON.stringify({ enabled: fastbootChk.checked, timeout_min: t }) });
-                    log(`[Dashboard] Fast Boot cache idle timeout set to ${t} min.`, "ok");
-                } catch (err) {
-                    log(`[Dashboard] Could not set the Fast Boot timeout: ${err?.message || err}`, "err");
-                }
-            });
-        }
-    }
                 renderEndpointOptions(active, selection, null);
                 return;
             }
@@ -13920,7 +13925,8 @@ const summary = document.createElement("summary");
     $("assistant-menu")?.addEventListener("mouseenter", () => {
         if (!modelSelect.options.length) loadAssistantModels();
     });
-    loadAssistantModels();
+loadAssistantModels();
+    initAssistantToggles();
 
     modelSelect.addEventListener("change", async () => {
         const chosen = modelSelect.value;

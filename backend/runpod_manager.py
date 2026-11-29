@@ -213,7 +213,34 @@ FAST_BOOT_VOLUME_GB = 40                    # models + ComfyUI + custom nodes + 
 FAST_BOOT_DEFAULT_TIMEOUT_MIN = 60.0        # idle timeout fallback (settings override)
 # Candidate data centers for the session volume (verified exist in Secure Cloud
 # 2026-11-29; dc_stats.json ranking drives the real choice once data exists).
-DEFAULT_FAST_BOOT_DCS = ["US-KS-2", "US-TX-3", "EU-RO-1", "US-EAST-1", "EU-SE-1"]
+# Network volumes are only available in certain Secure-Cloud data centers.
+# VERIFIED 2026-11-29 from the API's own 400 response ("Available data centers:
+# ...") — this list is the API's, NOT guessed. If a DC is ever wrong the create
+# call parses the API's live list and retries among it (see _create_volume).
+DEFAULT_FAST_BOOT_DCS = [
+    "EU-RO-1", "EU-CZ-1", "EU-FR-1", "EU-NL-1",
+    "EUR-IS-1", "EUR-IS-3", "EUR-IS-4", "EUR-NO-1", "EUR-NO-2",
+    "CA-MTL-1", "CA-MTL-3", "CA-MTL-4", "US-CA-2", "US-CO-1", "US-GA-2", "US-MO-1", "US-MO-2",
+    "AP-IN-1", "AP-IN-2", "AP-JP-1",
+]
+
+
+def _parse_available_volume_dcs(text: str) -> list[str]:
+    """Parse the API's "Available data centers: A, B, C" hint from a volume-
+    creation rejection. Used to learn the REAL NV-capable DCs at runtime so the
+    app never invents a data center id."""
+    marker = "Available data centers:"
+    idx = (text or "").find(marker)
+    if idx < 0:
+        return []
+    tail = text[idx + len(marker):].replace("\n", ",").replace("|", ",")
+    out: list[str] = []
+    for part in tail.split(","):
+        p = part.strip().strip(".").strip().strip('"')
+        if p and p.count("-") >= 2 and p.upper() == p and any(ch.isdigit() for ch in p):
+            if p not in out:
+                out.append(p)
+    return out
 # Second HTTP port exposing LIVE SETUP PROGRESS. The bootstrap starts a tiny
 # status server on it BEFORE anything else, and the dashboard polls it through
 # the RunPod proxy during the readiness wait — so the user can SEE downloads
@@ -499,6 +526,7 @@ class RunPodManager:
             self.fast_boot_timeout_min = FAST_BOOT_DEFAULT_TIMEOUT_MIN
         self._fast_boot_volume: Optional[dict[str, Any]] = None   # {"id","dc","size"}
         self._fast_boot_dc = ""
+        self._nv_available_dcs: list[str] = []  # learned from the API's 400 hint
         self._session_pod_count = 0
         self._session_dc_stats: dict[str, Any] = {"attempts": 0, "accepted": 0, "rejected": 0, "boots_ok": 0}
         self._last_pod_end_ts = 0.0
@@ -1765,13 +1793,31 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
                 "default base image + FULL bootstrap (ComfyUI will be cloned). Build/record the base image "
                 "(scripts\\build_image.bat or the Rebuild button) to use the pre-built image."
             )
-        # FAST-BOOT NETWORK VOLUME (2026-11-29): when Fast Boot Mode is ON, create
-        # the session network volume BEFORE the template is built, then pin every
-        # deploy attempt to SECURE + the volume's data center. A failure here is
-        # NON-FATAL: the session falls back to the normal ephemeral launch.
-        self._fast_boot_volume = None
-        self._fast_boot_dc = ""
-        if self.fast_boot_enabled:
+        # FAST-BOOT NETWORK VOLUME (2026-11-29): when Fast Boot Mode is ON, REUSE
+        # the session volume if one already exists (created by an earlier pod of
+        # this app session); otherwise create it BEFORE the template is built and
+        # pin every deploy attempt to SECURE + the volume's data center. A
+        # failure here is NON-FATAL: the launch falls back to the normal
+        # ephemeral path (full download) and SAYS SO loudly.
+        try:
+            from backend.generation_queue import load_fast_boot_setting
+            _fb_now = load_fast_boot_setting()
+            self.fast_boot_enabled = bool(_fb_now.get("enabled"))
+            self.fast_boot_timeout_min = float(_fb_now.get("timeout_min") or FAST_BOOT_DEFAULT_TIMEOUT_MIN)
+        except Exception:
+            pass
+        if not self.fast_boot_enabled and self._fast_boot_volume:
+            logger.info("[PodManager] FAST BOOT: switched OFF while a session volume exists — deleting it and launching ephemeral.")
+            try:
+                await self._fast_boot_cleanup("fast boot disabled")
+            except Exception:
+                pass
+        if self.fast_boot_enabled and self._fast_boot_volume:
+            logger.info("[PodManager] FAST BOOT: REUSING the session network volume %s in DC %s for this pod — no new volume, no new fill (the volume is deleted only on the idle timeout / app close).",
+                        self._fast_boot_volume.get("id"), self._fast_boot_dc)
+        elif self.fast_boot_enabled:
+            self._fast_boot_volume = None
+            self._fast_boot_dc = ""
             try:
                 _fbv = await self._ensure_fast_boot_volume(gpu_candidates, on_boot)
                 self._fast_boot_volume = _fbv
@@ -1779,8 +1825,15 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
                 if _fbv:
                     logger.info("[PodManager] FAST BOOT: network volume %s ready in DC %s (size %s GB) — every pod this burst will mount it.",
                                 _fbv.get("id"), self._fast_boot_dc, _fbv.get("size"))
+                else:
+                    logger.warning("[PodManager] FAST BOOT NOT ACTIVE for this launch: no network volume could be created — deploying a normal EPHEMERAL pod (full model download).")
+                    if on_boot:
+                        try:
+                            await on_boot(1, "Fast Boot unavailable (no compatible data center) — normal ephemeral launch", "active")
+                        except Exception:
+                            pass
             except Exception as exc:
-                logger.warning("[PodManager] FAST BOOT: could not create the network volume (%s) — deploying EPHEMERAL without a volume this session (normal boot speed).", exc)
+                logger.warning("[PodManager] FAST BOOT: could not create the network volume (%s) — deploying EPHEMERAL without a volume (normal boot speed).", exc)
                 self._fast_boot_volume = None
                 self._fast_boot_dc = ""
         try:
@@ -2962,9 +3015,16 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
             async with httpx.AsyncClient(timeout=60.0) as client:
                 resp = await client.post(f"{REST_URL}/network-volumes", json=_sanitize_payload(body),
                                          headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
+            text = resp.text or ""
             if resp.status_code >= 400:
-                logger.warning("[PodManager] FAST BOOT: volume create rejected (HTTP %d): %s",
-                               resp.status_code, _redact(resp.text[:300]))
+                avail = _parse_available_volume_dcs(text)
+                if avail:
+                    self._nv_available_dcs = avail
+                    logger.warning("[PodManager] FAST BOOT: data center %s cannot host network volumes — the API says %d data centers can: %s. Retrying among them.",
+                                   dc, len(avail), ", ".join(avail))
+                else:
+                    logger.warning("[PodManager] FAST BOOT: volume create rejected (HTTP %d): %s",
+                                   resp.status_code, _redact(text[:300]))
                 return None
             vol = resp.json()
             entry = vol.get("data") if isinstance(vol, dict) else None
@@ -2998,8 +3058,8 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
             logger.warning("[PodManager] FAST BOOT: volume delete error (%s).", exc)
             return False
 
-    def _pick_fast_boot_dc(self, gpu_candidates: list[dict[str, Any]] | None) -> str:
-        """Choose the data center for this session's network volume.
+    def _rank_fast_boot_dcs(self, gpu_candidates: list[dict[str, Any]] | None) -> list[str]:
+        """The DC pick order for this session's network volume.
 
         Ranked by the fast-boot unified DC score (backend/dc_stats.py) minus a
         relative cost premium: TESTED DCs use their REAL average setup cost
@@ -3008,7 +3068,9 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
         so unknown DCs are explored cheapest-first — exactly like untested GPUs.
         Near-ties get a tiny random jitter so two similar DCs do not stalemate.
         DCs on a temporary cooldown are skipped; if every DC is cooling down the
-        best one is still chosen (cooldowns only reorder picks, never block).
+        full list is still returned (cooldowns only reorder picks, never block).
+        The candidate pool is the REAL NV-capable DC list learned from the API's
+        rejection hint when available, else the verified default list.
         """
         from backend import dc_stats
         cheapest: float | None = None
@@ -3017,41 +3079,55 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
             if p > 0 and (cheapest is None or p < cheapest):
                 cheapest = p
         import random as _rnd
-        try:
-            dcs = [str(d) for d in (dc_stats.load().get("dces") or {}).keys() if str(d)]
-        except Exception:
-            dcs = []
-        if not dcs:
-            dcs = list(DEFAULT_FAST_BOOT_DCS)
+        dcs = list(self._nv_available_dcs or DEFAULT_FAST_BOOT_DCS)
         ranked = []
         for dc in dcs:
-            if dc_stats.dc_cooldown_remaining(dc) > 0:
+            left = dc_stats.dc_cooldown_remaining(dc)
+            if left > 0:
                 logger.info("[PodManager] FAST BOOT: DC %s skipped — temporary cooldown active (%.0f min left).",
-                            dc, dc_stats.dc_cooldown_remaining(dc) / 60.0)
+                            dc, left / 60.0)
                 continue
             ranked.append((dc, dc_stats.dc_rank_value(dc, cheapest) - _rnd.random() * 1e-3))
         if not ranked:
             ranked = [(dc, dc_stats.dc_rank_value(dc, cheapest) - _rnd.random() * 1e-3) for dc in dcs]
         ranked.sort(key=lambda r: r[1], reverse=True)
-        best = ranked[0][0] if ranked else ""
-        logger.info("[PodManager] FAST BOOT: DC pick order: %s -> %s.",
-                    ", ".join(f"{d} (rank {r:.4f})" for d, r in ranked[:5]), best)
-        return best
+        logger.info("[PodManager] FAST BOOT: DC pick order: %s.",
+                    ", ".join(f"{d} (rank {r:.4f})" for d, r in ranked[:6]))
+        return [d for d, _ in ranked]
 
     async def _ensure_fast_boot_volume(self, gpu_candidates: list[dict[str, Any]] | None,
                                        on_boot: Optional[Any] = None) -> Optional[dict[str, Any]]:
-        """Pick a DC and create the session network volume (REST v2). Returns
-        the volume dict, or None on failure (the launch then falls back to the
-        normal ephemeral path — Fast Boot is an optimization, never a blocker)."""
-        dc = self._pick_fast_boot_dc(gpu_candidates)
-        if not dc:
-            return None
-        if on_boot:
-            try:
-                await on_boot(1, f"Fast Boot: creating the network volume in {dc}…", "active")
-            except Exception:
-                pass
-        return await self._create_volume(f"{FAST_BOOT_VOLUME_PREFIX}{int(time.time())}", FAST_BOOT_VOLUME_GB, dc)
+        """Create the session network volume in the best NV-capable DC.
+
+        Tries the ranked DCs in order; when the API rejects a DC it parses the
+        list of REAL capable DCs and retries among those. Returns the volume
+        dict, or None (the launch then falls back to the normal ephemeral path
+        — Fast Boot is an optimization, never a blocker)."""
+        candidates = self._rank_fast_boot_dcs(gpu_candidates)
+        tried: set[str] = set()
+        for _round in range(2):
+            pool = candidates if _round == 0 else [
+                d for d in [*self._nv_available_dcs] if d not in tried
+            ]
+            for dc in pool[:6]:
+                if dc in tried:
+                    continue
+                tried.add(dc)
+                if on_boot:
+                    try:
+                        await on_boot(1, f"Fast Boot: creating the network volume in {dc}…", "active")
+                    except Exception:
+                        pass
+                vol = await self._create_volume(
+                    f"{FAST_BOOT_VOLUME_PREFIX}{int(time.time())}", FAST_BOOT_VOLUME_GB, dc)
+                if vol:
+                    return vol
+                if self._nv_available_dcs:
+                    # The API just taught us the capable list — leave this loop
+                    # and retry among the real DCs on the next round.
+                    break
+        logger.warning("[PodManager] FAST BOOT: could not create a network volume in any data center — this launch is a normal EPHEMERAL launch.")
+        return None
 
     async def _fast_boot_cleanup(self, reason: str) -> None:
         """Record the session's DC outcome in the stats, then DELETE the session
