@@ -27,6 +27,7 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-28** - REPORTS BATCH: RACE SCORES, CARD GPU TIMING, PLAN INDICATOR, FREEZE, BOOT OVERLAP (Six reports fixed: corrected-score column in race table (M1), no GPU label until race winner (M2), plan run line waits for all image downloads with per-image status only (M4), mid-stream plan-refresh abort (M5), frame-batched stream render (M6), backgrounded custom-node installs (M9); exe rebuilt with all markers; commit 520ccff; user verification pending.)
 - **2026-11-28** - Verification sweep, retry cleanup, random piercing style (Ran the pending-verification pass; promoted 8 reports, marked Retry failed GPU a Verified Failure, fixed the failed-launch Retry to clear the generation panel, and made the nipple-piercing style a random ESSENTIAL choice. Rebuilt the exe.)
 - **2026-11-28** - PREFERENCE RECORDING REVIEW 2026-11-28 (Reviewed how a ~100-item preference list was recorded into dist/assistant_guidelines.md; added missing liked items (two-women sensual kiss, just-married kiss, airplane, pool-in-a-jet, Indian, doctor), made the extreme close-up a volunteered [OCCASIONAL] framing, kept the agent's cinematic Broad theme and added the user's verbatim movie line, and moved trans-cis porn from Broad themes to [OCCASIONAL].)
 - **2026-11-28** - Open reports round 2026-11-28 (Implemented 9 open reports: whole-conversation cost projection, mandatory per-subject gaze, GPU race keeps highest score, clean retry (clear jobs + freeze card), billing-start timer reset, autofix toggle default-off, single race table, faves-folder mirror; plus a standalone one-time faves copy script. Exe rebuilt, all markers in bundle; committed 3a4e8a3 + c302188.)
@@ -81,6 +82,8 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **A SPLICE EDIT CAN SILENTLY CONSUME A BUILD-VERIFY MARKER SOURCE LINE (pip-overlap TIMING echo died under the node-bg splice, surfaced only as STALE BUNDLE after the build)**
+- **BUILD-VERIFY FAILURE: READ THE MARKER NAME BEFORE DELETING THE BUILD DIR**
 - **THE NEWEST EXE IS UNVERIFIED UNTIL A GENERATION RUNS ON IT - compare the run timestamp with the build time, not the report date**
 - **AN OCCASIONAL ITEM MEANS THE MODEL MAY DRAW NONE - anything wanted on EVERY image must be ESSENTIAL, and a mandatory RANDOM choice must be the stated exception to fit-the-scene**
 - **AN ITEM THE USER WANTS VOLUNTEERED NEEDS ITS OWN [OCCASIONAL] LINE - recording the extreme close-up of breasts only as an exception inside the [ESSENTIAL] head-in-frame rule lets the AI do it when asked but never offer it (2026-11-28)**
@@ -511,4 +514,7 @@ REAL COST: 0.072412 USD / 35 steps / 95.6 percent cache hit (user-supplied).
 
 
 ## 2026-11-28 - Verification sweep, retry cleanup, random piercing style
+
+
+## 2026-11-28 - REPORTS BATCH: RACE SCORES, CARD GPU TIMING, PLAN INDICATOR, FREEZE, BOOT OVERLAP
 
