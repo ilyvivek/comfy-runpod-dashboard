@@ -3827,6 +3827,10 @@ body.resizing .topbar { transition: none; }
 .plan-status.failed .plan-status-text { color: var(--danger); }
 .plan-status.failed .plan-status-icon { color: var(--danger); }
 
+/* PLAN IMAGE STATUS EMOJI (user report 2026-11-28, "Proposed plan indicator"):
+   the ⏳/✅/❌ marks on each plan-card image summary line. */
+.plan-image-status { margin-left: 8px; font-size: 12px; line-height: 1; }
+
 /* Edit card: red/green diff header with a target label. */
 .edit-target {
     display: inline-block;
@@ -4435,7 +4439,7 @@ body.resizing .topbar { transition: none; }
     position: relative; width: 54px; height: 54px; border-radius: 10px; overflow: hidden;
     border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(255, 255, 255, 0.05);
 }
-.attach-thumb img, .attach-thumb video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.attach-thumb img, .attach-thumb video { width: 100%; height: 100%; object-fit: cover; display: block; cursor: pointer; }
 .attach-num {
     position: absolute; top: 2px; left: 2px; min-width: 16px; height: 16px; padding: 0 4px;
     border-radius: 8px; background: rgba(10, 14, 20, 0.85); color: #fff; font-size: 10px;

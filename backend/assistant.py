@@ -6773,6 +6773,12 @@ async def chat_stream(
     _turn_fetch_keys: set[str] = set()   # fetcher names fetched so far THIS turn (plan-refresh gate)
     _plan_refresh_corrected = False      # one corrective "re-read pod/queue" round per turn
     _plan_blocked_reason = ""            # non-empty when the plan was refused (plan-refresh gate)
+    # PLAN-REFRESH EARLY ABORT (user report 2026-11-28, "Pod status force timing"):
+    # the corrective round used to run only AFTER the WHOLE plan was generated.
+    # Detect the ```app-plan fenced block STARTING in the stream instead, abort
+    # the request, and re-issue with the fetch-first instruction right away.
+    _early_plan_refresh = False
+    _early_buf = ""
     async with httpx.AsyncClient(timeout=120.0) as client:
         # NETWORK-RETRY loop. In-turn round-trips (context-fetch / web-tool /
         # JSON retry / empty retry) decrement `attempt` before continuing so
@@ -6871,9 +6877,39 @@ async def chat_stream(
                         if c:
                             c = str(c)
                             reply_parts.append(c)
+                            # PLAN-REFRESH EARLY ABORT (user report 2026-11-28,
+                            # "Pod status force timing"): if the model starts an
+                            # ```app-plan block without a same-turn pod_state +
+                            # queue_state fetch, kill THIS request NOW instead of
+                            # paying for the whole plan and then re-asking. The
+                            # chunk carrying the completed marker is NOT yielded,
+                            # so the frontend never shows the doomed partial plan.
+                            _early_buf = (_early_buf + c)[-96:]
+                            if (
+                                not _plan_refresh_corrected
+                                and "```app-plan" in _early_buf
+                                and not _plan_refresh_satisfied(_turn_fetch_keys)
+                            ):
+                                _plan_refresh_corrected = True
+                                _early_plan_refresh = True
+                                logger.warning(
+                                    "[Assistant] The AI STARTED an app-plan block before a same-turn pod_state+queue_state read — aborting this request to re-read the live state first."
+                                )
+                                break
                             yield {"type": "content", "delta": c}
                     reply = "".join(reply_parts)
                     reasoning = "".join(reasoning_parts).strip()
+                    if _early_plan_refresh:
+                        # One corrective round, sent IMMEDIATELY (the abort above
+                        # already stopped the doomed plan); if the model STILL
+                        # skips the state read, the end-of-turn gate below refuses.
+                        yield {"type": "plan_restarted", "message": "Re-reading the live pod/queue state — continuing…"}
+                        messages.append({"role": "assistant", "content": reply})
+                        _prompt_labels.append("AI reply — plan started without a fresh pod/queue read")
+                        messages.append({"role": "user", "content": _plan_refresh_instruction()})
+                        _prompt_labels.append("Instruction — re-read pod/queue, re-send plan")
+                        attempt -= 1
+                        continue
                     # FULL REASONING LOG (user mandate 2026-11-25): store EVERY
                     # round's reasoning IN FULL so the AI's decisions can be
                     # analyzed later. Previously only the FINAL round was logged

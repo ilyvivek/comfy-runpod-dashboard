@@ -1524,7 +1524,7 @@ function logRaceResultsTable(rows) {
     const table = document.createElement("table");
     table.style.cssText = "border-collapse:collapse;margin:2px 0 6px 0;font-size:11px;";
     const head = document.createElement("tr");
-    for (const h of ["GPU", "VRAM", "Cloud", "$/hr", "Outcome"]) {
+    for (const h of ["GPU", "VRAM", "Cloud", "$/hr", "Corrected", "Outcome"]) {
         const th = document.createElement("th");
         th.textContent = h;
         th.style.cssText = "text-align:left;padding:1px 12px 2px 0;border-bottom:1px solid currentColor;opacity:0.75;font-weight:600;";
@@ -1538,6 +1538,7 @@ function logRaceResultsTable(rows) {
             r.vram_gb ? `${r.vram_gb} GB` : "—",
             r.cloud || "—",
             `$${Number(r.price || 0).toFixed(2)}`,
+            r.corrected != null ? Number(r.corrected).toFixed(3) : "—",
             r.outcome || "—",
         ];
         for (const v of cells) {
@@ -2400,6 +2401,40 @@ function _trackQueueForActiveCard() {
         _setJobLight(1, "active", "Submitting workflow...");
     }
 }
+/* PLAN IMAGE STATUS (user report 2026-11-28, "Proposed plan indicator"): the
+   per-image ⏳/✅/❌ marks on the plan card follow the ACTIVE card's jobs (the
+   queue runs ONE job at a time, so completion order == plan order). */
+function _planCardForRun() {
+    const runId = activeProgressCard && activeProgressCard.runId;
+    if (runId && window.__agentPlanCards) {
+        for (const [card] of window.__agentPlanCards) if (card._runId === runId) return card;
+    }
+    return (window.__lastPlanCard && window.__lastPlanCard._imageJobs) ? window.__lastPlanCard : null;
+}
+
+function _markNextPlanImage(ok) {
+    const card = _planCardForRun();
+    if (!card) return;
+    let pending = null;
+    for (const el of card.querySelectorAll(".plan-image")) {
+        if (!el._statusFinal) { pending = el; break; }
+    }
+    if (!pending) return;
+    pending._statusFinal = true;
+    if (pending._statusEl) {
+        pending._statusEl.textContent = ok ? "✅" : "❌";
+        pending._statusEl.classList.add(ok ? "plan-image-status-ok" : "plan-image-status-fail");
+    }
+    card._imageResolved = (card._imageResolved || 0) + 1;
+    if (!ok) card._imageFailCount = (card._imageFailCount || 0) + 1;
+    const total = card._imageJobs ? card._imageJobs.length : 0;
+    if (card._runLine && card._imageResolved >= total) {
+        setPlanStatusLine(card._runLine, card._imageFailCount ? "failed" : "finished",
+            card._imageFailCount ? `Plan failed — ${card._imageFailCount} of ${total} image(s) failed`
+                                 : "Plan completed successfully");
+    }
+}
+
 /* Mark the current job's active light as failed (red). */
 function _markActiveJobFailed() {
     const root = activeProgressCard && activeProgressCard.root;
@@ -3338,6 +3373,12 @@ function handleProgressEvent(event) {
         // card, inserted INLINE below that generation's plan card. Freeze any
         // still-active card first (a re-launch) so it stays as a record.
         if (activeProgressCard) freezeProgressCard("ended");
+        // STALE GPU CLEAR (user report 2026-11-28, "GPU in Generation card"):
+        // the fresh card was seeded from window.__lastPodStatus, which still
+        // held the PREVIOUS pod's gpu_label — at race start the card showed a
+        // GPU name/stats that were NOT selected for this run. Clear it; the
+        // card shows only the static time/cost line until THIS pod is chosen.
+        window.__lastPodStatus = { status: "creating" };
         createProgressCard(window.__lastPlanCard || null);
         // Scope the card to its run so it only tracks ITS OWN jobs.
         if (activeProgressCard) {
@@ -3482,6 +3523,7 @@ function handleProgressEvent(event) {
             _setJobLight(4, "done", "Queue exhausted. All generations complete.");
             freezeProgressCard("done");
         }
+        _markNextPlanImage(true);
         log(`Generation finished: ${data.files.length} file(s) downloaded.`, "ok");
         // INLINE IMAGE RESULTS (UI overhaul 2026-09-26; SPEED 2026-11-24): the
         // finished image is appended to the conversation card FIRST, then the
@@ -3518,6 +3560,7 @@ function handleProgressEvent(event) {
         state.generating = false;
         // Mark the current job's active light failed (red) — user request.
         _markActiveJobFailed();
+        _markNextPlanImage(false);
         freezeProgressCard("failed");
         log(`Generation failed: ${data.error}`, "err");
         toast(`Generation failed: ${data.error}`, "error");
@@ -3723,6 +3766,10 @@ function handleProgressEvent(event) {
                         card.appendChild(makePlanStatusLine("finished", "Agent run finished"));
                     } else {
                         card.appendChild(makePlanStatusLine("failed", `Agent run ${outcome}`));
+                    }
+                    if (card._runLine) {
+                        setPlanStatusLine(card._runLine, outcome === "done" ? "finished" : "failed",
+                            outcome === "done" ? "Plan completed successfully" : "Plan failed");
                     }
                     window.__agentPlanCards.delete(card);
                 }
@@ -12179,6 +12226,15 @@ async function init() {
         icon.className = "plan-image-icon";
         icon.textContent = "🖼";
         summary.appendChild(icon);
+        // PER-IMAGE STATUS (user report 2026-11-28, "Proposed plan indicator"):
+        // ⏳ until that image's queue job settles, then ✅ (downloaded locally)
+        // or ❌ (failed). _markNextPlanImage flips it as each job completes.
+        const statusSpan = document.createElement("span");
+        statusSpan.className = "plan-image-status";
+        statusSpan.textContent = "⏳";
+        summary.appendChild(statusSpan);
+        details._statusEl = statusSpan;
+        details._statusFinal = false;
         const label = document.createElement("span");
         label.className = "plan-image-label";
         label.textContent = conceptName;
@@ -12306,6 +12362,10 @@ async function init() {
             const name = postTitle || conceptName || `Image ${i + 1}`;
             card.appendChild(buildPlanImageDetails(name, act, plan));
         });
+        // Per-image status bookkeeping (one image per enqueue_job, in plan order).
+        card._imageJobs = imageJobs.slice();
+        card._imageResolved = 0;
+        card._imageFailCount = 0;
 
         // COLLAPSIBLE STEP LIST (UI refinement 2026-09-26): the steps live in a
         // <details> so a long plan can be folded away. COLLAPSED BY DEFAULT
@@ -12772,6 +12832,7 @@ async function init() {
             let planBlockedReason = "";
             let fetchReceipts = [];
             let done = false;
+            let renderPending = false;   // one renderStream per animation frame (app-freeze fix)
             let turnUsage = null;   // Mods_to_make.md line 23 (2026-10-02): exact tokens for this turn
 
             // SMART AUTO-SCROLL (user report 2026-08-25): only follow the
@@ -12820,10 +12881,20 @@ async function init() {
                         followScroll();
                     } else if (evt.type === "content") {
                         replyText += evt.delta || "";
-                        // FENCE-AWARE RENDER (user request 2026-09-28): render
-                        // ordered segments so the raw JSON never shows.
-                        renderStream(replyText);
-                        followScroll();
+                        // RENDER BATCHING (user report 2026-11-28, "App freezing"):
+                        // renderStream is a FULL markdown render + DOM reconcile —
+                        // running it on EVERY stream chunk is O(n^2)-ish and froze
+                        // the UI for 15-20 s on long replies while the CSS
+                        // spinners kept animating (compositor-only motion). One
+                        // render per animation frame instead of one per chunk.
+                        if (!renderPending) {
+                            renderPending = true;
+                            requestAnimationFrame(() => {
+                                renderPending = false;
+                                renderStream(replyText);
+                                followScroll();
+                            });
+                        }
                     } else if (evt.type === "fetch") {
                         // ROUND BOUNDARY (user request 2026-09-28): this round is
                         // done — finalize its thinking block so the NEXT round's
@@ -12846,6 +12917,17 @@ async function init() {
                         }
                         statusEl.textContent = "Fetched app data — continuing…";
                         followScroll();
+} else if (evt.type === "plan_restarted") {
+                        // PLAN-REFRESH EARLY ABORT (user report 2026-11-28, "Pod
+                        // status force timing"): the backend dropped this request
+                        // because the model started a plan before reading the
+                        // live pod/queue state; wipe the partial reply segments
+                        // so the re-issued stream renders cleanly.
+                        for (const seg of streamSegs) { if (seg && seg.el) seg.el.remove(); }
+                        streamSegs.length = 0;
+                        replyText = "";
+                        if (statusEl) statusEl.textContent = evt.message || "Re-reading the live app state — continuing…";
+                        if (currentThinking) { currentThinking.toggle.classList.remove("streaming"); currentThinking = null; }
                     } else if (evt.type === "done") {
                         // CONCEPT NAMES (user request 2026-09-28): the AI prints
                         // 'Selected concept: "<name>"' in an EARLIER round's
@@ -13176,6 +13258,16 @@ async function init() {
                         // TRANSFORM the "sending" line into "Agent run started"
                         // (user request 2026-09-28) — no separate card.
                         setPlanStatusLine(planCard._planStatus, "started", "Agent run started");
+                        // PLAN RUNNING LINE (user report 2026-11-28, "Proposed plan
+                        // indicator"): a live line in the chatbox so the plan's
+                        // execution stays visible after the reply text is parsed
+                        // into the card. Each image flips to ✅/❌ as its job
+                        // settles; the final line says "Plan completed
+                        // successfully" or "Plan failed".
+                        const runLine = makePlanStatusLine("sending", "Plan running...");
+                        planCard._runLine = runLine;
+                        const _runMsgBox = $("assistant-messages");
+                        if (_runMsgBox) _runMsgBox.appendChild(runLine);
                         log(`[Dashboard] Agent run started: ${res.run_id} (${plan.length} step(s)).`, "ok");
                     } else {
                         planCard._markStatus("fail", `⚠ Could not start the agent run: ${(res && res.error) || "unknown error"}`);

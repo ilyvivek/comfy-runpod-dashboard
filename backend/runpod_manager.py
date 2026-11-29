@@ -1147,11 +1147,11 @@ class RunPodManager:
             # whole pip time on most nodes.
             'echo "$(date +%s)|Installing ComfyUI Python dependencies" > "$COMFY_PHASE_FILE"',
             'python3 /tmp/pod_status.py detail "Installing ComfyUI Python dependencies (pip, overlapped with the downloads)" 2>/dev/null || true',
-            f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
+f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
             f"( timeout 600 pip install -q -r {COMFYUI_DIR}/requirements.txt "
             f"&& touch {COMFYUI_DIR}/requirements.txt.installed ) & "
             f"PIP_PID=$!; fi",
-            'echo "[bootstrap] TIMING: ComfyUI deps install STARTED in the background at $(( $(date +%s) - BOOT_T0 )) s (overlapped with the model downloads)"',
+            # __CUSTOM_NODES_BG_PLACEHOLDER__
         ]
 
         # MODEL-DOWNLOAD BLOCK (reorder 2026-11-26): built as its own list so it
@@ -1329,6 +1329,14 @@ class RunPodManager:
             '|| { echo "[bootstrap] FATAL: pip install of ComfyUI requirements failed"; exit 1; }; fi',
             'echo "[bootstrap] TIMING: ComfyUI deps installed at $(( $(date +%s) - BOOT_T0 )) s"',
             'kill "$COMFY_HB_PID" 2>/dev/null || true',
+            # WAIT FOR THE BACKGROUNDED CUSTOM-NODE INSTALLS (overlap fix
+            # 2026-11-29, user report "Launching ComfyUI"): the node clones and
+            # their pip installs ran beside the model downloads, so their whole
+            # serial time no longer sits between "models downloaded" and
+            # "Launching ComfyUI". Failures stay non-fatal (matches the
+            # per-node WARNING behaviour of the old sequential loop).
+            'for _np in "${NODE_PIDS[@]:-}"; do wait "$_np" 2>/dev/null || echo "[bootstrap] WARNING: a custom-node install failed (see above)"; done',
+            'echo "[bootstrap] TIMING: custom nodes installed at $(( $(date +%s) - BOOT_T0 )) s"',
         ]
         # BAKED-MODEL VERIFICATION (2026-08-27, tiered GHCR design): models that
         # are baked into the image must be present on disk at boot. Verify each
@@ -1355,11 +1363,7 @@ class RunPodManager:
                     f'echo "[bootstrap] WARNING: baked model {fname} is MISSING on disk (expected at {dest}) — it will be re-downloaded."; '
                     f'fi'
                 )
-        lines += [
-            "",
-            "# ---- Custom nodes ----",
-            'python3 /tmp/pod_status.py stage "Installing custom nodes" 2>/dev/null || true',
-        ]
+        # ---- Custom nodes (backgrounded — see the node-bg splice below) ----
         # PER-NODE INSTALL (fix 2026-08-27, seen live): the old code cloned
         # every node with `|| echo WARNING` (non-fatal) and then installed ALL
         # requirements in ONE `pip install -r */requirements.txt 2>/dev/null
@@ -1371,6 +1375,18 @@ class RunPodManager:
         # is cloned and its requirements installed SEPARATELY with a timeout
         # and VISIBLE output, so a failure in one pack can never block the
         # others and the exact failing pack is diagnosable from the log.
+        # CUSTOM-NODE INSTALL — BACKGROUNDED (user report 2026-11-28,
+        # "Launching ComfyUI"): the clones + per-node pip used to run SERIALLY
+        # AFTER the download wait — minutes of dead time between "models
+        # downloaded" and "Launching ComfyUI". They only need the COMFYUI_DIR
+        # (the tarball fetch above already created it), so each clone+install
+        # now runs in a background subshell HERE, beside the still-running
+        # model downloads. The bootstrap waits for every node PID right before
+        # the ComfyUI launch (so a node can never hold up a ready launch).
+        node_bg_lines: list[str] = [
+            'python3 /tmp/pod_status.py stage "Installing custom nodes (in parallel with the downloads)" 2>/dev/null || true',
+            "NODE_PIDS=()",
+        ]
         for node_url in custom_nodes:
             name = node_url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
             # BAKED-NODE SKIP (2026-08-27, tiered GHCR design): a custom node
@@ -1380,21 +1396,16 @@ class RunPodManager:
                 logger.info("[PodManager] Custom node %s is BAKED into the image — skipping its clone at boot.", name)
                 continue
             logger.info("[PodManager] Bootstrap will clone custom node %s from %s.", name, node_url)
-            # SUB-STAGE DETAIL (fix 2026-08-27): name the exact pack being
-            # cloned/installed so a slow custom-node step reads clearly.
-            lines.append(
-                f'python3 /tmp/pod_status.py detail "Cloning custom node {name}" 2>/dev/null || true\n'
-                f'echo "[bootstrap] Installing custom node {name}..."\n'
-                f'if [ -d {COMFYUI_DIR}/custom_nodes/{shlex.quote(name)} ]; then rm -rf {COMFYUI_DIR}/custom_nodes/{shlex.quote(name)}; fi\n'
-                f"timeout 180 git clone --depth 1 {shlex.quote(node_url)} {COMFYUI_DIR}/custom_nodes/{shlex.quote(name)} "
-                f'|| echo "[bootstrap] WARNING: clone FAILED for {name} — its nodes will be missing"\n'
-                f'if [ -f "{COMFYUI_DIR}/custom_nodes/{shlex.quote(name)}/requirements.txt" ]; then\n'
-                f'  python3 /tmp/pod_status.py detail "Installing Python deps for custom node {name}" 2>/dev/null || true\n'
-                f'  echo "[bootstrap] Installing python deps for {name}..."\n'
-                f"  timeout 300 pip install -q -r {COMFYUI_DIR}/custom_nodes/{shlex.quote(name)}/requirements.txt "
-                f'|| echo "[bootstrap] WARNING: pip install FAILED for {name} — the node may not load"\n'
-                f"fi"
-            )
+            node_bg_lines.append(f'python3 /tmp/pod_status.py detail "Installing custom node {name} (backgrounded)" 2>/dev/null || true')
+            node_bg_lines.append("( ")
+            node_bg_lines.append(f'echo "[bootstrap] Installing custom node {name}..."')
+            node_bg_lines.append(f'if [ -d {COMFYUI_DIR}/custom_nodes/{shlex.quote(name)} ]; then rm -rf {COMFYUI_DIR}/custom_nodes/{shlex.quote(name)}; fi')
+            node_bg_lines.append(f"timeout 180 git clone --depth 1 {shlex.quote(node_url)} {COMFYUI_DIR}/custom_nodes/{shlex.quote(name)} || echo \"[bootstrap] WARNING: clone FAILED for {name} — its nodes will be missing\"")
+            node_bg_lines.append(f'if [ -f "{COMFYUI_DIR}/custom_nodes/{shlex.quote(name)}/requirements.txt" ]; then')
+            node_bg_lines.append(f'  python3 /tmp/pod_status.py detail "Installing Python deps for custom node {name}" 2>/dev/null || true')
+            node_bg_lines.append(f'  echo "[bootstrap] Installing python deps for {name}..."')
+            node_bg_lines.append(f"  timeout 300 pip install -q -r {COMFYUI_DIR}/custom_nodes/{shlex.quote(name)}/requirements.txt || echo \"[bootstrap] WARNING: pip install FAILED for {name} — the node may not load\"")
+            node_bg_lines.append("fi")
             # REACTOR RUNTIME DEP (fix 2026-11-26, verified live): the ReActor pack's
             # OWN requirements.txt OMITS onnxruntime, which its nodes.py imports at
             # line 10 — so the pack fails to import and ReActorFaceSwap never registers,
@@ -1402,12 +1413,19 @@ class RunPodManager:
             # insightface. Install the GPU build (the pod has CUDA); fall back to the
             # CPU build so the import at least succeeds.
             if node_url.rstrip("/").removesuffix(".git") == REACTOR_PACK_URL.rstrip("/").removesuffix(".git"):
-                lines.append(
-                    'echo "[bootstrap] Installing the ReActor runtime dependency (onnxruntime)..."\n'
-                    f'timeout 600 pip install -q {" ".join(FACE_SWAP_EXTRA_PIP)} '
-                    f'|| timeout 600 pip install -q {" ".join(FACE_SWAP_EXTRA_PIP_FALLBACK)} '
-                    '|| echo "[bootstrap] WARNING: onnxruntime install FAILED for ReActor — the face-swap node will not load"'
-                )
+                node_bg_lines.append('echo "[bootstrap] Installing the ReActor runtime dependency (onnxruntime)..."')
+                node_bg_lines.append(f"timeout 600 pip install -q {' '.join(FACE_SWAP_EXTRA_PIP)} || timeout 600 pip install -q {' '.join(FACE_SWAP_EXTRA_PIP_FALLBACK)} || echo \"[bootstrap] WARNING: onnxruntime install FAILED for ReActor — the face-swap node will not load\"")
+            node_bg_lines.append(") &")
+            node_bg_lines.append("NODE_PIDS+=($!)")
+        # SPLICE THE NODE BLOCK right after the pip background start (the ComfyUI
+        # source exists by then) so the clones + installs overlap the downloads.
+        _nodes_marker = "# __CUSTOM_NODES_BG_PLACEHOLDER__"
+        try:
+            _nn_idx = lines.index(_nodes_marker)
+            lines[_nn_idx:_nn_idx + 1] = node_bg_lines
+        except ValueError:
+            logger.warning("[PodManager] Custom-node background splice marker not found — appending node installs at the end of the bootstrap.")
+            lines += node_bg_lines
 
         lines += [
             "",
@@ -2242,12 +2260,23 @@ class RunPodManager:
             # 2026-11-27): backend logger lines never reach the in-app log box,
             # so the list is relayed on the boot-stage event (at RACE TIME, not
             # late in the boot) and the frontend draws a small table.
+            # THE CANDIDATES ARE ALREADY SORTED BY CORRECTED SCORE (pair_sort_key
+            # in gpu_stats — score minus the cost-weight times effective price);
+            # each row carries that SAME value so the in-app race table shows
+            # exactly why each GPU was attempted (user report 2026-11-28, "GPU
+            # race selection").
+            from backend.gpu_stats import pair_score as _race_ps, avg_boot_seconds as _race_abs, effective_price as _race_eff, COST_WEIGHT as _race_cw
             self._race_candidates_log = [
                 {
                     "name": str(g.get("label") or g.get("id") or "").split(" · ")[0],
                     "vram_gb": int(g.get("vram_gb") or 0),
                     "cloud": c,
                     "price": round(_pair_price(g, c), 2),
+                    "corrected": round(
+                        _race_ps(g.get("id", ""), c)
+                        - _race_cw * _race_eff(_pair_price(g, c), _race_abs(g.get("id", ""), c)),
+                        3,
+                    ),
                 }
                 for g, c in _race_candidates
             ]
