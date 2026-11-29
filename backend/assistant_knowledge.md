@@ -1700,8 +1700,8 @@ the reference summary):
     the Tier-0 DESIGN OUTPUT rule for the full spec, and nothing about the process rounds
     changes): IMMEDIATELY after the creative-input round and BEFORE any taste fetch, emit the
     ```concepts block — ONE JSON object with ONE key, "images": one entry per image carrying
-    "number", "concepts" (the SIX concepts, one string per line; a sixth or more is fine, five
-    or fewer draws an app warning), and "why" (ONE line on why the selected concept won). It
+    "number", "concepts" (a LIST of the SIX concepts, one string each; a sixth or more is fine,
+    five or fewer draws an app warning), and "why" (ONE line on why the selected concept won). It
     renders COLLAPSED — the design process, opened only if the user wants it. After the image
     is FULLY finalized (seasonings drawn, description written), emit the ```design block — ONE
     JSON object with ONE key, "images": one entry per image carrying "number", "subjects" (the

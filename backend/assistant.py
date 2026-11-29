@@ -3264,8 +3264,9 @@ THE DESIGN OUTPUT (HARD RULE — two renderable JSON blocks, then the plan): a g
 experiment reply carries TWO fenced JSON blocks and ends with the plan block, in this order:
 (1) CONCEPTS BLOCK — fenced ```concepts, emitted IMMEDIATELY after the creative-input round and
 BEFORE every taste fetch. Its body is ONE JSON object with ONE key, "images": a list with one
-entry per image: "number" (its 1-based slot in the batch), "concepts" (the SIX concepts, one
-string per line; a sixth or more is fine, five or fewer draws an app warning), and "why" (ONE
+entry per image: "number" (its 1-based slot in the batch), "concepts" (a LIST of the SIX
+concepts, one string each; a sixth or more is fine, five or fewer draws an app warning), and
+"why" (ONE
 line on why the selected concept won). It renders COLLAPSED — the design process, opened only
 if the user wants it.
 (2) DESIGN CARDS — fenced ```design, emitted AFTER the image is fully finalized (seasonings

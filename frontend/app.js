@@ -1867,7 +1867,11 @@ function renderConceptsBlock(content) {
         return details;
     }
     const total = imgs.length;
-    const short = imgs.filter((im) => Array.isArray(im.concepts) && im.concepts.length <= 5).length;
+    const short = imgs.filter((im) => {
+        let c = im.concepts;
+        if (typeof c === "string") c = c.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+        return Array.isArray(c) && c.length > 0 && c.length <= 5;
+    }).length;
     summary.innerHTML = `<span class="agent-activity-icon">${AGENT_ICON_CARDS}</span>`
         + `<span class="agent-activity-label">Concept pass · ${total} image${total === 1 ? "" : "s"}</span>`
         + (short ? `<span class="agent-activity-warn">${short} ${short === 1 ? "image has" : "images have"} ≤5 concepts</span>` : "");
@@ -1881,7 +1885,14 @@ function renderConceptsBlock(content) {
         head.className = "concept-entry-head";
         head.textContent = `Image ${im.number != null ? im.number : "?"}`;
         entry.appendChild(head);
-        const concepts = Array.isArray(im.concepts) ? im.concepts : [];
+        // ACCEPT BOTH SHAPES (seen live 2026-11-29): the model may send the six
+        // concepts as a LIST of strings OR as ONE newline-joined string. Either
+        // way, normalize to a list of lines.
+        let concepts = im.concepts;
+        if (typeof concepts === "string") {
+            concepts = concepts.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+        }
+        if (!Array.isArray(concepts)) concepts = [];
         if (concepts.length === 0) {
             const li = document.createElement("div");
             li.className = "concept-entry-missing";
@@ -1897,10 +1908,10 @@ function renderConceptsBlock(content) {
             }
             entry.appendChild(list);
         }
-        if (Array.isArray(im.concepts) && im.concepts.length <= 5) {
+        if (concepts.length > 0 && concepts.length <= 5) {
             const w = document.createElement("div");
             w.className = "agent-activity-warn";
-            w.textContent = `6 concepts required — found ${im.concepts.length}`;
+            w.textContent = `6 concepts required — found ${concepts.length}`;
             entry.appendChild(w);
         }
         if (im.why && String(im.why).trim()) {
@@ -12848,7 +12859,8 @@ const summary = document.createElement("summary");
         // as ordered segments — prose bubbles + clean agent-activity cards — so
         // the raw ```context-fetch / ```app-plan JSON is NEVER shown. The plan
         // and action cards still render from the parsed `done` event below.
-        const streamSegs = [];        // { type, el, fenceType }
+        const streamSegs = [];        // { type, el, fenceType, content }
+        let streamFinalized = false;  // set at `done` — blocks late rAF re-renders
         const pendingFetchCards = []; // fetch cards awaiting their receipts
         const renderStream = (rawText) => {
             const segs = splitByFences(rawText);
@@ -13072,6 +13084,10 @@ const summary = document.createElement("summary");
                             renderPending = true;
                             requestAnimationFrame(() => {
                                 renderPending = false;
+                                // A frame queued just before `done` must not
+                                // re-render the LAST-ROUND-only reply and pop the
+                                // accumulated segments (seen live 2026-11-29).
+                                if (streamFinalized) return;
                                 renderStream(replyText);
                                 followScroll();
                             });
@@ -13170,20 +13186,28 @@ const summary = document.createElement("summary");
                 if (done) break;
             }
 
-            // FINALIZE (user request 2026-09-28): remove the transient
-            // "working…" lines (the real plan / action cards render below) and
-            // guarantee the reply is never empty. The fetch activity cards stay
-            // (they are the persistent record of what the agent fetched).
-            // Refresh segments with the FINAL complete reply so the fenced
-            // design blocks carry their full JSON before they are rendered.
-            renderStream(replyText || "");
-            for (const s of streamSegs) {
+            streamFinalized = true;
+            // FINALIZE (user decision 2026-11-29 — everything persists): the
+            // segments ACCUMULATED across all rounds render in place; nothing is
+            // popped or removed. Fenced concepts/design blocks resolve to their
+            // cards from the split of the ACCUMULATED reply — the done event's
+            // `reply` carries only the LAST round, so re-rendering THAT short
+            // text would delete the earlier rounds' blocks (seen live 2026-11-29:
+            // spinning forever, then everything vanished when the plan landed).
+            // Fetch cards stay; stray working-cards become static notes.
+            const doneSegs = splitByFences(replyText || "");
+            for (let _i = 0; _i < streamSegs.length; _i++) {
+                const s = streamSegs[_i];
                 if (s.type !== "fence") continue;
                 if (s.fenceType === "context-fetch") continue;   // persistent record
                 if (s.fenceType === "concepts" || s.fenceType === "design") {
+                    const fs = doneSegs[_i];
+                    const content = (fs && fs.type === "fence" && fs.fenceType === s.fenceType)
+                        ? fs.content
+                        : (s.content || "");
                     const rendered = s.fenceType === "concepts"
-                        ? renderConceptsBlock(s.content || "")
-                        : renderDesignCards(s.content || "");
+                        ? renderConceptsBlock(content)
+                        : renderDesignCards(content);
                     s.el.replaceWith(rendered);
                     continue;
                 }
