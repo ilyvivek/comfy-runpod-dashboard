@@ -213,13 +213,11 @@ FAST_BOOT_VOLUME_PREFIX = "crdfb-"          # namespace for session volumes
 # (The per-GPU-family venv expansion is planned but not yet shipped; it will
 # raise this constant to ~55 GB when it lands.)
 FAST_BOOT_VOLUME_GB = 40
-# MAX FRESH VOLUMES PER SESSION (2026-11-29, seen live: 7 orphaned volumes):
-# the DC-hop loop must never create an unbounded stream of volumes — a catalog
-# that misreports stock (LOW counted as stock) sent it hopping through 7 DCs in
-# ~3 minutes, each hop creating a fresh volume that was then kept "for reuse".
-# The approved design keeps ONE volume per DC for reuse; this caps how many
-# FRESH volumes a single burst may create before falling back to EPHEMERAL.
-FAST_BOOT_MAX_VOLUMES_PER_SESSION = 3
+# NO FRESH-VOLUME CAP (user request 2026-11-29): the session keeps a network
+# volume in EVERY data center it touches and reuses each when it returns there,
+# so later generations have immediate availability on any NV-warm DC. Cleanup
+# at close / idle timeout / startup deletes ALL of them across ALL DCs (the
+# account-wide crdfb- sweep in _fast_boot_cleanup) — idle cost stays $0.00.
 FAST_BOOT_DEFAULT_TIMEOUT_MIN = 60.0        # idle timeout fallback (settings override)
 # Candidate data centers for the session volume (verified exist in Secure Cloud
 # 2026-11-29; dc_stats.json ranking drives the real choice once data exists).
@@ -552,7 +550,6 @@ class RunPodManager:
         self._live_dc_avail: dict[str, Any] = {}   # catalog stock snapshot
         self._live_dc_avail_ts = 0.0
         self._session_pod_count = 0
-        self._session_volume_created = 0      # fresh volumes this burst (cap 2026-11-29)
         self._fast_boot_filled = False        # the session volume has ComfyUI+models
         self._session_dc_rejection_recorded = False  # one availability trial per session
         self._session_dc_stats: dict[str, Any] = {"attempts": 0, "accepted": 0, "rejected": 0, "boots_ok": 0}
@@ -2730,19 +2727,9 @@ f"PIP_PID=\"\"; if [ ! -f {_cdir}/requirements.txt.installed ]; then "
                         _next_vol = _kept
                         logger.info("[PodManager] FAST BOOT: reusing the kept volume %s in %s for this attempt.", _kept.get("id"), _cand)
                         break
-                    # FRESH-VOLUME CAP (2026-11-29, seen live: 7 orphaned volumes
-                    # from one burst): one burst may create at most
-                    # FAST_BOOT_MAX_VOLUMES_PER_SESSION fresh volumes, then it
-                    # falls back to EPHEMERAL instead of minting more.
-                    if self._session_volume_created >= FAST_BOOT_MAX_VOLUMES_PER_SESSION:
-                        logger.warning("[PodManager] FAST BOOT: hit the %d-volume-per-burst cap — falling back to an EPHEMERAL pod (no NEW volume).",
-                                       FAST_BOOT_MAX_VOLUMES_PER_SESSION)
-                        _next_vol = None
-                        break
                     _next_vol = await self._create_volume(
                         f"{FAST_BOOT_VOLUME_PREFIX}{int(time.time())}", FAST_BOOT_VOLUME_GB, _cand)
                     if _next_vol:
-                        self._session_volume_created += 1
                         break
                 if _next_vol:
                     self._fast_boot_volume = _next_vol
