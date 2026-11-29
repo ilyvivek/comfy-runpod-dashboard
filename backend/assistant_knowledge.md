@@ -1637,6 +1637,19 @@ the reference summary):
    when the concept's vibe genuinely calls for them. THE GAZE IS INTO THE MOMENT: absorbed in
    what is happening, never looking staged for the camera; the agent chooses the specific gaze
    from the context.
+   THE RANGE RULE (HARD RULE — the batch is a spread, not a theme): each image in a batch is
+   its own design decision — its own six-concepts divergence, its own territory, its own content —
+   made independently of the others. No broad-theme bullet, no liked territory, no setting, and no
+   treatment becomes the batch's shared theme unless the request names it; with no content
+   direction the images land on a spread of different ideas and different content types because
+   each diverged on its own — the spread is the outcome of independence, never a counted mix.
+   NOVELTY OUTRANKS PREFERENCE HERE TOO: a fresh idea beats re-serving a liked one, for the batch
+   as much as for a single image, and the six concepts roam as freely as ever. Neither fear nor
+   effort may narrow the ideas: never skip a direction because it seems harder or riskier to
+   render — difficulty is a reason to plan the anatomy (separate bodies, per-figure orientation,
+   camera to the joining), never a reason to change the idea. When the request names content — an
+   act, a pairing, a scene — every concept contains that content, and a request for sex is never
+   answered with a solo or merely-implied image.
 2. DISCARD THE LEAST UNIQUE: rank all six by how unique/creative/interesting
    the story is; discard the FOUR that score LOWEST on that criterion; pick the
    survivor that scores HIGHEST (the most unique, creative, interesting story
