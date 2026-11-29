@@ -213,16 +213,21 @@ FAST_BOOT_VOLUME_GB = 40                    # models + ComfyUI + custom nodes + 
 FAST_BOOT_DEFAULT_TIMEOUT_MIN = 60.0        # idle timeout fallback (settings override)
 # Candidate data centers for the session volume (verified exist in Secure Cloud
 # 2026-11-29; dc_stats.json ranking drives the real choice once data exists).
-# Network volumes are only available in certain Secure-Cloud data centers.
-# VERIFIED 2026-11-29 from the API's own 400 response ("Available data centers:
-# ...") — this list is the API's, NOT guessed. If a DC is ever wrong the create
-# call parses the API's live list and retries among it (see _create_volume).
+# Authoritative NV-capable data centers (live v2 catalog, verified 2026-11-29:
+# GET /v2/catalog/datacenters -> networkVolumeTypes non-empty). Used only when the
+# live availability call fails; otherwise the catalog itself decides.
 DEFAULT_FAST_BOOT_DCS = [
-    "EU-RO-1", "EU-CZ-1", "EU-FR-1", "EU-NL-1",
+    "AP-IN-1", "AP-JP-1",
+    "CA-MTL-1", "CA-MTL-3", "CA-MTL-4",
+    "EU-CZ-1", "EU-FR-1", "EU-NL-1", "EU-RO-1",
     "EUR-IS-1", "EUR-IS-3", "EUR-IS-4", "EUR-NO-1", "EUR-NO-2",
-    "CA-MTL-1", "CA-MTL-3", "CA-MTL-4", "US-CA-2", "US-CO-1", "US-GA-2", "US-MO-1", "US-MO-2",
-    "AP-IN-1", "AP-IN-2", "AP-JP-1",
+    "US-CA-2", "US-CO-1", "US-GA-2", "US-MO-1", "US-MO-2",
+    "US-NC-1", "US-NC-2", "US-NC-3", "US-NE-1", "US-TX-3",
 ]
+# FAST-BOOT DC HOPPING (user decision 2026-11-29): per data center, race every
+# eligible GPU THREE full cycles before hopping to the next DC; ephemeral is the
+# last resort after every candidate DC failed.
+FAST_BOOT_DC_CYCLES = 3
 
 
 def _parse_available_volume_dcs(text: str) -> list[str]:
@@ -527,6 +532,8 @@ class RunPodManager:
         self._fast_boot_volume: Optional[dict[str, Any]] = None   # {"id","dc","size"}
         self._fast_boot_dc = ""
         self._nv_available_dcs: list[str] = []  # learned from the API's 400 hint
+        self._live_dc_avail: dict[str, Any] = {}   # catalog stock snapshot
+        self._live_dc_avail_ts = 0.0
         self._session_pod_count = 0
         self._fast_boot_filled = False        # the session volume has ComfyUI+models
         self._session_dc_rejection_recorded = False  # one availability trial per session
@@ -2024,7 +2031,6 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
             except Exception as _gs_exc:  # never let the score break a launch
                 logger.warning("[PodManager] GPU performance score unavailable (%s) — using the plain price ladder.", _gs_exc)
             options = user_options + rest_options
-            options_full = list(options)  # kept for the fast-boot exhaustion fallback
             # FAST-BOOT CLOUD RULE (2026-11-29): a network volume is SECURE-only
             # and pinned to one data center, so in fast-boot mode the ladder is
             # restricted to SECURE pairs (Community GPUs cannot mount a volume).
@@ -2053,6 +2059,9 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
                     len(_skipped_pairs), ", ".join(_skipped_pairs),
                 )
             options = _kept
+            # The ephemeral fallback ladder keeps every NON-BLACKLISTED pair (both
+            # clouds) so a stock-less Fast Boot DC can never strand the session.
+            options_full = list(options)
             # COOLDOWN FILTER (user request 2026-09-24): pairs on an AUTOMATIC
             # boot-failure cooldown are skipped by the LADDER so the next GPU
             # in line gets tried and more data is gathered. The user's MANUAL
@@ -2562,50 +2571,86 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
             return _race_winner
 
         if _race_enabled:
-            # FAST-BOOT WINDOW (fix 2026-11-29, seen live): in a PINNED DC a full
-            # 180 s grind found nothing when that DC had no stock (84 sweeps × 4
-            # options, all rejected). Cap the per-DC window at 45 s; exhaustion
-            # then triggers the existing fallback and the cheap volume is deleted.
-            # Non-fast-boot launches keep the full RACE_RETRY_S window unchanged.
-            _fb_race_s = min(RACE_RETRY_S, 45.0) if self._fast_boot_volume else RACE_RETRY_S
-            _race_deadline = time.time() + _fb_race_s
-            _sweep = 0
-            while _race_winner is None and time.time() < _race_deadline:
-                _sweep += 1
-                if _sweep > 1:
-                    logger.info("[PodManager] RACE: a full sweep of the ladder found nothing — restarting the race from the top (sweep %d).", _sweep)
-                for _bstart in range(0, len(options), RACE_MAX_PODS):
-                    if _race_winner is not None or time.time() >= _race_deadline:
-                        break
-                    _race_winner = await _race_batch(options[_bstart:_bstart + RACE_MAX_PODS])
-            if _race_winner is None:
-                last_error = "no GPU accepted within the race retry window"
-                logger.warning(
-                    "[PodManager] RACE: raced all %d option(s) within the price cap across %d sweep(s) in %.0f s — none accepted.",
-                    len(options), _sweep, RACE_RETRY_S,
-                )
-                # FAST-BOOT EXHAUSTION FALLBACK (2026-11-29): the pinned DC
-                # accepted NOTHING. Penalize the DC, drop the volume FOR THIS
-                # LAUNCH, and fall back to the normal ephemeral ladder in ANY
-                # cloud so the session is never stranded.
+            # FAST-BOOT DC HOPPING (user-approved 2026-11-29): the live catalog
+            # says which DCs HAVE these GPUs in stock, so dead DCs are skipped
+            # instantly. Per DC we race every eligible GPU THREE full cycles,
+            # then delete the volume, create a fresh one in the next DC with
+            # stock, and race there. Ephemeral is the LAST resort — only after
+            # every candidate DC failed. The fallback pod runs and terminates
+            # normally, and Fast Boot stays ON for the next generation.
+            _fb_hop_dcs: list[str] = []
+            _fb_hop_tried: list[str] = []
+            if self._fast_boot_volume:
+                _fb_hop_dcs = list(await self._rank_fast_boot_dcs(gpu_candidates))
+                _fb_hop_tried = [self._fast_boot_dc] if self._fast_boot_dc else []
+            _fb_max_batches = FAST_BOOT_DC_CYCLES * max(1, (len(options) + RACE_MAX_PODS - 1) // max(1, RACE_MAX_PODS))
+            _fb_batches = 0
+            _race_deadline = time.time() + RACE_RETRY_S
+            while True:
                 if self._fast_boot_volume:
-                    try:
-                        from backend import dc_stats
-                        dc_stats.record_exhausted(self._fast_boot_dc)
-                    except Exception as _fb_exc:
-                        logger.info("[DcStats] exhausted record failed (%s) — stats only.", _fb_exc)
-                    logger.warning("[PodManager] FAST BOOT: DC %s exhausted — falling back to an EPHEMERAL pod (no volume) via the full ladder.", self._fast_boot_dc)
-                    _stale_vol = self._fast_boot_volume
-                    self._fast_boot_volume = None
-                    self._fast_boot_dc = ""
-                    self._fast_boot_filled = False
-                    self._session_dc_rejection_recorded = False
-                    _race_enabled = False
-                    _pending_options = list(options_full)
-                    # LEAK FIX (2026-11-29, seen live): the abandoned volume kept
-                    # billing until app close. Delete it now — no pod ever mounted it.
-                    if _stale_vol:
-                        await self._delete_volume(str(_stale_vol.get("id") or ""))
+                    _fb_batches = 0
+                else:
+                    _race_deadline = time.time() + RACE_RETRY_S
+                _sweep = 0
+                while _race_winner is None and (
+                        _fb_batches < _fb_max_batches if self._fast_boot_volume else time.time() < _race_deadline):
+                    _sweep += 1
+                    if _sweep > 1:
+                        logger.info("[PodManager] RACE: a full sweep of the ladder found nothing — restarting the race from the top (sweep %d).", _sweep)
+                    for _bstart in range(0, len(options), RACE_MAX_PODS):
+                        if _race_winner is not None:
+                            break
+                        if self._fast_boot_volume:
+                            if _fb_batches >= _fb_max_batches:
+                                break
+                        elif time.time() >= _race_deadline:
+                            break
+                        _race_winner = await _race_batch(options[_bstart:_bstart + RACE_MAX_PODS])
+                        _fb_batches += 1
+                if _race_winner is not None:
+                    break
+                last_error = "no GPU accepted within the race retry window"
+                if not self._fast_boot_volume:
+                    logger.warning(
+                        "[PodManager] RACE: raced all %d option(s) within the price cap across %d sweep(s) in %.0f s — none accepted.",
+                        len(options), _sweep, RACE_RETRY_S,
+                    )
+                    break
+                # FAST-BOOT: this DC has no usable stock (or the cycles ran dry).
+                try:
+                    from backend import dc_stats
+                    dc_stats.record_exhausted(self._fast_boot_dc)
+                except Exception as _fb_exc:
+                    logger.info("[DcStats] exhausted record failed (%s) — stats only.", _fb_exc)
+                logger.warning("[PodManager] FAST BOOT: DC %s has no stock for these GPUs after %d cycle(s) — deleting its volume and trying the next data center.",
+                               self._fast_boot_dc, FAST_BOOT_DC_CYCLES)
+                _stale_vol = self._fast_boot_volume
+                self._fast_boot_volume = None
+                self._fast_boot_dc = ""
+                self._fast_boot_filled = False
+                self._session_dc_rejection_recorded = False
+                if _stale_vol:
+                    await self._delete_volume(str(_stale_vol.get("id") or ""))
+                _next_vol = None
+                while _fb_hop_dcs:
+                    _cand = _fb_hop_dcs.pop(0)
+                    if _cand in _fb_hop_tried:
+                        continue
+                    _fb_hop_tried.append(_cand)
+                    _next_vol = await self._create_volume(
+                        f"{FAST_BOOT_VOLUME_PREFIX}{int(time.time())}", FAST_BOOT_VOLUME_GB, _cand)
+                    if _next_vol:
+                        break
+                if _next_vol:
+                    self._fast_boot_volume = _next_vol
+                    self._fast_boot_dc = str(_next_vol.get("dc") or "")
+                    logger.warning("[PodManager] FAST BOOT: hopping to DC %s with a fresh volume — racing its GPUs (%d cycles).",
+                                   self._fast_boot_dc, FAST_BOOT_DC_CYCLES)
+                    continue
+                logger.warning("[PodManager] FAST BOOT: EVERY candidate data center failed — falling back to an EPHEMERAL pod (no volume) via the full ladder. Fast Boot stays ON for the next generation.")
+                _race_enabled = False
+                _pending_options = list(options_full)
+                break
 
         attempt_idx = 0
         while _pending_options and _race_winner is None and not _race_enabled:
@@ -3075,28 +3120,83 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
             logger.warning("[PodManager] FAST BOOT: volume delete error (%s).", exc)
             return False
 
-    def _rank_fast_boot_dcs(self, gpu_candidates: list[dict[str, Any]] | None) -> list[str]:
-        """The DC pick order for this session's network volume.
+    async def _live_dc_availability(self, max_age_s: float = 90.0) -> dict[str, Any]:
+        """Live per-DC GPU stock from the v2 catalog (verified 2026-11-29):
+        GET /v2/catalog/datacenters?include=GPU_AVAILABILITY returns, for every
+        data center, its networkVolumeTypes (non-empty = CAN host a volume) and
+        gpuAvailability [{id, name, availability: NONE|LOW|MEDIUM|HIGH}].
+        Cached briefly so one session's hops share a single snapshot."""
+        now = time.time()
+        if self._live_dc_avail and (now - self._live_dc_avail_ts) < max_age_s:
+            return self._live_dc_avail
+        out: dict[str, Any] = {}
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                resp = await client.get(f"{REST_URL}/catalog/datacenters",
+                                        params={"include": "GPU_AVAILABILITY"},
+                                        headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
+            if resp.status_code >= 400:
+                logger.warning("[PodManager] FAST BOOT: live availability fetch failed (HTTP %d) — falling back to the NV-capable data center list only.", resp.status_code)
+                return self._live_dc_avail or {}
+            data = resp.json()
+            dcs = data.get("dataCenters") if isinstance(data, dict) else data
+            if isinstance(dcs, dict):
+                dcs = dcs.get("dataCenters") or dcs.get("items") or []
+            for dc in dcs if isinstance(dcs, list) else []:
+                if not isinstance(dc, dict):
+                    continue
+                dc_id = str(dc.get("id") or "")
+                if not dc_id:
+                    continue
+                nv_types = [str(x) for x in (dc.get("networkVolumeTypes") or [])]
+                gpus: dict[str, str] = {}
+                for g in dc.get("gpuAvailability") or []:
+                    if not isinstance(g, dict):
+                        continue
+                    lvl = str(g.get("availability") or "").upper()
+                    if lvl and lvl != "NONE":
+                        gpus[str(g.get("id") or "")] = lvl
+                out[dc_id] = {"nv": bool(nv_types), "gpus": gpus}
+            self._live_dc_avail = out
+            self._live_dc_avail_ts = now
+            nv_ok = sum(1 for v in out.values() if v.get("nv"))
+            stocked = sum(1 for v in out.values() if v.get("nv") and v.get("gpus"))
+            logger.info("[PodManager] FAST BOOT: live catalog — %d data center(s), %d network-volume-capable, %d with GPU stock right now.",
+                        len(out), nv_ok, stocked)
+        except Exception as exc:
+            logger.warning("[PodManager] FAST BOOT: live availability fetch error (%s) — falling back to the NV-capable data center list only.", exc)
+        return out
 
-        Ranked by the fast-boot unified DC score (backend/dc_stats.py) minus a
-        relative cost premium: TESTED DCs use their REAL average setup cost
-        (price_hr x boot seconds, setup window only); UNTESTED DCs estimate it
-        as the cheapest fitting GPU's $/hr times the fleet-average setup time,
-        so unknown DCs are explored cheapest-first — exactly like untested GPUs.
-        Near-ties get a tiny random jitter so two similar DCs do not stalemate.
-        DCs on a temporary cooldown are skipped; if every DC is cooling down the
-        full list is still returned (cooldowns only reorder picks, never block).
-        The candidate pool is the REAL NV-capable DC list learned from the API's
-        rejection hint when available, else the verified default list.
+    async def _rank_fast_boot_dcs(self, gpu_candidates: list[dict[str, Any]] | None) -> list[str]:
+        """Rank data centers that can host this session's network volume AND
+        currently have at least one of the session's fitting GPUs IN STOCK.
+
+        Stock comes from the live catalog (gpuAvailability), so a DC with zero
+        stock is skipped instantly instead of being ground for minutes. Ranking
+        is the approved design: the fast-boot unified DC score minus a relative
+        setup-cost premium (tested DCs use their REAL average setup cost, untested
+        ones estimate from the cheapest fitting GPU's $/hr × the fleet-average
+        setup time), with near-tie random jitter. A temporary cooldown skips a DC
+        (reorders picks only, never blocks). Returns [] when live data exists but
+        NO DC has stock — the caller then launches ephemeral without wasting time.
         """
         from backend import dc_stats
+        import random as _rnd
+        live = await self._live_dc_availability()
+        cand_ids = {str(g.get("id") or "") for g in (gpu_candidates or []) if g.get("id")}
         cheapest: float | None = None
         for g in gpu_candidates or []:
             p = float(g.get("secure_price") or g.get("cost_per_hr") or 0.0)
             if p > 0 and (cheapest is None or p < cheapest):
                 cheapest = p
-        import random as _rnd
-        dcs = list(self._nv_available_dcs or DEFAULT_FAST_BOOT_DCS)
+        if live:
+            dcs = [
+                dc for dc, info in live.items()
+                if info.get("nv") and (info.get("gpus") or {})
+                and (not cand_ids or any(g in info["gpus"] for g in cand_ids))
+            ]
+        else:
+            dcs = list(self._nv_available_dcs or DEFAULT_FAST_BOOT_DCS)
         ranked = []
         for dc in dcs:
             left = dc_stats.dc_cooldown_remaining(dc)
@@ -3108,8 +3208,8 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
         if not ranked:
             ranked = [(dc, dc_stats.dc_rank_value(dc, cheapest) - _rnd.random() * 1e-3) for dc in dcs]
         ranked.sort(key=lambda r: r[1], reverse=True)
-        logger.info("[PodManager] FAST BOOT: DC pick order: %s.",
-                    ", ".join(f"{d} (rank {r:.4f})" for d, r in ranked[:6]))
+        logger.info("[PodManager] FAST BOOT: DC candidates with stock now: %s.",
+                    (", ".join(f"{d} (rank {r:.4f})" for d, r in ranked[:8]) or "(none)"))
         return [d for d, _ in ranked]
 
     async def _ensure_fast_boot_volume(self, gpu_candidates: list[dict[str, Any]] | None,
@@ -3119,8 +3219,14 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
         Tries the ranked DCs in order; when the API rejects a DC it parses the
         list of REAL capable DCs and retries among those. Returns the volume
         dict, or None (the launch then falls back to the normal ephemeral path
-        — Fast Boot is an optimization, never a blocker)."""
-        candidates = self._rank_fast_boot_dcs(gpu_candidates)
+        — Fast Boot is an optimization, never a blocker). With live stock data
+        an EMPTY candidate list means no DC currently has these GPUs: return
+        None at once instead of creating a volume that cannot be filled."""
+        candidates = await self._rank_fast_boot_dcs(gpu_candidates)
+        live = self._live_dc_avail
+        if live and not candidates:
+            logger.warning("[PodManager] FAST BOOT: NO data center currently reports stock for these GPUs — launching EPHEMERAL immediately (no volume created, no time wasted).")
+            return None
         tried: set[str] = set()
         for _round in range(2):
             pool = candidates if _round == 0 else [
