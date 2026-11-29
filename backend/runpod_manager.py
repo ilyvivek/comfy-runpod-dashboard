@@ -1425,7 +1425,7 @@ f"PIP_PID=\"\"; if [ ! -f {_cdir}/requirements.txt.installed ]; then "
             "done",
             # DISK GROUND TRUTH (fix 2026-09-22): if the disk is full here, the
             # downloads above silently failed and ComfyUI cannot start.
-            'echo "[bootstrap] Disk space after downloads:"; df -h / 2>/dev/null || true; du -sh /ComfyUI 2>/dev/null || true',
+            f'echo "[bootstrap] Disk space after downloads:"; df -h / 2>/dev/null || true; du -sh {_cdir} 2>/dev/null || true',
             'echo "[bootstrap] TIMING: models downloaded at $(( $(date +%s) - BOOT_T0 )) s"',
             # FACE-SWAP UNZIP (Stage 2, 2026-10-02): the insightface face-DETECTION
             # models ship as buffalo_l.zip (downloaded to models/insightface/).
@@ -1442,8 +1442,13 @@ f"PIP_PID=\"\"; if [ ! -f {_cdir}/requirements.txt.installed ]; then "
             # AWAIT THE BACKGROUNDED PIP INSTALL (see the overlap note above).
             # It ran concurrently with the downloads; ComfyUI cannot start until
             # its Python deps are in place, so this is the last gate.
-            'if [ -n "$PIP_PID" ]; then wait "$PIP_PID" '
-            '|| { echo "[bootstrap] FATAL: pip install of ComfyUI requirements failed"; exit 1; }; fi',
+            # PIP IS NON-FATAL (fix 2026-11-29, seen live): a pip failure/timeout used to
+            # EXIT the whole script here — the pod then died silently with models
+            # downloaded and no ComfyUI, the volume was never marked, and EVERY next
+            # pod re-downloaded everything. Log loudly and continue; ComfyUI gets a
+            # chance to start (the base image already ships torch), and the marker
+            # gate below records exactly what completed.
+            'if [ -n "$PIP_PID" ]; then wait "$PIP_PID" || echo "[bootstrap] WARNING: pip install of ComfyUI requirements FAILED or timed out — launching anyway (some custom nodes may not import)."; fi',
             'echo "[bootstrap] TIMING: ComfyUI deps installed at $(( $(date +%s) - BOOT_T0 )) s"',
             'kill "$COMFY_HB_PID" 2>/dev/null || true',
             # WAIT FOR THE BACKGROUNDED CUSTOM-NODE INSTALLS (overlap fix
@@ -1452,7 +1457,10 @@ f"PIP_PID=\"\"; if [ ! -f {_cdir}/requirements.txt.installed ]; then "
             # serial time no longer sits between "models downloaded" and
             # "Launching ComfyUI". Failures stay non-fatal (matches the
             # per-node WARNING behaviour of the old sequential loop).
-            'for _np in "${NODE_PIDS[@]:-}"; do wait "$_np" 2>/dev/null || echo "[bootstrap] WARNING: a custom-node install failed (see above)"; done',
+            'NODE_FAIL=0',
+            'for _np in "${NODE_PIDS[@]:-}"; do wait "$_np" 2>/dev/null || NODE_FAIL=$((NODE_FAIL+1)); done',
+            'if [ "$NODE_FAIL" != "0" ]; then echo "[bootstrap] WARNING: $NODE_FAIL custom-node install(s) failed (see above)."; fi',
+            'if [ "${FAST_BOOT:-0}" = "1" ] && [ "$NODE_FAIL" = "0" ]; then touch /workspace/ComfyUI/custom_nodes.installed 2>/dev/null || true; fi',
             'echo "[bootstrap] TIMING: custom nodes installed at $(( $(date +%s) - BOOT_T0 )) s"',
         ]
         # BAKED-MODEL VERIFICATION (2026-08-27, tiered GHCR design): models that
@@ -1537,12 +1545,11 @@ f"PIP_PID=\"\"; if [ ! -f {_cdir}/requirements.txt.installed ]; then "
         # SPLICE THE NODE BLOCK right after the pip background start (the ComfyUI
         # source exists by then) so the clones + installs overlap the downloads.
         if fast_boot:
-            # FAST-BOOT SKIP (2026-11-29, seen live): a READY volume already has
-            # every custom node cloned and its deps installed. Re-cloning and
-            # re-pip-ing them on every pod was THE reason skip-setup pods sat for
-            # minutes at "Waiting for ComfyUI". Skip the whole node block.
+            # FAST-BOOT NODE GATE (2026-11-29): skip the clone+pip block only when
+            # the node marker exists (all node installs succeeded once). A failed
+            # node install leaves the marker absent, so a later pod retries.
             node_bg_lines = [
-                'if [ "${FAST_BOOT:-0}" != "1" ] || [ ! -f "$FAST_BOOT_MARKER" ]; then',
+                'if [ ! -f /workspace/ComfyUI/custom_nodes.installed ]; then',
                 *node_bg_lines,
                 "fi",
             ]
@@ -1579,14 +1586,16 @@ f"PIP_PID=\"\"; if [ ! -f {_cdir}/requirements.txt.installed ]; then "
             # ONCE, then writes the ready marker. Every later pod sees the
             # marker, symlinks /ComfyUI to the volume, and skips setup+downloads.
             'if [ "${FAST_BOOT:-0}" = "1" ] && [ ! -f "$FAST_BOOT_MARKER" ]; then',
-            # FILL STRAIGHT INTO THE VOLUME (user decision 2026-11-29): the setup
-            # above already wrote ComfyUI + models + deps to /workspace/ComfyUI,
-            # so there is NOTHING to copy — verify and mark the volume ready.
-            '  if [ -f /workspace/ComfyUI/main.py ] && [ -f /workspace/ComfyUI/requirements.txt.installed ]; then',
+            # MARKER = CODE + MODELS PRESENT (fix 2026-11-29): the marker used to
+            # depend on a multi-minute pip run that could fail FATALLY, so the
+            # volume was never marked and EVERY next pod re-downloaded 21 GB.
+            # Dependencies are tracked separately (requirements.txt.installed /
+            # custom_nodes.installed): a later pod re-runs ONLY the missing piece.
+            '  if [ -f /workspace/ComfyUI/main.py ] && [ -d /workspace/ComfyUI/models/checkpoints ]; then',
             '    touch "$FAST_BOOT_MARKER"',
-            '    echo "[bootstrap] FAST BOOT FILL complete — the volume holds ComfyUI + models + deps (built directly, no copy)."',
+            '    echo "[bootstrap] FAST BOOT FILL complete — models + code are on the volume (deps: $([ -f /workspace/ComfyUI/requirements.txt.installed ] && echo installed || echo MISSING), nodes: $([ -f /workspace/ComfyUI/custom_nodes.installed ] && echo installed || echo MISSING))."',
             '  else',
-            '    echo "[bootstrap] WARNING: FAST BOOT FILL incomplete — volume NOT marked ready; the next pod redoes setup."',
+            '    echo "[bootstrap] WARNING: FAST BOOT FILL incomplete — models/code missing on the volume; the next pod redoes setup."',
             "  fi",
             "fi",
             f"cd {_cdir} && mkdir -p /tmp/comfy-output && python main.py --listen 0.0.0.0 --port {COMFYUI_PORT} --disable-smart-memory --output-directory /tmp/comfy-output 2>&1 | tee /tmp/comfyui.log",
@@ -3128,8 +3137,9 @@ f"PIP_PID=\"\"; if [ ! -f {_cdir}/requirements.txt.installed ]; then "
             if not vid:
                 logger.warning("[PodManager] FAST BOOT: volume create returned no id (%s).", _redact(str(vol)[:200]))
                 return None
-            logger.info("[PodManager] FAST BOOT: network volume %s created in %s (%d GB).", vid, dc, size_gb)
-            return {"id": vid, "dc": dc, "size": size_gb}
+            vtype = str((entry or vol).get("type") or "?") if isinstance(entry or vol, dict) else "?"
+            logger.info("[PodManager] FAST BOOT: network volume %s created in %s (%d GB, %s storage).", vid, dc, size_gb, vtype)
+            return {"id": vid, "dc": dc, "size": size_gb, "type": vtype}
         except Exception as exc:
             logger.warning("[PodManager] FAST BOOT: volume create error (%s).", exc)
             return None
@@ -4130,6 +4140,7 @@ f"PIP_PID=\"\"; if [ ! -f {_cdir}/requirements.txt.installed ]; then "
         if self._is_training_pod:
             _fail_threshold_s = max(float(_fail_threshold_s), 300.0)
         _failure_recorded = False
+        _fill_log_last = 0.0  # throttle: the fill "still setting up" line once per 60 s
         while time.time() < deadline:
             # Watchdog: cross the threshold while still booting -> ONE failure.
             # CLOCK (user request 2026-09-24): use the SAME clock the top
@@ -4149,7 +4160,13 @@ f"PIP_PID=\"\"; if [ ! -f {_cdir}/requirements.txt.installed ]; then "
                 # dead fill still records never-ready below.
                 _fb_is_fill = bool(self._fast_boot_volume) and not self._fast_boot_filled
                 if _fb_is_fill:
-                    logger.info("[PodManager] FAST BOOT FILL: still setting up at the %.0f s mark — EXPECTED for the fill pod; NOT counted as a boot failure (success records when ComfyUI is ready).", _elapsed)
+                    # THROTTLED (fix 2026-11-29, user report "repeatedly firing the
+                    # boot-failure notification"): this is an INFO line, not a
+                    # failure record — but it fired every poll and looked like a
+                    # repeated error. Once a minute is enough.
+                    if _fill_log_last == 0.0 or (_elapsed - _fill_log_last) >= 60.0:
+                        _fill_log_last = _elapsed
+                        logger.info("[PodManager] FAST BOOT FILL: still setting up at the %.0f s mark — EXPECTED for the fill pod; NOT counted as a boot failure (success records when ComfyUI is ready).", _elapsed)
                 else:
                     _failure_recorded = True
                     logger.warning(

@@ -265,7 +265,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # them (the two costs used to be serial and pushed a healthy boot past
         # the 5-minute budget).
         ("pip install overlapped with downloads (2026-09-22)", "ComfyUI deps install STARTED in the background", "string"),
-        ("pip install awaited before ComfyUI (2026-09-22)", "pip install of ComfyUI requirements failed", "string"),
+        ("pip install awaited before ComfyUI, non-fatal since 2026-11-29", "pip install of ComfyUI requirements FAILED or timed out", "string"),
         # 2026-09-24 (user request): GPU blacklist + stats hooks.
         ("deploy ladder blacklist filter (2026-09-24)", "user-blacklisted GPU+cloud pairs, never attempted", "string"),
         # 2026-09-27 (user mandate): the ladder is ordered by the measured GPU

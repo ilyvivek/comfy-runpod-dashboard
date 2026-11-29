@@ -259,19 +259,43 @@ class _PodArchive:
                                     headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
             if resp.status_code == 200:
                 payload = resp.json()
-                if isinstance(payload, dict):
-                    lines = payload.get("logs") or payload.get("data") or payload.get("lines") or []
-                    text = "\n".join(str(x) for x in lines) if isinstance(lines, list) else str(lines)
-                elif isinstance(payload, list):
-                    text = "\n".join(str(x) for x in payload)
-                else:
-                    text = str(payload)
+
+                def _extract(obj: Any) -> str:
+                    if isinstance(obj, str):
+                        return obj
+                    if isinstance(obj, list):
+                        parts = []
+                        for item in obj:
+                            if isinstance(item, dict):
+                                parts.append(str(item.get("line") or item.get("message") or item.get("text") or item))
+                            else:
+                                parts.append(str(item))
+                        return "\n".join(parts)
+                    if isinstance(obj, dict):
+                        for key in ("logs", "data", "lines", "items", "entries"):
+                            if key in obj and obj[key] not in (None, "", [], {}):
+                                got = _extract(obj[key])
+                                if got:
+                                    return got
+                        return ""
+                    return str(obj)
+
+                text = _extract(payload)
                 if text.strip():
                     self._write_diff("container", _redact(text))
+                elif not getattr(self, "_container_warned", False):
+                    self._container_warned = True
+                    logger.warning("[PodLogsArchive] Container log for pod %s returned HTTP 200 but no usable text — the archive will rely on the in-pod reporter.", self.pod_id)
             else:
                 self._written_hashes["container"] = f"http_{resp.status_code}"
+                if not getattr(self, "_container_warned", False):
+                    self._container_warned = True
+                    logger.warning("[PodLogsArchive] Container log fetch for pod %s failed (HTTP %d) — the archive will rely on the in-pod reporter.", self.pod_id, resp.status_code)
         except Exception as exc:
             self._written_hashes["container"] = f"err_{exc.__class__.__name__}"
+            if not getattr(self, "_container_warned", False):
+                self._container_warned = True
+                logger.warning("[PodLogsArchive] Container log fetch for pod %s errored (%s) — the archive will rely on the in-pod reporter.", self.pod_id, exc)
 
     def _write_diff(self, source_name: str, text: str) -> None:
         """Append only the new tail of the source to the local file.
