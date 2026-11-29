@@ -3967,6 +3967,16 @@ body.resizing .topbar { transition: none; }
     color: var(--text-2);
 }
 .agent-activity-transient .agent-activity-label { font-weight: 500; }
+.agent-activity-transient-done {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    font-size: 12px;
+    color: var(--text-2);
+    opacity: 0.8;
+    border-left: 2px solid var(--accent-dim);
+}
 @keyframes spin { to { transform: rotate(360deg); } }
 /* Shared open animation for every collapsible block (Thinking / Fetched /
    plan steps / agent actions) — user request 2026-09-28. */

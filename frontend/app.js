@@ -1819,6 +1819,21 @@ function createTransientActivity(fenceType) {
     return el;
 }
 
+/* PERSISTENCE RULE (user decision 2026-11-29): nothing that ever renders in the
+   chat box is removed. A stray working-card (plan / actions / re-read) becomes a
+   static, non-spinning note instead of being deleted — the real card renders
+   alongside it. */
+function finalizeTransientNote(el) {
+    if (!el || el._finalized) return;
+    el._finalized = true;
+    el.classList.remove("streaming");
+    el.classList.add("agent-activity-transient-done");
+    const sp = el.querySelector(".agent-activity-spinner");
+    if (sp) sp.remove();
+    const lb = el.querySelector(".agent-activity-label");
+    if (lb) lb.textContent = (lb.textContent || "").replace(/…$/, "");
+}
+
 /* ===== DESIGN OUTPUT BLOCKS (user decision 2026-11-29) =====
    Two render-only fenced blocks:
    - ```concepts — the six-per-image concept pass plus the winner's ONE 'why'
@@ -13084,12 +13099,25 @@ const summary = document.createElement("summary");
                         statusEl.textContent = "Fetched app data — continuing…";
                         followScroll();
 } else if (evt.type === "plan_restarted") {
-                        // PLAN-REFRESH EARLY ABORT (user report 2026-11-28, "Pod
-                        // status force timing"): the backend dropped this request
-                        // because the model started a plan before reading the
-                        // live pod/queue state; wipe the partial reply segments
-                        // so the re-issued stream renders cleanly.
-                        for (const seg of streamSegs) { if (seg && seg.el) seg.el.remove(); }
+                        // PERSIST (user decision 2026-11-29): the backend dropped
+                        // this request so the model re-reads live pod/queue state —
+                        // but everything already streamed STAYS. Completed
+                        // concepts/design fences render now; fetch cards stay;
+                        // stray working-cards become static notes. The re-issued
+                        // stream then continues in the same message with a fresh
+                        // segment list.
+                        for (const s of streamSegs) {
+                            if (s.type !== "fence") continue;
+                            if (s.fenceType === "context-fetch") continue;
+                            if (s.fenceType === "concepts" || s.fenceType === "design") {
+                                const rendered = s.fenceType === "concepts"
+                                    ? renderConceptsBlock(s.content || "")
+                                    : renderDesignCards(s.content || "");
+                                s.el.replaceWith(rendered);
+                                continue;
+                            }
+                            finalizeTransientNote(s.el);
+                        }
                         streamSegs.length = 0;
                         replyText = "";
                         if (statusEl) statusEl.textContent = evt.message || "Re-reading the live app state — continuing…";
@@ -13159,7 +13187,10 @@ const summary = document.createElement("summary");
                     s.el.replaceWith(rendered);
                     continue;
                 }
-                s.el.remove();
+                // PERSIST (user decision 2026-11-29): a working-card becomes a
+                // static note — never removed — even when the real plan / action
+                // cards render below it.
+                finalizeTransientNote(s.el);
             }
             const hasProse = streamSegs.some((s) => s.type === "prose" && s.el.textContent.trim());
             const hasFetchCard = streamSegs.some((s) => s.type === "fence" && s.fenceType === "context-fetch");
@@ -13703,6 +13734,43 @@ const summary = document.createElement("summary");
                 e.target.checked = !on;
             }
         });
+    }
+    // FAST BOOT MODE (user-approved design 2026-11-29): toggle + boot-cache idle
+    // timeout. Default ON; persisted server-side (app_settings.json).
+    const fastbootChk = $("assistant-fastboot");
+    const fastbootTimeout = $("assistant-fastboot-timeout");
+    if (fastbootChk) {
+        api("/api/assistant/fast-boot").then((r) => {
+            if (r) {
+                fastbootChk.checked = !!r.enabled;
+                if (fastbootTimeout && typeof r.timeout_min === "number") {
+                    fastbootTimeout.value = r.timeout_min;
+                }
+            }
+        }).catch(() => { /* keep the server default */ });
+        fastbootChk.addEventListener("change", async (e) => {
+            const on = !!e.target.checked;
+            try {
+                const t = fastbootTimeout ? Number(fastbootTimeout.value) || 60 : 60;
+                await api("/api/assistant/fast-boot", { method: "POST", body: JSON.stringify({ enabled: on, timeout_min: t }) });
+                log(`[Dashboard] Fast Boot Mode ${on ? "ON" : "OFF"}.`, "ok");
+                toast(`Fast Boot ${on ? "enabled" : "disabled"}.`, "success");
+            } catch (err) {
+                log(`[Dashboard] Could not set Fast Boot: ${err?.message || err}`, "err");
+                e.target.checked = !on;
+            }
+        });
+        if (fastbootTimeout) {
+            fastbootTimeout.addEventListener("change", async () => {
+                const t = Number(fastbootTimeout.value) || 60;
+                try {
+                    await api("/api/assistant/fast-boot", { method: "POST", body: JSON.stringify({ enabled: fastbootChk.checked, timeout_min: t }) });
+                    log(`[Dashboard] Fast Boot cache idle timeout set to ${t} min.`, "ok");
+                } catch (err) {
+                    log(`[Dashboard] Could not set the Fast Boot timeout: ${err?.message || err}`, "err");
+                }
+            });
+        }
     }
                 renderEndpointOptions(active, selection, null);
                 return;

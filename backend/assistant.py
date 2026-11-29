@@ -6429,6 +6429,16 @@ async def chat(
         "model": _active_model,
         "messages": messages,
         "temperature": CREATIVE_TEMPERATURE,
+        # GENEROUS OUTPUT BUDGET (fix 2026-11-29, seen live: "The model hit its
+        # output limit while reasoning and produced no actionable output"): the
+        # active model is a REASONING model that spends the budget on thinking
+        # BEFORE writing anything, and with no explicit max_tokens OpenRouter's
+        # small default drained entirely into reasoning — an empty reply. A
+        # generous budget fits the reasoning PLUS a full generation reply (the
+        # concepts cards + design cards + the plan can run long); unused budget
+        # costs nothing, and a provider rejection would surface loudly, not
+        # silently truncate.
+        "max_tokens": 32768,
         "usage": {"include": True},
         **_reasoning_effort_payload(),
     }
@@ -6827,6 +6837,14 @@ async def chat_stream(
         "stream_options": {"include_usage": True},
         "usage": {"include": True},
         "temperature": CREATIVE_TEMPERATURE,
+        # GENEROUS OUTPUT BUDGET (fix 2026-11-29, seen live: "The model hit its
+        # output limit while reasoning"): a REASONING model spends max_tokens on
+        # thinking before writing, and with no explicit max_tokens OpenRouter's
+        # small default drained entirely into reasoning — an empty reply. This
+        # budgets the reasoning PLUS a full generation reply (concepts cards +
+        # design cards + a long plan); unused budget costs nothing, and a
+        # provider rejection would surface loudly, never silently truncate.
+        "max_tokens": 32768,
         **_reasoning_effort_payload(),
     }
     if _provider_obj:
