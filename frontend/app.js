@@ -1643,7 +1643,7 @@ function renderMarkdown(text) {
    "agent activity" cards (Roo-Code style). The plan / action cards still render
    from the parsed `done` event exactly as before.
    ========================================================================== */
-const _FENCE_OPEN_RE = /```(context-fetch|app-plan|app-actions|web-tool)\b/g;
+const _FENCE_OPEN_RE = /```(context-fetch|app-plan|app-actions|web-tool|concepts|design)\b/g;
 
 /* Split raw streamed text into ordered segments. A segment is either
    {type:"prose", text} or {type:"fence", fenceType, content, closed}. An
@@ -1716,6 +1716,21 @@ function extractConceptNames(text) {
         nm = nm.replace(/^["\u201C'']+|["\u201D'']+$/g, "").replace(/[\s.,;:]+$/, "").trim();
         if (nm) names.push(nm.slice(0, 60));
     }
+    // DESIGN-CARD NAMES (user decision 2026-11-29): the concept name now lives in
+    // each ```design block's "selected" field, so plan-card titles keep the names
+    // even when the old prose "Selected concept:" line is gone.
+    try {
+        for (const seg of splitByFences(text)) {
+            if (seg.type !== "fence" || seg.fenceType !== "design") continue;
+            const obj = JSON.parse(seg.content);
+            const imgs = obj && Array.isArray(obj.images) ? obj.images : [];
+            for (const im of imgs) {
+                if (im && typeof im.selected === "string" && im.selected.trim()) {
+                    names.push(im.selected.slice(0, 60));
+                }
+            }
+        }
+    } catch { /* malformed design block — names come from prose only */ }
     return names;
 }
 
@@ -1724,6 +1739,7 @@ const AGENT_ICON_SEARCH = '<svg viewBox="0 0 24 24" width="14" height="14" fill=
 const AGENT_ICON_PLAN = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"></path><circle cx="4.5" cy="6" r="1.2"></circle><circle cx="4.5" cy="12" r="1.2"></circle><circle cx="4.5" cy="18" r="1.2"></circle></svg>';
 const AGENT_ICON_EDIT = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>';
 const AGENT_ICON_WEB = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"></path></svg>';
+const AGENT_ICON_CARDS = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"></rect><rect x="14" y="3" width="7" height="5" rx="1"></rect><rect x="14" y="12" width="7" height="9" rx="1"></rect><rect x="3" y="16" width="7" height="5" rx="1"></rect></svg>';
 
 /* Minimal, modern brain icon (replaces the 🧠 emoji) for the Thinking toggle. */
 const BRAIN_ICON_SVG = '<svg class="thinking-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"></path><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"></path><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"></path></svg>';
@@ -1790,14 +1806,157 @@ function createTransientActivity(fenceType) {
     el.className = "agent-activity agent-activity-transient streaming";
     const icon = fenceType === "app-plan" ? AGENT_ICON_PLAN
         : fenceType === "app-actions" ? AGENT_ICON_EDIT
+        : fenceType === "concepts" || fenceType === "design" ? AGENT_ICON_CARDS
         : AGENT_ICON_WEB;
     const label = fenceType === "app-plan" ? "Preparing a plan…"
         : fenceType === "app-actions" ? "Preparing edits…"
+        : fenceType === "concepts" ? "Writing the concept pass…"
+        : fenceType === "design" ? "Finalizing the image designs…"
         : "Looking something up…";
     el.innerHTML = `<span class="agent-activity-icon">${icon}</span>`
         + `<span class="agent-activity-label">${label}</span>`
         + `<span class="agent-activity-spinner"></span>`;
     return el;
+}
+
+/* ===== DESIGN OUTPUT BLOCKS (user decision 2026-11-29) =====
+   Two render-only fenced blocks:
+   - ```concepts — the six-per-image concept pass plus the winner's ONE 'why'
+     line, emitted right after the creative-input round (before the taste). It
+     renders as a COLLAPSED design-process accordion; five or fewer concepts for
+     an image draws an app warning (a sixth or more is fine).
+   - ```design — the finalized per-image cards (number, subjects, selected,
+     seasonings, description), emitted after the image is fully finalized.
+   Both are view-only: the ```app-plan block remains the machine-authoritative
+   artifact. A malformed block degrades to a raw-text details card — never a
+   hidden block. */
+function _designJson(content) {
+    try { return JSON.parse(content); } catch { return null; }
+}
+
+function renderConceptsBlock(content) {
+    const details = document.createElement("details");
+    details.className = "agent-activity agent-activity-concepts";
+    details.open = false;  // COLLAPSED on appearance — process detail, opened on request
+    const obj = _designJson(content);
+    const imgs = obj && Array.isArray(obj.images) ? obj.images : null;
+    const summary = document.createElement("summary");
+    if (!imgs) {
+        summary.innerHTML = `<span class="agent-activity-icon">${AGENT_ICON_CARDS}</span>`
+            + `<span class="agent-activity-label">Concept pass (unreadable — raw below)</span>`;
+        details.appendChild(summary);
+        const raw = document.createElement("pre");
+        raw.className = "agent-activity-raw";
+        raw.textContent = content;
+        details.appendChild(raw);
+        return details;
+    }
+    const total = imgs.length;
+    const short = imgs.filter((im) => Array.isArray(im.concepts) && im.concepts.length <= 5).length;
+    summary.innerHTML = `<span class="agent-activity-icon">${AGENT_ICON_CARDS}</span>`
+        + `<span class="agent-activity-label">Concept pass · ${total} image${total === 1 ? "" : "s"}</span>`
+        + (short ? `<span class="agent-activity-warn">${short} ${short === 1 ? "image has" : "images have"} ≤5 concepts</span>` : "");
+    details.appendChild(summary);
+    const body = document.createElement("div");
+    body.className = "agent-activity-body";
+    for (const im of imgs) {
+        const entry = document.createElement("div");
+        entry.className = "concept-entry";
+        const head = document.createElement("div");
+        head.className = "concept-entry-head";
+        head.textContent = `Image ${im.number != null ? im.number : "?"}`;
+        entry.appendChild(head);
+        const concepts = Array.isArray(im.concepts) ? im.concepts : [];
+        if (concepts.length === 0) {
+            const li = document.createElement("div");
+            li.className = "concept-entry-missing";
+            li.textContent = "(no concepts recorded)";
+            entry.appendChild(li);
+        } else {
+            const list = document.createElement("ol");
+            list.className = "concept-entry-list";
+            for (const c of concepts) {
+                const li = document.createElement("li");
+                li.textContent = String(c);
+                list.appendChild(li);
+            }
+            entry.appendChild(list);
+        }
+        if (Array.isArray(im.concepts) && im.concepts.length <= 5) {
+            const w = document.createElement("div");
+            w.className = "agent-activity-warn";
+            w.textContent = `6 concepts required — found ${im.concepts.length}`;
+            entry.appendChild(w);
+        }
+        if (im.why && String(im.why).trim()) {
+            const why = document.createElement("div");
+            why.className = "concept-entry-why";
+            why.textContent = `Why: ${im.why}`;
+            entry.appendChild(why);
+        }
+        body.appendChild(entry);
+    }
+    details.appendChild(body);
+    return details;
+}
+
+function renderDesignCards(content) {
+    const outer = document.createElement("div");
+    outer.className = "design-cards";
+    const obj = _designJson(content);
+    const imgs = obj && Array.isArray(obj.images) ? obj.images : null;
+    if (!imgs) {
+        const details = document.createElement("details");
+        details.className = "agent-activity agent-activity-design";
+        const summary = document.createElement("summary");
+        summary.innerHTML = `<span class="agent-activity-icon">${AGENT_ICON_CARDS}</span>`
+            + `<span class="agent-activity-label">Image designs (unreadable — raw below)</span>`;
+        details.appendChild(summary);
+        const raw = document.createElement("pre");
+        raw.className = "agent-activity-raw";
+        raw.textContent = content;
+        details.appendChild(raw);
+        outer.appendChild(details);
+        return outer;
+    }
+    for (const im of imgs) {
+        const card = document.createElement("div");
+        card.className = "design-card";
+        const title = document.createElement("div");
+        title.className = "design-card-title";
+        title.textContent = `Image ${im.number != null ? im.number : "?"}`;
+        if (im.selected && String(im.selected).trim()) {
+            const nm = document.createElement("span");
+            nm.className = "design-card-name";
+            nm.textContent = im.selected;
+            title.appendChild(nm);
+        }
+        card.appendChild(title);
+        const grid = document.createElement("div");
+        grid.className = "design-card-grid";
+        const field = (label, value) => {
+            if (value == null || String(value).trim() === "") return;
+            const row = document.createElement("div");
+            row.className = "design-card-row";
+            const lab = document.createElement("span");
+            lab.className = "design-card-label";
+            lab.textContent = label;
+            row.appendChild(lab);
+            const val = document.createElement("span");
+            val.className = "design-card-value";
+            val.textContent = String(value);
+            row.appendChild(val);
+            grid.appendChild(row);
+        };
+        field("Subjects", im.subjects);
+        field("Role", im.role);
+        field("Variable", im.variable);
+        field("Seasonings", im.seasonings);
+        field("Description", im.description);
+        card.appendChild(grid);
+        outer.appendChild(card);
+    }
+    return outer;
 }
 
 async function api(path, options = {}) {
@@ -12690,7 +12849,10 @@ const summary = document.createElement("summary");
                 const wantType = seg.type;
                 const wantFence = seg.type === "fence" ? seg.fenceType : null;
                 const cur = streamSegs[i];
-                if (cur && cur.type === wantType && cur.fenceType === wantFence) continue;
+                if (cur && cur.type === wantType && cur.fenceType === wantFence) {
+                    cur.content = seg.content || "";
+                    continue;
+                }
                 let el;
                 if (seg.type === "prose") {
                     el = document.createElement("div");
@@ -12707,7 +12869,7 @@ const summary = document.createElement("summary");
                 if (nextEl) box.insertBefore(el, nextEl);
                 else box.appendChild(el);
                 if (cur && cur.el) cur.el.remove();
-                streamSegs[i] = { type: wantType, el, fenceType: wantFence };
+                streamSegs[i] = { type: wantType, el, fenceType: wantFence, content: seg.content || "" };
             }
             // Drop any extra trailing segments (defensive — should not happen).
             while (streamSegs.length > segs.length) {
@@ -12984,8 +13146,20 @@ const summary = document.createElement("summary");
             // "working…" lines (the real plan / action cards render below) and
             // guarantee the reply is never empty. The fetch activity cards stay
             // (they are the persistent record of what the agent fetched).
+            // Refresh segments with the FINAL complete reply so the fenced
+            // design blocks carry their full JSON before they are rendered.
+            renderStream(replyText || "");
             for (const s of streamSegs) {
-                if (s.type === "fence" && s.fenceType !== "context-fetch") s.el.remove();
+                if (s.type !== "fence") continue;
+                if (s.fenceType === "context-fetch") continue;   // persistent record
+                if (s.fenceType === "concepts" || s.fenceType === "design") {
+                    const rendered = s.fenceType === "concepts"
+                        ? renderConceptsBlock(s.content || "")
+                        : renderDesignCards(s.content || "");
+                    s.el.replaceWith(rendered);
+                    continue;
+                }
+                s.el.remove();
             }
             const hasProse = streamSegs.some((s) => s.type === "prose" && s.el.textContent.trim());
             const hasFetchCard = streamSegs.some((s) => s.type === "fence" && s.fenceType === "context-fetch");

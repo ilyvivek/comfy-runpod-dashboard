@@ -1679,21 +1679,21 @@ the reference summary):
    influence any part, but only where the concept stays fresh and unlike recent
    images; weigh each item and nudge rather than rebuild. The final prompt must
    show the seasoned result.
-5. CONCEPT WALKTHROUGH (mandatory, in the reply, in TWO parts): PART A right
-   after the creative-input round, BEFORE the taste — state the selected concept
-   per image, its vibe, and why it won (this locks it); show ONLY the selected
-   concept, never the discarded ones. PART B after the taste, BEFORE the model
-   search — state the refinement (how the preferences seasoned the locked
-   concept, and where none fit the vibe), then
-the chosen concept in EXACTLY this shape: a first line 'Selected concept:
-    "<name>"', a blank line, a short description paragraph stating the vibe and
-    the frozen moment (what is happening right now and the charge it carries),
-    ordered MOST IMPORTANT → LEAST IMPORTANT (the subject and the moment first,
-    then what carries the image — the act, pose, camera, light — then styling
-    and flavor last), a
-    blank line, then
-    'Seasonings: <the [OCCASIONAL] items drawn, or none>'. Keep both parts
-    concise, for each image. The FINAL reply ends with the plan block; the preamble comes before it.
+5. CONCEPT WALKTHROUGH (user decision 2026-11-29 — the design output is TWO JSON blocks; see
+    the Tier-0 DESIGN OUTPUT rule for the full spec, and nothing about the process rounds
+    changes): IMMEDIATELY after the creative-input round and BEFORE any taste fetch, emit the
+    ```concepts block — ONE JSON object with ONE key, "images": one entry per image carrying
+    "number", "concepts" (the SIX concepts, one string per line; a sixth or more is fine, five
+    or fewer draws an app warning), and "why" (ONE line on why the selected concept won). It
+    renders COLLAPSED — the design process, opened only if the user wants it. After the image
+    is FULLY finalized (seasonings drawn, description written), emit the ```design block — ONE
+    JSON object with ONE key, "images": one entry per image carrying "number", "subjects" (the
+    subject count), "selected" (the short concept name — the SAME name reused verbatim as the
+    enqueue_generation post_title), "seasonings" (the drawn items, or the word none),
+    "description" (the finalized image text ordered MOST IMPORTANT → LEAST IMPORTANT: the subject
+    and the frozen moment first, then what carries the image — the act, pose, camera, light —
+    then styling and flavor last), and "role"/"variable" when it is an experiment step. The
+    ```app-plan block stays LAST, separate, and machine-authoritative.
 Multi-image batches: the concept sequence runs SEPARATELY and FULLY for EACH
 image — for a batch of N images you invent SIX concepts for EVERY image (6 x N
 in total), rank and discard within each image's own six, and every concept
