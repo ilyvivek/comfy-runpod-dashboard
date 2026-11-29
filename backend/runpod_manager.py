@@ -1037,6 +1037,13 @@ class RunPodManager:
         lines: list[str] = [
             "#!/bin/bash",
             "set -euo pipefail",
+            # FAST-BOOT VARS DEFINED FIRST (fix 2026-11-29, seen live): the pod
+            # script died at the access block because FAST_BOOT was used before it
+            # was defined and `set -u` aborted the whole setup — the pod never
+            # downloaded anything and sat at "Waiting for ComfyUI". Define them
+            # here, ONCE, before ANY use.
+            'FAST_BOOT="${FAST_BOOT:-0}"',
+            "FAST_BOOT_MARKER=/workspace/.comfy-ready",
             # FULL LOG CAPTURE (user mandate 2026-08-26): EVERY process's
             # output — apt, pip, git, the download watcher, ComfyUI itself —
             # is teed to /tmp/bootstrap.log and served by the status reporter
@@ -1106,10 +1113,15 @@ class RunPodManager:
             "  echo '[gpu] nvidia-smi not found - GPU logging disabled' > /tmp/gpu.log;",
             "fi",
             "",
-            "# aria2c for multi-connection downloads",
-            # curl is used for the ComfyUI source tarball (fix 2026-09-22) —
-            # install it alongside aria2/git so the fast path is always available.
-            "apt-get update -qq && apt-get install -y -qq aria2 git curl >/dev/null 2>&1 || true",
+            "# aria2c for multi-connection downloads.",
+            # curl is used for the ComfyUI source tarball (fix 2026-09-22).
+            # FAST-BOOT: a READY volume needs NO tools (no downloads, no clones),
+            # so the apt phase is skipped entirely on skip-setup pods.
+            'if [ "$FAST_BOOT" = "1" ] && [ -f "$FAST_BOOT_MARKER" ]; then',
+            '  echo "[bootstrap] FAST BOOT: volume ready — skipping apt (no download tools needed)"',
+            "else",
+            "  apt-get update -qq && apt-get install -y -qq aria2 git curl >/dev/null 2>&1 || true",
+            "fi",
             # TIMING DIAGNOSTIC (2026-09-23): the apt install runs BEFORE the
             # tarball, but no TIMING line covered it — a slow apt phase was
             # invisible and got billed to the "tarball" time. Log it separately
