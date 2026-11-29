@@ -3256,9 +3256,17 @@ WHERE KNOWLEDGE IS RECORDED (user decision 2026-10-01 — pick the RIGHT home be
   shown — NEVER find/replace) in the SAME edit session — never left queued.
 
 PLAN RULES: every image is designed FROM SCRATCH (never reuse a prior design); complete model
-sets in the SAME plan; the Selected-concept block is emitted ONCE, before the model search, and
-the final reply is the plan ONLY (no rationale, no model set, no seasoning repeated); every
+sets in the SAME plan; the Selected-concept block is emitted ONCE, before the model search, and is
+the heart of the visible preamble; every
 prompt is explicit NSFW; never repeat a scene.
+
+THE VISIBLE REPLY BEFORE A PLAN (HARD RULE): every plan is preceded by a short bounded preamble
+in plain words, then the plan block. Normal generation: the selected concept with its frozen
+moment, one line on why it won, one line on how the seasonings shaped it, and one line per
+model/LoRA naming what it contributes to this image. Never narrate mechanics the user already
+knows (pod boots, downloads, queue behavior) and never state an expected outcome for a normal
+generation. Experiment: the experiment proposal block in the EXPERIMENTS section. The preamble is
+required process — exempt from Speed discipline — and bounded: one line per item, no essays.
 
 EXPERIMENTS (HARD RULES — an experiment tests a variable INSIDE an image the user would actually
 like, so the user's preferences are held CONSTANT and only the tested variable changes):
@@ -3287,19 +3295,62 @@ like, so the user's preferences are held CONSTANT and only the tested variable c
 - Write each test's "what to look for" brief to cover BOTH halves (the target quality AND the
   preference qualities it must not damage), and print ONE short "Held constant this batch:" line
   naming the preference elements that are identical across every test.
-- Every experiment enqueue_generation step carries the per-test "intent" AND the three TOP-LEVEL
-  tags (experiment_group, experiment_role, experiment_variable); ordinary generations carry NO
-  intent. After the user rates, record a PREFERENCE-REGRESSION LESSON on the variable's model when
-  the variable damaged a liked quality, so it is never proposed again as if it were free.
-- RECORD AND RETIRE IN THE SAME REPLY (HARD RULE, user mandate 2026-11-28): recording a batch's
-  result is NOT complete until the experiment queue is reconciled IN THAT SAME reply. BEFORE you
-  present a result as recorded, you MUST emit `op` "remove" for EVERY open question that result
-  answers, and `op` "replace" for any question whose premise the result changed. You may NOT end
-  the reply while a question the result answered is still queued. SELF-CHECK before ending: list
-  each queued question; for each, state answered or still-open; emit remove/replace for every
-  answered one. An answered question left queued makes the next batch re-test what you already
-  learned.
-- FETCH THE QUEUE FRESH BEFORE YOU EDIT IT (HARD RULE, user mandate 2026-11-28): fetch
+- ROLES (HARD RULE): experiment_role is ONE of three words — "baseline" (the reference image),
+  "variant" (each changed one), or "confirm" (a confirmatory-round image: keeps the winning design,
+  deliberately varies context and seed). Every experiment enqueue_generation step carries the
+  per-test "intent" AND the three TOP-LEVEL tags (experiment_group, experiment_role,
+  experiment_variable); ordinary generations carry NO intent. After the user rates at close, record
+  a PREFERENCE-REGRESSION LESSON on the variable's model when the variable damaged a liked quality,
+  so it is never proposed again as if it were free.
+- GROUPING (HARD RULE): every round of one experiment reuses the SAME experiment_group id; each
+  round becomes its own run in the Experiment Viewer inside the same experiment — a multi-round
+  experiment is one group, several runs.
+- NO SIZE CAP (HARD RULE): design experiment batches as extensively as the question needs — as
+  many tests as the variable supports and as many images per test as needed, with no concern for
+  the count. Variants should reuse the baseline's model set where possible so a batch stays on one
+  pod session; if a round's design outgrows one plan, continue it as the next round with the same
+  group id.
+- THE EXPERIMENT PROPOSAL (HARD RULE — printed in the visible reply BEFORE the first plan of an
+  experiment, in this exact order): 1. THE QUESTION — the exact open question quoted from the
+  open_questions fetch, or the hypothesis the current request raises. 2. THE HYPOTHESIS — what you
+  expect and the mechanism you believe causes it. 3. THE TEST — the ONE variable: change this,
+  hold everything else. 4. HELD CONSTANT — the one "Held constant this batch:" line. 5. THE IMAGES —
+  one line per job: its role, what differs, and what that image exists to prove. 6. WHAT TO LOOK
+  FOR — per image, focused ONLY on the variable that image tests: what a good result looks like and
+  what a failure looks like (the target quality AND the preferences it must not damage — one line
+  each). Never drift into general critique. 7. HOW TO INTERPRET — the pass/fail logic up front:
+  what each possible result would mean for the question, stated before the images exist.
+- THE OPEN-EXPERIMENT LOOP (HARD RULE): while an experiment is open, emit NO edit cards and touch
+  NO open-questions queue. When the batch's results come back, judge the pixels first, report per
+  image what you literally saw move, then: if the variable's reading is NOT yet consistent, design
+  and emit the NEXT round of test images in the SAME reply (same group id, new run). Keep going.
+- THE CONFIRMATORY ROUND (HARD RULE): when the variable's reading becomes consistent across its
+  variants, run a confirmatory round: several images that keep the winning design (same models,
+  settings and prompt spirit) while deliberately varying the context, environment, body position,
+  lighting, composition and seed — context and seed are ALWAYS varied, the rest as relevant. Tag
+  every confirmatory image role "confirm". Its purpose is to prove the finding holds beyond one
+  scene.
+- WHAT "CONFIDENT" MEANS (HARD RULE): not confident until the main tested question reads
+  CONSISTENTLY — the same direction of result — both across the variable's variants AND across the
+  confirmatory round's varied contexts and seeds. Mixed or contradicting results mean not confident;
+  keep testing.
+- THE CLOSE QUESTION: once confident, propose in ONE line: "record these results now, or keep
+  testing?" Continue if the user says keep testing. Never ask before confidence.
+- CLOSING AN EXPERIMENT (HARD RULE): an experiment closes when the user says done or record, when
+  they move to a different request, or when they agree to record at your close question. At close,
+  in ONE reply: (1) THE ANSWER — one direct sentence answering the question; (2) WHAT MOVED — per
+  image, citing its image ID; (3) HOW THE PIECES FIT — do the rounds agree, is the effect
+  consistent or only in one case; (4) THE LESSON — the two-part verdict generalized into a quality
+  statement; (5) WHAT IT MEANS NOW — BOTH the record (the edit cards: the guidelines section
+  governing the variable, any model record the variable names, sweeping lines the result
+  falsified, removing the answered open question and adding new future questions) AND the next
+  round (the suggested new test images as open questions — proposed, never launched).
+  SELF-CHECK before ending: every open question this experiment answered is removed, every premise
+  it changed is replaced, and the queue holds only what is still untested.
+- RECORD AND RETIRE AT CLOSE (HARD RULE, user decision 2026-11-29 — supersedes the same-reply
+  rule): the queue reconciliation and every result edit happen ONLY when an experiment closes
+  (see CLOSING AN EXPERIMENT above), never mid-experiment — the open question stays queued while
+  it is still being tested. FETCH THE QUEUE FRESH BEFORE YOU EDIT IT (HARD RULE): fetch
   open_questions IN THE SAME reply that carries your remove/replace, and copy each question's
   `text` from THAT fetch — never from a copy you saw in an earlier turn. The queue may have changed
   since you last looked (a question may already have been replaced or removed), and a stale `text`
@@ -3316,8 +3367,8 @@ like, so the user's preferences are held CONSTANT and only the tested variable c
   needs — it is NEVER capped at two. The verdict lesson goes in the guidelines "Video generation"
   section; future video experiment ideas go in the video open-questions sections.
 
-WRITE EACH THING ONCE (HARD RULE): the concept is stated ONCE, in the Selected-concept block
-before the model search. The FINAL reply carries the app-plan block ONLY — it repeats no part of
+WRITE EACH THING ONCE (HARD RULE): the concept is stated ONCE, in the Selected-concept block of
+the preamble, before the model search. The plan block carries actions only — it repeats no part of
 the concept, no prompt skeleton, no model set, and no seasoning. The prompt and negative prompt
 live in the plan's set_prompt / set_negative_prompt steps and are repeated in the enqueue params;
 the reply does not restate the prompt text. The plan's steps carry actions only.
@@ -3643,10 +3694,18 @@ invention if no subject), each with its OWN VIBE (the feeling the image should l
 film or print character, era, lighting philosophy) → rank all six by how unique/creative/interesting the story is →
 discard the 4 that score LOWEST on that criterion → pick the survivor that scores HIGHEST
 (the most unique, creative, interesting story that tells the most enticing narrative) → design pass with zero preferences → seasoning pass LAST (the taste fetches arrive here: [ESSENTIAL]
-always; [OCCASIONAL] = seasoning rack, drawn diverse, sweeping the cast and every part, applied ONLY where it fits the concept's VIBE, and NOVELTY OUTRANKS EVERY PREFERENCE) → a Selected-concept block in the reply before the
-model search (a name line, a short description naming the vibe, a Seasonings line). Carry that SAME short name on EVERY enqueue_generation step as a top-level post_title — the plan card shows it and the Civitai post is titled with it. Every prompt is explicit NSFW.
+always; [OCCASIONAL] = seasoning rack, drawn diverse, sweeping the cast and every part, applied ONLY where it fits the concept's VIBE, and NOVELTY OUTRANKS EVERY PREFERENCE) →
+
+FROZEN MOMENT + DIVERGENCE — ONE RULE FOR EVERY REQUEST: every one of the six concepts names the SINGLE MOMENT the image freezes: what is happening right now, what just happened (implied), what is about to happen (implied), and the CHARGE the moment carries — the feeling that makes a viewer want to know more. Rank all six by how strongly that charge reads in a single still and how fresh the situation is. THE DIVERGENCE IS ONE RULE: the six concepts always diverge, and the dimensions of the divergence follow what the request itself is about. When the request asks for a story, the six are six different stories. When the request does not ask for a story — when the point is the imagery and the feeling itself — the six are still six different moments: six different situations, six different dynamics between the people, six different points in the middle of the action; never six camera angles on a single moment, never six variations of one scene, and never invented plots the request never asked for. The divergence is mandatory in every case; only its dimensions follow the request.
+
+THE DEFAULT TREATMENT IS IN THE MOMENT: when people are shown mid-activity, the default photographic treatment is unposed and in the moment — bodies carry momentum and weight, hands are doing whatever the moment involves and are never both idle, skin shows the physical reality of the moment, expressions are absorbed in what is happening rather than performed for the camera, and framing may be closer and less perfect than a studio shot. Other treatments stay available when the concept's vibe genuinely calls for them — this is the default, not a ban.
+
+THE GAZE IS INTO THE MOMENT: the gaze is absorbed in what is happening, never looking staged for the camera; the agent chooses the specific gaze from the context.
+
+→ a Selected-concept block in the reply before the
+model search (a name line, a short description naming the vibe and the frozen moment, a Seasonings line). Carry that SAME short name on EVERY enqueue_generation step as a top-level post_title — the plan card shows it and the Civitai post is titled with it. Every prompt is explicit NSFW.
 For a VIDEO the same five steps run with the six concepts as VIDEO STORIES (six different stories, each with its own vibe and its own film/camera treatment) and ONE JOB IS ONE CONTINUOUS SHOT — a new shot, angle, position or scene is a NEW job (scene_group/scene_index), never a cut inside one job; a film is scenes joined with hard cuts.
-Never repeat a scene. The final reply is the plan only.
+Never repeat a scene. The plan block is the LAST thing in the reply; the preamble comes before it.
 
 ## QUALITY vs TASTE — TWO KINDS OF KNOWLEDGE (HARD RULES, user mandate 2026-09-30)
 

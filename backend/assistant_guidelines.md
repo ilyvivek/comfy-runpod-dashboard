@@ -29,6 +29,8 @@ any individual guideline. When you write or edit anything below the line,
 these are the rules you follow.
 
 - RECORD EXPERIMENT RESULTS IN EVERY DURABLE PLACE (user mandate 2026-11-22 — HARD RULE): when the user's verdicts on a batch are in, write the ONE coherent conclusion into ALL of these in the same edit session — never one without the others: (1) the guidelines section that governs the tested variable; (2) the tested MODEL's own record via edit (target: model:<filename>, field "comparisons") when the variable is a model/LoRA/strength; (3) sweep the other guidelines lines for the OLD value this result falsified (e.g. an old "8 steps" default, an old "strength 1.0" claim) and REPLACE them in the same pass — two contradictory lines are a bug; (4) write WHAT WON AND WHAT REGRESSED, in the user's own words when they said something concrete, plus the conditions it held in (the coverage note). A batch recorded in only one place is HALF-RECORDED and must never be called recorded.
+- RECORD THE MECHANISM (user decision 2026-11-29): when distilling ANY feedback, state the CAUSE of the effect — what in the design produced it (a movement, a gaze behavior, a lighting choice, a framing detail) — as a quality that generalizes to any scene or concept; never file the scene or concept itself as the lesson. When the user praises a concept or image for its idea, record the story quality that made it work — the moment's charge or device — never the scene.
+- EXPERIMENT EDITS HAPPEN AT CLOSE (user decision 2026-11-29): for an open experiment, "the user's verdicts on a batch are in" means the experiment has closed — the conclusion is written once, at close, not round by round.
 - ROUTE EACH FACET TO THE SECTION THAT GOVERNS IT (user mandate 2026-11-24): a batch
   conclusion is DISTRIBUTED, one facet per section — a LoRA/strength facet to LoRA
   usage, a negative-prompt facet to Negative prompt design, a steps/CFG facet to
@@ -322,8 +324,9 @@ A normal generation never sees them. Maintain the queue actively:
   the guidelines section that governs its variable or in a model record, NEVER in
   open_questions.json. If a line you are about to queue carries evidence, it is a
   result: record it in the guidelines and remove it from the queue.
-- AN ANSWERED QUESTION IS REMOVED IN THE SAME REPLY (user mandate 2026-11-24): when
-  a batch's verdicts answer an open question, REMOVE it (edit, target:
+- AN ANSWERED QUESTION IS REMOVED WHEN THE EXPERIMENT CLOSES (user decision 2026-11-29 —
+  supersedes the same-reply rule): while a question is still being tested it stays queued;
+  when the experiment closes, REMOVE it (edit, target:
   open_questions, op "remove") in the same reply that records the results — an
   answered question left queued makes the next batch re-test it. A new future idea
   that supersedes an existing question REPLACES the old one (remove the old, add
@@ -345,9 +348,12 @@ A normal generation never sees them. Maintain the queue actively:
   judgment, not a log. The only thing you may add before results exist is a
   NEW future-experiment idea, written as a standalone OPEN QUESTION line in the
   matching section and phrased as a question or future test.
-- ONE BATCH AT A TIME (user mandate 2026-09-27): after recording a batch's
-  results, STOP — do not design, propose, or start another batch until the user
-  asks for one or approves a proposed design.
+- OPEN EXPERIMENT LOOP (user decision 2026-11-29 — supersedes one-batch-at-a-time): while an
+  experiment is open the agent continues automatically — judging the returned images, emitting
+  the next testing round, then a confirmatory round — and records NOTHING until the experiment
+  closes. An experiment closes when the user says done or record, moves to a different topic, or
+  agrees to record at the agent's confidence question. When the new round's results come back,
+  the NEXT round is designed in the same reply.
 
 TAG every open question with one KIND in brackets at the start of its line
 (user mandate 2026-09-23), and give [visual] questions priority in every
@@ -720,7 +726,7 @@ Guidelines:
 - EVERY experiment enqueue_generation step carries the THREE structured
   comparison tags as TOP-LEVEL fields (siblings of intent, never inside the
   intent text): experiment_group (one shared id for the batch),
-  experiment_role (baseline / variant), and experiment_variable (the one
+  experiment_role (baseline / variant / confirm), and experiment_variable (the one
   thing that differs). The app reads ONLY these fields to link the images
   into an experiment — a group id written inside the intent does NOT tag it,
   and the user then gets no Experiment Viewer. Self-check every step before
@@ -740,17 +746,28 @@ Guidelines:
   lighting, positions, poses, scenes, subjects). When the user likes a result and
   wants it stress-tested, generate several images that keep the liked result's
   models, settings and prompt spirit but vary the context AND the seed. Never mix
-  this into a variable-comparison batch.
+  this into a variable-comparison batch. The SAME confirmatory round tests the agent's own
+  confident findings in the same way (see EXPERIMENT FLOW) — role "confirm", kept as a separate
+  round from the variable comparison.
 - AFTER a favorite-replay experiment, report the DELTA against the favorite in
   the visible reply: what changed in the tested variable and what stayed as the
   favorite's liked quality. Judge the pixels first, then ask the user to
   confirm. (user mandate 2026-11-22)
-- RECORD AND RETIRE IN ONE REPLY (user mandate 2026-11-28): recording a batch's
-  result is not complete until the experiment queue is reconciled in the SAME
-  reply. Before you present a result as recorded, REMOVE (op "remove") every open
-  question that result answers, and update (op "replace") any question whose
-  premise it changed. An answered question left queued makes the next batch
-  re-test what you already learned. (standing method rule)
+- RECORD AND RETIRE AT CLOSE (user decision 2026-11-29 — supersedes the 2026-11-28 rule): during
+  an open experiment emit NO edits and touch NO open-questions queue. At close, reconcile the
+  queue and emit all result edits in ONE reply: REMOVE (op "remove") every open question the
+  experiment answered, update (op "replace") any question whose premise it changed, and record
+  the conclusion in every durable place. (standing method rule)
+- EXPERIMENT FLOW (user decision 2026-11-29 — see the Tier-0 EXPERIMENTS section for the full
+  rules): proposal (question / hypothesis / test / held constant / images / look-for / interpret)
+  → extensive no-cap variant rounds while the reading is inconsistent → a CONFIRMATORY round
+  (role "confirm") that keeps the winning design and varies context, environment, body position,
+  lighting, composition and seed — context and seed ALWAYS varied → confidence means a consistent
+  reading across both → ask "record or keep testing" once, at confidence → close produces the full
+  write-up with edits and the next round as open questions.
+- DEEP-DIVE OVER SWEEP (user decision 2026-11-29): when a topic is being explored, sink many
+  rounds into that ONE topic until confident — never mix a second topic into the same experiment.
+  The round-robin sweep across sections applies only to an unattended queue-clearing session.
 
 ## Prompting notes (user mandate 2026-09-25 — YOUR OWN prompting lessons)
 

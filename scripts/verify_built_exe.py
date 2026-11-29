@@ -763,7 +763,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-11-28 (user mandate): recording an experiment result must remove
         # the open question it answers in the SAME reply (ordering prerequisite),
         # and a superseded model claim is retired rather than stacked.
-        ("record-and-retire rule in LIVE tier0 (2026-11-28)", "RECORD AND RETIRE IN THE SAME REPLY", "string"),
+        ("record-and-retire rule in LIVE tier0 (2026-11-29)", "RECORD AND RETIRE AT CLOSE", "string"),
         ("model supersede op in LIVE tier0 (2026-11-28)", "TO RETIRE TEXT A NEW RESULT SUPERSEDES", "string"),
         # 2026-09-27 (Mods_to_make.md lines 3 + 7): the discard now uses the
         # same most-unique/creative criterion; a question gets a prose answer.
@@ -1966,11 +1966,11 @@ def main() -> int:
         # knowledge manual + the live guidelines file (backend + dist synced).
         ("dist/assistant_knowledge.md", "NEVER ANNOUNCE OR RECORD A RUNNING EXPERIMENT"),
         ("dist/assistant_knowledge.md", "NEW RESULTS REFINE THE GUIDANCE"),
-        ("dist/assistant_knowledge.md", "ONE BATCH AT A TIME — NEVER START THE NEXT ON YOUR OWN"),
+        ("dist/assistant_knowledge.md", "THE OPEN-EXPERIMENT LOOP"),
         ("dist/assistant_knowledge.md", "CHECK THE CONVERSATION HISTORY BEFORE YOU FETCH"),
         ("dist/assistant_guidelines.md", "REFINE, DO NOT ERASE"),
         ("dist/assistant_guidelines.md", "NEVER ANNOUNCE OR RECORD A RUNNING EXPERIMENT"),
-        ("dist/assistant_guidelines.md", "ONE BATCH AT A TIME"),
+        ("dist/assistant_guidelines.md", "OPEN EXPERIMENT LOOP"),
         # 2026-09-30 (user mandate): the evidence-weight system in the dist copies.
         ("dist/assistant_knowledge.md", "EVIDENCE — HOW BELIEFS ARE WEIGHTED"),
         ("dist/assistant_knowledge.md", "NO SESSION SPECIFICS"),

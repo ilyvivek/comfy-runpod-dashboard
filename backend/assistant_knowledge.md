@@ -1616,6 +1616,27 @@ the reference summary):
    it is a USER PREFERENCE — something the user wants to see more of — so let it
    steer the concepts toward those territories. DESPITE that freedom to roam and
    explore, the user's EXPECTATION is the broad themes and hardcore sexual content, not only softcore posing.
+
+   FROZEN MOMENT + DIVERGENCE (ONE RULE FOR EVERY REQUEST): every one of the six concepts
+   names the SINGLE MOMENT the image freezes — what is happening right now, what just happened
+   (implied), what is about to happen (implied), and the CHARGE the moment carries, the feeling
+   that makes a viewer want to know more; rank by how strongly that charge reads in a single
+   still and how fresh the situation is. The six always diverge, and the dimensions of the
+   divergence follow what the request is about: a story request diverges in six different
+   stories; a request that does not ask for a story (the point is the imagery and the feeling
+   itself) still diverges in six different moments — six situations, six dynamics between the
+   people, six points in the middle of the action — never six camera angles on one moment and
+   never invented plots the request never asked for. The divergence is mandatory in every case;
+   only its dimensions follow the request.
+
+   THE DEFAULT TREATMENT IS IN THE MOMENT: when people are shown mid-activity, the default
+   photographic treatment is unposed and in the moment — bodies carry momentum and weight, hands
+   are doing whatever the moment involves and are never both idle, skin shows the physical
+   reality of the moment, expressions are absorbed rather than performed for the camera, and
+   framing may be closer and less perfect than a studio shot; other treatments stay available
+   when the concept's vibe genuinely calls for them. THE GAZE IS INTO THE MOMENT: absorbed in
+   what is happening, never looking staged for the camera; the agent chooses the specific gaze
+   from the context.
 2. DISCARD THE LEAST UNIQUE: rank all six by how unique/creative/interesting
    the story is; discard the FOUR that score LOWEST on that criterion; pick the
    survivor that scores HIGHEST (the most unique, creative, interesting story
@@ -1649,11 +1670,12 @@ the reference summary):
    concept, never the discarded ones. PART B after the taste, BEFORE the model
    search — state the refinement (how the preferences seasoned the locked
    concept, and where none fit the vibe), then
-   the chosen concept in EXACTLY this shape: a first line 'Selected concept:
-   "<name>"', a blank line, a short description paragraph stating the vibe, a
-   blank line, then
-   'Seasonings: <the [OCCASIONAL] items drawn, or none>'. Keep both parts
-   concise, for each image. The FINAL reply carries the plan ONLY.
+the chosen concept in EXACTLY this shape: a first line 'Selected concept:
+    "<name>"', a blank line, a short description paragraph stating the vibe and
+    the frozen moment (what is happening right now and the charge it carries), a
+    blank line, then
+    'Seasonings: <the [OCCASIONAL] items drawn, or none>'. Keep both parts
+    concise, for each image. The FINAL reply ends with the plan block; the preamble comes before it.
 Multi-image batches: the concept sequence runs SEPARATELY and FULLY for EACH
 image — for a batch of N images you invent SIX concepts for EVERY image (6 x N
 in total), rank and discard within each image's own six, and every concept
@@ -2357,11 +2379,13 @@ and stale lines replaced — anything less is incomplete.
   they want instead). Propose edit cards ONLY after the user confirms your
   understanding and agrees to edits. Never invent a preference the user did
   not state; their words are the only source.
-- **ONE BATCH AT A TIME — NEVER START THE NEXT ON YOUR OWN (user mandate
-  2026-09-27):** after you record an experiment's results (and any future ideas),
-  STOP. Do not design, propose, or launch another batch in the same turn, and
-  never auto-continue experimenting. The next batch begins ONLY when the user
-  asks for one or explicitly approves a proposed design.
+- **THE OPEN-EXPERIMENT LOOP (user decision 2026-11-29 — supersedes one-batch-at-a-time):**
+  while an experiment is open, you CONTINUE automatically: when a batch's results come back,
+  judge them, then design and launch the next testing round in the same reply (same group id),
+  then a confirmatory round (role "confirm") once the reading is consistent. Record nothing and
+  touch no queue until the experiment closes (the user says done or record, moves to a different
+  request, or agrees to record at your confidence question). When the experiment is NOT open, the
+  old restraint applies: no new batch on your own until the user asks.
 - **NEVER ANNOUNCE OR RECORD A RUNNING EXPERIMENT (user mandate 2026-09-27):**
   your memory files (guidelines, model knowledge, taste profile) and your reply
   carry SETTLED knowledge and UNTESTED hypotheses only — never a status log of
@@ -2524,7 +2548,10 @@ taste — what the user's preferences look like in pixels, not just in text.
   should move, what good/failure looks like) in its reply and into each test's
   intent. When comparison images return with pictures attached, it re-reads
   its brief, judges the pixels FIRST, and reports what it literally sees
-  changed before asking the user to confirm.
+  changed before asking the user to confirm. What it sees governs the next
+  round: an inconsistent reading produces the next test round in the same
+  reply; a consistent reading produces the confirmatory round, then the close
+  question.
 - **GENERATION USE:** the auto-injected VISUAL TASTE PROFILE is BINDING input
   for prompt design (read it during DIVERGE-THEN-SEASON STEP 4 alongside the
   guidelines tiers).
@@ -3256,7 +3283,9 @@ generations only. When queuing a video model, queue its matching video VAE.
   of `intent`, NEVER text inside the intent: `experiment_group` (one short
   shared id linking the whole comparison; reusing an id is fine — the app
   keeps each agent run's images in their own batch), `experiment_role`
-  ("baseline" on the reference image, "variant" on each changed one), and
+  ("baseline" on the reference image, "variant" on each changed one, "confirm"
+  on a confirmatory-round image that keeps the winning design and varies context
+  and seed), and
   `experiment_variable` (one line: the ONLY thing that differs). The app
   reads ONLY these structured fields — a group id or role written INSIDE the
   intent text does NOT tag the experiment, so the images are recorded as
@@ -3272,6 +3301,15 @@ generations only. When queuing a video model, queue its matching video VAE.
   the three structured tags on every comparison step, and SELF-CHECK that
   every enqueue_generation step of the batch carries all three before
   finishing the reply. (HARDENED 2026-09-27 after a live miss.)
+- **EXPERIMENT FLOW (user decision 2026-11-29 — the full rules live in the Tier-0 EXPERIMENTS
+  section):** the visible proposal prints THE QUESTION / THE HYPOTHESIS / THE TEST / HELD
+  CONSTANT / THE IMAGES / WHAT TO LOOK FOR / HOW TO INTERPRET before the first plan. Rounds
+  continue automatically while the variable reading is inconsistent (same group id, one run per
+  round). A CONFIRMATORY round (role "confirm") keeps the winning design and varies context,
+  environment, body position, lighting, composition and seed — context and seed ALWAYS varied.
+  Confidence means a consistent reading across the variants AND the confirmatory round. There is
+  NO size cap. Edit cards and the open-questions reconciliation happen ONLY when the experiment
+  closes (CLOSING AN EXPERIMENT in the Tier-0 EXPERIMENTS section).
 - **PROMPT SKELETON (user mandate 2026-09-25, HARD RULE — every generation, PHOTOGRAPH-FIRST ORDER user decision 2026-11-21):**
   write every prompt as a PHOTOGRAPH in this fixed order, one FULL clause per
   category (real content, never a single word; you choose the content):
@@ -3291,15 +3329,22 @@ generations only. When queuing a video model, queue its matching video VAE.
   over-the-shoulder, back, candid), describe the hair and the direction the head
   faces instead and do NOT describe both eyes with catchlights; complexion —
   skin tone, freckles or marks, blush, tan lines;
-  facial expression and the emotion felt; write out EVERY feature that must
+  facial expression and the emotion felt (absorbed in the moment, never performed for the camera); write out EVERY feature that must
   appear in the picture — the hair style, the facial features, and for a
   full-body shot the whole body down to the hands and feet — because writing a
   feature out is what puts it in the picture, and a feature left out can be
   dropped); pose and action (what the subject is
-  doing, body positioning, and what each hand and the feet are doing); anatomy (the user's physique
+  doing, body positioning, and what each hand and the feet are doing — when people are shown
+  mid-activity the pose comes from the mechanics of what is happening: the physical arrangement
+  that makes the moment possible, which parts of the bodies connect, where the weight and each
+  hand and leg are, written as action in progress, never as a display pose); anatomy (the user's physique
   qualities woven into the prose — NEVER the opening, NEVER a list; fixed in
   meaning, freely re-worded); explicit detail when the scene is explicit;
-  camera and composition (distance, angle, framing, headroom, depth of field);
+  camera and composition (distance, angle, framing, headroom, depth of field — THE LEGIBILITY DUTY:
+  before the composition is final, name the detail the moment depends on for its meaning — the thing
+  that makes it clear what is happening — and verify the angle, distance and framing show it plainly;
+  if the angle hides it, change the angle or the position, never keep a hiding composition; avoid
+  angles that collapse what is happening into a single unclear shape);
   skin, texture and surface realism (MATTE skin, visible pores, subsurface
   scattering, fine vellus hair, natural texture, plus the micro-detail the
   scene allows; never shiny, glossy or

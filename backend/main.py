@@ -2775,7 +2775,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             _exp_image_ids: list[str] = []
             _exp_group_raw = str(params.get("experiment_group") or "").strip()
             _exp_role = str(params.get("experiment_role") or "").strip().lower()
-            if _exp_group_raw and _exp_role in ("baseline", "variant"):
+            if _exp_group_raw and _exp_role in ("baseline", "variant", "confirm"):
                 try:
                     from backend import experiments as _experiments
                     from backend.image_metadata import write_experiment_metadata

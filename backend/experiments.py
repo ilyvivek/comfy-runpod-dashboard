@@ -55,7 +55,7 @@ _IMAGE_ID_LEN = 4
 # Group ids come from the AI; normalize them to a short safe slug.
 _GROUP_ID_MAX = 24
 _GROUP_ID_RE = re.compile(r"[^A-Za-z0-9_-]+")
-_VALID_ROLE = ("baseline", "variant")
+_VALID_ROLE = ("baseline", "variant", "confirm")
 
 
 def _history_path() -> Path:
@@ -115,7 +115,7 @@ def _normalize_group_id(raw: Any) -> str:
 
 
 def normalize_role(raw: Any) -> str:
-    """Accept only 'baseline' or 'variant' (anything else → '')."""
+    """Accept only 'baseline', 'variant' or 'confirm' (anything else → '')."""
     text = str(raw or "").strip().lower()
     return text if text in _VALID_ROLE else ""
 

@@ -1560,7 +1560,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         _exp_group = str(_exp.get("group") or action.get("experiment_group") or "").strip()
         _exp_role = str(_exp.get("role") or action.get("experiment_role") or "").strip().lower()
         _exp_var = str(_exp.get("variable") or action.get("experiment_variable") or "").strip()
-        if _exp_group and _exp_role in ("baseline", "variant"):
+        if _exp_group and _exp_role in ("baseline", "variant", "confirm"):
             params["experiment_group"] = _exp_group
             params["experiment_role"] = _exp_role
             params["experiment_variable"] = _exp_var
@@ -2378,7 +2378,7 @@ async def _execute_generate(action: dict[str, Any]) -> str:
     _exp_group = str(_exp.get("group") or action.get("experiment_group") or "").strip()
     _exp_role = str(_exp.get("role") or action.get("experiment_role") or "").strip().lower()
     _exp_var = str(_exp.get("variable") or action.get("experiment_variable") or "").strip()
-    if _exp_group and _exp_role in ("baseline", "variant"):
+    if _exp_group and _exp_role in ("baseline", "variant", "confirm"):
         _params["experiment_group"] = _exp_group
         _params["experiment_role"] = _exp_role
         _params["experiment_variable"] = _exp_var

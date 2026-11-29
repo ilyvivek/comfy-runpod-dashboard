@@ -287,7 +287,7 @@ def write_experiment_metadata(path: Path, data: dict[str, Any]) -> bool:
     """Embed the COMPARISON-EXPERIMENT link (user request 2026-09-24) into the
     PNG itself as a JSON 'experiment' tEXt chunk.
 
-    Fields: group (the comparison group id), role ("baseline"|"variant"),
+    Fields: group (the comparison group id), role ("baseline"|"variant"|"confirm"),
     variable (the one-line tested variable), image_id (the short user-typable
     ID, e.g. "K7F2"). BLINDING REMOVED (user decision 2026-09-25) — no
     blinded field is written; old images that carry one are ignored by the
