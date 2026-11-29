@@ -1808,7 +1808,7 @@ function createTransientActivity(fenceType) {
         : fenceType === "app-actions" ? AGENT_ICON_EDIT
         : fenceType === "concepts" || fenceType === "design" ? AGENT_ICON_CARDS
         : AGENT_ICON_WEB;
-    const label = fenceType === "app-plan" ? "Preparing a plan…"
+    const label = fenceType === "app-plan" ? "Plan running…"
         : fenceType === "app-actions" ? "Preparing edits…"
         : fenceType === "concepts" ? "Writing the concept pass…"
         : fenceType === "design" ? "Finalizing the image designs…"
@@ -12878,15 +12878,36 @@ const summary = document.createElement("summary");
                 const cur = streamSegs[i];
                 if (cur && cur.type === wantType && cur.fenceType === wantFence) {
                     cur.content = seg.content || "";
+                    // A fence that was still open becomes closed mid-stream — render
+                    // its card immediately (user request 2026-11-29).
+                    if (seg.type === "fence"
+                        && (seg.fenceType === "concepts" || seg.fenceType === "design")
+                        && seg.closed && !cur.rendered) {
+                        const rendered = seg.fenceType === "concepts"
+                            ? renderConceptsBlock(seg.content || "")
+                            : renderDesignCards(seg.content || "");
+                        cur.el.replaceWith(rendered);
+                        cur.el = rendered;
+                        cur.rendered = true;
+                    }
                     continue;
                 }
                 let el;
+                let renderedNow = false;
                 if (seg.type === "prose") {
                     el = document.createElement("div");
                     el.className = "msg msg-ai";
                 } else if (seg.fenceType === "context-fetch") {
                     el = createFetchActivityCard();
                     pendingFetchCards.push(el);
+                } else if ((seg.fenceType === "concepts" || seg.fenceType === "design") && seg.closed) {
+                    // RENDER THE MOMENT THE FENCE CLOSES (user request 2026-11-29):
+                    // like the fetch cards, the concept-pass and design blocks
+                    // appear as soon as they are complete — not only at `done`.
+                    el = seg.fenceType === "concepts"
+                        ? renderConceptsBlock(seg.content || "")
+                        : renderDesignCards(seg.content || "");
+                    renderedNow = true;
                 } else {
                     el = createTransientActivity(seg.fenceType);
                 }
@@ -12896,7 +12917,7 @@ const summary = document.createElement("summary");
                 if (nextEl) box.insertBefore(el, nextEl);
                 else box.appendChild(el);
                 if (cur && cur.el) cur.el.remove();
-                streamSegs[i] = { type: wantType, el, fenceType: wantFence, content: seg.content || "" };
+                streamSegs[i] = { type: wantType, el, fenceType: wantFence, content: seg.content || "", rendered: renderedNow };
             }
             // Drop any extra trailing segments (defensive — should not happen).
             while (streamSegs.length > segs.length) {
@@ -13126,10 +13147,10 @@ const summary = document.createElement("summary");
                             if (s.type !== "fence") continue;
                             if (s.fenceType === "context-fetch") continue;
                             if (s.fenceType === "concepts" || s.fenceType === "design") {
-                                const rendered = s.fenceType === "concepts"
+                                const rendered = s.rendered ? null : (s.fenceType === "concepts"
                                     ? renderConceptsBlock(s.content || "")
-                                    : renderDesignCards(s.content || "");
-                                s.el.replaceWith(rendered);
+                                    : renderDesignCards(s.content || ""));
+                                if (rendered) { s.el.replaceWith(rendered); s.rendered = true; }
                                 continue;
                             }
                             finalizeTransientNote(s.el);
@@ -13201,6 +13222,7 @@ const summary = document.createElement("summary");
                 if (s.type !== "fence") continue;
                 if (s.fenceType === "context-fetch") continue;   // persistent record
                 if (s.fenceType === "concepts" || s.fenceType === "design") {
+                    if (s.rendered) continue;   // already rendered when its fence closed
                     const fs = doneSegs[_i];
                     const content = (fs && fs.type === "fence" && fs.fenceType === s.fenceType)
                         ? fs.content
@@ -13209,6 +13231,7 @@ const summary = document.createElement("summary");
                         ? renderConceptsBlock(content)
                         : renderDesignCards(content);
                     s.el.replaceWith(rendered);
+                    s.rendered = true;
                     continue;
                 }
                 // PERSIST (user decision 2026-11-29): a working-card becomes a
@@ -13491,16 +13514,10 @@ const summary = document.createElement("summary");
                         // TRANSFORM the "sending" line into "Agent run started"
                         // (user request 2026-09-28) — no separate card.
                         setPlanStatusLine(planCard._planStatus, "started", "Agent run started");
-                        // PLAN RUNNING LINE (user report 2026-11-28, "Proposed plan
-                        // indicator"): a live line in the chatbox so the plan's
-                        // execution stays visible after the reply text is parsed
-                        // into the card. Each image flips to ✅/❌ as its job
-                        // settles; the final line says "Plan completed
-                        // successfully" or "Plan failed".
-                        const runLine = makePlanStatusLine("sending", "Plan running...");
-                        planCard._runLine = runLine;
-                        const _runMsgBox = $("assistant-messages");
-                        if (_runMsgBox) _runMsgBox.appendChild(runLine);
+                        // PLAN RUNNING LINE REMOVED (user decision 2026-11-29): the
+                        // app-plan transient note already carries the "Plan running…"
+                        // label, so the separate status line was a duplicate. The
+                        // plan card's own per-image ✅/❌ marks are unaffected.
                         log(`[Dashboard] Agent run started: ${res.run_id} (${plan.length} step(s)).`, "ok");
                     } else {
                         planCard._markStatus("fail", `⚠ Could not start the agent run: ${(res && res.error) || "unknown error"}`);
