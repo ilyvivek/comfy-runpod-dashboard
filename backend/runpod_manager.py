@@ -528,6 +528,8 @@ class RunPodManager:
         self._fast_boot_dc = ""
         self._nv_available_dcs: list[str] = []  # learned from the API's 400 hint
         self._session_pod_count = 0
+        self._fast_boot_filled = False        # the session volume has ComfyUI+models
+        self._session_dc_rejection_recorded = False  # one availability trial per session
         self._session_dc_stats: dict[str, Any] = {"attempts": 0, "accepted": 0, "rejected": 0, "boots_ok": 0}
         self._last_pod_end_ts = 0.0
         # TRAINING MANAGER (2026-11-26): a per-training-pod instance. It never
@@ -1825,6 +1827,8 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
                 if _fbv:
                     logger.info("[PodManager] FAST BOOT: network volume %s ready in DC %s (size %s GB) — every pod this burst will mount it.",
                                 _fbv.get("id"), self._fast_boot_dc, _fbv.get("size"))
+                    self._fast_boot_filled = False
+                    self._session_dc_rejection_recorded = False
                 else:
                     logger.warning("[PodManager] FAST BOOT NOT ACTIVE for this launch: no network volume could be created — deploying a normal EPHEMERAL pod (full model download).")
                     if on_boot:
@@ -2558,7 +2562,13 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
             return _race_winner
 
         if _race_enabled:
-            _race_deadline = time.time() + RACE_RETRY_S
+            # FAST-BOOT WINDOW (fix 2026-11-29, seen live): in a PINNED DC a full
+            # 180 s grind found nothing when that DC had no stock (84 sweeps × 4
+            # options, all rejected). Cap the per-DC window at 45 s; exhaustion
+            # then triggers the existing fallback and the cheap volume is deleted.
+            # Non-fast-boot launches keep the full RACE_RETRY_S window unchanged.
+            _fb_race_s = min(RACE_RETRY_S, 45.0) if self._fast_boot_volume else RACE_RETRY_S
+            _race_deadline = time.time() + _fb_race_s
             _sweep = 0
             while _race_winner is None and time.time() < _race_deadline:
                 _sweep += 1
@@ -2585,10 +2595,17 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
                     except Exception as _fb_exc:
                         logger.info("[DcStats] exhausted record failed (%s) — stats only.", _fb_exc)
                     logger.warning("[PodManager] FAST BOOT: DC %s exhausted — falling back to an EPHEMERAL pod (no volume) via the full ladder.", self._fast_boot_dc)
+                    _stale_vol = self._fast_boot_volume
                     self._fast_boot_volume = None
                     self._fast_boot_dc = ""
+                    self._fast_boot_filled = False
+                    self._session_dc_rejection_recorded = False
                     _race_enabled = False
                     _pending_options = list(options_full)
+                    # LEAK FIX (2026-11-29, seen live): the abandoned volume kept
+                    # billing until app close. Delete it now — no pod ever mounted it.
+                    if _stale_vol:
+                        await self._delete_volume(str(_stale_vol.get("id") or ""))
 
         attempt_idx = 0
         while _pending_options and _race_winner is None and not _race_enabled:
@@ -3144,6 +3161,8 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
         vol = self._fast_boot_volume
         self._fast_boot_volume = None
         self._fast_boot_dc = ""
+        self._fast_boot_filled = False
+        self._session_dc_rejection_recorded = False
         if not vol:
             return
         await self._delete_volume(str(vol.get("id") or ""))
@@ -3211,6 +3230,14 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
     def _record_dc_rejected(self, gpu: dict[str, Any], cloud_type: str) -> None:
         if not self._fast_boot_volume:
             return
+        # PER-SESSION DEDUPE (fix 2026-11-29, seen live): the race re-tries the
+        # same handful of GPUs every sweep, so ONE 3-minute availability drought
+        # produced ~300 rejection "trials" and drove the DC score to ~0.003.
+        # Availability is a DC-level fact: record ONE rejection trial per
+        # session; exhaustion + cooldowns carry the rest.
+        if self._session_dc_rejection_recorded:
+            return
+        self._session_dc_rejection_recorded = True
         self._session_dc_stats["attempts"] = int(self._session_dc_stats.get("attempts") or 0) + 1
         self._session_dc_stats["rejected"] = int(self._session_dc_stats.get("rejected") or 0) + 1
         try:
@@ -3967,16 +3994,26 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
                     "[PodManager] BOOT FAILURE recorded at the %.0f s mark (user threshold %.0f s) — ComfyUI was not ready in time. The failure counts for this GPU+cloud pair no matter what happens next (the pod keeps booting and may still generate).",
                     _elapsed, _fail_threshold_s,
                 )
+                # FAST-BOOT FILL EXEMPTION (fix 2026-11-29, seen live): the FILL pod downloads
+                # ~21 GB AND persists it to the volume, so it legitimately exceeds the
+                # normal edge threshold (the user's 180 s setting). A slow fill is a
+                # CDN/volume matter, not a bad node — do NOT count it as a GPU/DC
+                # boot failure. The pod keeps booting; a genuinely dead fill still
+                # records never-ready below.
+                _fb_is_fill = bool(self._fast_boot_volume) and not self._fast_boot_filled
                 try:
-                    from backend.gpu_cooldowns import record_outcome
-                    from backend.gpu_stats import record_boot_failure
-                    record_outcome(self.state.gpu_id, self.state.cloud_type, ok=False,
-                                   reason=f"ComfyUI was not ready at the {_fail_threshold_s:.0f} s mark (still booting)")
-                    record_boot_failure(self.state.gpu_id, self.state.cloud_type, None)
-                    # FAST-BOOT (2026-11-29): over-threshold OR never-ready is the
-                    # SAME failure trial for the DC/GPU-universe (binary by
-                    # threshold — identical to gpu_stats semantics).
-                    self._record_dc_boot(None, False)
+                    if _fb_is_fill:
+                        logger.info("[PodManager] FAST BOOT FILL: still setting up at the %.0f s mark — EXPECTED for the fill pod (downloads ~21 GB then persists it to the volume); NOT counted as a boot failure.", _fail_threshold_s)
+                    else:
+                        from backend.gpu_cooldowns import record_outcome
+                        from backend.gpu_stats import record_boot_failure
+                        record_outcome(self.state.gpu_id, self.state.cloud_type, ok=False,
+                                       reason=f"ComfyUI was not ready at the {_fail_threshold_s:.0f} s mark (still booting)")
+                        record_boot_failure(self.state.gpu_id, self.state.cloud_type, None)
+                        # FAST-BOOT (2026-11-29): over-threshold OR never-ready is the
+                        # SAME failure trial for the DC/GPU-universe (binary by
+                        # threshold — identical to gpu_stats semantics).
+                        self._record_dc_boot(None, False)
                 except Exception as _cd_exc:
                     logger.info("[PodManager] GPU cooldown threshold record failed (%s) — cooldowns only.", _cd_exc)
                 if on_progress:
@@ -4068,6 +4105,10 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
                             # only, never generation time).
                             self._record_dc_boot(timeout - (deadline - time.time()), True,
                                                  float(self.state.cost_per_hr or 0.0))
+                            # The session volume is now filled: every later pod of
+                            # this session mounts it and skips setup + downloads.
+                            if self._fast_boot_volume:
+                                self._fast_boot_filled = True
                         except Exception as _gs_exc:
                             logger.info("[PodManager] GPU stats boot record failed (%s) — stats only.", _gs_exc)
                     else:
