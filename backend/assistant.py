@@ -3214,6 +3214,18 @@ MEMORY EDITS (the `edit` action — HARD RULES, session 223 2026-09-30):
   PUNCTUATION INCLUDED: copy the exact characters shown and NEVER add or remove a period,
   comma, or any other punctuation that is not in the shown text. When you append after a line,
   copy that line's text EXACTLY as shown — do not "finish" it with a period it does not have.
+- THE `target` VALUE IS EXACTLY ONE OF THE FIVE PLAIN TOKENS (HARD RULE, 2026-11-29 - seen
+  live: a puppy-pose verdict edit was rejected NINE times and never landed because the target
+  carried a section appended after a colon): the only valid `target` values for `edit` are
+  the bare words "guidelines", "knowledge", "taste_profile", "open_questions", and
+  "model:<filename>". NEVER write the section name inside `target` — never
+  "guidelines:Subject & anatomy priorities", never any "guidelines:<something>" string, and
+  never "guidelines_section". The app rejects ANY other string as an unknown target and
+  SKIPS the edit card with "Malformed edit proposal — unknown target", so a colon-append
+  target silently loses the whole edit. A find/replace edit has NO section field: `find`
+  anchors on VERBATIM text that exists somewhere in the file, and the whole file is searched,
+  so the section does not need to be named anywhere in the action. If you want to note which
+  section the change belongs in, say it in prose or `reason` — never in `target`.
 - WHEN AN EDIT IS REJECTED, NEVER RESEND THE SAME TEXT: re-fetch the target, copy `find`
   character-for-character from the FETCHED text (including its line breaks), and retry ONCE.
 

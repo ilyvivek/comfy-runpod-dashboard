@@ -637,6 +637,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("character name resolution in chat (2026-09-27)", "_with_character_refs", "name"),
     ],
     "backend.assistant": [
+        # 2026-11-29 (puppy-pose verdict edit rejected 9x): the LIVE Tier-0 prompt
+        # now states the edit `target` is exactly one plain token — the section
+        # name never goes inside `target` (a colon-appended target is skipped as
+        # "unknown target" and silently drops the whole edit).
+        ("edit target plain-token rule (2026-11-29)", "THE `target` VALUE IS EXACTLY ONE OF THE FIVE PLAIN TOKENS", "string"),
         # 2026-11-27 (graph-as-data, Layer 1): the inline graph field + the new
         # video fetchers are documented in the live Tier-0 prompt.
         ("inline graph field doc (2026-11-27)", "INLINE GRAPH FIELD (2026-11-27)", "string"),
