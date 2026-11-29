@@ -1646,7 +1646,15 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
             )
         self.state = PodState(
             status="creating",
-            gpu_label=gpu_label,
+            # NO GPU LABEL YET (user report 2026-11-28/29, "GPU in Generation
+            # card"): this state is published the moment the launch template is
+            # created — BEFORE the race has picked a winner. Publishing the
+            # USER-PICKED label here made the card show "A40 · 48 GB VRAM" with
+            # its stats while the race was still running (that GPU was never
+            # actually selected — it was even price-guard-dropped). The label
+            # is set only AFTER a pod is confirmed: the race winner path and the
+            # sequential-winner path both write the REAL gpu_label.
+            gpu_label="",
             cost_per_hr=cost_per_hr,
             created_at=time.time(),
             last_activity=time.time(),

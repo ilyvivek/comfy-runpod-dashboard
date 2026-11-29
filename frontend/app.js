@@ -3768,8 +3768,19 @@ function handleProgressEvent(event) {
                         card.appendChild(makePlanStatusLine("failed", `Agent run ${outcome}`));
                     }
                     if (card._runLine) {
-                        setPlanStatusLine(card._runLine, outcome === "done" ? "finished" : "failed",
-                            outcome === "done" ? "Plan completed successfully" : "Plan failed");
+                        // FINALIZE ONLY WHEN EVERY IMAGE IS DOWNLOADED (user
+                        // request 2026-11-29): the agent run can finish before the
+                        // last local download lands. "Plan completed successfully"
+                        // must wait for ALL plan images to be generated AND
+                        // downloaded (each ✅ arrives on its generation_done);
+                        // only a FAILED run (or a plan with no images) finalizes
+                        // immediately.
+                        const _totImgs = card._imageJobs ? card._imageJobs.length : 0;
+                        const _resImgs = card._imageResolved || 0;
+                        if (outcome !== "done" || _totImgs === 0 || _resImgs >= _totImgs) {
+                            setPlanStatusLine(card._runLine, outcome === "done" ? "finished" : "failed",
+                                outcome === "done" ? "Plan completed successfully" : "Plan failed");
+                        }
                     }
                     window.__agentPlanCards.delete(card);
                 }
@@ -12221,20 +12232,13 @@ async function init() {
         const details = document.createElement("details");
         details.className = "plan-image";
         details.open = false;
-        const summary = document.createElement("summary");
-        const icon = document.createElement("span");
-        icon.className = "plan-image-icon";
-        icon.textContent = "🖼";
-        summary.appendChild(icon);
-        // PER-IMAGE STATUS (user report 2026-11-28, "Proposed plan indicator"):
-        // ⏳ until that image's queue job settles, then ✅ (downloaded locally)
-        // or ❌ (failed). _markNextPlanImage flips it as each job completes.
+const summary = document.createElement("summary");
+        // IMAGE STATUS ONLY (user request 2026-11-29): the per-image line shows
+        // the ⏳/✅/❌ status only — the old 🖼 image emoji was noise and is gone.
         const statusSpan = document.createElement("span");
         statusSpan.className = "plan-image-status";
         statusSpan.textContent = "⏳";
         summary.appendChild(statusSpan);
-        details._statusEl = statusSpan;
-        details._statusFinal = false;
         const label = document.createElement("span");
         label.className = "plan-image-label";
         label.textContent = conceptName;
