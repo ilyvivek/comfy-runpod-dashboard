@@ -1116,7 +1116,10 @@ class RunPodManager:
             # symlinks /ComfyUI to the volume and SKIPS setup + boot downloads.
             'FAST_BOOT="${FAST_BOOT:-0}"',
             "FAST_BOOT_MARKER=/workspace/.comfy-ready",
-            'if [ "$FAST_BOOT" = "1" ] && [ -f "$FAST_BOOT_MARKER" ] && [ ! -e /ComfyUI ]; then ln -s /workspace/ComfyUI /ComfyUI; fi',
+            'if [ "$FAST_BOOT" = "1" ] && [ -f "$FAST_BOOT_MARKER" ]; then',
+            '  if [ ! -e /ComfyUI ]; then ln -s /workspace/ComfyUI /ComfyUI; fi',
+            '  python3 /tmp/pod_status.py stage "Boot cache ready — skipping setup and downloads" 2>/dev/null || true',
+            "fi",
             "# __MODEL_DOWNLOADS_PLACEHOLDER__",
             # ---- Get ComfyUI ITSELF ----
             # Verified 2026-08: the runpod/pytorch base image does NOT ship
@@ -1546,11 +1549,20 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
             # ONCE, then writes the ready marker. Every later pod sees the
             # marker, symlinks /ComfyUI to the volume, and skips setup+downloads.
             'if [ "${FAST_BOOT:-0}" = "1" ] && [ ! -f "$FAST_BOOT_MARKER" ]; then',
-            '  echo "[bootstrap] FAST BOOT FILL: copying ComfyUI + models to the network volume (one-time)..."',
+            '  echo "[bootstrap] FAST BOOT FILL: persisting ComfyUI + models to the network volume (one-time)..."',
             "  mkdir -p /workspace",
-            '  cp -a /ComfyUI /workspace/ 2>/dev/null || echo "[bootstrap] WARNING: FAST BOOT FILL copy failed — the volume will not persist models."',
-            '  touch "$FAST_BOOT_MARKER"',
-            '  echo "[bootstrap] FAST BOOT FILL done — the volume now has ComfyUI + models."',
+            "  FILL_OK=1",
+            '  cp -a /ComfyUI /workspace/ || FILL_OK=0',
+            # MARKER GATE (fix 2026-11-29, seen live): the marker was touched even
+            # when the copy failed, so the NEXT pod trusted a partial volume and
+            # stalled at "Waiting for ComfyUI". Only a COMPLETE copy (code +
+            # installed deps present) may mark the volume ready.
+            '  if [ "$FILL_OK" = "1" ] && [ -f /workspace/ComfyUI/main.py ] && [ -f /workspace/ComfyUI/requirements.txt.installed ]; then',
+            '    touch "$FAST_BOOT_MARKER"',
+            '    echo "[bootstrap] FAST BOOT FILL done — the volume has ComfyUI + models + installed deps."',
+            '  else',
+            '    echo "[bootstrap] WARNING: FAST BOOT FILL incomplete — the volume was NOT marked ready; the next pod redoes setup."',
+            "  fi",
             "fi",
             f"cd {COMFYUI_DIR} && python main.py --listen 0.0.0.0 --port {COMFYUI_PORT} --disable-smart-memory 2>&1 | tee /tmp/comfyui.log",
         ]
@@ -2583,11 +2595,21 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
             if self._fast_boot_volume:
                 _fb_hop_dcs = list(await self._rank_fast_boot_dcs(gpu_candidates))
                 _fb_hop_tried = [self._fast_boot_dc] if self._fast_boot_dc else []
+            _race_cand_ids = {str(g.get("id") or "") for g in (gpu_candidates or []) if g.get("id")}
+            _fb_cycles = FAST_BOOT_DC_CYCLES
             _fb_max_batches = FAST_BOOT_DC_CYCLES * max(1, (len(options) + RACE_MAX_PODS - 1) // max(1, RACE_MAX_PODS))
             _fb_batches = 0
             _race_deadline = time.time() + RACE_RETRY_S
             while True:
                 if self._fast_boot_volume:
+                    # ADAPTIVE CYCLES (user note 2026-11-29: cycles cost time):
+                    # ONE full cycle when the DC reports 3+ fitting GPUs in stock,
+                    # two for 2, and the full cap (3) only when the map is marginal.
+                    _info = (self._live_dc_avail.get(self._fast_boot_dc) or {})
+                    _gmap = _info.get("gpus") or {}
+                    _stock = sum(1 for g in (_race_cand_ids or set(_gmap)) if g in _gmap)
+                    _fb_cycles = 1 if _stock >= 3 else (2 if _stock == 2 else FAST_BOOT_DC_CYCLES)
+                    _fb_max_batches = _fb_cycles * max(1, (len(options) + RACE_MAX_PODS - 1) // max(1, RACE_MAX_PODS))
                     _fb_batches = 0
                 else:
                     _race_deadline = time.time() + RACE_RETRY_S
@@ -2623,7 +2645,7 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
                 except Exception as _fb_exc:
                     logger.info("[DcStats] exhausted record failed (%s) — stats only.", _fb_exc)
                 logger.warning("[PodManager] FAST BOOT: DC %s has no stock for these GPUs after %d cycle(s) — deleting its volume and trying the next data center.",
-                               self._fast_boot_dc, FAST_BOOT_DC_CYCLES)
+                               self._fast_boot_dc, _fb_cycles)
                 _stale_vol = self._fast_boot_volume
                 self._fast_boot_volume = None
                 self._fast_boot_dc = ""
@@ -2631,6 +2653,14 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
                 self._session_dc_rejection_recorded = False
                 if _stale_vol:
                     await self._delete_volume(str(_stale_vol.get("id") or ""))
+                # REFRESH STOCK ON EVERY HOP (user decision 2026-11-29): stock
+                # moves second-by-second, so re-read the catalog before choosing
+                # the next DC (this also drops any DC that just went to NONE).
+                self._live_dc_avail_ts = 0.0
+                try:
+                    _fb_hop_dcs = list(await self._rank_fast_boot_dcs(gpu_candidates))
+                except Exception as _fb_exc:
+                    logger.info("[PodManager] FAST BOOT: hop re-rank failed (%s) — continuing with the previous list.", _fb_exc)
                 _next_vol = None
                 while _fb_hop_dcs:
                     _cand = _fb_hop_dcs.pop(0)
@@ -3204,13 +3234,24 @@ f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
                 logger.info("[PodManager] FAST BOOT: DC %s skipped — temporary cooldown active (%.0f min left).",
                             dc, left / 60.0)
                 continue
-            ranked.append((dc, dc_stats.dc_rank_value(dc, cheapest) - _rnd.random() * 1e-3))
+            info = (live.get(dc) or {}) if live else {}
+            gmap = info.get("gpus") or {}
+            stock_ids = [g for g in (cand_ids or set(gmap)) if g in gmap]
+            stock_count = len(stock_ids)
+            level_w = sum({"LOW": 1, "MEDIUM": 2, "HIGH": 3}.get(gmap.get(g, ""), 1) for g in stock_ids)
+            ranked.append((dc, round(dc_stats.dc_rank_value(dc, cheapest), 2),
+                           stock_count, level_w, _rnd.random() * 1e-3))
         if not ranked:
-            ranked = [(dc, dc_stats.dc_rank_value(dc, cheapest) - _rnd.random() * 1e-3) for dc in dcs]
-        ranked.sort(key=lambda r: r[1], reverse=True)
+            ranked = [(dc, round(dc_stats.dc_rank_value(dc, cheapest), 2), 0, 0, _rnd.random() * 1e-3)
+                      for dc in dcs]
+        # STOCK-AWARE TIE-BREAK (user decision 2026-11-29): when performance ranks
+        # are equal, prefer the DC with MORE fitting GPUs in stock, then higher
+        # stock levels; random jitter last so exact ties still rotate.
+        ranked.sort(key=lambda r: (r[1], r[2], r[3], r[4]), reverse=True)
         logger.info("[PodManager] FAST BOOT: DC candidates with stock now: %s.",
-                    (", ".join(f"{d} (rank {r:.4f})" for d, r in ranked[:8]) or "(none)"))
-        return [d for d, _ in ranked]
+                    (", ".join(f"{d} (rank {rv:.2f}, {sc} GPU(s), lvl {lw})" for d, rv, sc, lw, _ in ranked[:8])
+                     or "(none)"))
+        return [d for d, *_ in ranked]
 
     async def _ensure_fast_boot_volume(self, gpu_candidates: list[dict[str, Any]] | None,
                                        on_boot: Optional[Any] = None) -> Optional[dict[str, Any]]:
