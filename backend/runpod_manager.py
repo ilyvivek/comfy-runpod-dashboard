@@ -209,10 +209,10 @@ COMFYUI_PORT = 8188
 # and by the startup sweep — so idle cost stays $0.00 (the volume is storage-only
 # while it exists; it NEVER touches pod termination — AGENTS.md 5a).
 FAST_BOOT_VOLUME_PREFIX = "crdfb-"          # namespace for session volumes
-# Volume sizing: 40 GB fits models (~21 GB) + ComfyUI + custom nodes + headroom.
-# (The per-GPU-family venv expansion is planned but not yet shipped; it will
-# raise this constant to ~55 GB when it lands.)
-FAST_BOOT_VOLUME_GB = 40
+# Volume sizing (2026-11-29): models (~23 GB) + ComfyUI + custom nodes + ONE or
+# TWO per-GPU-family Python venvs (cu128 ~5 GB, cu13 ~6 GB — verified wheel
+# sizes 2026-11-29) + headroom.
+FAST_BOOT_VOLUME_GB = 55
 # NO FRESH-VOLUME CAP (user request 2026-11-29): the session keeps a network
 # volume in EVERY data center it touches and reuses each when it returns there,
 # so later generations have immediate availability on any NV-warm DC. Cleanup
@@ -520,6 +520,24 @@ def _vram_floor_for_set(
     except Exception as exc:
         logger.warning("[PodManager] Resolution-aware VRAM bump could not run (%s) — using the model-size floor only.", exc)
     return min_vram, concurrent, bump
+
+
+def _torch_variant_for_gpu(gpu_id: str) -> str:
+    """Pick the Python/CUDA stack for an accepted GPU (2026-11-29).
+
+    Blackwell GPUs (compute capability 12.0 / sm_120 — catalog ids contain
+    "Blackwell") need CUDA-13 torch wheels, or ComfyUI hangs at "Model
+    Initializing ... 0%" with "PYTORCH CUDA VERSION BELOW 13.0". Everything
+    else (Ampere, Ada, Hopper) uses the base image's proven cu128 stack
+    unchanged. The bootstrap builds/uses one venv per family on the volume.
+
+    Verified 2026-11-29 from the live PyTorch indexes and the runpod/pytorch
+    container sources: the base image (runpod/pytorch:1.0.2-cu1281-torch280-
+    ubuntu2404) ships Python 3.12 + torch 2.8.0+cu128; download.pytorch.org/whl/
+    cu130 has torch 2.9.0+cu130 cp312 + torchvision 0.24.0+cu130 cp312, and
+    runpod's own containers README says Blackwell needs CUDA 13 with torch >= 2.9.
+    """
+    return "cu13" if "blackwell" in str(gpu_id or "").lower() else "cu128"
 
 
 class RunPodManager:
@@ -1069,6 +1087,34 @@ class RunPodManager:
             # here, ONCE, before ANY use.
             'FAST_BOOT="${FAST_BOOT:-0}"',
             "FAST_BOOT_MARKER=/workspace/.comfy-ready",
+            # PER-GPU-FAMILY PYTHON STACK (2026-11-29): Blackwell GPUs (compute
+            # capability 12.0 / sm_120) need CUDA-13 torch wheels, or ComfyUI
+            # hangs at "Model Initializing ... 0%" with the warning "PYTORCH
+            # CUDA VERSION BELOW 13.0". Ampere/Ada/Hopper keep the base image's
+            # cu128 stack. The app passes TORCH_VARIANT per accepted GPU; each
+            # family gets ONE venv on the volume (marker-gated), and ComfyUI
+            # launches with that family's python.
+            # VERIFIED 2026-11-29 against the live PyTorch indexes + the
+            # runpod/pytorch container sources: the base image ships Python 3.12
+            # + torch 2.8.0+cu128; cu128 has torch 2.8.0+cu128 cp312 wheels,
+            # cu130 has torch 2.9.0+cu130 cp312 wheels (the first CUDA-13 build
+            # with Blackwell sm_120 kernels; runpod's own containers README says
+            # Blackwell needs CUDA 13 with torch >= 2.9). ComfyUI's
+            # requirements.txt leaves torch/torchvision unpinned, so the family
+            # torch installed first stays put.
+            'TORCH_VARIANT="${TORCH_VARIANT:-cu128}"',
+            'PIP_BIN="pip"',
+            'PY_BIN="python"',
+            'if [ "${FAST_BOOT:-0}" = "1" ]; then',
+            '  case "$TORCH_VARIANT" in',
+            '    cu13) TORCH_INDEX="https://download.pytorch.org/whl/cu130"; TORCH_PKGS="torch==2.9.0 torchvision==0.24.0" ;;',
+            '    *)    TORCH_VARIANT=cu128; TORCH_INDEX="https://download.pytorch.org/whl/cu128"; TORCH_PKGS="torch==2.8.0 torchvision==0.23.0" ;;',
+            '  esac',
+            '  VENV_DIR="/workspace/venvs/${TORCH_VARIANT}"',
+            '  VENV_MARKER="/workspace/ComfyUI/venv-${TORCH_VARIANT}.installed"',
+            '  VENV_PIP="${VENV_DIR}/bin/pip"',
+            '  VENV_PY="${VENV_DIR}/bin/python"',
+            'fi',
             # FULL LOG CAPTURE (user mandate 2026-08-26): EVERY process's
             # output — apt, pip, git, the download watcher, ComfyUI itself —
             # is teed to /tmp/bootstrap.log and served by the status reporter
@@ -1277,12 +1323,33 @@ class RunPodManager:
             # whole pip time on most nodes.
             'echo "$(date +%s)|Installing ComfyUI Python dependencies" > "$COMFY_PHASE_FILE"',
             'python3 /tmp/pod_status.py detail "Installing ComfyUI Python dependencies (pip, overlapped with the downloads)" 2>/dev/null || true',
-f"PIP_PID=\"\"; if [ ! -f {_cdir}/requirements.txt.installed ]; then "
-            f"( timeout 600 pip install -q -r {_cdir}/requirements.txt "
-            f"&& touch {_cdir}/requirements.txt.installed ) & "
-            f"PIP_PID=$!; fi",
+            # PER-GPU-FAMILY VENV (2026-11-29): fast-boot pods install torch +
+            # ComfyUI deps into the family venv ON THE VOLUME. Built ONCE per
+            # family per volume (venv-<variant>.installed marker), in the
+            # BACKGROUND so it overlaps the model downloads exactly like the old
+            # system-pip install did. Ephemeral (fast-boot OFF) keeps the
+            # unchanged system-pip path.
+            f"PIP_PID=\"\"; if [ \"${{FAST_BOOT:-0}}\" = \"1\" ]; then "
+            f"  if [ ! -f \"$VENV_MARKER\" ]; then "
+            f"    echo \"[bootstrap] TORCH: building the $TORCH_VARIANT Python environment on the volume (once per family)...\"; "
+            f"    python3 -m venv \"$VENV_DIR\" 2>/dev/null || echo \"[bootstrap] WARNING: venv creation FAILED - the system python will be used\"; "
+            f"    if [ -x \"$VENV_PIP\" ]; then PIP_BIN=\"$VENV_PIP\"; "
+            f"      ( timeout 900 \"$VENV_PIP\" install $TORCH_PKGS --index-url \"$TORCH_INDEX\" "
+            f"      && timeout 600 \"$VENV_PIP\" install -q -r {_cdir}/requirements.txt "
+            f"      && touch \"$VENV_MARKER\" ) & "
+            f"      PIP_PID=$!; fi; "
+            f"  else PIP_BIN=\"$VENV_PIP\"; fi; "
+            f"elif [ ! -f {_cdir}/requirements.txt.installed ]; then "
+            f"  ( timeout 600 pip install -q -r {_cdir}/requirements.txt "
+            f"  && touch {_cdir}/requirements.txt.installed ) & "
+            f"  PIP_PID=$!; fi",
             'echo "[bootstrap] TIMING: ComfyUI deps install STARTED in the background at $(( $(date +%s) - BOOT_T0 )) s (overlapped with the model downloads)"',
-            # __CUSTOM_NODES_BG_PLACEHOLDER__
+            # SPLICE POINT for the custom-node block. This MUST be a real string
+            # element: it used to be a Python comment, so lines.index() could
+            # never find it and the node installs were APPENDED AFTER the
+            # blocking ComfyUI launch (they never ran on a fresh volume) — seen
+            # live 2026-11-29 in the warning "splice marker not found".
+            "# __CUSTOM_NODES_BG_PLACEHOLDER__",
         ]
 
         # MODEL-DOWNLOAD BLOCK (reorder 2026-11-26): built as its own list so it
@@ -1554,7 +1621,7 @@ f"PIP_PID=\"\"; if [ ! -f {_cdir}/requirements.txt.installed ]; then "
             node_bg_lines.append(f'if [ -f "{_cdir}/custom_nodes/{shlex.quote(name)}/requirements.txt" ]; then')
             node_bg_lines.append(f'  python3 /tmp/pod_status.py detail "Installing Python deps for custom node {name}" 2>/dev/null || true')
             node_bg_lines.append(f'  echo "[bootstrap] Installing python deps for {name}..."')
-            node_bg_lines.append(f"  timeout 300 pip install -q -r {_cdir}/custom_nodes/{shlex.quote(name)}/requirements.txt || echo \"[bootstrap] WARNING: pip install FAILED for {name} — the node may not load\"")
+            node_bg_lines.append(f"  timeout 300 \"$PIP_BIN\" install -q -r {_cdir}/custom_nodes/{shlex.quote(name)}/requirements.txt || echo \"[bootstrap] WARNING: pip install FAILED for {name} — the node may not load\"")
             node_bg_lines.append("fi")
             # REACTOR RUNTIME DEP (fix 2026-11-26, verified live): the ReActor pack's
             # OWN requirements.txt OMITS onnxruntime, which its nodes.py imports at
@@ -1564,7 +1631,7 @@ f"PIP_PID=\"\"; if [ ! -f {_cdir}/requirements.txt.installed ]; then "
             # CPU build so the import at least succeeds.
             if node_url.rstrip("/").removesuffix(".git") == REACTOR_PACK_URL.rstrip("/").removesuffix(".git"):
                 node_bg_lines.append('echo "[bootstrap] Installing the ReActor runtime dependency (onnxruntime)..."')
-                node_bg_lines.append(f"timeout 600 pip install -q {' '.join(FACE_SWAP_EXTRA_PIP)} || timeout 600 pip install -q {' '.join(FACE_SWAP_EXTRA_PIP_FALLBACK)} || echo \"[bootstrap] WARNING: onnxruntime install FAILED for ReActor — the face-swap node will not load\"")
+                node_bg_lines.append(f"timeout 600 \"$PIP_BIN\" install -q {' '.join(FACE_SWAP_EXTRA_PIP)} || timeout 600 \"$PIP_BIN\" install -q {' '.join(FACE_SWAP_EXTRA_PIP_FALLBACK)} || echo \"[bootstrap] WARNING: onnxruntime install FAILED for ReActor — the face-swap node will not load\"")
             node_bg_lines.append(") &")
             node_bg_lines.append("NODE_PIDS+=($!)")
         # SPLICE THE NODE BLOCK right after the pip background start (the ComfyUI
@@ -1618,12 +1685,13 @@ f"PIP_PID=\"\"; if [ ! -f {_cdir}/requirements.txt.installed ]; then "
             # custom_nodes.installed): a later pod re-runs ONLY the missing piece.
             '  if [ -f /workspace/ComfyUI/main.py ] && [ -d /workspace/ComfyUI/models/checkpoints ]; then',
             '    touch "$FAST_BOOT_MARKER"',
-            '    echo "[bootstrap] FAST BOOT FILL complete — models + code are on the volume (deps: $([ -f /workspace/ComfyUI/requirements.txt.installed ] && echo installed || echo MISSING), nodes: $([ -f /workspace/ComfyUI/custom_nodes.installed ] && echo installed || echo MISSING))."',
+            '    echo "[bootstrap] FAST BOOT FILL complete — models + code are on the volume (deps: $([ -f "$VENV_MARKER" ] && echo installed || echo MISSING), nodes: $([ -f /workspace/ComfyUI/custom_nodes.installed ] && echo installed || echo MISSING))."',
             '  else',
             '    echo "[bootstrap] WARNING: FAST BOOT FILL incomplete — models/code missing on the volume; the next pod redoes setup."',
             "  fi",
             "fi",
-            f"cd {_cdir} && mkdir -p /tmp/comfy-output && python main.py --listen 0.0.0.0 --port {COMFYUI_PORT} --disable-smart-memory --output-directory /tmp/comfy-output 2>&1 | tee /tmp/comfyui.log",
+            'if [ "${FAST_BOOT:-0}" = "1" ] && [ -f "$VENV_MARKER" ] && [ -x "$VENV_PY" ]; then PY_BIN="$VENV_PY"; echo "[bootstrap] TORCH: launching ComfyUI with the $TORCH_VARIANT environment ($VENV_DIR)"; fi',
+            f"cd {_cdir} && mkdir -p /tmp/comfy-output && \"$PY_BIN\" main.py --listen 0.0.0.0 --port {COMFYUI_PORT} --disable-smart-memory --output-directory /tmp/comfy-output 2>&1 | tee /tmp/comfyui.log",
         ]
 
         script = "\n".join(lines)
@@ -2555,7 +2623,11 @@ f"PIP_PID=\"\"; if [ ! -f {_cdir}/requirements.txt.installed ]; then "
                         "cloud": "SECURE" if self._fast_boot_volume else cloud_type,
                         "disk": disk_gb,
                         "ports": [f"{COMFYUI_PORT}/http", f"{STATUS_PORT}/http"],
-                        "env": env_map,
+                        # PER-GPU-FAMILY STACK (2026-11-29): each candidate
+                        # carries the torch variant for ITS OWN GPU, so a
+                        # Blackwell winner boots with cu13 and an Ada winner
+                        # with cu128 — the env travels with the pod.
+                        "env": {**env_map, "TORCH_VARIANT": _torch_variant_for_gpu(str(gpu.get("id") or ""))},
                         "startJupyter": False,
                     }
                     # FAST-BOOT (2026-11-29): pin the pod to the volume's data
@@ -2785,7 +2857,7 @@ f"PIP_PID=\"\"; if [ ! -f {_cdir}/requirements.txt.installed ]; then "
                 "cloud": "SECURE" if self._fast_boot_volume else cloud_type,
                 "disk": disk_gb,
                 "ports": [f"{COMFYUI_PORT}/http", f"{STATUS_PORT}/http"],
-                "env": env_map,
+                "env": {**env_map, "TORCH_VARIANT": _torch_variant_for_gpu(str(gpu.get("id") or ""))},
                 "startJupyter": False,
             }
             # FAST-BOOT (2026-11-29): pin to the volume's data center + mount the

@@ -182,6 +182,14 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("time-lock 24-hour window (2026-10-02)", "WINDOW CHANGED TO 24 HOURS", "string"),
     ],
     "backend.runpod_manager": [
+        # 2026-11-29 (CUDA fix for Blackwell): each pod carries the torch variant
+        # for ITS GPU family; the bootstrap builds/uses a per-family venv on the
+        # volume and launches ComfyUI with it (cu13 = torch 2.9.0+cu130 for
+        # Blackwell sm_120; cu128 = the base image's proven stack for everything
+        # else). Without this, Blackwell hangs at "Model Initializing ... 0%".
+        ("fast-boot torch-variant helper (2026-11-29)", "_torch_variant_for_gpu", "name"),
+        ("fast-boot cu13 torch pin (2026-11-29)", "torch==2.9.0 torchvision==0.24.0", "string"),
+        ("fast-boot family venv build log (2026-11-29)", "TORCH: building the $TORCH_VARIANT Python environment", "string"),
         # 2026-11-26 (wetness LoRA 403 fix, seen live 2026-11-25): the LIVE
         # download path now pre-resolves a Civitai/HuggingFace link to its final
         # CDN address (like the launch path) instead of sending the raw link, so
