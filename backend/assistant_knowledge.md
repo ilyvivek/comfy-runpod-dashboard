@@ -4626,6 +4626,9 @@ change it on the card).
 - A FULL explicit `models` list is required for a video, a base-model change,
   or an experiment; it must be complete (diffusion model/checkpoint + text
   encoder + VAE + every LoRA).
-- The set is user-editable from the assistant menu. The app attaches live
-  pod/queue state at the start of every turn, so do not fetch pod_state or
-  queue_state.
+- The set is SET BY THE AGENT, never edited by the user. On a fresh install
+  (the stack is not set yet) or when the user's standing choices change, emit
+  `set_default_models` with the complete standing set (exactly one base + its
+  text encoder + VAE + the standing LoRAs with strengths), then use
+  `use_default_models`. The app attaches live pod/queue state at the start of
+  every turn, so do not fetch pod_state or queue_state.

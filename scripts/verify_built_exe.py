@@ -416,6 +416,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("raw-UNET source reclassification (2026-09-26)", "classifying it as diffusion_models", "string"),
     ],
     "backend.agent_loop": [
+        # 2026-11-30 (user decision): the default model stack is SET BY THE AGENT;
+        # the app only stores and resolves it (no user editor).
+        ("default stack agent save (2026-11-30)", "default model stack was saved by the agent", "string"),
         # 2026-11-30 (user request): the plan's add_model links are checked in
         # PARALLEL once at plan start; the steps reuse the stored result.
         ("parallel model URL check (2026-11-30)", "Parallel model check:", "string"),
@@ -783,6 +786,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-28 (Mods_to_make.md line 15): fetch pod/queue state before
         # planning and never add launch_pod when a pod is already running.
         ("app-state-aware before plan (2026-09-28, reworded 2026-11-30)", "APP STATE IS ATTACHED BY THE APP", "string"),
+        ("default stack set by agent (2026-11-30)", "THE DEFAULT MODEL STACK IS SET BY THE AGENT", "string"),
         # 2026-11-27 (user mandate): a pod/billing plan MUST be built on a
         # SAME-TURN pod_state+queue_state read; the app refuses a stale-state plan.
         ("plan refresh prerequisite (2026-11-27, reworded 2026-11-30)", "APP STATE IS ATTACHED BY THE APP", "string"),

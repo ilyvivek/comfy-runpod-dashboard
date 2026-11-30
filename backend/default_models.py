@@ -95,29 +95,20 @@ def load() -> dict[str, Any]:
     """Read the live default stack; seed the file on first use."""
     path = _path()
     if not path.exists():
-        data = {
-            "version": 1,
-            "updated_at": datetime.now(timezone.utc).isoformat(),
-            "models": [dict(m) for m in DEFAULT_STACK],
-        }
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-            logger.info("[DefaultModels] Seeded the default model stack with %d model(s) from the user's generation history.", len(DEFAULT_STACK))
-        except OSError as exc:
-            logger.warning("[DefaultModels] Could not write %s (%s) — using the in-memory seed.", path, exc)
-        return data
+        # A FRESH INSTALL STARTS EMPTY (user decision 2026-11-30): the default
+        # stack is SET BY THE AGENT, never by the user. The agent composes it
+        # from the user's guidelines + library and saves it with the
+        # set_default_models action before the first generation.
+        return {"version": 1, "updated_at": "", "models": []}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict) or not isinstance(data.get("models"), list):
             raise ValueError("default_models.json has no models list")
         models = [m for m in (_normalise_ref(x) for x in data["models"] if isinstance(x, dict)) if m]
-        if not models:
-            models = [dict(m) for m in DEFAULT_STACK]
         return {"version": int(data.get("version") or 1), "updated_at": data.get("updated_at") or "", "models": models}
     except (OSError, ValueError, json.JSONDecodeError) as exc:
-        logger.warning("[DefaultModels] Could not read %s (%s) — using the in-memory seed.", path, exc)
-        return {"version": 1, "updated_at": "", "models": [dict(m) for m in DEFAULT_STACK]}
+        logger.warning("[DefaultModels] Could not read %s (%s) — returning an empty stack.", path, exc)
+        return {"version": 1, "updated_at": "", "models": []}
 
 
 def save(models: list[dict[str, Any]]) -> dict[str, Any]:
@@ -208,6 +199,10 @@ def resolve(
     """
     notes: list[str] = []
     base_refs = load()["models"]
+    if not base_refs:
+        raise ValueError(
+            "The default model stack has not been set yet — emit set_default_models with the complete standing set first."
+        )
     library = (load_library().get("models") or {})
     by_name: dict[str, dict[str, Any]] = {}
     order: list[str] = []
@@ -292,6 +287,14 @@ def resolve(
 def text() -> str:
     """Compact fetcher text: the default stack the app will inject on request."""
     data = load()
+    if not data.get("models"):
+        return (
+            "The DEFAULT MODEL STACK IS NOT SET YET. The user NEVER sets it — YOU must set it: compose "
+            "the standing image set from the user's guidelines + the model library (exactly one base + its "
+            "text encoder + VAE + the standing LoRAs with strengths) and emit set_default_models with that "
+            "complete list. Then use use_default_models for every normal image. The app also attaches live "
+            "pod/queue state at the start of every turn."
+        )
     lines = [
         "The DEFAULT MODEL STACK (the app replaces one use_default_models step with this complete set; "
         "the app also attaches live pod/queue state at the start of every turn):",

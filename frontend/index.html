@@ -89,7 +89,6 @@
                                     </div>
                                     <div class="hint" id="assistant-endpoint-info" style="margin:-2px 0 6px 0;"></div>
                                     <button class="assistant-menu-item" id="assistant-experiment">🧪 Experiment</button>
-                <button class="assistant-menu-item" id="assistant-default-models">📚 Default model stack</button>
                                     <button class="assistant-menu-item" id="assistant-copy">⧉ Copy conversation transcript</button>
                                     <button class="assistant-menu-item" id="assistant-clear">🗑 Clear</button>
                                     <label class="assistant-menu-item assistant-menu-check" id="assistant-include-images-label" for="assistant-include-images">
@@ -970,32 +969,6 @@
                 <div class="gpu-order-section">
                     <div class="gpu-order-head">All GPUs the app sees — ranked by corrected score</div>
                     <div class="gpu-order-list" id="gpu-order-ranked"></div>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- ===================== DEFAULT MODEL STACK =====================
-     The standing set the AI uses for a normal image. It names only what
-     differs; this window edits the set. -->
-    <div class="feedback-overlay" id="default-models-overlay" hidden>
-        <div class="feedback-modal glass" style="max-width:640px">
-            <div class="feedback-header">
-                <h2 class="card-title" style="margin:0"><span class="title-accent"></span>Default model stack</h2>
-                <div class="prompt-header-actions">
-                    <button class="btn btn-ghost btn-small" id="default-models-close" title="Close">✕</button>
-                </div>
-            </div>
-            <div class="feedback-main">
-                <div class="hint" style="margin-bottom:8px">The standing set the AI uses for a normal image. It names only what differs (add or remove). Changes apply to NEW plans.</div>
-                <div id="default-models-list"></div>
-                <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;align-items:center">
-                    <select class="input" id="default-models-add-select" style="flex:1;min-width:200px"></select>
-                    <button class="btn btn-ghost btn-small" id="default-models-add">Add model</button>
-                </div>
-                <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;align-items:center">
-                    <button class="btn btn-small" id="default-models-save-queue">Save current model queue as default</button>
-                    <span class="hint" id="default-models-status"></span>
                 </div>
             </div>
         </div>

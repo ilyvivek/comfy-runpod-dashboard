@@ -493,6 +493,14 @@ Available action types:
 - {"type": "terminate_pod"}                         — same as the Terminate button (stops billing)
 - {"type": "rebuild_image"}                         — rebuild the ComfyUI base image in the background
 - {"type": "generate"}                              — same as the Generate button (LEGACY — prefer enqueue_generation)
+- {"type": "set_default_models", "models": [{"filename": "...", "type": "...", "strength": ...}]}
+                                                    — SET the DEFAULT MODEL STACK (the standing set the
+                                                    app injects for normal images). The user NEVER edits
+                                                    it; only YOU set it, on a fresh install or when the
+                                                    user's standing model choices change. The list must be
+                                                    complete: exactly one base + its text encoder + VAE +
+                                                    the standing LoRAs with their strengths. After saving,
+                                                    use use_default_models for normal images.
 - {"type": "use_default_models", "add_models": [...optional...], "remove_models": ["file.safetensors", ...optional...]}
                                                     — apply the DEFAULT MODEL STACK (the standing base +
                                                     text encoder + VAE + realism/physique LoRAs) and queue
@@ -3503,6 +3511,11 @@ AGENT PLAN EXECUTION (how the app runs your plan):
   that list must be complete (diffusion model/checkpoint + text encoder + vae + every lora). A job
   with no models list, no sentinel and no recipe_id is REFUSED. Omitting the text_encoder or vae from
   an explicit list is REJECTED ("A diffusion model REQUIRES a text encoder AND a vae queued too").
+- THE DEFAULT MODEL STACK IS SET BY THE AGENT (HARD RULE, user decision 2026-11-30): the user NEVER
+  edits the default stack. On a fresh install (the stack is not set yet) or when the user's standing
+  model choices change, emit set_default_models with the complete standing set (exactly one base + its
+  text encoder + VAE + the standing LoRAs with strengths) BEFORE your first generation plan; then use
+  use_default_models. Never ask the user to pick or edit it.
 - KEEP PER-LORA STRENGTHS MODEST: a slider LoRA at an extreme value can wreck the whole image.
   Prefer small nudges unless the model's own note documents a wider working range.
 - PLAN, NOT SINGLE ACTIONS: for a create/generate/train request ALWAYS reply with an app-plan — NEVER

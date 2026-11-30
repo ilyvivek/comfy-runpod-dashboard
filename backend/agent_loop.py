@@ -104,6 +104,7 @@ BACKEND_EXECUTABLE = {
     "clear_models",
     "add_custom_node",
     "use_recipe",
+    "set_default_models",
     "use_default_models",
     "save_workflow",
     "build_workflow",
@@ -1528,6 +1529,30 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
 
     if action_type == "generate":
         return await _execute_generate(action)
+
+    if action_type == "set_default_models":
+        # THE DEFAULT MODEL STACK IS SET BY THE AGENT (user decision 2026-11-30).
+        # The user NEVER edits it. On a fresh install (the stack is empty) or
+        # when the user's standing model choices change, the agent saves the
+        # complete standing set here; every normal generation then uses
+        # use_default_models and the app pulls the saved set.
+        from backend.default_models import save, save_from_queue
+        _models = action.get("models")
+        if isinstance(_models, list) and _models:
+            data = save(_models)
+        else:
+            _queue = [dict(m) for m in (runpod_manager.state.queued_models or []) if isinstance(m, dict)]
+            if not _queue:
+                raise RuntimeError(
+                    "set_default_models needs a models list (or a non-empty model queue) — the default stack cannot be empty."
+                )
+            data = save_from_queue(_queue)
+        _names = ", ".join(str(m.get("filename") or "") for m in (data.get("models") or []))
+        logger.info(
+            "[AgentLoop] The default model stack was saved by the agent: %d model(s): %s",
+            len(data.get("models") or []), _names,
+        )
+        return f"Default model stack saved by the agent ({len(data.get('models') or [])} model(s)): {_names}."
 
     if action_type == "use_default_models":
         # DEFAULT MODEL STACK (user decision 2026-11-30): seed the pod queue with

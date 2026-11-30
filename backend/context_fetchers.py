@@ -1571,7 +1571,7 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "guidelines_section \"LoRA usage\", "
     "guidelines_section \"Subject & anatomy priorities\", guidelines_section \"Prompting notes\", "
     "guidelines_section \"Speed discipline\", "
-    "characters_and_body_types, reference_images. IMMEDIATELY after this round — before ANY other fetch — "
+    "characters_and_body_types, reference_images, default_models. IMMEDIATELY after this round — before ANY other fetch — "
     "in your visible reply, state ONLY the concept you selected for each image, its vibe, and why (STEP 5 PART A — never the discarded ones). The six-concept divergence happens in your REASONING, never the visible reply: for EVERY image write six concepts one line each under the image's label, then the two survivors, then your choice — never mentally and never one shared pool (this write-out is required process and is EXEMPT from Speed discipline, never verbosity — you may NOT state any selected concept until the six for EVERY image are written); the count is six times the number of images. That choice is LOCKED, and the concept pass must never see the user's likes. ROUND 2 "
     "(seasoning + models + settings, in ONE round, after the concept is written): fetch the user's taste — "
 "guidelines_occasional (EVERY [OCCASIONAL] preference in the file, so no preference is missed), "

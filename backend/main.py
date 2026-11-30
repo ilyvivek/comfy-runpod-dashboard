@@ -5148,39 +5148,6 @@ async def get_default_models() -> dict[str, Any]:
     return {"ok": True, **data}
 
 
-@app.post("/api/default-models")
-async def set_default_models(req: dict[str, Any]) -> dict[str, Any]:
-    """Replace the Default Model Stack (user-editable, one data store)."""
-    from backend.default_models import public, save
-    models = req.get("models") if isinstance(req, dict) else None
-    if not isinstance(models, list):
-        raise HTTPException(status_code=400, detail='Send {"models": [...]}.')
-    try:
-        save(models)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    data = public()
-    logger.info("[Server] Default model stack saved: %d model(s).", len(data.get("models") or []))
-    return {"ok": True, **data}
-
-
-@app.post("/api/default-models/from-queue")
-async def set_default_models_from_queue() -> dict[str, Any]:
-    """Save the CURRENT server model queue as the Default Model Stack."""
-    from backend.default_models import public, save_from_queue
-    from backend.runpod_manager import runpod_manager
-    queue = list(getattr(getattr(runpod_manager, "state", None), "queued_models", None) or [])
-    if not queue:
-        raise HTTPException(status_code=400, detail="The model queue is empty — add models first.")
-    try:
-        save_from_queue(queue)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    data = public()
-    logger.info("[Server] Default model stack saved from the current queue: %d model(s).", len(data.get("models") or []))
-    return {"ok": True, **data}
-
-
 @app.post("/api/models/browse")
 async def browse_models(req: ModelBrowseRequest) -> dict[str, Any]:
     """AI-driven model discovery: search Civitai and HuggingFace for best models/LoRAs.
