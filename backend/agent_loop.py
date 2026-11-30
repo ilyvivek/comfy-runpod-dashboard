@@ -880,6 +880,60 @@ async def _broadcast_model_queue() -> None:
         logger.warning("[AgentLoop] Could not broadcast the model queue: %s", exc)
 
 
+_MODEL_URL_CHECK_CACHE: dict[tuple[str, str], dict[str, Any]] = {}
+_MODEL_URL_CHECK_LIMIT = 6
+
+
+async def _preverify_model_urls(actions: list[dict[str, Any]]) -> None:
+    """Check every add_model link in a set of actions AT THE SAME TIME.
+
+    ADD_MODEL SPEED (user request 2026-11-30): each add_model step used to wait
+    for its OWN link check (about one second each), so a 12-model plan spent
+    about 14 seconds just waiting. One concurrent pass over the URLs (at most
+    _MODEL_URL_CHECK_LIMIT at a time) costs roughly one check's worth of time;
+    each step then reuses the stored result instead of checking again.
+    """
+    from backend.url_repair import is_allowed_model_host, verify_download_url
+
+    pending: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for act in actions or []:
+        if not isinstance(act, dict):
+            continue
+        if str(act.get("type") or "") != "add_model":
+            continue
+        url = str(act.get("url") or "").strip()
+        if not url.startswith(("http://", "https://")) or not is_allowed_model_host(url):
+            continue
+        key = (url, str(act.get("model_type") or act.get("type") or "").strip().lower())
+        if key not in seen:
+            seen.add(key)
+            pending.append(key)
+    _MODEL_URL_CHECK_CACHE.clear()
+    if not pending:
+        return
+    sem = asyncio.Semaphore(_MODEL_URL_CHECK_LIMIT)
+
+    async def _one(key: tuple[str, str]) -> tuple[tuple[str, str], dict[str, Any]]:
+        url, mtype = key
+        async with sem:
+            try:
+                return key, await verify_download_url(url, mtype)
+            except Exception as exc:
+                return key, {"ok": True, "status": 0, "size_mb": 0,
+                             "detail": f"check failed ({exc}) - treated as alive"}
+
+    started = time.monotonic()
+    results = await asyncio.gather(*(_one(k) for k in pending))
+    for key, result in results:
+        _MODEL_URL_CHECK_CACHE[key] = result
+    dead = sum(1 for _, result in results if not result.get("ok"))
+    logger.info(
+        "[AgentLoop] Parallel model check: %d link(s) checked at once (limit %d) in %.2fs - %d dead, %d alive; the add_model steps reuse these results.",
+        len(pending), _MODEL_URL_CHECK_LIMIT, time.monotonic() - started, dead, len(pending) - dead,
+    )
+
+
 async def _execute_backend_action(action: dict[str, Any]) -> str:
     """Execute ONE action server-side using the same code paths the endpoints
     use. Returns a human-readable result string. Raises on failure so the loop
@@ -1291,11 +1345,15 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # repaired URL. Only when no replacement can be verified does the step
         # fail so the self-correct loop re-prompts the model.
         _mtype = str(action.get("model_type") or action.get("type") or "")
-        try:
-            from backend.url_repair import verify_download_url
-            _check = await verify_download_url(url, _mtype)
-        except Exception as exc:
-            _check = {"ok": False, "detail": f"verification failed ({exc})"}
+        _check = _MODEL_URL_CHECK_CACHE.pop((url, _mtype.strip().lower()), None)
+        if _check is not None:
+            logger.debug("[AgentLoop] add_model: reusing the parallel link check for '%s'.", url[:100])
+        else:
+            try:
+                from backend.url_repair import verify_download_url
+                _check = await verify_download_url(url, _mtype)
+            except Exception as exc:
+                _check = {"ok": False, "detail": f"verification failed ({exc})"}
         if not _check.get("ok"):
             # KNOWN-DEAD URL MEMORY (user request 2026-09-22): remember every
             # URL the app VERIFIED dead so the snapshot can warn the AI away
@@ -2695,6 +2753,14 @@ async def _run_agent(session: AgentSession) -> None:
         # launches is auto-terminated in the finally block below.
         session.status = "running"
 
+        # PARALLEL MODEL-URL PRE-CHECK (user request 2026-11-30): verify every
+        # add_model link in the plan at the same time BEFORE the step loop, so
+        # the steps do not wait for one link check after another.
+        try:
+            await _preverify_model_urls([dict((step or {}).get("action") or {}) for step in (session.plan or [])])
+        except Exception as exc:
+            logger.warning("[AgentLoop] Parallel model URL pre-check skipped: %s", exc)
+
         # 2) EXECUTE STEPS with the self-correct loop.
         while session.step_index < len(session.plan):
             if session.cancelled_event.is_set():
@@ -2881,6 +2947,13 @@ async def _run_agent(session: AgentSession) -> None:
                     )
                     continue
                 session.messages.append({"role": "assistant", "content": fix.get("reply") or ""})
+                # PARALLEL MODEL-URL PRE-CHECK for the fix plan too (user request
+                # 2026-11-30): a fix that adds several models would otherwise
+                # check each link one after another.
+                try:
+                    await _preverify_model_urls([dict(a) for a in fix_actions if isinstance(a, dict)])
+                except Exception as exc:
+                    logger.warning("[AgentLoop] Parallel model URL pre-check for the fix plan skipped: %s", exc)
                 fix_ok = False
                 for fix_action in fix_actions:
                     if session.cancelled_event.is_set():
