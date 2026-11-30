@@ -1023,7 +1023,25 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                     _a = step.get("action") or {}
                     if str(_a.get("type") or "") != "enqueue_generation":
                         continue
-                    _s = list(_a.get("models") or [])
+                    # NORMALISE THE JOB'S MODEL SET (seen live 2026-11-29 21:04):
+                    # "models" can be the sentinel string "__DEFAULT__" (or a
+                    # list containing it). list("__DEFAULT__") becomes ten
+                    # one-character strings, and the floor sizer then calls
+                    # .get on a str: "'str' object has no attribute 'get'".
+                    # Keep only model objects; when the job uses the default
+                    # stack, size the GPU for the exact queue build_workflow used.
+                    _raw_models = _a.get("models")
+                    _uses_default_job = (
+                        bool(_a.get("use_default_models"))
+                        or bool((_a.get("params") or {}).get("use_default_models"))
+                        or (isinstance(_raw_models, str) and _raw_models.strip().lower() in ("__default__", "default", "@default"))
+                    )
+                    if isinstance(_raw_models, (list, tuple)):
+                        _s = [dict(m) for m in _raw_models if isinstance(m, dict)]
+                    else:
+                        _s = []
+                    if not _s and _uses_default_job:
+                        _s = [dict(m) for m in (runpod_manager.state.queued_models or []) if isinstance(m, dict)]
                     if not _s:
                         continue
                     _p = _a.get("params")
