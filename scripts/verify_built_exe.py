@@ -416,6 +416,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("raw-UNET source reclassification (2026-09-26)", "classifying it as diffusion_models", "string"),
     ],
     "backend.agent_loop": [
+        # 2026-11-30 (user request): the plan's add_model links are checked in
+        # PARALLEL once at plan start; the steps reuse the stored result.
+        ("parallel model URL check (2026-11-30)", "Parallel model check:", "string"),
         # 2026-11-27 (graph-as-data, Layer 1): an enqueue step may carry a
         # complete inline graph; it is passed to the job and submitted verbatim.
         ("inline graph on enqueue (2026-11-27)", "carries an INLINE GRAPH", "string"),
@@ -1240,12 +1243,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("video workflow id label (2026-11-27)", "pass THIS id in a job's", "string"),
         # 2026-10-02 (Mods_to_make.md line 25): the opt-in thinking_history fetcher.
         ("thinking_history fetcher (2026-10-02)", "thinking_history", "string"),
-        # 2026-10-02 (Mods_to_make.md lines 3/5): re-fetch app/pod state if
-        # anything is fetched after it.
-        ("app-state re-fetch map (2026-10-02)", "re-fetch pod_state AND queue_state so they", "string"),
-        # 2026-09-28 (Mods_to_make.md line 9): pod/queue state is the FINAL fetch
-        # before every plan (moved out of ROUND 1).
-        ("app-state final fetch round (2026-09-28)", "FINAL ROUND (immediately", "string"),
+        # 2026-11-30: the app ATTACHES the live pod/queue state at the start of
+        # the turn, so the map now tells the model NOT to fetch it again.
+        ("app-state pre-attached (2026-11-30)", "ALREADY ATTACHED the live pod/queue state at the start of this turn", "string"),
         # 2026-09-25 (regression fix, seen live): a generation request must fetch
         # the settings/prompting/LoRA guidance too, not just the essentials —
         # yesterday's always-sent block carried it, the fetch map did not.
@@ -1307,14 +1307,14 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("models_search honest empty (2026-09-25)", "no models matched", "string"),
         ("fetch dedupe renderer (2026-09-26)", "already sent earlier in this turn", "string"),
         ("repeatability tags (2026-09-26)", "[repeat: no — complete set]", "string"),
-        ("concept-first request map (2026-09-26)", "CONCEPT-FIRST, THREE ROUNDS", "string"),
-        ("companion-fetch in request map (2026-09-26)", "COMPANION FETCH (HARD RULE)", "string"),
+        ("concept-first request map (2026-11-30)", "CONCEPT-FIRST, TWO ROUNDS", "string"),
+        ("companion-fetch in request map (2026-11-30)", "COMPANION FETCH (HARD RULE, only when you DEVIATE from the default base)", "string"),
         ("models_library last-resort rule (2026-09-26)", "LAST-RESORT fallback", "string"),
         # 2026-09-26 (user mandate): the Speed discipline section now reaches the
         # AI during a generation, and the map emphasizes search efficiency.
         ("speed-discipline in create-image map (2026-09-26)", "guidelines_section \"Speed discipline\"", "string"),
         ("search-efficiently in request map (2026-09-26)", "Search efficiently and decide for yourself when you have enough", "string"),
-        ("plan-searches-together in request map (2026-09-26)", "plan your searches together and put the queries you need into the round you are already in", "string"),
+        ("plan-searches-together in request map (2026-11-30)", "together and put every query you need into this same round", "string"),
         ("consent-gated fetchers (2026-09-25)", "CONSENT-GATED", "string"),
         # 2026-09-25 (user mandate: unified store + persisted dead flag): the
         # model-line renderer flags URLs found in the persisted never-again
