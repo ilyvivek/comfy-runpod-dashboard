@@ -533,11 +533,23 @@ async def _f_knowledge_section(query: str, seen: set[str]) -> FetcherResult:
     return _render_items(f"manual section '{sec['title']}':", [(sec["title"], [_section_text(sec)])], seen)
 
 
+async def _f_default_models(query: str, seen: set[str]) -> FetcherResult:
+    from backend.default_models import text as _default_text
+    return _default_text(), 1, []
+
+
 async def _f_taste_profile(query: str, seen: set[str]) -> FetcherResult:
     from backend.visual_taste import render_profile_for_snapshot
     txt = render_profile_for_snapshot()
     if not txt:
-        return ("(no visual taste profile learned yet — 0)", 0, [])
+        # NOT-LEARNED-YET (user decision 2026-11-30): this is EXPECTED, not an
+        # error. It counts as ONE result so an empty taste profile can no longer
+        # trigger the no-progress guard (which used to block the mandatory
+        # pod_state/queue_state fetch and make a plan impossible to complete).
+        key = "taste_profile:not-learned"
+        if key in seen:
+            return ("(no visual taste profile learned yet — already stated this turn; the user's taste lives in the guidelines [OCCASIONAL] lines)", 0, [])
+        return ("(no visual taste profile learned yet — this is EXPECTED and is NOT an error. The user's taste lives in the guidelines [OCCASIONAL] lines; fetch guidelines_occasional. Continue normally.)", 1, [key])
     return txt, 1, []
 
 
@@ -1450,6 +1462,7 @@ FETCHERS: dict[str, Fetcher] = {
     "models_library": _f_models_library,
     "models_search": _f_models_search,
     "model_get": _f_model_get,
+    "default_models": _f_default_models,
     "settings_library": _f_settings_library,
     "guidelines_toc": _f_guidelines_toc,
     "guidelines_section": _f_guidelines_section,
@@ -1505,6 +1518,7 @@ CATALOG_LINES: list[str] = [
     "models_library — the FULL model library, all types, shuffled, with URLs + knowledge lines (LAST-RESORT fallback — prefer models_search) [repeat: no — complete set]",
     "models_search — fuzzy ranked search across models + settings; REQUIRES a query; returns up to 25 matches [repeat: yes — new query]",
     "model_get — one model's full record by filename [repeat: yes — new filename]",
+    "default_models — the standing DEFAULT MODEL STACK the app injects for a normal image (base + text encoder + VAE + the standing LoRAs with strengths) [repeat: no — complete set]",
     "settings_library — the settings building blocks [repeat: yes — new query]",
     "guidelines_toc — section list of the guidelines file [repeat: no — complete set]",
     "guidelines_section — one full verbatim guidelines section by name [repeat: yes — new section]",
@@ -1548,7 +1562,7 @@ CATALOG_LINES: list[str] = [
 # The request-type map (Tier 0). "Required" = fetch (or explicitly reason why not)
 # before acting. The AI may ALWAYS fetch more than the map lists.
 REQUEST_TYPE_MAP_LINES: list[str] = [
-    "- create image(s) — CONCEPT-FIRST, THREE ROUNDS. ROUND 1 (creative inputs — no taste): "
+    "- create image(s) — CONCEPT-FIRST, TWO ROUNDS. The app ALREADY ATTACHED the live pod/queue state at the start of this turn — do NOT fetch pod_state or queue_state. ROUND 1 (creative inputs — no taste): "
     "guidelines_section \"Broad themes\" (the user's stated preferences — the concept-pass exploration seed; broad territory, never concepts; DESPITE that freedom to roam and explore, the user's EXPECTATION is the broad themes and hardcore sexual content, not only softcore posing), prompt_blueprint, "
     "guidelines_essential, "
     "guidelines_section \"Model selection\", guidelines_section \"Prompt design\", "
@@ -1558,33 +1572,29 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "guidelines_section \"Subject & anatomy priorities\", guidelines_section \"Prompting notes\", "
     "guidelines_section \"Speed discipline\", "
     "characters_and_body_types, reference_images. IMMEDIATELY after this round — before ANY other fetch — "
-    "in your visible reply, state ONLY the concept you selected for each image, its vibe, and why (STEP 5 PART A — never the discarded ones). The six-concept divergence happens in your REASONING, never the visible reply: for EVERY image write six concepts one line each under the image's label, then the two survivors, then your choice — never mentally and never one shared pool (this write-out is required process and is EXEMPT from Speed discipline, never verbosity — you may NOT state any selected concept until the six for EVERY image are written); the count is six times the number of images. That choice is LOCKED, and the concept pass must never see the user's likes. SEASONING ROUND "
-    "(taste LAST, in its OWN round, after the concept is written): ONLY NOW fetch the user's taste — "
+    "in your visible reply, state ONLY the concept you selected for each image, its vibe, and why (STEP 5 PART A — never the discarded ones). The six-concept divergence happens in your REASONING, never the visible reply: for EVERY image write six concepts one line each under the image's label, then the two survivors, then your choice — never mentally and never one shared pool (this write-out is required process and is EXEMPT from Speed discipline, never verbosity — you may NOT state any selected concept until the six for EVERY image are written); the count is six times the number of images. That choice is LOCKED, and the concept pass must never see the user's likes. ROUND 2 "
+    "(seasoning + models + settings, in ONE round, after the concept is written): fetch the user's taste — "
 "guidelines_occasional (EVERY [OCCASIONAL] preference in the file, so no preference is missed), "
     "guidelines_section \"Genre & scene affinities\", "
     "guidelines_section \"Mood, lighting & atmosphere\", guidelines_section \"Composition & camera\", "
     "taste_profile — so taste SEASONS the LOCKED concept and never seeds it, and may nudge the world but "
     "never re-choose the concept; apply a preference ONLY where it fits the concept's vibe (drawing NONE is a correct result), "
-    "then state the refinement — STEP 5 PART B — before the model search. NEVER put these taste fetches in the same round as any models_search. ROUND 2 (models + settings): ONLY NOW fetch models_search with a BROAD query derived from "
+    "then state the refinement — STEP 5 PART B. In this SAME round fetch models_search with a BROAD query derived from "
     "the final concept (models_library is a LAST-RESORT fallback), and fetch settings_library if the "
     "chosen model documents no settings. Search efficiently and decide for yourself when you have "
     "enough — a search that returns matching records is enough to choose from; plan your searches "
-    "together and put the queries you need into the round you are already in. FINAL ROUND (immediately "
-    "before the plan): fetch pod_state AND queue_state LAST — after every model/settings fetch — so the "
-    "plan is built on the FRESHEST app state; do this before EVERY plan you create, not just the first. "
-    "If you fetch ANYTHING ELSE after pod_state/queue_state, re-fetch pod_state AND queue_state so they "
-    "are once more the LAST thing you fetched. "
+    "together and put every query you need into this same round. "
     "Do NOT fetch open_questions for a normal generation — it is the experiment queue and is fetched ONLY when the user asks for an experiment. "
     "If a needed guidelines "
     "section is not listed, fetch "
-    "guidelines_toc first to see the full list. COMPANION FETCH (HARD RULE): a diffusion-model "
+    "guidelines_toc first to see the full list. THE MODEL SET IS THE DEFAULT STACK (HARD RULE): emit ONE use_default_models step; add only what DIFFERS with add_model (a character/body-type LoRA, a style, an extra); use remove_models ONLY when the scene genuinely skips a default (for example the chest is hidden) or a body type must not carry it. Use a full explicit models list ONLY for a video, a base-model change, or an experiment. COMPANION FETCH (HARD RULE, only when you DEVIATE from the default base): a diffusion-model "
     "(raw UNET) route REQUIRES a text encoder + a VAE queued alongside it — when a diffusion-model route "
     "is a candidate, fetch the companion text encoder + VAE (models_library, model_get, or a targeted "
     "models_search) BEFORE concluding the route is unavailable; never abandon a diffusion route for lack "
     "of companion URLs without first checking the library, and never choose a self-contained checkpoint "
     "route MERELY to avoid the companion fetch.",
     "- create video(s) — VIDEO GENERATION (user mandate 2026-11-23): the image-creation route applies "
-    "verbatim (three rounds, model/settings fetches, then pod_state + queue_state LAST) — fetch "
+    "verbatim (two rounds; the app already attached pod_state + queue_state, and a video uses an EXPLICIT models list rather than the image default stack) — fetch "
     "knowledge_section \"13.1a VIDEO GENERATION\" in ROUND 1 (the full video creative process, the "
     "one-job-one-shot rule, the multi-scene rule, the segment-continuity rule, and the H3 settings) — with the video "
     "creative process (the six concepts are VIDEO STORIES, each with its own vibe and its own film/camera "

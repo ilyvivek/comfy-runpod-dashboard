@@ -698,7 +698,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("thinking history clear (2026-10-02)", "clear_thinking_history", "name"),
         # 2026-10-02 (Mods_to_make.md lines 3/5): app/pod state must be the FINAL
         # fetch; re-fetch it if anything follows.
-        ("app-state re-fetch rule (2026-10-02)", "you MUST re-fetch pod_state AND queue_state again", "string"),
+        ("app-state attached at turn start (2026-10-02, reworded 2026-11-30)", "Do NOT fetch pod_state or", "string"),
         # 2026-10-02 (Stage 5 gap fix): the create_character / create_body_type
         # action shapes now list the reference-image fields.
         ("create_character face_reference shape (2026-10-02)", "optional stored reference picture filename whose face is swapped onto every image", "string"),
@@ -761,7 +761,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("learn from favorites direct action (2026-09-30)", "LEARN FROM FAVORITES (direct action)", "string"),
         # 2026-09-28 (Mods_to_make.md line 9): pod/queue state is the FINAL fetch
         # before every plan.
-        ("app-state always last fetch (2026-09-28, broadened 2026-11-24)", "in EVERY reply that fetches anything", "string"),
+        ("app-state attached at turn start (2026-09-28, reworded 2026-11-30)", "the app attaches the LIVE pod_state AND queue_state", "string"),
         # 2026-09-28 (plan-drop fix): an app-plan block missing its final closing
         # brace is now REPAIRED and used instead of dropped, and the retry
         # message names both common causes.
@@ -782,10 +782,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("fulfill only latest request (2026-09-27)", "FULFILL ONLY THE LATEST REQUEST", "string"),
         # 2026-09-28 (Mods_to_make.md line 15): fetch pod/queue state before
         # planning and never add launch_pod when a pod is already running.
-        ("app-state-aware before plan (2026-09-28, reworded 2026-11-24)", "APP/POD STATE IS ALWAYS YOUR LAST FETCH", "string"),
+        ("app-state-aware before plan (2026-09-28, reworded 2026-11-30)", "APP STATE IS ATTACHED BY THE APP", "string"),
         # 2026-11-27 (user mandate): a pod/billing plan MUST be built on a
         # SAME-TURN pod_state+queue_state read; the app refuses a stale-state plan.
-        ("plan refresh prerequisite (2026-11-27)", "PLAN REFRESH PREREQUISITE", "string"),
+        ("plan refresh prerequisite (2026-11-27, reworded 2026-11-30)", "APP STATE IS ATTACHED BY THE APP", "string"),
         # 2026-09-28 (Mods_to_make.md line 9): image analysis is on request, not
         # mandatory.
         ("image analysis on request (2026-09-28, reworded 2026-09-30)", "ANALYSIS IS NEVER AUTOMATIC", "string"),
@@ -856,7 +856,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # was REPLACED by the resolution-follows-framing rule (marker above).
         # 2026-09-26 (user mandate): read the chosen models' full records before
         # finalizing a generation plan.
-        ("read-chosen-models-records rule (2026-09-26)", "READ THE CHOSEN MODELS' RECORDS", "string"),
+        ("read-chosen-models-records rule (2026-09-26, reworded 2026-11-30)", "READ ONLY WHAT YOU DEVIATE TO", "string"),
         # 2026-09-26 (user mandate): cut redundant output tokens — write each
         # thing once, the plan's steps carry actions only, and search efficiently.
         ("write-each-thing-once rule (2026-09-26)", "WRITE EACH THING ONCE (HARD RULE)", "string"),
@@ -1108,7 +1108,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-26 (run-1 gap): the enqueue_generation action omitted the
         # TOP-LEVEL models list (session-151 removed the app fallback), so the job
         # was refused. The Tier 0 rule now requires the top-level models list.
-        ("enqueue top-level models list rule (2026-09-26)", "THE ENQUEUE JOB MUST CARRY ITS OWN MODELS", "string"),
+        ("enqueue top-level models list rule (2026-09-26, replaced 2026-11-30)", "THE DEFAULT MODEL STACK IS THE NORMAL SET", "string"),
         # 2026-09-25 (bug fix, seen live run ag_fcb228ed1a45): the context-fetch
         # redesign condensed the old ACTION_INSTRUCTIONS into Tier 0 and DROPPED
         # the mandatory plan shape/order + the "must end with generate" rule, so
@@ -1228,6 +1228,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # ("built-in, needs no pack") and for a locally verified pack (VHS_*),
         # instead of reporting "no pack found" for both.
         ("registry core-node answer (2026-11-27)", "is a BUILT-IN ComfyUI node", "string"),
+    ],
+    "backend.default_models": [
+        # 2026-11-30 (user decision): the standing Default Model Stack module.
+        ("default stack data file (2026-11-30)", "default_models.json", "string"),
+        ("default stack logger (2026-11-30)", "DefaultModels", "string"),
     ],
     "backend.context_fetchers": [
         # 2026-11-27 (video memory + reuse): three video fetchers.
@@ -1767,7 +1772,7 @@ def main() -> int:
         ("dist/assistant_knowledge.md", "FETCH the open questions for a normal generation"),
         ("dist/assistant_guidelines.md", "CONFIRMED REALISM LoRA (user-verified 2026-10-01)"),
         ("dist/assistant_knowledge.md", "NEVER USE A CHARACTER OR BODY TYPE UNLESS"),
-        ("dist/assistant_knowledge.md", "FINAL ROUND (immediately before the plan)"),
+        ("dist/assistant_knowledge.md", "pod_state AND queue_state at the start of every turn"),
         # 2026-09-28 (plan-drop fix): the knowledge mirror documents the
         # unbalanced-plan recovery + the two-cause retry message.
         ("dist/assistant_knowledge.md", "UNBALANCED PLAN RECOVERY (2026-09-28)"),
@@ -1857,7 +1862,7 @@ def main() -> int:
         ("dist/assistant_knowledge.md", "IMAGE ANALYSIS IS ON REQUEST (user mandate 2026-09-28)"),
         ("dist/assistant_knowledge.md", "CARDS RENDER IN THE VISION PANE"),
         # 2026-09-28 (Mods_to_make.md line 15): app-state-aware planning.
-        ("dist/assistant_knowledge.md", "APP/POD STATE IS ALWAYS YOUR LAST FETCH"),
+        ("dist/assistant_knowledge.md", "APP STATE IS ATTACHED BY THE APP"),
         # 2026-09-25 (Approve-All failure follow-up): the PURPOSE card sent
         # find="UNKNOWN" for an EMPTY field (the card DISPLAYS UNKNOWN for
         # empty) — the knowledge rule now says the display text is not the

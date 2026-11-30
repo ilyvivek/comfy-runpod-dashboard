@@ -9639,6 +9639,115 @@ function initGpuOrderWindow() {
     $("gpu-order-close")?.addEventListener("click", () => { const o = $("gpu-order-overlay"); if (o) o.hidden = true; });
     const ov = $("gpu-order-overlay");
     if (ov) ov.addEventListener("click", (e) => { if (e.target === ov) ov.hidden = true; });
+    initDefaultModelsWindow();
+}
+
+/* DEFAULT MODEL STACK (user decision 2026-11-30): view/edit the standing set
+   the AI injects for a normal image. The AI names only what differs. */
+function _defaultModelRef(m) {
+    const ref = { filename: m.filename, type: m.type };
+    if (m.strength !== null && m.strength !== undefined) ref.strength = m.strength;
+    return ref;
+}
+
+async function openDefaultModelsWindow() {
+    const ov = $("default-models-overlay");
+    if (!ov) return;
+    ov.hidden = false;
+    const list = $("default-models-list");
+    if (list) list.innerHTML = '<div class="hint">Loading…</div>';
+    const st = $("default-models-status");
+    if (st) st.textContent = "";
+    try {
+        const data = await api("/api/default-models");
+        window._defaultModels = Array.isArray(data?.models) ? data.models : [];
+        renderDefaultModels();
+        const sel = $("default-models-add-select");
+        if (sel) {
+            sel.innerHTML = '<option value="">Loading library…</option>';
+            const lib = await api("/api/models/library?limit=2000");
+            const map = { "checkpoint": "checkpoints", "diffusion model": "diffusion_models", "text encoder": "text_encoders", "lora": "loras", "vae": "vae" };
+            sel.innerHTML = '<option value="">Add a model…</option>';
+            for (const m of (lib?.models || [])) {
+                const opt = document.createElement("option");
+                opt.value = JSON.stringify({ filename: m.filename, type: map[m.type] || m.type });
+                opt.textContent = `${m.filename} [${m.type}]`;
+                sel.appendChild(opt);
+            }
+        }
+    } catch (err) {
+        if (list) list.innerHTML = `<div class="hint">Could not load: ${err?.message || String(err)}</div>`;
+    }
+}
+
+function renderDefaultModels() {
+    const list = $("default-models-list");
+    if (!list) return;
+    list.replaceChildren();
+    const models = window._defaultModels || [];
+    if (!models.length) { list.innerHTML = '<div class="hint">No models in the default stack.</div>'; return; }
+    for (const m of models) {
+        const row = document.createElement("div");
+        row.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid rgba(255,255,255,.08)";
+        const name = document.createElement("span");
+        name.textContent = `${m.filename} [${m.type}]${m.strength !== null && m.strength !== undefined ? ` @ ${m.strength}` : ""}${m.has_url ? "" : " — NO DOWNLOAD URL"}`;
+        name.style.cssText = "font-size:12px;overflow-wrap:anywhere";
+        const rm = document.createElement("button");
+        rm.className = "btn btn-ghost btn-small";
+        rm.textContent = "Remove";
+        rm.addEventListener("click", async () => {
+            const next = models.filter(x => x.filename !== m.filename).map(_defaultModelRef);
+            await saveDefaultModels(next);
+        });
+        row.append(name, rm);
+        list.appendChild(row);
+    }
+}
+
+async function saveDefaultModels(models) {
+    const st = $("default-models-status");
+    try {
+        const data = await api("/api/default-models", { method: "POST", body: JSON.stringify({ models }) });
+        window._defaultModels = Array.isArray(data?.models) ? data.models : [];
+        renderDefaultModels();
+        if (st) st.textContent = "Saved.";
+    } catch (err) {
+        if (st) st.textContent = err?.message || String(err);
+    }
+}
+
+function initDefaultModelsWindow() {
+    $("assistant-default-models")?.addEventListener("click", () => {
+        const dd = $("assistant-menu-dropdown");
+        if (dd) { dd.classList.remove("open"); dd.hidden = true; }
+        openDefaultModelsWindow();
+    });
+    $("default-models-close")?.addEventListener("click", () => { const o = $("default-models-overlay"); if (o) o.hidden = true; });
+    const ov = $("default-models-overlay");
+    if (ov) ov.addEventListener("click", (e) => { if (e.target === ov) ov.hidden = true; });
+    $("default-models-add")?.addEventListener("click", async () => {
+        const sel = $("default-models-add-select");
+        if (!sel || !sel.value) return;
+        try {
+            const ref = JSON.parse(sel.value);
+            const next = (window._defaultModels || []).map(_defaultModelRef);
+            if (!next.some(x => String(x.filename).toLowerCase() === String(ref.filename).toLowerCase())) next.push(ref);
+            await saveDefaultModels(next);
+        } catch (err) {
+            const st = $("default-models-status"); if (st) st.textContent = err?.message || String(err);
+        }
+    });
+    $("default-models-save-queue")?.addEventListener("click", async () => {
+        const st = $("default-models-status");
+        try {
+            const data = await api("/api/default-models/from-queue", { method: "POST" });
+            window._defaultModels = Array.isArray(data?.models) ? data.models : [];
+            renderDefaultModels();
+            if (st) st.textContent = "Saved from the current model queue.";
+        } catch (err) {
+            if (st) st.textContent = err?.message || String(err);
+        }
+    });
 }
 
 /* Scroll the ACTUAL scroll container to its newest card (report "Image display
@@ -10608,6 +10717,11 @@ async function init() {
             case "set_workflow": return `switch workflow to ${action.value}`;
             case "set_gpu": return `select GPU: ${action.value} (FORBIDDEN — the AI has no GPU control)`;
             case "add_model": return `add ${action.model_type} model from ${action.url}`;
+            case "use_default_models": {
+                const adds = Array.isArray(action.add_models) ? action.add_models.length : 0;
+                const removes = Array.isArray(action.remove_models) ? action.remove_models.length : 0;
+                return `apply the default model stack${adds ? ` + ${adds} added` : ""}${removes ? ` - ${removes} removed` : ""}`;
+            }
             case "add_custom_node": return `add custom node pack "${action.pack}" from ${action.url}`;
             case "propose_combos": return `build 3 combinations from the recipe library for "${action.prompt || ""}"`;
             case "use_recipe": return `use recipe ${action.value}`;
@@ -10618,7 +10732,9 @@ async function init() {
             case "launch_pod": return "launch the pod (starts billing)";
             case "terminate_pod": return "terminate the pod";
             case "generate": return "start a generation";
-            case "enqueue_generation": return `queue an image generation (${(action.models || []).length} model(s))`;
+            case "enqueue_generation": return action.use_default_models
+                ? "queue an image generation (default model stack)"
+                : `queue an image generation (${Array.isArray(action.models) ? action.models.length : 0} model(s))`;
             case "edit": {
                 const eOp = String(action.op || "add").toLowerCase();
                 if (action.target === "open_questions") {
@@ -11039,6 +11155,7 @@ async function init() {
             case "edit": return "✎";
             case "save_reference": return "⭐";
             case "add_model": return "📦";
+            case "use_default_models": return "📚";
             case "add_custom_node": return "🧩";
             case "search_civitai": return "🔍";
             case "set_prompt": return "✎";
@@ -12418,6 +12535,7 @@ async function init() {
             case "set_prompt": return "✎";
             case "set_negative_prompt": return "🚫";
             case "add_model": return "📦";
+            case "use_default_models": return "📚";
             case "build_workflow": return "🧩";
             case "launch_pod": return "🚀";
             case "enqueue_generation": return "🖼";

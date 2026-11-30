@@ -493,6 +493,13 @@ Available action types:
 - {"type": "terminate_pod"}                         — same as the Terminate button (stops billing)
 - {"type": "rebuild_image"}                         — rebuild the ComfyUI base image in the background
 - {"type": "generate"}                              — same as the Generate button (LEGACY — prefer enqueue_generation)
+- {"type": "use_default_models", "add_models": [...optional...], "remove_models": ["file.safetensors", ...optional...]}
+                                                    — apply the DEFAULT MODEL STACK (the standing base +
+                                                    text encoder + VAE + realism/physique LoRAs) and queue
+                                                    it. Add only what differs with add_model; remove a
+                                                    default only when the scene skips it. Use a full
+                                                    explicit models list for a video, a base change, or an
+                                                    experiment.
 - {"type": "enqueue_generation", "models": [{"type": "...", "url": "...", "filename": "..."}], "params": {"prompt": "...", "steps": 28, "cfg": 7.0, "seed": 0, "sampler": "...", "scheduler": "...", "width": 0, "height": 0, "lora_strength": 0.8, "lora_strengths": {"optional-filename.safetensors": 1.5}}, "post_title": "...", "intent": "..."}
                                                     — GENERATION QUEUE (user mandate 2026-09-21): add ONE image
                                                     generation to the queue. Each job is FULLY SELF-CONTAINED:
@@ -3403,32 +3410,20 @@ the reply does not restate the prompt text. The plan's steps carry actions only.
   the filename and the loader/type EXACTLY from the fetched model record.
 
 PLAN SHAPE (HARD RULE — the ORDER is mandatory): set_prompt → set_negative_prompt →
-add_model (real URLs) → build_workflow → launch_pod → enqueue_generation.
+use_default_models (plus add_model ONLY for what differs) → build_workflow → launch_pod → enqueue_generation.
 - build_workflow takes NO models list (HARD RULE 2026-11-27): there is no "models"
   key in its params. Queue every model with its own add_model step FIRST; build_workflow
   then builds from exactly that queued set. A models array written inside build_workflow
   params is IGNORED and the build fails with "No models are queued".
-- PLAN REFRESH PREREQUISITE (HARD RULE, user mandate 2026-11-27): you may NOT emit an app-plan that contains
-  launch_pod, generate, enqueue_generation, or train UNLESS you fetched pod_state AND queue_state in THIS SAME
-  TURN and they were the last thing you fetched this turn. A pod or queue read from an EARLIER turn does NOT
-  count — the live state changes between turns (a pod you launched on a previous turn is running now), and a
-  plan built on a previous turn's state is FORBIDDEN. If you emit such a plan without a same-turn
-  pod_state+queue_state read, the app REFUSES the plan and nothing runs.
-- BE APP-STATE-AWARE — APP/POD STATE IS ALWAYS YOUR LAST FETCH (user mandate 2026-09-28, broadened
-  2026-11-24 — HARD RULE): in EVERY reply that fetches anything, the LAST thing you fetch must be
-  pod_state AND queue_state (together), fetched AFTER every model, setting, guideline, and log fetch.
-  Do this before EVERY plan you create, not just the first one in a conversation (seen live: a second
-  generation in one conversation planned a launch_pod because it never re-read the live state). If you
-  fetch ANYTHING ELSE after pod_state/queue_state, you MUST re-fetch pod_state AND queue_state again so
-  they are once more the LAST thing you fetched — the app state must always be the final data you saw,
-  so the plan is never built on a stale pod or queue state.
-  You then know whether a pod is ALREADY RUNNING and what is
-  already queued. If a pod is already running, do NOT add a launch_pod step — the pod is up; go
-  straight to add_model (for any missing models) → build_workflow → enqueue_generation. Adding
-  launch_pod while a pod is running is the exact failure that stalls a run. Include launch_pod ONLY
+- APP STATE IS ATTACHED BY THE APP (HARD RULE, replaces the old "fetch pod_state/queue_state last" rule):
+  the app attaches the LIVE pod_state AND queue_state to the start of EVERY turn. Do NOT fetch pod_state or
+  queue_state — use the attached block. This satisfies the plan-refresh gate, so a plan is never built on
+  stale state and no extra state round is spent. If a pod is already RUNNING, do NOT add launch_pod — go
+  straight to use_default_models (plus add_model for what differs) → build_workflow → enqueue_generation.
+  Adding launch_pod while a pod is running is the exact failure that stalls a run. Include launch_pod ONLY
   when NO pod is running.
-- add_model MUST come BEFORE launch_pod: models are queued WITHOUT a pod; launch_pod boots the
-  pod WITH the queued models. A pod launched while the queue is empty is REFUSED.
+- use_default_models (and add_model) MUST come BEFORE launch_pod: models are queued WITHOUT a pod;
+  launch_pod boots the pod WITH the queued models. A pod launched while the queue is empty is REFUSED.
 - The plan MUST END with enqueue_generation — the GENERATION QUEUE. The app returns INSTANTLY and
   the pod generates in the background (exactly the manual flow), so the run completes in seconds.
   Use the legacy `generate` action ONLY when there is genuinely no queue: `generate` BLOCKS the
@@ -3442,10 +3437,9 @@ add_model (real URLs) → build_workflow → launch_pod → enqueue_generation.
   prefer the model's BEST/quality preset over its draft/batch preset: at a very low CFG the model
   barely follows the prompt AND the negative prompt is effectively ignored, which is how an
   explicit request can come back clothed.
-- READ THE CHOSEN MODELS' RECORDS (user mandate 2026-09-26): before finalizing a generation plan,
-  model_get the chosen diffusion model AND its companion text encoder + VAE so you read their full
-  records (purpose, comparisons, documented settings/strengths) — do not rely on a search snippet
-  alone.
+- READ ONLY WHAT YOU DEVIATE TO (user decision 2026-11-30): the default stack's records are already
+  known, so do NOT model_get its base, text encoder or VAE for every image. When you DEVIATE (add,
+  remove or replace a model), model_get that model so the deviation is justified by its own record.
 - NEVER INVENT NUMERIC SETTINGS (user clarification 2026-09-26): steps, cfg, sampler, and
   scheduler must come from the model's OWN knowledge note OR from a settings_library fetch — never
   from a wild guess. If the chosen model documents no settings, fetch settings_library before
@@ -3496,15 +3490,17 @@ AGENT PLAN EXECUTION (how the app runs your plan):
   params carry only a prompt. ORDERING PREREQUISITE (HARD RULE): you may not emit the plan until
   EVERY enqueue_generation step already contains its full settings — prompt, negative_prompt, lora_strengths,
   steps, cfg, sampler, scheduler (plus seed and width/height when set) — written one step at a time.
-- THE ENQUEUE JOB MUST CARRY ITS OWN MODELS (HARD RULE): the enqueue_generation ACTION must
-  carry a TOP-LEVEL "models" list — a SIBLING of "params" and "intent", NOT inside "params".
-  Each entry is a model object with "filename", "type" (the exact ComfyUI folder), and "url".
-  A job with no models list (and no recipe_id) is REFUSED and NOTHING is generated.
-  The models list MUST be the COMPLETE set — diffusion model/checkpoint + text
-  encoder + vae + every lora — even when you are REUSING a running pod. Omitting
-  the text_encoder or vae (to "keep it short" on a reused pod) is REJECTED with
-  "A diffusion model REQUIRES a text encoder AND a vae queued too". When that
-  error appears, RE-QUEUE the missing type(s) via add_model and retry.
+- THE DEFAULT MODEL STACK IS THE NORMAL SET (HARD RULE, user decision 2026-11-30): for a normal
+  image you do NOT write the model list. Emit ONE use_default_models step; the app replaces it with
+  the complete standing set (base + text encoder + VAE + the standing LoRAs with strengths) and puts
+  the RESOLVED list on every job. Add ONLY what differs with add_model (a character/body-type LoRA,
+  a style, an extra); use remove_models ONLY when the scene genuinely skips a default (for example
+  the chest is hidden) or a body type must not carry it. The enqueue_generation action may carry
+  "use_default_models": true plus "add_models"/"remove_models", or the sentinel "models": "__DEFAULT__".
+  Use a FULL explicit "models" list ONLY for a video, a base-model change, or an experiment — and
+  that list must be complete (diffusion model/checkpoint + text encoder + vae + every lora). A job
+  with no models list, no sentinel and no recipe_id is REFUSED. Omitting the text_encoder or vae from
+  an explicit list is REJECTED ("A diffusion model REQUIRES a text encoder AND a vae queued too").
 - KEEP PER-LORA STRENGTHS MODEST: a slider LoRA at an extreme value can wreck the whole image.
   Prefer small nudges unless the model's own note documents a wider working range.
 - PLAN, NOT SINGLE ACTIONS: for a create/generate/train request ALWAYS reply with an app-plan — NEVER
@@ -3523,16 +3519,15 @@ AGENT PLAN EXECUTION (how the app runs your plan):
   block is the LAST thing in the reply. A plan that fails this self-check is dropped and NOTHING
   runs.
 - NEVER a placeholder value in any url/filename/value field.
-- MODEL SELECTION: compose ONE best combination yourself from the fetched model library — never
-  ask the user to pick, never present 3 combos. Justify every pick by the model's OWN knowledge
-  record and what it does for THIS prompt. NO combination is ever "proven". A model whose
-  purpose is UNKNOWN is still a legitimate candidate.
+- MODEL SELECTION: the DEFAULT STACK is the starting set — do not re-derive or justify it for every
+  image. Justify ONLY each DEVIATION by the model's OWN knowledge record and what it does for THIS
+  prompt: an added LoRA, a removal, or a base change. Never ask the user to pick, never present 3 combos.
 - PREREQUISITE GATES: add_model → no gate; launch_pod → at least one model queued; generate →
   prompt non-empty AND at least one model queued.
 
 ## TWO-PHASE FETCH PROTOCOL (MANDATORY for every request)
 
-You do NOT receive the app's data pre-loaded. You FETCH exactly what your request needs.
+You do NOT receive app data pre-loaded EXCEPT the live pod/queue state, which the app attaches at the start of every turn. You FETCH exactly what your request needs.
 
 PHASE 1 (always first): read the request + history, think through what information you need
 to fulfill it THOROUGHLY, then emit a ```context-fetch block (format below) if you need data.
@@ -3550,8 +3545,9 @@ genuinely still missing (and if it is, use the EXACT block format — the top-le
 The results come FROM THE APP — you must NEVER write, simulate, or invent result data yourself
 (never a [RESULTS] section, never a fabricated file list or value).
 
-OVER-FETCH BIAS: when in doubt whether a piece of app data is relevant — FETCH it. A wasted
-fetch costs a little; a missing fact produces a wrong answer or a hallucination.
+FETCH ONCE, COMPLETELY: put EVERY fetcher the request needs into ONE round. A second round is
+allowed only for data you discovered you still need. Do not fetch in dribs and drabs; each extra
+round re-sends the whole conversation and costs real money. Never re-fetch an item you already have.
 
 ## ANTI-HALLUCINATION (HARD RULES)
 
@@ -3596,13 +3592,12 @@ results. You may emit another block ONLY for data you do not already have — ne
 item you already received this turn. Up to 8 fetch rounds per turn.
 
 FETCH DISCIPLINE (HARD RULES):
-- Fetch in ROUNDS when the request needs it. For a generation, ROUND 1 gathers the creative
-  inputs (technique + quality guidelines + pod/queue, NO taste); you then design the concept;
-  the SEASONING ROUND fetches the user's taste (guidelines_occasional — EVERY [OCCASIONAL]
-  preference in the file, so no preference is missed, Genre & scene affinities, Mood/lighting/
-  atmosphere, Composition & camera, taste_profile) ONLY AFTER the concept is chosen; ROUND 2
-  searches for models with a query derived from that concept. NEVER search for models before the
-  concept is designed — a search with no concept has no query and returns nothing.
+- For a generation use TWO rounds. ROUND 1 gathers the creative inputs (technique + quality
+  guidelines, NO taste); you then design and LOCK the concept. ROUND 2 fetches the user's taste
+  (guidelines_occasional — EVERY [OCCASIONAL] preference, Genre & scene affinities, Mood/lighting/
+  atmosphere, Composition & camera, taste_profile) AND the model/settings searches TOGETHER. Apply
+  taste to the locked concept only; never let taste seed the concept. The app has already attached
+  pod_state + queue_state — do not fetch them. NEVER search for models before the concept is designed.
 - SEARCH EFFICIENTLY AND DECIDE FOR YOURSELF WHEN YOU HAVE ENOUGH: a search that returns
   matching records is enough to choose from; stop searching once the records in hand cover the
   concept. You choose how many searches to run — run the ones that add facts you still need, and
@@ -5493,7 +5488,7 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
                 for s in plan if isinstance(s, dict)
             }
             _gen_intents = _types & {"build_workflow", "generate", "enqueue_generation"}
-            _model_sources = _types & {"add_model", "use_recipe", "enqueue_generation"}
+            _model_sources = _types & {"add_model", "use_recipe", "use_default_models", "enqueue_generation"}
             if (
                 _gen_intents
                 and _pod_status not in ("running", "creating", "starting")
@@ -6373,6 +6368,23 @@ def _prompt_content_text(content: Any) -> str:
     return str(content)
 
 
+async def _attached_app_state() -> str:
+    """Attach the LIVE pod + queue state at the START of every turn (free).
+
+    USER DECISION 2026-11-30: this satisfies the plan-refresh gate without an
+    extra model round, so the model never has to end its turn on a state fetch
+    (saving a full ~25k-token call) and the app never aborts a plan mid-stream
+    and re-asks (the "another request after it tries to plan" fragility).
+    """
+    try:
+        from backend.context_fetchers import run_fetches
+        text, _receipts = await run_fetches([{"pod_state": ""}, {"queue_state": ""}], {})
+        return text or ""
+    except Exception as exc:
+        logger.warning("[Assistant] Could not attach live app state (%s) — the model can still fetch it.", exc)
+        return ""
+
+
 async def chat(
     message: str,
     history: list[dict[str, str]],
@@ -6407,6 +6419,9 @@ async def chat(
     user_text = message
     if image_data:
         user_text = message + "\n\n" + _visual_analysis_protocol()
+    _state_text = await _attached_app_state()
+    if _state_text:
+        user_text = user_text + "\n\nLIVE APP STATE (attached by the app at the start of this turn; do NOT fetch pod_state or queue_state):\n" + _state_text
     _hist = history[-12:]  # keep the last 12 turns so costs stay low
     messages = [
         {"role": "system", "content": system},
@@ -6468,7 +6483,7 @@ async def chat(
     _fetch_results_texts: list[str] = []
     # Mods_to_make.md line 23 (2026-10-02): exact token usage from OpenRouter.
     _last_usage: dict[str, Any] = {}
-    _turn_fetch_keys: set[str] = set()   # fetcher names fetched so far THIS turn (plan-refresh gate)
+    _turn_fetch_keys: set[str] = set(_PLAN_REFRESH_KEYS if _state_text else ())   # state attached at turn start
     _plan_refresh_corrected = False      # one corrective "re-read pod/queue" round per turn
     _plan_blocked_reason = ""            # non-empty when the plan was refused (plan-refresh gate)
     async with httpx.AsyncClient(timeout=90.0) as client:
@@ -6558,13 +6573,17 @@ async def chat(
             # is always produced.
             _reply_wo_fetch, _fetches = _extract_context_fetches(reply)
             if _fetches:
-                if _fetch_rounds < 8 and not _fetch_no_progress:
+                _round_keys = _fetch_keys_of(_fetches)
+                _state_override = bool(_round_keys & _PLAN_REFRESH_KEYS)
+                if _fetch_rounds < 8 and (not _fetch_no_progress or _state_override):
                     _fetch_rounds += 1
                     results, receipts = await _run_context_fetches(_fetches, _sent_items)
                     _all_receipts.extend(receipts)
-                    _turn_fetch_keys |= _fetch_keys_of(_fetches)
+                    _turn_fetch_keys |= _round_keys
                     _fetch_results_texts.append(results)
-                    _fetch_no_progress = _fetch_round_had_no_progress(receipts)
+                    _fetch_no_progress = _fetch_round_had_no_progress(receipts) and not _state_override
+                    if _state_override:
+                        logger.info("[ContextFetch] the round carried pod_state/queue_state — executed even though an earlier round added nothing new.")
                     logger.info("[ContextFetch] round %d/8: executed %d fetch(es); feeding results back to the model.", _fetch_rounds, len(_fetches))
                     messages.append({"role": "assistant", "content": reply})
                     _prompt_labels.append(f"AI reply — before fetch (round {_fetch_rounds})")
@@ -6796,6 +6815,9 @@ async def chat_stream(
     user_text = message
     if image_data:
         user_text = message + "\n\n" + _visual_analysis_protocol()
+    _state_text = await _attached_app_state()
+    if _state_text:
+        user_text = user_text + "\n\nLIVE APP STATE (attached by the app at the start of this turn; do NOT fetch pod_state or queue_state):\n" + _state_text
     _hist = history[-12:]
     messages = [
         {"role": "system", "content": system},
@@ -6861,7 +6883,7 @@ async def chat_stream(
     _fetch_results_texts: list[str] = []
     # Mods_to_make.md line 23 (2026-10-02): exact token usage from OpenRouter.
     _last_usage: dict[str, Any] = {}
-    _turn_fetch_keys: set[str] = set()   # fetcher names fetched so far THIS turn (plan-refresh gate)
+    _turn_fetch_keys: set[str] = set(_PLAN_REFRESH_KEYS if _state_text else ())   # state attached at turn start
     _plan_refresh_corrected = False      # one corrective "re-read pod/queue" round per turn
     _plan_blocked_reason = ""            # non-empty when the plan was refused (plan-refresh gate)
     # PLAN-REFRESH EARLY ABORT (user report 2026-11-28, "Pod status force timing"):
@@ -7043,13 +7065,17 @@ async def chat_stream(
                     # one final fetch-free answer so a plan is always produced.
                     _reply_wo_fetch, _fetches = _extract_context_fetches(reply)
                     if _fetches:
-                        if _fetch_rounds < 8 and not _fetch_no_progress:
+                        _round_keys = _fetch_keys_of(_fetches)
+                        _state_override = bool(_round_keys & _PLAN_REFRESH_KEYS)
+                        if _fetch_rounds < 8 and (not _fetch_no_progress or _state_override):
                             _fetch_rounds += 1
                             results, receipts = await _run_context_fetches(_fetches, _sent_items)
                             _all_receipts.extend(receipts)
-                            _turn_fetch_keys |= _fetch_keys_of(_fetches)
+                            _turn_fetch_keys |= _round_keys
                             _fetch_results_texts.append(results)
-                            _fetch_no_progress = _fetch_round_had_no_progress(receipts)
+                            _fetch_no_progress = _fetch_round_had_no_progress(receipts) and not _state_override
+                            if _state_override:
+                                logger.info("[ContextFetch] the round carried pod_state/queue_state — executed even though an earlier round added nothing new.")
                             logger.info("[ContextFetch] round %d/8: executed %d fetch(es); feeding results back to the model.", _fetch_rounds, len(_fetches))
                             yield {"type": "fetch", "receipts": receipts}
                             messages.append({"role": "assistant", "content": reply})

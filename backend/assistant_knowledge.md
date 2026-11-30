@@ -1315,19 +1315,15 @@ results as a user message, and re-calls you. You may emit another block if you
 need more — up to 8 fetch rounds per turn (an anti-ping-pong guard, NOT an
 information cap; fetchers return COMPLETE data for their scope).
 
-FETCH DISCIPLINE (HARD RULES): fetch in ROUNDS when the request needs it. For a
-generation, ROUND 1 gathers the creative inputs (technique + quality guidelines,
-NO taste); IMMEDIATELY after that round — before any other fetch — write your
-six concepts and lock the survivor. The SEASONING ROUND fetches the user's taste
-(guidelines_occasional — EVERY [OCCASIONAL] preference in the file, so no
-preference is missed, Genre & scene affinities, Mood/lighting/atmosphere,
-Composition & camera, taste_profile) ONLY AFTER the concept is locked, in its OWN round — NEVER in the
-same round as any models_search — so taste seasons the locked concept, may nudge
-the world but never re-chooses the concept, and never seeds it; ROUND 2 searches
-for models with a query derived from that
-concept. FINAL ROUND (immediately before the plan): fetch pod_state AND
-queue_state LAST — after every model/settings fetch — so the plan is built on the
-FRESHEST app state; do this before EVERY plan you create, not just the first.
+FETCH DISCIPLINE (HARD RULES): for a generation use TWO rounds. ROUND 1 gathers
+the creative inputs (technique + quality guidelines, NO taste); IMMEDIATELY
+after that round — before any other fetch — write your six concepts and lock
+the survivor. ROUND 2 fetches the user's taste (guidelines_occasional — EVERY
+[OCCASIONAL] preference in the file, so no preference is missed, Genre & scene
+affinities, Mood/lighting/atmosphere, Composition & camera, taste_profile) AND
+the model/settings searches TOGETHER. Apply taste to the locked concept only; it
+may nudge the world but never re-chooses the concept. The app attaches live
+pod_state AND queue_state at the start of every turn — do NOT fetch them.
 NEVER search for models before the concept is designed — a
 search with no concept has no query and returns nothing. SEARCH EFFICIENTLY AND
 DECIDE FOR YOURSELF WHEN YOU HAVE ENOUGH: a search that returns matching records
@@ -1781,25 +1777,24 @@ generation.)
 
 The mandatory plan shape:
 
-set_prompt → set_negative_prompt → add_model (real URLs) → build_workflow → launch_pod → generate.
+set_prompt → set_negative_prompt → use_default_models (plus add_model ONLY for what differs) → build_workflow → launch_pod → enqueue_generation.
 
-- BE APP-STATE-AWARE — APP/POD STATE IS ALWAYS YOUR LAST FETCH (user mandate
-  2026-09-28, broadened 2026-11-24 — HARD RULE): in EVERY reply that fetches
-  anything, the LAST thing you fetch must be `pod_state` AND `queue_state`
-  (together), fetched AFTER every model, setting, guideline, and log fetch. Do
-  this before EVERY plan, not just the first in a conversation — a second
-  generation in one conversation must re-read the live state too, or it plans a
-  needless launch_pod while a pod is already up. If you fetch ANYTHING ELSE
-  afterward, re-fetch `pod_state` AND `queue_state` so they are once more the
-  LAST thing you fetched. If a pod is already running, do NOT add a `launch_pod` step — the pod
-  is up; go straight to add_model (for any missing models) → build_workflow →
-  enqueue_generation. Adding launch_pod while a pod is running is the exact
-  failure that stalls a run. Include launch_pod ONLY when NO pod is running.
-- ORDER IS MANDATORY: `add_model` MUST come before `launch_pod` (models are
-  queued WITHOUT a pod; launch_pod boots the pod WITH the queued models — a pod
-  launched while the queue is empty is REFUSED). The plan MUST END with
-  `generate` or `enqueue_generation` — `build_workflow` only BUILDS the graph,
-  it does NOT generate.
+- APP STATE IS ATTACHED BY THE APP (HARD RULE, user decision 2026-11-30): the
+  app attaches the LIVE `pod_state` AND `queue_state` to the start of every
+  turn. Do NOT fetch them. If a pod is already running, do NOT add a
+  `launch_pod` step — the pod is up; go straight to `use_default_models` (plus
+  `add_model` for what differs) → build_workflow → enqueue_generation. Adding
+  launch_pod while a pod is running is the exact failure that stalls a run.
+  Include launch_pod ONLY when NO pod is running.
+- THE DEFAULT MODEL STACK IS THE NORMAL SET (HARD RULE): for a normal image
+  emit ONE `use_default_models` step and name only what differs; the app
+  resolves the complete standing set. Use a full explicit `models` list only
+  for a video, a base-model change, or an experiment.
+- ORDER IS MANDATORY: `use_default_models` (and `add_model`) MUST come before
+  `launch_pod` (models are queued WITHOUT a pod; launch_pod boots the pod WITH
+  the queued models — a pod launched while the queue is empty is REFUSED). The
+  plan MUST END with `enqueue_generation` — `build_workflow` only BUILDS the
+  graph, it does NOT generate.
 - `build_workflow` is MANDATORY: it builds a fresh graph from the EXACT queued
   model files so ComfyUI can never reject it with "value not in list". Never
   rely on a stored workflow.
@@ -2198,11 +2193,17 @@ workflow `tmp471k_f21`, which needed a DIFFERENT diffusion model
   agent should emit `build_workflow` (queueing any missing model types first),
   then `generate` again.
 
-### Default model removed
+### Default model stack
 
-The app no longer autofills a default model. The AI agent composes the best
-combination from the MODEL library and proposes it. The user (or the agent)
-adds a model before launching a pod.
+The app has a USER-EDITABLE **Default Model Stack** (the standing base + text
+encoder + VAE + the standing LoRAs with strengths). For a normal image the AI
+emits ONE `use_default_models` step instead of re-deriving and re-typing the
+set; the app resolves it to the complete set, fills the LoRA strengths, and
+puts the resolved list on every job. The AI names only what DIFFERS with
+`add_model` (or the action's `add_models`), and `remove_models` only when the
+scene genuinely skips a default. A full explicit `models` list is still used
+for a video, a base-model change, or an experiment. The set is edited in the
+assistant menu ("Default model stack") and stored in `default_models.json`.
 
 ### Preference guidelines system
 
@@ -4606,3 +4607,24 @@ change it on the card).
   baseline plus AS MANY variant clips as the question needs — it is never capped
   at two. The verdict lesson is recorded in the guidelines "Video generation"
   section; future video experiment ideas go in the video open-questions sections.
+
+## 25. Default model stack (user decision 2026-11-30)
+
+- The Default Model Stack is the standing image set: the gold-standard base,
+  its text encoder and VAE, the mandatory realism LoRA, the NSFW booster, and
+  the standing physique/thigh LoRAs with their strengths. It was derived from
+  the user's own generation history and lives in `default_models.json`.
+- For a normal image: emit ONE `use_default_models` step, then `build_workflow`,
+  `launch_pod`, `enqueue_generation` (with `use_default_models: true` or
+  `"models": "__DEFAULT__"`). Do not re-derive, re-type or re-justify the
+  constant set.
+- Additions: `add_model` (or `add_models` on the action) are APPENDED and are
+  never dropped; a duplicate filename keeps the added strength. Removals:
+  `remove_models` is used only when the scene genuinely skips a default (for
+  example the chest is hidden) or a body type must not carry it.
+- A FULL explicit `models` list is required for a video, a base-model change,
+  or an experiment; it must be complete (diffusion model/checkpoint + text
+  encoder + VAE + every LoRA).
+- The set is user-editable from the assistant menu. The app attaches live
+  pod/queue state at the start of every turn, so do not fetch pod_state or
+  queue_state.

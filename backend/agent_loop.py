@@ -104,6 +104,7 @@ BACKEND_EXECUTABLE = {
     "clear_models",
     "add_custom_node",
     "use_recipe",
+    "use_default_models",
     "save_workflow",
     "build_workflow",
     "edit_workflow",
@@ -1528,6 +1529,54 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
     if action_type == "generate":
         return await _execute_generate(action)
 
+    if action_type == "use_default_models":
+        # DEFAULT MODEL STACK (user decision 2026-11-30): seed the pod queue with
+        # the standing set so build_workflow / launch_pod see it. The agent names
+        # only what DIFFERS (add_models / remove_models); nothing it adds is
+        # dropped, and a duplicate filename keeps the added strength.
+        from backend.default_models import resolve as _resolve_defaults
+        _add = [dict(m) for m in (action.get("add_models") or []) if isinstance(m, dict)]
+        _remove = [str(x) for x in (action.get("remove_models") or []) if str(x).strip()]
+        models, _notes = _resolve_defaults(
+            add_models=_add,
+            remove_models=_remove,
+            strengths=dict(action.get("lora_strengths") or {}),
+        )
+        runpod_manager.state.queued_models = [dict(m) for m in models]
+        # CARRY THE DEFAULT STRENGTHS INTO THE GRAPH SETTINGS: build_workflow
+        # reads lora_strengths from the batch settings, so without this every
+        # default LoRA would build at the shared 0.8 (areola 0.8 instead of -10).
+        if not isinstance(_server_batch_settings, dict):
+            _server_batch_settings = {}
+        _default_strengths = {
+            str(m.get("filename")): m.get("strength")
+            for m in models
+            if str(m.get("type") or "") == "loras" and m.get("strength") is not None
+        }
+        if _default_strengths:
+            _merged_strengths = dict(_server_batch_settings.get("lora_strengths") or {})
+            _merged_strengths.update(_default_strengths)
+            _server_batch_settings["lora_strengths"] = _merged_strengths
+        logger.info(
+            "[AgentLoop] use_default_models: queue seeded with the default stack + %d added - %d removed = %d model(s): %s",
+            len(_add), len(_remove), len(models),
+            ", ".join(str(m.get("filename") or "") for m in models),
+        )
+        for _note in _notes:
+            logger.warning("[AgentLoop] use_default_models: %s", _note)
+        if runpod_manager.state.status in ("running", "starting", "creating") and runpod_manager.state.pod_id:
+            try:
+                _dl = await runpod_manager.download_models_live(models)
+                if _dl.get("started"):
+                    logger.info("[AgentLoop] use_default_models: live download started on the pod: %s", ", ".join(_dl["started"]))
+            except Exception as _exc:
+                logger.warning("[AgentLoop] use_default_models: live download failed (non-fatal, surfaces at generate): %s", _exc)
+        await _broadcast_model_queue()
+        _msg = f"Default model stack applied ({len(models)} model(s)): " + ", ".join(str(m.get("filename") or "") for m in models) + "."
+        if _notes:
+            _msg += " Notes: " + " ".join(_notes)
+        return _msg
+
     if action_type == "enqueue_generation":
         # GENERATION QUEUE (user mandate 2026-09-21): add a fully self-contained
         # job (own models + params + intent) to the queue instead of generating
@@ -1537,8 +1586,49 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # (generation_queue is imported ONCE at the top of this function —
         # a second mid-function import would re-trigger the UnboundLocalError
         # fixed 2026-10-02.)
-        models = [dict(m) for m in (action.get("models") or [])]
+        _raw_models = action.get("models")
+        _uses_default = bool(action.get("use_default_models")) or (
+            isinstance(_raw_models, str) and _raw_models.strip().lower() in ("__default__", "default", "@default")
+        )
+        if isinstance(_raw_models, str) and not _uses_default:
+            raise RuntimeError(
+                f"enqueue_generation 'models' was the string '{_raw_models[:40]}' — use the sentinel "
+                "'__DEFAULT__' / use_default_models for the standing stack, or a real list of model objects."
+            )
+        if isinstance(_raw_models, (list, tuple)):
+            models = [dict(m) for m in _raw_models if isinstance(m, dict)]
+        else:
+            models = []
         params = dict(action.get("params") or {})
+        # DEFAULT MODEL STACK (user decision 2026-11-30): resolve the sentinel
+        # HERE so the job carries the COMPLETE set (the queue worker rebuilds a
+        # job from its own models alone). Additions are never dropped; a
+        # duplicate filename keeps the added strength; removals are honored.
+        if _uses_default:
+            from backend.default_models import resolve as _resolve_defaults
+            _add = [dict(m) for m in (action.get("add_models") or []) if isinstance(m, dict)]
+            _remove = [str(x) for x in (action.get("remove_models") or []) if str(x).strip()]
+            models, _default_notes = _resolve_defaults(
+                add_models=_add,
+                remove_models=_remove,
+                strengths=dict(action.get("lora_strengths") or {}),
+            )
+            logger.info(
+                "[AgentLoop] enqueue_generation used the DEFAULT MODEL STACK + %d added - %d removed = %d model(s).",
+                len(_add), len(_remove), len(models),
+            )
+            for _note in _default_notes:
+                logger.warning("[AgentLoop] enqueue_generation default stack: %s", _note)
+            _resolved_strengths = {
+                str(m.get("filename")): m.get("strength")
+                for m in models
+                if str(m.get("type") or "") == "loras" and m.get("strength") is not None
+            }
+            if _resolved_strengths:
+                _ls = dict(params.get("lora_strengths") or {})
+                for _fn, _st in _resolved_strengths.items():
+                    _ls.setdefault(_fn, _st)
+                params["lora_strengths"] = _ls
         # TOP-LEVEL VIDEO FIELDS (fix 2026-11-27, seen live 14:59): the model
         # sometimes writes the video fields on the ACTION instead of inside
         # "params" (seen live: "auto_first_frame": true at the top level). The
@@ -1760,8 +1850,14 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         scheduler = str(params.get("scheduler") or _form.get("scheduler") or _DEF_IMG["scheduler"])
         seed = int(params.get("seed") or _form.get("seed") or 0)
         # Record the batch's settings so a later settings-less enqueue job inherits them.
+        # MERGE any strengths already set by use_default_models (user decision
+        # 2026-11-30): build_workflow must not wipe the default stack's strengths.
         _batch_lora_strengths = params.get("lora_strengths")
-        _server_batch_settings = {"steps": steps, "cfg": cfg, "sampler": sampler, "scheduler": scheduler, "seed": seed, "lora_strengths": dict(_batch_lora_strengths) if isinstance(_batch_lora_strengths, dict) else {}}
+        _existing_batch_ls = _server_batch_settings.get("lora_strengths") if isinstance(_server_batch_settings, dict) else {}
+        _merged_batch_ls = dict(_existing_batch_ls) if isinstance(_existing_batch_ls, dict) else {}
+        if isinstance(_batch_lora_strengths, dict):
+            _merged_batch_ls.update(_batch_lora_strengths)
+        _server_batch_settings = {"steps": steps, "cfg": cfg, "sampler": sampler, "scheduler": scheduler, "seed": seed, "lora_strengths": _merged_batch_ls}
         denoise = float(params.get("denoise") or 1.0)
         graph = build_workflow_from_models(
             models=models,
