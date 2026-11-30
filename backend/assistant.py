@@ -3496,7 +3496,9 @@ AGENT PLAN EXECUTION (how the app runs your plan):
   the RESOLVED list on every job. Add ONLY what differs with add_model (a character/body-type LoRA,
   a style, an extra); use remove_models ONLY when the scene genuinely skips a default (for example
   the chest is hidden) or a body type must not carry it. The enqueue_generation action may carry
-  "use_default_models": true plus "add_models"/"remove_models", or the sentinel "models": "__DEFAULT__".
+  "use_default_models": true plus "add_models"/"remove_models" (place it at the action's TOP LEVEL, a
+  sibling of "params"), or the sentinel "models": "__DEFAULT__". A bare enqueue_generation after a
+  use_default_models step also works — the app copies the queued set onto the job.
   Use a FULL explicit "models" list ONLY for a video, a base-model change, or an experiment — and
   that list must be complete (diffusion model/checkpoint + text encoder + vae + every lora). A job
   with no models list, no sentinel and no recipe_id is REFUSED. Omitting the text_encoder or vae from

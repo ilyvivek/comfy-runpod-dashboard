@@ -1586,9 +1586,16 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # (generation_queue is imported ONCE at the top of this function —
         # a second mid-function import would re-trigger the UnboundLocalError
         # fixed 2026-10-02.)
-        _raw_models = action.get("models")
-        _uses_default = bool(action.get("use_default_models")) or (
-            isinstance(_raw_models, str) and _raw_models.strip().lower() in ("__default__", "default", "@default")
+        _action_params = action.get("params") if isinstance(action.get("params"), dict) else {}
+        _raw_models = action.get("models") or _action_params.get("models")
+        # ACCEPT THE FLAG IN EITHER PLACE (seen live 2026-11-29 20:37): the model
+        # wrote "use_default_models": true INSIDE "params" instead of at the
+        # action top level, so the job looked empty and was refused. The queue
+        # was already seeded correctly; this check must find the flag anywhere.
+        _uses_default = (
+            bool(action.get("use_default_models"))
+            or bool(_action_params.get("use_default_models"))
+            or (isinstance(_raw_models, str) and _raw_models.strip().lower() in ("__default__", "default", "@default"))
         )
         if isinstance(_raw_models, str) and not _uses_default:
             raise RuntimeError(
@@ -1600,6 +1607,9 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         else:
             models = []
         params = dict(action.get("params") or {})
+        params.pop("use_default_models", None)
+        if isinstance(params.get("models"), str):
+            params.pop("models", None)
         # DEFAULT MODEL STACK (user decision 2026-11-30): resolve the sentinel
         # HERE so the job carries the COMPLETE set (the queue worker rebuilds a
         # job from its own models alone). Additions are never dropped; a
@@ -1629,6 +1639,20 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                 for _fn, _st in _resolved_strengths.items():
                     _ls.setdefault(_fn, _st)
                 params["lora_strengths"] = _ls
+        if not models and not action.get("recipe_id"):
+            # ROBUST FALLBACK (seen live 2026-11-29 20:37): after a
+            # use_default_models step the model may emit a bare
+            # enqueue_generation that names no models at all. The queue already
+            # holds the exact resolved set that build_workflow used (default
+            # stack + any add_model extras), so copy it onto the job. The job
+            # stays self-contained and the graph always matches the queue.
+            _queued_fallback = [dict(m) for m in (runpod_manager.state.queued_models or []) if isinstance(m, dict)]
+            if _queued_fallback:
+                models = _queued_fallback
+                logger.info(
+                    "[AgentLoop] enqueue_generation named no models — copied the %d queued model(s) onto the job (the exact set build_workflow used).",
+                    len(models),
+                )
         # TOP-LEVEL VIDEO FIELDS (fix 2026-11-27, seen live 14:59): the model
         # sometimes writes the video fields on the ACTION instead of inside
         # "params" (seen live: "auto_first_frame": true at the top level). The

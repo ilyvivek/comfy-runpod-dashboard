@@ -4615,9 +4615,10 @@ change it on the card).
   the standing physique/thigh LoRAs with their strengths. It was derived from
   the user's own generation history and lives in `default_models.json`.
 - For a normal image: emit ONE `use_default_models` step, then `build_workflow`,
-  `launch_pod`, `enqueue_generation` (with `use_default_models: true` or
-  `"models": "__DEFAULT__"`). Do not re-derive, re-type or re-justify the
-  constant set.
+  `launch_pod`, `enqueue_generation` (with `use_default_models: true` at the
+  action's top level, or `"models": "__DEFAULT__"`). A bare `enqueue_generation`
+  after the default step also works — the app copies the queued set onto the
+  job. Do not re-derive, re-type or re-justify the constant set.
 - Additions: `add_model` (or `add_models` on the action) are APPENDED and are
   never dropped; a duplicate filename keeps the added strength. Removals:
   `remove_models` is used only when the scene genuinely skips a default (for
