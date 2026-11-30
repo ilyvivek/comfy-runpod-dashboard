@@ -27,6 +27,7 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-29** - REPORTS, FAVORITE-SAFE CLEANUP, PARALLEL MODEL CHECKS (Worked the OPEN reports as analysis only (no fixes approved for metadata/cost/speed). Added a standalone favorite-safe deletion script and ran it: 2,052 files (4.91 GB) to the Recycle Bin, 110 favorites intact. Parallelized the agent's per-model link checks, rebuilt the exe, and re-anchored 5 stale build markers so the bundle verifies.)
 - **2026-11-29** - FAST BOOT MODE FOUNDATION (Shipped a session-scoped RunPod network volume (fill once, skip-setup pods), one race with ALL candidates, live per-DC GPU stock, dual score universes, and fixed six live failures the first tests exposed)
 - **2026-11-29** - Creative standard, experiment loop and design output blocks (Unified frozen-moment creative standard + batch-spread range rule (no quotas); open experiment loop with confirm rounds and close-time write-up; two JSON design blocks (collapsed concepts accordion + per-image cards) rendering on fence close and never removed; removed the multi-figure fear line; dropped the model rationale; merged the plan status line.)
 - **2026-11-28** - REPORTS BATCH: RACE SCORES, CARD GPU TIMING, PLAN INDICATOR, FREEZE, BOOT OVERLAP (Six reports fixed: corrected-score column in race table (M1), no GPU label until race winner (M2), plan run line waits for all image downloads with per-image status only (M4), mid-stream plan-refresh abort (M5), frame-batched stream render (M6), backgrounded custom-node installs (M9); exe rebuilt with all markers; commit 520ccff; user verification pending.)
@@ -84,6 +85,10 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **A BUILD ENDING 'N MARKERS MISSING' IS USUALLY A STALE MARKER, NOT A STALE BUNDLE - grep the current source for each failing string, re-anchor or remove it, then re-run verify_built_exe.py against the existing exe; the bundle is often already correct (2026-11-30: 5 context-fetcher markers whose rules a previous session had reworded).**
+- **A CONCURRENT WRITER'S UNCOMMITTED HUNK IN THE SAME MODULE MUST NEVER BE COMMITTED - stage explicit paths only, and omit any such file from the close-out --files list (2026-11-30: use_default_models WIP in backend/agent_loop.py during the build).**
+- **A USER-DATA DELETION SCRIPT MUST DEFAULT TO PREVIEW, DELETE VIA THE RECYCLE BIN, PROTECT FAVORITES FROM BOTH THE JSON AND THE MIRROR FOLDER, AND RE-VERIFY EVERY FAVORITE AFTERWARDS (2026-11-30).**
+- **POWERSHELL 5.1 MEASURE-OBJECT -Property with a scriptblock FAILS on nested JSON fields - aggregate nested usage data with a temp Python script instead (2026-11-30).**
 - **Generated bootstrap runs under set -u: one undefined  aborted the whole pod setup silently, pods sat at 'Preparing pod' with zero downloads**
 - **A fatal pip wait plus a persistence marker gated on pip left the volume unmarked, so every next pod re-downloaded 21 GB**
 - **Deleting a fast-boot volume on a DC hop threw away downloaded models; retire it per DC and reuse it**
@@ -534,4 +539,7 @@ REAL COST: 0.072412 USD / 35 steps / 95.6 percent cache hit (user-supplied).
 
 
 ## 2026-11-29 - FAST BOOT MODE FOUNDATION
+
+
+## 2026-11-29 - REPORTS, FAVORITE-SAFE CLEANUP, PARALLEL MODEL CHECKS
 

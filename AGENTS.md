@@ -615,6 +615,8 @@ needed. Keep each entry one numbered line naming the behavior and the evidence d
 63. **DEDUPE REPEATED IDENTICAL EVENT TRIALS PER SESSION BEFORE THEY REACH A SCORE - hundreds of trials from one short availability drought destroyed a DC score (seen live 2026-11-29)**
 64. **TAKE PROVIDER IDENTIFIERS FROM THE PROVIDER'S OWN ERROR OR CATALOG, NEVER FROM MEMORY - an invented data-center list made every volume creation fail (seen live 2026-11-29)**
 65. **A USER'S CORRECTION OF A STATEMENT YOU MADE IS NOT AN INSTRUCTION TO CHANGE BEHAVIOR - do not ship an unrequested redesign in response to a clarification (seen live 2026-11-29: adaptive cycles replaced a design the user had specified)**
+66. **WHEN THE BUILD VERIFY REPORTS MISSING MARKERS, GREP THE CURRENT SOURCE FOR EVERY FAILING STRING BEFORE ANY SECOND BUILD - re-anchor (or remove) stale markers, then re-run verify_built_exe.py against the existing exe to prove the bundle is fine (2026-11-30: 5 stale markers, no rebuild needed).**
+67. **A DESTRUCTIVE SCRIPT OVER USER DATA MUST DEFAULT TO PREVIEW, USE THE RECYCLE BIN, PROTECT FAVORITES FROM EVERY SOURCE, AND RE-VERIFY THEM AFTERWARDS (2026-11-30).**
 
 ## 13. External identifiers — verify before relying on them
 
