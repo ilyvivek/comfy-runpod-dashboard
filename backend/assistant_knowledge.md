@@ -26,15 +26,15 @@ candidate data center failed — so the session is never stranded. The data cent
 is chosen by the app (never by you) using live GPU stock plus the fast-boot DC
 reliability stats.
 
-Each filled volume carries one Python environment per GPU family. Ampere, Ada and
-Hopper cards use the base image's CUDA 12.8 stack. Blackwell cards (compute
-capability 12.0 — the RTX PRO 4000/4500/5000/6000 Blackwell and RTX 50-series)
-need a CUDA 13 environment with torch 2.9 or newer, otherwise ComfyUI hangs at
-model loading with the warning "PYTORCH CUDA VERSION BELOW 13.0". The app picks
-the environment from the accepted GPU's family and the pod launches ComfyUI with
-that environment; each family is built once per volume, so a later pod of the
-other family adds only the missing environment. A Blackwell generation therefore
-fills for a few minutes the first time and is fast afterwards.
+Each filled volume may carry a second Python environment for Blackwell GPUs.
+Ampere, Ada and Hopper cards use the base image's CUDA 12.8 stack directly, with
+no extra setup. Blackwell cards (compute capability 12.0 — the RTX PRO 4000/4500/
+5000/6000 Blackwell and RTX 50-series) need a CUDA 13 environment with torch 2.9
+or newer, otherwise ComfyUI hangs at model loading with the warning "PYTORCH
+CUDA VERSION BELOW 13.0". The app picks the environment from the accepted GPU's
+family: the first Blackwell pod of a volume installs that environment once (a few
+extra minutes on that fill only), and every later Blackwell pod uses it; pods on
+other families are unaffected.
 
 ## 0. Operating rules (BINDING, user mandates 2026-09-21)
 

@@ -1105,9 +1105,15 @@ class RunPodManager:
             'TORCH_VARIANT="${TORCH_VARIANT:-cu128}"',
             'PIP_BIN="pip"',
             'PY_BIN="python"',
+            # ONLY Blackwell builds a venv (user decision 2026-11-29): the base
+            # image ALREADY ships torch 2.8.0+cu128 in its system Python, which is
+            # exactly what Ampere/Ada/Hopper need — so they keep the original
+            # zero-extra-time path. CUDA-13 torch is NOT in the image, so only
+            # Blackwell pays the one-time venv build (per volume).
+            'USE_VENV="0"',
             'if [ "${FAST_BOOT:-0}" = "1" ]; then',
             '  case "$TORCH_VARIANT" in',
-            '    cu13) TORCH_INDEX="https://download.pytorch.org/whl/cu130"; TORCH_PKGS="torch==2.9.0 torchvision==0.24.0" ;;',
+            '    cu13) TORCH_INDEX="https://download.pytorch.org/whl/cu130"; TORCH_PKGS="torch==2.9.0 torchvision==0.24.0"; USE_VENV="1" ;;',
             '    *)    TORCH_VARIANT=cu128; TORCH_INDEX="https://download.pytorch.org/whl/cu128"; TORCH_PKGS="torch==2.8.0 torchvision==0.23.0" ;;',
             '  esac',
             '  VENV_DIR="/workspace/venvs/${TORCH_VARIANT}"',
@@ -1323,15 +1329,15 @@ class RunPodManager:
             # whole pip time on most nodes.
             'echo "$(date +%s)|Installing ComfyUI Python dependencies" > "$COMFY_PHASE_FILE"',
             'python3 /tmp/pod_status.py detail "Installing ComfyUI Python dependencies (pip, overlapped with the downloads)" 2>/dev/null || true',
-            # PER-GPU-FAMILY VENV (2026-11-29): fast-boot pods install torch +
-            # ComfyUI deps into the family venv ON THE VOLUME. Built ONCE per
-            # family per volume (venv-<variant>.installed marker), in the
-            # BACKGROUND so it overlaps the model downloads exactly like the old
-            # system-pip install did. Ephemeral (fast-boot OFF) keeps the
-            # unchanged system-pip path.
-            f"PIP_PID=\"\"; if [ \"${{FAST_BOOT:-0}}\" = \"1\" ]; then "
+            # PER-GPU-FAMILY VENV (2026-11-29): ONLY for cu13 (Blackwell) — the base image
+            # has no CUDA-13 torch, so that family installs torch 2.9.0+cu130 +
+            # ComfyUI deps into a venv ON THE VOLUME, once per volume, in the
+            # BACKGROUND so it overlaps the model downloads. cu128 (Ampere/Ada/
+            # Hopper) keeps the ORIGINAL system-pip path: the base image already
+            # ships torch 2.8.0+cu128, so no download and no extra minutes.
+            f"PIP_PID=\"\"; if [ \"${{FAST_BOOT:-0}}\" = \"1\" ] && [ \"$USE_VENV\" = \"1\" ]; then "
             f"  if [ ! -f \"$VENV_MARKER\" ]; then "
-            f"    echo \"[bootstrap] TORCH: building the $TORCH_VARIANT Python environment on the volume (once per family)...\"; "
+            f"    echo \"[bootstrap] TORCH: building the $TORCH_VARIANT Python environment on the volume (once per family; the base image has no CUDA-13 torch)...\"; "
             f"    python3 -m venv \"$VENV_DIR\" 2>/dev/null || echo \"[bootstrap] WARNING: venv creation FAILED - the system python will be used\"; "
             f"    if [ -x \"$VENV_PIP\" ]; then PIP_BIN=\"$VENV_PIP\"; "
             f"      ( timeout 900 \"$VENV_PIP\" install $TORCH_PKGS --index-url \"$TORCH_INDEX\" "
@@ -1685,12 +1691,12 @@ class RunPodManager:
             # custom_nodes.installed): a later pod re-runs ONLY the missing piece.
             '  if [ -f /workspace/ComfyUI/main.py ] && [ -d /workspace/ComfyUI/models/checkpoints ]; then',
             '    touch "$FAST_BOOT_MARKER"',
-            '    echo "[bootstrap] FAST BOOT FILL complete — models + code are on the volume (deps: $([ -f "$VENV_MARKER" ] && echo installed || echo MISSING), nodes: $([ -f /workspace/ComfyUI/custom_nodes.installed ] && echo installed || echo MISSING))."',
+            '    echo "[bootstrap] FAST BOOT FILL complete — models + code are on the volume (deps: $([ -f "$VENV_MARKER" ] || [ -f /workspace/ComfyUI/requirements.txt.installed ] && echo installed || echo MISSING), nodes: $([ -f /workspace/ComfyUI/custom_nodes.installed ] && echo installed || echo MISSING))."',
             '  else',
             '    echo "[bootstrap] WARNING: FAST BOOT FILL incomplete — models/code missing on the volume; the next pod redoes setup."',
             "  fi",
             "fi",
-            'if [ "${FAST_BOOT:-0}" = "1" ] && [ -f "$VENV_MARKER" ] && [ -x "$VENV_PY" ]; then PY_BIN="$VENV_PY"; echo "[bootstrap] TORCH: launching ComfyUI with the $TORCH_VARIANT environment ($VENV_DIR)"; fi',
+            'if [ "${FAST_BOOT:-0}" = "1" ] && [ "$USE_VENV" = "1" ] && [ -f "$VENV_MARKER" ] && [ -x "$VENV_PY" ]; then PY_BIN="$VENV_PY"; echo "[bootstrap] TORCH: launching ComfyUI with the $TORCH_VARIANT environment ($VENV_DIR)"; fi',
             f"cd {_cdir} && mkdir -p /tmp/comfy-output && \"$PY_BIN\" main.py --listen 0.0.0.0 --port {COMFYUI_PORT} --disable-smart-memory --output-directory /tmp/comfy-output 2>&1 | tee /tmp/comfyui.log",
         ]
 
