@@ -5772,19 +5772,19 @@ async def outputs_download(req: OutputActionRequest) -> FileResponse:
 async def outputs_delete(req: OutputActionRequest) -> dict[str, Any]:
     """Delete an output file from local storage.
 
-    FAVES FOLDER MIRROR (user report 2026-11-28, "Copying faves"): if the image
-    was a favorite, its copy in the faves folder is deleted too.
+    FAVORITES CLEANUP (user reports 2026-11-28 "Copying faves" + 2026-11-30
+    delete-keeps-the-star): if the image was a favorite, the star is removed
+    from the favorites list AND its copy is deleted from the faves folder.
     """
     path = _resolve_output_file(req.name)
     try:
         path.unlink()
         logger.info("[Server] Deleted output: %s", req.name)
         try:
-            from backend.gallery_favorites import load as _load_favs, remove_from_faves
-            if req.name in _load_favs():
-                remove_from_faves(req.name)
+            from backend.gallery_favorites import remove_favorite
+            remove_favorite(req.name)
         except Exception as exc:
-            logger.warning("[Server] Could not clean '%s' from the faves folder: %s", req.name, exc)
+            logger.warning("[Server] Could not clean '%s' from favorites: %s", req.name, exc)
         return {"ok": True, "deleted": req.name}
     except OSError as exc:
         logger.warning("[Server] Could not delete %s: %s", req.name, exc)

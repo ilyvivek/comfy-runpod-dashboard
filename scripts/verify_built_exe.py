@@ -1654,6 +1654,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
     "backend.gallery_favorites": [
         ("gallery favorites store filename (2026-09-28)", "gallery_favorites.json", "string"),
         ("gallery favorites toggle (2026-09-28)", "Starred", "string"),
+        # 2026-11-30 (user report): deleting a favorited image must unstar it
+        # too — the log line below proves the fixed endpoint is bundled.
+        ("gallery favorites delete-unstars (2026-11-30)", "Removed deleted image", "string"),
     ],
 }
 

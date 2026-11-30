@@ -325,6 +325,12 @@ Dashboard feature → what to read before touching it:
   `backend/reports_store.py`, the REPORTS PANEL module in `frontend/app.js`,
   `#view-reports` in `frontend/index.html`, the reports block in
   `frontend/style.css`, and `reference/rules/02-reports.md` (§26).
+- **Gallery favorites + the faves-folder mirror (`C:\Users\Public\Downloads\ComfyUI Faves`)** →
+  `backend/gallery_favorites.py` (star list + `mirror_to_faves` / `remove_from_faves` /
+  `remove_favorite`), the favorites endpoints + `outputs_delete` in `backend/main.py`
+  (deleting a favorited image must also unstar it), the star/delete buttons in
+  `frontend/app.js`, and the live `dist/gallery_favorites.json` (USER data — never
+  overwrite it with a template).
 - **Attached reference pictures (the AI decides how each is used)** →
   `backend/main.py` (`_with_reference_image_note`, `_with_attachment_numbers_note`),
   `backend/agent_loop.py` (`_execute_action` reference fields), `backend/generation_queue.py`,

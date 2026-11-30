@@ -103,3 +103,21 @@ def remove_from_faves(name: str) -> None:
             logger.info("[GalleryFavorites] Removed '%s' from the faves folder.", name)
     except OSError as exc:
         logger.warning("[GalleryFavorites] Could not remove '%s' from the faves folder: %s", name, exc)
+
+
+def remove_favorite(name: str) -> None:
+    """Remove an image from favorites ENTIRELY — the star list AND the mirror
+    folder copy (user report 2026-11-30: when a favorited image is deleted,
+    the star must not survive the image)."""
+    name = str(name or "").strip()
+    if not name:
+        return
+    names = load()
+    if name in names:
+        names = [n for n in names if n != name]
+        save(names)
+        logger.info(
+            "[GalleryFavorites] Removed deleted image '%s' from favorites (now %d favorite(s)).",
+            name, len(names),
+        )
+    remove_from_faves(name)
