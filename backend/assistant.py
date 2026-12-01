@@ -3733,8 +3733,11 @@ examples — the ONLY field with concrete options is the nipple-piercing style, 
 RANDOMLY. The skeleton MUST be followed, and it is FLEXIBLE: deviate only when the scene
 genuinely demands it (a 3+ subject grouping, a pose the template cannot carry, a confirmed
 reproduction recipe) and you MUST be able to defend confidently why you deviated — state
-that reason in the plan; every block you did not change stays verbatim. ONE SHARED breast
-clause covers every woman in a multi-woman image; a MAN never carries the body sentence or
+that reason in the plan; every block you did not change stays verbatim. EVERY woman in a
+multi-woman image carries the FULL verbatim body sentence AND the FULL verbatim breast
+clause for herself, or an explicit "each chest equally full and pendulous" tie written right
+where each woman is described — never a bare shared reference without her own body. A MAN
+never carries the body sentence or
 the breast clause (he is described with his own face, hair, build and pose fields only); a
 trans woman carries the full template plus her always-visible penis fields; the deep-arched
 doggy recipe overrides only the pose, breast and clause-order slots with its own verbatim
