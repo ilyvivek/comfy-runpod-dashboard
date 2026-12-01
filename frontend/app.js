@@ -12354,6 +12354,21 @@ async function init() {
                 toast(`Saved reference “${body.title || body.category}”.`, "success");
                 return `Saved reference “${body.title || body.category}”.`;
             }
+            case "set_default_models": {
+                // DEFAULT MODEL STACK SAVE (fix 2026-12-01, seen live): approving a
+                // set_default_models card failed with "Unknown action type" because
+                // applyAction had no case and there was no save endpoint. Route it
+                // to the same POST the GET /api/default-models reader mirrors.
+                const models = Array.isArray(action.models) ? action.models : [];
+                if (!models.length) throw new Error("set_default_models needs a models list.");
+                const res = await api("/api/default-models", {
+                    method: "POST",
+                    body: JSON.stringify({ models }),
+                });
+                if (!res || !res.ok) throw new Error((res && res.error) || "Could not save the default model stack");
+                const names = (res.models || []).map((m) => m.filename).join(", ");
+                return `Default model stack updated (${(res.models || []).length} model(s)): ${names}.`;
+            }
             default: throw new Error(`Unknown action type: ${action.type}`);
         }
     }

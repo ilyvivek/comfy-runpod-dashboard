@@ -49,7 +49,7 @@ BASE_TYPES = ("checkpoints", "diffusion_models")
 # - Base/encoder/VAE from the gold-standard guidelines + the last successful
 #   queued plan (krea2_turbo_fp8_scaled + qwen3vl_4b_fp8_scaled + qwen_image_vae).
 # - Strengths from the live guidelines (realism 1.0, booster 1.0, pierce 0.7,
-#   sag 0.25, areola -10, breast size 2.5, thighs 1.0).
+#   sag 0.6, areola -10, breast size 2.5, thighs 1.0).
 DEFAULT_STACK: list[dict[str, Any]] = [
     {"filename": "krea2_turbo_fp8_scaled.safetensors", "type": "diffusion_models"},
     {"filename": "qwen3vl_4b_fp8_scaled.safetensors", "type": "text_encoders"},
@@ -57,7 +57,7 @@ DEFAULT_STACK: list[dict[str, Any]] = [
     {"filename": "Krea2-realism-V2.safetensors", "type": "loras", "strength": 1.0},
     {"filename": "snofs_krea_v1_4.safetensors", "type": "loras", "strength": 1.0},
     {"filename": "Pierced_nipples_-_Krea2_epoch_15.safetensors", "type": "loras", "strength": 0.7},
-    {"filename": "saggy-krea-turbo.safetensors", "type": "loras", "strength": 0.25},
+    {"filename": "saggy-krea-turbo.safetensors", "type": "loras", "strength": 0.6},
     {"filename": "areola_size_krea2_loraholic.safetensors", "type": "loras", "strength": -10.0},
     {"filename": "breast_size_v2_krea2_loraholic.safetensors", "type": "loras", "strength": 2.5},
     {"filename": "ThickThighsSaveLivesKrea.safetensors", "type": "loras", "strength": 1.0},
@@ -72,7 +72,7 @@ def _normalise_ref(ref: dict[str, Any]) -> dict[str, Any] | None:
     filename = str(ref.get("filename") or "").strip()
     if not filename:
         return None
-    mtype = str(ref.get("type") or "").strip().lower()
+    mtype = str(ref.get("type") or ref.get("model_type") or "").strip().lower()
     if mtype == "models":
         mtype = "checkpoints"
     out: dict[str, Any] = {"filename": filename, "type": mtype}

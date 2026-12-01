@@ -5151,6 +5151,28 @@ async def get_default_models() -> dict[str, Any]:
     return {"ok": True, **data}
 
 
+@app.post("/api/default-models")
+async def set_default_models(req: dict[str, Any]) -> dict[str, Any]:
+    """Save the standing Default Model Stack (set by the AI; never by the user).
+
+    Accepts the agent's complete standing set as it emits it — each entry may
+    carry `type` or `model_type` and LoRAs carry `strength`. Mirrors the GET
+    endpoint's response shape so the UI can re-render the stack.
+    """
+    from backend.default_models import public, save
+    models = (req or {}).get("models")
+    if not isinstance(models, list) or not models:
+        raise HTTPException(status_code=422, detail="The default model stack cannot be empty.")
+    try:
+        save(models)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    data = public()
+    _names = ", ".join(str(m.get("filename") or "") for m in data.get("models") or [])
+    logger.info("[Server] Default model stack saved (%d model(s)): %s", len(data.get("models") or []), _names)
+    return {"ok": True, **data}
+
+
 @app.post("/api/models/browse")
 async def browse_models(req: ModelBrowseRequest) -> dict[str, Any]:
     """AI-driven model discovery: search Civitai and HuggingFace for best models/LoRAs.
