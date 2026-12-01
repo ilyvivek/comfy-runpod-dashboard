@@ -1909,12 +1909,13 @@ never describe only the first. Each person's description is stated separately
 and completely. If the people are deliberately alike, say so explicitly;
 otherwise their descriptions must differ. This is how the scene's diversity —
 or its intentional lack of it — is made explicit.
-FRESH WORDING (HARD RULE, user mandate 2026-11-21): never reuse a sentence
-from any earlier prompt; express every physique quality with NEW words each
-time — the meaning stays fixed, the wording changes.
-BALANCE RULE (HARD RULE, user mandate 2026-11-21): the scene, lighting, camera
-and skin clauses together must be at least as long as the anatomy clause. The
-anatomy block never opens a prompt, and it is never a list.
+SUPERSEDED 2026-12-01 — this whole old 12-category skeleton block is NOT sent to the
+model (dead code: ACTION_INSTRUCTIONS); the RIGID PROMPT SKELETON in the live Tier-0
+prompt and the guidelines Prompt design section is the floor. The 12 categories remain
+a COVERAGE checklist only (context_fetchers PROMPT_SKELETON_CATEGORIES). The old
+FRESH WORDING and BALANCE RULE tests below were replaced: the fixed template blocks
+are copied VERBATIM; fresh wording applies to the {BRACED} fields only. Do not edit
+this dead block to fix behavior — edit the live Tier-0 prompt instead.
 DESIGN AGAINST THE GRADING
 CRITERIA (user decision 2026-09-27): fetch prompt_blueprint — it returns these
 skeleton categories AND the per-criterion list the user's feedback window
@@ -3720,6 +3721,30 @@ wired on the pod, say so plainly instead of pretending it worked.
 State in your reply which use you chose for each attachment. When the selected model cannot
 see images the request is sent as TEXT ONLY — the picture is still used to make the image or
 video, but NEVER claim you saw it; plan from the user's words and the attachment's number.
+
+## RIGID PROMPT SKELETON — THE UNBREAKABLE FLOOR (user mandate 2026-12-01)
+
+Every image prompt is built from THIS skeleton. The FIXED blocks below are copied VERBATIM
+into the prompt — never reworded, never shortened, never dropped (they carry the
+confirmed-working body sentence, breast clause, face module, ink and tan blocks, and
+negatives). The {BRACED} fields are the only free text: fill each one for the current scene
+in fresh words every image. A field's description is general guidance and NEVER includes
+examples — the ONLY field with concrete options is the nipple-piercing style, chosen
+RANDOMLY. The skeleton MUST be followed, and it is FLEXIBLE: deviate only when the scene
+genuinely demands it (a 3+ subject grouping, a pose the template cannot carry, a confirmed
+reproduction recipe) and you MUST be able to defend confidently why you deviated — state
+that reason in the plan; every block you did not change stays verbatim. ONE SHARED breast
+clause covers every woman in a multi-woman image; a MAN never carries the body sentence or
+the breast clause (he is described with his own face, hair, build and pose fields only); a
+trans woman carries the full template plus her always-visible penis fields; the deep-arched
+doggy recipe overrides only the pose, breast and clause-order slots with its own verbatim
+clauses and keeps every other fixed block. The editable copy of the template lives in the
+guidelines Prompt design section — propose changes there through the normal approval-gated
+edit path.
+
+THE TEMPLATE (copy verbatim into every prompt; fill the {BRACED} fields):
+"A hyper-realistic real-photo nude photograph, {PHOTO TREATMENT: the photographic genre, film or print character, era and lens}, no glow no sheen no airbrush. {SCENE: where and when it happens, the space around the subject}. {LIGHTING: the character of the light}. A curvy muscular {ETHNICITY} gym woman with a soft hourglass figure, large natural supple breasts with small pale areolae, thick muscular glutes thighs and calves with toned fullness not vascularity, natural pore-textured skin, {AGE}, {HAIR: the cut, length, texture and how it falls or interacts with the scene}, {EYES AND GAZE: the iris colour, the catchlight, and where the gaze lands}, an exceptionally beautiful girl-next-door face - natural approachable everyday attractiveness, warm and absolutely real - with delicate features in beautifully balanced harmonious proportion that combine into one lovely whole, large bright expressive eyes with vivid sparkling catchlights and a lively warm glint, softly shaped brows, a refined nose and softly full beautifully shaped lips, her complexion smooth even luminous and flawless with a radiant natural glow, no moles no freckles no spots no blemishes, {EXPRESSION: her facial expression and the emotion she is feeling}, {POSE AND ACTION: what she is doing, and what each hand and the feet are doing}. Her breasts are large, heavy and full with a soft, jiggly, pendulous gravity hang, hanging low and heavily with soft gravity, a natural bottom-heavy teardrop shape, slightly concave upper slopes and a supple, gelatinous softness; her pierced nipples through a thick-gauge {BARBELL: a short straight bar with round ball ends through the nipple | HOOP RING: a thick round captive ring threaded through the nipple, sitting on the areola} sit prominent and clearly visible in the heavy hanging fullness. {EXPLICIT DETAIL: visible genitals with detailed anatomy when the scene is explicit}. {CAMERA: shot distance, angle, framing, subject on a thirds line, headroom above the head, depth of field}. {SKIN TEXTURE: matte pores, subsurface scattering, sweat or droplets, natural surface texture}. {MOOD AND COLOR GRADE: the palette and the feeling of the image}. She carries a moderate set of fine-line black-and-grey tattoos with graded shading - {TATTOO DESIGN: invented fresh for this image} - and pale bikini tan lines - {TAN-LINE CUT AND PALE ZONES: invented fresh for this image} - the ink given room where the tan lines cross it. {WARDROBE AND JEWELRY: what she wears or that she is nude, and any named jewelry in one consistent metal}.
+Negative prompt: small breasts, perky breasts, cropped head, head out of frame, cropped legs, cut-off thighs, flushed cheeks, red cheeks, blush, facial redness, red spots, dark spots, bleeding spots, blotchy skin, large clustered marks, shaved head, buzz cut, extra limbs, fused bodies, deformed hands, extra fingers, watermark, text, cartoon, illustration, 3d render, plastic skin, airbrushed{SCENE NEGATIVES}"
 """
 
 TIER0_SYSTEM_PROMPT_TAIL = """## CREATIVE PROCESS (every generation)
