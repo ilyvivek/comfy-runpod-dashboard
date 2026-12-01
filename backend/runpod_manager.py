@@ -146,7 +146,11 @@ CAPACITY_RETRY_MIN_SCORE = 0.65
 # one pod is deliberately created at once (besides LoRA training pods). It does
 # NOT kill anything: a loser is a pod we ourselves created and immediately
 # terminate, and losers are NEVER recorded as boot failures.
-RACE_MAX_PODS = 5
+# USER DECISION 2026-11-30: the race is back to BATCHES (the pre-2026-11-29
+# behavior) instead of firing every candidate at once. RACE_MAX_PODS is the
+# BATCH size: 8 = the account's concurrent-GPU allowance (plan cap), so one
+# batch can never trip RunPod's 409 GPU_CONCURRENCY_EXCEEDED.
+RACE_MAX_PODS = 8
 RACE_REQUEST_TIMEOUT_S = 10.0
 # BATCH-RACE RETRY BUDGET (user report 2026-11-28, "Failed GPU Race"): when a
 # whole batch of RACE_MAX_PODS is rejected, race the NEXT batch; when a full
@@ -1525,6 +1529,12 @@ class RunPodManager:
             # downloads above silently failed and ComfyUI cannot start.
             f'echo "[bootstrap] Disk space after downloads:"; df -h / 2>/dev/null || true; du -sh {_cdir} 2>/dev/null || true',
             'echo "[bootstrap] TIMING: models downloaded at $(( $(date +%s) - BOOT_T0 )) s"',
+            # MODELS-DONE STAGE (user report 2026-11-30, false "All models
+            # downloaded"): the node installs now START beside the downloads, so
+            # the frontend can no longer treat "Installing custom nodes" as
+            # models-done. Emit an EXPLICIT stage the UI keys the green model
+            # light on — the truth in every path (downloads or fast-boot skip).
+            'python3 /tmp/pod_status.py stage "Models downloaded" 2>/dev/null || true',
             # FACE-SWAP UNZIP (Stage 2, 2026-10-02): the insightface face-DETECTION
             # models ship as buffalo_l.zip (downloaded to models/insightface/).
             # ReActor reads them from models/insightface/models/buffalo_l/ (the
@@ -1560,6 +1570,10 @@ class RunPodManager:
             'if [ "$NODE_FAIL" != "0" ]; then echo "[bootstrap] WARNING: $NODE_FAIL custom-node install(s) failed (see above)."; fi',
             'if [ "${FAST_BOOT:-0}" = "1" ] && [ "$NODE_FAIL" = "0" ]; then touch /workspace/ComfyUI/custom_nodes.installed 2>/dev/null || true; fi',
             'echo "[bootstrap] TIMING: custom nodes installed at $(( $(date +%s) - BOOT_T0 )) s"',
+            # NODES-DONE STAGE (user decision 2026-12-01): the dedicated node
+            # light goes green HERE — the truth in every path (full boot, the
+            # fast-boot volume marker, or a launch with no custom nodes at all).
+            'python3 /tmp/pod_status.py stage "Custom nodes installed" 2>/dev/null || true',
         ]
         # BAKED-MODEL VERIFICATION (2026-08-27, tiered GHCR design): models that
         # are baked into the image must be present on disk at boot. Verify each
@@ -1607,7 +1621,6 @@ class RunPodManager:
         # model downloads. The bootstrap waits for every node PID right before
         # the ComfyUI launch (so a node can never hold up a ready launch).
         node_bg_lines: list[str] = [
-            'python3 /tmp/pod_status.py stage "Installing custom nodes (in parallel with the downloads)" 2>/dev/null || true',
             "NODE_PIDS=()",
         ]
         for node_url in custom_nodes:
@@ -1638,17 +1651,58 @@ class RunPodManager:
             if node_url.rstrip("/").removesuffix(".git") == REACTOR_PACK_URL.rstrip("/").removesuffix(".git"):
                 node_bg_lines.append('echo "[bootstrap] Installing the ReActor runtime dependency (onnxruntime)..."')
                 node_bg_lines.append(f"timeout 600 \"$PIP_BIN\" install -q {' '.join(FACE_SWAP_EXTRA_PIP)} || timeout 600 \"$PIP_BIN\" install -q {' '.join(FACE_SWAP_EXTRA_PIP_FALLBACK)} || echo \"[bootstrap] WARNING: onnxruntime install FAILED for ReActor — the face-swap node will not load\"")
+                # NSFW FILTER OFF (user decision 2026-12-01, report "Images come
+                # back completely black"): the pack's NSFW detector has NO
+                # toggle in this version — it runs on EVERY image, and when it
+                # drops every frame the node returns a built 512x512 BLACK
+                # image as the result (verified in the pack's own nodes.py:
+                # the unconditional NSFW checker + the image_black fallback).
+                # This app is built for explicit content, so patch the single
+                # check line out at boot. The patch is idempotent (a fresh
+                # clone always needs it; a missing line logs loudly and never
+                # aborts the boot).
+                node_bg_lines.append(f'if [ -f "{_cdir}/custom_nodes/{shlex.quote(name)}/nodes.py" ]; then')
+                node_bg_lines.append(f"  sed -i 's|if not sfw\\.nsfw_image(img_byte_arr, NSFWDET_MODEL_PATH):|if True:  # NSFW filter disabled by the dashboard|' {_cdir}/custom_nodes/{shlex.quote(name)}/nodes.py")
+                node_bg_lines.append(f'  if grep -q "NSFW filter disabled by the dashboard" {_cdir}/custom_nodes/{shlex.quote(name)}/nodes.py; then')
+                node_bg_lines.append('    echo "[bootstrap] ReActor NSFW filter DISABLED at boot (user decision 2026-11-30) — the pack\'s detector has no toggle and turned censored images into black 512x512 frames."')
+                node_bg_lines.append('  else')
+                node_bg_lines.append('    echo "[bootstrap] WARNING: the ReActor NSFW-check line was NOT found — the pack may have changed; its censoring/black-frame behavior may persist."')
+                node_bg_lines.append('  fi')
+                node_bg_lines.append('else')
+                node_bg_lines.append('  echo "[bootstrap] WARNING: ReActor nodes.py not found after the clone — the NSFW patch was not applied."')
+                node_bg_lines.append('fi')
             node_bg_lines.append(") &")
             node_bg_lines.append("NODE_PIDS+=($!)")
+        # INSTALLING STAGE ONLY WHEN SOMETHING INSTALLS (user decision
+        # 2026-12-01): with zero custom nodes (or all baked) the "Installing
+        # custom nodes" stage must never fire — light 3 goes straight to green
+        # on the "Custom nodes installed" stage below.
+        if len(node_bg_lines) > 1:
+            node_bg_lines.insert(0, 'python3 /tmp/pod_status.py stage "Installing custom nodes" 2>/dev/null || true')
         # SPLICE THE NODE BLOCK right after the pip background start (the ComfyUI
         # source exists by then) so the clones + installs overlap the downloads.
         if fast_boot:
             # FAST-BOOT NODE GATE (2026-11-29): skip the clone+pip block only when
             # the node marker exists (all node installs succeeded once). A failed
             # node install leaves the marker absent, so a later pod retries.
+            # NSFW PATCH ON FAST BOOT (user decision 2026-12-01): the skipped
+            # block above is where the ReActor NSFW patch lives, so a volume
+            # with an already-cloned pack would keep the censoring. The
+            # else-branch runs the SAME idempotent patch on the existing clone
+            # (one sed + grep, guarded by the pack folder, loud on failure).
+            _reactor_dir = REACTOR_PACK_URL.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
             node_bg_lines = [
                 'if [ ! -f /workspace/ComfyUI/custom_nodes.installed ]; then',
                 *node_bg_lines,
+                'else',
+                f'if [ -d "{_cdir}/custom_nodes/{_reactor_dir}" ]; then',
+                f"  sed -i 's|if not sfw\\.nsfw_image(img_byte_arr, NSFWDET_MODEL_PATH):|if True:  # NSFW filter disabled by the dashboard|' {_cdir}/custom_nodes/{_reactor_dir}/nodes.py",
+                f'  if grep -q "NSFW filter disabled by the dashboard" {_cdir}/custom_nodes/{_reactor_dir}/nodes.py; then',
+                '    echo "[bootstrap] ReActor NSFW filter DISABLED on the fast-boot volume (idempotent re-patch)."',
+                '  else',
+                '    echo "[bootstrap] WARNING: the fast-boot ReActor NSFW re-patch did not land — the check line was not found; the pack may have changed."',
+                '  fi',
+                'fi',
                 "fi",
             ]
         _nodes_marker = "# __CUSTOM_NODES_BG_PLACEHOLDER__"
@@ -2738,12 +2792,13 @@ class RunPodManager:
             return _race_winner
 
         if _race_enabled:
-            # ONE RACE, ALL CANDIDATES (user decision 2026-11-29): fire EVERY eligible
-            # pair at once — all GPUs in the selected DC when Fast Boot is ON, every
-            # pair within the price cap when it is OFF. One race is the definitive
-            # availability answer for that DC/cloud set, so the app hops (or fails)
-            # immediately instead of re-racing. Accepted losers are terminated at
-            # once and their wasted spend is RECORDED (RACE COST log + dc_stats).
+            # BATCH RACE (user decision 2026-11-30: return to the proven batch
+            # race, sized at RACE_MAX_PODS = 8). Each batch fires the next 8
+            # candidates in score order; a batch with no acceptance walks DOWN
+            # the ladder, and a completed sweep cycles back to the top until the
+            # RACE_RETRY_S window closes (Fast Boot keeps its per-DC cycle
+            # bound so a DC hop still happens). 8 is the account's concurrent-GPU
+            # allowance, so no batch can hit the 409 cap.
             _fb_hop_dcs: list[str] = []
             _fb_hop_tried: list[str] = []
             if self._fast_boot_volume:
@@ -2754,12 +2809,30 @@ class RunPodManager:
                     logger.warning("[PodManager] FAST BOOT: shutdown began during the race — stopping the DC-hop loop WITHOUT creating another volume.")
                     _race_winner = None
                     break
-                _race_winner = await _race_batch(options)
+                _race_deadline = time.time() + RACE_RETRY_S
+                _fb_batches = 0
+                _fb_max_batches = FAST_BOOT_DC_CYCLES * max(
+                    1, (len(options) + RACE_MAX_PODS - 1) // max(1, RACE_MAX_PODS)
+                )
+                while _race_winner is None and (
+                    _fb_batches < _fb_max_batches
+                    if self._fast_boot_volume
+                    else time.time() < _race_deadline
+                ):
+                    for _bstart in range(0, len(options), RACE_MAX_PODS):
+                        if _race_winner is not None:
+                            break
+                        if _fb_batches >= _fb_max_batches:
+                            break
+                        if not self._fast_boot_volume and time.time() >= _race_deadline:
+                            break
+                        _race_winner = await _race_batch(options[_bstart:_bstart + RACE_MAX_PODS])
+                        _fb_batches += 1
                 if _race_winner is not None:
                     break
                 if not self._fast_boot_volume:
-                    last_error = "all GPUs within the price cap rejected in the one race"
-                    logger.warning("[PodManager] RACE: all %d candidate(s) within the price cap were rejected in ONE race — none accepted.", len(options))
+                    last_error = "all GPUs within the price cap rejected across every batch"
+                    logger.warning("[PodManager] RACE: all %d candidate(s) within the price cap were rejected across %d batch(es) — none accepted.", len(options), _fb_batches)
                     break
                 last_error = "all GPUs in the selected data center rejected in the one race"
                 try:

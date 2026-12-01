@@ -2503,7 +2503,10 @@ function _setNodeIndicator(which, text) {
 function _resetSetupColumn() {
     _setSetupLight(1, "off", "Creating launch template...");
     _setSetupLight(2, "off", "Waiting to download models");
-    _setSetupLight(3, "off", "Waiting to launch ComfyUI...");
+    // CUSTOM-NODES LIGHT (user decision 2026-12-01): light 3 now tracks the
+    // custom-node installs; ComfyUI moved to light 4.
+    _setSetupLight(3, "off", "Waiting to install custom nodes...");
+    _setSetupLight(4, "off", "Waiting to launch ComfyUI...");
     const root = activeProgressCard && activeProgressCard.root;
     if (root) {
         const fill = root.querySelector(".setup-dl-fill");
@@ -2518,10 +2521,13 @@ function _resetSetupColumn() {
 function _snapSetupGreen() {
     _setSetupLight(1, "done", "Pod is running");
     _setSetupLight(2, "done", "All models downloaded");
+    // CUSTOM-NODES LIGHT (user decision 2026-12-01): a ready/reused pod's
+    // custom-node installs are already done — snap the dedicated light green.
+    _setSetupLight(3, "done", "Custom nodes installed");
     // USER REQUEST (2026-09-28): the green state means ComfyUI is READY (the
     // pod_ready event), not merely online. The "ComfyUI is online" boot stage
     // no longer turns this light green — only this ready state does.
-    _setSetupLight(3, "done", "ComfyUI is ready");
+    _setSetupLight(4, "done", "ComfyUI is ready");
     const root = activeProgressCard && activeProgressCard.root;
     if (root) {
         const fill = root.querySelector(".setup-dl-fill");
@@ -2869,7 +2875,8 @@ function setBootStage(stage, status, label) {
         // pod_ready event, whose label is "ComfyUI is ready". A failure still
         // marks the light red.
         if (status === "failed") {
-            _setSetupLight(3, "failed", label || "ComfyUI did not come online");
+            // ComfyUI is light 4 now (light 3 = custom nodes).
+            _setSetupLight(4, "failed", label || "ComfyUI did not come online");
         }
     } else if (stage === 4) {
         _setSetupLight(2, status === "failed" ? "failed" : "done",
@@ -2990,8 +2997,12 @@ function handleBootProgress(data) {
                 dlDetail.appendChild(m);
             }
         }
-    } else if (/installing custom nodes|launching comfyui/i.test(stage)) {
-        // Models are done once the pod moves past the download stage.
+    } else if (/models downloaded/i.test(stage)) {
+        // MODELS-DONE STAGE (user report 2026-11-30, false "All models
+        // downloaded"): ONLY the bootstrap's explicit "Models downloaded"
+        // stage may turn light 2 green. The old "installing custom nodes"
+        // trigger LIED — node installs now START while the downloads still
+        // run (they are spliced in beside them).
         _setSetupLight(2, "done", "All models downloaded");
         const fill = root ? root.querySelector(".setup-dl-fill") : null;
         if (fill) fill.style.width = "100%";
@@ -3000,6 +3011,13 @@ function handleBootProgress(data) {
         // clear it. The N-of-M models count stays.
         const doneDetail = root ? root.querySelector(".setup-dl-detail") : null;
         if (doneDetail) doneDetail.textContent = "";
+    } else if (/installing custom nodes/i.test(stage)) {
+        // CUSTOM-NODES LIGHT (user decision 2026-12-01): the dedicated light 3
+        // tracks the installs; light 2 stays untouched while nodes install
+        // beside the still-running downloads.
+        _setSetupLight(3, "active", "Installing custom nodes...");
+    } else if (/custom nodes installed/i.test(stage)) {
+        _setSetupLight(3, "done", "Custom nodes installed");
     } else if (/preparing pod|downloading comfyui/i.test(stage)) {
         // PRE-DOWNLOAD STAGES (user report 2026-09-26: the UI looked stuck
         // before the model download). The pod is installing download tools or
@@ -3008,7 +3026,10 @@ function handleBootProgress(data) {
         _setSetupLight(2, "active", /downloading comfyui/i.test(stage) ? "Downloading ComfyUI..." : "Preparing pod...");
     }
     if (/launching comfyui/i.test(stage)) {
-        _setSetupLight(3, "active", "Launching ComfyUI...");
+        // By this stage the parallel download wait has finished, so the models
+        // ARE on disk — this also repairs a missed "Models downloaded" event.
+        _setSetupLight(2, "done", "All models downloaded");
+        _setSetupLight(4, "active", "Launching ComfyUI...");
     }
     // FAILED MODELS (user request 2026-09-26): the bootstrap SKIPS a failed
     // download and continues, so a plain green would be a lie — surface it.
@@ -3217,12 +3238,59 @@ async function retryFailedLaunch() {
     } catch (err) {
         log(`[Dashboard] Retry: could not clear the old queue (continuing): ${err?.message || err}`, "warn");
     }
+    // PRESERVE THE PLAN CARD (user report 2026-11-30, "Retry button plan"):
+    // the re-run executes the STORED plan without re-streaming it, so a wiped
+    // panel left the run with NO Proposed Plan card — the run's per-step
+    // action cards then had no "Agent actions" section to live in and fell
+    // back into the chat box. Lift the SAME card out before the clear and
+    // re-home it after, reset to a fresh-looking state.
+    const preservedCard = window.__lastPlanCard || null;
+    if (preservedCard && preservedCard.isConnected) preservedCard.remove();
     clearGenerationPanel();
     log("[Dashboard] Retry requested — clearing the failed launch and re-running the same plan.", "warn");
     try { await terminatePod(); } catch (err) { log(`[Dashboard] Retry: terminate failed (continuing): ${err?.message || err}`, "warn"); }
+    if (preservedCard) {
+        // FRESH STATE for the re-run: every per-image mark back to ⏳, the old
+        // run's status lines dropped, the old action lines emptied, and the
+        // card re-homed in the clean panel inside a fresh gen-block.
+        for (const el of preservedCard.querySelectorAll(".plan-image")) {
+            el._statusFinal = false;
+            if (el._statusEl) {
+                el._statusEl.textContent = "⏳";
+                el._statusEl.classList.remove("plan-image-status-ok", "plan-image-status-fail");
+            }
+        }
+        preservedCard._imageResolved = 0;
+        preservedCard._imageFailCount = 0;
+        for (const line of preservedCard.querySelectorAll(".plan-status")) line.remove();
+        preservedCard._runLine = null;
+        preservedCard._planStatus = makePlanStatusLine("sending", "Retrying the plan");
+        preservedCard.appendChild(preservedCard._planStatus);
+        const body = preservedCard._agentActionsBody;
+        if (body) body.replaceChildren();
+        const retryBlock = document.createElement("div");
+        retryBlock.className = "gen-block";
+        retryBlock.appendChild(preservedCard);
+        genDestination().appendChild(retryBlock);
+        openGenPanel();
+        activeGenBlock = retryBlock;
+        window.__lastPlanCard = preservedCard;
+        activeAgentActionsBody = preservedCard._agentActionsBody || null;
+        window.__agentPlanCards = window.__agentPlanCards || new Map();
+        window.__agentPlanCards.delete(preservedCard);
+        window.__agentPlanCards.set(preservedCard, { plan: (last && last.plan) || [], card: preservedCard });
+        log("[Dashboard] Retry: re-homed the run's Proposed Plan card so the re-run keeps its plan and Agent actions section.", "ok");
+    }
     try {
         const res = await api("/api/agent/start", { method: "POST", body: JSON.stringify(last) });
         if (res && res.run_id) {
+            if (preservedCard) {
+                preservedCard._runId = res.run_id;
+                setPlanStatusLine(preservedCard._planStatus, "started", "Agent run started");
+                const runLine = makePlanStatusLine("sending", "Plan running...");
+                preservedCard._runLine = runLine;
+                genDestination().appendChild(runLine);
+            }
             toast("Retrying the same plan on a fresh launch…", "info");
             log(`[Dashboard] Retry: re-running the agent plan (run ${res.run_id}).`, "ok");
         } else {
@@ -3689,7 +3757,7 @@ function handleProgressEvent(event) {
             // it caused a long pause after "ready" because of the 10s poll gap).
             if (window.__resolvePodReady) window.__resolvePodReady(true);
         } else {
-            _setSetupLight(3, "failed", "ComfyUI did not respond in time");
+            _setSetupLight(4, "failed", "ComfyUI did not respond in time");
             log("Pod started but ComfyUI did not become ready in time.", "err");
             toast("Pod started, but ComfyUI did not respond in time.", "error");
         }
@@ -3716,7 +3784,9 @@ function handleProgressEvent(event) {
         // rescan of ~1300 outputs + favorites + experiments) before the card,
         // so the image sat downloaded-but-invisible for several seconds. The
         // card uses the already-saved file URL and needs no gallery data.
-        appendInlineImageCards(data.files, data.experiment_image_ids);
+        // IMAGE NAME (user report 2026-11-30): the job's post_title rides the
+        // done event so the result card names the image like the plan does.
+        appendInlineImageCards(data.files, data.experiment_image_ids, data.post_title);
         // REFRESH THE GALLERY ONLY WHEN IT IS ON SCREEN (user decision 2026-11-25,
         // report "Image display issues pt 2"): a background refresh made the app
         // scan ~1500 files for nothing while the user was on the homepage, and
@@ -9671,7 +9741,7 @@ function removeInlineImageCards(names) {
     if (removed) log(`[Dashboard] Removed ${removed} inline card(s) for the stitched scene clip(s).`);
 }
 
-function appendInlineImageCards(files, imageIds) {
+function appendInlineImageCards(files, imageIds, postTitle) {
     // CURRENT GENERATIONS PANEL (user request 2026-11-24): a finished result
     // belongs with its generation in the panel, not in the chat transcript.
     // Fall back to the chat when the panel is unavailable (narrow window).
@@ -9752,8 +9822,13 @@ function appendInlineImageCards(files, imageIds) {
         cap.className = "msg-image-caption";
         const left = document.createElement("span");
         const shortId = ids ? String(ids[fi] || "") : "";
-        left.textContent = shortId || name;
-        left.title = shortId ? `${shortId} - ${name}` : name;
+        // RESULT NAME PRIORITY (user report 2026-11-30, "Image display name"):
+        // an experiment image keeps its 4-character experiment ID; everything
+        // else shows the agent's own post_title when the job carries one,
+        // falling back to the filename.
+        const _caption = shortId || String(postTitle || "").trim() || name;
+        left.textContent = _caption;
+        left.title = _caption === name ? name : `${_caption} - ${name}`;
         const right = document.createElement("span");
         right.className = "saved-note";
         right.textContent = "✓ saved to gallery";
@@ -12457,6 +12532,11 @@ const summary = document.createElement("summary");
         const statusSpan = document.createElement("span");
         statusSpan.className = "plan-image-status";
         statusSpan.textContent = "⏳";
+        // BUG FIX (user report 2026-11-30, "Proposed plan card status"): the
+        // ⏳ never turned into ✅/❌ because nothing assigned the element —
+        // _markNextPlanImage reads details._statusEl, which stayed undefined
+        // and silently skipped the status swap.
+        details._statusEl = statusSpan;
         summary.appendChild(statusSpan);
         const label = document.createElement("span");
         label.className = "plan-image-label";

@@ -678,8 +678,11 @@ textarea.input { resize: vertical; min-height: 38px; }
 /* ---------- Toast ---------- */
 .toast {
     position: fixed;
-    bottom: 26px; left: 50%;
-    transform: translateX(-50%) translateY(80px);
+    /* NOTIF POSITION (user report 2026-11-30, "Notif position"): toasts sit
+       top-center right under the Comfy RunPod header bar so they never cover
+       the chat textbox (the bell panel already lives at the top right). */
+    top: 90px; left: 50%;
+    transform: translateX(-50%) translateY(-80px);
     padding: 12px 22px;
     background: rgba(20, 26, 38, 0.92);
     border: 1px solid var(--border-bright);

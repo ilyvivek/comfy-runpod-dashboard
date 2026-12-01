@@ -148,7 +148,7 @@
                             </div>
                         </div>
                         <!-- TWO-COLUMN TRACKER (user request 2026-09-26):
-                             LEFT  = one-time pod setup (3 lights + a download bar)
+                             LEFT  = one-time pod setup (4 lights + a download bar)
                              RIGHT = the current job (4 lights + 2 node indicators
                                      + a step bar), which RESETS per queued job. -->
                         <div class="gen-columns">
@@ -172,6 +172,10 @@
                                     <div class="setup-dl-detail"></div>
                                 </div>
                                 <div class="setup-light" data-light="3">
+                                    <span class="light-dot"></span>
+                                    <span class="light-label">Waiting to install custom nodes...</span>
+                                </div>
+                                <div class="setup-light" data-light="4">
                                     <span class="light-dot"></span>
                                     <span class="light-label">Waiting to launch ComfyUI...</span>
                                 </div>

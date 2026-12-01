@@ -4217,7 +4217,11 @@ The ways a picture can be used (all verified live 2026-10-02):
    way to put a specific face into a new scene. The app builds
    LoadImage -> ReActorFaceSwap -> SaveImage. The pod needs the ReActor node
    pack + the reswapper_256 + buffalo_l model files (the app adds them
-   automatically).
+   automatically). The pack's own NSFW detector is DISABLED at boot (user
+   decision 2026-11-30): it has no toggle and used to return a black
+   512x512 picture when it scored an image as explicit. A black result is
+   now NEVER the face swap censoring — if one appears, something else broke
+   (check the pod log).
 3. MATCH THIS POSE (Krea-2 pose ControlNet) — the generation follows the
    picture's body pose. It needs a Krea-2 diffusion model and two extra node
    packs (comfyui_controlnet_aux + comfyui-krea2-ostris-edit) plus the
