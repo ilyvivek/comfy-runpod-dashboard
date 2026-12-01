@@ -27,6 +27,7 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-12-01** - Reports round: NSFW censoring fix + boot-light honesty (7 OPEN reports implemented (ReActor NSFW boot patch incl. fast-boot re-patch, explicit models/nodes stages with the new 4th-light column, retry plan-card re-home, plan-image marks, result captions, toast position); 2 user-marked FIXED without implementation; analysis delivered for 3 reports. Build passed ALL MARKERS IN BUNDLE; commit d169436.)
 - **2026-12-01** - PHYSIQUE REGRESSION - WORDING VS LEVER (Diagnosed and fixed the breast/physique regression in the LIVE guidelines; levers left untouched; real cost $0.368321 total over 105 steps across two models; cache read 25,409,920; hit ~94.4%)
 - **2026-11-29** - REPORTS, FAVORITE-SAFE CLEANUP, PARALLEL MODEL CHECKS (Worked the OPEN reports as analysis only (no fixes approved for metadata/cost/speed). Added a standalone favorite-safe deletion script and ran it: 2,052 files (4.91 GB) to the Recycle Bin, 110 favorites intact. Parallelized the agent's per-model link checks, rebuilt the exe, and re-anchored 5 stale build markers so the bundle verifies.)
 - **2026-11-29** - FAST BOOT MODE FOUNDATION (Shipped a session-scoped RunPod network volume (fill once, skip-setup pods), one race with ALL candidates, live per-DC GPU stock, dual score universes, and fixed six live failures the first tests exposed)
@@ -86,6 +87,8 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **UTC-vs-local timestamps misread as a stale process**
+- **fast-boot gate skips clone-block patches so idempotent patches need an else-branch re-apply**
 - **A LEVER BUMP DID NOT FIX THE BREAST SIZE - logged jobs at breast_size 3.0 still rendered small while a 2.5 job was the best result; the wording was the lever (2026-12-01)**
 - **THIN HOOP PIERCINGS RENDER AS NOTHING - the DEFAULT BREAST SHAPE rule described the hoop as thin, so only thick-gauge barbells rendered; word both styles thick-gauge (2026-12-01)**
 - **DISABLING A MANDATORY INSTRUCTION DELETES THE CUES ITS TEXT SUPPLIED - the removed body baseline carried large natural supple breasts, curvy muscular gym and hourglass; deleting it dropped chest size and build consistency (2026-12-01)**
@@ -553,3 +556,7 @@ REAL COST: 0.072412 USD / 35 steps / 95.6 percent cache hit (user-supplied).
 WHAT WENT WELL: batched reads kept the investigation cheap; the regression was pinned to concrete causes with evidence (removed baseline, rewritten fullness rule, thin hoops, PornMaster-era no-gap gathering); the logged strengths proved the lever does not track size. WHAT COULD HAVE BEEN OPTIMIZED: repeated premise checks and log passes cost extra steps; one consolidated per-batch dump would have been cheaper. THE MEASURE: 105 steps total (86 V4.1 Flash + 19 V4 Flash 0731); $0.368321; In 1,507,017; Out 55,065; Reason 230,224; Cache R 25,409,920; W 0; Hit ~94.4%.
 
 REAL COST: $0.368321 total over 105 steps across two models; cache read 25,409,920; hit ~94.4% (user-supplied).
+
+
+## 2026-12-01 - Reports round: NSFW censoring fix + boot-light honesty
+
