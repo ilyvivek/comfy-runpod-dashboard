@@ -7,7 +7,7 @@
         "deepseek/deepseek-v4.1-flash": {
           "options": {
             "provider": {
-              "only": ["deepinfra/fp8/flex"]
+              "only": ["alibaba"]
             }
           }
         }
