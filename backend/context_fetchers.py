@@ -450,6 +450,25 @@ async def _f_guidelines_section(query: str, seen: set[str]) -> FetcherResult:
     return _render_items(f"guidelines section '{sec['title']}':", [(sec["title"], [_section_text(sec)])], seen)
 
 
+async def _f_prompt_template(query: str, seen: set[str]) -> FetcherResult:
+    """The image prompt template — its OWN live file (read-before-edit).
+
+    The template is ALWAYS sent to the model in the system prompt (the RIGID
+    PROMPT SKELETON block), so this fetch exists so the model can read the EXACT
+    current text before proposing an approval-gated edit (target prompt_template).
+    """
+    from backend.prompt_template import load_text as _load_prompt_template
+
+    text = _load_prompt_template().strip()
+    if not text:
+        return ("(the prompt-template file is empty or missing — 0)", 0, [])
+    return _render_items(
+        "prompt_template — the image prompt template (its own live file; the app always sends it in the system prompt):",
+        [("prompt_template", [text])],
+        seen,
+    )
+
+
 async def _f_guidelines_essential(query: str, seen: set[str]) -> FetcherResult:
     secs = _index_file(_guidelines_path())
     items: list[tuple[str, list[str]]] = []
@@ -1471,6 +1490,7 @@ FETCHERS: dict[str, Fetcher] = {
     "settings_library": _f_settings_library,
     "guidelines_toc": _f_guidelines_toc,
     "guidelines_section": _f_guidelines_section,
+    "prompt_template": _f_prompt_template,
     "guidelines_essential": _f_guidelines_essential,
     "guidelines_occasional": _f_guidelines_occasional,
     "open_questions": _f_open_questions,
@@ -1527,6 +1547,7 @@ CATALOG_LINES: list[str] = [
     "settings_library — the settings building blocks [repeat: yes — new query]",
     "guidelines_toc — section list of the guidelines file [repeat: no — complete set]",
     "guidelines_section — one full verbatim guidelines section by name [repeat: yes — new section]",
+    "prompt_template — the image prompt template (the rigid skeleton every image prompt is built from), read from its OWN live file; the app ALWAYS sends it in the system prompt, so fetch it only to read the exact text before proposing an edit [repeat: no — complete set]",
     "guidelines_essential — the [ESSENTIAL] tier lines only [repeat: no — complete set]",
     "guidelines_occasional — EVERY [OCCASIONAL] tier line in the file, grouped by section (the full seasoning rack, so no preference is missed) [repeat: no — complete set]",
     "open_questions — the experiment queue (unconfirmed hypotheses). Fetch it ONLY when the user asks for an experiment — NEVER include it in a normal image generation's fetch block [repeat: no — complete set]",
@@ -1662,7 +1683,7 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "no experiment asked): model_get for the named model/LoRA and/or guidelines_section for the named "
     "preference — ONE fetch round, nothing else (never models_search for a model you can already name); "
     "then ONE short reply (the direct answer first, why in a few sentences, under 150 words) and stop",
-    "- edit guidelines/knowledge/taste/model notes: the EXACT target section first (fetch-before-edit)",
+    "- edit guidelines/knowledge/taste/model notes OR the prompt template (target prompt_template): the EXACT target section first (fetch-before-edit)",
     "- research a model/fact: model_get (if a library model) + web tools",
     "- debug a failure: pod_state, logs_tail, queue_state (and model_get if the failure looks model-related)",
     "- app status: pod_state, queue_state",

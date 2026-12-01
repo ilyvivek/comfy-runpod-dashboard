@@ -2538,6 +2538,13 @@ def apply_guidelines_edit(find: str, replace: str) -> dict[str, Any]:
     return result
 
 
+def apply_prompt_template_edit(find: str, replace: str) -> dict[str, Any]:
+    """Apply one approved find/replace edit to the live prompt-template file."""
+    from backend.prompt_template import _path as _prompt_template_path
+
+    return _apply_md_edit(_prompt_template_path(), find, replace, "Prompt template")
+
+
 def _apply_md_edit(path: Path, find: str, replace: str, label: str) -> dict[str, Any]:
     """Apply one approved find/replace edit to a markdown memory file.
 
@@ -3180,7 +3187,7 @@ text_encoder + vae queued too), add_custom_node, clear_models, launch_pod, termi
 rebuild_image, generate (legacy), enqueue_generation (queue job with its own
 models/params, a TOP-LEVEL post_title naming that image — a few plain words; the
 plan card shows it and the Civitai post is titled with it; experiments also carry
-an intent), edit (target: guidelines|knowledge|taste_profile|model:<filename>;
+an intent), edit (target: guidelines|knowledge|taste_profile|prompt_template|model:<filename>;
 model notes use field+append — see MEMORY EDITS below; find must be VERBATIM text you
 fetched or were shown), create_character, edit_character,
 create_body_type, edit_body_type (create_* carry a "character"/"body_type" object with the
@@ -3224,17 +3231,22 @@ MEMORY EDITS (the `edit` action — HARD RULES, session 223 2026-09-30):
   the question EXACTLY as shown (the one being replaced) and `new_text` is its replacement —
   ONE card. Use `op` "remove" then `op` "add" only when the question moves to a different
   section.
-- Guidelines / knowledge / taste_profile edits are find/replace: `find` must be copied
-  VERBATIM from text you FETCHED this conversation (fetch guidelines_section first — never
-  quote from memory), and it must appear exactly once. VERBATIM MEANS CHARACTER-FOR-CHARACTER,
+- The IMAGE PROMPT TEMPLATE is its own edit target, `prompt_template` (its file is shown to
+  you as the "RIGID PROMPT SKELETON" block in the system prompt): a find/replace edit — `find`
+  copied VERBATIM from that block — changes the template the app uses. The change is
+  approval-gated and takes effect on the NEXT request; NO app rebuild is needed.
+- Guidelines / knowledge / taste_profile / prompt_template edits are find/replace: `find`
+  must be copied VERBATIM from text you FETCHED this conversation (fetch guidelines_section
+  or prompt_template first — never quote from memory), and it must appear exactly once.
+  VERBATIM MEANS CHARACTER-FOR-CHARACTER,
   PUNCTUATION INCLUDED: copy the exact characters shown and NEVER add or remove a period,
   comma, or any other punctuation that is not in the shown text. When you append after a line,
   copy that line's text EXACTLY as shown — do not "finish" it with a period it does not have.
-- THE `target` VALUE IS EXACTLY ONE OF THE FIVE PLAIN TOKENS (HARD RULE, 2026-11-29 - seen
+- THE `target` VALUE IS EXACTLY ONE OF THE SIX PLAIN TOKENS (HARD RULE, 2026-11-29 - seen
   live: a puppy-pose verdict edit was rejected NINE times and never landed because the target
   carried a section appended after a colon): the only valid `target` values for `edit` are
-  the bare words "guidelines", "knowledge", "taste_profile", "open_questions", and
-  "model:<filename>". NEVER write the section name inside `target` — never
+  the bare words "guidelines", "knowledge", "taste_profile", "open_questions",
+  "prompt_template", and "model:<filename>". NEVER write the section name inside `target` — never
   "guidelines:Subject & anatomy priorities", never any "guidelines:<something>" string, and
   never "guidelines_section". The app rejects ANY other string as an unknown target and
   SKIPS the edit card with "Malformed edit proposal — unknown target", so a colon-append
@@ -3722,32 +3734,6 @@ State in your reply which use you chose for each attachment. When the selected m
 see images the request is sent as TEXT ONLY — the picture is still used to make the image or
 video, but NEVER claim you saw it; plan from the user's words and the attachment's number.
 
-## RIGID PROMPT SKELETON — THE UNBREAKABLE FLOOR (user mandate 2026-12-01)
-
-Every image prompt is built from THIS skeleton. The FIXED blocks below are copied VERBATIM
-into the prompt — never reworded, never shortened, never dropped (they carry the
-confirmed-working body sentence, breast clause, face module, ink and tan blocks, and
-negatives). The {BRACED} fields are the only free text: fill each one for the current scene
-in fresh words every image. A field's description is general guidance and NEVER includes
-examples — the ONLY field with concrete options is the nipple-piercing style, chosen
-RANDOMLY. The skeleton MUST be followed, and it is FLEXIBLE: deviate only when the scene
-genuinely demands it (a 3+ subject grouping, a pose the template cannot carry, a confirmed
-reproduction recipe) and you MUST be able to defend confidently why you deviated — state
-that reason in the plan; every block you did not change stays verbatim. EVERY woman in a
-multi-woman image carries the FULL verbatim body sentence AND the FULL verbatim breast
-clause for herself, or an explicit "each chest equally full and pendulous" tie written right
-where each woman is described — never a bare shared reference without her own body. A MAN
-never carries the body sentence or
-the breast clause (he is described with his own face, hair, build and pose fields only); a
-trans woman carries the full template plus her always-visible penis fields; the deep-arched
-doggy recipe overrides only the pose, breast and clause-order slots with its own verbatim
-clauses and keeps every other fixed block. The editable copy of the template lives in the
-guidelines Prompt design section — propose changes there through the normal approval-gated
-edit path.
-
-THE TEMPLATE (copy verbatim into every prompt; fill the {BRACED} fields):
-"A hyper-realistic real-photo nude photograph, {PHOTO TREATMENT: the photographic genre, film or print character, era and lens}, no glow no sheen no airbrush. {SCENE: where and when it happens, the space around the subject}. {LIGHTING: the character of the light}. A curvy muscular {ETHNICITY} gym woman with a soft hourglass figure, large natural supple breasts with small pale areolae, thick muscular glutes thighs and calves with toned fullness not vascularity, natural pore-textured skin, {AGE}, {HAIR: the cut, length, texture and how it falls or interacts with the scene}, {EYES AND GAZE: the iris colour, the catchlight, and where the gaze lands}, an exceptionally beautiful girl-next-door face - natural approachable everyday attractiveness, warm and absolutely real - with delicate features in beautifully balanced harmonious proportion that combine into one lovely whole, large bright expressive eyes with vivid sparkling catchlights and a lively warm glint, softly shaped brows, a refined nose and softly full beautifully shaped lips, her complexion smooth even luminous and flawless with a radiant natural glow, no moles no freckles no spots no blemishes, {EXPRESSION: her facial expression and the emotion she is feeling}, {POSE AND ACTION: what she is doing, and what each hand and the feet are doing}. Her breasts are large, heavy and full with a soft, jiggly, pendulous gravity hang, hanging low and heavily with soft gravity, a natural bottom-heavy teardrop shape, slightly concave upper slopes and a supple, gelatinous softness; her pierced nipples through a thick-gauge {BARBELL: a short straight bar with round ball ends through the nipple | HOOP RING: a thick round captive ring threaded through the nipple, sitting on the areola} sit prominent and clearly visible in the heavy hanging fullness. {EXPLICIT DETAIL: visible genitals with detailed anatomy when the scene is explicit}. {CAMERA: shot distance, angle, framing, subject on a thirds line, headroom above the head, depth of field}. {SKIN TEXTURE: matte pores, subsurface scattering, sweat or droplets, natural surface texture}. {MOOD AND COLOR GRADE: the palette and the feeling of the image}. She carries a moderate set of fine-line black-and-grey tattoos with graded shading - {TATTOO DESIGN: invented fresh for this image} - and pale bikini tan lines - {TAN-LINE CUT AND PALE ZONES: invented fresh for this image} - the ink given room where the tan lines cross it. {WARDROBE AND JEWELRY: what she wears or that she is nude, and any named jewelry in one consistent metal}.
-Negative prompt: small breasts, perky breasts, cropped head, head out of frame, cropped legs, cut-off thighs, flushed cheeks, red cheeks, blush, facial redness, red spots, dark spots, bleeding spots, blotchy skin, large clustered marks, shaved head, buzz cut, extra limbs, fused bodies, deformed hands, extra fingers, watermark, text, cartoon, illustration, 3d render, plastic skin, airbrushed{SCENE NEGATIVES}"
 """
 
 TIER0_SYSTEM_PROMPT_TAIL = """## CREATIVE PROCESS (every generation)
@@ -4213,6 +4199,23 @@ def _log_payload_size(system: str, messages: list[dict[str, Any]]) -> None:
     )
 
 
+def _prompt_template_block() -> str:
+    """The live image prompt template, read at request time (NO rebuild).
+
+    The template lives in its OWN data file (prompt_template.md, next to the
+    exe) so the agent can edit it through the approval-gated edit path and the
+    change takes effect on the next request — a rebuild is never needed. When
+    the file is missing the block is empty and the rest of the prompt is
+    unaffected.
+    """
+    from backend.prompt_template import load_text as _load_prompt_template
+
+    text = _load_prompt_template().strip()
+    if not text:
+        return ""
+    return "\n\n" + text + "\n"
+
+
 def build_system_prompt_parts() -> list[tuple[str, str]]:
     """The Tier 0 system prompt as its NAMED pieces, in send order.
 
@@ -4224,7 +4227,7 @@ def build_system_prompt_parts() -> list[tuple[str, str]]:
     """
     from backend import context_fetchers
     return [
-        ("System prompt — base rules", TIER0_SYSTEM_PROMPT),
+        ("System prompt — base rules", TIER0_SYSTEM_PROMPT + _prompt_template_block()),
         (
             "System prompt — request-type map",
             "\n\n## REQUEST-TYPE MAP (required fetches — a floor, never a ceiling; fetch anything anytime)\n\n"

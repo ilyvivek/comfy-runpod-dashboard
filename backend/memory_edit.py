@@ -56,7 +56,7 @@ UNKNOWN_KNOWLEDGE_LINE = (
     "(knowledge section 13.5). Or design an isolation test, or ask the user after the run; do NOT guess silently)"
 )
 
-VALID_TARGETS_HINT = "guidelines, knowledge, taste_profile, model:<filename>, open_questions"
+VALID_TARGETS_HINT = "guidelines, knowledge, taste_profile, prompt_template, model:<filename>, open_questions"
 
 
 def render_model_knowledge_line(entry: dict[str, Any]) -> str:
@@ -420,6 +420,10 @@ def apply_edit(
         return {"ok": False, "error": f"The edit action needs a 'target' ({VALID_TARGETS_HINT})."}
     if target == "open_questions":
         return _apply_open_question(op, section, kind, text, new_text)
+    if target == "prompt_template":
+        from backend.assistant import apply_prompt_template_edit
+
+        return apply_prompt_template_edit(find, replace)
     if target == "guidelines":
         from backend.assistant import apply_guidelines_edit
         from backend.model_tracking import mark_episodes_distilled

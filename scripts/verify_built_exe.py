@@ -655,7 +655,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # now states the edit `target` is exactly one plain token — the section
         # name never goes inside `target` (a colon-appended target is skipped as
         # "unknown target" and silently drops the whole edit).
-        ("edit target plain-token rule (2026-11-29)", "THE `target` VALUE IS EXACTLY ONE OF THE FIVE PLAIN TOKENS", "string"),
+        ("edit target plain-token rule (2026-11-29, six tokens 2026-12-01)", "THE `target` VALUE IS EXACTLY ONE OF THE SIX PLAIN TOKENS", "string"),
         # 2026-11-27 (graph-as-data, Layer 1): the inline graph field + the new
         # video fetchers are documented in the live Tier-0 prompt.
         ("inline graph field doc (2026-11-27)", "INLINE GRAPH FIELD (2026-11-27)", "string"),
@@ -1226,6 +1226,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # graph's node classes, model files and LoRA base models before a run.
         ("graph pre-flight module (2026-11-27)", "missing_node_classes", "name"),
         ("graph pre-flight LoRA check (2026-11-27)", "lora_base_mismatches", "name"),
+    ],
+    "backend.prompt_template": [
+        # 2026-12-01 (user mandate): the image prompt template lives in its OWN
+        # live file (read at request time), so the agent can edit it with NO rebuild.
+        ("prompt-template module logger (2026-12-01)", "PromptTemplate", "string"),
+        ("prompt-template seed log (2026-12-01)", "Seeded the editable prompt-template file", "string"),
     ],
     "backend.custom_node_registry": [
         # 2026-11-27 (seen live 16:14): the registry must answer for a core node
@@ -2044,6 +2050,10 @@ def main() -> int:
         ("backend/assistant_guidelines.md", "the ways to use a picture"),
         ("dist/assistant_guidelines.md", "Only the USER can cancel a training"),
         ("backend/assistant_guidelines.md", "Only the USER can cancel a training"),
+        # 2026-12-01 (user mandate): the image prompt template moved to its OWN
+        # live file so the agent can edit it with NO exe rebuild.
+        ("backend/prompt_template.md", "RIGID PROMPT SKELETON — THE UNBREAKABLE FLOOR"),
+        ("dist/prompt_template.md", "RIGID PROMPT SKELETON — THE UNBREAKABLE FLOOR"),
     ]
     # FRESH-INSTALL FALLBACK (2026-09-30, user-requested AI-memory reset): the
     # user deleted dist/assistant_guidelines.md + dist/assistant_knowledge.md
@@ -2056,6 +2066,7 @@ def main() -> int:
     _DATA_FALLBACKS = {
         "dist/assistant_knowledge.md": "backend/assistant_knowledge.md",
         "dist/assistant_guidelines.md": "backend/assistant_guidelines.md",
+        "dist/prompt_template.md": "backend/prompt_template.md",
     }
     for entry in data_file_markers:
         path, marker = entry[0], entry[1]

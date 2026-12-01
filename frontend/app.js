@@ -1557,6 +1557,20 @@ function logRaceResultsTable(rows) {
 
 function toast(message, kind = "") {
     const t = $("toast");
+    // ALIGN WITH THE TOP BAR (user report 2026-12-01): the topbar is a
+    // centered fit-content pill, so a viewport-centered toast (left:50%) sat
+    // off-center from it. Anchor the toast to the bar's ACTUAL center, just
+    // below its bottom, on every show; fall back to the CSS values when the
+    // bar is hidden.
+    const bar = document.getElementById("topbar");
+    if (bar) {
+        const r = bar.getBoundingClientRect();
+        t.style.left = (r.left + r.width / 2) + "px";
+        t.style.top = (r.bottom + 10) + "px";
+    } else {
+        t.style.left = "";
+        t.style.top = "";
+    }
     t.textContent = message;
     t.className = `toast show ${kind}`;
     setTimeout(() => { t.className = "toast"; }, 4000);
@@ -2613,7 +2627,8 @@ function _markNextPlanImage(ok) {
     if (!pending) return;
     pending._statusFinal = true;
     if (pending._statusEl) {
-        pending._statusEl.textContent = ok ? "✅" : "❌";
+        // Same green ✓ / red ✕ as the run lines (user request 2026-12-01).
+        pending._statusEl.textContent = ok ? "✓" : "✕";
         pending._statusEl.classList.add(ok ? "plan-image-status-ok" : "plan-image-status-fail");
     }
     card._imageResolved = (card._imageResolved || 0) + 1;
@@ -2728,6 +2743,19 @@ function closeGenPanel() {
 function clearGenerationPanel() {
     const genList = $("chat-gen-list");
     if (genList) genList.innerHTML = "";
+    // CARDS IN THE CHAT (user report 2026-12-01, "the old Generation Ended card
+    // survived Retry"): gen cards live in assistant-messages instead of the
+    // panel when the window is at/near the 1800px breakpoint (syncGenPanelHome
+    // moves them there), and Retry/Clear ONLY wiped the panel list — the old
+    // frozen "Generation Ended" card then sat in the chat beside the NEW run's
+    // card. Remove the same card types from BOTH containers (direct children
+    // only, exactly how syncGenPanelHome decides membership).
+    const msgBox = $("assistant-messages");
+    if (msgBox) {
+        for (const el of Array.from(msgBox.querySelectorAll(".gen-block, .gen-progress-card, .action-card, .msg-image"))) {
+            if (el.parentElement === msgBox) el.remove();
+        }
+    }
     closeGenPanel();
     if (activeProgressCard && activeProgressCard.timer) clearInterval(activeProgressCard.timer);
     activeProgressCard = null;
@@ -11357,14 +11385,15 @@ async function init() {
                 : target === "knowledge" ? "reference manual"
                 : target === "taste_profile" ? "visual taste profile"
                 : target === "open_questions" ? "open questions (experiment queue)"
+                : target === "prompt_template" ? "image prompt template"
                 : target.startsWith("model:") ? `model knowledge (${target.slice(6)})`
                 : `unknown target '${target}'`;
-            const knownTarget = target === "guidelines" || target === "knowledge" || target === "taste_profile" || target === "open_questions" || target.startsWith("model:");
+            const knownTarget = target === "guidelines" || target === "knowledge" || target === "taste_profile" || target === "open_questions" || target === "prompt_template" || target.startsWith("model:");
             if (!knownTarget) {
                 const info = document.createElement("div");
                 info.className = "diff-box";
                 info.style.borderColor = "rgba(248, 113, 113, 0.55)";
-                info.textContent = `⚠ Malformed edit proposal — unknown target '${target}'. Skipped. Valid targets: guidelines, knowledge, taste_profile, model:<filename>, open_questions.`;
+                info.textContent = `⚠ Malformed edit proposal — unknown target '${target}'. Skipped. Valid targets: guidelines, knowledge, taste_profile, prompt_template, model:<filename>, open_questions.`;
                 card.appendChild(info);
                 card._summary = `malformed edit proposal — skipped (unknown target '${target}')`;
                 return card;
