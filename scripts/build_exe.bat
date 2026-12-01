@@ -217,7 +217,7 @@ if errorlevel 1 (
     echo.
     echo [ERROR] The freshly-built exe is MISSING the session-66 patch.
     echo         This usually means PyInstaller's build cache served a stale .pyc.
-    echo         Fix: delete build\ComfyRunPodDashboard\localpycs (or the whole build\) and re-run.
+    echo         Fix: delete build\ComfyRunPodDashboard\localpycs, or the whole build\ tree, and re-run.
     exit /b 1
 )
 echo.
