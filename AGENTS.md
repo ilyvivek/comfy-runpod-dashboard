@@ -161,20 +161,25 @@ EVERY conversation, in EVERY mode, MUST be brainstormed, designed, planned, impl
   do not quote a partial build or partial harness run. After ANY kill, check immediately
   for a leftover app process and a leftover billing RunPod pod. Never block on a sleep to
   wait for a build — use `background_process monitor`.
-- **NUKE `build\` AND THE EXE BEFORE REBUILDING (user mandate — stale-pyc bug):**
-  PyInstaller 6.x `--clean` does NOT always evict the per-module `.pyc` cache under
-  `build\ComfyRunPodDashboard\localpycs\`, so a patch can be committed and built yet the
-  bundled module still runs OLD bytecode. **Mandatory rebuild sequence:** (1) delete
-  `build\` and `dist\ComfyRunPodDashboard.exe`, (2) run `scripts\build_exe.bat`,
+- **REBUILD CLEARS THE STALE-PYC VAULT ONLY, NOT THE WHOLE `build\` (user decision
+  2026-12-01):** PyInstaller 6.x `--clean` does NOT always evict the per-module `.pyc`
+  cache under `build\ComfyRunPodDashboard\localpycs\`, so a patch can be committed and
+  built yet the bundled module still runs OLD bytecode. **`scripts\build_exe.bat` now
+  deletes that ONE vault itself before every PyInstaller run** — that is the only cache
+  that can go stale. The REST of `build\` (base_library.zip, PYZ archives, TOCs) is safe
+  reusable intermediate product; deleting it forces a full cold rebuild for no safety
+  gain. **NORMAL rebuild sequence:** (1) delete only `dist\ComfyRunPodDashboard.exe`
+  (belt-and-braces; the script taskkills the app anyway), (2) run `scripts\build_exe.bat`,
   (3) confirm `scripts\verify_built_exe.py` printed its MARKERS IN BUNDLE line. If a
-  rebuild looks successful but behavior does not change, suspect the stale-pyc cache FIRST
-  and run `scripts\verify_built_exe.py` manually before debugging any other code.
-  **CRITICAL:** NEVER delete the WHOLE `dist\` folder — it holds the user's LIVE data
-  (`.env` with API keys, `recipe_library.json`, `model_tracking.json`,
-  `custom_node_registry.json`, the live
+  rebuild looks successful but behavior does not change, suspect the stale-pyc vault FIRST
+  and run `scripts\verify_built_exe.py` manually before debugging any other code. A FULL
+  `build\` delete is the FALLBACK only — when the verify gate fails on a fresh bundle, or
+  when the user asks for a clean rebuild. **CRITICAL:** NEVER delete the WHOLE `dist\`
+  folder — it holds the user's LIVE data (`.env` with API keys, `recipe_library.json`,
+  `model_tracking.json`, `custom_node_registry.json`, the live
   `assistant_guidelines.md`/`assistant_knowledge.md`, `outputs/`,
-  `civitai-red-downloads/`, `recipe_sources/`). Only `build\` and the exe itself need
-  deleting; PyInstaller recreates the exe.
+  `civitai-red-downloads/`, `recipe_sources/`). Only the exe itself needs deleting;
+  PyInstaller recreates it.
 - **EXE FLATTEN IS STAGE-THEN-SWAP (user mandate):** `scripts/build_exe.bat` builds
   `--onedir` into `dist_onedir\` and flattens it into `dist\`. The flatten MUST move the
   new `_internal` to a STAGING name (`dist\_internal.new`) FIRST, then remove the old

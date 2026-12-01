@@ -27,6 +27,16 @@ if not exist "assets\icon.ico" (
 set ICON_ARG=
 if exist "assets\icon.ico" set ICON_ARG=--icon assets\icon.ico
 
+REM CLEAR THE STALE-PYC VAULT ONLY (user decision 2026-12-01): --clean does
+REM not always evict the per-module .pyc cache under
+REM build\ComfyRunPodDashboard\localpycs\, so a patched module could be bundled
+REM as OLD bytecode. Deleting JUST that vault every build removes the only
+REM cache that can go stale while PyInstaller keeps reusing the rest of build\
+REM (base_library.zip, PYZ archives) for faster rebuilds. A full build\ delete
+REM is a FALLBACK only - when the verify gate fails on a fresh bundle, or on an
+REM explicit clean-rebuild request.
+if exist "build\ComfyRunPodDashboard\localpycs" rmdir /S /Q "build\ComfyRunPodDashboard\localpycs"
+
 echo [INFO] Building standalone executable with PyInstaller ...
 REM FOLDER BUILD (--onedir) for FAST STARTUP (user mandate 2026-09-27): a
 REM --onefile exe unpacks the WHOLE program to a temp folder on EVERY launch
@@ -207,7 +217,7 @@ if errorlevel 1 (
     echo.
     echo [ERROR] The freshly-built exe is MISSING the session-66 patch.
     echo         This usually means PyInstaller's build cache served a stale .pyc.
-    echo         Fix: delete the build\ and dist\ directories, then re-run this script.
+    echo         Fix: delete build\ComfyRunPodDashboard\localpycs (or the whole build\) and re-run.
     exit /b 1
 )
 echo.
