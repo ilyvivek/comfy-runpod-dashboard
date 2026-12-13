@@ -51,10 +51,14 @@ commit without your/user approval.)*
    - Every screenshot captured — open each image with `read_file` and judge function,
      clarity, readability, wording, and layout. A PASS score alone does not mean the run was
      clean.
-5. **Report and STOP for approval:** per change — PASS/FAIL with evidence, every anomaly in
-   the log, every confusion with a proposed fix, and what every screenshot actually showed.
-   Proposed fixes go through the normal plan gate (wait for the user's yes); after approval,
-   fix (instruction-first for AI behaviour), run the `build-exe` skill once, re-run only the
-   affected cases, then commit (including the new case files).
-6. If the user closed the app mid-run: say so plainly ("THE USER CLOSED THE APP WINDOW..."),
-   read the log for what went wrong before the close, and report it.
+5. **Fix, rebuild, and re-run until completely clean:** when running the harness at the
+   user's request, keep investigating every anomaly/failure/confusion, fixing each issue
+   (instruction-first for AI behaviour; stop for user approval ONLY if a fix requires
+   altering a user-owned threshold or an unsettled product choice), running the `build-exe`
+   skill once per fix batch, and re-running until you achieve a completely clean PASS with
+   zero errors or anomalies. Only then report per change (PASS/FAIL with evidence, logs,
+   confusions, and screenshot reviews) and commit (including any new case files).
+6. **If the user closed the app window mid-run:** ALWAYS assume it was closed due to a
+   freeze or error — immediately read the harness's close-cause diagnosis (`CAUSE: ...`
+   plus `Last events before close`) and the full `dist\dashboard.log`, fix the underlying
+   issue, rebuild if needed, and re-run the harness until completely clean.

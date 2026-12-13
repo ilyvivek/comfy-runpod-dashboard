@@ -163,14 +163,74 @@ def _make_plan_check(n: int):
             att["failed"] = f"send failed: {exc}"
             return {"ok": False, "evidence": f"Gen {n}: could not send prompt: {exc}"}
 
-        try:
-            run_id = await aflow.step_wait_plan(harness, f"{LABEL} gen{n}", plan_wait_s=240.0)
-        except Exception as exc:  # noqa: BLE001
+        start_idx = int(aflow.af(harness).get("send_event_idx") or 0)
+        plan_deadline = min(time.time() + 240.0, float(aflow.af(harness).get("deadline") or (time.time() + 240.0)))
+        run_id = ""
+        zero_plan_seen_at: float | None = None
+        zero_plan_line = ""
+        while time.time() < plan_deadline:
+            for e in harness["log_watcher"].events[start_idx:]:
+                m = aflow.RUN_STARTED_RE.search(e["message"])
+                if m:
+                    run_id = m.group(1)
+                    aflow.af(harness)["run_id"] = run_id
+                    break
+            if run_id:
+                break
+
+            lines = _slice_lines(harness, att["raw_start"])
+            early_end = next(
+                (ln for ln in lines if "Terminating the early-started pod: the AI's turn ended without a generation plan" in ln),
+                None,
+            )
+            if early_end:
+                reply_lines = [ln.strip()[-160:] for ln in lines if "Streamed reply received" in ln]
+                reply_info = reply_lines[-1] if reply_lines else "no streamed reply line"
+                reason_txt = early_end.strip()[-180:]
+                await _kill_now(harness)
+                att["failed"] = f"AI turn ended without a plan ({reason_txt})"
+                return {
+                    "ok": False,
+                    "evidence": f"Gen {n}: AI turn ended without a generation plan — {reason_txt} | {reply_info}",
+                }
+
+            last_stream_idx = -1
+            for idx, ln in enumerate(lines):
+                if "Streamed reply received" in ln:
+                    last_stream_idx = idx
+            if last_stream_idx >= 0 and "0 plan step(s)" in lines[last_stream_idx]:
+                tail_after = lines[last_stream_idx + 1:]
+                continued = any(
+                    ("[ContextFetch]" in ln or "Streaming chat to OpenRouter" in ln)
+                    for ln in tail_after
+                )
+                if continued:
+                    zero_plan_seen_at = None
+                    zero_plan_line = ""
+                else:
+                    cur_line = lines[last_stream_idx].strip()[-180:]
+                    if zero_plan_seen_at is None or zero_plan_line != cur_line:
+                        zero_plan_seen_at = time.time()
+                        zero_plan_line = cur_line
+                    elif time.time() - zero_plan_seen_at >= 8.0:
+                        await _kill_now(harness)
+                        att["failed"] = f"AI turn ended with 0 plan step(s) ({zero_plan_line})"
+                        return {
+                            "ok": False,
+                            "evidence": f"Gen {n}: AI turn ended without a plan (no context-fetch within 8s) — {zero_plan_line}",
+                        }
+            else:
+                zero_plan_seen_at = None
+                zero_plan_line = ""
+
+            await asyncio.sleep(0.5)
+
+        if not run_id:
             lines = _slice_lines(harness, att["raw_start"])
             slow = _slow_pod_hit(lines)
             await _kill_now(harness)
-            att["failed"] = f"no plan: {exc}"
-            return {"ok": False, "inconclusive": bool(slow), "evidence": f"Gen {n}: no plan started within 240s: {exc}"}
+            att["failed"] = "no plan started within 240s"
+            return {"ok": False, "inconclusive": bool(slow), "evidence": f"Gen {n}: no plan started within 240s."}
 
         att["run_id"] = run_id
         try:

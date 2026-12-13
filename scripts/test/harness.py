@@ -77,16 +77,73 @@ def _mark_app_closed(reason: str) -> None:
         )
 
 
-def _app_closed_evidence(context: str) -> str:
-    """Unambiguous abort evidence (user mandate 2026-09-22): the report must
-    say WHO closed the app (the user), WHEN it was detected, and WHY the
-    watcher fired — never a vague "the app was closed"."""
+def _app_closed_evidence(context: str, harness: dict | None = None) -> str:
+    """Diagnose SPECIFICALLY why the app closed (user close vs crash vs freeze vs
+    time-lock) and include the last meaningful non-polling log lines."""
     ts = time.strftime("%H:%M:%S", time.localtime(APP_CLOSED_AT)) if APP_CLOSED_AT else time.strftime("%H:%M:%S")
     reason = APP_CLOSED_REASON or "unknown signal"
+
+    exit_code: int | None = None
+    app_proc = harness.get("app_process") if harness else None
+    if app_proc is not None:
+        exit_code = app_proc.poll()
+        if exit_code is None:
+            deadline = time.time() + 2.0
+            while time.time() < deadline:
+                exit_code = app_proc.poll()
+                if exit_code is not None:
+                    break
+                time.sleep(0.1)
+
+    recent_lines: list[str] = []
+    watcher = harness.get("log_watcher") if harness else None
+    if watcher is not None:
+        try:
+            watcher._read_new_bytes()
+        except Exception:
+            pass
+        recent_lines = list(watcher.raw_lines[-45:])
+    recent_text = "\n".join(recent_lines)
+
+    if "outside the allowed window" in recent_text or ("TimeLock" in recent_text and "locking" in recent_text):
+        cause = "CAUSE: TIME-LOCK CLOSED THE APP"
+    elif "Exit failsafe fired" in recent_text or "Terminate-ALL requested (app close or time-lock)" in recent_text:
+        ec_note = f" (exit code {exit_code})" if exit_code is not None else ""
+        cause = f"CAUSE: USER CLOSED THE APP WINDOW{ec_note}"
+    elif (exit_code is not None and exit_code != 0) or "Traceback (most recent call last)" in recent_text:
+        err_line = ""
+        for ln in reversed(recent_lines):
+            if any(tok in ln for tok in ("Traceback (most recent call last)", "Error:", "Exception:", "ERROR:", "CRITICAL:")):
+                err_line = ln.strip()[-180:]
+                break
+        cause = f"CAUSE: APP CRASHED (exit code {exit_code})" + (f" [{err_line}]" if err_line else "")
+    elif "stopped writing to dashboard.log for 20 s" in reason and exit_code is None:
+        cause = "CAUSE: APP FROZE (no log output for 20 s while process was still alive)"
+    elif "CDP debug port closed" in reason:
+        cause = f"CAUSE: USER CLOSED THE APP WINDOW (WebView2 window closed; exit code {exit_code})"
+    else:
+        cause = f"CAUSE: APP EXITED UNEXPECTEDLY (exit code {exit_code})"
+
+    _ignore_tokens = (
+        "uvicorn.access",
+        "GET /api/pod/status",
+        "GET /api/training",
+        "GET /api/account",
+        "Pod scan:",
+        "Fetched pod log",
+        "TimeLock",
+    )
+    meaningful = [
+        ln.strip()[-180:]
+        for ln in recent_lines
+        if ln.strip() and not any(tok in ln for tok in _ignore_tokens)
+    ]
+    last_events = meaningful[-5:]
+    print(f"[harness] App close diagnosis: {cause}", flush=True)
+    prefix = "THE USER CLOSED THE APP WINDOW - " if "USER CLOSED THE APP WINDOW" in cause else "APP CLOSED - "
     return (
-        f"THE USER CLOSED THE APP WINDOW (detected at {ts}, {context}; "
-        f"signal: {reason}) — aborting (assume something went wrong; "
-        f"investigate the logs before continuing)."
+        f"{prefix}{cause} (detected at {ts}, {context}; signal: {reason}). "
+        f"Last events before close: {last_events}"
     )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -435,7 +492,7 @@ async def _run_check_with_app_watch(harness: dict, check: dict, timeout_s: float
     app = harness.get("app_process")
     if app is not None and app.poll() is not None:
         _mark_app_closed("app process exited before the check ran")
-        return {"ok": False, "evidence": "THE USER CLOSED THE APP WINDOW before this check ran — aborting (assume something went wrong)."}
+        return {"ok": False, "evidence": _app_closed_evidence("before this check ran", harness)}
 
     # THREAD-BASED WATCHER (fix 2026-09-22, user mandate "FIX IT PERMANENTLY"):
     # the ASYNC watcher failed live (16:37 run): a case's blocking
@@ -532,16 +589,16 @@ async def _run_check_with_app_watch(harness: dict, check: dict, timeout_s: float
     if watch_task in done:
         # The app exited before the check finished — abort with evidence.
         watch_thread.join(timeout=2.0)
-        return {"ok": False, "evidence": _app_closed_evidence("during this check")}
+        return {"ok": False, "evidence": _app_closed_evidence("during this check", harness)}
     try:
         r = await check_task
     except asyncio.CancelledError:
         watch_thread.join(timeout=2.0)
-        return {"ok": False, "evidence": _app_closed_evidence("during this check")}
+        return {"ok": False, "evidence": _app_closed_evidence("during this check", harness)}
     except Exception as e:
         watch_thread.join(timeout=2.0)
         if APP_CLOSED_EVENT.is_set():
-            return {"ok": False, "evidence": _app_closed_evidence("during this check")}
+            return {"ok": False, "evidence": _app_closed_evidence("during this check", harness)}
         return {"ok": False, "evidence": str(e)}
     watch_thread.join(timeout=2.0)
     return r
@@ -597,7 +654,11 @@ async def run_case(case_mod, harness: dict) -> dict:
                 # genuine app-close signals: our own evidence line ("THE USER
                 # CLOSED THE APP WINDOW") and the browser's "has been closed".
                 _ev = (r.get("evidence") or "").lower()
-                if r and ("the user closed the app window" in _ev or "has been closed" in _ev):
+                if r and (
+                    "app closed -" in _ev
+                    or "the user closed the app window" in _ev
+                    or "has been closed" in _ev
+                ):
                     break
                 # USER MANDATE (2026-09-24): the 5-minute cap is a HARD
                 # pass/fail bar — once the cap is exceeded the test must END

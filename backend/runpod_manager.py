@@ -4460,8 +4460,11 @@ class RunPodManager:
                     except Exception as exc:
                         logger.warning("[PodManager] Slow-boot callback failed: %s", exc)
             if self.state.status not in ("starting", "running", "creating"):
-                logger.warning("[PodManager] Aborting health check — pod status is now %s.", self.state.status)
-                await _emit(3, f"Health check aborted — pod entered state '{self.state.status}'", "failed")
+                if self.state.terminate_requested or self.state.status == "terminating":
+                    logger.info("[PodManager] Health check stopped — pod was deliberately terminated (status=%s).", self.state.status)
+                else:
+                    logger.warning("[PodManager] Aborting health check — pod status is now %s.", self.state.status)
+                    await _emit(3, f"Health check aborted — pod entered state '{self.state.status}'", "failed")
                 # BOOT OUTCOME (user decision 2026-09-24, REVISED twice): a
                 # session that ends BEFORE the threshold is tracked by WHO
                 # ended it. A DELIBERATE terminate (user button, exit failsafe,

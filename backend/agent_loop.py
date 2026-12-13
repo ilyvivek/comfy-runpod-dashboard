@@ -1117,13 +1117,13 @@ async def early_pod_turn_end(turn_started_ts: float, plan: Any, reason: str) -> 
     from backend.runpod_manager import runpod_manager
     logger.warning("[PodManager] Terminating the early-started pod: the AI's turn ended without a generation plan (%s).", reason)
     try:
-        await runpod_manager.terminate_pod(reason="early-started pod: the AI's turn ended without a generation plan")
         try:
             import backend.main as _main
             if _main._readiness_task and not _main._readiness_task.done():
                 _main._readiness_task.cancel()
         except Exception:
             pass
+        await runpod_manager.terminate_pod(reason="early-started pod: the AI's turn ended without a generation plan")
     except Exception as exc:
         logger.error("[PodManager] Could not terminate the early-started pod (%s): %s — terminate it from the Pod panel.", reason, exc)
 

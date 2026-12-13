@@ -379,6 +379,12 @@ async def _relay_pod_ready(ready: bool) -> None:
     readiness moment.
     """
     global _pod_ready_announced
+    if not ready and (
+        runpod_manager.state.terminate_requested
+        or runpod_manager.state.status in ("terminating", "offline")
+    ):
+        logger.info("[Server] Skipping pod_ready(False) broadcast — pod was deliberately terminated (not a ComfyUI timeout).")
+        return
     if ready:
         if _pod_ready_announced:
             logger.info("[Server] Pod-ready already announced for this launch — skipping duplicate broadcast.")

@@ -533,6 +533,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("new-output cache warm-up (2026-12-13)", "_start_warm_new_outputs", "name"),
         ("orphan thumbnail cleanup (2026-12-13)", "_cleanup_orphan_thumbnails", "name"),
         ("early pod retry endpoint (2026-12-13)", "pod_early_start", "name"),
+        ("skip pod_ready(False) on deliberate terminate (2026-12-13)", "pod was deliberately terminated (not a ComfyUI timeout)", "string"),
         # 2026-11-27 (graph pre-flight, Layer 2): a graph using a node class the
         # pod lacks is refused with the missing node + its pack named.
         ("graph pre-flight node classes (2026-11-27)", "GRAPH PRE-FLIGHT: the pod's ComfyUI has NO node class", "string"),
@@ -2142,6 +2143,8 @@ def main() -> int:
         ('dist/tier0_rules.md', 'THE DEFAULT MODEL STACK IS THE NORMAL SET'),
         ('backend/tier0_rules.md', 'silently drops every add_model extra you'),
         ('dist/tier0_rules.md', 'silently drops every add_model extra you'),
+        ('backend/tier0_rules.md', "emit ONE set_prompt and ONE set_negative_prompt step carrying the first image's text"),
+        ('dist/tier0_rules.md', "emit ONE set_prompt and ONE set_negative_prompt step carrying the first image's text"),
         ('backend/tier0_rules.md', 'WHERE KNOWLEDGE IS RECORDED (user decision'),
         ('dist/tier0_rules.md', 'WHERE KNOWLEDGE IS RECORDED (user decision'),
         ('backend/tier0_rules.md', 'PLAN SHAPE (HARD RULE'),

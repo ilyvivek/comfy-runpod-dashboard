@@ -109,6 +109,13 @@ user-visible behaviour is added only after the user approves it in a plan.
   unless the user asks. **When the user asks to run the harness — in any wording, including
   inside a plan approval — that IS the approval, paid cases included: run it right away
   (`.agents/skills/harness/SKILL.md`), no extra question.**
+- **If the user closes the app window during a harness run**, ALWAYS assume it was closed
+  due to a freeze or error — immediately investigate the specific close cause and logs, fix
+  the issue (rebuild if needed), and re-run the harness.
+- **Continuous harness fix loop:** when running the harness at the user's request, keep
+  investigating, fixing every issue that arises, rebuilding as needed, and re-running until
+  you achieve a completely clean passing run with zero errors or anomalies (stop only if a
+  fix requires altering a user-owned threshold or an unsettled product choice).
 - **Leave the app alone.** The build script opens the app on purpose for the user — never
   close or kill it to commit, verify, or tidy up. Only the harness restarts it (by design).
 - **Never close or kill the running app while a pod is up** — its exit failsafe

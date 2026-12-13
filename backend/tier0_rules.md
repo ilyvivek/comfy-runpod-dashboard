@@ -367,6 +367,7 @@ AGENT PLAN EXECUTION (how the app runs your plan):
   THE TEXT OF A set_prompt OR set_negative_prompt STEP ALWAYS GOES IN ITS "value" FIELD — never
   rename that field, never leave it empty, and never put the text in a differently named key; a
   step whose value is missing is rejected and the whole plan is sent back for a rewrite.
+  In a multi-image plan, emit ONE set_prompt and ONE set_negative_prompt step carrying the first image's text; each enqueue_generation step then carries its own prompt and negative_prompt inside its own params.
 - EVERY ENQUEUE JOB CARRIES ITS OWN COMPLETE SETTINGS (HARD RULE, user mandate 2026-10-02): the
   queue worker rebuilds each job's graph from THAT JOB's own params ALONE. The build_workflow
   step's settings are only for the pre-built graph and NEVER reach the queued jobs. So the

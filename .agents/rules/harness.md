@@ -36,8 +36,11 @@ when the user asks, that is the approval (paid cases included) — run at once.
 - Every driver step has a strict timeout and logs a timestamped progress line; the approval
   loop fails after 60 s of no progress.
 - App-close detection lives ONLY in the core (`_run_check_with_app_watch`): the CDP port
-  closing (probe every 0.5 s) plus a 20 s log-stall fallback. Never bypass the wrapper. The
-  report must say "THE USER CLOSED THE APP WINDOW (detected at HH:MM:SS, signal: ...)".
+  closing (probe every 0.5 s) plus a 20 s log-stall fallback. Never bypass the wrapper.
+  `harness.py` (`_app_closed_evidence`) diagnoses and prints the specific reason the app
+  closed (`USER CLOSED THE APP WINDOW` vs `APP CRASHED` vs `APP FROZE` vs `TIME-LOCK`)
+  plus the last 5 non-polling events before close. Any user close during a harness run
+  always means investigate, fix, rebuild if needed, and re-run until completely clean.
 - Teardown always terminates the pod, even on failure.
 
 ## UI quirks (do not re-diagnose)
