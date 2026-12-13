@@ -16,9 +16,13 @@ to it. The user is not a coder.
 3. Read each function you change in full before editing; never edit from memory.
 
 ## Work fast
-- Run anything that may take more than a few seconds (the build, the harness, long scripts)
-  with `run_in_background: true` and wait for the notification; never sleep or poll. Keep
-  doing independent work meanwhile.
+- You already run in the background, so the user's chat stays free while you work. For the
+  build and the harness, run the command ONCE in the foreground with a long timeout (up to
+  600000 ms) and let it finish — never write "keep checking" loops (`until ... sleep`,
+  repeated greps of a log). For other long work you can do something useful alongside, use
+  `run_in_background: true`.
+- **Build only after the LAST edit:** right before starting a build, run `git diff --stat`
+  and confirm every planned edit has landed. Starting a build early wastes the whole build.
 - Batch independent reads, searches and checks into one step, and independent edits to
   different files into one message. Stay sequential only where order matters (dependent
   edits, the same file twice, git commits).
