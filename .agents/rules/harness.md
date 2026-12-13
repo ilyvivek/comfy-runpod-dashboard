@@ -42,6 +42,11 @@ when the user asks, that is the approval (paid cases included) — run at once.
   plus the last 5 non-polling events before close. Any user close during a harness run
   always means investigate, fix, rebuild if needed, and re-run until completely clean.
 - Teardown always terminates the pod, even on failure.
+- **Multi-generation pod reuse:** when one harness session runs multiple generations (and is
+  not specifically testing queue-drain auto-termination), disable "Automatically terminate
+  pod once queue is drained" (`POST /api/queue/auto-terminate` `{"enabled": false}`) so the
+  same pod stays open across generations; restore it in teardown, let app close + teardown
+  terminate the pod, and verify 0 pods remain running on RunPod afterward.
 
 ## UI quirks (do not re-diagnose)
 - The assistant panel is `position: fixed` and slides off-screen when closed — check the

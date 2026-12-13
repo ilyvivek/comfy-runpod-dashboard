@@ -116,6 +116,13 @@ user-visible behaviour is added only after the user approves it in a plan.
   investigating, fixing every issue that arises, rebuilding as needed, and re-running until
   you achieve a completely clean passing run with zero errors or anomalies (stop only if a
   fix requires altering a user-owned threshold or an unsettled product choice).
+- **Reuse one pod for multi-generation harness runs:** whenever a single harness session
+  runs multiple generations, turn OFF "Automatically terminate pod once queue is drained"
+  (`POST /api/queue/auto-terminate` `{"enabled": false}`) so the same pod stays up across
+  generations instead of wasting time and money launching fresh pods. The pod terminates
+  when the app closes at the end of the harness run, and you MUST verify via the RunPod
+  REST v2 API that 0 pods remain running afterward (and re-enable the toggle when done if
+  needed, or only disable it for the run unless testing auto-terminate itself).
 - **Leave the app alone.** The build script opens the app on purpose for the user — never
   close or kill it to commit, verify, or tidy up. Only the harness restarts it (by design).
 - **Never close or kill the running app while a pod is up** — its exit failsafe

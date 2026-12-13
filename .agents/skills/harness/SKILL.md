@@ -42,7 +42,14 @@ commit without your/user approval.)*
    The harness restarts the app itself (pod-safe); if a pod is up from the user's own
    session, warn before starting. Do not poll or sleep — wait for the completion
    notification. A killed or partial run is not evidence; afterwards check for a leftover app
-   process and a billing pod.
+   process and verify 0 pods remain running via the RunPod REST v2 API.
+   - **Multi-generation pod reuse:** whenever a single harness session runs multiple
+     generations (unless specifically testing queue-drain auto-termination), deselect
+     "Automatically terminate pod once queue is drained" (`POST /api/queue/auto-terminate`
+     `{"enabled": false}`) during setup so one pod is reused across all generations without
+     wasting time and money booting new pods. Re-enable it in teardown, let the app's exit
+     failsafe + teardown terminate the pod when the run finishes, and verify 0 pods remain on
+     RunPod.
 4. **Read everything:**
    - `scripts/test/results/last-run.txt`
    - The WHOLE `dist\dashboard.log` section of the run (every FAILED, WARNING, ERROR, or
