@@ -110,11 +110,12 @@ async def _check_viewer(harness: dict) -> dict:
     try:
         return await _check_viewer_inner(harness)
     finally:
-        try:
-            shot = await harness["driver"].screenshot("batch1213_f_viewer_details")
-            blog(LABEL, f"viewer + Details pane screenshot saved: {shot}")
-        except Exception as exc:  # noqa: BLE001
-            blog(LABEL, f"viewer screenshot failed (non-fatal): {exc}")
+        if not _f(harness).get("viewer_shot"):
+            try:
+                shot = await harness["driver"].screenshot("batch1213_f_viewer_details")
+                blog(LABEL, f"viewer + Details pane screenshot saved: {shot}")
+            except Exception as exc:  # noqa: BLE001
+                blog(LABEL, f"viewer screenshot failed (non-fatal): {exc}")
         try:
             await _eval(harness, "() => { if (typeof closeViewer === 'function') closeViewer(); return true; }", 10.0)
         except Exception:  # noqa: BLE001
@@ -174,7 +175,25 @@ async def _check_viewer_inner(harness: dict) -> dict:
         await asyncio.sleep(0.5)
     if missing:
         return {"ok": False, "evidence": f"neighbour preload incomplete after 20 s: {missing}"}
-    await _eval(harness, "() => { if (typeof closeViewer === 'function') closeViewer(); return true; }")
+    js_vis = """() => {
+        const ov = document.getElementById('viewer-overlay');
+        const dp = document.getElementById('viewer-details-pane');
+        if (!ov || !dp) return false;
+        const ovR = ov.getBoundingClientRect();
+        const dpR = dp.getBoundingClientRect();
+        return !ov.hidden && ovR.width > 0 && !dp.hidden && dpR.width > 0;
+    }"""
+    t_vis = time.time() + 5.0
+    while time.time() < t_vis:
+        if await _eval(harness, js_vis):
+            break
+        await asyncio.sleep(0.2)
+    try:
+        shot = await harness["driver"].screenshot("batch1213_f_viewer_details")
+        blog(LABEL, f"viewer + Details pane screenshot saved (viewer visibly open): {shot}")
+        _f(harness)["viewer_shot"] = shot
+    except Exception as exc:  # noqa: BLE001
+        blog(LABEL, f"viewer screenshot failed (non-fatal): {exc}")
     return {"ok": True, "evidence": f"picture {info['index'] + 1} of {info['total']}: Details pane showed the Prompt, exactly 1 details request, neighbours preloaded ({len(want)} of them: preview + full file)"}
 
 

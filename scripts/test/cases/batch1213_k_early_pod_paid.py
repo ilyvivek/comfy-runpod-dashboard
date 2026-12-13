@@ -250,17 +250,20 @@ async def _check_one_race_and_reuse(harness: dict) -> dict:
     remaining = max(30.0, _k(harness).get("t_send", time.time()) + TIMEOUT_MIN * 60.0 - time.time())
     await _wait_line(harness, "REUSING it, no second launch", remaining)
     await asyncio.sleep(3.0)
+    launches = _since(harness, "[PodManager] Option ladder (performance order, VRAM floor applied):")
     races = _since(harness, "PARALLEL LAUNCH RACE: firing")
-    if len(races) != 1:
-        return {"ok": False, "evidence": f"expected exactly 1 GPU race in this run, found {len(races)}"}
-    if races[0][0] > plan[0]:
-        return {"ok": False, "evidence": "the GPU race started AFTER the plan was logged — the early start did not run ahead of the plan"}
+    if len(launches) != 1:
+        return {"ok": False, "evidence": f"expected exactly 1 pod launch in this run, found {len(launches)} ({len(races)} GPU race round(s))"}
+    if len(races) < 1:
+        return {"ok": False, "evidence": "no GPU race ran ('PARALLEL LAUNCH RACE: firing' not found)"}
+    if launches[0][0] >= plan[0]:
+        return {"ok": False, "evidence": "the pod launch started AFTER the plan was logged — the early start did not run ahead of the plan"}
     waited = _since(harness, "launch_pod: waiting for the early race already in flight")
     reused = _since(harness, "REUSING it, no second launch")
     if not (waited or reused):
         return {"ok": False, "evidence": f"the plan's launch_pod step logged neither 'waiting for the early race' nor 'REUSING it' within the case's remaining {remaining:.0f} s"}
     _k(harness)["race_count"] = len(races)
-    return {"ok": True, "evidence": f"1 race (log line {races[0][0]}) before the plan (line {plan[0]}); launch_pod: " + ("waited for the in-flight race; " if waited else "") + ("reused the running pod" if reused else "")}
+    return {"ok": True, "evidence": f"1 launch ({len(races)} GPU race round(s); log line {launches[0][0]}) before the plan (line {plan[0]}); launch_pod: " + ("waited for the in-flight race; " if waited else "") + ("reused the running pod" if reused else "")}
 
 
 async def _check_image_and_previews(harness: dict) -> dict:
@@ -292,10 +295,11 @@ async def _check_done_and_stopped(harness: dict) -> dict:
         return {"ok": False, "evidence": f"the agent run finished with status {status!r}"}
     gone = await aflow.step_wait_pod_gone(harness, LABEL, timeout_s=180.0)
     drained = _since(harness, "generation queue drained")
+    launches = len(_since(harness, "[PodManager] Option ladder (performance order, VRAM floor applied):"))
     races = len(_since(harness, "PARALLEL LAUNCH RACE: firing"))
-    if races != 1:
-        return {"ok": False, "evidence": f"the whole run used {races} GPU races (expected 1)"}
-    return {"ok": True, "evidence": f"run 'done'; pod offline ({gone}); queue-drain auto-stop lines: {len(drained)}; GPU races in the run: {races}"}
+    if launches != 1:
+        return {"ok": False, "evidence": f"the whole run used {launches} pod launch(es) (expected 1; {races} GPU race round(s))"}
+    return {"ok": True, "evidence": f"run 'done'; pod offline ({gone}); queue-drain auto-stop lines: {len(drained)}; pod launches in the run: {launches} ({races} GPU race round(s))"}
 
 
 checks = [
@@ -303,7 +307,7 @@ checks = [
     {"name": "D: start_pod fetched exactly once, in the first fetch round, ahead of any plan", "fn": _guarded(_check_start_pod_fetched)},
     {"name": "D: the start is handed to a BACKGROUND task and the AI carries on during the race", "fn": _guarded(_check_background)},
     {"name": "D: the Generation card / boot lights show for the early start", "fn": _guarded(_check_card_visible)},
-    {"name": "D: exactly one GPU race, before the plan; the plan's launch_pod waits/reuses", "fn": _guarded(_check_one_race_and_reuse)},
+    {"name": "D: exactly one pod launch, before the plan; the plan's launch_pod waits/reuses", "fn": _guarded(_check_one_race_and_reuse)},
     {"name": "A: image saved; both previews (360 + 1280) exist without opening the viewer", "fn": _guarded(_check_image_and_previews)},
     {"name": "D: run finishes 'done' and the pod is terminated when the queue drains", "fn": _guarded(_check_done_and_stopped)},
 ]

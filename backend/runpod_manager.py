@@ -4844,11 +4844,22 @@ class RunPodManager:
         # live-download store first and skip anything already active.
         _already_active: set[str] = set()
         try:
-            _live = await self._poll_live_downloads() or {}
-            for _f in (_live.get("active") or []):
-                _b = str(_f.get("name") or "").replace("\\", "/").rsplit("/", 1)[-1].lower()
-                if _b:
-                    _already_active.add(_b)
+            _live, _boot = await asyncio.gather(
+                self._poll_live_downloads(),
+                self._poll_boot_progress(),
+                return_exceptions=True,
+            )
+            if isinstance(_live, dict):
+                for _f in (_live.get("active") or []):
+                    _b = str(_f.get("name") or "").replace("\\", "/").rsplit("/", 1)[-1].lower()
+                    if _b:
+                        _already_active.add(_b)
+            if isinstance(_boot, dict):
+                for _f in (_boot.get("files") or []):
+                    if str(_f.get("status") or "").lower() == "active":
+                        _b = str(_f.get("name") or "").replace("\\", "/").rsplit("/", 1)[-1].lower()
+                        if _b:
+                            _already_active.add(_b)
         except Exception as exc:
             logger.debug("[PodManager] Could not read in-flight downloads before queuing: %s", exc)
         # PARALLEL DOWNLOAD REQUESTS (user mandate 2026-12-13): the per-model work
@@ -4957,6 +4968,10 @@ class RunPodManager:
                         # re-requested after boot and the job sat "waiting for models").
                         r_present.append(filename)
                         logger.info("[PodManager] Live download skipped — %s is ALREADY on pod %s.", filename, self.state.pod_id)
+                    elif _body.get("already_downloading"):
+                        _LIVE_DL_INFLIGHT[_inflight_key] = _now
+                        r_started.append(filename)
+                        logger.info("[PodManager] Live download skipped — %s is ALREADY downloading on pod %s (pod-side guard).", filename, self.state.pod_id)
                     else:
                         _LIVE_DL_INFLIGHT[_inflight_key] = _now
                         r_started.append(filename)

@@ -322,6 +322,38 @@ def cmd_watch_live(name, logpath, pid, dest, url=""):
         _append_download(name, "done", downloaded_mb=size_mb, total_mb=size_mb, speed_mbs=0, eta_seconds=0, stalled=0)
 
 
+def _is_downloading_now(name, dest):
+    """Return True if *name* / *dest* is already actively downloading (boot or live)."""
+    try:
+        d = _read()
+        if any(f.get("name") == name and f.get("status") == "active" for f in (d.get("files") or [])):
+            return True
+    except Exception:
+        pass
+    try:
+        with open("/tmp/pod_downloads.json") as f:
+            data = json.load(f)
+        if any(x.get("name") == name for x in (data.get("active") or [])):
+            return True
+    except Exception:
+        pass
+    try:
+        for pid in os.listdir("/proc"):
+            if not pid.isdigit():
+                continue
+            try:
+                with open(f"/proc/{pid}/cmdline", "rb") as f:
+                    raw = f.read()
+                args = [a for a in raw.decode("utf-8", "ignore").split("\x00") if a]
+                if any(a == "aria2c" or a.endswith("/aria2c") for a in args) and (dest in args or name in args):
+                    return True
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return False
+
+
 def cmd_download(name, mtype, url):
     """Download ONE model file NOW (after the pod is already running).
 
@@ -363,7 +395,13 @@ def cmd_download(name, mtype, url):
             _mb = round(os.path.getsize(dest) / (1024 * 1024), 1)
             _append_download(name, "done", downloaded_mb=_mb, total_mb=_mb, speed_mbs=0, eta_seconds=0, stalled=0)
             _log_download("/tmp/dl_post.log", f"{name} already present on the pod — skipping redundant download.")
-            return True
+            return "present"
+    except Exception:
+        pass
+    try:
+        if _is_downloading_now(name, dest):
+            _log_download("/tmp/dl_post.log", f"{name} is already downloading on the pod — skipping duplicate live download.")
+            return "downloading"
     except Exception:
         pass
     headers = []
@@ -414,6 +452,7 @@ def cmd_download(name, mtype, url):
             subprocess.run(["bash", "-c", watch_cmd], check=False)
     except Exception:
         _append_download(name, "failed", downloaded_mb=0, total_mb=0, speed_mbs=0, eta_seconds=0, stalled=0)
+    return "queued"
 
 
 def _log_download(logpath, msg):
@@ -764,8 +803,10 @@ def cmd_server():
                 url = (q.get("url") or [""])[0]
                 if name and url:
                     try:
-                        _present = bool(cmd_download(name, mtype, url))
-                        data = _json.dumps({"ok": True, "queued": name, "present": _present}).encode()
+                        _dl_state = cmd_download(name, mtype, url)
+                        _present = (_dl_state == "present") or (_dl_state is True)
+                        _already_dl = (_dl_state == "downloading")
+                        data = _json.dumps({"ok": True, "queued": name, "present": _present, "already_downloading": _already_dl}).encode()
                     except Exception as exc:
                         data = _json.dumps({"ok": False, "error": str(exc)}).encode()
                 else:
