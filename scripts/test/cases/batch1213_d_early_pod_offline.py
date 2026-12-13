@@ -31,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from helpers.b1213 import ROOT  # noqa: E402
 
 name = "batch1213_d_early_pod_offline"
+needs_app = False  # pure-Python case: never touches the running app
 
 FAKE_MODEL = {"type": "checkpoints", "filename": "fake-model.safetensors", "url": "https://example.invalid/x", "size_mb": 1.0}
 

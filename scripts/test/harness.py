@@ -423,6 +423,15 @@ async def _run_check_with_app_watch(harness: dict, check: dict, timeout_s: float
     stop — never keep waiting. The app's own exit failsafe already fired pod
     termination, so aborting here costs nothing.
     """
+    if harness.get("no_app"):
+        # needs_app = False case: there is no app to watch, so run the check
+        # directly with the same strict timeout.
+        try:
+            return await asyncio.wait_for(check["fn"](harness), timeout=timeout_s)
+        except asyncio.TimeoutError:
+            return {"ok": False, "evidence": f"STRICT TIMEOUT: '{check['name']}' exceeded the harness cap of {timeout_s:.0f}s - aborted."}
+        except Exception as e:
+            return {"ok": False, "evidence": str(e)}
     app = harness.get("app_process")
     if app is not None and app.poll() is not None:
         _mark_app_closed("app process exited before the check ran")
@@ -679,46 +688,72 @@ def main() -> int:
         sys.stderr.write(f"No test cases found{(' matching: ' + ', '.join(only_names)) if only_names else ''}.\n")
         return 1
 
-    spawned = None
-    try:
-        spawned = spawn_app()
-    except Exception as e:
-        sys.stderr.write("FATAL: " + str(e) + "\n")
-        write_report([{"name": "harness", "ok": False, "status": "FAIL",
-                       "results": [{"name": "spawn_app", "ok": False, "evidence": str(e)}]}])
-        return 1
-
-    harness = {
-        "log_watcher": spawned["log_watcher"],
-        "app_process": spawned["child"],
-        "mode": spawned["mode"],
-        "cdp_port": spawned["cdp_port"],
-        "app_url": APP_URL,
-        "http_get": http_get,
-        "http_post": http_post,
-        "terminate_pod": lambda: http_post("/api/pod/terminate", timeout=20),
-        "results_dir": RESULTS_DIR,
-    }
-
+    # needs_app = False cases (pure-Python, no app) run FIRST with a minimal
+    # harness; the app is spawned only if a selected case needs it.
+    offline_cases = [c for c in cases if getattr(c, "needs_app", True) is False]
+    app_cases = [c for c in cases if getattr(c, "needs_app", True) is not False]
     all_results = []
-    try:
-        for c in cases:
-            r = asyncio.run(run_case(c, harness))
+
+    if offline_cases:
+        offline_harness = {
+            "log_watcher": None,
+            "app_process": None,
+            "no_app": True,
+            "mode": "none",
+            "cdp_port": None,
+            "app_url": APP_URL,
+            "http_get": http_get,
+            "http_post": http_post,
+            "terminate_pod": lambda: http_post("/api/pod/terminate", timeout=20),
+            "results_dir": RESULTS_DIR,
+        }
+        for c in offline_cases:
+            r = asyncio.run(run_case(c, offline_harness))
             all_results.append(r)
-    finally:
-        # Save the run's log lines for evidence, then shut the app down.
-        # TIMING (fix 2026-09-23, seen live: ~3 min unaccounted between the
-        # app-close abort and the report) — print each shutdown step's cost so
-        # a slow path is visible in the run output.
-        _s0 = time.time()
-        print(f"[harness] Shutdown starting at {time.strftime('%H:%M:%S')}...", flush=True)
+            write_report(all_results)  # keep the report current after EACH case
+
+    if app_cases:
+        spawned = None
         try:
-            spawned["log_watcher"].save_to(RESULTS_DIR)
-        except Exception:
-            pass
-        spawned["log_watcher"].stop()
-        shutdown_app(spawned["child"])
-        print(f"[harness] Shutdown finished at {time.strftime('%H:%M:%S')} (took {time.time() - _s0:.0f} s).", flush=True)
+            spawned = spawn_app()
+        except Exception as e:
+            sys.stderr.write("FATAL: " + str(e) + "\n")
+            all_results.append({"name": "harness", "ok": False, "status": "FAIL",
+                                "results": [{"name": "spawn_app", "ok": False, "evidence": str(e)}]})
+            write_report(all_results)
+            return 1
+
+        harness = {
+            "log_watcher": spawned["log_watcher"],
+            "app_process": spawned["child"],
+            "mode": spawned["mode"],
+            "cdp_port": spawned["cdp_port"],
+            "app_url": APP_URL,
+            "http_get": http_get,
+            "http_post": http_post,
+            "terminate_pod": lambda: http_post("/api/pod/terminate", timeout=20),
+            "results_dir": RESULTS_DIR,
+        }
+
+        try:
+            for c in app_cases:
+                r = asyncio.run(run_case(c, harness))
+                all_results.append(r)
+                write_report(all_results)  # keep the report current after EACH case
+        finally:
+            # Save the run's log lines for evidence, then shut the app down.
+            # TIMING (fix 2026-09-23, seen live: ~3 min unaccounted between the
+            # app-close abort and the report) - print each shutdown step's cost so
+            # a slow path is visible in the run output.
+            _s0 = time.time()
+            print(f"[harness] Shutdown starting at {time.strftime('%H:%M:%S')}...", flush=True)
+            try:
+                spawned["log_watcher"].save_to(RESULTS_DIR)
+            except Exception:
+                pass
+            spawned["log_watcher"].stop()
+            shutdown_app(spawned["child"])
+            print(f"[harness] Shutdown finished at {time.strftime('%H:%M:%S')} (took {time.time() - _s0:.0f} s).", flush=True)
 
     txt = write_report(all_results)
     sys.stdout.write(txt)

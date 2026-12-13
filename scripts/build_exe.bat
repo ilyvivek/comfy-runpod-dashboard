@@ -59,6 +59,7 @@ REM are untouched.
     --add-data "%CD%\backend\custom_node_registry.json;backend" ^
     --add-data "%CD%\backend\pod_status_helper.py;backend" ^
     --add-data "%CD%\backend\face_detection_yunet_2023mar.onnx;backend" ^
+    --additional-hooks-dir "%CD%\scripts\pyinstaller_hooks" ^
     --hidden-import uvicorn.logging ^
     --hidden-import uvicorn.loops.auto ^
     --hidden-import uvicorn.protocols.http.auto ^

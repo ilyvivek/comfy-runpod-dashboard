@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from helpers.b1213 import ROOT  # noqa: E402
 
 name = "batch1213_b_history_offline"
+needs_app = False  # pure-Python case: never touches the running app
 
 
 def _hist(n: int, first_role: str = "user") -> list[dict]:

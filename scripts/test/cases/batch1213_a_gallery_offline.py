@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from helpers.b1213 import ROOT, blog  # noqa: E402
 
 name = "batch1213_a_gallery_offline"
+needs_app = False  # pure-Python case: never touches the running app
 PNG_SIG = b"\x89PNG\r\n\x1a\n"
 
 
