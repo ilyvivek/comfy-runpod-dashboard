@@ -193,7 +193,8 @@ No token ledger, no cost report, no opening confirmation sentence.
 - `/retro` — review how well this chat followed the speed and safety rules.
 
 If the user uses the matching words without the slash ("check the mods file", "check my
-reports"), follow the same command file.
+reports"), follow the same command file. **"New Chat"** typed without the slash (or "new
+chat", "start a new chat", or an unmistakable equivalent) always runs `/newchat` at once.
 
 ## 10. Experiment analysis
 
