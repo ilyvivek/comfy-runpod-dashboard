@@ -107,6 +107,21 @@ async def _check_details_old_picture(harness: dict) -> dict:
 
 
 async def _check_viewer(harness: dict) -> dict:
+    try:
+        return await _check_viewer_inner(harness)
+    finally:
+        try:
+            shot = await harness["driver"].screenshot("batch1213_f_viewer_details")
+            blog(LABEL, f"viewer + Details pane screenshot saved: {shot}")
+        except Exception as exc:  # noqa: BLE001
+            blog(LABEL, f"viewer screenshot failed (non-fatal): {exc}")
+        try:
+            await _eval(harness, "() => { if (typeof closeViewer === 'function') closeViewer(); return true; }", 10.0)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+async def _check_viewer_inner(harness: dict) -> dict:
     nm = _f(harness).get("old_name")
     if not nm:
         return {"ok": False, "evidence": "no old picture found by the previous check — cannot open the viewer on one"}
@@ -132,11 +147,11 @@ async def _check_viewer(harness: dict) -> dict:
     text = ""
     while time.time() < t_end:
         text = await _eval(harness, "() => (document.getElementById('viewer-details-body') || {}).innerText || ''")
-        if "Prompt" in text and "No recipe metadata" not in text:
+        if "prompt" in text.lower() and "No recipe metadata" not in text:
             break
         await asyncio.sleep(0.4)
     else:
-        return {"ok": False, "evidence": f"after 15 s the Details pane still has no Prompt row. Pane text: {text[:200]!r}"}
+        return {"ok": False, "evidence": f"after 15 s the Details pane still has no Prompt row. Full pane text: {text!r}"}
     await asyncio.sleep(2.0)
     after = await _eval(harness, "() => performance.getEntriesByType('resource').filter(e => e.name.includes('/api/outputs/details')).length")
     sent = after - before

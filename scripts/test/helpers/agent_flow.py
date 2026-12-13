@@ -141,29 +141,79 @@ def rest_kill_all_pods() -> str:
     if not config.RUNPOD_API_KEY:
         return "verify skipped: no RUNPOD_API_KEY in the env"
     headers = {"Authorization": f"Bearer {config.RUNPOD_API_KEY}"}
+    base = "https://api.runpod.io/v2"
+
+    def _list_all(client) -> tuple[list | None, str]:
+        """Walk the v2 cursor pages (same shape/param as backend list_all_pods)."""
+        collected: list = []
+        params: dict = {}
+        for _page in range(20):
+            r = client.get(f"{base}/pods", headers=headers, params=params)
+            if r.status_code != 200:
+                return None, f"GET /v2/pods -> HTTP {r.status_code}"
+            body = r.json()
+            items = body.get("pods") if isinstance(body, dict) else body
+            if not isinstance(items, list):
+                return None, f"unexpected list shape: {str(body)[:200]}"
+            collected.extend(items)
+            pag = body.get("pagination") if isinstance(body, dict) else None
+            pag = pag or {}
+            if not pag.get("hasNextPage") or not pag.get("nextCursor"):
+                break
+            params = {"cursor": pag["nextCursor"]}
+        return collected, ""
+
     with httpx.Client(timeout=30.0) as client:
-        resp = client.get("https://rest.runpod.io/v1/pods", headers=headers)
-        if resp.status_code != 200:
-            return f"verify FAILED: GET /v1/pods -> HTTP {resp.status_code}"
-        pods = resp.json() if isinstance(resp.json(), list) else []
+        pods, err = _list_all(client)
+        if pods is None:
+            return f"verify FAILED: {err}"
         killed = []
         for p in pods:
             pid = p.get("id")
             if not pid:
                 continue
-            r = client.delete(f"https://rest.runpod.io/v1/pods/{pid}", headers=headers)
+            r = client.delete(f"{base}/pods/{pid}", headers=headers)
             killed.append(f"{pid}->HTTP {r.status_code}")
         time.sleep(2.0)
-        resp2 = client.get("https://rest.runpod.io/v1/pods", headers=headers)
-        if resp2.status_code != 200:
-            return f"verify FAILED: re-list -> HTTP {resp2.status_code} (killed: {killed})"
-        body2 = resp2.json()
-        if not isinstance(body2, list):
-            return f"verify FAILED: unexpected re-list shape: {str(body2)[:200]}"
-        remaining = [p.get("id") for p in body2]
+        pods2, err2 = _list_all(client)
+        if pods2 is None:
+            return f"verify FAILED: re-list -> {err2} (killed: {killed})"
+        remaining = [p.get("id") for p in pods2]
         if remaining:
             return f"ORPHAN PODS REMAIN after teardown: {remaining} (killed: {killed})"
         return "verified 0 pod(s) running" + (f" (killed: {killed})" if killed else " (none were running)")
+
+
+async def reset_ui(harness: dict, label: str, when: str) -> None:
+    """Close the image viewer and every open overlay/modal/drawer so a case starts
+    (and ends) on a clean screen. Escape first, then explicit close-button clicks,
+    then a plain `hidden` fallback for any overlay still showing. Never raises."""
+    driver = harness.get("driver")
+    if not driver or not getattr(driver, "page", None):
+        return
+    js = """() => {
+        const closed = [];
+        try { if (typeof closeViewer === 'function') { closeViewer(); closed.push('viewer(fn)'); } } catch (e) {}
+        const vis = (el) => !!el && !el.hidden && el.offsetParent !== null;
+        document.querySelectorAll('.feedback-overlay').forEach((ov) => {
+            if (ov.hidden) return;
+            const btn = ov.querySelector('[id$="-close"]');
+            if (btn) { btn.click(); closed.push(btn.id); }
+            if (!ov.hidden) { ov.hidden = true; closed.push(ov.id + '(forced hidden)'); }
+        });
+        const drawer = document.getElementById('manual-drawer-close');
+        if (drawer && vis(drawer)) { drawer.click(); closed.push('manual-drawer-close'); }
+        return closed;
+    }"""
+    try:
+        await asyncio.wait_for(driver.page.keyboard.press("Escape"), timeout=5.0)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        closed = await asyncio.wait_for(driver.page.evaluate(js), timeout=8.0)
+        print(f"[harness {label}] UI reset ({when}): closed {closed or 'nothing (already clean)'}", flush=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"[harness {label}] UI reset ({when}) failed (non-fatal): {e!s:.150}", flush=True)
 
 
 async def standard_setup(harness: dict, label: str) -> None:
@@ -180,6 +230,7 @@ async def standard_setup(harness: dict, label: str) -> None:
     outputs = outputs_dir_for(harness)
     harness["outputs_dir"] = outputs
     harness["outputs_before"] = {str(p) for p in outputs.rglob("*") if p.is_file()} if outputs.is_dir() else set()
+    await reset_ui(harness, label, "before case")
     await driver.open_assistant(timeout_s=20.0)
     # BAKED-IMAGE TOGGLE: LEAVE THE APP'S OWN STATE ALONE (user directive
     # 2026-09-23 — "make sure the harness is running the same way as a normal
@@ -211,6 +262,7 @@ async def standard_teardown(harness: dict, label: str) -> None:
     except Exception as e:  # noqa: BLE001
         msg = str(e) or repr(e) or "(empty error)"
         print(f"[harness {label}] Pod verify/kill failed: {msg}", flush=True)
+    await reset_ui(harness, label, "after case")
     if harness.get("driver"):
         try:
             await asyncio.wait_for(harness["driver"].close(), timeout=15.0)

@@ -5334,6 +5334,12 @@ def _record_call_usage(
     actual_cost = usage.get("total_cost") if usage.get("total_cost") is not None else usage.get("cost")
     prompt_tokens = int(_fnum(tokens.get("prompt_tokens")) or 0)
     cached_tokens = int(_fnum(tokens.get("cached_tokens")) or 0)
+    logger.info(
+        "[Assistant] Turn served by provider %s (model %s, endpoint %s, status %s): prompt tokens %d, cached %d.",
+        actual_provider or selection_info.get("provider") or "(unknown)",
+        resolved_model or _active_model, selection_info.get("endpoint") or "(auto)", status,
+        prompt_tokens, cached_tokens,
+    )
     row = {
         "source": "dashboard-assistant",
         "record_type": "request",

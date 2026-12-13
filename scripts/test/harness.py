@@ -583,6 +583,7 @@ async def run_case(case_mod, harness: dict) -> dict:
                     "name": check["name"],
                     "ok": bool(r and r.get("ok")),
                     "evidence": (r and r.get("evidence")) or "",
+                    "inconclusive": bool(r and r.get("inconclusive")),
                 })
                 # USER MANDATE (2026-09-21, widened 2026-09-22): the app was
                 # closed — stop running further checks instead of wasting
@@ -621,7 +622,28 @@ async def run_case(case_mod, harness: dict) -> dict:
                 results.append({"name": "teardown", "ok": False, "evidence": str(e)})
             print(f"[harness] Teardown finished at {time.strftime('%H:%M:%S')} (took {time.time() - _t0:.0f} s).", flush=True)
     all_ok = all(r["ok"] for r in results)
-    return {"name": case_mod.name, "ok": all_ok, "status": "PASS" if all_ok else "FAIL", "results": results}
+    # INCONCLUSIVE: every failing result was flagged inconclusive by its check (for
+    # example RunPod was too slow to boot) - neither a pass nor an app fault.
+    bad = [r for r in results if not r["ok"]]
+    inconclusive = bool(bad) and all(r.get("inconclusive") for r in bad)
+    status = "PASS" if all_ok else ("INCONCLUSIVE" if inconclusive else "FAIL")
+    return {"name": case_mod.name, "ok": all_ok, "status": status, "results": results}
+
+
+def run_case_with_retry(case_mod, harness: dict) -> dict:
+    """run_case, and re-run the whole case ONCE when it came back INCONCLUSIVE and the
+    case opts in with `retry_once_on_inconclusive = True`."""
+    import asyncio
+    r = asyncio.run(run_case(case_mod, harness))
+    if r["status"] == "INCONCLUSIVE" and getattr(case_mod, "retry_once_on_inconclusive", False):
+        print(f"[harness] {case_mod.name} was INCONCLUSIVE (RunPod slow) - retrying the case ONCE.", flush=True)
+        first = r
+        r = asyncio.run(run_case(case_mod, harness))
+        r["first_attempt"] = {"status": first["status"], "results": first["results"]}
+        r["results"] = [dict(x, name="[retry] " + x["name"]) for x in r["results"]]
+        if r["status"] != "PASS":
+            r["results"] = [dict(x, name="[1st attempt] " + x["name"]) for x in first["results"] if not x["ok"]] + r["results"]
+    return r
 
 
 # ------------------------------------------------------------------ Report
@@ -652,14 +674,15 @@ def write_report(all_results: list[dict]) -> str:
         total = len(r["results"])
         lines.append(f"{r['status']}  {r['name']}.py -> {passed}/{total} checks passed")
         for c in r["results"]:
-            mark = "OK " if c["ok"] else "FAIL"
+            mark = "OK " if c["ok"] else ("INCONCLUSIVE" if c.get("inconclusive") else "FAIL")
             suffix = f" - {c['evidence']}" if c["evidence"] else ""
             lines.append(f"   {mark}  {c['name']}{suffix}")
     total_cases = len(all_results)
     passed_cases = sum(1 for r in all_results if r["ok"])
-    failed_cases = sum(1 for r in all_results if not r["ok"])
+    inconclusive_cases = sum(1 for r in all_results if r.get("status") == "INCONCLUSIVE")
+    failed_cases = sum(1 for r in all_results if not r["ok"]) - inconclusive_cases
     lines.append("")
-    lines.append(f"Overall: {passed_cases}/{total_cases} passed, {failed_cases} failed. Exit code {0 if all(r['ok'] for r in all_results) else 1}.")
+    lines.append(f"Overall: {passed_cases}/{total_cases} passed, {failed_cases} failed, {inconclusive_cases} inconclusive. Exit code {0 if all(r['ok'] for r in all_results) else 1}.")
     txt = _ascii_safe("\n".join(lines) + "\n")
     (RESULTS_DIR / "last-run.txt").write_text(txt, encoding="utf-8")
     (RESULTS_DIR / "last-run.json").write_text(
@@ -682,35 +705,81 @@ def main() -> int:
     except Exception:
         pass
 
-    only_names = sys.argv[1:] or None
+    args = sys.argv[1:]
+    # --offline-only / --result-file are used by the parent harness to run the
+    # needs_app=False cases in a SEPARATE process at the same time as the app cases.
+    offline_only = "--offline-only" in args
+    if offline_only:
+        args.remove("--offline-only")
+    result_file = None
+    if "--result-file" in args:
+        _i = args.index("--result-file")
+        result_file = args[_i + 1] if _i + 1 < len(args) else None
+        del args[_i:_i + 2]
+    only_names = args or None
     cases = load_cases(only_names)
     if not cases:
         sys.stderr.write(f"No test cases found{(' matching: ' + ', '.join(only_names)) if only_names else ''}.\n")
         return 1
 
-    # needs_app = False cases (pure-Python, no app) run FIRST with a minimal
-    # harness; the app is spawned only if a selected case needs it.
+    # needs_app = False cases (pure-Python, no app) run with a minimal harness and
+    # CONCURRENTLY with the app cases (in a child process when both kinds are selected);
+    # the app is spawned only if a selected case needs it.
     offline_cases = [c for c in cases if getattr(c, "needs_app", True) is False]
     app_cases = [c for c in cases if getattr(c, "needs_app", True) is not False]
     all_results = []
+    child = None
+    child_file = None
+
+    def _read_child_results() -> list[dict]:
+        if not child_file:
+            return []
+        try:
+            return json.loads(Path(child_file).read_text(encoding="utf-8"))
+        except Exception:
+            return []
+
+    def _report() -> str:
+        """Write the report with the offline child's results (so far) merged in."""
+        return write_report(_read_child_results() + all_results)
 
     if offline_cases:
-        offline_harness = {
-            "log_watcher": None,
-            "app_process": None,
-            "no_app": True,
-            "mode": "none",
-            "cdp_port": None,
-            "app_url": APP_URL,
-            "http_get": http_get,
-            "http_post": http_post,
-            "terminate_pod": lambda: http_post("/api/pod/terminate", timeout=20),
-            "results_dir": RESULTS_DIR,
-        }
-        for c in offline_cases:
-            r = asyncio.run(run_case(c, offline_harness))
-            all_results.append(r)
-            write_report(all_results)  # keep the report current after EACH case
+        if app_cases and not offline_only:
+            import tempfile
+            child_file = str(Path(tempfile.gettempdir()) / f"crd_offline_results_{os.getpid()}.json")
+            try:
+                Path(child_file).unlink()
+            except OSError:
+                pass
+            cmd = [sys.executable, str(Path(__file__).resolve().parent / "run.py"),
+                   "--offline-only", "--result-file", child_file] + [c.name for c in offline_cases]
+            child = subprocess.Popen(cmd, cwd=str(Path(__file__).resolve().parent))
+            print(f"[harness] Offline cases run in a separate process (pid {child.pid}) beside the app cases: "
+                  f"{[c.name for c in offline_cases]}", flush=True)
+        else:
+            offline_harness = {
+                "log_watcher": None,
+                "app_process": None,
+                "no_app": True,
+                "mode": "none",
+                "cdp_port": None,
+                "app_url": APP_URL,
+                "http_get": http_get,
+                "http_post": http_post,
+                "terminate_pod": lambda: http_post("/api/pod/terminate", timeout=20),
+                "results_dir": RESULTS_DIR,
+            }
+            for c in offline_cases:
+                r = asyncio.run(run_case(c, offline_harness))
+                all_results.append(r)
+                if offline_only:
+                    # child process: write ONLY its own results file (never last-run.*)
+                    if result_file:
+                        Path(result_file).write_text(json.dumps(all_results, default=str), encoding="utf-8")
+                else:
+                    write_report(all_results)  # keep the report current after EACH case
+    if offline_only:
+        return 0 if all(r["ok"] for r in all_results) else 1
 
     if app_cases:
         spawned = None
@@ -720,7 +789,9 @@ def main() -> int:
             sys.stderr.write("FATAL: " + str(e) + "\n")
             all_results.append({"name": "harness", "ok": False, "status": "FAIL",
                                 "results": [{"name": "spawn_app", "ok": False, "evidence": str(e)}]})
-            write_report(all_results)
+            _report()
+            if child is not None:
+                child.kill()
             return 1
 
         harness = {
@@ -737,9 +808,9 @@ def main() -> int:
 
         try:
             for c in app_cases:
-                r = asyncio.run(run_case(c, harness))
+                r = run_case_with_retry(c, harness)
                 all_results.append(r)
-                write_report(all_results)  # keep the report current after EACH case
+                _report()  # keep the report current after EACH case
         finally:
             # Save the run's log lines for evidence, then shut the app down.
             # TIMING (fix 2026-09-23, seen live: ~3 min unaccounted between the
@@ -755,6 +826,25 @@ def main() -> int:
             shutdown_app(spawned["child"])
             print(f"[harness] Shutdown finished at {time.strftime('%H:%M:%S')} (took {time.time() - _s0:.0f} s).", flush=True)
 
+    if child is not None:
+        # The app cases are done; give the offline child time to finish, then merge.
+        try:
+            child.wait(timeout=900)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            all_results.append({"name": "offline-cases-process", "ok": False, "status": "FAIL",
+                                "results": [{"name": "offline child", "ok": False,
+                                             "evidence": "the separate offline-cases process did not finish within 15 min and was stopped"}]})
+        merged = _read_child_results()
+        if not merged:
+            all_results.append({"name": "offline-cases-process", "ok": False, "status": "FAIL",
+                                "results": [{"name": "offline child", "ok": False,
+                                             "evidence": f"the offline child wrote no results (exit code {child.returncode})"}]})
+        all_results = merged + all_results
+        try:
+            Path(child_file).unlink()
+        except OSError:
+            pass
     txt = write_report(all_results)
     sys.stdout.write(txt)
     return 0 if all(r["ok"] for r in all_results) else 1

@@ -928,7 +928,12 @@ def cmd_server():
         def log_message(self, *args):
             pass
 
-    http.server.HTTPServer(("0.0.0.0", PORT), H).serve_forever()
+    # THREADED SERVER (2026-12-13): the app now sends ALL live /download requests at the
+    # same time; a single-threaded server answered them one by one. Each request gets its
+    # own thread (daemon threads, so they never block the pod's shutdown).
+    _server = http.server.ThreadingHTTPServer(("0.0.0.0", PORT), H)
+    _server.daemon_threads = True
+    _server.serve_forever()
 
 
 if __name__ == "__main__":

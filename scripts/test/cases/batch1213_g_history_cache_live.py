@@ -42,6 +42,34 @@ async def teardown(harness: dict) -> None:
     await aflow.standard_teardown(harness, LABEL)
 
 
+def _endpoint_supports_cache(model: str, row: dict) -> tuple[bool | None, str]:
+    """Ask OpenRouter's live endpoint list whether the endpoint that served this call lists a
+    cache-read price (pricing.input_cache_read). Returns (True/False/None-if-unknown, evidence)."""
+    import httpx
+    from backend import config
+
+    key = getattr(config, "OPENROUTER_API_KEY", "") or ""
+    try:
+        r = httpx.get(f"https://openrouter.ai/api/v1/models/{model}/endpoints",
+                      headers={"Authorization": f"Bearer {key}"} if key else {}, timeout=30.0)
+        if r.status_code != 200:
+            return None, f"endpoints lookup returned HTTP {r.status_code}"
+        body = r.json()
+        eps = (body.get("data") or body).get("endpoints") or []
+    except Exception as exc:  # noqa: BLE001
+        return None, f"endpoints lookup failed: {type(exc).__name__}: {exc}"
+    tags = {str(row.get(k)).lower() for k in ("endpoint", "provider_slug") if row.get(k)}
+    pname = str(row.get("provider") or "").lower()
+    match = [e for e in eps if str(e.get("tag") or "").lower() in tags]
+    if not match and pname:
+        match = [e for e in eps if str(e.get("provider_name") or "").lower() == pname]
+    if not match:
+        return None, f"no endpoint in the live list matches provider={row.get('provider')!r} endpoint={row.get('endpoint')!r}"
+    prices = {e.get("tag"): (e.get("pricing") or {}).get("input_cache_read") for e in match}
+    supports = all(v not in (None, "", "0") for v in prices.values())
+    return supports, f"live endpoint list pricing.input_cache_read: {prices}"
+
+
 async def _turn(harness: dict, msg: str, history: list) -> dict:
     g = harness["g"]
     res = await asyncio.wait_for(asyncio.to_thread(stream_chat, app_base(harness), msg, history, g["conv"], 200.0), timeout=230.0)
@@ -91,12 +119,23 @@ async def _check_turn2_cached(harness: dict) -> dict:
     p2 = int(t2_first.get("prompt_tokens") or 0)
     if p1 <= 0 or p2 <= 0:
         return {"ok": False, "evidence": f"ledger has no prompt token counts: turn1={t1_first}, turn2={t2_first}"}
+    prov1 = f"{turns[0][0].get('provider')} (endpoint {turns[0][0].get('endpoint') or 'auto'})"
+    prov2 = f"{turns[1][0].get('provider')} (endpoint {turns[1][0].get('endpoint') or 'auto'})"
+    served = f"served by: turn 1 -> {prov1}; turn 2 -> {prov2}"
     if c2 == 0 and int(t1_first.get("cached_tokens") or 0) == 0:
-        return {"ok": True, "evidence": f"INCONCLUSIVE: the provider reported 0 cached tokens on both turns (turn 1 prompt {p1}, turn 2 first call prompt {p2}) — it did not cache at all, so the window cannot be judged. Window line: ...{win[0].strip()[-90:]}"}
+        if turns[0][0].get("provider") != turns[1][0].get("provider"):
+            return {"ok": True, "evidence": f"INCONCLUSIVE: the two turns were served by DIFFERENT providers ({served}); a cache is per provider, so nothing could be reused. Prompts {p1} / {p2}."}
+        model = str(turns[1][0].get("model_requested") or harness.get("default_model") or "")
+        supports, lookup = await asyncio.to_thread(_endpoint_supports_cache, model, turns[1][0])
+        if supports is False:
+            return {"ok": True, "evidence": f"INCONCLUSIVE: {served}. That endpoint lists no cache-read price ({lookup}), so it does not support prompt caching and the window cannot be judged. Prompts {p1} / {p2}."}
+        if supports is None:
+            return {"ok": True, "evidence": f"INCONCLUSIVE: 0 cached tokens on both turns ({served}) and the endpoint's caching support could not be determined ({lookup}). Prompts {p1} / {p2}."}
+        return {"ok": False, "evidence": f"FAIL: the SAME endpoint served both turns ({served}), OpenRouter lists a cache-read price for it ({lookup}), yet turn 2's first call cached 0 of {p2} prompt tokens (turn 1 prompt {p1}). Window line: ...{win[0].strip()[-90:]}"}
     ratio = c2 / p1
     if ratio < 0.85:
-        return {"ok": False, "evidence": f"turn 2's first call cached only {c2} tokens; turn 1's whole prompt was {p1} ({ratio:.0%}, need >= 85%). Turn 2 prompt {p2}."}
-    return {"ok": True, "evidence": f"turn 2's first call: {c2} of {p2} prompt tokens cached = {ratio:.0%} of turn 1's {p1}-token prompt reused. Window line: ...{win[0].strip()[-90:]}"}
+        return {"ok": False, "evidence": f"{served}: turn 2's first call cached only {c2} tokens; turn 1's whole prompt was {p1} ({ratio:.0%}, need >= 85%). Turn 2 prompt {p2}."}
+    return {"ok": True, "evidence": f"{served}: turn 2's first call: {c2} of {p2} prompt tokens cached = {ratio:.0%} of turn 1's {p1}-token prompt reused. Window line: ...{win[0].strip()[-90:]}"}
 
 
 checks = [

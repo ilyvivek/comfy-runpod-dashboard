@@ -4851,20 +4851,37 @@ class RunPodManager:
                     _already_active.add(_b)
         except Exception as exc:
             logger.debug("[PodManager] Could not read in-flight downloads before queuing: %s", exc)
-        for m in models:
+        # PARALLEL DOWNLOAD REQUESTS (user mandate 2026-12-13): the per-model work
+        # (dedupe checks, URL pre-resolve, the pod /download request, result handling)
+        # runs for ALL models at the same time. They used to run one after another,
+        # and with a pod still booting each request waited its full 20 s timeout in
+        # turn (10 models = 3m22s in the 2026-12-13 paid run). Every check, log line
+        # and the return shape are unchanged; each model collects its own results and
+        # they are merged in request order below.
+        async def _one(m: dict[str, str], dup_in_call: bool = False) -> tuple[list[str], list[str], list[str]]:
+            r_started: list[str] = []
+            r_present: list[str] = []
+            r_errors: list[str] = []
             url = (m.get("url") or "").strip()
             mtype = (m.get("type") or "checkpoints").strip()
             filename = (m.get("filename") or "").strip() or url.rsplit("/", 1)[-1]
             if not url or not filename:
-                errors.append(f"missing url/filename for {filename or 'unknown'}")
-                continue
+                r_errors.append(f"missing url/filename for {filename or 'unknown'}")
+                return r_started, r_present, r_errors
+            if dup_in_call:
+                r_started.append(filename)
+                logger.info(
+                    "[PodManager] %s appears more than once in this request on pod %s — requested once (in-call dedupe).",
+                    filename, self.state.pod_id,
+                )
+                return r_started, r_present, r_errors
             if filename.lower() in _already_active:
-                started.append(filename)
+                r_started.append(filename)
                 logger.info(
                     "[PodManager] %s is ALREADY downloading on pod %s — skipped (no duplicate download).",
                     filename, self.state.pod_id,
                 )
-                continue
+                return r_started, r_present, r_errors
             # IN-FLIGHT DEDUPE (fix 2026-10-01): a repeat request for the same
             # file within a few seconds is the SAME download being asked for
             # again (the pod's /downloads store has not updated yet) — skip it
@@ -4873,12 +4890,12 @@ class RunPodManager:
             _now = time.time()
             _last = _LIVE_DL_INFLIGHT.get(_inflight_key, 0.0)
             if _now - _last < _LIVE_DL_INFLIGHT_WINDOW_S:
-                started.append(filename)
+                r_started.append(filename)
                 logger.info(
                     "[PodManager] %s was requested on pod %s %.1f s ago — skipped (in-flight dedupe).",
                     filename, self.state.pod_id, _now - _last,
                 )
-                continue
+                return r_started, r_present, r_errors
             # PRE-RESOLVE THE DOWNLOAD URL (fix 2026-11-26, seen live 2026-11-25):
             # the LAUNCH path resolves a Civitai/HuggingFace link to its final CDN
             # address before handing it to the pod (see the launch pass above), but
@@ -4938,15 +4955,15 @@ class RunPodManager:
                         # the queue drops it from its wait instead of waiting for a
                         # download that will never run (seen live: krea2/qwen3vl were
                         # re-requested after boot and the job sat "waiting for models").
-                        present.append(filename)
+                        r_present.append(filename)
                         logger.info("[PodManager] Live download skipped — %s is ALREADY on pod %s.", filename, self.state.pod_id)
                     else:
                         _LIVE_DL_INFLIGHT[_inflight_key] = _now
-                        started.append(filename)
+                        r_started.append(filename)
                         logger.info("[PodManager] Queued live download on pod %s: %s -> models/%s/%s (reporter HTTP %d).",
                                     self.state.pod_id, filename, mtype, filename, resp.status_code)
                 else:
-                    errors.append(
+                    r_errors.append(
                         f"{filename}: the pod did not accept the download "
                         f"(HTTP {resp.status_code}, body={str(resp.text)[:120]!r}) — the pod's /download route may be missing."
                     )
@@ -4956,8 +4973,25 @@ class RunPodManager:
                         filename, resp.status_code, str(resp.text)[:200],
                     )
             except Exception as exc:
-                errors.append(f"{filename}: {exc}")
-                logger.warning("[PodManager] Live download request for %s FAILED: %s", filename, exc)
+                # An exception with an empty message (a timeout) used to log a blank
+                # "FAILED: " - fall back to the exception's type name (e.g. ReadTimeout).
+                _exc_txt = str(exc) or type(exc).__name__
+                r_errors.append(f"{filename}: {_exc_txt}")
+                logger.warning("[PodManager] Live download request for %s FAILED: %s", filename, _exc_txt)
+            return r_started, r_present, r_errors
+
+        _names_this_call: set[str] = set()
+        _coros = []
+        for m in models:
+            _fn = (m.get("filename") or "").strip() or (m.get("url") or "").strip().rsplit("/", 1)[-1]
+            _dup = bool(_fn) and _fn.lower() in _names_this_call
+            if _fn:
+                _names_this_call.add(_fn.lower())
+            _coros.append(_one(m, _dup))
+        for _res in await asyncio.gather(*_coros):
+            started.extend(_res[0])
+            present.extend(_res[1])
+            errors.extend(_res[2])
         return {"ok": not errors, "started": started, "present": present, "errors": errors}
 
     async def _poll_live_downloads(self) -> Optional[dict[str, Any]]:
