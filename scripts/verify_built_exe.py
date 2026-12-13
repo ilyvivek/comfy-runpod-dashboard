@@ -419,6 +419,8 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-12-13 (AI-controlled early pod start): start_pod fetcher backend, the
         # reuse of an already-starting pod, and the turn-end stop rule.
         ("early pod start (2026-12-13)", "start_pod_early", "name"),
+        ("early pod background launch task (2026-12-13)", "_early_launch_task", "name"),
+        ("launch_pod waits for the early race (2026-12-13)", "waiting for the early race already in flight", "string"),
         ("early pod turn-end stop rule (2026-12-13)", "early_pod_turn_end", "name"),
         ("launch_pod reuses a running pod (2026-12-13)", "REUSING it, no second launch", "string"),
         # 2026-11-30 (user decision): the default model stack is SET BY THE AGENT;
@@ -1994,6 +1996,8 @@ def main() -> int:
         # 2026-12-13: the new rule text (experiment flow, early pod start, system_rules target).
         ("backend/tier0_rules.md", "THE `target` VALUE IS EXACTLY ONE OF THE SEVEN PLAIN TOKENS"),
         ("dist/tier0_rules.md", "THE `target` VALUE IS EXACTLY ONE OF THE SEVEN PLAIN TOKENS"),
+        ("backend/tier0_rules.md", "start_pod runs in the background: it answers at once"),
+        ("dist/tier0_rules.md", "start_pod runs in the background: it answers at once"),
         ("backend/tier0_rules.md", "EARLY POD START (HARD RULE)"),
         ("dist/tier0_rules.md", "EARLY POD START (HARD RULE)"),
         ("backend/tier0_rules.md", "YOUR OWN RULES are the edit target `system_rules`"),

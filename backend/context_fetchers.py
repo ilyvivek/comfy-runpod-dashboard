@@ -1588,7 +1588,7 @@ CATALOG_LINES: list[str] = [
     "models_search — fuzzy ranked search across models + settings; REQUIRES a query; returns up to 25 matches [repeat: yes — new query]",
     "model_get — one model's full record by filename [repeat: yes — new filename]",
     "default_models — the standing DEFAULT MODEL STACK the app injects for a normal image (base + text encoder + VAE + the standing LoRAs with strengths) [repeat: no — complete set]",
-    "start_pod — STARTS the GPU pod right now with the default model stack, so it boots while you design; use it ONLY as the rule in the request-type map says (a normal image request on the default base family when the live app state shows no pod running or starting); it returns started, no action needed, or refused with the reason [repeat: no — never call it twice]",
+    "start_pod — STARTS the GPU pod right now with the default model stack, IN THE BACKGROUND (it answers at once; do not wait for it), so it boots while you design; use it ONLY as the rule in the request-type map says (a normal image request on the default base family when the live app state shows no pod running or starting); it returns started, no action needed, or refused with the reason [repeat: no — never call it twice]",
     "settings_library — the settings building blocks [repeat: yes — new query]",
     "guidelines_toc — section list of the guidelines file [repeat: no — complete set]",
     "guidelines_section — one full verbatim guidelines section by name [repeat: yes — new section]",

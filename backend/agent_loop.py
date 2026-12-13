@@ -943,7 +943,21 @@ async def _preverify_model_urls(actions: list[dict[str, Any]]) -> None:
 # own. If the AI's turn then ends without a generation plan, the early pod is
 # terminated again (see early_pod_turn_end).
 
-_EARLY_POD: dict[str, Any] = {"active": False, "started_ts": 0.0, "pod_id": "", "run_id": ""}
+_EARLY_POD: dict[str, Any] = {
+    "active": False, "started_ts": 0.0, "pod_id": "", "run_id": "",
+    # BACKGROUND LAUNCH (user request 2026-12-13): the launch runs as a task so the
+    # AI's next round never waits for it. "task" is the handle; "doomed" is set when
+    # the AI's turn ended without a generation plan while the race was still in
+    # flight (the task then terminates the pod the moment it lands); "failed" holds
+    # the reason when the early launch did not produce a pod.
+    "task": None, "doomed": False, "doom_reason": "", "failed": "",
+}
+
+
+def _early_task_in_flight() -> bool:
+    """True while the background early launch has not finished."""
+    t = _EARLY_POD.get("task")
+    return t is not None and not t.done()
 
 
 def set_launch_prefs(user_gpu_id: str, use_baked_image: bool, strict_gpu: bool) -> None:
@@ -979,12 +993,17 @@ def _early_pod_claimed_by_run(run_id: str) -> None:
 
 
 async def start_pod_early() -> str:
-    """Start the GPU race with the user's DEFAULT MODEL STACK (the start_pod fetcher).
+    """Begin the GPU race with the user's DEFAULT MODEL STACK IN THE BACKGROUND.
 
-    Returns a plain-English result for the AI: started / already running or
-    starting (no action) / refused and why. Uses the same launch path as the
-    agent's launch_pod step."""
+    Used by the start_pod fetcher and the Retry button. Returns IMMEDIATELY with a
+    plain-English answer for the AI: begun in the background / already running or
+    starting (no action) / refused and why. The launch itself (bootstrap script,
+    URL checks, race) runs as a task (_EARLY_POD["task"]) through the same launch
+    path as the agent's launch_pod step."""
     from backend.runpod_manager import runpod_manager
+    if _early_task_in_flight():
+        logger.info("[AgentLoop] start_pod requested but the early race is already in flight — nothing to do.")
+        return "NO ACTION: the pod start is already underway in the background. Do not start another; your plan's normal steps will reuse it."
     if _pod_is_active():
         st = runpod_manager.state
         logger.info("[AgentLoop] start_pod requested but a pod is already %s — nothing to do.", st.status)
@@ -1001,18 +1020,52 @@ async def start_pod_early() -> str:
         logger.warning("[AgentLoop] start_pod REFUSED: the default model stack is empty.")
         return "REFUSED: the default model stack is empty, so there is nothing to boot with. No pod was started."
     runpod_manager.state.queued_models = [dict(m) for m in models]
-    logger.info("[AgentLoop] start_pod: AI-requested early pod start with the default stack (%d model(s)): %s",
+    _EARLY_POD.update({"active": True, "started_ts": time.time(), "pod_id": "", "run_id": "",
+                       "doomed": False, "doom_reason": "", "failed": ""})
+    logger.info("[AgentLoop] start_pod: AI-requested early pod start with the default stack (%d model(s)): %s — handing the launch to a BACKGROUND task, the AI does not wait for it.",
                 len(models), ", ".join(str(m.get("filename") or "") for m in models))
-    turn_ts = time.time()
+    _EARLY_POD["task"] = asyncio.create_task(_early_launch_task(models))
+    return (f"STARTED IN THE BACKGROUND: the pod start was begun with the default model stack ({len(models)} model(s)). "
+            "The GPU race runs while you design; do not wait for it and do not call start_pod again.")
+
+
+async def _early_launch_task(models: list[dict[str, Any]]) -> None:
+    """The background early launch (see start_pod_early). Never raises."""
+    from backend.runpod_manager import runpod_manager
+    t0 = time.monotonic()
     _EARLY_POD["launching"] = True
     try:
         await _execute_backend_action({"type": "launch_pod"})
+    except asyncio.CancelledError:
+        # Never cancelled on purpose; if it happens anyway, stop every pod the race registered.
+        logger.warning("[AgentLoop] The early launch task was CANCELLED after %.1f s — terminating any pod it registered.", time.monotonic() - t0)
+        _EARLY_POD["active"] = False
+        try:
+            await asyncio.shield(runpod_manager.terminate_pod(reason="early-started pod: the launch task was cancelled"))
+        except BaseException as exc:
+            logger.error("[PodManager] Could not terminate after the early launch was cancelled: %s", exc)
+        raise
     except Exception as exc:
-        logger.warning("[AgentLoop] start_pod: the early launch FAILED: %s", exc)
-        return f"REFUSED: the pod could not be started ({exc}). No pod is running."
+        _EARLY_POD["active"] = False
+        _EARLY_POD["failed"] = str(exc) or type(exc).__name__
+        logger.warning("[AgentLoop] The early launch FAILED after %.1f s: %s — the plan's own launch_pod step will start a pod the normal way.", time.monotonic() - t0, exc)
+        return
     finally:
         _EARLY_POD["launching"] = False
-    _EARLY_POD.update({"active": True, "started_ts": turn_ts, "pod_id": str(runpod_manager.state.pod_id or ""), "run_id": ""})
+    st = runpod_manager.state
+    _EARLY_POD["pod_id"] = str(st.pod_id or "")
+    logger.info("[AgentLoop] The early launch finished in %.1f s: GPU won = %s, pod id = %s.",
+                time.monotonic() - t0, st.gpu_label or st.gpu_id or "(unknown)", st.pod_id or "(none)")
+    # No await between here and the end of the task: a turn-end that marks the
+    # start "doomed" is either seen here or arrives after the task is done.
+    if _EARLY_POD.get("doomed"):
+        _EARLY_POD["active"] = False
+        logger.warning("[PodManager] Terminating the early-started pod %s: %s", st.pod_id, _EARLY_POD.get("doom_reason") or "the AI's turn ended without a generation plan")
+        try:
+            await runpod_manager.terminate_pod(reason="early-started pod: the AI's turn ended without a generation plan")
+        except Exception as exc:
+            logger.error("[PodManager] Could not terminate the early-started pod %s: %s — terminate it from the Pod panel.", st.pod_id, exc)
+        return
     # Track boot readiness like the manual Launch button does (boot lights, ready toast).
     try:
         import backend.main as _main
@@ -1033,9 +1086,6 @@ async def start_pod_early() -> str:
         _main._readiness_task = asyncio.create_task(_wait_ready())
     except Exception as exc:
         logger.warning("[AgentLoop] start_pod: could not start the readiness waiter (the plan's generate step still waits for ComfyUI): %s", exc)
-    st = runpod_manager.state
-    return (f"STARTED: the GPU race was started with the default model stack ({len(models)} model(s)); "
-            f"GPU {st.gpu_label or 'being chosen'}. It boots while you design. Do not call start_pod again.")
 
 
 async def early_pod_turn_end(turn_started_ts: float, plan: Any, reason: str) -> None:
@@ -1043,9 +1093,11 @@ async def early_pod_turn_end(turn_started_ts: float, plan: Any, reason: str) -> 
 
     A plan that contains a generation step keeps the pod (the plan's launch_pod
     step reuses it). Anything else — no plan, a plan without generation, a stream
-    error, a user cancel, an exception — terminates it immediately through the
-    deliberate-stop path (the terminate timestamp is recorded, so no self-correct
-    fires)."""
+    error, a user cancel, an exception — terminates it through the deliberate-stop
+    path (the terminate timestamp is recorded, so no self-correct fires). If the
+    background race is still in flight, the start is marked doomed and the launch
+    task terminates the pod the moment it lands (the task is never cancelled, so no
+    accepted pod can be left untracked)."""
     if not _EARLY_POD.get("active") or float(_EARLY_POD.get("started_ts") or 0.0) < turn_started_ts:
         return
     steps = plan if isinstance(plan, list) else []
@@ -1055,6 +1107,11 @@ async def early_pod_turn_end(turn_started_ts: float, plan: Any, reason: str) -> 
     )
     if has_generation:
         logger.info("[AgentLoop] The AI's turn ended with a generation plan (%d step(s)) — the early-started pod is kept for it.", len(steps))
+        return
+    if _early_task_in_flight():
+        _EARLY_POD["doomed"] = True
+        _EARLY_POD["doom_reason"] = f"the AI's turn ended without a generation plan ({reason}); the race had not finished"
+        logger.warning("[PodManager] The AI's turn ended without a generation plan (%s) while the early race is still in flight — the pod will be terminated the moment the race lands.", reason)
         return
     _EARLY_POD["active"] = False
     from backend.runpod_manager import runpod_manager
@@ -1103,6 +1160,21 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
     from backend.generation_queue import generation_queue
 
     if action_type == "launch_pod":
+        # EARLY RACE STILL IN FLIGHT (user request 2026-12-13): the AI's start_pod runs
+        # in the background. Wait for that race instead of starting a second one; if it
+        # FAILED, fall through to the normal launch below so the request still works.
+        _early_t = _EARLY_POD.get("task")
+        if _early_t is not None and not _early_t.done() and asyncio.current_task() is not _early_t:
+            logger.info("[AgentLoop] launch_pod: waiting for the early race already in flight (started by the AI's start_pod) instead of starting a second one.")
+            _w0 = time.monotonic()
+            try:
+                await asyncio.shield(_early_t)
+            except Exception as _early_exc:
+                logger.warning("[AgentLoop] launch_pod: the early race ended with an error (%s).", _early_exc)
+            if _EARLY_POD.get("failed"):
+                logger.warning("[AgentLoop] launch_pod: the early launch FAILED (%s) after waiting %.1f s — falling through to the normal launch.", _EARLY_POD.get("failed"), time.monotonic() - _w0)
+            else:
+                logger.info("[AgentLoop] launch_pod: the early race finished after waiting %.1f s — reusing its pod.", time.monotonic() - _w0)
         # REUSE A POD THAT IS ALREADY STARTING OR RUNNING (user request 2026-12-13):
         # when the AI asked the app to start the pod early (start_pod fetcher), or
         # any pod is already up, the plan's launch_pod step must NOT race a second
