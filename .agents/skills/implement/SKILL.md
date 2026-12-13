@@ -69,7 +69,7 @@ back to the coordinator. The user is not a coder.
   `$LASTEXITCODE`). If a sandboxed command gets `Access is denied` on `F:\`, re-run it with
   `BypassSandbox: true` (same `toolSummary`) starting with
   `Set-Location 'f:\Stash\comfy-runpod-dashboard';`.
-- For the exe rebuild (`.agents/skills/build/SKILL.md`), run it ONCE in the background
+- For the exe rebuild (`.agents/skills/build-exe/SKILL.md`), run it ONCE in the background
   (`WaitMsBeforeAsync: 500`, `NotificationTimeoutSeconds: 600`) AFTER `git diff --stat`
   confirms every planned edit has landed. Wait for the completion notification — never
   sleep or poll in a loop.
@@ -91,7 +91,7 @@ back to the coordinator. The user is not a coder.
 
 ## Finishing
 1. If any bundled file changed (`backend/`, `frontend/`, `workflows/`), follow
-   `.agents/skills/build/SKILL.md` exactly, once, after the last edit.
+   `.agents/skills/build-exe/SKILL.md` exactly, once, after the last edit.
 2. Stage and commit ONLY the explicit files you changed (never `git add -A` or
    `git add .`), with the imperative commit message from the brief, then push to
    `origin main`.

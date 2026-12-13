@@ -36,7 +36,7 @@ and `Later:` (discuss/brainstorm only — never implement unless the user moves 
      file list and any open questions.
 5. **After approval:** implement all approved items (handing off to the Flash implementer
    per `.agents/skills/implement/SKILL.md` if more than a couple of small edits in one file),
-   rebuild once (`.agents/skills/build/SKILL.md`), commit explicit paths only (never stage
+   rebuild once (`.agents/skills/build-exe/SKILL.md`), commit explicit paths only (never stage
    `Mods_to_make.md`), and push.
 6. **Close** by naming exactly which items were implemented (with current line numbers),
    prompting the user to move them to `To verify:`, and giving a short in-app test for each.

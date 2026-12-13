@@ -27,6 +27,6 @@ description: "Live user data, FastAPI worker threads, gallery favorites mirror, 
 - **Reports:** `reports_store.py` writes `dist\Reports_to_make.md` (+ screenshots in
   `dist\reports\`). It is user data — never commit or reformat it. A block's generated
   heading must stay identical on every rewrite and the stamp must be unique (seconds plus
-  a numeric suffix on a tie). The procedure for working reports is `.agents/skills/reports/SKILL.md`.
+  a numeric suffix on a tie). The procedure for working reports is `.agents/skills/reports-panel/SKILL.md`.
 - A persisted selection (model, endpoint, settings) must be stored server-side and loaded
   at startup, never only in memory.

@@ -54,7 +54,7 @@ commit without your/user approval.)*
 5. **Report and STOP for approval:** per change — PASS/FAIL with evidence, every anomaly in
    the log, every confusion with a proposed fix, and what every screenshot actually showed.
    Proposed fixes go through the normal plan gate (wait for the user's yes); after approval,
-   fix (instruction-first for AI behaviour), run the `build` skill once, re-run only the
+   fix (instruction-first for AI behaviour), run the `build-exe` skill once, re-run only the
    affected cases, then commit (including the new case files).
 6. If the user closed the app mid-run: say so plainly ("THE USER CLOSED THE APP WINDOW..."),
    read the log for what went wrong before the close, and report it.

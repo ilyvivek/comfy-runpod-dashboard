@@ -180,7 +180,7 @@ user-visible behaviour is added only after the user approves it in a plan.
 
 The user runs the packaged exe, not the source. After ANY change to `backend/`,
 `frontend/`, `workflows/`, or anything bundled, rebuild ONCE, after the last edit, and
-state the result in the closing message. Follow `.agents/skills/build/SKILL.md`.
+state the result in the closing message. Follow `.agents/skills/build-exe/SKILL.md`.
 Rule-file-only changes (`GEMINI.md`, `.agents/`, `.gitignore`) need no rebuild.
 
 ## 7. Commit and push
@@ -217,8 +217,8 @@ Match these workflows whether the user types the plain phrase or the `/name` sho
 read the matching skill file before acting:
 
 - **Mods list** (`/mods`, "check the mods file", "Mods_to_make.md") → `.agents/skills/mods/SKILL.md`
-- **Reports panel** (`/reports`, "check my reports", "pending verification") → `.agents/skills/reports/SKILL.md`
-- **Rebuild exe** (`/build`, "rebuild the exe") → `.agents/skills/build/SKILL.md`
+- **Reports panel** (`/reports`, "check my reports", "pending verification") → `.agents/skills/reports-panel/SKILL.md`
+- **Rebuild exe** (`/build`, "rebuild the exe") → `.agents/skills/build-exe/SKILL.md`
 - **Test harness** (`/harness`, "run the harness") → `.agents/skills/harness/SKILL.md`
 - **Fresh chat hand-off** (`/newchat`, "New Chat", "new chat", "start a new chat") → `.agents/skills/newchat/SKILL.md` (always runs immediately!)
 - **Chat self-review** (`/retro`, "how did this chat go") → `.agents/skills/retro/SKILL.md`

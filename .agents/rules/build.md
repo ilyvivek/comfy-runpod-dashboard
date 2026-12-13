@@ -6,7 +6,7 @@ description: "Build, PyInstaller packaging, stage-then-swap flatten, and bundle-
 
 # Build and packaging
 
-The full rebuild procedure is `.agents/skills/build/SKILL.md`. Facts behind it:
+The full rebuild procedure is `.agents/skills/build-exe/SKILL.md`. Facts behind it:
 
 - `scripts\build_exe.bat` builds `--onedir` into `dist_onedir\` and flattens into `dist\`
   stage-then-swap (new `_internal` → `dist\_internal.new` → remove old → rename). Never
