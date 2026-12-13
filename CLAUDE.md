@@ -103,6 +103,9 @@ user-visible behaviour is only added after the user approved it in a plan.
 - **Commit only your own files** — stage explicit paths, never `git add -A` / `git add .`;
   other sessions or the user may have uncommitted work in the same files. If a file you
   must commit holds someone else's uncommitted change, ask before committing it.
+- **Ignore the fast-boot / pre-built image / saved-models (network volume) options** in
+  every conversation, harness or not: do not suggest them, test them, switch them on, or
+  design around them — unless the user explicitly brings them up.
 - **Never invent external identifiers** (URLs, model filenames, API fields, data-center
   ids, image tags). Verify against the live service or its own error/catalog first. A
   claim in a hand-off paragraph is a guess until verified.
