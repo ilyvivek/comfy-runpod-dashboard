@@ -37,6 +37,15 @@ without a one-line explanation. Cite a file as a clickable link only when it hel
    Not gated: answering a question, a read-only investigation, or a step the user has
    explicitly told you to just do in the same message.
 4. **Do** — implement the approved plan in one pass, then rebuild (§6), then commit and push (§7).
+   **Hand-off to the Sonnet implementer:** when the approved work is more than a couple of
+   small edits in one file, delegate it to the `implementer` subagent (it runs on Sonnet to
+   save the user's Opus limits). Give it a complete brief: the approved plan item by item,
+   the exact files and functions, the relevant facts you found (with file:line), what must
+   NOT change, whether a rebuild is needed, the commit message and the Co-Authored-By line.
+   When it returns, review its work yourself — read `git diff` of its commit and the build
+   RESULT line — fix or re-delegate anything wrong, then write the closing message. If it
+   stopped on something unexpected, bring that question to the user. Small fixes (a couple
+   of edits in one file) you do yourself. Always tell the user which route you took.
 5. **Done** — the closing message (§8).
 
 A user's correction of something you SAID is not a request to change behaviour. A new
