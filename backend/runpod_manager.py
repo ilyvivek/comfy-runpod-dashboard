@@ -619,6 +619,10 @@ class RunPodManager:
         # pod IDs whose boot outcome has already been recorded so GpuStats / DC
         # stats / cooldowns record at most ONE sample per pod.
         self._boot_recorded_pod_ids: set[str] = set()
+        # PER-POD BOOT-FAILURE GUARD (2026-12-13): prevent two concurrent
+        # wait_until_comfy_ready watchers from double-counting the 180 s boot
+        # failure for the same pod in gpu_stats / gpu_cooldowns / dc_stats.
+        self._boot_failure_recorded_pod_ids: set[str] = set()
 
     # ------------------------------------------------------------------ GraphQL
 
@@ -1206,7 +1210,7 @@ class RunPodManager:
             'if [ "$FAST_BOOT" = "1" ] && [ -f "$FAST_BOOT_MARKER" ]; then',
             '  echo "[bootstrap] FAST BOOT: volume ready — skipping apt (no download tools needed)"',
             "else",
-            "  apt-get update -qq && apt-get install -y -qq aria2 git curl >/dev/null 2>&1 || true",
+            "  apt-get update -qq && apt-get install -y -qq aria2 git curl ca-certificates >/dev/null 2>&1 && update-ca-certificates >/dev/null 2>&1 || true",
             "fi",
             # TIMING DIAGNOSTIC (2026-09-23): the apt install runs BEFORE the
             # tarball, but no TIMING line covered it — a slow apt phase was
@@ -4409,6 +4413,7 @@ class RunPodManager:
                 # the DC with zero successes). The pod keeps booting; a genuinely
                 # dead fill still records never-ready below.
                 _fb_is_fill = bool(self._fast_boot_volume) and not self._fast_boot_filled
+                _emit_slow_boot = True
                 if _fb_is_fill:
                     # THROTTLED (fix 2026-11-29, user report "repeatedly firing the
                     # boot-failure notification"): this is an INFO line, not a
@@ -4419,23 +4424,30 @@ class RunPodManager:
                         logger.info("[PodManager] FAST BOOT FILL: still setting up at the %.0f s mark — EXPECTED for the fill pod; NOT counted as a boot failure (success records when ComfyUI is ready).", _elapsed)
                 else:
                     _failure_recorded = True
-                    logger.warning(
-                        "[PodManager] BOOT FAILURE recorded at the %.0f s mark (user threshold %.0f s) — ComfyUI was not ready in time. The failure counts for this GPU+cloud pair no matter what happens next (the pod keeps booting and may still generate).",
-                        _elapsed, _fail_threshold_s,
-                    )
-                    try:
-                        from backend.gpu_cooldowns import record_outcome
-                        from backend.gpu_stats import record_boot_failure
-                        record_outcome(self.state.gpu_id, self.state.cloud_type, ok=False,
-                                       reason=f"ComfyUI was not ready at the {_fail_threshold_s:.0f} s mark (still booting)")
-                        record_boot_failure(self.state.gpu_id, self.state.cloud_type, None)
-                        # FAST-BOOT (2026-11-29): over-threshold OR never-ready is the
-                        # SAME failure trial for the DC/GPU-universe (binary by
-                        # threshold — identical to gpu_stats semantics).
-                        self._record_dc_boot(None, False)
-                    except Exception as _cd_exc:
-                        logger.info("[PodManager] GPU cooldown threshold record failed (%s) — cooldowns only.", _cd_exc)
-                if on_progress:
+                    _fail_pod_id = self.state.pod_id or ""
+                    if _fail_pod_id and _fail_pod_id in self._boot_failure_recorded_pod_ids:
+                        _emit_slow_boot = False
+                        logger.info("[PodManager] Boot failure already recorded for pod %s — skipping duplicate boot failure record.", _fail_pod_id)
+                    else:
+                        if _fail_pod_id:
+                            self._boot_failure_recorded_pod_ids.add(_fail_pod_id)
+                        logger.warning(
+                            "[PodManager] BOOT FAILURE recorded at the %.0f s mark (user threshold %.0f s) — ComfyUI was not ready in time. The failure counts for this GPU+cloud pair no matter what happens next (the pod keeps booting and may still generate).",
+                            _elapsed, _fail_threshold_s,
+                        )
+                        try:
+                            from backend.gpu_cooldowns import record_outcome
+                            from backend.gpu_stats import record_boot_failure
+                            record_outcome(self.state.gpu_id, self.state.cloud_type, ok=False,
+                                           reason=f"ComfyUI was not ready at the {_fail_threshold_s:.0f} s mark (still booting)")
+                            record_boot_failure(self.state.gpu_id, self.state.cloud_type, None)
+                            # FAST-BOOT (2026-11-29): over-threshold OR never-ready is the
+                            # SAME failure trial for the DC/GPU-universe (binary by
+                            # threshold — identical to gpu_stats semantics).
+                            self._record_dc_boot(None, False)
+                        except Exception as _cd_exc:
+                            logger.info("[PodManager] GPU cooldown threshold record failed (%s) — cooldowns only.", _cd_exc)
+                if on_progress and _emit_slow_boot:
                     try:
                         await on_progress({
                             "type": "slow_boot",

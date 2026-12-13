@@ -336,6 +336,8 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # why each loser lost, so the in-app log can show the outcome.
         ("race results relay (2026-11-27)", "SELECTED — highest-scoring pod that accepted", "string"),
         ("per-pod boot-stats dedupe (2026-12-13)", "skipping duplicate boot record", "string"),
+        ("per-pod boot-failure dedupe (2026-12-13)", "skipping duplicate boot failure record", "string"),
+        ("pod ca-certificates refresh (2026-12-13)", "ca-certificates", "string"),
     ],
     "backend.image_builder": [
         ("GHCR image size query (2026-09-22)", "_ghcr_image_size_gb", "name"),
