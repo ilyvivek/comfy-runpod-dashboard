@@ -330,6 +330,11 @@ if (has('--clear')) {
   const ro = flag('--reworkof'); if (ro) entry.reworkOf = ro;
   const note = flag('--note'); if (note) entry.note = note;
   // Auto-detect the model from the config when not supplied.
+  if (!entry.model && !entry.modelId && process.env.CLAUDECODE) {
+    // Inside Claude Code the Kilo config names the WRONG model (DeepSeek), so never guess.
+    console.log('REFUSED: running inside Claude Code - pass --model "Claude <name>" --modelid <id> --provider anthropic explicitly (CLAUDE.md, cost ledger).');
+    process.exit(1);
+  }
   if (!entry.model && !entry.modelId) {
     const d = detectModel();
     if (d) { entry.model = d.model; entry.modelId = d.modelId; console.log('  (auto-detected the model from .kilo/kilo.jsonc: ' + d.model + ')'); }
