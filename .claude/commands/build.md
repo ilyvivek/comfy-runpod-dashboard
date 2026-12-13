@@ -18,7 +18,10 @@ Run this ONCE, after the LAST edit of the task. Never edit a bundled file while 
    `cmd /c scripts\build_exe.bat > build_report.log 2>&1` (clear/overwrite the log first so an
    old RESULT line cannot be read). Wait for the completion notification; do not poll or sleep.
 4. **Read the end of `build_report.log`.** Success = `[OK]` build lines and
-   `RESULT: ALL MARKERS IN BUNDLE`. The script then launches the app.
+   `RESULT: ALL MARKERS IN BUNDLE`. The script then launches the app **for the user — leave
+   it running. Never close or kill it** to commit, verify or clean up; committing does not
+   need the app closed. (Builds are fast now: the custom hook in `scripts/pyinstaller_hooks/`
+   bundles only the S3 part of botocore, and Windows Defender skips the build folders.)
 5. **If it failed:**
    - `N MARKER(S) MISSING` → usually a stale marker, not a stale build: grep the current
      source for each failing string, fix the marker, re-run

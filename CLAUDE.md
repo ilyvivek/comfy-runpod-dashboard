@@ -4,12 +4,15 @@ This is Claude Code's rulebook for this repository. It REPLACES `AGENTS.md` for 
 sessions (Claude Code does not load `AGENTS.md` when this file exists). `AGENTS.md` is
 the Kilo Code rulebook and stays exactly as it is.
 
-**KILO FILES ARE OFF-LIMITS:** never edit `AGENTS.md`, `LESSONS.md`, `reference/rules/`,
-`.kilo/`, `kilo.json`, or the Kilo cost/close-out scripts (`scripts/token-tracker.js`,
+**KILO FILES ARE OFF-LIMITS — ALWAYS, NO EXCEPTIONS (user mandate 2026-12-13):** Claude Code
+never edits, moves or deletes `AGENTS.md`, `LESSONS.md`, `reference/rules/`, `.kilo/`,
+`kilo.json`, or the Kilo cost/close-out scripts (`scripts/token-tracker.js`,
 `scripts/finish-retrospective.js`, `scripts/_verify_rules_size.js`,
-`scripts/model-probe.js`, `scripts/token-usage.jsonl`) unless the user explicitly asks.
-Kilo must keep working exactly as before. Claude's own files are this file, `.claude/rules/`,
-`.claude/commands/`, `.claude/hooks/`, and `.claude/settings.json`.
+`scripts/model-probe.js`, `scripts/token-usage.jsonl`). Kilo must keep working exactly as
+before. **Every change to how Claude works goes ONLY into Claude's own files:** this file,
+`.claude/rules/`, `.claude/commands/`, `.claude/agents/`, `.claude/hooks/`,
+`.claude/settings.json`. `.claude/settings.json` blocks edits to the Kilo files; never work
+around that block (no shell writes, scripts or helpers).
 
 ## 1. Who the user is
 
@@ -48,6 +51,21 @@ without a one-line explanation. Cite a file as a clickable link only when it hel
    of edits in one file) you do yourself. Always tell the user which route you took.
 5. **Done** — the closing message (§8).
 
+## 2a. Speed: background and parallel (user mandate 2026-12-13)
+
+- **Anything that may take more than a few seconds runs in the background**
+  (`run_in_background: true`): builds, the harness, long scripts, downloads, big searches.
+  Whenever a background option exists, use it. Wait for the completion notification — never
+  sleep or poll.
+- **While it runs, keep working** on whatever does not depend on it (reading, preparing the
+  next edits, writing the brief, checking other files).
+- **Batch independent actions into one step** — several reads, searches or checks at once;
+  independent edits to different files in one message. Hand independent workstreams to
+  helpers in parallel (for example: the implementer builds code while you edit rule files).
+- **Stay sequential only where order matters:** an edit that depends on what a read shows,
+  two edits to the same file, git commits (one at a time), and anything after the build
+  that needs its result.
+
 A user's correction of something you SAID is not a request to change behaviour. A new
 user-visible behaviour is only added after the user approved it in a plan.
 
@@ -64,7 +82,11 @@ user-visible behaviour is only added after the user approved it in a plan.
   is a data problem: repair it, warn loudly, never hide the model or refuse a launch.
 - **No spending, no tests on your own.** Never launch a pod, run the harness
   (`scripts/test/run.py`), `scripts/e2e_test.py` or anything that creates a RunPod pod
-  unless the user asks. Hand the user a test instead.
+  unless the user asks. **When the user asks to run the harness — in any wording, including
+  inside a plan approval — that IS the approval, paid cases included: run it right away
+  (`/harness` procedure), no extra question.**
+- **Leave the app alone.** The build script opens the app on purpose for the user — never
+  close or kill it to commit, verify or tidy up. Only the harness restarts it (by design).
 - **Never close or kill the running app while a pod is up** — its exit failsafe
   terminates the paid session. `scripts\build_exe.bat` kills the app, so check first.
 - **Secrets never get committed or logged.** Never commit `.env`; only `.env.example`. Pass
@@ -149,16 +171,23 @@ Short and plain:
   they should see. As many steps as the change really needs, no more. Do every step you
   can do yourself (closing processes, putting text on the clipboard, preparing files) —
   hand over only what needs a human (looking, judging, clicking in the app, logging in);
-- an offer to run the harness when a case covers the change (never run it unasked).
-No retrospective, no token ledger, no cost report, no opening confirmation sentence.
+- an offer to run the harness on this conversation's changes (never run it unasked; when
+  the user says yes, run it immediately per `/harness`).
+- **"How this chat went"** — when the task changed any file, a short self-review (5–8 plain
+  lines) made with the `/retro` procedure: run `node .claude/tools/retro_scorecard.js`, judge
+  the numbers, name real misses, and propose any rule tweak (applied only after the user's
+  yes, only to Claude's files). Skip it for chats that only answered questions.
+No token ledger, no cost report, no opening confirmation sentence.
 
 ## 9. Commands the user can type
 
 - `/mods` — work through `Mods_to_make.md`.
 - `/reports` — work through the Reports panel file `dist\Reports_to_make.md`.
 - `/build` — rebuild and verify the exe.
-- `/harness` — run the test harness (spends money for pod cases; asks first).
+- `/harness` — test exactly this conversation's changes with the harness (creates the
+  cases needed; runs at once, paid cases included).
 - `/newchat` — write the paste-ready paragraph for a fresh chat and stop work.
+- `/retro` — review how well this chat followed the speed and safety rules.
 
 If the user uses the matching words without the slash ("check the mods file", "check my
 reports"), follow the same command file.

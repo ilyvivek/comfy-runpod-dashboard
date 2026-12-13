@@ -6,7 +6,23 @@ paths:
 
 # The test harness (scripts/test/)
 
-The procedure for running it is `/harness`. Never run it unasked — pod cases spend money.
+The procedure for running it is `/harness`. Never run it unasked; when the user asks, that
+is the approval (paid cases included) — run at once.
+
+## What gets tested
+- Exactly the changes of the current conversation: every change has at least one check, and
+  no check covers anything unchanged. New cases are named
+  `batch<MMDD>_<letter>_<topic>_<offline|live|paid>.py`; shared helpers for a batch go in
+  `helpers/` (see `helpers/b1213.py` for the pattern: `blog`, `wait_log`, `raw_get`,
+  `post_json`, `stream_chat`, `app_base`, `noop`).
+- Cheapest proof first: offline checks (real backend modules, temp folders, read-only on
+  `dist\`) mark the module `needs_app = False` so the harness runs them first and does not
+  start the app for them; free live checks go through the real UI; ONE paid case covers
+  everything that needs a real pod.
+- The harness writes `last-run.txt` after every case, so a stopped run still leaves a
+  current report.
+- The ~24 general cases from Sept–Nov 2026 are not part of normal runs; many may no longer
+  match the app.
 
 ## How it is built
 - `harness.py` spawns the packaged exe (falls back to source), tails `dist\dashboard.log`

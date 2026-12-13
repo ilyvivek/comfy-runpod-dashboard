@@ -12,13 +12,16 @@ paths:
 
 # Pods, boot, downloads, stalls
 
-**STALL THRESHOLDS ARE FINAL AND USER-OWNED.** Never change, tune, add or remove: in
-`pod_status_helper.py` `SLOW_MBS`, `SLOW_FLAG_S`, `NO_PROGRESS_S`, `HARD_TIMEOUT_S`; in
-`runpod_manager.py` the `_assess_boot_progress` windows, the 5-minute zero-byte
-auto-terminate and the boot budget. No new "frozen pod" kill either. Stall problems get
-diagnostics (logging, `df -h`, dumps) and loud warnings only. The pod-side slow-download
-popup window is popup-only and per-model; the boot budget and zero-byte auto-terminate
-are separate and stay.
+**STALL AND BOOT TIMING VALUES ARE FINAL AND USER-OWNED.** Never change, tune, add or
+remove any of them, wherever they live. Today they are in `runpod_manager.py`:
+`_assess_boot_progress` (warn after >60 s of zero byte growth while a download is active,
+auto-terminate after 5 minutes of zero growth) and the boot budget; the race/capacity
+retry timings (`RACE_RETRY_S`, `RACE_REQUEST_TIMEOUT_S`, `CAPACITY_RETRY_S`,
+`CAPACITY_RETRY_PAUSE_S`) are timing values too — leave them alone. (The old pod-side
+slow-download window and its `SLOW_MBS`/`SLOW_FLAG_S`/`NO_PROGRESS_S`/`HARD_TIMEOUT_S`
+constants were removed by the user's 2026-11-27 report — do not re-add them.) No new
+"frozen pod" kill either. Stall problems get diagnostics (logging, `df -h`, dumps) and loud
+warnings only; any timing change is proposed to the user and only the user applies it.
 
 `pod_status_helper.py` is bundled into the exe and embedded in the pod bootstrap — any
 change to it needs a rebuild.

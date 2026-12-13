@@ -15,6 +15,16 @@ to it. The user is not a coder.
    (the `paths:` list at the top of each says which files it covers) and follow it.
 3. Read each function you change in full before editing; never edit from memory.
 
+## Work fast
+- Run anything that may take more than a few seconds (the build, the harness, long scripts)
+  with `run_in_background: true` and wait for the notification; never sleep or poll. Keep
+  doing independent work meanwhile.
+- Batch independent reads, searches and checks into one step, and independent edits to
+  different files into one message. Stay sequential only where order matters (dependent
+  edits, the same file twice, git commits).
+- The build opens the app for the user at the end — LEAVE IT RUNNING. Never close or kill
+  the app to commit, verify or tidy up.
+
 ## While working
 - Do EXACTLY the approved plan. Do not add features, refactor, rename or "tidy" anything
   that is not in it. Never remove existing behaviour unless the plan says to.
