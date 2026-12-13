@@ -26,8 +26,10 @@ when the user asks, that is the approval (paid cases included) — run at once.
 
 ## How it is built
 - `harness.py` spawns the packaged exe (falls back to source), tails `dist\dashboard.log`
-  with a `LogWatcher`, runs cases, and writes `scripts/test/results/last-run.txt` + `.json`.
-  If port 8777 is in use it kills the running app first (its exit failsafe terminates pods).
+  with a `LogWatcher`, waits for `"Connected to live progress stream."` (not `"Dashboard
+  ready."`, so startup skips the ~38 s cold gallery disk scan), runs cases, and writes
+  `scripts/test/results/last-run.txt` + `.json`. If port 8777 is in use it kills the running
+  app first (its exit failsafe terminates pods).
 - `helpers/app_driver.py` drives the real UI through WebView2's debug port
   (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9334 --remote-allow-origins=*`,
   `chromium.connect_over_cdp`), or a Chromium browser at `http://127.0.0.1:8777/`.

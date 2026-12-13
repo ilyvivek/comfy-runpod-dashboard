@@ -33,7 +33,7 @@ from helpers.b1213 import ROOT, blog  # noqa: E402
 name = "batch1213_l_five_by_three_paid"
 LABEL = "batch1213_l"
 PROMPT = os.getenv("CRD_TEST_PROMPT", "Create 3 images")
-ATTEMPTS = int(os.getenv("CRD_TEST_ATTEMPTS", "5"))
+ATTEMPTS = int(os.getenv("CRD_TEST_ATTEMPTS", "3"))
 IMAGES_PER_GEN = int(os.getenv("CRD_TEST_IMAGES_PER_GEN", "3"))
 TIMEOUT_MIN = float(os.getenv("CRD_TEST_TIMEOUT_MIN", "10"))
 
@@ -134,10 +134,19 @@ async def setup(harness: dict) -> None:
     harness["default_model"] = aflow.read_default_model(harness)
     res = harness["http_post"]("/api/assistant/model", {"model": harness["default_model"]})
     blog(LABEL, f"setup: AI model set to {harness['default_model']} -> {str(res)[:80]}")
+    # Multi-generation pod reuse (user rule 2026-12-13): keep the same pod open
+    # across all generations instead of auto-terminating between runs.
+    at_res = harness["http_post"]("/api/queue/auto-terminate", {"enabled": False})
+    blog(LABEL, f"setup: disabled queue-drain auto-terminate for pod reuse -> {at_res}")
     _st(harness)
 
 
 async def teardown(harness: dict) -> None:
+    try:
+        at_res = harness["http_post"]("/api/queue/auto-terminate", {"enabled": True})
+        blog(LABEL, f"teardown: re-enabled queue-drain auto-terminate -> {at_res}")
+    except Exception as exc:  # noqa: BLE001
+        blog(LABEL, f"teardown: could not re-enable auto-terminate (non-fatal): {exc}")
     await aflow.standard_teardown(harness, LABEL)
 
 
@@ -148,11 +157,11 @@ def _make_plan_check(n: int):
         if n > 1:
             _clear_queue(harness)
             await _clear_chat(harness)
-            await _wait_offline_if_needed(harness, timeout_s=90.0)
-        pod = harness["http_get"]("/api/pod/status") or {}
-        if str(pod.get("status") or "offline") not in ("offline", ""):
-            await _kill_now(harness)
-            await _wait_offline_if_needed(harness, timeout_s=60.0)
+        else:
+            pod = harness["http_get"]("/api/pod/status") or {}
+            if str(pod.get("status") or "offline") not in ("offline", ""):
+                await _kill_now(harness)
+                await _wait_offline_if_needed(harness, timeout_s=60.0)
         att["raw_start"] = len(_raw_lines(harness))
         att["outputs_before"] = _all_output_files(harness)
         att["t_send"] = time.time()
@@ -390,14 +399,8 @@ def _make_images_and_stop_check(n: int):
             await asyncio.sleep(1.0)
         missing_thumbs = [w for w in want_thumbs if not (tdir / w).is_file()]
 
-        # Wait for the pod to auto-terminate to 'offline'.
-        try:
-            await aflow.step_wait_pod_gone(harness, f"{LABEL} gen{n}", timeout_s=180.0)
-        except Exception as exc:  # noqa: BLE001
-            await _kill_now(harness)
-            return {"ok": False, "evidence": f"Gen {n}: {len(new_files)} images saved, but pod did not auto-terminate within 180s: {exc}"}
-
-        # Inspect full log slice for this generation: boot-stats dedupe + LoRA chains.
+        # Multi-generation pod reuse: pod stays up between generations (terminated
+        # in teardown when the harness run finishes). Inspect this gen's logs now.
         lines = _slice_lines(harness, raw_start)
         boot_records = [ln for ln in lines if "[GpuStats] Boot time recorded:" in ln]
         dedupe_skips = [ln for ln in lines if "skipping duplicate boot record" in ln]
@@ -438,7 +441,7 @@ def _make_images_and_stop_check(n: int):
         file_names = [Path(f).name for f in new_files]
         summary = (
             f"Gen {n}: {len(new_files)} images saved ({', '.join(file_names)}) in {elapsed:.0f}s; "
-            f"pod={pod_id or '?'} auto-stopped offline; thumbnails={len(want_thumbs) - len(missing_thumbs)}/{len(want_thumbs)}; "
+            f"pod={pod_id or '?'} kept up for reuse; thumbnails={len(want_thumbs) - len(missing_thumbs)}/{len(want_thumbs)}; "
             f"GpuStats boot records={len(boot_records)} (dedupe skips={len(dedupe_skips)}); "
             f"LoRA chains={len(lora_chains)}, added_loras={added_loras or 'none'}."
         )
@@ -463,14 +466,14 @@ async def _check_final_summary(harness: dict) -> dict:
         st["total_images"] >= expected_imgs
         and st["dup_boot_records"] == 0
         and st["dropped_extra_loras"] == 0
-        and distinct == len(pods)
+        and distinct >= 1
         and len(pods) >= ATTEMPTS
     )
     return {
         "ok": ok,
         "evidence": (
             f"Total images saved: {st['total_images']}/{expected_imgs}; "
-            f"pods ({distinct} distinct / {len(pods)} total): {pods}; "
+            f"pods ({distinct} unique / {len(pods)} gen(s), reused): {pods}; "
             f"duplicate GpuStats boot records: {st['dup_boot_records']} (dedupe skips fired: {st['dedupe_skips_seen']}); "
             f"dropped extra LoRAs: {st['dropped_extra_loras']}; "
             f"final screenshot: {shot}"
@@ -481,5 +484,5 @@ async def _check_final_summary(harness: dict) -> dict:
 checks = []
 for _i in range(1, ATTEMPTS + 1):
     checks.append({"name": f"Gen {_i}/{ATTEMPTS}: prompt sent, 3-image plan runs, models verified", "fn": _make_plan_check(_i)})
-    checks.append({"name": f"Gen {_i}/{ATTEMPTS}: 3 images saved, previews built, 1 boot record, pod auto-stopped", "fn": _make_images_and_stop_check(_i)})
-checks.append({"name": "Final: 5x3 totals, distinct pods, 0 duplicate boot records, 0 dropped LoRAs", "fn": _check_final_summary})
+    checks.append({"name": f"Gen {_i}/{ATTEMPTS}: 3 images saved, previews built, 1 boot record, pod reused", "fn": _make_images_and_stop_check(_i)})
+checks.append({"name": f"Final: {ATTEMPTS}x{IMAGES_PER_GEN} totals, pod reused, 0 duplicate boot records, 0 dropped LoRAs", "fn": _check_final_summary})

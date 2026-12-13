@@ -423,9 +423,11 @@ def spawn_app(env: dict | None = None) -> dict:
             + "\n".join(watcher.dump_last(20))
         )
 
-    # Wait for the frontend to finish loading (its own log line).
+    # Wait for the frontend window to load and connect its live stream (~8 s),
+    # instead of waiting ~40 s for "Dashboard ready." (which sits behind the
+    # cold-start gallery metadata scan of all saved outputs).
     try:
-        watcher.wait_for("Dashboard ready.", timeout_ms=45000)
+        watcher.wait_for("Connected to live progress stream.", timeout_ms=20000)
     except TimeoutError:
         # Not fatal — the UI may still be usable; the driver will confirm.
         pass
