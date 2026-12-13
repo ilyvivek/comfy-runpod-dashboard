@@ -62,9 +62,10 @@ back to the coordinator. The user is not a coder.
 3. Read each function you change in full before editing; never edit from memory.
 
 ## Work fast and cleanly
-- Batch independent `read_file` calls in one turn, and independent `edit_file`/`write_file`
-  calls to different files in one turn. Use `edit_file`'s `Edits` array for multiple edits
-  to the same file.
+- Batch independent `read_file` calls in one turn (including `GEMINI.md`, matching
+  `.agents/rules/` files, and target files in your very first turn), and independent
+  `edit_file`/`write_file` calls to different files in one turn. Use `edit_file`'s `Edits`
+  array for multiple edits to the same file.
 - For Windows PowerShell 5.1 commands: never use `&&`/`||` (use `;` and check
   `$LASTEXITCODE`). If a sandboxed command gets `Access is denied` on `F:\`, re-run it with
   `BypassSandbox: true` (same `toolSummary`) starting with

@@ -335,6 +335,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-11-27 (report "GPU race table"): the race relays WHICH pod won and
         # why each loser lost, so the in-app log can show the outcome.
         ("race results relay (2026-11-27)", "SELECTED — highest-scoring pod that accepted", "string"),
+        ("per-pod boot-stats dedupe (2026-12-13)", "skipping duplicate boot record", "string"),
     ],
     "backend.image_builder": [
         ("GHCR image size query (2026-09-22)", "_ghcr_image_size_gb", "name"),
@@ -2137,6 +2138,8 @@ def main() -> int:
         ('dist/tier0_rules.md', 'SELF-CHECK before you finish the block'),
         ('backend/tier0_rules.md', 'THE DEFAULT MODEL STACK IS THE NORMAL SET'),
         ('dist/tier0_rules.md', 'THE DEFAULT MODEL STACK IS THE NORMAL SET'),
+        ('backend/tier0_rules.md', 'silently drops every add_model extra you'),
+        ('dist/tier0_rules.md', 'silently drops every add_model extra you'),
         ('backend/tier0_rules.md', 'WHERE KNOWLEDGE IS RECORDED (user decision'),
         ('dist/tier0_rules.md', 'WHERE KNOWLEDGE IS RECORDED (user decision'),
         ('backend/tier0_rules.md', 'PLAN SHAPE (HARD RULE'),

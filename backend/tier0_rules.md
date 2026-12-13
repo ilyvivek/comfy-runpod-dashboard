@@ -393,10 +393,15 @@ AGENT PLAN EXECUTION (how the app runs your plan):
   the complete standing set (base + text encoder + VAE + the standing LoRAs with strengths) and puts
   the RESOLVED list on every job. Add ONLY what differs with add_model (a character/body-type LoRA,
   a style, an extra); use remove_models ONLY when the scene genuinely skips a default (for example
-  the chest is hidden) or a body type must not carry it. The enqueue_generation action may carry
-  "use_default_models": true plus "add_models"/"remove_models" (place it at the action's TOP LEVEL, a
-  sibling of "params"), or the sentinel "models": "__DEFAULT__". A bare enqueue_generation after a
-  use_default_models step also works — the app copies the queued set onto the job.
+  the chest is hidden) or a body type must not carry it. When your plan already ran
+  use_default_models and any add_model steps to queue the exact model set for this job, OMIT
+  use_default_models and models from enqueue_generation — the app copies the full queued set
+  (including every added model) onto the job. Writing "use_default_models": true or
+  "models": "__DEFAULT__" on enqueue_generation WITHOUT listing your extras in "add_models"
+  resets that job back to the plain default stack and silently drops every add_model extra you
+  queued. Put "use_default_models": true (at the action's TOP LEVEL, a sibling of "params") on
+  enqueue_generation ONLY when you want the plain default stack OR when you also list every
+  per-job addition in "add_models" and every removal in "remove_models".
   Use a FULL explicit "models" list ONLY for a video, a base-model change, or an experiment — and
   that list must be complete (diffusion model/checkpoint + text encoder + vae + every lora). A job
   with no models list, no sentinel and no recipe_id is REFUSED. Omitting the text_encoder or vae from
