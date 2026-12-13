@@ -936,6 +936,141 @@ async def _preverify_model_urls(actions: list[dict[str, Any]]) -> None:
     )
 
 
+# ------------------------------------------------------------------ AI-controlled early pod start
+# (user request 2026-12-13). For a normal image request with no pod running, the AI
+# asks the app (the start_pod fetcher) to start the GPU race in its FIRST reply, so
+# the ~70 s boot overlaps the AI's design rounds. The app NEVER starts a pod on its
+# own. If the AI's turn then ends without a generation plan, the early pod is
+# terminated again (see early_pod_turn_end).
+
+_EARLY_POD: dict[str, Any] = {"active": False, "started_ts": 0.0, "pod_id": "", "run_id": ""}
+
+
+def set_launch_prefs(user_gpu_id: str, use_baked_image: bool, strict_gpu: bool) -> None:
+    """Store the user's GPU dropdown / pre-built-image / strict-GPU choices.
+
+    Normally these arrive with an agent run; an early pod start happens BEFORE any
+    run, so the chat request carries them too. The AI can never change them."""
+    global _server_user_gpu_id, _server_use_baked_image, _server_strict_gpu
+    _server_user_gpu_id = str(user_gpu_id or "").strip()
+    _server_use_baked_image = bool(use_baked_image)
+    _server_strict_gpu = bool(strict_gpu)
+    logger.info(
+        "[AgentLoop] Launch preferences received with the chat turn: GPU=%s, pre-built image %s, strict GPU %s.",
+        _server_user_gpu_id or "(auto — app picks)", "ON" if _server_use_baked_image else "OFF", "ON" if _server_strict_gpu else "OFF",
+    )
+
+
+def _pod_is_active() -> bool:
+    """True when a pod is being created, starting or running (never launch a second)."""
+    from backend.runpod_manager import runpod_manager
+    st = runpod_manager.state
+    if getattr(runpod_manager, "_creating", False):
+        return True
+    return bool(st.pod_id) and st.status not in ("offline", "error", "terminating")
+
+
+def _early_pod_claimed_by_run(run_id: str) -> None:
+    """A plan run reached its launch_pod step: the early pod now belongs to that run."""
+    if _EARLY_POD.get("active"):
+        logger.info("[AgentLoop] The early-started pod is now used by plan run %s — it will not be stopped by the turn-end rule.", run_id)
+        _EARLY_POD["active"] = False
+        _EARLY_POD["run_id"] = run_id
+
+
+async def start_pod_early() -> str:
+    """Start the GPU race with the user's DEFAULT MODEL STACK (the start_pod fetcher).
+
+    Returns a plain-English result for the AI: started / already running or
+    starting (no action) / refused and why. Uses the same launch path as the
+    agent's launch_pod step."""
+    from backend.runpod_manager import runpod_manager
+    if _pod_is_active():
+        st = runpod_manager.state
+        logger.info("[AgentLoop] start_pod requested but a pod is already %s — nothing to do.", st.status)
+        return (f"NO ACTION: a pod is already {st.status}"
+                + (f" ({st.gpu_label})" if st.gpu_label else "")
+                + ". Do not start another; your plan's normal steps will reuse it.")
+    try:
+        from backend.default_models import resolve as _resolve_defaults
+        models, _notes = _resolve_defaults(add_models=[], remove_models=[], strengths={})
+    except Exception as exc:
+        logger.warning("[AgentLoop] start_pod REFUSED: the default model stack could not be resolved: %s", exc)
+        return f"REFUSED: the default model stack could not be resolved ({exc}). No pod was started."
+    if not models:
+        logger.warning("[AgentLoop] start_pod REFUSED: the default model stack is empty.")
+        return "REFUSED: the default model stack is empty, so there is nothing to boot with. No pod was started."
+    runpod_manager.state.queued_models = [dict(m) for m in models]
+    logger.info("[AgentLoop] start_pod: AI-requested early pod start with the default stack (%d model(s)): %s",
+                len(models), ", ".join(str(m.get("filename") or "") for m in models))
+    turn_ts = time.time()
+    _EARLY_POD["launching"] = True
+    try:
+        await _execute_backend_action({"type": "launch_pod"})
+    except Exception as exc:
+        logger.warning("[AgentLoop] start_pod: the early launch FAILED: %s", exc)
+        return f"REFUSED: the pod could not be started ({exc}). No pod is running."
+    finally:
+        _EARLY_POD["launching"] = False
+    _EARLY_POD.update({"active": True, "started_ts": turn_ts, "pod_id": str(runpod_manager.state.pod_id or ""), "run_id": ""})
+    # Track boot readiness like the manual Launch button does (boot lights, ready toast).
+    try:
+        import backend.main as _main
+        est_seconds = 360
+        for m in models:
+            t = str(m.get("type") or "").lower()
+            est_gb = 7.0 if t == "checkpoints" else 0.6 if t == "loras" else 0.5
+            est_seconds += int(est_gb * 150)
+        est_seconds = max(est_seconds, 900)
+
+        async def _wait_ready() -> None:
+            ready = await runpod_manager.wait_until_comfy_ready(
+                timeout=float(est_seconds), on_boot=_main._relay_boot_stage, on_progress=_main._relay_boot_progress)
+            await _main._relay_pod_ready(ready)
+
+        if _main._readiness_task and not _main._readiness_task.done():
+            _main._readiness_task.cancel()
+        _main._readiness_task = asyncio.create_task(_wait_ready())
+    except Exception as exc:
+        logger.warning("[AgentLoop] start_pod: could not start the readiness waiter (the plan's generate step still waits for ComfyUI): %s", exc)
+    st = runpod_manager.state
+    return (f"STARTED: the GPU race was started with the default model stack ({len(models)} model(s)); "
+            f"GPU {st.gpu_label or 'being chosen'}. It boots while you design. Do not call start_pod again.")
+
+
+async def early_pod_turn_end(turn_started_ts: float, plan: Any, reason: str) -> None:
+    """Called when an AI turn ends. Stops an early-started pod that no plan uses.
+
+    A plan that contains a generation step keeps the pod (the plan's launch_pod
+    step reuses it). Anything else — no plan, a plan without generation, a stream
+    error, a user cancel, an exception — terminates it immediately through the
+    deliberate-stop path (the terminate timestamp is recorded, so no self-correct
+    fires)."""
+    if not _EARLY_POD.get("active") or float(_EARLY_POD.get("started_ts") or 0.0) < turn_started_ts:
+        return
+    steps = plan if isinstance(plan, list) else []
+    has_generation = any(
+        str(((st or {}).get("action") or {}).get("type") or "") in ("enqueue_generation", "generate", "generate_training_set")
+        for st in steps if isinstance(st, dict)
+    )
+    if has_generation:
+        logger.info("[AgentLoop] The AI's turn ended with a generation plan (%d step(s)) — the early-started pod is kept for it.", len(steps))
+        return
+    _EARLY_POD["active"] = False
+    from backend.runpod_manager import runpod_manager
+    logger.warning("[PodManager] Terminating the early-started pod: the AI's turn ended without a generation plan (%s).", reason)
+    try:
+        await runpod_manager.terminate_pod(reason="early-started pod: the AI's turn ended without a generation plan")
+        try:
+            import backend.main as _main
+            if _main._readiness_task and not _main._readiness_task.done():
+                _main._readiness_task.cancel()
+        except Exception:
+            pass
+    except Exception as exc:
+        logger.error("[PodManager] Could not terminate the early-started pod (%s): %s — terminate it from the Pod panel.", reason, exc)
+
+
 async def _execute_backend_action(action: dict[str, Any]) -> str:
     """Execute ONE action server-side using the same code paths the endpoints
     use. Returns a human-readable result string. Raises on failure so the loop
@@ -968,6 +1103,30 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
     from backend.generation_queue import generation_queue
 
     if action_type == "launch_pod":
+        # REUSE A POD THAT IS ALREADY STARTING OR RUNNING (user request 2026-12-13):
+        # when the AI asked the app to start the pod early (start_pod fetcher), or
+        # any pod is already up, the plan's launch_pod step must NOT race a second
+        # pod (double cost). Say so, send any extra queued models to that pod through
+        # the live-download path, and continue the plan on the existing pod.
+        if _pod_is_active():
+            _st = runpod_manager.state
+            logger.info(
+                "[AgentLoop] launch_pod: a pod is already %s (pod=%s, GPU=%s) — REUSING it, no second launch. Plan models beyond the boot set go through the live-download path.",
+                _st.status, _st.pod_id or "(still being created)", _st.gpu_label or "(GPU not chosen yet)",
+            )
+            try:
+                _boot_names = {str(m.get("filename") or "").strip().lower() for m in (_st.boot_models or [])}
+                _extra = [dict(m) for m in (_st.queued_models or [])
+                          if isinstance(m, dict) and str(m.get("filename") or "").strip().lower() not in _boot_names]
+                if _extra and _st.pod_id and _st.status in ("running", "starting", "creating"):
+                    _dl = await runpod_manager.download_models_live(_extra)
+                    logger.info(
+                        "[AgentLoop] launch_pod (reuse): %d queued model(s) not in the boot set sent to the pod's live-download path (started: %s).",
+                        len(_extra), ", ".join(_dl.get("started") or []) or "none",
+                    )
+            except Exception as _reuse_exc:
+                logger.warning("[AgentLoop] launch_pod (reuse): could not start live downloads for the extra models (non-fatal, they surface at generate): %s", _reuse_exc)
+            return f"A pod is already {runpod_manager.state.status} ({runpod_manager.state.gpu_label or 'GPU being chosen'}) — reusing it instead of launching a second one."
         models = [dict(m) for m in (runpod_manager.state.queued_models or [])]
         # If the queue is empty but a recipe is selected, queue the recipe's
         # graph-referenced models so the launch is never blocked (seen live
@@ -1246,7 +1405,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # now announces itself and shares the SAME module-level relays, so both
         # paths drive the identical dashboard UI.
         from backend.main import _relay_boot_stage, _relay_live_download, _relay_pod_launch_started
-        await _relay_pod_launch_started("ai-agent")
+        await _relay_pod_launch_started("ai-early" if _EARLY_POD.get("launching") else "ai-agent")
         logger.info("[AgentLoop] launch_pod: shared UI relays wired (boot lights + live downloads now track agent launches too).")
         # FACE SWAP (Stage 2, 2026-10-02): when this run (or a pending queue
         # job) carries a face reference, the pod needs the ReActor node pack +
@@ -2751,7 +2910,13 @@ async def _execute_step(session: AgentSession, step: dict[str, Any]) -> str:
         # up; terminate_pod is idempotent, so a launch that failed before
         # creating anything is a harmless no-op.
         if action_type == "launch_pod":
-            session.launched_pod = True
+            # A pod the USER started (not AI-started) that this step merely reuses
+            # is never auto-stopped by the run; a pod this run (or the early start)
+            # launched is.
+            from backend.runpod_manager import runpod_manager as _rm
+            if not (_pod_is_active() and not getattr(_rm.state, "ai_started", False)):
+                session.launched_pod = True
+            _early_pod_claimed_by_run(session.run_id)
         # RUN ATTRIBUTION (generation queue, 2026-09-21): remember which run is
         # executing so enqueue_generation can tag its jobs with the run_id (the
         # model's action payload never carries it).

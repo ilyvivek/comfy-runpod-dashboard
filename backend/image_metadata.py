@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import struct
+import threading
 import zlib
 from datetime import datetime
 from pathlib import Path
@@ -26,42 +27,50 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
 def _read_png_text_chunks(path: Path) -> dict[str, str]:
-    """Extract all tEXt/iTXt chunks from a PNG file. Returns {} for non-PNGs."""
+    """Extract all tEXt/iTXt chunks from a PNG file. Returns {} for non-PNGs.
+
+    Walks the file chunk by chunk: reads only each 8-byte chunk header, reads the
+    body only for text chunks, and seeks past everything else (the big image data
+    chunks) so a 2.5 MB picture costs a few KB of disk reading.
+    """
     chunks: dict[str, str] = {}
     try:
-        data = path.read_bytes()
+        with open(path, "rb") as fh:
+            if fh.read(8) != PNG_SIGNATURE:
+                return chunks  # not a PNG (e.g. .webp) — no embedded ComfyUI metadata
+            while True:
+                header = fh.read(8)
+                if len(header) < 8:
+                    break
+                length = struct.unpack(">I", header[:4])[0]
+                ctype = header[4:8]
+                if ctype in (b"tEXt", b"iTXt"):
+                    body = fh.read(length)
+                    if len(body) < length:
+                        break  # truncated file
+                    fh.seek(4, 1)  # skip the CRC
+                    if ctype == b"tEXt":
+                        key, _, value = body.partition(b"\x00")
+                        chunks[key.decode("latin-1", "replace")] = value.decode("latin-1", "replace")
+                    else:
+                        key, _, rest = body.partition(b"\x00")
+                        # iTXt layout: compression-flag byte, compression-method byte,
+                        # language tag \0, translated keyword \0, then the text.
+                        if len(rest) >= 3:
+                            compressed = rest[0] == 1
+                            payload = rest[2:].split(b"\x00", 2)[-1]
+                            try:
+                                if compressed:
+                                    payload = zlib.decompress(payload)
+                                chunks[key.decode("latin-1", "replace")] = payload.decode("utf-8", "replace")
+                            except Exception:
+                                pass
+                else:
+                    fh.seek(length + 4, 1)  # skip body + CRC without reading it
+                if ctype == b"IEND":
+                    break
     except OSError as exc:
         logger.warning("[ImageMeta] Could not read %s: %s.", path, exc)
-        return chunks
-    if data[:8] != PNG_SIGNATURE:
-        return chunks  # not a PNG (e.g. .webp) — no embedded ComfyUI metadata
-    pos = 8
-    while pos + 12 <= len(data):
-        try:
-            length = struct.unpack(">I", data[pos:pos + 4])[0]
-            ctype = data[pos + 4:pos + 8]
-            body = data[pos + 8:pos + 8 + length]
-        except struct.error:
-            break
-        if ctype == b"tEXt":
-            key, _, value = body.partition(b"\x00")
-            chunks[key.decode("latin-1", "replace")] = value.decode("latin-1", "replace")
-        elif ctype == b"iTXt":
-            key, _, rest = body.partition(b"\x00")
-            # iTXt layout: compression-flag byte, compression-method byte,
-            # language tag \0, translated keyword \0, then the text.
-            if len(rest) >= 3:
-                compressed = rest[0] == 1
-                payload = rest[2:].split(b"\x00", 2)[-1]
-                try:
-                    if compressed:
-                        payload = zlib.decompress(payload)
-                    chunks[key.decode("latin-1", "replace")] = payload.decode("utf-8", "replace")
-                except Exception:
-                    pass
-        pos += 12 + length
-        if ctype == b"IEND":
-            break
     return chunks
 
 
@@ -521,6 +530,150 @@ def recipe_for_path(path: Path) -> dict[str, Any] | None:
     return summary
 
 
+# --------------------------------------------------------------------------
+# PER-FILE METADATA CACHE (user request 2026-12-13, faster gallery/viewer).
+# Reading a PNG's text chunks costs a disk read, and the gallery used to do it
+# for every picture on every refresh. The parsed result for each file is now
+# kept in memory, keyed by its path and validated against the file's
+# modified-time and size, so a picture is read again only when it changed.
+# Nothing is written to disk.
+# --------------------------------------------------------------------------
+_CACHE_LOCK = threading.Lock()
+_FILE_CACHE: dict[str, tuple[int, int, dict[str, Any]]] = {}
+_CACHE_COUNTS = {"hits": 0, "misses": 0}
+_CACHE_MAX_ENTRIES = 6000
+
+
+def _parse_png(path: Path) -> dict[str, Any]:
+    """Read one PNG once and derive everything the gallery and details pane need."""
+    chunks = _read_png_text_chunks(path)
+    info = extract_generation_info(path, chunks)
+    summary = summarize_graph(info["graph"]) if info else {}
+    graph = info["graph"] if info else None
+    intent = read_intent_metadata(path, chunks)
+    if intent:
+        summary["intent"] = intent
+    experiment = read_experiment_metadata(path, chunks)
+    if experiment:
+        experiment = dict(experiment)
+        experiment.pop("blinded", None)
+        summary["experiment"] = experiment
+    gallery: dict[str, Any] = {}
+    fb = _feedback_from_chunks(chunks)
+    if fb:
+        gallery["feedback"] = fb
+    title = chunks.get("post_title")
+    if title and str(title).strip():
+        gallery["post_title"] = str(title).strip()
+    tset = chunks.get("training_set")
+    if tset and str(tset).strip():
+        gallery["training_set"] = str(tset).strip()
+    return {"summary": summary, "graph": graph, "gallery": gallery}
+
+
+def cached_png_info(path: Path) -> dict[str, Any]:
+    """The parsed metadata of one PNG, from memory when the file is unchanged.
+
+    Returns {"summary", "graph", "gallery"}. The returned dict is SHARED —
+    callers must copy anything they mutate.
+    """
+    p = Path(path)
+    key = str(p)
+    try:
+        st = p.stat()
+        stamp = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return {"summary": {}, "graph": None, "gallery": {}}
+    with _CACHE_LOCK:
+        hit = _FILE_CACHE.get(key)
+        if hit and (hit[0], hit[1]) == stamp:
+            _CACHE_COUNTS["hits"] += 1
+            return hit[2]
+    parsed = _parse_png(p)
+    with _CACHE_LOCK:
+        _CACHE_COUNTS["misses"] += 1
+        if len(_FILE_CACHE) >= _CACHE_MAX_ENTRIES:
+            for old in list(_FILE_CACHE)[: _CACHE_MAX_ENTRIES // 2]:
+                _FILE_CACHE.pop(old, None)
+        _FILE_CACHE[key] = (stamp[0], stamp[1], parsed)
+    return parsed
+
+
+def warm_cache(path: Path) -> None:
+    """Parse a freshly saved picture now so its first gallery/viewer use is instant."""
+    p = Path(path)
+    if p.suffix.lower() == ".png":
+        cached_png_info(p)
+
+
+def forget_cached(path: Path) -> None:
+    """Drop one file from the cache (used when a picture is deleted)."""
+    with _CACHE_LOCK:
+        _FILE_CACHE.pop(str(Path(path)), None)
+
+
+def take_cache_counts() -> tuple[int, int]:
+    """Return (hits, misses) since the last call and reset them (for per-scan logging)."""
+    with _CACHE_LOCK:
+        h, m = _CACHE_COUNTS["hits"], _CACHE_COUNTS["misses"]
+        _CACHE_COUNTS["hits"] = 0
+        _CACHE_COUNTS["misses"] = 0
+    return h, m
+
+
+def _video_experiment_map() -> dict[str, dict[str, Any]]:
+    """filename -> experiment link, from the experiment history (videos carry no PNG chunk)."""
+    out: dict[str, dict[str, Any]] = {}
+    try:
+        from backend import experiments as _experiments
+        for _g in _experiments.load_history().get("groups") or []:
+            if not isinstance(_g, dict):
+                continue
+            for _img in _g.get("images") or []:
+                _fn = str(_img.get("filename") or "") if isinstance(_img, dict) else ""
+                if _fn:
+                    out[_fn] = {
+                        "group": str(_g.get("group_id") or ""),
+                        "role": str(_img.get("role") or ""),
+                        "variable": str(_g.get("variable") or ""),
+                        "image_id": str(_img.get("image_id") or ""),
+                        "run_id": str(_img.get("run_id") or ""),
+                    }
+    except Exception as exc:
+        logger.warning("[ImageMeta] Could not load the experiment history for video links: %s", exc)
+    return out
+
+
+def details_row(f: Path, include_graph: bool = True, exp_map: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+    """One details row for one saved output (same shape recent_generations returns)."""
+    f = Path(f)
+    if f.suffix.lower() == ".png":
+        info = cached_png_info(f)
+        summary = dict(info["summary"])
+        graph = info["graph"]
+    else:
+        side = read_output_recipe_sidecar(f)
+        summary = dict(side.get("summary") or {}) if side else {}
+        graph = (side or {}).get("graph") if side else None
+        if exp_map is None:
+            exp_map = _video_experiment_map()
+        experiment = exp_map.get(f.name)
+        if experiment:
+            experiment = dict(experiment)
+            experiment.pop("blinded", None)
+            summary["experiment"] = experiment
+    entry: dict[str, Any] = {
+        "name": f.name,
+        "date": f.parent.name,
+        "generated_at": datetime.fromtimestamp(f.stat().st_mtime).strftime("%Y-%m-%d %H:%M:%S"),
+        "url": f"/outputs/{f.parent.name}/{f.name}",
+        "summary": summary,
+    }
+    if include_graph and graph:
+        entry["graph"] = graph
+    return entry
+
+
 def recent_generations(limit: int = 5, include_graph: bool = False) -> list[dict[str, Any]]:
     """Summarize the most recent saved generations (newest first).
 
@@ -545,72 +698,11 @@ def recent_generations(limit: int = 5, include_graph: bool = False) -> list[dict
         logger.warning("[ImageMeta] Could not scan the outputs folder: %s.", exc)
         return results
 
-    # VIDEO EXPERIMENT LINK (user mandate 2026-11-28): a PNG carries its
-    # experiment link (group / role / variable / image ID) in a tEXt chunk, but
-    # an MP4 cannot. The link is recorded in the experiment history instead, so
-    # build a filename -> link map ONCE and attach it to every non-PNG output —
-    # the viewer's Rate pane then shows the role and short ID for a video
-    # exactly like an image.
-    _exp_by_name: dict[str, dict[str, Any]] = {}
-    try:
-        from backend import experiments as _experiments
-        for _g in _experiments.load_history().get("groups") or []:
-            if not isinstance(_g, dict):
-                continue
-            for _img in _g.get("images") or []:
-                _fn = str(_img.get("filename") or "") if isinstance(_img, dict) else ""
-                if _fn:
-                    _exp_by_name[_fn] = {
-                        "group": str(_g.get("group_id") or ""),
-                        "role": str(_img.get("role") or ""),
-                        "variable": str(_g.get("variable") or ""),
-                        "image_id": str(_img.get("image_id") or ""),
-                        "run_id": str(_img.get("run_id") or ""),
-                    }
-    except Exception as exc:
-        logger.warning("[ImageMeta] Could not load the experiment history for video links: %s", exc)
-
+    # Videos carry no PNG chunk, so their experiment link comes from the
+    # experiment history map, built ONCE per call.
+    _exp_by_name = _video_experiment_map()
     for f in output_files[:limit]:
-        # ONE FILE READ PER IMAGE (fix 2026-11-25): the recipe, the intent and
-        # the experiment link all live in the same PNG, so read its text chunks
-        # once and reuse them instead of reading the 2-3 MB file three times.
-        is_png = f.suffix.lower() == ".png"
-        chunks = _read_png_text_chunks(f) if is_png else {}
-        info = extract_generation_info(f, chunks) if is_png else None
-        side = read_output_recipe_sidecar(f) if not is_png else None
-        summary = summarize_graph(info["graph"]) if info else (dict(side.get("summary") or {}) if side else {})
-        graph = (info or {}).get("graph") if info else (side or {}).get("graph")
-        # EXPERIMENT INTENT (user mandate 2026-09-20): read the intent chunk
-        # the generate endpoint wrote into the image, so the viewer's Details
-        # + Rate panes can show what THIS test was for.
-        intent = read_intent_metadata(f, chunks)
-        if intent:
-            summary["intent"] = intent
-        # EXPERIMENT COMPARISON LINK (user request 2026-09-24): read the
-        # 'experiment' chunk (group / role / variable / image_id) so the
-        # viewer can offer the Experiment view and show the image's short ID.
-        # BLINDING REMOVED (user decision 2026-09-25): a blinded field in an
-        # old chunk is dropped here so it can never resurface.
-        # A PNG carries its link in a tEXt chunk; a video (non-PNG) has no chunk,
-        # so its link comes from the experiment history map built above.
-        experiment = read_experiment_metadata(f, chunks) if is_png else _exp_by_name.get(f.name)
-        if experiment:
-            experiment = dict(experiment)
-            experiment.pop("blinded", None)
-            summary["experiment"] = experiment
-        entry: dict[str, Any] = {
-            "name": f.name,
-            "date": f.parent.name,
-            # GENERATION DATE/TIME (fix 2026-09-20, user request): the viewer
-            # details pane must show when the image was generated, not just the
-            # date folder. The file's mtime is the closest record we have.
-            "generated_at": datetime.fromtimestamp(f.stat().st_mtime).strftime("%Y-%m-%d %H:%M:%S"),
-            "url": f"/outputs/{f.parent.name}/{f.name}",
-            "summary": summary,
-        }
-        if include_graph and graph:
-            entry["graph"] = graph
-        results.append(entry)
+        results.append(details_row(f, include_graph, _exp_by_name))
     if results:
         logger.info("[ImageMeta] Summarized %d recent generation(s); newest is %s.", len(results), results[0]["name"])
     return results

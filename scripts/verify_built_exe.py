@@ -416,6 +416,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("raw-UNET source reclassification (2026-09-26)", "classifying it as diffusion_models", "string"),
     ],
     "backend.agent_loop": [
+        # 2026-12-13 (AI-controlled early pod start): start_pod fetcher backend, the
+        # reuse of an already-starting pod, and the turn-end stop rule.
+        ("early pod start (2026-12-13)", "start_pod_early", "name"),
+        ("early pod turn-end stop rule (2026-12-13)", "early_pod_turn_end", "name"),
+        ("launch_pod reuses a running pod (2026-12-13)", "REUSING it, no second launch", "string"),
         # 2026-11-30 (user decision): the default model stack is SET BY THE AGENT;
         # the app only stores and resolves it (no user editor).
         ("default stack agent save (2026-11-30)", "default model stack was saved by the agent", "string"),
@@ -518,6 +523,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("stall history success resets chain (2026-09-26)", "consecutive-stall chain is reset", "string"),
     ],
     "backend.main": [
+        # 2026-12-13 (faster gallery/viewer): one-picture details, output index, warm cache, thumbnail cleanup.
+        ("one-picture details endpoint (2026-12-13)", "outputs_details", "name"),
+        ("new-output cache warm-up (2026-12-13)", "_start_warm_new_outputs", "name"),
+        ("orphan thumbnail cleanup (2026-12-13)", "_cleanup_orphan_thumbnails", "name"),
+        ("early pod retry endpoint (2026-12-13)", "pod_early_start", "name"),
         # 2026-11-27 (graph pre-flight, Layer 2): a graph using a node class the
         # pod lacks is refused with the missing node + its pack named.
         ("graph pre-flight node classes (2026-11-27)", "GRAPH PRE-FLIGHT: the pod's ComfyUI has NO node class", "string"),
@@ -651,11 +661,14 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("character name resolution in chat (2026-09-27)", "_with_character_refs", "name"),
     ],
     "backend.assistant": [
+        # 2026-12-13: cache-stable stepped history window + the system_rules edit target.
+        ("stepped history window (2026-12-13)", "_stepped_history_window", "name"),
+        ("system rules edit (2026-12-13)", "apply_system_rules_edit", "name"),
+        ("early pod turn-end hook (2026-12-13)", "_early_pod_turn_end_safe", "name"),
         # 2026-11-29 (puppy-pose verdict edit rejected 9x): the LIVE Tier-0 prompt
         # now states the edit `target` is exactly one plain token — the section
         # name never goes inside `target` (a colon-appended target is skipped as
         # "unknown target" and silently drops the whole edit).
-        ("edit target plain-token rule (2026-11-29, six tokens 2026-12-01)", "THE `target` VALUE IS EXACTLY ONE OF THE SIX PLAIN TOKENS", "string"),
         # 2026-11-27 (graph-as-data, Layer 1): the inline graph field + the new
         # video fetchers are documented in the live Tier-0 prompt.
         ("inline graph field doc (2026-11-27)", "INLINE GRAPH FIELD (2026-11-27)", "string"),
@@ -665,7 +678,6 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-11-28: the Tier-0 RECORD-AND-RETIRE rule now also requires fetching the
         # open-question queue FRESH in the same reply before composing an edit (a stale
         # copy from an earlier turn failed live with "that open question was not found").
-        ("fetch the queue fresh before editing (2026-11-28)", "FETCH THE QUEUE FRESH BEFORE YOU EDIT IT", "string"),
         # 2026-11-25 (report "Not using selected endpoint"): the model+endpoint
         # selection is now persisted to the ONE data store and restored at
         # startup, so the first message no longer races the frontend's restore.
@@ -682,12 +694,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("tier0 video pack requirement (2026-11-23)", "VIDEO PACK REQUIREMENT (HARD RULE):", "string"),
         # 2026-11-24 (opening-image rule): the LIVE Tier 0 tail now requires the
         # opening image step first and fails the video when no opening image exists.
-        ("video opening-image rule in live Tier 0 (2026-11-24)", "If the opening image fails, the video is NOT generated.", "string"),
         # 2026-10-02 ("images with other people"): the LIVE Tier 0 now teaches the
         # four ways a picture can be used plus the multi-person rule. These are
         # markers for the Tier 0 text specifically (NOT the dead legacy strings).
-        ("reference-picture rules (2026-10-02)", "THE PASS-OR-FAIL TEST FOR ANY PICTURE OF PEOPLE", "string"),
-        ("multi-person rule (2026-10-02)", "AN ATTACHED PICTURE PLACES THE FACE, NOT THE BODY", "string"),
         ("people-list action field (2026-10-02)", "face_identities", "string"),
         # 2026-11-24: the guideline write-time validator logs a CONFUSION when an
         # approved guideline edit writes an untagged taste line, a run-on line, or
@@ -701,7 +710,6 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("thinking history clear (2026-10-02)", "clear_thinking_history", "name"),
         # 2026-10-02 (Mods_to_make.md lines 3/5): app/pod state must be the FINAL
         # fetch; re-fetch it if anything follows.
-        ("app-state attached at turn start (2026-10-02, reworded 2026-11-30)", "Do NOT fetch pod_state or", "string"),
         # 2026-10-02 (Stage 5 gap fix): the create_character / create_body_type
         # action shapes now list the reference-image fields.
         ("create_character face_reference shape (2026-10-02)", "optional stored reference picture filename whose face is swapped onto every image", "string"),
@@ -715,26 +723,20 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # detailed edit rules previously lived ONLY in the dead legacy
         # ACTION_INSTRUCTIONS string — the LIVE Tier 0 now carries the MEMORY
         # EDITS block (structured append + re-fetch-on-rejection).
-        ("memory edits block in LIVE tier0 (2026-09-30)", "MEMORY EDITS (the `edit` action — HARD RULES, session 223 2026-09-30)", "string"),
-        ("structured append rule in LIVE tier0 (2026-09-30)", "STRUCTURED APPEND form", "string"),
         ("never resend the same find (2026-09-30)", "NEVER RESEND THE SAME TEXT", "string"),
         # 2026-11-26 (seen live 19:13): the AI removed 26 open questions with a
         # find/replace shape, so every card was malformed and nothing saved. The
         # LIVE Tier 0 now carries the open-questions shape (op/section/kind/text)
         # and the exact model-append field tokens.
-        ("open-questions shape in LIVE tier0 (2026-11-26)", "An OPEN QUESTION uses the STRUCTURED form", "string"),
-        ("exact model-append tokens in LIVE tier0 (2026-11-26)", "weaknesses, use_when, purpose", "string"),
         ("collapsed-substring splice fallback (2026-09-30)", "collapsed-substring splice", "string"),
         # 2026-10-01 session 225 (edits failed AGAIN, seen live 11:30): the AI's
         # `find` ended with a period the file did not have, so every match
         # failed. The LIVE Tier 0 now states VERBATIM includes punctuation, and
         # _apply_md_edit gained a trailing-punctuation-tolerant fallback.
-        ("verbatim includes punctuation rule (2026-10-01)", "VERBATIM MEANS CHARACTER-FOR-CHARACTER", "string"),
         ("trailing-punctuation-tolerant fallback (2026-10-01)", "trailing-punctuation-tolerant match at char", "string"),
         # 2026-10-01 (user decision): open questions live in their own file; the
         # reproducibility test + the confirmed-model-name exception.
         ("open questions own file rule (2026-10-01)", "open questions live in their OWN file", "string"),
-        ("reproducibility test rule (2026-10-01)", "THE REPRODUCIBILITY TEST", "string"),
         ("confirmed model name exception (2026-10-01)", "CONFIRMED, user-verified model choice", "string"),
         # 2026-10-01 (seen live 14:03): the AI added open_questions to a NORMAL
         # create-image fetch block — the rule now says DO NOT FETCH it.
@@ -743,7 +745,6 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # edit_body_type card in the SAME reply as the test generation — the
         # permanent change landed before any image at the new size existed. The
         # LIVE Tier 0 now carries the prove-it-with-images rule.
-        ("prove it with images rule (2026-10-01)", "PROVE IT WITH IMAGES BEFORE ANY PERMANENT EDIT", "string"),
         # 2026-10-02 (seen live 08:45-08:47): the AI's open_questions edit
         # retry used a find/replace shape (renders an empty card) and a pending
         # card was lost when the pod was terminated. The LIVE Tier 0 now fixes
@@ -752,19 +753,13 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("pending card lost on pod terminate (2026-10-02)", "A PENDING CARD IS LOST WHEN THE POD IS TERMINATED", "string"),
         # 2026-09-28 (Mods_to_make.md line 7): characters/body types are NEVER
         # used unless the user explicitly asks.
-        ("characters never used unless asked (2026-09-28)", "NEVER USE A CHARACTER OR BODY TYPE UNLESS THE USER ASKS", "string"),
         # 2026-09-30 (user mandate): the two-layer knowledge design — quality
         # vs taste, the exploration rule, the feedback rule, the
         # recipes/favorites-are-knowledge rule, and the direct learn-from-
         # favorites action (wording simplified 2026-09-30 after a model
         # degenerated on the abstract phrasing).
-        ("quality vs taste two kinds of knowledge (2026-09-30)", "QUALITY vs TASTE — TWO KINDS OF KNOWLEDGE", "string"),
-        ("feedback rule (2026-09-30)", "FEEDBACK (HARD RULE)", "string"),
-        ("recipes are knowledge not templates (2026-09-30)", "RECIPES AND FAVORITES ARE KNOWLEDGE, NEVER TEMPLATES", "string"),
-        ("learn from favorites direct action (2026-09-30)", "LEARN FROM FAVORITES (direct action)", "string"),
         # 2026-09-28 (Mods_to_make.md line 9): pod/queue state is the FINAL fetch
         # before every plan.
-        ("app-state attached at turn start (2026-09-28, reworded 2026-11-30)", "the app attaches the LIVE pod_state AND queue_state", "string"),
         # 2026-09-28 (plan-drop fix): an app-plan block missing its final closing
         # brace is now REPAIRED and used instead of dropped, and the retry
         # message names both common causes.
@@ -773,49 +768,33 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-25 (regression fix, seen live run ag_68886e79ba86): the AI
         # emitted add_model with only a url, so the LoRAs typed as checkpoints.
         # The instruction now requires filename + model_type on every add_model.
-        ("add_model must carry filename+model_type (2026-09-25)", "EVERY add_model STEP MUST CARRY BOTH", "string"),
         # 2026-11-28 (user mandate): recording an experiment result must remove
         # the open question it answers in the SAME reply (ordering prerequisite),
         # and a superseded model claim is retired rather than stacked.
-        ("record-and-retire rule in LIVE tier0 (2026-11-29)", "RECORD AND RETIRE AT CLOSE", "string"),
-        ("model supersede op in LIVE tier0 (2026-11-28)", "TO RETIRE TEXT A NEW RESULT SUPERSEDES", "string"),
         # 2026-09-27 (Mods_to_make.md lines 3 + 7): the discard now uses the
         # same most-unique/creative criterion; a question gets a prose answer.
         ("discard least unique (2026-09-27)", "DISCARD THE LEAST UNIQUE", "string"),
-        ("fulfill only latest request (2026-09-27)", "FULFILL ONLY THE LATEST REQUEST", "string"),
         # 2026-09-28 (Mods_to_make.md line 15): fetch pod/queue state before
         # planning and never add launch_pod when a pod is already running.
-        ("app-state-aware before plan (2026-09-28, reworded 2026-11-30)", "APP STATE IS ATTACHED BY THE APP", "string"),
-        ("default stack set by agent (2026-11-30)", "THE DEFAULT MODEL STACK IS SET BY THE AGENT", "string"),
         # 2026-11-27 (user mandate): a pod/billing plan MUST be built on a
         # SAME-TURN pod_state+queue_state read; the app refuses a stale-state plan.
-        ("plan refresh prerequisite (2026-11-27, reworded 2026-11-30)", "APP STATE IS ATTACHED BY THE APP", "string"),
         # 2026-09-28 (Mods_to_make.md line 9): image analysis is on request, not
         # mandatory.
         ("image analysis on request (2026-09-28, reworded 2026-09-30)", "ANALYSIS IS NEVER AUTOMATIC", "string"),
         # 2026-09-27 (Mods_to_make.md line 11): the CHARACTERS & BODY TYPES
         # instruction section + the create/edit actions.
-        ("characters instruction section (2026-09-27)", "CHARACTERS & BODY TYPES (saved, reusable)", "string"),
         ("create_character action reference (2026-09-27)", "create_character", "string"),
         # 2026-09-27 (physique-LoRA feature): the locked physique-LoRA rules +
         # the "refine the character, not the taste profile" rule.
-        ("character is its trained lora (2026-11-26)", "A CHARACTER IS ITS TRAINED LoRA", "string"),
-        ("refine character not taste profile (2026-09-27)", "REFINING A CHARACTER OR BODY TYPE", "string"),
         # 2026-09-27 (user decision): a body type uses the physique-only
         # attribute set (name/label + gender + the EIGHT physique attributes).
-        ("body type physique-only attributes (2026-09-27)", "the EIGHT physique attributes", "string"),
         # 2026-09-27 (Mods_to_make.md line 3): the AI must ASK the user for the
         # customization options before creating a character/body type, and must
         # fill in EVERY attribute (never leave one blank).
-        ("ask before create character (2026-09-27)", "ASK BEFORE YOU CREATE", "string"),
-        ("fill every character attribute (2026-09-27)", "FILL IN EVERY ATTRIBUTE", "string"),
         ("character creation never-ask exception (2026-09-27)", "CHARACTER-CREATION EXCEPTION", "string"),
         # 2026-09-27 (user mandate): the create action shape (definition under
         # "character"/"body_type", never "changes"), the name-fits-attributes
         # rule, and the gold-standard base-family rule.
-        ("create action shape rule (2026-09-27)", "CREATE ACTION SHAPE (HARD RULE", "string"),
-        ("name fits attributes rule (2026-09-27)", "NAME FITS THE ATTRIBUTES (HARD RULE", "string"),
-        ("gold-standard base family rule (2026-09-27)", "PIN THE GOLD-STANDARD BASE FAMILY", "string"),
         # 2026-09-27 (Mods_to_make.md line 9 + the Approve-All failure): model
         # knowledge edits must use a RECOGNIZED field label (never an invented
         # one like USER-VERIFIED/NOTES), and the author-vs-AI separation is
@@ -842,49 +821,33 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-27 (user request): a character carries ONE locked appearance
         # block — the AI copies it VERBATIM and appends the scene (the redundant
         # prompt_template field was removed).
-        ("body type is its trained lora (2026-11-26)", "A BODY TYPE IS ITS TRAINED LoRA", "string"),
         # 2026-09-27 (user mandate): refining a character/body type is LoRA-FIRST
         # (re-tune attached LoRAs, then search the library for more, then prose).
-        ("refining a definition (2026-11-26)", "REFINING A CHARACTER OR BODY TYPE (HARD RULE)", "string"),
         # 2026-09-25 (regression fix, seen live): the plan's final step must be
         # enqueue_generation (the queue returns instantly); the legacy `generate`
         # blocks the whole run. Per-LoRA strengths must ride in the enqueue
         # params; and a single final image should use the model's BEST preset.
-        ("plan ends with enqueue_generation (2026-09-25)", "MUST END with enqueue_generation", "string"),
-        ("per-LoRA strengths in enqueue params (2026-09-25)", "is DROPPED (the LoRAs then run at the shared default)", "string"),
-        ("use the model's documented settings rule (2026-09-25)", "USE THE MODEL'S OWN DOCUMENTED SETTINGS", "string"),
         # 2026-09-26 (user clarification): never invent numeric settings — fetch
         # settings_library or use the model's documented settings.
-        ("never-invent-numeric-settings rule (2026-09-26)", "NEVER INVENT NUMERIC SETTINGS", "string"),
         # 2026-10-01 (user decision): the old "resolution is app-owned" mandate
         # was REPLACED by the resolution-follows-framing rule (marker above).
         # 2026-09-26 (user mandate): read the chosen models' full records before
         # finalizing a generation plan.
-        ("read-chosen-models-records rule (2026-09-26, reworded 2026-11-30)", "READ ONLY WHAT YOU DEVIATE TO", "string"),
         # 2026-09-26 (user mandate): cut redundant output tokens — write each
         # thing once, the plan's steps carry actions only, and search efficiently.
-        ("write-each-thing-once rule (2026-09-26)", "WRITE EACH THING ONCE (HARD RULE)", "string"),
-        ("step needs no label rule (2026-09-26)", "The app labels each step automatically from its action", "string"),
-        ("search-efficiently rule (2026-09-26)", "SEARCH EFFICIENTLY AND DECIDE FOR YOURSELF WHEN YOU HAVE ENOUGH", "string"),
-        ("settings are a lookup rule (2026-09-26)", "settings are a lookup, not a deliberation", "string"),
-        ("think about the delta rule (2026-09-26)", "Think about the delta only", "string"),
         # 2026-09-26 (user mandate): cut output tokens — the app labels steps
         # automatically (no note field), the thinking stays brief, and searches
         # are planned together.
         ("thinking-brevity rule (2026-09-26)", "Keep your thinking brief", "string"),
         ("no step note field (2026-09-26)", "pauses there for the user to choose; the app labels the step automatically", "string"),
-        ("plan-searches-together rule (2026-09-26)", "Plan your searches together and put the queries you need", "string"),
         # 2026-09-25 (instruction fix, seen live runs ag_545a556d35ec + ag_c137823b512d):
         # the AI omitted the settings from the enqueue params (the queue rebuilt with
         # Flux-era defaults) and emitted add_model as separate cards beside a plan
         # (build_workflow found an empty queue). Both fixed via AI instructions only.
-        ("enqueue params carry settings rule (2026-10-02)", "enqueue_generation params MUST repeat", "string"),
-        ("add_model inside the plan rule (2026-09-25)", "The add_model steps MUST be INSIDE the plan too", "string"),
         # 2026-09-25 (bug fix, seen live run ag_29b8110bc31a): the AI put the
         # prompt only in set_prompt, so the enqueue job's params had NO prompt
         # and the queue built an EMPTY-prompt graph (a random image). The job
         # must be self-contained.
-        ("every enqueue job carries its own complete settings (2026-10-02)", "EVERY ENQUEUE JOB CARRIES ITS OWN COMPLETE SETTINGS", "string"),
         ("json_repair fallback for broken plans (2026-09-21)", "_repair_json", "name"),
         # 2026-09-26 (user request): the PROMPT VIEWER — every user message is a
         # button that shows the exact prompt sent to the AI, as collapsible named
@@ -932,7 +895,6 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-28: the skeleton is a silent DESIGN FLOOR (no printed line) and
         # the "Request type" phase-1 line was removed from the AI's output.
         ("skeleton silent design floor (2026-09-28)", "The skeleton is a DESIGN FLOOR", "string"),
-        ("request-type line removed (2026-09-28)", "NEVER announce the request type", "string"),
         # 2026-09-27 (user decision): design against the grading criteria; the
         # analysis must record the per-criterion round and never cite the
         # tested variable as a reason.
@@ -1076,7 +1038,6 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("visual taste profile injection REMOVED (2026-09-25)", "Visual taste profile included in the snapshot", "absent"),
         # The Tier 0 base prompt + the two-phase fetch protocol + the parser and
         # executor + the round guard.
-        ("Tier 0 base prompt (2026-09-25)", "TWO-PHASE FETCH PROTOCOL (MANDATORY for every request)", "string"),
         ("Tier 0 builder helper (2026-09-25)", "build_system_prompt", "name"),
         ("context-fetch parser (2026-09-25)", "_extract_context_fetches", "name"),
         ("context-fetch executor (2026-09-25)", "_run_context_fetches", "name"),
@@ -1088,31 +1049,20 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # one final answer. These markers prove the new behavior is bundled.
         ("fetch cap-only finalize (2026-09-26)", "you have used all 8 fetch rounds", "string"),
         ("fetch forced-finalize guard (2026-09-25)", "forcing a final answer", "string"),
-        ("fetch discipline prompt rule (2026-09-25)", "FETCH DISCIPLINE (HARD RULES", "string"),
-        ("fetch never-ask-user rule (2026-09-26)", "NEVER ask the user to fetch data for you", "string"),
-        ("fetch concept-first rule (2026-09-26)", "NEVER search for models before the", "string"),
         # 2026-09-26 (instruction fix, seen live run 1): the AI abandoned a
         # diffusion-model route because it never fetched the companion text
         # encoder + VAE. The rule now requires the companion fetch first.
-        ("companion-fetch rule (2026-09-26)", "COMPANION FETCH (HARD RULE)", "string"),
         # 2026-09-26 (user clarification): close the loophole — never pick a
         # self-contained checkpoint route merely to avoid the companion fetch.
-        ("companion-fetch no-dodge rule (2026-09-26)", "DO NOT DODGE THE FETCH", "string"),
-        ("anti-hallucination hard rules (2026-09-25)", "ANTI-HALLUCINATION (HARD RULES)", "string"),
         # 2026-09-26 (instruction-only fix, seen live run 23:45): the model emitted
         # the fetch block as a LIST OF BARE STRINGS ("fetcher: input") instead of a
         # list of objects, so the parser dropped the whole block and no plan was
         # produced. The Tier 0 fetch-format rule now states the list-of-objects
         # shape (same as a plan's step list), forbids bare strings, and adds a
         # self-check. These markers prove the strengthened rule is bundled.
-        ("fetch block list-of-objects rule (2026-09-26)", "FETCH BLOCK FORMAT (HARD RULE)", "string"),
-        ("fetch block same-shape-as-plan rule (2026-09-26)", "the SAME shape as a plan's step list", "string"),
-        ("fetch block bare-string forbidden (2026-09-26)", "fetcher as a single quoted string", "string"),
-        ("fetch block self-check rule (2026-09-26)", "SELF-CHECK before you finish the block", "string"),
         # 2026-09-26 (run-1 gap): the enqueue_generation action omitted the
         # TOP-LEVEL models list (session-151 removed the app fallback), so the job
         # was refused. The Tier 0 rule now requires the top-level models list.
-        ("enqueue top-level models list rule (2026-09-26, replaced 2026-11-30)", "THE DEFAULT MODEL STACK IS THE NORMAL SET", "string"),
         # 2026-09-25 (bug fix, seen live run ag_fcb228ed1a45): the context-fetch
         # redesign condensed the old ACTION_INSTRUCTIONS into Tier 0 and DROPPED
         # the mandatory plan shape/order + the "must end with generate" rule, so
@@ -1127,14 +1077,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-10-01 (user decision): the AI learns WHERE each kind of knowledge
         # is recorded (general lessons -> guidelines; model-specific -> model
         # record) instead of a "check both files" rule.
-        ("tier0 where-knowledge-is-recorded rule (2026-10-01)", "WHERE KNOWLEDGE IS RECORDED (user decision", "string"),
-        ("tier0 plan shape/order rule (2026-09-25)", "PLAN SHAPE (HARD RULE", "string"),
-        ("tier0 agent plan execution block (2026-09-25)", "AGENT PLAN EXECUTION (how the app runs your plan)", "string"),
         ("tier0 form-fill canonical rule (2026-09-25)", "FORM-FILL CANONICAL RULE", "string"),
         # 2026-11-24 (plan-first fix): the prompt/negative text must ride in the
         # action's "value" field, named explicitly so the model stops renaming it.
-        ("tier0 value-field rule (2026-11-24)", "never leave it empty", "string"),
-        ("tier0 prerequisite gates (2026-09-25)", "PREREQUISITE GATES: add_model", "string"),
         ("payload-size log line (2026-09-25)", "Payload assembled: %d chars", "string"),
         ("unified edit target list (2026-09-25)", "taste_profile | model:<filename>", "string"),
         # 2026-09-25 (user mandate): the six legacy edit actions are RETIRED in
@@ -1146,7 +1091,6 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-26 (seen live): the Tier 0 prompt now forbids FABRICATING fetch
         # results (no [RESULTS] sections) and demands well-formed context-fetch
         # blocks. This marker proves the instruction is in the bundled module.
-        ("no fabricated fetch results rule (2026-09-26)", "NEVER write, simulate, or invent result data", "string"),
         # 2026-09-27 (seen live: an experiment ran but the AI wrote the group id
         # INSIDE the intent text, so the images were never tagged): the
         # comparison tags are now a HARD RULE with a mandatory self-check, and
@@ -1157,23 +1101,18 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-27 (user mandate): experiment THOROUGHNESS (no cap) + the
         # character LoRA-stack-at-creation rule + the source-priority rule.
         ("experiment thoroughness rule (2026-09-27)", "THOROUGHNESS OVER BREVITY", "string"),
-        ("creating a definition trains a lora (2026-11-26)", "CREATING A CHARACTER OR BODY TYPE = TRAINING A LoRA", "string"),
         ("source priority rule (2026-09-27)", "SOURCE PRIORITY — THE USER AND YOUR OWN NOTES OUTWEIGH OUTSIDE CLAIMS", "string"),
         # 2026-09-27 (user mandate): the character LoRA stack must be PROVEN +
         # user-PREFERRED only — never a LoRA chosen from the author's notes.
-        ("base family base model rule (2026-11-26)", "BASE FAMILY / BASE MODEL (HARD RULE)", "string"),
         # 2026-09-27 (user mandate): new creations are INDEPENDENT of past
         # creations, and an experiment is designed from the current request +
         # the open questions only (comparability is within-batch).
-        ("new creations are independent (2026-11-26)", "NEVER copy an attribute or LoRA from", "string"),
         ("experiment is independent (2026-09-27)", "AN EXPERIMENT IS INDEPENDENT", "string"),
         # 2026-09-27 (user mandate): an experiment's BASELINE is the user's
         # preferred image (the preferences are held constant and only the tested
         # variable changes), a test is a TWO-PART check (target effect AND no
         # preference damage), the reply prints a "Held constant this batch:"
         # line, and preference-regression lessons are recorded after rating.
-        ("experiments hard-rules block in live Tier 0 (2026-09-27)", "EXPERIMENTS (HARD RULES", "string"),
-        ("experiment baseline is the preferred image (2026-09-27)", "THE BASELINE IS THE USER'S PREFERRED IMAGE", "string"),
         ("experiment two-part check (2026-09-27)", "A TEST IS A TWO-PART CHECK", "string"),
         ("held-constant-this-batch line (2026-09-27)", "Held constant this batch:", "string"),
         ("preference-regression lesson (2026-09-27)", "PREFERENCE-REGRESSION LESSON", "string"),
@@ -1187,21 +1126,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("never announce a running experiment (2026-09-27)", "NEVER ANNOUNCE OR RECORD A RUNNING EXPERIMENT", "string"),
         ("new results refine the guidance (2026-09-27, reworded 2026-09-30)", "NEW RESULTS REFINE THE GUIDANCE", "string"),
         ("one batch at a time rule (2026-09-27)", "ONE BATCH AT A TIME", "string"),
-        ("check history before fetching (2026-09-27)", "CHECK THE CONVERSATION HISTORY BEFORE YOU FETCH", "string"),
         # 2026-09-30 (user mandate): the evidence-weight system (updated state of
         # evidence, weight tags, coverage, movement rules, hypotheses-not-mandates).
-        ("evidence state of beliefs (2026-09-30)", "EVIDENCE — HOW BELIEFS ARE WEIGHTED", "string"),
-        ("no session specifics rule (2026-09-30)", "NO SESSION SPECIFICS", "string"),
-        ("weight tag rule (2026-09-30)", "WEIGHT TAG (HARD RULE)", "string"),
-        ("coverage rule (2026-09-30)", "COVERAGE (HARD RULE)", "string"),
-        ("movement rule (2026-09-30)", "MOVEMENT (HARD RULE)", "string"),
-        ("sweep before ruling out (2026-09-30)", "SWEEP BEFORE RULING OUT (HARD RULE)", "string"),
-        ("guidelines are hypotheses not mandates (2026-09-30)", "GUIDELINES ARE HYPOTHESES, NOT MANDATES (HARD RULE)", "string"),
         # 2026-09-30 (user mandate, after the 11:22 degeneration + the auto-analysis
         # report): concrete wording for the evidence rules + a direct action line;
         # analysis is ON REQUEST only; discussion before edits.
-        ("evidence direct action line (2026-09-30)", "WHEN ASKED ABOUT A RECORDED STRENGTH, PREFERENCE, OR QUALITY (direct action)", "string"),
-        ("situations not breadth (2026-09-30)", "HOW MANY DIFFERENT SITUATIONS", "string"),
         ("analysis is never automatic (2026-09-30)", "ANALYSIS IS NEVER AUTOMATIC", "string"),
         ("edits only after discussion (2026-09-30)", "EDITS ONLY AFTER DISCUSSION (user mandate 2026-09-30)", "string"),
         # 2026-09-30 addendum 3 (user reports after the session-220 build): the
@@ -1209,9 +1138,6 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # reserved for user-dictated standing facts; the AI never asks the user
         # to classify its own memory rules; analysis targets the most recent
         # image turn only.
-        ("rigid question procedure (2026-09-30)", "never pad it with long justification chains", "string"),
-        ("weight 8 only user-dictated (2026-09-30)", "ONLY when the USER stated the fact themselves", "string"),
-        ("never ask about memory rules (2026-09-30)", "NEVER ASK THE USER ABOUT YOUR OWN MEMORY RULES", "string"),
         ("which images to analyze rule (2026-09-30)", "WHICH IMAGES TO ANALYZE (direct action)", "string"),
         # 2026-10-02 (reference-image stages 2-5): the Tier 0 block teaching the
         # AI the ways to use a picture + the user-only training rule.
@@ -1219,13 +1145,18 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("face-swap mode (2026-10-02)", "SWAP THIS FACE (ReActor)", "string"),
         ("pose-control mode (2026-10-02)", "MATCH THIS POSE (Krea-2 pose ControlNet)", "string"),
         ("LoRA creation by the agent (2026-11-26)", "CREATING A LoRA (user decision 2026-11-26)", "string"),
-        ("train_lora in the live action list (2026-11-26)", "train_lora (START a LoRA training", "string"),
     ],
     "backend.graph_validate": [
         # 2026-11-27 (graph pre-flight, Layer 2): the new module that checks a
         # graph's node classes, model files and LoRA base models before a run.
         ("graph pre-flight module (2026-11-27)", "missing_node_classes", "name"),
         ("graph pre-flight LoRA check (2026-11-27)", "lora_base_mismatches", "name"),
+    ],
+    "backend.tier0_rules": [
+        # 2026-12-13: the Tier-0 rules live in two LIVE files loaded by this module.
+        ("tier0 rules module logger (2026-12-13)", "Tier0Rules", "string"),
+        ("tier0 rules seed log (2026-12-13)", "Seeded the editable rules file", "string"),
+        ("tier0 rules bundled fallback (2026-12-13)", "bundled template", "string"),
     ],
     "backend.prompt_template": [
         # 2026-12-01 (user mandate): the image prompt template lives in its OWN
@@ -1245,6 +1176,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("default stack logger (2026-11-30)", "DefaultModels", "string"),
     ],
     "backend.context_fetchers": [
+        # 2026-12-13: start_pod (AI-controlled early pod start) + system_rules (read the AI's own rules).
+        ("start_pod fetcher (2026-12-13)", "_f_start_pod", "name"),
+        ("system_rules fetcher (2026-12-13)", "_f_system_rules", "name"),
+        ("start_pod rule in the request-type map (2026-12-13)", "EARLY POD START: in this FIRST fetch round, also include start_pod", "string"),
         # 2026-11-27 (video memory + reuse): three video fetchers.
         ("video fetchers (2026-11-27)", "video_workflows", "string"),
         ("video LoRA fetcher (2026-11-27)", "video_loras", "string"),
@@ -1446,6 +1381,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("chat image-ID resolver (2026-09-24)", "find_image_ids_in_text", "name"),
     ],
     "backend.image_metadata": [
+        # 2026-12-13 (faster gallery/viewer): seek-based chunk reader + per-file cache.
+        ("per-file metadata cache (2026-12-13)", "cached_png_info", "name"),
+        ("one-picture details row (2026-12-13)", "details_row", "name"),
         # 2026-09-24 (Mods_to_make.md "Now"): the 'experiment' PNG chunk
         # (group / role / variable / blinded / image_id) alongside 'intent'.
         ("experiment PNG chunk writer (2026-09-24)", "write_experiment_metadata", "name"),
@@ -2053,6 +1991,198 @@ def main() -> int:
         # 2026-12-01 (user mandate): the image prompt template moved to its OWN
         # live file so the agent can edit it with NO exe rebuild.
         ("backend/prompt_template.md", "RIGID PROMPT SKELETON — THE UNBREAKABLE FLOOR"),
+        # 2026-12-13: the new rule text (experiment flow, early pod start, system_rules target).
+        ("backend/tier0_rules.md", "THE `target` VALUE IS EXACTLY ONE OF THE SEVEN PLAIN TOKENS"),
+        ("dist/tier0_rules.md", "THE `target` VALUE IS EXACTLY ONE OF THE SEVEN PLAIN TOKENS"),
+        ("backend/tier0_rules.md", "EARLY POD START (HARD RULE)"),
+        ("dist/tier0_rules.md", "EARLY POD START (HARD RULE)"),
+        ("backend/tier0_rules.md", "YOUR OWN RULES are the edit target `system_rules`"),
+        ("dist/tier0_rules.md", "YOUR OWN RULES are the edit target `system_rules`"),
+        ("backend/tier0_rules.md", "confirmatory round (the stress test) IN THE SAME REPLY, automatically"),
+        ("dist/tier0_rules.md", "confirmatory round (the stress test) IN THE SAME REPLY, automatically"),
+        ("backend/tier0_rules.md", "does NOT close an\n  experiment that has not been stress-tested"),
+        ("dist/tier0_rules.md", "does NOT close an\n  experiment that has not been stress-tested"),
+        ("backend/assistant_guidelines.md", "you generate the\n  stress test automatically in the SAME reply"),
+        ("backend/assistant_knowledge.md", "generate the stress test automatically in the same reply, without"),
+        ("dist/assistant_knowledge.md", "generate the stress test automatically in the same reply, without"),
+        # 2026-12-13 (user request): the Tier-0 rules moved from assistant.py into two LIVE
+        # files (backend/tier0_rules.py loads them), so their text is verified as DATA.
+        ('backend/tier0_rules.md', 'FETCH THE QUEUE FRESH BEFORE YOU EDIT IT'),
+        ('dist/tier0_rules.md', 'FETCH THE QUEUE FRESH BEFORE YOU EDIT IT'),
+        ('backend/tier0_creative_process.md', 'If the opening image fails, the video is NOT generated.'),
+        ('dist/tier0_creative_process.md', 'If the opening image fails, the video is NOT generated.'),
+        ('backend/tier0_rules.md', 'THE PASS-OR-FAIL TEST FOR ANY PICTURE OF PEOPLE'),
+        ('dist/tier0_rules.md', 'THE PASS-OR-FAIL TEST FOR ANY PICTURE OF PEOPLE'),
+        ('backend/tier0_rules.md', 'AN ATTACHED PICTURE PLACES THE FACE, NOT THE BODY'),
+        ('dist/tier0_rules.md', 'AN ATTACHED PICTURE PLACES THE FACE, NOT THE BODY'),
+        ('backend/tier0_rules.md', 'Do NOT fetch pod_state or'),
+        ('dist/tier0_rules.md', 'Do NOT fetch pod_state or'),
+        ('backend/tier0_rules.md', 'MEMORY EDITS (the `edit` action — HARD RULES, session 223 2026-09-30)'),
+        ('dist/tier0_rules.md', 'MEMORY EDITS (the `edit` action — HARD RULES, session 223 2026-09-30)'),
+        ('backend/tier0_rules.md', 'STRUCTURED APPEND form'),
+        ('dist/tier0_rules.md', 'STRUCTURED APPEND form'),
+        ('backend/tier0_rules.md', 'An OPEN QUESTION uses the STRUCTURED form'),
+        ('dist/tier0_rules.md', 'An OPEN QUESTION uses the STRUCTURED form'),
+        ('backend/tier0_rules.md', 'weaknesses, use_when, purpose'),
+        ('dist/tier0_rules.md', 'weaknesses, use_when, purpose'),
+        ('backend/tier0_rules.md', 'VERBATIM MEANS CHARACTER-FOR-CHARACTER'),
+        ('dist/tier0_rules.md', 'VERBATIM MEANS CHARACTER-FOR-CHARACTER'),
+        ('backend/tier0_rules.md', 'THE REPRODUCIBILITY TEST'),
+        ('dist/tier0_rules.md', 'THE REPRODUCIBILITY TEST'),
+        ('backend/tier0_creative_process.md', 'PROVE IT WITH IMAGES BEFORE ANY PERMANENT EDIT'),
+        ('dist/tier0_creative_process.md', 'PROVE IT WITH IMAGES BEFORE ANY PERMANENT EDIT'),
+        ('backend/tier0_creative_process.md', 'NEVER USE A CHARACTER OR BODY TYPE UNLESS THE USER ASKS'),
+        ('dist/tier0_creative_process.md', 'NEVER USE A CHARACTER OR BODY TYPE UNLESS THE USER ASKS'),
+        ('backend/tier0_creative_process.md', 'QUALITY vs TASTE — TWO KINDS OF KNOWLEDGE'),
+        ('dist/tier0_creative_process.md', 'QUALITY vs TASTE — TWO KINDS OF KNOWLEDGE'),
+        ('backend/tier0_creative_process.md', 'FEEDBACK (HARD RULE)'),
+        ('dist/tier0_creative_process.md', 'FEEDBACK (HARD RULE)'),
+        ('backend/tier0_creative_process.md', 'RECIPES AND FAVORITES ARE KNOWLEDGE, NEVER TEMPLATES'),
+        ('dist/tier0_creative_process.md', 'RECIPES AND FAVORITES ARE KNOWLEDGE, NEVER TEMPLATES'),
+        ('backend/tier0_creative_process.md', 'LEARN FROM FAVORITES (direct action)'),
+        ('dist/tier0_creative_process.md', 'LEARN FROM FAVORITES (direct action)'),
+        ('backend/tier0_rules.md', 'the app attaches the LIVE pod_state AND queue_state'),
+        ('dist/tier0_rules.md', 'the app attaches the LIVE pod_state AND queue_state'),
+        ('backend/tier0_rules.md', 'EVERY add_model STEP MUST CARRY BOTH'),
+        ('dist/tier0_rules.md', 'EVERY add_model STEP MUST CARRY BOTH'),
+        ('backend/tier0_rules.md', 'RECORD AND RETIRE AT CLOSE'),
+        ('dist/tier0_rules.md', 'RECORD AND RETIRE AT CLOSE'),
+        ('backend/tier0_rules.md', 'TO RETIRE TEXT A NEW RESULT SUPERSEDES'),
+        ('dist/tier0_rules.md', 'TO RETIRE TEXT A NEW RESULT SUPERSEDES'),
+        ('backend/tier0_rules.md', 'FULFILL ONLY THE LATEST REQUEST'),
+        ('dist/tier0_rules.md', 'FULFILL ONLY THE LATEST REQUEST'),
+        ('backend/tier0_rules.md', 'APP STATE IS ATTACHED BY THE APP'),
+        ('dist/tier0_rules.md', 'APP STATE IS ATTACHED BY THE APP'),
+        ('backend/tier0_rules.md', 'THE DEFAULT MODEL STACK IS SET BY THE AGENT'),
+        ('dist/tier0_rules.md', 'THE DEFAULT MODEL STACK IS SET BY THE AGENT'),
+        ('backend/tier0_rules.md', 'APP STATE IS ATTACHED BY THE APP'),
+        ('dist/tier0_rules.md', 'APP STATE IS ATTACHED BY THE APP'),
+        ('backend/tier0_creative_process.md', 'CHARACTERS & BODY TYPES (saved, reusable)'),
+        ('dist/tier0_creative_process.md', 'CHARACTERS & BODY TYPES (saved, reusable)'),
+        ('backend/tier0_creative_process.md', 'A CHARACTER IS ITS TRAINED LoRA'),
+        ('dist/tier0_creative_process.md', 'A CHARACTER IS ITS TRAINED LoRA'),
+        ('backend/tier0_creative_process.md', 'REFINING A CHARACTER OR BODY TYPE'),
+        ('dist/tier0_creative_process.md', 'REFINING A CHARACTER OR BODY TYPE'),
+        ('backend/tier0_creative_process.md', 'the EIGHT physique attributes'),
+        ('dist/tier0_creative_process.md', 'the EIGHT physique attributes'),
+        ('backend/tier0_creative_process.md', 'ASK BEFORE YOU CREATE'),
+        ('dist/tier0_creative_process.md', 'ASK BEFORE YOU CREATE'),
+        ('backend/tier0_creative_process.md', 'FILL IN EVERY ATTRIBUTE'),
+        ('dist/tier0_creative_process.md', 'FILL IN EVERY ATTRIBUTE'),
+        ('backend/tier0_creative_process.md', 'CREATE ACTION SHAPE (HARD RULE'),
+        ('dist/tier0_creative_process.md', 'CREATE ACTION SHAPE (HARD RULE'),
+        ('backend/tier0_creative_process.md', 'NAME FITS THE ATTRIBUTES (HARD RULE'),
+        ('dist/tier0_creative_process.md', 'NAME FITS THE ATTRIBUTES (HARD RULE'),
+        ('backend/tier0_creative_process.md', 'PIN THE GOLD-STANDARD BASE FAMILY'),
+        ('dist/tier0_creative_process.md', 'PIN THE GOLD-STANDARD BASE FAMILY'),
+        ('backend/tier0_creative_process.md', 'A BODY TYPE IS ITS TRAINED LoRA'),
+        ('dist/tier0_creative_process.md', 'A BODY TYPE IS ITS TRAINED LoRA'),
+        ('backend/tier0_creative_process.md', 'REFINING A CHARACTER OR BODY TYPE (HARD RULE)'),
+        ('dist/tier0_creative_process.md', 'REFINING A CHARACTER OR BODY TYPE (HARD RULE)'),
+        ('backend/tier0_rules.md', 'MUST END with enqueue_generation'),
+        ('dist/tier0_rules.md', 'MUST END with enqueue_generation'),
+        ('backend/tier0_rules.md', 'is DROPPED (the LoRAs then run at the shared default)'),
+        ('dist/tier0_rules.md', 'is DROPPED (the LoRAs then run at the shared default)'),
+        ('backend/tier0_rules.md', "USE THE MODEL'S OWN DOCUMENTED SETTINGS"),
+        ('dist/tier0_rules.md', "USE THE MODEL'S OWN DOCUMENTED SETTINGS"),
+        ('backend/tier0_rules.md', 'NEVER INVENT NUMERIC SETTINGS'),
+        ('dist/tier0_rules.md', 'NEVER INVENT NUMERIC SETTINGS'),
+        ('backend/tier0_rules.md', 'READ ONLY WHAT YOU DEVIATE TO'),
+        ('dist/tier0_rules.md', 'READ ONLY WHAT YOU DEVIATE TO'),
+        ('backend/tier0_rules.md', 'WRITE EACH THING ONCE (HARD RULE)'),
+        ('dist/tier0_rules.md', 'WRITE EACH THING ONCE (HARD RULE)'),
+        ('backend/tier0_rules.md', 'The app labels each step automatically from its action'),
+        ('dist/tier0_rules.md', 'The app labels each step automatically from its action'),
+        ('backend/tier0_rules.md', 'SEARCH EFFICIENTLY AND DECIDE FOR YOURSELF WHEN YOU HAVE ENOUGH'),
+        ('dist/tier0_rules.md', 'SEARCH EFFICIENTLY AND DECIDE FOR YOURSELF WHEN YOU HAVE ENOUGH'),
+        ('backend/tier0_rules.md', 'settings are a lookup, not a deliberation'),
+        ('dist/tier0_rules.md', 'settings are a lookup, not a deliberation'),
+        ('backend/tier0_creative_process.md', 'Think about the delta only'),
+        ('dist/tier0_creative_process.md', 'Think about the delta only'),
+        ('backend/tier0_rules.md', 'Plan your searches together and put the queries you need'),
+        ('dist/tier0_rules.md', 'Plan your searches together and put the queries you need'),
+        ('backend/tier0_rules.md', 'enqueue_generation params MUST repeat'),
+        ('dist/tier0_rules.md', 'enqueue_generation params MUST repeat'),
+        ('backend/tier0_rules.md', 'The add_model steps MUST be INSIDE the plan too'),
+        ('dist/tier0_rules.md', 'The add_model steps MUST be INSIDE the plan too'),
+        ('backend/tier0_rules.md', 'EVERY ENQUEUE JOB CARRIES ITS OWN COMPLETE SETTINGS'),
+        ('dist/tier0_rules.md', 'EVERY ENQUEUE JOB CARRIES ITS OWN COMPLETE SETTINGS'),
+        ('backend/tier0_rules.md', 'NEVER announce the request type'),
+        ('dist/tier0_rules.md', 'NEVER announce the request type'),
+        ('backend/tier0_rules.md', 'TWO-PHASE FETCH PROTOCOL (MANDATORY for every request)'),
+        ('dist/tier0_rules.md', 'TWO-PHASE FETCH PROTOCOL (MANDATORY for every request)'),
+        ('backend/tier0_rules.md', 'FETCH DISCIPLINE (HARD RULES'),
+        ('dist/tier0_rules.md', 'FETCH DISCIPLINE (HARD RULES'),
+        ('backend/tier0_rules.md', 'NEVER ask the user to fetch data for you'),
+        ('dist/tier0_rules.md', 'NEVER ask the user to fetch data for you'),
+        ('backend/tier0_rules.md', 'NEVER search for models before the'),
+        ('dist/tier0_rules.md', 'NEVER search for models before the'),
+        ('backend/tier0_rules.md', 'COMPANION FETCH (HARD RULE)'),
+        ('dist/tier0_rules.md', 'COMPANION FETCH (HARD RULE)'),
+        ('backend/tier0_rules.md', 'DO NOT DODGE THE FETCH'),
+        ('dist/tier0_rules.md', 'DO NOT DODGE THE FETCH'),
+        ('backend/tier0_rules.md', 'ANTI-HALLUCINATION (HARD RULES)'),
+        ('dist/tier0_rules.md', 'ANTI-HALLUCINATION (HARD RULES)'),
+        ('backend/tier0_rules.md', 'FETCH BLOCK FORMAT (HARD RULE)'),
+        ('dist/tier0_rules.md', 'FETCH BLOCK FORMAT (HARD RULE)'),
+        ('backend/tier0_rules.md', "the SAME shape as a plan's step list"),
+        ('dist/tier0_rules.md', "the SAME shape as a plan's step list"),
+        ('backend/tier0_rules.md', 'fetcher as a single quoted string'),
+        ('dist/tier0_rules.md', 'fetcher as a single quoted string'),
+        ('backend/tier0_rules.md', 'SELF-CHECK before you finish the block'),
+        ('dist/tier0_rules.md', 'SELF-CHECK before you finish the block'),
+        ('backend/tier0_rules.md', 'THE DEFAULT MODEL STACK IS THE NORMAL SET'),
+        ('dist/tier0_rules.md', 'THE DEFAULT MODEL STACK IS THE NORMAL SET'),
+        ('backend/tier0_rules.md', 'WHERE KNOWLEDGE IS RECORDED (user decision'),
+        ('dist/tier0_rules.md', 'WHERE KNOWLEDGE IS RECORDED (user decision'),
+        ('backend/tier0_rules.md', 'PLAN SHAPE (HARD RULE'),
+        ('dist/tier0_rules.md', 'PLAN SHAPE (HARD RULE'),
+        ('backend/tier0_rules.md', 'AGENT PLAN EXECUTION (how the app runs your plan)'),
+        ('dist/tier0_rules.md', 'AGENT PLAN EXECUTION (how the app runs your plan)'),
+        ('backend/tier0_rules.md', 'never leave it empty'),
+        ('dist/tier0_rules.md', 'never leave it empty'),
+        ('backend/tier0_rules.md', 'PREREQUISITE GATES: add_model'),
+        ('dist/tier0_rules.md', 'PREREQUISITE GATES: add_model'),
+        ('backend/tier0_rules.md', 'NEVER write, simulate, or invent result data'),
+        ('dist/tier0_rules.md', 'NEVER write, simulate, or invent result data'),
+        ('backend/tier0_creative_process.md', 'CREATING A CHARACTER OR BODY TYPE = TRAINING A LoRA'),
+        ('dist/tier0_creative_process.md', 'CREATING A CHARACTER OR BODY TYPE = TRAINING A LoRA'),
+        ('backend/tier0_creative_process.md', 'BASE FAMILY / BASE MODEL (HARD RULE)'),
+        ('dist/tier0_creative_process.md', 'BASE FAMILY / BASE MODEL (HARD RULE)'),
+        ('backend/tier0_creative_process.md', 'NEVER copy an attribute or LoRA from'),
+        ('dist/tier0_creative_process.md', 'NEVER copy an attribute or LoRA from'),
+        ('backend/tier0_rules.md', 'EXPERIMENTS (HARD RULES'),
+        ('dist/tier0_rules.md', 'EXPERIMENTS (HARD RULES'),
+        ('backend/tier0_rules.md', "THE BASELINE IS THE USER'S PREFERRED IMAGE"),
+        ('dist/tier0_rules.md', "THE BASELINE IS THE USER'S PREFERRED IMAGE"),
+        ('backend/tier0_rules.md', 'CHECK THE CONVERSATION HISTORY BEFORE YOU FETCH'),
+        ('dist/tier0_rules.md', 'CHECK THE CONVERSATION HISTORY BEFORE YOU FETCH'),
+        ('backend/tier0_creative_process.md', 'EVIDENCE — HOW BELIEFS ARE WEIGHTED'),
+        ('dist/tier0_creative_process.md', 'EVIDENCE — HOW BELIEFS ARE WEIGHTED'),
+        ('backend/tier0_creative_process.md', 'NO SESSION SPECIFICS'),
+        ('dist/tier0_creative_process.md', 'NO SESSION SPECIFICS'),
+        ('backend/tier0_creative_process.md', 'WEIGHT TAG (HARD RULE)'),
+        ('dist/tier0_creative_process.md', 'WEIGHT TAG (HARD RULE)'),
+        ('backend/tier0_creative_process.md', 'COVERAGE (HARD RULE)'),
+        ('dist/tier0_creative_process.md', 'COVERAGE (HARD RULE)'),
+        ('backend/tier0_creative_process.md', 'MOVEMENT (HARD RULE)'),
+        ('dist/tier0_creative_process.md', 'MOVEMENT (HARD RULE)'),
+        ('backend/tier0_creative_process.md', 'SWEEP BEFORE RULING OUT (HARD RULE)'),
+        ('dist/tier0_creative_process.md', 'SWEEP BEFORE RULING OUT (HARD RULE)'),
+        ('backend/tier0_creative_process.md', 'GUIDELINES ARE HYPOTHESES, NOT MANDATES (HARD RULE)'),
+        ('dist/tier0_creative_process.md', 'GUIDELINES ARE HYPOTHESES, NOT MANDATES (HARD RULE)'),
+        ('backend/tier0_creative_process.md', 'WHEN ASKED ABOUT A RECORDED STRENGTH, PREFERENCE, OR QUALITY (direct action)'),
+        ('dist/tier0_creative_process.md', 'WHEN ASKED ABOUT A RECORDED STRENGTH, PREFERENCE, OR QUALITY (direct action)'),
+        ('backend/tier0_creative_process.md', 'HOW MANY DIFFERENT SITUATIONS'),
+        ('dist/tier0_creative_process.md', 'HOW MANY DIFFERENT SITUATIONS'),
+        ('backend/tier0_creative_process.md', 'never pad it with long justification chains'),
+        ('dist/tier0_creative_process.md', 'never pad it with long justification chains'),
+        ('backend/tier0_creative_process.md', 'ONLY when the USER stated the fact themselves'),
+        ('dist/tier0_creative_process.md', 'ONLY when the USER stated the fact themselves'),
+        ('backend/tier0_creative_process.md', 'NEVER ASK THE USER ABOUT YOUR OWN MEMORY RULES'),
+        ('dist/tier0_creative_process.md', 'NEVER ASK THE USER ABOUT YOUR OWN MEMORY RULES'),
+        ('backend/tier0_rules.md', 'train_lora (START a LoRA training'),
+        ('dist/tier0_rules.md', 'train_lora (START a LoRA training'),
         ("dist/prompt_template.md", "RIGID PROMPT SKELETON — THE UNBREAKABLE FLOOR"),
     ]
     # FRESH-INSTALL FALLBACK (2026-09-30, user-requested AI-memory reset): the
@@ -2067,6 +2197,8 @@ def main() -> int:
         "dist/assistant_knowledge.md": "backend/assistant_knowledge.md",
         "dist/assistant_guidelines.md": "backend/assistant_guidelines.md",
         "dist/prompt_template.md": "backend/prompt_template.md",
+        "dist/tier0_rules.md": "backend/tier0_rules.md",
+        "dist/tier0_creative_process.md": "backend/tier0_creative_process.md",
     }
     for entry in data_file_markers:
         path, marker = entry[0], entry[1]

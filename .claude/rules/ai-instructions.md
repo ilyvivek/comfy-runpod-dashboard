@@ -7,6 +7,8 @@ paths:
   - "backend/agent_loop.py"
   - "backend/agent_listeners.py"
   - "backend/prompt_template.*"
+  - "backend/tier0_*"
+  - "dist/tier0_*.md"
   - "backend/open_questions.*"
   - "backend/memory_edit.py"
   - "backend/visual_taste.py"
@@ -22,8 +24,11 @@ paths:
 
 ## How to fix the assistant's behaviour
 - **Instructions first.** For wrong plans, bad model picks, loops, refusals or missing
-  info, fix the AI's instructions first: the Tier-0 prompt in `assistant.py`
-  (`TIER0_SYSTEM_PROMPT` + `TIER0_SYSTEM_PROMPT_TAIL`), the fetcher catalog and
+  info, fix the AI's instructions first: the Tier-0 rules, which live in two LIVE files
+  (`backend/tier0_rules.md` base rules + `backend/tier0_creative_process.md` tail, loaded by
+  `backend/tier0_rules.py`, live copies next to the exe in `dist\`, editable by the AI through
+  the approval-gated `system_rules` target — apply a rule change to BOTH the backend template
+  and the dist live copy, like the guidelines), the fetcher catalog and
   request-type map in `context_fetchers.py`, `assistant_knowledge.md`,
   `assistant_guidelines.md`. App code only for pure data/plumbing fixes (a dead URL, a
   broken fetcher, a dedupe). Prefer REMOVING a false-positive guard over adding one.

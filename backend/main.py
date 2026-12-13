@@ -14,11 +14,12 @@ import json
 import logging
 import re
 import sys
+import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -612,6 +613,14 @@ async def on_startup() -> None:
     except Exception as exc:
         logger.warning("[Server] Startup AI-workflow prune failed: %s", exc)
 
+    # THUMBNAIL CLEANUP (user request 2026-12-13): remove cached thumbnails whose
+    # picture was deleted. Runs on a background thread so startup never waits.
+    try:
+        import threading as _threading
+        _threading.Thread(target=_cleanup_orphan_thumbnails, name="thumb-cleanup", daemon=True).start()
+    except Exception as exc:
+        logger.warning("[Server] Could not start the thumbnail cleanup: %s", exc)
+
     # OPEN-QUESTIONS MIGRATION (user decision 2026-10-01): open questions now
     # live in their OWN file (open_questions.json), NOT inside the guidelines.
     # Move any remaining "Open questions:" blocks out of the guidelines into the
@@ -742,7 +751,24 @@ async def index() -> FileResponse:
 
 
 app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
-app.mount("/outputs", StaticFiles(directory=str(OUTPUT_DIR)), name="outputs")
+class _OutputsStaticFiles(StaticFiles):
+    """Serves /outputs with a one-year browser cache when the URL carries a
+    non-zero ?v=<mtime> stamp (the stamp changes whenever the picture does, so a
+    cached copy can never be stale). URLs without the stamp keep the default."""
+
+    async def get_response(self, path: str, scope):  # type: ignore[override]
+        response = await super().get_response(path, scope)
+        try:
+            from urllib.parse import parse_qs
+            v = (parse_qs((scope.get("query_string") or b"").decode("latin-1")).get("v") or [""])[0]
+            if v and v != "0" and response.status_code == 200:
+                response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        except Exception:
+            pass
+        return response
+
+
+app.mount("/outputs", _OutputsStaticFiles(directory=str(OUTPUT_DIR)), name="outputs")
 # Recipe SOURCE images (user mandate 2026-08-28): the imported image/video each
 # recipe came from, served so the recipe detail/edit view can display it.
 try:
@@ -1281,6 +1307,16 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
 # replaced on every new start / terminate so stale loops never race — fix
 # 2026-08-29, seen live: duplicate "COMFYUI FULLY BOOTED" lines).
 _readiness_task: asyncio.Task | None = None
+
+
+@app.post("/api/pod/early-start")
+async def pod_early_start() -> dict[str, Any]:
+    """Re-run the AI's early pod start (the boot-failure Retry button when no plan
+    exists yet). Same launch path as the start_pod fetcher; user-triggered only."""
+    from backend.agent_loop import start_pod_early
+    result = await start_pod_early()
+    logger.info("[Server] Early pod start re-run from the dashboard Retry button -> %s", result[:160])
+    return {"ok": result.startswith("STARTED"), "result": result}
 
 
 @app.post("/api/pod/terminate")
@@ -2843,6 +2879,9 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                         )
                 except Exception as exc:
                     logger.warning("[Server] Could not record the experiment comparison: %s", exc)
+            # Warm the metadata cache + both thumbnail sizes on a background
+            # thread so the new picture is instant in the gallery and viewer.
+            _start_warm_new_outputs(saved)
             _outcome = {"ok": True, "files": [str(p) for p in saved], "experiment_image_ids": _exp_image_ids}
             # IMAGE NAME (user report 2026-11-30, "Image display name"): carry
             # the job's post_title so the result card can show the agent's name
@@ -3430,6 +3469,10 @@ class AssistantChatRequest(BaseModel):
     message: str
     history: list[dict[str, str]] = []
     ui_state: dict[str, Any] = {}
+    # LAUNCH PREFERENCES (user request 2026-12-13): the user's GPU dropdown,
+    # pre-built-image toggle and strict-GPU toggle, so an AI-requested early pod
+    # start honours them exactly like an agent run does.
+    launch_prefs: dict[str, Any] = Field(default_factory=dict)
     # ASK-AI IMAGE ATTACHMENT (user mandate 2026-09-23, Mods_to_make.md "Now"):
     # the image viewer's "Ask AI" pane can attach the image itself (a
     # downscaled data-URL) so the AI can LOOK at it directly. Optional — every
@@ -3693,6 +3736,17 @@ def _with_reference_image_note(message: str, attachments: list) -> str:
     return out
 
 
+def _apply_launch_prefs(prefs: dict[str, Any] | None) -> None:
+    """Hand the chat turn's launch preferences to the agent loop (early pod start)."""
+    if not isinstance(prefs, dict) or not prefs:
+        return
+    try:
+        from backend.agent_loop import set_launch_prefs
+        set_launch_prefs(str(prefs.get("user_gpu_id") or ""), bool(prefs.get("use_baked_image")), bool(prefs.get("strict_gpu")))
+    except Exception as exc:
+        logger.warning("[Server] Could not apply the chat turn's launch preferences: %s", exc)
+
+
 @app.post("/api/assistant/chat")
 async def assistant_chat(req: AssistantChatRequest) -> dict[str, Any]:
     """One turn with the built-in AI assistant (OpenRouter-backed)."""
@@ -3700,6 +3754,7 @@ async def assistant_chat(req: AssistantChatRequest) -> dict[str, Any]:
 
     if not req.message.strip():
         raise HTTPException(status_code=400, detail="Message is empty.")
+    _apply_launch_prefs(req.launch_prefs)
     try:
         # assistant_reply returns {"reply": str, "actions": [...], "plan": [...]} — pass through as-is.
         # _with_experiment_refs resolves any experiment IMAGE IDs the user typed
@@ -3726,6 +3781,7 @@ async def assistant_chat_stream(req: AssistantChatRequest) -> StreamingResponse:
 
     if not req.message.strip():
         raise HTTPException(status_code=400, detail="Message is empty.")
+    _apply_launch_prefs(req.launch_prefs)
 
     async def event_source():
         # _with_experiment_refs resolves any experiment IMAGE IDs the user typed
@@ -5584,9 +5640,16 @@ async def ws_progress(ws: WebSocket) -> None:
 _OUTPUT_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm"}
 
 
+# OUTPUT INDEX (user request 2026-12-13): bare file name -> full path, rebuilt by
+# every gallery scan and kept current on save/delete, so open-folder / delete /
+# download / attach resolve a name without walking the whole outputs tree.
+_OUTPUT_INDEX: dict[str, Path] = {}
+
+
 def _output_entry(f: Path) -> dict[str, Any]:
     """Build one gallery entry (name / date / url / thumb / size / mtime + embedded data)."""
     day = f.parent.name
+    st = f.stat()
     entry: dict[str, Any] = {
         "name": f.name,
         "date": day,
@@ -5594,18 +5657,18 @@ def _output_entry(f: Path) -> dict[str, Any]:
         # THUMBNAIL URL (fix 2026-11-25): a small cached JPEG preview so
         # gallery/panel tiles never load the full-resolution file.
         "thumb": f"/api/outputs/thumb?date={quote(day)}&name={quote(f.name)}",
-        "size_kb": round(f.stat().st_size / 1024, 1),
+        "size_kb": round(st.st_size / 1024, 1),
         # mtime powers gallery cache-busting so a re-used URL can never show
         # stale picture bytes after an overwrite.
-        "mtime": int(f.stat().st_mtime),
+        "mtime": int(st.st_mtime),
     }
-    # EMBEDDED DATA IN ONE FILE PASS (fix 2026-11-25): the old code read each
-    # PNG twice AND called a feedback reader that did not exist, so the user's
-    # saved feedback was silently missing from every gallery entry.
+    # EMBEDDED DATA FROM THE IN-MEMORY CACHE (user request 2026-12-13): a PNG is
+    # read from disk only when it is new or changed; otherwise its feedback /
+    # title / training marker come from memory.
     if f.suffix.lower() == ".png":
         try:
-            from backend.image_metadata import read_gallery_metadata
-            meta = read_gallery_metadata(f)
+            from backend.image_metadata import cached_png_info
+            meta = cached_png_info(f).get("gallery") or {}
             if meta.get("feedback"):
                 entry["feedback"] = meta["feedback"]
             if meta.get("post_title"):
@@ -5624,13 +5687,82 @@ def _output_entry(f: Path) -> dict[str, Any]:
 def _scan_outputs() -> list[dict[str, Any]]:
     """Full-library scan (synchronous; runs in a worker thread, never the loop)."""
     results: list[dict[str, Any]] = []
+    index: dict[str, Path] = {}
     for day_dir in sorted(OUTPUT_DIR.iterdir(), reverse=True):
         if not day_dir.is_dir():
             continue
         for f in sorted(day_dir.iterdir(), reverse=True):
             if f.suffix.lower() in _OUTPUT_EXTENSIONS:
                 results.append(_output_entry(f))
+                index.setdefault(f.name, f)
+    _OUTPUT_INDEX.clear()
+    _OUTPUT_INDEX.update(index)
     return results
+
+
+def _warm_new_outputs(saved: list[Any]) -> None:
+    """Background worker (own thread): parse each freshly saved output into the
+    metadata cache, add it to the name index and pre-build both thumbnail sizes,
+    so its first gallery / viewer use is instant. Never runs on the event loop."""
+    t0 = time.time()
+    done = 0
+    for _p in saved:
+        try:
+            path = Path(_p)
+            if not path.is_file():
+                continue
+            _OUTPUT_INDEX[path.name] = path
+            from backend.image_metadata import warm_cache
+            warm_cache(path)
+            if path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
+                _build_thumbnail(path, THUMB_MAX_SIDE)
+                _build_thumbnail(path, VIEWER_MAX_SIDE)
+            done += 1
+        except Exception as exc:
+            logger.warning("[Gallery] Could not pre-build the cache/thumbnails for %s: %s", _p, exc)
+    logger.info("[Gallery] Pre-built metadata and both thumbnail sizes for %d of %d new output(s) in %.1f s.",
+                done, len(saved), time.time() - t0)
+
+
+def _start_warm_new_outputs(saved: list[Any]) -> None:
+    """Launch _warm_new_outputs on a background thread (fire and forget)."""
+    import threading
+    threading.Thread(target=_warm_new_outputs, args=(list(saved),), name="output-warm", daemon=True).start()
+
+
+def _cleanup_orphan_thumbnails() -> None:
+    """Startup worker: delete cached thumbnails whose source output no longer exists.
+
+    Touches only *.jpg / *.jpg.tmp files inside data_dir()/thumbnails; never the
+    outputs or favorites."""
+    try:
+        from backend.data_paths import data_dir
+        tdir = data_dir() / "thumbnails"
+        if not tdir.is_dir():
+            return
+        existing: set[tuple[str, str]] = set()
+        for day_dir in OUTPUT_DIR.iterdir():
+            if day_dir.is_dir():
+                for f in day_dir.iterdir():
+                    existing.add((day_dir.name, f.stem))
+        kept = removed = 0
+        for t in tdir.iterdir():
+            name = t.name
+            if not (name.endswith(".jpg") or name.endswith(".jpg.tmp")):
+                continue
+            base = name[:-8] if name.endswith(".jpg.tmp") else name[:-4]
+            day, sep, stem = base.partition("__")
+            if sep and ((day, stem) in existing or (day, re.sub(r"__\d+$", "", stem)) in existing):
+                kept += 1
+                continue
+            try:
+                t.unlink()
+                removed += 1
+            except OSError:
+                pass
+        logger.info("[Gallery] Thumbnail cleanup: kept %d, removed %d orphaned thumbnail file(s) whose picture no longer exists.", kept, removed)
+    except Exception as exc:
+        logger.warning("[Gallery] Thumbnail cleanup skipped: %s", exc)
 
 
 @app.get("/api/outputs")
@@ -5643,7 +5775,9 @@ async def list_outputs() -> list[dict[str, Any]]:
     the new image's thumbnail behind it).
     """
     results = await asyncio.to_thread(_scan_outputs)
-    logger.info("[Server] Dashboard requested outputs: %d file(s) found across all date folders.", len(results))
+    from backend.image_metadata import take_cache_counts
+    _hits, _misses = take_cache_counts()
+    logger.info("[Server] Dashboard requested outputs: %d file(s) found across all date folders (metadata: %d from memory, %d read from disk).", len(results), _hits, _misses)
     return results
 
 
@@ -5672,9 +5806,16 @@ def _resolve_output_file(name: str) -> Path:
     """
     if not name or "/" in name or "\\" in name or name in (".", ".."):
         raise HTTPException(status_code=400, detail="Invalid output file name.")
+    cached = _OUTPUT_INDEX.get(name)
+    if cached is not None and cached.is_file():
+        return cached
+    # Not in the index (or moved): fall back to a scan of the outputs tree.
     matches = [p for p in OUTPUT_DIR.rglob(name) if p.is_file()]
     if not matches:
+        _OUTPUT_INDEX.pop(name, None)
         raise HTTPException(status_code=404, detail=f"No output file named {name} was found.")
+    _OUTPUT_INDEX[name] = matches[0]
+    logger.info("[Gallery] Output %s was not in the name index — found it by scanning and added it.", name)
     return matches[0]
 
 
@@ -5746,7 +5887,7 @@ def _resolve_output_in(date: str, name: str) -> Path:
 
 
 @app.get("/api/outputs/thumb")
-async def outputs_thumb(date: str, name: str, size: int = THUMB_MAX_SIDE) -> FileResponse:
+async def outputs_thumb(request: Request, date: str, name: str, size: int = THUMB_MAX_SIDE) -> FileResponse:
     """A small cached JPEG preview of one output (images only).
 
     `size` picks the longest side: the tiles use the default 360, the viewer
@@ -5767,7 +5908,9 @@ async def outputs_thumb(date: str, name: str, size: int = THUMB_MAX_SIDE) -> Fil
     except Exception as exc:
         logger.warning("[Server] Thumbnail build failed for %s/%s (%s) — serving the full image.", date, name, exc)
         return FileResponse(path)
-    return FileResponse(thumb, media_type="image/jpeg")
+    # The viewer/gallery URLs carry ?v=<mtime>, so a cached copy is never stale.
+    headers = {"Cache-Control": "public, max-age=31536000, immutable"} if request.query_params.get("v") not in (None, "", "0") else None
+    return FileResponse(thumb, media_type="image/jpeg", headers=headers)
 
 
 @app.post("/api/outputs/open-folder")
@@ -5804,6 +5947,12 @@ async def outputs_delete(req: OutputActionRequest) -> dict[str, Any]:
     path = _resolve_output_file(req.name)
     try:
         path.unlink()
+        _OUTPUT_INDEX.pop(req.name, None)
+        try:
+            from backend.image_metadata import forget_cached
+            forget_cached(path)
+        except Exception:
+            pass
         logger.info("[Server] Deleted output: %s", req.name)
         try:
             from backend.gallery_favorites import remove_favorite
@@ -5835,6 +5984,28 @@ async def outputs_metadata(limit: int = 10) -> list[dict[str, Any]]:
     results = await asyncio.to_thread(recent_generations, min(max(limit, 1), 25), True)
     logger.info("[Server] Metadata requested for up to %d recent generation(s); returning %d.", limit, len(results))
     return results
+
+
+@app.get("/api/outputs/details")
+async def outputs_details(name: str, date: str = "") -> dict[str, Any]:
+    """The full details row (recipe summary, intent, experiment link, graph) of ONE picture.
+
+    Looks the picture up by date + name, falling back to name alone. Replaces the
+    old "newest 25" metadata list for the viewer, so every picture has details.
+    """
+    def _work() -> dict[str, Any]:
+        from backend.image_metadata import details_row
+        path = None
+        if date:
+            try:
+                path = _resolve_output_in(date, name)
+            except HTTPException:
+                path = None
+        if path is None:
+            path = _resolve_output_file(name)
+        return details_row(path, True)
+
+    return await asyncio.to_thread(_work)
 
 
 # ------------------------------------------------- Civitai publishing (user decision 2026-11-24)

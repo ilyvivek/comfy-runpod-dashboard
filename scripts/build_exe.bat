@@ -53,6 +53,8 @@ REM are untouched.
     --add-data "%CD%\backend\assistant_knowledge.md;backend" ^
     --add-data "%CD%\backend\assistant_guidelines.md;backend" ^
     --add-data "%CD%\backend\prompt_template.md;backend" ^
+    --add-data "%CD%\backend\tier0_rules.md;backend" ^
+    --add-data "%CD%\backend\tier0_creative_process.md;backend" ^
     --add-data "%CD%\backend\open_questions.json;backend" ^
     --add-data "%CD%\backend\custom_node_registry.json;backend" ^
     --add-data "%CD%\backend\pod_status_helper.py;backend" ^
@@ -78,6 +80,7 @@ REM are untouched.
     --hidden-import backend.body_types ^
     --hidden-import backend.memory_edit ^
     --hidden-import backend.prompt_template ^
+    --hidden-import backend.tier0_rules ^
     --hidden-import backend.data_paths ^
     --hidden-import backend.model_catalog ^
     --hidden-import backend.assistant_usage ^

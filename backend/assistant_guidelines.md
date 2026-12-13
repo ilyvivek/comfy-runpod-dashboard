@@ -743,9 +743,10 @@ Guidelines:
   what a variable DOES — changing it then is a confound that makes the test
   worthless. A changed seed belongs ONLY to a DIFFERENT job: proving a result the
   user ALREADY LIKED still holds across many different contexts (environments,
-  lighting, positions, poses, scenes, subjects). When the user likes a result and
-  wants it stress-tested, generate several images that keep the liked result's
-  models, settings and prompt spirit but vary the context AND the seed. Never mix
+  lighting, positions, poses, scenes, subjects). As soon as a variable's reading is
+  consistent, and whenever the user likes a result and wants it stress-tested, you generate the
+  stress test automatically in the SAME reply, without asking: several images that keep the liked
+  result's models, settings and prompt spirit but vary the context AND the seed. Never mix
   this into a variable-comparison batch. The SAME confirmatory round tests the agent's own
   confident findings in the same way (see EXPERIMENT FLOW) — role "confirm", kept as a separate
   round from the variable comparison.
@@ -760,10 +761,11 @@ Guidelines:
   the conclusion in every durable place. (standing method rule)
 - EXPERIMENT FLOW (user decision 2026-11-29 — see the Tier-0 EXPERIMENTS section for the full
   rules): proposal (question / hypothesis / test / held constant / images / look-for / interpret)
-  → extensive no-cap variant rounds while the reading is inconsistent → a CONFIRMATORY round
-  (role "confirm") that keeps the winning design and varies context, environment, body position,
+  → extensive no-cap variant rounds while the reading is inconsistent → a CONFIRMATORY round,
+  emitted automatically in the same reply as soon as the reading is consistent and never asked
+  about (role "confirm"), that keeps the winning design and varies context, environment, body position,
   lighting, composition and seed — context and seed ALWAYS varied → confidence means a consistent
-  reading across both → ask "record or keep testing" once, at confidence → close produces the full
+  reading across both → ask "record or keep testing" once, at confidence and only after the confirmatory round has run, been rated and held → close produces the full
   write-up with edits and the next round as open questions.
 - DEEP-DIVE OVER SWEEP (user decision 2026-11-29): when a topic is being explored, sink many
   rounds into that ONE topic until confident — never mix a second topic into the same experiment.

@@ -562,6 +562,48 @@ async def _f_default_models(query: str, seen: set[str]) -> FetcherResult:
     return _default_text(), 1, []
 
 
+async def _f_system_rules(query: str, seen: set[str]) -> FetcherResult:
+    """The AI's own rules — two live files (read-before-edit, target system_rules).
+
+    The files are large. With a phrase query this returns the matching paragraph(s)
+    with the lines around them; with no query it lists every heading with its file.
+    """
+    from backend import tier0_rules
+
+    q = (query or "").strip()
+    if not q:
+        rows = tier0_rules.headings()
+        if not rows:
+            return ("(the rules files could not be read — 0)", 0, [])
+        items = [(f"{fn}:{h}", [f"  [{fn}] {h}"]) for fn, h in rows]
+        return _render_items(
+            "system_rules — the headings of your own rules (two live files). Fetch system_rules again with a phrase to read the exact text around it:",
+            items, seen,
+        )
+    hits = tier0_rules.find_phrase(q)
+    if not hits:
+        return (f"(no passage in your rules files contains \"{q}\" — 0. Try a shorter or different phrase, or fetch system_rules with no query for the headings.)", 0, [])
+    items = [(f"{fn}:{line}", [f"[{fn}, from line {line}]", text]) for fn, line, text in hits]
+    return _render_items(
+        f"system_rules — {len(hits)} passage(s) of your own rules containing \"{q}\" (copy `find` VERBATIM from this text):",
+        items, seen,
+    )
+
+
+async def _f_start_pod(query: str, seen: set[str]) -> FetcherResult:
+    """SIDE-EFFECTING fetcher (user request 2026-12-13): start the GPU pod now.
+
+    The AI includes this in its FIRST fetch round of a normal image request when
+    no pod is running or starting, so the pod boots while the AI designs. It
+    launches the race with the user's default model stack through the same launch
+    path as the agent's launch_pod step. The app never calls this on its own.
+    """
+    from backend.agent_loop import start_pod_early
+    result = await start_pod_early()
+    logger.info("[ContextFetch] start_pod (requested by the AI) -> %s", result[:160])
+    return result, 1, []
+
+
 async def _f_taste_profile(query: str, seen: set[str]) -> FetcherResult:
     from backend.visual_taste import render_profile_for_snapshot
     txt = render_profile_for_snapshot()
@@ -1487,6 +1529,8 @@ FETCHERS: dict[str, Fetcher] = {
     "models_search": _f_models_search,
     "model_get": _f_model_get,
     "default_models": _f_default_models,
+    "system_rules": _f_system_rules,
+    "start_pod": _f_start_pod,
     "settings_library": _f_settings_library,
     "guidelines_toc": _f_guidelines_toc,
     "guidelines_section": _f_guidelines_section,
@@ -1544,10 +1588,12 @@ CATALOG_LINES: list[str] = [
     "models_search — fuzzy ranked search across models + settings; REQUIRES a query; returns up to 25 matches [repeat: yes — new query]",
     "model_get — one model's full record by filename [repeat: yes — new filename]",
     "default_models — the standing DEFAULT MODEL STACK the app injects for a normal image (base + text encoder + VAE + the standing LoRAs with strengths) [repeat: no — complete set]",
+    "start_pod — STARTS the GPU pod right now with the default model stack, so it boots while you design; use it ONLY as the rule in the request-type map says (a normal image request on the default base family when the live app state shows no pod running or starting); it returns started, no action needed, or refused with the reason [repeat: no — never call it twice]",
     "settings_library — the settings building blocks [repeat: yes — new query]",
     "guidelines_toc — section list of the guidelines file [repeat: no — complete set]",
     "guidelines_section — one full verbatim guidelines section by name [repeat: yes — new section]",
     "prompt_template — the image prompt template (the rigid skeleton every image prompt is built from), read from its OWN live file; the app ALWAYS sends it in the system prompt, so fetch it only to read the exact text before proposing an edit [repeat: no — complete set]",
+    "system_rules — YOUR OWN RULES (the system-prompt rules, in two live files), read before proposing an approval-gated edit (target system_rules): give a phrase as the query to get the matching paragraph(s) with the lines around them, or no query to list the headings [repeat: yes — new query]",
     "guidelines_essential — the [ESSENTIAL] tier lines only [repeat: no — complete set]",
     "guidelines_occasional — EVERY [OCCASIONAL] tier line in the file, grouped by section (the full seasoning rack, so no preference is missed) [repeat: no — complete set]",
     "open_questions — the experiment queue (unconfirmed hypotheses). Fetch it ONLY when the user asks for an experiment — NEVER include it in a normal image generation's fetch block [repeat: no — complete set]",
@@ -1597,7 +1643,7 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "guidelines_section \"LoRA usage\", "
     "guidelines_section \"Subject & anatomy priorities\", guidelines_section \"Prompting notes\", "
     "guidelines_section \"Speed discipline\", "
-    "characters_and_body_types, reference_images, default_models. IMMEDIATELY after this round — before ANY other fetch — "
+    "characters_and_body_types, reference_images, default_models. EARLY POD START: in this FIRST fetch round, also include start_pod, but ONLY when the request will generate a normal image on the default base family AND the live app state shows no pod running or starting; never include it for chat, questions, edits, video, a different base model, or an unusual VRAM need, and never call it twice in one turn; it boots the pod while you design, and your plan then keeps its normal launch_pod step (the app reuses the pod that is already starting). IMMEDIATELY after this round — before ANY other fetch — "
     "in your visible reply, state ONLY the concept you selected for each image, its vibe, and why (STEP 5 PART A — never the discarded ones). The six-concept divergence happens in your REASONING, never the visible reply: for EVERY image write six concepts one line each under the image's label, then the two survivors, then your choice — never mentally and never one shared pool (this write-out is required process and is EXEMPT from Speed discipline, never verbosity — you may NOT state any selected concept until the six for EVERY image are written); the count is six times the number of images. That choice is LOCKED, and the concept pass must never see the user's likes. ROUND 2 "
     "(seasoning + models + settings, in ONE round, after the concept is written): fetch the user's taste — "
 "guidelines_occasional (EVERY [OCCASIONAL] preference in the file, so no preference is missed), "
@@ -1683,7 +1729,7 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "no experiment asked): model_get for the named model/LoRA and/or guidelines_section for the named "
     "preference — ONE fetch round, nothing else (never models_search for a model you can already name); "
     "then ONE short reply (the direct answer first, why in a few sentences, under 150 words) and stop",
-    "- edit guidelines/knowledge/taste/model notes OR the prompt template (target prompt_template): the EXACT target section first (fetch-before-edit)",
+    "- edit guidelines/knowledge/taste/model notes OR the prompt template (target prompt_template) OR your own rules (target system_rules, fetched with a phrase query): the EXACT target section first (fetch-before-edit)",
     "- research a model/fact: model_get (if a library model) + web tools",
     "- debug a failure: pod_state, logs_tail, queue_state (and model_get if the failure looks model-related)",
     "- app status: pod_state, queue_state",

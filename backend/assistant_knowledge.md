@@ -2484,10 +2484,11 @@ and stale lines replaced — anything less is incomplete.
   then is a confound that makes the test worthless. A changed seed belongs ONLY
   to a DIFFERENT job: proving a result the user ALREADY LIKED still holds across
   many different contexts — different environments, lighting, positions, poses,
-  scenes, and subjects. When the user likes a result and wants it stress-tested,
-  generate several images that keep that liked result's models, settings and
-  prompt spirit but vary the context AND the seed, so the user sees whether the
-  liked quality survives a variety of images. NEVER mix this into a
+  scenes, and subjects. As soon as a variable's reading is consistent, and whenever the user likes a result and
+  wants it stress-tested, generate the stress test automatically in the same reply, without
+  asking: several images that keep that liked result's models, settings and prompt spirit but
+  vary the context AND the seed, so the user sees whether the liked quality survives a variety
+  of images. NEVER mix this into a
   variable-comparison batch.
 - **LoRA COMBINATION (compatibility) TESTS (user mandate 2026-09-23):** when
   the user reports MANGLED output (ghost limbs, smeared anatomy, double

@@ -186,7 +186,7 @@ async function referenceShowGallery() {
     if (!grid) return;
     grid.innerHTML = '<div class="muted">Loading the gallery…</div>';
     let items = [];
-    try { items = await api("/api/outputs"); } catch { /* keep empty */ }
+    try { items = await fetchOutputsList(); } catch { /* keep empty */ }
     const imgs = (Array.isArray(items) ? items : []).filter((it) => /\.(png|jpe?g|webp)$/i.test(it.name || it.filename || ""));
     grid.innerHTML = "";
     if (!imgs.length) { grid.innerHTML = '<div class="muted">No generated images yet.</div>'; return; }
@@ -759,7 +759,7 @@ async function savedRefShowGallery() {
     if (!src) return;
     src.innerHTML = '<div class="attach-empty">Loading the gallery…</div>';
     let items = [];
-    try { items = await api("/api/outputs"); } catch { /* keep empty */ }
+    try { items = await fetchOutputsList(); } catch { /* keep empty */ }
     const imgs = (Array.isArray(items) ? items : []).filter((it) => /\.(png|jpe?g|webp)$/i.test(it.name || it.filename || ""));
     src.innerHTML = "";
     if (!imgs.length) { src.innerHTML = '<div class="attach-empty">No generated images yet.</div>'; return; }
@@ -1231,7 +1231,7 @@ async function pollTrainingPods() {
 /* Browse gallery: pick generated images and copy them into the training photos. */
 async function browseGalleryForTraining() {
     let items = [];
-    try { items = await api("/api/outputs"); } catch (err) { items = []; }
+    try { items = await fetchOutputsList(); } catch (err) { items = []; }
     if (!Array.isArray(items) || !items.length) { toast("Your gallery is empty — generate some images first.", "warn"); return; }
     const picked = new Set();
     const ov = document.createElement("div");
@@ -3246,6 +3246,30 @@ async function onStallTerminate() {
    generation, so re-running the plan cannot double-generate). Already-queued
    models are de-duplicated by add_model, so queueing is not repeated. */
 async function retryFailedLaunch() {
+    // EARLY POD (user request 2026-12-13): the pod the AI started while it was still
+    // designing has no plan yet. Retry re-runs that early start instead of a plan.
+    if (window.__earlyPodActive) {
+        window.__slowBootCounted = false;
+        for (const b of document.querySelectorAll(".boot-stall-banner")) b.hidden = true;
+        log("[Dashboard] Retry requested for the AI's early-started pod — terminating the failed pod and starting the race again.", "warn");
+        try { await terminatePod(); } catch (err) { log(`[Dashboard] Retry: terminate failed (continuing): ${err?.message || err}`, "warn"); }
+        try {
+            const res = await api("/api/pod/early-start", { method: "POST" });
+            if (res && res.ok) {
+                toast("Starting the GPU race again…", "info");
+                log(`[Dashboard] Retry: early pod start re-run — ${res.result}`, "ok");
+            } else {
+                window.__earlyPodActive = false;
+                toast(`Could not restart the pod: ${(res && res.result) || "unknown reason"}`, "error");
+                log(`[Dashboard] Retry: early pod start did not start a pod — ${(res && res.result) || "unknown reason"}`, "err");
+            }
+        } catch (err) {
+            window.__earlyPodActive = false;
+            toast(`Retry failed: ${err?.message || err}`, "error");
+            log(`[Dashboard] Retry FAILED: ${err?.message || err}`, "err");
+        }
+        return;
+    }
     const last = window.__lastAgentRun;
     if (!last || !Array.isArray(last.plan) || !last.plan.length) {
         toast("There is no agent plan to retry.", "info");
@@ -3660,10 +3684,15 @@ function handleProgressEvent(event) {
         // GPU name/stats that were NOT selected for this run. Clear it; the
         // card shows only the static time/cost line until THIS pod is chosen.
         window.__lastPodStatus = { status: "creating" };
-        createProgressCard(window.__lastPlanCard || null);
+        // EARLY POD START (user request 2026-12-13): the AI started the pod before
+        // any plan exists, so the card is not anchored under a (stale) plan card
+        // and is not tied to a run.
+        const _earlyStart = data && data.source === "ai-early";
+        window.__earlyPodActive = _earlyStart;
+        createProgressCard(_earlyStart ? null : (window.__lastPlanCard || null));
         // Scope the card to its run so it only tracks ITS OWN jobs.
         if (activeProgressCard) {
-            activeProgressCard.runId = (window.__lastPlanCard && window.__lastPlanCard._runId) || "";
+            activeProgressCard.runId = _earlyStart ? "" : ((window.__lastPlanCard && window.__lastPlanCard._runId) || "");
         }
         resetBootStages();
         // POD ALREADY RUNNING (user request 2026-09-26): if the card first
@@ -3821,7 +3850,9 @@ function handleProgressEvent(event) {
         // that scan froze every other request. The gallery reloads itself when
         // the user opens it (see switchView). The viewer's Details cache is
         // cleared so the NEW image's recipe is fetched on demand.
-        viewerMetaCache = null;
+        // (The viewer's per-picture details cache is NOT cleared: each picture's
+        // details are fetched on demand by name, and a new picture simply has no
+        // entry yet.)
         if (viewActive("gallery")) refreshGallery();
         pollStatus();
         // VIEWER FOCUS GUARD (user mandate 2026-09-24, Mods_to_make.md line 5):
@@ -5395,7 +5426,7 @@ async function checkCharacterConsistency(c) {
     }
     const refRes = await resolveOutputUrl(c.reference_images[0]);
     const refUrl = refRes && refRes.url;
-    const items = await api("/api/outputs");
+    const items = await fetchOutputsList(true);
     const latest = Array.isArray(items) && items.length ? items[0] : null;
     if (!refUrl || !latest) { toast("Need a reference image and a recent generation.", "error"); return; }
     const [refData, newData] = await Promise.all([
@@ -5433,7 +5464,7 @@ function exportCharacter(c) {
 }
 
 async function addCharacterReference(c) {
-    const items = await api("/api/outputs");
+    const items = await fetchOutputsList();
     if (!Array.isArray(items) || !items.length) { toast("No gallery images to pick from.", "error"); return; }
     const name = prompt(`Add which image as a reference for "${c.name}"? Type the filename:`, items[0].name);
     if (!name) return;
@@ -5742,8 +5773,13 @@ function thumbUrlFromPath(path) {
 async function resolveOutputUrl(name) {
     const base = String(name).replace(/\\/g, "/").split("/").pop();
     try {
-        const items = await api("/api/outputs");
-        const hit = items.find((it) => it.name === base);
+        // Use the list already in memory first; only a miss (a brand-new picture)
+        // asks the server, and then for a guaranteed-fresh list.
+        let hit = (galleryItems || []).find((it) => it.name === base);
+        if (!hit) {
+            const items = await fetchOutputsList(true);
+            hit = items.find((it) => it.name === base);
+        }
         if (hit) return { url: `${hit.url}?v=${hit.mtime || 0}`, feedback: hit.feedback };
     } catch (err) {
         log(`[Dashboard] Could not resolve output URL for ${name}: ${err?.message || err}`, "warn");
@@ -5752,6 +5788,19 @@ async function resolveOutputUrl(name) {
 }
 
 let galleryItems = [];  // last-loaded /api/outputs list — powers the viewer
+// ONE LIST REQUEST AT A TIME (user request 2026-12-13): several parts of the app
+// asked for the whole outputs list at the same instant (the log showed two
+// requests per refresh). Callers that do not need a brand-new list now share the
+// request that is already in flight; `fresh` forces a new one.
+let _outputsListInflight = null;
+function fetchOutputsList(fresh = false) {
+    if (_outputsListInflight && !fresh) return _outputsListInflight;
+    const p = api("/api/outputs").finally(() => {
+        if (_outputsListInflight === p) _outputsListInflight = null;
+    });
+    _outputsListInflight = p;
+    return p;
+}
 // GALLERY TABS + FAVORITES (Mods_to_make.md lines 25/27, 2026-09-28).
 let galleryTab = "gallery";              // gallery | favorites | experiments | training | all
 let galleryFavorites = new Set();        // starred filenames
@@ -5771,9 +5820,8 @@ async function refreshGallery() {
     // Details pane (the cache had no entry for them). The gallery refreshes
     // after every generation, so resetting the cache here makes the next
     // ensureViewerMeta() re-fetch fresh metadata that includes the new image.
-    viewerMetaCache = null;
     try {
-        const items = await api("/api/outputs");
+        const items = await fetchOutputsList();
         galleryItems = Array.isArray(items) ? items : [];
         // Load favorites + experiment membership for the tabs (lines 25/27).
         try {
@@ -6066,7 +6114,8 @@ let expAnalyzeHistory = [];      // the Experiment Viewer's AI Vision conversati
 let expAnalyzeBusy = false;      // a streaming turn is in flight
 let expAnalyzeImages = [];       // data URLs re-attached on every analysis turn
 let viewerStripHidden = false;   // persisted in localStorage
-let viewerMetaCache = null;      // /api/outputs/metadata (recipe summaries)
+let viewerMetaCache = [];        // per-picture details rows (fetched one picture at a time from /api/outputs/details)
+const viewerMetaInflight = new Map();  // picture name -> the details request in flight (no duplicate requests)
 let viewerMetaRefreshedFor = ""; // image name we last force-refreshed metadata for (loop guard)
 let viewerRateOutput = "";       // which image the rate pane saves against
 let viewerDragging = false;
@@ -6170,6 +6219,7 @@ function _openViewer(index, opts = {}) {
             if (viewerList()[viewerIndex] !== item) return;  // a fast nav moved on
             img.onerror = null;
             img.src = pre.src;
+            viewerPreloadNeighbours();
         };
         pre.onerror = () => { /* keep the thumbnail already shown */ };
         pre.src = bustUrl;
@@ -6218,6 +6268,29 @@ function _openViewer(index, opts = {}) {
     // closing. (Rate and Details are mutually exclusive, so only restore Details
     // when we are not re-opening the Rate pane.)
     else if (detailsWasOpen) viewerToggleDetails();
+}
+
+/* Warm the browser cache for the previous and next pictures (preview first, then the
+   full file) once the current one has loaded, so paging through the viewer is instant. */
+let _viewerPreloaded = new Set();
+function viewerPreloadNeighbours() {
+    if (viewerSource === "attachment") return;
+    const list = viewerList();
+    for (const at of [viewerIndex + 1, viewerIndex - 1]) {
+        const it = list[at];
+        if (!it || /\.(mp4|webm)$/i.test(it.name) || _viewerPreloaded.has(it.name)) continue;
+        _viewerPreloaded.add(it.name);
+        if (_viewerPreloaded.size > 200) _viewerPreloaded = new Set([it.name]);
+        const full = `${it.url}?v=${it.mtime || 0}`;
+        if (it.thumb) {
+            const small = new Image();
+            small.decoding = "async";
+            small.src = `${it.thumb}&size=${VIEWER_PREVIEW_SIZE}&v=${it.mtime || 0}`;
+        }
+        const big = new Image();
+        big.decoding = "async";
+        big.src = full;
+    }
 }
 
 /* ---- Rate pane (user request 2026-09-20: the rating UI lives INSIDE the
@@ -7563,15 +7636,35 @@ function renderViewerStrip() {
 async function ensureViewerMeta(force = false) {
     // ATTACHMENTS: gallery metadata never covers a reference/saved file, so the
     // attachment path reads the recipe from the file itself (see
-    // ensureAttachmentRecipe). Return an empty list so nothing mismatches.
-    if (viewerSource === "attachment") return viewerMetaCache || [];
-    if (viewerMetaCache && !force) return viewerMetaCache;
-    try {
-        viewerMetaCache = await api("/api/outputs/metadata?limit=25");
-    } catch (err) {
-        log(`[Dashboard] Could not load output metadata for the viewer: ${err?.message || err}`, "warn");
-        viewerMetaCache = [];
+    // ensureAttachmentRecipe). Return the cache untouched so nothing mismatches.
+    if (viewerSource === "attachment") return viewerMetaCache;
+    // ONE PICTURE AT A TIME (user request 2026-12-13): fetch the details of the
+    // picture on screen only, by name. Every picture has details (the old list
+    // covered only the newest 25), and a second ask for the same picture shares
+    // the request already in flight.
+    const item = viewerList()[viewerIndex];
+    if (!item || !item.name) return viewerMetaCache;
+    const name = item.name;
+    if (!force && viewerMetaCache.some((m) => m.name === name)) return viewerMetaCache;
+    let pending = viewerMetaInflight.get(name);
+    if (!pending) {
+        pending = (async () => {
+            try {
+                const row = await api(`/api/outputs/details?name=${encodeURIComponent(name)}&date=${encodeURIComponent(item.date || "")}`);
+                if (row && typeof row === "object") {
+                    const entry = { name, summary: row.summary || {}, graph: row.graph || null, generated_at: row.generated_at, date: row.date, url: row.url };
+                    const at = viewerMetaCache.findIndex((m) => m.name === name);
+                    if (at >= 0) viewerMetaCache[at] = entry; else viewerMetaCache.push(entry);
+                }
+            } catch (err) {
+                log(`[Dashboard] Could not load the details of ${name}: ${err?.message || err}`, "warn");
+            } finally {
+                viewerMetaInflight.delete(name);
+            }
+        })();
+        viewerMetaInflight.set(name, pending);
     }
+    await pending;
     return viewerMetaCache;
 }
 
@@ -7600,7 +7693,6 @@ function renderViewerRateIntent() {
 async function ensureAttachmentRecipe(name) {
     // Load one attached file's recipe (read from the file itself) into the same
     // cache the gallery path uses, so Details + Copy Prompt work unchanged.
-    viewerMetaCache = viewerMetaCache || [];
     if (viewerMetaCache.some((m) => m.name === name)) return;
     try {
         const res = await api(`/api/attachment-recipe?name=${encodeURIComponent(name)}`);
@@ -11386,14 +11478,15 @@ async function init() {
                 : target === "taste_profile" ? "visual taste profile"
                 : target === "open_questions" ? "open questions (experiment queue)"
                 : target === "prompt_template" ? "image prompt template"
+                : target === "system_rules" ? "the AI's own rules (system prompt)"
                 : target.startsWith("model:") ? `model knowledge (${target.slice(6)})`
                 : `unknown target '${target}'`;
-            const knownTarget = target === "guidelines" || target === "knowledge" || target === "taste_profile" || target === "open_questions" || target === "prompt_template" || target.startsWith("model:");
+            const knownTarget = target === "guidelines" || target === "knowledge" || target === "taste_profile" || target === "open_questions" || target === "prompt_template" || target === "system_rules" || target.startsWith("model:");
             if (!knownTarget) {
                 const info = document.createElement("div");
                 info.className = "diff-box";
                 info.style.borderColor = "rgba(248, 113, 113, 0.55)";
-                info.textContent = `⚠ Malformed edit proposal — unknown target '${target}'. Skipped. Valid targets: guidelines, knowledge, taste_profile, prompt_template, model:<filename>, open_questions.`;
+                info.textContent = `⚠ Malformed edit proposal — unknown target '${target}'. Skipped. Valid targets: guidelines, knowledge, taste_profile, prompt_template, system_rules, model:<filename>, open_questions.`;
                 card.appendChild(info);
                 card._summary = `malformed edit proposal — skipped (unknown target '${target}')`;
                 return card;
@@ -12232,7 +12325,7 @@ async function init() {
                     // most recent generated image (the /api/outputs list is
                     // newest-first) so the step can never fail the run.
                     try {
-                        const items = await api("/api/outputs");
+                        const items = await fetchOutputsList(true);
                         if (Array.isArray(items) && items.length) {
                             output = items[0].name || "";
                         }
@@ -12514,14 +12607,14 @@ async function init() {
         const deadline = Date.now() + timeoutSec * 1000;
         let lastSeen = null;
         try {
-            const before = await api("/api/outputs");
+            const before = await fetchOutputsList(true);
             lastSeen = (Array.isArray(before) && before.length) ? before[0].name : null;
         } catch (err) {
             log(`[Dashboard] Could not read outputs before generation: ${err?.message || err}`, "err");
         }
         while (Date.now() < deadline) {
             try {
-                const items = await api("/api/outputs");
+                const items = await fetchOutputsList(true);
                 if (Array.isArray(items) && items.length) {
                     const newest = items[0];
                     // A new file appeared (or the newest changed) → generation done.
@@ -13161,6 +13254,13 @@ const summary = document.createElement("summary");
                     history: safeHistory,
                     ui_state: uiState,
                     conversation_id: state.conversationId,
+                    // The user's GPU dropdown + pre-built-image + strict-GPU choices, so an
+                    // AI-requested early pod start honours them like an agent run does.
+                    launch_prefs: {
+                        user_gpu_id: $("gpu-select") ? $("gpu-select").value || "" : "",
+                        use_baked_image: $("use-baked-image") ? $("use-baked-image").checked : false,
+                        strict_gpu: $("strict-gpu") ? $("strict-gpu").checked : false,
+                    },
                     ...(pendingAssistantImageData
                         ? { image_data: pendingAssistantImageData }
                         : (includeImageData ? { image_data: includeImageData } : {})),
@@ -13661,6 +13761,7 @@ const summary = document.createElement("summary");
                     // keep the EXACT run request so a failed pod launch can be
                     // retried with the same plan and settings.
                     window.__lastAgentRun = agentPayload;
+                    window.__earlyPodActive = false;   // the plan now owns the pod (Retry re-runs the plan)
                     const res = await api("/api/agent/start", {
                         method: "POST",
                         body: JSON.stringify(agentPayload),
