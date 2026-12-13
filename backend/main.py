@@ -192,9 +192,9 @@ async def broadcast(event: dict[str, Any]) -> None:
         payload = json.dumps(event, default=_default)
     except Exception:
         payload = json.dumps({"type": event.get("type", "unknown"), "data": {"error": "event not serializable"}})
-    for ws in _progress_sockets:
+    for ws in list(_progress_sockets):
         try:
-            await ws.send_text(payload)
+            await asyncio.wait_for(ws.send_text(payload), timeout=3.0)
         except Exception:
             dead.append(ws)
     for ws in dead:
@@ -266,12 +266,16 @@ async def _relay_boot_progress(data: dict[str, Any]) -> None:
         # the recipe library so the NEXT launch sizes the disk correctly.
         _real_mb = data.get("downloaded_mb")
         _real_fn = data.get("current_file") or ""
+        _files_total = int(data.get("files_total") or 0)
         if _real_fn and _real_fn != "-" and _real_mb and float(_real_mb) > 0:
-            try:
-                from backend.recipe_library import record_model_sizes
-                record_model_sizes({_real_fn: float(_real_mb)})
-            except Exception as _sz_exc:
-                logger.info("[Server] Could not persist the measured size for '%s' (%s) — sizing only, launch continues.", _real_fn, _sz_exc)
+            if _files_total == 1:
+                try:
+                    from backend.recipe_library import record_model_sizes
+                    record_model_sizes({_real_fn: float(_real_mb)})
+                except Exception as _sz_exc:
+                    logger.info("[Server] Could not persist the measured size for '%s' (%s) — sizing only, launch continues.", _real_fn, _sz_exc)
+            else:
+                logger.info("[Server] Skipping single-file size record for '%s' (aggregate %s MB covers %d files — per-file sizes come from HEAD / live downloads).", _real_fn, _real_mb, _files_total)
     if data.get("failed_files"):
         logger.error(
             "[Server] Boot progress reports FAILED download(s): %s (expected all queued models to succeed). "

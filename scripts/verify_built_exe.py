@@ -534,6 +534,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("orphan thumbnail cleanup (2026-12-13)", "_cleanup_orphan_thumbnails", "name"),
         ("early pod retry endpoint (2026-12-13)", "pod_early_start", "name"),
         ("skip pod_ready(False) on deliberate terminate (2026-12-13)", "pod was deliberately terminated (not a ComfyUI timeout)", "string"),
+        ("skip aggregate multi-file size record (2026-12-13)", "Skipping single-file size record for", "string"),
         # 2026-11-27 (graph pre-flight, Layer 2): a graph using a node class the
         # pod lacks is refused with the missing node + its pack named.
         ("graph pre-flight node classes (2026-11-27)", "GRAPH PRE-FLIGHT: the pod's ComfyUI has NO node class", "string"),
