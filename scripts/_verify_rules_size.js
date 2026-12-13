@@ -35,14 +35,12 @@ const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
 
-// The always-loaded sets, one per coding tool. Both auto-load AGENTS.md from the project
-// root. Kilo also auto-discovers its tool map from .kilo/rules/ (the `instructions` array
-// of kilo.json stays EMPTY); Claude Code also auto-loads CLAUDE.md (its tool map). Each
-// set is checked against the budget on its own, because only one tool runs at a time.
-const SETS = {
-  kilo: ['AGENTS.md', '.kilo/rules/00-kilo-tool-map.md'],
-  claude: ['AGENTS.md', 'CLAUDE.md'],
-};
+// The always-loaded set: AGENTS.md is auto-discovered at the project root; the tool map
+// is auto-discovered from .kilo/rules/. The `instructions` array of kilo.json stays EMPTY.
+const ALWAYS = [
+  'AGENTS.md',
+  '.kilo/rules/00-kilo-tool-map.md',
+];
 
 // Byte budget for the always-loaded set. Current (2026-11-08): AGENTS.md 88,959 + tool map
 // 4,921 = 93,880 bytes (~23.5k tokens per request). This cap allows ~26KB of growth before
@@ -70,20 +68,18 @@ function sizeOf(rel) {
 const problems = [];
 
 // ------------------------------------------------------------- 1. the budget
-for (const [tool, files] of Object.entries(SETS)) {
-  let total = 0;
-  const rows = [];
-  for (const rel of files) {
-    const b = sizeOf(rel);
-    total += b;
-    rows.push(rel + ': ' + b + ' bytes');
-  }
-  const tokens = Math.round(total / 4000);
-  console.log('always-loaded total (' + tool + '): ' + total + ' bytes (~' + tokens + 'k tokens/request)');
-  rows.forEach((r) => console.log('  ' + r));
-  if (total > BUDGET_BYTES) {
-    problems.push('the ' + tool + ' always-loaded set is ' + total + ' bytes - over the ' + BUDGET_BYTES + ' byte budget. Trim AGENTS.md or the ' + tool + ' tool map before the next task.');
-  }
+let total = 0;
+const rows = [];
+for (const rel of ALWAYS) {
+  const b = sizeOf(rel);
+  total += b;
+  rows.push(rel + ': ' + b + ' bytes');
+}
+const tokens = Math.round(total / 4000);
+console.log('always-loaded total: ' + total + ' bytes (~' + tokens + 'k tokens/request)');
+rows.forEach((r) => console.log('  ' + r));
+if (total > BUDGET_BYTES) {
+  problems.push('the always-loaded set is ' + total + ' bytes - over the ' + BUDGET_BYTES + ' byte budget. Trim AGENTS.md or the tool map before the next task.');
 }
 
 // -------------------------------------------------- 2. no dated history inline

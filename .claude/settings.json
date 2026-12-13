@@ -12,11 +12,26 @@
     ],
     "ask": [
       "Edit(/dist/assistant_guidelines.md)",
+      "Edit(/dist/recipe_library.json)",
+      "Edit(/dist/gallery_favorites.json)",
       "Bash(git add -A*)",
       "Bash(git add .)",
       "Bash(git push --force*)",
       "Bash(git push -f*)",
-      "Bash(rm -rf dist*)"
+      "Bash(rm -rf dist*)",
+      "Bash(*scripts/test/run.py*)",
+      "Bash(*scripts\\test\\run.py*)",
+      "Bash(*e2e_test.py*)"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          { "type": "command", "command": "node .claude/hooks/check_syntax.js", "timeout": 30 }
+        ]
+      }
     ]
   }
 }

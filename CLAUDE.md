@@ -1,46 +1,164 @@
-# Claude Code Tool Map (ALWAYS APPLY in Claude Code sessions)
+# CLAUDE.md — how Claude Code works on this app
 
-`AGENTS.md` is auto-loaded by Claude Code and stays the ONE rulebook. It was written for
-Roo, then Kilo (`.kilo/rules/00-kilo-tool-map.md` is the Kilo map; Kilo still uses it — do
-not edit or remove any `.kilo/` file or `kilo.json`). This file is the Claude Code map: the
-BEHAVIOUR every rule demands is unchanged, only the tool names and mechanics change. Do NOT
-`@import` AGENTS.md here — it is already loaded and would load twice.
+This is Claude Code's rulebook for this repository. It REPLACES `AGENTS.md` for Claude
+sessions (Claude Code does not load `AGENTS.md` when this file exists). `AGENTS.md` is
+the Kilo Code rulebook and stays exactly as it is.
 
-| Rule wording (Roo/Kilo) | Claude Code | Notes |
-|---|---|---|
-| `read` / `read_file` | `Read` | Renders `.png`/`.jpg` — the "AI CAN see images" rules apply. |
-| `edit` / `apply_diff` | `Edit` | Atomic exact-string replacement, must match once — same discipline as AGENTS.md §6. Several edits = several `Edit` calls in ONE message. |
-| `write` / `write_to_file` | `Write` | Whole-file write; Read the file first. |
-| `grep` / `glob` | `Grep` / `Glob` | |
-| `bash` | `PowerShell` tool (Windows PowerShell 5.1) or `Bash` (Git Bash) | Pick the syntax of the tool you call. |
-| `background_process start/monitor` | `Bash`/`PowerShell` with `run_in_background: true` | You are re-invoked when it exits. No polling, no sleep, no ~30 s kill, no 120 s cap. Start ONE build only (rule 12.1 #38 still applies). This replaces the workarounds in 12.1 #13 and #19. |
-| `task` | `Agent` | §22 harness runs in a fresh subagent; otherwise spawn only when the user asks. |
-| `question` | `AskUserQuestion` | One consolidating question (§7). |
-| `todowrite` | the todo/task list tool if offered | Same discipline. |
-| plan agent / Architect mode | Plan mode (Shift+Tab) | See the plan-gate note below. |
-| `attempt_completion` | the normal final message | |
+**KILO FILES ARE OFF-LIMITS:** never edit `AGENTS.md`, `LESSONS.md`, `reference/rules/`,
+`.kilo/`, `kilo.json`, or the Kilo cost/close-out scripts (`scripts/token-tracker.js`,
+`scripts/finish-retrospective.js`, `scripts/_verify_rules_size.js`,
+`scripts/model-probe.js`, `scripts/token-usage.jsonl`) unless the user explicitly asks.
+Kilo must keep working exactly as before. Claude's own files are this file, `.claude/rules/`,
+`.claude/commands/`, `.claude/hooks/`, and `.claude/settings.json`.
 
-## Differences that change behaviour
+## 1. Who the user is
 
-- **`$` is NOT stripped.** Rules 12.1 #5 and #8 describe a Kilo shell-wrapper bug. Claude's
-  `PowerShell` tool keeps `$_`/`$var`, so inline PowerShell is fine. Still put quote-heavy or
-  multi-line Python in a temp file (§16); use the session scratchpad, not `scripts/`.
-- **Plan gate (§7a), user decision 2026-12-13:** Plan mode may keep its own private plan file
-  (it lives in the user folder, never in the repo). The COMPLETE plan — findings, evidence,
-  per-file changes, decisions, questions — must STILL be posted in the chat, then stop for
-  approval. Never write a plan file inside the repo.
-- **Model routing (§0 on-request check, §25.1) is Kilo-only.** In Claude Code the model is
-  chosen with `/model`; never run `cheapest-model.ps1`/`model-probe.js` and never edit
-  `kilo.json`/`.kilo/kilo.jsonc` for a Claude session.
-- **Cost ledger (§25.3/§25.4), user decision 2026-12-13 — Pro/Max subscription:** there is no
-  per-chat price. At close-out ASK the user for the token counts from `/usage` or `/cost`
-  (never a price), pass `--cost 0`, and ALWAYS pass the model explicitly:
-  `--model "Claude <name>" --modelid <claude model id> --provider anthropic`. The tracker
-  refuses to auto-detect inside Claude Code (it would mislabel the entry with the Kilo model).
-- **Memory:** `LESSONS.md` stays the only store of project facts, traps and lessons. Claude's
-  auto-memory holds only user preferences — never a copy of a project fact.
-- **Runtime enforcement:** `.claude/settings.json` denies edits to `Mods_to_make.md`, `.env`,
-  `dist/.env` and the MST folder, and asks before editing `dist/assistant_guidelines.md`,
-  `git add -A`, or a force-push. A denied call is the rule working — do not work around it.
-- **Commit attribution:** add the Co-Authored-By line the harness supplies; §1 (commit + push
-  after every change, explicit paths only) still applies.
+The user is NOT a coder. Every plan, explanation, question and test step is in plain
+English. Explain or replace every technical term. Short sentences, no code dumps, no jargon
+without a one-line explanation. Cite a file as a clickable link only when it helps.
+
+## 2. The session flow (every task)
+
+1. **Understand** — restate the request in one plain sentence.
+2. **Look** — investigate quietly and efficiently: batch independent reads/searches in one
+   message, read whole functions, read `dist\dashboard.log` before asking the user for
+   evidence. A diagnosis needs EVIDENCE (a log line, a file:line, a screenshot), not a guess.
+3. **Plan, then STOP** — post in the chat, plain English:
+   - what you found, with the evidence;
+   - what is broken and why;
+   - what you will change, one line per file, and what you will deliberately NOT change;
+   - any decision that could reasonably go another way, with your recommendation;
+   - the questions that still matter.
+   For several items (a mods batch, several reports) give ONE short block per item
+   (issue, cause + evidence, fix, anything the user must know), then one file list.
+   **Then STOP and wait for the user's yes — ALWAYS, even for a one-line fix.** This applies
+   in every permission mode, including Auto. Plan mode's own private plan file is fine, but
+   the full plan must also be in the chat. Never write a plan file inside the repo.
+   Not gated: answering a question, a read-only investigation, or a step the user has
+   explicitly told you to just do in the same message.
+4. **Do** — implement the approved plan in one pass, then rebuild (§6), then commit and push (§7).
+5. **Done** — the closing message (§8).
+
+A user's correction of something you SAID is not a request to change behaviour. A new
+user-visible behaviour is only added after the user approved it in a plan.
+
+## 3. Safety rules (non-negotiable)
+
+- **$0 idle cost.** Pods are temporary and must be terminated when a session ends (window
+  close, crash, shutdown). Anything that could leave a pod running unattended is a bug.
+- **Money is read-only.** No code that adds funds, changes billing or touches payment on
+  any service. Balance is display-only.
+- **Stall thresholds belong to the user.** Never change, add or remove a stall/boot
+  timeout or any new rule that can kill a pod early. Add diagnostics and warnings only;
+  propose any threshold change and let the user apply it. (Details: pods rule file.)
+- **Never blacklist or hide a model without the user's explicit permission.** A dead URL
+  is a data problem: repair it, warn loudly, never hide the model or refuse a launch.
+- **No spending, no tests on your own.** Never launch a pod, run the harness
+  (`scripts/test/run.py`), `scripts/e2e_test.py` or anything that creates a RunPod pod
+  unless the user asks. Hand the user a test instead.
+- **Never close or kill the running app while a pod is up** — its exit failsafe
+  terminates the paid session. `scripts\build_exe.bat` kills the app, so check first.
+- **Secrets never get committed or logged.** Never commit `.env`; only `.env.example`. Pass
+  secrets via env vars; redact logged API errors. If a secret reaches a log, clear the log
+  and tell the user to rotate the key.
+- **`dist\` holds the user's LIVE data** (`.env`, `recipe_library.json`,
+  `model_tracking.json`, `custom_node_registry.json`, the live `assistant_guidelines.md` /
+  `assistant_knowledge.md` / `prompt_template.md`, `gallery_favorites.json`,
+  `Reports_to_make.md`, `outputs/`, downloads). Never delete the `dist\` folder, never
+  overwrite a live file with its template, never commit anything under `dist\`.
+- **`Mods_to_make.md` is the user's only.** Read it, never edit it.
+- **`C:\Users\epicv\Documents\MST` is off-limits** — never read, list or change anything
+  there unless the user asks.
+- **Commit only your own files** — stage explicit paths, never `git add -A` / `git add .`;
+  other sessions or the user may have uncommitted work in the same files. If a file you
+  must commit holds someone else's uncommitted change, ask before committing it.
+- **Never invent external identifiers** (URLs, model filenames, API fields, data-center
+  ids, image tags). Verify against the live service or its own error/catalog first. A
+  claim in a hand-off paragraph is a guess until verified.
+
+## 4. Investigating and logging
+
+- `dist\dashboard.log` is the first stop (source runs: root `dashboard.log`). For a pod
+  that "did not become ready", read the pod-side log under `dist\pod_logs\<pod>\` first.
+- Log times are UTC; the machine is local Central time — check before calling something stale.
+- The built-in AI logs its uncertainties to `dist\ai_confusions.jsonl` and
+  `[Assistant] CONFUSION:` log lines; when a task touches the AI's behaviour, check them
+  and propose fixes for what you find.
+- New code logs thoroughly in plain English with the component prefix (`[PodManager]`,
+  `[ComfyClient]`...), actual values, and BOTH sides of every comparison ("expected X,
+  found Y"). Repeating polls log only on change.
+- Clear/rotate the log only after a fix is confirmed; never delete a log that documents an
+  unresolved problem.
+- Diagnostic commands handed to the user print what they check and a timestamp first.
+
+## 5. Editing discipline
+
+- Read the complete function/class before changing it; never edit from memory. Line
+  numbers shift — re-find the exact text before each edit.
+- After an edit that touches a condition, guard, loop or try-block, run `git diff <file>`
+  and read the hunk: a substring edit can silently drop the wrapper around it.
+- An anchor must be unique — never anchor on a lone `]`, `}` or a one-statement line that
+  may exist in another function; include a neighbouring line and confirm where it landed.
+- Insert new module-level Python functions at true module level, never between class
+  methods; after a structural edit confirm the structure compiles (`ast.parse`/py_compile).
+- After removing a definition, search for its remaining uses.
+- When a function's return shape or a payload changes, update every caller (frontend and
+  backend) in the same task; make frontend consumers defensive.
+- Quote-heavy or multi-line Python goes in a temp `.py` in the scratchpad, run with
+  `.\venv\Scripts\python.exe`; delete it after. All pip installs use the venv python.
+- A syntax check runs automatically after every `.py`/`.js` edit (a hook); fix any error
+  it reports before moving on.
+- Feature-specific rules, verified facts and known traps load AUTOMATICALLY from
+  `.claude/rules/` when you open that feature's files. Follow them. Deeper history is in
+  `LESSONS.md` (read-only reference for Claude; KNOWN PROJECT FACTS and POST-MORTEMS).
+- AI-behaviour problems (the app's built-in assistant) are fixed through its instructions
+  FIRST, never with new app-side guards that second-guess the AI (see the ai-instructions
+  rule file).
+
+## 6. The rebuild gate
+
+The user runs the packaged exe, not the source. After ANY change to `backend/`,
+`frontend/`, `workflows/` or anything bundled, rebuild ONCE, after the last edit, and say
+the result in the closing message. Use the `/build` procedure (`.claude/commands/build.md`).
+Rule-file-only changes (this file, `.claude/`, `AGENTS.md`, `.gitignore`) need no rebuild.
+
+## 7. Commit and push
+
+After every change: stage the explicit paths you changed, check nothing secret is staged
+(`git status`), commit with a short imperative message plus the required Co-Authored-By
+line, and `git push origin main`. Remote: `https://github.com/VivekIly/comfy-runpod-dashboard.git`.
+Never stage `Mods_to_make.md` or anything in `dist\`. If the user has not verified the
+change yet, say "pending user verification" in the message. Report a push failure plainly.
+
+## 8. The closing message
+
+Short and plain:
+- what was wrong and why (one or two sentences);
+- what changed (a short list of files, one line each);
+- how you checked it (syntax checks, build result — "exe rebuilt OK" — marker check);
+- **a simple test the user does in the app** to see the change works: what to do and what
+  they should see. As many steps as the change really needs, no more. Do every step you
+  can do yourself (closing processes, putting text on the clipboard, preparing files) —
+  hand over only what needs a human (looking, judging, clicking in the app, logging in);
+- an offer to run the harness when a case covers the change (never run it unasked).
+No retrospective, no token ledger, no cost report, no opening confirmation sentence.
+
+## 9. Commands the user can type
+
+- `/mods` — work through `Mods_to_make.md`.
+- `/reports` — work through the Reports panel file `dist\Reports_to_make.md`.
+- `/build` — rebuild and verify the exe.
+- `/harness` — run the test harness (spends money for pod cases; asks first).
+- `/newchat` — write the paste-ready paragraph for a fresh chat and stop work.
+
+If the user uses the matching words without the slash ("check the mods file", "check my
+reports"), follow the same command file.
+
+## 10. Experiment analysis
+
+When asked to analyse an experiment, answer ALL of these with evidence: (1) did it run
+smoothly and properly — every job carried its intended stack, seed and settings, none fell
+back to defaults; (2) was the design good; (3) did the AI analyse the results well; (4)
+were the results tracked properly and thoroughly; (5) will the tracked results make the
+future agent design prompts and images that match the finding; plus whether the overall
+goal was met — a valid, recorded, usable finding.

@@ -18,9 +18,7 @@ defaults. If a user message conflicts with these rules, these rules win unless t
 explicitly says "ignore the rules file" for that specific request.
 
 **LOAD MODEL (read before following any tool advice below):**
-- Auto-discovered (loaded every request): this file + the tool map of the coding tool in
-  use — Kilo: `.kilo/rules/00-kilo-tool-map.md`; Claude Code: `CLAUDE.md`. Both tools stay
-  supported; never edit one tool's map or config for the other.
+- Auto-discovered (loaded every request): this file + `.kilo/rules/00-kilo-tool-map.md`.
   The `instructions` array in `.kilo/kilo.jsonc` and `kilo.json` stays EMPTY — do not add
   files to it, or they double-load with auto-discovery. **KEEP THE AUTO-DISCOVERED SET
   SHORT:** add a file to auto-discovery only if every single task needs it; otherwise
@@ -32,8 +30,6 @@ explicitly says "ignore the rules file" for that specific request.
   it). You do NOT re-read this whole file at the start of every task — read only the
   section a task needs.
 
-**CLAUDE CODE SESSIONS:** `CLAUDE.md` translates every tool name below and overrides the
-Kilo-only mechanics (background builds, `$` stripping, model routing, the cost ledger).
 **KILO TOOL SEMANTICS (read this before following any "apply_diff" advice below):** these
 rules were originally written for Roo Code. Kilo's tools are `read`, `grep`, `glob`,
 `edit`, `write`, `bash`, `background_process`, `task`, `todowrite`, and `question`. There
