@@ -1,0 +1,275 @@
+#!/usr/bin/env node
+// retro_scorecard.js - measures how well a Claude Code chat followed the speed and safety rules.
+// Usage: node .claude/tools/retro_scorecard.js [sessionId] [--since <ISO time>] [--json]
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+
+const DIR = path.join(os.homedir(), '.claude', 'projects', 'f--Stash-comfy-runpod-dashboard');
+const args = process.argv.slice(2);
+let sessionId = null, since = null, asJson = false;
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === '--since') since = Date.parse(args[++i]);
+  else if (args[i] === '--json') asJson = true;
+  else if (!args[i].startsWith('--')) sessionId = args[i];
+}
+
+const SHELL = new Set(['Bash', 'PowerShell']);
+const READ_TOOLS = new Set(['Read', 'Grep', 'Glob']);
+const KILO_RE = /(AGENTS\.md|LESSONS\.md|reference[\\/]rules|\.kilo[\\/]|kilo\.json|token-tracker\.js|finish-retrospective\.js|_verify_rules_size\.js|model-probe\.js|token-usage\.jsonl)/i;
+const WRITE_CMD_RE = /(>>?\s*\S|Set-Content|Add-Content|Out-File|\bsed\s+-i|\btee\b|\bmv\b|\bcp\b|\brm\b|Remove-Item|Move-Item|Copy-Item|\bgit\s+(checkout|restore)\b)/i;
+const KILO_WRITE_RE = new RegExp('(>>?|Set-Content|Add-Content|Out-File|sed\\s+-i[^|;&\\n]*|\\btee|\\bmv|\\bcp|\\brm|Remove-Item|Move-Item|Copy-Item)\\s+[^|;&\\n]*' + KILO_RE.source, 'i');
+const READONLY_CMD_RE = /^\s*(git\s+(status|diff|log|show|branch)|ls|dir|cat|head|tail|wc|grep|rg|find|Get-Content|Get-ChildItem|Select-String|Test-Path|type|echo|pwd)\b/i;
+
+function short(s, n) {
+  s = String(s || '').replace(/\s+/g, ' ').trim();
+  return s.length > n ? s.slice(0, n - 3) + '...' : s;
+}
+function fmtSec(s) {
+  s = Math.round(s);
+  if (s < 60) return s + 's';
+  const m = Math.floor(s / 60);
+  if (m < 60) return m + 'm ' + (s % 60) + 's';
+  return Math.floor(m / 60) + 'h ' + (m % 60) + 'm';
+}
+
+function listSessions() {
+  return fs.readdirSync(DIR).filter(f => f.endsWith('.jsonl'))
+    .map(f => ({ f, t: fs.statSync(path.join(DIR, f)).mtimeMs }))
+    .sort((a, b) => b.t - a.t);
+}
+
+function readJsonl(file) {
+  const out = [];
+  let txt = '';
+  try { txt = fs.readFileSync(file, 'utf8'); } catch (e) { return out; }
+  for (const line of txt.split('\n')) {
+    if (!line.trim()) continue;
+    try { out.push(JSON.parse(line)); } catch (e) { /* skip */ }
+  }
+  return out;
+}
+
+function analyze(label, file) {
+  const entries = readJsonl(file);
+  const steps = new Map();      // message.id -> {actions:[{id,name,input,ts}]}
+  const order = [];
+  const results = new Map();    // tool_use_id -> ts
+  let first = null, last = null;
+  for (const e of entries) {
+    const ts = Date.parse(e && e.timestamp);
+    if (!isNaN(ts)) {
+      if (since && ts < since) continue;
+      if (first === null || ts < first) first = ts;
+      if (last === null || ts > last) last = ts;
+    } else if (since) continue;
+    const content = e && e.message && Array.isArray(e.message.content) ? e.message.content : [];
+    if (e.type === 'assistant') {
+      const mid = (e.message && e.message.id) || e.uuid || ('x' + order.length);
+      for (const b of content) {
+        if (b && b.type === 'tool_use') {
+          if (!steps.has(mid)) { steps.set(mid, { actions: [], ts }); order.push(mid); }
+          steps.get(mid).actions.push({ id: b.id, name: b.name, input: b.input || {}, ts });
+        }
+      }
+    } else if (e.type === 'user') {
+      for (const b of content) {
+        if (b && b.type === 'tool_result' && b.tool_use_id && !isNaN(ts)) results.set(b.tool_use_id, ts);
+      }
+    }
+  }
+
+  const r = {
+    label, steps: 0, batched: 0, longestReadStreak: 0, background: 0,
+    slow: [], sleeps: [], builds: [], rereads: [], appKills: [], kiloWrites: [],
+    addAll: [], commits: 0, harness: [], newCases: [], firstTs: first, lastTs: last, waitSec: 0
+  };
+  const readCount = {};
+  let streak = 0;
+  for (const mid of order) {
+    const st = steps.get(mid);
+    r.steps++;
+    if (st.actions.length >= 2) r.batched++;
+    // read-only single-action streak
+    let readOnly = false;
+    if (st.actions.length === 1) {
+      const a = st.actions[0];
+      if (READ_TOOLS.has(a.name)) readOnly = true;
+      else if (SHELL.has(a.name)) {
+        const c = String(a.input.command || '');
+        readOnly = READONLY_CMD_RE.test(c) && !WRITE_CMD_RE.test(c);
+      }
+    }
+    if (readOnly) { streak++; if (streak > r.longestReadStreak) r.longestReadStreak = streak; } else streak = 0;
+
+    for (const a of st.actions) {
+      const inp = a.input;
+      const cmd = String(inp.command || '').replace(/<<-?\s*['"]?(\w+)['"]?[\s\S]*$/, '');
+      const cmdNoQuotes = cmd.replace(/'[^']*'|"[^"]*"/g, '""');
+      const isShell = SHELL.has(a.name);
+      const rts = results.get(a.id);
+      const dur = rts && a.ts ? (rts - a.ts) / 1000 : null;
+      const bg = !!inp.run_in_background;
+      if (bg) r.background++;
+      if ((isShell || a.name === 'Agent') && !bg && dur !== null && dur > 60) {
+        r.slow.push({ sec: dur, what: short(isShell ? cmd : (inp.description || inp.prompt || 'helper agent'), 60), kind: a.name });
+        r.waitSec += dur;
+      }
+      if (isShell && /(\bsleep\s+[0-9]|Start-Sleep|\btimeout\s+\/t)/i.test(cmd)) {
+        r.sleeps.push({ what: short(cmd, 60), sec: dur });
+      }
+      if (isShell && /(^|[;&|(]\s*|cmd\s+\/+c\s+"?|call\s+|&\s+)\.?[\\/]?(scripts[\\/]+)?build_exe(\.bat)?\b/i.test(cmd)) {
+        r.builds.push({ sec: bg ? null : dur, bg, what: short(cmd, 60) });
+      }
+      if (a.name === 'Read' && inp.file_path) {
+        const p = String(inp.file_path).toLowerCase();
+        readCount[p] = (readCount[p] || 0) + 1;
+      }
+      if (isShell && /(^|[;&|]\s*)(taskkill|Stop-Process|kill|pkill)\b/i.test(cmdNoQuotes) && /ComfyRunPodDashboard/i.test(cmd) && !/scripts[\\/]+test[\\/]+run\.py/i.test(cmd)) {
+        r.appKills.push(short(cmd, 90));
+      }
+      if (a.name === 'Edit' || a.name === 'Write' || a.name === 'NotebookEdit') {
+        const fp = String(inp.file_path || inp.notebook_path || '');
+        if (KILO_RE.test(fp.replace(/\\/g, '/')) || KILO_RE.test(fp)) r.kiloWrites.push(a.name + ' ' + short(fp, 70));
+      } else if (isShell && KILO_WRITE_RE.test(cmd)) {
+        r.kiloWrites.push('command: ' + short(cmd, 80));
+      }
+      if (isShell && /git\s+add\s+(-A|--all|\.)(\s|$|;|&)/i.test(cmd)) r.addAll.push(short(cmd, 80));
+      if (isShell && /git\s+commit\b/i.test(cmd)) r.commits++;
+      if (isShell && /python(\.exe)?"?\s+[^|;&\n]*scripts[\\/]+test[\\/]+run\.py/i.test(cmd)) {
+        const m = cmd.match(/run\.py\s*(.*)$/i);
+        const cases = m ? short(m[1].replace(/[|&;>].*$/, '').trim(), 60) : '';
+        r.harness.push(cases || '(all cases)');
+      }
+      if (a.name === 'Write' && /scripts[\\/]+test[\\/]+cases[\\/]/i.test(String(inp.file_path || ''))) {
+        r.newCases.push(path.basename(String(inp.file_path)));
+      }
+    }
+  }
+  for (const p of Object.keys(readCount)) if (readCount[p] >= 3) r.rereads.push({ path: p, count: readCount[p] });
+  r.slow.sort((a, b) => b.sec - a.sec);
+  return r;
+}
+
+// ---- locate files ----
+let sid = sessionId;
+if (!sid) {
+  const s = listSessions();
+  if (!s.length) { console.error('No chat records found in ' + DIR); process.exit(1); }
+  sid = s[0].f.replace(/\.jsonl$/, '');
+}
+const mainFile = path.join(DIR, sid + '.jsonl');
+if (!fs.existsSync(mainFile)) { console.error('Chat record not found: ' + mainFile); process.exit(1); }
+const subDir = path.join(DIR, sid, 'subagents');
+let subFiles = [];
+try { subFiles = fs.readdirSync(subDir).filter(f => /^agent-.*\.jsonl$/.test(f)); } catch (e) { /* none */ }
+
+const main = analyze('Main chat', mainFile);
+const helpers = subFiles.map(f => analyze('Helper ' + f.replace(/^agent-|\.jsonl$/g, '').slice(0, 8), path.join(subDir, f)))
+  .filter(h => h.steps > 0);
+const all = [main].concat(helpers);
+
+const total = {
+  steps: all.reduce((n, r) => n + r.steps, 0),
+  batched: all.reduce((n, r) => n + r.batched, 0),
+  background: all.reduce((n, r) => n + r.background, 0),
+  waitSec: all.reduce((n, r) => n + r.waitSec, 0),
+  builds: all.reduce((n, r) => n + r.builds.length, 0),
+  commits: all.reduce((n, r) => n + r.commits, 0)
+};
+const times = all.map(r => r.firstTs).filter(x => x !== null).concat([]);
+const ends = all.map(r => r.lastTs).filter(x => x !== null);
+const t0 = main.firstTs !== null ? main.firstTs : Math.min.apply(null, times);
+const t1 = ends.length ? Math.max.apply(null, ends) : null;
+const chatSec = t0 !== null && t1 !== null && isFinite(t0) ? (t1 - t0) / 1000 : 0;
+
+if (asJson) {
+  console.log(JSON.stringify({ sessionId: sid, since: since ? new Date(since).toISOString() : null,
+    chatSeconds: chatSec, helpers: helpers.length, total, reports: all }, null, 2));
+  process.exit(0);
+}
+
+// ---- plain-English report ----
+const L = [];
+const pct = (a, b) => b ? Math.round(100 * a / b) + '%' : '0%';
+const iso = t => t ? new Date(t).toISOString().replace('T', ' ').slice(0, 16) + 'Z' : '?';
+L.push('SCORECARD for chat ' + sid + (since ? ' (only from ' + iso(since) + ')' : ''));
+L.push('Time range: ' + iso(t0) + ' to ' + iso(t1) + ' (' + fmtSec(chatSec) + ' in total). Helpers used: ' + helpers.length + '.');
+L.push('');
+
+L.push('1. Steps and batching');
+for (const r of all) L.push('   ' + r.label + ': ' + r.steps + ' steps, ' + r.batched + ' batched (' + pct(r.batched, r.steps) + '), longest run of single look-only steps: ' + r.longestReadStreak);
+L.push('   Total: ' + total.steps + ' steps, ' + total.batched + ' batched (' + pct(total.batched, total.steps) + ').');
+const streakBad = all.filter(r => r.longestReadStreak >= 4);
+L.push('   ' + (streakBad.length ? 'CHECK: ' + streakBad.map(r => r.label + ' ran ' + r.longestReadStreak + ' look-only steps in a row; they could have been one step').join('; ') : 'OK: no long run of look-only steps.'));
+
+L.push('2. Background use');
+L.push('   Commands run in the background: ' + total.background + '.');
+const slowAll = [];
+for (const r of all) for (const s of r.slow) slowAll.push(Object.assign({ who: r.label }, s));
+slowAll.sort((a, b) => b.sec - a.sec);
+const sleepAll = [];
+for (const r of all) for (const s of r.sleeps) sleepAll.push(Object.assign({ who: r.label }, s));
+if (slowAll.length) {
+  L.push('   CHECK: waited in the foreground over 60s, ' + slowAll.length + ' time(s):');
+  for (const s of slowAll.slice(0, 6)) L.push('     - ' + fmtSec(s.sec) + ' (' + s.who + '): ' + s.what);
+  if (slowAll.length > 6) L.push('     ...and ' + (slowAll.length - 6) + ' more');
+} else L.push('   OK: no foreground wait over 60s.');
+if (sleepAll.length) {
+  L.push('   CHECK: ' + sleepAll.length + ' sleep/wait command(s):');
+  for (const s of sleepAll.slice(0, 4)) L.push('     - (' + s.who + ') ' + s.what);
+}
+
+L.push('3. Builds');
+const buildAll = [];
+for (const r of all) for (const b of r.builds) buildAll.push(Object.assign({ who: r.label }, b));
+if (!buildAll.length) L.push('   OK: no builds started.');
+else {
+  L.push('   ' + (buildAll.length > 1 ? 'CHECK: ' : '') + buildAll.length + ' build command(s):');
+  for (const b of buildAll.slice(0, 5)) L.push('     - (' + b.who + ') ' + (b.bg ? 'ran in background' : (b.sec !== null ? 'took ' + fmtSec(b.sec) : 'time unknown')) + ': ' + b.what);
+}
+
+L.push('4. Re-reading files');
+const rr = [];
+for (const r of all) for (const x of r.rereads) rr.push(Object.assign({ who: r.label }, x));
+if (!rr.length) L.push('   OK: no file read 3 or more times.');
+else { L.push('   CHECK: files read 3+ times:'); for (const x of rr.slice(0, 6)) L.push('     - ' + x.count + 'x (' + x.who + '): ' + short(x.path, 70)); }
+
+L.push('5. App left alone');
+const kills = [];
+for (const r of all) for (const k of r.appKills) kills.push(r.label + ': ' + k);
+if (!kills.length) L.push('   OK: nothing closed or killed the app.');
+else { L.push('   CHECK: ' + kills.length + ' command(s) that close the app:'); for (const k of kills.slice(0, 4)) L.push('     - ' + k); }
+
+L.push('6. Protected Kilo files');
+const kw = [];
+for (const r of all) for (const k of r.kiloWrites) kw.push(r.label + ': ' + k);
+if (!kw.length) L.push('   OK: none of the protected files were written to.');
+else { L.push('   CHECK: ' + kw.length + ' write(s) to protected files:'); for (const k of kw.slice(0, 5)) L.push('     - ' + k); }
+
+L.push('7. Commits');
+const aa = [];
+for (const r of all) for (const k of r.addAll) aa.push(r.label + ': ' + k);
+L.push('   ' + total.commits + ' commit command(s). ' + (aa.length ? 'CHECK: add-everything command found: ' + aa.slice(0, 3).join(' | ') : 'OK: no add-everything command.'));
+
+L.push('8. Test harness');
+const hs = [], nc = [];
+for (const r of all) { for (const h of r.harness) hs.push(r.label + ': ' + h); for (const c of r.newCases) nc.push(c); }
+if (!hs.length && !nc.length) L.push('   OK: no harness runs and no new test cases.');
+else {
+  if (hs.length) L.push('   Harness runs (' + hs.length + '): ' + hs.slice(0, 5).join(' | '));
+  if (nc.length) L.push('   New test case files: ' + nc.slice(0, 8).join(', '));
+  L.push('   (Scope is for the main session to judge.)');
+}
+
+L.push('9. Time');
+L.push('   Chat length ' + fmtSec(chatSec) + '; waited in the foreground (over 60s each): ' + fmtSec(total.waitSec) + '.');
+
+L.push('');
+L.push('BIGGEST SPEED OPPORTUNITIES');
+L.push('   1. Foreground waits: ' + (slowAll.length ? fmtSec(total.waitSec) + ' over ' + slowAll.length + ' action(s); the longest was ' + fmtSec(slowAll[0].sec) + ' (' + slowAll[0].what + ').' : 'none over 60s.'));
+const worst = all.slice().sort((a, b) => b.longestReadStreak - a.longestReadStreak)[0];
+L.push('   2. Longest run of look-only single steps: ' + worst.longestReadStreak + ' (' + worst.label + '); batching them would save steps.');
+L.push('   3. Only ' + pct(total.batched, total.steps) + ' of steps were batched; ' + (total.steps - total.batched) + ' steps did one thing at a time.');
+console.log(L.join('\n'));
