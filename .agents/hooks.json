@@ -1,0 +1,30 @@
+{
+  "protect-files": {
+    "PreToolUse": [
+      {
+        "matcher": "read_file|edit_file|write_file|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node hooks/protect_files.js",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  },
+  "syntax-checker": {
+    "PostToolUse": [
+      {
+        "matcher": "edit_file|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node hooks/check_syntax.js",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,57 @@
+---
+trigger: glob
+globs: "scripts/test/**, scripts/e2e_test.py"
+description: "Playwright UI test harness architecture, WebView2 quirks, case contract, and visual review rules."
+---
+
+# The test harness (scripts/test/)
+
+The procedure for running it is `.agents/skills/harness/SKILL.md`. Never run it unasked;
+when the user asks, that is the approval (paid cases included) — run at once.
+
+## What gets tested
+- Exactly the changes of the current conversation: every change has at least one check, and
+  no check covers anything unchanged. New cases are named
+  `batch<MMDD>_<letter>_<topic>_<offline|live|paid>.py`; shared helpers for a batch go in
+  `helpers/` (see `helpers/b1213.py` for the pattern: `blog`, `wait_log`, `raw_get`,
+  `post_json`, `stream_chat`, `app_base`, `noop`).
+- Cheapest proof first: offline checks (real backend modules, temp folders, read-only on
+  `dist\`) mark the module `needs_app = False` so the harness runs them first and does not
+  start the app for them; free live checks go through the real UI; ONE paid case covers
+  everything that needs a real pod.
+- The harness writes `last-run.txt` after every case, so a stopped run still leaves a
+  current report.
+- The ~24 general cases from Sept–Nov 2026 are not part of normal runs; many may no longer
+  match the app.
+
+## How it is built
+- `harness.py` spawns the packaged exe (falls back to source), tails `dist\dashboard.log`
+  with a `LogWatcher`, runs cases, and writes `scripts/test/results/last-run.txt` + `.json`.
+  If port 8777 is in use it kills the running app first (its exit failsafe terminates pods).
+- `helpers/app_driver.py` drives the real UI through WebView2's debug port
+  (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9334 --remote-allow-origins=*`,
+  `chromium.connect_over_cdp`), or a Chromium browser at `http://127.0.0.1:8777/`.
+- Each case in `cases/` exports `name`, `setup`, `teardown`, `checks=[{name, fn}]`. Every
+  check returns `{"ok": bool, "evidence": str}` — a tuple crashes the run after teardown.
+- Every driver step has a strict timeout and logs a timestamped progress line; the approval
+  loop fails after 60 s of no progress.
+- App-close detection lives ONLY in the core (`_run_check_with_app_watch`): the CDP port
+  closing (probe every 0.5 s) plus a 20 s log-stall fallback. Never bypass the wrapper. The
+  report must say "THE USER CLOSED THE APP WINDOW (detected at HH:MM:SS, signal: ...)".
+- Teardown always terminates the pod, even on failure.
+
+## UI quirks (do not re-diagnose)
+- The assistant panel is `position: fixed` and slides off-screen when closed — check the
+  `.open` class, never `is_visible()`.
+- Clicks on panel elements use a JavaScript `el.click()` (`_js_click`) to avoid "outside
+  of the viewport".
+- Approve the SERVER plan card: `.action-card:not(.agent-readonly) button:has-text('Approve Plan')`.
+
+## Case rules
+- Every generation case sends exactly `Create image` by default (`CRD_TEST_PROMPT` may
+  override for a one-off).
+- The harness sets the AI model to the env-file default (`OPENROUTER_MODEL`) via
+  `POST /api/assistant/model` and verifies it from the log.
+- No size assertion on the Tier-0 prompt, ever.
+- Every new user-visible state gets a screenshot, and every screenshot is opened with
+  `read_file` and judged on function, clarity, readability, wording, and layout.
