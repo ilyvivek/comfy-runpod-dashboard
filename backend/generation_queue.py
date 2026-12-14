@@ -696,20 +696,31 @@ class GenerationQueue:
         # pick up where they left off the moment a new pod is running. The
         # worker now waits INDEFINITELY (no pod = $0.00 idle cost, so waiting
         # is free). A heartbeat every 5 min keeps the wait diagnosable.
-        if runpod_manager.state.status not in ("running", "creating", "starting"):
-            logger.info(
-                "[GenQueue] Job %s waiting for a pod to be launched (status=%s) — the queue persists across terminations and will resume the moment a pod is up.",
-                job.job_id, runpod_manager.state.status,
-            )
-            waited = 0.0
-            while runpod_manager.state.status not in ("running", "creating", "starting"):
-                await asyncio.sleep(5)
-                waited += 5.0
-                if waited % 300.0 == 0.0:
-                    logger.info(
-                        "[GenQueue] Job %s still waiting for a pod (%.0f min so far, status=%s) — $0.00 idle cost while waiting.",
-                        job.job_id, waited / 60.0, runpod_manager.state.status,
-                    )
+        while True:
+            if runpod_manager.state.status not in ("running", "creating", "starting"):
+                logger.info(
+                    "[GenQueue] Job %s waiting for a pod to be launched (status=%s) — the queue persists across terminations and will resume the moment a pod is up.",
+                    job.job_id, runpod_manager.state.status,
+                )
+                waited = 0.0
+                while runpod_manager.state.status not in ("running", "creating", "starting"):
+                    await asyncio.sleep(5)
+                    waited += 5.0
+                    if waited % 300.0 == 0.0:
+                        logger.info(
+                            "[GenQueue] Job %s still waiting for a pod (%.0f min so far, status=%s) — $0.00 idle cost while waiting.",
+                            job.job_id, waited / 60.0, runpod_manager.state.status,
+                        )
+            # Wait for create_pod() to finish creating the pod and assigning its
+            # proxy URL before calling wait_until_comfy_ready() (prevents a race
+            # when a job is queued BEFORE launch_pod starts creating the template).
+            if runpod_manager.state.status == "creating" and not runpod_manager.state.proxy_base_url:
+                logger.info("[GenQueue] Job %s waiting for pod creation to finish before readiness check.", job.job_id)
+                while runpod_manager.state.status == "creating" and not runpod_manager.state.proxy_base_url:
+                    await asyncio.sleep(1.0)
+            if runpod_manager.state.status in ("running", "starting") or runpod_manager.state.proxy_base_url:
+                break
+            await asyncio.sleep(2.0)
 
         # 2) WAIT FOR COMFYUI READY (with the boot-progress relay so the stall
         #    popup + Live Progress panel work exactly like the pod-start path).

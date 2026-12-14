@@ -1465,17 +1465,86 @@ async def studio_launch_pod(req: StudioLaunchPodRequest) -> dict[str, Any]:
         logger.warning("[Server] Could not read the generation queue for the per-job VRAM floor: %s", exc)
 
     runpod_manager.state.queued_models = launch_models
+
+    # Populate the live RunPod GPU catalog + apply user blacklist/cooldown/reliability
+    # ranking (identical to backend/agent_loop.py — the AI never chooses a GPU).
+    from backend.agent_loop import (
+        _build_launch_candidates,
+        _min_vram_for_job_sets,
+        _min_vram_for_models,
+    )
+    candidates = await _build_launch_candidates()
+    try:
+        from backend.gpu_preferences import blacklisted_pairs, pair_key
+        _black_keys = blacklisted_pairs()
+        if _black_keys:
+            candidates = [
+                g for g in candidates
+                if not (
+                    pair_key(g.get("id", ""), "COMMUNITY") in _black_keys
+                    and pair_key(g.get("id", ""), "SECURE") in _black_keys
+                )
+            ]
+    except Exception as exc:
+        logger.warning("[Server] Studio launch: GPU blacklist unavailable (%s).", exc)
+    try:
+        from backend.gpu_cooldowns import active as _cd_active
+        _cd = _cd_active()
+        if _cd:
+            candidates = [
+                g for g in candidates
+                if not (
+                    f"{g.get('id', '')}|COMMUNITY" in _cd
+                    and f"{g.get('id', '')}|SECURE" in _cd
+                )
+            ]
+    except Exception as exc:
+        logger.warning("[Server] Studio launch: GPU cooldowns unavailable (%s).", exc)
+    try:
+        await runpod_manager._resolve_floor_sizes(
+            [launch_models] + [s for s in (per_job_sets or []) if s]
+        )
+    except Exception:
+        pass
+    min_vram = (
+        _min_vram_for_job_sets(per_job_sets, resolutions=per_job_resolutions, frames_list=per_job_frames)
+        if per_job_sets
+        else _min_vram_for_models(launch_models)
+    )
+    eligible = [g for g in candidates if (g.get("vram_gb") or 0) >= min_vram] if min_vram > 0 else list(candidates)
+    try:
+        from backend.gpu_stats import type_sort_key as _type_sort_key
+
+        def _type_price(g: dict[str, Any]) -> float:
+            return min(
+                g.get("community_price") or g.get("cost_per_hr") or 0.0,
+                g.get("secure_price") or g.get("cost_per_hr") or 0.0,
+            )
+
+        eligible = sorted(eligible, key=lambda g: _type_sort_key(g.get("id", ""), _type_price(g)))
+    except Exception as exc:
+        logger.warning("[Server] Studio launch: GPU reliability sort unavailable (%s).", exc)
+    chosen = eligible[0] if eligible else (max(candidates, key=lambda g: g.get("vram_gb") or 0) if candidates else None)
+    if not chosen:
+        raise HTTPException(status_code=409, detail="No available GPUs were found. Check your RunPod configuration.")
+    logger.info(
+        "[Server] Studio pod launch auto-selected GPU %s (need >= %.0f GB VRAM, %d candidate(s)).",
+        chosen.get("label") or chosen.get("id"),
+        min_vram,
+        len(candidates),
+    )
+
     await _relay_pod_launch_started("studio")
 
     try:
         state = await runpod_manager.create_pod(
-            gpu_id="",
-            gpu_label="",
-            cost_per_hr=0.0,
+            gpu_id=str(chosen.get("id") or ""),
+            gpu_label=str(chosen.get("label") or ""),
+            cost_per_hr=float(chosen.get("cost_per_hr") or 0.0),
             models=launch_models,
             custom_nodes=req.custom_nodes,
             container_disk_gb=req.container_disk_gb,
-            gpu_candidates=[],
+            gpu_candidates=candidates,
             on_boot=_relay_boot_stage,
             fallback_strategy="cheapest_fit",
             use_baked_image=False,
