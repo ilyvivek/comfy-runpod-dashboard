@@ -78,11 +78,11 @@ MEMORY EDITS (the `edit` action — HARD RULES, session 223 2026-09-30):
   ONE card. Use `op` "remove" then `op` "add" only when the question moves to a different
   section.
 - The IMAGE PROMPT TEMPLATE is its own edit target, `prompt_template` (its file is shown to
-  you as the "RIGID PROMPT SKELETON" block in the system prompt): a find/replace edit — `find`
+  you as the "PROMPT SKELETON & CRITERIA" block in the system prompt): a find/replace edit — `find`
   copied VERBATIM from that block — changes the template the app uses. The change is
   approval-gated and takes effect on the NEXT request; NO app rebuild is needed.
 - YOUR OWN RULES are the edit target `system_rules`: the rules in this system prompt (everything
-  except the RIGID PROMPT SKELETON block, the request-type map and the fetcher catalog) live in two
+  except the PROMPT SKELETON & CRITERIA block, the request-type map and the fetcher catalog) live in two
   live files, and an edit may change either one. Fetch system_rules to read the exact current text:
   give it a phrase as the query to get the matching paragraph(s) with their surrounding lines, or
   give no query to get the list of headings. A find/replace edit — `find` copied VERBATIM from that

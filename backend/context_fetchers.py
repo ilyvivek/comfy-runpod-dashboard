@@ -48,18 +48,16 @@ Fetcher = Callable[[str, set[str]], Awaitable[FetcherResult]]
 # checklist EVERY prompt must address. Kept here so the prompt_blueprint
 # fetcher can render them alongside the grading criteria (user decision
 # 2026-09-27: both are ALWAYS used to design a prompt, delivered together).
-# The RIGID PROMPT SKELETON (user mandate 2026-12-01, in the Tier-0 prompt and
-# the guidelines Prompt design section) is the FLOOR for the FIXED blocks: its
-# body sentence, breast clause, face module, ink/tan blocks and negatives base
-# are copied VERBATIM, so a category below never rewrites them — these
-# categories govern the COVERAGE and the VARIABLE fields only.
+# The PROMPT SKELETON & CRITERIA (in prompt_template.md, sent in Tier-0)
+# sets the compact cinematic floor and short body/breast/beauty anchors. These
+# categories govern coverage so every prompt stays tight, visual, and complete.
 PROMPT_SKELETON_CATEGORIES: list[tuple[str, str]] = [
-    ("Photo kind", "the kind of photograph this is — the treatment chosen in the concept pass (photographic genre, film or print character, era, lighting philosophy); always a real photograph, never a render or illustration; name the lens when it fits"),
+    ("Photo kind", "the kind of photograph this is — the treatment chosen in the concept pass (photographic genre, film or print character, era, lighting philosophy); always a real photograph, never a render or illustration; name the lens when it fits; never write 'no glow no sheen no airbrush'"),
     ("Environment", "where and when it happens, the space around the subject"),
-    ("Lighting", "its character (window light, golden hour, hard flash, overcast)"),
-    ("Subject", "the person described fully — age, race/ethnicity, height and build; the hair colour, length, texture, style and how it interacts with the scene, written out in full; the head and face — when the composition SHOWS THE FACE, describe the face shape and features (eyes with iris colour and a catchlight, brows, nose, lips) and where the gaze lands — the look direction is REQUIRED and stated plainly for EVERY person in the image (at the lens, three-quarter, profile, looking off, down, or turned away), never left unstated and never defaulted to the camera, including candid shots where she is not looking at the camera; when the composition TURNS THE HEAD AWAY (profile, looking off, over-the-shoulder, back, candid), describe the hair and the direction the head faces instead, and do NOT describe both eyes with catchlights; complexion (skin tone, freckles or marks, blush, tan lines); facial expression and the emotion felt; write out EVERY feature that must appear in the picture — the hair style, the facial features, and for a full-body shot the whole body down to the hands and feet — because writing a feature out is what puts it in the picture, and a feature left out can be dropped; in a scene with more than one person, give this FULL description for EVERY person and state whether they are deliberately alike or must differ"),
+    ("Lighting", "its character, direction, and shadow depth — concrete physical light sources, never flat even brightness unless the concept demands it"),
+    ("Subject", "the person described concisely and vividly — age, race/ethnicity, hair colour, length, texture, style and how it interacts with the scene; genuine natural girl-next-door beauty with freshly varied bone structure, face shape, expression, and gaze tailored to the scene (never a canned catchlights block; when the head turns away, describe hair and head direction without forcing eyes/catchlights); in multi-person scenes distinguish each person cleanly"),
     ("Pose and action", "what the subject is doing, body positioning, and what each hand and the feet are doing"),
-    ("Anatomy", "the RIGID PROMPT SKELETON's fixed body sentence and breast clause, copied VERBATIM — never rewritten, never reordered, never reduced; the physique is fully carried by those verbatim blocks, not by fresh prose"),
+    ("Anatomy", "woven concisely into prose — curvy muscular gym-woman physique with a soft hourglass figure, wide hips, narrow toned waist, thick muscular thighs and calves, full round prominent glutes with toned fullness not vascularity, plus one crisp clause for heavy full supple pendulous breasts, small pale areolas, and prominent chunky barbell or hoop ring nipple piercings"),
     ("Explicit detail", "visible genital detail when the scene is explicit"),
     ("Camera and composition", "shot distance, angle, framing, headroom, depth of field"),
     ("Skin, texture and surface realism", "pores, subsurface scattering, droplets, natural surface texture, plus the micro-detail the scene allows (goosebumps, breath vapour, tears, wet strands, skin compression)"),
@@ -1592,7 +1590,7 @@ CATALOG_LINES: list[str] = [
     "settings_library — the settings building blocks [repeat: yes — new query]",
     "guidelines_toc — section list of the guidelines file [repeat: no — complete set]",
     "guidelines_section — one full verbatim guidelines section by name [repeat: yes — new section]",
-    "prompt_template — the image prompt template (the rigid skeleton every image prompt is built from), read from its OWN live file; the app ALWAYS sends it in the system prompt, so fetch it only to read the exact text before proposing an edit [repeat: no — complete set]",
+    "prompt_template — the image prompt skeleton and criteria, read from its OWN live file; the app ALWAYS sends it in the system prompt, so fetch it only to read the exact text before proposing an edit [repeat: no — complete set]",
     "system_rules — YOUR OWN RULES (the system-prompt rules, in two live files), read before proposing an approval-gated edit (target system_rules): give a phrase as the query to get the matching paragraph(s) with the lines around them, or no query to list the headings [repeat: yes — new query]",
     "guidelines_essential — the [ESSENTIAL] tier lines only [repeat: no — complete set]",
     "guidelines_occasional — EVERY [OCCASIONAL] tier line in the file, grouped by section (the full seasoning rack, so no preference is missed) [repeat: no — complete set]",

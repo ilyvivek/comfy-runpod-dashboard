@@ -1995,9 +1995,10 @@ def main() -> int:
         ("backend/assistant_guidelines.md", "the ways to use a picture"),
         ("dist/assistant_guidelines.md", "Only the USER can cancel a training"),
         ("backend/assistant_guidelines.md", "Only the USER can cancel a training"),
-        # 2026-12-01 (user mandate): the image prompt template moved to its OWN
+        # 2026-12-01 (updated 2026-12-13): the image prompt skeleton lives in its OWN
         # live file so the agent can edit it with NO exe rebuild.
-        ("backend/prompt_template.md", "RIGID PROMPT SKELETON — THE UNBREAKABLE FLOOR"),
+        ("backend/prompt_template.md", "PROMPT SKELETON & CRITERIA — COMPACT CINEMATIC FLOOR"),
+        ("dist/prompt_template.md", "PROMPT SKELETON & CRITERIA — COMPACT CINEMATIC FLOOR"),
         # 2026-12-13: the new rule text (experiment flow, early pod start, system_rules target).
         ("backend/tier0_rules.md", "THE `target` VALUE IS EXACTLY ONE OF THE SEVEN PLAIN TOKENS"),
         ("dist/tier0_rules.md", "THE `target` VALUE IS EXACTLY ONE OF THE SEVEN PLAIN TOKENS"),
@@ -2196,7 +2197,6 @@ def main() -> int:
         ('dist/tier0_creative_process.md', 'NEVER ASK THE USER ABOUT YOUR OWN MEMORY RULES'),
         ('backend/tier0_rules.md', 'train_lora (START a LoRA training'),
         ('dist/tier0_rules.md', 'train_lora (START a LoRA training'),
-        ("dist/prompt_template.md", "RIGID PROMPT SKELETON — THE UNBREAKABLE FLOOR"),
     ]
     # FRESH-INSTALL FALLBACK (2026-09-30, user-requested AI-memory reset): the
     # user deleted dist/assistant_guidelines.md + dist/assistant_knowledge.md

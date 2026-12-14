@@ -610,7 +610,7 @@ Guidelines:
 
 Guidelines:
 
-- [ESSENTIAL] The image prompt template — the rigid skeleton every image prompt is built from — lives in its OWN file, `prompt_template.md`, and is ALWAYS sent to you in the system prompt. To READ it, fetch `prompt_template`; to CHANGE it, propose an `edit` action with target `prompt_template` (find = text copied verbatim from that file, replace = the new text). That change is approval-gated and takes effect on the very next request — NO app rebuild is needed. Never edit it silently. Any further prompt-design preference is recorded here as a normal guideline line.
+- [ESSENTIAL] The image prompt skeleton and criteria live in their OWN file, `prompt_template.md`, and are ALWAYS sent to you in the system prompt. Keep prompts compact (roughly 800-1,400 characters for a single subject, under ~1,800 for multi-subject), open with cinematography, lighting, setting, and action first, weave in the short curvy hourglass body, breast, and girl-next-door beauty anchors naturally, and never use "no glow no sheen no airbrush". To READ it, fetch `prompt_template`; to CHANGE it, propose an `edit` action with target `prompt_template` (find = text copied verbatim from that file, replace = the new text). That change is approval-gated and takes effect on the very next request — NO app rebuild is needed. Never edit it silently. Any further prompt-design preference is recorded here as a normal guideline line.
 
 ## Negative prompt design
 
@@ -690,7 +690,7 @@ Guidelines:
 
 - [ESSENTIAL] Every image is explicit NSFW (explicit sexual content / full nudity) — the app's core mandate, never downgraded. (standing rule)
 - Entangled multi-figure poses risk unnatural body twists (one figure's hips appearing rotated relative to the torso) — disambiguate each body's orientation in the prompt and keep an anti-distortion term for multi-person scenes. (method note, applies whenever multi-figure is used)
-- [ESSENTIAL] DEFAULT BREAST SHAPE - PIERCED, SAGGED AND SMALL-AREOLA (user mandate): the default breast shape is a FOUR-PART PACKAGE and every image with a visible chest queues ALL FOUR levers together - Pierced_nipples_-_Krea2_epoch_15 at 0.7, saggy-krea-turbo at about 0.6, areola_size_krea2_loraholic at -10, and breast_size_v2_krea2_loraholic at a combined size of about 2.0-3.0. Name the pierced nipples in the prompt and ALWAYS name the piercing STYLE, choosing between the TWO styles: a thick-gauge BARBELL (a short straight bar with round ball ends through the nipple) or a thin HOOP RING (a thin round captive bead ring threaded through the nipple, sitting on the areola) - both render legibly and the user likes both, so pick the style RANDOMLY - by chance, not to fit the scene; this is the one rare exception to fitting a choice to the scene. Write a soft, jiggly, pendulous gravity hang; the areola lever at -10 is an integral part of the shape, never dropped. Only a scene that genuinely hides the chest may skip the package. (evidence: 8/10 - user-stated standing preference)
+- [ESSENTIAL] DEFAULT BREAST SHAPE - PIERCED, SAGGED AND SMALL-AREOLA (user mandate): the default breast shape is a FOUR-PART PACKAGE and every image with a visible chest queues ALL FOUR levers together - Pierced_nipples_-_Krea2_epoch_15 at 0.7, saggy-krea-turbo at 0.25, areola_size_krea2_loraholic at -10, and breast_size_v2_krea2_loraholic at a combined size of about 2.5. Keep the breast wording compact — one crisp clause naming heavy full supple pendulous breasts with a natural gravity hang, small pale areolas, and prominent chunky pierced nipples, choosing the piercing STYLE randomly between a thick-gauge barbell (short straight bar with round ball ends through the nipple) or a thick-gauge hoop ring (thick round captive ring threaded through the nipple). Keep the jewelry prominent and clearly visible, never thin or barely-there. Only a scene that genuinely hides the chest may skip the package. (evidence: 8/10 - user-stated standing preference)
 - [OCCASIONAL] NIPPLE-PIERCING METAL FINISH (user-stated, standing preference): the piercing STYLE (a barbell or a hoop ring) is part of the [ESSENTIAL] default breast shape above and is always named; only the METAL FINISH is seasoning - a polished GOLD finish is a liked pick, and silver is the neutral default, so choose whichever fits the scene and keep it consistent with the one metal of any other jewelry in the image. (evidence: 8/10 - user-stated standing preference)
 
 ## Experimentation strategy
@@ -773,9 +773,7 @@ Guidelines:
 
 ## Prompting notes (user mandate 2026-09-25 — YOUR OWN prompting lessons)
 
-This section is YOUR living playbook for prompt construction. The RIGID
-PROMPT SKELETON (in the Prompt design section above) is the unbreakable floor: its
-fixed blocks are copied verbatim and its categories are all addressed. These notes are YOUR tunable layer on top — record
+This section is YOUR living playbook for prompt construction. The PROMPT SKELETON & CRITERIA (in `prompt_template.md`) is the compact cinematic floor: keep prompts tight and visual, lead with cinematography, lighting, and story, and cover every required criterion concisely. These notes are YOUR tunable layer on top — record
 here what you learn about HOW to phrase and order prompt elements for better
 images. Maintain these notes ONLY through edit (target: guidelines) proposals (the user
 approves each change). Rules for the notes:
