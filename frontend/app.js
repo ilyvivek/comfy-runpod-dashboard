@@ -3597,6 +3597,19 @@ async function refreshHostingOptions() {
     }
 }
 
+function applyVscodeAgentMode(enabled) {
+    const on = !!enabled;
+    document.body.classList.toggle("vscode-agent-mode", on);
+    const banner = $("vscode-agent-banner");
+    if (banner) {
+        banner.hidden = !on;
+        banner.style.display = on ? "flex" : "none";
+    }
+    const chk = $("toggle-use-vscode-agent");
+    if (chk) chk.checked = on;
+    if (typeof renderQueuePanel === "function") renderQueuePanel();
+}
+
 function handleProgressEvent(event) {
     const { type, data } = event;
     if (type === "progress") {
@@ -4100,6 +4113,8 @@ function handleProgressEvent(event) {
                 }
             }
         }
+    } else if (type === "agent_mode_changed") {
+        applyVscodeAgentMode(!!(data && data.use_vscode_agent));
     }
 }
 
@@ -14069,6 +14084,28 @@ const summary = document.createElement("summary");
                     }
                 });
             }
+        }
+        const vscodeChk = $("toggle-use-vscode-agent");
+        const vscodeSettingsBtn = $("btn-vscode-agent-settings");
+        api("/api/settings/agent-mode").then((r) => {
+            applyVscodeAgentMode(!!(r && r.use_vscode_agent));
+        }).catch(() => { /* keep default OFF */ });
+        if (vscodeChk) {
+            vscodeChk.addEventListener("change", async (e) => {
+                const on = !!e.target.checked;
+                try {
+                    await api("/api/settings/agent-mode", { method: "POST", body: JSON.stringify({ use_vscode_agent: on }) });
+                    applyVscodeAgentMode(on);
+                    log(`[Dashboard] Use VS Code for Agent ${on ? "ON" : "OFF"}.`, "ok");
+                    toast(`Use VS Code for Agent ${on ? "enabled" : "disabled"}.`, "success");
+                } catch (err) {
+                    log(`[Dashboard] Could not set Use VS Code for Agent: ${err?.message || err}`, "err");
+                    e.target.checked = !on;
+                }
+            });
+        }
+        if (vscodeSettingsBtn) {
+            vscodeSettingsBtn.addEventListener("click", () => switchView("system"));
         }
     }
 

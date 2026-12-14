@@ -1,0 +1,119 @@
+/* ============================================================
+   Use VS Code for Agent mode & external agent banner
+   ============================================================ */
+
+.vscode-agent-banner[hidden] { display: none !important; }
+
+.vscode-agent-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 12px 18px;
+    border-radius: var(--radius);
+    background: linear-gradient(135deg, rgba(52, 211, 153, 0.11), rgba(14, 165, 233, 0.08)), var(--glass);
+    border: 1px solid rgba(52, 211, 153, 0.28);
+    flex-shrink: 0;
+}
+
+.vscode-agent-banner-left {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    font-size: 13.5px;
+    color: var(--text-0);
+    min-width: 0;
+}
+
+.vscode-agent-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 10px rgba(52, 211, 153, 0.75);
+    flex-shrink: 0;
+}
+
+/* When "Use VS Code for Agent" is ON, hide the built-in AI chatbox and present
+   Current Generations + Queue cleanly side by side below the banner. */
+body.vscode-agent-mode #assistant-panel {
+    display: none !important;
+}
+
+body.vscode-agent-mode #view-chat {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 16px;
+    padding: 0;
+    overflow: hidden;
+}
+
+body.vscode-agent-mode #vscode-agent-banner {
+    grid-column: 1 / -1;
+    grid-row: 1;
+}
+
+body.vscode-agent-mode #chat-gen-panel {
+    grid-column: 1;
+    grid-row: 2;
+    position: static;
+    width: auto;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    padding-right: 0;
+    display: flex !important;
+    flex: 1 1 50%;
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+}
+
+body.vscode-agent-mode #chat-queue-panel {
+    grid-column: 2;
+    grid-row: 2;
+    position: static;
+    width: auto;
+    height: auto;
+    max-height: 100%;
+    min-width: 0;
+    min-height: 0;
+    padding-left: 0;
+    display: flex !important;
+    flex: 1 1 50%;
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+}
+
+body.vscode-agent-mode #chat-stray-panel {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: min(480px, 48%);
+    padding-left: 0;
+    padding-bottom: 0;
+    z-index: 5;
+}
+
+body.vscode-agent-mode #chat-stray-panel.open {
+    opacity: 1;
+    transform: translateY(0);
+    pointer-events: auto;
+}
+
+@media (max-width: 1799px) {
+    body.vscode-agent-mode #chat-gen-panel {
+        display: flex !important;
+    }
+}
+
+#agent-mode-card .toggle-row {
+    margin: 10px 0 10px;
+}
+
+#agent-mode-card .hint {
+    margin: 0;
+    line-height: 1.5;
+}

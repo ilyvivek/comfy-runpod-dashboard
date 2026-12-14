@@ -117,6 +117,16 @@ def save_fast_boot_setting(enabled: bool, timeout_min: float) -> None:
         "fast_boot_timeout_min": max(5.0, float(timeout_min or 60.0)),
     })
 
+
+def load_use_vscode_agent_setting() -> bool:
+    """Read the persisted 'Use VS Code for Agent' toggle (default OFF)."""
+    return bool(_load_app_settings().get("use_vscode_agent", False))
+
+
+def save_use_vscode_agent_setting(enabled: bool) -> None:
+    """Persist the 'Use VS Code for Agent' toggle (best effort)."""
+    _save_app_settings({"use_vscode_agent": bool(enabled)})
+
 # PHANTOM-DOWNLOAD REPORT (fix 2026-09-28, seen live 14:08 run): the settle
 # guard must never block a job on a stale "active" entry that shows no real
 # progress. Each such filename is reported ONCE (not on every 5 s poll) so the

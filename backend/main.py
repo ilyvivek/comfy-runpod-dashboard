@@ -1319,6 +1319,207 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
 _readiness_task: asyncio.Task | None = None
 
 
+class StudioLaunchPodRequest(BaseModel):
+    models: list[dict[str, Any]] = []
+    custom_nodes: list[str] = []
+    container_disk_gb: int = 30
+    use_default_models: bool = False
+
+
+@app.post("/api/studio/launch-pod")
+async def studio_launch_pod(req: StudioLaunchPodRequest) -> dict[str, Any]:
+    """Launch (or reuse) an ephemeral GPU pod for the Studio MCP workflow."""
+    missing = missing_secrets()
+    if missing:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Missing configuration: {', '.join(missing)}. Copy .env.example to .env and fill it in.",
+        )
+
+    from backend.generation_queue import generation_queue
+    jobs = generation_queue.list_jobs()
+    pending_jobs = [j for j in jobs if j.get("status") in ("pending", "preparing", "generating")]
+
+    # Reuse an already-creating/starting/running pod instead of launching a second one.
+    if runpod_manager.state.status in ("creating", "starting", "running") and runpod_manager.state.pod_id:
+        candidate_models: list[dict[str, Any]] = []
+        seen_names: set[str] = set()
+        for m in (req.models or []):
+            if not isinstance(m, dict):
+                continue
+            fn = str(m.get("filename") or "").strip().lower()
+            if fn and fn not in seen_names:
+                seen_names.add(fn)
+                candidate_models.append(dict(m))
+        for _j in pending_jobs:
+            for m in (_j.get("models") or []):
+                if not isinstance(m, dict):
+                    continue
+                fn = str(m.get("filename") or "").strip().lower()
+                if fn and fn not in seen_names:
+                    seen_names.add(fn)
+                    candidate_models.append(dict(m))
+        boot_names = {
+            str(m.get("filename") or "").strip().lower()
+            for m in (runpod_manager.state.boot_models or [])
+            if isinstance(m, dict)
+        }
+        extra = [
+            m for m in candidate_models
+            if str(m.get("filename") or "").strip().lower() not in boot_names
+        ]
+        if extra:
+            try:
+                dl_res = await runpod_manager.download_models_live(extra)
+                logger.info(
+                    "[Server] Studio pod reuse: sent %d extra model(s) to live download (started: %s).",
+                    len(extra), ", ".join(dl_res.get("started") or []) or "none",
+                )
+            except Exception as exc:
+                logger.warning("[Server] Studio pod reuse: live download for extra models failed (non-fatal): %s", exc)
+        logger.info(
+            "[Server] Studio pod launch reusing active pod %s (status=%s, GPU=%s).",
+            runpod_manager.state.pod_id,
+            runpod_manager.state.status,
+            runpod_manager.state.gpu_label or "(selecting)",
+        )
+        return {"ok": True, "reused": True, "pod": runpod_manager.state.to_dict()}
+
+    raw_models: list[dict[str, Any]] = []
+    if req.models:
+        raw_models = [dict(m) for m in req.models if isinstance(m, dict)]
+    else:
+        seen_names = set()
+        for _j in pending_jobs:
+            for m in (_j.get("models") or []):
+                if not isinstance(m, dict):
+                    continue
+                fn = str(m.get("filename") or "").strip().lower()
+                if fn and fn not in seen_names:
+                    seen_names.add(fn)
+                    raw_models.append(dict(m))
+    if not raw_models and req.use_default_models:
+        from backend.default_models import resolve as resolve_default_models
+        try:
+            raw_models, _notes = resolve_default_models()
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+    if not raw_models:
+        logger.error("[Server] REFUSING Studio pod launch with 0 queued models — nothing was created and nothing is billed.")
+        raise HTTPException(
+            status_code=409,
+            detail="No models queued. Queue a generation or supply models before launching a pod.",
+        )
+
+    try:
+        from backend.url_repair import preflight_validate_models
+        preflight = await preflight_validate_models(raw_models)
+        if preflight.get("dead"):
+            names = ", ".join(f"{d.get('filename')} ({d.get('error')})" for d in preflight["dead"])
+            logger.error(
+                "[Server] WARNING: %d model(s) have no working download URL and could not be auto-repaired: %s. "
+                "Launching anyway — the model(s) will be missing on the pod; fix the URL in the Recipe Library to use them.",
+                len(preflight["dead"]), names,
+            )
+        if preflight.get("repaired"):
+            logger.info(
+                "[Server] Pre-launch auto-repaired %d model URL(s): %s",
+                len(preflight["repaired"]),
+                ", ".join(r.get("filename", "?") for r in preflight["repaired"]),
+            )
+        launch_models = preflight["models"] if preflight["models"] else raw_models
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("[Server] Pre-launch URL validation failed (non-fatal, continuing): %s", exc)
+        launch_models = raw_models
+
+    per_job_sets: list[list[dict[str, Any]]] | None = None
+    per_job_resolutions: list[tuple[int, int] | None] | None = None
+    per_job_frames: list[int | None] | None = None
+    try:
+        if pending_jobs:
+            _sets: list[list[dict[str, Any]]] = []
+            _res: list[tuple[int, int] | None] = []
+            _frl: list[int | None] = []
+            for _j in pending_jobs:
+                _s = list(_j.get("models") or [])
+                if not _s:
+                    continue
+                _p = _j.get("params") or {}
+                try:
+                    _w, _h = int(_p.get("width") or 0), int(_p.get("height") or 0)
+                    _fr = int(_p.get("frames") or 0)
+                except (TypeError, ValueError):
+                    _w = _h = _fr = 0
+                _fr_eff = int(_p.get("_video_segment_frames") or 0) or _fr
+                _sets.append(_s)
+                _res.append((_w, _h) if _w > 0 and _h > 0 else None)
+                _frl.append(_fr_eff if _fr_eff > 0 else None)
+            if _sets:
+                per_job_sets = _sets
+                per_job_resolutions = _res
+                per_job_frames = _frl
+                logger.info("[Server] Studio pod start with %d queued job(s) — GPU will be sized for the largest single job.", len(per_job_sets))
+    except Exception as exc:
+        logger.warning("[Server] Could not read the generation queue for the per-job VRAM floor: %s", exc)
+
+    runpod_manager.state.queued_models = launch_models
+    await _relay_pod_launch_started("studio")
+
+    try:
+        state = await runpod_manager.create_pod(
+            gpu_id="",
+            gpu_label="",
+            cost_per_hr=0.0,
+            models=launch_models,
+            custom_nodes=req.custom_nodes,
+            container_disk_gb=req.container_disk_gb,
+            gpu_candidates=[],
+            on_boot=_relay_boot_stage,
+            fallback_strategy="cheapest_fit",
+            use_baked_image=False,
+            on_live_download=_relay_live_download,
+            per_job_sets=per_job_sets,
+            per_job_resolutions=per_job_resolutions,
+            per_job_frames=per_job_frames,
+        )
+    except PodSoldOutError as exc:
+        logger.error("[Server] Studio pod start FAILED (PodSoldOutError): %s", exc)
+        raise HTTPException(status_code=409, detail=str(exc))
+    except RuntimeError as exc:
+        logger.error("[Server] Studio pod start FAILED (RuntimeError): %s", exc)
+        raise HTTPException(status_code=409, detail=str(exc))
+    except Exception as exc:
+        logger.error("[Server] Studio pod start FAILED (unexpected %s): %s", type(exc).__name__, exc)
+        raise HTTPException(status_code=502, detail=f"RunPod pod creation failed: {exc}")
+
+    # Mark ai_started so queue-drain auto-terminate guarantees $0.00 idle cost.
+    runpod_manager.state.ai_started = True
+
+    est_seconds = 360
+    for m in launch_models:
+        t = str(m.get("type") or "").lower()
+        est_gb = 7.0 if t == "checkpoints" else 0.6 if t == "loras" else 0.5
+        est_seconds += int(est_gb * 150)
+    est_seconds = max(est_seconds, 900)
+
+    async def _wait_ready() -> None:
+        ready = await runpod_manager.wait_until_comfy_ready(
+            timeout=float(est_seconds),
+            on_boot=_relay_boot_stage,
+            on_progress=_relay_boot_progress,
+        )
+        await _relay_pod_ready(ready)
+
+    global _readiness_task
+    if _readiness_task and not _readiness_task.done():
+        _readiness_task.cancel()
+        logger.info("[Server] Cancelled the previous pod-readiness waiter before starting a new one.")
+    _readiness_task = asyncio.create_task(_wait_ready())
+    return {"ok": True, "reused": False, "pod": state.to_dict()}
+
+
 @app.post("/api/pod/early-start")
 async def pod_early_start() -> dict[str, Any]:
     """Re-run the AI's early pod start (the boot-failure Retry button when no plan
@@ -3112,6 +3313,18 @@ async def queue_auto_terminate(req: QueueAutoTerminateRequest) -> dict[str, Any]
     return {"ok": True, "enabled": generation_queue.auto_terminate_on_drain}
 
 
+@app.get("/api/queue/settings")
+async def queue_settings() -> dict[str, Any]:
+    """Return the current queue toggles (auto-terminate, reclaim, autofix)."""
+    from backend.generation_queue import generation_queue
+    return {
+        "ok": True,
+        "auto_terminate": bool(generation_queue.auto_terminate_on_drain),
+        "reclaim": bool(generation_queue.reclaim_enabled),
+        "autofix": bool(generation_queue.autofix_enabled),
+    }
+
+
 # ------------------------------------------------------------------ Characters & Body Types
 # (user request 2026-09-27, Mods_to_make.md line 11): saved "locked person"
 # characters and "locked physique, free person" body types. Stored LOCALLY
@@ -3954,6 +4167,28 @@ async def assistant_fast_boot_set(req: FastBootToggleRequest) -> dict[str, Any]:
     return {"ok": True,
             "enabled": bool(generation_queue.fast_boot_enabled),
             "timeout_min": float(generation_queue.fast_boot_timeout_min)}
+
+
+class AgentModeToggleRequest(BaseModel):
+    use_vscode_agent: bool = False
+
+
+@app.get("/api/settings/agent-mode")
+async def agent_mode_get() -> dict[str, Any]:
+    """Return whether 'Use VS Code for Agent' mode is active."""
+    from backend.generation_queue import load_use_vscode_agent_setting
+    return {"ok": True, "use_vscode_agent": load_use_vscode_agent_setting()}
+
+
+@app.post("/api/settings/agent-mode")
+async def agent_mode_set(req: AgentModeToggleRequest) -> dict[str, Any]:
+    """Toggle 'Use VS Code for Agent' mode and broadcast to connected clients."""
+    from backend.generation_queue import save_use_vscode_agent_setting
+    enabled = bool(req.use_vscode_agent)
+    save_use_vscode_agent_setting(enabled)
+    logger.info("[Server] Use VS Code for Agent set to %s.", enabled)
+    await broadcast({"type": "agent_mode_changed", "data": {"use_vscode_agent": enabled}})
+    return {"ok": True, "use_vscode_agent": enabled}
 
 
 class AssistantModelSetRequest(BaseModel):
@@ -5237,6 +5472,27 @@ async def set_default_models(req: dict[str, Any]) -> dict[str, Any]:
     _names = ", ".join(str(m.get("filename") or "") for m in data.get("models") or [])
     logger.info("[Server] Default model stack saved (%d model(s)): %s", len(data.get("models") or []), _names)
     return {"ok": True, **data}
+
+
+class DefaultModelsResolveRequest(BaseModel):
+    add_models: list[dict[str, Any]] = []
+    remove_models: list[str] = []
+    strengths: dict[str, Any] = {}
+
+
+@app.post("/api/default-models/resolve")
+async def resolve_default_models_endpoint(req: DefaultModelsResolveRequest) -> dict[str, Any]:
+    """Resolve the standing Default Model Stack with optional overrides."""
+    from backend.default_models import resolve
+    try:
+        resolved, notes = resolve(
+            add_models=req.add_models,
+            remove_models=req.remove_models,
+            strengths=req.strengths,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    return {"ok": True, "models": resolved, "notes": notes}
 
 
 @app.post("/api/models/browse")

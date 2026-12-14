@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Comfy RunPod Dashboard</title>
     <link rel="stylesheet" href="/static/style.css">
+    <link rel="stylesheet" href="/static/agent_mode.css">
 </head>
 <body>
     <!-- Ambient background glows -->
@@ -61,6 +62,13 @@
             <main class="views" id="views">
             <!-- ============ CHAT VIEW (default): the AI agent IS the app ============ -->
             <section class="view view-chat active" id="view-chat" data-view="chat">
+                <div class="vscode-agent-banner glass" id="vscode-agent-banner" hidden>
+                    <div class="vscode-agent-banner-left">
+                        <span class="vscode-agent-dot"></span>
+                        <span><strong>External Agent Active</strong> — Chatting in Antigravity (Use VS Code for Agent is ON). Live generations and queue appear below.</span>
+                    </div>
+                    <button class="btn btn-ghost btn-small" id="btn-vscode-agent-settings" type="button">⚙ Agent settings</button>
+                </div>
                 <div class="assistant-panel glass open" id="assistant-panel">
                     <div class="assistant-resize" id="assistant-resize" title="Drag to resize" hidden></div>
                     <div class="assistant-header">
@@ -486,6 +494,14 @@
                      with the Active Listeners panel directly under it, so the left
                      column fills the space beside Launch settings. -->
                 <div class="system-gpu-left">
+                <div class="glass card" id="agent-mode-card">
+                    <h2 class="card-title"><span class="title-accent"></span>Agent Mode</h2>
+                    <label class="toggle-row" for="toggle-use-vscode-agent">
+                        <input type="checkbox" id="toggle-use-vscode-agent">
+                        <span class="toggle-label">Use VS Code for Agent</span>
+                    </label>
+                    <p class="hint">When ON, hides the built-in AI chatbox so you can use Antigravity as your agent instead. Turn OFF anytime to bring the in-app chat back.</p>
+                </div>
                 <!-- GPU RELIABILITY (user request 2026-09-24; score 2026-09-27): per
                      GPU+cloud numbers (score, launches, successful boots, boot
                      failures, avg boot, stalls, generations, errors).

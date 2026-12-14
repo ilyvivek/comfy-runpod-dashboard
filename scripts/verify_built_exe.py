@@ -78,6 +78,8 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # (user Terminate / Retry button / exit failsafe / idle watchdog) marks
         # the job cancelled and SKIPS the AI self-correct.
         ("deliberate-stop skips AI self-correct (2026-11-28)", "stopped because the pod was terminated on purpose", "string"),
+        # 2026-12-14: Use VS Code for Agent persisted setting.
+        ("use_vscode_agent setting key (2026-12-14)", "use_vscode_agent", "string"),
     ],
     "backend.characters": [
         # 2026-09-27 (Mods_to_make.md line 11): saved "locked person" characters.
@@ -666,6 +668,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("character revert endpoint (2026-09-27)", "/api/characters/{char_id}/revert", "string"),
         ("body-type revert endpoint (2026-09-27)", "/api/body-types/{body_id}/revert", "string"),
         ("character name resolution in chat (2026-09-27)", "_with_character_refs", "name"),
+        # 2026-12-14: Use VS Code for Agent + Studio MCP endpoints.
+        ("Use VS Code for Agent toggle log (2026-12-14)", "Use VS Code for Agent set to %s.", "string"),
+        ("agent-mode settings endpoint (2026-12-14)", "/api/settings/agent-mode", "string"),
+        ("studio launch-pod endpoint (2026-12-14)", "/api/studio/launch-pod", "string"),
     ],
     "backend.assistant": [
         # 2026-12-13: cache-stable stepped history window + the system_rules edit target.
