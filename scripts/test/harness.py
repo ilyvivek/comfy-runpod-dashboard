@@ -61,6 +61,40 @@ APP_CLOSED_EVENT = threading.Event()
 APP_CLOSED_AT: float | None = None
 APP_CLOSED_REASON: str = ""
 
+# HARNESS-ONLY BOOT-FAILURE ABORT (user mandate 2026-12-14): during a harness
+# run ONLY, the moment the app logs that a pod reached the user's boot-failure
+# threshold ("BOOT FAILURE recorded at the"), immediately terminate the pod and
+# stop the entire harness run so tests never waste time or RunPod money. Never
+# alters the app's own user-owned stall/boot thresholds.
+BOOT_FAILURE_EVENT = threading.Event()
+BOOT_FAILURE_LINE: str = ""
+BOOT_FAILURE_MARKER = "BOOT FAILURE recorded at the"
+
+
+def _mark_boot_failure(line: str) -> None:
+    global BOOT_FAILURE_LINE
+    first = not BOOT_FAILURE_EVENT.is_set()
+    BOOT_FAILURE_LINE = (line or "").strip()
+    BOOT_FAILURE_EVENT.set()
+    if first:
+        print(
+            f"[harness] BOOT FAILURE THRESHOLD REACHED at {time.strftime('%H:%M:%S')} "
+            f"— terminating pod and stopping the harness run: {BOOT_FAILURE_LINE}",
+            flush=True,
+        )
+        try:
+            http_post("/api/pod/terminate", timeout=20)
+            print("[harness] Pod termination requested after boot-failure threshold abort.", flush=True)
+        except Exception as exc:
+            print(f"[harness] Pod termination request after boot-failure abort failed (teardown will retry): {exc}", flush=True)
+
+
+def _boot_failure_evidence() -> str:
+    return (
+        "BOOT FAILURE THRESHOLD REACHED (harness-only abort) — pod terminated and "
+        f"harness run stopped immediately to avoid wasting time and RunPod money: {BOOT_FAILURE_LINE}"
+    )
+
 
 def _mark_app_closed(reason: str) -> None:
     global APP_CLOSED_AT, APP_CLOSED_REASON
@@ -512,9 +546,10 @@ async def _run_check_with_app_watch(harness: dict, check: dict, timeout_s: float
         cdp_port = harness.get("cdp_port")
         probe_cdp = bool(driver is not None and getattr(driver, "mode", None) == "webview2" and cdp_port)
         last_count = len(watcher.raw_lines) if watcher is not None else 0
+        boot_scan_idx = last_count
         last_change = time.time()
         cdp_failures = 0
-        while not APP_CLOSED_EVENT.is_set():
+        while not APP_CLOSED_EVENT.is_set() and not BOOT_FAILURE_EVENT.is_set():
             try:
                 if app is None or app.poll() is not None:
                     _mark_app_closed("the app process exited")
@@ -531,8 +566,16 @@ async def _run_check_with_app_watch(harness: dict, check: dict, timeout_s: float
                             APP_CLOSED_EVENT.set()
                             return  # the app's CDP port is gone — the window was closed
                 if watcher is not None:
-                    if len(watcher.raw_lines) != last_count:
-                        last_count = len(watcher.raw_lines)
+                    cur_lines = watcher.raw_lines
+                    cur_count = len(cur_lines)
+                    if cur_count > boot_scan_idx:
+                        for ln in cur_lines[boot_scan_idx:cur_count]:
+                            if BOOT_FAILURE_MARKER in ln:
+                                _mark_boot_failure(ln)
+                                return
+                        boot_scan_idx = cur_count
+                    if cur_count != last_count:
+                        last_count = cur_count
                         last_change = time.time()
                     elif time.time() - last_change > 20.0:
                         _mark_app_closed("the app stopped writing to dashboard.log for 20 s (the window was closed)")
@@ -552,10 +595,10 @@ async def _run_check_with_app_watch(harness: dict, check: dict, timeout_s: float
     watch_thread.start()
 
     # ASYNC ABORT TASK (runs on the event loop for the async portions of a
-    # check): completes as soon as APP_CLOSED_EVENT is set, cancelling the
-    # check coroutine.
+    # check): completes as soon as APP_CLOSED_EVENT or BOOT_FAILURE_EVENT is
+    # set, cancelling the check coroutine.
     async def _watch_event() -> None:
-        while not APP_CLOSED_EVENT.is_set():
+        while not APP_CLOSED_EVENT.is_set() and not BOOT_FAILURE_EVENT.is_set():
             await asyncio.sleep(0.2)
 
     check_task = asyncio.create_task(check["fn"](harness))
@@ -589,16 +632,23 @@ async def _run_check_with_app_watch(harness: dict, check: dict, timeout_s: float
     for t in pending:
         t.cancel()
     if watch_task in done:
-        # The app exited before the check finished — abort with evidence.
+        # Either the boot-failure threshold fired or the app exited before the
+        # check finished — abort with evidence.
         watch_thread.join(timeout=2.0)
+        if BOOT_FAILURE_EVENT.is_set():
+            return {"ok": False, "evidence": _boot_failure_evidence()}
         return {"ok": False, "evidence": _app_closed_evidence("during this check", harness)}
     try:
         r = await check_task
     except asyncio.CancelledError:
         watch_thread.join(timeout=2.0)
+        if BOOT_FAILURE_EVENT.is_set():
+            return {"ok": False, "evidence": _boot_failure_evidence()}
         return {"ok": False, "evidence": _app_closed_evidence("during this check", harness)}
     except Exception as e:
         watch_thread.join(timeout=2.0)
+        if BOOT_FAILURE_EVENT.is_set():
+            return {"ok": False, "evidence": _boot_failure_evidence()}
         if APP_CLOSED_EVENT.is_set():
             return {"ok": False, "evidence": _app_closed_evidence("during this check", harness)}
         return {"ok": False, "evidence": str(e)}
@@ -662,6 +712,11 @@ async def run_case(case_mod, harness: dict) -> dict:
                     or "has been closed" in _ev
                 ):
                     break
+                # USER MANDATE (2026-12-14): harness-only boot-failure abort —
+                # once the pod reaches the user's boot-failure threshold, stop
+                # immediately (pod is already being terminated).
+                if BOOT_FAILURE_EVENT.is_set():
+                    break
                 # USER MANDATE (2026-09-24): the 5-minute cap is a HARD
                 # pass/fail bar — once the cap is exceeded the test must END
                 # immediately as a failure (no further checks, straight to
@@ -698,6 +753,8 @@ def run_case_with_retry(case_mod, harness: dict) -> dict:
     case opts in with `retry_once_on_inconclusive = True`."""
     import asyncio
     r = asyncio.run(run_case(case_mod, harness))
+    if BOOT_FAILURE_EVENT.is_set():
+        return r
     if r["status"] == "INCONCLUSIVE" and getattr(case_mod, "retry_once_on_inconclusive", False):
         print(f"[harness] {case_mod.name} was INCONCLUSIVE (RunPod slow) - retrying the case ONCE.", flush=True)
         first = r
@@ -869,11 +926,17 @@ def main() -> int:
             "results_dir": RESULTS_DIR,
         }
 
+        BOOT_FAILURE_EVENT.clear()
+        global BOOT_FAILURE_LINE
+        BOOT_FAILURE_LINE = ""
         try:
             for c in app_cases:
                 r = run_case_with_retry(c, harness)
                 all_results.append(r)
                 _report()  # keep the report current after EACH case
+                if BOOT_FAILURE_EVENT.is_set():
+                    print("[harness] Stopping remaining harness cases immediately after boot-failure threshold abort.", flush=True)
+                    break
         finally:
             # Save the run's log lines for evidence, then shut the app down.
             # TIMING (fix 2026-09-23, seen live: ~3 min unaccounted between the

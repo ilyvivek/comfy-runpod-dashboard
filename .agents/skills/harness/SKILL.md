@@ -69,3 +69,9 @@ commit without your/user approval.)*
    freeze or error — immediately read the harness's close-cause diagnosis (`CAUSE: ...`
    plus `Last events before close`) and the full `dist\dashboard.log`, fix the underlying
    issue, rebuild if needed, and re-run the harness until completely clean.
+7. **Boot-failure threshold abort (harness ONLY — user mandate 2026-12-14):** `harness.py`
+   watches `dist\dashboard.log` for `BOOT FAILURE recorded at the` during every check. If
+   a pod hits the user's boot-failure threshold during a harness run, the harness
+   immediately terminates the pod and stops the entire run so it never wastes time or
+   RunPod money. Never alter the app's own user-owned stall/boot thresholds; this abort
+   lives in the test harness only.

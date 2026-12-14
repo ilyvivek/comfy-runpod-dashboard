@@ -44,6 +44,14 @@ when the user asks, that is the approval (paid cases included) — run at once.
   plus the last 5 non-polling events before close. Any user close during a harness run
   always means investigate, fix, rebuild if needed, and re-run until completely clean.
 - Teardown always terminates the pod, even on failure.
+- **Harness-only boot-failure abort (user mandate 2026-12-14):** inside `harness.py` ONLY
+  (never changing the app's own user-owned stall/boot thresholds), if `dist\dashboard.log`
+  records `BOOT FAILURE recorded at the` during any harness check, the watcher immediately
+  fires `POST /api/pod/terminate`, fails the check, and stops the entire harness run so no
+  time or RunPod money is wasted on a slow pod.
+- **Split paid pod-boot cases into stages:** split launch/reuse, ComfyUI boot-ready wait,
+  and generation/auto-terminate into separate checks inside a paid case so no single check
+  hits the 360 s per-check cap.
 - **Multi-generation pod reuse:** when one harness session runs multiple generations (and is
   not specifically testing queue-drain auto-termination), disable "Automatically terminate
   pod once queue is drained" (`POST /api/queue/auto-terminate` `{"enabled": false}`) so the
