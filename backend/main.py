@@ -1319,6 +1319,40 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
 _readiness_task: asyncio.Task | None = None
 
 
+_STUDIO_FETCH_SEEN: dict[str, dict[str, set[str]]] = {}
+
+
+class StudioContextFetchRequest(BaseModel):
+    fetches: list[dict[str, Any]]
+    session_id: str = ""
+    reset_session: bool = False
+
+
+@app.post("/api/studio/context-fetch")
+async def studio_context_fetch(req: StudioContextFetchRequest) -> dict[str, Any]:
+    """Run the same context_fetchers as the built-in assistant for Studio MCP parity."""
+    from backend.context_fetchers import run_fetches
+
+    if req.session_id:
+        if req.reset_session:
+            _STUDIO_FETCH_SEEN.pop(req.session_id, None)
+        seen_map = _STUDIO_FETCH_SEEN.setdefault(req.session_id, {})
+        while len(_STUDIO_FETCH_SEEN) > 50:
+            oldest_key = next(iter(_STUDIO_FETCH_SEEN))
+            if oldest_key == req.session_id:
+                break
+            _STUDIO_FETCH_SEEN.pop(oldest_key, None)
+    else:
+        seen_map = {}
+
+    text, receipts = await run_fetches(req.fetches, sent_items=seen_map)
+    logger.info(
+        "[Server] Studio context-fetch: %d fetcher(s) -> %d char(s) (session=%s).",
+        len(receipts), len(text), req.session_id or "none",
+    )
+    return {"ok": True, "text": text, "receipts": receipts, "total_chars": len(text)}
+
+
 class StudioLaunchPodRequest(BaseModel):
     models: list[dict[str, Any]] = []
     custom_nodes: list[str] = []
@@ -1339,6 +1373,12 @@ async def studio_launch_pod(req: StudioLaunchPodRequest) -> dict[str, Any]:
     from backend.generation_queue import generation_queue
     jobs = generation_queue.list_jobs()
     pending_jobs = [j for j in jobs if j.get("status") in ("pending", "preparing", "generating")]
+
+    # Guard against racing an early-started background pod launch before pod_id is populated.
+    from backend.agent_loop import _early_task_in_flight
+    if _early_task_in_flight() and not runpod_manager.state.pod_id:
+        logger.info("[Server] Studio pod launch reusing early-started pod launch already in flight.")
+        return {"ok": True, "reused": True, "early_in_flight": True, "pod": runpod_manager.state.to_dict()}
 
     # Reuse an already-creating/starting/running pod instead of launching a second one.
     if runpod_manager.state.status in ("creating", "starting", "running") and runpod_manager.state.pod_id:
@@ -2743,8 +2783,28 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             # exp-breast batches). Negative values are ALLOWED (slider LoRAs
             # deliberately use the negative direction; the old 0.0 floor
             # silently turned every negative-space test into "LoRA off").
-            _strengths_raw = params.get("lora_strengths")
             lora_strengths: dict[str, float] = {}
+            for _m in queued_source:
+                if _m.get("type") != "loras" or _m.get("strength") is None:
+                    continue
+                _m_name = (_m.get("filename") or "").strip() or (_m.get("url") or "").rsplit("/", 1)[-1]
+                if not _m_name:
+                    continue
+                try:
+                    _msv = float(_m.get("strength"))
+                except (TypeError, ValueError):
+                    logger.warning(
+                        "[Server] Queued LoRA %r has non-numeric strength %r — ignoring model dict strength.",
+                        _m_name, _m.get("strength"),
+                    )
+                    continue
+                lora_strengths[_m_name] = _msv
+            if lora_strengths:
+                logger.info(
+                    "[Server] Seeded per-LoRA strength from queued model dict(s): %s",
+                    json.dumps(lora_strengths, ensure_ascii=False),
+                )
+            _strengths_raw = params.get("lora_strengths")
             if isinstance(_strengths_raw, dict):
                 for _fname, _val in _strengths_raw.items():
                     try:

@@ -672,6 +672,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("Use VS Code for Agent toggle log (2026-12-14)", "Use VS Code for Agent set to %s.", "string"),
         ("agent-mode settings endpoint (2026-12-14)", "/api/settings/agent-mode", "string"),
         ("studio launch-pod endpoint (2026-12-14)", "/api/studio/launch-pod", "string"),
+        ("studio context-fetch endpoint (2026-12-14)", "/api/studio/context-fetch", "string"),
+        ("studio early-pod reuse log (2026-12-14)", "Studio pod launch reusing early-started pod launch already in flight.", "string"),
+        ("queued model lora strength fallback (2026-12-14)", "Seeded per-LoRA strength from queued model dict", "string"),
     ],
     "backend.assistant": [
         # 2026-12-13: cache-stable stepped history window + the system_rules edit target.
