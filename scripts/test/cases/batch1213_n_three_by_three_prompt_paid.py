@@ -165,50 +165,56 @@ async def _wait_offline_if_needed(h: dict, timeout_s: float = 90.0) -> None:
         await asyncio.sleep(1.5)
 
 
-def _extract_pos_prompt(img_path: str) -> str:
+def _extract_conditioning_text(p: dict, key: str) -> str:
+    seed_ids = set()
+    for node in p.values():
+        if isinstance(node, dict) and "KSampler" in node.get("class_type", ""):
+            inp = node.get("inputs", {}) or {}
+            if isinstance(inp.get(key), list):
+                seed_ids.add(str(inp[key][0]))
+    out: list[str] = []
+    visited: set[str] = set()
+    queue = list(seed_ids)
+    while queue:
+        cur = queue.pop(0)
+        if cur in visited or cur not in p:
+            continue
+        visited.add(cur)
+        inp = (p[cur].get("inputs") or {}) if isinstance(p[cur], dict) else {}
+        txt = inp.get("text")
+        if isinstance(txt, str) and txt.strip():
+            out.append(txt.strip())
+        elif isinstance(txt, list):
+            queue.append(str(txt[0]))
+        for k in ("conditioning", "clip_l", "t5xxl", "string"):
+            v = inp.get(k)
+            if isinstance(v, list):
+                queue.append(str(v[0]))
+            elif isinstance(v, str) and k == "string" and v.strip():
+                out.append(v.strip())
+    return " | ".join(out)
+
+
+def _extract_pos_neg_prompts(img_path: str) -> tuple[str, str]:
     try:
         with Image.open(img_path) as im:
             raw = (im.info or {}).get("prompt")
             if not raw:
-                return ""
+                return "", ""
             p = json.loads(raw)
-            pos_ids = set()
-            for node in p.values():
-                if isinstance(node, dict) and "KSampler" in node.get("class_type", ""):
-                    inp = node.get("inputs", {}) or {}
-                    if isinstance(inp.get("positive"), list):
-                        pos_ids.add(str(inp["positive"][0]))
-            out: list[str] = []
-            visited: set[str] = set()
-            queue = list(pos_ids)
-            while queue:
-                cur = queue.pop(0)
-                if cur in visited or cur not in p:
-                    continue
-                visited.add(cur)
-                inp = (p[cur].get("inputs") or {}) if isinstance(p[cur], dict) else {}
-                txt = inp.get("text")
-                if isinstance(txt, str) and txt.strip():
-                    out.append(txt.strip())
-                elif isinstance(txt, list):
-                    queue.append(str(txt[0]))
-                for k in ("conditioning", "clip_l", "t5xxl", "string"):
-                    v = inp.get(k)
-                    if isinstance(v, list):
-                        queue.append(str(v[0]))
-                    elif isinstance(v, str) and k == "string" and v.strip():
-                        out.append(v.strip())
-            if out:
-                return " | ".join(out)
-            txts = [
-                v["inputs"].get("text", "")
-                for v in p.values()
-                if isinstance(v, dict) and "CLIPTextEncode" in v.get("class_type", "")
-                and isinstance(v.get("inputs", {}).get("text"), str)
-            ]
-            return max(txts, key=len) if txts else ""
+            pos = _extract_conditioning_text(p, "positive")
+            if not pos:
+                txts = [
+                    v["inputs"].get("text", "")
+                    for v in p.values()
+                    if isinstance(v, dict) and "CLIPTextEncode" in v.get("class_type", "")
+                    and isinstance(v.get("inputs", {}).get("text"), str)
+                ]
+                pos = max(txts, key=len) if txts else ""
+            neg = _extract_conditioning_text(p, "negative")
+            return pos, neg
     except Exception:  # noqa: BLE001
-        return ""
+        return "", ""
 
 
 async def setup(harness: dict) -> None:
@@ -530,15 +536,38 @@ async def _check_final_summary(harness: dict) -> dict:
     distinct = len(set(pods))
     expected_imgs = ATTEMPTS * IMAGES_PER_GEN
 
-    # Inspect embedded prompts of all 9 newly generated PNGs
+    # Inspect embedded positive + negative prompts of all 9 newly generated PNGs
     prompt_lens: list[int] = []
     banned_hits: list[str] = []
+    body_hits = 0
+    missing_body_anchor: list[str] = []
+    body_offsets: list[int] = []
+    double_breast_hits = 0
+    neg_both_hits = 0
+    missing_bad_anatomy: list[str] = []
     for fpath in st["all_new_files"]:
-        pos = _extract_pos_prompt(fpath)
+        fname = Path(fpath).name
+        pos, neg = _extract_pos_neg_prompts(fpath)
+        pos_low = pos.lower()
+        neg_low = neg.lower()
         prompt_lens.append(len(pos))
-        if "no glow no sheen" in pos.lower():
-            banned_hits.append(Path(fpath).name)
+        if "no glow no sheen" in pos_low:
+            banned_hits.append(fname)
+        anchor_idx = pos_low.find("large natural supple breasts")
+        if anchor_idx >= 0:
+            body_hits += 1
+            body_start = pos_low.find("a curvy muscular")
+            body_offsets.append(body_start if body_start >= 0 else anchor_idx)
+        else:
+            missing_body_anchor.append(fname)
+        if pos_low.count("breast") >= 2:
+            double_breast_hits += 1
+        if "bad anatomy" in neg_low and "distorted body" in neg_low:
+            neg_both_hits += 1
+        if "bad anatomy" not in neg_low:
+            missing_bad_anatomy.append(fname)
     med_len = sorted(prompt_lens)[len(prompt_lens) // 2] if prompt_lens else 0
+    med_body_offset = sorted(body_offsets)[len(body_offsets) // 2] if body_offsets else -1
 
     errors = []
     if not st["checkbox_unchecked"]:
@@ -553,12 +582,19 @@ async def _check_final_summary(harness: dict) -> dict:
         errors.append(f"dropped extra LoRAs: {st['dropped_extra_loras']}")
     if banned_hits:
         errors.append(f"'no glow no sheen' still appeared in: {banned_hits}")
+    if missing_body_anchor:
+        errors.append(f"missing 'large natural supple breasts' in: {missing_body_anchor}")
+    if missing_bad_anatomy:
+        errors.append(f"missing 'bad anatomy' in negative prompt of: {missing_bad_anatomy}")
 
+    n_files = len(st["all_new_files"])
     evidence = (
         f"Total images: {st['total_images']}/{expected_imgs}; "
         f"auto-terminate unchecked={st['checkbox_unchecked']}; "
         f"pods ({distinct} unique / {len(pods)} gens): {pods}; "
         f"prompt lengths: min={min(prompt_lens) if prompt_lens else 0}, median={med_len}, max={max(prompt_lens) if prompt_lens else 0}; "
+        f"body_anchor={body_hits}/{n_files}; median_body_offset={med_body_offset}; "
+        f"double_breast={double_breast_hits}/{n_files}; neg_anatomy={neg_both_hits}/{n_files}; "
         f"banned 'no glow no sheen' hits={len(banned_hits)}; "
         f"files={[Path(f).name for f in st['all_new_files']]}; "
         f"final screenshot: {shot}"

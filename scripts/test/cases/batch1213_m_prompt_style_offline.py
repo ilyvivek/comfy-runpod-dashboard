@@ -30,10 +30,9 @@ async def _check_prompt_templates(harness: dict) -> dict:
         t = _txt(rel)
         for req in (
             "PROMPT SKELETON & CRITERIA — COMPACT CINEMATIC FLOOR",
-            "800 to 1,400 characters",
-            "curvy muscular",
-            "soft hourglass figure",
-            "wide hips",
+            "large natural supple breasts with small pale areolae",
+            "with toned fullness not vascularity",
+            "bad anatomy, bad hands",
             "girl-next-door beauty",
             "high-priority occasional seasoning",
         ):
@@ -55,10 +54,10 @@ async def _check_live_guidelines(harness: dict) -> dict:
     t = _txt("dist/assistant_guidelines.md")
     issues: list[str] = []
     for req in (
-        "NATURAL GIRL-NEXT-DOOR BEAUTY WITH VARIED FACES",
-        "curvy muscular gym-woman physique — a soft hourglass figure, wide hips",
+        "large natural supple breasts with small pale areolae",
         "[OCCASIONAL] TATTOOS ARE HIGH-PRIORITY LIKED SEASONING",
         "[OCCASIONAL] BIKINI TAN LINES ARE HIGH-PRIORITY LIKED SEASONING",
+        "SIX DISTINCT OPTIONS",
     ):
         if req not in t:
             issues.append(f"dist/assistant_guidelines.md missing {req!r}")
@@ -66,6 +65,9 @@ async def _check_live_guidelines(harness: dict) -> dict:
         "[ESSENTIAL] TATTOOS ARE MANDATORY",
         "[ESSENTIAL] BIKINI TAN LINES ARE MANDATORY",
         "SCENE-INDEPENDENT FACE BEAUTY MODULE",
+        "PHONE SCREENSHOT",
+        "phone screenshots",
+        "BOOKING-APP / DM thread screenshot",
     ):
         if banned in t:
             issues.append(f"dist/assistant_guidelines.md still has {banned!r}")
@@ -75,7 +77,7 @@ async def _check_live_guidelines(harness: dict) -> dict:
         issues.append("ESCORT line duplicated or missing")
     if issues:
         return {"ok": False, "evidence": "; ".join(issues)}
-    return {"ok": True, "evidence": "dist/assistant_guidelines.md cleanly updated (occasional tattoos/tan lines, varied girl-next-door beauty, curvy hourglass body, deduped lines)"}
+    return {"ok": True, "evidence": "dist/assistant_guidelines.md cleanly updated (verbatim body anchor, occasional tattoos/tan lines, phone screenshot removed, deduped lines)"}
 
 
 async def _check_loader_and_fetchers(harness: dict) -> dict:
@@ -89,6 +91,8 @@ async def _check_loader_and_fetchers(harness: dict) -> dict:
     cats = dict(cf.PROMPT_SKELETON_CATEGORIES)
     if "RIGID PROMPT SKELETON" in cats.get("Anatomy", ""):
         issues.append("context_fetchers Anatomy category still references RIGID PROMPT SKELETON")
+    if "large natural supple breasts" not in cats.get("Anatomy", ""):
+        issues.append("context_fetchers Anatomy category missing large natural supple breasts")
     if "soft hourglass figure" not in cats.get("Anatomy", ""):
         issues.append("context_fetchers Anatomy category missing soft hourglass figure")
     if "girl-next-door beauty" not in cats.get("Subject", ""):
