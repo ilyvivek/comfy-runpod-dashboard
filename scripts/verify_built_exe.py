@@ -340,6 +340,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("per-pod boot-stats dedupe (2026-12-13)", "skipping duplicate boot record", "string"),
         ("per-pod boot-failure dedupe (2026-12-13)", "skipping duplicate boot failure record", "string"),
         ("pod ca-certificates refresh (2026-12-13)", "ca-certificates", "string"),
+        ("boot stats scoped to runpod_pod only (2026-12-15)", "_is_runpod_pod", "name"),
     ],
     "backend.image_builder": [
         ("GHCR image size query (2026-09-22)", "_ghcr_image_size_gb", "name"),
@@ -419,6 +420,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("raw-UNET base classifier (2026-09-26)", "_is_raw_unet_base", "name"),
         ("raw-UNET base set (2026-09-26)", "_RAW_UNET_BASE_MODELS", "name"),
         ("raw-UNET source reclassification (2026-09-26)", "classifying it as diffusion_models", "string"),
+        ("civitai redirect resolve 3-attempt retry (2026-12-15)", "after 3 attempts:", "string"),
     ],
     "backend.agent_loop": [
         # 2026-12-13 (AI-controlled early pod start): start_pod fetcher backend, the

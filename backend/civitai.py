@@ -236,17 +236,23 @@ async def resolve_final_download_url(download_url: str) -> str:
     if CIVITAI_API_KEY:
         headers["Authorization"] = f"Bearer {CIVITAI_API_KEY}"
 
-    try:
-        async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
-            resp = await client.head(download_url, headers=headers)
-            if resp.status_code in (301, 302, 303, 307, 308):
-                final_url = resp.headers.get("Location")
-                if final_url:
-                    logger.info("[Civitai] Resolved download URL redirect: %s -> %s", download_url[:80], final_url[:80])
-                    return final_url
-    except Exception as exc:
-        logger.warning("[Civitai] Could not resolve final download URL for %s: %s (using original)", download_url[:80], exc)
+    last_err = ""
+    for attempt in range(3):
+        try:
+            async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
+                resp = await client.head(download_url, headers=headers)
+                if resp.status_code in (301, 302, 303, 307, 308):
+                    final_url = resp.headers.get("Location")
+                    if final_url:
+                        logger.info("[Civitai] Resolved download URL redirect: %s -> %s", download_url[:80], final_url[:80])
+                        return final_url
+                last_err = f"HTTP {resp.status_code}"
+        except Exception as exc:
+            last_err = f"{type(exc).__name__}: {exc}"
+        if attempt < 2:
+            await asyncio.sleep(2)
 
+    logger.warning("[Civitai] Could not resolve final download URL for %s after 3 attempts: %s (using original)", download_url[:80], last_err)
     return download_url
 
 

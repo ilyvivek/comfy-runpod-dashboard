@@ -1126,13 +1126,14 @@ class RunPodManager:
                 if final_url != url:
                     logger.info("[PodManager] Resolved HuggingFace URL for %s: %s -> %s", filename, url[:80], final_url[:80])
                 url = final_url
-            try:
-                _rcache = getattr(self, "_resolved_url_cache", None)
-                if _rcache is None:
-                    _rcache = self._resolved_url_cache = {}
-                _rcache[_orig_url] = url
-            except Exception:
-                pass
+            if url != _orig_url:
+                try:
+                    _rcache = getattr(self, "_resolved_url_cache", None)
+                    if _rcache is None:
+                        _rcache = self._resolved_url_cache = {}
+                    _rcache[_orig_url] = url
+                except Exception:
+                    pass
             resolved_models.append({"type": mtype, "url": url, "filename": filename, "is_civitai": is_civitai, "is_hf": is_hf})
 
         # The status reporter is embedded FIRST so every setup phase is visible
@@ -4747,9 +4748,10 @@ class RunPodManager:
             # start) — so "the threshold crossed" matches what the user
             # SEES. Falls back to loop start only when running_since is
             # not set yet.
+            _is_runpod_pod = (self.state.provider or "runpod_pod") == "runpod_pod"
             _clock_start = self.state.running_since if self.state.running_since > 0 else t_start
             _elapsed = time.time() - _clock_start
-            if not _failure_recorded and not self.state.comfy_ready and _elapsed >= _fail_threshold_s:
+            if _is_runpod_pod and not _failure_recorded and not self.state.comfy_ready and _elapsed >= _fail_threshold_s:
                 # FAST-BOOT FILL EXEMPTION (fix 2026-11-29, seen live): the FILL pod
                 # downloads ~21 GB straight onto the volume, so it legitimately
                 # exceeds the edge threshold (the user's 180 s setting). A slow fill
@@ -4819,7 +4821,7 @@ class RunPodManager:
                 # own (RunPod reports error/offline with NO terminate request)
                 # is recorded as an ERROR on the pair. A failure already
                 # counted by the threshold-crossing watchdog stays counted.
-                if not self.state.comfy_ready and not _failure_recorded:
+                if _is_runpod_pod and not self.state.comfy_ready and not _failure_recorded:
                     if self.state.terminate_requested or self.state.status == "terminating":
                         logger.info(
                             "[PodManager] Boot ended before the %.0f s threshold (pod is now '%s', terminate was requested) — tracked as NEITHER success NOR failure.",
@@ -4867,60 +4869,61 @@ class RunPodManager:
                         "[PodManager] *** COMFYUI FULLY BOOTED *** at %s after %.0f s (health check HTTP 200). Ready to generate.",
                         self.state.proxy_base_url, timeout - (deadline - time.time()),
                     )
-                    _boot_pod_id = self.state.pod_id or ""
-                    if _boot_pod_id and _boot_pod_id in self._boot_recorded_pod_ids:
-                        logger.info("[PodManager] Boot stats already recorded for pod %s — skipping duplicate boot record.", _boot_pod_id)
-                    else:
-                        if _boot_pod_id:
-                            self._boot_recorded_pod_ids.add(_boot_pod_id)
-                        _boot_clock_start = self.state.running_since if self.state.running_since > 0 else t_start
-                        _boot_elapsed_s = max(0.0, time.time() - _boot_clock_start)
-                        # GPU STATS BOOT RECORD (2026-09-24; BOOT-ONLY FIX 2026-09-27):
-                        # attribute the boot time to the winning GPU+cloud pair. A boot
-                        # that became ready AFTER the failure threshold is a FAILURE
-                        # ONLY (user mandate) — the threshold-crossing watchdog above
-                        # already counted it, so it must NOT also be recorded as a
-                        # successful boot, and its late time must NOT enter the
-                        # average boot time.
-                        if not _failure_recorded:
-                            try:
-                                from backend.gpu_stats import record_boot
-                                record_boot(self.state.gpu_id, self.state.cloud_type,
-                                            _boot_elapsed_s)
-                                # FAST-BOOT (2026-11-29): success trial + real setup
-                                # cost (price_hr x boot seconds — the setup window
-                                # only, never generation time).
-                                self._record_dc_boot(_boot_elapsed_s, True,
-                                                     float(self.state.cost_per_hr or 0.0))
-                                # The session volume is now filled: every later pod of
-                                # this session mounts it and skips setup + downloads.
-                                if self._fast_boot_volume:
-                                    self._fast_boot_filled = True
-                            except Exception as _gs_exc:
-                                logger.info("[PodManager] GPU stats boot record failed (%s) — stats only.", _gs_exc)
+                    if _is_runpod_pod:
+                        _boot_pod_id = self.state.pod_id or ""
+                        if _boot_pod_id and _boot_pod_id in self._boot_recorded_pod_ids:
+                            logger.info("[PodManager] Boot stats already recorded for pod %s — skipping duplicate boot record.", _boot_pod_id)
                         else:
-                            logger.info(
-                                "[PodManager] ComfyUI became ready AFTER the failure threshold — NOT recorded as a successful boot (the failure already stands).",
-                            )
-                        # BOOT OUTCOME (user decision 2026-09-24, revised): the
-                        # FAILURE was ALREADY recorded by the threshold-crossing
-                        # watchdog in the loop above (at the 3-min mark, while the
-                        # pod was still running) — a failure that was counted stays
-                        # counted regardless of what happens after. HERE we only
-                        # record a SUCCESS when ComfyUI became ready UNDER the
-                        # threshold (that resets the cooldown streak + escalation).
-                        if not _failure_recorded:
-                            try:
-                                from backend.gpu_cooldowns import record_outcome
-                                record_outcome(self.state.gpu_id, self.state.cloud_type, ok=True,
-                                               reason=f"startup ready in {_boot_elapsed_s:.0f} s (under the {_fail_threshold_s:.0f} s threshold)")
-                            except Exception as _cd_exc:
-                                logger.info("[PodManager] GPU cooldown outcome record failed (%s) — cooldowns only.", _cd_exc)
-                        else:
-                            logger.info(
-                                "[PodManager] ComfyUI became ready at %.0f s — AFTER the failure threshold, so the earlier failure stands (success streak NOT reset).",
-                                _boot_elapsed_s,
-                            )
+                            if _boot_pod_id:
+                                self._boot_recorded_pod_ids.add(_boot_pod_id)
+                            _boot_clock_start = self.state.running_since if self.state.running_since > 0 else t_start
+                            _boot_elapsed_s = max(0.0, time.time() - _boot_clock_start)
+                            # GPU STATS BOOT RECORD (2026-09-24; BOOT-ONLY FIX 2026-09-27):
+                            # attribute the boot time to the winning GPU+cloud pair. A boot
+                            # that became ready AFTER the failure threshold is a FAILURE
+                            # ONLY (user mandate) — the threshold-crossing watchdog above
+                            # already counted it, so it must NOT also be recorded as a
+                            # successful boot, and its late time must NOT enter the
+                            # average boot time.
+                            if not _failure_recorded:
+                                try:
+                                    from backend.gpu_stats import record_boot
+                                    record_boot(self.state.gpu_id, self.state.cloud_type,
+                                                _boot_elapsed_s)
+                                    # FAST-BOOT (2026-11-29): success trial + real setup
+                                    # cost (price_hr x boot seconds — the setup window
+                                    # only, never generation time).
+                                    self._record_dc_boot(_boot_elapsed_s, True,
+                                                         float(self.state.cost_per_hr or 0.0))
+                                    # The session volume is now filled: every later pod of
+                                    # this session mounts it and skips setup + downloads.
+                                    if self._fast_boot_volume:
+                                        self._fast_boot_filled = True
+                                except Exception as _gs_exc:
+                                    logger.info("[PodManager] GPU stats boot record failed (%s) — stats only.", _gs_exc)
+                            else:
+                                logger.info(
+                                    "[PodManager] ComfyUI became ready AFTER the failure threshold — NOT recorded as a successful boot (the failure already stands).",
+                                )
+                            # BOOT OUTCOME (user decision 2026-09-24, revised): the
+                            # FAILURE was ALREADY recorded by the threshold-crossing
+                            # watchdog in the loop above (at the 3-min mark, while the
+                            # pod was still running) — a failure that was counted stays
+                            # counted regardless of what happens after. HERE we only
+                            # record a SUCCESS when ComfyUI became ready UNDER the
+                            # threshold (that resets the cooldown streak + escalation).
+                            if not _failure_recorded:
+                                try:
+                                    from backend.gpu_cooldowns import record_outcome
+                                    record_outcome(self.state.gpu_id, self.state.cloud_type, ok=True,
+                                                   reason=f"startup ready in {_boot_elapsed_s:.0f} s (under the {_fail_threshold_s:.0f} s threshold)")
+                                except Exception as _cd_exc:
+                                    logger.info("[PodManager] GPU cooldown outcome record failed (%s) — cooldowns only.", _cd_exc)
+                            else:
+                                logger.info(
+                                    "[PodManager] ComfyUI became ready at %.0f s — AFTER the failure threshold, so the earlier failure stands (success streak NOT reset).",
+                                    _boot_elapsed_s,
+                                )
                     # LOG COMFYUI LORALOADER SCHEMA STATUS (fix 2026-09-01): the
                     # fail was a ComfyUI that serves /object_info/loras as {} while
                     # the LoraLoader node schema lists the files — a version-skew
@@ -5322,7 +5325,8 @@ class RunPodManager:
                             url = _resolved_url
                 except Exception as _res_exc:
                     logger.warning("[PodManager] Could not pre-resolve live-download URL for %s (%s) — sending it as-is.", filename, _res_exc)
-                _rcache[_orig_dl_url] = url
+                if url != _orig_dl_url:
+                    _rcache[_orig_dl_url] = url
             from urllib.parse import urlencode
             dl_url = f"{status_url}/download?{urlencode({'type': mtype, 'name': filename, 'url': url})}"
             try:
