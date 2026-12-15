@@ -1507,7 +1507,15 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                 )
                 chosen = max(candidates, key=lambda g: g.get("vram_gb") or 0) if candidates else None
             if not chosen:
-                raise RuntimeError("No available GPUs were found. Check your RunPod configuration.")
+                try:
+                    from backend.providers.registry import get_selected as _get_sel_prov
+                    _sel_prov = _get_sel_prov()
+                except Exception:
+                    _sel_prov = "runpod_pod"
+                if _sel_prov in ("runpod_serverless", "vast"):
+                    chosen = {"id": "", "label": _sel_prov, "cost_per_hr": 0.0}
+                else:
+                    raise RuntimeError("No available GPUs were found. Check your RunPod configuration.")
             logger.info(
                 "[AgentLoop] App auto-selecting the cheapest GPU that can run the queued models (need >= %.0f GB VRAM): %s.",
                 min_vram, chosen.get("label"),

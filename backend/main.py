@@ -1636,7 +1636,15 @@ async def studio_launch_pod(req: StudioLaunchPodRequest) -> dict[str, Any]:
         logger.warning("[Server] Studio launch: GPU reliability sort unavailable (%s).", exc)
     chosen = eligible[0] if eligible else (max(candidates, key=lambda g: g.get("vram_gb") or 0) if candidates else None)
     if not chosen:
-        raise HTTPException(status_code=409, detail="No available GPUs were found. Check your RunPod configuration.")
+        try:
+            from backend.providers.registry import get_selected as _get_sel_prov
+            _sel_prov = _get_sel_prov()
+        except Exception:
+            _sel_prov = "runpod_pod"
+        if _sel_prov in ("runpod_serverless", "vast"):
+            chosen = {"id": "", "label": _sel_prov, "cost_per_hr": 0.0}
+        else:
+            raise HTTPException(status_code=409, detail="No available GPUs were found. Check your RunPod configuration.")
     logger.info(
         "[Server] Studio pod launch auto-selected GPU %s (need >= %.0f GB VRAM, %d candidate(s)).",
         chosen.get("label") or chosen.get("id"),
