@@ -182,6 +182,46 @@ async def _check_start_on_provider(harness: dict) -> dict:
     return {"ok": True, "evidence": f"{needle} logged {time.time() - _s(harness)['t_send']:.0f}s after the prompt; AI model {model}"}
 
 
+async def _wait_pod_phase(harness: dict, target: str) -> dict:
+    """Wait for machine 'running' or ComfyUI 'ready' in its own 360 s-bounded check.
+
+    Splits cold-boot wait from image generation so neither stage trips the
+    harness's 360 s per-check cap, while still failing fast on error/early stop.
+    """
+    seen_live = False
+    end = _s(harness).get("t_send", time.time()) + TIMEOUT_MIN * 60.0
+    while time.time() < end:
+        pod = harness["http_get"]("/api/pod/status") or {}
+        stt = str(pod.get("status") or "")
+        ready = bool(pod.get("comfy_ready")) or bool(_since(harness, "*** COMFYUI FULLY BOOTED ***"))
+        saved = bool(_since(harness, "Image saved:") or _since(harness, "Generation finished:"))
+        if saved:
+            return {"ok": True, "evidence": f"{target} reached (image already saved at {time.time() - _s(harness).get('t_send', time.time()):.0f}s)"}
+        if target == "running" and (stt == "running" or ready):
+            return {"ok": True, "evidence": f"status={stt!r}, provider={pod.get('provider')!r}, gpu={pod.get('gpu_label')!r} in {time.time() - _s(harness).get('t_send', time.time()):.0f}s"}
+        if target == "ready" and ready:
+            return {"ok": True, "evidence": f"ComfyUI ready in {time.time() - _s(harness).get('t_send', time.time()):.0f}s (gpu={pod.get('gpu_label')!r})"}
+        if stt in ("creating", "starting", "running", "booting"):
+            seen_live = True
+        elif stt == "error" or (seen_live and stt == "offline"):
+            await asyncio.sleep(10.0)
+            if _since(harness, "Image saved:") or _since(harness, "Generation finished:"):
+                return {"ok": True, "evidence": f"{target} reached (image saved right before auto-stop)"}
+            tail = [l.strip()[-170:] for l in _lines(harness)[_s(harness).get("log_idx", 0):]
+                    if any(k in l for k in ("without a generation plan", "stream error", "FAILED", "] ERROR"))][-6:]
+            return {"ok": False, "evidence": f"STOPPED EARLY while waiting for {target}: session went {stt!r}. " + (str(pod.get("error") or "")[:200] + " | " if pod.get("error") else "") + " | ".join(tail)}
+        await asyncio.sleep(3.0)
+    return {"ok": False, "evidence": f"timed out waiting for {target}"}
+
+
+async def _check_machine_running(harness: dict) -> dict:
+    return await _wait_pod_phase(harness, "running")
+
+
+async def _check_comfy_ready(harness: dict) -> dict:
+    return await _wait_pod_phase(harness, "ready")
+
+
 async def _check_image(harness: dict) -> dict:
     # fail FAST: if the session ends (or errors) with no image, stop waiting at once
     img_task = asyncio.ensure_future(aflow.step_wait_image(harness, LABEL))
@@ -290,6 +330,8 @@ async def _check_card_label(harness: dict) -> dict:
 checks = [
     {"name": f"select {PROVIDER}: saved, confirmed by GET, logged", "fn": _guarded(_check_select)},
     {"name": f"'Create image' starts the machine on {PROVIDER}", "fn": _guarded(_check_start_on_provider)},
+    {"name": "machine accepted and running", "fn": _guarded(_check_machine_running)},
+    {"name": "ComfyUI becomes ready", "fn": _guarded(_check_comfy_ready)},
     {"name": "an output image is saved", "fn": _guarded(_check_image)},
     {"name": "the Generation card showed the provider name while live (screenshot)", "fn": _guarded(_check_card_label)},
     {"name": "terminate: provider's success line in the log, session offline", "fn": _guarded(_check_terminate)},
