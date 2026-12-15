@@ -176,18 +176,40 @@ async def _check_start_on_provider(harness: dict) -> dict:
         return {"ok": False, "evidence": f"no '{needle}' within 240 s (pod-ladder lines seen: {len(other)}); AI model {model}"}
     if PROVIDER != "runpod_pod" and _since(harness, "[PodManager] Option ladder"):
         return {"ok": False, "evidence": "the RunPod pod ladder ran although a different provider was selected"}
+    # watch the Generation card in the BACKGROUND for the whole session (a cold serverless
+    # start can outlast the harness's 6-min per-check cap); the card check reads the verdict
+    _s(harness)["card_task"] = asyncio.ensure_future(_card_watch(harness))
     return {"ok": True, "evidence": f"{needle} logged {time.time() - _s(harness)['t_send']:.0f}s after the prompt; AI model {model}"}
 
 
 async def _check_image(harness: dict) -> dict:
-    path = await aflow.step_wait_image(harness, LABEL)
+    # fail FAST: if the session ends (or errors) with no image, stop waiting at once
+    img_task = asyncio.ensure_future(aflow.step_wait_image(harness, LABEL))
+    seen_live = False
+    while not img_task.done():
+        await asyncio.wait({img_task}, timeout=5.0)
+        if img_task.done():
+            break
+        pod = harness["http_get"]("/api/pod/status") or {}
+        stt = str(pod.get("status") or "")
+        if stt in ("creating", "starting", "running", "booting"):
+            seen_live = True
+        elif seen_live and stt in ("offline", "error"):
+            await asyncio.sleep(10.0)   # an image saved right before the auto-stop still counts
+            if img_task.done():
+                break
+            img_task.cancel()
+            tail = [l.strip()[-170:] for l in _lines(harness)[_s(harness).get("log_idx", 0):]
+                    if any(k in l for k in ("without a generation plan", "stream error", "FAILED", "] ERROR"))][-6:]
+            return {"ok": False, "evidence": f"STOPPED EARLY: the session went {stt!r} before any image was saved. Cause from the app log: " + " | ".join(tail)}
+    path = img_task.result()
     if not path:
         return {"ok": False, "evidence": "no new file appeared in outputs/"}
     _s(harness)["image"] = path
     return {"ok": True, "evidence": f"image saved: {Path(path).name}"}
 
 
-async def _check_card_label(harness: dict) -> dict:
+async def _card_watch(harness: dict) -> dict:
     drv = harness["driver"]
     js = """() => {
         // the page holds a hidden TEMPLATE copy of the card - look only at a visible tag
@@ -212,8 +234,10 @@ async def _check_card_label(harness: dict) -> dict:
             break
         if stt in ("starting", "running", "booting"):
             seen_live = True
+        if stt in ("creating",):
+            seen_live = True
         if stt == "error" or (seen_live and stt == "offline"):
-            return {"ok": False, "evidence": f"STUCK/FAILED: the session went {stt!r} before the card showed the provider: {str(pod_live.get('error') or '')[:300]}"}
+            return {"ok": False, "evidence": f"the session went {stt!r} before the card showed the provider: {str(pod_live.get('error') or '')[:300]}"}
         if time.time() - last_note > 60:
             last_note = time.time()
             blog(LABEL, f"card check: waiting for the machine (status={stt!r}, provider={pod_live.get('provider')!r}, gpu={pod_live.get('gpu_label')!r})")
@@ -252,10 +276,21 @@ async def _check_terminate(harness: dict) -> dict:
     return {"ok": True, "evidence": f"session offline; log: {hit.strip()[-150:]}"}
 
 
+async def _check_card_label(harness: dict) -> dict:
+    task = _s(harness).get("card_task")
+    if task is None:
+        return {"ok": False, "evidence": "the background card watcher never started (the start check failed)"}
+    try:
+        return await asyncio.wait_for(asyncio.shield(task), timeout=30.0)
+    except asyncio.TimeoutError:
+        task.cancel()
+        return {"ok": False, "evidence": "the card never showed the provider name while the session was live"}
+
+
 checks = [
     {"name": f"select {PROVIDER}: saved, confirmed by GET, logged", "fn": _guarded(_check_select)},
     {"name": f"'Create image' starts the machine on {PROVIDER}", "fn": _guarded(_check_start_on_provider)},
-    {"name": "the Generation card shows the provider name while live (screenshot)", "fn": _guarded(_check_card_label)},
     {"name": "an output image is saved", "fn": _guarded(_check_image)},
+    {"name": "the Generation card showed the provider name while live (screenshot)", "fn": _guarded(_check_card_label)},
     {"name": "terminate: provider's success line in the log, session offline", "fn": _guarded(_check_terminate)},
 ]

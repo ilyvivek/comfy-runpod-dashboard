@@ -59,6 +59,43 @@ PORTMAP_WAIT_S = 90
 # 0.0.0.0:8189 inside the container, connection from the PC failed for 20 min). Nothing useful runs
 # before the helper answers, so the offer is dropped and the next one tried. Deploy-start check only.
 HELPER_REACH_WAIT_S = 150
+# A host whose ports could not be reached from outside is skipped for this long
+# (one host machine only - never a GPU type or a model). Seen live 2026-12-15: the same
+# cheap host (38.34.175.110) was picked again and again and failed every time.
+BAD_HOST_SKIP_S = 24 * 3600
+BAD_HOSTS_FILE = "provider_vast_bad_hosts.json"
+
+
+def _bad_hosts_load() -> dict[str, dict[str, Any]]:
+    try:
+        from backend.data_paths import data_file
+        raw = json.loads(data_file(BAD_HOSTS_FILE).read_text(encoding="utf-8"))
+        now = time.time()
+        return {k: v for k, v in (raw or {}).items() if isinstance(v, dict) and now - float(v.get("ts") or 0) < BAD_HOST_SKIP_S}
+    except Exception:
+        return {}
+
+
+def _bad_hosts_add(key: str, why: str) -> None:
+    if not key:
+        return
+    try:
+        from backend.data_paths import data_file
+        cur = _bad_hosts_load()
+        cur[key] = {"ts": time.time(), "why": why[:200]}
+        data_file(BAD_HOSTS_FILE).write_text(json.dumps(cur, indent=1), encoding="utf-8")
+        logger.warning("[Vast] host %s remembered as unreachable - skipped for the next %d h (%s)", key, BAD_HOST_SKIP_S // 3600, why[:120])
+    except Exception as exc:
+        logger.warning("[Vast] could not record bad host %s: %s", key, exc)
+
+
+def _host_keys(offer: dict[str, Any]) -> list[str]:
+    keys = []
+    if offer.get("machine_id"):
+        keys.append(f"machine:{offer.get('machine_id')}")
+    if offer.get("public_ipaddr"):
+        keys.append(f"ip:{str(offer.get('public_ipaddr')).strip()}")
+    return keys
 # Secret patterns (same as backend/image_builder.py _SECRET_PATTERNS).
 _SECRET_PATTERNS = [
     r"Bearer\s+[A-Za-z0-9_\-\.]{16,}",
@@ -324,6 +361,13 @@ class VastProvider(ComputeProvider):
         if self.preferred_offer_ids:
             pref = [o for o in offers if (o.get("ask_contract_id") or o.get("id")) in self.preferred_offer_ids]
             offers = pref + [o for o in offers if o not in pref]
+        bad = _bad_hosts_load()
+        if bad:
+            keep = [o for o in offers if not any(k in bad for k in _host_keys(o))]
+            skipped = len(offers) - len(keep)
+            if skipped:
+                logger.info("[Vast] skipping %d offer(s) on %d host(s) that were unreachable in the last %d h", skipped, len(bad), BAD_HOST_SKIP_S // 3600)
+            offers = keep or offers
         obj, url = await self._upload_bootstrap(req.bootstrap)
         label = f"{LABEL_PREFIX}{int(time.time())}"
         body = {
@@ -358,6 +402,9 @@ class VastProvider(ComputeProvider):
                     result = await self._wait_running(iid, gpu, vram_gb, offer, label)
                 except _OfferDead as dead:
                     logger.warning("[Vast] instance %s never became usable (expected running, found %s) - destroying and trying the next offer", iid, dead)
+                    if "did not answer from outside" in str(dead) or "no usable port mapping" in str(dead):
+                        for _k in _host_keys(offer) or [f"ip:{getattr(dead, 'ip', '')}"]:
+                            _bad_hosts_add(_k, str(dead))
                     self.last_logs[iid] = await self.fetch_logs(iid)
                     logger.warning("[Vast] container log tail of %s before destroy:\n%s", iid, self.last_logs[iid][-2500:])
                     await self.terminate(iid, "offer never started")

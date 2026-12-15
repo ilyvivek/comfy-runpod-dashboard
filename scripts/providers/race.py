@@ -381,7 +381,21 @@ class Lane:
             attempt += 1
             try:
                 left_s = max(60.0, end - time.time())
-                res = await asyncio.wait_for(self.prov.deploy(req), timeout=left_s)
+                dtask = asyncio.ensure_future(self.prov.deploy(req))
+                t_dep = time.time()
+                # heartbeat: the provider may wait minutes per offer without logging; the
+                # parent's silent-lane watchdog must not mistake that for a hang (the
+                # deploy is still capped by left_s)
+                while True:
+                    done, _ = await asyncio.wait({dtask}, timeout=60.0)
+                    if done:
+                        break
+                    if time.time() - t_dep >= left_s:
+                        dtask.cancel()
+                        raise asyncio.TimeoutError()
+                    self.check_stop()
+                    self.log(f"deploy still in progress: {int(time.time() - t_dep)} s (cap {int(left_s)} s)")
+                res = dtask.result()
                 break
             except asyncio.TimeoutError:
                 self.record_capacity(f"attempt {attempt}: deploy call still running after {int(left_s)} s - cancelled (fail fast)")
@@ -724,6 +738,17 @@ class Parent:
         except OSError:
             return 0.0
 
+    @staticmethod
+    def fsize(p: Path) -> int:
+        # open + seek reads the live size through a handle (the directory entry that
+        # stat() reads can lag while another process holds the file open on Windows)
+        try:
+            with open(p, "rb") as fh:
+                fh.seek(0, 2)
+                return fh.tell()
+        except OSError:
+            return -1
+
     def read_state(self, key: str) -> dict:
         try:
             return json.loads((self.run_dir / f"{key}.state.json").read_text(encoding="utf-8"))
@@ -797,7 +822,9 @@ class Parent:
                     if last_phase.get(k) != ph:
                         last_phase[k] = ph
                         self.log(f"{k}: {ph}; gpu={st.get('gpu') or '-'}; images done {len([i for i in st.get('images', []) if i.get('ok')])}/{self.args.images}")
-                    sig = tuple(self.mtime(self.run_dir / n) for n in (f"{k}.state.json", f"lane-{k}.log"))
+                    # log SIZE, not mtime: Windows does not refresh the mtime of a file another
+                    # process holds open for writing, so mtime alone looked frozen
+                    sig = (self.mtime(self.run_dir / f"{k}.state.json"), self.fsize(self.run_dir / f"lane-{k}.log"))
                     if last_sig.get(k) != sig:
                         last_sig[k] = sig
                         last_progress[k] = now
