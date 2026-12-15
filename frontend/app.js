@@ -18,6 +18,7 @@ function parseResolution(res, index) {
 
 const state = {
     gpus: [],
+    computeProvider: "runpod_pod",
     // AUTO-SELECT TRACKING (user request 2026-09-27): true when the GPU in the
     // dropdown was chosen by the app's auto-selection (not by the user). It is
     // cleared — and the dropdown reset — when the pod terminates, so the next
@@ -9089,28 +9090,48 @@ function wireRecipeImport() {
 // auto-pick ranks GPUs by their measured boot reliability (backend/gpu_stats.py)
 // and NEVER attempts blacklisted pairs.
 
-// GPU PERFORMANCE ORDER (2026-09-27; REVISED 2026-09-27): mirrors
-// backend/gpu_stats.py. The catalog carries success_ratio (the add-one smoothed
-// boot-success rate: 0 boots = 0.5, successes > failures is always > 0.5),
-// score_label, and avg_boot_s per GPU type.
-// COST-AWARE + TIME-AWARE: rank by (score - COST_WEIGHT * effective_price),
-// cheapest as the tie-break, where effective_price scales the listed $/hr by
-// the average BOOT time relative to GPU_REFERENCE_BOOT_S (120 s) — so the
-// cheapest GPU wins at equal reliability, a slow-booting GPU is charged more,
-// and untested GPUs (score 0.5, factor 1.0) are explored cheapest-first.
-const GPU_COST_WEIGHT = 0.2;
-const GPU_REFERENCE_BOOT_S = 120;
-function gpuEffectivePrice(price, avgBootS) {
-    const p = Number(price) || 0;
-    const b = Number(avgBootS);
-    if (!Number.isFinite(b) || b <= 0) return p;
-    return p * (b / GPU_REFERENCE_BOOT_S);
+// GPU PERFORMANCE ORDER (unified across all providers):
+// Rank by server-computed corrected_score = reliability - 3.0 * expected_cost_usd(N=1),
+// tie-breaking by faster expected run seconds, then lower $/hr.
+const GPU_DOLLAR_WEIGHT = 3.0;
+const GPU_CLOUD_LABELS = {
+    COMMUNITY: "Community",
+    SECURE: "Secure",
+    MODAL: "Modal",
+    RUNPOD_SERVERLESS: "RunPod Serverless",
+    VAST: "Vast.ai",
+};
+function providerClouds(prov) {
+    const k = String(prov || state.computeProvider || "runpod_pod").toLowerCase();
+    if (k === "modal") return ["MODAL"];
+    if (k === "runpod_serverless") return ["RUNPOD_SERVERLESS"];
+    if (k === "vast") return ["VAST"];
+    return ["COMMUNITY", "SECURE"];
+}
+function syncGpuCloudOptions(clouds) {
+    const sel = $("gpu-blacklist-cloud");
+    if (!sel) return;
+    const list = Array.isArray(clouds) && clouds.length ? clouds : providerClouds(state.computeProvider);
+    const prev = sel.value;
+    sel.replaceChildren();
+    for (const c of list) {
+        const opt = document.createElement("option");
+        opt.value = c;
+        opt.textContent = GPU_CLOUD_LABELS[c] || c;
+        sel.appendChild(opt);
+    }
+    if (list.includes(prev)) sel.value = prev;
+    else if (list.length) sel.value = list[0];
 }
 function gpuPerfKey(g) {
-    const score = Number.isFinite(g.success_ratio) ? Number(g.success_ratio) : 0.5;
-    const price = Math.min(g.community_price || g.cost_per_hr || 0, g.secure_price || g.cost_per_hr || 0);
-    const eff = gpuEffectivePrice(price, g.avg_boot_s);
-    return [-(score - GPU_COST_WEIGHT * eff), price];
+    const price = (g.provider === "modal")
+        ? (g.cost_per_hr || 0)
+        : Math.min(g.community_price || g.cost_per_hr || 0, g.secure_price || g.cost_per_hr || 0);
+    const corr = Number.isFinite(g.corrected_score)
+        ? Number(g.corrected_score)
+        : ((Number.isFinite(g.success_ratio) ? Number(g.success_ratio) : 0.5) - GPU_DOLLAR_WEIGHT * (price / 3600) * 160);
+    const expS = (Number(g.avg_boot_s || 0) + Number(g.avg_first_image_s || 0)) || 9999;
+    return [-corr, expS, price];
 }
 function gpuPerfCompare(a, b) {
     const ka = gpuPerfKey(a), kb = gpuPerfKey(b);
@@ -9118,9 +9139,14 @@ function gpuPerfCompare(a, b) {
     return 0;
 }
 
+function gpuCloudsOf(g) {
+    return (Array.isArray(g?.clouds) && g.clouds.length) ? g.clouds : providerClouds(g?.provider || state.computeProvider);
+}
+
 function gpuFullyBlacklisted(g) {
-    const clouds = Array.isArray(g.blacklisted_clouds) ? g.blacklisted_clouds : [];
-    return clouds.includes("COMMUNITY") && clouds.includes("SECURE");
+    const blocked = Array.isArray(g.blacklisted_clouds) ? g.blacklisted_clouds : [];
+    const allowed = gpuCloudsOf(g);
+    return allowed.every((c) => blocked.includes(c));
 }
 
 function gpuCloudBlocked(g, cloud) {
@@ -9129,7 +9155,7 @@ function gpuCloudBlocked(g, cloud) {
 }
 
 function gpuAllowedClouds(g) {
-    return ["COMMUNITY", "SECURE"].filter((c) => !gpuCloudBlocked(g, c));
+    return gpuCloudsOf(g).filter((c) => !gpuCloudBlocked(g, c));
 }
 
 function renderGpuSelect() {
@@ -9142,23 +9168,24 @@ function renderGpuSelect() {
     ph.disabled = true;
     ph.selected = true;
     sel.appendChild(ph);
-    // GPU types blacklisted on BOTH clouds are hidden from the dropdown
-    // entirely; partially-blacklisted types stay (the ladder skips the blocked
-    // cloud only). PERFORMANCE ORDER (2026-09-27): proven GPUs first (highest
-    // measured boot reliability), then untested cheapest-first, then poor last.
     const usable = state.gpus.filter((g) => g.cost_per_hr > 0 && !gpuFullyBlacklisted(g));
     const ordered = [...usable].sort(gpuPerfCompare);
     const addOpt = (gpu) => {
         const opt = document.createElement("option");
         opt.value = gpu.id;
-        const blocked = gpuAllowedClouds(gpu).length === 1 ? ` (only ${gpuAllowedClouds(gpu)[0].toLowerCase()} allowed)` : "";
-        // COOLING TAG (user request 2026-09-24): informational only — a manual
-        // pick still bypasses the automatic boot-failure cooldown.
+        const gClouds = gpuCloudsOf(gpu);
+        const allowed = gpuAllowedClouds(gpu);
+        const blocked = (gClouds.length > 1 && allowed.length === 1) ? ` (only ${allowed[0].toLowerCase()} allowed)` : "";
         const cooling = (gpu.cooldowns && Object.keys(gpu.cooldowns).length) ? " (cooling)" : "";
-        opt.textContent = `${gpu.cost_per_hr ? `${gpu.label} — $${gpu.cost_per_hr.toFixed(2)}/hr` : gpu.label}${blocked}${cooling}`;
-        opt.title = gpu.score_label === "proven" ? "Proven reliable (ranked by measured boot reliability)"
-            : gpu.score_label === "poor" ? "Poor record — used only as a last resort"
-            : "Untested — explored cheapest-first";
+        const estTxt = gpu.est_cost_1_img != null ? ` (~$${Number(gpu.est_cost_1_img).toFixed(2)}/img)` : "";
+        opt.textContent = `${gpu.cost_per_hr ? `${gpu.label} — $${gpu.cost_per_hr.toFixed(2)}/hr${estTxt}` : gpu.label}${blocked}${cooling}`;
+        const tips = [];
+        if (gpu.score_label === "proven") tips.push("Proven reliable");
+        else if (gpu.score_label === "poor") tips.push("Poor record — used last");
+        else tips.push("Untested — estimated by provider average");
+        if (gpu.avg_boot_s != null) tips.push(`boot ~${gpu.avg_boot_s}s`);
+        if (gpu.avg_first_image_s != null) tips.push(`1st img ~${gpu.avg_first_image_s}s`);
+        opt.title = tips.join(" · ");
         sel.appendChild(opt);
     };
     for (const gpu of ordered) addOpt(gpu);
@@ -9227,21 +9254,23 @@ function gpuStatsSortPairs(pairs) {
     const dir = gpuStatsSortAsc ? 1 : -1;
     const priceOf = (p) => {
         const g = (Array.isArray(state.gpus) ? state.gpus : []).find((x) => x.id === p.gpu_id);
-        if (!g) return 0;
-        return (p.cloud || "").toUpperCase() === "SECURE"
-            ? (g.secure_price || g.cost_per_hr || 0)
-            : (g.community_price || g.cost_per_hr || 0);
+        if (g) {
+            return (p.cloud || "").toUpperCase() === "SECURE"
+                ? (g.secure_price || g.cost_per_hr || 0)
+                : (g.community_price || g.cost_per_hr || 0);
+        }
+        return Number(p.price_per_hr) || 0;
     };
     const vramOf = (p) => ((Array.isArray(state.gpus) ? state.gpus : []).find((x) => x.id === p.gpu_id)?.vram_gb) || 0;
-    // GPU PERFORMANCE SCORE (2026-09-27): the add-one smoothed boot-success
-    // rate the app uses to rank GPUs (backend/gpu_stats.py). Untested = 0.5.
     const ratioOf = (p) => (p.score == null ? 0 : Number(p.score));
-    // CORRECTED SCORE (2026-09-28, user request): the raw score adjusted for
-    // effective cost - score - COST_WEIGHT * effective_price, where
-    // effective_price scales this pair's $/hr by its average boot time. This is
-    // the SAME value the app's auto-pick ranks by (gpuPerfKey), so a cheaper,
-    // faster-booting GPU wins ties on the raw score.
-    const correctedOf = (p) => ratioOf(p) - GPU_COST_WEIGHT * gpuEffectivePrice(priceOf(p), p.avg_boot_s);
+    const correctedOf = (p) => {
+        if (p.corrected_score != null && Number.isFinite(Number(p.corrected_score))) {
+            return Number(p.corrected_score);
+        }
+        const pr = priceOf(p);
+        const estS = (Number(p.expected_s_1) || (Number(p.avg_boot_s || 120) + Number(p.avg_first_image_s || 60)));
+        return ratioOf(p) - GPU_DOLLAR_WEIGHT * (pr / 3600) * estS;
+    };
     const val = (p) => {
         switch (key) {
             case "avg_boot": return (p.avg_boot_s == null ? Infinity : Number(p.avg_boot_s));
@@ -9295,8 +9324,15 @@ async function refreshGpuStats() {
                     gpu_id: g.id,
                     label: g.label,
                     cloud,
+                    provider: g.provider || state.computeProvider,
+                    price_per_hr: (cloud === "SECURE" ? (g.secure_price || g.cost_per_hr) : (g.community_price || g.cost_per_hr)) || 0,
                     score: (Number.isFinite(g.success_ratio) ? g.success_ratio : 0.5),
                     avg_boot_s: (g.avg_boot_s != null ? g.avg_boot_s : null),
+                    avg_first_image_s: (g.avg_first_image_s != null ? g.avg_first_image_s : null),
+                    avg_extra_image_s: (g.avg_extra_image_s != null ? g.avg_extra_image_s : null),
+                    est_cost_1_img: (g.est_cost_1_img != null ? g.est_cost_1_img : null),
+                    est_cost_5_img: (g.est_cost_5_img != null ? g.est_cost_5_img : null),
+                    corrected_score: (g.corrected_score != null ? g.corrected_score : null),
                     launches: 0, boots_ok: 0, boot_failures: 0,
                     stalls: 0, generations_ok: 0, errors: 0,
                     cooldown_remaining_s: 0,
@@ -9332,9 +9368,9 @@ async function refreshGpuStats() {
         const catalogGpu = (Array.isArray(state.gpus) ? state.gpus : []).find((g) => g.id === p.gpu_id);
         const vram = catalogGpu?.vram_gb || 0;
         const cloudUpper = (p.cloud || "").toUpperCase();
-        const price = cloudUpper === "SECURE"
+        const price = (cloudUpper === "SECURE"
             ? (catalogGpu?.secure_price || catalogGpu?.cost_per_hr || 0)
-            : (catalogGpu?.community_price || catalogGpu?.cost_per_hr || 0);
+            : (catalogGpu?.community_price || catalogGpu?.cost_per_hr || 0)) || Number(p.price_per_hr || 0);
         const nm = document.createElement("span");
         nm.className = "gpu-stat-name";
         let displayName = p.label || p.gpu_id;
@@ -9346,40 +9382,36 @@ async function refreshGpuStats() {
             const pr = document.createElement("span");
             pr.className = "gpu-stat-price";
             pr.textContent = `$${price.toFixed(2)}/hr`;
-            pr.title = `${cloudUpper === "SECURE" ? "Secure" : "Community"} cloud price`;
+            pr.title = `${GPU_CLOUD_LABELS[cloudUpper] || cloudUpper} all-in hourly rate`;
             name.append(nm, pr, cl);
         } else {
             name.append(nm, cl);
         }
         const nums = document.createElement("div");
         nums.className = "gpu-stat-nums";
-        const boot = p.avg_boot_s != null ? `${p.avg_boot_s}s avg boot` : "no boot time yet";
-        // DEFINITIONS (2026-09-27): a "success" is a successful BOOT (ComfyUI
-        // ready within the 3-minute threshold); a "generation" is one produced
-        // image. "error(s)" = generations that threw and saved no image
-        // (workflow/models problem). "boot failure(s)" = pods whose ENTIRE
-        // startup was slower than the user's threshold (or never ready) — the
-        // GPU-pair quality signal that feeds the cooldown.
-        // SCORE (2026-09-27): the add-one smoothed boot-success rate the app
-        // ranks GPUs by (proven first, untested cheapest-first, poor last).
-        // NO "%" (Mods_to_make.md line 21, 2026-09-28): the scores are NOT success
-        // rates, so the percent sign is dropped to avoid that misreading.
+        const boot = p.avg_boot_s != null ? `${p.avg_boot_s}s boot` : "no boot time yet";
+        const img1Txt = p.avg_first_image_s != null ? `${p.avg_first_image_s}s 1st img` : "no 1st-img time yet";
+        const imgExTxt = p.avg_extra_image_s != null ? `${p.avg_extra_image_s}s extra img` : "no extra-img time yet";
+        const estCostTxt = (p.est_cost_1_img != null)
+            ? `est $${Number(p.est_cost_1_img).toFixed(3)} / 1-img · $${Number(p.est_cost_5_img ?? p.est_cost_1_img).toFixed(3)} / 5-img`
+            : "";
         const scoreTxt = p.score != null ? `${(Number(p.score) * 100).toFixed(0)} score` : "no data";
-        // CORRECTED SCORE (2026-09-28, user request): the raw score adjusted for
-        // effective cost (this pair's $/hr scaled by its average boot time) — the
-        // SAME value the app auto-picks by. Shown FIRST, to 1 decimal.
-        const correctedTxt = p.score != null
-            ? `${((Number(p.score) - GPU_COST_WEIGHT * gpuEffectivePrice(price, p.avg_boot_s)) * 100).toFixed(1)} corrected`
-            : "no data";
+        const corrVal = (p.corrected_score != null && Number.isFinite(Number(p.corrected_score)))
+            ? Number(p.corrected_score)
+            : (p.score != null ? Number(p.score) - GPU_DOLLAR_WEIGHT * (price / 3600) * (Number(p.avg_boot_s || 120) + Number(p.avg_first_image_s || 60)) : null);
+        const correctedTxt = corrVal != null ? `${(corrVal * 100).toFixed(1)} corrected` : "no data";
         nums.innerHTML =
-            `<span class="ok corrected" title="Performance score adjusted for effective cost (the $/hr scaled by this pair's average boot time) — the value the app auto-picks by.">${correctedTxt}</span>` +
+            `<span class="ok corrected" title="Unified ranking score: reliability minus 3.0x expected dollar cost per run (accounts for boot + 1st image + extra images).">${correctedTxt}</span>` +
             `<span class="ok">${scoreTxt}</span>` +
+            (estCostTxt ? `<span>${estCostTxt}</span>` : "") +
             `<span>${p.launches} launch(es)</span>` +
-            `<span class="ok">${p.boots_ok || 0} successful boot(s)</span>` +
-            `<span class="bad">${p.boot_failures || 0} boot failure(s)</span>` +
+            `<span class="ok">${p.boots_ok || 0} boot(s)</span>` +
+            `<span class="bad">${p.boot_failures || 0} fail(s)</span>` +
             `<span>${boot}</span>` +
+            `<span>${img1Txt}</span>` +
+            `<span>${imgExTxt}</span>` +
             `<span>${p.stalls} stall(s)</span>` +
-            `<span>${p.generations_ok} generation(s)</span>` +
+            `<span>${p.generations_ok} gen(s)</span>` +
             `<span class="bad">${p.errors || 0} error(s)</span>`;
         const actions = document.createElement("div");
         actions.className = "gpu-stat-actions";
@@ -10237,9 +10269,12 @@ async function init() {
     await loadFeedbackCriteria();
 
     try {
+        const provRes = await api("/api/settings/compute-provider").catch(() => null);
+        if (provRes?.selected) state.computeProvider = provRes.selected;
         state.gpus = await api("/api/gpus");
+        syncGpuCloudOptions(providerClouds(state.computeProvider));
         renderGpuSelect();
-        log(`Loaded ${state.gpus.length} GPU option(s) — cost-aware performance order (score minus price; an untested GPU scores 50%), none pre-selected.`);
+        log(`Loaded ${state.gpus.length} GPU option(s) (${state.computeProvider}) — unified cost+speed ranking, none pre-selected.`);
     } catch (err) {
         log(`Could not load GPU catalog: ${err.message}`, "err");
     }
@@ -10604,20 +10639,31 @@ async function init() {
         });
     }
 
-    // BOOT-FAILURE THRESHOLD (user request 2026-09-24): load the saved value
-    // into the box and save on click. Minutes in the UI, seconds on the wire.
+    // GPU PREFERENCES (provider-aware): load blacklist cloud options, threshold, and price caps.
     const thrInput = $("gpu-failure-threshold");
     const thrSave = $("btn-gpu-threshold-save");
-    if (thrInput) {
+    window.loadGpuPreferences = async () => {
         try {
-            const prefs = await api("/api/gpu/preferences");
-            const mins = (Number(prefs?.boot_failure_threshold_s) || 180) / 60;
-            thrInput.value = Math.round(mins * 10) / 10;
-            log(`Boot-failure threshold loaded: ${thrInput.value} min per pod startup.`);
+            const prov = state.computeProvider || "runpod_pod";
+            const prefs = await api(`/api/gpu/preferences?provider=${encodeURIComponent(prov)}`);
+            if (prefs?.provider) state.computeProvider = prefs.provider;
+            syncGpuCloudOptions(prefs?.clouds);
+            if (thrInput) {
+                const mins = (Number(prefs?.boot_failure_threshold_s) || 180) / 60;
+                thrInput.value = Math.round(mins * 10) / 10;
+            }
+            const imgCap = Number(prefs?.max_price_hr_image) || 0;
+            const vidCap = Number(prefs?.max_price_hr_video) || 0;
+            const imgInput = $("gpu-max-price-image");
+            const vidInput = $("gpu-max-price-video");
+            if (imgInput) imgInput.value = imgCap;
+            if (vidInput) vidInput.value = vidCap;
+            log(`GPU preferences loaded (${prov}): threshold ${thrInput ? thrInput.value : 3} min; caps img ${imgCap > 0 ? "$" + imgCap.toFixed(2) + "/hr" : "none"}, vid ${vidCap > 0 ? "$" + vidCap.toFixed(2) + "/hr" : "none"}.`);
         } catch (err) {
-            log(`Could not load the boot-failure threshold (default 3 min kept): ${err?.message || String(err)}`, "err");
+            log(`Could not load GPU preferences (${err?.message || String(err)}).`, "err");
         }
-    }
+    };
+    await window.loadGpuPreferences();
     if (thrInput && thrSave) {
         thrSave.addEventListener("click", async () => {
             const mins = Number(thrInput.value);
@@ -10642,23 +10688,6 @@ async function init() {
         });
     }
 
-    // PRICE GUARD (user mandate 2026-11-24; split image/video 2026-11-28): two
-    // independent per-hour caps — one for IMAGE jobs, one for VIDEO jobs. Load
-    // both into their boxes and save each on click. The backend enforces the
-    // matching cap on EVERY launch (image launches use the image cap, video the
-    // video cap).
-    try {
-        const pricePrefs = await api("/api/gpu/preferences");
-        const imgCap = Number(pricePrefs?.max_price_hr_image) || 0;
-        const vidCap = Number(pricePrefs?.max_price_hr_video) || 0;
-        const imgInput = $("gpu-max-price-image");
-        const vidInput = $("gpu-max-price-video");
-        if (imgInput) imgInput.value = imgCap;
-        if (vidInput) vidInput.value = vidCap;
-        log(`Price guard loaded: images ${imgCap > 0 ? "$" + imgCap.toFixed(2) + "/hr cap" : "no cap"}; videos ${vidCap > 0 ? "$" + vidCap.toFixed(2) + "/hr cap" : "no cap"}.`);
-    } catch (err) {
-        log(`Could not load the price guard (no cap kept): ${err?.message || String(err)}`, "err");
-    }
     const priceCapFields = [
         { input: "gpu-max-price-image", button: "btn-gpu-max-price-image-save", media: "image", label: "Images", key: "max_price_hr_image" },
         { input: "gpu-max-price-video", button: "btn-gpu-max-price-video-save", media: "video", label: "Videos", key: "max_price_hr_video" },
@@ -10676,14 +10705,14 @@ async function init() {
             try {
                 const res = await api("/api/gpu/preferences", {
                     method: "POST",
-                    body: JSON.stringify({ action: "set_max_price", media: spec.media, value: cap }),
+                    body: JSON.stringify({ action: "set_max_price", media: spec.media, value: cap, provider: state.computeProvider || "runpod_pod" }),
                 });
                 if (!res || res.ok === false) {
                     toast(`${spec.label} price cap not saved: ${res?.error || "unknown error"}`, "error");
                     return;
                 }
                 const saved = Number(res[spec.key]) || 0;
-                log(`${spec.label} price guard saved: ${saved > 0 ? "$" + saved.toFixed(2) + "/hr - no GPU above it will be attempted" : "no cap"}.`, "ok");
+                log(`${spec.label} price guard saved (${state.computeProvider}): ${saved > 0 ? "$" + saved.toFixed(2) + "/hr - no GPU above it will be attempted" : "no cap"}.`, "ok");
                 toast(`${spec.label} price cap saved.`, "success");
             } catch (err) {
                 toast(`${spec.label} price cap not saved: ${err?.message || String(err)}`, "error");
@@ -14107,6 +14136,8 @@ const summary = document.createElement("summary");
                     providerSel.appendChild(opt);
                 }
                 providerSel.value = (res && res.selected) || "runpod_pod";
+                state.computeProvider = providerSel.value;
+                syncGpuCloudOptions(providerClouds(state.computeProvider));
                 const cur = list.find((p) => p.key === providerSel.value);
                 if (providerInfo) {
                     providerInfo.textContent = cur && !cur.configured ? `Not set up: ${cur.reason || "see setup notes"}` : "";
@@ -14120,6 +14151,14 @@ const summary = document.createElement("summary");
                     fillProviders(res);
                     log(`[Dashboard] Where to generate set to ${wanted}.`, "ok");
                     toast("Where to generate saved.", "success");
+                    try {
+                        state.gpus = await api(`/api/gpus?provider=${encodeURIComponent(state.computeProvider)}`);
+                        renderGpuSelect();
+                        if (window.loadGpuPreferences) await window.loadGpuPreferences();
+                        await refreshGpuStats();
+                    } catch (reErr) {
+                        log(`[Dashboard] Could not reload GPU list for ${wanted}: ${reErr?.message || reErr}`, "warn");
+                    }
                 } catch (err) {
                     const msg = err?.message || String(err);
                     log(`[Dashboard] Could not change where to generate: ${msg}`, "err");

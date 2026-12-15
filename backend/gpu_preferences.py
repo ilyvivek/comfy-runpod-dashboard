@@ -33,7 +33,9 @@ from typing import Any
 logger = logging.getLogger("gpu_preferences")
 
 PREFS_FILENAME = "gpu_preferences.json"
-CLOUDS = ("COMMUNITY", "SECURE")
+RUNPOD_CLOUDS = ("COMMUNITY", "SECURE")
+VALID_CLOUDS = ("COMMUNITY", "SECURE", "MODAL", "RUNPOD_SERVERLESS", "VAST")
+CLOUDS = RUNPOD_CLOUDS
 
 
 def _prefs_path() -> Path:
@@ -48,7 +50,13 @@ def _empty_store() -> dict[str, Any]:
     # session is a BOOT FAILURE when its whole startup (deploy -> ComfyUI ready)
     # took longer than this. USER-OWNED, editable in the UI. Two consecutive
     # boot failures put a pair on an automatic cooldown (backend/gpu_cooldowns.py).
-    return {"blacklist": {}, "boot_failure_threshold_s": 180.0, "max_price_hr_image": 0.0, "max_price_hr_video": 0.0}
+    return {
+        "blacklist": {},
+        "boot_failure_threshold_s": 180.0,
+        "max_price_hr_image": 0.0,
+        "max_price_hr_video": 0.0,
+        "provider_max_price_hr": {},
+    }
 
 
 def load() -> dict[str, Any]:
@@ -155,32 +163,29 @@ def set_boot_failure_threshold_s(seconds: float) -> dict[str, Any]:
     return {"ok": True, "boot_failure_threshold_s": seconds}
 
 
-def max_price_hr(media: str = "image") -> float:
-    """The user's maximum allowed price per pod hour for ONE medium (0 = no cap).
-
-    PRICE GUARD (user mandate 2026-11-24; split image/video 2026-11-28): the
-    deploy ladder never attempts a GPU/cloud option priced above this. The IMAGE
-    cap governs image launches, the VIDEO cap governs video launches; each is set
-    independently in the GPU panel. When every fitting option costs more, the
-    launch STOPS with a plain reason instead of silently deploying an expensive
-    card.
-    """
-    key = "max_price_hr_video" if str(media or "").strip().lower().startswith("vid") else "max_price_hr_image"
+def max_price_hr(media: str = "image", provider: str = "runpod_pod") -> float:
+    """The user's maximum allowed price per pod hour for ONE medium & provider (0 = no cap)."""
+    m_key = "video" if str(media or "").strip().lower().startswith("vid") else "image"
+    prov = str(provider or "runpod_pod").strip().lower() or "runpod_pod"
     data = load()
     try:
-        val = float(data.get(key) or 0.0)
+        if prov == "runpod_pod":
+            raw = data.get(f"max_price_hr_{m_key}")
+        else:
+            raw = ((data.get("provider_max_price_hr") or {}).get(prov) or {}).get(m_key, 0.0)
+        val = float(raw or 0.0)
     except (TypeError, ValueError):
         val = 0.0
     if val <= 0:
         return 0.0
-    # Sane bounds: anything above $100/hr is treated as "no cap" territory.
     return min(val, 100.0)
 
 
-def set_max_price_hr(value: float, media: str = "image") -> dict[str, Any]:
-    """Store the user's maximum price per pod hour for ONE medium (0 disables it)."""
-    key = "max_price_hr_video" if str(media or "").strip().lower().startswith("vid") else "max_price_hr_image"
-    label = "video" if key.endswith("video") else "image"
+def set_max_price_hr(value: float, media: str = "image", provider: str = "runpod_pod") -> dict[str, Any]:
+    """Store the user's maximum price per pod hour for ONE medium & provider (0 disables it)."""
+    m_key = "video" if str(media or "").strip().lower().startswith("vid") else "image"
+    key = f"max_price_hr_{m_key}"
+    prov = str(provider or "runpod_pod").strip().lower() or "runpod_pod"
     try:
         value = float(value)
     except (TypeError, ValueError):
@@ -188,13 +193,18 @@ def set_max_price_hr(value: float, media: str = "image") -> dict[str, Any]:
     if value < 0.0 or value > 100.0:
         return {"ok": False, "error": "The price cap must be between $0 (no cap) and $100 per hour."}
     data = load()
-    data[key] = value
+    if prov == "runpod_pod":
+        data[key] = value
+    else:
+        pmap = data.setdefault("provider_max_price_hr", {})
+        pdict = pmap.setdefault(prov, {})
+        pdict[m_key] = value
     save(data)
     if value > 0:
-        logger.info("[GpuPrefs] Price guard set: no GPU above $%.2f/hr will be attempted for %s jobs.", value, label)
+        logger.info("[GpuPrefs] Price guard set (%s): no GPU above $%.2f/hr will be attempted for %s jobs.", prov, value, m_key)
     else:
-        logger.info("[GpuPrefs] Price guard OFF (no per-hour cap) for %s jobs.", label)
-    return {"ok": True, key: value, "media": label}
+        logger.info("[GpuPrefs] Price guard OFF (%s, no per-hour cap) for %s jobs.", prov, m_key)
+    return {"ok": True, key: value, "media": m_key, "provider": prov}
 
 
 def blacklisted_pairs() -> set[str]:
@@ -207,18 +217,19 @@ def is_pair_blacklisted(gpu_id: str, cloud: str) -> bool:
     return _pair_key(gpu_id, cloud) in blacklisted_pairs()
 
 
-def gpu_fully_blacklisted(gpu_id: str) -> bool:
-    """True when BOTH clouds are blacklisted for this GPU type."""
+def gpu_fully_blacklisted(gpu_id: str, clouds: tuple[str, ...] | list[str] = RUNPOD_CLOUDS) -> bool:
+    """True when ALL specified clouds are blacklisted for this GPU type."""
     keys = blacklisted_pairs()
-    return all(_pair_key(gpu_id, c) in keys for c in CLOUDS)
+    cl_list = list(clouds) if clouds else list(RUNPOD_CLOUDS)
+    return all(_pair_key(gpu_id, c) in keys for c in cl_list)
 
 
 def add_blacklist(gpu_id: str, cloud: str, label: str = "", reason: str = "") -> dict[str, Any]:
     """Blacklist one GPU type + cloud pair (the deploy ladder never attempts it)."""
     gpu_id = _norm(gpu_id)
     cloud = str(cloud or "").strip().upper()
-    if not gpu_id or cloud not in CLOUDS:
-        return {"ok": False, "error": "Need a GPU id and cloud ('COMMUNITY' or 'SECURE')."}
+    if not gpu_id or cloud not in VALID_CLOUDS:
+        return {"ok": False, "error": f"Need a GPU id and valid cloud ({', '.join(VALID_CLOUDS)})."}
     data = load()
     key = _pair_key(gpu_id, cloud)
     entry = {
@@ -248,14 +259,21 @@ def remove_blacklist(gpu_id: str, cloud: str) -> dict[str, Any]:
     return {"ok": True, "blacklist": data["blacklist"]}
 
 
-def prune_unknown(valid_ids: list[str]) -> int:
-    """Drop blacklist entries for GPU ids no longer in the live catalog."""
+def prune_unknown(valid_ids: list[str], clouds: tuple[str, ...] | list[str] | None = None) -> int:
+    """Drop blacklist entries for GPU ids no longer in that provider's live catalog (scoped by cloud)."""
     valid = {_norm(v) for v in (valid_ids or []) if _norm(v)}
     if not valid:
         return 0
+    scope = {str(c).strip().upper() for c in clouds} if clouds else set(RUNPOD_CLOUDS)
     data = load()
     before_b = len(data["blacklist"])
-    data["blacklist"] = {k: v for k, v in data["blacklist"].items() if _norm(k.split("|", 1)[0]) in valid}
+    kept = {}
+    for k, v in data["blacklist"].items():
+        gid, cl = (k.split("|", 1) + [""])[:2]
+        if cl.strip().upper() in scope and _norm(gid) not in valid:
+            continue
+        kept[k] = v
+    data["blacklist"] = kept
     pruned = before_b - len(data["blacklist"])
     if pruned:
         save(data)

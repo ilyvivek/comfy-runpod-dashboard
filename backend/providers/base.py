@@ -52,6 +52,10 @@ class DeployRequest:
     container_disk_gb: int = 30
     env: dict[str, str] = field(default_factory=dict)  # pod env vars (tokens etc.) - NEVER log values
     on_boot: BootCallback = None
+    gpu_order: list[str] = field(default_factory=list)
+    media: str = "image"
+    queue_size: int = 1
+    strict_gpu: bool = False
 
 
 @dataclass

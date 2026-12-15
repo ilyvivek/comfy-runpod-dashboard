@@ -52,7 +52,26 @@ from typing import Any
 logger = logging.getLogger("gpu_stats")
 
 STATS_FILENAME = "gpu_stats.json"
-MAX_BOOT_SAMPLES = 20  # rolling window of boot times kept per pair
+MAX_SAMPLES = 20          # rolling window of timing samples kept per pair
+MAX_BOOT_SAMPLES = MAX_SAMPLES
+DOLLAR_WEIGHT = 3.0       # ranking penalty points per expected USD per run
+STD_IMAGE_STEPS = 12.0
+STD_IMAGE_PIXELS = 2048.0 * 1152.0
+STD_VIDEO_FRAMES = 81.0
+
+CLOUD_TO_PROVIDER = {
+    "COMMUNITY": "runpod_pod",
+    "SECURE": "runpod_pod",
+    "MODAL": "modal",
+    "RUNPOD_SERVERLESS": "runpod_serverless",
+    "VAST": "vast",
+}
+DEFAULT_PROVIDER_TIMINGS = {
+    "modal": (42.5, 69.7, 58.1),
+    "runpod_serverless": (180.0, 50.0, 40.0),
+    "runpod_pod": (180.0, 80.0, 65.0),
+    "vast": (240.0, 80.0, 65.0),
+}
 
 
 def _stats_path() -> Path:
@@ -106,7 +125,12 @@ def _pair(data: dict[str, Any], key: str) -> dict[str, Any]:
             "launches": 0,
             "boots_ok": 0,
             "boot_seconds": [],
+            "boot_samples": [],
             "boot_seconds_total": 0.0,
+            "image_first_samples": [],
+            "image_extra_samples": [],
+            "video_first_samples": [],
+            "video_extra_samples": [],
             "stalls": 0,
             "generations_ok": 0,
             "generations_bad": 0,
@@ -115,6 +139,11 @@ def _pair(data: dict[str, Any], key: str) -> dict[str, Any]:
         }
     p = pairs[key]
     p.setdefault("boot_seconds", [])
+    p.setdefault("boot_samples", list(p.get("boot_seconds") or [])[-MAX_SAMPLES:])
+    p.setdefault("image_first_samples", [])
+    p.setdefault("image_extra_samples", [])
+    p.setdefault("video_first_samples", [])
+    p.setdefault("video_extra_samples", [])
     p.setdefault("boot_failures", 0)
     # BACKFILL (2026-09-27): older rows have no cumulative boots_ok counter —
     # seed it from the boot-time samples so the Wilson score works immediately.
@@ -186,17 +215,57 @@ def record_boot(gpu_id: str, cloud: str, boot_seconds: float) -> None:
     p = _pair(data, key)
     boots = p["boot_seconds"]
     boots.append(round(float(boot_seconds), 1))
-    del boots[:-MAX_BOOT_SAMPLES]
+    del boots[:-MAX_SAMPLES]
+    bsamp = p["boot_samples"]
+    bsamp.append(round(float(boot_seconds), 2))
+    del bsamp[:-MAX_SAMPLES]
     p["boots_ok"] = int(p.get("boots_ok") or 0) + 1
-    # CUMULATIVE boot-time total (2026-09-27): the average boot time used for
-    # the time-aware cost is over ALL recorded boots, not just the rolling
-    # MAX_BOOT_SAMPLES window kept for display.
     p["boot_seconds_total"] = round(float(p.get("boot_seconds_total") or 0.0) + float(boot_seconds), 1)
     p["last_used_ts"] = time.time()
     save(data)
     logger.info("[GpuStats] Boot time recorded: %s (%s) ready in %.1f s (%d successful boot(s) total, last %d sample(s), avg %.1f s).",
-                p.get("label") or key, cloud, boot_seconds, p["boots_ok"], len(boots),
-                sum(boots) / len(boots) if boots else 0.0)
+                p.get("label") or key, cloud, boot_seconds, p["boots_ok"], len(bsamp),
+                sum(bsamp) / len(bsamp) if bsamp else 0.0)
+
+
+def record_generation_timing(
+    gpu_id: str,
+    cloud: str,
+    seconds: float,
+    media: str = "image",
+    is_first: bool = False,
+    steps: int = 12,
+    width: int = 2048,
+    height: int = 1152,
+    frames: int = 0,
+) -> None:
+    """Record a completed job's generation + local download time (normalized to standard size/steps)."""
+    if not str(cloud or "").strip() or seconds is None or float(seconds) <= 0:
+        return
+    key = _key(gpu_id, cloud)
+    raw_s = float(seconds)
+    m = "video" if str(media or "").strip().lower().startswith("vid") else "image"
+    if m == "video":
+        factor = max(0.25, min(4.0, max(1.0, float(frames or STD_VIDEO_FRAMES)) / STD_VIDEO_FRAMES)) if frames else 1.0
+    else:
+        st_ratio = max(1.0, float(steps or STD_IMAGE_STEPS)) / STD_IMAGE_STEPS
+        px_ratio = (max(64.0, float(width or 2048)) * max(64.0, float(height or 1152))) / STD_IMAGE_PIXELS
+        factor = max(0.25, min(4.0, st_ratio * px_ratio))
+    norm_s = round(raw_s / factor, 2)
+    slot = f"{m}_{'first' if is_first else 'extra'}_samples"
+    data = load()
+    p = _pair(data, key)
+    lst = p.setdefault(slot, [])
+    lst.append(norm_s)
+    del lst[:-MAX_SAMPLES]
+    p["last_used_ts"] = time.time()
+    save(data)
+    avg_s = sum(float(x) for x in lst) / len(lst)
+    logger.info(
+        "[GpuStats] %s %s timing recorded on %s (%s): raw %.1f s -> norm %.1f s (factor %.2f, %d sample(s), avg %.1f s).",
+        m, "first" if is_first else "extra", p.get("label") or key, cloud,
+        raw_s, norm_s, factor, len(lst), avg_s,
+    )
 
 
 def record_stall(gpu_id: str, cloud: str) -> None:
@@ -350,47 +419,154 @@ def type_score(gpu_id: str) -> float:
     return _score_for(*_type_counts(gpu_id))
 
 
-def avg_boot_seconds(gpu_id: str, cloud: str) -> float | None:
-    """The pair's CUMULATIVE average boot time in seconds (over ALL recorded
-    boots, not just the rolling display window), or None when the pair has no
-    boot samples yet. Used by the time-aware cost (see effective_price)."""
+def _avg(lst: Any) -> float | None:
+    vals = [float(x) for x in (lst or []) if x is not None and float(x) > 0]
+    return (sum(vals) / len(vals)) if vals else None
+
+
+def provider_for_cloud(cloud: str) -> str:
+    return CLOUD_TO_PROVIDER.get(str(cloud or "").strip().upper(), "runpod_pod")
+
+
+def _provider_baseline(data: dict[str, Any], provider: str, media: str = "image") -> tuple[float, float, float]:
+    """Average measured boot / first / extra timings across the same provider (fallback to defaults)."""
+    m = "video" if str(media or "").strip().lower().startswith("vid") else "image"
+    boots: list[float] = []
+    firsts: list[float] = []
+    extras: list[float] = []
+    for key, p in (data.get("pairs") or {}).items():
+        if not isinstance(p, dict):
+            continue
+        cl = str(p.get("cloud") or (key.split("|", 1)[1] if "|" in key else "")).strip().upper()
+        if provider_for_cloud(cl) != provider:
+            continue
+        boots.extend(float(x) for x in (p.get("boot_samples") or p.get("boot_seconds") or []) if float(x) > 0)
+        firsts.extend(float(x) for x in (p.get(f"{m}_first_samples") or []) if float(x) > 0)
+        extras.extend(float(x) for x in (p.get(f"{m}_extra_samples") or []) if float(x) > 0)
+    def_b, def_f, def_e = DEFAULT_PROVIDER_TIMINGS.get(provider, DEFAULT_PROVIDER_TIMINGS["runpod_pod"])
+    b = (sum(boots) / len(boots)) if boots else def_b
+    f = (sum(firsts) / len(firsts)) if firsts else def_f
+    e = (sum(extras) / len(extras)) if extras else (f if firsts else def_e)
+    return b, f, e
+
+
+def avg_boot_seconds(gpu_id: str, cloud: str, data: dict[str, Any] | None = None) -> float | None:
+    """Rolling average (last MAX_SAMPLES) boot time in seconds, or None when untested."""
     key = _key(gpu_id, cloud)
-    p = load().get("pairs", {}).get(key)
+    store = data if data is not None else load()
+    p = (store.get("pairs") or {}).get(key)
     if not isinstance(p, dict):
         return None
-    count = int(p.get("boots_ok") or len(p.get("boot_seconds") or []))
-    if count <= 0:
-        return None
-    total = float(p.get("boot_seconds_total") or sum(float(x) for x in (p.get("boot_seconds") or [])))
-    return total / count
+    avg = _avg(p.get("boot_samples") or p.get("boot_seconds"))
+    if avg is not None:
+        return avg
+    count = int(p.get("boots_ok") or 0)
+    total = float(p.get("boot_seconds_total") or 0.0)
+    return (total / count) if (count > 0 and total > 0) else None
 
 
-def type_avg_boot_seconds(gpu_id: str) -> float | None:
-    """The GPU TYPE's cumulative average boot time (both clouds combined), or
-    None when the type has no boot samples yet."""
+def type_avg_boot_seconds(gpu_id: str, clouds: tuple[str, ...] | None = None) -> float | None:
+    """Average rolling boot time across matching clouds of a GPU type."""
     gid = str(gpu_id or "").strip()
-    total = 0.0
-    count = 0
+    allowed = {c.upper() for c in clouds} if clouds else None
+    samples: list[float] = []
     for key, p in load().get("pairs", {}).items():
         if not isinstance(p, dict) or key.split("|", 1)[0] != gid:
             continue
-        c = int(p.get("boots_ok") or len(p.get("boot_seconds") or []))
-        if c <= 0:
+        cl = (key.split("|", 1)[1] if "|" in key else "").upper()
+        if allowed and cl not in allowed:
             continue
-        count += c
-        total += float(p.get("boot_seconds_total") or sum(float(x) for x in (p.get("boot_seconds") or [])))
-    if count <= 0:
-        return None
-    return total / count
+        samples.extend(float(x) for x in (p.get("boot_samples") or p.get("boot_seconds") or []) if float(x) > 0)
+    return (sum(samples) / len(samples)) if samples else None
+
+
+def expected_session_seconds(
+    gpu_id: str,
+    cloud: str,
+    media: str = "image",
+    queue_size: int = 1,
+    data: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Expected billed seconds for a run of `queue_size` items:
+    boot_s + first_s + (N - 1) * extra_s (fallback extra -> first; missing -> provider average)."""
+    store = data if data is not None else load()
+    n = max(1, int(queue_size or 1))
+    m = "video" if str(media or "").strip().lower().startswith("vid") else "image"
+    prov = provider_for_cloud(cloud)
+    base_b, base_f, base_e = _provider_baseline(store, prov, m)
+    p = (store.get("pairs") or {}).get(_key(gpu_id, cloud))
+    p = p if isinstance(p, dict) else {}
+    pair_b = _avg(p.get("boot_samples") or p.get("boot_seconds"))
+    pair_f = _avg(p.get(f"{m}_first_samples"))
+    pair_e = _avg(p.get(f"{m}_extra_samples"))
+    boot_s = pair_b if pair_b is not None else base_b
+    first_s = pair_f if pair_f is not None else base_f
+    if pair_e is not None:
+        extra_s = pair_e
+    elif pair_f is not None:
+        extra_s = pair_f
+    else:
+        extra_s = base_e
+    expected_s = boot_s + first_s + (n - 1) * extra_s
+    return {
+        "boot_s": round(boot_s, 2),
+        "first_s": round(first_s, 2),
+        "extra_s": round(extra_s, 2),
+        "expected_s": round(expected_s, 2),
+        "estimated": (pair_b is None or pair_f is None),
+    }
+
+
+def expected_cost_usd(
+    gpu_id: str,
+    cloud: str,
+    price_per_hr: float,
+    media: str = "image",
+    queue_size: int = 1,
+    data: dict[str, Any] | None = None,
+) -> float:
+    exp = expected_session_seconds(gpu_id, cloud, media=media, queue_size=queue_size, data=data)
+    return (float(price_per_hr or 0.0) / 3600.0) * float(exp["expected_s"])
+
+
+def corrected_score(
+    gpu_id: str,
+    cloud: str,
+    price_per_hr: float,
+    media: str = "image",
+    queue_size: int = 1,
+    data: dict[str, Any] | None = None,
+) -> float:
+    """Unified ranking score across reliability + speed + dollar cost."""
+    store = data if data is not None else load()
+    p = (store.get("pairs") or {}).get(_key(gpu_id, cloud))
+    if isinstance(p, dict):
+        s = int(p.get("boots_ok") or len(p.get("boot_seconds") or []))
+        f = int(p.get("boot_failures") or 0)
+    else:
+        s, f = 0, 0
+    rel = _score_for(s, f)
+    cost = expected_cost_usd(gpu_id, cloud, price_per_hr, media=media, queue_size=queue_size, data=store)
+    return rel - DOLLAR_WEIGHT * cost
+
+
+def rank_key(
+    gpu_id: str,
+    cloud: str,
+    price_per_hr: float,
+    media: str = "image",
+    queue_size: int = 1,
+    data: dict[str, Any] | None = None,
+) -> tuple[float, float, float]:
+    """Universal sort key: highest corrected_score first, tie-break faster expected_s, then lower $/hr."""
+    store = data if data is not None else load()
+    exp = expected_session_seconds(gpu_id, cloud, media=media, queue_size=queue_size, data=store)
+    cs = corrected_score(gpu_id, cloud, price_per_hr, media=media, queue_size=queue_size, data=store)
+    return (-cs, float(exp["expected_s"]), float(price_per_hr or 0.0))
 
 
 def effective_price(price_per_hour: float, avg_boot_s: float | None) -> float:
-    """The time-aware hourly price used for ranking: the listed price scaled by
-    the pair's average boot time relative to REFERENCE_BOOT_S. A pair that boots
-    in REFERENCE_BOOT_S is charged its listed price; a pair that boots twice as
-    long is charged twice as much. An untested pair (no boot samples) is charged
-    its listed price (factor 1.0) so cheap unknown GPUs are still explored.
-    BOOT-ONLY: nothing after boot (generation, gallery download) is included."""
+    """Legacy helper retained for callers expecting hourly scaling by boot duration."""
     p = float(price_per_hour or 0.0)
     if avg_boot_s is None or avg_boot_s <= 0:
         return p
@@ -406,57 +582,72 @@ def score_label(score: float) -> str:
     return "untested"
 
 
-def pair_sort_key(gpu_id: str, cloud: str, price: float) -> tuple:
-    """Deploy-ladder ordering key. Cost-aware ranking: highest
-    (score - COST_WEIGHT * effective_price) first, cheapest as the tie-break.
-    effective_price scales the listed price by the pair's average boot time
-    (see effective_price), so a slow-booting GPU is charged more."""
-    p = float(price or 0.0)
-    eff = effective_price(p, avg_boot_seconds(gpu_id, cloud))
-    return (-(pair_score(gpu_id, cloud) - COST_WEIGHT * eff), p)
+def pair_sort_key(gpu_id: str, cloud: str, price: float, media: str = "image", queue_size: int = 1) -> tuple:
+    """Deploy-ladder ordering key: unified reliability + dollar-cost + speed ranking."""
+    return rank_key(gpu_id, cloud, float(price or 0.0), media=media, queue_size=queue_size)
 
 
-def type_sort_key(gpu_id: str, price: float) -> tuple:
-    """GPU-TYPE ordering key (dropdown + auto-pick): the same cost-aware
-    ranking as pair_sort_key, on the type's aggregated score + average boot."""
-    p = float(price or 0.0)
-    eff = effective_price(p, type_avg_boot_seconds(gpu_id))
-    return (-(type_score(gpu_id) - COST_WEIGHT * eff), p)
+def type_sort_key(gpu_id: str, price: float, media: str = "image", queue_size: int = 1, cloud: str = "COMMUNITY") -> tuple:
+    """GPU-TYPE ordering key aligned with the unified dollar-cost + speed ranking."""
+    return rank_key(gpu_id, cloud, float(price or 0.0), media=media, queue_size=queue_size)
 
 
-def summary() -> list[dict[str, Any]]:
+def summary(price_lookup: dict[Any, float] | None = None, media: str = "image", queue_size: int = 1) -> list[dict[str, Any]]:
     """Plain-English rows for the GPU Reliability card (the frontend renders these)."""
     data = load()
+    plook = price_lookup or {}
     rows = []
     for key, p in data.get("pairs", {}).items():
-        boots = p.get("boot_seconds") or []
+        boots = p.get("boot_samples") or p.get("boot_seconds") or []
         gpu_id, cloud = key.split("|", 1) if "|" in key else (key, "")
+        price = float(plook.get((gpu_id, cloud.upper())) or plook.get(gpu_id) or 0.0)
+        boots_ok = int(p.get("boots_ok") or len(boots))
+        boot_fail = int(p.get("boot_failures", 0))
+        rel = _score_for(boots_ok, boot_fail)
+        avg_b = _avg(boots)
+        avg_fi = _avg(p.get("image_first_samples"))
+        avg_ei = _avg(p.get("image_extra_samples"))
+        avg_fv = _avg(p.get("video_first_samples"))
+        avg_ev = _avg(p.get("video_extra_samples"))
+        exp1 = expected_session_seconds(gpu_id, cloud, media=media, queue_size=1, data=data)
+        exp5 = expected_session_seconds(gpu_id, cloud, media=media, queue_size=5, data=data)
+        c1 = expected_cost_usd(gpu_id, cloud, price, media=media, queue_size=1, data=data)
+        c5 = expected_cost_usd(gpu_id, cloud, price, media=media, queue_size=5, data=data)
+        cs = corrected_score(gpu_id, cloud, price, media=media, queue_size=queue_size, data=data)
         rows.append({
             "gpu_id": gpu_id,
             "cloud": cloud,
+            "provider": provider_for_cloud(cloud),
             "label": p.get("label") or gpu_id,
+            "price_per_hr": round(price, 4) if price else 0.0,
             "launches": p.get("launches", 0),
             "boot_samples": len(boots),
-            # CUMULATIVE average (2026-09-27): over ALL recorded boots, not just
-            # the rolling display window — this is the value the time-aware cost
-            # uses (see avg_boot_seconds / effective_price).
-            "avg_boot_s": (round(float(p.get("boot_seconds_total") or sum(boots)) / int(p.get("boots_ok") or len(boots)), 1)
-                           if (p.get("boots_ok") or boots) else None),
+            "avg_boot_s": round(avg_b, 1) if avg_b is not None else None,
+            "avg_first_image_s": round(avg_fi, 1) if avg_fi is not None else None,
+            "avg_extra_image_s": round(avg_ei, 1) if avg_ei is not None else None,
+            "avg_first_video_s": round(avg_fv, 1) if avg_fv is not None else None,
+            "avg_extra_video_s": round(avg_ev, 1) if avg_ev is not None else None,
+            "expected_s_1": exp1["expected_s"],
+            "expected_s_5": exp5["expected_s"],
+            "est_cost_1_img": round(c1, 4) if price else None,
+            "est_cost_5_img": round(c5, 4) if price else None,
+            "corrected_score": round(cs, 4),
+            "sample_counts": {
+                "boot": len(boots),
+                "image_first": len(p.get("image_first_samples") or []),
+                "image_extra": len(p.get("image_extra_samples") or []),
+                "video_first": len(p.get("video_first_samples") or []),
+                "video_extra": len(p.get("video_extra_samples") or []),
+            },
             "last_boot_s": boots[-1] if boots else None,
             "stalls": p.get("stalls", 0),
             "generations_ok": p.get("generations_ok", 0),
             "generations_bad": p.get("generations_bad", 0),
-            # ERROR vs FAILURE (user request 2026-09-24): "errors" is the
-            # renamed generation-failure count (an error threw and saved no
-            # image); "boot_failures" counts pods whose ENTIRE startup was
-            # slower than the user's threshold (or never ready).
             "errors": p.get("generations_bad", 0),
-            "boots_ok": int(p.get("boots_ok") or len(boots)),
-            "boot_failures": p.get("boot_failures", 0),
-            # GPU PERFORMANCE SCORE (2026-09-27): the neutral-baseline score the
-            # app now uses to rank GPUs (see pair_score). Shown in the panel.
-            "score": round(_score_for(int(p.get("boots_ok") or len(boots)), int(p.get("boot_failures", 0))), 3),
-            "score_label": score_label(_score_for(int(p.get("boots_ok") or len(boots)), int(p.get("boot_failures", 0)))),
+            "boots_ok": boots_ok,
+            "boot_failures": boot_fail,
+            "score": round(rel, 3),
+            "score_label": score_label(rel),
             "last_used_ts": p.get("last_used_ts", 0.0),
         })
     rows.sort(key=lambda r: r["last_used_ts"], reverse=True)

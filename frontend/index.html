@@ -514,7 +514,7 @@
                      to rank GPUs (proven first, untested cheapest-first, poor last). -->
                 <div class="glass card" id="gpu-stats-card" hidden>
                     <h2 class="card-title"><span class="title-accent"></span>GPU reliability</h2>
-                    <p class="hint">How each GPU + cloud combo has behaved for you. The app auto-picks by the score (an untested GPU scores 50%, and a GPU must beat that to take the lead) with the cheapest GPU winning at equal reliability; use 🚫 to blacklist a pair it must never attempt.</p>
+                    <p class="hint">How each GPU + cloud combo has performed across all providers. The app auto-picks by unified score (reliability minus 3x expected dollar cost from boot, 1st image, and extra image times), so the cheapest total run wins at equal reliability; use 🚫 to blacklist a pair.</p>
                     <div class="gpu-pref-row gpu-sort-row">
                         <select id="gpu-stats-sort" class="input input-inline" title="Sort the rows">
                             <option value="corrected">Corrected score</option>

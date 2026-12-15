@@ -705,8 +705,24 @@ class RunPodManager:
 
     # ------------------------------------------------------------------ GPU catalog
 
-    async def list_gpu_types(self) -> list[dict[str, Any]]:
-        """Fetch available GPU types from RunPod; fall back to a static catalog."""
+    async def list_gpu_types(self, provider: Optional[str] = None) -> list[dict[str, Any]]:
+        """Fetch available GPU types for the selected (or requested) compute provider."""
+        prov = str(provider or "").strip().lower()
+        if not prov:
+            try:
+                from backend.providers.registry import get_selected
+                prov = get_selected()
+            except Exception:
+                prov = "runpod_pod"
+        if prov == "modal":
+            try:
+                from backend.providers.modal_provider import list_gpu_types as _modal_gpus
+                return _modal_gpus()
+            except Exception as exc:
+                logger.warning("[PodManager] Could not load Modal GPU catalog (%s).", exc)
+                return []
+        if prov in ("runpod_serverless", "vast"):
+            return []
         query = """
         query {
           gpuTypes {
@@ -723,12 +739,10 @@ class RunPodManager:
             types = data.get("gpuTypes") or []
             if not types:
                 logger.warning("[PodManager] RunPod GPU query returned 0 types, expected a list — using fallback catalog.")
-                return FALLBACK_GPU_CATALOG
-            # LEGACY v1 GPU FILTER (2026-11-21): REST v1's gpuTypeIds enum
-            # rejected a few GraphQL catalog ids. REST v2's gpu.id accepts the
-            # catalog ids, so this filter is now a conservative guard only —
-            # kept unchanged on the v2 migration; remove it with user approval.
-            # The ladder still tries every OTHER GPU, so nothing is blocked.
+                return [
+                    {**g, "clouds": ["COMMUNITY", "SECURE"], "provider": "runpod_pod"}
+                    for g in FALLBACK_GPU_CATALOG
+                ]
             types = [g for g in types if g.get("id") not in REST_INVALID_GPU_IDS]
             if len(types) < len(data.get("gpuTypes") or []):
                 logger.warning(
@@ -741,13 +755,11 @@ class RunPodManager:
                     "id": g["id"],
                     "label": f"{g.get('displayName', g['id'])} · {g.get('memoryInGb', '?')} GB VRAM",
                     "vram_gb": g.get("memoryInGb"),
-                    # Display price: secure preferred, community fallback.
                     "cost_per_hr": g.get("securePrice") or g.get("communityPrice") or 0.0,
-                    # Per-cloud prices power the global cheapest-first ladder
-                    # (a cheap Community option must be tried before a pricier
-                    # Secure one, regardless of GPU order).
                     "community_price": g.get("communityPrice") or 0.0,
                     "secure_price": g.get("securePrice") or 0.0,
+                    "clouds": ["COMMUNITY", "SECURE"],
+                    "provider": "runpod_pod",
                 }
                 for g in types
             ]
@@ -755,58 +767,81 @@ class RunPodManager:
             return catalog
         except Exception as exc:
             logger.warning("[PodManager] Could not fetch live GPU types (%s) — using fallback catalog with %d entries.", exc, len(FALLBACK_GPU_CATALOG))
-            return FALLBACK_GPU_CATALOG
+            return [
+                {**g, "clouds": ["COMMUNITY", "SECURE"], "provider": "runpod_pod"}
+                for g in FALLBACK_GPU_CATALOG
+            ]
 
     async def launch_order_report(self) -> dict[str, Any]:
-        """The GPU launch-order report for the generation card's GPU button
-        (Mods_to_make.md line 5, 2026-09-28).
-
-        Returns:
-          attempt_order — the EXACT ladder the app iterated on the most recent
-            create_pod (the order it tried to launch), each {label, cloud, price,
-            vram_gb}.
-          ranked — EVERY GPU the app sees (the full RunPod catalog, priced),
-            ranked by the SAME corrected score the auto-pick uses
-            (score - COST_WEIGHT * effective_price), so this is the order the app
-            SHOULD have selected in.
-        """
+        """The GPU launch-order report for the generation card's GPU button:
+        the EXACT ladder the app iterated on the most recent launch plus EVERY GPU
+        ranked by unified dollar-cost + speed + reliability score."""
         from backend.gpu_stats import (
-            type_sort_key, type_score, type_avg_boot_seconds, effective_price, COST_WEIGHT,
+            rank_key, pair_score, corrected_score, expected_session_seconds,
+            expected_cost_usd,
         )
         try:
-            gpus = await self.list_gpu_types()
+            from backend.providers.registry import get_selected
+            prov = get_selected()
+        except Exception:
+            prov = "runpod_pod"
+        default_cloud = "MODAL" if prov == "modal" else "COMMUNITY"
+        try:
+            gpus = await self.list_gpu_types(provider=prov)
         except Exception as exc:
             logger.warning("[PodManager] launch_order_report: could not fetch GPU types (%s).", exc)
             gpus = []
 
         def _price(g: dict[str, Any]) -> float:
+            if prov == "modal":
+                return float(g.get("cost_per_hr") or 0.0)
             return min(
                 g.get("community_price") or g.get("cost_per_hr") or 0.0,
                 g.get("secure_price") or g.get("cost_per_hr") or 0.0,
             )
 
+        def _cloud_for(g: dict[str, Any]) -> str:
+            if prov == "modal":
+                return "MODAL"
+            cp = g.get("community_price") or 0.0
+            sp = g.get("secure_price") or 0.0
+            if cp and (not sp or cp <= sp):
+                return "COMMUNITY"
+            return "SECURE" if sp else default_cloud
+
         priced = [g for g in gpus if _price(g) > 0]
         try:
-            priced = sorted(priced, key=lambda g: type_sort_key(g.get("id", ""), _price(g)))
+            priced = sorted(priced, key=lambda g: rank_key(g.get("id", ""), _cloud_for(g), _price(g), media="image", queue_size=1))
         except Exception as exc:
             logger.warning("[PodManager] launch_order_report: ranking failed (%s) — using catalog order.", exc)
 
         ranked: list[dict[str, Any]] = []
         for g in priced:
+            gid = g.get("id", "")
+            cl = _cloud_for(g)
             p = _price(g)
-            b = type_avg_boot_seconds(g.get("id", ""))
-            sc = type_score(g.get("id", ""))
-            eff = effective_price(p, b)
+            exp1 = expected_session_seconds(gid, cl, media="image", queue_size=1)
+            exp5 = expected_session_seconds(gid, cl, media="image", queue_size=5)
+            sc = pair_score(gid, cl)
+            cs = corrected_score(gid, cl, p, media="image", queue_size=1)
+            c1 = expected_cost_usd(gid, cl, p, media="image", queue_size=1)
+            c5 = expected_cost_usd(gid, cl, p, media="image", queue_size=5)
             ranked.append({
-                "label": g.get("label") or g.get("id"),
-                "gpu_id": g.get("id"),
+                "label": g.get("label") or gid,
+                "gpu_id": gid,
+                "cloud": cl,
+                "provider": prov,
                 "vram_gb": g.get("vram_gb"),
-                "price": round(p, 2),
+                "price": round(p, 4),
                 "score": round(sc, 3),
-                "corrected": round(sc - COST_WEIGHT * eff, 3),
-                "avg_boot_s": round(b, 1) if b else None,
+                "corrected": round(cs, 4),
+                "avg_boot_s": exp1["boot_s"],
+                "avg_first_image_s": exp1["first_s"],
+                "avg_extra_image_s": exp1["extra_s"],
+                "est_cost_1_img": round(c1, 4),
+                "est_cost_5_img": round(c5, 4),
             })
-        return {"attempt_order": list(self._last_launch_order), "ranked": ranked}
+        return {"provider": prov, "attempt_order": list(self._last_launch_order), "ranked": ranked}
 
     async def get_account(self) -> dict[str, Any]:
         """Verify the API key's account link.
@@ -1057,8 +1092,8 @@ class RunPodManager:
             )
         logger.info("[PodManager] Generating bootstrap script for %d model(s) and %d custom node(s).", len(models), len(custom_nodes))
 
-        # Resolve Civitai download URLs to their final R2 URLs before embedding
-        resolved_models = []
+        # Collect clean entries first, then resolve Civitai/HuggingFace URLs in parallel.
+        staged_models: list[dict[str, Any]] = []
         seen_filenames: set[str] = set()
         # SHARED CLASSIFIER (fix 2026-09-24, seen live: 10+ failed pods): the
         # inline "krea2" substring check missed the realismByStableYogi family
@@ -1096,45 +1131,48 @@ class RunPodManager:
                 logger.warning("[PodManager] Skipping DUPLICATE model %s (%s) — already queued once.", filename, mtype)
                 continue
             seen_filenames.add(key)
-            # Track whether this came from Civitai so the auth header survives
-            # even after the URL is pre-resolved to a Cloudflare R2 address
-            # (which no longer contains "civitai.com"). Matches ANY Civitai
-            # domain (civitai.com, civitai.red, ...) — VERIFIED LIVE 2026-08-27:
-            # civitai.red gated models answer 401 without the bearer token.
             is_civitai = is_civitai_url(url)
-            # Track whether this came from HuggingFace so the auth header
-            # survives pre-resolution to the CDN (which no longer contains
-            # "huggingface.co"). Fix 2026-08-27.
             is_hf = "huggingface.co" in url
-            # RESOLVED-URL CACHE (speed fix 2026-09-29): the SAME model URL is
-            # resolved here (for the bootstrap) AND again inside the size-HEAD
-            # pass (_model_download_size_mb) — two network round-trips per model
-            # per launch (~3-4 s total, seen live 22:29 run). Remember the
-            # original -> resolved mapping so the size pass reuses it.
-            _orig_url = url
-            # Resolve Civitai URLs to final download URLs
-            if is_civitai:
-                final_url = await resolve_final_download_url(url)
-                if final_url != url:
-                    logger.info("[PodManager] Resolved Civitai URL for %s: %s -> %s", filename, url[:80], final_url[:80])
-                url = final_url
-            # Resolve HuggingFace `resolve` URLs to their final CDN URL so
-            # aria2c hits the CDN directly (dodges the recurring `resolve`-hop
-            # throttle — seen live 2026-08-27: qwen3vl at 0.5 MB/s).
-            elif is_hf:
-                final_url = await resolve_hf_download_url(url)
-                if final_url != url:
-                    logger.info("[PodManager] Resolved HuggingFace URL for %s: %s -> %s", filename, url[:80], final_url[:80])
-                url = final_url
-            if url != _orig_url:
+            staged_models.append({
+                "type": mtype,
+                "url": url,
+                "filename": filename,
+                "is_civitai": is_civitai,
+                "is_hf": is_hf,
+            })
+
+        async def _resolve_entry(entry: dict[str, Any]) -> dict[str, Any]:
+            orig_url = entry["url"]
+            final_url = orig_url
+            if entry["is_civitai"]:
+                resolved = await resolve_final_download_url(orig_url)
+                if resolved != orig_url:
+                    logger.info("[PodManager] Resolved Civitai URL for %s: %s -> %s",
+                                entry["filename"], orig_url[:80], resolved[:80])
+                final_url = resolved
+            elif entry["is_hf"]:
+                resolved = await resolve_hf_download_url(orig_url)
+                if resolved != orig_url:
+                    logger.info("[PodManager] Resolved HuggingFace URL for %s: %s -> %s",
+                                entry["filename"], orig_url[:80], resolved[:80])
+                final_url = resolved
+            if final_url != orig_url:
                 try:
                     _rcache = getattr(self, "_resolved_url_cache", None)
                     if _rcache is None:
                         _rcache = self._resolved_url_cache = {}
-                    _rcache[_orig_url] = url
+                    _rcache[orig_url] = final_url
                 except Exception:
                     pass
-            resolved_models.append({"type": mtype, "url": url, "filename": filename, "is_civitai": is_civitai, "is_hf": is_hf})
+            return {
+                "type": entry["type"],
+                "url": final_url,
+                "filename": entry["filename"],
+                "is_civitai": entry["is_civitai"],
+                "is_hf": entry["is_hf"],
+            }
+
+        resolved_models = list(await asyncio.gather(*(_resolve_entry(e) for e in staged_models))) if staged_models else []
 
         # The status reporter is embedded FIRST so every setup phase is visible
         # to the dashboard from the very first second of the pod's life.
@@ -1266,6 +1304,8 @@ class RunPodManager:
             # so the apt phase is skipped entirely on skip-setup pods.
             'if [ "$FAST_BOOT" = "1" ] && [ -f "$FAST_BOOT_MARKER" ]; then',
             '  echo "[bootstrap] FAST BOOT: volume ready — skipping apt (no download tools needed)"',
+            'elif command -v aria2c >/dev/null 2>&1 && command -v git >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then',
+            '  echo "[bootstrap] Download tools already installed — skipping apt"',
             "else",
             "  apt-get update -qq && apt-get install -y -qq aria2 git curl ca-certificates >/dev/null 2>&1 && update-ca-certificates >/dev/null 2>&1 || true",
             "fi",
@@ -2161,9 +2201,15 @@ class RunPodManager:
         # WHERE-TO-GENERATE (2026-12-15): a non-RunPod provider skips the RunPod
         # template + deploy ladder/race entirely and deploys through its own module.
         if _provider_key != "runpod_pod":
+            _prov_media = "video" if any((_f or 0) > 0 for _f in (per_job_frames or [])) else "image"
+            _prov_qsize = max(1, len(per_job_sets or []))
             return await self._create_on_provider(
                 _provider_key, bootstrap, models, custom_nodes, container_disk_gb,
                 min_vram_gb, on_boot, on_live_download,
+                preferred_gpu_id=str(gpu_id or ""),
+                media=_prov_media,
+                queue_size=_prov_qsize,
+                strict_gpu=(fallback_strategy is None and bool(gpu_id)),
             )
         # CRITICAL (fix 2026-08-29, seen live): _create_ephemeral_template was
         # OUTSIDE the try/except that resets _creating. When the RunPod template
@@ -2305,23 +2351,27 @@ class RunPodManager:
             # pairs last; price breaks ties. The user's manual pick stays first.
             try:
                 from backend.gpu_stats import (
-                    pair_sort_key as _pair_sort_key, pair_score as _pair_score,
-                    avg_boot_seconds as _avg_boot, effective_price as _eff_price,
+                    rank_key as _rank_key, pair_score as _pair_score,
+                    expected_session_seconds as _exp_sess, expected_cost_usd as _exp_cost,
+                    corrected_score as _corr_score,
                 )
+                _rp_media = "video" if any((_f or 0) > 0 for _f in (per_job_frames or [])) else "image"
+                _rp_qsize = max(1, len(per_job_sets or []))
                 rest_options = sorted(
                     rest_options,
-                    key=lambda p: _pair_sort_key(p[0].get("id", ""), p[1], _pair_price(*p)),
+                    key=lambda p: _rank_key(p[0].get("id", ""), p[1], _pair_price(*p), media=_rp_media, queue_size=_rp_qsize),
                 )
 
                 def _fmt_option(g, c):
-                    b = _avg_boot(g.get("id", ""), c)
                     pr = _pair_price(g, c)
                     sc = _pair_score(g.get("id", ""), c)
-                    if b:
-                        return (f"{g['label']} @{c} (score {sc:.2f}, ${pr:.2f}/hr, "
-                                f"boot {b:.0f}s, eff ${_eff_price(pr, b):.2f}/hr)")
-                    return (f"{g['label']} @{c} (score {sc:.2f}, ${pr:.2f}/hr, "
-                            f"boot n/a, eff ${pr:.2f}/hr)")
+                    exp = _exp_sess(g.get("id", ""), c, media=_rp_media, queue_size=_rp_qsize)
+                    ec = _exp_cost(g.get("id", ""), c, pr, media=_rp_media, queue_size=_rp_qsize)
+                    cs = _corr_score(g.get("id", ""), c, pr, media=_rp_media, queue_size=_rp_qsize)
+                    return (
+                        f"{g['label']} @{c} (rel {sc:.2f}, ${pr:.2f}/hr, "
+                        f"est {exp['expected_s']:.0f}s/${ec:.4f}, corr {cs:.3f})"
+                    )
 
                 logger.info(
                     "[PodManager] GPU performance order (after your manual pick): %s — then the rest.",
@@ -2748,7 +2798,9 @@ class RunPodManager:
             # each row carries that SAME value so the in-app race table shows
             # exactly why each GPU was attempted (user report 2026-11-28, "GPU
             # race selection").
-            from backend.gpu_stats import pair_score as _race_ps, avg_boot_seconds as _race_abs, effective_price as _race_eff, COST_WEIGHT as _race_cw
+            from backend.gpu_stats import corrected_score as _race_corr
+            _race_m = "video" if any((_f or 0) > 0 for _f in (per_job_frames or [])) else "image"
+            _race_q = max(1, len(per_job_sets or []))
             self._race_candidates_log = [
                 {
                     "name": str(g.get("label") or g.get("id") or "").split(" · ")[0],
@@ -2756,8 +2808,7 @@ class RunPodManager:
                     "cloud": c,
                     "price": round(_pair_price(g, c), 2),
                     "corrected": round(
-                        _race_ps(g.get("id", ""), c)
-                        - _race_cw * _race_eff(_pair_price(g, c), _race_abs(g.get("id", ""), c)),
+                        _race_corr(g.get("id", ""), c, _pair_price(g, c), media=_race_m, queue_size=_race_q),
                         3,
                     ),
                 }
@@ -3297,6 +3348,99 @@ class RunPodManager:
         self._creating = False
         return self.state
 
+    @staticmethod
+    def _provider_cloud(provider_key: str) -> str:
+        return {
+            "modal": "MODAL",
+            "runpod_serverless": "RUNPOD_SERVERLESS",
+            "vast": "VAST",
+        }.get(str(provider_key or "").strip().lower(), "")
+
+    def _plan_modal_gpu_order(
+        self,
+        preferred_gpu_id: str = "",
+        min_vram_gb: float = 0.0,
+        media: str = "image",
+        strict_gpu: bool = False,
+        queue_size: int = 1,
+    ) -> list[str]:
+        """Rank Modal GPUs using unified cost+speed scoring, blacklist, cooldowns, and Modal price cap."""
+        from backend.providers.modal_provider import list_gpu_types as _modal_gpus
+        from backend.gpu_preferences import blacklisted_pairs, is_pair_blacklisted, max_price_hr as _max_price_pref
+        from backend.gpu_cooldowns import remaining_s as _cd_remaining
+        from backend.gpu_stats import (
+            rank_key, corrected_score, expected_session_seconds, expected_cost_usd, pair_score,
+        )
+        catalog = _modal_gpus()
+        pref = str(preferred_gpu_id or "").strip()
+        if pref and pref not in {g["id"] for g in catalog}:
+            pref = ""  # ignore non-Modal GPU id carried over from another provider
+        if pref and is_pair_blacklisted(pref, "MODAL"):
+            raise RuntimeError(
+                f"The Modal GPU you picked ('{pref}') is blacklisted on MODAL. "
+                "Remove it from the blacklist in the GPU panel or pick another GPU."
+            )
+        elig = [g for g in catalog if float(g.get("vram_gb") or 0) >= float(min_vram_gb or 0)] or list(catalog)
+        blacks = blacklisted_pairs()
+        elig = [g for g in elig if f"{g['id']}|MODAL" not in blacks]
+        cap = float(_max_price_pref(media, provider="modal") or 0.0)
+        if cap > 0:
+            allowed = [g for g in elig if float(g.get("cost_per_hr") or 0.0) <= cap + 1e-9]
+            if not allowed and elig:
+                cheapest = min(float(g.get("cost_per_hr") or 0.0) for g in elig)
+                raise RuntimeError(
+                    f"No Modal GPU at or below your ${cap:.2f}/hr cap can run these models "
+                    f"(cheapest fitting Modal GPU costs ${cheapest:.2f}/hr)."
+                )
+            elig = allowed
+        if not elig:
+            raise RuntimeError("Every fitting Modal GPU is blacklisted or filtered out.")
+        cool_skip = [g["id"] for g in elig if _cd_remaining(g["id"], "MODAL") > 0 and g["id"] != pref]
+        if cool_skip:
+            elig = [g for g in elig if g["id"] not in set(cool_skip)]
+            logger.warning("[PodManager] Modal cooldown skipped: %s", ", ".join(cool_skip))
+        if pref and _cd_remaining(pref, "MODAL") > 0:
+            logger.warning("[PodManager] Your manual Modal pick '%s' is on cooldown — attempting anyway.", pref)
+        if not elig:
+            raise RuntimeError("Every fitting Modal GPU is currently on cooldown.")
+
+        qsize = max(1, int(queue_size or 1))
+        ranked = sorted(
+            elig,
+            key=lambda g: rank_key(g["id"], "MODAL", float(g.get("cost_per_hr") or 0.0), media=media, queue_size=qsize),
+        )
+        if pref and any(g["id"] == pref for g in ranked):
+            picked = [g for g in ranked if g["id"] == pref]
+            rest = [g for g in ranked if g["id"] != pref]
+            ordered = picked if strict_gpu else (picked + rest)
+        else:
+            ordered = ranked
+
+        try:
+            self._last_launch_order = []
+            for g in ordered:
+                gid = g["id"]
+                pr = float(g.get("cost_per_hr") or 0.0)
+                exp = expected_session_seconds(gid, "MODAL", media=media, queue_size=qsize)
+                ec = expected_cost_usd(gid, "MODAL", pr, media=media, queue_size=qsize)
+                cs = corrected_score(gid, "MODAL", pr, media=media, queue_size=qsize)
+                self._last_launch_order.append({
+                    "label": g.get("label") or gid,
+                    "gpu_id": gid,
+                    "cloud": "MODAL",
+                    "price": round(pr, 4),
+                    "vram_gb": g.get("vram_gb"),
+                    "score": round(pair_score(gid, "MODAL"), 3),
+                    "corrected": round(cs, 4),
+                    "expected_s": exp["expected_s"],
+                    "est_cost": round(ec, 4),
+                })
+        except Exception:
+            pass
+        order_ids = [g["id"] for g in ordered]
+        logger.info("[PodManager] Modal GPU attempt order (%s, %d job(s)): %s", media, qsize, order_ids)
+        return order_ids
+
     async def _create_on_provider(
         self,
         provider_key: str,
@@ -3307,17 +3451,16 @@ class RunPodManager:
         min_vram_gb: float,
         on_boot: Optional[Any],
         on_live_download: Optional[Any],
+        preferred_gpu_id: str = "",
+        media: str = "image",
+        queue_size: int = 1,
+        strict_gpu: bool = False,
     ) -> PodState:
-        """Start the session on a NON-RunPod provider (Where to generate, 2026-12-15).
-
-        Runs instead of the RunPod template + deploy ladder/race. Fills PodState
-        like the race-winner path does, then shares the common tail with RunPod
-        pods. No stall/boot timing value lives here; the provider only reports
-        capacity (ProviderUnavailable) and the existing boot code does the rest.
-        """
+        """Start the session on a NON-RunPod provider (Where to generate, 2026-12-15)."""
         from backend.providers import registry
         from backend.providers.base import DeployRequest, ProviderUnavailable
         label = registry.label_for(provider_key)
+        cloud_tag = self._provider_cloud(provider_key)
         logger.info("[PodManager] Provider %s selected — deploying via %s instead of RunPod pods.", label, label)
 
         async def _fail(msg: str, light: str) -> None:
@@ -3346,7 +3489,20 @@ class RunPodManager:
             await _fail(msg, f"{label}: not set up")
             raise RuntimeError(msg)
 
-        # Disk: same idea as the pod path (image + models + 15% margin), simpler.
+        gpu_order: list[str] = []
+        if provider_key == "modal":
+            try:
+                gpu_order = self._plan_modal_gpu_order(
+                    preferred_gpu_id=preferred_gpu_id,
+                    min_vram_gb=float(min_vram_gb or 0.0),
+                    media=media,
+                    strict_gpu=strict_gpu,
+                    queue_size=queue_size,
+                )
+            except Exception as exc:
+                await _fail(str(exc), f"{label}: {exc}")
+                raise
+
         try:
             _sized = await asyncio.gather(
                 *(self._model_download_size_mb(_m) for _m in (models or [])), return_exceptions=True,
@@ -3366,10 +3522,10 @@ class RunPodManager:
         req = DeployRequest(
             bootstrap=bootstrap, models=list(models or []), custom_nodes=list(custom_nodes or []),
             min_vram_gb=float(min_vram_gb or 0.0), container_disk_gb=disk_gb, env=env_map, on_boot=on_boot,
+            gpu_order=gpu_order, media=media, queue_size=max(1, int(queue_size or 1)), strict_gpu=strict_gpu,
         )
         logger.info("[PodManager] %s deploy request: min VRAM %.0f GB, disk %d GB, %d model(s), %d custom node(s), %d env var(s).",
                     label, req.min_vram_gb, disk_gb, len(req.models), len(req.custom_nodes), len(env_map))
-        # Show the chosen provider in the status from the moment the start begins.
         self.state.provider = provider_key
         self._provider_deploy_key = provider_key
         self._provider_deploy_task = asyncio.ensure_future(prov.deploy(req))
@@ -3378,13 +3534,22 @@ class RunPodManager:
         except asyncio.CancelledError:
             self._provider_deploy_task = None
             if not (self.state.terminate_requested or time.time() - float(getattr(self, "_last_terminate_ts", 0.0) or 0.0) < 60):
-                raise   # a real task cancel, not a Terminate: let it propagate
+                raise
             msg = f"{label} start was stopped by Terminate before the machine was ready. Nothing is left running."
             logger.warning("[PodManager] %s", msg)
             await _fail(msg, f"{label}: stopped")
             self.state.status = "offline"
             raise RuntimeError(msg)
         except ProviderUnavailable as exc:
+            if cloud_tag:
+                _fail_gpu = gpu_order[0] if gpu_order else (preferred_gpu_id or label)
+                try:
+                    from backend.gpu_stats import record_boot_failure
+                    from backend.gpu_cooldowns import record_outcome
+                    record_boot_failure(_fail_gpu, cloud_tag, None)
+                    record_outcome(_fail_gpu, cloud_tag, ok=False, reason=str(exc)[:160])
+                except Exception:
+                    pass
             friendly = (
                 f"{label} had no capacity right now ({_redact(str(exc))[:200]}). This is normal at busy times — "
                 "try again in a few minutes, or pick another option under Settings > Where to generate."
@@ -3393,9 +3558,16 @@ class RunPodManager:
             await _fail(friendly, f"{label}: no capacity")
             raise RuntimeError(friendly)
         except Exception as exc:
+            if cloud_tag and (gpu_order or preferred_gpu_id):
+                _fail_gpu = gpu_order[0] if gpu_order else preferred_gpu_id
+                try:
+                    from backend.gpu_stats import record_boot_failure
+                    from backend.gpu_cooldowns import record_outcome
+                    record_boot_failure(_fail_gpu, cloud_tag, None)
+                    record_outcome(_fail_gpu, cloud_tag, ok=False, reason=str(exc)[:160])
+                except Exception:
+                    pass
             logger.error("[PodManager] %s deploy FAILED: %s", label, _redact(str(exc)))
-            # $0-idle: a deploy that died half-way may have left something billing. Only
-            # one session ever runs, so stopping everything this app started is safe.
             try:
                 n = await asyncio.wait_for(prov.terminate_all("deploy failed"), timeout=30.0)
                 logger.warning("[PodManager] %s: cleaned up %s item(s) after the failed deploy.", label, n)
@@ -3403,24 +3575,27 @@ class RunPodManager:
                 logger.error("[PodManager] %s: cleanup after the failed deploy ALSO failed (%s) — check the provider's console for running items.", label, _cx)
             await _fail(f"{label} deploy failed: {exc}", f"{label}: deploy failed")
             raise
-
         finally:
             if self._provider_deploy_task is not None and self._provider_deploy_task.done():
                 self._provider_deploy_task = None
+
         handle = str(res.handle)
         self._all_pod_ids.add(handle)
         self._provider_handles[handle] = provider_key
         _merged = _merge_model_sets(models, self.state.queued_models)
+        _eff_gpu_id = str(res.gpu_id or res.gpu_label or label)
+        _container_start = float((res.detail or {}).get("container_start_ts") or time.time())
         self.state = PodState(
             status="starting",
             gpu_label=res.gpu_label or "",
             cost_per_hr=float(res.cost_per_hr or 0.0),
-            created_at=time.time(),
+            created_at=_container_start,
+            running_since=_container_start if provider_key in ("modal", "runpod_serverless") else 0.0,
             last_activity=time.time(),
             queued_models=_merged,
             boot_models=list(models),
-            gpu_id=res.gpu_id or "",
-            cloud_type="",          # no RunPod cloud: keeps provider sessions out of the RunPod GPU stats
+            gpu_id=_eff_gpu_id,
+            cloud_type=cloud_tag,
             disk_alloc_gb=float(disk_gb),
             provider=provider_key,
             status_base_url=str(res.status_url or "").rstrip("/"),
@@ -3430,9 +3605,16 @@ class RunPodManager:
         self.state.pod_id = handle
         self.state.proxy_base_url = str(res.comfy_url or "").rstrip("/")
         self._session_pod_count += 1
-        logger.info("[PodManager] %s session started: handle=%s, gpu=%s, $%.4f/hr, ComfyUI at %s, status helper at %s (auth headers: %s). GPU/DC reliability stats are skipped for this provider.",
-                    label, handle, self.state.gpu_label or "?", self.state.cost_per_hr, self.state.proxy_base_url,
-                    self.state.status_base_url, "yes" if self.state.auth_headers else "no")
+        if cloud_tag:
+            try:
+                from backend.gpu_stats import record_launch
+                record_launch(_eff_gpu_id, cloud_tag, self.state.gpu_label)
+            except Exception:
+                pass
+        logger.info("[PodManager] %s session started: handle=%s, gpu=%s (%s), $%.4f/hr, ComfyUI at %s, status helper at %s (auth headers: %s).",
+                    label, handle, self.state.gpu_label or "?", cloud_tag, self.state.cost_per_hr,
+                    self.state.proxy_base_url, self.state.status_base_url,
+                    "yes" if self.state.auth_headers else "no")
         try:
             from backend.pod_logs_archive import start as _archive_start
             _archive_start(handle)
@@ -3544,7 +3726,8 @@ class RunPodManager:
         if st == "running":
             if self.state.status != "running":
                 self.state.status = "running"
-                self.state.running_since = time.time()
+                if not self.state.running_since:
+                    self.state.running_since = time.time()
                 logger.info("[PodManager] %s session %s is RUNNING. Billing is active at about $%.4f/hr.", label, handle, self.state.cost_per_hr)
         elif st == "gone":
             logger.warning("[PodManager] %s session %s no longer exists (expected after termination) — marking offline.", label, handle)
@@ -4821,13 +5004,13 @@ class RunPodManager:
                 # own (RunPod reports error/offline with NO terminate request)
                 # is recorded as an ERROR on the pair. A failure already
                 # counted by the threshold-crossing watchdog stays counted.
-                if _is_runpod_pod and not self.state.comfy_ready and not _failure_recorded:
+                if not self.state.comfy_ready and not _failure_recorded:
                     if self.state.terminate_requested or self.state.status == "terminating":
                         logger.info(
-                            "[PodManager] Boot ended before the %.0f s threshold (pod is now '%s', terminate was requested) — tracked as NEITHER success NOR failure.",
-                            _fail_threshold_s, self.state.status,
+                            "[PodManager] Boot ended before ComfyUI ready (pod is now '%s', terminate was requested) — tracked as NEITHER success NOR failure.",
+                            self.state.status,
                         )
-                    else:
+                    elif _is_runpod_pod:
                         logger.warning(
                             "[PodManager] Pod CRASHED before the %.0f s threshold (pod is now '%s', no terminate was requested) — recording an ERROR on this GPU+cloud pair.",
                             _fail_threshold_s, self.state.status,
@@ -4837,6 +5020,19 @@ class RunPodManager:
                             record_generation(self.state.gpu_id, self.state.cloud_type, ok=False)
                         except Exception as _gs_exc:
                             logger.info("[PodManager] GPU stats crash-error record failed (%s) — stats only.", _gs_exc)
+                    else:
+                        logger.warning(
+                            "[PodManager] %s session ended unexpectedly before ComfyUI ready (status='%s') — recording boot failure.",
+                            self.state.provider, self.state.status,
+                        )
+                        try:
+                            from backend.gpu_cooldowns import record_outcome
+                            from backend.gpu_stats import record_boot_failure
+                            record_outcome(self.state.gpu_id, self.state.cloud_type, ok=False,
+                                           reason=f"session crashed ({self.state.status}) before ComfyUI ready")
+                            record_boot_failure(self.state.gpu_id, self.state.cloud_type, None)
+                        except Exception as _gs_exc:
+                            logger.info("[PodManager] Provider crash boot-failure record failed (%s).", _gs_exc)
                 return False
             if not stage2_done and self.state.status == "running":
                 # Boot stage 2 of 4: RunPod reports the pod as RUNNING.
@@ -4924,6 +5120,26 @@ class RunPodManager:
                                     "[PodManager] ComfyUI became ready at %.0f s — AFTER the failure threshold, so the earlier failure stands (success streak NOT reset).",
                                     _boot_elapsed_s,
                                 )
+                    else:
+                        # Non-RunPod providers (Modal / Serverless / Vast): NEVER apply
+                        # RunPod's 180 s threshold — record real billed boot time & success cleanly.
+                        _boot_pod_id = self.state.pod_id or ""
+                        if _boot_pod_id and _boot_pod_id in self._boot_recorded_pod_ids:
+                            logger.info("[PodManager] Provider boot stats already recorded for %s.", _boot_pod_id)
+                        else:
+                            if _boot_pod_id:
+                                self._boot_recorded_pod_ids.add(_boot_pod_id)
+                            _boot_clock_start = self.state.running_since if self.state.running_since > 0 else (self.state.created_at or t_start)
+                            _boot_elapsed_s = max(0.0, time.time() - _boot_clock_start)
+                            if self.state.gpu_id and self.state.cloud_type:
+                                try:
+                                    from backend.gpu_stats import record_boot
+                                    from backend.gpu_cooldowns import record_outcome
+                                    record_boot(self.state.gpu_id, self.state.cloud_type, _boot_elapsed_s)
+                                    record_outcome(self.state.gpu_id, self.state.cloud_type, ok=True,
+                                                   reason=f"startup ready in {_boot_elapsed_s:.0f} s")
+                                except Exception as _p_exc:
+                                    logger.info("[PodManager] Provider boot record failed (%s).", _p_exc)
                     # LOG COMFYUI LORALOADER SCHEMA STATUS (fix 2026-09-01): the
                     # fail was a ComfyUI that serves /object_info/loras as {} while
                     # the LoraLoader node schema lists the files — a version-skew

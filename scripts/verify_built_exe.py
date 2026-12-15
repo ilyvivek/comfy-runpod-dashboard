@@ -80,6 +80,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("deliberate-stop skips AI self-correct (2026-11-28)", "stopped because the pod was terminated on purpose", "string"),
         # 2026-12-14: Use VS Code for Agent persisted setting.
         ("use_vscode_agent setting key (2026-12-14)", "use_vscode_agent", "string"),
+        ("queue generation timing tracking (2026-12-15)", "record_generation_timing", "name"),
     ],
     "backend.characters": [
         # 2026-09-27 (Mods_to_make.md line 11): saved "locked person" characters.
@@ -341,6 +342,8 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("per-pod boot-failure dedupe (2026-12-13)", "skipping duplicate boot failure record", "string"),
         ("pod ca-certificates refresh (2026-12-13)", "ca-certificates", "string"),
         ("boot stats scoped to runpod_pod only (2026-12-15)", "_is_runpod_pod", "varname"),
+        ("bootstrap skips apt when tools installed (2026-12-15)", "Download tools already installed", "string"),
+        ("modal gpu order planner (2026-12-15)", "_plan_modal_gpu_order", "name"),
     ],
     "backend.image_builder": [
         ("GHCR image size query (2026-09-22)", "_ghcr_image_size_gb", "name"),
@@ -1572,36 +1575,26 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("gpu prefs blacklist add", "The deploy ladder will never attempt it.", "string"),
         ("gpu prefs favorites removed migration (2026-09-27)", "Removed the retired GPU favorites list", "string"),
         ("gpu prefs prune", "stale blacklist entr(y/ies) for GPU ids no longer in the catalog", "string"),
-        ("gpu prefs price cap (2026-11-24)", "Price guard set: no GPU above", "string"),
+        ("gpu prefs price cap (2026-11-24)", "no GPU above $%.2f/hr will be attempted", "string"),
+        ("gpu prefs multi-provider clouds (2026-12-15)", "VALID_CLOUDS", "name"),
+        ("gpu prefs provider price caps (2026-12-15)", "provider_max_price_hr", "string"),
     ],
     "backend.gpu_stats": [
         ("gpu stats store filename", "gpu_stats.json", "string"),
         ("gpu stats boot record", "Boot time recorded", "string"),
         ("gpu stats stall record", "Stall event recorded", "string"),
-        # 2026-09-24 (user request): boot-failure counter (a FAILURE = the pod's
-        # whole startup over the user's threshold, or never ready).
         ("gpu stats boot-failure record", "BOOT FAILURE recorded", "string"),
-        # 2026-09-26 (user mandate): the trusted-pair helper used by the stall
-        # history to decide whether a stall should be blamed on the URL.
         ("gpu stats trusted-pair helper (2026-09-26)", "A pair is TRUSTED (high-performing)", "string"),
-        # 2026-09-27 (user mandate): the Wilson boot-success score that now
-        # drives GPU auto-selection, plus the performance reset.
         ("gpu stats wilson score (2026-09-27)", "The Wilson score-interval LOWER bound", "string"),
         ("gpu stats performance reset (2026-09-27)", "GPU performance data RESET by the user", "string"),
-        # 2026-09-27 (user mandate; REVISED 2026-09-27): the add-one smoothed
-        # boot-success rate (0 boots = 0.5; successes > failures is always
-        # > 0.5) and the cost-aware rank.
         ("gpu stats smoothed boot rate (2026-09-27)", "The ranking score: the ADD-ONE SMOOTHED BOOT SUCCESS RATE", "string"),
         ("gpu stats smoothed boot formula (2026-09-27)", "(successes + 1) / (successes + failures + 2)", "string"),
-        ("gpu stats cost-aware ranking (2026-09-27)", "Cost-aware ranking", "string"),
-        # 2026-09-27 (user mandate): the cost term is now TIME-AWARE — the listed
-        # $/hr is scaled by the pair's average BOOT time relative to a fixed 120 s
-        # reference, and the average is cumulative over all recorded boots.
-        ("gpu stats boot-time cost (2026-09-27)", "REFERENCE_BOOT_S (120 s)", "string"),
-        ("gpu stats effective price (2026-09-27)", "The time-aware hourly price used for ranking", "string"),
         ("gpu stats cumulative boot total (2026-09-27)", "boot_seconds_total", "string"),
-        # 2026-09-28 (Mods_to_make.md line 11): per-pair reliability reset.
         ("gpu stats per-pair reset (2026-09-28)", "Reliability stats RESET by the user for", "string"),
+        ("gpu stats generation timing recorder (2026-12-15)", "record_generation_timing", "name"),
+        ("gpu stats expected dollar cost (2026-12-15)", "expected_cost_usd", "name"),
+        ("gpu stats dollar weight (2026-12-15)", "DOLLAR_WEIGHT", "name"),
+        ("gpu stats rank key (2026-12-15)", "rank_key", "name"),
     ],
     # 2026-09-24 (user request): automatic boot-failure cooldowns.
     "backend.gpu_cooldowns": [
@@ -1619,6 +1612,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-11-30 (user report): deleting a favorited image must unstar it
         # too — the log line below proves the fixed endpoint is bundled.
         ("gallery favorites delete-unstars (2026-11-30)", "Removed deleted image", "string"),
+    ],
+    "backend.providers.modal_provider": [
+        ("modal curated gpu catalog (2026-12-15)", "MODAL_GPU_CATALOG", "name"),
+        ("modal list_gpu_types helper (2026-12-15)", "list_gpu_types", "name"),
+        ("modal per-gpu all-in rate logging (2026-12-15)", "trying next ranked GPU", "string"),
     ],
     "backend.providers.vast_provider": [
         # 2026-12-15: confirm vanished instance twice before giving up (9fe5696),

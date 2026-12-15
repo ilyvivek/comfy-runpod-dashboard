@@ -874,103 +874,122 @@ def api_reports_screenshot(payload: dict[str, Any]) -> dict[str, Any]:
 
 # ------------------------------------------------------------------ Pod endpoints
 
+def _provider_clouds_for(provider_key: str) -> tuple[str, ...]:
+    return {
+        "modal": ("MODAL",),
+        "runpod_serverless": ("RUNPOD_SERVERLESS",),
+        "vast": ("VAST",),
+    }.get(str(provider_key or "").strip().lower(), ("COMMUNITY", "SECURE"))
+
+
 @app.get("/api/gpus")
-async def get_gpus() -> list[dict[str, Any]]:
-    logger.info("[Server] Dashboard requested the GPU catalog.")
-    gpus = await runpod_manager.list_gpu_types()
-    # GPU PREFERENCES ANNOTATION (user request 2026-09-24; favorites removed
-    # 2026-09-27): mark each GPU with WHICH clouds are blacklisted, and with its
-    # measured performance ratio — the app's auto-selection now ranks GPUs by
-    # that ratio (proven first, untested cheapest-first, poor last).
+async def get_gpus(provider: str = "") -> list[dict[str, Any]]:
+    from backend.providers import registry
+    prov = str(provider or "").strip().lower() or registry.get_selected()
+    logger.info("[Server] Dashboard requested the GPU catalog (provider=%s).", prov)
+    gpus = await runpod_manager.list_gpu_types(provider=prov)
+    clouds = _provider_clouds_for(prov)
+    default_cloud = clouds[0]
     try:
         from backend.gpu_preferences import blacklisted_pairs, prune_unknown
-        from backend.gpu_stats import type_score, score_label, type_avg_boot_seconds
-        prune_unknown([g.get("id", "") for g in gpus])
+        from backend.gpu_cooldowns import active as _cd_active, prune_unknown as _cd_prune
+        from backend.gpu_stats import (
+            pair_score, score_label, expected_session_seconds, expected_cost_usd, corrected_score,
+        )
+        valid_ids = [g.get("id", "") for g in gpus if g.get("id")]
+        prune_unknown(valid_ids, clouds=clouds)
+        _cd_prune(valid_ids, clouds=clouds)
         blacks = blacklisted_pairs()
-        for g in gpus:
-            gid = g.get("id", "")
-            g["blacklisted_clouds"] = sorted({k.split("|", 1)[1] for k in blacks if k.split("|", 1)[0] == gid})
-            _r = type_score(gid)
-            g["success_ratio"] = round(_r, 3)
-            g["score_label"] = score_label(_r)
-            # BOOT-TIME COST (2026-09-27): the cumulative average boot time the
-            # frontend uses to mirror the time-aware ranking (effective price).
-            _b = type_avg_boot_seconds(gid)
-            g["avg_boot_s"] = round(_b, 1) if _b else None
-    except Exception as exc:
-        logger.warning("[Server] Could not annotate the GPU catalog with preferences (%s) — serving the plain catalog.", exc)
-    # COOLDOWN ANNOTATION (user request 2026-09-24): attach each pair's
-    # remaining automatic-cooldown seconds so the UI can show "(cooling)" and
-    # the ⏳ chips. Informational — a manual pick still bypasses cooldowns.
-    try:
-        from backend.gpu_cooldowns import active as _cd_active
         _cd = _cd_active()
         for g in gpus:
             gid = g.get("id", "")
+            g_clouds = list(g.get("clouds") or clouds)
+            g["clouds"] = g_clouds
+            g["provider"] = str(g.get("provider") or prov)
+            if prov == "modal":
+                best_cloud = "MODAL"
+                best_price = float(g.get("cost_per_hr") or 0.0)
+            else:
+                cp = float(g.get("community_price") or 0.0)
+                sp = float(g.get("secure_price") or 0.0)
+                if cp and (not sp or cp <= sp):
+                    best_cloud, best_price = "COMMUNITY", cp
+                else:
+                    best_cloud, best_price = ("SECURE" if sp else default_cloud), (sp or float(g.get("cost_per_hr") or 0.0))
+            g["blacklisted_clouds"] = sorted({k.split("|", 1)[1] for k in blacks if k.split("|", 1)[0] == gid and k.split("|", 1)[1] in g_clouds})
+            _r = pair_score(gid, best_cloud)
+            exp1 = expected_session_seconds(gid, best_cloud, media="image", queue_size=1)
+            exp5 = expected_session_seconds(gid, best_cloud, media="image", queue_size=5)
+            g["success_ratio"] = round(_r, 3)
+            g["score_label"] = score_label(_r)
+            g["avg_boot_s"] = exp1["boot_s"]
+            g["avg_first_image_s"] = exp1["first_s"]
+            g["avg_extra_image_s"] = exp1["extra_s"]
+            g["est_cost_1_img"] = round(expected_cost_usd(gid, best_cloud, best_price, media="image", queue_size=1), 4) if best_price else None
+            g["est_cost_5_img"] = round(expected_cost_usd(gid, best_cloud, best_price, media="image", queue_size=5), 4) if best_price else None
+            g["corrected_score"] = round(corrected_score(gid, best_cloud, best_price, media="image", queue_size=1), 4)
             g["cooldowns"] = {
                 k.split("|", 1)[1]: round(v)
                 for k, v in _cd.items()
-                if k.split("|", 1)[0] == gid and "|" in k
+                if k.split("|", 1)[0] == gid and "|" in k and k.split("|", 1)[1] in g_clouds
             }
     except Exception as exc:
-        logger.warning("[Server] Could not annotate the GPU catalog with cooldowns (%s) — serving without cooldown info.", exc)
+        logger.warning("[Server] Could not annotate the GPU catalog with preferences (%s) — serving the plain catalog.", exc)
     return gpus
 
 
 class GpuPreferenceRequest(BaseModel):
     action: str  # blacklist | unblacklist | set_threshold | set_max_price
     gpu_id: str = ""
-    cloud: str = ""  # required for blacklist / unblacklist (COMMUNITY | SECURE)
+    cloud: str = ""  # required for blacklist / unblacklist
     label: str = ""
     reason: str = ""
     value: float = 0.0  # set_threshold: boot-failure seconds; set_max_price: $/hr
     media: str = "image"  # set_max_price: which cap to set ("image" or "video")
+    provider: str = ""  # optional compute provider (defaults to active provider)
 
 
 @app.get("/api/gpu/preferences")
-async def get_gpu_preferences() -> dict[str, Any]:
-    """The user's GPU blacklist + boot-failure threshold (USER-ONLY)."""
+async def get_gpu_preferences(provider: str = "") -> dict[str, Any]:
+    """The user's GPU blacklist + boot-failure threshold + provider-scoped price caps (USER-ONLY)."""
+    from backend.providers import registry
     from backend.gpu_preferences import load as load_prefs, boot_failure_threshold_s, max_price_hr
+    prov = str(provider or "").strip().lower() or registry.get_selected()
     data = load_prefs()
-    logger.info("[Server] GPU preferences requested: %d blacklisted pair(s).",
-                len(data.get("blacklist", {})))
+    logger.info("[Server] GPU preferences requested (provider=%s): %d blacklisted pair(s).",
+                prov, len(data.get("blacklist", {})))
+    img_cap = max_price_hr("image", provider=prov)
+    vid_cap = max_price_hr("video", provider=prov)
     return {
+        "provider": prov,
+        "clouds": list(_provider_clouds_for(prov)),
         "blacklist": data.get("blacklist", {}),
-        # BOOT-FAILURE THRESHOLD (user request 2026-09-24): shown in the UI so
-        # the user can tune what counts as a too-slow startup.
         "boot_failure_threshold_s": boot_failure_threshold_s(),
-        # PRICE GUARD (user mandate 2026-11-24; split image/video 2026-11-28):
-        # a separate cap per medium; 0 = no cap.
-        "max_price_hr_image": max_price_hr("image"),
-        "max_price_hr_video": max_price_hr("video"),
-        # Kept for backward compatibility (older frontends read this): the image cap.
-        "max_price_hr": max_price_hr("image"),
+        "max_price_hr_image": img_cap,
+        "max_price_hr_video": vid_cap,
+        "max_price_hr": img_cap,
     }
 
 
 @app.post("/api/gpu/preferences")
 async def set_gpu_preference(req: GpuPreferenceRequest) -> dict[str, Any]:
-    """Update the user's GPU blacklist / boot-failure threshold. USER-ONLY — the
-    AI can never call this (it has no GPU control, user mandate 2026-08-31)."""
+    """Update the user's GPU blacklist / boot-failure threshold. USER-ONLY."""
     from backend import gpu_preferences as gp
+    from backend.providers import registry
+    prov = str(req.provider or "").strip().lower() or registry.get_selected()
     action = str(req.action or "").strip().lower()
     if action == "blacklist":
         result = gp.add_blacklist(req.gpu_id, req.cloud, label=req.label, reason=req.reason)
     elif action == "unblacklist":
         result = gp.remove_blacklist(req.gpu_id, req.cloud)
     elif action == "set_threshold":
-        # BOOT-FAILURE THRESHOLD (user request 2026-09-24): carried in the
-        # request's value field (seconds).
         result = gp.set_boot_failure_threshold_s(req.value or 180.0)
     elif action == "set_max_price":
-        # PRICE GUARD (user mandate 2026-11-24; split image/video 2026-11-28):
-        # carried in the request's value field (dollars per pod hour; 0 disables
-        # the cap). The media field picks the image cap or the video cap.
-        result = gp.set_max_price_hr(req.value or 0.0, media=req.media)
+        result = gp.set_max_price_hr(req.value or 0.0, media=req.media, provider=prov)
     else:
         result = {"ok": False, "error": f"Unknown action '{req.action}' (use blacklist/unblacklist/set_threshold/set_max_price)."}
     if result.get("ok"):
-        logger.info("[Server] GPU preference updated: %s %s %s", action, req.gpu_id, req.cloud or "")
+        logger.info("[Server] GPU preference updated (%s): %s %s %s", prov, action, req.gpu_id, req.cloud or "")
     else:
         logger.warning("[Server] GPU preference update FAILED: %s (%s %s): %s",
                        action, req.gpu_id, req.cloud or "", result.get("error"))
@@ -979,12 +998,41 @@ async def set_gpu_preference(req: GpuPreferenceRequest) -> dict[str, Any]:
 
 @app.get("/api/gpu/stats")
 async def get_gpu_stats() -> dict[str, Any]:
-    """Per GPU+cloud reliability numbers (DIAGNOSTICS ONLY — the app never
-    reads these to make decisions; they help the USER pick favorites/blacklists)."""
+    """Per GPU+cloud reliability & speed/cost numbers for ALL providers."""
     from backend.gpu_stats import summary
-    rows = summary()
-    # COOLDOWN MERGE (user request 2026-09-24): attach the remaining automatic
-    # cooldown seconds per pair so the reliability rows can show the ⏳ chip.
+    price_lookup: dict[Any, float] = {}
+    try:
+        from backend.providers.modal_provider import list_gpu_types as _modal_gpus
+        for g in _modal_gpus():
+            price_lookup[(g["id"], "MODAL")] = float(g.get("cost_per_hr") or 0.0)
+            price_lookup.setdefault(g["id"], float(g.get("cost_per_hr") or 0.0))
+    except Exception:
+        pass
+    try:
+        from backend.runpod_manager import FALLBACK_GPU_CATALOG
+        for g in FALLBACK_GPU_CATALOG:
+            gid = g.get("id", "")
+            if g.get("community_price"):
+                price_lookup[(gid, "COMMUNITY")] = float(g["community_price"])
+            if g.get("secure_price"):
+                price_lookup[(gid, "SECURE")] = float(g["secure_price"])
+            if g.get("cost_per_hr"):
+                price_lookup.setdefault(gid, float(g["cost_per_hr"]))
+    except Exception:
+        pass
+    try:
+        rp_gpus = await runpod_manager.list_gpu_types(provider="runpod_pod")
+        for g in rp_gpus:
+            gid = g.get("id", "")
+            if g.get("community_price"):
+                price_lookup[(gid, "COMMUNITY")] = float(g["community_price"])
+            if g.get("secure_price"):
+                price_lookup[(gid, "SECURE")] = float(g["secure_price"])
+            if g.get("cost_per_hr"):
+                price_lookup.setdefault(gid, float(g["cost_per_hr"]))
+    except Exception:
+        pass
+    rows = summary(price_lookup=price_lookup)
     try:
         from backend.gpu_cooldowns import active as _cd_active
         _cd = _cd_active()
@@ -1533,10 +1581,7 @@ async def studio_launch_pod(req: StudioLaunchPodRequest) -> dict[str, Any]:
         if _black_keys:
             candidates = [
                 g for g in candidates
-                if not (
-                    pair_key(g.get("id", ""), "COMMUNITY") in _black_keys
-                    and pair_key(g.get("id", ""), "SECURE") in _black_keys
-                )
+                if not all(pair_key(g.get("id", ""), c) in _black_keys for c in (g.get("clouds") or ["COMMUNITY", "SECURE"]))
             ]
     except Exception as exc:
         logger.warning("[Server] Studio launch: GPU blacklist unavailable (%s).", exc)
@@ -1546,10 +1591,7 @@ async def studio_launch_pod(req: StudioLaunchPodRequest) -> dict[str, Any]:
         if _cd:
             candidates = [
                 g for g in candidates
-                if not (
-                    f"{g.get('id', '')}|COMMUNITY" in _cd
-                    and f"{g.get('id', '')}|SECURE" in _cd
-                )
+                if not all(f"{g.get('id', '')}|{c}" in _cd for c in (g.get("clouds") or ["COMMUNITY", "SECURE"]))
             ]
     except Exception as exc:
         logger.warning("[Server] Studio launch: GPU cooldowns unavailable (%s).", exc)
@@ -1566,7 +1608,7 @@ async def studio_launch_pod(req: StudioLaunchPodRequest) -> dict[str, Any]:
     )
     eligible = [g for g in candidates if (g.get("vram_gb") or 0) >= min_vram] if min_vram > 0 else list(candidates)
     try:
-        from backend.gpu_stats import type_sort_key as _type_sort_key
+        from backend.gpu_stats import rank_key as _rank_key
 
         def _type_price(g: dict[str, Any]) -> float:
             return min(
@@ -1574,7 +1616,22 @@ async def studio_launch_pod(req: StudioLaunchPodRequest) -> dict[str, Any]:
                 g.get("secure_price") or g.get("cost_per_hr") or 0.0,
             )
 
-        eligible = sorted(eligible, key=lambda g: _type_sort_key(g.get("id", ""), _type_price(g)))
+        def _type_cloud(g: dict[str, Any]) -> str:
+            cls = g.get("clouds") or ["COMMUNITY", "SECURE"]
+            if "MODAL" in cls:
+                return "MODAL"
+            cp = g.get("community_price") or 0.0
+            sp = g.get("secure_price") or 0.0
+            if cp and (not sp or cp <= sp):
+                return "COMMUNITY"
+            return "SECURE" if sp else str(cls[0])
+
+        _st_media = "video" if any((_f or 0) > 0 for _f in (per_job_frames or [])) else "image"
+        _st_qsize = max(1, len(per_job_sets or []))
+        eligible = sorted(
+            eligible,
+            key=lambda g: _rank_key(g.get("id", ""), _type_cloud(g), _type_price(g), media=_st_media, queue_size=_st_qsize),
+        )
     except Exception as exc:
         logger.warning("[Server] Studio launch: GPU reliability sort unavailable (%s).", exc)
     chosen = eligible[0] if eligible else (max(candidates, key=lambda g: g.get("vram_gb") or 0) if candidates else None)

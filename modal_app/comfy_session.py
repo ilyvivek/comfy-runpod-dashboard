@@ -60,9 +60,26 @@ BAKED_CUSTOM_NODES = [
 # /ComfyUI/models is a symlink to it (baked into the image below).
 VOLUME_MOUNT = "/vol/models"
 
-GPUS_SMALL = ["L40S", "A100-40GB", "A10", "L4"]      # needs <= 24 GB
+GPUS_SMALL = ["L4", "A10", "L40S", "A100-40GB"]      # needs <= 24 GB
 GPUS_LARGE = ["L40S", "A100-80GB", "H100"]           # needs more than 24 GB
 MAX_TIMEOUT_S = 24 * 60 * 60                          # Modal's maximum function timeout
+
+CPU_CORES = 4.0
+MEMORY_MIB = 24576
+# Modal verified pricing (2026-12-15): CPU $0.0000131/core-s, RAM $0.00000222/GiB-s
+CPU_RAM_OVERHEAD_HR = round(CPU_CORES * 0.0000131 * 3600 + (MEMORY_MIB / 1024.0) * 0.00000222 * 3600, 4)
+
+MODAL_GPU_PRICES_HR = {
+    "T4": 0.54,
+    "L4": 0.74,
+    "A10": 0.99,
+    "L40S": 1.99,
+    "A100-40GB": 2.19,
+    "A100-80GB": 2.69,
+    "H100": 4.29,
+    "H200": 4.99,
+}
+BLACKWELL_EXCLUDED = ("B200", "B300", "RTX PRO 6000")
 
 _REPO = Path(__file__).resolve().parent.parent
 
@@ -111,11 +128,70 @@ def _gpu_info() -> dict:
         return {"gpu_name": f"unknown ({exc})", "vram_mb": 0}
 
 
+def _volume_snapshot_sig(root: Path) -> tuple[int, int]:
+    """Quick (file_count, total_bytes) signature of /vol/models so we commit only when models change."""
+    count = 0
+    total = 0
+    try:
+        for dirpath, _dirnames, filenames in os.walk(root):
+            for fname in filenames:
+                if fname.endswith((".aria2", ".part", ".tmp")):
+                    continue
+                fp = Path(dirpath) / fname
+                try:
+                    st = fp.stat()
+                    count += 1
+                    total += st.st_size
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return count, total
+
+
+def _comfy_ready_ping() -> bool:
+    import urllib.request
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:8188/system_stats", timeout=2) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
 def _session_body(req: dict) -> str:
     sid = req["session_id"]
     d = modal.Dict.from_name(DICT_NAME)
     t0 = time.time()
     proc = None
+    stop_watcher = threading.Event()
+
+    def _commit_watcher() -> None:
+        """Commit crd-models immediately after ComfyUI finishes booting and whenever new model files settle."""
+        committed_ready = False
+        last_sig = _volume_snapshot_sig(Path(VOLUME_MOUNT))
+        while not stop_watcher.wait(10.0):
+            cur_sig = _volume_snapshot_sig(Path(VOLUME_MOUNT))
+            ready_now = committed_ready or _comfy_ready_ping()
+            should_commit = False
+            reason = ""
+            if ready_now and not committed_ready:
+                committed_ready = True
+                if cur_sig != last_sig or cur_sig[0] > 0:
+                    should_commit = True
+                    reason = "ComfyUI ready"
+            elif cur_sig != last_sig:
+                should_commit = True
+                reason = f"models updated ({cur_sig[0]} files)"
+            if should_commit:
+                try:
+                    models_volume.commit()
+                    last_sig = cur_sig
+                    print(f"[crd] session {sid}: committed volume ({reason}, {cur_sig[0]} file(s), {cur_sig[1] / (1024**3):.2f} GiB)")
+                except Exception as exc:
+                    print(f"[crd] session {sid}: immediate volume commit failed: {exc}")
+
+    watcher = threading.Thread(target=_commit_watcher, daemon=True)
+    watcher.start()
     try:
         with modal.forward(8188) as t1, modal.forward(8189) as t2:
             info = _gpu_info()
@@ -137,6 +213,7 @@ def _session_body(req: dict) -> str:
             print(f"[crd] session {sid}: bootstrap/ComfyUI exited with code {code}")
         return f"exited {code}"
     finally:
+        stop_watcher.set()
         try:
             if proc is not None and proc.poll() is None:
                 proc.terminate()
@@ -153,6 +230,37 @@ def _session_body(req: dict) -> str:
             d[sid] = rec
         except Exception:
             pass
+
+
+@app.cls(
+    image=comfy_image,
+    cpu=CPU_CORES,
+    memory=MEMORY_MIB,
+    volumes={VOLUME_MOUNT: models_volume},
+    timeout=MAX_TIMEOUT_S,
+    max_containers=3,
+    enable_memory_snapshot=True,
+)
+class ComfySession:
+    """Ephemeral ComfyUI runner with CPU memory snapshot for fast Python/PyTorch cold boots."""
+
+    @modal.enter(snap=True)
+    def warm_snapshot(self) -> None:
+        # Pre-import CPU-side heavy libraries BEFORE snapshot freeze (no CUDA init or sockets here).
+        t0 = time.time()
+        try:
+            import torch  # noqa: F401
+            import numpy  # noqa: F401
+            import PIL  # noqa: F401
+            import safetensors  # noqa: F401
+            import aiohttp  # noqa: F401
+            print(f"[Modal] CPU memory snapshot pre-imports complete in {time.time() - t0:.2f}s.")
+        except Exception as exc:  # pragma: no cover
+            print(f"[Modal] Snapshot pre-import warning: {exc}")
+
+    @modal.method()
+    def run(self, req: dict) -> str:
+        return _session_body(req)
 
 
 @app.function(
@@ -193,13 +301,29 @@ def _call_state(call_id: str) -> str:
         return "finished"
 
 
+def _pick_gpu(body: dict) -> str:
+    from fastapi import HTTPException
+    raw_gpu = str(body.get("gpu") or "").strip()
+    if raw_gpu:
+        upper = raw_gpu.upper()
+        for bad in BLACKWELL_EXCLUDED:
+            if bad in upper:
+                raise HTTPException(status_code=422, detail=f"Blackwell GPU '{raw_gpu}' is excluded until CUDA 13 image support.")
+        if raw_gpu in MODAL_GPU_PRICES_HR:
+            return raw_gpu
+        raise HTTPException(status_code=422, detail=f"Unknown Modal GPU '{raw_gpu}'. Allowed: {', '.join(MODAL_GPU_PRICES_HR)}")
+    min_vram = float(body.get("min_vram_gb") or 0)
+    return "L4" if min_vram <= 24.0 else "L40S"
+
+
 @app.function(image=control_image, secrets=[control_secret])
 @modal.fastapi_endpoint(method="POST")
 def start(request: Request, body: dict):  # noqa: F821
     _check(request)
     sid = str(body.get("session_id") or ("crd-" + uuid.uuid4().hex[:10]))
-    small = float(body.get("min_vram_gb") or 0) <= 24.0
-    fn = session_small if small else session_large
+    chosen_gpu = _pick_gpu(body)
+    gpu_price = MODAL_GPU_PRICES_HR[chosen_gpu]
+    all_in_price = round(gpu_price + CPU_RAM_OVERHEAD_HR, 4)
     payload = {
         "session_id": sid,
         "bootstrap": body.get("bootstrap") or "",
@@ -208,10 +332,27 @@ def start(request: Request, body: dict):  # noqa: F821
     if not payload["bootstrap"]:
         from fastapi import HTTPException
         raise HTTPException(status_code=422, detail="bootstrap is empty")
-    sessions[sid] = {"state": "spawned", "created_at": time.time(), "tier": "small" if small else "large"}
-    call = fn.spawn(payload)
+    tier = "small" if chosen_gpu in ("T4", "L4", "A10") else "large"
+    sessions[sid] = {
+        "state": "spawned",
+        "created_at": time.time(),
+        "tier": tier,
+        "gpu": chosen_gpu,
+        "cost_per_hr": all_in_price,
+    }
+    cls_with_gpu = ComfySession.with_options(gpu=chosen_gpu)
+    call = cls_with_gpu().run.spawn(payload)
     sessions[sid] = {**sessions[sid], "call_id": call.object_id}
-    return {"ok": True, "session_id": sid, "call_id": call.object_id, "tier": "small" if small else "large"}
+    return {
+        "ok": True,
+        "session_id": sid,
+        "call_id": call.object_id,
+        "tier": tier,
+        "gpu": chosen_gpu,
+        "gpu_price_hr": gpu_price,
+        "overhead_hr": CPU_RAM_OVERHEAD_HR,
+        "cost_per_hr": all_in_price,
+    }
 
 
 @app.function(image=control_image, secrets=[control_secret])

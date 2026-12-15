@@ -782,7 +782,7 @@ async def _build_launch_candidates() -> list[dict[str, Any]]:
         gpus = []
     priced = [g for g in gpus if (g.get("cost_per_hr") or 0) > 0]
     priced.sort(key=lambda g: min(g.get("community_price") or g.get("cost_per_hr") or 0,
-                                   g.get("security_price") or g.get("cost_per_hr") or 0))
+                                   g.get("secure_price") or g.get("cost_per_hr") or 0))
     return [
         {
             "id": g.get("id") or g.get("gpuTypeId") or "",
@@ -791,6 +791,8 @@ async def _build_launch_candidates() -> list[dict[str, Any]]:
             "community_price": g.get("community_price") or 0,
             "secure_price": g.get("secure_price") or 0,
             "vram_gb": g.get("vram_gb") or 0,
+            "clouds": list(g.get("clouds") or ["COMMUNITY", "SECURE"]),
+            "provider": str(g.get("provider") or "runpod_pod"),
         }
         for g in priced
     ]
@@ -1357,29 +1359,21 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                 _before = len(candidates)
                 candidates = [
                     g for g in candidates
-                    if not (pair_key(g.get("id", ""), "COMMUNITY") in _black_keys
-                            and pair_key(g.get("id", ""), "SECURE") in _black_keys)
+                    if not all(pair_key(g.get("id", ""), c) in _black_keys for c in (g.get("clouds") or ["COMMUNITY", "SECURE"]))
                 ]
                 if len(candidates) < _before:
                     logger.warning(
-                        "[AgentLoop] Blacklist removed %d GPU type(s) (blacklisted on both clouds) from the launch candidates.",
+                        "[AgentLoop] Blacklist removed %d GPU type(s) (blacklisted on all clouds) from the launch candidates.",
                         _before - len(candidates),
                     )
                 if gpu_id and all(g.get("id") != gpu_id for g in candidates):
                     logger.warning(
-                        "[AgentLoop] The USER-SELECTED GPU '%s' is blacklisted on BOTH clouds — create_pod will refuse this launch. Un-blacklist it or pick another GPU.",
+                        "[AgentLoop] The USER-SELECTED GPU '%s' is blacklisted — create_pod will refuse this launch. Un-blacklist it or pick another GPU.",
                         gpu_id,
                     )
         except Exception as _gp_exc:
             logger.warning("[AgentLoop] GPU preferences unavailable (%s) — launching without blacklist filtering.", _gp_exc)
             _black_keys = set()
-        # COOLDOWN FILTER (user request 2026-09-24): pairs on an AUTOMATIC
-        # boot-failure cooldown are removed from the AUTO-PICK candidates so
-        # the next GPU in line gets tried (more data about more GPUs). A GPU
-        # type cooling on BOTH clouds is dropped from the candidate list; a
-        # partially-cooling type stays (create_pod drops just the cooling pair
-        # from the ladder). The USER-SELECTED GPU always bypasses the cooldown
-        # (explicit intent wins) — only the auto-pick path below is filtered.
         try:
             from backend.gpu_cooldowns import active as _cd_active
             _cd = _cd_active()
@@ -1387,12 +1381,11 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                 _before = len(candidates)
                 candidates = [
                     g for g in candidates
-                    if not (f"{g.get('id', '')}|COMMUNITY" in _cd
-                            and f"{g.get('id', '')}|SECURE" in _cd)
+                    if not all(f"{g.get('id', '')}|{c}" in _cd for c in (g.get("clouds") or ["COMMUNITY", "SECURE"]))
                 ]
                 if len(candidates) < _before:
                     logger.warning(
-                        "[AgentLoop] Cooldown removed %d GPU type(s) (on an automatic boot-failure cooldown on both clouds) from the launch candidates.",
+                        "[AgentLoop] Cooldown removed %d GPU type(s) (on an automatic boot-failure cooldown) from the launch candidates.",
                         _before - len(candidates),
                     )
         except Exception as _cd_exc:
@@ -1424,22 +1417,37 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                     g.get("secure_price") or g.get("cost_per_hr") or 0.0,
                 )
 
+            def _type_cloud(g: dict[str, Any]) -> str:
+                cls = g.get("clouds") or ["COMMUNITY", "SECURE"]
+                if "MODAL" in cls:
+                    return "MODAL"
+                cp = g.get("community_price") or 0.0
+                sp = g.get("secure_price") or 0.0
+                if cp and (not sp or cp <= sp):
+                    return "COMMUNITY"
+                return "SECURE" if sp else str(cls[0])
+
             try:
                 from backend.gpu_stats import (
-                    type_sort_key as _type_sort_key, type_score as _type_score,
-                    type_avg_boot_seconds as _type_boot, effective_price as _eff_price,
+                    rank_key as _rank_key, pair_score as _pair_score,
+                    expected_session_seconds as _exp_sess, expected_cost_usd as _exp_cost,
+                    corrected_score as _corr_score,
                 )
-                eligible = sorted(eligible, key=lambda g: _type_sort_key(g.get("id", ""), _type_price(g)))
+                _al_media = "video" if any((_f or 0) > 0 for _f in (per_job_frames or [])) else "image"
+                _al_qsize = max(1, len(per_job_sets or []))
+                eligible = sorted(
+                    eligible,
+                    key=lambda g: _rank_key(g.get("id", ""), _type_cloud(g), _type_price(g), media=_al_media, queue_size=_al_qsize),
+                )
 
                 def _fmt_type(g):
-                    b = _type_boot(g.get("id", ""))
+                    cl = _type_cloud(g)
                     pr = _type_price(g)
-                    sc = _type_score(g.get("id", ""))
-                    if b:
-                        return (f"{g.get('label')} (score {sc:.2f}, ${pr:.2f}/hr, "
-                                f"boot {b:.0f}s, eff ${_eff_price(pr, b):.2f}/hr)")
-                    return (f"{g.get('label')} (score {sc:.2f}, ${pr:.2f}/hr, "
-                            f"boot n/a, eff ${pr:.2f}/hr)")
+                    sc = _pair_score(g.get("id", ""), cl)
+                    exp = _exp_sess(g.get("id", ""), cl, media=_al_media, queue_size=_al_qsize)
+                    ec = _exp_cost(g.get("id", ""), cl, pr, media=_al_media, queue_size=_al_qsize)
+                    cs = _corr_score(g.get("id", ""), cl, pr, media=_al_media, queue_size=_al_qsize)
+                    return f"{g.get('label')} (rel {sc:.2f}, ${pr:.2f}/hr, est {exp['expected_s']:.0f}s/${ec:.4f}, corr {cs:.3f})"
 
                 logger.info(
                     "[AgentLoop] App auto-pick GPU performance order: %s.",

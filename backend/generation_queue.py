@@ -248,6 +248,10 @@ class GenerationQueue:
         # to relaunch a pod just because the app paused for approval.
         self._approved_still_groups: set[str] = set()
         self._still_gate_events: dict[str, asyncio.Event] = {}
+        # PER-SESSION TIMING TRACKER (2026-12-15): distinguish first image/video
+        # in a pod session (includes initial VRAM load) from extra items (#2+).
+        self._session_pod_id: str = ""
+        self._session_media_counts: dict[str, int] = {}
 
     # ------------------------------------------------------------------ Public API
 
@@ -959,6 +963,11 @@ class GenerationQueue:
         # 5) SUBMIT via the shared generate endpoint (per-job model set).
         job.status = "generating"
         await self._broadcast_queue()
+        _cur_pod_id = str(runpod_manager.state.pod_id or "")
+        if _cur_pod_id and _cur_pod_id != self._session_pod_id:
+            self._session_pod_id = _cur_pod_id
+            self._session_media_counts = {}
+        _gen_t0 = time.time()
         payload = {
             "workflow": job.workflow,
             "recipe_id": job.recipe_id,
@@ -998,6 +1007,35 @@ class GenerationQueue:
         job.output_files = [str(p) for p in (outcome.get("files") or [])]
         job.status = "done"
         job.finished_at = time.time()
+        try:
+            from backend.gpu_stats import record_generation_timing
+            _frames_n = int((job.params or {}).get("frames") or 0)
+            _media_kind = "video" if _frames_n > 0 else "image"
+            _prior_cnt = int(self._session_media_counts.get(_media_kind, 0))
+            _steps_n = int((job.params or {}).get("steps") or 12)
+            _w_raw = (job.params or {}).get("width")
+            _h_raw = (job.params or {}).get("height")
+            if (not _w_raw or not _h_raw) and (job.params or {}).get("resolution"):
+                _res_m = re.match(r"^\s*(\d+)\s*[xX]\s*(\d+)\s*$", str((job.params or {}).get("resolution") or ""))
+                if _res_m:
+                    _w_raw = _w_raw or int(_res_m.group(1))
+                    _h_raw = _h_raw or int(_res_m.group(2))
+            _w_n = int(_w_raw or 2048)
+            _h_n = int(_h_raw or 1152)
+            record_generation_timing(
+                runpod_manager.state.gpu_id,
+                runpod_manager.state.cloud_type,
+                job.finished_at - _gen_t0,
+                media=_media_kind,
+                is_first=(_prior_cnt == 0),
+                steps=_steps_n,
+                width=_w_n,
+                height=_h_n,
+                frames=_frames_n,
+            )
+            self._session_media_counts[_media_kind] = _prior_cnt + 1
+        except Exception as _gt_exc:
+            logger.debug("[GenQueue] Generation timing record skipped: %s", _gt_exc)
         logger.info(
             "[GenQueue] Job %s DONE — %d output file(s): %s",
             job.job_id, len(job.output_files), ", ".join(job.output_files) or "(none)",

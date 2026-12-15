@@ -246,17 +246,21 @@ def reset() -> dict[str, Any]:
     return {"ok": True, "backup": backup_name}
 
 
-def prune_unknown(valid_ids: list[str]) -> int:
-    """Drop cooldown entries for GPU ids no longer in the live catalog."""
+def prune_unknown(valid_ids: list[str], clouds: tuple[str, ...] | list[str] | None = None) -> int:
+    """Drop cooldown entries for GPU ids no longer in that provider's live catalog."""
     valid = {str(v).strip() for v in (valid_ids or []) if str(v).strip()}
     if not valid:
         return 0
+    scope = {str(c).strip().upper() for c in clouds} if clouds else {"COMMUNITY", "SECURE"}
     data = load()
     before = len(data.get("pairs", {}))
-    data["pairs"] = {
-        k: v for k, v in data.get("pairs", {}).items()
-        if str(k).split("|", 1)[0].strip() in valid
-    }
+    kept = {}
+    for k, v in data.get("pairs", {}).items():
+        gid, cl = (str(k).split("|", 1) + [""])[:2]
+        if cl.strip().upper() in scope and gid.strip() not in valid:
+            continue
+        kept[k] = v
+    data["pairs"] = kept
     pruned = before - len(data.get("pairs", {}))
     if pruned:
         save(data)
