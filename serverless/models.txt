@@ -1,0 +1,7 @@
+# Models baked into the serverless image. Format: <ComfyUI models subfolder> <filename> <url>
+# ONLY files that download WITHOUT a login token may be listed here (the build has no secrets).
+# URLs are copied from the app's model library (dist/recipe_library.json) - never invented.
+# The default stack's Civitai files (krea2_turbo_fp8_scaled + the 7 LoRAs) need CIVITAI_API_KEY,
+# so they are NOT baked; the app downloads them when the worker starts.
+text_encoders qwen3vl_4b_fp8_scaled.safetensors https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors
+vae qwen_image_vae.safetensors https://huggingface.co/Kutches/Anim4/resolve/main/qwen_image_vae.safetensors
