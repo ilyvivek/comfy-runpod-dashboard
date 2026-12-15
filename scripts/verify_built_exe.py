@@ -1594,6 +1594,8 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("gpu stats generation timing recorder (2026-12-15)", "record_generation_timing", "name"),
         ("gpu stats expected dollar cost (2026-12-15)", "expected_cost_usd", "name"),
         ("gpu stats dollar weight (2026-12-15)", "DOLLAR_WEIGHT", "name"),
+        ("gpu stats exploration bonus (2026-12-15)", "EXPLORATION_BONUS", "name"),
+        ("gpu stats modal default timings (2026-12-15)", "MODAL_GPU_DEFAULT_TIMINGS", "name"),
         ("gpu stats rank key (2026-12-15)", "rank_key", "name"),
     ],
     # 2026-09-24 (user request): automatic boot-failure cooldowns.

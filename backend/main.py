@@ -4158,13 +4158,24 @@ def _with_reference_image_note(message: str, attachments: list) -> str:
     return out
 
 
-def _apply_launch_prefs(prefs: dict[str, Any] | None) -> None:
-    """Hand the chat turn's launch preferences to the agent loop (early pod start)."""
-    if not isinstance(prefs, dict) or not prefs:
-        return
+def _apply_launch_prefs(prefs: dict[str, Any] | None, user_message: str = "") -> None:
+    """Hand the chat turn's launch preferences + expected batch size to the agent loop (early pod start)."""
     try:
-        from backend.agent_loop import set_launch_prefs
-        set_launch_prefs(str(prefs.get("user_gpu_id") or ""), bool(prefs.get("use_baked_image")), bool(prefs.get("strict_gpu")))
+        from backend.agent_loop import (
+            set_launch_prefs,
+            set_expected_queue_size,
+            _infer_queue_size_from_text,
+        )
+        _qsz = _infer_queue_size_from_text(user_message)
+        if isinstance(prefs, dict) and prefs:
+            set_launch_prefs(
+                str(prefs.get("user_gpu_id") or ""),
+                bool(prefs.get("use_baked_image")),
+                bool(prefs.get("strict_gpu")),
+                expected_queue_size=_qsz,
+            )
+        else:
+            set_expected_queue_size(_qsz)
     except Exception as exc:
         logger.warning("[Server] Could not apply the chat turn's launch preferences: %s", exc)
 
@@ -4176,7 +4187,7 @@ async def assistant_chat(req: AssistantChatRequest) -> dict[str, Any]:
 
     if not req.message.strip():
         raise HTTPException(status_code=400, detail="Message is empty.")
-    _apply_launch_prefs(req.launch_prefs)
+    _apply_launch_prefs(req.launch_prefs, req.message)
     try:
         # assistant_reply returns {"reply": str, "actions": [...], "plan": [...]} — pass through as-is.
         # _with_experiment_refs resolves any experiment IMAGE IDs the user typed
@@ -4203,7 +4214,7 @@ async def assistant_chat_stream(req: AssistantChatRequest) -> StreamingResponse:
 
     if not req.message.strip():
         raise HTTPException(status_code=400, detail="Message is empty.")
-    _apply_launch_prefs(req.launch_prefs)
+    _apply_launch_prefs(req.launch_prefs, req.message)
 
     async def event_source():
         # _with_experiment_refs resolves any experiment IMAGE IDs the user typed

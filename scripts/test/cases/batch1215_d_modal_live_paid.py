@@ -22,7 +22,7 @@ name = "batch1215_d_modal_live_paid"
 retry_once_on_inconclusive = False
 LABEL = "batch1215_d"
 TIMEOUT_MIN = 10.0
-DOLLAR_WEIGHT = 3.0
+DOLLAR_WEIGHT = 6.0
 
 
 def _s(h: dict) -> dict:

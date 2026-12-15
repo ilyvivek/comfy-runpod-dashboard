@@ -54,7 +54,8 @@ logger = logging.getLogger("gpu_stats")
 STATS_FILENAME = "gpu_stats.json"
 MAX_SAMPLES = 20          # rolling window of timing samples kept per pair
 MAX_BOOT_SAMPLES = MAX_SAMPLES
-DOLLAR_WEIGHT = 3.0       # ranking penalty points per expected USD per run
+DOLLAR_WEIGHT = 6.0       # ranking penalty points per expected USD per run
+EXPLORATION_BONUS = 0.25  # starting boost for untried GPUs (0 boots, 0 fails) to prevent first-card lock-in
 STD_IMAGE_STEPS = 12.0
 STD_IMAGE_PIXELS = 2048.0 * 1152.0
 STD_VIDEO_FRAMES = 81.0
@@ -71,6 +72,19 @@ DEFAULT_PROVIDER_TIMINGS = {
     "runpod_serverless": (180.0, 50.0, 40.0),
     "runpod_pod": (180.0, 80.0, 65.0),
     "vast": (240.0, 80.0, 65.0),
+}
+# Per-GPU starting estimates for untested Modal GPUs (boot_s, first_img_s, extra_img_s)
+# at standard 2048x1152 12-step workload (derived from live L4/A10/L40S benchmarks).
+# Immediately replaced by real measured samples once a GPU completes its first run.
+MODAL_GPU_DEFAULT_TIMINGS: dict[str, tuple[float, float, float]] = {
+    "T4": (55.0, 190.0, 165.0),
+    "L4": (46.0, 125.0, 105.0),
+    "A10": (39.0, 85.0, 75.0),
+    "L40S": (34.0, 48.0, 38.0),
+    "A100-40GB": (36.0, 52.0, 42.0),
+    "A100-80GB": (36.0, 52.0, 42.0),
+    "H100": (35.0, 28.0, 22.0),
+    "H200": (35.0, 28.0, 22.0),
 }
 
 
@@ -429,24 +443,41 @@ def provider_for_cloud(cloud: str) -> str:
 
 
 def _provider_baseline(data: dict[str, Any], provider: str, media: str = "image") -> tuple[float, float, float]:
-    """Average measured boot / first / extra timings across the same provider (fallback to defaults)."""
+    """Average measured boot / first / extra timings across the same provider (fallback to defaults).
+
+    Requires at least 2 distinct measured GPUs on that provider before overriding
+    DEFAULT_PROVIDER_TIMINGS so one slow GPU never poisons every untested GPU.
+    """
     m = "video" if str(media or "").strip().lower().startswith("vid") else "image"
     boots: list[float] = []
     firsts: list[float] = []
     extras: list[float] = []
+    boot_gpus: set[str] = set()
+    first_gpus: set[str] = set()
+    extra_gpus: set[str] = set()
     for key, p in (data.get("pairs") or {}).items():
         if not isinstance(p, dict):
             continue
+        gid = str(p.get("gpu_id") or key.split("|", 1)[0]).strip()
         cl = str(p.get("cloud") or (key.split("|", 1)[1] if "|" in key else "")).strip().upper()
         if provider_for_cloud(cl) != provider:
             continue
-        boots.extend(float(x) for x in (p.get("boot_samples") or p.get("boot_seconds") or []) if float(x) > 0)
-        firsts.extend(float(x) for x in (p.get(f"{m}_first_samples") or []) if float(x) > 0)
-        extras.extend(float(x) for x in (p.get(f"{m}_extra_samples") or []) if float(x) > 0)
+        pb = [float(x) for x in (p.get("boot_samples") or p.get("boot_seconds") or []) if float(x) > 0]
+        pf = [float(x) for x in (p.get(f"{m}_first_samples") or []) if float(x) > 0]
+        pe = [float(x) for x in (p.get(f"{m}_extra_samples") or []) if float(x) > 0]
+        if pb:
+            boots.extend(pb)
+            boot_gpus.add(gid)
+        if pf:
+            firsts.extend(pf)
+            first_gpus.add(gid)
+        if pe:
+            extras.extend(pe)
+            extra_gpus.add(gid)
     def_b, def_f, def_e = DEFAULT_PROVIDER_TIMINGS.get(provider, DEFAULT_PROVIDER_TIMINGS["runpod_pod"])
-    b = (sum(boots) / len(boots)) if boots else def_b
-    f = (sum(firsts) / len(firsts)) if firsts else def_f
-    e = (sum(extras) / len(extras)) if extras else (f if firsts else def_e)
+    b = (sum(boots) / len(boots)) if (boots and len(boot_gpus) >= 2) else def_b
+    f = (sum(firsts) / len(firsts)) if (firsts and len(first_gpus) >= 2) else def_f
+    e = (sum(extras) / len(extras)) if (extras and len(extra_gpus) >= 2) else (f if (firsts and len(first_gpus) >= 2) else def_e)
     return b, f, e
 
 
@@ -493,7 +524,11 @@ def expected_session_seconds(
     n = max(1, int(queue_size or 1))
     m = "video" if str(media or "").strip().lower().startswith("vid") else "image"
     prov = provider_for_cloud(cloud)
-    base_b, base_f, base_e = _provider_baseline(store, prov, m)
+    gid = str(gpu_id or "").strip()
+    if prov == "modal" and m == "image" and gid in MODAL_GPU_DEFAULT_TIMINGS:
+        base_b, base_f, base_e = MODAL_GPU_DEFAULT_TIMINGS[gid]
+    else:
+        base_b, base_f, base_e = _provider_baseline(store, prov, m)
     p = (store.get("pairs") or {}).get(_key(gpu_id, cloud))
     p = p if isinstance(p, dict) else {}
     pair_b = _avg(p.get("boot_samples") or p.get("boot_seconds"))
@@ -546,8 +581,9 @@ def corrected_score(
     else:
         s, f = 0, 0
     rel = _score_for(s, f)
+    untried = (s == 0 and f == 0)
     cost = expected_cost_usd(gpu_id, cloud, price_per_hr, media=media, queue_size=queue_size, data=store)
-    return rel - DOLLAR_WEIGHT * cost
+    return rel + (EXPLORATION_BONUS if untried else 0.0) - DOLLAR_WEIGHT * cost
 
 
 def rank_key(

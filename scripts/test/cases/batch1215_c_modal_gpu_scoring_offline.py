@@ -102,16 +102,34 @@ async def _check_formula_and_queue_size(harness: dict) -> dict:
         if not (k5_fast < k5_slow):
             return {"ok": False, "evidence": f"Expected fast/pricier to win 5-img queue: {k5_fast} vs {k5_slow}"}
 
-        # Exact formula check: (1+1)/(1+0+2) - 3.0 * ((2.0/3600) * (40+30+4*20))
-        expected_cs5 = (2.0 / 3.0) - 3.0 * ((2.0 / 3600.0) * 150.0)
+        # Exact formula check (DOLLAR_WEIGHT = 6.0): (1+1)/(1+0+2) - 6.0 * ((2.0/3600) * (40+30+4*20))
+        expected_cs5 = (2.0 / 3.0) - 6.0 * ((2.0 / 3600.0) * 150.0)
         got_cs5 = gpu_stats.corrected_score("GPU_PRICEY_FAST", "MODAL", 2.0, media="image", queue_size=5)
         if abs(got_cs5 - expected_cs5) >= 1e-6:
             return {"ok": False, "evidence": f"Formula mismatch: got {got_cs5}, expected {expected_cs5}"}
 
-        exp_untested = gpu_stats.expected_session_seconds("L40S", "MODAL", media="image", queue_size=1)
-        if not exp_untested["estimated"] or abs(exp_untested["boot_s"] - 30.0) > 0.01:
-            return {"ok": False, "evidence": f"Untested GPU should use Modal avg boot 30s, got {exp_untested}"}
-    return {"ok": True, "evidence": f"1-img winner=cheap, 5-img winner=fast, exact formula={got_cs5:.6f}, untested baseline=30s"}
+        # Per-GPU Modal defaults: untested L40S uses its own starting estimate (34s boot), not slow card average
+        exp_l40s = gpu_stats.expected_session_seconds("L40S", "MODAL", media="image", queue_size=1)
+        if not exp_l40s["estimated"] or abs(exp_l40s["boot_s"] - 34.0) > 0.01:
+            return {"ok": False, "evidence": f"Untested Modal L40S should use per-GPU default boot 34s, got {exp_l40s}"}
+
+        # Untested GPU on a non-Modal provider with only 1 slow GPU measured must NOT be poisoned
+        gpu_stats.record_boot("SLOW_CARD", "COMMUNITY", 500.0)
+        gpu_stats.record_generation_timing("SLOW_CARD", "COMMUNITY", 400.0, media="image", is_first=True)
+        exp_rp = gpu_stats.expected_session_seconds("FRESH_CARD", "COMMUNITY", media="image", queue_size=1)
+        if abs(exp_rp["boot_s"] - 180.0) > 0.01 or abs(exp_rp["first_s"] - 80.0) > 0.01:
+            return {"ok": False, "evidence": f"1 slow RunPod card poisoned untested RunPod GPU: {exp_rp}"}
+
+        # Exploration bonus prevents first-card lock-in: even with L4 at 3/3 boots, untried L40S wins 5-img Modal batch
+        for _ in range(3):
+            gpu_stats.record_boot("L4", "MODAL", 46.0)
+            gpu_stats.record_generation_timing("L4", "MODAL", 130.0, media="image", is_first=True)
+            gpu_stats.record_generation_timing("L4", "MODAL", 108.0, media="image", is_first=False)
+        k5_l4 = gpu_stats.rank_key("L4", "MODAL", 1.1204, media="image", queue_size=5)
+        k5_l40s = gpu_stats.rank_key("L40S", "MODAL", 2.3704, media="image", queue_size=5)
+        if not (k5_l40s < k5_l4):
+            return {"ok": False, "evidence": f"First-card lock-in! L4 (3/3) beat untried L40S on 5-img batch: L4={k5_l4} vs L40S={k5_l40s}"}
+    return {"ok": True, "evidence": f"1-img=cheap, 5-img=fast, exact formula={got_cs5:.6f}, L40S beats 3/3 L4 on 5-img, no single-GPU poisoning"}
 
 
 async def _check_isolation_and_planner(harness: dict) -> dict:
@@ -130,13 +148,20 @@ async def _check_isolation_and_planner(harness: dict) -> dict:
             return {"ok": False, "evidence": "Price caps leaked between RunPod and Modal"}
 
         rm = RunPodManager()
-        order = rm._plan_modal_gpu_order(min_vram_gb=24.0, media="image", queue_size=1)
-        if "L4" not in order or "T4" in order:
-            return {"ok": False, "evidence": f"24 GB floor order unexpected: {order}"}
+        order1 = rm._plan_modal_gpu_order(min_vram_gb=24.0, media="image", queue_size=1)
+        if order1[0] != "A10" or "T4" in order1:
+            return {"ok": False, "evidence": f"Fresh 1-img 24 GB Modal order should lead with A10: {order1}"}
+        order5 = rm._plan_modal_gpu_order(min_vram_gb=24.0, media="image", queue_size=5)
+        if order5[0] != "L40S" or "T4" in order5:
+            return {"ok": False, "evidence": f"Fresh 5-img 24 GB Modal order should lead with L40S: {order5}"}
         order22 = rm._plan_modal_gpu_order(min_vram_gb=22.0, media="image", queue_size=1)
         if "T4" in order22 or "L4" not in order22:
             return {"ok": False, "evidence": f"22 GB floor should exclude T4: {order22}"}
-    return {"ok": True, "evidence": f"RunPod blacklist & $0.45 cap isolated from Modal; 24 GB Modal order={order[:4]}"}
+
+        from backend.agent_loop import _infer_queue_size_from_text
+        if _infer_queue_size_from_text("Create 5 images") != 5 or _infer_queue_size_from_text("make two photos") != 2 or _infer_queue_size_from_text("hello") != 1:
+            return {"ok": False, "evidence": "Batch-size text inference failed"}
+    return {"ok": True, "evidence": f"RunPod cap isolated; fresh Modal 1-img={order1[:3]}, 5-img={order5[:3]}, text batch parser OK"}
 
 
 checks = [

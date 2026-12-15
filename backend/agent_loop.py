@@ -38,6 +38,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -962,18 +963,58 @@ def _early_task_in_flight() -> bool:
     return t is not None and not t.done()
 
 
-def set_launch_prefs(user_gpu_id: str, use_baked_image: bool, strict_gpu: bool) -> None:
+_NUMBER_WORDS: dict[str, int] = {
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+    "seven": 7, "eight": 8, "nine": 9, "ten": 10, "twelve": 12,
+    "fifteen": 15, "twenty": 20, "couple": 2, "few": 3, "several": 4,
+}
+
+
+def _infer_queue_size_from_text(text: str) -> int:
+    """Best-effort batch-size estimate from a user's chat prompt (e.g. 'Create 5 images' -> 5).
+
+    Used only to score GPUs for the right batch size during an early pod launch
+    before the plan's jobs have been added to the queue. Always returns >= 1.
+    """
+    msg = str(text or "").strip().lower()
+    if not msg:
+        return 1
+    noun = r"(?:images?|pics?|pictures?|photos?|renders?|shots?|generations?|videos?|clips?|variations?|versions?|portraits?|scenes?|poses?)"
+    m = re.search(rf"\b(\d{{1,2}})\s+(?:[a-z0-9-]+\s+){{0,3}}{noun}\b", msg)
+    if m:
+        return max(1, min(50, int(m.group(1))))
+    m = re.search(r"\bbatch\s+(?:of\s+)?(\d{1,2})\b", msg)
+    if m:
+        return max(1, min(50, int(m.group(1))))
+    word_pat = "|".join(_NUMBER_WORDS.keys())
+    m = re.search(rf"\b({word_pat})\s+(?:[a-z0-9-]+\s+){{0,3}}{noun}\b", msg)
+    if m:
+        return max(1, min(50, _NUMBER_WORDS.get(m.group(1), 1)))
+    return 1
+
+
+def set_expected_queue_size(queue_size: int) -> None:
+    """Update the expected batch size for the current chat turn / plan."""
+    global _server_expected_queue_size
+    _server_expected_queue_size = max(1, int(queue_size or 1))
+    if _server_expected_queue_size > 1:
+        logger.info("[AgentLoop] Expected batch size set to %d job(s) for GPU ranking.", _server_expected_queue_size)
+
+
+def set_launch_prefs(user_gpu_id: str, use_baked_image: bool, strict_gpu: bool, expected_queue_size: int = 1) -> None:
     """Store the user's GPU dropdown / pre-built-image / strict-GPU choices.
 
     Normally these arrive with an agent run; an early pod start happens BEFORE any
     run, so the chat request carries them too. The AI can never change them."""
-    global _server_user_gpu_id, _server_use_baked_image, _server_strict_gpu
+    global _server_user_gpu_id, _server_use_baked_image, _server_strict_gpu, _server_expected_queue_size
     _server_user_gpu_id = str(user_gpu_id or "").strip()
     _server_use_baked_image = bool(use_baked_image)
     _server_strict_gpu = bool(strict_gpu)
+    _server_expected_queue_size = max(1, int(expected_queue_size or 1))
     logger.info(
-        "[AgentLoop] Launch preferences received with the chat turn: GPU=%s, pre-built image %s, strict GPU %s.",
-        _server_user_gpu_id or "(auto — app picks)", "ON" if _server_use_baked_image else "OFF", "ON" if _server_strict_gpu else "OFF",
+        "[AgentLoop] Launch preferences received with the chat turn: GPU=%s, pre-built image %s, strict GPU %s, expected batch %d job(s).",
+        _server_user_gpu_id or "(auto — app picks)", "ON" if _server_use_baked_image else "OFF",
+        "ON" if _server_strict_gpu else "OFF", _server_expected_queue_size,
     )
 
 
@@ -1427,6 +1468,8 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                     return "COMMUNITY"
                 return "SECURE" if sp else str(cls[0])
 
+            _pending_q = sum(1 for _j in generation_queue.list_jobs() if _j.get("status") in ("pending", "preparing", "generating"))
+            _al_qsize = max(1, len(per_job_sets or []), _pending_q, int(_server_expected_queue_size or 1))
             try:
                 from backend.gpu_stats import (
                     rank_key as _rank_key, pair_score as _pair_score,
@@ -1434,7 +1477,6 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                     corrected_score as _corr_score,
                 )
                 _al_media = "video" if any((_f or 0) > 0 for _f in (per_job_frames or [])) else "image"
-                _al_qsize = max(1, len(per_job_sets or []))
                 eligible = sorted(
                     eligible,
                     key=lambda g: _rank_key(g.get("id", ""), _type_cloud(g), _type_price(g), media=_al_media, queue_size=_al_qsize),
@@ -1523,6 +1565,12 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         if _control_wanted:
             from backend.control_net import augment_launch_for_control
             models, _launch_custom_nodes = augment_launch_for_control(models, _launch_custom_nodes)
+        _launch_qsize = max(
+            1,
+            len(per_job_sets or []),
+            sum(1 for _j in generation_queue.list_jobs() if _j.get("status") in ("pending", "preparing", "generating")),
+            int(_server_expected_queue_size or 1),
+        )
         state = await runpod_manager.create_pod(
             gpu_id=chosen["id"],
             gpu_label=chosen.get("label") or chosen["id"],
@@ -1541,6 +1589,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             per_job_sets=per_job_sets,
             per_job_resolutions=per_job_resolutions,
             per_job_frames=per_job_frames,
+            expected_queue_size=_launch_qsize,
         )
         # AI-STARTED FLAG (generation queue, 2026-09-21): remember that the AI
         # launched this pod so the queue worker can auto-terminate it when the
@@ -2644,6 +2693,7 @@ _server_control_reference: str = ""
 # 2026-11-26: launch_pod came before the training step's face_reference and the job
 # 409'd with "ComfyUI is missing 1 custom node(s): ReActorFaceSwap").
 _server_plan_needs_face: bool = False
+_server_expected_queue_size: int = 1
 
 
 def reset_agent_context() -> None:
@@ -2656,7 +2706,7 @@ def reset_agent_context() -> None:
     the next generation skipped add_model, then build_workflow failed with
     "No models are queued").
     """
-    global _server_form_state, _server_batch_settings, _server_workflow_id, _server_selected_recipe, _server_face_identities, _server_plan_needs_face
+    global _server_form_state, _server_batch_settings, _server_workflow_id, _server_selected_recipe, _server_face_identities, _server_plan_needs_face, _server_expected_queue_size
     _server_form_state = {}
     _server_batch_settings = {}
     _server_workflow_id = ""
@@ -2665,6 +2715,7 @@ def reset_agent_context() -> None:
     # the WRONG real person into the next image, so it is always cleared here.
     _server_face_identities = []
     _server_plan_needs_face = False
+    _server_expected_queue_size = 1
     logger.info("[AgentLoop] Agent context reset (form state, workflow, recipe, face identities cleared).")
 
 
@@ -3051,7 +3102,7 @@ async def start_agent_run(
     that pick — a sold-out pick fails honestly instead of silently deploying
     another GPU. The AI has NO control over it.
     """
-    global _server_user_gpu_id, _server_use_baked_image, _server_strict_gpu, _server_face_reference, _server_face_identities, _server_control_reference, _server_plan_needs_face
+    global _server_user_gpu_id, _server_use_baked_image, _server_strict_gpu, _server_face_reference, _server_face_identities, _server_control_reference, _server_plan_needs_face, _server_expected_queue_size
     _server_user_gpu_id = str(user_gpu_id or "").strip()
     _server_use_baked_image = bool(use_baked_image)
     _server_strict_gpu = bool(strict_gpu)
@@ -3062,15 +3113,30 @@ async def start_agent_run(
     # step names a face reference/identities, the launch must prepare face swap even
     # when that step runs AFTER launch_pod.
     _server_plan_needs_face = False
+    _plan_gen_count = 0
     for _s in (plan or []):
         _act = _s.get("action") if isinstance(_s, dict) else None
         if not isinstance(_act, dict):
             continue
+        _atype = str(_act.get("type") or "").strip().lower()
+        if _atype in ("generate", "enqueue_generation"):
+            try:
+                _cnt = int(_act.get("count") or _act.get("batch_size") or 1)
+            except (TypeError, ValueError):
+                _cnt = 1
+            _plan_gen_count += max(1, _cnt)
+        elif _atype == "generate_training_set":
+            try:
+                _cnt = int(_act.get("count") or 10)
+            except (TypeError, ValueError):
+                _cnt = 10
+            _plan_gen_count += max(1, _cnt)
         _p = _act.get("params") if isinstance(_act.get("params"), dict) else {}
         if (_act.get("face_reference") or _act.get("face_identities")
                 or _p.get("face_reference") or _p.get("face_identities")):
             _server_plan_needs_face = True
-            break
+    if _plan_gen_count > 0:
+        _server_expected_queue_size = _plan_gen_count
     run_id = f"ag_{uuid.uuid4().hex[:12]}"
     session = AgentSession(
         run_id=run_id,

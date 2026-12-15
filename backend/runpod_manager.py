@@ -2005,6 +2005,7 @@ class RunPodManager:
         per_job_frames: list[int | None] | None = None,
         min_vram_gb: float = 0.0,
         bootstrap_override: Optional[str] = None,
+        expected_queue_size: int = 0,
     ) -> PodState:
         """Deploy a fresh on-demand pod. Refuses if a pod is already active.
 
@@ -2219,7 +2220,12 @@ class RunPodManager:
                 except Exception as _vf_exc:
                     logger.debug("[PodManager] Could not compute provider VRAM floor (%s).", _vf_exc)
             _prov_media = "video" if any((_f or 0) > 0 for _f in (per_job_frames or [])) else "image"
-            _prov_qsize = max(1, len(per_job_sets or []))
+            try:
+                from backend.generation_queue import generation_queue as _gq
+                _pending_q = sum(1 for _j in _gq.list_jobs() if _j.get("status") in ("pending", "preparing", "generating"))
+            except Exception:
+                _pending_q = 0
+            _prov_qsize = max(1, len(per_job_sets or []), _pending_q, int(expected_queue_size or 0))
             return await self._create_on_provider(
                 _provider_key, bootstrap, models, custom_nodes, container_disk_gb,
                 _eff_min_vram, on_boot, on_live_download,
@@ -2373,7 +2379,12 @@ class RunPodManager:
                     corrected_score as _corr_score,
                 )
                 _rp_media = "video" if any((_f or 0) > 0 for _f in (per_job_frames or [])) else "image"
-                _rp_qsize = max(1, len(per_job_sets or []))
+                try:
+                    from backend.generation_queue import generation_queue as _gq_rp
+                    _rp_pending_q = sum(1 for _j in _gq_rp.list_jobs() if _j.get("status") in ("pending", "preparing", "generating"))
+                except Exception:
+                    _rp_pending_q = 0
+                _rp_qsize = max(1, len(per_job_sets or []), _rp_pending_q, int(expected_queue_size or 0))
                 rest_options = sorted(
                     rest_options,
                     key=lambda p: _rank_key(p[0].get("id", ""), p[1], _pair_price(*p), media=_rp_media, queue_size=_rp_qsize),

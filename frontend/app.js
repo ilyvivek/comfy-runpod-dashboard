@@ -9091,9 +9091,9 @@ function wireRecipeImport() {
 // and NEVER attempts blacklisted pairs.
 
 // GPU PERFORMANCE ORDER (unified across all providers):
-// Rank by server-computed corrected_score = reliability - 3.0 * expected_cost_usd(N=1),
+// Rank by server-computed corrected_score = reliability (+ 0.25 if untried) - 6.0 * expected_cost_usd,
 // tie-breaking by faster expected run seconds, then lower $/hr.
-const GPU_DOLLAR_WEIGHT = 3.0;
+const GPU_DOLLAR_WEIGHT = 6.0;
 const GPU_CLOUD_LABELS = {
     COMMUNITY: "Community",
     SECURE: "Secure",
@@ -9401,7 +9401,7 @@ async function refreshGpuStats() {
             : (p.score != null ? Number(p.score) - GPU_DOLLAR_WEIGHT * (price / 3600) * (Number(p.avg_boot_s || 120) + Number(p.avg_first_image_s || 60)) : null);
         const correctedTxt = corrVal != null ? `${(corrVal * 100).toFixed(1)} corrected` : "no data";
         nums.innerHTML =
-            `<span class="ok corrected" title="Unified ranking score: reliability minus 3.0x expected dollar cost per run (accounts for boot + 1st image + extra images).">${correctedTxt}</span>` +
+            `<span class="ok corrected" title="Unified ranking score: reliability (+25 pt exploration boost if untried) minus 6.0x expected dollar cost per run (accounts for boot + 1st image + extra images).">${correctedTxt}</span>` +
             `<span class="ok">${scoreTxt}</span>` +
             (estCostTxt ? `<span>${estCostTxt}</span>` : "") +
             `<span>${p.launches} launch(es)</span>` +
