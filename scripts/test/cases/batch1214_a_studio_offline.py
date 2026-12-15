@@ -79,7 +79,11 @@ async def _check_flash_guard_hook(harness: dict) -> dict:
     try:
         allow_low = _run_hook(hook, {"modelName": "gemini-4-hydrogen-low"})
         allow_med = _run_hook(hook, {"modelName": "gemini-4-hydrogen-medium"})
+        allow_son_low = _run_hook(hook, {"modelName": "claude-sonnet-5-5-low"})
+        allow_son_med = _run_hook(hook, {"modelName": "claude-sonnet-5-5-medium"})
         block_h_high = _run_hook(hook, {"modelName": "gemini-4-hydrogen-high"})
+        block_son_high = _run_hook(hook, {"modelName": "claude-sonnet-5-5-high"})
+        block_opus = _run_hook(hook, {"modelName": "claude-opus-5-5-low"})
         block_carbon = _run_hook(hook, {"modelName": "gemini-4-carbon-low"})
         block_neon = _run_hook(hook, {"modelName": "gemini-4-neon-high"})
         block_auto = _run_hook(hook, {"modelName": "auto"})
@@ -88,14 +92,16 @@ async def _check_flash_guard_hook(harness: dict) -> dict:
 
     if allow_low != {} or allow_med != {}:
         return {"ok": False, "evidence": f"Hydrogen Low/Medium unexpectedly blocked: low={allow_low}, med={allow_med}"}
-    for label, res in [("hydrogen-high", block_h_high), ("carbon", block_carbon), ("neon", block_neon), ("auto", block_auto)]:
+    if allow_son_low != {} or allow_son_med != {}:
+        return {"ok": False, "evidence": f"Sonnet Low/Medium unexpectedly blocked: low={allow_son_low}, med={allow_son_med}"}
+    for label, res in [("hydrogen-high", block_h_high), ("sonnet-high", block_son_high), ("opus", block_opus), ("carbon", block_carbon), ("neon", block_neon), ("auto", block_auto)]:
         if res.get("terminationBehavior") != "terminate":
             return {"ok": False, "evidence": f"{label} was not terminated: {res}"}
         steps = res.get("injectSteps") or []
         msg = (steps[0].get("errorMessage") or {}).get("userMessage", "") if steps else ""
         if "Hydrogen" not in msg:
             return {"ok": False, "evidence": f"{label} error message missing Hydrogen guidance: {msg!r}"}
-    return {"ok": True, "evidence": "flash_guard.js allowed Hydrogen Low/Medium and terminated Hydrogen High, Carbon, Neon, and auto"}
+    return {"ok": True, "evidence": "flash_guard.js allowed Hydrogen and Sonnet Low/Medium and terminated High effort, Opus, Carbon, Neon, and auto"}
 
 
 async def _check_studio_guard_hook(harness: dict) -> dict:
