@@ -236,6 +236,7 @@ read the matching skill file before acting:
 - **Test harness** (`/harness`, "run the harness") → `.agents/skills/harness/SKILL.md`
 - **Fresh chat hand-off** (`/newchat`, "New Chat", "new chat", "start a new chat") → `.agents/skills/newchat/SKILL.md` (always runs immediately!)
 - **Chat self-review** (`/retro`, "how did this chat go") → `.agents/skills/retro/SKILL.md`
+- **Switch coders** (`/switchcoders`, "Switch coders", "switch to Claude") → `.agents/skills/switchcoders/SKILL.md` (always runs immediately! Claude Code follows only its own rules; this chat's specific behaviours travel in the paragraph)
 - **Flash implementer hand-off** (internal, after plan approval) → `.agents/skills/implement/SKILL.md`
 
 ## 10. Experiment analysis

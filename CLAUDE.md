@@ -191,10 +191,15 @@ No token ledger, no cost report, no opening confirmation sentence.
   cases needed; runs at once, paid cases included).
 - `/newchat` — write the paste-ready paragraph for a fresh chat and stop work.
 - `/retro` — review how well this chat followed the speed and safety rules.
+- `/switchcoders` — stop work and write the paste-ready paragraph that hands the task to
+  Antigravity (it follows only its own rules; this chat's specific behaviours travel in
+  the paragraph).
 
 If the user uses the matching words without the slash ("check the mods file", "check my
 reports"), follow the same command file. **"New Chat"** typed without the slash (or "new
 chat", "start a new chat", or an unmistakable equivalent) always runs `/newchat` at once.
+**"Switch coders"** (or "switch to Antigravity", or an unmistakable equivalent) always runs
+`/switchcoders` at once.
 
 ## 10. Experiment analysis
 
