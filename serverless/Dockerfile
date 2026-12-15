@@ -49,7 +49,10 @@ RUN set -e; grep -v '^#' /tmp/models.txt | while read -r sub name url; do \
             -d "/ComfyUI/models/$sub" -o "$name" "$url"; \
         test -s "/ComfyUI/models/$sub/$name"; \
     done; \
-    ls -la /ComfyUI/models/*/ | head -50; rm -f /tmp/models.txt
+    ls -la /ComfyUI/models/diffusion_models /ComfyUI/models/text_encoders /ComfyUI/models/vae /ComfyUI/models/loras; \
+    rm -f /tmp/models.txt
+# (no "| head" here: under pipefail, head closing the pipe early makes ls die of
+#  SIGPIPE and fails the whole build with exit 141 - seen in build 30859e7b)
 
 # ---- App helpers ----
 COPY backend/pod_status_helper.py /opt/pod_status_helper.py
