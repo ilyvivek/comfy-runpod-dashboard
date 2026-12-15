@@ -340,7 +340,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("per-pod boot-stats dedupe (2026-12-13)", "skipping duplicate boot record", "string"),
         ("per-pod boot-failure dedupe (2026-12-13)", "skipping duplicate boot failure record", "string"),
         ("pod ca-certificates refresh (2026-12-13)", "ca-certificates", "string"),
-        ("boot stats scoped to runpod_pod only (2026-12-15)", "_is_runpod_pod", "name"),
+        ("boot stats scoped to runpod_pod only (2026-12-15)", "_is_runpod_pod", "varname"),
     ],
     "backend.image_builder": [
         ("GHCR image size query (2026-09-22)", "_ghcr_image_size_gb", "name"),
@@ -1631,8 +1631,8 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
 }
 
 
-def _collect(code) -> tuple[list[str], set[str]]:
-    """Return (all string constants, all co_names) recursively through the module.
+def _collect(code) -> tuple[list[str], set[str], set[str]]:
+    """Return (all string constants, all co_names, all co_varnames) recursively through the module.
 
     IMPORTANT (fix 2026-09-22): CPython compiles a LIST LITERAL of constants as a
     single TUPLE constant + BUILD_LIST, so the individual strings live inside a
@@ -1643,12 +1643,15 @@ def _collect(code) -> tuple[list[str], set[str]]:
     """
     strings: list[str] = []
     names: set[str] = set()
+    varnames: set[str] = set()
 
     def walk(co):
         if co is None:
             return
         if hasattr(co, "co_names"):
             names.update(co.co_names)
+        if hasattr(co, "co_varnames"):
+            varnames.update(co.co_varnames)
         if hasattr(co, "co_consts"):
             for c in co.co_consts:
                 if isinstance(c, str):
@@ -1663,7 +1666,7 @@ def _collect(code) -> tuple[list[str], set[str]]:
                     walk(c)
 
     walk(code)
-    return strings, names
+    return strings, names, varnames
 
 
 def main() -> int:
@@ -1684,10 +1687,12 @@ def main() -> int:
             failures += 1
             continue
         print(f"\nmodule: {module} (co_filename={code.co_filename})", flush=True)
-        strings, names = _collect(code)
+        strings, names, varnames = _collect(code)
         for label, marker, kind in checks:
             if kind == "name":
                 present = marker in names
+            elif kind == "varname":
+                present = marker in varnames
             elif kind == "absent":
                 # NEGATIVE CHECK (2026-09-24): the marker must NOT appear —
                 # used when a fix REMOVES code (e.g. the duplicate-generation
