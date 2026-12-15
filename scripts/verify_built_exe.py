@@ -1618,6 +1618,14 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # too — the log line below proves the fixed endpoint is bundled.
         ("gallery favorites delete-unstars (2026-11-30)", "Removed deleted image", "string"),
     ],
+    "backend.providers.vast_provider": [
+        # 2026-12-15: confirm vanished instance twice before giving up (9fe5696),
+        # keep shared R2 boot script across failed offers, skip unreachable hosts
+        # within the same deploy, and remove the port 8189 http.server fallback.
+        ("vast confirm vanished instance twice (2026-12-15)", "two lookups 5 s apart both empty", "string"),
+        ("vast skip unreachable host in same deploy (2026-12-15)", "host already unreachable in this deploy", "string"),
+        ("vast temporary 8189 http.server fallback removed (2026-12-15)", "python3 -m http.server 8189", "absent"),
+    ],
 }
 
 

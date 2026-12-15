@@ -299,8 +299,6 @@ class VastProvider(ComputeProvider):
         # /root/crd_onstart.log AND to PID 1's stdout (= Vast's container log, readable through
         # request_logs) so "onstart never ran" / "helper crashed" / "port unreachable" can be told apart.
         # Smoke run 1 proved onstart DOES run here (as root, boot script fetched, 47218 bytes).
-        # The python3 http.server on 8189 is a TEMPORARY fallback that starts only if the real
-        # pod_status_helper has not bound 8189 after ~20 s. REMOVE it once the cause is known.
         L = "tee -a /root/crd_onstart.log /proc/1/fd/1 >/dev/null 2>&1"
         return (
             "( echo \"[crd-onstart] ran at $(date -u) as $(id -un)\"; env | grep -i -E 'port|vast|path'; "
@@ -323,7 +321,6 @@ class VastProvider(ComputeProvider):
             "for t in 20 45 90 150; do sleep $((t-${p:-0})); p=$t; "
             "if python3 -c \"import socket;socket.create_connection((\\\"127.0.0.1\\\",8189),2)\" 2>/dev/null; then B=BOUND; else B=NOT-BOUND; fi; "
             f"{{ echo \"[crd-diag] t=${{t}}s 8189=$B\"; ss -ltn 2>&1 | grep -E \":(8188|8189) \"; pgrep -af pod_status | head -3; tail -n 12 /root/crd_boot.log; }} 2>&1 | {L}; "
-            "if [ $B = NOT-BOUND ] && [ $t = 20 ]; then nohup python3 -m http.server 8189 --directory /root >/dev/null 2>&1 & fi; "
             "done' >/dev/null 2>&1 &"
         )
 
@@ -382,14 +379,18 @@ class VastProvider(ComputeProvider):
             await self._delete_bootstrap(obj)
             raise RuntimeError("Vast onstart command is longer than Vast allows (4048 chars).")
         tried = 0
+        session_bad: set[str] = set()
         try:
             for offer in offers:
                 if tried >= MAX_OFFERS_TRIED:
                     break
+                oid = offer.get("ask_contract_id") or offer.get("id")
+                if session_bad and any(k in session_bad for k in _host_keys(offer)):
+                    logger.info("[Vast] skipping offer %s on host already unreachable in this deploy", oid)
+                    continue
                 tried += 1
                 gpu = str(offer.get("gpu_name") or "GPU")
                 vram_gb = int(round(float(offer.get("gpu_ram") or 0) / 1024.0))
-                oid = offer.get("ask_contract_id") or offer.get("id")
                 logger.info("[Vast] trying offer %s: %s %d GB, compute_cap %s, inet_down %s Mb/s, reliability %s, $%.3f/hr", oid, gpu, vram_gb, offer.get("compute_cap"), round(float(offer.get("inet_down") or 0)), offer.get("reliability"), float(offer.get("dph_total") or 0))
                 iid, reason = await self._create(int(oid), body)
                 if not iid:
@@ -403,14 +404,21 @@ class VastProvider(ComputeProvider):
                 except _OfferDead as dead:
                     logger.warning("[Vast] instance %s never became usable (expected running, found %s) - destroying and trying the next offer", iid, dead)
                     if "did not answer from outside" in str(dead) or "no usable port mapping" in str(dead):
-                        for _k in _host_keys(offer) or [f"ip:{getattr(dead, 'ip', '')}"]:
+                        keys = list(_host_keys(offer))
+                        if dead.ip and f"ip:{dead.ip}" not in keys:
+                            keys.append(f"ip:{dead.ip}")
+                        for _k in keys:
                             _bad_hosts_add(_k, str(dead))
+                            session_bad.add(_k)
                     self.last_logs[iid] = await self.fetch_logs(iid)
                     logger.warning("[Vast] container log tail of %s before destroy:\n%s", iid, self.last_logs[iid][-2500:])
-                    await self.terminate(iid, "offer never started")
+                    # Pop before terminate so the shared R2 boot object stays available for the next offer;
+                    # the outer cleanup deletes it if every offer fails.
                     self._boot_objects.pop(iid, None)
+                    await self.terminate(iid, "offer never started")
                     continue
                 except BaseException:
+                    self._boot_objects.pop(iid, None)
                     await self.terminate(iid, "deploy aborted")
                     raise
                 result.detail["boot_object"] = obj
@@ -466,7 +474,7 @@ class VastProvider(ComputeProvider):
                                 pass
                             await asyncio.sleep(4)
                     if not reached:
-                        raise _OfferDead(f"running, but the status helper at {reach_url} did not answer from outside within {HELPER_REACH_WAIT_S} s (host port forwarding broken?)")
+                        raise _OfferDead(f"running, but the status helper at {reach_url} did not answer from outside within {HELPER_REACH_WAIT_S} s (host port forwarding broken?)", ip=ip)
                     logger.info("[Vast] helper reachable from outside at %s", reach_url)
                     return DeployResult(
                         handle=iid,
@@ -479,7 +487,7 @@ class VastProvider(ComputeProvider):
                         detail={"label": label, "offer_id": offer.get("id"), "ports": ports, "public_ip": ip},
                     )
                 if time.time() - running_at > PORTMAP_WAIT_S:
-                    raise _OfferDead(f"running but no usable port mapping (ip={ip!r}, ports={ports})")
+                    raise _OfferDead(f"running but no usable port mapping (ip={ip!r}, ports={ports})", ip=ip)
             await asyncio.sleep(5)
         raise _OfferDead(f"{last or 'no status'} after {RUNNING_WAIT_S} s")
 
@@ -580,4 +588,6 @@ class VastProvider(ComputeProvider):
 
 
 class _OfferDead(Exception):
-    pass
+    def __init__(self, msg: str, ip: str = "") -> None:
+        super().__init__(msg)
+        self.ip = ip
