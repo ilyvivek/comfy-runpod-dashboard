@@ -36,7 +36,7 @@ retry_once_on_inconclusive = False
 LABEL = "batch1215_b"
 PROVIDER = os.getenv("CRD_PROVIDER", "runpod_pod").strip() or "runpod_pod"
 PROMPT = os.getenv("CRD_TEST_PROMPT", "Create image")
-TIMEOUT_MIN = float(os.getenv("CRD_TEST_TIMEOUT_MIN", "15"))
+TIMEOUT_MIN = float(os.getenv("CRD_TEST_TIMEOUT_MIN", "8"))   # fail fast: Modal/serverless/pod images land well inside this
 LABELS = {"runpod_pod": "RunPod Pod", "runpod_serverless": "RunPod Serverless", "modal": "Modal", "vast": "Vast.ai"}
 PLABEL = LABELS.get(PROVIDER, PROVIDER)
 
@@ -79,8 +79,14 @@ def _guarded(fn):
         dead = _s(harness).get("dead")
         if dead:
             return {"ok": False, "evidence": "skipped: an earlier check did not pass and the session was terminated. " + dead[:300]}
-        res = await fn(harness)
+        try:
+            res = await fn(harness)
+        except Exception as exc:  # noqa: BLE001 - fail fast: an error in one step stops every later step
+            import traceback
+            res = {"ok": False, "evidence": f"ERROR {type(exc).__name__}: {str(exc)[:300]} | {traceback.format_exc()[-600:]}"}
+            blog(LABEL, f"STEP ERROR - stopping the case: {res['evidence']}")
         if not res.get("ok"):
+            blog(LABEL, f"STEP FAILED - later steps will be skipped: {str(res.get('evidence'))[:400]}")
             _s(harness)["dead"] = str(res.get("evidence"))
             await _kill_now(harness)
         return res
@@ -94,6 +100,24 @@ async def setup(harness: dict) -> None:
     harness["default_model"] = aflow.read_default_model(harness)
     res = harness["http_post"]("/api/assistant/model", {"model": harness["default_model"]})
     blog(LABEL, f"setup: AI model set to {harness['default_model']} -> {str(res)[:80]}")
+    # "Use VS Code for Agent" ON hides the in-app chat box - the test types there, so switch it
+    # off for the run and put the user's value back in teardown.
+    am = harness["http_get"]("/api/settings/agent-mode") or {}
+    harness["b1215_agent_mode"] = bool(am.get("use_vscode_agent"))
+    if harness["b1215_agent_mode"]:
+        r2 = harness["http_post"]("/api/settings/agent-mode", {"use_vscode_agent": False}) or {}
+        blog(LABEL, f"setup: 'Use VS Code for Agent' was ON (hides the chat box) - turned OFF for this test -> {r2}; restored in teardown")
+    drv = harness["driver"]
+    end = time.time() + 15.0
+    vis = False
+    while time.time() < end and not vis:
+        vis = bool(await asyncio.wait_for(drv.page.evaluate(
+            "() => { const e = document.getElementById('assistant-input'); return !!(e && e.offsetParent && e.getBoundingClientRect().width > 0); }"), 10.0))
+        if not vis:
+            await asyncio.sleep(1.0)
+    if not vis:
+        raise RuntimeError("STUCK: the chat box (#assistant-input) is still not visible 15 s after setup - the test cannot type the prompt")
+    blog(LABEL, "setup: chat box visible")
     harness["b1215"] = {"log_idx": len(_lines(harness))}
 
 
@@ -101,6 +125,9 @@ async def teardown(harness: dict) -> None:
     try:
         await aflow.standard_teardown(harness, LABEL)
     finally:
+        if harness.get("b1215_agent_mode"):
+            r2 = harness["http_post"]("/api/settings/agent-mode", {"use_vscode_agent": True}) or {}
+            blog(LABEL, f"teardown: 'Use VS Code for Agent' restored to ON -> {r2}")
         # always restore the default so a later run is never silently on a paid alternative
         for _ in range(10):
             res = harness["http_post"]("/api/settings/compute-provider", {"provider": "runpod_pod"}) or {}
@@ -135,6 +162,10 @@ async def _check_start_on_provider(harness: dict) -> dict:
     _s(harness)["t_send"] = time.time()
     _s(harness)["log_idx"] = len(_lines(harness))
     model = await aflow.step_send_prompt(harness, PROMPT, LABEL, TIMEOUT_MIN)
+    if model == "?":
+        # fail fast: the AI never started replying within 30 s - nothing later can succeed
+        tail = [l.strip()[-160:] for l in _lines(harness)[_s(harness)["log_idx"]:] if "uvicorn.access" not in l and "Pod scan" not in l and "requested outputs" not in l][-12:]
+        return {"ok": False, "evidence": "STUCK: the AI did not start replying within 30 s of sending the prompt. App log since send: " + " | ".join(tail)}
     if PROVIDER == "runpod_pod":
         needle = "[PodManager] Option ladder (performance order, VRAM floor applied):"
     else:
@@ -159,22 +190,39 @@ async def _check_image(harness: dict) -> dict:
 async def _check_card_label(harness: dict) -> dict:
     drv = harness["driver"]
     js = """() => {
-        const el = document.querySelector('.gen-gpu-cloud');
-        if (!el) return {found: false};
-        return {found: true, hidden: !!el.hidden, text: (el.textContent || '').trim()};
+        // the page holds a hidden TEMPLATE copy of the card - look only at a visible tag
+        const all = Array.from(document.querySelectorAll('.gen-gpu-cloud'));
+        const el = all.find(e => !e.hidden && e.offsetParent && (e.textContent || '').trim());
+        if (!el) return {found: false, copies: all.length};
+        return {found: true, hidden: false, text: (el.textContent || '').trim()};
     }"""
     info: dict = {}
-    end = time.time() + 30.0
+    # runs WHILE the machine is live (right after the start check): the tag appears once the GPU is known
+    # a cold serverless worker can take 10+ min to come up: wait the case limit, but fail
+    # FAST if the session errors or goes offline meanwhile
+    end = _s(harness).get("t_send", time.time()) + TIMEOUT_MIN * 60.0
+    pod_live: dict = {}
+    seen_live = False
+    last_note = 0.0
     while time.time() < end:
         info = await asyncio.wait_for(drv.page.evaluate(js), 15.0)
-        if PROVIDER == "runpod_pod" or (info.get("found") and not info.get("hidden") and info.get("text") == PLABEL):
+        pod_live = harness["http_get"]("/api/pod/status") or {}
+        stt = str(pod_live.get("status") or "")
+        if PROVIDER == "runpod_pod" or (info.get("found") and info.get("text") == PLABEL):
             break
-        await asyncio.sleep(1.0)
+        if stt in ("starting", "running", "booting"):
+            seen_live = True
+        if stt == "error" or (seen_live and stt == "offline"):
+            return {"ok": False, "evidence": f"STUCK/FAILED: the session went {stt!r} before the card showed the provider: {str(pod_live.get('error') or '')[:300]}"}
+        if time.time() - last_note > 60:
+            last_note = time.time()
+            blog(LABEL, f"card check: waiting for the machine (status={stt!r}, provider={pod_live.get('provider')!r}, gpu={pod_live.get('gpu_label')!r})")
+        await asyncio.sleep(3.0)
     try:
         shot = await drv.screenshot(f"batch1215_card_{PROVIDER}")
     except Exception as exc:  # noqa: BLE001
         shot = f"(screenshot failed: {exc})"
-    pod = harness["http_get"]("/api/pod/status") or {}
+    pod = pod_live
     if PROVIDER == "runpod_pod":
         ok = pod.get("provider", "runpod_pod") == "runpod_pod"
         return {"ok": ok, "evidence": f"pod status provider={pod.get('provider')!r}; card tag={info}. screenshot to review: {shot}"}
@@ -207,7 +255,7 @@ async def _check_terminate(harness: dict) -> dict:
 checks = [
     {"name": f"select {PROVIDER}: saved, confirmed by GET, logged", "fn": _guarded(_check_select)},
     {"name": f"'Create image' starts the machine on {PROVIDER}", "fn": _guarded(_check_start_on_provider)},
+    {"name": "the Generation card shows the provider name while live (screenshot)", "fn": _guarded(_check_card_label)},
     {"name": "an output image is saved", "fn": _guarded(_check_image)},
-    {"name": "the Generation card shows the provider name (screenshot)", "fn": _guarded(_check_card_label)},
     {"name": "terminate: provider's success line in the log, session offline", "fn": _guarded(_check_terminate)},
 ]

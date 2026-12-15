@@ -652,6 +652,12 @@ class RunPodManager:
         # started on a NON-RunPod provider, so terminate / delete route to that
         # provider instead of the RunPod DELETE.
         self._provider_handles: dict[str, str] = {}
+        # In-flight provider start (2026-12-15, $0-idle fix): a provider deploy can
+        # take many minutes (a serverless worker pulling its image) before any handle
+        # exists. terminate_pod cancels this task and stops everything on that
+        # provider, so a Terminate during the start can never leave it billing.
+        self._provider_deploy_task: Optional[asyncio.Task] = None
+        self._provider_deploy_key: str = ""
 
     def status_base(self) -> str:
         """Base URL of the pod status helper for the CURRENT session: the
@@ -3362,8 +3368,21 @@ class RunPodManager:
         )
         logger.info("[PodManager] %s deploy request: min VRAM %.0f GB, disk %d GB, %d model(s), %d custom node(s), %d env var(s).",
                     label, req.min_vram_gb, disk_gb, len(req.models), len(req.custom_nodes), len(env_map))
+        # Show the chosen provider in the status from the moment the start begins.
+        self.state.provider = provider_key
+        self._provider_deploy_key = provider_key
+        self._provider_deploy_task = asyncio.ensure_future(prov.deploy(req))
         try:
-            res = await prov.deploy(req)
+            res = await self._provider_deploy_task
+        except asyncio.CancelledError:
+            self._provider_deploy_task = None
+            if not (self.state.terminate_requested or time.time() - float(getattr(self, "_last_terminate_ts", 0.0) or 0.0) < 60):
+                raise   # a real task cancel, not a Terminate: let it propagate
+            msg = f"{label} start was stopped by Terminate before the machine was ready. Nothing is left running."
+            logger.warning("[PodManager] %s", msg)
+            await _fail(msg, f"{label}: stopped")
+            self.state.status = "offline"
+            raise RuntimeError(msg)
         except ProviderUnavailable as exc:
             friendly = (
                 f"{label} had no capacity right now ({_redact(str(exc))[:200]}). This is normal at busy times — "
@@ -3384,6 +3403,9 @@ class RunPodManager:
             await _fail(f"{label} deploy failed: {exc}", f"{label}: deploy failed")
             raise
 
+        finally:
+            if self._provider_deploy_task is not None and self._provider_deploy_task.done():
+                self._provider_deploy_task = None
         handle = str(res.handle)
         self._all_pod_ids.add(handle)
         self._provider_handles[handle] = provider_key
@@ -4057,6 +4079,23 @@ class RunPodManager:
         self._last_terminate_ts = time.time()
 
         pod_ids = list(self._all_pod_ids)
+        _dtask = self._provider_deploy_task
+        if not pod_ids and _dtask is not None and not _dtask.done():
+            # $0-idle (2026-12-15): a provider start is still in flight (no handle yet).
+            # Cancel it and stop everything this app started on that provider.
+            _pk = self._provider_deploy_key
+            logger.warning("[PodManager] Terminate requested (%s) while a %s start is still in flight — cancelling the start and stopping everything on %s.", reason, _pk, _pk)
+            _dtask.cancel()
+            try:
+                from backend.providers import registry as _reg
+                _prov = _reg.get_provider(_pk)
+                if _prov is not None:
+                    _n = await asyncio.wait_for(_prov.terminate_all(f"terminate during start ({reason})"), timeout=60.0)
+                    logger.info("[PodManager] %s: stopped %s item(s) after cancelling the in-flight start. Billing stopped.", _pk, _n)
+            except Exception as exc:
+                logger.error("[PodManager] %s: stopping the in-flight start FAILED (%s) — check the provider's console for running items.", _pk, exc)
+            self.state.status = "offline"
+            return self.state
         if not pod_ids:
             logger.info("[PodManager] Terminate requested (%s) but no pod exists — nothing to do, cost is $0.00.", reason)
             self.state.status = "offline"

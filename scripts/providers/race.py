@@ -84,6 +84,15 @@ def ts() -> str:
 # =============================================================================
 # LANE (runs in its own subprocess)
 # =============================================================================
+# ---- fail-fast limits for THIS TEST TOOL only (never the app's own thresholds) ----
+IMAGE_JOB_CAP_S = 240        # one image normally takes 25-95 s; over 4 min = stuck
+VIDEO_JOB_CAP_S = 900        # one video job
+UNREACHABLE_FAIL_S = 60      # the machine stops answering for this long in a row = gone
+MACHINE_CHECK_EVERY_S = 30   # how often a long wait asks the provider "is the machine still there?"
+SILENT_LANE_KILL_S = 300     # the parent kills a lane whose log and state stay unchanged this long
+HEARTBEAT_EVERY_S = 60       # a waiting lane writes a line at least this often (feeds the watchdog)
+
+
 class BudgetStop(Exception):
     pass
 
@@ -151,10 +160,20 @@ class Lane:
             raise LaneFailure(f"lane wall-clock cap of {self.args.lane_max_min} min reached")
 
     async def wait_until(self, name: str, probe, timeout_s: float, interval: float = 6.0) -> bool:
-        end = time.time() + timeout_s
+        t_start = time.time()
+        end = t_start + timeout_s
         last = None
+        last_beat = t_start
+        last_check = t_start
         while time.time() < end:
             self.check_stop()
+            now = time.time()
+            if now - last_check >= MACHINE_CHECK_EVERY_S:
+                last_check = now
+                await self.fail_if_machine_gone(f"waiting for {name}")
+            if now - last_beat >= HEARTBEAT_EVERY_S:
+                last_beat = now
+                self.log(f"still waiting for {name}: {int(now - t_start)} s so far (limit {int(timeout_s)} s)")
             try:
                 ok = await probe()
             except Exception as exc:
@@ -166,6 +185,31 @@ class Lane:
                 return True
             await asyncio.sleep(interval)
         return False
+
+    async def fail_if_machine_gone(self, during: str) -> None:
+        """Ask the provider whether the machine still exists; raise LaneFailure at once if not."""
+        handle = str(self.state.get("handle") or "")
+        if not handle:
+            return
+        st = ""
+        try:
+            if self.key == "runpod_pod":
+                from backend.runpod_manager import REST_URL
+                from backend import config
+                async with httpx.AsyncClient(timeout=20.0) as c:
+                    r = await c.get(f"{REST_URL}/pods/{handle}", headers={"Authorization": f"Bearer {config.RUNPOD_API_KEY}"})
+                if r.status_code == 404:
+                    st = "gone"
+                elif r.status_code == 200:
+                    raw = str((r.json() or {}).get("desiredStatus") or (r.json() or {}).get("status") or "")
+                    st = "gone" if raw in ("EXITED", "TERMINATED") else raw.lower()
+            elif self.prov is not None:
+                st = str(await asyncio.wait_for(self.prov.status(handle), timeout=20))
+        except Exception as exc:
+            self.log(f"machine check during {during}: could not ask the provider ({type(exc).__name__}: {str(exc)[:120]}) - not treated as gone")
+            return
+        if st in ("gone", "error"):
+            raise LaneFailure(f"the machine {handle} is {st!r} (provider status) during {during} - failing fast")
 
     # ---- http helpers ---------------------------------------------------------
     async def http_get(self, url: str, timeout: float = 12.0) -> httpx.Response:
@@ -336,8 +380,11 @@ class Lane:
             self.check_stop()
             attempt += 1
             try:
-                res = await self.prov.deploy(req)
+                left_s = max(60.0, end - time.time())
+                res = await asyncio.wait_for(self.prov.deploy(req), timeout=left_s)
                 break
+            except asyncio.TimeoutError:
+                self.record_capacity(f"attempt {attempt}: deploy call still running after {int(left_s)} s - cancelled (fail fast)")
             except ProviderUnavailable as exc:
                 self.record_capacity(f"attempt {attempt}: {exc}")
             except Exception as exc:
@@ -360,14 +407,25 @@ class Lane:
         self.boot_via_live = (self.key == "runpod_serverless" or (res.detail or {}).get("runs_bootstrap") is False)
 
     # ---- generation -----------------------------------------------------------------
-    async def fetch_outputs(self, pid: str, dest_prefix: Path) -> tuple[list[Path], str]:
-        """Poll /history until done. Returns (saved files, error text)."""
-        end = time.time() + 1800
+    async def fetch_outputs(self, pid: str, dest_prefix: Path, cap_s: float = IMAGE_JOB_CAP_S) -> tuple[list[Path], str]:
+        """Poll /history until done. Returns (saved files, error text).
+        Fails fast: over cap_s = stuck job; no answer for UNREACHABLE_FAIL_S in a row = machine gone (LaneFailure)."""
+        t_start = time.time()
+        end = t_start + cap_s
         err = ""
+        bad_since = None
+        last_check = t_start
         while time.time() < end:
             self.check_stop()
+            now = time.time()
+            if now - last_check >= MACHINE_CHECK_EVERY_S:
+                last_check = now
+                await self.fail_if_machine_gone(f"job {pid}")
             try:
-                r = await self.http_get(f"{self.comfy_url}/history/{pid}", timeout=20.0)
+                r = await self.http_get(f"{self.comfy_url}/history/{pid}", timeout=15.0)
+                if r.status_code != 200:
+                    raise RuntimeError(f"/history HTTP {r.status_code}")
+                bad_since = None
                 if r.status_code == 200:
                     h = (r.json() or {}).get(pid) or {}
                     st = h.get("status") or {}
@@ -394,20 +452,25 @@ class Lane:
                             p.write_bytes(vr.content)
                             saved.append(p)
                         return saved, ""
-            except BudgetStop:
+            except (BudgetStop, LaneFailure):
                 raise
             except Exception as exc:
                 err = f"{type(exc).__name__}: {str(exc)[:200]}"
+                if bad_since is None:
+                    bad_since = time.time()
+                    self.log(f"job {pid}: ComfyUI did not answer ({err}) - failing if this lasts {UNREACHABLE_FAIL_S} s")
+                elif time.time() - bad_since >= UNREACHABLE_FAIL_S:
+                    raise LaneFailure(f"ComfyUI unreachable for {int(time.time() - bad_since)} s in a row during job {pid} (last error: {err}) - failing fast")
             await asyncio.sleep(2.0)
-        return [], f"timed out waiting for the result ({err})"
+        return [], f"STUCK: no result after {int(cap_s)} s (test cap) - last error: {err or 'none, job still queued/running'}"
 
-    async def run_job(self, workflow: dict, dest_prefix: Path) -> tuple[bool, float, str, list[Path]]:
+    async def run_job(self, workflow: dict, dest_prefix: Path, cap_s: float = IMAGE_JOB_CAP_S) -> tuple[bool, float, str, list[Path]]:
         from backend.comfy_client import ComfyClient
         t = time.time()
         cc = ComfyClient(self.comfy_url, headers=dict(self.headers))   # explicit dict: never the app singleton's
         try:
             pid = await cc.submit_workflow(workflow)
-            files, err = await self.fetch_outputs(pid, dest_prefix)
+            files, err = await self.fetch_outputs(pid, dest_prefix, cap_s)
             ok = bool(files) and not err
             return ok, round(time.time() - t, 1), err, files
         except (BudgetStop, LaneFailure):
@@ -461,7 +524,7 @@ class Lane:
             wf = build_workflow_from_models(
                 models=vmodels, prompt=VIDEO_PROMPT, negative_prompt="", steps=DEFAULT_IMAGE_SETTINGS["steps"],
                 cfg=DEFAULT_IMAGE_SETTINGS["cfg"], width=VIDEO_W, height=VIDEO_H, seed=1, frames=VIDEO_FRAMES)
-            ok, secs, err, files = await self.run_job(wf, self.out_dir / "video_1")
+            ok, secs, err, files = await self.run_job(wf, self.out_dir / "video_1", VIDEO_JOB_CAP_S)
             vid.update({"ok": ok, "seconds": secs, "error": err, "file": str(files[0]) if files else ""})
             self.log(f"video: {'OK' if ok else 'FAILED'} in {secs} s {err}")
         except (BudgetStop, LaneFailure):
@@ -654,6 +717,13 @@ class Parent:
                 self.log(f"{k}: NOT configured ({why}) - left out of the race")
         return out
 
+    @staticmethod
+    def mtime(p: Path) -> float:
+        try:
+            return p.stat().st_mtime
+        except OSError:
+            return 0.0
+
     def read_state(self, key: str) -> dict:
         try:
             return json.loads((self.run_dir / f"{key}.state.json").read_text(encoding="utf-8"))
@@ -709,6 +779,9 @@ class Parent:
             procs[k] = await asyncio.create_subprocess_exec(*cmd, cwd=str(ROOT), env=env, stdout=logs[k], stderr=asyncio.subprocess.STDOUT)
             self.log(f"lane {k} started (pid {procs[k].pid}); its log: lane-{k}.log")
         last_phase: dict[str, str] = {}
+        last_progress: dict[str, float] = {k: time.time() for k in keys}
+        last_sig: dict[str, tuple] = {}
+        killed: set = set()
         hard_end = time.time() + (self.args.lane_max_min + 15) * 60
         try:
             while any(p.returncode is None for p in procs.values()):
@@ -724,6 +797,19 @@ class Parent:
                     if last_phase.get(k) != ph:
                         last_phase[k] = ph
                         self.log(f"{k}: {ph}; gpu={st.get('gpu') or '-'}; images done {len([i for i in st.get('images', []) if i.get('ok')])}/{self.args.images}")
+                    sig = tuple(self.mtime(self.run_dir / n) for n in (f"{k}.state.json", f"lane-{k}.log"))
+                    if last_sig.get(k) != sig:
+                        last_sig[k] = sig
+                        last_progress[k] = now
+                    elif k not in killed and procs[k].returncode is None and now - last_progress[k] > SILENT_LANE_KILL_S:
+                        killed.add(k)
+                        self.log(f"SILENT LANE: {k} wrote nothing for {int(now - last_progress[k])} s (phase {ph}) - killing it and terminating its machine NOW")
+                        try:
+                            procs[k].kill()
+                        except Exception:
+                            pass
+                        if st.get("handle"):
+                            await self.emergency_terminate(k, st)
                     s, b = self.spend(st, now)
                     total += s
                     burn += b
