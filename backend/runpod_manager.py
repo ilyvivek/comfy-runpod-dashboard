@@ -2201,11 +2201,28 @@ class RunPodManager:
         # WHERE-TO-GENERATE (2026-12-15): a non-RunPod provider skips the RunPod
         # template + deploy ladder/race entirely and deploys through its own module.
         if _provider_key != "runpod_pod":
+            _eff_min_vram = float(min_vram_gb or 0.0)
+            if _eff_min_vram <= 0 and (models or per_job_sets):
+                try:
+                    await self._resolve_floor_sizes([models] + [s for s in (per_job_sets or []) if s])
+                except Exception:
+                    pass
+                try:
+                    from backend.agent_loop import _min_vram_for_job_sets, _min_vram_for_models
+                    _eff_min_vram = (
+                        _min_vram_for_job_sets(per_job_sets, resolutions=per_job_resolutions, frames_list=per_job_frames)
+                        if per_job_sets
+                        else _min_vram_for_models(models)
+                    )
+                    if _eff_min_vram > 0:
+                        logger.info("[PodManager] Provider VRAM floor computed: %.0f GB required.", _eff_min_vram)
+                except Exception as _vf_exc:
+                    logger.debug("[PodManager] Could not compute provider VRAM floor (%s).", _vf_exc)
             _prov_media = "video" if any((_f or 0) > 0 for _f in (per_job_frames or [])) else "image"
             _prov_qsize = max(1, len(per_job_sets or []))
             return await self._create_on_provider(
                 _provider_key, bootstrap, models, custom_nodes, container_disk_gb,
-                min_vram_gb, on_boot, on_live_download,
+                _eff_min_vram, on_boot, on_live_download,
                 preferred_gpu_id=str(gpu_id or ""),
                 media=_prov_media,
                 queue_size=_prov_qsize,
