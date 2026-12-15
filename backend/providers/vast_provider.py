@@ -432,7 +432,12 @@ class VastProvider(ComputeProvider):
         while time.time() < deadline:
             inst = await self._get_instance(iid)
             if inst is None:
-                raise _OfferDead("instance vanished")
+                # one empty answer can be an API hiccup: confirm 5 s later before giving up
+                await asyncio.sleep(5)
+                inst = await self._get_instance(iid)
+                if inst is None:
+                    raise _OfferDead("instance vanished (two lookups 5 s apart both empty)")
+                logger.info("[Vast] instance %s: one empty lookup, found again 5 s later - continuing", iid)
             st = str(inst.get("actual_status") or "").lower()
             if st != last:
                 logger.info("[Vast] instance %s status: %s (intended %s, msg %s)", iid, st or "none", inst.get("intended_status"), _redact(str(inst.get("status_msg") or ""))[:160])
