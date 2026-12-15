@@ -3695,7 +3695,11 @@ def _scan_json_object(text: str, start: int) -> tuple[str, int] | None:
     String literals are respected so braces/quotes INSIDE prompt values never
     end the scan early; escaped quotes (\\\") are skipped correctly too.
     """
-    depth = 0
+    # Stack-aware (2026-12-15, seen live 12:32): a stray '}' typed where a ']'
+    # belonged used to count as a normal closer and ended the scan early,
+    # losing steps 3-6 of a plan. A closer that does not match the opener on
+    # top of the stack is SKIPPED (with a warning) instead of popping.
+    stack: list[str] = []
     in_string = False
     escape = False
     for i in range(start, len(text)):
@@ -3711,11 +3715,20 @@ def _scan_json_object(text: str, start: int) -> tuple[str, int] | None:
         if ch == '"':
             in_string = True
         elif ch in "{[":
-            depth += 1
+            stack.append(ch)
         elif ch in "}]":
-            depth -= 1
-            if depth == 0:
-                return text[start:i + 1], i + 1
+            if not stack:
+                continue
+            top = stack[-1]
+            if (top == "{") == (ch == "}"):
+                stack.pop()
+                if not stack:
+                    return text[start:i + 1], i + 1
+            else:
+                logger.warning(
+                    "[Assistant] JSON scan: skipped a stray '%s' at char %d (expected a closer for '%s', i.e. '%s') - the model typed an extra closing mark; keeping the rest of the block.",
+                    ch, i, top, "}" if top == "{" else "]",
+                )
     return None
 
 
@@ -4465,6 +4478,7 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
     invalid_plan = False
     error_text = ""
     raw_plan = ""
+    _plan_repaired = False
     for json_text, _span_s, _span_e in plan_blocks:
         raw_plan = json_text
         parsed_plan: Any = None
@@ -4480,7 +4494,12 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
             repaired = _repair_actions_json(json_text)
             if isinstance(repaired, (dict, list)):
                 parsed_plan = repaired
-                logger.info("[Assistant] Plan JSON REPAIRED (original parser error: %s).", error_text)
+                _repaired_n = len(_plan_step_list(repaired) or []) if _plan_step_list(repaired) is not None else 0
+                logger.info(
+                    "[Assistant] Plan JSON REPAIRED (original parser error: %s) - %d step(s) recovered from this block.",
+                    error_text, _repaired_n,
+                )
+                _plan_repaired = True
                 error_text = ""
         if isinstance(parsed_plan, dict) and isinstance(parsed_plan.get("plan"), list):
             _steps = parsed_plan.get("plan") or []
@@ -4521,6 +4540,74 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
                 )
     if len(plan_blocks) > 1:
         logger.info("[Assistant] The reply contained %d app-plan block(s) — merged into one %d-step plan.", len(plan_blocks), len(plan))
+
+    # STEP-COUNT COMPLETENESS (2026-12-15, seen live 12:32): compare the step
+    # numbers the AI WROTE with the ones that survived parsing/repair, and
+    # recover steps left dangling right after a block that ended early.
+    _tail_spans: list[tuple[int, int]] = []
+    if plan_blocks:
+        _written_steps: set[int] = set()
+        for _jt, _bs, _be in plan_blocks:
+            _written_steps.update(int(n) for n in re.findall(r'\{\s*"step"\s*:\s*(\d+)', _jt))
+            if _be <= 0 or _be > len(reply):
+                continue
+            _ts = _be
+            while _ts < len(reply) and reply[_ts] in " \t\r\n":
+                _ts += 1
+            if _ts >= len(reply) or reply[_ts] not in ",{":
+                continue
+            _te = reply.find("```", _ts)
+            if _te < 0:
+                _te = len(reply)
+            _tail = reply[_ts:_te]
+            _tail_spans.append((_be, _te))
+            _tail_nums = [int(n) for n in re.findall(r'\{\s*"step"\s*:\s*(\d+)', _tail)]
+            _written_steps.update(_tail_nums)
+            _salv = _salvage_step_objects(_tail)
+            _have: set[int] = set()
+            for _st in plan:
+                try:
+                    _have.add(int((_st or {}).get("step")))
+                except (TypeError, ValueError, AttributeError):
+                    pass
+            _added_nums: list[int] = []
+            for _st in _salv:
+                try:
+                    _num = int(_st.get("step"))
+                except (TypeError, ValueError):
+                    _num = None
+                if _num is not None and _num in _have:
+                    continue
+                plan.append(_st)
+                if _num is not None:
+                    _have.add(_num)
+                    _added_nums.append(_num)
+            logger.warning(
+                "[Assistant] Plan text continued AFTER the plan block's end: recovered %d step(s) the AI wrote after it (numbers %s); the stray text was removed from the chat reply.",
+                len(_added_nums), _added_nums,
+            )
+        if _written_steps and not invalid_plan:
+            _present: set[int] = set()
+            for _st in plan:
+                try:
+                    _present.add(int((_st or {}).get("step")))
+                except (TypeError, ValueError, AttributeError):
+                    pass
+            _missing = sorted(_written_steps - _present)
+            if _missing:
+                logger.warning(
+                    "[Assistant] PLAN STEPS DROPPED: the AI wrote %d step(s) (numbers %s) but only %d survived the repair (missing %s).",
+                    len(_written_steps), sorted(_written_steps), len(_written_steps) - len(_missing), _missing,
+                )
+                invalid_plan = True
+                error_text = (
+                    "the app-plan JSON was malformed and step(s) "
+                    + ", ".join(str(n) for n in _missing)
+                    + " could not be recovered - resend the whole plan with valid JSON"
+                )
+                plan = []
+            elif _plan_repaired:
+                logger.info("[Assistant] Plan JSON repair kept all %d step(s).", len(_written_steps))
 
     if plan and not invalid_plan:
         # STEP-SHAPE VALIDATION (2026-09-22, seen live 14:58): name-only
@@ -4687,7 +4774,7 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
     # Strip ONLY the block spans; prose before/after every block survives
     # (the old regex deleted everything from the first fence to the end of
     # the reply — the user's "trailing text truncated" bug).
-    spans = sorted([(s, e) for (_t, s, e) in plan_blocks + action_blocks], key=lambda p: p[0])
+    spans = sorted([(s, e) for (_t, s, e) in plan_blocks + action_blocks] + _tail_spans, key=lambda p: p[0])
     parts: list[str] = []
     pos = 0
     for s, e in spans:
@@ -4724,7 +4811,7 @@ def _log_ai_behavior(reply: str, reasoning: str, actions: list[dict[str, Any]], 
     """
     logger.info("[Assistant] ===== AI BEHAVIOR (turn) =====")
     if reply:
-        logger.info("[Assistant] AI REPLY (%d chars):\n%s", len(reply), reply[:4000])
+        logger.info("[Assistant] AI REPLY (%d chars):\n%s", len(reply), reply)
     if actions:
         # FULL fidelity (user mandate 2026-09-25): one line per action, NEVER
         # truncated — the old single 4000-char slice cut off later actions in

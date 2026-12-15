@@ -23,6 +23,9 @@ Output blocks (fenced, identified by their fence label):
   value is a list of step objects; each step object carries a "step" number and an "action" object
   (which carries a "type"). The app labels each step automatically from its action, so a step
   needs no label of its own. The plan block MUST be the LAST thing in your reply (nothing after it).
+  Before sending the plan, check its brackets: every opening curly brace and square bracket has exactly one
+  matching closer in the right order, a step object ends right after its own action object closes (never an
+  extra closing brace after a step), and the plan's list and object close once, after the LAST step.
 - ONE reply MAY carry edit app-actions blocks AND an app-plan block: edits FIRST, then prose,
   then the plan LAST. Never put an edit INSIDE a plan step.
 

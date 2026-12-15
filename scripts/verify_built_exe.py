@@ -2015,6 +2015,8 @@ def main() -> int:
         ("dist/tier0_rules.md", "start_pod runs in the background: it answers at once"),
         ("backend/tier0_rules.md", "EARLY POD START (HARD RULE)"),
         ("dist/tier0_rules.md", "EARLY POD START (HARD RULE)"),
+        ("backend/tier0_rules.md", "Before sending the plan, check its brackets"),
+        ("dist/tier0_rules.md", "Before sending the plan, check its brackets"),
         ("backend/tier0_rules.md", "YOUR OWN RULES are the edit target `system_rules`"),
         ("dist/tier0_rules.md", "YOUR OWN RULES are the edit target `system_rules`"),
         ("backend/tier0_rules.md", "confirmatory round (the stress test) IN THE SAME REPLY, automatically"),
