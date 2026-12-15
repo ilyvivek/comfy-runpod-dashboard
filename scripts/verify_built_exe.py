@@ -496,7 +496,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # ModelScope — the error text names it.
         ("add_model modelscope host allowed (2026-09-27)", "modelscope.ai", "string"),
         # 2026-09-24 (user request): GPU blacklist in the launch path.
-        ("launch blacklist filter (2026-09-24)", "blacklisted on both clouds) from the launch candidates", "string"),
+        ("launch blacklist filter (2026-09-24)", "blacklisted on all clouds) from the launch candidates", "string"),
         # 2026-09-27 (user mandate): the auto-pick is ordered by the measured
         # GPU performance score (the favorites list was removed).
         ("launch performance-order auto-pick (2026-09-27)", "App auto-pick GPU performance order", "string"),
