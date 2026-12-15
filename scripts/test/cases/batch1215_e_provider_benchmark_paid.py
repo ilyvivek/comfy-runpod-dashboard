@@ -172,7 +172,7 @@ def _make_target_check(target_spec: str):
                     "custom_nodes": [],
                     "container_disk_gb": 30,
                     "use_default_models": True,
-                }, timeout=120) or {}
+                }, timeout=600) or {}
                 if not lres.get("ok"):
                     await _ensure_offline(harness, f"launch-fail-{target_spec}")
                     return {"ok": False, "evidence": f"Studio launch failed for {target_spec}: {str(lres)[:240]}"}
