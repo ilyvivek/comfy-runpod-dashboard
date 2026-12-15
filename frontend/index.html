@@ -115,6 +115,11 @@
                                         <span style="min-width:0">Boot-cache idle (min):</span>
                                         <input type="number" id="assistant-fastboot-timeout" min="5" max="1440" step="5" style="width:72px" />
                                     </label>
+                                    <div class="assistant-model-row" id="compute-provider-row">
+                                        <label class="assistant-model-label" for="compute-provider-select">Where to generate</label>
+                                        <select class="input" id="compute-provider-select" title="Which company runs the GPU machine. Cannot be changed while a machine is running."></select>
+                                    </div>
+                                    <div class="hint" id="compute-provider-info" style="margin:-2px 0 6px 0;"></div>
                                 </div>
                             </div>
                             <button class="btn btn-ghost btn-small" id="assistant-close" title="Close" hidden>✕</button>
@@ -1561,6 +1566,6 @@
         </div>
     </div>
 
-    <script src="/static/app.js?v=2026-11-01"></script>
+    <script src="/static/app.js?v=2026-12-15"></script>
 </body>
 </html>

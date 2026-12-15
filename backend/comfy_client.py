@@ -64,10 +64,23 @@ _OBJECT_INFO_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 class ComfyClient:
     """One client instance per generation session, bound to the pod's proxy URL."""
 
-    def __init__(self, base_url: str) -> None:
+    def __init__(self, base_url: str, headers: Optional[dict[str, str]] = None) -> None:
         self.base_url = base_url.rstrip("/")
         self.client_id = str(uuid.uuid4())
-        self._http = httpx.AsyncClient(timeout=60.0)
+        # WHERE-TO-GENERATE (2026-12-15): some providers (RunPod Serverless, Modal)
+        # need auth headers on every request. When the caller passes none and this
+        # client points at the CURRENT session's ComfyUI URL, use that session's
+        # headers — so every existing `ComfyClient(runpod_manager.state.proxy_base_url)`
+        # caller is covered. RunPod pods have no headers (nothing changes).
+        if headers is None:
+            try:
+                from backend.runpod_manager import runpod_manager as _rm  # lazy: avoid a cycle
+                if _rm.state.proxy_base_url and _rm.state.proxy_base_url.rstrip("/") == self.base_url:
+                    headers = _rm.state.auth_headers
+            except Exception:
+                headers = None
+        self._headers: dict[str, str] = dict(headers or {})
+        self._http = httpx.AsyncClient(timeout=60.0, headers=self._headers or None)
         # NODE CLASS NAMES (user request 2026-09-26): the last submitted graph,
         # kept so the progress stream can label each executing node with its
         # class_type (e.g. "KSampler") for the dashboard's node indicator.
@@ -377,7 +390,7 @@ class ComfyClient:
         except ImportError:
             return "diag unavailable (httpx not importable)"
         try:
-            async with httpx.AsyncClient(timeout=5.0) as hc:
+            async with httpx.AsyncClient(timeout=5.0, headers=self._headers or None) as hc:
                 resp = await hc.get(f"{self.base_url}/system_stats")
             if resp.status_code != 200:
                 return f"diag unavailable (/system_stats returned HTTP {resp.status_code})"
@@ -990,7 +1003,14 @@ class ComfyClient:
         ws = None
         for attempt in range(1, attempts + 1):
             try:
-                ws = await websockets.connect(ws_url, max_size=50 * 1024 * 1024)
+                if self._headers:
+                    # Provider needs auth headers on the websocket handshake too.
+                    ws = await websockets.connect(
+                        ws_url, max_size=50 * 1024 * 1024,
+                        additional_headers=self._headers, open_timeout=60,
+                    )
+                else:
+                    ws = await websockets.connect(ws_url, max_size=50 * 1024 * 1024)
                 break
             except Exception as exc:  # noqa: BLE001
                 last_exc = exc
@@ -1286,14 +1306,14 @@ class ComfyClient:
         unchanged across two polls AND it has not been touched for a few seconds,
         so a half-written mp4 is never grabbed. Returns how many were saved.
         """
-        from backend.runpod_manager import STATUS_PORT, runpod_manager
+        from backend.runpod_manager import runpod_manager
 
         if not self._submitted_at:
             return 0
         pod_id = getattr(getattr(runpod_manager, "state", None), "pod_id", "") or ""
         if not pod_id:
             return 0
-        base = f"https://{pod_id}-{STATUS_PORT}.proxy.runpod.net"
+        base = runpod_manager.status_base()
         try:
             resp = await self._http.get(f"{base}/outlist", params={"prefix": "ComfyRunPod_"}, timeout=15.0)
             if resp.status_code != 200:
@@ -1358,13 +1378,13 @@ class ComfyClient:
         reporter is a SEPARATE process, so it still answers after a ComfyUI
         crash and lists/serves those files.
         """
-        from backend.runpod_manager import STATUS_PORT, runpod_manager
+        from backend.runpod_manager import runpod_manager
 
         pod_id = getattr(getattr(runpod_manager, "state", None), "pod_id", "") or ""
         if not pod_id:
             logger.error("[ComfyClient] No pod is recorded, so nothing can be rescued (%s).", why)
             return []
-        base = f"https://{pod_id}-{STATUS_PORT}.proxy.runpod.net"
+        base = runpod_manager.status_base()
         try:
             resp = await self._http.get(f"{base}/outlist", params={"prefix": "ComfyRunPod_seg"}, timeout=20.0)
             if resp.status_code != 200:

@@ -331,6 +331,19 @@ class PodState:
     disk_used_gb: float = 0.0
     disk_free_gb: float = 0.0
     disk_alloc_gb: float = 0.0  # the pod's OWN allocated disk (set at launch)
+    # WHERE-TO-GENERATE (2026-12-15): which compute provider runs this session.
+    # "runpod_pod" = today's pods (every field above behaves exactly as before).
+    # For other providers pod_id holds the provider's handle, status_base_url is
+    # the status-helper URL and auth_headers are sent on every request to the
+    # ComfyUI + status URLs. auth_headers values are NEVER put in to_dict.
+    provider: str = "runpod_pod"
+    # BOOT VIA LIVE DOWNLOAD (2026-12-15): True for providers whose worker does NOT
+    # run the bootstrap (RunPod Serverless starts from a pre-built image). Models
+    # not baked into the image live-download after the worker is up, so the boot
+    # "0 checkpoints visible" abort must not fire for these sessions.
+    boot_via_live: bool = False
+    status_base_url: str = ""
+    auth_headers: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         now = time.time()
@@ -360,12 +373,24 @@ class PodState:
             "error": self.error,
             "comfy_url": self.proxy_base_url,
             "comfy_ready": self.comfy_ready,
+            "provider": self.provider,
+            "provider_label": _provider_label(self.provider),
+            "has_auth_headers": bool(self.auth_headers),
             # POD DISK GROUND TRUTH (2026-10-01): the generation card's disk line
             # reads these; 0.0 = not polled yet (the frontend hides the line).
             "disk_total_gb": round(self.disk_total_gb, 2),
             "disk_used_gb": round(self.disk_used_gb, 2),
             "disk_free_gb": round(self.disk_free_gb, 2),
         }
+
+
+def _provider_label(key: str) -> str:
+    """Plain-English provider name (registry import kept lazy; never raises)."""
+    try:
+        from backend.providers.registry import label_for
+        return label_for(key)
+    except Exception:
+        return {"runpod_pod": "RunPod Pod"}.get(key, key)
 
 
 def _merge_model_sets(primary: list[dict[str, Any]], extra: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -623,6 +648,21 @@ class RunPodManager:
         # wait_until_comfy_ready watchers from double-counting the 180 s boot
         # failure for the same pod in gpu_stats / gpu_cooldowns / dc_stats.
         self._boot_failure_recorded_pod_ids: set[str] = set()
+        # WHERE-TO-GENERATE (2026-12-15): handle -> provider key for sessions
+        # started on a NON-RunPod provider, so terminate / delete route to that
+        # provider instead of the RunPod DELETE.
+        self._provider_handles: dict[str, str] = {}
+
+    def status_base(self) -> str:
+        """Base URL of the pod status helper for the CURRENT session: the
+        provider-supplied URL, or the classic RunPod proxy URL for pods."""
+        if self.state.status_base_url:
+            return self.state.status_base_url.rstrip("/")
+        return f"https://{self.state.pod_id}-{STATUS_PORT}.proxy.runpod.net"
+
+    def auth_headers(self) -> dict:
+        """Headers every request to the ComfyUI / status URLs must carry (empty for RunPod pods)."""
+        return dict(self.state.auth_headers or {})
 
     # ------------------------------------------------------------------ GraphQL
 
@@ -915,6 +955,16 @@ class RunPodManager:
             except Exception as exc:
                 logger.error("[PodManager] terminate_all_pods: session pod %s failed: %s", self.state.pod_id, exc)
                 failed.append(self.state.pod_id)
+        # 1b) WHERE-TO-GENERATE (2026-12-15): $0-IDLE for the other providers. Runs
+        # BEFORE the RunPod listing so a RunPod API problem (or no RunPod key) can
+        # never skip it; each provider has its own try + timeout inside.
+        if not self._is_training_pod:
+            try:
+                from backend.providers.registry import terminate_all_configured
+                _prov_results = await terminate_all_configured(reason)
+                logger.warning("[PodManager] terminate_all_pods (%s): other-provider sweep result: %s", reason, _prov_results or "no configured non-RunPod provider")
+            except Exception as exc:
+                logger.error("[PodManager] terminate_all_pods: other-provider sweep FAILED: %s — check Modal / Vast / RunPod Serverless consoles.", exc)
         # 2) Every other pod on the account.
         try:
             listing = await self.list_all_pods()
@@ -1973,6 +2023,21 @@ class RunPodManager:
             queued_models=entry_merged,
             boot_models=list(models),
         )
+        # WHERE-TO-GENERATE (2026-12-15): which compute provider runs this launch.
+        # LoRA training (bootstrap_override / training manager) ALWAYS uses RunPod
+        # pods. runpod_pod keeps every line below byte-for-byte as before.
+        _provider_key = "runpod_pod"
+        if not bootstrap_override and not self._is_training_pod:
+            try:
+                from backend.providers.registry import get_selected as _get_selected_provider
+                _provider_key = _get_selected_provider()
+            except Exception as _pv_exc:
+                logger.warning("[PodManager] Could not read the compute-provider setting (%s) — using RunPod pods.", _pv_exc)
+                _provider_key = "runpod_pod"
+        if _provider_key != "runpod_pod":
+            if use_baked_image:
+                logger.info("[PodManager] Pre-built image skipped: it only applies to RunPod pods (provider is %s).", _provider_key)
+            use_baked_image = False
         # TIERED GHCR IMAGE SELECTION (2026-08-27, user-approved design): when
         # GHCR is enabled and a per-family baked image covers the queued models,
         # launch the pod from that image (which already has ComfyUI + nodes +
@@ -2029,10 +2094,13 @@ class RunPodManager:
                 await self._fast_boot_cleanup("fast boot disabled")
             except Exception:
                 pass
-        if self.fast_boot_enabled and self._fast_boot_volume:
+        _fb_on = self.fast_boot_enabled and _provider_key == "runpod_pod"
+        if self.fast_boot_enabled and _provider_key != "runpod_pod":
+            logger.info("[PodManager] FAST BOOT skipped: it only applies to RunPod pods (provider is %s).", _provider_key)
+        if _fb_on and self._fast_boot_volume:
             logger.info("[PodManager] FAST BOOT: REUSING the session network volume %s in DC %s for this pod — no new volume, no new fill (the volume is deleted only on the idle timeout / app close).",
                         self._fast_boot_volume.get("id"), self._fast_boot_dc)
-        elif self.fast_boot_enabled:
+        elif _fb_on:
             self._fast_boot_volume = None
             self._fast_boot_dc = ""
             try:
@@ -2065,15 +2133,31 @@ class RunPodManager:
                 logger.info("[PodManager] Using a CUSTOM bootstrap script (%d bytes) — training pod.", len(bootstrap_override))
                 bootstrap = bootstrap_override
             else:
+                if _provider_key == "modal":
+                    # MODAL IMAGE (2026-12-15): the Modal image already carries
+                    # ComfyUI + every BAKED_CUSTOM_NODES pack, so tell the
+                    # bootstrap to skip cloning them (models still download,
+                    # onto the persistent Modal volume, only when missing).
+                    from backend.image_builder import BAKED_CUSTOM_NODES as _BAKED_NODES
+                    baked_manifest = {"models": [], "custom_nodes": list(_BAKED_NODES)}
+                    logger.info("[PodManager] Modal: bootstrap skips the %d custom-node pack(s) already in the Modal image.", len(_BAKED_NODES))
                 bootstrap = await self.generate_bootstrap_script(
                     models, custom_nodes,
                     baked_manifest=baked_manifest,
-                    fast_boot=bool(self._fast_boot_volume),
+                    # Fast Boot volumes are RunPod-pod only; never for other providers.
+                    fast_boot=bool(self._fast_boot_volume) and _provider_key == "runpod_pod",
                 )
         except Exception:
             self._creating = False
             self.state.status = "error"
             raise
+        # WHERE-TO-GENERATE (2026-12-15): a non-RunPod provider skips the RunPod
+        # template + deploy ladder/race entirely and deploys through its own module.
+        if _provider_key != "runpod_pod":
+            return await self._create_on_provider(
+                _provider_key, bootstrap, models, custom_nodes, container_disk_gb,
+                min_vram_gb, on_boot, on_live_download,
+            )
         # CRITICAL (fix 2026-08-29, seen live): _create_ephemeral_template was
         # OUTSIDE the try/except that resets _creating. When the RunPod template
         # API failed or timed out, the exception propagated WITHOUT resetting
@@ -3179,6 +3263,12 @@ class RunPodManager:
             self._creating = False
             raise RuntimeError(friendly)
 
+        return self._start_session_tasks(on_live_download)
+
+    def _start_session_tasks(self, on_live_download: Optional[Any]) -> PodState:
+        """Common tail of every launch (RunPod pod AND other providers): reset the
+        boot-progress tracking, start the poller, idle watchdog and live-download
+        watcher, release the in-flight guard."""
         # Reset live boot-progress / stall tracking for this new pod.
         self._boot_last_bytes = 0.0
         self._boot_last_growth = time.time()
@@ -3200,6 +3290,151 @@ class RunPodManager:
         self._creating = False
         return self.state
 
+    async def _create_on_provider(
+        self,
+        provider_key: str,
+        bootstrap: str,
+        models: list[dict[str, str]],
+        custom_nodes: list[str],
+        container_disk_gb: int,
+        min_vram_gb: float,
+        on_boot: Optional[Any],
+        on_live_download: Optional[Any],
+    ) -> PodState:
+        """Start the session on a NON-RunPod provider (Where to generate, 2026-12-15).
+
+        Runs instead of the RunPod template + deploy ladder/race. Fills PodState
+        like the race-winner path does, then shares the common tail with RunPod
+        pods. No stall/boot timing value lives here; the provider only reports
+        capacity (ProviderUnavailable) and the existing boot code does the rest.
+        """
+        from backend.providers import registry
+        from backend.providers.base import DeployRequest, ProviderUnavailable
+        label = registry.label_for(provider_key)
+        logger.info("[PodManager] Provider %s selected — deploying via %s instead of RunPod pods.", label, label)
+
+        async def _fail(msg: str, light: str) -> None:
+            self.state.status = "error"
+            self.state.error = _redact(msg)
+            if on_boot:
+                try:
+                    await on_boot(1, light, "failed")
+                except Exception as _exc:
+                    logger.warning("[PodManager] Boot-progress callback failed for the provider failure stage: %s", _exc)
+            self._creating = False
+
+        prov = registry.get_provider(provider_key)
+        if prov is None:
+            msg = f"{label} is not available in this build of the app. Pick another option under Settings > Where to generate."
+            logger.error("[PodManager] Provider %s selected but its module could not be loaded.", label)
+            await _fail(msg, f"{label}: not available")
+            raise RuntimeError(msg)
+        try:
+            _ok, _why = prov.configured()
+        except Exception as exc:
+            _ok, _why = False, str(exc)
+        if not _ok:
+            msg = f"{label} is not set up yet: {_why}. Finish its setup or pick another option under Settings > Where to generate."
+            logger.error("[PodManager] Provider %s selected but NOT configured: %s", label, _why)
+            await _fail(msg, f"{label}: not set up")
+            raise RuntimeError(msg)
+
+        # Disk: same idea as the pod path (image + models + 15% margin), simpler.
+        try:
+            _sized = await asyncio.gather(
+                *(self._model_download_size_mb(_m) for _m in (models or [])), return_exceptions=True,
+            )
+            _total_mb = sum(float(x) for x in _sized if not isinstance(x, BaseException)) * 1.15
+        except Exception as exc:
+            logger.warning("[PodManager] Provider disk sizing failed (%s) — using the requested disk size.", exc)
+            _total_mb = 0.0
+        disk_gb = max(int(container_disk_gb or 0), int((8.0 * 1024.0 + _total_mb) / 1024.0) + 1)
+        self.state.disk_alloc_gb = float(disk_gb)
+        env_map: dict[str, str] = {}
+        if HF_TOKEN:
+            env_map["HF_TOKEN"] = HF_TOKEN
+        if CIVITAI_API_KEY:
+            env_map["CIVITAI_API_KEY"] = CIVITAI_API_KEY
+        env_map["TORCH_VARIANT"] = "cu128"
+        req = DeployRequest(
+            bootstrap=bootstrap, models=list(models or []), custom_nodes=list(custom_nodes or []),
+            min_vram_gb=float(min_vram_gb or 0.0), container_disk_gb=disk_gb, env=env_map, on_boot=on_boot,
+        )
+        logger.info("[PodManager] %s deploy request: min VRAM %.0f GB, disk %d GB, %d model(s), %d custom node(s), %d env var(s).",
+                    label, req.min_vram_gb, disk_gb, len(req.models), len(req.custom_nodes), len(env_map))
+        try:
+            res = await prov.deploy(req)
+        except ProviderUnavailable as exc:
+            friendly = (
+                f"{label} had no capacity right now ({_redact(str(exc))[:200]}). This is normal at busy times — "
+                "try again in a few minutes, or pick another option under Settings > Where to generate."
+            )
+            logger.warning("[PodManager] %s deploy: no capacity: %s", label, _redact(str(exc)))
+            await _fail(friendly, f"{label}: no capacity")
+            raise RuntimeError(friendly)
+        except Exception as exc:
+            logger.error("[PodManager] %s deploy FAILED: %s", label, _redact(str(exc)))
+            # $0-idle: a deploy that died half-way may have left something billing. Only
+            # one session ever runs, so stopping everything this app started is safe.
+            try:
+                n = await asyncio.wait_for(prov.terminate_all("deploy failed"), timeout=30.0)
+                logger.warning("[PodManager] %s: cleaned up %s item(s) after the failed deploy.", label, n)
+            except Exception as _cx:
+                logger.error("[PodManager] %s: cleanup after the failed deploy ALSO failed (%s) — check the provider's console for running items.", label, _cx)
+            await _fail(f"{label} deploy failed: {exc}", f"{label}: deploy failed")
+            raise
+
+        handle = str(res.handle)
+        self._all_pod_ids.add(handle)
+        self._provider_handles[handle] = provider_key
+        _merged = _merge_model_sets(models, self.state.queued_models)
+        self.state = PodState(
+            status="starting",
+            gpu_label=res.gpu_label or "",
+            cost_per_hr=float(res.cost_per_hr or 0.0),
+            created_at=time.time(),
+            last_activity=time.time(),
+            queued_models=_merged,
+            boot_models=list(models),
+            gpu_id=res.gpu_id or "",
+            cloud_type="",          # no RunPod cloud: keeps provider sessions out of the RunPod GPU stats
+            disk_alloc_gb=float(disk_gb),
+            provider=provider_key,
+            status_base_url=str(res.status_url or "").rstrip("/"),
+            auth_headers=dict(res.headers or {}),
+            boot_via_live=(provider_key == "runpod_serverless" or (res.detail or {}).get("runs_bootstrap") is False),
+        )
+        self.state.pod_id = handle
+        self.state.proxy_base_url = str(res.comfy_url or "").rstrip("/")
+        self._session_pod_count += 1
+        logger.info("[PodManager] %s session started: handle=%s, gpu=%s, $%.4f/hr, ComfyUI at %s, status helper at %s (auth headers: %s). GPU/DC reliability stats are skipped for this provider.",
+                    label, handle, self.state.gpu_label or "?", self.state.cost_per_hr, self.state.proxy_base_url,
+                    self.state.status_base_url, "yes" if self.state.auth_headers else "no")
+        try:
+            from backend.pod_logs_archive import start as _archive_start
+            _archive_start(handle)
+        except Exception as exc:
+            logger.warning("[PodManager] Could not start pod-side log archive for %s session %s: %s (archiving disabled; rest of the app is unaffected).", label, handle, exc)
+        if on_boot:
+            try:
+                await on_boot(1, f"{label}: machine accepted ({self.state.gpu_label or 'GPU'}) — booting", "active")
+            except Exception as exc:
+                logger.warning("[PodManager] Boot-progress callback failed for the provider-accepted stage: %s", exc)
+        _state = self._start_session_tasks(on_live_download)
+        if self.state.boot_via_live and models:
+            # The pre-built image skips the bootstrap: start the boot set's live
+            # downloads NOW (the status helper skips files already in the image).
+            logger.info("[PodManager] %s: starting live downloads for the %d boot model(s) (files already baked into the image are skipped by the worker).",
+                        label, len(models))
+
+            async def _kick_boot_downloads() -> None:
+                try:
+                    await self.download_models_live([dict(m) for m in models])
+                except Exception as exc:
+                    logger.warning("[PodManager] %s: boot-model live download request failed (%s) — each job still downloads its own models.", label, exc)
+            asyncio.create_task(_kick_boot_downloads())
+        return _state
+
     async def _poll_loop(self, interval: float = 10.0) -> None:
         """Poll pod status via REST until RUNNING or gone. Logs only on change.
 
@@ -3209,6 +3444,12 @@ class RunPodManager:
         """
         last_status = ""
         while self.state.pod_id and self.state.status in ("creating", "starting", "running"):
+            if self.state.provider != "runpod_pod":
+                # WHERE-TO-GENERATE (2026-12-15): ask the provider, not RunPod.
+                await self._poll_provider_once(last_status)
+                last_status = self._last_provider_status
+                await asyncio.sleep(interval)
+                continue
             try:
                 async with httpx.AsyncClient(timeout=30.0) as client:
                     resp = await client.get(f"{REST_URL}/pods/{self.state.pod_id}", headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
@@ -3256,6 +3497,42 @@ class RunPodManager:
             except Exception as exc:
                 logger.warning("[PodManager] Status poll failed for pod %s: %s (will retry).", self.state.pod_id, exc)
             await asyncio.sleep(interval)
+
+    _last_provider_status = ""
+
+    async def _poll_provider_once(self, last_status: str) -> None:
+        """One status check for a NON-RunPod session; maps the provider's
+        running/starting/gone/error onto the same state changes the RunPod
+        poller makes. Logs only on change."""
+        key = self.state.provider
+        handle = self.state.pod_id
+        label = _provider_label(key)
+        self._last_provider_status = last_status
+        try:
+            from backend.providers.registry import get_provider
+            prov = get_provider(key)
+            if prov is None:
+                logger.warning("[PodManager] %s session %s: provider module unavailable — cannot poll (will retry).", label, handle)
+                return
+            st = str(await asyncio.wait_for(prov.status(handle), timeout=30.0) or "").lower()
+        except Exception as exc:
+            logger.warning("[PodManager] %s status poll failed for %s: %s (will retry).", label, handle, exc)
+            return
+        if st == "running":
+            if self.state.status != "running":
+                self.state.status = "running"
+                self.state.running_since = time.time()
+                logger.info("[PodManager] %s session %s is RUNNING. Billing is active at about $%.4f/hr.", label, handle, self.state.cost_per_hr)
+        elif st == "gone":
+            logger.warning("[PodManager] %s session %s no longer exists (expected after termination) — marking offline.", label, handle)
+            self.state.status = "offline"
+        elif st == "error":
+            logger.error("[PodManager] %s session %s reports an error state (expected running) — marking error.", label, handle)
+            self.state.status = "error"
+            self.state.error = f"{label} session entered an error state"
+        elif st != last_status:
+            logger.info("[PodManager] %s session %s status: %s (waiting for running).", label, handle, st or "unknown")
+        self._last_provider_status = st
 
     async def _idle_watchdog(self, check_interval: float = 60.0) -> None:
         """Auto-terminate the pod after IDLE_TERMINATE_MINUTES of no generation activity.
@@ -3703,6 +3980,11 @@ class RunPodManager:
         18:11 harness run) and trains everyone to ignore the REAL $0-idle
         warning.
         """
+        # WHERE-TO-GENERATE (2026-12-15): a handle that belongs to a non-RunPod
+        # provider is stopped through that provider, never the RunPod DELETE.
+        _prov_key = self._provider_handles.get(str(pod_id))
+        if _prov_key:
+            return await self._terminate_provider_handle(_prov_key, str(pod_id))
         # DELETE /v2/pods/{id} (schema verified 2026-11-21): HTTP 204 on success.
         for attempt in (1, 2):
             try:
@@ -3724,6 +4006,30 @@ class RunPodManager:
             except Exception as exc:
                 logger.error("[PodManager] Terminate attempt %d/2 FAILED for pod %s: %s", attempt, pod_id, exc)
         logger.error("[PodManager] BOTH terminate attempts failed for pod %s — MANUAL CHECK REQUIRED at runpod.io/console!", pod_id)
+        return False
+
+    async def _terminate_provider_handle(self, provider_key: str, handle: str) -> bool:
+        """Stop one session on a non-RunPod provider (2 tries). Already-gone == success."""
+        label = _provider_label(provider_key)
+        try:
+            from backend.providers.registry import get_provider
+            prov = get_provider(provider_key)
+        except Exception:
+            prov = None
+        if prov is None:
+            logger.error("[PodManager] Cannot stop %s session %s: provider module unavailable — MANUAL CHECK REQUIRED in that provider's console!", label, handle)
+            return False
+        for attempt in (1, 2):
+            try:
+                ok = await asyncio.wait_for(prov.terminate(handle, "session end"), timeout=60.0)
+                if ok:
+                    logger.info("[PodManager] %s session %s terminated successfully. Billing stopped.", label, handle)
+                    self._provider_handles.pop(handle, None)
+                    return True
+                logger.error("[PodManager] %s terminate attempt %d/2 for %s returned False.", label, attempt, handle)
+            except Exception as exc:
+                logger.error("[PodManager] %s terminate attempt %d/2 FAILED for %s: %s", label, attempt, handle, exc)
+        logger.error("[PodManager] BOTH terminate attempts failed for %s session %s — MANUAL CHECK REQUIRED in that provider's console!", label, handle)
         return False
 
     async def terminate_pod(self, reason: str = "user request") -> PodState:
@@ -3897,7 +4203,7 @@ class RunPodManager:
                 try:
                     # FRESH PER-CALL CLIENT (2026-08-26): the shared self._client
                     # never completes against the pod proxy in this process.
-                    async with httpx.AsyncClient(timeout=8.0) as hc:
+                    async with httpx.AsyncClient(timeout=8.0, headers=self.state.auth_headers or None) as hc:
                         resp = await hc.get(f"{self.state.proxy_base_url}{endpoint}")
                     if resp.status_code != 200:
                         logger.info("[PodManager] Model probe %s returned HTTP %d (expected 200).", endpoint, resp.status_code)
@@ -3980,7 +4286,7 @@ class RunPodManager:
                 confirmed.append(cls)
 
         try:
-            async with httpx.AsyncClient(timeout=7.0) as hc:
+            async with httpx.AsyncClient(timeout=7.0, headers=self.state.auth_headers or None) as hc:
                 await asyncio.gather(*[_one(hc, c) for c in required_class_types])
         except Exception as exc:
             logger.warning("[PodManager] Custom-node probe failed: %s - cannot verify nodes.", exc)
@@ -3992,7 +4298,7 @@ class RunPodManager:
             missing = []
             confirmed = []
             try:
-                async with httpx.AsyncClient(timeout=8.0) as hc2:
+                async with httpx.AsyncClient(timeout=8.0, headers=self.state.auth_headers or None) as hc2:
                     resp = await hc2.get(f"{self.state.proxy_base_url}/api/object_info")
                 if resp.status_code != 200:
                     logger.warning("[PodManager] Custom-node probe /api/object_info returned HTTP %d (expected 200) - cannot verify nodes.", resp.status_code)
@@ -4193,9 +4499,9 @@ class RunPodManager:
         """
         if not self.state.pod_id:
             return None
-        url = f"https://{self.state.pod_id}-{STATUS_PORT}.proxy.runpod.net/progress.json"
+        url = f"{self.status_base()}/progress.json"
         try:
-            async with httpx.AsyncClient(timeout=8.0) as client:
+            async with httpx.AsyncClient(timeout=8.0, headers=self.state.auth_headers or None) as client:
                 resp = await client.get(url)
             if resp.status_code != 200:
                 logger.debug("[PodManager] Boot-progress endpoint returned HTTP %d (expected 200).", resp.status_code)
@@ -4506,7 +4812,7 @@ class RunPodManager:
                 # reliable in this process. FIX: use a fresh client per probe,
                 # exactly like _poll_boot_progress already does.
                 health_url = f"{self.state.proxy_base_url}/api/system_stats"
-                async with httpx.AsyncClient(timeout=5.0) as hc:
+                async with httpx.AsyncClient(timeout=5.0, headers=self.state.auth_headers or None) as hc:
                     resp = await hc.get(health_url)
                     if resp.status_code != 200:
                         resp = await hc.get(f"{self.state.proxy_base_url}/system_stats")
@@ -4583,7 +4889,7 @@ class RunPodManager:
                     # registry) and log whether it lists the loras, so future
                     # regressions can be compared across days.
                     try:
-                        async with httpx.AsyncClient(timeout=8.0) as vc:
+                        async with httpx.AsyncClient(timeout=8.0, headers=self.state.auth_headers or None) as vc:
                             vresp = await vc.get(f"{self.state.proxy_base_url}/api/object_info/LoraLoader")
                             vdata = vresp.json() or {} if vresp.status_code == 200 else {}
                         lora_options = []
@@ -4621,6 +4927,19 @@ class RunPodManager:
                         # though everything was healthy (generation still worked
                         # because comfy_ready was already True). Return immediately
                         # on confirmed success.
+                        return True
+                    elif models_expected and self.state.boot_via_live:
+                        # PRE-BUILT IMAGE PROVIDER (2026-12-15): this worker never ran
+                        # the bootstrap; its missing boot models are live-downloading
+                        # right now (started by _create_on_provider) and every queued
+                        # job waits for its own models (_ensure_models). Not a broken
+                        # boot, so no abort here.
+                        logger.info(
+                            "[PodManager] Boot stage 4/4: ComfyUI is up on a pre-built image; %d boot model(s) not visible yet "
+                            "are live-downloading (expected filenames: %s) — each job waits for its own models.",
+                            len(boot_expected), [m.get("filename") for m in boot_expected],
+                        )
+                        await _emit(4, "ComfyUI ready — any missing models are downloading", "done")
                         return True
                     elif models_expected:
                         # ZERO-CHECKPOINT ABORT (user mandate 2026-08-26):
@@ -4857,7 +5176,7 @@ class RunPodManager:
             _msg = "No pod is running to download onto (the pod was terminated or never started)."
             logger.warning("[PodManager] Live download requested but no pod is running — nothing to download onto.")
             return {"ok": False, "started": [], "errors": [_msg], "error": _msg}
-        status_url = f"https://{self.state.pod_id}-{STATUS_PORT}.proxy.runpod.net"
+        status_url = self.status_base()
         started: list[str] = []
         present: list[str] = []
         errors: list[str] = []
@@ -4968,7 +5287,7 @@ class RunPodManager:
             from urllib.parse import urlencode
             dl_url = f"{status_url}/download?{urlencode({'type': mtype, 'name': filename, 'url': url})}"
             try:
-                resp = await self._client.get(dl_url, timeout=20.0)
+                resp = await self._client.get(dl_url, timeout=20.0, headers=self.state.auth_headers or None)
                 # VERIFY THE POD ACTUALLY ACCEPTED THE DOWNLOAD (fix 2026-10-01,
                 # seen live 18:58 run pod 2587nl17iwjrpq): the pod's status
                 # server used to have NO /download route, so this request fell
@@ -5049,9 +5368,9 @@ class RunPodManager:
         """
         if not self.state.pod_id:
             return None
-        url = f"https://{self.state.pod_id}-{STATUS_PORT}.proxy.runpod.net/downloads"
+        url = f"{self.status_base()}/downloads"
         try:
-            async with httpx.AsyncClient(timeout=8.0) as client:
+            async with httpx.AsyncClient(timeout=8.0, headers=self.state.auth_headers or None) as client:
                 resp = await client.get(url)
             if resp.status_code != 200:
                 return None
@@ -5072,9 +5391,9 @@ class RunPodManager:
         """
         if not self.state.pod_id:
             return None
-        url = f"https://{self.state.pod_id}-{STATUS_PORT}.proxy.runpod.net/disk"
+        url = f"{self.status_base()}/disk"
         try:
-            async with httpx.AsyncClient(timeout=8.0) as client:
+            async with httpx.AsyncClient(timeout=8.0, headers=self.state.auth_headers or None) as client:
                 resp = await client.get(url)
             if resp.status_code != 200:
                 return None
@@ -5169,7 +5488,7 @@ class RunPodManager:
         """
         if not self.state.pod_id:
             return {"ok": False, "error": "No pod is running to fetch logs from."}
-        base = f"https://{self.state.pod_id}-{STATUS_PORT}.proxy.runpod.net"
+        base = self.status_base()
         path = {
             "all": "/alllogs",
             "bootstrap": "/bootstraplog",
@@ -5181,7 +5500,7 @@ class RunPodManager:
         try:
             # FRESH PER-CALL CLIENT (same fix as the health check — the shared
             # self._client never completes against the pod proxy in this process).
-            async with httpx.AsyncClient(timeout=15.0) as hc:
+            async with httpx.AsyncClient(timeout=15.0, headers=self.state.auth_headers or None) as hc:
                 resp = await hc.get(f"{base}{path}")
             if resp.status_code != 200:
                 logger.warning("[PodManager] Pod log fetch %s returned HTTP %d (expected 200).", path, resp.status_code)
@@ -5213,7 +5532,7 @@ class RunPodManager:
         if not self.state.pod_id:
             logger.warning("[PodManager] Diagnostic dump skipped — no pod id to query.")
             return
-        base = f"https://{self.state.pod_id}-{STATUS_PORT}.proxy.runpod.net"
+        base = self.status_base()
         logger.error("[PodManager] ===== BOOT FAILURE DIAGNOSTIC DUMP (pod %s) =====", self.state.pod_id)
         # POD-SIDE LOG ARCHIVE FLUSH (2026-09-01): the archive runs in the
         # background and is the durable copy of the pod's logs. Tell it to
@@ -5236,7 +5555,7 @@ class RunPodManager:
             ("DISK LISTING (loras)", "/ls?dir=loras"),
         ):
             try:
-                async with httpx.AsyncClient(timeout=15.0) as hc:
+                async with httpx.AsyncClient(timeout=15.0, headers=self.state.auth_headers or None) as hc:
                     resp = await hc.get(f"{base}{path}")
                 if resp.status_code != 200:
                     logger.warning("[PodManager]   [%s] reporter returned HTTP %d (expected 200).", label, resp.status_code)

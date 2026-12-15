@@ -137,6 +137,10 @@ def record_boot_failure(gpu_id: str, cloud: str, boot_seconds: float | None) -> 
     the USER can see which GPUs are bad at fast startups; backend/gpu_cooldowns.py
     consumes the same outcome to run the automatic cooldown. Stats module stays
     diagnostics-only — the DECISION lives in the cooldown module."""
+    # WHERE-TO-GENERATE (2026-12-15): non-RunPod providers have no cloud
+    # (SECURE/COMMUNITY) — their sessions must never pollute RunPod GPU stats.
+    if not str(cloud or "").strip():
+        return
     key = _key(gpu_id, cloud)
     data = load()
     p = _pair(data, key)
@@ -153,6 +157,10 @@ def record_boot_failure(gpu_id: str, cloud: str, boot_seconds: float | None) -> 
 
 def record_launch(gpu_id: str, cloud: str, label: str = "") -> None:
     """Called when a pod is successfully deployed on this GPU + cloud pair."""
+    # WHERE-TO-GENERATE (2026-12-15): non-RunPod providers have no cloud
+    # (SECURE/COMMUNITY) — their sessions must never pollute RunPod GPU stats.
+    if not str(cloud or "").strip():
+        return
     key = _key(gpu_id, cloud)
     data = load()
     p = _pair(data, key)
@@ -167,6 +175,10 @@ def record_launch(gpu_id: str, cloud: str, label: str = "") -> None:
 
 def record_boot(gpu_id: str, cloud: str, boot_seconds: float) -> None:
     """Called when ComfyUI becomes ready; boot_seconds = time from deploy to ready."""
+    # WHERE-TO-GENERATE (2026-12-15): non-RunPod providers have no cloud
+    # (SECURE/COMMUNITY) — their sessions must never pollute RunPod GPU stats.
+    if not str(cloud or "").strip():
+        return
     key = _key(gpu_id, cloud)
     if boot_seconds is None or boot_seconds <= 0:
         return
@@ -189,6 +201,9 @@ def record_boot(gpu_id: str, cloud: str, boot_seconds: float) -> None:
 
 def record_stall(gpu_id: str, cloud: str) -> None:
     """Called on each stall relay event while a pod runs on this pair."""
+    # WHERE-TO-GENERATE (2026-12-15): non-RunPod providers have no cloud tag — skip.
+    if not str(cloud or "").strip():
+        return
     key = _key(gpu_id, cloud)
     data = load()
     p = _pair(data, key)
@@ -201,6 +216,10 @@ def record_stall(gpu_id: str, cloud: str) -> None:
 
 def record_generation(gpu_id: str, cloud: str, ok: bool) -> None:
     """Called when a generation finishes (ok=True image saved, ok=False failed)."""
+    # WHERE-TO-GENERATE (2026-12-15): non-RunPod providers have no cloud
+    # (SECURE/COMMUNITY) — their sessions must never pollute RunPod GPU stats.
+    if not str(cloud or "").strip():
+        return
     key = _key(gpu_id, cloud)
     data = load()
     p = _pair(data, key)

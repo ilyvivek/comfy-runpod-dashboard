@@ -4637,3 +4637,20 @@ change it on the card).
   text encoder + VAE + the standing LoRAs with strengths), then use
   `use_default_models`. The app attaches live pod/queue state at the start of
   every turn, so do not fetch pod_state or queue_state.
+
+## 26. Where to generate — compute providers (2026-12-15)
+
+The app can run ComfyUI on 4 providers: RunPod Pod (the default, today's behaviour),
+RunPod Serverless, Modal, and Vast.ai. The USER picks one in Settings ("Where to
+generate"). You NEVER switch it and have no action for it — if the user asks, tell them
+where the setting is. It cannot be changed while a machine is running or starting.
+
+How boot differs: Modal and RunPod Serverless start in seconds with the models already
+loaded, so there is little or no boot download. Vast.ai is a normal pod at a different
+company — it boots and downloads like a RunPod pod. LoRA training always uses RunPod
+pods, whatever the setting.
+
+`/api/pod/status` carries `provider` (the key) and `provider_label` (the plain name), so
+you can say which one is running. Boot lights, the queue and generation work the same on
+every provider. Do not claim RunPod-only facts (Secure/Community cloud, GPU reliability
+stats, Fast Boot volume) for a session on another provider.

@@ -2815,7 +2815,12 @@ function _updateProgressGpuLine(status) {
     // the GPU name (the same circled pill the reliability panel uses).
     if (cloudEl) {
         const cloud = String((status && status.cloud_type) || "").toLowerCase();
-        if (cloud === "secure" || cloud === "community") {
+        const provKey = String((status && status.provider) || "runpod_pod");
+        if (provKey !== "runpod_pod" && status && status.provider_label) {
+            // WHERE TO GENERATE (2026-12-15): other providers have no Secure/Community cloud — show the provider name instead.
+            cloudEl.textContent = String(status.provider_label);
+            cloudEl.hidden = false;
+        } else if (cloud === "secure" || cloud === "community") {
             cloudEl.textContent = cloud;
             cloudEl.hidden = false;
         } else {
@@ -14084,6 +14089,44 @@ const summary = document.createElement("summary");
                     }
                 });
             }
+        }
+        // WHERE TO GENERATE (2026-12-15): which company runs the GPU machine.
+        // The list (and whether each option is set up) comes from the server.
+        const providerSel = $("compute-provider-select");
+        const providerInfo = $("compute-provider-info");
+        if (providerSel) {
+            const fillProviders = (res) => {
+                const list = Array.isArray(res && res.providers) ? res.providers : [];
+                providerSel.innerHTML = "";
+                for (const p of list) {
+                    const opt = document.createElement("option");
+                    opt.value = p.key;
+                    opt.textContent = p.configured ? p.label : `${p.label} (not set up)`;
+                    opt.disabled = !p.configured && !p.selected;
+                    opt.title = p.configured ? "" : (p.reason || "Not set up yet");
+                    providerSel.appendChild(opt);
+                }
+                providerSel.value = (res && res.selected) || "runpod_pod";
+                const cur = list.find((p) => p.key === providerSel.value);
+                if (providerInfo) {
+                    providerInfo.textContent = cur && !cur.configured ? `Not set up: ${cur.reason || "see setup notes"}` : "";
+                }
+            };
+            api("/api/settings/compute-provider").then(fillProviders).catch(() => { /* keep empty list */ });
+            providerSel.addEventListener("change", async (e) => {
+                const wanted = e.target.value;
+                try {
+                    const res = await api("/api/settings/compute-provider", { method: "POST", body: JSON.stringify({ provider: wanted }) });
+                    fillProviders(res);
+                    log(`[Dashboard] Where to generate set to ${wanted}.`, "ok");
+                    toast("Where to generate saved.", "success");
+                } catch (err) {
+                    const msg = err?.message || String(err);
+                    log(`[Dashboard] Could not change where to generate: ${msg}`, "err");
+                    toast(msg, "error");
+                    try { fillProviders(await api("/api/settings/compute-provider")); } catch { /* ignore */ }
+                }
+            });
         }
         const vscodeChk = $("toggle-use-vscode-agent");
         const vscodeSettingsBtn = $("btn-vscode-agent-settings");

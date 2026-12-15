@@ -677,6 +677,19 @@ async def on_startup() -> None:
         await runpod_manager.fast_boot_startup_sweep()
     except Exception as exc:
         logger.warning("[Server] Fast-boot startup sweep failed (%s).", exc)
+    # WHERE-TO-GENERATE (2026-12-15): $0-idle startup sweep for the NON-RunPod
+    # providers too — stop anything this app left on Modal / Vast / RunPod
+    # Serverless from a crashed previous session (each in its own try + timeout).
+    try:
+        from backend.providers.registry import terminate_all_configured
+
+        async def _provider_startup_sweep() -> None:
+            _sweep = await terminate_all_configured("startup orphan sweep")
+            logger.info("[Server] Provider startup orphan sweep: %s", _sweep or "no configured non-RunPod provider")
+
+        asyncio.create_task(_provider_startup_sweep())
+    except Exception as exc:
+        logger.warning("[Server] Provider startup orphan sweep failed (%s).", exc)
     try:
         asyncio.create_task(runpod_manager._volume_idle_watchdog())
         logger.info("[Server] Fast-boot volume idle watchdog started (default timeout 60 min).")
@@ -1859,7 +1872,7 @@ async def _pod_node_schema(class_type: str) -> tuple[set[str], dict[str, dict[st
     if not base:
         return None
     try:
-        async with _httpx.AsyncClient(timeout=8.0) as hc:
+        async with _httpx.AsyncClient(timeout=8.0, headers=runpod_manager.state.auth_headers or None) as hc:
             resp = await hc.get(f"{base}/api/object_info/{_quote(class_type, safe='')}")
         if resp.status_code == 404:
             logger.warning("[Server] The pod does NOT have the node %s — the video graph will use the fallback shape.", class_type)
@@ -4318,6 +4331,37 @@ async def agent_mode_set(req: AgentModeToggleRequest) -> dict[str, Any]:
     logger.info("[Server] Use VS Code for Agent set to %s.", enabled)
     await broadcast({"type": "agent_mode_changed", "data": {"use_vscode_agent": enabled}})
     return {"ok": True, "use_vscode_agent": enabled}
+
+
+class ComputeProviderRequest(BaseModel):
+    provider: str
+
+
+@app.get("/api/settings/compute-provider")
+async def compute_provider_get() -> dict[str, Any]:
+    """'Where to generate' (2026-12-15): the chosen compute provider + every option
+    with whether it is set up. Read-only; the AI never changes this."""
+    from backend.providers import registry
+    return {"ok": True, "selected": registry.get_selected(), "providers": registry.list_providers()}
+
+
+@app.post("/api/settings/compute-provider")
+async def compute_provider_set(req: ComputeProviderRequest) -> dict[str, Any]:
+    """Save the 'Where to generate' choice. Refused (409) while a session is active
+    so a running machine is never orphaned from the provider that owns it."""
+    from backend.providers import registry
+    key = str(req.provider or "").strip()
+    if key not in registry.PROVIDERS:
+        raise HTTPException(status_code=400, detail=f"Unknown option '{key}'. Choose one of: {', '.join(registry.PROVIDERS)}.")
+    if runpod_manager.state.status in ("creating", "starting", "running") or runpod_manager._creating:
+        logger.warning("[Server] Where-to-generate change to %s refused: a session is active (status=%s).", key, runpod_manager.state.status)
+        raise HTTPException(
+            status_code=409,
+            detail="A machine is running or starting right now. Terminate it first, then change where to generate.",
+        )
+    registry.set_selected(key)
+    await broadcast({"type": "compute_provider_changed", "data": {"selected": key}})
+    return {"ok": True, "selected": key, "providers": registry.list_providers()}
 
 
 class AssistantModelSetRequest(BaseModel):

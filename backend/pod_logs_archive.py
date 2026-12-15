@@ -227,10 +227,22 @@ class _PodArchive:
             import httpx  # noqa: WPS433
         except ImportError:
             return
+        # WHERE-TO-GENERATE (2026-12-15): for a session on another provider the
+        # status helper lives at the provider-supplied URL and may need auth headers.
         base = f"https://{self.pod_id}-{STATUS_PORT}.proxy.runpod.net"
+        _auth = None
+        _is_runpod_pod = True
+        try:
+            from backend.runpod_manager import runpod_manager as _rm  # lazy: avoid a cycle
+            if str(_rm.state.pod_id or "") == str(self.pod_id):
+                base = _rm.status_base()
+                _auth = _rm.state.auth_headers or None
+                _is_runpod_pod = _rm.state.provider == "runpod_pod"
+        except Exception:
+            pass
         for source_name, path in LOG_SOURCES:
             try:
-                async with httpx.AsyncClient(timeout=10.0) as hc:
+                async with httpx.AsyncClient(timeout=10.0, headers=_auth) as hc:
                     resp = await hc.get(f"{base}{path}")
                 if resp.status_code != 200:
                     # Don't log on every poll — only when we transition
@@ -252,6 +264,8 @@ class _PodArchive:
         # live: only meta.json). GET /v2/pods/{id}/logs returns the container's
         # own output from the moment RunPod starts it — it is the only evidence
         # when the pod never reaches the bootstrap.
+        if not _is_runpod_pod:
+            return  # no RunPod container log for another provider's session
         try:
             from backend.runpod_manager import REST_URL, RUNPOD_API_KEY  # lazy: avoid a cycle
             async with httpx.AsyncClient(timeout=10.0) as hc:

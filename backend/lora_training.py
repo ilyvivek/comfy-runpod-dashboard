@@ -580,7 +580,7 @@ async def _drive_training(
     def _status_url(path: str) -> str:
         """The pod's port-8189 status-server URL (the SAME proxy pattern the
         boot-progress poller uses — verified in runpod_manager)."""
-        return f"https://{manager.state.pod_id}-{STATUS_PORT}.proxy.runpod.net/{path}"
+        return f"{manager.status_base()}/{path}"
 
     async def _on_boot(stage: int, label: str, status: str) -> None:
         # Per-run boot stage — training pods have their OWN indicators and never

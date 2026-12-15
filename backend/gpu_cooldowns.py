@@ -114,6 +114,10 @@ def _duration_for_level(level: int) -> float:
 def record_outcome(gpu_id: str, cloud: str, ok: bool, reason: str = "") -> None:
     """Record one boot outcome for this GPU+cloud pair and run the cooldown
     state machine (streaks, escalation, resets — see the module docstring)."""
+    # WHERE-TO-GENERATE (2026-12-15): non-RunPod providers have no cloud
+    # (SECURE/COMMUNITY) — their sessions must never pollute RunPod GPU stats.
+    if not str(cloud or "").strip():
+        return
     key = _key(gpu_id, cloud)
     data = load()
     p = _pair(data, key)

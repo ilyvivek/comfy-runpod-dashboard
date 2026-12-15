@@ -154,6 +154,10 @@ def record_observation(filename: str, url: str, gpu_id: str, cloud: str, stalled
     url = str(url or "").strip()
     if not filename or not url:
         return
+    # WHERE-TO-GENERATE (2026-12-15): non-RunPod providers have no cloud tag —
+    # their observations must never feed the RunPod "never again" promotion.
+    if not str(cloud or "").strip():
+        return
     data = load_history()
     entry = _entry(data, filename)
     obs = entry["observations"]

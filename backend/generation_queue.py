@@ -1725,8 +1725,8 @@ class GenerationQueue:
             # Ask the pod's status reporter (port 8189) to delete them. The
             # reporter sanitizes the paths and only touches /ComfyUI/models/.
             import httpx
-            status_url = f"https://{runpod_manager.state.pod_id}-{STATUS_PORT}.proxy.runpod.net"
-            async with httpx.AsyncClient(timeout=30.0) as client:
+            status_url = runpod_manager.status_base()
+            async with httpx.AsyncClient(timeout=30.0, headers=runpod_manager.state.auth_headers or None) as client:
                 resp = await client.post(f"{status_url}/delete", json={"files": candidates})
                 if resp.status_code != 200:
                     logger.warning("[GenQueue] Pod disk reclaim: reporter returned HTTP %d — nothing deleted.", resp.status_code)
