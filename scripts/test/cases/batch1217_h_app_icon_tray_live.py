@@ -28,8 +28,8 @@ async def setup(harness: dict) -> None:
                   log=lambda m: print(f"[harness {name}] {m}", flush=True))
     await d.connect(timeout_s=60.0)
     harness["driver"] = d
-    await d.switch_view("system")
-    await asyncio.sleep(1.5)
+    await d.page.evaluate("() => { const b = document.getElementById('ah-btn-settings'); if (b && document.documentElement.classList.contains('ah')) b.click(); }")
+    await asyncio.sleep(1.2)
 
 
 async def teardown(harness: dict) -> None:

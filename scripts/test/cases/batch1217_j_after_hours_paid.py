@@ -124,6 +124,7 @@ async def teardown(harness: dict) -> None:
 
 
 async def _check_send_and_approve(harness: dict) -> dict:
+    _s(harness)["send_idx"] = len(harness["log_watcher"].raw_lines)
     _s(harness)["task"] = asyncio.create_task(_poller(harness))
     model = await aflow.step_send_prompt(harness, PROMPT, LABEL, TIMEOUT_MIN)
     return {"ok": True, "evidence": f"prompt {PROMPT!r} sent in After Hours UI; AI model {model}"}
@@ -146,14 +147,23 @@ async def _check_image_saved(harness: dict) -> dict:
 
 async def _check_after_hours_live_ui(harness: dict) -> dict:
     st = _s(harness)
-    ok = bool(st.get("stop_seen") and st.get("card_seen"))
+    idx = st.get("send_idx", 0)
+    run_lines = harness["log_watcher"].raw_lines[idx:]
+    thumb_422 = [l for l in run_lines if "/api/outputs/thumb" in l and " 422" in l]
+    done_ui = await harness["driver"].page.evaluate("""() => {
+        const imgs = Array.from(document.querySelectorAll('#ah-outputs-panel .ah-out-card img'));
+        const loadedImgs = imgs.filter(i => i.naturalWidth > 0).length;
+        const stalePlan = document.querySelectorAll('#ah-outputs-panel .ah-plan-mirror, #ah-outputs-panel .ah-plan-approval').length;
+        return { imgCount: imgs.length, loadedImgs, stalePlan };
+    }""")
+    ok = bool(st.get("stop_seen") and st.get("card_seen") and not thumb_422 and done_ui.get("stalePlan", 0) == 0)
     return {
         "ok": ok,
         "evidence": (
             f"stop_seen={st.get('stop_seen')}; card_seen={st.get('card_seen')}; "
             f"api_preview_hits={st.get('api_hits')}; live_ui_seen={st.get('live_ui_seen')}; "
-            f"boot_shot={st.get('boot_shot')}; mid_shot={st.get('mid_shot')}; "
-            f"last_ui={st.get('last_ui')}"
+            f"thumb_422_count={len(thumb_422)}; done_ui={done_ui}; "
+            f"boot_shot={st.get('boot_shot')}; mid_shot={st.get('mid_shot')}"
         ),
     }
 
