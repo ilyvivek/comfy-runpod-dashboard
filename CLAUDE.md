@@ -98,8 +98,9 @@ user-visible behaviour is only added after the user approved it in a plan.
   `Reports_to_make.md`, `outputs/`, downloads). Never delete the `dist\` folder, never
   overwrite a live file with its template, never commit anything under `dist\`.
 - **`Mods_to_make.md` is the user's only.** Read it, never edit it.
-- **`C:\Users\epicv\Documents\MST` is off-limits** — never read, list or change anything
-  there unless the user asks.
+- **`C:\Users\epicv\Documents\MST` is READ-ONLY** (user decision 2026-12-17): read it as a
+  reference when useful; never edit, write, move or delete anything there (settings.json
+  blocks Edit/Write).
 - **Commit only your own files** — stage explicit paths, never `git add -A` / `git add .`;
   other sessions or the user may have uncommitted work in the same files. If a file you
   must commit holds someone else's uncommitted change, ask before committing it.
