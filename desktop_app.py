@@ -12,6 +12,7 @@ the executable — even in windowed (no-console) mode.
 from __future__ import annotations
 
 import logging
+import logging.handlers
 import os
 import socket
 import sys
@@ -46,7 +47,9 @@ else:
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
-    handlers=[logging.FileHandler(LOG_PATH, encoding="utf-8"), logging.StreamHandler()],
+    # DAILY LOG FILES (2026-12-17): a new dashboard.log starts each midnight; old days are
+    # kept as dashboard.log.YYYY-MM-DD (backupCount=0 means never delete).
+    handlers=[logging.handlers.TimedRotatingFileHandler(LOG_PATH, when="midnight", backupCount=0, encoding="utf-8"), logging.StreamHandler()],
     force=True,  # override any handlers configured by imported modules
 )
 # Re-apply the timezone formatter to the root handler(s) basicConfig created.
@@ -77,6 +80,7 @@ for _uv in ("uvicorn", "uvicorn.error", "uvicorn.access"):
     logging.getLogger(_uv).setLevel(logging.INFO)
 logger = logging.getLogger("DesktopApp")
 logger.info("[DesktopApp] ===== Dashboard starting — log file: %s =====", LOG_PATH)
+logger.info("[DesktopApp] Logs rotate daily at midnight: today is dashboard.log, finished days are kept as dashboard.log.YYYY-MM-DD (nothing is deleted).")
 
 # Backend imports happen AFTER logging is configured (see order note above).
 from backend.main import app  # static import: guarantees PyInstaller bundles it

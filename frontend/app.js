@@ -5814,9 +5814,9 @@ let galleryItems = [];  // last-loaded /api/outputs list — powers the viewer
 // requests per refresh). Callers that do not need a brand-new list now share the
 // request that is already in flight; `fresh` forces a new one.
 let _outputsListInflight = null;
-function fetchOutputsList(fresh = false) {
+function fetchOutputsList(fresh = false, caller = "app") {
     if (_outputsListInflight && !fresh) return _outputsListInflight;
-    const p = api("/api/outputs").finally(() => {
+    const p = api(`/api/outputs?caller=${encodeURIComponent(caller)}`).finally(() => {
         if (_outputsListInflight === p) _outputsListInflight = null;
     });
     _outputsListInflight = p;
@@ -5841,14 +5841,20 @@ async function refreshGallery() {
     // Details pane (the cache had no entry for them). The gallery refreshes
     // after every generation, so resetting the cache here makes the next
     // ensureViewerMeta() re-fetch fresh metadata that includes the new image.
+    const _tR0 = performance.now();
+    let _tList = 0, _tFav = 0, _tExp = 0;
     try {
-        const items = await fetchOutputsList();
+        const items = await fetchOutputsList(false, "app-gallery");
+        _tList = performance.now() - _tR0;
         galleryItems = Array.isArray(items) ? items : [];
         // Load favorites + experiment membership for the tabs (lines 25/27).
+        const _tF0 = performance.now();
         try {
             const favRes = await api("/api/gallery/favorites");
             galleryFavorites = new Set(Array.isArray(favRes?.favorites) ? favRes.favorites : []);
         } catch (e) { /* keep the previous set */ }
+        _tFav = performance.now() - _tF0;
+        const _tE0 = performance.now();
         try {
             const expRes = await api("/api/experiments");
             const groups = Array.isArray(expRes?.groups) ? expRes.groups : [];
@@ -5860,6 +5866,7 @@ async function refreshGallery() {
             }
             galleryExperimentFiles = files;
         } catch (e) { /* keep the previous set */ }
+        _tExp = performance.now() - _tE0;
         galleryVisible = galleryItems.filter((it) => {
             const isFav = galleryFavorites.has(it.name);
             const isExp = galleryExperimentFiles.has(it.name);
@@ -5870,7 +5877,10 @@ async function refreshGallery() {
             if (galleryTab === "gallery") return !isExp && !isTrain;
             return true;  // "all"
         });
+        const _tD0 = performance.now();
         renderGalleryList();
+        const _tDraw = performance.now() - _tD0;
+        log(`[Dashboard] Gallery refresh timing: list ${Math.round(_tList)} ms, favorites ${Math.round(_tFav)} ms, experiments ${Math.round(_tExp)} ms, drawing ${Math.round(_tDraw)} ms, total ${Math.round(performance.now() - _tR0)} ms; ${galleryItems.length} file(s), ${galleryVisible.length} in the "${galleryTab}" tab, ${Math.min(galleryVisible.length, galleryRenderLimit)} tile(s) drawn.`);
     } catch (err) {
         log(`Gallery refresh failed: ${err.message}`, "err");
     }
@@ -6180,6 +6190,7 @@ function openAttachmentViewer(items, index) {
 function _openViewer(index, opts = {}) {
     const _items = viewerList();
     if (!_items.length) return;
+    const _tOpen0 = performance.now();
     const rateWasOpen = !$("viewer-rate-pane").hidden;
     // DETAILS PANE PERSISTS ACROSS NAVIGATION (Mods_to_make.md line 7, 2026-09-27):
     // switching images must NOT close the Details pane — it should stay open and
@@ -6234,9 +6245,19 @@ function _openViewer(index, opts = {}) {
             img.src = bustUrl;
         };
         img.src = thumbUrl;
+        // TIMING (2026-12-17): ms from open to the preview painting and to the
+        // full-resolution picture being decoded.
+        const _prevShown = () => {
+            if (_prevShown.done) return;
+            _prevShown.done = true;
+            log(`[Dashboard] Viewer timing: preview of ${item.name} shown ${Math.round(performance.now() - _tOpen0)} ms after opening.`);
+        };
+        if (img.complete && img.naturalWidth) _prevShown();
+        else img.addEventListener("load", _prevShown, { once: true });
         const pre = new Image();
         pre.decoding = "async";
         pre.onload = () => {
+            log(`[Dashboard] Viewer timing: full-resolution ${item.name} loaded ${Math.round(performance.now() - _tOpen0)} ms after opening.`);
             if (viewerList()[viewerIndex] !== item) return;  // a fast nav moved on
             img.onerror = null;
             img.src = pre.src;

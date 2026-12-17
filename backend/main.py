@@ -4723,6 +4723,31 @@ class FrontendLogRequest(BaseModel):
     level: str = "info"
 
 
+class UiEventsRequest(BaseModel):
+    events: list[dict[str, Any]] = []
+    source: str = "app"
+
+
+@app.post("/api/log/ui-events")
+async def ui_events_log(req: UiEventsRequest) -> dict[str, Any]:
+    """UI INTERACTION LOG (2026-12-17): the app (and the Antigravity studio pane,
+    source="pane") batch every click/shortcut/popup event here so dashboard.log
+    records everything the user does. App lines are tagged [UI], pane lines [UI-Pane]."""
+    tag = "[UI-Pane]" if str(req.source or "").lower() == "pane" else "[UI]"
+    events = list(req.events or [])
+    if len(events) > 200:
+        logger.warning("%s Received %d events in one batch; only the first 200 are logged.", tag, len(events))
+        events = events[:200]
+    for ev in events:
+        try:
+            msg = str((ev or {}).get("msg", ""))[:2000]
+            if msg:
+                logger.info("%s %s", tag, msg)
+        except Exception:
+            continue
+    return {"ok": True, "logged": len(events)}
+
+
 @app.post("/api/log/frontend")
 async def frontend_log(req: FrontendLogRequest) -> dict[str, Any]:
     """FRONTEND→BACKEND LOG BRIDGE (user mandate 2026-08-31): the in-app log
@@ -6281,18 +6306,24 @@ def _cleanup_orphan_thumbnails() -> None:
 
 
 @app.get("/api/outputs")
-async def list_outputs() -> list[dict[str, Any]]:
+async def list_outputs(caller: str = "") -> list[dict[str, Any]]:
     """List every generated asset, newest first, with web URLs for the gallery.
 
     The scan is CPU/IO heavy (it reads metadata from ~1500 PNGs), so it runs in
     a worker thread — it must NEVER block the single server loop (report "Image
     display issues pt 2": a blocked loop froze the viewer's full-size image and
     the new image's thumbnail behind it).
+
+    `caller` (optional, 2026-12-17) says who asked (app-gallery, studio-pane...)
+    so the log shows who is scanning the folder; the scan time is logged too.
     """
+    import time as _time
+    _t0 = _time.perf_counter()
     results = await asyncio.to_thread(_scan_outputs)
+    _ms = int((_time.perf_counter() - _t0) * 1000)
     from backend.image_metadata import take_cache_counts
     _hits, _misses = take_cache_counts()
-    logger.info("[Server] Dashboard requested outputs: %d file(s) found across all date folders (metadata: %d from memory, %d read from disk).", len(results), _hits, _misses)
+    logger.info("[Server] Dashboard requested outputs: %d file(s) found across all date folders (metadata: %d from memory, %d read from disk) in %d ms, asked by %s.", len(results), _hits, _misses, _ms, (str(caller)[:40] or "unknown"))
     return results
 
 
@@ -6419,7 +6450,12 @@ async def outputs_thumb(request: Request, date: str, name: str, size: int = THUM
         # The resize is CPU heavy (~0.3 s for a 2 MP PNG) and MUST run off the
         # event loop, or it freezes every other request while it runs (report
         # "Image display issues pt 2").
+        import time as _time
+        _t0 = _time.perf_counter()
         thumb = await asyncio.to_thread(_build_thumbnail, path, wanted)
+        _ms = int((_time.perf_counter() - _t0) * 1000)
+        if _ms > 200:
+            logger.info("[Server] Slow thumbnail: %s/%s at %d px took %d ms to prepare (over 200 ms).", date, name, wanted, _ms)
     except Exception as exc:
         logger.warning("[Server] Thumbnail build failed for %s/%s (%s) — serving the full image.", date, name, exc)
         return FileResponse(path)
