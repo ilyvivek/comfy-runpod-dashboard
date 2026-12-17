@@ -179,14 +179,22 @@ def _make_target_check(target_spec: str):
             else:
                 gpus = harness["http_get"]("/api/gpus") or []
                 ginfo = next((g for g in gpus if str(g.get("id") or "") == gpu_spec), {})
+                cand = {
+                    "id": gpu_spec,
+                    "label": str(ginfo.get("label") or gpu_spec),
+                    "cost_per_hr": float(ginfo.get("cost_per_hr") or 0.0),
+                    "community_price": float(ginfo.get("community_price") or 0.0),
+                    "secure_price": float(ginfo.get("secure_price") or 0.0),
+                    "vram_gb": float(ginfo.get("vram_gb") or 0.0),
+                }
                 lres = harness["http_post"]("/api/pod/start", {
                     "gpu_id": gpu_spec,
-                    "gpu_label": str(ginfo.get("label") or gpu_spec),
-                    "cost_per_hr": float(ginfo.get("cost_per_hr") or 0.0),
+                    "gpu_label": cand["label"],
+                    "cost_per_hr": cand["community_price"] or cand["cost_per_hr"],
                     "models": def_models,
                     "custom_nodes": [],
                     "container_disk_gb": 30,
-                    "gpu_candidates": [],
+                    "gpu_candidates": [cand],
                     "fallback_strategy": None,
                     "use_baked_image": False,
                 }, timeout=120) or {}
