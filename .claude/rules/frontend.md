@@ -29,6 +29,11 @@ paths:
   override — repeat the compound selector inside the media query.
 - Never hardcode a server fact on screen; fill it from the server.
 
+## Stale screens
+- `/` and `/static/*` are served with `Cache-Control: no-cache`, and the app window opens
+  `/?build=<exe mtime>` (desktop_app.py). Never remove either: without them WebView2 keeps
+  running an old index.html/app.js after a rebuild (seen live 2026-12-17).
+
 ## Performance traps
 - Hidden elements still download their `<img>` tags. Guard renders on visibility, build
   only a window around the current item, and set `loading='lazy'` BEFORE `src`.
