@@ -789,7 +789,7 @@
             strayHtml = `<div class="ah-stray-banner"><span>⚠ Other running pods detected on your account.</span><button type="button" class="ah-b ah-outline" id="ah-stray-stop-btn" style="min-height:30px;padding:0 12px;font-size:12px">Stop all stray</button></div>`;
         }
 
-        host.innerHTML =
+        const nextHtml =
             `<div class="ah-pod-top">` +
             `<span class="${dotCls}"></span>` +
             `<div class="ah-pod-titles"><span class="ah-pod-title">${esc(title)}</span><span class="ah-pod-sub">${esc(sub)}</span></div>` +
@@ -797,6 +797,10 @@
             `</div>` +
             bodyHtml +
             strayHtml;
+        if (host._lastHtml !== nextHtml) {
+            host._lastHtml = nextHtml;
+            host.innerHTML = nextHtml;
+        }
     }
 
     async function toggleAutoTerminate() {
@@ -873,60 +877,77 @@
         }).join("") + `</div>`;
     }
 
-    function renderOutputsTimeline() {
-        const container = $("ah-outputs-timeline");
-        const expBar = $("ah-exp-bar");
-        if (!container) return;
-
-        const expOn = isExpMode();
-        const expBtn = $("ah-exp-toggle-btn");
-        if (expBtn) {
-            expBtn.classList.toggle("on", expOn);
-            expBtn.setAttribute("aria-pressed", expOn ? "true" : "false");
-        }
-
-        const parts = [];
-        if (expOn) {
-            parts.push(`<div class="ah-exp-banner">${ICONS.flask}<span style="flex:1">Experiment mode — images are laid out by variant and seed so you can rate, note, and compare them side by side.</span></div>`);
-        }
-
-        // Surface any pending Proposed Plan approval cards from legacy DOM
-        const planCards = Array.from(document.querySelectorAll("#chat-gen-list .action-card.plan-card, #assistant-messages .action-card.plan-card"));
-        planCards.forEach((pc, idx) => {
-            const approveBtn = Array.from(pc.querySelectorAll("button")).find((b) => /approve/i.test(b.textContent || "") && !b.disabled);
-            const denyBtn = Array.from(pc.querySelectorAll("button")).find((b) => /deny|cancel/i.test(b.textContent || "") && !b.disabled);
-            if (!approveBtn && !denyBtn) return;
-            const titleText = (pc.querySelector(".action-title") || {}).textContent || "Proposed plan";
-            const stepItems = Array.from(pc.querySelectorAll(".plan-list li")).slice(0, 6).map((li) => `<div>• ${esc((li.textContent || "").trim().slice(0, 140))}</div>`).join("");
-            pc.dataset.ahPlanIdx = String(idx);
-            parts.push(
-                `<div class="ah-gs ah-plan-approval">` +
-                `<div class="ah-plan-approval-head">${esc(titleText)}</div>` +
-                (stepItems ? `<div class="ah-plan-approval-steps">${stepItems}</div>` : "") +
-                `<div class="ah-plan-approval-btns">` +
-                (approveBtn ? `<button type="button" class="ah-b ah-accent" data-ah-plan-approve="${idx}">Approve Plan</button>` : "") +
-                (denyBtn ? `<button type="button" class="ah-b ah-outline" data-ah-plan-deny="${idx}">Deny</button>` : "") +
-                `</div></div>`
-            );
-        });
-
-        if (expOn) {
-            parts.push(renderExperimentSectionHtml());
-            if (expBar) {
-                expBar.hidden = false;
-                updateExpBottomBar();
-            }
-        } else {
-            if (expBar) expBar.hidden = true;
-            parts.push(renderStandardTimelineHtml());
-        }
-
-        container.innerHTML = parts.join("");
+    function localDateStr(tsSec) {
+        const d = tsSec ? new Date(Number(tsSec) * 1000) : new Date();
+        const yyyy = d.getFullYear();
+        const mm = String(d.getMonth() + 1).padStart(2, "0");
+        const dd = String(d.getDate()).padStart(2, "0");
+        return `${yyyy}-${mm}-${dd}`;
     }
 
-    function renderStandardTimelineHtml() {
+    function parseOutputDateName(raw, fallbackDate, fallbackTs) {
+        const s = String(raw || "").replace(/\\/g, "/").trim();
+        if (!s) return { date: "", name: "" };
+        const parts = s.split("/").filter(Boolean);
+        const name = parts[parts.length - 1] || "";
+        let date = "";
+        for (let i = parts.length - 2; i >= 0; i--) {
+            if (/^\d{4}-\d{2}-\d{2}$/.test(parts[i])) {
+                date = parts[i];
+                break;
+            }
+        }
+        if (!date) {
+            const fb = String(fallbackDate || "").trim();
+            date = /^\d{4}-\d{2}-\d{2}$/.test(fb) ? fb : localDateStr(fallbackTs);
+        }
+        return { date, name };
+    }
+
+    function buildOutputUrls(raw, fallbackDate, fallbackTs) {
+        const { date, name } = parseOutputDateName(raw, fallbackDate, fallbackTs);
+        if (!name) return { date: "", name: "", thumbUrl: "", fullUrl: "" };
+        const encD = encodeURIComponent(date);
+        const encN = encodeURIComponent(name);
+        return {
+            date,
+            name,
+            thumbUrl: `/api/outputs/thumb?date=${encD}&name=${encN}`,
+            fullUrl: `/outputs/${encD}/${encN}`,
+        };
+    }
+
+    function isHiddenInline(el) {
+        if (!el) return true;
+        if (el.hidden) return true;
+        return !!(el.style && el.style.display === "none");
+    }
+
+    function getPendingApprovalCards() {
+        const candidates = Array.from(document.querySelectorAll("#chat-gen-list .action-card, #assistant-messages .action-card"));
+        const pending = [];
+        candidates.forEach((pc) => {
+            if (pc.classList.contains("agent-readonly")) return;
+            if (pc.classList.contains("approved") || pc.classList.contains("plan-dropped-card")) return;
+            if (pc.querySelector(".action-status.ok, .action-status.no, .action-status.fail")) return;
+            if (pc.querySelector(".plan-status.sending, .plan-status.started, .plan-status.finished, .plan-status.failed")) return;
+            const btnsWrap = pc.querySelector(".action-buttons");
+            if (btnsWrap && isHiddenInline(btnsWrap)) return;
+            const approveBtn = Array.from(pc.querySelectorAll("button")).find((b) =>
+                /approve/i.test(b.textContent || "") && !b.disabled && !isHiddenInline(b)
+            );
+            if (!approveBtn) return;
+            if (pc.closest("#assistant-messages") && approveBtn.offsetParent === null) return;
+            const denyBtn = Array.from(pc.querySelectorAll("button")).find((b) =>
+                /deny|cancel/i.test(b.textContent || "") && !b.disabled && !isHiddenInline(b)
+            );
+            pending.push({ pc, approveBtn, denyBtn });
+        });
+        return pending;
+    }
+
+    function collectTimelineGroups() {
         const jobs = S.queueJobs || [];
-        // Also collect recent finished .msg-image cards not already represented in queueJobs
         const domImages = [];
         const queueFiles = new Set();
         for (const j of jobs) {
@@ -940,23 +961,20 @@
             const name = img ? (img.getAttribute("alt") || img.getAttribute("title") || "") : "";
             const base = name.replace(/\\/g, "/").split("/").pop();
             if (base && !queueFiles.has(base)) {
+                const parsed = buildOutputUrls(src || base);
                 domImages.push({
                     job_id: "dom_" + base,
                     status: "done",
                     params: { post_title: (card.querySelector(".msg-image-caption span") || {}).textContent || base },
                     output_files: [base],
-                    _thumbUrl: src,
+                    _thumbUrl: src || parsed.thumbUrl,
+                    _fullUrl: parsed.fullUrl || src,
                     models: [],
                 });
             }
         });
 
         const allJobs = jobs.concat(domImages);
-        if (!allJobs.length) {
-            return `<div class="ah-out-empty">No outputs in this session yet. Describe an image in the chat or approve a plan to start generating.</div>`;
-        }
-
-        // Group by run_id (or "Session outputs")
         const groups = [];
         const byRun = new Map();
         for (const j of allJobs) {
@@ -968,6 +986,199 @@
             }
             byRun.get(rk).jobs.push(j);
         }
+        return { allJobs, groups };
+    }
+
+    function patchStandardTimelineInPlace(container, groups, activeDls) {
+        const dlRows = container.querySelectorAll(".ah-out-line[data-dl-key]");
+        activeDls.forEach((dl, di) => {
+            const row = dlRows[di];
+            if (!row) return;
+            const pct = dl.total_mb ? Math.min(100, Math.round((Number(dl.downloaded_mb || 0) / Number(dl.total_mb)) * 100)) : 0;
+            const pctEl = row.querySelector(".ah-out-line-pct");
+            if (pctEl) {
+                const txt = `${pct}%`;
+                if (pctEl.textContent !== txt) pctEl.textContent = txt;
+            }
+            const barFill = row.querySelector(".ah-bar > i");
+            if (barFill) barFill.style.width = `${pct}%`;
+        });
+
+        let ok = true;
+        groups.forEach((g, gi) => {
+            g.jobs.forEach((j, ji) => {
+                const key = j.job_id || `${gi}_${ji}`;
+                const card = Array.from(container.querySelectorAll(".ah-out-card[data-job-key]")).find(
+                    (el) => el.getAttribute("data-job-key") === String(key)
+                );
+                if (!card) { ok = false; return; }
+                const st = String(j.status || "pending").toLowerCase();
+                const isRunning = st === "generating";
+                const isLoading = st === "preparing";
+                const isFailed = st === "failed" || st === "error";
+                const isDone = st === "done";
+                const p = j.params || {};
+                const live = isRunning ? jobLiveDetail() : { pct: isLoading ? 20 : 0, text: isLoading ? "Loading models…" : "" };
+                const dur = (j.finished_at && j.started_at) ? `${Math.max(1, Math.round(j.finished_at - j.started_at))} s` : "";
+                const badge = isDone ? (dur || "done") : isRunning ? `${live.pct}%` : isLoading ? "loading" : isFailed ? "failed" : "queued";
+                const stateText = isDone
+                    ? `Saved${p.width && p.height ? ` · ${p.width} × ${p.height}` : ""}`
+                    : isRunning ? live.text
+                    : isLoading ? "Loading model & LoRAs…"
+                    : isFailed ? (j.error || "Generation failed")
+                    : "Waiting in queue";
+
+                const badgeEl = card.querySelector(".ah-out-badge");
+                if (badgeEl && badgeEl.textContent !== badge) badgeEl.textContent = badge;
+                const stateEl = card.querySelector(".ah-out-state");
+                if (stateEl && stateEl.textContent !== stateText) stateEl.textContent = stateText;
+                const barFill = card.querySelector(".ah-bar > i");
+                if (barFill) {
+                    const w = `${live.pct}%`;
+                    if (barFill.style.width !== w) barFill.style.width = w;
+                }
+                const detailEl = card.querySelector(".ah-out-detail-txt");
+                if (detailEl && detailEl.textContent !== live.text) detailEl.textContent = live.text;
+
+                if (isRunning || isLoading) {
+                    const stageIdx = jobStageIndex(j);
+                    const stepExtra = (live.text.match(/(\d+\s*\/\s*\d+|\d+\s+of\s+\d+)/i) || [""])[0].replace(/\s+of\s+/i, "/");
+                    const pipsEl = card.querySelector(".ah-stage-pips");
+                    if (pipsEl) {
+                        const innerPips = STAGE_PIPS.map((lbl, idx) => {
+                            const cls = idx < stageIdx ? "ah-pip done" : idx === stageIdx ? "ah-pip cur" : "ah-pip";
+                            const text = (idx === 3 && stageIdx === 3 && stepExtra) ? `${lbl} ${stepExtra}` : lbl;
+                            return `<span class="${cls}">${esc(text)}</span>`;
+                        }).join("");
+                        if (pipsEl.innerHTML !== innerPips) pipsEl.innerHTML = innerPips;
+                    }
+                }
+
+                const liveUrl = (isRunning && j.prompt_id && providerProfile((S.podStatus || {}).provider).preview)
+                    ? `/api/preview/latest?prompt_id=${encodeURIComponent(j.prompt_id)}&t=${Math.floor(Date.now() / 2000)}`
+                    : "";
+                if (liveUrl) {
+                    const imgEl = card.querySelector(".ah-out-thumb img");
+                    if (imgEl && imgEl.dataset.ahSrc !== liveUrl) {
+                        imgEl.dataset.ahSrc = liveUrl;
+                        imgEl.src = liveUrl;
+                    }
+                }
+            });
+        });
+        return ok;
+    }
+
+    function renderOutputsTimeline() {
+        const container = $("ah-outputs-timeline");
+        const expBar = $("ah-exp-bar");
+        if (!container) return;
+
+        const expOn = isExpMode();
+        const expBtn = $("ah-exp-toggle-btn");
+        if (expBtn) {
+            expBtn.classList.toggle("on", expOn);
+            expBtn.setAttribute("aria-pressed", expOn ? "true" : "false");
+        }
+
+        const pendingPlans = getPendingApprovalCards();
+        const approvalSig = pendingPlans.map(({ pc }, idx) => {
+            const aid = pc.dataset.approvalId || pc.dataset.runId || "";
+            const titleText = (pc.querySelector(".action-title") || {}).textContent || "Proposed plan";
+            return `${idx}:${aid}:${titleText}`;
+        }).join("|");
+
+        if (expOn) {
+            if (expBar) {
+                expBar.hidden = false;
+                updateExpBottomBar();
+            }
+            const cells = collectExperimentModel();
+            const latestGrp = S.experiments[0];
+            const expSig = "EXP::" + approvalSig + "::" + cells.map((c) =>
+                `${c.id}:${c.running ? 1 : 0}:${c.outputName}:${S.expPinned.indexOf(c.id)}:${S.expRatings[c.id] || 0}`
+            ).join("|") + "::" + ((latestGrp && latestGrp.summary) || "");
+            const focusedInExp = document.activeElement && container.contains(document.activeElement) && document.activeElement.matches(".ah-exp-note");
+            if (focusedInExp || container.dataset.structSig === expSig) {
+                return;
+            }
+            const parts = [];
+            parts.push(`<div class="ah-exp-banner">${ICONS.flask}<span style="flex:1">Experiment mode — images are laid out by variant and seed so you can rate, note, and compare them side by side.</span></div>`);
+            pendingPlans.forEach(({ pc, approveBtn, denyBtn }, idx) => {
+                const titleText = (pc.querySelector(".action-title") || {}).textContent || "Proposed plan";
+                const stepItems = Array.from(pc.querySelectorAll(".plan-list li")).slice(0, 6).map((li) => `<div>• ${esc((li.textContent || "").trim().slice(0, 140))}</div>`).join("");
+                pc.dataset.ahPlanIdx = String(idx);
+                parts.push(
+                    `<div class="ah-gs ah-plan-approval">` +
+                    `<div class="ah-plan-approval-head">${esc(titleText)}</div>` +
+                    (stepItems ? `<div class="ah-plan-approval-steps">${stepItems}</div>` : "") +
+                    `<div class="ah-plan-approval-btns">` +
+                    (approveBtn ? `<button type="button" class="ah-b ah-accent" data-ah-plan-approve="${idx}">Approve Plan</button>` : "") +
+                    (denyBtn ? `<button type="button" class="ah-b ah-outline" data-ah-plan-deny="${idx}">Deny</button>` : "") +
+                    `</div></div>`
+                );
+            });
+            parts.push(renderExperimentSectionHtml(cells));
+            container.dataset.structSig = expSig;
+            container.innerHTML = parts.join("");
+            return;
+        }
+
+        if (expBar) expBar.hidden = true;
+        const { allJobs, groups } = collectTimelineGroups();
+        const activeDls = Array.isArray(S.liveDownloads && S.liveDownloads.active) ? S.liveDownloads.active : [];
+        const hasPreviewCap = providerProfile((S.podStatus || {}).provider).preview;
+        const stdSig = "STD::" + approvalSig + "::DLS:" + activeDls.map((d) => String(d.name || "model")).join("|") + "::" + (
+            !allJobs.length ? "EMPTY" : groups.map((g, gi) => g.jobs.map((j, ji) => {
+                const key = j.job_id || `${gi}_${ji}`;
+                const st = String(j.status || "pending").toLowerCase();
+                const rawOut = (j.output_files && j.output_files[0]) ? String(j.output_files[0]) : "";
+                const outName = buildOutputUrls(rawOut, j.date, j.finished_at || j.created_at).name;
+                const hasLive = (st === "generating" && j.prompt_id && hasPreviewCap) ? 1 : 0;
+                const exp = S.expandedCards[key] ? 1 : 0;
+                const land = jobAspect(j) ? 1 : 0;
+                return `${key}:${st}:${exp}:${outName}:${hasLive}:${land}`;
+            }).join(",")).join(";")
+        );
+
+        if (container.dataset.structSig === stdSig) {
+            if (!allJobs.length || patchStandardTimelineInPlace(container, groups, activeDls)) {
+                return;
+            }
+        }
+
+        const parts = [];
+        pendingPlans.forEach(({ pc, approveBtn, denyBtn }, idx) => {
+            const titleText = (pc.querySelector(".action-title") || {}).textContent || "Proposed plan";
+            const stepItems = Array.from(pc.querySelectorAll(".plan-list li")).slice(0, 6).map((li) => `<div>• ${esc((li.textContent || "").trim().slice(0, 140))}</div>`).join("");
+            pc.dataset.ahPlanIdx = String(idx);
+            parts.push(
+                `<div class="ah-gs ah-plan-approval">` +
+                `<div class="ah-plan-approval-head">${esc(titleText)}</div>` +
+                (stepItems ? `<div class="ah-plan-approval-steps">${stepItems}</div>` : "") +
+                `<div class="ah-plan-approval-btns">` +
+                (approveBtn ? `<button type="button" class="ah-b ah-accent" data-ah-plan-approve="${idx}">Approve Plan</button>` : "") +
+                (denyBtn ? `<button type="button" class="ah-b ah-outline" data-ah-plan-deny="${idx}">Deny</button>` : "") +
+                `</div></div>`
+            );
+        });
+        parts.push(renderStandardTimelineHtml(allJobs, groups, activeDls));
+        container.dataset.structSig = stdSig;
+        container.innerHTML = parts.join("");
+    }
+
+    function renderStandardTimelineHtml(allJobs, groups, activeDls) {
+        if (!allJobs) {
+            const collected = collectTimelineGroups();
+            allJobs = collected.allJobs;
+            groups = collected.groups;
+        }
+        if (!activeDls) {
+            activeDls = Array.isArray(S.liveDownloads && S.liveDownloads.active) ? S.liveDownloads.active : [];
+        }
+        if (!allJobs.length) {
+            return `<div class="ah-out-empty">No outputs in this session yet. Describe an image in the chat or approve a plan to start generating.</div>`;
+        }
 
         const html = [];
         groups.forEach((g, gi) => {
@@ -978,11 +1189,10 @@
             html.push(`<div class="ah-out-grid">`);
 
             // Live downloads line if active
-            const activeDls = Array.isArray(S.liveDownloads && S.liveDownloads.active) ? S.liveDownloads.active : [];
             for (const dl of activeDls) {
                 const pct = dl.total_mb ? Math.min(100, Math.round((Number(dl.downloaded_mb || 0) / Number(dl.total_mb)) * 100)) : 0;
                 html.push(
-                    `<div class="ah-out-line active"><div class="ah-out-line-row"><span class="ah-out-line-mark">›</span><span class="ah-out-line-text">Downloading ${esc(dl.name || "model")}</span><span>${pct}%</span></div>` +
+                    `<div class="ah-out-line active" data-dl-key="${esc(dl.name || "model")}"><div class="ah-out-line-row"><span class="ah-out-line-mark">›</span><span class="ah-out-line-text">Downloading ${esc(dl.name || "model")}</span><span class="ah-out-line-pct">${pct}%</span></div>` +
                     `<div class="ah-bar live" style="margin-left:24px"><i style="width:${pct}%"></i></div></div>`
                 );
             }
@@ -998,8 +1208,11 @@
                 const land = jobAspect(j);
                 const p = j.params || {};
                 const title = p.post_title || (p.prompt ? String(p.prompt).slice(0, 42) : `Image ${ji + 1}`);
-                const firstOut = (j.output_files && j.output_files[0]) ? String(j.output_files[0]).replace(/\\/g, "/").split("/").pop() : "";
-                const thumbUrl = j._thumbUrl || (firstOut ? `/api/outputs/thumb?name=${encodeURIComponent(firstOut)}` : "");
+                const rawOut = (j.output_files && j.output_files[0]) ? String(j.output_files[0]) : "";
+                const outUrls = buildOutputUrls(rawOut, j.date, j.finished_at || j.created_at);
+                const firstOut = outUrls.name;
+                const thumbUrl = j._thumbUrl || outUrls.thumbUrl;
+                const fallbackUrl = j._fullUrl || outUrls.fullUrl;
                 const liveUrl = (isRunning && j.prompt_id && providerProfile((S.podStatus || {}).provider).preview)
                     ? `/api/preview/latest?prompt_id=${encodeURIComponent(j.prompt_id)}&t=${Math.floor(Date.now() / 2000)}`
                     : "";
@@ -1036,9 +1249,10 @@
                 const stepExtra = (live.text.match(/(\d+\s*\/\s*\d+|\d+\s+of\s+\d+)/i) || [""])[0].replace(/\s+of\s+/i, "/");
                 const pipsHtml = (isRunning || isLoading) ? buildStagePipsHtml(stageIdx, stepExtra) : "";
 
+                const placeholder = `<div class="ah-out-thumb-placeholder">${isWaiting ? "Queued" : isFailed ? "Failed" : "Rendering"}</div>`;
                 const thumbInner = imgSrc
-                    ? `<img class="ah-hid-img" src="${esc(imgSrc)}" alt="${esc(title)}" loading="lazy" onerror="this.style.display='none'">`
-                    : `<div class="ah-out-thumb-placeholder">${isWaiting ? "Queued" : isFailed ? "Failed" : "Rendering"}</div>`;
+                    ? placeholder + `<img class="ah-hid-img" style="position:relative;z-index:1" src="${esc(imgSrc)}" data-ah-src="${esc(imgSrc)}"${fallbackUrl ? ` data-fallback-src="${esc(fallbackUrl)}"` : ""} alt="${esc(title)}" onload="this.style.display='';this.dataset.loaded='1'" onerror="if(this.dataset.fbTried!=='1'&&this.dataset.fallbackSrc){this.dataset.fbTried='1';this.src=this.dataset.fallbackSrc;}else if(this.dataset.loaded!=='1'){this.style.display='none';}">`
+                    : placeholder;
 
                 const detailsHtml = exp ? (
                     `<div class="ah-out-details">` +
@@ -1060,7 +1274,7 @@
                     thumbInner +
                     (isWaiting ? `<div class="ah-out-thumb-overlay"></div>` : "") +
                     (isFailed ? `<div class="ah-out-thumb-overlay fail"></div>` : "") +
-                    (liveUrl ? `<span class="ah-out-live-badge">Live preview</span>` : "") +
+                    (liveUrl ? `<span class="ah-out-live-badge" style="z-index:2">Live preview</span>` : "") +
                     `</button>` +
                     `<div class="ah-out-body">` +
                     `<div class="ah-out-title-row"><span class="ah-out-title">${esc(title)}</span><span class="ah-out-badge${stateCls}">${esc(badge)}</span></div>` +
@@ -1087,14 +1301,16 @@
             liveExp.forEach((j, idx) => {
                 const p = j.params || {};
                 const id = String(p.experiment_id || j.job_id || `E${idx + 1}`).slice(0, 6).toUpperCase();
-                const firstOut = (j.output_files && j.output_files[0]) ? String(j.output_files[0]).replace(/\\/g, "/").split("/").pop() : "";
+                const rawOut = (j.output_files && j.output_files[0]) ? String(j.output_files[0]) : "";
+                const outUrls = buildOutputUrls(rawOut, j.date, j.finished_at || j.created_at);
+                const firstOut = outUrls.name;
                 cells.push({
                     id,
                     variant: p.variant_label || p.variable_value || "Variant",
                     diff: p.diff_label || p.variable_value || `variant ${idx + 1}`,
                     seed: String(p.seed || "random"),
-                    src: firstOut ? `/api/outputs/thumb?name=${encodeURIComponent(firstOut)}` : (j.prompt_id ? `/api/preview/latest?prompt_id=${encodeURIComponent(j.prompt_id)}` : ""),
-                    fullSrc: firstOut ? `/outputs/${encodeURIComponent(firstOut)}` : "",
+                    src: outUrls.thumbUrl || (j.prompt_id ? `/api/preview/latest?prompt_id=${encodeURIComponent(j.prompt_id)}` : ""),
+                    fullSrc: outUrls.fullUrl,
                     outputName: firstOut,
                     running: j.status === "generating" || j.status === "preparing",
                     land: jobAspect(j),
@@ -1105,17 +1321,19 @@
             const runs = Array.isArray(grp.runs) ? grp.runs : [];
             const items = runs.length ? runs : (Array.isArray(grp.images) ? grp.images : []);
             items.forEach((it, idx) => {
-                const name = String(it.filename || it.name || "").replace(/\\/g, "/").split("/").pop();
+                const rawName = String(it.path || it.filename || it.name || "");
+                const outUrls = buildOutputUrls(rawName, it.date || grp.date || "", it.mtime || grp.created_at);
+                const name = outUrls.name;
                 const id = String(it.short_id || it.id || `X${idx + 1}`).toUpperCase();
                 const gid = grp.group_id || grp.id || "";
-                const src = it.url || (gid && name ? `/api/experiments/batch/${encodeURIComponent(gid)}/${encodeURIComponent(name)}` : (name ? `/api/outputs/thumb?name=${encodeURIComponent(name)}` : ""));
+                const src = it.url || it.thumb || (gid && name ? `/api/experiments/batch/${encodeURIComponent(gid)}/${encodeURIComponent(name)}` : outUrls.thumbUrl);
                 cells.push({
                     id,
                     variant: it.role || (idx === 0 ? "Baseline" : "Variant"),
                     diff: it.value || it.label || it.variable_value || `variant ${idx + 1}`,
                     seed: String(it.seed || "—"),
                     src,
-                    fullSrc: src,
+                    fullSrc: it.url || outUrls.fullUrl || src,
                     outputName: name,
                     running: false,
                     land: false,
@@ -1125,8 +1343,8 @@
         return cells;
     }
 
-    function renderExperimentSectionHtml() {
-        const cells = collectExperimentModel();
+    function renderExperimentSectionHtml(cells) {
+        if (!cells) cells = collectExperimentModel();
         if (!cells.length) {
             return `<div class="ah-out-empty">No experiment images yet. Ask the agent to run an experiment (or click 🧪 Experiment in the chat menu) and images will line up here by variant and seed.</div>`;
         }
@@ -1905,15 +2123,17 @@
             const approveBtn = e.target.closest("[data-ah-plan-approve]");
             if (approveBtn) {
                 const pc = document.querySelector(`[data-ah-plan-idx="${approveBtn.dataset.ahPlanApprove}"]`);
-                const real = pc && Array.from(pc.querySelectorAll("button")).find((b) => /approve/i.test(b.textContent || "") && !b.disabled);
+                const real = pc && Array.from(pc.querySelectorAll("button")).find((b) => /approve/i.test(b.textContent || "") && !b.disabled && !isHiddenInline(b));
                 if (real) real.click();
+                renderOutputsTimeline();
                 return;
             }
             const denyBtn = e.target.closest("[data-ah-plan-deny]");
             if (denyBtn) {
                 const pc = document.querySelector(`[data-ah-plan-idx="${denyBtn.dataset.ahPlanDeny}"]`);
-                const real = pc && Array.from(pc.querySelectorAll("button")).find((b) => /deny|cancel/i.test(b.textContent || "") && !b.disabled);
+                const real = pc && Array.from(pc.querySelectorAll("button")).find((b) => /deny|cancel/i.test(b.textContent || "") && !b.disabled && !isHiddenInline(b));
                 if (real) real.click();
+                renderOutputsTimeline();
                 return;
             }
             const detBtn = e.target.closest("[data-ah-toggle-details]");

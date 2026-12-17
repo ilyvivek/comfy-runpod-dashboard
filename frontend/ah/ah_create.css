@@ -290,14 +290,16 @@ html.ah .ah-ses-row {
     gap: 7px;
     padding: 10px 12px;
     border-radius: 18px;
+    border: 1px solid transparent;
     color: var(--text);
     position: relative;
-    transition: background .18s var(--ease), transform .15s var(--ease);
+    transition: background .18s var(--ease), border-color .18s var(--ease), transform .15s var(--ease);
 }
 html.ah .ah-ses-row:hover { background: var(--hover); }
 html.ah .ah-ses-row.active {
-    background: var(--glass2);
-    box-shadow: inset 0 0 0 1px var(--line);
+    background: var(--ah-card-hi);
+    border: 1px solid rgba(var(--accent-rgb), 0.42);
+    box-shadow: inset 0 1px 0 rgba(255, 235, 225, 0.10);
 }
 html.ah .ah-ses-row-top {
     display: flex;
@@ -478,9 +480,7 @@ html.ah #assistant-panel #ai-cfg-bar {
     padding: 0 14px 8px 18px;
 }
 html.ah #assistant-panel .assistant-token-line {
-    padding: 0 24px 4px;
-    margin: 0;
-    font-size: 11.5px;
+    display: none !important;
 }
 html.ah #assistant-panel .assistant-experiment-box {
     margin: 0 16px 8px;
@@ -502,7 +502,7 @@ html.ah #assistant-messages .msg-user {
     font-size: 15px;
     line-height: 1.5;
     box-shadow: 0 8px 24px rgba(10, 0, 6, .16);
-    animation: ahCreateRise .45s var(--ease) both;
+    animation: none;
 }
 html.ah #assistant-messages .msg-user:hover {
     background: var(--accent);
@@ -511,19 +511,188 @@ html.ah #assistant-messages .msg-user:hover {
 html.ah #assistant-messages .msg-ai {
     align-self: flex-start;
     max-width: 92%;
-    background: transparent;
-    border: none;
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
     border-radius: 0;
-    padding: 2px 0;
+    padding: 4px 2px;
     font-size: 15px;
     line-height: 1.6;
-    animation: ahCreateRise .45s var(--ease) both;
+    color: var(--text);
+    animation: none;
+}
+html.ah #assistant-messages .msg-ai p,
+html.ah #assistant-messages .msg-ai ul,
+html.ah #assistant-messages .msg-ai ol,
+html.ah #assistant-messages .msg-ai li {
+    background: transparent !important;
+}
+html.ah #assistant-messages .msg-ai code {
+    background: var(--field);
+    border: 1px solid var(--ah-card-border);
+    color: var(--text);
+}
+html.ah #assistant-messages .msg-ai th {
+    background: var(--field);
+    color: var(--text);
+}
+html.ah #assistant-messages .msg-ai th,
+html.ah #assistant-messages .msg-ai td {
+    border-color: var(--line);
 }
 html.ah #assistant-messages .msg-ai.msg-err {
-    background: var(--danger-dim);
-    border: 1px solid rgba(255, 138, 154, .35);
+    background: var(--danger-dim) !important;
+    border: 1px solid rgba(255, 138, 154, .35) !important;
     border-radius: 16px;
     padding: 10px 14px;
+}
+
+/* Structured AI message blocks: Image brief cards, thinking, tool fetches, plan status, token footer */
+html.ah #assistant-messages .design-cards {
+    max-width: 100%;
+    width: 100%;
+    gap: 10px;
+}
+html.ah #assistant-messages .design-card,
+html.ah #assistant-messages .agent-activity,
+html.ah #assistant-messages .action-card,
+html.ah #assistant-messages .assistant-thinking,
+html.ah #assistant-messages .msg-image,
+html.ah #assistant-messages .fetch-receipt {
+    max-width: 100%;
+    background: var(--ah-card);
+    border: 1px solid var(--ah-card-border);
+    border-radius: 16px;
+    box-shadow: inset 0 1px 0 rgba(255, 235, 225, 0.10);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    color: var(--text);
+    animation: none;
+}
+html.ah #assistant-messages .design-card-title {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line);
+    color: var(--text);
+    font-size: 13px;
+}
+html.ah #assistant-messages .design-card-name {
+    color: var(--accent);
+    font-weight: 600;
+}
+html.ah #assistant-messages .design-card-grid {
+    padding: 10px 14px;
+    gap: 6px 14px;
+    font-size: 12.5px;
+    line-height: 1.5;
+}
+html.ah #assistant-messages .design-card-label { color: var(--dim); }
+html.ah #assistant-messages .design-card-value { color: var(--text); }
+
+html.ah #assistant-messages .assistant-thinking {
+    padding: 2px 12px;
+}
+html.ah #assistant-messages .assistant-thinking summary {
+    padding: 7px 2px;
+    font-size: 12.5px;
+    color: var(--dim);
+}
+html.ah #assistant-messages .assistant-thinking summary:hover { color: var(--text); }
+html.ah #assistant-messages .thinking-copy-btn {
+    background: var(--field);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    color: var(--dim);
+    padding: 3px 9px;
+}
+html.ah #assistant-messages .assistant-thinking-body {
+    padding: 8px 2px 10px;
+    border-top: 1px solid var(--line);
+    color: var(--dim);
+    -webkit-mask-image: none;
+    mask-image: none;
+}
+
+html.ah #assistant-messages .agent-activity summary {
+    padding: 8px 14px;
+    font-size: 12.5px;
+    color: var(--text);
+}
+html.ah #assistant-messages .agent-activity-count {
+    background: var(--field);
+    border: 1px solid var(--line);
+    color: var(--dim);
+}
+html.ah #assistant-messages .agent-activity-body {
+    padding: 8px 14px 10px;
+    border-top: 1px solid var(--line);
+    gap: 6px;
+}
+html.ah #assistant-messages .agent-activity-fetcher { color: var(--text); }
+html.ah #assistant-messages .agent-activity-query { color: var(--dim); }
+html.ah #assistant-messages .agent-activity-transient,
+html.ah #assistant-messages .agent-activity-transient-done {
+    padding: 8px 14px;
+    font-size: 12.5px;
+    color: var(--dim);
+    border-left: none;
+    opacity: 1;
+}
+html.ah #assistant-messages .concept-entry {
+    background: var(--field);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 9px 12px;
+}
+html.ah #assistant-messages .concept-entry-list,
+html.ah #assistant-messages .concept-entry-why { color: var(--dim); }
+html.ah #assistant-messages .agent-activity-raw {
+    background: var(--field);
+    color: var(--dim);
+    border-top: 1px solid var(--line);
+}
+
+html.ah #assistant-messages .assistant-status {
+    background: var(--ah-card);
+    border: 1px solid var(--ah-card-border);
+    box-shadow: inset 0 1px 0 rgba(255, 235, 225, 0.10);
+    color: var(--dim);
+    padding: 7px 14px;
+    font-size: 12.5px;
+}
+html.ah #assistant-messages .plan-status {
+    align-self: flex-start;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: var(--ah-card);
+    border: 1px solid var(--ah-card-border);
+    font-size: 12.5px;
+}
+html.ah #assistant-messages .plan-status.started .plan-status-text,
+html.ah #assistant-messages .plan-status.finished .plan-status-text { color: var(--dim); }
+html.ah #assistant-messages .action-card::before {
+    background: var(--accent);
+    opacity: 0.55;
+}
+html.ah #assistant-messages .action-group-bar,
+html.ah #assistant-panel .assistant-actionbar {
+    background: var(--ah-card);
+    border: 1px solid var(--ah-card-border);
+    border-radius: 16px;
+    box-shadow: inset 0 1px 0 rgba(255, 235, 225, 0.10);
+}
+html.ah #assistant-messages .msg-token-line {
+    font-size: 11.5px;
+    color: var(--dim2);
+    margin: -2px 0 4px 2px;
+    padding: 0;
+}
+html.ah #assistant-messages .msg-agent {
+    background: var(--ah-card);
+    border: 1px solid var(--ah-card-border);
+    border-radius: 14px;
+    color: var(--dim);
 }
 
 /* Composer */
@@ -535,11 +704,11 @@ html.ah #assistant-panel .assistant-input-row {
     margin: 6px 12px 12px;
     border-radius: 24px;
     padding: 8px 8px 8px 10px;
-    background: var(--glass2);
-    -webkit-backdrop-filter: blur(42px) saturate(1.4);
-    backdrop-filter: blur(42px) saturate(1.4);
-    border: 1px solid var(--line);
-    box-shadow: none;
+    background: var(--ah-card);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border: 1px solid var(--ah-card-border);
+    box-shadow: inset 0 1px 0 rgba(255, 235, 225, 0.10);
     display: flex;
     align-items: flex-end;
     gap: 6px;
@@ -681,6 +850,7 @@ html.ah #ah-outputs-scroll {
 }
 
 /* Pod card */
+html.ah #ah-pod-card.ah-gs,
 html.ah #ah-pod-card {
     flex-shrink: 0;
     border-radius: 22px;
@@ -688,6 +858,12 @@ html.ah #ah-pod-card {
     display: flex;
     flex-direction: column;
     gap: 10px;
+    background: var(--ah-card);
+    border: 1px solid var(--ah-card-border);
+    box-shadow: inset 0 1px 0 rgba(255, 235, 225, 0.10);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    animation: none;
 }
 html.ah .ah-pod-top {
     display: flex;
@@ -850,14 +1026,20 @@ html.ah .ah-exp-banner {
 html.ah .ah-exp-banner svg { width: 15px; height: 15px; stroke: var(--accent); fill: none; stroke-width: 1.8; flex: none; }
 
 /* Plan approval card inside Outputs */
-html.ah .ah-plan-approval {
+html.ah .ah-plan-approval.ah-gs,
+html.ah .ah-plan-approval,
+html.ah .ah-plan-mirror {
     grid-column: 1 / -1;
     border-radius: 20px;
     padding: 14px 16px;
     display: flex;
     flex-direction: column;
     gap: 10px;
-    border: 1px solid rgba(var(--accent-rgb), .38);
+    background: var(--ah-card);
+    border: 1px solid var(--ah-card-border);
+    box-shadow: inset 0 1px 0 rgba(255, 235, 225, 0.10);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
 }
 html.ah .ah-plan-approval-head {
     display: flex;
@@ -918,6 +1100,7 @@ html.ah .ah-out-line-mark { width: 14px; text-align: center; flex: none; }
 html.ah .ah-out-line-text { flex: 1; min-width: 0; }
 
 /* Image generation cards */
+html.ah .ah-out-card.ah-gs,
 html.ah .ah-out-card {
     min-width: 0;
     border-radius: 20px;
@@ -925,7 +1108,11 @@ html.ah .ah-out-card {
     display: flex;
     flex-direction: column;
     gap: 10px;
-    animation: ahCreateRise .45s var(--ease) both;
+    background: var(--ah-card);
+    border: 1px solid var(--ah-card-border);
+    box-shadow: inset 0 1px 0 rgba(255, 235, 225, 0.10);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
 }
 html.ah .ah-out-card-main {
     display: flex;
@@ -1099,7 +1286,9 @@ html.ah .ah-out-empty {
     color: var(--dim);
     font-size: 13px;
     border-radius: 20px;
-    background: var(--field);
+    background: var(--ah-card);
+    border: 1px solid var(--ah-card-border);
+    box-shadow: inset 0 1px 0 rgba(255, 235, 225, 0.10);
 }
 
 /* ---------- Experiment Grid & Bottom Bar ---------- */
@@ -1135,6 +1324,7 @@ html.ah .ah-exp-row-diff {
     color: var(--dim);
     align-self: flex-start;
 }
+html.ah .ah-exp-cell.ah-gs,
 html.ah .ah-exp-cell {
     border-radius: 16px;
     padding: 6px;
@@ -1142,6 +1332,11 @@ html.ah .ah-exp-cell {
     flex-direction: column;
     gap: 6px;
     min-width: 0;
+    background: var(--ah-card);
+    border: 1px solid var(--ah-card-border);
+    box-shadow: inset 0 1px 0 rgba(255, 235, 225, 0.10);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
 }
 html.ah .ah-exp-cell.pinned {
     box-shadow: 0 0 0 2px var(--accent);
@@ -1231,17 +1426,25 @@ html.ah .ah-exp-note {
 }
 html.ah .ah-exp-note:focus { box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), .55); }
 
+html.ah .ah-exp-findings.ah-gs,
 html.ah .ah-exp-findings {
     border-radius: 18px;
     padding: 12px 14px;
     display: flex;
     flex-direction: column;
     gap: 6px;
+    background: var(--ah-card);
+    border: 1px solid var(--ah-card-border);
+    box-shadow: inset 0 1px 0 rgba(255, 235, 225, 0.10);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
 }
 html.ah .ah-exp-findings h3 { margin: 0; font-size: 18px; }
 html.ah .ah-exp-findings p { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--dim); }
 
-html.ah #ah-exp-bar {
+html.ah #ah-exp-bar.ah-gs,
+html.ah #ah-exp-bar,
+html.ah .ah-exp-bar {
     margin: 0 10px 10px;
     border-radius: 20px;
     padding: 10px 10px 10px 14px;
@@ -1249,6 +1452,11 @@ html.ah #ah-exp-bar {
     flex-direction: column;
     gap: 8px;
     flex-shrink: 0;
+    background: var(--ah-card);
+    border: 1px solid var(--ah-card-border);
+    box-shadow: inset 0 1px 0 rgba(255, 235, 225, 0.10);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
 }
 html.ah #ah-exp-bar[hidden] { display: none !important; }
 html.ah .ah-exp-bar-top {

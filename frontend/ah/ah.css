@@ -27,6 +27,9 @@ html.ah {
     --accentText: #2A0E18;
     --ah-base: #14050c;
     --ah-shadow: rgba(10, 0, 6, .26);
+    --ah-card: rgba(112, 26, 56, 0.28);
+    --ah-card-hi: rgba(154, 42, 78, 0.36);
+    --ah-card-border: rgba(255, 214, 200, 0.20);
     /* map the OLD variable names onto the new palette so every old view recolours */
     --bg-0: #14050c;
     --bg-1: #1c0a13;
@@ -56,6 +59,9 @@ html.ah.ah-day {
     --field: rgba(110, 30, 55, .06);
     --accentText: #FFF6F2;
     --ah-shadow: rgba(80, 20, 40, .14);
+    --ah-card: rgba(255, 250, 246, 0.56);
+    --ah-card-hi: rgba(255, 246, 240, 0.76);
+    --ah-card-border: rgba(110, 30, 55, 0.16);
     --bg-0: #fff6f0;
     --bg-1: #fff1ea;
     --glass-strong: rgba(110, 30, 55, .1);

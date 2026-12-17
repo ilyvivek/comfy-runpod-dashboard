@@ -109,8 +109,9 @@ html.ah .ah-gal-tab:active {
 }
 
 html.ah .ah-gal-tab.on {
-    background: var(--glass2);
+    background: var(--ah-card-hi, var(--glass2));
     color: var(--text);
+    border: 1px solid rgba(var(--accent-rgb), .38);
     box-shadow: 0 2px 10px rgba(0, 0, 0, .14);
 }
 
