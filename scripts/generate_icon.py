@@ -6,6 +6,8 @@ scripts/build_exe.bat calls this automatically when the icon is missing.
 """
 from __future__ import annotations
 
+import json
+import shutil
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -38,10 +40,42 @@ def build_icon() -> Image.Image:
     return img
 
 
+APP_ICONS_DIR = ASSETS_DIR / "app_icons"
+DEFAULT_ICON_ID = "silk"
+# The live data folder is dist\ next to this repo root (same place the exe keeps appearance.json).
+APPEARANCE_PATH = Path(__file__).resolve().parent.parent / "dist" / "appearance.json"
+
+
+def chosen_icon_id(appearance_path: Path = APPEARANCE_PATH) -> str:
+    """The icon the user picked in the app (appearance.json key app_icon); silk when absent."""
+    try:
+        val = json.loads(Path(appearance_path).read_text(encoding="utf-8")).get("app_icon")
+        if isinstance(val, str) and val:
+            return val
+    except Exception:
+        pass
+    return DEFAULT_ICON_ID
+
+
+def chosen_icon_file(appearance_path: Path = APPEARANCE_PATH, icons_dir: Path = APP_ICONS_DIR) -> Path | None:
+    """The chosen .ico (falls back to silk); None when neither exists."""
+    for icon_id in (chosen_icon_id(appearance_path), DEFAULT_ICON_ID):
+        f = Path(icons_dir) / f"{icon_id}.ico"
+        if f.is_file():
+            return f
+    return None
+
+
 def main() -> None:
     ASSETS_DIR.mkdir(parents=True, exist_ok=True)
-    img = build_icon()
     out = ASSETS_DIR / "icon.ico"
+    src = chosen_icon_file()
+    if src is not None:
+        shutil.copyfile(src, out)
+        print(f"[OK] Icon {src.name} (the one chosen in the app) copied to {out}")
+        return
+    print("[WARN] No chosen app icon found - falling back to the old green-diamond icon.")
+    img = build_icon()
     img.save(out, format="ICO", sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
     print(f"[OK] Icon written to {out}")
 

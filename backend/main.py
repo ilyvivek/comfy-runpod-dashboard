@@ -107,6 +107,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# App icon picker + tray-mode settings (backend/app_icon.py).
+from backend.app_icon import router as _app_icon_router
+app.include_router(_app_icon_router)
+
 # TIME-LOCK ENFORCEMENT (user mandate 2026-10-02, Mods_to_make.md line 9): the
 # app is usable ONLY 6:00pm-9:00pm America/Chicago. When locked, every API call
 # is refused with HTTP 423 EXCEPT the lock-status endpoint, so the UI can show

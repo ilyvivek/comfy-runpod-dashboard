@@ -16,12 +16,12 @@ if not exist "venv\Scripts\python.exe" (
 REM Close a running instance - Windows cannot overwrite a running exe.
 taskkill /F /IM ComfyRunPodDashboard.exe >nul 2>&1
 
-REM Generate the app icon if it does not exist yet.
-if not exist "assets\icon.ico" (
-    echo [INFO] Generating assets\icon.ico ...
-    .\venv\Scripts\python.exe scripts\generate_icon.py || (
-        echo [WARN] Icon generation failed - building without custom icon.
-    )
+REM Refresh the exe file icon EVERY build: generate_icon.py copies the icon chosen in the
+REM app (dist\appearance.json, default silk) to assets\icon.ico; the old green diamond is
+REM only a last-resort fallback inside the script.
+echo [INFO] Preparing assets\icon.ico from the chosen app icon ...
+.\venv\Scripts\python.exe scripts\generate_icon.py || (
+    echo [WARN] Icon generation failed - building with the previous icon if any.
 )
 
 set ICON_ARG=
@@ -69,6 +69,11 @@ REM are untouched.
     --hidden-import uvicorn.protocols.websockets.wsproto_impl ^
     --hidden-import uvicorn.lifespan.on ^
     --hidden-import backend.agent_loop ^
+    --hidden-import backend.app_icon ^
+    --hidden-import pystray ^
+    --hidden-import pystray._win32 ^
+    --hidden-import pystray._base ^
+    --hidden-import PIL.Image ^
     --hidden-import backend.agent_listeners ^
     --hidden-import backend.hf_upload ^
     --hidden-import backend.model_hosting ^

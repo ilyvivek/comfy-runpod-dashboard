@@ -1,0 +1,77 @@
+[
+ {
+  "id": "silk",
+  "name": "Silk",
+  "blurb": "A blush silk ribbon shaped into a C. Clean at every size."
+ },
+ {
+  "id": "after_hours",
+  "name": "After Hours",
+  "blurb": "A gold crescent and one glint. The most discreet."
+ },
+ {
+  "id": "bloom",
+  "name": "Bloom",
+  "blurb": "Five translucent petals, like a rose or a camera iris."
+ },
+ {
+  "id": "monogram",
+  "name": "Monogram",
+  "blurb": "A gold serif C in a fine ring, like a hotel crest."
+ },
+ {
+  "id": "masquerade",
+  "name": "Masquerade",
+  "blurb": "A masquerade mask. Mystery without showing anything."
+ },
+ {
+  "id": "candle",
+  "name": "Candle",
+  "blurb": "A single candle flame. Warm, intimate, late."
+ },
+ {
+  "id": "pearl",
+  "name": "Pearl",
+  "blurb": "One glossy pearl on velvet. Quiet luxury."
+ },
+ {
+  "id": "keyhole",
+  "name": "Keyhole",
+  "blurb": "A keyhole with warm light behind it. A private room."
+ },
+ {
+  "id": "bow",
+  "name": "Bow",
+  "blurb": "A satin bow, like the ribbon on a gift box."
+ },
+ {
+  "id": "plume",
+  "name": "Plume",
+  "blurb": "A soft feather. Tease, lightness, a touch."
+ },
+ {
+  "id": "drape",
+  "name": "Drape",
+  "blurb": "Layered folds of silk, like a curtain at night."
+ },
+ {
+  "id": "eclipse",
+  "name": "Eclipse",
+  "blurb": "A dark moon with a glowing rim. Bold and simple."
+ },
+ {
+  "id": "nightcap",
+  "name": "Nightcap",
+  "blurb": "A champagne coupe with rising bubbles."
+ },
+ {
+  "id": "lace",
+  "name": "Lace",
+  "blurb": "A lace rosette, delicate and ornamental."
+ },
+ {
+  "id": "silk_ivory",
+  "name": "Silk Ivory",
+  "blurb": "The silk C on ivory, for light taskbars."
+ }
+]

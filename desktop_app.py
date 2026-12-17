@@ -525,6 +525,381 @@ class AppApi:
         self.files = FilesApi()
 
 
+# ------------------------------------------------------------------ App icon + tray (2026-12-17)
+
+APP_WINDOW_TITLE = "Comfy RunPod Dashboard"
+APP_USER_MODEL_ID = "ComfyRunPodDashboard.App"
+_CREATE_NO_WINDOW = 0x08000000
+_window_icon_handles: list = []   # keep loaded HICONs alive for the process lifetime
+_main_window = None               # the live pywebview window (set in main)
+
+
+def _exe_path() -> str:
+    """Our packaged exe path, or '' when running from source."""
+    return str(Path(sys.executable).resolve()) if getattr(sys, "frozen", False) else ""
+
+
+def _stable_icon_file() -> Path:
+    """Stable copy of the chosen .ico: next to the exe; from source in app-data."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent / "app_icon.ico"
+    base = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "ComfyRunPodDashboard"
+    return base / "app_icon.ico"
+
+
+def _set_app_user_model_id() -> None:
+    try:
+        rc = ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
+        logger.info("[DesktopApp] App icon: AppUserModelID set to %s (result %s).", APP_USER_MODEL_ID, rc)
+    except Exception as exc:
+        logger.warning("[DesktopApp] App icon: could not set the AppUserModelID: %s", exc)
+
+
+def _set_window_icon(ico: Path, wait_s: float = 0.0) -> bool:
+    """Send WM_SETICON (small + big) to the live window. Waits up to wait_s for the window."""
+    try:
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        user32.FindWindowW.restype = wintypes.HWND
+        user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+        user32.LoadImageW.restype = ctypes.c_void_p
+        user32.LoadImageW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT,
+                                      ctypes.c_int, ctypes.c_int, wintypes.UINT]
+        user32.SendMessageW.restype = ctypes.c_void_p
+        user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        user32.GetSystemMetrics.restype = ctypes.c_int
+        deadline = time.time() + wait_s
+        hwnd = user32.FindWindowW(None, APP_WINDOW_TITLE)
+        while not hwnd and time.time() < deadline:
+            time.sleep(0.5)
+            hwnd = user32.FindWindowW(None, APP_WINDOW_TITLE)
+        if not hwnd:
+            logger.warning("[DesktopApp] App icon: window HWND found=False (title %r) - title bar/taskbar icon NOT changed.", APP_WINDOW_TITLE)
+            return False
+        sm_cx, sm_cy = user32.GetSystemMetrics(49), user32.GetSystemMetrics(50)    # SM_CXSMICON/CYSMICON
+        lg_cx, lg_cy = user32.GetSystemMetrics(11), user32.GetSystemMetrics(12)    # SM_CXICON/CYICON
+        small = user32.LoadImageW(None, str(ico), 1, sm_cx, sm_cy, 0x10)           # IMAGE_ICON, LR_LOADFROMFILE
+        big = user32.LoadImageW(None, str(ico), 1, lg_cx, lg_cy, 0x10)
+        if not small or not big:
+            logger.warning("[DesktopApp] App icon: LoadImageW failed (small=%s, big=%s) for %s.", bool(small), bool(big), ico)
+            return False
+        user32.SendMessageW(hwnd, 0x0080, 0, small)   # WM_SETICON, ICON_SMALL
+        user32.SendMessageW(hwnd, 0x0080, 1, big)     # WM_SETICON, ICON_BIG
+        _window_icon_handles.extend([small, big])
+        logger.info("[DesktopApp] App icon: WM_SETICON success - window HWND found=True (0x%x), small %dx%d + big %dx%d from %s.",
+                    int(hwnd), sm_cx, sm_cy, lg_cx, lg_cy, ico.name)
+        return True
+    except Exception as exc:
+        logger.warning("[DesktopApp] App icon: WM_SETICON failed: %s", exc)
+        return False
+
+
+def _run_powershell(script: str, env_extra: dict | None = None, timeout: float = 60.0) -> tuple[int, str]:
+    import subprocess
+    env = dict(os.environ)
+    env.update(env_extra or {})
+    full = "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; " + script
+    r = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", full],
+        capture_output=True, timeout=timeout, creationflags=_CREATE_NO_WINDOW, env=env,
+    )
+    return r.returncode, r.stdout.decode("utf-8", "replace").strip()
+
+
+_LIST_LNK_PS = (
+    "$dirs=@([Environment]::GetFolderPath('Desktop'),[Environment]::GetFolderPath('CommonDesktopDirectory'),"
+    "[Environment]::GetFolderPath('Programs'),[Environment]::GetFolderPath('CommonPrograms'),"
+    "(Join-Path $env:APPDATA 'Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar'));"
+    "$sh=New-Object -ComObject WScript.Shell;$out=@();"
+    "foreach($d in $dirs){if($d -and (Test-Path -LiteralPath $d)){"
+    "Get-ChildItem -LiteralPath $d -Filter *.lnk -Recurse -ErrorAction SilentlyContinue|ForEach-Object{"
+    "try{$l=$sh.CreateShortcut($_.FullName);$out+=[pscustomobject]@{path=$_.FullName;target=$l.TargetPath;icon=$l.IconLocation}}catch{}}}};"
+    "ConvertTo-Json -InputObject @($out) -Compress"
+)
+_SET_LNK_PS = (
+    "$sh=New-Object -ComObject WScript.Shell;$n=0;$f=0;$bad=@();"
+    "foreach($p in (ConvertFrom-Json $env:CRD_LNKS)){try{$l=$sh.CreateShortcut($p);"
+    "$l.IconLocation=\"$($env:CRD_ICO),0\";$l.Save();$n++}catch{$f++;$bad+=$p}};"
+    "\"updated=$n failed=$f\""
+)
+
+
+def _update_shortcuts(ico: Path) -> dict:
+    """Point every shortcut that targets OUR exe at the stable .ico. Returns counts."""
+    exe = _exe_path()
+    if not exe:
+        logger.info("[DesktopApp] App icon: running from source - no exe shortcuts to update.")
+        return {"found": 0, "updated": 0, "failed": 0}
+    import json as _json
+    from backend.app_icon import shortcut_targets_exe, shortcut_needs_icon_update
+    try:
+        rc, out = _run_powershell(_LIST_LNK_PS)
+        items = _json.loads(out) if out else []
+    except Exception as exc:
+        logger.warning("[DesktopApp] App icon: could not list shortcuts: %s", exc)
+        return {"found": 0, "updated": 0, "failed": 0, "error": str(exc)}
+    ours = [i for i in items if shortcut_targets_exe(i.get("target", ""), exe)]
+    todo = [i["path"] for i in ours if shortcut_needs_icon_update(i.get("icon", ""), str(ico))]
+    logger.info("[DesktopApp] App icon: scanned %d shortcut(s); %d point at our exe, %d need the new icon.", len(items), len(ours), len(todo))
+    if not todo:
+        return {"found": len(ours), "updated": 0, "failed": 0}
+    try:
+        rc, out = _run_powershell(_SET_LNK_PS, {"CRD_LNKS": _json.dumps(todo), "CRD_ICO": str(ico)})
+    except Exception as exc:
+        logger.warning("[DesktopApp] App icon: shortcut update failed: %s", exc)
+        return {"found": len(ours), "updated": 0, "failed": len(todo), "error": str(exc)}
+    updated = failed = 0
+    for part in out.split():
+        if part.startswith("updated="):
+            updated = int(part.split("=")[1] or 0)
+        elif part.startswith("failed="):
+            failed = int(part.split("=")[1] or 0)
+    logger.info("[DesktopApp] App icon: shortcuts updated %d, failed %d (PowerShell exit %d): %s", updated, failed, rc, todo)
+    return {"found": len(ours), "updated": updated, "failed": failed}
+
+
+def _refresh_icon_cache() -> dict:
+    """Tell Explorer the icons changed (SHChangeNotify) and run ie4uinit -show."""
+    res: dict = {}
+    try:
+        ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, None, None)   # SHCNE_ASSOCCHANGED, SHCNF_IDLIST
+        res["shchangenotify"] = "sent"
+        logger.info("[DesktopApp] App icon: SHChangeNotify(SHCNE_ASSOCCHANGED) sent.")
+    except Exception as exc:
+        res["shchangenotify"] = f"failed: {exc}"
+        logger.warning("[DesktopApp] App icon: SHChangeNotify failed: %s", exc)
+    try:
+        import subprocess
+        r = subprocess.run(["ie4uinit.exe", "-show"], capture_output=True, timeout=30, creationflags=_CREATE_NO_WINDOW)
+        res["ie4uinit_exit"] = r.returncode
+        logger.info("[DesktopApp] App icon: ie4uinit.exe -show exit code %d.", r.returncode)
+    except Exception as exc:
+        res["ie4uinit_exit"] = f"failed: {exc}"
+        logger.warning("[DesktopApp] App icon: ie4uinit.exe failed: %s", exc)
+    return res
+
+
+def _apply_app_icon(icon_id: str, refresh_cache: bool = True, wait_for_window_s: float = 0.0) -> dict:
+    """Apply the chosen icon everywhere the running app can reach. Never raises."""
+    import shutil
+    from backend.app_icon import icon_ico_path
+    result: dict = {"ok": False, "icon": icon_id}
+    try:
+        src = icon_ico_path(icon_id)
+        if not src.is_file():
+            logger.warning("[DesktopApp] App icon: %s is missing - nothing applied.", src)
+            result["error"] = f"{src.name} missing"
+            return result
+        dest = _stable_icon_file()
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dest)
+        logger.info("[DesktopApp] App icon: copied %s -> %s (%d bytes).", src.name, dest, dest.stat().st_size)
+        result["window"] = _set_window_icon(dest, wait_s=wait_for_window_s)
+        result["shortcuts"] = _update_shortcuts(dest)
+        _tray_set_image(icon_id)
+        if refresh_cache and (result["shortcuts"].get("updated") or wait_for_window_s == 0.0):
+            result["cache"] = _refresh_icon_cache()
+        result["ok"] = bool(result["window"]) or bool(result["shortcuts"].get("updated"))
+        logger.info("[DesktopApp] App icon: applied %r - window=%s, shortcuts updated=%s.", icon_id, result["window"], result["shortcuts"].get("updated"))
+    except Exception as exc:
+        logger.warning("[DesktopApp] App icon: apply failed: %s", exc)
+        result["error"] = str(exc)
+    return result
+
+
+# ------------------------------------------------------------------ Tray
+
+_API_BASE = f"http://{APP_HOST}:{APP_PORT}"
+
+
+class _Tray:
+    """System-tray icon: live pod status, show/stop/quit menu. Never allowed to hurt the app."""
+
+    def __init__(self) -> None:
+        self.icon = None
+        self.alive = False
+        self.quitting = False
+        self.status_text = "Starting..."
+        self.pod_billing = False
+        self._ready = threading.Event()
+
+    def _image(self, icon_id: str):
+        from PIL import Image
+        from backend.app_icon import icons_dir
+        img = Image.open(icons_dir() / f"{icon_id}.png").convert("RGBA")
+        return img.resize((64, 64))
+
+    def start(self) -> bool:
+        try:
+            import pystray
+            from backend.app_icon import current_icon_id
+            menu = pystray.Menu(
+                pystray.MenuItem("Show Comfy", lambda icon, item: self.show(), default=True),
+                pystray.MenuItem(lambda item: self.status_text, None, enabled=False),
+                pystray.MenuItem("Stop the pod now", lambda icon, item: self.stop_pod(),
+                                 enabled=lambda item: self.pod_billing),
+                pystray.MenuItem("Quit Comfy", lambda icon, item: self.quit()),
+            )
+            self.icon = pystray.Icon("ComfyRunPodDashboard", self._image(current_icon_id()), "Comfy RunPod Dashboard", menu)
+            threading.Thread(target=self._run, name="tray-icon", daemon=True).start()
+            threading.Thread(target=self._poll_loop, name="tray-poll", daemon=True).start()
+            ok = self._ready.wait(8.0)
+            logger.info("[DesktopApp] Tray: icon %s.", "started" if ok else "did NOT start within 8 s (closing the window will exit normally)")
+            return ok
+        except Exception as exc:
+            logger.warning("[DesktopApp] Tray: could not start (%s) - closing the window will exit normally.", exc)
+            return False
+
+    def _setup(self, icon) -> None:
+        icon.visible = True
+        self.alive = True
+        self._ready.set()
+
+    def _run(self) -> None:
+        try:
+            self.icon.run(setup=self._setup)
+        except Exception as exc:
+            logger.warning("[DesktopApp] Tray: the tray thread crashed: %s", exc)
+        finally:
+            was_alive, self.alive = self.alive, False
+            if was_alive and not self.quitting:
+                logger.warning("[DesktopApp] Tray: tray icon stopped unexpectedly - showing the window so it stays reachable.")
+                self.show()
+
+    def _poll_loop(self) -> None:
+        import httpx
+        from backend.app_icon import tray_status_text
+        last = None
+        while not self.quitting:
+            try:
+                r = httpx.get(f"{_API_BASE}/api/pod/status", timeout=5.0)
+                text, billing = tray_status_text(r.json() if r.status_code == 200 else None)
+            except Exception:
+                text, billing = tray_status_text(None)
+            self.status_text, self.pod_billing = text, billing
+            if text != last:
+                logger.info("[DesktopApp] Tray: status now %r (billing=%s).", text, billing)
+                last = text
+            try:
+                if self.icon is not None and self.alive:
+                    self.icon.title = f"Comfy - {text}"[:127]
+                    self.icon.update_menu()
+            except Exception as exc:
+                logger.debug("[DesktopApp] Tray: tooltip update failed: %s", exc)
+            for _ in range(20):
+                if self.quitting:
+                    return
+                time.sleep(0.5)
+
+    def set_image(self, icon_id: str) -> None:
+        try:
+            if self.icon is not None and self.alive:
+                self.icon.icon = self._image(icon_id)
+                logger.info("[DesktopApp] Tray: icon picture changed to %r.", icon_id)
+        except Exception as exc:
+            logger.warning("[DesktopApp] Tray: could not change the picture: %s", exc)
+
+    def show(self) -> None:
+        try:
+            if _main_window is not None:
+                _main_window.show()
+                _main_window.restore()
+                logger.info("[DesktopApp] Tray: window shown.")
+        except Exception as exc:
+            logger.warning("[DesktopApp] Tray: could not show the window: %s", exc)
+
+    def hide_window(self) -> None:
+        try:
+            _main_window.hide()
+            logger.info("[DesktopApp] Tray: window hidden (tray mode ON, billing=%s).", self.pod_billing)
+            if self.pod_billing and self.icon is not None:
+                self.icon.notify("Comfy is still running in the tray \u2014 a pod is billing. "
+                                 "Quit from the tray icon to stop everything.", "Comfy is still running")
+        except Exception as exc:
+            logger.warning("[DesktopApp] Tray: hide failed (%s) - showing the window instead.", exc)
+            self.show()
+
+    def stop_pod(self) -> None:
+        def _go():
+            try:
+                import httpx
+                r = httpx.post(f"{_API_BASE}/api/pod/terminate", timeout=60.0)
+                logger.info("[DesktopApp] Tray: 'Stop the pod now' -> terminate returned HTTP %d.", r.status_code)
+            except Exception as exc:
+                logger.warning("[DesktopApp] Tray: stop-pod request failed: %s", exc)
+        threading.Thread(target=_go, daemon=True).start()
+
+    def quit(self) -> None:
+        """Same exit path as closing the window: destroy -> webview.start returns -> main() cleans up."""
+        logger.info("[DesktopApp] Tray: 'Quit Comfy' chosen - taking the normal exit path.")
+        self.quitting = True
+        try:
+            if self.icon is not None:
+                self.icon.stop()
+        except Exception:
+            pass
+        try:
+            _main_window.destroy()
+        except Exception as exc:
+            logger.warning("[DesktopApp] Tray: window.destroy failed (%s) - running the exit cleanup directly.", exc)
+            _shutdown_cleanup()
+            os._exit(0)
+
+
+_TRAY = _Tray()
+
+
+def _tray_set_image(icon_id: str) -> None:
+    _TRAY.set_image(icon_id)
+
+
+def _on_window_closing():
+    """pywebview 'closing' handler: tray mode ON -> hide instead of exit (returning False cancels)."""
+    try:
+        if _TRAY.quitting:
+            return True
+        from backend.app_icon import tray_mode_enabled
+        if tray_mode_enabled() and _TRAY.alive:
+            _TRAY.hide_window()
+            return False
+        logger.info("[DesktopApp] Tray: window closing - tray mode %s, tray alive=%s -> exiting normally.",
+                    "ON" if tray_mode_enabled() else "OFF", _TRAY.alive)
+    except Exception as exc:
+        logger.warning("[DesktopApp] Tray: closing handler failed (%s) - exiting normally.", exc)
+    return True
+
+
+def _tray_mode_hook(enabled: bool) -> dict:
+    logger.info("[DesktopApp] Tray: tray mode switched %s (tray icon alive=%s).", "ON" if enabled else "OFF", _TRAY.alive)
+    return {"ok": True, "tray_alive": _TRAY.alive}
+
+
+def _startup_shell_work() -> None:
+    """At every startup: apply the saved icon (window waits for the window to appear)."""
+    try:
+        from backend.app_icon import current_icon_id
+        icon_id = current_icon_id()
+        logger.info("[DesktopApp] App icon: applying saved choice %r at startup.", icon_id)
+        _apply_app_icon(icon_id, refresh_cache=True, wait_for_window_s=30.0)
+        time.sleep(4.0)   # pywebview may set its own icon just after showing - set ours again
+        _set_window_icon(_stable_icon_file(), wait_s=0.0)
+    except Exception as exc:
+        logger.warning("[DesktopApp] App icon: startup apply failed: %s", exc)
+
+
+def _shutdown_cleanup() -> None:
+    """Window closed / Quit chosen - enforce $0.00 idle cost, then back up the data files."""
+    _terminate_pod_on_exit()
+
+    # Back up the user's live data files (recipes, tracking, registry) so a
+    # lost/corrupt file never costs them their library. Best-effort only.
+    try:
+        from backend.data_backup import backup_data_files
+        backup_data_files()
+    except Exception as exc:
+        logger.warning("[DesktopApp] Data backup on close failed: %s", exc)
+
+
 def _show_locked_window(st: dict) -> None:
     """Show a small native window explaining the app is time-locked, then exit.
 
@@ -556,6 +931,7 @@ def _show_locked_window(st: dict) -> None:
 
 def main() -> None:
     logger.info("[DesktopApp] Launching Comfy RunPod Dashboard...")
+    _set_app_user_model_id()   # explicit taskbar identity so Windows groups the button with our icon
 
     # TIME-LOCK STARTUP GATE (user mandate 2026-10-02, Mods_to_make.md line 9):
     # the app is usable ONLY 6:00pm-9:00pm America/Chicago. Check the time
@@ -620,8 +996,9 @@ def main() -> None:
     except OSError:
         _build_stamp = "0"
     logger.info("[DesktopApp] Backend is up. Opening the native window (maximized), screen build stamp %s...", _build_stamp)
-    webview.create_window(
-        "Comfy RunPod Dashboard",
+    global _main_window
+    _main_window = webview.create_window(
+        APP_WINDOW_TITLE,
         f"http://{APP_HOST}:{APP_PORT}/?build={_build_stamp}",
         width=1360,
         height=860,
@@ -629,20 +1006,30 @@ def main() -> None:
         maximized=True,
         js_api=AppApi(),
     )
+    # App icon + tray hooks (2026-12-17). Every step is best-effort and logged; a failure
+    # here must never stop the window from opening or the exit failsafe from running.
+    try:
+        from backend.app_icon import set_icon_applier, set_tray_hook
+        set_icon_applier(_apply_app_icon)
+        set_tray_hook(_tray_mode_hook)
+        _main_window.events.closing += _on_window_closing
+        threading.Thread(target=_startup_shell_work, name="app-icon-startup", daemon=True).start()
+        threading.Thread(target=_TRAY.start, name="tray-start", daemon=True).start()
+    except Exception as exc:
+        logger.warning("[DesktopApp] App icon/tray setup failed (the app runs without them): %s", exc)
+
     # Blocks until every window is closed. private_mode=False keeps cookies and
     # localStorage (e.g. the viewer's "Hide strip" preference) across restarts.
     webview.start(private_mode=False, storage_path=str(WEBVIEW_DATA_DIR))
 
-    # Window closed — enforce $0.00 idle cost before the process exits.
-    _terminate_pod_on_exit()
-
-    # Back up the user's live data files (recipes, tracking, registry) so a
-    # lost/corrupt file never costs them their library. Best-effort only.
+    # Window closed (or Quit chosen from the tray) — stop the tray icon, then the SAME exit path as always.
+    _TRAY.quitting = True
     try:
-        from backend.data_backup import backup_data_files
-        backup_data_files()
-    except Exception as exc:
-        logger.warning("[DesktopApp] Data backup on close failed: %s", exc)
+        if _TRAY.icon is not None:
+            _TRAY.icon.stop()
+    except Exception:
+        pass
+    _shutdown_cleanup()
 
 
 if __name__ == "__main__":
