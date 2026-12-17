@@ -7,6 +7,21 @@
     <link rel="stylesheet" href="/static/style.css">
     <link rel="stylesheet" href="/static/agent_mode.css">
     <link rel="stylesheet" href="/static/live_preview.css?v=2026-12-17c">
+    <!-- AFTER HOURS look (2026-12-17): decided BEFORE first paint so there is no flash.
+         The "ah" class on <html> switches the new look on; the Classic look removes it. -->
+    <script>
+    (function () {
+        try {
+            var d = document.documentElement;
+            if (localStorage.getItem("ahLook") !== "classic") d.classList.add("ah");
+            var v = JSON.parse(localStorage.getItem("ahVars") || "null");
+            if (v && v.vars) { for (var k in v.vars) d.style.setProperty(k, v.vars[k]); }
+            if (v && v.day) d.classList.add("ah-day");
+        } catch (e) { document.documentElement.classList.add("ah"); }
+    })();
+    </script>
+    <link rel="stylesheet" href="/static/ah/fonts.css?v=2026-12-17d">
+    <link rel="stylesheet" href="/static/ah/ah.css?v=2026-12-17d">
 </head>
 <body>
     <!-- Ambient background glows -->
@@ -1568,6 +1583,9 @@
     </div>
 
     <script src="/static/ui_tracking.js?v=2026-12-17b"></script>
-    <script src="/static/app.js?v=2026-12-17c"></script>
+    <script src="/static/app.js?v=2026-12-17d"></script>
+    <script src="/static/ah/ah_shell.js?v=2026-12-17d"></script>
+    <script src="/static/ah/ah_appearance.js?v=2026-12-17d"></script>
+    <script src="/static/ah/ah_layout.js?v=2026-12-17d"></script>
 </body>
 </html>

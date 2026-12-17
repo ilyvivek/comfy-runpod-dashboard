@@ -50,6 +50,7 @@ REM are untouched.
     --distpath dist_onedir ^
     %ICON_ARG% ^
     --add-data "%CD%\frontend;frontend" ^
+    --add-data "%CD%\assets\app_icons;assets\app_icons" ^
     --add-data "%CD%\backend\assistant_knowledge.md;backend" ^
     --add-data "%CD%\backend\assistant_guidelines.md;backend" ^
     --add-data "%CD%\backend\prompt_template.md;backend" ^
@@ -83,6 +84,7 @@ REM are untouched.
     --hidden-import backend.prompt_template ^
     --hidden-import backend.tier0_rules ^
     --hidden-import backend.data_paths ^
+    --hidden-import backend.appearance ^
     --hidden-import backend.model_catalog ^
     --hidden-import backend.assistant_usage ^
     --hidden-import backend.context_fetchers ^

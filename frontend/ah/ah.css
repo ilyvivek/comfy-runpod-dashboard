@@ -1,0 +1,462 @@
+/* ============================================================
+   AFTER HOURS look (2026-12-17) - a reskin + new shell for the same app.
+   EVERYTHING here is scoped under `html.ah`. Remove that class (Settings ->
+   Appearance -> "Classic look") and the old screen is exactly as before.
+   Colours come from CSS variables that ah_appearance.js sets from the chosen
+   background and theme; the values below are the Velvet / Night defaults.
+   Animations use transform / opacity / filter; all are off under
+   prefers-reduced-motion.
+   ============================================================ */
+
+/* ---------- elements that exist only in the new look ---------- */
+#ah-header, #ah-bg, #ah-cmd, #ah-tip, #ah-reveal-catch, .ah-hdl, #ah-reveal-hint { display: none; }
+
+html.ah {
+    --ease: cubic-bezier(.22, .9, .24, 1);
+    --glass: rgba(30, 8, 18, .32);
+    --glass2: rgba(26, 6, 15, .62);
+    --line: rgba(255, 214, 200, .16);
+    --text: #FBEFEA;
+    --dim: rgba(251, 239, 234, .74);
+    --dim2: rgba(251, 239, 234, .5);
+    --hover: rgba(255, 220, 210, .09);
+    --field: rgba(255, 228, 218, .08);
+    --accent: #F4A9B8;
+    --accent2: #F7D3B0;
+    --accent-rgb: 244, 169, 184;
+    --accentText: #2A0E18;
+    --ah-base: #14050c;
+    --ah-shadow: rgba(10, 0, 6, .26);
+    /* map the OLD variable names onto the new palette so every old view recolours */
+    --bg-0: #14050c;
+    --bg-1: #1c0a13;
+    --glass-strong: rgba(255, 220, 210, .13);
+    --border: var(--line);
+    --border-bright: rgba(255, 214, 200, .3);
+    --text-0: var(--text);
+    --text-1: var(--dim);
+    --text-2: var(--dim2);
+    --accent-dim: rgba(var(--accent-rgb), .16);
+    --danger: #ff8a9a;
+    --danger-dim: rgba(255, 138, 154, .14);
+    --warn: #f2c28c;
+    --radius: 24px;
+    --radius-sm: 14px;
+    background: var(--ah-base);
+    color-scheme: dark;
+}
+html.ah.ah-day {
+    --glass: rgba(255, 246, 240, .42);
+    --glass2: rgba(255, 248, 244, .78);
+    --line: rgba(110, 30, 55, .13);
+    --text: #2A0E18;
+    --dim: rgba(42, 14, 24, .72);
+    --dim2: rgba(42, 14, 24, .5);
+    --hover: rgba(110, 30, 55, .07);
+    --field: rgba(110, 30, 55, .06);
+    --accentText: #FFF6F2;
+    --ah-shadow: rgba(80, 20, 40, .14);
+    --bg-0: #fff6f0;
+    --bg-1: #fff1ea;
+    --glass-strong: rgba(110, 30, 55, .1);
+    --border-bright: rgba(110, 30, 55, .28);
+    --danger: #b3263f;
+    --warn: #9a5a12;
+    color-scheme: light;
+}
+
+/* ---------- page + background layer ---------- */
+html.ah body {
+    background: transparent;
+    font-family: Jost, "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+    color: var(--text);
+    padding: 92px 20px 20px;
+}
+html.ah .bg-glow { display: none; }
+html.ah #ah-bg { display: block; position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; background: var(--ah-base); }
+.ah-bglayer { position: absolute; inset: 0; opacity: 0; transition: opacity 1.2s ease; background-size: cover; background-position: center; background-repeat: no-repeat; }
+.ah-bglayer.on { opacity: 1; }
+.ah-bglayer svg { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; }
+.ah-bokeh { position: absolute; border-radius: 50%; pointer-events: none; z-index: 1; }
+
+/* ---------- glass primitives ---------- */
+html.ah .glass, html.ah .card {
+    background: var(--glass);
+    border: 1px solid var(--line);
+    border-radius: 28px;
+    -webkit-backdrop-filter: blur(26px) saturate(1.5);
+    backdrop-filter: blur(26px) saturate(1.5);
+    box-shadow: 0 18px 50px var(--ah-shadow), inset 0 1px 0 rgba(255, 235, 225, .08);
+}
+/* a glass inside a glass would blur twice: make nested ones a soft field instead */
+html.ah .glass .glass, html.ah .glass .card, html.ah .card .glass, html.ah .card .card {
+    -webkit-backdrop-filter: none; backdrop-filter: none;
+    background: var(--field);
+    box-shadow: none;
+    border-radius: 20px;
+}
+html.ah .card { padding: 24px; }
+html.ah .card-title {
+    font-family: "Cormorant Garamond", Georgia, serif;
+    font-style: italic; font-weight: 600;
+    font-size: 24px; letter-spacing: .01em; text-transform: none;
+    color: var(--text);
+    margin-bottom: 14px;
+}
+html.ah .card-title-row .card-title { margin-bottom: 14px; }
+html.ah .title-accent { display: none; }
+html.ah .hint, html.ah .hint-inline { color: var(--dim); font-size: 12.5px; }
+html.ah .field-label { color: var(--dim); letter-spacing: .06em; }
+html.ah h1, html.ah h2, html.ah h3 { color: var(--text); }
+
+/* ---------- old chrome that the new header replaces ---------- */
+html.ah .rail, html.ah .topbar { display: none !important; }
+html.ah .app-shell { gap: 0; }
+html.ah .main-col { gap: 0; }
+
+/* ---------- views (change animation ~420 ms) ---------- */
+html.ah .view {
+    transform: translateY(14px) scale(.992);
+    transition: opacity .42s var(--ease), transform .42s var(--ease);
+    padding-right: 6px;
+    gap: 20px;
+}
+html.ah .view.active { transform: none; }
+html.ah .view.active .card { animation: ahRise .5s var(--ease) both; }
+@keyframes ahRise { from { opacity: 0; transform: translateY(12px) scale(.985); } to { opacity: 1; transform: none; } }
+@keyframes ahPop { from { opacity: 0; transform: translateX(-50%) scale(.96); } to { opacity: 1; transform: translateX(-50%) scale(1); } }
+@keyframes ahPopC { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: none; } }
+@keyframes ahBreathe { 50% { opacity: .45; } }
+
+/* ---------- buttons ---------- */
+html.ah .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    min-height: 40px; padding: 0 18px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--field);
+    color: var(--text);
+    font: 500 14px/1.1 Jost, system-ui, sans-serif;
+    letter-spacing: .01em;
+    transition: background .18s var(--ease), color .18s var(--ease), transform .18s var(--ease), border-color .18s var(--ease);
+}
+html.ah .btn:hover:not(:disabled) { background: var(--hover); border-color: var(--line); transform: none; }
+html.ah .btn:active:not(:disabled) { transform: scale(.97); }
+html.ah .btn[hidden], html.ah .btn-small[hidden] { display: none; }
+html.ah .btn-small { min-height: 32px; padding: 0 14px; font-size: 12.5px; }
+html.ah .btn-ghost { background: transparent; border-color: transparent; }
+html.ah .btn-ghost:hover:not(:disabled) { background: var(--hover); }
+html.ah .btn-primary {
+    background: var(--accent); color: var(--accentText); border-color: transparent;
+}
+html.ah .btn-primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.08); }
+html.ah .btn-danger { background: rgba(196, 58, 78, .86); color: #fff; border-color: transparent; }
+html.ah .btn-danger:hover:not(:disabled) { background: rgba(214, 70, 92, .95); }
+html.ah .btn-block { margin-top: 18px; }
+html.ah .btn:focus-visible, html.ah button:focus-visible, html.ah a:focus-visible, html.ah [tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---------- inputs ---------- */
+html.ah .input, html.ah input.input, html.ah textarea.input, html.ah select.input {
+    background: var(--field);
+    border: 1px solid transparent;
+    border-radius: 14px;
+    color: var(--text);
+    font: 400 14.5px/1.45 Jost, system-ui, sans-serif;
+    padding: 10px 14px;
+}
+html.ah .input:focus { border-color: rgba(var(--accent-rgb), .6); background: var(--hover); }
+html.ah .input::placeholder, html.ah textarea::placeholder { color: var(--dim2); }
+html.ah select.input option { background: var(--bg-1); color: var(--text); }
+html.ah input, html.ah textarea, html.ah select { font-family: Jost, system-ui, sans-serif; }
+html.ah textarea, html.ah select { color: var(--text); }
+html.ah .toggle-row { background: var(--field); border: 1px solid var(--line); border-radius: 16px; }
+html.ah .toggle-row:hover { background: var(--hover); border-color: var(--line); }
+html.ah .toggle-row input[type="checkbox"] { background: var(--field); border-color: var(--line); }
+html.ah .toggle-row input[type="checkbox"]::after { background: var(--dim); }
+html.ah .toggle-row input[type="checkbox"]:checked { background: rgba(var(--accent-rgb), .28); border-color: rgba(var(--accent-rgb), .6); }
+html.ah .toggle-row input[type="checkbox"]:checked::after { background: var(--accent); }
+html.ah .toggle-label { color: var(--text); font-size: 13.5px; }
+html.ah input[type="checkbox"], html.ah input[type="radio"], html.ah input[type="range"] { accent-color: var(--accent); }
+
+/* ---------- scrollbars ---------- */
+html.ah * { scrollbar-width: thin; scrollbar-color: rgba(var(--accent-rgb), .35) transparent; }
+html.ah ::-webkit-scrollbar { width: 8px; height: 8px; }
+html.ah ::-webkit-scrollbar-thumb { background: rgba(var(--accent-rgb), .3); border-radius: 999px; }
+html.ah ::-webkit-scrollbar-thumb:hover { background: rgba(var(--accent-rgb), .5); }
+
+/* ---------- chat messages + assistant ---------- */
+html.ah .assistant-panel {
+    background: var(--glass);
+    border: 1px solid var(--line);
+    border-radius: 28px;
+    box-shadow: 0 18px 50px var(--ah-shadow), inset 0 1px 0 rgba(255, 235, 225, .08);
+    -webkit-backdrop-filter: blur(26px) saturate(1.5);
+    backdrop-filter: blur(26px) saturate(1.5);
+    padding: 22px 24px;
+}
+html.ah .msg-ai { background: var(--field); border: 1px solid var(--line); color: var(--text); border-radius: 18px; }
+html.ah .msg-user { background: rgba(var(--accent-rgb), .18); border: 1px solid rgba(var(--accent-rgb), .42); color: var(--text); border-radius: 18px; }
+html.ah .msg-err { background: var(--danger-dim); border-color: rgba(255, 138, 154, .4); color: var(--danger); }
+html.ah .assistant-menu-dropdown, html.ah .notification-panel, html.ah .gpu-cd-dropdown, html.ah .palette {
+    background: var(--glass2);
+    -webkit-backdrop-filter: blur(42px) saturate(1.4); backdrop-filter: blur(42px) saturate(1.4);
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    color: var(--text);
+}
+html.ah .assistant-menu-item:hover { background: var(--hover); }
+html.ah .action-card, html.ah .gen-block, html.ah .gen-progress-card, html.ah .msg-image, html.ah .queue-job, html.ah .gpu-stat-row, html.ah .training-pod-row {
+    background: var(--field);
+    border-color: var(--line);
+    border-radius: 20px;
+    color: var(--text);
+}
+html.ah .gpu-chip, html.ah .gpu-stat-cloud { background: var(--field); border-color: var(--line); color: var(--dim); }
+html.ah .gallery-tab { color: var(--dim); font-weight: 500; }
+html.ah .gallery-tab:hover { color: var(--text); }
+html.ah .gallery-tab.active { color: var(--text); border-bottom-color: var(--accent); background: linear-gradient(180deg, transparent 60%, rgba(var(--accent-rgb), .22)); }
+html.ah .status-pill.running { color: var(--accent); border-color: rgba(var(--accent-rgb), .45); background: var(--accent-dim); }
+html.ah .chip-cooldown { background: var(--accent-dim); color: var(--accent); }
+html.ah .toast { background: var(--glass2); color: var(--text); border: 1px solid var(--line); border-radius: 16px; top: 92px; -webkit-backdrop-filter: blur(30px); backdrop-filter: blur(30px); }
+html.ah .toast.success { border-color: rgba(var(--accent-rgb), .5); color: var(--accent); }
+html.ah .toast.error { color: var(--danger); }
+
+/* ---------- popups, windows, drawers ---------- */
+html.ah .feedback-overlay, html.ah .experiment-overlay { background: rgba(10, 0, 6, .46); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
+html.ah.ah-day .feedback-overlay, html.ah.ah-day .experiment-overlay { background: rgba(60, 20, 35, .28); }
+html.ah .feedback-modal, html.ah .viewer-modal, html.ah .confirm-modal, html.ah .diagnostics-modal, html.ah .experiment-window, html.ah .drawer {
+    background: var(--glass2);
+    -webkit-backdrop-filter: blur(42px) saturate(1.4); backdrop-filter: blur(42px) saturate(1.4);
+    border: 1px solid var(--line);
+    border-radius: 28px;
+    color: var(--text);
+}
+html.ah .viewer-modal { border-radius: 24px; background: rgba(20, 5, 12, .74); color: #FBEFEA; }
+html.ah.ah-day .viewer-modal { background: rgba(255, 248, 244, .86); color: var(--text); }
+html.ah .feedback-overlay:not([hidden]) .feedback-modal, html.ah .experiment-overlay:not([hidden]) .experiment-window { animation: ahPopC .35s var(--ease) both; }
+html.ah .feedback-header, html.ah .drawer-head { border-bottom-color: var(--line); }
+html.ah .drawer-backdrop { background: rgba(10, 0, 6, .4); }
+html.ah .time-lock-overlay { background: rgba(20, 5, 12, .94); }
+html.ah .time-lock-card { background: var(--glass2); border-color: var(--line); border-radius: 28px; }
+/* the old command palette is replaced by the command bar */
+html.ah #palette-overlay { display: none !important; }
+
+/* ---------- HEADER ---------- */
+html.ah #ah-header {
+    display: grid; grid-template-columns: minmax(0, 1fr) 420px minmax(0, 1fr);
+    gap: 12px; align-items: center;
+    position: fixed; left: 20px; right: 20px; top: 16px; z-index: 60;
+    pointer-events: none;
+}
+html.ah #ah-header > * { pointer-events: auto; }
+.ah-g {
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(26px) saturate(1.5); backdrop-filter: blur(26px) saturate(1.5);
+    border: 1px solid var(--line);
+    box-shadow: 0 18px 50px var(--ah-shadow), inset 0 1px 0 rgba(255, 235, 225, .08);
+}
+.ah-pillbar { display: flex; align-items: center; gap: 2px; padding: 5px; border-radius: 999px; min-width: 0; }
+#ah-left { justify-self: start; padding: 5px 6px 5px 20px; }
+#ah-right { justify-self: end; }
+#ah-app-icon { width: 30px; height: 30px; margin: 0 8px 0 -12px; border-radius: 8px; display: block; }
+.ah-brand { font-family: "Cormorant Garamond", Georgia, serif; font-style: italic; font-weight: 600; letter-spacing: .01em; font-size: 26px; line-height: 1; padding-right: 10px; color: var(--accent); }
+.ah-b {
+    all: unset; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    min-height: 42px; padding: 0 14px; border-radius: 999px; cursor: pointer; position: relative;
+    font: 500 14px/1.1 Jost, system-ui, sans-serif; letter-spacing: .01em; color: var(--dim); white-space: nowrap;
+    transition: background .18s var(--ease), color .18s var(--ease), transform .18s var(--ease);
+}
+.ah-b:hover { background: var(--hover); color: var(--text); }
+.ah-b:active { transform: scale(.97); }
+.ah-b.on { background: var(--glass2); color: var(--text); }
+.ah-b:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ah-b.ah-icon { padding: 0 12px; color: var(--text); }
+.ah-b.ah-icon.on { background: var(--glass2); color: var(--accent); }
+.ah-b svg { width: 18px; height: 18px; display: block; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.ah-b.ah-launch { background: var(--accent); color: var(--accentText); padding: 0 16px; }
+.ah-b.ah-stop { background: #c43a4e; color: #fff; padding: 0 16px; }
+.ah-b[hidden] { display: none; }
+#ah-header #ah-search.ah-g {
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(26px) saturate(1.5); backdrop-filter: blur(26px) saturate(1.5);
+    border: 1px solid var(--line);
+    box-shadow: 0 18px 50px var(--ah-shadow), inset 0 1px 0 rgba(255, 235, 225, .08);
+}
+#ah-search { width: 100%; justify-content: flex-start; color: var(--dim); padding: 0 8px 0 18px; min-height: 52px; border-radius: 999px; font-size: 14px; }
+#ah-search span.ah-grow { flex: 1; text-align: left; }
+#ah-search svg { width: 17px; height: 17px; }
+.ah-kbd { font: 500 11px/1 Jost, sans-serif; padding: 4px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--dim); white-space: nowrap; }
+.ah-podinfo { display: flex; align-items: center; gap: 10px; padding: 0 8px 0 14px; font-size: 13.5px; color: var(--text); white-space: nowrap; }
+.ah-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim2); flex: none; }
+.ah-dot.run { background: #5ee0a0; box-shadow: 0 0 12px #5ee0a0; animation: ahBreathe 2.4s ease-in-out infinite; }
+.ah-dot.busy { background: #f2c28c; box-shadow: 0 0 12px #f2c28c; animation: ahBreathe 1.6s ease-in-out infinite; }
+.ah-dot.err { background: #ff8a9a; box-shadow: 0 0 12px #ff8a9a; }
+@media (max-width: 1599px) {
+    html.ah #ah-header { display: flex; flex-wrap: wrap; justify-content: space-between; }
+    html.ah #ah-search { width: 340px; }
+    html.ah body { padding-top: 150px; }
+}
+
+/* ---------- reveal the background / hide images ---------- */
+html.ah body > *:not(#ah-bg):not(#ah-reveal-catch):not(#ah-reveal-hint):not(script) { transition: opacity .7s var(--ease); }
+html.ah.ah-reveal body > *:not(#ah-bg):not(#ah-reveal-catch):not(#ah-reveal-hint):not(script) { opacity: 0 !important; pointer-events: none !important; }
+html.ah.ah-reveal #ah-reveal-catch { display: block; position: fixed; inset: 0; z-index: 4000; cursor: pointer; background: transparent; }
+html.ah.ah-reveal #ah-reveal-hint {
+    display: block; position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 4001; pointer-events: none;
+    padding: 8px 16px; border-radius: 999px; background: rgba(26, 6, 15, .55); color: #FBEFEA; font: 500 12.5px Jost, sans-serif;
+    -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); animation: ahPop .5s var(--ease) both;
+}
+html.ah.ah-hide-img img:not(#ah-app-icon):not(.ah-nohide), html.ah.ah-hide-img video, html.ah.ah-hide-img canvas, html.ah.ah-hide-img .gallery-item,
+html.ah.ah-hide-img .viewer-stage {
+    filter: blur(18px) saturate(.4) brightness(.8);
+    transition: filter .3s var(--ease);
+}
+html.ah.ah-hide-img .gallery-item img, html.ah.ah-hide-img .gallery-item video { filter: none; }
+html.ah.ah-hide-img #ah-cmd img { filter: none; }
+
+/* ---------- COMMAND BAR ---------- */
+html.ah #ah-cmd { display: block; position: fixed; inset: 0; z-index: 2000; }
+html.ah #ah-cmd[hidden] { display: none; }
+#ah-cmd-back { all: unset; position: absolute; inset: 0; background: rgba(10, 0, 6, .3); animation: ahPopC .25s var(--ease) both; }
+#ah-cmd-dialog {
+    position: absolute; left: 50%; top: 96px; transform: translateX(-50%);
+    width: 680px; max-width: calc(100% - 32px); border-radius: 28px; overflow: hidden;
+    background: var(--glass2); -webkit-backdrop-filter: blur(42px) saturate(1.4); backdrop-filter: blur(42px) saturate(1.4);
+    border: 1px solid var(--line); box-shadow: 0 30px 80px rgba(10, 0, 6, .4);
+    color: var(--text);
+    animation: ahPop .35s var(--ease) both;
+}
+#ah-cmd-field { display: flex; align-items: center; gap: 12px; padding: 18px 22px; border-bottom: 1px solid var(--line); }
+#ah-cmd-field svg { width: 18px; height: 18px; fill: none; stroke: var(--dim); stroke-width: 1.7; stroke-linecap: round; flex: none; }
+#ah-cmd-input { flex: 1; border: 0; outline: 0; background: transparent; font: 400 17px/1.4 Jost, sans-serif; color: var(--text); min-width: 0; }
+#ah-cmd-list { max-height: 460px; overflow-y: auto; padding: 8px 10px 12px; }
+.ah-cmd-group { font-family: "Cormorant Garamond", Georgia, serif; font-style: italic; font-weight: 600; font-size: 16px; color: var(--dim); padding: 12px 12px 4px; }
+.ah-cmd-row {
+    all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 12px; width: 100%; min-height: 42px; padding: 0 16px;
+    border-radius: 16px; cursor: pointer; font: 500 14px/1.2 Jost, sans-serif; color: var(--text);
+}
+.ah-cmd-row.sel, .ah-cmd-row:hover { background: var(--hover); }
+.ah-cmd-row .ah-cmd-label { flex: 1; text-align: left; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ah-cmd-row .ah-cmd-hint { font-size: 12.5px; color: var(--dim); white-space: nowrap; }
+.ah-cmd-dotico { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
+.ah-cmd-empty { padding: 22px; text-align: center; color: var(--dim); }
+
+/* ---------- TOOLTIP ---------- */
+html.ah #ah-tip {
+    display: block; position: fixed; z-index: 5000; left: 0; top: 0; pointer-events: none;
+    max-width: 340px; padding: 7px 12px; border-radius: 12px;
+    background: rgba(26, 6, 15, .9); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+    border: 1px solid rgba(255, 214, 200, .2); color: #fbefea;
+    font: 500 12.5px/1.3 Jost, sans-serif; box-shadow: 0 8px 24px rgba(0, 0, 0, .3);
+    opacity: 0; transform: translateY(4px) scale(.96); transition: opacity .18s var(--ease), transform .18s var(--ease);
+}
+html.ah #ah-tip.show { opacity: 1; transform: none; }
+html.ah #ah-tip .ah-tip-key { margin-left: 8px; opacity: .65; }
+
+/* ---------- APPEARANCE CARD ---------- */
+.ah-ap-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 14px 0 0; }
+.ah-ap-label { color: var(--dim); font-size: 12.5px; letter-spacing: .04em; min-width: 92px; }
+.ah-seg { display: inline-flex; gap: 2px; padding: 4px; border-radius: 999px; background: var(--field); }
+.ah-seg button { all: unset; box-sizing: border-box; cursor: pointer; min-height: 32px; padding: 0 16px; border-radius: 999px; font: 500 13px/1 Jost, sans-serif; color: var(--dim); display: inline-flex; align-items: center; transition: background .18s var(--ease), color .18s var(--ease); }
+.ah-seg button:hover { color: var(--text); }
+.ah-seg button.on { background: var(--glass2); color: var(--text); box-shadow: 0 2px 10px rgba(0, 0, 0, .15); }
+.ah-seg button:focus-visible { outline: 2px solid var(--accent); }
+.ah-swatches { display: flex; gap: 12px; flex-wrap: wrap; }
+.ah-sw { all: unset; box-sizing: border-box; cursor: pointer; width: 112px; height: 70px; border-radius: 16px; position: relative; overflow: hidden; background-size: cover; background-position: center; border: 1px solid var(--line); transition: transform .18s var(--ease), box-shadow .18s var(--ease); display: block; }
+.ah-sw:hover { transform: scale(1.03); }
+.ah-sw.on { box-shadow: 0 0 0 3px var(--accent); }
+.ah-sw:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ah-sw span { position: absolute; left: 8px; bottom: 6px; font: 500 12px Jost, sans-serif; color: #fff; padding: 2px 8px; border-radius: 999px; background: rgba(20, 4, 12, .5); }
+.ah-sw-wrap { position: relative; }
+.ah-sw-del { all: unset; cursor: pointer; position: absolute; right: 6px; top: 6px; width: 22px; height: 22px; border-radius: 50%; background: rgba(20, 4, 12, .66); color: #fbefea; font: 600 12px Jost, sans-serif; display: flex; align-items: center; justify-content: center; z-index: 2; opacity: 0; transition: opacity .18s; }
+.ah-sw-wrap:hover .ah-sw-del, .ah-sw-del:focus-visible { opacity: 1; }
+.ah-accent-chip { width: 22px; height: 22px; border-radius: 50%; background: var(--accent); border: 1px solid var(--line); display: inline-block; vertical-align: middle; }
+.ah-ap-note { color: var(--dim); font-size: 12.5px; margin-top: 6px; }
+html.ah #ah-appearance-card .ah-sel { min-width: 120px; }
+
+/* ---------- RESIZABLE PANELS in the Create view ----------
+   The three columns are positioned from CSS variables set by ah_layout.js
+   (--ah-l / --ah-w per panel). The vars are read ONLY here, so the Classic
+   look ignores them completely. */
+html.ah #view-chat { overflow: hidden; display: block; padding: 0; gap: 0; }
+html.ah #view-chat > .assistant-panel,
+html.ah #view-chat > .chat-gen-panel,
+html.ah #view-chat > .chat-queue-panel {
+    position: absolute;
+    top: var(--ah-top, 0); bottom: 0;
+    left: var(--ah-l, 0px); width: var(--ah-w, 33%);
+    right: auto; margin: 0; max-width: none; height: auto; max-height: none;
+    padding-left: 0; padding-right: 0;
+    opacity: 1; transform: none; pointer-events: auto;
+    display: flex; flex-direction: column;
+    transition: none;
+}
+html.ah #view-chat > .assistant-panel { padding: 22px 24px; z-index: 1; }
+html.ah #view-chat > .chat-gen-panel .chat-gen-card,
+html.ah #view-chat > .chat-queue-panel .chat-queue-card { flex: 1 1 auto; min-height: 0; }
+html.ah #view-chat > .chat-stray-panel {
+    left: var(--ah-l3, auto); width: var(--ah-w3, 30%); right: auto; bottom: 0;
+}
+html.ah #view-chat > .vscode-agent-banner { position: relative; z-index: 3; margin-bottom: 12px; }
+html.ah #view-chat:has(> .vscode-agent-banner:not([hidden])) { --ah-top: 64px; }
+html.ah.ah-animate-layout #view-chat > .assistant-panel,
+html.ah.ah-animate-layout #view-chat > .chat-gen-panel,
+html.ah.ah-animate-layout #view-chat > .chat-queue-panel { transition: left .3s var(--ease), width .3s var(--ease); }
+html.ah .assistant-resize { display: none !important; }
+.ah-hdl { display: none; }
+html.ah #view-chat > .ah-hdl {
+    display: flex; position: absolute; top: var(--ah-top, 0); bottom: 0; width: 14px; margin-left: -7px; z-index: 8;
+    cursor: col-resize; justify-content: center; align-items: center; touch-action: none;
+}
+html.ah .ah-hdl > span { width: 3px; height: 64px; border-radius: 3px; background: var(--line); opacity: 0; transition: opacity .2s, background .2s, height .3s var(--ease); }
+html.ah .ah-hdl:hover > span, html.ah .ah-hdl.on > span { opacity: 1; background: var(--accent); height: 120px; }
+html.ah.ah-dragging, html.ah.ah-dragging * { cursor: col-resize !important; user-select: none !important; }
+@media (max-width: 899px) {
+    html.ah #view-chat > .chat-gen-panel { display: none; }
+    html.ah #view-chat > .ah-hdl { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html.ah *, html.ah *::before, html.ah *::after { animation: none !important; transition: none !important; }
+    .ah-bglayer { transition: none !important; }
+}
+
+/* ---------- Day mode crisp luminous highlights + readable status text ---------- */
+html.ah.ah-day .glass,
+html.ah.ah-day .card,
+html.ah.ah-day .assistant-panel,
+html.ah.ah-day .ah-g,
+html.ah.ah-day #ah-header #ah-search.ah-g {
+    box-shadow: 0 18px 50px var(--ah-shadow), inset 0 1px 0 rgba(255, 255, 255, .45);
+}
+html.ah.ah-day .feedback-modal,
+html.ah.ah-day .confirm-modal,
+html.ah.ah-day .diagnostics-modal,
+html.ah.ah-day .experiment-window,
+html.ah.ah-day .drawer {
+    box-shadow: 0 24px 60px var(--ah-shadow), inset 0 1px 0 rgba(255, 255, 255, .45);
+}
+html.ah.ah-day .msg-err { border-color: rgba(179, 38, 63, .35); }
+html.ah.ah-day .gpu-stat-nums .ok { color: #166534; }
+html.ah.ah-day .gpu-stat-nums .bad { color: var(--danger); }
+html.ah.ah-day .gpu-chip.chip-fav { border-color: rgba(154, 90, 18, .45); color: var(--warn); }
+html.ah.ah-day .gpu-chip.chip-blacklist { border-color: rgba(179, 38, 63, .45); color: var(--danger); }
+html.ah.ah-day .diff-edit-area.del { background: rgba(179, 38, 63, .08); color: var(--danger); border-color: rgba(179, 38, 63, .3); }
+html.ah.ah-day .diff-edit-area.add { background: rgba(22, 101, 52, .08); color: #166534; border-color: rgba(22, 101, 52, .3); }
+html.ah.ah-day .training-pod-name,
+html.ah.ah-day .training-pod-meta,
+html.ah.ah-day .training-pod-details { color: var(--text); }
+html.ah.ah-day .training-pod-state.active { background: rgba(29, 78, 216, .12); color: #1d4ed8; }
+html.ah.ah-day .training-pod-state.done,
+html.ah.ah-day .training-pod-done { color: #166534; }
+html.ah.ah-day .training-pod-state.failed,
+html.ah.ah-day .training-pod-error,
+html.ah.ah-day .notification-item.error,
+html.ah.ah-day .st-open { color: var(--danger); }
+html.ah.ah-day .notification-item.warn,
+html.ah.ah-day .st-verified-failure { color: var(--warn); }
+html.ah.ah-day .st-tracking { color: #1d4ed8; background: rgba(29, 78, 216, .1); border-color: rgba(29, 78, 216, .32); }
+
+/* Plan-card per-image check/cross colours */
+html.ah .plan-image-status-ok { color: var(--accent); }
+html.ah .plan-image-status-fail { color: var(--danger); }

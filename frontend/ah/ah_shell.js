@@ -1,0 +1,485 @@
+/* AFTER HOURS shell (2026-12-17): top bar, command bar, tooltips, reveal / hide-images,
+ * and the Classic-look switch. It only ADDS things around the existing app: every
+ * button here calls the app's own buttons / functions, nothing is re-implemented.
+ * Every handler is wrapped so a failure here can never break the old screens.
+ * Logs go through the app's log() helper as "[Shell] ..." (-> "[Frontend] [Shell] ...").
+ */
+(function () {
+    "use strict";
+    if (window.AH) return;
+    const html = document.documentElement;
+    const $ = (id) => document.getElementById(id);
+    const AH = (window.AH = { sources: [] });
+
+    AH.isOn = () => html.classList.contains("ah");
+    AH.log = function (msg, level) {
+        try {
+            if (typeof log === "function") log("[Shell] " + msg, level || "info");
+            else console.log("[Shell] " + msg);
+        } catch (e) { /* never break the app */ }
+    };
+    AH.addSource = (fn) => AH.sources.push(fn);
+    AH.toast = function (msg, kind) {
+        try { if (typeof toast === "function") toast(msg, kind || "success"); } catch (e) { /* ignore */ }
+    };
+    function clean(s, n) { return String(s == null ? "" : s).replace(/\s+/g, " ").trim().slice(0, n || 80); }
+    function isTyping(t) {
+        try {
+            if (!t || t.nodeType !== 1) return false;
+            if (t.isContentEditable) return true;
+            const tag = t.tagName;
+            if (tag === "TEXTAREA" || tag === "SELECT") return true;
+            if (tag === "INPUT") return !/^(checkbox|radio|range|button|submit|reset|file|image|color)$/i.test(t.type || "text");
+        } catch (e) { /* ignore */ }
+        return false;
+    }
+    function viewOfEl(el) { const v = el && el.closest && el.closest(".view"); return v ? v.dataset.view : ""; }
+    function activeView() { const v = document.querySelector(".views .view.active"); return v ? v.dataset.view : ""; }
+
+    const ICON = {
+        search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>',
+        moon: '<svg viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 119.5 4a7 7 0 0010.5 10.5z"/></svg>',
+        eye: '<svg viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+        eyeoff: '<svg viewBox="0 0 24 24"><path d="M3 3l18 18"/><path d="M10.6 5.7A9.5 9.5 0 0112 5.5c6 0 9.5 6.5 9.5 6.5a16 16 0 01-3.2 3.9M6.5 7.3A16 16 0 002.5 12S6 18.5 12 18.5c1.4 0 2.7-.3 3.8-.8"/><path d="M9.9 9.9a3 3 0 004.2 4.2"/></svg>',
+        gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg>',
+    };
+
+    // ------------------------------------------------------------------ header
+    const NAV = [["chat", "Create"], ["gallery", "Gallery"], ["library", "Library"], ["characters", "Characters"], ["reports", "Reports"], ["system", "System"]];
+
+    function buildHeader() {
+        if ($("ah-header")) return;
+        const h = document.createElement("header");
+        h.id = "ah-header";
+        h.setAttribute("aria-label", "App header");
+        h.innerHTML =
+            '<div class="ah-g ah-pillbar" id="ah-left">' +
+            '<img id="ah-app-icon" src="/api/appearance/app-icon.png" alt="App icon">' +
+            '<span class="ah-brand">Comfy</span>' +
+            NAV.map((n) => `<button type="button" class="ah-b" id="ah-nav-${n[0]}" data-ah-view="${n[0]}" aria-label="Go to ${n[1]}">${n[1]}</button>`).join("") +
+            "</div>" +
+            `<button type="button" class="ah-g ah-b" id="ah-search" aria-label="Search or run anything">${ICON.search}<span class="ah-grow">Search or run anything</span><span class="ah-kbd">Alt Space</span></button>` +
+            '<div class="ah-g ah-pillbar" id="ah-right">' +
+            '<div class="ah-podinfo"><span class="ah-dot" id="ah-pod-dot"></span><span id="ah-pod-text">No pod</span></div>' +
+            '<button type="button" class="ah-b ah-stop" id="ah-btn-stop" aria-label="Stop the pod" hidden>Stop</button>' +
+            '<button type="button" class="ah-b ah-launch" id="ah-btn-launch" aria-label="Launch a pod">Launch</button>' +
+            `<button type="button" class="ah-b ah-icon" id="ah-btn-reveal" aria-label="Reveal the background" data-tip="Reveal the background · \`">${ICON.moon}</button>` +
+            `<button type="button" class="ah-b ah-icon" id="ah-btn-hide" aria-label="Hide all images" data-tip="Hide all images · H">${ICON.eye}</button>` +
+            `<button type="button" class="ah-b ah-icon" id="ah-btn-settings" aria-label="Settings" data-tip="Settings · Ctrl ,">${ICON.gear}</button>` +
+            "</div>";
+        document.body.insertBefore(h, document.body.firstChild);
+        const bg = document.createElement("div");
+        bg.id = "ah-bg";
+        bg.setAttribute("aria-hidden", "true");
+        document.body.insertBefore(bg, document.body.firstChild);
+
+        h.querySelectorAll("[data-ah-view]").forEach((b) => b.addEventListener("click", () => goView(b.dataset.ahView)));
+        $("ah-search").addEventListener("click", () => openCmd("the search pill"));
+        $("ah-btn-reveal").addEventListener("click", () => setReveal(!html.classList.contains("ah-reveal"), "the header button"));
+        $("ah-btn-hide").addEventListener("click", () => setHide(!html.classList.contains("ah-hide-img"), "the header button"));
+        $("ah-btn-settings").addEventListener("click", () => openAppearance());
+        $("ah-btn-stop").addEventListener("click", () => { AH.log("Stop pod pressed in the header: pressing the app's Terminate button."); clickId("btn-terminate"); });
+        $("ah-btn-launch").addEventListener("click", () => { AH.log("Launch pressed in the header: pressing the app's Launch Pod button."); clickId("btn-start"); });
+
+        // layers that only exist for Reveal mode
+        const catcher = document.createElement("div");
+        catcher.id = "ah-reveal-catch";
+        catcher.setAttribute("aria-label", "Return to the app");
+        catcher.addEventListener("click", () => setReveal(false, "a click"));
+        document.body.appendChild(catcher);
+        const hint = document.createElement("div");
+        hint.id = "ah-reveal-hint";
+        hint.textContent = "Click anywhere or press ` to come back";
+        document.body.appendChild(hint);
+        // command bar
+        const cmd = document.createElement("div");
+        cmd.id = "ah-cmd";
+        cmd.hidden = true;
+        cmd.innerHTML =
+            '<button type="button" id="ah-cmd-back" aria-label="Close the command bar"></button>' +
+            '<div id="ah-cmd-dialog" role="dialog" aria-label="Command bar">' +
+            `<label id="ah-cmd-field">${ICON.search}<input id="ah-cmd-input" aria-label="Type a command" placeholder="Go somewhere, do something, change a setting\u2026" autocomplete="off" spellcheck="false"><span class="ah-kbd">Esc</span></label>` +
+            '<div id="ah-cmd-list" role="listbox" aria-label="Commands"></div></div>';
+        document.body.appendChild(cmd);
+        $("ah-cmd-back").addEventListener("click", () => closeCmd("the backdrop"));
+        const input = $("ah-cmd-input");
+        input.addEventListener("input", () => renderCmd(input.value));
+        input.addEventListener("keydown", onCmdKey);
+        // tooltip element
+        const tip = document.createElement("div");
+        tip.id = "ah-tip";
+        tip.setAttribute("role", "tooltip");
+        document.body.appendChild(tip);
+    }
+
+    function clickId(id) { const b = $(id); if (b && !b.disabled) b.click(); }
+    function goView(v) {
+        try {
+            const rb = $("rail-" + v);
+            if (rb) rb.click();
+            else if (typeof switchView === "function") switchView(v);
+        } catch (e) { AH.log("Could not switch view: " + (e && e.message || e), "warn"); }
+    }
+    function openAppearance() {
+        goView("system");
+        setTimeout(() => {
+            const card = $("ah-appearance-card");
+            const view = $("view-system");
+            if (card && view) view.scrollTo({ top: 0, behavior: "smooth" });
+        }, 60);
+        AH.log("Opened Settings (System view, Appearance card at the top).");
+    }
+    AH.openAppearance = openAppearance;
+    AH.goView = goView;
+
+    function syncNav() {
+        const v = activeView();
+        document.querySelectorAll("#ah-header [data-ah-view]").forEach((b) => b.classList.toggle("on", b.dataset.ahView === v));
+    }
+
+    const POD_TEXT = { offline: "No pod \u00b7 nothing billing", creating: "Starting a pod\u2026", starting: "Pod starting\u2026", running: "Pod running", terminating: "Stopping the pod\u2026", error: "Pod problem" };
+    function syncPod() {
+        try {
+            const key = clean(($("status-text") || {}).textContent).toLowerCase();
+            const pill = $("status-pill");
+            const dot = $("ah-pod-dot");
+            if (!dot) return;
+            dot.className = "ah-dot" + (pill && pill.classList.contains("running") ? " run" : pill && pill.classList.contains("busy") ? " busy" : pill && pill.classList.contains("error") ? " err" : "");
+            let text = POD_TEXT[key] || (key ? key : "No pod");
+            const st = window.__lastPodStatus;
+            if (key === "running" && st && st.gpu_label) text = clean(st.gpu_label, 28) + " \u00b7 running";
+            const t = $("ah-pod-text");
+            if (t.textContent !== text) t.textContent = text;
+            const term = $("btn-terminate");
+            const active = !!term && !term.disabled;
+            $("ah-btn-stop").hidden = !active;
+            const launch = $("ah-btn-launch");
+            launch.hidden = active;
+            launch.disabled = key === "terminating";
+        } catch (e) { /* ignore */ }
+    }
+
+    // ------------------------------------------------------- reveal / hide images
+    function setReveal(on, by) {
+        html.classList.toggle("ah-reveal", !!on);
+        const b = $("ah-btn-reveal");
+        if (b) b.classList.toggle("on", !!on);
+        if (on) closeCmd("reveal");
+        AH.log((on ? "Reveal mode ON (the whole UI faded out to show the background)" : "Reveal mode OFF (the UI is back)") + (by ? ` via ${by}` : "") + ".");
+    }
+    function setHide(on, by) {
+        html.classList.toggle("ah-hide-img", !!on);
+        const b = $("ah-btn-hide");
+        if (b) { b.classList.toggle("on", !!on); b.innerHTML = on ? ICON.eyeoff : ICON.eye; }
+        AH.log((on ? "Hide images ON (every picture is blurred)" : "Hide images OFF") + (by ? ` via ${by}` : "") + ".");
+    }
+    AH.setReveal = setReveal;
+    AH.setHide = setHide;
+
+    // ---------------------------------------------------------------- the look
+    AH.setLook = function (on, by) {
+        html.classList.toggle("ah", !!on);
+        try { localStorage.setItem("ahLook", on ? "ah" : "classic"); } catch (e) { /* ignore */ }
+        try {
+            fetch("/api/appearance", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ look: on ? "ah" : "classic" }) }).catch(() => {});
+        } catch (e) { /* ignore */ }
+        if (on) stripTitles(document.body); else restoreTitles();
+        if (!on) { html.classList.remove("ah-reveal"); }
+        AH.log(`Look switched to ${on ? "After Hours (new look)" : "Classic (old look)"}${by ? ` via ${by}` : ""}.`);
+        try { if (typeof syncGenPanelHome === "function") syncGenPanelHome(); } catch (e) { /* ignore */ }
+        try { window.dispatchEvent(new CustomEvent("ah-look", { detail: { on: !!on } })); } catch (e) { /* ignore */ }
+        try { window.dispatchEvent(new Event("resize")); } catch (e) { /* ignore */ }
+    };
+
+    // ---------------------------------------------------------------- tooltips
+    function shorten(text) {
+        let t = clean(text, 400);
+        if (t.length <= 70) return t;
+        const cut = t.split(/ \u2014 | - |\. |: |\(/)[0].trim();
+        if (cut.length >= 12 && cut.length < t.length) return cut.length > 80 ? cut.slice(0, 77) + "\u2026" : cut;
+        return t.length > 140 ? t.slice(0, 137) + "\u2026" : t;
+    }
+    function stripTitles(root) {
+        try {
+            (root || document).querySelectorAll("[title]").forEach((e) => takeTitle(e));
+        } catch (e) { /* ignore */ }
+    }
+    function takeTitle(e) {
+        const t = e.getAttribute("title");
+        if (t == null) return;
+        if (t) {
+            e.setAttribute("data-ah-title", t);
+            if (!e.hasAttribute("aria-label") && !e.hasAttribute("aria-labelledby")) { e.setAttribute("aria-label", clean(t, 120)); e.setAttribute("data-ah-aria", "1"); }
+        }
+        e.removeAttribute("title");
+    }
+    function restoreTitles() {
+        try {
+            document.querySelectorAll("[data-ah-title]").forEach((e) => {
+                e.setAttribute("title", e.getAttribute("data-ah-title"));
+                e.removeAttribute("data-ah-title");
+                if (e.getAttribute("data-ah-aria")) { e.removeAttribute("aria-label"); e.removeAttribute("data-ah-aria"); }
+            });
+        } catch (e) { /* ignore */ }
+    }
+    let tipTimer = 0, tipFor = null;
+    function hideTip() {
+        clearTimeout(tipTimer); tipFor = null;
+        const tip = $("ah-tip");
+        if (tip) tip.classList.remove("show");
+    }
+    function showTip(target) {
+        const tip = $("ah-tip");
+        if (!tip || !target.isConnected) return;
+        const raw = target.getAttribute("data-tip") || target.getAttribute("data-ah-title") || "";
+        if (!raw) return;
+        const text = target.hasAttribute("data-tip") ? clean(raw, 140) : shorten(raw);
+        const parts = text.split(" \u00b7 ");
+        tip.textContent = "";
+        tip.appendChild(document.createTextNode(parts[0]));
+        if (parts.length > 1) { const k = document.createElement("span"); k.className = "ah-tip-key"; k.textContent = parts.slice(1).join(" \u00b7 "); tip.appendChild(k); }
+        tip.style.left = "0px"; tip.style.top = "0px";
+        const r = target.getBoundingClientRect();
+        const tw = tip.offsetWidth, th = tip.offsetHeight;
+        let x = r.left + r.width / 2 - tw / 2;
+        x = Math.max(8, Math.min(window.innerWidth - tw - 8, x));
+        let y = r.top - th - 10;
+        if (y < 8 || target.closest("#ah-header")) y = r.bottom + 10;
+        tip.style.left = Math.round(x) + "px";
+        tip.style.top = Math.round(y) + "px";
+        tip.classList.add("show");
+    }
+    function onTipOver(e) {
+        if (!AH.isOn()) return;
+        const el = e.target && e.target.closest ? e.target.closest("[title],[data-ah-title],[data-tip]") : null;
+        if (!el || el === tipFor) return;
+        if (el.hasAttribute("title")) takeTitle(el);
+        hideTip();
+        tipFor = el;
+        tipTimer = setTimeout(() => showTip(el), 280);
+    }
+    function onTipOut(e) {
+        if (!tipFor) return;
+        const to = e.relatedTarget;
+        if (to && tipFor.contains && tipFor.contains(to)) return;
+        hideTip();
+    }
+
+    // -------------------------------------------------------------- command bar
+    let cmdRows = [], cmdSel = 0, cmdOpenedBy = "";
+    function viewCommands() {
+        const out = NAV.map((n, i) => ({ group: "Go to", label: n[1] === "System" ? "System (GPUs, launch settings, agent mode)" : n[1] === "Create" ? "Create (the AI agent)" : n[1], hint: "view", kw: "go open " + n[1], run: () => goView(n[0]) }));
+        out.push({ group: "Go to", label: "Appearance settings (background, theme, look)", hint: "Ctrl ,", kw: "settings appearance background theme", run: openAppearance });
+        return out;
+    }
+    function podCommands() {
+        const out = [];
+        const term = $("btn-terminate");
+        if (term && !term.disabled) out.push({ group: "Pod", label: "Stop the pod now (Terminate)", hint: "pod", kw: "stop terminate kill pod", run: () => clickId("btn-terminate") });
+        const st = $("btn-start");
+        if (st && !st.disabled) out.push({ group: "Pod", label: "Launch a pod", hint: "pod", kw: "launch start pod", run: () => clickId("btn-start") });
+        return out;
+    }
+    function lookCommands() {
+        const on = AH.isOn();
+        return [
+            { group: "Look and layout", label: on ? "Switch to the Classic look" : "Switch to the After Hours look", hint: "look", kw: "classic old look new theme", run: () => AH.setLook(!on, "the command bar") },
+            { group: "Look and layout", label: html.classList.contains("ah-reveal") ? "Bring the app back" : "Reveal the background", hint: "`", kw: "reveal hide ui background wallpaper", run: () => setReveal(!html.classList.contains("ah-reveal"), "the command bar") },
+            { group: "Look and layout", label: html.classList.contains("ah-hide-img") ? "Show all images" : "Hide all images (blur)", hint: "H", kw: "hide blur images private", run: () => setHide(!html.classList.contains("ah-hide-img"), "the command bar") },
+        ];
+    }
+    function hasLetters(s) { return /[A-Za-z]{3,}/.test(s); }
+    function buttonCommands() {
+        const out = [];
+        const seen = new Set();
+        document.querySelectorAll("button[id]").forEach((b) => {
+            try {
+                const id = b.id;
+                if (/^(ah-|rail-|viewer-|assistant-close|palette)/.test(id)) return;
+                if (b.disabled || b.hidden || b.closest("[hidden]") || b.closest("#ah-header,#ah-cmd,#ah-appearance-card")) return;
+                let label = clean(b.textContent, 70);
+                if (!hasLetters(label)) label = clean(b.getAttribute("data-ah-title") || b.getAttribute("title") || b.getAttribute("aria-label") || "", 70);
+                label = label.replace(/^[^A-Za-z0-9]+/, "");
+                if (!hasLetters(label)) return;
+                const key = label.toLowerCase();
+                if (seen.has(key)) return;
+                seen.add(key);
+                const v = viewOfEl(b);
+                out.push({ group: "Actions", label, hint: v || "app", kw: id.replace(/[-_]/g, " "), run: () => { if (v && v !== activeView()) goView(v); setTimeout(() => b.click(), v && v !== activeView() ? 120 : 0); } });
+            } catch (e) { /* ignore */ }
+        });
+        return out;
+    }
+    function toggleCommands() {
+        const out = [];
+        const seen = new Set();
+        document.querySelectorAll('input[type="checkbox"][id]').forEach((c) => {
+            try {
+                if (/^ah-/.test(c.id) || c.closest("#ah-appearance-card,[hidden]")) return;
+                const lab = c.id && document.querySelector(`label[for="${c.id}"]`) || c.closest("label");
+                const label = clean(lab ? lab.textContent : "", 80);
+                if (!hasLetters(label)) return;
+                if (seen.has(label.toLowerCase())) return;
+                seen.add(label.toLowerCase());
+                out.push({ group: "Settings", label: "Switch: " + label, hint: c.checked ? "on" : "off", kw: c.id.replace(/[-_]/g, " ") + " toggle setting", run: () => { c.click(); AH.log(`Command bar flipped the setting "${label}" (now ${c.checked ? "on" : "off"}).`); } });
+            } catch (e) { /* ignore */ }
+        });
+        return out;
+    }
+    function allCommands() {
+        let all = [].concat(viewCommands(), podCommands(), lookCommands());
+        for (const s of AH.sources) { try { all = all.concat(s() || []); } catch (e) { /* ignore */ } }
+        all = all.concat(buttonCommands(), toggleCommands());
+        return all;
+    }
+    function score(cmd, toks) {
+        const text = (cmd.label + " " + (cmd.kw || "") + " " + cmd.group + " " + (cmd.hint || "")).toLowerCase();
+        const label = cmd.label.toLowerCase();
+        let total = 0;
+        for (const t of toks) {
+            const i = label.indexOf(t);
+            if (i >= 0) { total += 200 - Math.min(i, 100) + (i === 0 || label[i - 1] === " " ? 40 : 0); continue; }
+            if (text.indexOf(t) >= 0) { total += 90; continue; }
+            // subsequence match on the label (fuzzy)
+            let p = 0;
+            for (let k = 0; k < label.length && p < t.length; k++) if (label[k] === t[p]) p++;
+            if (p === t.length && t.length >= 2) { total += 30; continue; }
+            return -1;
+        }
+        return total;
+    }
+    const DEFAULT_GROUPS = ["Go to", "Pod", "Look and layout"];
+    function renderCmd(q) {
+        const list = $("ah-cmd-list");
+        if (!list) return;
+        const toks = clean(q, 80).toLowerCase().split(" ").filter(Boolean);
+        let rows = allCommands();
+        if (!toks.length) {
+            rows = rows.filter((r) => DEFAULT_GROUPS.concat(["Layout", "Background"]).includes(r.group) || /^(Look|Layout)/.test(r.group));
+        } else {
+            rows = rows.map((r) => ({ r, s: score(r, toks) })).filter((x) => x.s >= 0).sort((a, b) => b.s - a.s).slice(0, 40).map((x) => x.r);
+        }
+        const order = [];
+        rows.forEach((r) => { if (!order.includes(r.group)) order.push(r.group); });
+        cmdRows = [];
+        order.forEach((g) => rows.filter((r) => r.group === g).forEach((r) => cmdRows.push(r)));
+        cmdSel = 0;
+        list.textContent = "";
+        if (!cmdRows.length) {
+            const d = document.createElement("div");
+            d.className = "ah-cmd-empty";
+            d.textContent = "Nothing matches that. Try a view name, a button name or a setting.";
+            list.appendChild(d);
+            return;
+        }
+        let last = "";
+        cmdRows.forEach((r, i) => {
+            if (r.group !== last) { const g = document.createElement("div"); g.className = "ah-cmd-group"; g.textContent = r.group; list.appendChild(g); last = r.group; }
+            const b = document.createElement("button");
+            b.type = "button";
+            b.className = "ah-cmd-row" + (i === 0 ? " sel" : "");
+            b.id = "ah-cmd-row-" + i;
+            b.setAttribute("role", "option");
+            b.setAttribute("aria-label", r.label);
+            b.innerHTML = '<span class="ah-cmd-dotico"></span><span class="ah-cmd-label"></span><span class="ah-cmd-hint"></span>';
+            b.querySelector(".ah-cmd-label").textContent = r.label;
+            b.querySelector(".ah-cmd-hint").textContent = r.hint || "";
+            b.addEventListener("mousemove", () => setCmdSel(i, false));
+            b.addEventListener("click", () => runCmd(i));
+            list.appendChild(b);
+        });
+        if (!toks.length) {
+            const d = document.createElement("div");
+            d.className = "ah-cmd-empty";
+            d.textContent = "Type to search every button and setting in the app.";
+            list.appendChild(d);
+        }
+    }
+    function setCmdSel(i, scroll) {
+        cmdSel = (i + cmdRows.length) % Math.max(1, cmdRows.length);
+        document.querySelectorAll("#ah-cmd-list .ah-cmd-row").forEach((b, k) => b.classList.toggle("sel", k === cmdSel));
+        if (scroll) { const b = $("ah-cmd-row-" + cmdSel); if (b) b.scrollIntoView({ block: "nearest" }); }
+    }
+    function onCmdKey(e) {
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeCmd("Esc"); }
+        else if (e.key === "ArrowDown") { e.preventDefault(); setCmdSel(cmdSel + 1, true); }
+        else if (e.key === "ArrowUp") { e.preventDefault(); setCmdSel(cmdSel - 1, true); }
+        else if (e.key === "Enter") { e.preventDefault(); runCmd(cmdSel); }
+    }
+    function runCmd(i) {
+        const r = cmdRows[i];
+        if (!r) return;
+        AH.log(`Command bar ran "${r.label}" (group ${r.group}).`);
+        closeCmd("a command ran");
+        try { r.run(); } catch (e) { AH.log(`Command "${r.label}" failed: ${e && e.message || e}`, "error"); }
+    }
+    function cmdIsOpen() { const c = $("ah-cmd"); return !!c && !c.hidden; }
+    function openCmd(by) {
+        const c = $("ah-cmd");
+        if (!c) return;
+        hideTip();
+        c.hidden = false;
+        cmdOpenedBy = by;
+        const input = $("ah-cmd-input");
+        input.value = "";
+        renderCmd("");
+        input.focus();
+        AH.log(`Command bar opened with ${by}.`);
+    }
+    function closeCmd(why) {
+        const c = $("ah-cmd");
+        if (!c || c.hidden) return;
+        c.hidden = true;
+        if (why === "Esc" || why === "the backdrop") AH.log(`Command bar closed (${why}).`);
+    }
+    AH.openCmd = openCmd;
+
+    // --------------------------------------------------------------- shortcuts
+    function onKey(e) {
+        try {
+            if (!AH.isOn()) return;
+            const k = e.key;
+            const typing = isTyping(e.target);
+            if ((e.ctrlKey || e.metaKey) && !e.altKey && String(k).toLowerCase() === "k") {
+                e.preventDefault(); e.stopImmediatePropagation();
+                if (cmdIsOpen()) closeCmd("Ctrl+K"); else openCmd("Ctrl+K");
+                return;
+            }
+            if (e.altKey && !e.ctrlKey && !e.metaKey && (e.code === "Space" || k === " ")) {
+                e.preventDefault(); e.stopImmediatePropagation();
+                if (cmdIsOpen()) closeCmd("Alt+Space"); else openCmd("Alt+Space");
+                return;
+            }
+            if ((e.ctrlKey || e.metaKey) && k === ",") { e.preventDefault(); openAppearance(); return; }
+            if (e.ctrlKey || e.metaKey || e.altKey) return;
+            if (k === "Escape" && html.classList.contains("ah-reveal")) { setReveal(false, "Esc"); return; }
+            if (typing || cmdIsOpen()) return;
+            if (e.code === "Backquote") { e.preventDefault(); setReveal(!html.classList.contains("ah-reveal"), "the ` key"); return; }
+            if ((k === "h" || k === "H") && !e.shiftKey && !document.querySelector(".feedback-overlay:not([hidden]) textarea:focus")) { setHide(!html.classList.contains("ah-hide-img"), "the H key"); }
+        } catch (err) { /* never break typing */ }
+    }
+
+    // -------------------------------------------------------------------- init
+    function init() {
+        buildHeader();
+        syncNav(); syncPod();
+        const views = $("views");
+        if (views) new MutationObserver(syncNav).observe(views, { subtree: true, attributes: true, attributeFilter: ["class"] });
+        const st = $("status-text");
+        if (st) new MutationObserver(syncPod).observe(st, { childList: true, characterData: true, subtree: true });
+        const pill = $("status-pill");
+        if (pill) new MutationObserver(syncPod).observe(pill, { attributes: true, attributeFilter: ["class"] });
+        const term = $("btn-terminate");
+        if (term) new MutationObserver(syncPod).observe(term, { attributes: true, attributeFilter: ["disabled"] });
+        setInterval(syncPod, 2500);
+        window.addEventListener("keydown", onKey, true);
+        document.addEventListener("mouseover", onTipOver, true);
+        document.addEventListener("mouseout", onTipOut, true);
+        ["mousedown", "wheel", "keydown", "scroll", "blur"].forEach((ev) => window.addEventListener(ev, hideTip, true));
+        if (AH.isOn()) stripTitles(document.body);
+        // titles of elements created later are taken on first hover (onTipOver).
+        // keep Classic reachable even when it is the active look: the Appearance card shows its switch.
+        AH.log(`After Hours shell ready (look: ${AH.isOn() ? "After Hours" : "Classic"}, window ${window.innerWidth}x${window.innerHeight}, screen ${window.screen.width}x${window.screen.height}).`);
+    }
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
+})();

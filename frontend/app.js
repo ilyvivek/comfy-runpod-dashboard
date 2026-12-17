@@ -2802,7 +2802,10 @@ function createProgressCard(anchorEl) {
    can ever be lost. */
 const GEN_PANEL_MIN_WIDTH = 1800;
 function genPanelActive() {
-    return window.innerWidth >= GEN_PANEL_MIN_WIDTH && !!$("chat-gen-list");
+    // AFTER HOURS look (2026-12-17): its three resizable columns always include this
+    // panel, so it needs far less width than the Classic look's 1800px breakpoint.
+    const minW = document.documentElement.classList.contains("ah") ? 900 : GEN_PANEL_MIN_WIDTH;
+    return window.innerWidth >= minW && !!$("chat-gen-list");
 }
 function genDestination() {
     if (genPanelActive()) return $("chat-gen-list");
