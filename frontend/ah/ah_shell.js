@@ -45,7 +45,7 @@
     };
 
     // ------------------------------------------------------------------ header
-    const NAV = [["chat", "Create"], ["gallery", "Gallery"], ["library", "Library"], ["characters", "Characters"], ["reports", "Reports"], ["system", "System"]];
+    const NAV = [["create", "Create"], ["gallery", "Gallery"], ["experiments", "Experiments"], ["spending", "Spending"], ["library", "Library"]];
 
     function buildHeader() {
         if ($("ah-header")) return;
@@ -115,12 +115,23 @@
     function clickId(id) { const b = $(id); if (b && !b.disabled) b.click(); }
     function goView(v) {
         try {
-            const rb = $("rail-" + v);
+            if (AH.isOn() && typeof AH.openPage === "function") {
+                const map = { chat: "create", create: "create", gallery: "gallery", experiments: "experiments", spending: "spending", library: "library", settings: "settings" };
+                if (map[v]) { AH.openPage(map[v]); syncNav(); return; }
+            }
+            const target = v === "create" ? "chat" : v;
+            const rb = $("rail-" + target);
             if (rb) rb.click();
-            else if (typeof switchView === "function") switchView(v);
+            else if (typeof switchView === "function") switchView(target);
         } catch (e) { AH.log("Could not switch view: " + (e && e.message || e), "warn"); }
     }
     function openAppearance() {
+        if (AH.isOn() && typeof AH.openPage === "function") {
+            AH.openPage("settings");
+            syncNav();
+            AH.log("Opened Settings (After Hours Mood & appearance page).");
+            return;
+        }
         goView("system");
         setTimeout(() => {
             const card = $("ah-appearance-card");
@@ -133,8 +144,16 @@
     AH.goView = goView;
 
     function syncNav() {
-        const v = activeView();
-        document.querySelectorAll("#ah-header [data-ah-view]").forEach((b) => b.classList.toggle("on", b.dataset.ahView === v));
+        const raw = activeView();
+        const mapped = raw === "chat" ? "create"
+            : raw === "ah-library" || raw === "characters" || raw === "reports" || raw === "system" ? "library"
+            : raw === "ah-experiments" ? "experiments"
+            : raw === "ah-spending" ? "spending"
+            : raw === "ah-settings" ? "settings"
+            : raw;
+        document.querySelectorAll("#ah-header [data-ah-view]").forEach((b) => b.classList.toggle("on", b.dataset.ahView === mapped));
+        const sb = $("ah-btn-settings");
+        if (sb) sb.classList.toggle("on", mapped === "settings");
     }
 
     const POD_TEXT = { offline: "No pod \u00b7 nothing billing", creating: "Starting a pod\u2026", starting: "Pod starting\u2026", running: "Pod running", terminating: "Stopping the pod\u2026", error: "Pod problem" };

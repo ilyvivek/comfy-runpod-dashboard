@@ -85,6 +85,10 @@ app = FastAPI(title="Comfy RunPod Dashboard")
 # After Hours look: background, theme, accent and app icon settings (backend/appearance.py).
 from backend.appearance import router as appearance_router
 app.include_router(appearance_router)
+from backend.sessions_api import router as sessions_router
+app.include_router(sessions_router)
+from backend.spending_api import router as spending_router
+app.include_router(spending_router)
 
 # CORS: allow the civitai.red / civitai.com browser pages (where the
 # TamperMonkey bridge runs) to POST extracted image metadata to this app.

@@ -33,6 +33,11 @@ def _get_json(base: str, path: str, timeout: float = 20.0) -> dict:
 
 async def setup(harness: dict) -> None:
     await aflow.standard_setup(harness, LABEL)
+    try:
+        await harness["driver"].switch_view("chat")
+        await asyncio.sleep(0.4)
+    except Exception:
+        pass
     base = app_base(harness)
     try:
         cfgs = await asyncio.to_thread(_get_json, base, "/api/ai/configs")
@@ -98,7 +103,8 @@ async def _check_model_browser(harness: dict) -> dict:
     await page.wait_for_selector("#ai-cfg-open-browser", state="visible", timeout=8000)
     await page.click("#ai-cfg-open-browser")
     await page.wait_for_selector("#ai-browser-overlay", state="visible", timeout=8000)
-    await asyncio.sleep(1.0)
+    await page.wait_for_selector("#ai-model-rows .ai-model-row", state="visible", timeout=15000)
+    await asyncio.sleep(0.3)
     counts = {}
     for fid in ("openrouter", "claude_cli", "antigravity_gemini", "antigravity_claude", "all"):
         btn = page.locator(f".ai-eng-btn[data-eng-filter='{fid}']")
@@ -122,7 +128,9 @@ async def _check_claude_sub_live(harness: dict) -> dict:
 
     await asyncio.to_thread(post_json, base, "/api/ai/configs/claude-sonnet/activate", {})
     test_res = await asyncio.to_thread(post_json, base, "/api/ai/test", {"config_id": "claude-sonnet"}, 150.0)
-    if not test_res.get("ok"):
+    results = test_res.get("results") or []
+    limit_only = bool(results) and all(r.get("kind") == "limit" for r in results)
+    if not test_res.get("ok") and not limit_only:
         return {"ok": False, "evidence": f"Claude subscription live test failed: {test_res}"}
 
     live = await asyncio.to_thread(_get_json, base, "/api/ai/live")

@@ -1,0 +1,331 @@
+"""Create-view chat sessions API (`sessions.json` in the unified live data folder).
+
+Manages session metadata, date grouping (`Tonight`, `Yesterday`, date, `Earlier`),
+active session switching, instant smart auto-naming from the first prompt, and
+per-session experiment/thumbnail/cost summaries.
+
+All log lines use the [Sessions] prefix in plain English.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+import threading
+import time
+import uuid
+from datetime import datetime
+from typing import Any
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+from backend.data_paths import data_file
+
+logger = logging.getLogger("Sessions")
+
+router = APIRouter(prefix="/api/sessions", tags=["sessions"])
+
+SESSIONS_FILE = "sessions.json"
+_lock = threading.Lock()
+
+_LEAD_FILLER_RE = re.compile(
+    r"^(?:please\s+|can you\s+|could you\s+|would you\s+|i want(?:\s+you)?\s+to\s+|"
+    r"help me\s+|let'?s\s+|try\s+|just\s+|"
+    r"(?:generate|create|make|render|draw|paint|produce|build|show|give)(?:\s+me)?\s+|"
+    r"(?:an?\s+)?(?:image|photo|picture|portrait|shot|scene|render|series|batch)\s+of\s+)+",
+    re.IGNORECASE,
+)
+_TAIL_COUNT_RE = re.compile(
+    r"(?:\s*[—\-–,:]\s*|\s+)(?:\d+\s+(?:images?|pics?|photos?|shots?|variants?|seeds?)|"
+    r"\d{3,4}\s*[x×]\s*\d{3,4}|with\s+same\s+seeds?)\s*$",
+    re.IGNORECASE,
+)
+_LOWER_WORDS = {"a", "an", "and", "as", "at", "by", "for", "from", "in", "into", "of", "on", "or", "the", "to", "with"}
+_PRESERVE_UPPER = {"lora", "loras", "cfg", "gpu", "vram", "vae", "sdxl", "krea", "ai", "2d", "3d", "4k", "hd"}
+
+
+class SessionCreateRequest(BaseModel):
+    title: str = Field(default="New session", max_length=120)
+    is_experiment: bool = Field(default=False)
+
+
+class SessionPatchRequest(BaseModel):
+    title: str | None = Field(default=None, max_length=120)
+    named_by_ai: bool | None = None
+    is_experiment: bool | None = None
+    thumbs: list[str] | None = None
+    image_count: int | None = None
+    cost_usd: float | None = None
+    messages_count: int | None = None
+    messages: list[dict[str, Any]] | None = None
+    experiment_state: dict[str, Any] | None = None
+
+
+class SessionAutonameRequest(BaseModel):
+    prompt: str = Field(default="", max_length=4000)
+
+
+def _new_session(title: str = "New session", is_experiment: bool = False) -> dict[str, Any]:
+    now = time.time()
+    return {
+        "id": f"ses_{uuid.uuid4().hex[:10]}",
+        "title": (title or "New session").strip()[:120] or "New session",
+        "named_by_ai": False,
+        "created_at": now,
+        "updated_at": now,
+        "is_experiment": bool(is_experiment),
+        "thumbs": [],
+        "image_count": 0,
+        "cost_usd": 0.0,
+        "messages_count": 0,
+        "messages": [],
+        "experiment_state": {},
+    }
+
+
+def _load_unlocked() -> dict[str, Any]:
+    path = data_file(SESSIONS_FILE)
+    data: dict[str, Any] = {"version": 1, "active_id": "", "sessions": []}
+    if path.exists():
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict) and isinstance(raw.get("sessions"), list):
+                data["active_id"] = str(raw.get("active_id") or "")
+                data["sessions"] = [s for s in raw["sessions"] if isinstance(s, dict) and s.get("id")]
+        except Exception as exc:
+            logger.warning("[Sessions] Could not read %s (%s); starting fresh.", path, exc)
+
+    if not data["sessions"]:
+        first = _new_session("New session", False)
+        data["sessions"] = [first]
+        data["active_id"] = first["id"]
+        _save_unlocked(data)
+        logger.info("[Sessions] Created default initial session %s.", first["id"])
+    elif not any(s["id"] == data["active_id"] for s in data["sessions"]):
+        data["active_id"] = data["sessions"][0]["id"]
+        _save_unlocked(data)
+
+    return data
+
+
+def _save_unlocked(data: dict[str, Any]) -> None:
+    path = data_file(SESSIONS_FILE)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _public_session(s: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": s["id"],
+        "title": str(s.get("title") or "New session"),
+        "named_by_ai": bool(s.get("named_by_ai", False)),
+        "created_at": float(s.get("created_at") or time.time()),
+        "updated_at": float(s.get("updated_at") or s.get("created_at") or time.time()),
+        "is_experiment": bool(s.get("is_experiment", False)),
+        "thumbs": list(s.get("thumbs") or [])[:4],
+        "image_count": int(s.get("image_count") or 0),
+        "cost_usd": round(float(s.get("cost_usd") or 0.0), 4),
+        "messages_count": int(s.get("messages_count") or len(s.get("messages") or [])),
+    }
+
+
+def _group_label(ts: float, now_dt: datetime) -> str:
+    try:
+        dt = datetime.fromtimestamp(ts)
+    except Exception:
+        return "Earlier"
+    days_ago = (now_dt.date() - dt.date()).days
+    if days_ago <= 0:
+        return "Tonight"
+    if days_ago == 1:
+        return "Yesterday"
+    if days_ago < 30:
+        return f"{dt.strftime('%b')} {dt.day}"
+    return "Earlier"
+
+
+def _grouped_sessions(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    now_dt = datetime.now()
+    ordered = sorted(sessions, key=lambda s: float(s.get("updated_at") or s.get("created_at") or 0), reverse=True)
+    groups: list[dict[str, Any]] = []
+    by_label: dict[str, list[dict[str, Any]]] = {}
+    for raw in ordered:
+        pub = _public_session(raw)
+        lbl = _group_label(pub["updated_at"], now_dt)
+        if lbl not in by_label:
+            by_label[lbl] = []
+            groups.append({"label": lbl, "sessions": by_label[lbl]})
+        by_label[lbl].append(pub)
+    return groups
+
+
+def _smart_title_from_prompt(prompt: str, is_experiment: bool = False) -> str:
+    text = re.sub(r"\s+", " ", str(prompt or "")).strip()
+    if not text:
+        return "Experiment round" if is_experiment else "Untitled scene"
+
+    # Keep first clause/sentence if prompt is long
+    first_chunk = re.split(r"[\n.;!?]+", text)[0].strip() or text
+    cleaned = _LEAD_FILLER_RE.sub("", first_chunk).strip()
+    cleaned = _TAIL_COUNT_RE.sub("", cleaned).strip()
+    if not cleaned:
+        cleaned = first_chunk
+
+    # Strip leading pronouns like "her," or "a woman" when followed by a stronger phrase
+    cleaned = re.sub(r"^(?:her|him|she|he|they)\s*,\s*", "", cleaned, flags=re.IGNORECASE).strip()
+    cleaned = re.sub(r"[:,;]+", " ", cleaned)
+    raw_words = [w.strip("\"'()[]{}") for w in cleaned.split()]
+    raw_words = [w for w in raw_words if w and not re.fullmatch(r"[\d.,:×x]+", w)]
+
+    if not raw_words:
+        return "Experiment round" if is_experiment else "Untitled scene"
+
+    # Pick up to 5 words, avoiding trailing dangling articles/prepositions
+    words = raw_words[:5]
+    while len(words) > 2 and words[-1].lower() in _LOWER_WORDS:
+        words.pop()
+
+    formatted: list[str] = []
+    for idx, w in enumerate(words):
+        lw = w.lower()
+        if lw == "lora":
+            formatted.append("LoRA")
+        elif lw == "loras":
+            formatted.append("LoRAs")
+        elif lw in _PRESERVE_UPPER:
+            formatted.append(w.upper())
+        elif idx > 0 and lw in _LOWER_WORDS:
+            formatted.append(lw)
+        else:
+            formatted.append(w[0].upper() + w[1:] if len(w) > 1 else w.upper())
+
+    title = " ".join(formatted).strip()
+    if is_experiment and "test" not in title.lower() and "experiment" not in title.lower() and len(formatted) < 5:
+        title = f"{title} test"
+    return title[:60] or ("Experiment round" if is_experiment else "Untitled scene")
+
+
+@router.get("")
+def list_sessions() -> dict[str, Any]:
+    with _lock:
+        data = _load_unlocked()
+        ordered = sorted(data["sessions"], key=lambda s: float(s.get("updated_at") or s.get("created_at") or 0), reverse=True)
+        return {
+            "ok": True,
+            "active_id": data["active_id"],
+            "sessions": [_public_session(s) for s in ordered],
+            "groups": _grouped_sessions(data["sessions"]),
+        }
+
+
+@router.get("/{session_id}")
+def get_session(session_id: str) -> dict[str, Any]:
+    with _lock:
+        data = _load_unlocked()
+        found = next((s for s in data["sessions"] if s["id"] == session_id), None)
+        if not found:
+            raise HTTPException(status_code=404, detail=f"Session '{session_id}' was not found.")
+        out = _public_session(found)
+        out["messages"] = list(found.get("messages") or [])
+        out["experiment_state"] = dict(found.get("experiment_state") or {})
+        return {"ok": True, "session": out}
+
+
+@router.post("")
+def create_session(req: SessionCreateRequest) -> dict[str, Any]:
+    with _lock:
+        data = _load_unlocked()
+        created = _new_session(title=req.title, is_experiment=req.is_experiment)
+        data["sessions"].insert(0, created)
+        data["active_id"] = created["id"]
+        _save_unlocked(data)
+        logger.info("[Sessions] Created session '%s' (%s, experiment=%s).", created["title"], created["id"], created["is_experiment"])
+        return {"ok": True, "active_id": data["active_id"], "session": _public_session(created)}
+
+
+@router.post("/{session_id}/activate")
+def activate_session(session_id: str) -> dict[str, Any]:
+    with _lock:
+        data = _load_unlocked()
+        found = next((s for s in data["sessions"] if s["id"] == session_id), None)
+        if not found:
+            raise HTTPException(status_code=404, detail=f"Session '{session_id}' was not found.")
+        data["active_id"] = session_id
+        _save_unlocked(data)
+        logger.info("[Sessions] Activated session '%s' (%s).", found.get("title"), session_id)
+        out = _public_session(found)
+        out["messages"] = list(found.get("messages") or [])
+        out["experiment_state"] = dict(found.get("experiment_state") or {})
+        return {"ok": True, "active_id": session_id, "session": out}
+
+
+@router.patch("/{session_id}")
+def patch_session(session_id: str, req: SessionPatchRequest) -> dict[str, Any]:
+    with _lock:
+        data = _load_unlocked()
+        found = next((s for s in data["sessions"] if s["id"] == session_id), None)
+        if not found:
+            raise HTTPException(status_code=404, detail=f"Session '{session_id}' was not found.")
+        if req.title is not None:
+            clean_title = req.title.strip()[:120]
+            if clean_title:
+                found["title"] = clean_title
+        if req.named_by_ai is not None:
+            found["named_by_ai"] = bool(req.named_by_ai)
+        if req.is_experiment is not None:
+            found["is_experiment"] = bool(req.is_experiment)
+        if req.thumbs is not None:
+            found["thumbs"] = [str(u) for u in req.thumbs if u][:8]
+        if req.image_count is not None:
+            found["image_count"] = max(0, int(req.image_count))
+        if req.cost_usd is not None:
+            found["cost_usd"] = max(0.0, float(req.cost_usd))
+        if req.messages is not None:
+            found["messages"] = list(req.messages)[-80:]
+            found["messages_count"] = len(found["messages"])
+        if req.messages_count is not None:
+            found["messages_count"] = max(0, int(req.messages_count))
+        if req.experiment_state is not None:
+            found["experiment_state"] = dict(req.experiment_state)
+        found["updated_at"] = time.time()
+        _save_unlocked(data)
+        return {"ok": True, "session": _public_session(found)}
+
+
+@router.post("/{session_id}/autoname")
+def autoname_session(session_id: str, req: SessionAutonameRequest) -> dict[str, Any]:
+    with _lock:
+        data = _load_unlocked()
+        found = next((s for s in data["sessions"] if s["id"] == session_id), None)
+        if not found:
+            raise HTTPException(status_code=404, detail=f"Session '{session_id}' was not found.")
+        title = _smart_title_from_prompt(req.prompt, is_experiment=bool(found.get("is_experiment")))
+        found["title"] = title
+        found["named_by_ai"] = True
+        found["updated_at"] = time.time()
+        _save_unlocked(data)
+        logger.info("[Sessions] Auto-named session %s -> '%s'.", session_id, title)
+        return {"ok": True, "title": title, "session": _public_session(found)}
+
+
+@router.delete("/{session_id}")
+def delete_session(session_id: str) -> dict[str, Any]:
+    with _lock:
+        data = _load_unlocked()
+        before = len(data["sessions"])
+        data["sessions"] = [s for s in data["sessions"] if s["id"] != session_id]
+        if len(data["sessions"]) == before:
+            raise HTTPException(status_code=404, detail=f"Session '{session_id}' was not found.")
+        if not data["sessions"]:
+            fresh = _new_session("New session", False)
+            data["sessions"] = [fresh]
+            data["active_id"] = fresh["id"]
+        elif data["active_id"] == session_id:
+            ordered = sorted(data["sessions"], key=lambda s: float(s.get("updated_at") or s.get("created_at") or 0), reverse=True)
+            data["active_id"] = ordered[0]["id"]
+        _save_unlocked(data)
+        logger.info("[Sessions] Deleted session %s; active session is now %s.", session_id, data["active_id"])
+        return {"ok": True, "active_id": data["active_id"]}
