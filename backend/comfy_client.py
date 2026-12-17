@@ -61,6 +61,55 @@ _SAMPLER_ENUM_CACHE: dict[str, dict[str, dict[str, list[str]]]] = {}
 _OBJECT_INFO_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 
 
+# ------------------------------------------------------------------ Live preview frames
+# ComfyUI streams a small preview picture over the progress websocket as BINARY
+# frames while it samples (it only does so when launched with --preview-method).
+# Frame layout: 4 bytes big-endian event type, then the payload.
+#   type 1 = PREVIEW_IMAGE: 4 bytes image format (1 = JPEG, 2 = PNG) + image bytes.
+#   type 4 = PREVIEW_IMAGE_WITH_METADATA: 4 bytes JSON length N + N bytes JSON + image bytes.
+# Only the LATEST preview per prompt is kept in memory; it is dropped when the
+# prompt finishes. Binary frames never touch the stall watchdogs.
+_LATEST_PREVIEWS: dict[str, dict[str, Any]] = {}
+
+
+def parse_preview_frame(raw: bytes) -> Optional[tuple[str, bytes]]:
+    """Return (mime, image_bytes) for a preview frame, or None for anything else.
+
+    Never raises: a malformed or unknown frame simply returns None.
+    """
+    try:
+        if not isinstance(raw, (bytes, bytearray)) or len(raw) < 8:
+            return None
+        etype = int.from_bytes(raw[0:4], "big")
+        if etype == 1:
+            fmt = int.from_bytes(raw[4:8], "big")
+            img = bytes(raw[8:])
+            mime = "image/png" if fmt == 2 else "image/jpeg"
+        elif etype == 4:
+            n = int.from_bytes(raw[4:8], "big")
+            if n < 0 or 8 + n >= len(raw):
+                return None
+            img = bytes(raw[8 + n:])
+            mime = "image/png" if img[:4] == b"\x89PNG" else "image/jpeg"
+        else:
+            return None
+        if not img:
+            return None
+        # Trust the picture's own signature over the format field.
+        if img[:3] == b"\xff\xd8\xff":
+            mime = "image/jpeg"
+        elif img[:4] == b"\x89PNG":
+            mime = "image/png"
+        return mime, img
+    except Exception:
+        return None
+
+
+def get_latest_preview(prompt_id: str) -> Optional[dict[str, Any]]:
+    """Latest preview for a prompt: {bytes, mime, n, ts} or None."""
+    return _LATEST_PREVIEWS.get(str(prompt_id or ""))
+
+
 class ComfyClient:
     """One client instance per generation session, bound to the pod's proxy URL."""
 
@@ -1099,6 +1148,10 @@ class ComfyClient:
                 # capped to the 60-300 s band (we don't know steps here, so default 120 s).
                 progress_stall_seconds = 120.0
                 last_event_ts = time.time()
+                _prev_n = 0
+                _prev_last_ts = 0.0
+                _prev_notified_ts = 0.0
+                _preview_bad_logged = False
 
                 while True:
                     remaining = deadline - asyncio.get_event_loop().time()
@@ -1170,7 +1223,36 @@ class ComfyClient:
                         continue  # no news yet; keep waiting within the deadline
 
                     if isinstance(raw, bytes):
-                        continue  # binary frames are preview JPEGs; we track JSON events only
+                        # LIVE PREVIEW: keep the latest picture only. This runs BEFORE
+                        # last_event_ts / saw_any_event are touched on purpose — a
+                        # preview frame must never reset or arm any stall watchdog.
+                        try:
+                            _parsed = parse_preview_frame(raw)
+                            if _parsed is None:
+                                if not _preview_bad_logged:
+                                    _preview_bad_logged = True
+                                    logger.info(
+                                        "[ComfyClient] Ignored a binary frame for prompt %s that is not a preview picture (%d bytes, type %s).",
+                                        prompt_id, len(raw), int.from_bytes(raw[0:4], "big") if len(raw) >= 4 else "?",
+                                    )
+                            else:
+                                _pmime, _pimg = _parsed
+                                _prev_n += 1
+                                _prev_last_ts = time.time()
+                                _LATEST_PREVIEWS[str(prompt_id)] = {"bytes": _pimg, "mime": _pmime, "n": _prev_n, "ts": _prev_last_ts}
+                                if _prev_n == 1:
+                                    logger.info(
+                                        "[ComfyClient] First live preview received for prompt %s (%d bytes, %s).",
+                                        prompt_id, len(_pimg), _pmime,
+                                    )
+                                if on_event and (_prev_last_ts - _prev_notified_ts) >= 0.5:
+                                    _prev_notified_ts = _prev_last_ts
+                                    on_event({"type": "preview", "data": {"prompt_id": prompt_id, "n": _prev_n}})
+                        except Exception as _pv_exc:
+                            if not _preview_bad_logged:
+                                _preview_bad_logged = True
+                                logger.warning("[ComfyClient] Could not handle a preview frame for prompt %s (%s) — previews ignored for this frame.", prompt_id, _pv_exc)
+                        continue
 
                     msg = json.loads(raw)
                     mtype = msg.get("type")
@@ -1241,6 +1323,13 @@ class ComfyClient:
                         on_event(event)
         except websockets.exceptions.ConnectionClosed:
             logger.warning("[ComfyClient] Progress stream closed by the pod before completion for prompt %s.", prompt_id)
+        finally:
+            _last = _LATEST_PREVIEWS.pop(str(prompt_id), None)
+            if _last:
+                logger.info(
+                    "[ComfyClient] Prompt %s ended: %d preview frame(s) received, the last %.1f s before the end.",
+                    prompt_id, _last["n"], time.time() - _last["ts"],
+                )
 
         logger.info("[ComfyClient] Progress stream ended. %d event(s) collected for prompt %s.", len(events), prompt_id)
         return events

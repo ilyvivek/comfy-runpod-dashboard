@@ -2554,7 +2554,94 @@ function _snapSetupGreen() {
     }
 }
 /* Reset the RIGHT (job) column to its initial grey state. */
+/* LIVE PREVIEW (2026-12-17): while ComfyUI renders, the backend pushes a light
+   {type:"preview", prompt_id, n} event (no picture inside). The card then loads
+   /api/preview/latest into a hidden Image() and swaps it in only once loaded, so
+   it never flashes blank. The final image fades in as the preview fades out. */
+function _ensurePreviewBox(root) {
+    if (!root) return null;
+    let box = root.querySelector(".gen-live-preview");
+    if (box) return box;
+    box = document.createElement("div");
+    box.className = "gen-live-preview";
+    box.hidden = true;
+    box.innerHTML = '<img class="gen-live-preview-img" alt="Live preview of the image being generated">'
+        + '<span class="gen-live-preview-label">Live preview</span>'
+        + '<div class="gen-live-preview-note" hidden></div>';
+    const cols = root.querySelector(".gen-columns");
+    if (cols && cols.parentNode) cols.parentNode.insertBefore(box, cols.nextSibling);
+    else root.appendChild(box);
+    return box;
+}
+function _resetLivePreview() {
+    const card = activeProgressCard;
+    const root = card && card.root;
+    if (!root) return;
+    const box = root.querySelector(".gen-live-preview");
+    if (box) {
+        box.hidden = true;
+        box.classList.remove("fading");
+        const img = box.querySelector(".gen-live-preview-img");
+        if (img) { img.removeAttribute("src"); img.hidden = false; }
+        const note = box.querySelector(".gen-live-preview-note");
+        if (note) { note.hidden = true; note.textContent = ""; }
+        const lab = box.querySelector(".gen-live-preview-label");
+        if (lab) lab.hidden = false;
+    }
+    card.previewLogged = false;
+    card.previewBusy = false;
+    // Serverless sends results only at the end of a job — say so instead of a blank.
+    if (state.computeProvider === "runpod_serverless") {
+        const b = _ensurePreviewBox(root);
+        if (b) {
+            const note = b.querySelector(".gen-live-preview-note");
+            const img = b.querySelector(".gen-live-preview-img");
+            const lab = b.querySelector(".gen-live-preview-label");
+            if (img) img.hidden = true;
+            if (lab) lab.hidden = true;
+            if (note) { note.textContent = "Live preview isn't available on Serverless"; note.hidden = false; }
+            b.hidden = false;
+        }
+    }
+}
+function _onLivePreviewEvent(data) {
+    const card = activeProgressCard;
+    if (!card || !card.root) return;
+    const promptId = (data && data.prompt_id) || card.jobPromptId || "";
+    if (!promptId || card.previewBusy) return;
+    const box = _ensurePreviewBox(card.root);
+    if (!box) return;
+    const url = `/api/preview/latest?prompt_id=${encodeURIComponent(promptId)}&n=${encodeURIComponent((data && data.n) || Date.now())}`;
+    card.previewBusy = true;
+    const loader = new Image();
+    loader.onload = () => {
+        card.previewBusy = false;
+        if (activeProgressCard !== card) return;
+        const img = box.querySelector(".gen-live-preview-img");
+        if (!img) return;
+        img.src = url;
+        img.hidden = false;
+        box.classList.remove("fading");
+        box.hidden = false;
+        if (!card.previewLogged) {
+            card.previewLogged = true;
+            log("Live preview is showing for the image being generated.", "ok");
+        }
+    };
+    loader.onerror = () => { card.previewBusy = false; };
+    loader.src = url;
+}
+/* The final image landed: fade the preview out while the result card fades in. */
+function _retireLivePreview() {
+    const root = activeProgressCard && activeProgressCard.root;
+    const box = root && root.querySelector(".gen-live-preview");
+    if (!box || box.hidden) return;
+    box.classList.add("fading");
+    setTimeout(() => { if (box.classList.contains("fading")) box.hidden = true; }, 450);
+}
+
 function _resetJobColumn() {
+    _resetLivePreview();
     _setJobLight(1, "off", "Waiting for ComfyUI");
     _setJobLight(2, "off", "Waiting to generate...");
     _setJobLight(3, "off", "Waiting to download...");
@@ -3637,6 +3724,8 @@ function handleProgressEvent(event) {
             lastProgressStep = step;
             log(`Generating — step ${step} of ${max}${max ? ` (${pct}%)` : ""}`);
         }
+    } else if (type === "preview") {
+        _onLivePreviewEvent(data || {});
     } else if (type === "still_gate") {
         // SCENE STILL GATE (user decision 2026-11-24): after a multi-scene
         // film's stills render, the app pauses up to 30 s for approval before
@@ -9947,6 +10036,7 @@ function appendInlineImageCards(files, imageIds, postTitle) {
     // or lives inside it, so a finished result can never be appended into a
     // hidden panel (report "Not showing images still", 2026-11-25).
     if (panelList && (box === panelList || panelList.contains(box))) openGenPanel();
+    _retireLivePreview();
     // SHORT IMAGE ID IN THE CAPTION (user request 2026-11-02): when the
     // generation carried experiment tags the backend assigns a 4-character
     // image ID and broadcasts it alongside the file list, in the SAME order
@@ -9964,7 +10054,7 @@ function appendInlineImageCards(files, imageIds, postTitle) {
         const url = outputUrlFromPath(path);
         if (!name || !url) continue;
         const card = document.createElement("div");
-        card.className = "msg msg-image";
+        card.className = "msg msg-image msg-image-fadein";
         // VIDEO OUTPUTS (2026-11-23): an .mp4/.webm inline card is a <video>
         // player, not an <img> — the click still opens the full viewer.
         const isVideo = /\.(mp4|webm)$/i.test(name);

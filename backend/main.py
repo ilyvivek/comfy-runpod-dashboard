@@ -3449,6 +3449,20 @@ async def queue_add(req: QueueAddRequest) -> dict[str, Any]:
     return {"ok": True, "job_id": job.job_id, "position": generation_queue.pending_count()}
 
 
+@app.get("/api/preview/latest")
+async def preview_latest(prompt_id: str = ""):
+    """LIVE PREVIEW: the newest in-progress picture ComfyUI streamed for a running prompt.
+
+    204 when there is none (not started, finished, or the provider sends none).
+    """
+    from fastapi.responses import Response
+    from backend.comfy_client import get_latest_preview
+    item = get_latest_preview(prompt_id)
+    if not item:
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
+    return Response(content=item["bytes"], media_type=item["mime"], headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/queue")
 async def queue_list() -> dict[str, Any]:
     """Return the full job list for the queue panel."""

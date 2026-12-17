@@ -1857,7 +1857,7 @@ class RunPodManager:
             "  fi",
             "fi",
             'if [ "${FAST_BOOT:-0}" = "1" ] && [ "$USE_VENV" = "1" ] && [ -f "$VENV_MARKER" ] && [ -x "$VENV_PY" ]; then PY_BIN="$VENV_PY"; echo "[bootstrap] TORCH: launching ComfyUI with the $TORCH_VARIANT environment ($VENV_DIR)"; fi',
-            f"cd {_cdir} && mkdir -p /tmp/comfy-output && \"$PY_BIN\" main.py --listen 0.0.0.0 --port {COMFYUI_PORT} --disable-smart-memory --output-directory /tmp/comfy-output 2>&1 | tee /tmp/comfyui.log",
+            f"cd {_cdir} && mkdir -p /tmp/comfy-output && \"$PY_BIN\" main.py --listen 0.0.0.0 --port {COMFYUI_PORT} --disable-smart-memory --preview-method auto --output-directory /tmp/comfy-output 2>&1 | tee /tmp/comfyui.log",
         ]
 
         script = "\n".join(lines)

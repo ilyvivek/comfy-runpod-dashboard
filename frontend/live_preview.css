@@ -1,0 +1,47 @@
+/* LIVE PREVIEW (2026-12-17): the in-progress picture inside the generation card. */
+.gen-live-preview {
+    position: relative;
+    margin-top: 12px;
+    border-radius: 12px;
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    background: rgba(8, 10, 18, 0.55);
+    opacity: 1;
+    transition: opacity 400ms ease;
+}
+.gen-live-preview[hidden] { display: none; }
+.gen-live-preview.fading { opacity: 0; }
+.gen-live-preview-img {
+    display: block;
+    width: 100%;
+    max-height: 340px;
+    object-fit: contain;
+}
+.gen-live-preview-img[hidden] { display: none; }
+.gen-live-preview-label {
+    position: absolute;
+    left: 8px;
+    bottom: 8px;
+    padding: 2px 9px;
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    color: rgba(255, 255, 255, 0.85);
+    background: rgba(10, 12, 22, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 999px;
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+}
+.gen-live-preview-label[hidden] { display: none; }
+.gen-live-preview-note {
+    padding: 10px 14px;
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.6);
+}
+.gen-live-preview-note[hidden] { display: none; }
+.msg-image-fadein { animation: msgImageFadeIn 400ms ease both; }
+@keyframes msgImageFadeIn { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+    .gen-live-preview { transition: none; }
+    .msg-image-fadein { animation: none; }
+}
