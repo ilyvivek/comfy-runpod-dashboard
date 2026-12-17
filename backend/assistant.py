@@ -39,6 +39,7 @@ except Exception:  # pragma: no cover - app still works without the optional dep
 from backend.config import CIVITAI_API_KEY, HF_TOKEN, OPENROUTER_MODEL
 from backend.config import openrouter_api_key as _openrouter_api_key  # FRESH re-read of dist\.env (fix 2026-09-24)
 from backend.runpod_manager import runpod_manager
+from backend.ai_engines import router as _ai_router  # AI ENGINES (2026-12-17): routes calls to OpenRouter / Claude / Google subscription
 from backend.model_catalog import (
     estimate_tokens_for_request,
     get_catalog,
@@ -5100,7 +5101,7 @@ async def autocomplete_recipe(draft: dict[str, Any]) -> dict[str, Any]:
     Never raises — on any failure it returns the draft unchanged with a note.
     """
     _auto_key = _openrouter_api_key()
-    if not _auto_key:
+    if not _auto_key and _ai_router.needs_openrouter_key():
         logger.warning("[Assistant] Recipe autocomplete requested but OPENROUTER_API_KEY is not set.")
         return {"draft": draft, "notes": [{"note": "AI autocomplete skipped — OPENROUTER_API_KEY is not set."}]}
 
@@ -5134,7 +5135,7 @@ async def autocomplete_recipe(draft: dict[str, Any]) -> dict[str, Any]:
     payload = {"model": _active_model, "messages": messages}
     notes: list[dict[str, Any]] = []
     try:
-        async with httpx.AsyncClient(timeout=90.0) as client:
+        async with _ai_router.make_client(90.0) as client:
             for _attempt in range(3):
                 resp = await client.post(
                     OPENROUTER_URL,
@@ -5223,7 +5224,22 @@ def _reasoning_effort_payload() -> dict[str, Any]:
     `reasoning.effort` through to models that support it; models that do not
     support it simply ignore the parameter, so sending it unconditionally is
     safe for every model."""
-    return {"reasoning": {"effort": "low"}}
+    # AI ENGINES (2026-12-17): the active OpenRouter configuration may set the
+    # effort; the starter configuration says "low", exactly as before.
+    try:
+        _effort = _ai_router.openrouter_params().get("effort") or "low"
+    except Exception:
+        _effort = "low"
+    return {"reasoning": {"effort": _effort}}
+
+
+def _creative_temperature() -> float:
+    """The temperature from the active OpenRouter configuration (default CREATIVE_TEMPERATURE)."""
+    try:
+        t = _ai_router.openrouter_params().get("temperature")
+        return float(t) if t is not None else CREATIVE_TEMPERATURE
+    except Exception:
+        return CREATIVE_TEMPERATURE
 
 
 def _fnum(value: Any) -> float | None:
@@ -5310,6 +5326,10 @@ def _apply_usage_meta(usage: dict[str, Any], data: Any, selection_info: dict[str
         generation_id = data.get("id")
     usage["model"] = _active_model
     usage["model_resolved"] = resolved_model or _active_model
+    if isinstance(data, dict) and data.get("_engine"):
+        usage["model"] = usage["model_resolved"] = resolved_model or _active_model
+        usage["engine"] = data.get("_engine")
+        usage["cost"] = usage["total_cost"] = 0.0
     usage["provider"] = actual_provider or selection_info.get("provider")
     usage["provider_slug"] = selection_info.get("provider_slug")
     usage["quantization"] = selection_info.get("quantization")
@@ -5342,6 +5362,9 @@ async def _resolve_provider_for_request(
     """
     sel = dict(selection or get_active_selection())
     mode = sel.get("mode") or "auto"
+    if not _ai_router.thinking_is_openrouter():
+        # A subscription engine is active: OpenRouter endpoint pricing does not apply.
+        return {}, {**sel, "endpoint": None, "provider": None, "note": "Subscription engine active; no OpenRouter endpoint chosen."}
     if mode == "pinned":
         provider = (sel.get("provider") or "").strip()
         if not provider:
@@ -5405,6 +5428,8 @@ def _record_call_usage(
     error: str = "",
 ) -> None:
     """Write ONE ledger row for a single OpenRouter call and update estimates."""
+    if isinstance(data, dict) and data.get("_engine_logged"):
+        return  # a subscription engine already wrote its own ledger row (backend/ai_engines/router.py)
     usage = data.get("usage") if isinstance(data, dict) else None
     if not isinstance(usage, dict):
         usage = {}
@@ -5614,7 +5639,7 @@ async def _chat_inner(
     # from dist\.env re-read per request, so an edited key lands without a
     # restart and a stale Windows-env value can never shadow the file.
     _api_key = _openrouter_api_key()
-    if not _api_key:
+    if not _api_key and _ai_router.needs_openrouter_key():
         logger.warning("[Assistant] Chat requested but OPENROUTER_API_KEY is not set in .env.")
         raise RuntimeError("OPENROUTER_API_KEY is not set. Add it to .env (get a key at openrouter.ai/keys).")
 
@@ -5672,7 +5697,7 @@ async def _chat_inner(
     payload = {
         "model": _active_model,
         "messages": messages,
-        "temperature": CREATIVE_TEMPERATURE,
+        "temperature": _creative_temperature(),
         "usage": {"include": True},
         **_reasoning_effort_payload(),
     }
@@ -5704,7 +5729,7 @@ async def _chat_inner(
     _turn_fetch_keys: set[str] = set(_PLAN_REFRESH_KEYS if _state_text else ())   # state attached at turn start
     _plan_refresh_corrected = False      # one corrective "re-read pod/queue" round per turn
     _plan_blocked_reason = ""            # non-empty when the plan was refused (plan-refresh gate)
-    async with httpx.AsyncClient(timeout=90.0) as client:
+    async with _ai_router.make_client(90.0) as client:
         # NETWORK-RETRY loop. In-turn round-trips (context-fetch / web-tool /
         # JSON retry / empty retry) decrement `attempt` before continuing so
         # they do NOT consume the 3 network retry attempts (context-fetch
@@ -6043,7 +6068,7 @@ async def _chat_stream_inner(
       - {"type": "error", "message": str}     — a fatal error (no retry)
     """
     _api_key = _openrouter_api_key()
-    if not _api_key:
+    if not _api_key and _ai_router.needs_openrouter_key():
         logger.warning("[Assistant] Chat requested but OPENROUTER_API_KEY is not set in .env.")
         yield {"type": "error", "message": "OPENROUTER_API_KEY is not set. Add it to .env (get a key at openrouter.ai/keys)."}
         return
@@ -6111,7 +6136,7 @@ async def _chat_stream_inner(
         # chunk carrying the EXACT token usage for this call.
         "stream_options": {"include_usage": True},
         "usage": {"include": True},
-        "temperature": CREATIVE_TEMPERATURE,
+        "temperature": _creative_temperature(),
         **_reasoning_effort_payload(),
     }
     if _provider_obj:
@@ -6144,7 +6169,7 @@ async def _chat_stream_inner(
     # the request, and re-issue with the fetch-first instruction right away.
     _early_plan_refresh = False
     _early_buf = ""
-    async with httpx.AsyncClient(timeout=120.0) as client:
+    async with _ai_router.make_client(120.0) as client:
         # NETWORK-RETRY loop. In-turn round-trips (context-fetch / web-tool /
         # JSON retry / empty retry) decrement `attempt` before continuing so
         # they do NOT consume the 3 network retry attempts.

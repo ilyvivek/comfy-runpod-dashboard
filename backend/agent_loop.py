@@ -331,7 +331,8 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
     from backend.config import openrouter_api_key as _openrouter_api_key
     _api_key = _openrouter_api_key()
 
-    if not _api_key:
+    from backend.ai_engines import router as _ai_router  # AI ENGINES (2026-12-17)
+    if not _api_key and _ai_router.needs_openrouter_key():
         return {"error": "OPENROUTER_API_KEY is not set."}
 
     # session 67: module-load self-check so a missing patch is visible at app start.
@@ -392,7 +393,7 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
     _turn_fetch_keys: set[str] = set()  # fetcher names fetched ANY round this turn (plan-refresh gate)
     _sent_items: dict[str, set[str]] = {}  # per-fetcher item keys already sent (dedupe)
     try:
-        async with httpx.AsyncClient(timeout=OPENROUTER_TIMEOUT) as client:
+        async with _ai_router.make_client(OPENROUTER_TIMEOUT) as client:
             # NETWORK-RETRY loop; in-turn round-trips decrement `_attempt` so
             # they do not consume the 3 retry attempts (context-fetch redesign).
             _attempt = 0

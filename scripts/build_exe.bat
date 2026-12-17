@@ -106,6 +106,16 @@ REM are untouched.
     --hidden-import backend.face_identity ^
     --hidden-import backend.control_net ^
     --hidden-import backend.lora_training ^
+    --hidden-import backend.ai_config_api ^
+    --hidden-import backend.ai_engines ^
+    --hidden-import backend.ai_engines.base ^
+    --hidden-import backend.ai_engines.discovery ^
+    --hidden-import backend.ai_engines.limits ^
+    --hidden-import backend.ai_engines.claude_cli ^
+    --hidden-import backend.ai_engines.antigravity_cli ^
+    --hidden-import backend.ai_engines.openrouter ^
+    --hidden-import backend.ai_engines.store ^
+    --hidden-import backend.ai_engines.router ^
     --hidden-import json_repair ^
     --hidden-import boto3 ^
     --hidden-import botocore ^
