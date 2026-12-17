@@ -1157,6 +1157,13 @@ html.ah .ah-out-thumb-placeholder {
     color: var(--dim);
     font-size: 12px;
 }
+html.ah .ah-out-thumb img {
+    opacity: 0;
+    transition: opacity .22s var(--ease);
+}
+html.ah .ah-out-thumb img.loaded {
+    opacity: 1;
+}
 html.ah .ah-out-thumb-overlay {
     position: absolute;
     inset: 0;

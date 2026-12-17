@@ -947,7 +947,7 @@
     }
 
     function collectTimelineGroups() {
-        const jobs = S.queueJobs || [];
+        const jobs = (S.queueJobs || []).map((j) => Object.assign({}, j));
         const domImages = [];
         const queueFiles = new Set();
         for (const j of jobs) {
@@ -960,17 +960,32 @@
             const src = img ? img.getAttribute("src") : "";
             const name = img ? (img.getAttribute("alt") || img.getAttribute("title") || "") : "";
             const base = name.replace(/\\/g, "/").split("/").pop();
-            if (base && !queueFiles.has(base)) {
-                const parsed = buildOutputUrls(src || base);
+            if (!base || queueFiles.has(base)) return;
+            const parsed = buildOutputUrls(src || base);
+            const titleText = (card.querySelector(".msg-image-caption span") || {}).textContent || base;
+            // Attach to an existing queue job that finished/is generating without output_files yet
+            // so the finished image never flashes as a duplicate card below the real job card.
+            const target = jobs.find((j) => {
+                const st = String(j.status || "").toLowerCase();
+                return (st === "generating" || st === "done") && !(j.output_files && j.output_files.length) && !j._thumbUrl;
+            });
+            if (target) {
+                target.status = "done";
+                target.output_files = [base];
+                target._thumbUrl = src || parsed.thumbUrl;
+                target._fullUrl = parsed.fullUrl || src;
+                queueFiles.add(base);
+            } else {
                 domImages.push({
                     job_id: "dom_" + base,
                     status: "done",
-                    params: { post_title: (card.querySelector(".msg-image-caption span") || {}).textContent || base },
+                    params: { post_title: titleText },
                     output_files: [base],
                     _thumbUrl: src || parsed.thumbUrl,
                     _fullUrl: parsed.fullUrl || src,
                     models: [],
                 });
+                queueFiles.add(base);
             }
         });
 
@@ -1059,9 +1074,17 @@
                     : "";
                 if (liveUrl) {
                     const imgEl = card.querySelector(".ah-out-thumb img");
-                    if (imgEl && imgEl.dataset.ahSrc !== liveUrl) {
-                        imgEl.dataset.ahSrc = liveUrl;
-                        imgEl.src = liveUrl;
+                    if (imgEl && imgEl.dataset.ahPendingSrc !== liveUrl && imgEl.dataset.ahSrc !== liveUrl) {
+                        imgEl.dataset.ahPendingSrc = liveUrl;
+                        const probe = new Image();
+                        probe.onload = () => {
+                            if (!imgEl.isConnected) return;
+                            imgEl.dataset.ahSrc = liveUrl;
+                            imgEl.dataset.loaded = "1";
+                            imgEl.src = liveUrl;
+                            imgEl.classList.add("loaded");
+                        };
+                        probe.src = liveUrl;
                     }
                 }
             });
@@ -1251,7 +1274,7 @@
 
                 const placeholder = `<div class="ah-out-thumb-placeholder">${isWaiting ? "Queued" : isFailed ? "Failed" : "Rendering"}</div>`;
                 const thumbInner = imgSrc
-                    ? placeholder + `<img class="ah-hid-img" style="position:relative;z-index:1" src="${esc(imgSrc)}" data-ah-src="${esc(imgSrc)}"${fallbackUrl ? ` data-fallback-src="${esc(fallbackUrl)}"` : ""} alt="${esc(title)}" onload="this.style.display='';this.dataset.loaded='1'" onerror="if(this.dataset.fbTried!=='1'&&this.dataset.fallbackSrc){this.dataset.fbTried='1';this.src=this.dataset.fallbackSrc;}else if(this.dataset.loaded!=='1'){this.style.display='none';}">`
+                    ? placeholder + `<img class="ah-hid-img" style="position:relative;z-index:1" src="${esc(imgSrc)}" data-ah-src="${esc(imgSrc)}"${fallbackUrl ? ` data-fallback-src="${esc(fallbackUrl)}"` : ""} alt="${esc(title)}" onload="this.dataset.loaded='1';this.classList.add('loaded')" onerror="if(this.dataset.fbTried!=='1'&&this.dataset.fallbackSrc){this.dataset.fbTried='1';this.src=this.dataset.fallbackSrc;}else{this.classList.remove('loaded');}">`
                     : placeholder;
 
                 const detailsHtml = exp ? (
