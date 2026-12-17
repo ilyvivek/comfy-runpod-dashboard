@@ -29,48 +29,51 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 def _read_png_text_chunks(path: Path) -> dict[str, str]:
     """Extract all tEXt/iTXt chunks from a PNG file. Returns {} for non-PNGs.
 
-    Walks the file chunk by chunk: reads only each 8-byte chunk header, reads the
-    body only for text chunks, and seeks past everything else (the big image data
-    chunks) so a 2.5 MB picture costs a few KB of disk reading.
+    Reads the whole file with ONE disk read and walks the chunks in memory.
+    (The old chunk-by-chunk seeking made ~50 tiny reads per picture, which is
+    very slow on a USB drive: ~80 ms per file versus ~19 ms for one read.)
     """
     chunks: dict[str, str] = {}
     try:
-        with open(path, "rb") as fh:
-            if fh.read(8) != PNG_SIGNATURE:
-                return chunks  # not a PNG (e.g. .webp) — no embedded ComfyUI metadata
-            while True:
-                header = fh.read(8)
-                if len(header) < 8:
-                    break
-                length = struct.unpack(">I", header[:4])[0]
-                ctype = header[4:8]
-                if ctype in (b"tEXt", b"iTXt"):
-                    body = fh.read(length)
-                    if len(body) < length:
-                        break  # truncated file
-                    fh.seek(4, 1)  # skip the CRC
-                    if ctype == b"tEXt":
-                        key, _, value = body.partition(b"\x00")
-                        chunks[key.decode("latin-1", "replace")] = value.decode("latin-1", "replace")
-                    else:
-                        key, _, rest = body.partition(b"\x00")
-                        # iTXt layout: compression-flag byte, compression-method byte,
-                        # language tag \0, translated keyword \0, then the text.
-                        if len(rest) >= 3:
-                            compressed = rest[0] == 1
-                            payload = rest[2:].split(b"\x00", 2)[-1]
-                            try:
-                                if compressed:
-                                    payload = zlib.decompress(payload)
-                                chunks[key.decode("latin-1", "replace")] = payload.decode("utf-8", "replace")
-                            except Exception:
-                                pass
-                else:
-                    fh.seek(length + 4, 1)  # skip body + CRC without reading it
-                if ctype == b"IEND":
-                    break
+        data = Path(path).read_bytes()
     except OSError as exc:
         logger.warning("[ImageMeta] Could not read %s: %s.", path, exc)
+        return chunks
+    if data[:8] != PNG_SIGNATURE:
+        return chunks  # not a PNG (e.g. .webp) - no embedded ComfyUI metadata
+    pos = 8
+    total = len(data)
+    while True:
+        if pos + 8 > total:
+            break
+        length = struct.unpack(">I", data[pos:pos + 4])[0]
+        ctype = data[pos + 4:pos + 8]
+        pos += 8
+        if ctype in (b"tEXt", b"iTXt"):
+            body = data[pos:pos + length]
+            if len(body) < length:
+                break  # truncated file
+            pos += length + 4  # body + CRC
+            if ctype == b"tEXt":
+                key, _, value = body.partition(b"\x00")
+                chunks[key.decode("latin-1", "replace")] = value.decode("latin-1", "replace")
+            else:
+                key, _, rest = body.partition(b"\x00")
+                # iTXt layout: compression-flag byte, compression-method byte,
+                # language tag \0, translated keyword \0, then the text.
+                if len(rest) >= 3:
+                    compressed = rest[0] == 1
+                    payload = rest[2:].split(b"\x00", 2)[-1]
+                    try:
+                        if compressed:
+                            payload = zlib.decompress(payload)
+                        chunks[key.decode("latin-1", "replace")] = payload.decode("utf-8", "replace")
+                    except Exception:
+                        pass
+        else:
+            pos += length + 4  # skip body + CRC
+        if ctype == b"IEND":
+            break
     return chunks
 
 
@@ -536,12 +539,105 @@ def recipe_for_path(path: Path) -> dict[str, Any] | None:
 # for every picture on every refresh. The parsed result for each file is now
 # kept in memory, keyed by its path and validated against the file's
 # modified-time and size, so a picture is read again only when it changed.
-# Nothing is written to disk.
+# (A small saved copy for restarts is described below.)
 # --------------------------------------------------------------------------
 _CACHE_LOCK = threading.Lock()
 _FILE_CACHE: dict[str, tuple[int, int, dict[str, Any]]] = {}
-_CACHE_COUNTS = {"hits": 0, "misses": 0}
+_CACHE_COUNTS = {"hits": 0, "saved": 0, "misses": 0}
 _CACHE_MAX_ENTRIES = 6000
+
+# SAVED GALLERY CACHE (user request 2026-12-17): the in-memory cache is lost on
+# every restart, and re-reading ~550 PNGs from the USB drive took ~36 s. The
+# small per-file facts (gallery fields + summary, NOT the big graph) are now also
+# saved in data_dir()/gallery_meta_cache.json, keyed by path and validated by the
+# file's modified-time (ns) and size. It is a regenerable cache.
+_PERSIST_LOCK = threading.RLock()
+_PERSIST: dict[str, dict[str, Any]] = {}
+_PERSIST_LOADED = False
+_PERSIST_DIRTY = False
+_PERSIST_LAST_SAVE = 0.0
+_PERSIST_MIN_INTERVAL_S = 3.0
+_GALLERY_CACHE_FILE_OVERRIDE: Path | None = None  # tests only
+
+
+def _gallery_cache_file() -> Path:
+    if _GALLERY_CACHE_FILE_OVERRIDE is not None:
+        return _GALLERY_CACHE_FILE_OVERRIDE
+    from backend.data_paths import data_dir
+    return data_dir() / "gallery_meta_cache.json"
+
+
+def _load_persist() -> None:
+    """Load the saved cache once (lazily). A missing/corrupt file starts empty."""
+    global _PERSIST_LOADED
+    with _PERSIST_LOCK:
+        if _PERSIST_LOADED:
+            return
+        _PERSIST_LOADED = True
+        f = _gallery_cache_file()
+        if not f.is_file():
+            logger.info("[ImageMeta] No saved gallery cache at %s yet - starting empty.", f)
+            return
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+            entries = data.get("entries") if isinstance(data, dict) else None
+            if not isinstance(entries, dict):
+                raise ValueError("the file has no 'entries' table")
+            for k, v in entries.items():
+                if isinstance(v, dict) and "mtime_ns" in v and "size" in v and isinstance(v.get("gallery"), dict):
+                    _PERSIST[k] = v
+            logger.info("[ImageMeta] Loaded %d saved gallery cache entr(ies) from %s.", len(_PERSIST), f.name)
+        except Exception as exc:
+            logger.warning("[ImageMeta] The saved gallery cache %s is unreadable (%s) - starting empty; it will be rebuilt.", f, exc)
+            _PERSIST.clear()
+
+
+def _persist_put(key: str, stamp: tuple[int, int], parsed: dict[str, Any]) -> None:
+    global _PERSIST_DIRTY
+    _load_persist()
+    with _PERSIST_LOCK:
+        _PERSIST[key] = {
+            "mtime_ns": stamp[0], "size": stamp[1],
+            "gallery": parsed.get("gallery") or {}, "summary": parsed.get("summary") or {},
+        }
+        _PERSIST_DIRTY = True
+
+
+def save_gallery_cache_if_dirty(seen_paths: set[str] | None = None, force: bool = False) -> bool:
+    """Write the saved cache (atomically) when something changed, at most once per few seconds.
+
+    `seen_paths` (given only by a FULL scan) prunes entries whose file no longer exists.
+    Returns True when the file was written.
+    """
+    global _PERSIST_DIRTY, _PERSIST_LAST_SAVE
+    import os
+    import time
+    _load_persist()
+    with _PERSIST_LOCK:
+        if seen_paths is not None:
+            gone = [k for k in _PERSIST if k not in seen_paths]
+            for k in gone:
+                _PERSIST.pop(k, None)
+            if gone:
+                _PERSIST_DIRTY = True
+                logger.info("[ImageMeta] Dropped %d saved gallery cache entr(ies) whose picture no longer exists.", len(gone))
+        if not _PERSIST_DIRTY:
+            return False
+        if not force and time.time() - _PERSIST_LAST_SAVE < _PERSIST_MIN_INTERVAL_S:
+            return False
+        f = _gallery_cache_file()
+        tmp = f.with_name(f.name + ".tmp")
+        try:
+            payload = json.dumps({"version": 1, "entries": _PERSIST}, ensure_ascii=False)
+            tmp.write_text(payload, encoding="utf-8")
+            os.replace(tmp, f)
+            _PERSIST_DIRTY = False
+            _PERSIST_LAST_SAVE = time.time()
+            logger.info("[ImageMeta] Saved the gallery cache: %d entr(ies), %d KB.", len(_PERSIST), len(payload) // 1024)
+            return True
+        except Exception as exc:
+            logger.warning("[ImageMeta] Could not save the gallery cache %s: %s.", f, exc)
+            return False
 
 
 def _parse_png(path: Path) -> dict[str, Any]:
@@ -575,7 +671,7 @@ def cached_png_info(path: Path) -> dict[str, Any]:
     """The parsed metadata of one PNG, from memory when the file is unchanged.
 
     Returns {"summary", "graph", "gallery"}. The returned dict is SHARED —
-    callers must copy anything they mutate.
+    callers must copy anything they mutate. A fresh parse also updates the saved cache.
     """
     p = Path(path)
     key = str(p)
@@ -596,7 +692,36 @@ def cached_png_info(path: Path) -> dict[str, Any]:
             for old in list(_FILE_CACHE)[: _CACHE_MAX_ENTRIES // 2]:
                 _FILE_CACHE.pop(old, None)
         _FILE_CACHE[key] = (stamp[0], stamp[1], parsed)
+    _persist_put(key, stamp, parsed)
     return parsed
+
+
+def cached_gallery_info(path: Path) -> dict[str, Any]:
+    """Just the small 'gallery' dict (feedback / post_title / training_set) of one PNG.
+
+    Order: memory, then the saved cache file (when mtime+size match), then a real
+    parse from disk (which fills both caches). Never needs the big graph.
+    """
+    p = Path(path)
+    key = str(p)
+    try:
+        st = p.stat()
+        stamp = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return {}
+    with _CACHE_LOCK:
+        hit = _FILE_CACHE.get(key)
+        if hit and (hit[0], hit[1]) == stamp:
+            _CACHE_COUNTS["hits"] += 1
+            return hit[2].get("gallery") or {}
+    _load_persist()
+    with _PERSIST_LOCK:
+        ent = _PERSIST.get(key)
+        if ent and (ent.get("mtime_ns"), ent.get("size")) == stamp:
+            with _CACHE_LOCK:
+                _CACHE_COUNTS["saved"] += 1
+            return ent.get("gallery") or {}
+    return cached_png_info(p).get("gallery") or {}
 
 
 def warm_cache(path: Path) -> None:
@@ -607,18 +732,25 @@ def warm_cache(path: Path) -> None:
 
 
 def forget_cached(path: Path) -> None:
-    """Drop one file from the cache (used when a picture is deleted)."""
+    """Drop one file from the caches (used when a picture is deleted or its metadata edited)."""
+    global _PERSIST_DIRTY
+    key = str(Path(path))
     with _CACHE_LOCK:
-        _FILE_CACHE.pop(str(Path(path)), None)
+        _FILE_CACHE.pop(key, None)
+    _load_persist()
+    with _PERSIST_LOCK:
+        if _PERSIST.pop(key, None) is not None:
+            _PERSIST_DIRTY = True
 
 
-def take_cache_counts() -> tuple[int, int]:
-    """Return (hits, misses) since the last call and reset them (for per-scan logging)."""
+def take_cache_counts() -> tuple[int, int, int]:
+    """Return (from_memory, from_saved_cache, read_from_disk) since the last call and reset them."""
     with _CACHE_LOCK:
-        h, m = _CACHE_COUNTS["hits"], _CACHE_COUNTS["misses"]
+        h, s, m = _CACHE_COUNTS["hits"], _CACHE_COUNTS["saved"], _CACHE_COUNTS["misses"]
         _CACHE_COUNTS["hits"] = 0
+        _CACHE_COUNTS["saved"] = 0
         _CACHE_COUNTS["misses"] = 0
-    return h, m
+    return h, s, m
 
 
 def _video_experiment_map() -> dict[str, dict[str, Any]]:

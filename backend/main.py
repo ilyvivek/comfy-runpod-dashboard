@@ -628,6 +628,7 @@ async def on_startup() -> None:
     try:
         import threading as _threading
         _threading.Thread(target=_cleanup_orphan_thumbnails, name="thumb-cleanup", daemon=True).start()
+        _threading.Thread(target=_startup_gallery_warmup, name="gallery-warmup", daemon=True).start()
     except Exception as exc:
         logger.warning("[Server] Could not start the thumbnail cleanup: %s", exc)
 
@@ -6224,8 +6225,8 @@ def _output_entry(f: Path) -> dict[str, Any]:
     # title / training marker come from memory.
     if f.suffix.lower() == ".png":
         try:
-            from backend.image_metadata import cached_png_info
-            meta = cached_png_info(f).get("gallery") or {}
+            from backend.image_metadata import cached_gallery_info
+            meta = cached_gallery_info(f) or {}
             if meta.get("feedback"):
                 entry["feedback"] = meta["feedback"]
             if meta.get("post_title"):
@@ -6241,20 +6242,50 @@ def _output_entry(f: Path) -> dict[str, Any]:
     return entry
 
 
+import threading as _scan_threading
+_SCAN_LOCK = _scan_threading.Lock()
+
+
 def _scan_outputs() -> list[dict[str, Any]]:
-    """Full-library scan (synchronous; runs in a worker thread, never the loop)."""
-    results: list[dict[str, Any]] = []
-    index: dict[str, Path] = {}
-    for day_dir in sorted(OUTPUT_DIR.iterdir(), reverse=True):
-        if not day_dir.is_dir():
-            continue
-        for f in sorted(day_dir.iterdir(), reverse=True):
-            if f.suffix.lower() in _OUTPUT_EXTENSIONS:
-                results.append(_output_entry(f))
-                index.setdefault(f.name, f)
-    _OUTPUT_INDEX.clear()
-    _OUTPUT_INDEX.update(index)
-    return results
+    """Full-library scan (synchronous; runs in a worker thread, never the loop).
+
+    A lock makes a second caller (e.g. the gallery opening during the startup
+    warm-up) wait and then hit the warm cache instead of repeating the work."""
+    with _SCAN_LOCK:
+        results: list[dict[str, Any]] = []
+        index: dict[str, Path] = {}
+        seen: set[str] = set()
+        for day_dir in sorted(OUTPUT_DIR.iterdir(), reverse=True):
+            if not day_dir.is_dir():
+                continue
+            for f in sorted(day_dir.iterdir(), reverse=True):
+                if f.suffix.lower() in _OUTPUT_EXTENSIONS:
+                    results.append(_output_entry(f))
+                    index.setdefault(f.name, f)
+                    seen.add(str(f))
+        _OUTPUT_INDEX.clear()
+        _OUTPUT_INDEX.update(index)
+        try:
+            from backend.image_metadata import save_gallery_cache_if_dirty
+            save_gallery_cache_if_dirty(seen_paths=seen)
+        except Exception as exc:
+            logger.warning("[Gallery] Could not save the gallery cache after the scan: %s", exc)
+        return results
+
+
+def _startup_gallery_warmup() -> None:
+    """Startup worker (own thread): scan the outputs once so the saved gallery cache
+    is filled/refreshed before the user opens the gallery."""
+    t0 = time.perf_counter()
+    try:
+        results = _scan_outputs()
+        from backend.image_metadata import take_cache_counts, save_gallery_cache_if_dirty
+        _mem, _saved, _disk = take_cache_counts()
+        save_gallery_cache_if_dirty(force=True)
+        logger.info("[Gallery] Startup warm-up: %d file(s) checked, %d read from disk, %d from the saved cache, %d from memory, in %d ms.",
+                    len(results), _disk, _saved, _mem, int((time.perf_counter() - t0) * 1000))
+    except Exception as exc:
+        logger.warning("[Gallery] Startup warm-up failed: %s", exc)
 
 
 def _warm_new_outputs(saved: list[Any]) -> None:
@@ -6277,6 +6308,11 @@ def _warm_new_outputs(saved: list[Any]) -> None:
             done += 1
         except Exception as exc:
             logger.warning("[Gallery] Could not pre-build the cache/thumbnails for %s: %s", _p, exc)
+    try:
+        from backend.image_metadata import save_gallery_cache_if_dirty
+        save_gallery_cache_if_dirty(force=True)
+    except Exception as exc:
+        logger.warning("[Gallery] Could not save the gallery cache after warming new outputs: %s", exc)
     logger.info("[Gallery] Pre-built metadata and both thumbnail sizes for %d of %d new output(s) in %.1f s.",
                 done, len(saved), time.time() - t0)
 
@@ -6339,8 +6375,8 @@ async def list_outputs(caller: str = "") -> list[dict[str, Any]]:
     results = await asyncio.to_thread(_scan_outputs)
     _ms = int((_time.perf_counter() - _t0) * 1000)
     from backend.image_metadata import take_cache_counts
-    _hits, _misses = take_cache_counts()
-    logger.info("[Server] Dashboard requested outputs: %d file(s) found across all date folders (metadata: %d from memory, %d read from disk) in %d ms, asked by %s.", len(results), _hits, _misses, _ms, (str(caller)[:40] or "unknown"))
+    _hits, _saved, _misses = take_cache_counts()
+    logger.info("[Server] Dashboard requested outputs: %d file(s) found across all date folders (metadata: %d from memory, %d from the saved cache, %d read from disk) in %d ms, asked by %s.", len(results), _hits, _saved, _misses, _ms, (str(caller)[:40] or "unknown"))
     return results
 
 

@@ -62,7 +62,7 @@ async def _check_scan_from_memory(harness: dict) -> dict:
     lines = [l for l in lw.raw_lines[start:] if "Dashboard requested outputs" in l]
     if len(lines) < 2:
         return {"ok": False, "evidence": f"expected 2 scan log lines, found {len(lines)}"}
-    m = re.search(r"(\d+) file\(s\).*metadata: (\d+) from memory, (\d+) read from disk", lines[-1])
+    m = re.search(r"(\d+) file\(s\).*metadata: (\d+) from memory, (?:\d+ from the saved cache, )?(\d+) read from disk", lines[-1])
     if not m:
         return {"ok": False, "evidence": f"the scan line has no memory/disk counts: {lines[-1][-200:]}"}
     files, mem, disk = (int(x) for x in m.groups())

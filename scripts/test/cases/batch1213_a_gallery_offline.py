@@ -133,9 +133,9 @@ async def _check_cache(harness: dict) -> dict:
         _synthetic_png(p)
         im.take_cache_counts()
         r1 = im.cached_png_info(p)
-        h1, m1 = im.take_cache_counts()
+        h1, _sh1, m1 = im.take_cache_counts()
         r2 = im.cached_png_info(p)
-        h2, m2 = im.take_cache_counts()
+        h2, _sh2, m2 = im.take_cache_counts()
         if (h1, m1) != (0, 1):
             return {"ok": False, "evidence": f"first read should be 0 hits / 1 miss, got {h1}/{m1}"}
         if (h2, m2) != (0 + 1, 0):
@@ -146,13 +146,13 @@ async def _check_cache(harness: dict) -> dict:
         time.sleep(0.02)
         _synthetic_png(p, text_after_idat=False)
         r3 = im.cached_png_info(p)
-        h3, m3 = im.take_cache_counts()
+        h3, _sh3, m3 = im.take_cache_counts()
         if (h3, m3) != (0, 1):
             return {"ok": False, "evidence": f"after the file changed it should re-read (0 hits / 1 miss), got {h3}/{m3}"}
         # forget -> miss again
         im.forget_cached(p)
         im.cached_png_info(p)
-        h4, m4 = im.take_cache_counts()
+        h4, _sh4, m4 = im.take_cache_counts()
         if (h4, m4) != (0, 1):
             return {"ok": False, "evidence": f"after forget_cached it should re-read, got {h4}/{m4}"}
         # warm_cache -> next read is a hit
@@ -161,7 +161,7 @@ async def _check_cache(harness: dict) -> dict:
         im.warm_cache(p2)
         im.take_cache_counts()
         im.cached_png_info(p2)
-        h5, m5 = im.take_cache_counts()
+        h5, _sh5, m5 = im.take_cache_counts()
         if (h5, m5) != (1, 0):
             return {"ok": False, "evidence": f"a warmed file should be a hit, got {h5}/{m5}"}
         return {"ok": True, "evidence": "miss then hit; re-read after the file changed; re-read after forget; hit after warm_cache"}
