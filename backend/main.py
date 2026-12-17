@@ -139,6 +139,10 @@ async def time_lock_status() -> dict[str, Any]:
     return await time_lock.status()
 
 
+from backend.ai_config_api import router as _ai_config_router  # noqa: E402
+app.include_router(_ai_config_router)
+
+
 @app.post("/api/pods/terminate-all")
 async def pods_terminate_all() -> dict[str, Any]:
     """Terminate EVERY pod on the account (app close / 9:00pm lock)."""
