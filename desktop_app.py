@@ -611,10 +611,18 @@ def main() -> None:
         print("ERROR: Backend failed to start within 30 seconds. See dashboard.log", file=sys.stderr)
         sys.exit(1)
 
-    logger.info("[DesktopApp] Backend is up. Opening the native window (maximized)...")
+    # BUILD STAMP IN THE URL (2026-12-17): a new address per build means WebView2 can
+    # never show a cached screen from an older build (seen live: the old app.js ran
+    # after a rebuild). The stamp is the exe's (or index.html's) modified time.
+    try:
+        _stamp_src = Path(sys.executable) if getattr(sys, "frozen", False) else (Path(__file__).resolve().parent / "frontend" / "index.html")
+        _build_stamp = str(int(_stamp_src.stat().st_mtime))
+    except OSError:
+        _build_stamp = "0"
+    logger.info("[DesktopApp] Backend is up. Opening the native window (maximized), screen build stamp %s...", _build_stamp)
     webview.create_window(
         "Comfy RunPod Dashboard",
-        f"http://{APP_HOST}:{APP_PORT}/",
+        f"http://{APP_HOST}:{APP_PORT}/?build={_build_stamp}",
         width=1360,
         height=860,
         min_size=(1000, 640),

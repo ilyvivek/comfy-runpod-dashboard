@@ -770,10 +770,27 @@ async def on_shutdown() -> None:
 
 @app.get("/")
 async def index() -> FileResponse:
-    return FileResponse(FRONTEND_DIR / "index.html")
+    # NO STALE SCREENS (2026-12-17, seen live: after a rebuild the app kept running
+    # the OLD index.html/app.js because no Cache-Control was sent and WebView2 used
+    # its own heuristic cache). "no-cache" = always re-check; unchanged files answer
+    # 304, so this costs almost nothing.
+    return FileResponse(FRONTEND_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
 
-app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
+class _FrontendStaticFiles(StaticFiles):
+    """Serves /static (app.js, style.css...) with Cache-Control: no-cache so a rebuilt
+    exe's screen files are always picked up (see index() above)."""
+
+    async def get_response(self, path: str, scope):  # type: ignore[override]
+        response = await super().get_response(path, scope)
+        try:
+            response.headers["Cache-Control"] = "no-cache"
+        except Exception:
+            pass
+        return response
+
+
+app.mount("/static", _FrontendStaticFiles(directory=str(FRONTEND_DIR)), name="static")
 class _OutputsStaticFiles(StaticFiles):
     """Serves /outputs with a one-year browser cache when the URL carries a
     non-zero ?v=<mtime> stamp (the stamp changes whenever the picture does, so a
