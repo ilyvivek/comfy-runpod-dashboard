@@ -2000,3 +2000,12 @@ html.ah #ah-ses-ctx[hidden] { display: none; }
     html.ah .ah-ses-search-x { width: 40px; height: 40px; }
     html.ah .ah-where #compute-provider-select { min-height: 40px; }
 }
+
+/* Civitai publish confirmation (plain translucent fill, no nested blur) */
+html.ah #ah-civitai-confirm { position: fixed; inset: 0; z-index: 2600; display: none; align-items: center; justify-content: center; background: rgba(0, 0, 0, .45); }
+html.ah #ah-civitai-confirm.on { display: flex; animation: ahCreateFade var(--dur, 240ms) var(--ease-out, cubic-bezier(0.25,1,0.5,1)) both; }
+html.ah .ah-cv-card { width: min(420px, 90vw); padding: 22px; border-radius: 22px; background: var(--glass2); border: 1px solid var(--line); color: var(--text); }
+html.ah .ah-cv-card h3 { margin: 0 0 8px; font-size: 22px; }
+html.ah .ah-cv-card p { margin: 6px 0; color: var(--dim); font-size: 13px; }
+html.ah .ah-cv-card .ah-cv-name { color: var(--text); word-break: break-all; }
+html.ah .ah-cv-row { display: flex; gap: 10px; justify-content: flex-end; margin-top: 16px; }

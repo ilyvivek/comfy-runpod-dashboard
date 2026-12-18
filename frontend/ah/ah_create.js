@@ -2510,6 +2510,7 @@
         attach: '<svg viewBox="0 0 24 24"><path d="M20 12.5l-7.5 7.5a5 5 0 01-7-7l8-8a3.3 3.3 0 014.7 4.7l-8 8a1.7 1.7 0 01-2.4-2.4l7.3-7.3"/></svg>',
         similar: '<svg viewBox="0 0 24 24"><path d="M16 3h5v5M21 3l-7 7M8 21H3v-5M3 21l7-7M16 21h5v-5M21 21l-7-7M8 3H3v5M3 3l7 7"/></svg>',
         trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
+        publish: '<svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg>',
         more: '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></svg>',
     };
 
@@ -2522,6 +2523,39 @@
         return { name, date, job, rec, p: (job && job.params) || (rec && rec.p) || {} };
     }
 
+    // Publishing makes a PUBLIC Civitai post, so it always asks first. The upload itself is the app's existing
+    // publishToCivitai() (the same one the viewer / chat-image menu uses).
+    function confirmCivitaiPublish(name) {
+        if (/\.(mp4|webm|mov|mkv|gif)$/i.test(name)) { AH.toast("Civitai does not support video posts yet — only still images can be published."); return; }
+        let dlg = $("ah-civitai-confirm");
+        if (!dlg) {
+            dlg = document.createElement("div");
+            dlg.id = "ah-civitai-confirm";
+            dlg.setAttribute("role", "dialog");
+            dlg.setAttribute("aria-modal", "true");
+            dlg.innerHTML = `<div class="ah-cv-card"><h3 class="ah-serif">Publish to Civitai?</h3>` +
+                `<p class="ah-cv-name"></p><p>This creates a public post on Civitai. The image's own details (models and settings) fill the post.</p>` +
+                `<div class="ah-cv-row"><button type="button" class="ah-b" id="ah-cv-cancel">Cancel</button>` +
+                `<button type="button" class="ah-b ah-accent" id="ah-cv-ok">Publish</button></div></div>`;
+            document.body.appendChild(dlg);
+            dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.classList.remove("on"); });
+            document.addEventListener("keydown", (e) => { if (e.key === "Escape") dlg.classList.remove("on"); });
+            $("ah-cv-cancel").addEventListener("click", () => { dlg.classList.remove("on"); clog("Civitai publish cancelled."); });
+            $("ah-cv-ok").addEventListener("click", () => {
+                const n = dlg.dataset.name;
+                dlg.classList.remove("on");
+                clog(`Civitai publish confirmed for ${n}.`);
+                if (typeof window.publishToCivitai === "function") window.publishToCivitai(n);
+                else if (typeof publishToCivitai === "function") publishToCivitai(n);
+            });
+        }
+        dlg.dataset.name = name;
+        dlg.querySelector(".ah-cv-name").textContent = name;
+        dlg.classList.add("on");
+        clog(`Civitai publish asked for ${name}; waiting for the user's confirmation.`);
+        setTimeout(() => $("ah-cv-cancel")?.focus(), 30);
+    }
+
     function ensureHoverBar() {
         if (HV.bar) return HV.bar;
         const bar = document.createElement("div");
@@ -2530,10 +2564,10 @@
         bar.setAttribute("aria-label", "Actions for this image");
         const mk = (act, icon, tip) => `<button type="button" class="ah-hv-btn" data-hv="${act}" aria-label="${tip}" data-tip="${tip}">${icon}</button>`;
         bar.innerHTML =
-            mk("fav", HV_ICONS.heart, "Add to favourites") +
-            mk("attach", HV_ICONS.attach, "Attach to the chat as a reference") +
-            mk("similar", HV_ICONS.similar, "More like this") +
-            mk("delete", HV_ICONS.trash, "Delete this image (you can undo)") +
+            mk("fav", HV_ICONS.heart, "Favourite") +
+            mk("attach", HV_ICONS.attach, "Attach to chat") +
+            mk("publish", HV_ICONS.publish, "Publish to Civitai") +
+            mk("delete", HV_ICONS.trash, "Delete") +
             mk("more", HV_ICONS.more, "More actions");
         bar.addEventListener("click", onHoverBarClick);
         HV.bar = bar;
@@ -2544,7 +2578,7 @@
         more.setAttribute("role", "menu");
         const mi = (act, label) => `<button type="button" role="menuitem" class="ah-hv-item" data-hv="${act}">${label}</button>`;
         more.innerHTML =
-            mi("rerun", "Re-run with a new seed") + mi("animate", "Animate") + mi("background", "Set as background") +
+            mi("similar", "More like this") + mi("rerun", "Re-run with a new seed") + mi("animate", "Animate") + mi("background", "Set as background") +
             mi("copy", "Copy prompt") + mi("details", "Details") + mi("folder", "Show in folder");
         more.addEventListener("click", onHoverBarClick);
         document.body.appendChild(more);
@@ -2679,6 +2713,9 @@
             } else if (act === "similar") {
                 const seedNote = p.seed != null ? ` (keeping light & vibe near seed ${p.seed})` : "";
                 prefillChat(`2 more images like "${title}"${seedNote}: `);
+            } else if (act === "publish") {
+                hideHoverBar();
+                confirmCivitaiPublish(name);
             } else if (act === "delete") {
                 hideHoverBar();
                 deleteOutputWithUndo(name);

@@ -277,6 +277,19 @@ async def _check_hover_bar(harness: dict) -> dict:
     info = await page.evaluate("""() => { const b = document.getElementById('ah-hover-bar'); if (!b) return {on:false};
         return { on: b.classList.contains('on'), btns: Array.from(b.querySelectorAll('[data-hv]')).map(x => x.dataset.hv) }; }""")
     await shots(harness, "hover_bar")
+    # Publish -> confirmation -> Cancel (NEVER confirm: nothing is published in a test)
+    await page.evaluate("() => { window.__pubCalls = 0; const o = window.publishToCivitai; window.publishToCivitai = function () { window.__pubCalls++; }; window.__pubOrig = o; }")
+    await page.evaluate("() => document.querySelector('#ah-hover-bar [data-hv=\"publish\"]').click()")
+    await asyncio.sleep(0.6)
+    opened = await page.evaluate("() => { const d = document.getElementById('ah-civitai-confirm'); return !!(d && d.classList.contains('on') && getComputedStyle(d).display !== 'none'); }")
+    await shots(harness, "civitai_confirm")
+    await page.evaluate("() => document.getElementById('ah-cv-cancel').click()")
+    await asyncio.sleep(0.5)
+    closed = await page.evaluate("() => !document.getElementById('ah-civitai-confirm').classList.contains('on')")
+    pub_calls = await page.evaluate("() => { const n = window.__pubCalls; window.publishToCivitai = window.__pubOrig; return n; }")
+    cv = {"opened": opened, "closed": closed, "published": pub_calls}
+    await card.hover()
+    await asyncio.sleep(0.5)
     # Attach -> tray
     await page.evaluate("() => document.querySelector('#ah-hover-bar [data-hv=\"attach\"]').click()")
     await asyncio.sleep(2.0)
@@ -301,10 +314,11 @@ async def _check_hover_bar(harness: dict) -> dict:
     await asyncio.sleep(10.0)
     back = await page.evaluate("() => document.querySelectorAll('#ah-outputs-timeline .ah-out-card').length")
     exists = Path(st["img_path"]).exists()
-    ok = (info.get("on") and {"fav", "attach", "similar", "delete", "more"} <= set(info.get("btns", []))
-          and tray >= 1 and {"rerun", "animate", "background", "copy", "details", "folder"} <= set(more)
+    ok = (info.get("on") and info.get("btns") == ["fav", "attach", "publish", "delete", "more"]
+          and cv.get("opened") and cv.get("closed") and not cv.get("published")
+          and tray >= 1 and {"similar", "rerun", "animate", "background", "copy", "details", "folder"} <= set(more)
           and gone == 0 and back == 1 and exists)
-    return {"ok": bool(ok), "evidence": f"bar={info}; attach_tray_children={tray}; more_items={more}; cards_after_delete={gone}; cards_after_undo={back}; file_exists={exists}"}
+    return {"ok": bool(ok), "evidence": f"bar={info}; civitai={cv}; attach_tray_children={tray}; more_items={more}; cards_after_delete={gone}; cards_after_undo={back}; file_exists={exists}"}
 
 
 # ----------------------------------------------------------------------------------------------- 6 touch
