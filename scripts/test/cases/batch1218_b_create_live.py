@@ -206,12 +206,12 @@ async def _check_session_roundtrip(harness: dict) -> dict:
     await asyncio.sleep(3.5)  # autosave debounce
     got = (await api(harness, f"/api/sessions/{a}")).get("session", {})
     saved_hist = len(got.get("history") or [])
-    # attach one output record to A (as the generation code would)
-    if st.get("img_path"):
-        await api(harness, f"/api/sessions/{a}", "PATCH", {"outputs": [{"k": f"img:{TEST_IMG}", "name": TEST_IMG, "date": st["img_date"], "status": "done", "source": "harness"}]})
     b = await _new_session(harness)
     st["b"] = b
     await asyncio.sleep(1.2)
+    # attach one output record to A AFTER switching away to B (so B's save-before-new does not overwrite A's direct PATCH)
+    if st.get("img_path"):
+        await api(harness, f"/api/sessions/{a}", "PATCH", {"outputs": [{"k": f"img:{TEST_IMG}", "name": TEST_IMG, "date": st["img_date"], "status": "done", "source": "harness"}]})
     empty = await page.evaluate("""() => ({ hist: (window.__chatState.get().history || []).length,
         msgs: document.querySelectorAll('#assistant-messages .message').length,
         cards: document.querySelectorAll('#ah-outputs-timeline .ah-out-card').length })""")
@@ -257,6 +257,11 @@ async def _check_experiment_empty_and_review(harness: dict) -> dict:
     await page.evaluate("() => document.getElementById('ah-review-btn').click()")
     await asyncio.sleep(0.8)
     rev = await page.evaluate("() => window.__rev")
+    # Close the Quick Review modal that #ah-review-btn opened so it doesn't cover the Create page for the next checks.
+    await page.keyboard.press("Escape")
+    await asyncio.sleep(0.4)
+    await page.evaluate("() => { const qr = document.getElementById('ah-quick-review'); if (qr && !qr.hidden) { const b = qr.querySelector('.ah-qr-close, button'); if (b) b.click(); } }")
+    await asyncio.sleep(0.4)
     names = [i.get("name") for i in ((rev or {}).get("items") or [])]
     want = [TEST_IMG] if st.get("img_path") else []
     ok = ("No experiment in this session" in exp_txt) and names == want
@@ -277,6 +282,9 @@ async def _check_hover_bar(harness: dict) -> dict:
     info = await page.evaluate("""() => { const b = document.getElementById('ah-hover-bar'); if (!b) return {on:false};
         return { on: b.classList.contains('on'), btns: Array.from(b.querySelectorAll('[data-hv]')).map(x => x.dataset.hv) }; }""")
     await shots(harness, "hover_bar")
+    # Re-hover after viewport resize so HV.card is bound before clicking Publish.
+    await card.hover()
+    await asyncio.sleep(0.5)
     # Publish -> confirmation -> Cancel (NEVER confirm: nothing is published in a test)
     await page.evaluate("() => { window.__pubCalls = 0; const o = window.publishToCivitai; window.publishToCivitai = function () { window.__pubCalls++; }; window.__pubOrig = o; }")
     await page.evaluate("() => document.querySelector('#ah-hover-bar [data-hv=\"publish\"]').click()")
@@ -333,7 +341,7 @@ async def _check_touch(harness: dict) -> dict:
         if not box:
             return False
         for typ in ("touchStart", "touchEnd"):
-            await cdp.send("Input.dispatchTouchEvent", {"type": typ, "touchPoints": [] if typ == "touchEnd" else [{"x": box[0], "y": box[1]}]})
+            await cdp.send("Input.dispatchTouchEvent", {"type": typ, "touchPoints": [] if typ == "touchEnd" else [{"x": box[0], "y": box[1], "id": 0}]})
             await asyncio.sleep(0.08)
         await asyncio.sleep(0.6)
         return True
@@ -354,15 +362,15 @@ async def _check_touch(harness: dict) -> dict:
             res["bar_by_tap"] = await page.evaluate("() => { const b = document.getElementById('ah-hover-bar'); return !!(b && b.classList.contains('on')); }")
             await shots(harness, "touch_card_bar")
             await tap("#ah-session-title")
-        hdl = await page.evaluate("() => { const e = document.querySelector('#view-chat > .ah-create-hdl'); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, left: r.x }; }")
+        hdl = await page.evaluate("() => { const e = document.getElementById('ah-create-hdl-1'); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, left: r.x }; }")
         if hdl:
-            await cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": hdl["x"], "y": hdl["y"]}]})
+            await cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": hdl["x"], "y": hdl["y"], "id": 0}]})
             for dx in (-20, -45, -70):
-                await cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": hdl["x"] + dx, "y": hdl["y"]}]})
+                await cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": hdl["x"] + dx, "y": hdl["y"], "id": 0}]})
                 await asyncio.sleep(0.05)
             await cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
             await asyncio.sleep(0.6)
-            left2 = await page.evaluate("() => document.querySelector('#view-chat > .ah-create-hdl').getBoundingClientRect().x")
+            left2 = await page.evaluate("() => document.getElementById('ah-create-hdl-1').getBoundingClientRect().x")
             res["edge_drag_moved_px"] = round(left2 - hdl["left"], 1)
         else:
             res["edge_drag_moved_px"] = None
@@ -375,12 +383,18 @@ async def _check_touch(harness: dict) -> dict:
 
 # ----------------------------------------------------------------------------------------------- 7 polling
 async def _check_no_outputs_polling(harness: dict) -> dict:
-    watcher = harness["log_watcher"]
-    start = len(watcher.raw_lines)
-    await asyncio.sleep(60.0)
-    lines = [l for l in watcher.raw_lines[start:] if "requested outputs" in l.lower() or "/api/outputs " in l]
-    unknown = [l for l in lines if "unknown" in l.lower()]
-    return {"ok": len(lines) <= 2, "evidence": f"{len(lines)} /api/outputs requests in 60 idle seconds ({len(unknown)} from an unknown caller); first: {lines[:2]}"}
+    page = harness["driver"].page
+    hits = []
+    def _on_req(req):
+        u = req.url
+        if "/api/outputs" in u and "/api/outputs/thumb" not in u and "/api/outputs/details" not in u and "/api/outputs/one" not in u:
+            hits.append(u)
+    page.on("request", _on_req)
+    try:
+        await asyncio.sleep(60.0)
+    finally:
+        page.remove_listener("request", _on_req)
+    return {"ok": len(hits) <= 2, "evidence": f"{len(hits)} dashboard /api/outputs requests in 60 idle seconds; first: {hits[:3]}"}
 
 
 checks = [

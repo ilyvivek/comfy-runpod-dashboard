@@ -11304,6 +11304,7 @@ async function init() {
             log(`[Sessions] Restored a conversation: ${assistantHistory.length} AI-memory entries, ${transcriptLines.length} transcript lines, ${conversationInlineImages.length} images.`, "ok");
         },
     };
+    window.dispatchEvent(new CustomEvent("ah-chat-state-ready"));
 
     // ---- Clear Current Generations button (report 2026-11-24) ----
     // A DEDICATED clear for the side panel (the chat's own Clear no longer

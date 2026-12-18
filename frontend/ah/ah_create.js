@@ -700,8 +700,29 @@
         }
     }
 
+    function waitForChatState(timeoutMs = 10000) {
+        if (window.__chatState) return Promise.resolve(true);
+        return new Promise((resolve) => {
+            const deadline = Date.now() + timeoutMs;
+            const onReady = () => {
+                window.removeEventListener("ah-chat-state-ready", onReady);
+                clearInterval(iv);
+                resolve(true);
+            };
+            window.addEventListener("ah-chat-state-ready", onReady);
+            const iv = setInterval(() => {
+                if (window.__chatState || Date.now() >= deadline) {
+                    window.removeEventListener("ah-chat-state-ready", onReady);
+                    clearInterval(iv);
+                    resolve(!!window.__chatState);
+                }
+            }, 50);
+        });
+    }
+
     async function restoreActiveSession() {
         if (!S.activeId) { S.restored = true; return; }
+        await waitForChatState();
         try {
             const got = await apiJson(`/api/sessions/${encodeURIComponent(S.activeId)}`);
             applySessionLocal(got.session || {});

@@ -1644,15 +1644,15 @@
             '<button type="button" class="ah-cmp-mode" data-cmode="swipe" data-tip="Drag the divider to reveal one image over the other">Swipe</button>' +
             '<button type="button" class="ah-cmp-mode" data-cmode="flicker" data-tip="Flip between the two images in the same spot · Space">Flicker</button>' +
             "</div>" +
-            '<span class="ah-cmp-hint" id="ah-cmp-hint">Scroll to zoom · drag to move · double-click to reset (both images move together)</span>' +
+            '<span class="ah-cmp-hint" id="ah-gcmp-hint">Scroll to zoom · drag to move · double-click to reset (both images move together)</span>' +
             '<button type="button" class="ah-v-btn" id="ah-cmp-reset" data-tip="Reset zoom and position">Reset</button>' +
             "</div>" +
-            '<div class="ah-cmp-stage" id="ah-cmp-stage"></div>';
+            '<div class="ah-cmp-stage" id="ah-gcmp-stage"></div>';
         document.body.appendChild(c);
         $("ah-cmp-close").addEventListener("click", closeCompare);
         $("ah-cmp-reset").addEventListener("click", () => { CMP.zoom = 1; CMP.px = 0; CMP.py = 0; applyCompareTransform(); });
         c.querySelectorAll("[data-cmode]").forEach((b) => b.addEventListener("click", () => { CMP.mode = b.dataset.cmode; renderCompare(); }));
-        const stage = $("ah-cmp-stage");
+        const stage = $("ah-gcmp-stage");
         let drag = null;
         stage.addEventListener("wheel", (e) => {
             e.preventDefault();
@@ -1703,7 +1703,7 @@
         document.querySelectorAll("#ah-cmp .ah-cmp-img").forEach((i) => { i.style.transform = t; });
     }
     function renderCompare() {
-        const stage = $("ah-cmp-stage");
+        const stage = $("ah-gcmp-stage");
         if (!stage) return;
         document.querySelectorAll("#ah-cmp [data-cmode]").forEach((b) => b.classList.toggle("on", b.dataset.cmode === CMP.mode));
         const [A, B] = CMP.sides;

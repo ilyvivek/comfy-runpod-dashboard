@@ -51,7 +51,7 @@ def _req(base: str, path: str, method: str, payload: dict | None = None) -> dict
 
 JS_HELPERS = """
 window.__t = {
-  rgb(c){ const m = String(c).match(/rgba?\\(([^)]+)\\)/); if(!m) return null; const p = m[1].split(',').map(x=>parseFloat(x)); return {r:p[0],g:p[1],b:p[2],a:p.length>3?p[3]:1}; },
+  rgb(c){ c = String(c || '').trim(); if (c.startsWith('#') && (c.length === 7 || c.length === 4)) { const h = c.length === 4 ? c[1]+c[1]+c[2]+c[2]+c[3]+c[3] : c.slice(1); return {r:parseInt(h.slice(0,2),16), g:parseInt(h.slice(2,4),16), b:parseInt(h.slice(4,6),16), a:1}; } const m = c.match(/rgba?\\(([^)]+)\\)/); if(!m) return null; const p = m[1].split(',').map(x=>parseFloat(x)); return {r:p[0],g:p[1],b:p[2],a:p.length>3?p[3]:1}; },
   hue(c){ const x = this.rgb(c); if(!x) return -1; const r=x.r/255,g=x.g/255,b=x.b/255,mx=Math.max(r,g,b),mn=Math.min(r,g,b); if(mx===mn) return -1; const d=mx-mn; let h; if(mx===r) h=((g-b)/d)%6; else if(mx===g) h=(b-r)/d+2; else h=(r-g)/d+4; return ((h*60)+360)%360; },
   hdiff(a,b){ const d=Math.abs(a-b)%360; return Math.min(d,360-d); },
   near(a,b,t){ const x=this.rgb(a), y=this.rgb(b); return !!x&&!!y&&Math.abs(x.r-y.r)<=t&&Math.abs(x.g-y.g)<=t&&Math.abs(x.b-y.b)<=t; },
@@ -465,7 +465,7 @@ async def _check_page_switch_blur(harness: dict) -> dict:
             window.AH.openPage(p);
             await new Promise(r => setTimeout(r, 50));
             const T = window.__t; const v = document.querySelector('.views .view.active');
-            const glass = v && Array.from(v.querySelectorAll('.glass, .card, .ah-g-card, .assistant-panel')).find(e => e.getBoundingClientRect().width > 100);
+            const glass = v && Array.from(v.querySelectorAll('#ah-gallery-shell, .glass, .card, .ah-g-card, .assistant-panel')).find(e => e.getBoundingClientRect().width > 100);
             let opAnc = 1; for (let e = glass; e && e !== document.body; e = e.parentElement) opAnc = Math.min(opAnc, parseFloat(getComputedStyle(e).opacity));
             return { view: v ? v.dataset.view : '', blur: glass ? T.blurOf(glass) : null, minOpacity: opAnc };
         }""", p)

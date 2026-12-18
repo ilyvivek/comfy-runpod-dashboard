@@ -52,7 +52,16 @@ def _png(path: Path) -> None:
 
 async def setup(harness: dict) -> None:
     await aflow.standard_setup(harness, LABEL)
+    base = app_base(harness)
+    # Remove any leftover test collection from an earlier interrupted run.
+    try:
+        for c in (await asyncio.to_thread(_req, base, "/api/ah/collections")).get("collections", []):
+            if c.get("name") == COL_NAME:
+                await asyncio.to_thread(_req, base, f"/api/ah/collections/{c['id']}", "DELETE")
+    except Exception:
+        pass
     page = harness["driver"].page
+    page.set_default_timeout(12000)
     await page.set_viewport_size({"width": 1920, "height": 1080})
     await page.evaluate("() => { if (window.AH && !window.AH.isOn()) window.AH.setLook(true, 'harness'); }")
     await page.click("#ah-nav-gallery")
@@ -91,24 +100,26 @@ async def _shots(harness: dict, tag: str) -> None:
 
 
 async def _goto_gallery(page) -> None:
+    await page.evaluate("() => { const v = document.getElementById('ah-viewer'); if (v && !v.hidden) { const b = document.getElementById('ah-v-back'); if (b) b.click(); } }")
+    await asyncio.sleep(0.3)
     await page.click("#ah-nav-gallery")
     await asyncio.sleep(1.0)
-    await page.evaluate("() => { const t = document.querySelector('#ah-gal-tabs [data-ah-tab=\"all\"]'); if (t) t.click(); }")
+    await page.evaluate("() => { const sb = document.getElementById('ah-gal-select-btn'); if (sb && sb.classList.contains('on')) sb.click(); const t = document.querySelector('#ah-gal-tabs [data-ah-tab=\"all\"]'); if (t) t.click(); }")
     await asyncio.sleep(0.6)
 
 
 async def _check_tripod_not_experiment(harness: dict) -> dict:
     page = harness["driver"].page
     await _goto_gallery(page)
-    on_all = await page.evaluate("(k) => !!document.querySelector(`.ah-tile[data-k=\"${k}\"]`)", TRIPOD)
+    on_all = await page.evaluate("(k) => !!document.querySelector(`#ah-gallery-shell .ah-tile[data-k=\"${k}\"]`)", TRIPOD)
     tabs = await page.evaluate("() => Array.from(document.querySelectorAll('#ah-gal-tabs .ah-gal-tab')).map(b => [b.dataset.ahTab, b.textContent.trim()])")
     exp_id = next((t[0] for t in tabs if "xperiment" in t[1]), None)
     if not exp_id:
         return {"ok": False, "evidence": f"no Experiments tab found; tabs={tabs}"}
     await page.evaluate("(id) => document.querySelector(`#ah-gal-tabs [data-ah-tab=\"${id}\"]`).click()", exp_id)
     await asyncio.sleep(0.8)
-    in_exp = await page.evaluate("(k) => !!document.querySelector(`.ah-tile[data-k=\"${k}\"]`)", TRIPOD)
-    n_exp = await page.evaluate("() => document.querySelectorAll('.ah-tile').length")
+    in_exp = await page.evaluate("(k) => !!document.querySelector(`#ah-gallery-shell .ah-tile[data-k=\"${k}\"]`)", TRIPOD)
+    n_exp = await page.evaluate("() => document.querySelectorAll('#ah-gallery-shell .ah-tile').length")
     await _shots(harness, "experiments_tab")
     return {"ok": not in_exp, "evidence": f"Tripod Sunday ({TRIPOD}) on All tab={on_all}; under Experiments tab={in_exp}; {n_exp} tiles under Experiments; tabs={[t[1] for t in tabs]}"}
 
@@ -116,11 +127,11 @@ async def _check_tripod_not_experiment(harness: dict) -> dict:
 async def _check_hover_bar(harness: dict) -> dict:
     page = harness["driver"].page
     await _goto_gallery(page)
-    tile = page.locator(".ah-tile").first
+    tile = page.locator("#ah-gallery-shell .ah-tile").first
     await tile.hover()
     await asyncio.sleep(0.5)
     info = await page.evaluate("""() => {
-        const t = document.querySelector('.ah-tile:hover') || document.querySelector('.ah-tile');
+        const t = document.querySelector('#ah-gallery-shell .ah-tile:hover') || document.querySelector('#ah-gallery-shell .ah-tile');
         const bar = t && t.querySelector('.ah-tile-hover');
         if (!bar) return null;
         const q = s => !!bar.querySelector(s);
@@ -131,7 +142,7 @@ async def _check_hover_bar(harness: dict) -> dict:
     await harness["driver"].screenshot(f"{LABEL}_1920_hover_bar")
     if not info:
         return {"ok": False, "evidence": "no hover bar appeared inside the hovered tile"}
-    await page.evaluate("() => { const b = document.querySelector('.ah-tile:hover [data-act=more]'); if (b) b.click(); }")
+    await page.evaluate("() => { const b = document.querySelector('#ah-gallery-shell .ah-tile:hover [data-act=more]'); if (b) b.click(); }")
     await asyncio.sleep(0.4)
     menu = await page.evaluate("() => { const p = document.getElementById('ah-pop'); return p ? Array.from(p.querySelectorAll('.ah-pop-row-btn')).map(b => b.textContent.trim()) : null; }")
     await page.keyboard.press("Escape")
@@ -143,11 +154,11 @@ async def _check_hover_bar(harness: dict) -> dict:
 async def _check_selection_bar(harness: dict) -> dict:
     page = harness["driver"].page
     await _goto_gallery(page)
-    n = await page.evaluate("() => document.querySelectorAll('.ah-tile').length")
+    n = await page.evaluate("() => document.querySelectorAll('#ah-gallery-shell .ah-tile').length")
     if n < 3:
         return {"ok": False, "evidence": f"only {n} tiles in the gallery, need 3"}
     for i in range(3):
-        t = page.locator(".ah-tile").nth(i)
+        t = page.locator("#ah-gallery-shell .ah-tile").nth(i)
         await t.hover()
         await t.locator(".ah-tile-chk").click()
         await asyncio.sleep(0.15)
@@ -164,8 +175,8 @@ async def _check_selection_bar(harness: dict) -> dict:
     missing = [a for a in EXPECTED_ACTIONS if a not in info["labels"]]
     hide = [x for x in info["labels"] if "hide" in x.lower()]
     # exactly two selected -> Compare works
-    await page.locator(".ah-tile").nth(2).hover()
-    await page.locator(".ah-tile").nth(2).locator(".ah-tile-chk").click()
+    await page.locator("#ah-gallery-shell .ah-tile").nth(2).hover()
+    await page.locator("#ah-gallery-shell .ah-tile").nth(2).locator(".ah-tile-chk").click()
     await asyncio.sleep(0.3)
     two = await page.evaluate("() => { const c = document.querySelector('#ah-sel-bar [data-sel=compare]'); return { disabled: c.disabled, count: document.getElementById('ah-sel-count').textContent }; }")
     await page.click("#ah-sel-bar [data-sel=compare]")
@@ -181,7 +192,7 @@ async def _check_selection_bar(harness: dict) -> dict:
     await harness["driver"].screenshot(f"{LABEL}_1920_delete_confirm")
     await page.evaluate("() => { const c = document.getElementById('ah-confirm'); if (c) { const b = Array.from(c.querySelectorAll('button')).find(x => /cancel/i.test(x.textContent)); if (b) b.click(); } }")
     await asyncio.sleep(0.4)
-    still = await page.evaluate("() => document.querySelectorAll('.ah-tile').length")
+    still = await page.evaluate("() => document.querySelectorAll('#ah-gallery-shell .ah-tile').length")
     await page.evaluate("() => { const x = document.getElementById('ah-sel-x'); if (x) x.click(); }")
     ok = info["vis"] and not missing and not hide and info["compareDisabled"] is True and not info["insideShell"] \
         and two["disabled"] is False and cmp_open and bool(conf) and still == n
@@ -205,7 +216,7 @@ async def _check_collections(harness: dict) -> dict:
     _made["collections"].append(mine["id"])
     tab = await page.evaluate("(n) => Array.from(document.querySelectorAll('#ah-gal-tabs .ah-gal-tab.col')).some(b => b.textContent.includes(n))", COL_NAME)
     for i in range(2):
-        t = page.locator(".ah-tile").nth(i)
+        t = page.locator("#ah-gallery-shell .ah-tile").nth(i)
         await t.hover()
         await t.locator(".ah-tile-chk").click()
         await asyncio.sleep(0.15)
@@ -215,9 +226,9 @@ async def _check_collections(harness: dict) -> dict:
     await asyncio.sleep(0.8)
     added = next(c for c in (await asyncio.to_thread(_req, base, "/api/ah/collections"))["collections"] if c["id"] == mine["id"])
     await page.keyboard.press("Escape")
-    await page.evaluate("(id) => document.querySelector(`#ah-gal-tabs [data-ah-tab=\"${id}\"]`).click()", mine["id"])
+    await page.evaluate("(id) => document.querySelector(`#ah-gal-tabs [data-ah-tab=\"col:${id}\"]`).click()", mine["id"])
     await asyncio.sleep(0.8)
-    shown = await page.evaluate("() => document.querySelectorAll('.ah-tile').length")
+    shown = await page.evaluate("() => document.querySelectorAll('#ah-gallery-shell .ah-tile').length")
     await _shots(harness, "collection_tab")
     # remove them again through the same popup
     await page.evaluate("() => { const s = document.getElementById('ah-gal-select-all'); if (s) s.click(); }")
@@ -243,7 +254,7 @@ async def _check_collections(harness: dict) -> dict:
 
 async def _open_first_viewer(page) -> None:
     await _goto_gallery(page)
-    await page.locator(".ah-tile").first.click()
+    await page.locator("#ah-gallery-shell .ah-tile").first.click()
     await asyncio.sleep(1.0)
 
 
@@ -263,6 +274,8 @@ async def _check_viewer_details_more(harness: dict) -> dict:
     await asyncio.sleep(0.9)
     det = await page.evaluate("() => { const d = document.getElementById('ah-v-details'); return { shown: !!d && !d.hidden && d.offsetWidth > 200, rows: document.querySelectorAll('#ah-v-details .ah-v-drow').length, copy: !!document.getElementById('ah-v-dcopy') }; }")
     await _shots(harness, "viewer_details")
+    await page.mouse.move(960, 1020)
+    await asyncio.sleep(0.6)
     await page.click("#ah-v-details-btn")
     await asyncio.sleep(0.3)
     await page.mouse.move(960, 1000)
@@ -410,7 +423,7 @@ async def _check_touch(harness: dict) -> dict:
     await asyncio.sleep(0.9)
     closed = await page.evaluate("() => { const v = document.getElementById('ah-viewer'); return !v || v.hidden; }")
     await _goto_gallery(page)
-    box = await page.locator(".ah-tile").nth(1).bounding_box()
+    box = await page.locator("#ah-gallery-shell .ah-tile").nth(1).bounding_box()
     await touch("touchStart", [(box["x"] + box["width"] / 2, box["y"] + box["height"] / 3)])
     await asyncio.sleep(0.8)
     await touch("touchEnd", [])

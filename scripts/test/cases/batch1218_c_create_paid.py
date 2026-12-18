@@ -184,6 +184,6 @@ checks = [
     {"name": "image saved; boot, mid-render and done screenshots", "fn": _check_image},
     {"name": "GPU %, temperature, VRAM, step X of Y, s/step filled from real data", "fn": _check_real_numbers},
     {"name": "Pod card says Done / Stopped and never falls back to the checklist", "fn": _check_done_state},
-    {"name": "Outputs belong only to this session", "fn": _check_outputs_belong_to_session},
     {"name": "agent run completed cleanly", "fn": _check_run_done},
+    {"name": "Outputs belong only to this session", "fn": _check_outputs_belong_to_session},
 ]
