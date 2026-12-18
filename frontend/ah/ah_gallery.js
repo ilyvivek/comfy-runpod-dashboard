@@ -2207,7 +2207,7 @@
         const src = srcImg && (srcImg.currentSrc || srcImg.src);
         if (!src) return;
         media.style.visibility = "hidden";
-        try { v.animate([{ backgroundColor: "rgba(5,1,10,0)" }, { backgroundColor: "rgba(5,1,10,1)" }], { duration: 240, easing: "cubic-bezier(0.25, 1, 0.5, 1)", fill: "backwards" }); } catch { /* ignore */ }
+        try { v.animate([{ backgroundColor: "transparent" }, { backgroundColor: "var(--ah-base)" }], { duration: 240, easing: "cubic-bezier(0.25, 1, 0.5, 1)", fill: "backwards" }); } catch { /* ignore */ }
         flipGhost(src, srcRect, aspect, false, () => { media.style.visibility = ""; });
         setTimeout(() => { media.style.visibility = ""; }, 600); // safety: never leave the picture hidden
     }
@@ -2219,7 +2219,7 @@
         v.classList.remove("show-l", "show-r", "show-b");
         let ended = false;
         const end = () => { if (ended) return; ended = true; media.style.visibility = ""; finish(); };
-        try { v.animate([{ backgroundColor: "rgba(5,1,10,1)" }, { backgroundColor: "rgba(5,1,10,0)" }], { duration: 200, easing: "cubic-bezier(0.25, 1, 0.5, 1)", fill: "both" }); } catch { /* ignore */ }
+        try { v.animate([{ backgroundColor: "var(--ah-base)" }, { backgroundColor: "transparent" }], { duration: 200, easing: "cubic-bezier(0.25, 1, 0.5, 1)", fill: "both" }); } catch { /* ignore */ }
         media.style.visibility = "hidden";
         if (rect) {
             flipGhost(media.currentSrc || media.src, rect, aspect, true, end);
@@ -3026,7 +3026,7 @@
             '<div class="ah-qr-top">' +
             '<span class="ah-qr-title" id="ah-qr-title">Quick review</span>' +
             '<span class="ah-qr-stats" id="ah-qr-stats">0 of 0</span>' +
-            '<button type="button" class="ah-v-btn" id="ah-qr-done" style="border:1px solid rgba(255,214,200,.25)">Done <span class="ah-v-kbd">Esc</span></button>' +
+            '<button type="button" class="ah-v-btn" id="ah-qr-done" style="border:1px solid var(--border-bright)">Done <span class="ah-v-kbd">Esc</span></button>' +
             "</div>" +
             '<div class="ah-qr-stage">' +
             '<img class="ah-qr-media" id="ah-qr-img" alt="Image under review">' +

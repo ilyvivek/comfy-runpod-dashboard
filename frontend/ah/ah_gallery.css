@@ -38,10 +38,10 @@ html.ah #ah-gallery-shell {
     flex-direction: column;
     border-radius: 28px;
     background: var(--glass);
-    -webkit-backdrop-filter: blur(26px) saturate(1.5);
-    backdrop-filter: blur(26px) saturate(1.5);
+    -webkit-backdrop-filter: blur(var(--blur, 24px)) saturate(1.5);
+    backdrop-filter: blur(var(--blur, 24px)) saturate(1.5);
     border: 1px solid var(--line);
-    box-shadow: 0 18px 50px var(--ah-shadow), inset 0 1px 0 rgba(255, 235, 225, .08);
+    box-shadow: 0 18px 50px var(--ah-shadow), inset 0 1px 0 var(--ah-hl);
     overflow: hidden;
     animation: ahGRise .55s var(--ease) both;
 }
@@ -362,7 +362,7 @@ html.ah .ah-tile-media {
 }
 
 html.ah.ah-hide-img .ah-tile-media {
-    filter: blur(18px) saturate(.4) brightness(.8);
+    filter: blur(var(--blur, 24px)) saturate(.4) brightness(.8);
     transition: filter .3s var(--ease);
 }
 
@@ -371,7 +371,7 @@ html.ah .ah-tile-fav {
     top: 10px;
     left: 10px;
     z-index: 2;
-    color: #ff8fab;
+    color: var(--danger);
     pointer-events: none;
     filter: drop-shadow(0 2px 6px rgba(0, 0, 0, .55));
     display: inline-flex;
@@ -392,11 +392,11 @@ html.ah .ah-tile-badge {
     z-index: 2;
     padding: 3px 8px;
     border-radius: 999px;
-    background: rgba(20, 4, 12, .66);
-    color: #fbefea;
+    background: var(--glass2);
+    color: var(--text);
     font: 500 11.5px/1.2 Jost, system-ui, sans-serif;
     pointer-events: none;
-    backdrop-filter: blur(10px);
+    backdrop-filter: blur(var(--blur, 24px));
 }
 
 html.ah .ah-tile-chk {
@@ -408,13 +408,13 @@ html.ah .ah-tile-chk {
     height: 26px;
     border-radius: 50%;
     border: 1.5px solid rgba(255, 255, 255, .7);
-    background: rgba(20, 4, 12, .52);
+    background: var(--glass2);
     color: var(--accentText);
     display: none;
     align-items: center;
     justify-content: center;
     font: 700 13px/1 Jost, sans-serif;
-    backdrop-filter: blur(8px);
+    backdrop-filter: blur(var(--blur, 24px));
 }
 
 html.ah #ah-gallery-shell.selecting .ah-tile-chk {
@@ -446,10 +446,10 @@ html.ah #ah-viewer {
     z-index: 1500;
     display: flex;
     flex-direction: column;
-    background: rgba(12, 3, 8, .74);
-    -webkit-backdrop-filter: blur(42px) saturate(1.4);
-    backdrop-filter: blur(42px) saturate(1.4);
-    color: #fbefea;
+    background: color-mix(in srgb, var(--ah-base) 74%, transparent);
+    -webkit-backdrop-filter: blur(var(--blur, 24px)) saturate(1.4);
+    backdrop-filter: blur(var(--blur, 24px)) saturate(1.4);
+    color: var(--text);
     animation: ahGRise .4s var(--ease) both;
 }
 
@@ -473,13 +473,13 @@ html.ah .ah-v-btn {
     border-radius: 999px;
     cursor: pointer;
     font: 500 14px/1.1 Jost, system-ui, sans-serif;
-    color: #fbefea;
+    color: var(--text);
     white-space: nowrap;
     transition: background .2s var(--ease), transform .16s var(--ease), color .2s var(--ease);
 }
 
 html.ah .ah-v-btn:hover:not(:disabled) {
-    background: rgba(255, 220, 210, .11);
+    background: var(--hover);
 }
 
 html.ah .ah-v-btn:active:not(:disabled) {
@@ -513,15 +513,15 @@ html.ah .ah-v-title {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: #fbefea;
+    color: var(--text);
 }
 
 html.ah .ah-v-chip {
     font: 500 12.5px/1 Jost, system-ui, sans-serif;
     padding: 6px 11px;
     border-radius: 999px;
-    background: rgba(255, 228, 218, .1);
-    color: rgba(251, 239, 234, .88);
+    background: var(--field);
+    color: var(--dim);
     white-space: nowrap;
 }
 
@@ -560,7 +560,7 @@ html.ah .ah-v-media.dragging {
 }
 
 html.ah.ah-hide-img .ah-v-media {
-    filter: blur(22px) saturate(.4) brightness(.8);
+    filter: blur(var(--blur, 24px)) saturate(.4) brightness(.8);
 }
 
 /* ---------- VIEWER FLOATING DOCK + MORE MENU ---------- */
@@ -578,25 +578,25 @@ html.ah .ah-v-dock {
     gap: 2px;
     padding: 6px;
     border-radius: 999px;
-    background: rgba(40, 10, 24, .55);
-    -webkit-backdrop-filter: blur(26px) saturate(1.5);
-    backdrop-filter: blur(26px) saturate(1.5);
-    border: 1px solid rgba(255, 214, 200, .16);
-    box-shadow: 0 18px 50px rgba(0, 0, 0, .42), inset 0 1px 0 rgba(255, 235, 225, .08);
+    background: var(--glass2);
+    -webkit-backdrop-filter: blur(var(--blur, 24px)) saturate(1.5);
+    backdrop-filter: blur(var(--blur, 24px)) saturate(1.5);
+    border: 1px solid var(--line);
+    box-shadow: 0 18px 50px rgba(0, 0, 0, .42), inset 0 1px 0 var(--ah-hl);
     flex-wrap: wrap;
     justify-content: center;
 }
 
 html.ah .ah-v-btn.fav-on {
-    color: #ff8fab;
+    color: var(--danger);
 }
 
 html.ah .ah-v-btn.fav-on svg {
-    fill: #ff8fab;
+    fill: var(--danger);
 }
 
 html.ah .ah-v-btn.del {
-    color: #ff8a9a;
+    color: var(--danger);
 }
 
 html.ah #ah-v-more-menu {
@@ -610,10 +610,10 @@ html.ah #ah-v-more-menu {
     overflow-y: auto;
     border-radius: 22px;
     padding: 8px;
-    background: rgba(30, 8, 18, .88);
-    -webkit-backdrop-filter: blur(42px) saturate(1.4);
-    backdrop-filter: blur(42px) saturate(1.4);
-    border: 1px solid rgba(255, 214, 200, .18);
+    background: color-mix(in srgb, var(--ah-base) 88%, transparent);
+    -webkit-backdrop-filter: blur(var(--blur, 24px)) saturate(1.4);
+    backdrop-filter: blur(var(--blur, 24px)) saturate(1.4);
+    border: 1px solid var(--line);
     box-shadow: 0 24px 70px rgba(0, 0, 0, .55);
     z-index: 20;
     animation: ahGRise .32s var(--ease) both;
@@ -631,7 +631,7 @@ html.ah .ah-v-more-head {
     text-transform: uppercase;
     opacity: .6;
     padding: 10px 12px 4px;
-    color: #fbefea;
+    color: var(--text);
 }
 
 html.ah .ah-v-more-row {
@@ -653,8 +653,8 @@ html.ah .ah-v-kbd {
     font: 500 11px/1 Jost, sans-serif;
     padding: 4px 7px;
     border-radius: 999px;
-    border: 1px solid rgba(255, 214, 200, .24);
-    color: rgba(251, 239, 234, .72);
+    border: 1px solid var(--border-bright);
+    color: var(--dim);
     white-space: nowrap;
 }
 
@@ -670,12 +670,12 @@ html.ah #ah-v-subpanel {
     overflow-y: auto;
     border-radius: 24px;
     padding: 18px 20px;
-    background: rgba(28, 7, 16, .9);
-    -webkit-backdrop-filter: blur(42px) saturate(1.4);
-    backdrop-filter: blur(42px) saturate(1.4);
-    border: 1px solid rgba(255, 214, 200, .2);
+    background: color-mix(in srgb, var(--ah-base) 90%, transparent);
+    -webkit-backdrop-filter: blur(var(--blur, 24px)) saturate(1.4);
+    backdrop-filter: blur(var(--blur, 24px)) saturate(1.4);
+    border: 1px solid var(--line);
     box-shadow: 0 28px 80px rgba(0, 0, 0, .6);
-    color: #fbefea;
+    color: var(--text);
     z-index: 25;
     animation: ahGPop .3s var(--ease) both;
 }
@@ -708,20 +708,20 @@ html.ah .ah-v-star {
     flex: 1;
     min-height: 44px;
     border-radius: 14px;
-    border: 1px solid rgba(255, 214, 200, .2);
-    background: rgba(255, 228, 218, .08);
+    border: 1px solid var(--line);
+    background: var(--field);
     display: flex;
     align-items: center;
     justify-content: center;
     gap: 4px;
     cursor: pointer;
     font: 500 14px Jost, sans-serif;
-    color: #fbefea;
+    color: var(--text);
     transition: background .16s var(--ease), border-color .16s var(--ease);
 }
 
 html.ah .ah-v-star:hover {
-    background: rgba(255, 228, 218, .16);
+    background: var(--hover);
 }
 
 html.ah .ah-v-star.on {
@@ -734,9 +734,9 @@ html.ah .ah-v-textarea {
     width: 100%;
     box-sizing: border-box;
     border-radius: 14px;
-    border: 1px solid rgba(255, 214, 200, .18);
-    background: rgba(255, 228, 218, .08);
-    color: #fbefea;
+    border: 1px solid var(--line);
+    background: var(--field);
+    color: var(--text);
     padding: 10px 12px;
     font: 400 14px/1.45 Jost, sans-serif;
     resize: vertical;
@@ -761,7 +761,7 @@ html.ah .ah-v-check {
     align-items: center;
     gap: 8px;
     font-size: 13px;
-    color: rgba(251, 239, 234, .82);
+    color: var(--dim);
     margin-top: 10px;
     cursor: pointer;
 }
@@ -780,8 +780,8 @@ html.ah .ah-v-vision-log {
 html.ah .ah-v-vision-msg {
     padding: 10px 12px;
     border-radius: 14px;
-    background: rgba(255, 228, 218, .08);
-    border: 1px solid rgba(255, 214, 200, .14);
+    background: var(--field);
+    border: 1px solid var(--line);
 }
 
 html.ah .ah-v-vision-msg.user {
@@ -795,10 +795,10 @@ html.ah #ah-v-compare {
     inset: 64px 20px 92px;
     z-index: 24;
     border-radius: 24px;
-    background: rgba(18, 4, 11, .9);
-    -webkit-backdrop-filter: blur(36px);
-    backdrop-filter: blur(36px);
-    border: 1px solid rgba(255, 214, 200, .2);
+    background: color-mix(in srgb, var(--ah-base) 90%, transparent);
+    -webkit-backdrop-filter: blur(var(--blur, 24px));
+    backdrop-filter: blur(var(--blur, 24px));
+    border: 1px solid var(--line);
     display: flex;
     flex-direction: column;
     padding: 16px 18px;
@@ -829,7 +829,7 @@ html.ah .ah-v-cmp-slot img {
 }
 
 html.ah.ah-hide-img .ah-v-cmp-slot img {
-    filter: blur(18px) saturate(.4) brightness(.8);
+    filter: blur(var(--blur, 24px)) saturate(.4) brightness(.8);
 }
 
 /* ---------- 8-SECOND UNDO TOAST ---------- */
@@ -844,12 +844,12 @@ html.ah #ah-undo-toast {
     gap: 12px;
     padding: 8px 10px 8px 18px;
     border-radius: 999px;
-    background: rgba(28, 7, 16, .92);
-    -webkit-backdrop-filter: blur(26px);
-    backdrop-filter: blur(26px);
-    border: 1px solid rgba(255, 214, 200, .24);
+    background: color-mix(in srgb, var(--ah-base) 92%, transparent);
+    -webkit-backdrop-filter: blur(var(--blur, 24px));
+    backdrop-filter: blur(var(--blur, 24px));
+    border: 1px solid var(--border-bright);
     box-shadow: 0 18px 50px rgba(0, 0, 0, .5);
-    color: #fbefea;
+    color: var(--text);
     font: 500 13.5px/1.2 Jost, system-ui, sans-serif;
     animation: ahGPop .28s var(--ease) both;
 }
@@ -875,10 +875,10 @@ html.ah #ah-quick-review {
     align-items: center;
     gap: 16px;
     padding: 22px;
-    background: rgba(10, 2, 6, .82);
-    -webkit-backdrop-filter: blur(30px);
-    backdrop-filter: blur(30px);
-    color: #fbefea;
+    background: color-mix(in srgb, var(--ah-base) 82%, transparent);
+    -webkit-backdrop-filter: blur(var(--blur, 24px));
+    backdrop-filter: blur(var(--blur, 24px));
+    color: var(--text);
     animation: ahGRise .45s var(--ease) both;
 }
 
@@ -927,7 +927,7 @@ html.ah .ah-qr-media {
 }
 
 html.ah.ah-hide-img .ah-qr-media {
-    filter: blur(22px) saturate(.4) brightness(.8);
+    filter: blur(var(--blur, 24px)) saturate(.4) brightness(.8);
 }
 
 html.ah .ah-qr-actions {
@@ -963,23 +963,23 @@ html.ah .ah-qr-pill:focus-visible {
 }
 
 html.ah .ah-qr-pill.del {
-    background: rgba(196, 58, 78, .25);
-    color: #ffd2da;
-    border: 1px solid rgba(255, 138, 154, .4);
+    background: color-mix(in srgb, var(--danger) 25%, transparent);
+    color: var(--danger);
+    border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
 }
 
 html.ah .ah-qr-pill.del:hover {
-    background: rgba(196, 58, 78, .38);
+    background: color-mix(in srgb, var(--danger) 38%, transparent);
 }
 
 html.ah .ah-qr-pill.keep {
-    color: #fbefea;
-    border: 1px solid rgba(255, 214, 200, .3);
-    background: rgba(255, 228, 218, .06);
+    color: var(--text);
+    border: 1px solid var(--border-bright);
+    background: var(--field);
 }
 
 html.ah .ah-qr-pill.keep:hover {
-    background: rgba(255, 228, 218, .14);
+    background: var(--hover);
 }
 
 html.ah .ah-qr-pill.fav {
@@ -1006,9 +1006,9 @@ html.ah #ah-batch-pub-modal {
     align-items: center;
     justify-content: center;
     padding: 20px;
-    background: rgba(10, 0, 6, .55);
-    -webkit-backdrop-filter: blur(12px);
-    backdrop-filter: blur(12px);
+    background: var(--ah-scrim);
+    -webkit-backdrop-filter: blur(var(--blur, 24px));
+    backdrop-filter: blur(var(--blur, 24px));
 }
 
 html.ah .ah-bp-dialog {
@@ -1021,8 +1021,8 @@ html.ah .ah-bp-dialog {
     padding: 24px 26px;
     border-radius: 28px;
     background: var(--glass2);
-    -webkit-backdrop-filter: blur(42px) saturate(1.4);
-    backdrop-filter: blur(42px) saturate(1.4);
+    -webkit-backdrop-filter: blur(var(--blur, 24px)) saturate(1.4);
+    backdrop-filter: blur(var(--blur, 24px)) saturate(1.4);
     border: 1px solid var(--line);
     box-shadow: 0 30px 90px rgba(0, 0, 0, .55);
     color: var(--text);
@@ -1063,7 +1063,7 @@ html.ah .ah-bp-thumb img {
 }
 
 html.ah.ah-hide-img .ah-bp-thumb img {
-    filter: blur(14px) saturate(.4) brightness(.8);
+    filter: blur(var(--blur, 24px)) saturate(.4) brightness(.8);
 }
 
 html.ah .ah-bp-progress {
@@ -1099,7 +1099,7 @@ html.ah .ah-bp-row-status {
 }
 
 html.ah .ah-bp-row-status.ok {
-    color: #5ee0a0;
+    color: var(--ah-ok);
 }
 
 html.ah .ah-bp-row-status.err {
@@ -1145,7 +1145,7 @@ html.ah .ah-gal-tab.add { min-width: 36px; padding: 0 10px; font-size: 18px; col
 html.ah .ah-gal-colctl { display: flex; align-items: center; gap: 8px; padding: 8px 24px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
 html.ah .ah-gal-colctl[hidden] { display: none !important; }
 html.ah .ah-gal-colctl-name { margin-right: auto; font-size: 13.5px; color: var(--text); font-weight: 500; }
-html.ah .ah-gal-btn.danger { color: var(--danger); border-color: rgba(255, 138, 154, .35); }
+html.ah .ah-gal-btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, transparent); }
 html.ah .ah-gal-btn.danger-fill { background: var(--danger); color: #fff; border-color: transparent; }
 html.ah #ah-gallery-shell { position: relative; }
 
@@ -1234,13 +1234,13 @@ html.ah .ah-pop-stars .ah-v-star { min-height: 38px; padding: 0 8px; color: var(
 html.ah .ah-pop-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px; }
 html.ah .ah-pop-chip { all: unset; box-sizing: border-box; cursor: pointer; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--field); font: 500 12px Jost, sans-serif; color: var(--text); }
 html.ah .ah-pop-chip:hover { border-color: var(--danger); color: var(--danger); }
-#ah-confirm { position: fixed; inset: 0; z-index: 2700; display: flex; align-items: center; justify-content: center; background: rgba(8, 2, 5, .5); }
+#ah-confirm { position: fixed; inset: 0; z-index: 2700; display: flex; align-items: center; justify-content: center; background: var(--glass2); }
 html.ah .ah-confirm-body { font-size: 13.5px; color: var(--dim); line-height: 1.5; }
 html.ah #ah-confirm .ah-bp-dialog { background: var(--glass2); color: var(--text); -webkit-backdrop-filter: blur(var(--blur, 24px)); backdrop-filter: blur(var(--blur, 24px)); border: 1px solid rgba(var(--accent-rgb), .3); }
 
 /* ---------- compare (shared with the Experiments page) ---------- */
 #ah-cmp[hidden] { display: none !important; }
-html.ah #ah-cmp { position: fixed; inset: 0; z-index: 1800; display: flex; flex-direction: column; background: rgba(8, 2, 5, .9); color: var(--text); }
+html.ah #ah-cmp { position: fixed; inset: 0; z-index: 1800; display: flex; flex-direction: column; background: color-mix(in srgb, var(--ah-base) 90%, transparent); color: var(--text); }
 html.ah .ah-cmp-bar { display: flex; align-items: center; gap: 12px; padding: 12px 16px; flex-wrap: wrap; flex-shrink: 0; }
 html.ah .ah-cmp-bar .ah-v-btn { color: var(--text); background: var(--glass2); border: 1px solid var(--line); -webkit-backdrop-filter: blur(var(--blur, 24px)); backdrop-filter: blur(var(--blur, 24px)); }
 html.ah .ah-cmp-modes { display: inline-flex; padding: 3px; border-radius: 999px; background: var(--glass2); border: 1px solid var(--line); -webkit-backdrop-filter: blur(var(--blur, 24px)); backdrop-filter: blur(var(--blur, 24px)); }
@@ -1260,7 +1260,7 @@ html.ah .ah-cmp-handle::after { content: "↔"; position: absolute; top: 50%; le
 @media (max-width: 900px), (max-aspect-ratio: 1/1) { html.ah .ah-cmp-stage.side { flex-direction: column; } }
 
 /* ---------- viewer: the picture fills the whole window; chrome appears on hover ---------- */
-html.ah #ah-viewer { background: #05010a; color: var(--text); -webkit-backdrop-filter: none; backdrop-filter: none; }
+html.ah #ah-viewer { background: var(--ah-base); color: var(--text); -webkit-backdrop-filter: none; backdrop-filter: none; }
 html.ah #ah-viewer .ah-v-main { position: absolute; inset: 0; display: flex; flex-direction: row; min-height: 0; }
 html.ah #ah-viewer .ah-v-stage { flex: 1 1 auto; min-width: 0; padding: 0; position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; }
 html.ah #ah-viewer .ah-v-media { max-width: 100%; max-height: 100%; width: 100%; height: 100%; object-fit: contain; border-radius: 0; box-shadow: none; }
@@ -1382,7 +1382,7 @@ html.ah .ah-sel-bar:not([hidden]) { animation: ahGSel var(--dur, 240ms) var(--ea
 @keyframes ahGSel { from { transform: translateX(-50%) translateY(14px); } to { transform: translateX(-50%); } }
 html.ah #ah-confirm .ah-bp-dialog { animation: ahGPopC var(--dur, 240ms) var(--ease-out, cubic-bezier(.25, 1, .5, 1)) both; }
 html.ah #ah-cmp:not([hidden]) .ah-cmp-stage { animation: ahXFade var(--dur, 240ms) var(--ease-out, cubic-bezier(.25, 1, .5, 1)) both; }
-@keyframes ahXFade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ahXFade { from { transform: scale(.985); } to { transform: none; } }
 @media (prefers-reduced-motion: reduce) {
     html.ah .ah-pop.leaving, html.ah .ah-sel-bar, html.ah #ah-confirm .ah-bp-dialog, html.ah #ah-cmp .ah-cmp-stage { animation: none !important; }
 }

@@ -21,10 +21,10 @@ html.ah .ah-serif {
 
 html.ah .ah-g-card {
     background: var(--glass);
-    -webkit-backdrop-filter: blur(26px) saturate(1.5);
-    backdrop-filter: blur(26px) saturate(1.5);
+    -webkit-backdrop-filter: blur(var(--blur, 24px)) saturate(1.5);
+    backdrop-filter: blur(var(--blur, 24px)) saturate(1.5);
     border: 1px solid var(--line);
-    box-shadow: 0 18px 50px var(--ah-shadow), inset 0 1px 0 rgba(255, 235, 225, .08);
+    box-shadow: 0 18px 50px var(--ah-shadow), inset 0 1px 0 var(--ah-hl);
     border-radius: 28px;
 }
 
@@ -34,8 +34,8 @@ html.ah.ah-day .ah-g-card {
 
 html.ah .ah-gs-card {
     background: var(--glass2);
-    -webkit-backdrop-filter: blur(42px) saturate(1.4);
-    backdrop-filter: blur(42px) saturate(1.4);
+    -webkit-backdrop-filter: blur(var(--blur, 24px)) saturate(1.4);
+    backdrop-filter: blur(var(--blur, 24px)) saturate(1.4);
     border: 1px solid var(--line);
     border-radius: 20px;
 }
@@ -98,8 +98,8 @@ html.ah .ah-back-pill {
     color: var(--text);
     font: 500 13.5px/1 Jost, system-ui, sans-serif;
     cursor: pointer;
-    -webkit-backdrop-filter: blur(22px) saturate(1.4);
-    backdrop-filter: blur(22px) saturate(1.4);
+    -webkit-backdrop-filter: blur(var(--blur, 24px)) saturate(1.4);
+    backdrop-filter: blur(var(--blur, 24px)) saturate(1.4);
     transition: background .18s var(--ease), transform .18s var(--ease);
 }
 html.ah .ah-back-pill:hover { background: var(--glass2); }
@@ -331,7 +331,7 @@ html.ah .ah-exp-tile img {
 }
 html.ah.ah-hide-img .ah-exp-tile img,
 html.ah.ah-hide-img .ah-flicker-img {
-    filter: blur(18px) saturate(.4) brightness(.8);
+    filter: blur(var(--blur, 24px)) saturate(.4) brightness(.8);
 }
 
 html.ah .ah-exp-tile-id {
@@ -342,8 +342,8 @@ html.ah .ah-exp-tile-id {
     letter-spacing: .06em;
     padding: 4px 8px;
     border-radius: 999px;
-    background: rgba(20, 4, 12, .66);
-    color: #fbefea;
+    background: var(--glass2);
+    color: var(--text);
 }
 html.ah .ah-exp-tile-star {
     all: unset;
@@ -354,12 +354,12 @@ html.ah .ah-exp-tile-star {
     font-size: 11.5px;
     padding: 4px 9px;
     border-radius: 999px;
-    background: rgba(20, 4, 12, .68);
-    color: #fbefea;
-    border: 1px solid rgba(255, 228, 218, .22);
+    background: var(--glass2);
+    color: var(--text);
+    border: 1px solid var(--border-bright);
     transition: background .18s var(--ease), color .18s var(--ease);
 }
-html.ah .ah-exp-tile-star:hover { background: rgba(20, 4, 12, .88); }
+html.ah .ah-exp-tile-star:hover { background: color-mix(in srgb, var(--ah-base) 88%, transparent); }
 html.ah .ah-exp-tile-star.won {
     background: var(--accent);
     color: var(--accentText);
@@ -385,9 +385,9 @@ html.ah .ah-flicker-overlay {
     position: fixed;
     inset: 0;
     z-index: 2500;
-    background: rgba(12, 3, 8, .82);
-    -webkit-backdrop-filter: blur(20px);
-    backdrop-filter: blur(20px);
+    background: color-mix(in srgb, var(--ah-base) 82%, transparent);
+    -webkit-backdrop-filter: blur(var(--blur, 24px));
+    backdrop-filter: blur(var(--blur, 24px));
     display: flex;
     flex-direction: column;
     padding: 20px;
@@ -422,9 +422,9 @@ html.ah .ah-flicker-badge {
     transform: translateX(-50%);
     padding: 7px 16px;
     border-radius: 999px;
-    background: rgba(20, 4, 12, .78);
-    border: 1px solid rgba(255, 214, 200, .24);
-    color: #fbefea;
+    background: color-mix(in srgb, var(--ah-base) 78%, transparent);
+    border: 1px solid var(--border-bright);
+    color: var(--text);
     font-size: 13px;
 }
 
@@ -705,7 +705,7 @@ html.ah .ah-engine-dot {
     border-radius: 50%;
     background: var(--dim2);
 }
-html.ah .ah-engine-dot.ok { background: #5ee0a0; }
+html.ah .ah-engine-dot.ok { background: var(--ah-ok); }
 
 html.ah .ah-settings-advanced {
     padding-top: 14px;
@@ -757,14 +757,14 @@ html.ah .ah-xc-media { position: relative; aspect-ratio: var(--ar, 3 / 4); max-h
 html.ah .ah-xc-open { all: unset; display: block; width: 100%; height: 100%; cursor: pointer; }
 html.ah .ah-xc-open:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 html.ah .ah-xc-open img { width: 100%; height: 100%; object-fit: cover; display: block; }
-html.ah.ah-hide-img .ah-xc-open img { filter: blur(18px) saturate(.4) brightness(.8); }
+html.ah.ah-hide-img .ah-xc-open img { filter: blur(var(--blur, 24px)) saturate(.4) brightness(.8); }
 html.ah .ah-xc-id {
     position: absolute; top: 8px; left: 8px; padding: 4px 10px; border-radius: 999px; font: 600 11px/1 Jost, sans-serif; letter-spacing: .05em;
-    background: rgba(20, 4, 12, .66); color: #fbefea; border: 1px solid rgba(255, 228, 218, .18);
+    background: var(--glass2); color: var(--text); border: 1px solid var(--hover);
 }
 html.ah .ah-xc-pin {
     all: unset; box-sizing: border-box; position: absolute; top: 8px; right: 8px; cursor: pointer; padding: 4px 10px; border-radius: 999px; font: 600 11px/1 Jost, sans-serif;
-    background: rgba(20, 4, 12, .66); color: #fbefea; border: 1px solid rgba(255, 228, 218, .18);
+    background: var(--glass2); color: var(--text); border: 1px solid var(--hover);
 }
 html.ah .ah-xc-pin.on { background: var(--accent); color: var(--accentText); border-color: transparent; }
 html.ah .ah-xc-stars { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; }

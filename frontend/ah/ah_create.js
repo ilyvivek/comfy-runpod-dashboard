@@ -717,9 +717,26 @@
         return !!(window.__chatState && window.__chatState.busy && window.__chatState.busy());
     }
 
+    // True while an agent run is still working through its plan (proposing / running its steps: set_prompt,
+    // add_model, build_workflow, enqueue). Switching sessions calls Clear (reset_agent_context), which must never
+    // happen mid-plan. Jobs that are already queued are safe. If the status cannot be read we do not block.
+    async function agentRunQueuing() {
+        try {
+            const j = await apiJson("/api/agent/runs");
+            const runs = (j && j.runs) || [];
+            const live = runs.filter((r) => r && (r.status === "running" || r.status === "proposing"));
+            if (live.length) clog(`Session switch blocked: agent run ${live.map((r) => r.run_id + " (" + r.status + ")").join(", ")} is still queuing its plan.`, "warn");
+            return live.length > 0;
+        } catch (e) {
+            clog("Could not read the agent run status (" + (e && e.message || e) + ") - not blocking the session switch.", "warn");
+            return false;
+        }
+    }
+
     async function createNewSession(isExperiment = false) {
         if (S.sessionBusy) return;
         if (agentReplying()) { AH.toast("The agent is still replying — wait for it to finish, then start a new session.", "error"); return; }
+        if (await agentRunQueuing()) { AH.toast("Wait a moment — the agent is still queuing your plan", "error"); return; }
         S.sessionBusy = true;
         try {
             await saveSessionNow("before new session");
@@ -756,6 +773,7 @@
     async function switchSession(id) {
         if (!id || id === S.activeId || S.sessionBusy) return;
         if (agentReplying()) { AH.toast("The agent is still replying — wait for it to finish before switching sessions.", "error"); return; }
+        if (await agentRunQueuing()) { AH.toast("Wait a moment — the agent is still queuing your plan", "error"); return; }
         S.sessionBusy = true;
         try {
             await saveSessionNow("before switching");
@@ -2656,12 +2674,13 @@
         showUndoDelete._t = setTimeout(() => { el.hidden = true; }, 8000);
     }
 
-    function deleteOutputWithUndo(name) {
+    function deleteOutputWithUndo(name, date) {
         if (!name || S.pendingDelete[name]) return;
+        if (!date) { const rr = S.outputs.find((r) => r.name === name); date = (rr && rr.date) || ""; }
         S.pendingDelete[name] = setTimeout(async () => {
             delete S.pendingDelete[name];
             try {
-                await apiJson("/api/outputs", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+                await apiJson("/api/ah/outputs/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ date, name }) });
                 S.outputs = S.outputs.filter((r) => r.name !== name);
                 scheduleSave("an image was deleted");
                 clog(`Deleted ${name} from disk after the 8 s undo window.`);
@@ -2718,7 +2737,7 @@
                 confirmCivitaiPublish(name);
             } else if (act === "delete") {
                 hideHoverBar();
-                deleteOutputWithUndo(name);
+                deleteOutputWithUndo(name, date);
             } else if (act === "rerun") {
                 if (job && job.params) {
                     await apiJson("/api/queue", {
@@ -2918,7 +2937,7 @@
                 `<button type="button" class="ah-b" data-cmp-mode="flicker" aria-pressed="false">Flicker</button>` +
                 `</div>` +
                 `<button type="button" class="ah-b ah-cmp-head-btn" id="ah-cmp-zoom-btn">Sync zoom: on</button>` +
-                `<button type="button" class="ah-b ah-cmp-head-btn" id="ah-cmp-close-btn">Done <span class="ah-kbd" style="color:rgba(251,239,234,.75)">Esc</span></button>` +
+                `<button type="button" class="ah-b ah-cmp-head-btn" id="ah-cmp-close-btn">Done <span class="ah-kbd" style="color:var(--dim)">Esc</span></button>` +
                 `</div>` +
                 `<div class="ah-cmp-stage" id="ah-cmp-stage"></div>` +
                 `<span class="ah-cmp-hint" id="ah-cmp-hint"></span>`;
