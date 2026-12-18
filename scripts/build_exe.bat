@@ -70,6 +70,7 @@ REM are untouched.
     --hidden-import uvicorn.lifespan.on ^
     --hidden-import backend.agent_loop ^
     --hidden-import backend.app_icon ^
+    --hidden-import backend.ah_gallery_api ^
     --hidden-import pystray ^
     --hidden-import pystray._win32 ^
     --hidden-import pystray._base ^

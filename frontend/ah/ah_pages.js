@@ -12,7 +12,7 @@
 
     const html = document.documentElement;
     const $ = (id) => document.getElementById(id);
-    const plog = (m, l) => AH.log("[Pages] " + m, l);
+    const plog = (m, l) => { try { if (typeof log === "function") log("[AH Pages] " + m, l || "info"); else console.log("[AH Pages] " + m); } catch (e) { /* ignore */ } };
 
     const ICON = {
         book: '<svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/></svg>',
@@ -23,7 +23,7 @@
         flag: '<svg viewBox="0 0 24 24"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>',
     };
 
-    const SUB_VIEWS = ["library", "characters", "system", "reports"];
+    const SUB_VIEWS = ["library", "characters", "system"]; // sub-pages of Library (they get a Back bar); Reports is its own page
     const AH_ONLY_VIEWS = ["experiments", "spending", "ah-library", "settings"];
 
     const expState = {
@@ -60,21 +60,21 @@
         return j || {};
     }
 
-    function thumbUrlFor(filename) {
+    function thumbUrlFor(filename, date) {
         const item = (typeof galleryItems !== "undefined" && Array.isArray(galleryItems))
-            ? galleryItems.find((g) => g.name === filename)
+            ? galleryItems.find((g) => g.name === filename && (!date || (g.date || "") === date))
             : null;
-        if (item && item.thumb) return item.thumb + "&size=360&v=" + (item.mtime || 0);
+        if (item && item.thumb) return item.thumb + "&size=480&v=" + (item.mtime || 0);
         if (item && item.url) return item.url + "?v=" + (item.mtime || 0);
-        return "/api/outputs/thumb?name=" + encodeURIComponent(filename) + "&size=360";
+        return "/api/outputs/thumb?date=" + encodeURIComponent(date || "") + "&name=" + encodeURIComponent(filename) + "&size=480";
     }
 
-    function fullUrlFor(filename) {
+    function fullUrlFor(filename, date) {
         const item = (typeof galleryItems !== "undefined" && Array.isArray(galleryItems))
-            ? galleryItems.find((g) => g.name === filename)
+            ? galleryItems.find((g) => g.name === filename && (!date || (g.date || "") === date))
             : null;
         if (item && item.url) return item.url + "?v=" + (item.mtime || 0);
-        return "/outputs/" + encodeURIComponent(filename);
+        return "/outputs/" + encodeURIComponent(date || "") + "/" + encodeURIComponent(filename);
     }
 
     // ------------------------------------------------------------------ Mount
@@ -177,20 +177,29 @@
             const bar = document.createElement("div");
             bar.className = "ah-back-bar";
             bar.innerHTML =
-                '<button type="button" class="ah-back-pill" aria-label="Back to Library">\u2190 Back to Library</button>' +
-                (vName === "reports"
-                    ? '<button type="button" class="ah-back-pill" id="ah-reports-open-logs">Open App &amp; Pod Logs</button>'
-                    : "");
+                '<button type="button" class="ah-back-pill" aria-label="Back to Library">\u2190 Back to Library</button>';
             bar.querySelector(".ah-back-pill").addEventListener("click", () => AH.openPage("library"));
-            const logsBtn = bar.querySelector("#ah-reports-open-logs");
-            if (logsBtn) {
-                logsBtn.addEventListener("click", () => {
-                    if (typeof openDiagnostics === "function") openDiagnostics("app");
-                    else if ($("btn-open-logs")) $("btn-open-logs").click();
-                });
-            }
             view.insertBefore(bar, view.firstChild);
         });
+        ensureReportsHead();
+    }
+
+    // REPORTS is a first-class page: every old element id and handler in #view-reports is untouched,
+    // this only adds a title row (with the logs button) and the glass styling (ah_pages.css).
+    function ensureReportsHead() {
+        const view = $("view-reports");
+        if (!view || view.querySelector(".ah-reports-head")) return;
+        const head = document.createElement("div");
+        head.className = "ah-reports-head";
+        head.innerHTML =
+            '<h1 class="ah-serif ah-reports-title">Reports</h1>' +
+            '<span class="ah-reports-sub">File a problem or idea with screenshots. The AI coding agent reads them in a later chat.</span>' +
+            '<button type="button" class="ah-pill-btn" id="ah-reports-open-logs" data-tip="Open the app and pod logs">Open App &amp; Pod Logs</button>';
+        head.querySelector("#ah-reports-open-logs").addEventListener("click", () => {
+            if (typeof openDiagnostics === "function") openDiagnostics("app");
+            else if ($("btn-open-logs")) $("btn-open-logs").click();
+        });
+        view.insertBefore(head, view.firstChild);
     }
 
     // --------------------------------------------------------- Library Hub
@@ -261,7 +270,7 @@
             title: "Reports & logs",
             text: "Report a problem with a screenshot, or read the logs.",
             open() {
-                callSwitchView("reports");
+                AH.openPage("reports");
             },
         },
     ];
@@ -350,39 +359,21 @@
         });
     }
 
-    function describeAppliedDiff(img, baseline) {
-        const parts = [];
-        const ap = (img && img.applied) || {};
-        const bap = (baseline && baseline.applied) || {};
-        if (ap.loras && typeof ap.loras === "object") {
-            for (const [k, v] of Object.entries(ap.loras)) {
-                if (!baseline || (bap.loras && bap.loras[k] !== v)) {
-                    const short = k.replace(/\.[^.]+$/, "").slice(0, 22);
-                    parts.push(`${short} ${v}`);
-                }
-            }
-        }
-        if (ap.cfg != null && (!baseline || bap.cfg !== ap.cfg)) parts.push(`CFG ${ap.cfg}`);
-        if (ap.steps != null && (!baseline || bap.steps !== ap.steps)) parts.push(`${ap.steps} steps`);
-        if (parts.length) return parts.join(" \u00b7 ");
-        if (img && img.intent) return String(img.intent).slice(0, 48);
-        return (img && img.role) || "variant";
+    // Match gallery images by DATE + NAME (the same file name can exist on two days).
+    function galleryItemFor(filename, date) {
+        if (typeof galleryItems === "undefined" || !Array.isArray(galleryItems)) return null;
+        return galleryItems.find((g) => g.name === filename && (!date || (g.date || "") === date)) || null;
     }
 
-    function openImageInAppViewer(filename) {
-        if (typeof galleryItems !== "undefined" && Array.isArray(galleryItems)) {
-            const idx = galleryItems.findIndex((g) => g.name === filename);
-            if (idx >= 0 && typeof openViewer === "function") {
-                openViewer(idx);
-                return;
-            }
-        }
+    function openImageInAppViewer(filename, date) {
+        const find = () => (typeof galleryItems !== "undefined" && Array.isArray(galleryItems))
+            ? galleryItems.findIndex((g) => g.name === filename && (!date || (g.date || "") === date)) : -1;
+        const idx = find();
+        if (idx >= 0 && typeof openViewer === "function") { openViewer(idx); return; }
         if (typeof refreshGallery === "function") {
             refreshGallery().then(() => {
-                if (typeof galleryItems !== "undefined" && Array.isArray(galleryItems)) {
-                    const idx = galleryItems.findIndex((g) => g.name === filename);
-                    if (idx >= 0 && typeof openViewer === "function") openViewer(idx);
-                }
+                const i2 = find();
+                if (i2 >= 0 && typeof openViewer === "function") openViewer(i2);
             }).catch(() => {});
         }
     }
@@ -395,14 +386,14 @@
             AH.toast("Pick an image first", "error");
             return;
         }
-        if (typeof galleryItems !== "undefined" && Array.isArray(galleryItems) && typeof viewerSaveAsRecipe === "function") {
-            let idx = galleryItems.findIndex((g) => g.name === chosen.filename);
-            if (idx < 0 && typeof refreshGallery === "function") {
+        if (typeof viewerSaveAsRecipe === "function") {
+            let it = galleryItemFor(chosen.filename, chosen.date);
+            if (!it && typeof refreshGallery === "function") {
                 await refreshGallery();
-                idx = galleryItems.findIndex((g) => g.name === chosen.filename);
+                it = galleryItemFor(chosen.filename, chosen.date);
             }
-            if (idx >= 0 && typeof openViewer === "function") {
-                openViewer(idx);
+            if (it && typeof openViewer === "function") {
+                openViewer(galleryItems.indexOf(it));
                 await viewerSaveAsRecipe();
                 plog(`Applied winner ${chosen.image_id || chosen.filename} from experiment '${gid}' into recipe import.`);
                 return;
@@ -421,58 +412,82 @@
         }
     }
 
-    function openFlickerCompare(items) {
-        if (!items || items.length < 2) {
-            AH.toast("Need at least 2 images in this batch to flicker-compare", "error");
-            return;
-        }
-        let ov = $("ah-flicker-overlay");
-        if (!ov) {
-            ov = document.createElement("div");
-            ov.id = "ah-flicker-overlay";
-            ov.className = "ah-flicker-overlay";
-            ov.hidden = true;
-            ov.innerHTML =
-                '<div class="ah-flicker-bar">' +
-                '  <button type="button" class="ah-pill-btn" id="ah-flicker-close">\u2190 Back</button>' +
-                '  <button type="button" class="ah-pill-btn primary" id="ah-flicker-flip">Flip (Space)</button>' +
-                '  <span style="color:var(--dim);font-size:13px" id="ah-flicker-hint">Press Space or click the image to flip between A and B</span>' +
-                '</div>' +
-                '<div class="ah-flicker-stage">' +
-                '  <img class="ah-flicker-img" id="ah-flicker-img" alt="Comparison">' +
-                '  <div class="ah-flicker-badge" id="ah-flicker-badge"></div>' +
-                '</div>';
-            document.body.appendChild(ov);
-            const flip = () => {
-                if (!expState.flickerPair.length) return;
-                expState.flickerIdx = (expState.flickerIdx + 1) % expState.flickerPair.length;
-                renderFlickerFrame();
-            };
-            $("ah-flicker-close").addEventListener("click", () => { ov.hidden = true; });
-            $("ah-flicker-flip").addEventListener("click", flip);
-            $("ah-flicker-img").addEventListener("click", flip);
-            document.addEventListener("keydown", (e) => {
-                if (ov.hidden) return;
-                if (e.key === "Escape") { ov.hidden = true; }
-                else if (e.code === "Space") { e.preventDefault(); flip(); }
+    // ---- per-image stars, notes and the experiment's general comment (saved)
+    const expStore = {
+        comments: (() => { try { return JSON.parse(localStorage.getItem("ahExpComments") || "{}") || {}; } catch (e) { return {}; } })(),
+        pinned: [],
+        grid: null,
+    };
+    function saveComments() { try { localStorage.setItem("ahExpComments", JSON.stringify(expStore.comments)); } catch (e) { /* ignore */ } }
+    function cellKey(c) { return `${c.date || ""}|${c.filename}`; }
+    function readRating(c) {
+        try {
+            const m = JSON.parse(localStorage.getItem("ahImageRatings") || "{}") || {};
+            const v = Number(m[cellKey(c)] || 0);
+            return v >= 1 && v <= 5 ? v : 0;
+        } catch (e) { return 0; }
+    }
+    function writeRating(c, n) {
+        if (AH.setImageRating) { AH.setImageRating({ name: c.filename, date: c.date }, n); return; }
+        try {
+            const m = JSON.parse(localStorage.getItem("ahImageRatings") || "{}") || {};
+            if (n) m[cellKey(c)] = n; else delete m[cellKey(c)];
+            localStorage.setItem("ahImageRatings", JSON.stringify(m));
+        } catch (e) { /* ignore */ }
+    }
+    function readNote(c) {
+        const g = galleryItemFor(c.filename, c.date);
+        return (g && g.feedback && g.feedback.note) ? String(g.feedback.note) : "";
+    }
+    async function saveNote(c, note) {
+        try {
+            await fetchJson("/api/tracking/feedback", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ output: c.filename, note }),
             });
+            const g = galleryItemFor(c.filename, c.date);
+            if (g) g.feedback = { note, ts: Math.floor(Date.now() / 1000) };
+            plog(`Saved the note for ${c.image_id || c.filename} (${note.length} characters).`);
+        } catch (err) {
+            AH.toast("Could not save the note: " + (err && err.message || err), "error");
         }
-        expState.flickerPair = items.slice(0, 2);
-        expState.flickerIdx = 0;
-        ov.hidden = false;
-        renderFlickerFrame();
     }
 
-    function renderFlickerFrame() {
-        const cur = expState.flickerPair[expState.flickerIdx];
-        if (!cur) return;
-        const img = $("ah-flicker-img");
-        const badge = $("ah-flicker-badge");
-        if (img) img.src = fullUrlFor(cur.filename);
-        if (badge) badge.textContent = `${cur.image_id || "?"} \u00b7 ${cur.role || "image"}${cur.intent ? " \u2014 " + cur.intent.slice(0, 70) : ""}`;
+    function cellById(id) {
+        const g = expStore.grid;
+        if (!g) return null;
+        for (const r of g.rows) for (const c of r.cells) if (c && c.image_id === id) return { cell: c, row: r };
+        return null;
     }
 
-    function renderExperimentDetail() {
+    function cellHtml(c, row, seed, winnerId) {
+        if (!c) return `<div class="ah-xc ah-xc-empty" aria-hidden="true"><span>No image for this combination</span></div>`;
+        const r = readRating(c);
+        const pinned = expStore.pinned.includes(c.image_id);
+        const won = winnerId && winnerId === c.image_id;
+        const stars = [1, 2, 3, 4, 5].map((n) => `<button type="button" class="ah-xc-star${n <= r ? " on" : ""}" data-star="${n}" aria-label="${n} star${n === 1 ? "" : "s"}">\u2605</button>`).join("");
+        return (
+            `<div class="ah-xc${pinned ? " pinned" : ""}${won ? " winner" : ""}" data-id="${esc(c.image_id)}">` +
+            `<div class="ah-xc-media">` +
+            `<button type="button" class="ah-xc-open" aria-label="Open ${esc(c.image_id)} in the viewer" data-tip="Open in the viewer">` +
+            `<img loading="lazy" src="${esc(thumbUrlFor(c.filename, c.date))}" alt="${esc(c.filename)}"></button>` +
+            `<span class="ah-xc-id" data-tip="${esc(c.intent || "")}">${esc(c.image_id)}</span>` +
+            `<button type="button" class="ah-xc-pin${pinned ? " on" : ""}" data-pin="1" aria-pressed="${pinned}" data-tip="Pin two images, then press Compare">${pinned ? "Pinned" : "Pin"}</button>` +
+            `</div>` +
+            `<div class="ah-xc-stars" role="group" aria-label="Rating">${stars}<button type="button" class="ah-xc-win${won ? " on" : ""}" data-win="1" aria-pressed="${!!won}" data-tip="Mark as the winner of this experiment">${won ? "\u2605 Winner" : "Winner"}</button></div>` +
+            `<textarea class="ah-xc-note" rows="2" maxlength="1200" placeholder="Note on ${esc(c.image_id)}\u2026" aria-label="Note for ${esc(c.image_id)}">${esc(readNote(c))}</textarea>` +
+            `</div>`
+        );
+    }
+
+    async function loadGrid(gid, run) {
+        const res = await fetchJson(`/api/ah/experiment-grid?group_id=${encodeURIComponent(gid)}&run=${encodeURIComponent(run || "")}`);
+        return res.grid;
+    }
+
+    let _gridSeq = 0;
+    async function renderExperimentDetail() {
         const detailEl = $("ah-exp-detail");
         if (!detailEl) return;
         const group = expState.groups.find((g) => String(g.group_id || "") === expState.selectedId);
@@ -493,197 +508,231 @@
             }
             return;
         }
-
         const gid = String(group.group_id || "");
-        const allImages = (group.images || []).filter((i) => i && typeof i === "object");
-        const batches = new Map();
-        for (const im of allImages) {
-            const rk = String(im.run_id || "").trim() || "legacy";
-            if (!batches.has(rk)) batches.set(rk, []);
-            batches.get(rk).push(im);
+        const seq = ++_gridSeq;
+        let grid;
+        try {
+            grid = await loadGrid(gid, expState.selectedRun);
+        } catch (err) {
+            detailEl.innerHTML = `<div class="ah-exp-empty"><h2 class="ah-serif">Could not load this experiment</h2><p>${esc(err && err.message || err)}</p></div>`;
+            plog("Could not load the experiment grid: " + (err && err.message || err), "warn");
+            return;
         }
-        const batchKeys = Array.from(batches.keys()).sort((a, b) => {
-            if (a === "legacy") return 1;
-            if (b === "legacy") return -1;
-            const ra = Math.max(...batches.get(a).map((i) => Number(i.recorded_at) || 0));
-            const rb = Math.max(...batches.get(b).map((i) => Number(i.recorded_at) || 0));
-            return rb - ra;
-        });
-        const curRun = (expState.selectedRun && batches.has(expState.selectedRun)) ? expState.selectedRun : (batchKeys[0] || "");
-        const shown = curRun ? (batches.get(curRun) || []) : allImages;
-
-        const baseline = shown.find((i) => i.role === "baseline") || shown[0];
-        const roles = Array.from(new Set(shown.map((i) => i.role || "variant")));
-        const seeds = [];
-        const seedSeen = new Set();
-        shown.forEach((i) => {
-            const sd = i.applied && i.applied.seed != null ? String(i.applied.seed) : "";
-            if (sd && !seedSeen.has(sd)) { seedSeen.add(sd); seeds.push(sd); }
-        });
+        if (seq !== _gridSeq) return; // a newer selection won
+        expStore.grid = grid;
+        expState.selectedRun = grid.run;
+        expStore.pinned = expStore.pinned.filter((id) => cellById(id));
 
         const winnerId = expState.winners[gid] || "";
-        const summaryLine = shown.length
-            ? `${shown.length} image${shown.length === 1 ? "" : "s"} in this batch across ${roles.join(", ")}. Click any tile to open the full viewer, or mark a favorite with Pick.`
-            : "No images recorded in this batch yet.";
+        const allCells = [];
+        grid.rows.forEach((r) => r.cells.forEach((c) => { if (c) allCells.push(c); }));
+        const runs = grid.runs || [];
+        const nSeeds = grid.seeds.length;
+        const summary = `${grid.total} image${grid.total === 1 ? "" : "s"} in this run: ${grid.rows.length} tested value${grid.rows.length === 1 ? "" : "s"} \u00d7 ${nSeeds} seed${nSeeds === 1 ? "" : "s"}.`;
 
-        const colsCount = seeds.length ? Math.min(4, seeds.length) : Math.min(3, Math.max(1, shown.length));
-        const gridColsCls = "cols-" + colsCount;
-
-        let htmlOut =
+        let h =
             '<div class="ah-exp-head">' +
             '  <div class="ah-exp-title-wrap">' +
             `    <h1 class="ah-serif ah-exp-title">${esc(prettyVarTitle(group.variable, gid))}</h1>` +
-            `    <p class="ah-exp-sub">Group <b>${esc(gid)}</b> \u00b7 ${allImages.length} total image${allImages.length === 1 ? "" : "s"} \u00b7 ${batchKeys.length} run${batchKeys.length === 1 ? "" : "s"}</p>` +
+            `    <p class="ah-exp-sub">Group <b>${esc(gid)}</b> \u00b7 ${(group.images || []).length} total image${(group.images || []).length === 1 ? "" : "s"} \u00b7 ${runs.length} run${runs.length === 1 ? "" : "s"}</p>` +
             '  </div>' +
             '  <div class="ah-exp-actions">' +
-            `    <button type="button" class="ah-pill-btn${expState.syncZoom ? " active" : ""}" id="ah-exp-synczoom">Sync zoom</button>` +
-            '    <button type="button" class="ah-pill-btn" id="ah-exp-flicker">Flicker compare</button>' +
-            '    <button type="button" class="ah-pill-btn primary" id="ah-exp-apply">Apply winner to recipe</button>' +
+            '    <button type="button" class="ah-pill-btn primary" id="ah-exp-apply" data-tip="Open the winner (or the first image) as a recipe to save">Apply winner to recipe</button>' +
             '  </div>' +
             '</div>' +
             '<div class="ah-gs-card ah-exp-verdict">' +
             `  <span class="ah-exp-verdict-icon">${ICON.brain}</span>` +
-            `  <div class="ah-exp-verdict-text"><b>Summary:</b> ${esc(summaryLine)}</div>` +
-            `  <span class="ah-exp-verdict-meta">${winnerId ? "Picked: " + esc(winnerId) : "Open viewer for full inspect"}</span>` +
+            `  <div class="ah-exp-verdict-text"><b>Summary:</b> ${esc(summary)} Rows are the value being tested, columns are seeds.</div>` +
+            `  <span class="ah-exp-verdict-meta">${winnerId ? "Winner: " + esc(winnerId) : "No winner picked yet"}</span>` +
             '</div>';
-
-        if (batchKeys.length > 1) {
-            htmlOut += '<div class="ah-exp-batch-bar"><span style="font-size:12px;color:var(--dim)">Run batch:</span>';
-            batchKeys.forEach((rk, idx) => {
-                const label = rk === "legacy" ? "Earlier session" : (idx === 0 ? `Latest (${rk.slice(0, 8)})` : rk.slice(0, 8));
-                htmlOut += `<button type="button" class="ah-exp-batch-chip${rk === curRun ? " active" : ""}" data-run="${esc(rk)}">${esc(label)}</button>`;
+        if (runs.length > 1) {
+            h += '<div class="ah-exp-batch-bar"><span style="font-size:12px;color:var(--dim)">Run batch:</span>';
+            runs.forEach((r, idx) => {
+                const label = r.run_id === "legacy" ? "Earlier session" : (idx === 0 ? `Latest (${r.run_id.slice(0, 8)})` : r.run_id.slice(0, 8));
+                h += `<button type="button" class="ah-exp-batch-chip${r.run_id === grid.run ? " active" : ""}" data-run="${esc(r.run_id)}">${esc(label)} \u00b7 ${r.count}</button>`;
             });
-            htmlOut += '</div>';
+            h += '</div>';
         }
-
-        htmlOut += `<div class="ah-exp-grid ${gridColsCls}" id="ah-exp-grid">`;
-        if (seeds.length) {
-            htmlOut += '<span></span>' + seeds.slice(0, 4).map((sd) => `<span class="ah-exp-seed-head">seed ${esc(sd)}</span>`).join("");
-            // Group into rows by role + diff label
-            const rowMap = new Map();
-            shown.forEach((im) => {
-                const diff = describeAppliedDiff(im, im === baseline ? null : baseline);
-                const rKey = `${im.role || "variant"}||${diff}`;
-                if (!rowMap.has(rKey)) rowMap.set(rKey, { role: im.role || "variant", diff, cells: [] });
-                rowMap.get(rKey).cells.push(im);
-            });
-            for (const row of rowMap.values()) {
-                htmlOut +=
-                    `<div class="ah-exp-row-label">` +
-                    `  <span class="ah-exp-row-name">${esc(row.role.charAt(0).toUpperCase() + row.role.slice(1))}</span>` +
-                    `  <span class="ah-exp-row-diff">${esc(row.diff)}</span>` +
-                    `</div>`;
-                const rowCells = seeds.slice(0, 4).map((sd) => row.cells.find((c) => String((c.applied && c.applied.seed) || "") === sd) || null);
-                const renderCells = rowCells.some(Boolean) ? rowCells : row.cells.slice(0, 4);
-                renderCells.forEach((im) => {
-                    if (!im) {
-                        htmlOut += '<div style="aspect-ratio:4/5;border-radius:14px;background:var(--field);opacity:.35"></div>';
-                        return;
-                    }
-                    htmlOut += buildTileHtml(im, winnerId);
-                });
-            }
-        } else {
-            htmlOut += '<span></span>' + shown.slice(0, colsCount).map((_, idx) => `<span class="ah-exp-seed-head">sample ${idx + 1}</span>`).join("");
-            const rowMap = new Map();
-            shown.forEach((im) => {
-                const role = im.role || "variant";
-                if (!rowMap.has(role)) rowMap.set(role, []);
-                rowMap.get(role).push(im);
-            });
-            for (const [role, list] of rowMap.entries()) {
-                htmlOut +=
-                    `<div class="ah-exp-row-label">` +
-                    `  <span class="ah-exp-row-name">${esc(role.charAt(0).toUpperCase() + role.slice(1))}</span>` +
-                    `  <span class="ah-exp-row-diff">${esc(describeAppliedDiff(list[0], list[0] === baseline ? null : baseline))}</span>` +
-                    `</div>`;
-                list.forEach((im) => { htmlOut += buildTileHtml(im, winnerId); });
-            }
+        h += `<div class="ah-xgrid" id="ah-exp-grid" style="--cols:${Math.max(1, nSeeds)}">`;
+        if (nSeeds > 0 && !(nSeeds === 1 && grid.seeds[0] === "")) {
+            h += `<div class="ah-xrow ah-xhead"><div class="ah-xlabel"></div><div class="ah-xcells">${grid.seeds.map((sd) => `<span class="ah-xseed">${sd ? "seed " + esc(sd) : "seed unknown"}</span>`).join("")}</div></div>`;
         }
-        htmlOut += '</div>';
-        detailEl.innerHTML = htmlOut;
+        grid.rows.forEach((row) => {
+            h += `<div class="ah-xrow"><div class="ah-xlabel"><span class="ah-xlabel-name" data-tip="${esc(row.label)}">${esc(row.label)}</span><span class="ah-xlabel-role ${esc(row.role)}">${esc(row.role)}</span></div><div class="ah-xcells">`;
+            row.cells.forEach((c, i) => { h += cellHtml(c, row, grid.seeds[i], winnerId); });
+            h += `</div></div>`;
+        });
+        h += '</div>';
 
-        // Bind events
+        const comment = expStore.comments[gid] || "";
+        h +=
+            '<div class="ah-xbar" id="ah-xbar">' +
+            '  <div class="ah-xbar-top"><span class="ah-xbar-sum" id="ah-xbar-sum"></span>' +
+            '  <span class="ah-xbar-btns">' +
+            '    <button type="button" class="ah-pill-btn" id="ah-exp-compare" data-tip="Compare the two pinned images side by side, with a swipe divider, or flicker">Compare A and B (pin 2)</button>' +
+            '    <button type="button" class="ah-pill-btn primary" id="ah-exp-send" data-tip="Send your stars, notes and comments to the agent in Create">Send to the agent</button>' +
+            '  </span></div>' +
+            `  <textarea class="ah-xbar-text" id="ah-exp-general" rows="2" placeholder="General comments on this experiment\u2026 (saved)" aria-label="General comments">${esc(comment)}</textarea>` +
+            '</div>';
+        detailEl.innerHTML = h;
+
+        updateExpBar(gid);
+        bindExperimentDetail(detailEl, group, grid, gid);
+        plog(`Showing '${gid}' run ${grid.run}: ${grid.rows.length} row(s) x ${nSeeds} seed(s), ${allCells.length} image(s), ${grid.missing_cells} empty cell(s).`);
+    }
+
+    function updateExpBar(gid) {
+        const g = expStore.grid;
+        const sum = $("ah-xbar-sum");
+        const cmp = $("ah-exp-compare");
+        if (!g) return;
+        let rated = 0, total = 0;
+        g.rows.forEach((r) => r.cells.forEach((c) => {
+            if (!c) return;
+            total += 1;
+            if (readRating(c) > 0 || readNote(c).trim()) rated += 1;
+        }));
+        if (sum) sum.textContent = `${rated} of ${total} rated or noted \u00b7 ${expStore.pinned.length} of 2 pinned`;
+        if (cmp) {
+            cmp.disabled = expStore.pinned.length !== 2;
+            cmp.textContent = expStore.pinned.length === 2 ? `Compare ${expStore.pinned[0]} and ${expStore.pinned[1]}` : "Compare A and B (pin 2)";
+        }
+    }
+
+    function bindExperimentDetail(detailEl, group, grid, gid) {
         detailEl.querySelectorAll("[data-run]").forEach((b) => b.addEventListener("click", () => {
             expState.selectedRun = b.dataset.run;
+            expStore.pinned = [];
             renderExperimentDetail();
         }));
-        const syncBtn = $("ah-exp-synczoom");
-        if (syncBtn) syncBtn.addEventListener("click", () => {
-            expState.syncZoom = !expState.syncZoom;
-            syncBtn.classList.toggle("active", expState.syncZoom);
-            if (!expState.syncZoom) {
-                detailEl.querySelectorAll(".ah-exp-tile img").forEach((img) => { img.style.transform = ""; img.style.transformOrigin = ""; });
-            }
-            AH.toast(expState.syncZoom ? "Sync zoom ON — move cursor over any tile" : "Sync zoom OFF");
-        });
-        const flkBtn = $("ah-exp-flicker");
-        if (flkBtn) flkBtn.addEventListener("click", () => {
-            const winImg = winnerId ? shown.find((i) => i.image_id === winnerId) : null;
-            const pair = winImg ? [baseline, winImg].filter(Boolean) : shown;
-            openFlickerCompare(pair.length >= 2 ? pair : shown);
-        });
         const appBtn = $("ah-exp-apply");
+        const shown = [];
+        grid.rows.forEach((r) => r.cells.forEach((c) => { if (c) shown.push(c); }));
         if (appBtn) appBtn.addEventListener("click", () => applyWinnerToRecipe(group, shown));
 
-        detailEl.querySelectorAll(".ah-exp-tile").forEach((btn) => {
-            const img = btn.querySelector("img");
-            if (img) {
-                img.addEventListener("load", () => {
-                    if (img.naturalWidth > img.naturalHeight * 1.15) btn.classList.add("land");
-                });
+        const gridEl = $("ah-exp-grid");
+        if (gridEl) {
+            gridEl.addEventListener("click", (e) => {
+                const card = e.target.closest(".ah-xc[data-id]");
+                if (!card) return;
+                const hit = cellById(card.dataset.id);
+                if (!hit) return;
+                const c = hit.cell;
+                const star = e.target.closest("[data-star]");
+                if (star) {
+                    const n = Number(star.dataset.star);
+                    const next = readRating(c) === n ? 0 : n;
+                    writeRating(c, next);
+                    card.querySelectorAll(".ah-xc-star").forEach((b) => b.classList.toggle("on", Number(b.dataset.star) <= next));
+                    plog(`Rated ${c.image_id} (${c.date}|${c.filename}): ${next} star(s).`);
+                    updateExpBar(gid);
+                    return;
+                }
+                if (e.target.closest("[data-win]")) {
+                    if (expState.winners[gid] === c.image_id) delete expState.winners[gid]; else expState.winners[gid] = c.image_id;
+                    saveWinners();
+                    renderExperimentsList();
+                    renderExperimentDetail();
+                    return;
+                }
+                if (e.target.closest("[data-pin]")) {
+                    const at = expStore.pinned.indexOf(c.image_id);
+                    if (at >= 0) expStore.pinned.splice(at, 1);
+                    else { expStore.pinned.push(c.image_id); if (expStore.pinned.length > 2) expStore.pinned.shift(); }
+                    gridEl.querySelectorAll(".ah-xc[data-id]").forEach((el) => {
+                        const on = expStore.pinned.includes(el.dataset.id);
+                        el.classList.toggle("pinned", on);
+                        const pb = el.querySelector("[data-pin]");
+                        if (pb) { pb.classList.toggle("on", on); pb.textContent = on ? "Pinned" : "Pin"; pb.setAttribute("aria-pressed", on ? "true" : "false"); }
+                    });
+                    updateExpBar(gid);
+                    return;
+                }
+                if (e.target.closest(".ah-xc-open")) openImageInAppViewer(c.filename, c.date);
+            });
+            gridEl.addEventListener("focusout", (e) => {
+                const ta = e.target.closest && e.target.closest(".ah-xc-note");
+                if (!ta) return;
+                const card = ta.closest(".ah-xc[data-id]");
+                const hit = card && cellById(card.dataset.id);
+                if (!hit) return;
+                const note = ta.value.trim();
+                if (note !== readNote(hit.cell).trim()) saveNote(hit.cell, note).then(() => updateExpBar(gid));
+            });
+            gridEl.querySelectorAll(".ah-xc-open img").forEach((img) => {
+                const apply = () => {
+                    if (img.naturalWidth && img.naturalHeight) img.closest(".ah-xc-media").style.setProperty("--ar", `${img.naturalWidth} / ${img.naturalHeight}`);
+                };
+                if (img.complete) apply(); else img.addEventListener("load", apply, { once: true });
                 img.addEventListener("error", () => {
                     if (!img.dataset.fb) {
-                        img.dataset.fb = "1";
-                        img.src = fullUrlFor(btn.dataset.filename);
+                        const card = img.closest(".ah-xc[data-id]");
+                        const hit = card && cellById(card.dataset.id);
+                        if (hit) { img.dataset.fb = "1"; img.src = fullUrlFor(hit.cell.filename, hit.cell.date); }
                     }
                 });
-            }
-            btn.addEventListener("click", () => openImageInAppViewer(btn.dataset.filename));
-            btn.addEventListener("mousemove", (e) => {
-                if (!expState.syncZoom) return;
-                const r = btn.getBoundingClientRect();
-                const ox = Math.max(0, Math.min(100, ((e.clientX - r.left) / r.width) * 100)).toFixed(1) + "%";
-                const oy = Math.max(0, Math.min(100, ((e.clientY - r.top) / r.height) * 100)).toFixed(1) + "%";
-                detailEl.querySelectorAll(".ah-exp-tile img").forEach((im) => {
-                    im.style.transformOrigin = `${ox} ${oy}`;
-                    im.style.transform = "scale(2.1)";
-                });
             });
-            btn.addEventListener("mouseleave", () => {
-                if (!expState.syncZoom) return;
-                detailEl.querySelectorAll(".ah-exp-tile img").forEach((im) => { im.style.transform = ""; });
+        }
+        const gen = $("ah-exp-general");
+        if (gen) gen.addEventListener("input", () => { expStore.comments[gid] = gen.value; saveComments(); });
+        const cmp = $("ah-exp-compare");
+        if (cmp) cmp.addEventListener("click", () => {
+            if (expStore.pinned.length !== 2) return;
+            const sides = expStore.pinned.map((id) => {
+                const hit = cellById(id);
+                const c = hit.cell;
+                return { src: fullUrlFor(c.filename, c.date), label: `${c.image_id} \u00b7 ${hit.row.label}`, sub: c.seed ? `seed ${c.seed}` : "" };
             });
+            if (AH.openCompare) AH.openCompare(sides);
+            else AH.toast("Compare is not available yet.", "error");
         });
-
-        detailEl.querySelectorAll(".ah-exp-tile-star").forEach((star) => {
-            star.addEventListener("click", (e) => {
-                e.stopPropagation();
-                const id = star.dataset.id;
-                if (expState.winners[gid] === id) delete expState.winners[gid];
-                else expState.winners[gid] = id;
-                saveWinners();
-                renderExperimentsList();
-                renderExperimentDetail();
-            });
-        });
+        const send = $("ah-exp-send");
+        if (send) send.addEventListener("click", () => sendExperimentToAgent(group, grid, gid));
     }
 
-    function buildTileHtml(im, winnerId) {
-        const id = String(im.image_id || "?");
-        const fn = String(im.filename || "");
-        const won = winnerId && winnerId === id;
-        const src = thumbUrlFor(fn);
-        return (
-            '<div class="ah-exp-tile-wrap">' +
-            `  <button type="button" class="ah-exp-tile${won ? " winner" : ""}" data-filename="${esc(fn)}" aria-label="Open experiment image ${esc(id)}">` +
-            `    <img loading="lazy" src="${esc(src)}" alt="${esc(fn)}">` +
-            `    <span class="ah-exp-tile-id">${esc(id)}</span>` +
-            '  </button>' +
-            `  <button type="button" class="ah-exp-tile-star${won ? " won" : ""}" data-id="${esc(id)}" aria-pressed="${won}" aria-label="Pick ${esc(id)} as winner">${won ? "\u2605 Winner" : "\u2606 Pick"}</button>` +
-            '</div>'
-        );
+    function sendExperimentToAgent(group, grid, gid) {
+        const lines = [`Experiment round feedback for "${prettyVarTitle(group.variable, gid)}" (group ${gid}, run ${grid.run}):`];
+        grid.rows.forEach((row) => row.cells.forEach((c) => {
+            if (!c) return;
+            const r = readRating(c);
+            const n = readNote(c).trim();
+            if (r > 0 || n) lines.push(`- ${c.image_id} (${row.label}, seed ${c.seed || "?"}): ${r > 0 ? `${r}/5 stars` : "unrated"}${n ? ` \u2014 "${n}"` : ""}`);
+        }));
+        const gen = (expStore.comments[gid] || "").trim();
+        if (gen) lines.push(`General comments: ${gen}`);
+        const win = expState.winners[gid];
+        if (win) lines.push(`Winner picked: ${win}`);
+        if (lines.length === 1) {
+            AH.toast("Rate or add a note on at least one image first.", "error");
+            return;
+        }
+        AH.openPage("create");
+        const inp = $("assistant-input");
+        const sendBtn = $("assistant-send");
+        if (!inp || !sendBtn) { AH.toast("The chat is not ready yet.", "error"); return; }
+        inp.value = lines.join("\n");
+        inp.dispatchEvent(new Event("input", { bubbles: true }));
+        sendBtn.click();
+        expStore.comments[gid] = "";
+        saveComments();
+        const g = $("ah-exp-general");
+        if (g) g.value = "";
+        plog(`Sent the ratings and notes of '${gid}' to the agent (${lines.length - 1} line(s)).`);
     }
+
+    // Open one experiment (and the run holding a given image) from elsewhere, e.g. the viewer's More menu.
+    AH.openExperiment = function (groupId, filename) {
+        AH.openPage("experiments");
+        if (!groupId) return;
+        expState.selectedId = String(groupId);
+        expState.selectedRun = "";
+        expStore.pinned = [];
+        const g = expState.groups.find((x) => String(x.group_id || "") === String(groupId));
+        const im = g && (g.images || []).find((i) => i.filename === filename);
+        if (im && im.run_id) expState.selectedRun = String(im.run_id);
+        renderExperimentsList();
+        renderExperimentDetail();
+    };
 
     // --------------------------------------------------------- Spending Page
     async function loadSpending() {
@@ -881,7 +930,7 @@
             "ah-library": "library",
             library: "library",
             characters: "library",
-            reports: "library",
+            reports: "reports",
             system: "library",
         };
         const target = navMap[viewKey] || viewKey;
@@ -917,6 +966,9 @@
             hostSettingsCards(true);
             callSwitchView("settings");
             refreshSettingsEngines();
+        } else if (key === "reports") {
+            ensureReportsHead();
+            callSwitchView("reports");
         } else if (SUB_VIEWS.includes(key)) {
             if (key === "system") restoreAdvancedToSystem();
             callSwitchView(key);
@@ -939,7 +991,7 @@
             if (v === "chat") return AH.openPage("create");
             if (v === "library") return AH.openPage("library");
             if (v === "system") return AH.openPage("settings");
-            if (["gallery", "experiments", "spending", "settings"].includes(v)) return AH.openPage(v);
+            if (["gallery", "experiments", "spending", "settings", "reports"].includes(v)) return AH.openPage(v);
         }
         if (typeof origGoView === "function") return origGoView(v);
         return callSwitchView(v);
@@ -955,7 +1007,7 @@
         { group: "Library", label: "Characters & Body Types", hint: "Library", kw: "characters people body types", run: () => LIB_CARDS[2].open() },
         { group: "Library", label: "Train a person (LoRA training)", hint: "Library", kw: "train lora person", run: () => LIB_CARDS[3].open() },
         { group: "Library", label: "GPUs & providers", hint: "Library", kw: "gpus providers reliability launch settings", run: () => LIB_CARDS[4].open() },
-        { group: "Library", label: "Reports & logs", hint: "Library", kw: "reports bugs logs diagnostics", run: () => LIB_CARDS[5].open() },
+        { group: "Go to", label: "Reports (file a problem or idea, with screenshots)", hint: "Reports", kw: "reports report bug problem screenshot idea feedback logs diagnostics", run: () => AH.openPage("reports") },
     ]);
 
     function onLookChange(on) {
