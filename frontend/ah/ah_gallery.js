@@ -21,8 +21,8 @@
     function isAhOn() { return html.classList.contains("ah"); }
     function glog(msg, level) {
         try {
-            if (AH() && typeof AH().log === "function") AH().log("[Gallery] " + msg, level || "info");
-            else if (typeof log === "function") log("[Gallery] " + msg, level || "info");
+            if (typeof log === "function") log("[AH Gallery] " + msg, level || "info");
+            else console.log("[AH Gallery] " + msg);
         } catch (e) { /* ignore */ }
     }
     function gtoast(msg, kind) {
@@ -86,6 +86,16 @@
         book: '<svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 012-2h13v18H6a2 2 0 01-2-2V5z"/><path d="M8 7h7"/></svg>',
         download: '<svg viewBox="0 0 24 24"><path d="M12 3v13M7 11l5 5 5-5M4 20h16"/></svg>',
         check: '<svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>',
+        x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+        full: '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
+        fullExit: '<svg viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>',
+        info: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>',
+        tag: '<svg viewBox="0 0 24 24"><path d="M3 12V4h8l10 10-8 8L3 12z"/><circle cx="7.5" cy="8.5" r="1.2"/></svg>',
+        attach: '<svg viewBox="0 0 24 24"><path d="M21 11l-8.5 8.5a5 5 0 01-7-7L14 4a3.3 3.3 0 014.7 4.7L10.2 17.2a1.7 1.7 0 01-2.4-2.4L15 7.6"/></svg>',
+        user: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0116 0"/></svg>',
+        brain: '<svg viewBox="0 0 24 24"><path d="M12 4.5a2.5 2.5 0 00-5 .3 3 3 0 00-1.5 5.3A3 3 0 007 15.6a2.5 2.5 0 005 2.4V4.5zM12 4.5a2.5 2.5 0 015 .3 3 3 0 011.5 5.3 3 3 0 01-1.5 5.5 2.5 2.5 0 01-5 2.4"/></svg>',
+        compare: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="8" height="14" rx="1.5"/><rect x="13" y="5" width="8" height="14" rx="1.5"/></svg>',
+        rows: '<svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>',
     };
 
     const TABS = [
@@ -113,9 +123,12 @@
     const state = {
         items: [],
         favorites: new Set(),
-        expFiles: new Set(),
-        expGroupByFile: new Map(),
-        trackingByFile: new Map(),
+        expKeys: new Map(),        // "date|name" -> { group_id, image_id, role } (date+name, never name alone)
+        trackingByFile: new Map(), // "date|name" -> tracking record
+        trackingByName: new Map(), // name -> record, used only when the name is unique in the library
+        nameCounts: new Map(),     // name -> how many day folders hold that name
+        collections: [],           // [{ id, name, items: ["date|name"] }]
+        tags: loadJsonMap("ahImageTags"),
         recipeNames: new Map(),
         characterNames: [],
         detailsByFile: new Map(),
@@ -129,8 +142,15 @@
         selected: new Set(),
         loading: false,
         loadedOnce: false,
-        pendingDeletes: new Map(), // name -> { item, timer, index }
+        pendingDeletes: new Map(), // "date|name" -> { item, timer, group }
         undoLastName: "",
+        lastClickedKey: "",        // for shift-click range select
+        colSets: new Map(),        // collection id -> Set of "date|name"
+        renderOrder: [],           // items in the order they are drawn (range select)
+        visList: [],               // the filtered list the viewer pages through
+        hoverBar: null,
+        hoverTile: null,
+        hoverItem: null,
         // viewer
         vOpen: false,
         vList: [],
@@ -142,6 +162,11 @@
         vPanX: 0,
         vPanY: 0,
         vRotation: 0,
+        vDetailsOpen: false,
+        vFull: false,
+        vStripHidden: false,
+        usageServer: {},
+        usageLoaded: false,
         vVisionBusy: false,
         vVisionHistory: [],
         vVisionImage: null,
@@ -173,32 +198,49 @@
         try { localStorage.setItem(key, JSON.stringify(obj)); } catch { /* ignore */ }
     }
 
-    function getRating(name) {
-        const v = Number(state.ratings[name] || 0);
+    // An output is identified by "date|name": the same file name can exist in two day folders.
+    function K(it) { return `${(it && it.date) || ""}|${(it && it.name) || ""}`; }
+    function itemByKey(key) {
+        const i = key.indexOf("|");
+        const date = key.slice(0, i), name = key.slice(i + 1);
+        return state.items.find((x) => x.name === name && (x.date || "") === date) || null;
+    }
+    function refOf(it) { return { date: it.date || "", name: it.name }; }
+
+    // Ratings are saved under "date|name"; older saves under the bare name are still read.
+    function getRating(x) {
+        const it = typeof x === "string" ? { name: x, date: "" } : x;
+        if (!it) return 0;
+        const v = Number(state.ratings[K(it)] || (state.nameCounts.get(it.name) > 1 ? 0 : state.ratings[it.name]) || 0);
         return v >= 1 && v <= 5 ? v : 0;
     }
-    function setRating(name, stars) {
-        if (!name) return;
+    function setRating(x, stars) {
+        const it = typeof x === "string" ? { name: x, date: "" } : x;
+        if (!it || !it.name) return;
         const n = Math.max(0, Math.min(5, Number(stars) || 0));
-        if (n === 0) delete state.ratings[name];
-        else state.ratings[name] = n;
+        const key = K(it);
+        if (n === 0) { delete state.ratings[key]; if (!(state.nameCounts.get(it.name) > 1)) delete state.ratings[it.name]; }
+        else state.ratings[key] = n;
         saveJsonMap(STORAGE_RATINGS, state.ratings);
-        glog(`Rated ${name}: ${n} star(s).`);
+        glog(`Rated ${key}: ${n} star(s).`);
     }
+    function tagsOf(it) { return Array.isArray(state.tags[K(it)]) ? state.tags[K(it)] : []; }
 
     // --------------------------------------------------------- metadata helpers
     function metaFor(item) {
         if (!item) return {};
         const name = item.name;
-        const det = state.detailsByFile.get(name);
-        const tr = state.trackingByFile.get(name) || {};
+        const key = K(item);
+        const det = state.detailsByFile.get(key);
+        const tr = state.trackingByFile.get(key) || (state.nameCounts.get(name) > 1 ? null : state.trackingByName.get(name)) || {};
         const sum = (det && det.summary) || {};
         const prompt = sum.positive || tr.prompt || item.post_title || "";
         const model = sum.checkpoint || tr.checkpoint || "";
         const recipeId = tr.recipe_id || "";
         const recipe = state.recipeNames.get(recipeId) || tr.workflow || "";
         const seed = sum.seed != null ? String(sum.seed) : (tr.seed != null ? String(tr.seed) : "");
-        const expGroup = (sum.experiment && sum.experiment.group) || tr.experiment_group || state.expGroupByFile.get(name) || "";
+        const expInfo = state.expKeys.get(key);
+        const expGroup = (expInfo && expInfo.group_id) || (sum.experiment && sum.experiment.group && sum.experiment.group) || "";
         let charName = tr.character || tr.character_name || "";
         if (!charName && prompt && state.characterNames.length) {
             const low = prompt.toLowerCase();
@@ -221,10 +263,11 @@
         const q = state.query.trim().toLowerCase();
         const toks = q ? q.split(/\s+/).filter(Boolean) : [];
         return state.items.filter((it) => {
-            if (state.pendingDeletes.has(it.name)) return false;
+            if (state.pendingDeletes.has(K(it))) return false;
             const isFav = state.favorites.has(it.name);
-            const isExp = state.expFiles.has(it.name);
+            const isExp = state.expKeys.has(K(it));
             const isTrain = !!it.training;
+            if (state.tab.startsWith("col:") && !colSetFor(state.tab.slice(4)).has(K(it))) return false;
             if (state.tab === "favorites" && !isFav) return false;
             if (state.tab === "experiments" && !isExp) return false;
             if (state.tab === "training" && !isTrain) return false;
@@ -243,6 +286,7 @@
                 m.seed,
                 m.expGroup,
                 m.charName,
+                tagsOf(it).join(" "),
                 sessionLabelFor(it),
             ].filter(Boolean).join(" ").toLowerCase();
             return toks.every((t) => hay.includes(t));
@@ -267,7 +311,7 @@
             } else if (mode === "model") {
                 add(m.model || "Unknown model", it);
             } else if (mode === "rating") {
-                const r = getRating(it.name);
+                const r = getRating(it);
                 add(r ? `${"★".repeat(r)}${"☆".repeat(5 - r)} (${r}/5)` : "Unrated", it);
             } else {
                 add(sessionLabelFor(it), it);
@@ -298,17 +342,23 @@
                     ? fetchOutputsList(!!force, "ah-gallery")
                     : apiJson("/api/outputs?caller=ah-gallery");
 
-                const [outputs, favRes, expRes, trRes, recRes, chRes] = await Promise.allSettled([
+                const [outputs, favRes, expRes, trRes, recRes, chRes, colRes] = await Promise.allSettled([
                     outputsPromise,
                     apiJson("/api/gallery/favorites"),
-                    apiJson("/api/experiments"),
+                    apiJson("/api/ah/experiment-index"),
                     apiJson("/api/tracking"),
                     apiJson("/api/recipes"),
                     apiJson("/api/characters"),
+                    apiJson("/api/ah/collections"),
                 ]);
 
                 if (outputs.status === "fulfilled" && Array.isArray(outputs.value)) {
                     state.items = outputs.value;
+                    const counts = new Map();
+                    for (const it of state.items) counts.set(it.name, (counts.get(it.name) || 0) + 1);
+                    state.nameCounts = counts;
+                    const dup = Array.from(counts.entries()).filter(([, n]) => n > 1).length;
+                    if (dup) glog(`${dup} file name(s) exist in more than one day folder; they are matched by date + name.`);
                 }
                 if (favRes.status === "fulfilled" && Array.isArray(favRes.value.favorites)) {
                     state.favorites = new Set(favRes.value.favorites);
@@ -317,28 +367,29 @@
                         favRes.value.favorites.forEach((f) => galleryFavorites.add(f));
                     }
                 }
-                if (expRes.status === "fulfilled" && Array.isArray(expRes.value.groups)) {
-                    const files = new Set();
-                    const gmap = new Map();
-                    for (const g of expRes.value.groups) {
-                        for (const im of (Array.isArray(g.images) ? g.images : [])) {
-                            if (im && im.filename) {
-                                const fn = String(im.filename);
-                                files.add(fn);
-                                if (g.group_id) gmap.set(fn, String(g.group_id));
-                            }
-                        }
-                    }
-                    state.expFiles = files;
-                    state.expGroupByFile = gmap;
+                if (expRes.status === "fulfilled" && expRes.value && expRes.value.keys) {
+                    state.expKeys = new Map(Object.entries(expRes.value.keys));
+                } else if (expRes.status === "rejected") {
+                    glog(`Experiment index unavailable (${expRes.reason && expRes.reason.message || expRes.reason}); no image will be marked as an experiment.`, "warn");
+                }
+                if (colRes.status === "fulfilled" && Array.isArray(colRes.value.collections)) {
+                    state.collections = colRes.value.collections;
+                    if (state.tab.startsWith("col:") && !state.collections.some((c) => c.id === state.tab.slice(4))) state.tab = "all";
+                    renderTabs();
                 }
                 if (trRes.status === "fulfilled" && Array.isArray(trRes.value.generations)) {
                     const tmap = new Map();
+                    const byName = new Map();
                     for (const g of trRes.value.generations) {
-                        const fn = String(g.output || "").replace(/\\/g, "/").split("/").pop();
-                        if (fn) tmap.set(fn, g);
+                        const parts = String(g.output || "").replace(/\\/g, "/").split("/");
+                        const fn = parts.pop();
+                        const day = parts.pop() || "";
+                        if (!fn) continue;
+                        if (/^\d{4}-\d{2}-\d{2}$/.test(day)) tmap.set(`${day}|${fn}`, g);
+                        else byName.set(fn, g);
                     }
                     state.trackingByFile = tmap;
+                    state.trackingByName = byName;
                 }
                 if (recRes.status === "fulfilled" && Array.isArray(recRes.value.recipes)) {
                     const rmap = new Map();
@@ -365,11 +416,12 @@
 
     async function fetchDetailsFor(item) {
         if (!item || !item.name) return null;
-        if (state.detailsByFile.has(item.name)) return state.detailsByFile.get(item.name);
+        const dkey = K(item);
+        if (state.detailsByFile.has(dkey)) return state.detailsByFile.get(dkey);
         try {
             const row = await apiJson(`/api/outputs/details?name=${encodeURIComponent(item.name)}&date=${encodeURIComponent(item.date || "")}`);
             if (row && typeof row === "object") {
-                state.detailsByFile.set(item.name, row);
+                state.detailsByFile.set(dkey, row);
                 return row;
             }
         } catch (err) {
@@ -379,6 +431,39 @@
     }
 
     // --------------------------------------------------------- DOM scaffolding
+    function colSetFor(id) { return state.colSets.get(id) || EMPTY_SET; }
+    const EMPTY_SET = new Set();
+    function rebuildColSets() {
+        const m = new Map();
+        for (const c of state.collections) m.set(c.id, new Set(Array.isArray(c.items) ? c.items : []));
+        state.colSets = m;
+    }
+
+    function renderTabs() {
+        const box = $("ah-gal-tabs");
+        if (!box) return;
+        rebuildColSets();
+        box.innerHTML =
+            TABS.map((t) => `<button type="button" class="ah-gal-tab${t.id === state.tab ? " on" : ""}" role="tab" aria-selected="${t.id === state.tab}" data-ah-tab="${t.id}">${t.label}</button>`).join("") +
+            state.collections.map((c) => {
+                const id = "col:" + c.id;
+                return `<button type="button" class="ah-gal-tab col${id === state.tab ? " on" : ""}" role="tab" aria-selected="${id === state.tab}" data-ah-tab="${esc(id)}" data-tip="Your collection">${esc(c.name)}<span class="ah-gal-tab-n">${(c.items || []).length}</span></button>`;
+            }).join("") +
+            `<button type="button" class="ah-gal-tab add" id="ah-gal-newcol" aria-label="New collection" data-tip="New collection">+</button>`;
+        updateColCtl();
+    }
+
+    function updateColCtl() {
+        const bar = $("ah-gal-colctl");
+        if (!bar) return;
+        const isCol = state.tab.startsWith("col:");
+        bar.hidden = !isCol;
+        if (!isCol) return;
+        const c = state.collections.find((x) => x.id === state.tab.slice(4));
+        if (!c) { bar.hidden = true; return; }
+        $("ah-gal-colctl-name").textContent = `Collection · ${c.name} · ${(c.items || []).length} image${(c.items || []).length === 1 ? "" : "s"}`;
+    }
+
     function buildGalleryShell() {
         const view = $("view-gallery");
         if (!view || $("ah-gallery-shell")) return;
@@ -387,37 +472,61 @@
         shell.innerHTML =
             '<div class="ah-gal-head">' +
             '<h1 class="ah-gal-title">Gallery</h1>' +
-            '<div class="ah-gal-tabs" id="ah-gal-tabs" role="tablist" aria-label="Collections">' +
-            TABS.map((t) => `<button type="button" class="ah-gal-tab${t.id === state.tab ? " on" : ""}" role="tab" aria-selected="${t.id === state.tab}" data-ah-tab="${t.id}">${t.label}</button>`).join("") +
-            "</div>" +
-            `<label class="ah-gal-search">${SVG.search}<input id="ah-gal-search-input" type="text" aria-label="Search everything" placeholder="Search prompts, sessions, characters, seeds" autocomplete="off" spellcheck="false"><button type="button" class="ah-gal-search-clear" id="ah-gal-search-clear" aria-label="Clear search" hidden>✕</button></label>` +
+            '<div class="ah-gal-tabs" id="ah-gal-tabs" role="tablist" aria-label="Collections"></div>' +
+            `<label class="ah-gal-search">${SVG.search}<input id="ah-gal-search-input" type="text" aria-label="Search everything" placeholder="Search prompts, sessions, characters, seeds, tags" autocomplete="off" spellcheck="false"><button type="button" class="ah-gal-search-clear" id="ah-gal-search-clear" aria-label="Clear search" hidden>✕</button></label>` +
             '<span class="ah-gal-spacer"></span>' +
             '<select class="ah-gal-groupby" id="ah-gal-groupby" aria-label="Group by">' +
             GROUP_MODES.map((g) => `<option value="${g.id}"${g.id === state.groupBy ? " selected" : ""}>${g.label}</option>`).join("") +
             "</select>" +
-            '<button type="button" class="ah-gal-btn" id="ah-gal-review-btn" data-tip="Start quick review · R">Quick review</button>' +
-            '<button type="button" class="ah-gal-btn" id="ah-gal-select-btn" data-tip="Select images to batch publish">Select</button>' +
+            '<button type="button" class="ah-gal-btn" id="ah-gal-review-btn" data-tip="Swipe through the images shown here and keep, favourite or delete · R">Quick review</button>' +
+            '<button type="button" class="ah-gal-btn" id="ah-gal-select-btn" data-tip="Pick several images, then act on them together · Ctrl+A selects all shown">Select</button>' +
+            "</div>" +
+            '<div class="ah-gal-colctl" id="ah-gal-colctl" hidden>' +
+            '<span class="ah-gal-colctl-name" id="ah-gal-colctl-name"></span>' +
+            '<button type="button" class="ah-gal-btn" id="ah-gal-col-rename" data-tip="Rename this collection">Rename</button>' +
+            '<button type="button" class="ah-gal-btn danger" id="ah-gal-col-delete" data-tip="Delete this collection (the images stay in the gallery)">Delete collection</button>' +
             "</div>" +
             '<div class="ah-gal-batch-bar" id="ah-gal-batch-bar" hidden>' +
             '<span class="ah-gal-batch-count" id="ah-gal-batch-count">0 selected</span>' +
-            '<button type="button" class="ah-gal-btn" id="ah-gal-select-all">Select all visible</button>' +
-            '<button type="button" class="ah-gal-btn" id="ah-gal-select-clear">Clear</button>' +
-            '<button type="button" class="ah-gal-btn accent" id="ah-gal-batch-pub" disabled>Publish selected</button>' +
+            '<button type="button" class="ah-gal-btn" id="ah-gal-select-all" data-tip="Select every image shown · Ctrl+A">Select all shown</button>' +
+            '<button type="button" class="ah-gal-btn" id="ah-gal-select-clear" data-tip="Unselect everything">Clear</button>' +
             "</div>" +
             '<div class="ah-gal-body" id="ah-gal-body"></div>';
         view.appendChild(shell);
+        // The selection bar is a SIBLING of the blurred shell (never a blurred layer inside another blurred layer).
+        if (!$("ah-sel-bar")) {
+            const sb = document.createElement("div");
+            sb.className = "ah-sel-bar";
+            sb.id = "ah-sel-bar";
+            sb.setAttribute("role", "toolbar");
+            sb.setAttribute("aria-label", "Actions for the selected images");
+            sb.hidden = true;
+            view.appendChild(sb);
+        }
+        renderTabs();
+        buildSelectionBar();
 
         $("ah-gal-tabs").addEventListener("click", (e) => {
+            if (e.target.closest("#ah-gal-newcol")) { openNewCollectionPopup(e.target.closest("#ah-gal-newcol"), null); return; }
             const b = e.target.closest("[data-ah-tab]");
             if (!b) return;
             state.tab = b.dataset.ahTab;
             state.renderLimit = PAGE_SIZE;
-            shell.querySelectorAll("[data-ah-tab]").forEach((el) => {
-                const on = el.dataset.ahTab === state.tab;
-                el.classList.toggle("on", on);
-                el.setAttribute("aria-selected", on ? "true" : "false");
-            });
+            renderTabs();
             renderGallery();
+        });
+        $("ah-gal-col-rename").addEventListener("click", (e) => {
+            const c = state.collections.find((x) => x.id === state.tab.slice(4));
+            if (c) openTextPopup(e.currentTarget, { title: "Rename collection", value: c.name, cta: "Rename", onSubmit: (v) => renameCollection(c.id, v) });
+        });
+        $("ah-gal-col-delete").addEventListener("click", () => {
+            const c = state.collections.find((x) => x.id === state.tab.slice(4));
+            if (c) confirmDialog({
+                title: `Delete the collection "${c.name}"?`,
+                body: "Only the collection is deleted. Its images stay in the gallery.",
+                cta: "Delete collection", danger: true,
+                onOk: () => deleteCollection(c.id),
+            });
         });
 
         const searchInput = $("ah-gal-search-input");
@@ -452,15 +561,14 @@
         $("ah-gal-select-all").addEventListener("click", selectAllVisible);
         $("ah-gal-select-clear").addEventListener("click", () => {
             state.selected.clear();
-            updateBatchBar();
-            renderGallery();
+            state.lastClickedKey = "";
+            syncSelectionUi();
         });
-        $("ah-gal-batch-pub").addEventListener("click", openBatchPublishModal);
+        wireGridEvents($("ah-gal-body"));
     }
 
-    function toggleSelectMode() {
-        state.selecting = !state.selecting;
-        if (!state.selecting) state.selected.clear();
+    function setSelecting(on) {
+        state.selecting = !!on;
         const shell = $("ah-gallery-shell");
         if (shell) shell.classList.toggle("selecting", state.selecting);
         const btn = $("ah-gal-select-btn");
@@ -468,31 +576,193 @@
             btn.classList.toggle("on", state.selecting);
             btn.textContent = state.selecting ? "Done selecting" : "Select";
         }
-        updateBatchBar();
-        renderGallery();
+    }
+
+    function toggleSelectMode() {
+        setSelecting(!state.selecting);
+        if (!state.selecting) state.selected.clear();
+        syncSelectionUi();
     }
 
     function selectAllVisible() {
-        const list = filteredItems().slice(0, state.renderLimit);
-        list.forEach((it) => state.selected.add(it.name));
+        const list = state.renderOrder.length ? state.renderOrder : filteredItems().slice(0, state.renderLimit);
+        setSelecting(true);
+        list.forEach((it) => state.selected.add(K(it)));
+        glog(`Selected all ${list.length} image(s) shown.`);
+        syncSelectionUi();
+    }
+
+    // Repaint only the tiles' selected look + the bars (no full re-render).
+    function syncSelectionUi() {
+        const body = $("ah-gal-body");
+        if (body) {
+            body.querySelectorAll(".ah-tile").forEach((t) => {
+                const on = state.selected.has(t.dataset.k);
+                t.classList.toggle("selected", on);
+                const c = t.querySelector(".ah-tile-chk");
+                if (c) c.textContent = on ? "✓" : "";
+                t.setAttribute("aria-pressed", on ? "true" : "false");
+            });
+        }
         updateBatchBar();
-        renderGallery();
     }
 
     function updateBatchBar() {
         const bar = $("ah-gal-batch-bar");
         const countEl = $("ah-gal-batch-count");
-        const pubBtn = $("ah-gal-batch-pub");
         if (!bar) return;
         bar.hidden = !state.selecting;
         const n = state.selected.size;
         if (countEl) countEl.textContent = `${n} image${n === 1 ? "" : "s"} selected`;
-        if (pubBtn) {
-            pubBtn.disabled = n === 0;
-            pubBtn.textContent = n > 0 ? `Publish selected (${n})` : "Publish selected";
+        updateSelectionBar();
+    }
+
+    function selectedItems() {
+        const out = [];
+        for (const k of state.selected) {
+            const it = itemByKey(k);
+            if (it && !state.pendingDeletes.has(k)) out.push(it);
+        }
+        return out;
+    }
+
+    function toggleSelectKey(key, on) {
+        const want = typeof on === "boolean" ? on : !state.selected.has(key);
+        if (want) state.selected.add(key); else state.selected.delete(key);
+    }
+
+    function rangeSelect(fromKey, toKey) {
+        const order = state.renderOrder.map(K);
+        const a = order.indexOf(fromKey), b = order.indexOf(toKey);
+        if (a < 0 || b < 0) { toggleSelectKey(toKey, true); return; }
+        const [lo, hi] = a < b ? [a, b] : [b, a];
+        for (let i = lo; i <= hi; i += 1) state.selected.add(order[i]);
+        glog(`Shift-click selected ${hi - lo + 1} image(s) from ${order[lo]} to ${order[hi]}.`);
+    }
+
+    // ------------------------------------------------ grid events (one listener for every tile)
+    function wireGridEvents(body) {
+        // Touch: press and hold a tile (about half a second) starts selection; then taps toggle tiles.
+        let lp = null;
+        const lpCancel = () => { if (lp) { clearTimeout(lp.t); lp = null; } };
+        body.addEventListener("pointerdown", (e) => {
+            if (e.pointerType === "mouse") return;
+            const tile = e.target.closest && e.target.closest(".ah-tile");
+            if (!tile || e.target.closest("[data-act], .ah-tile-chk")) return;
+            if (tile !== state.hoverTile) attachHoverBar(tile);
+            const x0 = e.clientX, y0 = e.clientY;
+            lp = { x: x0, y: y0, t: setTimeout(() => {
+                lp = null;
+                const it = itemByKey(tile.dataset.k || "");
+                if (!it) return;
+                state.suppressClick = true;
+                setTimeout(() => { state.suppressClick = false; }, 900);
+                setSelecting(true);
+                if (!state.selected.has(K(it))) toggleSelectKey(K(it));
+                state.lastClickedKey = K(it);
+                syncSelectionUi();
+                try { navigator.vibrate && navigator.vibrate(18); } catch { /* ignore */ }
+                glog(`Touch: long-press started selection on ${it.name}.`);
+            }, 520) };
+        });
+        body.addEventListener("pointermove", (e) => { if (lp && Math.hypot(e.clientX - lp.x, e.clientY - lp.y) > 10) lpCancel(); });
+        body.addEventListener("pointerup", lpCancel);
+        body.addEventListener("pointercancel", lpCancel);
+        body.addEventListener("contextmenu", (e) => { if (e.target.closest && e.target.closest(".ah-tile") && matchMedia("(pointer: coarse)").matches) e.preventDefault(); });
+        body.addEventListener("mouseover", (e) => {
+            const tile = e.target.closest && e.target.closest(".ah-tile");
+            if (tile && tile !== state.hoverTile) attachHoverBar(tile);
+        });
+        body.addEventListener("mouseleave", () => detachHoverBar());
+        body.addEventListener("click", (e) => {
+            const tile = e.target.closest(".ah-tile");
+            if (!tile) return;
+            if (state.suppressClick) { state.suppressClick = false; return; }
+            const it = itemByKey(tile.dataset.k || "");
+            if (!it) return;
+            const actEl = e.target.closest("[data-act]");
+            const act = actEl ? actEl.dataset.act : "";
+            if (act) { e.stopPropagation(); runTileAction(act, it, actEl, tile); return; }
+            const key = K(it);
+            if (e.target.closest(".ah-tile-chk")) {
+                setSelecting(true);
+                if (e.shiftKey && state.lastClickedKey) rangeSelect(state.lastClickedKey, key); else toggleSelectKey(key);
+                state.lastClickedKey = key;
+                syncSelectionUi();
+                return;
+            }
+            if (state.selecting || e.ctrlKey || e.metaKey || (e.shiftKey && state.lastClickedKey)) {
+                setSelecting(true);
+                if (e.shiftKey && state.lastClickedKey) rangeSelect(state.lastClickedKey, key); else toggleSelectKey(key);
+                state.lastClickedKey = key;
+                syncSelectionUi();
+                return;
+            }
+            if (state.suppressClick) { state.suppressClick = false; return; }
+            state.lastClickedKey = key;
+            const list = state.visList.length ? state.visList : filteredItems();
+            state.vOrigin = { el: tile.querySelector("img") || tile, key };
+            openAhViewer(list, Math.max(0, list.indexOf(it)));
+        });
+        body.addEventListener("keydown", (e) => {
+            if ((e.key === "Enter" || e.key === " ") && e.target.classList && e.target.classList.contains("ah-tile")) {
+                e.preventDefault();
+                e.target.click();
+            }
+        });
+    }
+
+    // The hover bar is built ONCE and moved to whichever tile the pointer is over.
+    function ensureHoverBar() {
+        if (state.hoverBar) return state.hoverBar;
+        const d = document.createElement("div");
+        d.className = "ah-tile-hover";
+        d.innerHTML =
+            `<button type="button" class="ah-th-heart" data-act="fav" aria-label="Favourite" data-tip="Favourite">${SVG.heart}</button>` +
+            '<div class="ah-th-bar" role="toolbar" aria-label="Quick actions">' +
+            `<button type="button" class="ah-th-btn" data-act="details" aria-label="Details" data-tip="Open with the details panel">${SVG.info}<span>Details</span></button>` +
+            `<button type="button" class="ah-th-btn" data-act="chat" aria-label="Add to chat" data-tip="Attach to the chat as a reference">${SVG.chat}</button>` +
+            `<button type="button" class="ah-th-btn" data-act="similar" aria-label="More like this" data-tip="Ask the agent for more like this">${SVG.shuffle}</button>` +
+            `<button type="button" class="ah-th-btn" data-act="more" aria-label="More actions" aria-haspopup="menu" data-tip="More actions">${SVG.more}</button>` +
+            "</div>";
+        state.hoverBar = d;
+        return d;
+    }
+
+    function attachHoverBar(tile) {
+        const bar = ensureHoverBar();
+        state.hoverTile = tile;
+        tile.appendChild(bar);
+        const it = itemByKey(tile.dataset.k || "");
+        state.hoverItem = it;
+        const fav = it && state.favorites.has(it.name);
+        bar.querySelector(".ah-th-heart").classList.toggle("on", !!fav);
+        bar.querySelector(".ah-th-heart").dataset.tip = fav ? "Remove from favourites" : "Add to favourites";
+    }
+
+    function detachHoverBar() {
+        if (state.hoverBar && state.hoverBar.parentNode && !$("ah-pop")) state.hoverBar.remove();
+        if (!$("ah-pop")) state.hoverTile = null;
+    }
+
+    async function runTileAction(act, it, anchor, tile) {
+        if (act === "fav") {
+            await toggleFavorite(it.name);
+            attachHoverBar(tile);
+        } else if (act === "details") {
+            const list = state.visList.length ? state.visList : filteredItems();
+            state.vOrigin = { el: tile.querySelector("img") || tile, key: K(it) };
+            openAhViewer(list, Math.max(0, list.indexOf(it)), { openDetails: true });
+        } else if (act === "chat") {
+            await attachToChat([it]);
+        } else if (act === "similar") {
+            await moreLikeThese([it]);
+        } else if (act === "more") {
+            openTileMenu(anchor, it);
         }
     }
 
+    // ---------------------------------------------------------------- render
     function renderGallery() {
         if (!isAhOn()) return;
         const view = $("view-gallery");
@@ -501,14 +771,22 @@
         const body = $("ah-gal-body");
         if (!body) return;
         updateBatchBar();
+        updateColCtl();
 
         const items = filteredItems();
+        state.visList = items;
+        state.renderOrder = [];
         if (!items.length) {
-            body.innerHTML = `<div class="ah-gal-empty">${state.loading ? "Loading gallery…" : (state.query ? "No images match your search." : "No outputs yet — generated images and videos will appear here.")}</div>`;
+            if (state.hoverBar) state.hoverBar.remove();
+            state.hoverTile = null;
+            const inCol = state.tab.startsWith("col:");
+            body.innerHTML = `<div class="ah-gal-empty">${state.loading ? "Loading gallery…" : (state.query ? "No images match your search." : (inCol ? "This collection is empty. Select images and use “Collection” to add them." : "No outputs yet — generated images and videos will appear here."))}</div>`;
             return;
         }
 
         const groups = groupItems(items);
+        if (state.hoverBar) state.hoverBar.remove();
+        state.hoverTile = null;
         body.replaceChildren();
         let remaining = state.renderLimit;
         let drawn = 0;
@@ -528,9 +806,13 @@
             grid.className = "ah-gal-grid";
 
             for (const it of slice) {
-                const tile = document.createElement("button");
-                tile.type = "button";
-                tile.className = "ah-tile" + (state.selected.has(it.name) ? " selected" : "");
+                state.renderOrder.push(it);
+                const key = K(it);
+                const tile = document.createElement("div");
+                tile.setAttribute("role", "button");
+                tile.tabIndex = 0;
+                tile.dataset.k = key;
+                tile.className = "ah-tile" + (state.selected.has(key) ? " selected" : "");
                 tile.setAttribute("aria-label", it.post_title || it.name);
 
                 const bustUrl = `${it.url}?v=${it.mtime || 0}`;
@@ -559,7 +841,7 @@
                     tile.appendChild(fav);
                 }
 
-                const rating = getRating(it.name);
+                const rating = getRating(it);
                 if (isVideo(it.name) || rating > 0) {
                     const badge = document.createElement("span");
                     badge.className = "ah-tile-badge";
@@ -569,22 +851,9 @@
 
                 const chk = document.createElement("span");
                 chk.className = "ah-tile-chk";
-                chk.textContent = state.selected.has(it.name) ? "✓" : "";
+                chk.setAttribute("data-tip", "Select · Shift-click selects a range");
+                chk.textContent = state.selected.has(key) ? "✓" : "";
                 tile.appendChild(chk);
-
-                tile.addEventListener("click", () => {
-                    if (state.selecting) {
-                        if (state.selected.has(it.name)) state.selected.delete(it.name);
-                        else state.selected.add(it.name);
-                        tile.classList.toggle("selected", state.selected.has(it.name));
-                        chk.textContent = state.selected.has(it.name) ? "✓" : "";
-                        updateBatchBar();
-                        return;
-                    }
-                    const list = filteredItems();
-                    const idx = Math.max(0, list.indexOf(it));
-                    openAhViewer(list, idx);
-                });
 
                 grid.appendChild(tile);
             }
@@ -605,6 +874,95 @@
             wrap.appendChild(moreBtn);
             body.appendChild(wrap);
         }
+    }
+
+    // --------------------------------------------------- shared popups and dialogs
+    function closePopup() {
+        const p = $("ah-pop");
+        if (p) {
+            // Leave with a short transform-only animation (the glass never fades), then drop out of the page.
+            p.id = "ah-pop-x";
+            p.classList.add("leaving");
+            setTimeout(() => p.remove(), 130);
+        }
+        document.removeEventListener("mousedown", onPopOutside, true);
+        document.removeEventListener("keydown", onPopKey, true);
+        if (state.hoverBar && state.hoverTile && !state.hoverTile.matches(":hover")) { state.hoverBar.remove(); state.hoverTile = null; }
+    }
+    function onPopOutside(e) {
+        const p = $("ah-pop");
+        if (p && !p.contains(e.target) && !(e.target.closest && e.target.closest("[data-pop-anchor]"))) closePopup();
+    }
+    function onPopKey(e) {
+        if (e.key === "Escape") { e.stopImmediatePropagation(); e.preventDefault(); closePopup(); }
+    }
+    // One glass popup at a time, placed beside an anchor element (never off-screen).
+    function openPopup(anchor, html, cls) {
+        closePopup();
+        const p = document.createElement("div");
+        p.id = "ah-pop";
+        p.className = "ah-pop" + (cls ? " " + cls : "");
+        p.setAttribute("role", "menu");
+        p.innerHTML = html;
+        document.body.appendChild(p);
+        const r = anchor ? anchor.getBoundingClientRect() : { left: innerWidth / 2, right: innerWidth / 2, top: innerHeight / 2, bottom: innerHeight / 2, width: 0 };
+        const pw = p.offsetWidth, ph = p.offsetHeight;
+        let left = Math.min(Math.max(8, r.left + r.width / 2 - pw / 2), innerWidth - pw - 8);
+        let top = r.top - ph - 10;
+        if (top < 8) top = Math.min(r.bottom + 10, innerHeight - ph - 8);
+        p.style.left = `${left}px`;
+        p.style.top = `${Math.max(8, top)}px`;
+        setTimeout(() => {
+            document.addEventListener("mousedown", onPopOutside, true);
+            document.addEventListener("keydown", onPopKey, true);
+        }, 0);
+        return p;
+    }
+
+    function openTextPopup(anchor, o) {
+        const p = openPopup(anchor,
+            `<div class="ah-pop-title">${esc(o.title)}</div>` +
+            `<input type="text" class="ah-pop-input" id="ah-pop-input" maxlength="60" value="${esc(o.value || "")}" placeholder="${esc(o.placeholder || "")}" autocomplete="off" spellcheck="false">` +
+            `<div class="ah-pop-row"><button type="button" class="ah-gal-btn" data-pop="cancel">Cancel</button><button type="button" class="ah-gal-btn accent" data-pop="ok">${esc(o.cta || "Save")}</button></div>`);
+        const inp = p.querySelector("#ah-pop-input");
+        inp.focus(); inp.select();
+        const go = async () => {
+            const v = inp.value.trim();
+            if (!v) { inp.focus(); return; }
+            closePopup();
+            await o.onSubmit(v);
+        };
+        p.querySelector('[data-pop="ok"]').addEventListener("click", go);
+        p.querySelector('[data-pop="cancel"]').addEventListener("click", closePopup);
+        inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
+        return p;
+    }
+
+    function confirmDialog(o) {
+        let m = $("ah-confirm");
+        if (m) m.remove();
+        m = document.createElement("div");
+        m.id = "ah-confirm";
+        m.setAttribute("role", "dialog");
+        m.setAttribute("aria-label", o.title);
+        const thumbs = (o.items || []).slice(0, 8).map((it) => `<div class="ah-bp-thumb"><img src="${it.thumb ? `${it.thumb}&v=${it.mtime || 0}` : `${it.url}?v=${it.mtime || 0}`}" alt="${esc(it.name)}"></div>`).join("");
+        m.innerHTML =
+            '<div class="ah-bp-dialog">' +
+            `<h2 class="ah-bp-title">${esc(o.title)}</h2>` +
+            `<div class="ah-confirm-body">${esc(o.body || "")}</div>` +
+            (thumbs ? `<div class="ah-bp-thumbs">${thumbs}</div>` : "") +
+            '<div class="ah-bp-actions">' +
+            '<button type="button" class="ah-gal-btn" id="ah-confirm-cancel">Cancel</button>' +
+            `<button type="button" class="ah-gal-btn ${o.danger ? "danger-fill" : "accent"}" id="ah-confirm-ok">${esc(o.cta || "OK")}</button>` +
+            "</div></div>";
+        document.body.appendChild(m);
+        const close = () => { m.remove(); document.removeEventListener("keydown", onKey, true); };
+        const onKey = (e) => { if (e.key === "Escape") { e.stopImmediatePropagation(); e.preventDefault(); close(); } };
+        document.addEventListener("keydown", onKey, true);
+        m.addEventListener("click", (e) => { if (e.target === m) close(); });
+        $("ah-confirm-cancel").addEventListener("click", close);
+        $("ah-confirm-ok").addEventListener("click", () => { close(); o.onOk(); });
+        $("ah-confirm-cancel").focus();
     }
 
     // --------------------------------------------------- favorites & soft-delete
@@ -640,50 +998,80 @@
 
     function scheduleDelete(item, opts = {}) {
         if (!item || !item.name) return;
-        const name = item.name;
-        if (state.pendingDeletes.has(name)) return;
-        const timer = setTimeout(() => commitDelete(name), 8000);
-        state.pendingDeletes.set(name, { item, timer, onUndo: opts.onUndo || null });
-        state.undoLastName = name;
-        state.selected.delete(name);
-        showUndoToast(name);
-        glog(`Scheduled delete for ${name} (8s undo window).`);
+        const key = K(item);
+        if (state.pendingDeletes.has(key)) return;
+        const timer = setTimeout(() => commitDelete(key), 8000);
+        state.pendingDeletes.set(key, { item, timer, onUndo: opts.onUndo || null, group: opts.group || "" });
+        state.undoLastName = key;
+        state.selected.delete(key);
+        if (!opts.silent) {
+            showUndoToast(key, `Deleted ${item.name}`);
+            renderGallery();
+        }
+        glog(`Scheduled delete for ${key} (8s undo window).`);
+    }
+
+    function scheduleDeleteBatch(items) {
+        const gid = "g" + Date.now().toString(36);
+        items.forEach((it) => scheduleDelete(it, { silent: true, group: gid }));
+        showUndoToast("group:" + gid, `Deleted ${items.length} image${items.length === 1 ? "" : "s"}`);
+        syncSelectionUi();
         renderGallery();
     }
 
-    async function commitDelete(name) {
-        const entry = state.pendingDeletes.get(name);
+    async function commitDelete(key) {
+        const entry = state.pendingDeletes.get(key);
         if (!entry) return;
         clearTimeout(entry.timer);
-        state.pendingDeletes.delete(name);
-        hideUndoToastIfFor(name);
+        state.pendingDeletes.delete(key);
+        const it = entry.item;
         try {
-            await apiJson("/api/outputs", { method: "DELETE", body: JSON.stringify({ name }) });
-            state.items = state.items.filter((it) => it.name !== name);
-            state.favorites.delete(name);
+            await apiJson("/api/ah/outputs/delete", { method: "POST", body: JSON.stringify(refOf(it)) });
+            state.items = state.items.filter((x) => K(x) !== key);
+            state.nameCounts.set(it.name, Math.max(0, (state.nameCounts.get(it.name) || 1) - 1));
+            if (!state.items.some((x) => x.name === it.name)) state.favorites.delete(it.name);
             if (typeof galleryItems !== "undefined" && Array.isArray(galleryItems)) {
-                const idx = galleryItems.findIndex((it) => it.name === name);
+                const idx = galleryItems.findIndex((x) => x.name === it.name && (x.date || "") === (it.date || ""));
                 if (idx >= 0) galleryItems.splice(idx, 1);
             }
-            glog(`Deleted ${name} from disk.`);
-            renderGallery();
+            state.collections.forEach((c) => { c.items = (c.items || []).filter((k) => k !== key); });
+            rebuildColSets();
+            glog(`Deleted ${key} from disk.`);
         } catch (err) {
-            gtoast(`Delete failed for ${name}: ${err && err.message || err}`, "error");
-            renderGallery();
+            gtoast(`Delete failed for ${it.name}: ${err && err.message || err}`, "error");
         }
+        if (!pendingInGroup(entry.group)) hideUndoToastIfFor(entry.group ? "group:" + entry.group : key);
+        renderGallery();
     }
 
-    function undoDelete(name) {
-        const target = name || state.undoLastName;
-        if (!target || !state.pendingDeletes.has(target)) return false;
-        const entry = state.pendingDeletes.get(target);
-        clearTimeout(entry.timer);
-        state.pendingDeletes.delete(target);
-        if (state.undoLastName === target) state.undoLastName = "";
+    function pendingInGroup(gid) {
+        if (!gid) return false;
+        for (const e of state.pendingDeletes.values()) if (e.group === gid) return true;
+        return false;
+    }
+    function tokenPending(token) {
+        if (!token) return false;
+        if (token.startsWith("group:")) return pendingInGroup(token.slice(6));
+        return state.pendingDeletes.has(token);
+    }
+
+    function undoDelete(token) {
+        const target = token || state.undoLastName;
+        if (!target || !tokenPending(target)) return false;
+        const keys = target.startsWith("group:")
+            ? Array.from(state.pendingDeletes.entries()).filter(([, e]) => e.group === target.slice(6)).map(([k]) => k)
+            : [target];
+        for (const k of keys) {
+            const entry = state.pendingDeletes.get(k);
+            if (!entry) continue;
+            clearTimeout(entry.timer);
+            state.pendingDeletes.delete(k);
+            if (typeof entry.onUndo === "function") entry.onUndo(entry.item);
+        }
+        if (keys.includes(state.undoLastName)) state.undoLastName = "";
         hideUndoToastIfFor(target);
-        glog(`Undid delete for ${target}.`);
-        gtoast(`Restored ${target}`);
-        if (typeof entry.onUndo === "function") entry.onUndo(entry.item);
+        glog(`Undid delete for ${keys.length} image(s).`);
+        gtoast(keys.length === 1 ? "Restored the image" : `Restored ${keys.length} images`);
         renderGallery();
         return true;
     }
@@ -703,30 +1091,30 @@
         });
         return el;
     }
-    function showUndoToast(name) {
+    function showUndoToast(token, label) {
         const el = ensureUndoToast();
-        el.dataset.name = name;
+        el.dataset.name = token;
         let secs = 8;
         const update = () => {
             const msg = $("ah-undo-msg");
-            if (msg) msg.textContent = `Deleted ${name} · ${secs}s`;
+            if (msg) msg.textContent = `${label} · ${secs}s`;
         };
         update();
         el.hidden = false;
         clearInterval(undoCountdownTimer);
         undoCountdownTimer = setInterval(() => {
             secs -= 1;
-            if (secs <= 0 || !state.pendingDeletes.has(name)) {
+            if (secs <= 0 || !tokenPending(token)) {
                 clearInterval(undoCountdownTimer);
-                if (el.dataset.name === name) el.hidden = true;
+                if (el.dataset.name === token) el.hidden = true;
                 return;
             }
             update();
         }, 1000);
     }
-    function hideUndoToastIfFor(name) {
+    function hideUndoToastIfFor(token) {
         const el = $("ah-undo-toast");
-        if (el && el.dataset.name === name) {
+        if (el && el.dataset.name === token) {
             clearInterval(undoCountdownTimer);
             el.hidden = true;
         }
@@ -734,13 +1122,13 @@
 
     // Flush pending deletes cleanly if user closes window within 8s
     window.addEventListener("pagehide", () => {
-        for (const [name, entry] of state.pendingDeletes.entries()) {
+        for (const [, entry] of state.pendingDeletes.entries()) {
             clearTimeout(entry.timer);
             try {
-                fetch("/api/outputs", {
-                    method: "DELETE",
+                fetch("/api/ah/outputs/delete", {
+                    method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ name }),
+                    body: JSON.stringify(refOf(entry.item)),
                     keepalive: true,
                 });
             } catch { /* ignore */ }
@@ -748,43 +1136,674 @@
         state.pendingDeletes.clear();
     });
 
+    // ------------------------------------------------------- COLLECTIONS
+    async function createCollection(name) {
+        try {
+            const res = await apiJson("/api/ah/collections", { method: "POST", body: JSON.stringify({ name }) });
+            state.collections.push(res.collection);
+            glog(`[Collections] Created '${name}'.`);
+            renderTabs();
+            return res.collection;
+        } catch (err) {
+            gtoast(`Could not create the collection: ${err && err.message || err}`, "error");
+            return null;
+        }
+    }
+    async function renameCollection(id, name) {
+        try {
+            const res = await apiJson(`/api/ah/collections/${encodeURIComponent(id)}/rename`, { method: "POST", body: JSON.stringify({ name }) });
+            const c = state.collections.find((x) => x.id === id);
+            if (c) c.name = res.collection.name;
+            renderTabs();
+        } catch (err) {
+            gtoast(`Could not rename: ${err && err.message || err}`, "error");
+        }
+    }
+    async function deleteCollection(id) {
+        try {
+            await apiJson(`/api/ah/collections/${encodeURIComponent(id)}`, { method: "DELETE" });
+            state.collections = state.collections.filter((x) => x.id !== id);
+            if (state.tab === "col:" + id) state.tab = "all";
+            renderTabs();
+            renderGallery();
+            glog(`[Collections] Deleted collection ${id}.`);
+        } catch (err) {
+            gtoast(`Could not delete the collection: ${err && err.message || err}`, "error");
+        }
+    }
+    async function changeCollectionItems(id, add, remove) {
+        try {
+            const res = await apiJson(`/api/ah/collections/${encodeURIComponent(id)}/items`, { method: "POST", body: JSON.stringify({ add, remove }) });
+            const c = state.collections.find((x) => x.id === id);
+            if (c) c.items = res.collection.items;
+            renderTabs();
+            if (state.tab === "col:" + id) renderGallery();
+            return true;
+        } catch (err) {
+            gtoast(`Could not update the collection: ${err && err.message || err}`, "error");
+            return false;
+        }
+    }
+
+    function openNewCollectionPopup(anchor, thenAdd) {
+        openTextPopup(anchor, {
+            title: "New collection", placeholder: "e.g. Best of December", cta: "Create",
+            onSubmit: async (name) => {
+                const c = await createCollection(name);
+                if (c && thenAdd && thenAdd.length) {
+                    if (await changeCollectionItems(c.id, thenAdd.map(K), [])) gtoast(`Added ${thenAdd.length} image${thenAdd.length === 1 ? "" : "s"} to “${c.name}”.`);
+                } else if (c) gtoast(`Created the collection “${c.name}”.`);
+            },
+        });
+    }
+
+    // Collection picker for one or many images: tick = all of them are in it, dash = some.
+    function openCollectionPopup(anchor, items) {
+        const keys = items.map(K);
+        const rows = state.collections.map((c) => {
+            const have = new Set(c.items || []);
+            const n = keys.filter((k) => have.has(k)).length;
+            const st = n === 0 ? "" : (n === keys.length ? "all" : "some");
+            return `<button type="button" class="ah-pop-row-btn" role="menuitem" data-col="${esc(c.id)}" data-st="${st}"><span class="ah-pop-check">${st === "all" ? "✓" : (st === "some" ? "–" : "")}</span><span class="ah-pop-lbl">${esc(c.name)}</span><span class="ah-pop-n">${(c.items || []).length}</span></button>`;
+        }).join("");
+        const p = openPopup(anchor,
+            `<div class="ah-pop-title">Add to a collection</div>` +
+            (rows || '<div class="ah-pop-empty">No collections yet.</div>') +
+            `<button type="button" class="ah-pop-row-btn new" data-newcol="1" role="menuitem"><span class="ah-pop-check">+</span><span class="ah-pop-lbl">New collection…</span></button>`);
+        p.addEventListener("click", async (e) => {
+            const nb = e.target.closest("[data-newcol]");
+            if (nb) { openNewCollectionPopup(anchor, items); return; }
+            const b = e.target.closest("[data-col]");
+            if (!b) return;
+            const id = b.dataset.col;
+            const c = state.collections.find((x) => x.id === id);
+            const all = b.dataset.st === "all";
+            closePopup();
+            const ok = all ? await changeCollectionItems(id, [], keys) : await changeCollectionItems(id, keys, []);
+            if (ok) gtoast(all ? `Removed ${keys.length} from “${c.name}”.` : `Added ${keys.length} to “${c.name}”.`);
+        });
+    }
+
+    // ------------------------------------------------------- GO-TO-CREATE HELPERS
+    function goCreate() {
+        if (typeof switchView === "function") switchView("chat");
+        if (typeof assistantPanelBridge === "function" && assistantPanelBridge) assistantPanelBridge(true);
+    }
+    function setChatText(text) {
+        const input = $("assistant-input");
+        if (!input) return;
+        input.value = text;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.focus();
+    }
+    async function toReference(it) {
+        const res = await apiJson("/api/ah/outputs/to-reference", { method: "POST", body: JSON.stringify(refOf(it)) });
+        if (!res || !res.filename) throw new Error((res && res.error) || "the copy could not be made");
+        return res.filename;
+    }
+    async function attachToChat(items, quiet) {
+        const imgs = items.filter((it) => !isVideo(it.name)).slice(0, 8);
+        if (!imgs.length) { gtoast("Videos cannot be attached as references.", "error"); return 0; }
+        let n = 0;
+        for (const it of imgs) {
+            try {
+                const stored = await toReference(it);
+                if (typeof addAttachment === "function") addAttachment([stored], "reference", it.name, "image");
+                n += 1;
+            } catch (err) {
+                gtoast(`Could not attach ${it.name}: ${err && err.message || err}`, "error");
+            }
+        }
+        glog(`Attached ${n} image(s) to the chat as references.`);
+        if (n && !quiet) { goCreate(); gtoast(`Attached ${n} image${n === 1 ? "" : "s"} to the chat.`); }
+        return n;
+    }
+    async function promptsOf(items, limit) {
+        const out = [];
+        for (const it of items.slice(0, limit || items.length)) {
+            await fetchDetailsFor(it);
+            const m = metaFor(it);
+            out.push({ it, m });
+        }
+        return out;
+    }
+    async function moreLikeThese(items) {
+        const n = await attachToChat(items, true);
+        const rows = await promptsOf(items, 3);
+        const lines = rows.map((r) => `- ${r.it.name}${r.m.prompt ? `: ${r.m.prompt.slice(0, 600)}` : ""}`);
+        goCreate();
+        setChatText(`Generate more images like ${items.length === 1 ? "this one" : `these ${items.length}`}. Keep the mood, character and quality, and vary the pose and framing.${n ? " The pictures are attached as references." : ""}\n${lines.join("\n")}`);
+        gtoast("Prepared “More like this” in Create. Press send when ready.");
+    }
+    async function rerunWithNewSeeds(items) {
+        const rows = await promptsOf(items, 6);
+        const lines = rows.map((r) => `- ${r.it.name} | model ${r.m.model || "?"} | seed ${r.m.seed || "?"}${r.m.prompt ? ` | prompt: ${r.m.prompt.slice(0, 500)}` : ""}`);
+        goCreate();
+        setChatText(`Re-run ${items.length === 1 ? "this image" : `these ${items.length} images`} with NEW random seeds. Keep each prompt, model, LoRA stack and settings identical, change only the seed.\n${lines.join("\n")}`);
+        gtoast("Prepared the re-run in Create. Press send when ready.");
+    }
+    async function animateItems(items) {
+        const imgs = items.filter((it) => !isVideo(it.name));
+        if (!imgs.length) { gtoast("These are already videos.", "error"); return; }
+        if (imgs.length === 1 && typeof animateImageToVideo === "function") {
+            await animateImageToVideo(imgs[0].name);
+            return;
+        }
+        const n = await attachToChat(imgs, true);
+        goCreate();
+        setChatText(`Animate each of the ${n} attached images into a short, smooth video that starts from that image.`);
+        gtoast("Prepared the animation request in Create. Press send when ready.");
+    }
+
+    // ------------------------------------------------------- SELECTION BAR
+    const SEL_ACTIONS = [
+        { id: "fav", icon: "heart", label: "Favourite", tip: "Favourite or unfavourite all selected" },
+        { id: "collection", icon: "layers", label: "Collection", tip: "Add to a collection of your own" },
+        { id: "album", icon: "image", label: "Background album", tip: "Save these as an album that rotates as your background" },
+        { id: "session", icon: "chat", label: "To a session", tip: "Show these in a Create session's previews" },
+        { id: "rate", icon: "star", label: "Rate", tip: "Give all selected the same star rating" },
+        { id: "tag", icon: "tag", label: "Tag", tip: "Add words you can search for later" },
+        { id: "attach", icon: "attach", label: "Attach to chat", tip: "Attach as references for the agent (up to 8)" },
+        { id: "like", icon: "shuffle", label: "More like these", tip: "Ask the agent for more in the same style" },
+        { id: "rerun", icon: "rotate", label: "Re-run, new seeds", tip: "Ask the agent to repeat these with new seeds" },
+        { id: "animate", icon: "video", label: "Animate", tip: "Turn the selection into video(s)" },
+        { id: "character", icon: "user", label: "To a character", tip: "Use as reference photos for a saved character" },
+        { id: "training", icon: "brain", label: "To training set", tip: "Add to the photos used to train a person's LoRA" },
+        { id: "compare", icon: "compare", label: "Compare", tip: "Compare two selected images side by side" },
+        { id: "review", icon: "eye", label: "Quick review", tip: "Review just the selected images" },
+        { id: "copyprompts", icon: "copy", label: "Copy prompts", tip: "Copy every selected prompt to the clipboard" },
+        { id: "download", icon: "download", label: "Download", tip: "Copy to a folder or save as a .zip" },
+        { id: "folder", icon: "folder", label: "Show in folder", tip: "Open the folder in Explorer" },
+        { id: "publish", icon: "upload", label: "Publish", tip: "Publish to Civitai (asks to confirm)" },
+        { id: "delete", icon: "trash", label: "Delete", tip: "Delete the selected images (confirms, then 8 s to undo)", danger: true },
+    ];
+
+    function buildSelectionBar() {
+        const bar = $("ah-sel-bar");
+        if (!bar || bar.dataset.built) return;
+        bar.dataset.built = "1";
+        bar.innerHTML =
+            '<span class="ah-sel-count" id="ah-sel-count">0 selected</span>' +
+            '<div class="ah-sel-actions">' +
+            SEL_ACTIONS.map((a) => `<button type="button" class="ah-sel-btn${a.danger ? " danger" : ""}" data-sel="${a.id}"${a.id === "publish" ? ' id="ah-gal-batch-pub"' : ""} aria-label="${esc(a.label)}" data-tip="${esc(a.tip)}">${SVG[a.icon] || ""}<span>${esc(a.label)}</span></button>`).join("") +
+            "</div>" +
+            `<button type="button" class="ah-sel-x" id="ah-sel-x" aria-label="Clear selection" data-tip="Clear selection">${SVG.x}</button>`;
+        bar.addEventListener("click", (e) => {
+            const x = e.target.closest("#ah-sel-x");
+            if (x) { state.selected.clear(); syncSelectionUi(); return; }
+            const b = e.target.closest("[data-sel]");
+            if (!b || b.disabled) return;
+            runSelectionAction(b.dataset.sel, b);
+        });
+    }
+
+    function updateSelectionBar() {
+        const bar = $("ah-sel-bar");
+        if (!bar) return;
+        const items = selectedItems();
+        const n = items.length;
+        bar.hidden = !(state.selecting && n > 0);
+        const c = $("ah-sel-count");
+        if (c) c.textContent = `${n} selected`;
+        const allFav = n > 0 && items.every((it) => state.favorites.has(it.name));
+        bar.querySelectorAll("[data-sel]").forEach((b) => {
+            const id = b.dataset.sel;
+            if (id === "compare") b.disabled = n !== 2;
+            else if (id === "fav") b.querySelector("span").textContent = allFav ? "Unfavourite" : "Favourite";
+            if (id === "compare") b.dataset.tip = n === 2 ? "Compare the two selected images" : "Select exactly 2 images to compare";
+        });
+        bar.classList.toggle("on-heart", allFav);
+    }
+
+    async function runSelectionAction(id, btn) {
+        const items = selectedItems();
+        if (!items.length) { gtoast("Select at least one image first.", "error"); return; }
+        glog(`Selection action '${id}' on ${items.length} image(s).`);
+        try {
+            if (id === "fav") {
+                const allFav = items.every((it) => state.favorites.has(it.name));
+                for (const it of items) await ensureFavorite(it.name, !allFav);
+                gtoast(allFav ? `Removed ${items.length} from favourites.` : `Added ${items.length} to favourites.`);
+            } else if (id === "collection") {
+                openCollectionPopup(btn, items);
+            } else if (id === "album") {
+                openTextPopup(btn, {
+                    title: "Save as background album", value: `Album ${new Date().toISOString().slice(0, 10)}`, cta: "Save album",
+                    onSubmit: (name) => saveAsAlbum(items, name),
+                });
+            } else if (id === "session") {
+                await openSessionPopup(btn, items);
+            } else if (id === "rate") {
+                openRatePopup(btn, items);
+            } else if (id === "tag") {
+                openTagPopup(btn, items);
+            } else if (id === "attach") {
+                await attachToChat(items);
+            } else if (id === "like") {
+                await moreLikeThese(items);
+            } else if (id === "rerun") {
+                await rerunWithNewSeeds(items);
+            } else if (id === "animate") {
+                await animateItems(items);
+            } else if (id === "character") {
+                await openCharacterPopup(btn, items);
+            } else if (id === "training") {
+                await addToTraining(items);
+            } else if (id === "compare") {
+                if (items.length !== 2) { gtoast("Select exactly 2 images to compare.", "error"); return; }
+                openCompare([cmpSide(items[0]), cmpSide(items[1])]);
+            } else if (id === "review") {
+                await openQuickReview(`Selection (${items.length})`, items);
+            } else if (id === "copyprompts") {
+                await copyPrompts(items);
+            } else if (id === "download") {
+                openPopup(btn,
+                    `<div class="ah-pop-title">Download ${items.length} image${items.length === 1 ? "" : "s"}</div>` +
+                    `<button type="button" class="ah-pop-row-btn" data-dl="folder" role="menuitem"><span class="ah-pop-check">${SVG.folder}</span><span class="ah-pop-lbl">Copy to a new folder</span></button>` +
+                    `<button type="button" class="ah-pop-row-btn" data-dl="zip" role="menuitem"><span class="ah-pop-check">${SVG.download}</span><span class="ah-pop-lbl">Save as one .zip</span></button>`
+                ).addEventListener("click", (e) => {
+                    const b = e.target.closest("[data-dl]");
+                    if (!b) return;
+                    closePopup();
+                    exportItems(items, b.dataset.dl);
+                });
+            } else if (id === "folder") {
+                await apiJson("/api/ah/outputs/open-folder", { method: "POST", body: JSON.stringify(refOf(items[0])) });
+                if (items.length > 1) gtoast(`Opened the folder of the first image (${items.length} are selected).`);
+            } else if (id === "publish") {
+                openBatchPublishModal();
+            } else if (id === "delete") {
+                confirmDialog({
+                    title: `Delete ${items.length} image${items.length === 1 ? "" : "s"}?`,
+                    body: "They disappear now and are removed from disk after 8 seconds. Press Undo in the notice to bring them back before then.",
+                    cta: `Delete ${items.length}`, danger: true, items,
+                    onOk: () => scheduleDeleteBatch(items),
+                });
+            }
+        } catch (err) {
+            gtoast(`That did not work: ${err && err.message || err}`, "error");
+            glog(`Selection action '${id}' failed: ${err && err.message || err}`, "error");
+        }
+    }
+
+    async function exportItems(items, mode) {
+        try {
+            const res = await apiJson("/api/ah/outputs/export", { method: "POST", body: JSON.stringify({ items: items.map(refOf), mode }) });
+            gtoast(mode === "zip" ? `Saved a zip of ${res.count} image(s): ${res.path}` : `Copied ${res.count} image(s) to ${res.path}`);
+        } catch (err) {
+            gtoast(`Download failed: ${err && err.message || err}`, "error");
+        }
+    }
+
+    async function saveAsAlbum(items, name) {
+        const imgs = items.filter((it) => !isVideo(it.name));
+        if (!imgs.length) { gtoast("Videos cannot be background images.", "error"); return; }
+        try {
+            const resp = await fetch("/api/appearance/albums", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ name, images: imgs.map(refOf) }),
+            });
+            if (resp.status === 404 || resp.status === 405) {
+                gtoast("Background albums are not available in this version of the app yet.", "error");
+                glog("POST /api/appearance/albums returned " + resp.status + " (the album feature is not installed).", "warn");
+                return;
+            }
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok || !data.ok) throw new Error(data.detail || data.error || `HTTP ${resp.status}`);
+            const a = data.album || {};
+            gtoast(`Saved the album “${a.name || name}” with ${a.count != null ? a.count : imgs.length} image(s). Pick it in Settings → background.`);
+            glog(`Saved background album '${a.name || name}' (${a.count != null ? a.count : imgs.length} images).`);
+        } catch (err) {
+            gtoast(`Could not save the album: ${err && err.message || err}`, "error");
+        }
+    }
+
+    async function openSessionPopup(anchor, items) {
+        let list = [];
+        try { list = (await apiJson("/api/sessions")).sessions || []; } catch (err) { gtoast("Could not load sessions.", "error"); return; }
+        const rows = list.slice(0, 14).map((s) => `<button type="button" class="ah-pop-row-btn" data-ses="${esc(s.id)}" role="menuitem"><span class="ah-pop-lbl">${esc(s.title)}</span><span class="ah-pop-n">${s.image_count || 0}</span></button>`).join("");
+        const p = openPopup(anchor, `<div class="ah-pop-title">Show in a session</div>${rows || '<div class="ah-pop-empty">No sessions yet.</div>'}<div class="ah-pop-note">Adds the pictures to that session's preview strip.</div>`);
+        p.addEventListener("click", async (e) => {
+            const b = e.target.closest("[data-ses]");
+            if (!b) return;
+            const s = list.find((x) => x.id === b.dataset.ses);
+            closePopup();
+            if (!s) return;
+            const urls = items.filter((it) => !isVideo(it.name)).map((it) => it.thumb ? `${it.thumb}&v=${it.mtime || 0}` : `${it.url}?v=${it.mtime || 0}`);
+            const thumbs = Array.from(new Set(urls.concat(s.thumbs || []))).slice(0, 8);
+            try {
+                await apiJson(`/api/sessions/${encodeURIComponent(s.id)}`, { method: "PATCH", body: JSON.stringify({ thumbs, image_count: (s.image_count || 0) + urls.length }) });
+                gtoast(`Added ${urls.length} image(s) to “${s.title}”.`);
+                glog(`Added ${urls.length} image(s) to session '${s.title}' (${s.id}).`);
+            } catch (err) {
+                gtoast(`Could not update the session: ${err && err.message || err}`, "error");
+            }
+        });
+    }
+
+    function openRatePopup(anchor, items) {
+        const p = openPopup(anchor,
+            `<div class="ah-pop-title">Rate ${items.length} image${items.length === 1 ? "" : "s"}</div>` +
+            '<div class="ah-pop-stars">' + [1, 2, 3, 4, 5].map((n) => `<button type="button" class="ah-v-star" data-star="${n}">★ ${n}</button>`).join("") + "</div>" +
+            '<div class="ah-pop-row"><button type="button" class="ah-gal-btn" data-star="0">Clear rating</button></div>');
+        p.addEventListener("click", (e) => {
+            const b = e.target.closest("[data-star]");
+            if (!b) return;
+            const n = Number(b.dataset.star);
+            items.forEach((it) => setRating(it, n));
+            closePopup();
+            gtoast(n ? `Rated ${items.length} image(s) ${n} star${n === 1 ? "" : "s"}.` : "Cleared the ratings.");
+            renderGallery();
+        });
+    }
+
+    function openTagPopup(anchor, items) {
+        const existing = Array.from(new Set(items.flatMap((it) => tagsOf(it)))).sort();
+        const chips = existing.map((t) => `<button type="button" class="ah-pop-chip" data-rmtag="${esc(t)}" data-tip="Remove this tag from the selection">${esc(t)} ✕</button>`).join("");
+        const p = openPopup(anchor,
+            `<div class="ah-pop-title">Tag ${items.length} image${items.length === 1 ? "" : "s"}</div>` +
+            (chips ? `<div class="ah-pop-chips">${chips}</div>` : "") +
+            '<input type="text" class="ah-pop-input" id="ah-pop-input" maxlength="60" placeholder="Add tags, separated by commas" autocomplete="off" spellcheck="false">' +
+            '<div class="ah-pop-row"><button type="button" class="ah-gal-btn" data-pop="cancel">Close</button><button type="button" class="ah-gal-btn accent" data-pop="ok">Add tags</button></div>');
+        const inp = p.querySelector("#ah-pop-input");
+        inp.focus();
+        const save = () => saveJsonMap("ahImageTags", state.tags);
+        const add = () => {
+            const tags = inp.value.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean);
+            if (!tags.length) return;
+            items.forEach((it) => { state.tags[K(it)] = Array.from(new Set(tagsOf(it).concat(tags))); });
+            save();
+            closePopup();
+            gtoast(`Tagged ${items.length} image(s): ${tags.join(", ")}. Search for them in the gallery.`);
+            glog(`Tagged ${items.length} image(s) with ${tags.join(", ")}.`);
+        };
+        p.querySelector('[data-pop="ok"]').addEventListener("click", add);
+        p.querySelector('[data-pop="cancel"]').addEventListener("click", closePopup);
+        inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } });
+        p.addEventListener("click", (e) => {
+            const b = e.target.closest("[data-rmtag]");
+            if (!b) return;
+            const t = b.dataset.rmtag;
+            items.forEach((it) => { state.tags[K(it)] = tagsOf(it).filter((x) => x !== t); if (!state.tags[K(it)].length) delete state.tags[K(it)]; });
+            save();
+            b.remove();
+        });
+    }
+
+    async function openCharacterPopup(anchor, items) {
+        let chars = [];
+        try { chars = (await apiJson("/api/characters")).characters || []; } catch (err) { gtoast("Could not load characters.", "error"); return; }
+        const rows = chars.slice(0, 16).map((c) => `<button type="button" class="ah-pop-row-btn" data-char="${esc(c.id)}" role="menuitem"><span class="ah-pop-lbl">${esc(c.name || c.id)}</span><span class="ah-pop-n">${(c.reference_images || []).length}</span></button>`).join("");
+        const p = openPopup(anchor, `<div class="ah-pop-title">Add as reference photos to…</div>${rows || '<div class="ah-pop-empty">No saved characters yet. Create one in Library.</div>'}`);
+        p.addEventListener("click", async (e) => {
+            const b = e.target.closest("[data-char]");
+            if (!b) return;
+            const c = chars.find((x) => String(x.id) === b.dataset.char);
+            closePopup();
+            if (!c) return;
+            const refs = (c.reference_images || []).slice();
+            let added = 0;
+            for (const it of items.filter((x) => !isVideo(x.name))) if (!refs.includes(it.name)) { refs.push(it.name); added += 1; }
+            try {
+                const res = await apiJson(`/api/characters/${encodeURIComponent(c.id)}`, { method: "POST", body: JSON.stringify({ reference_images: refs }) });
+                if (res && res.ok === false) throw new Error(res.error || "refused");
+                gtoast(`Added ${added} reference photo(s) to ${c.name || "the character"}.`);
+                glog(`Added ${added} reference image(s) to character '${c.name}'.`);
+            } catch (err) {
+                gtoast(`Could not update the character: ${err && err.message || err}`, "error");
+            }
+        });
+    }
+
+    async function addToTraining(items) {
+        const imgs = items.filter((it) => !isVideo(it.name));
+        let n = 0;
+        for (const it of imgs) {
+            try {
+                const stored = await toReference(it);
+                if (typeof trainingSelected !== "undefined" && trainingSelected && typeof trainingSelected.add === "function") trainingSelected.add(stored);
+                n += 1;
+            } catch (err) {
+                glog(`Could not add ${it.name} to the training photos: ${err && err.message || err}`, "warn");
+            }
+        }
+        try { if (typeof loadReferenceImages === "function") await loadReferenceImages(); if (typeof renderTrainingGrid === "function") renderTrainingGrid(); } catch { /* ignore */ }
+        gtoast(`Added ${n} image(s) to the LoRA training photos. Open Library → Train a person to use them.`);
+    }
+
+    async function copyPrompts(items) {
+        const rows = await promptsOf(items);
+        const text = rows.map((r) => r.m.prompt).filter(Boolean).join("\n\n");
+        if (!text) { gtoast("No prompts were found for these images.", "error"); return; }
+        if (typeof copyToClipboard === "function") await copyToClipboard(text);
+        else if (navigator.clipboard) await navigator.clipboard.writeText(text);
+        gtoast(`Copied ${rows.filter((r) => r.m.prompt).length} prompt(s) to the clipboard.`);
+    }
+
+    // ------------------------------------------------------- TILE "..." MENU
+    function openTileMenu(anchor, it) {
+        const fav = state.favorites.has(it.name);
+        const inSel = state.selected.has(K(it));
+        const p = openPopup(anchor,
+            `<button type="button" class="ah-pop-row-btn" data-m="fav" role="menuitem"><span class="ah-pop-check">${SVG.heart}</span><span class="ah-pop-lbl">${fav ? "Remove from favourites" : "Add to favourites"}</span></button>` +
+            `<button type="button" class="ah-pop-row-btn" data-m="select" role="menuitem"><span class="ah-pop-check">${SVG.check}</span><span class="ah-pop-lbl">${inSel ? "Unselect" : "Select"}</span></button>` +
+            `<button type="button" class="ah-pop-row-btn" data-m="collection" role="menuitem"><span class="ah-pop-check">${SVG.layers}</span><span class="ah-pop-lbl">Add to collection…</span></button>` +
+            `<button type="button" class="ah-pop-row-btn" data-m="rate" role="menuitem"><span class="ah-pop-check">${SVG.star}</span><span class="ah-pop-lbl">Rate…</span></button>` +
+            `<button type="button" class="ah-pop-row-btn" data-m="animate" role="menuitem"><span class="ah-pop-check">${SVG.video}</span><span class="ah-pop-lbl">Animate into a video</span></button>` +
+            `<button type="button" class="ah-pop-row-btn" data-m="copy" role="menuitem"><span class="ah-pop-check">${SVG.copy}</span><span class="ah-pop-lbl">Copy prompt</span></button>` +
+            `<button type="button" class="ah-pop-row-btn" data-m="save" role="menuitem"><span class="ah-pop-check">${SVG.download}</span><span class="ah-pop-lbl">Save a copy…</span></button>` +
+            `<button type="button" class="ah-pop-row-btn" data-m="folder" role="menuitem"><span class="ah-pop-check">${SVG.folder}</span><span class="ah-pop-lbl">Show in folder</span></button>` +
+            `<button type="button" class="ah-pop-row-btn danger" data-m="delete" role="menuitem"><span class="ah-pop-check">${SVG.trash}</span><span class="ah-pop-lbl">Delete</span></button>`,
+            "ah-pop-menu");
+        anchor.setAttribute("data-pop-anchor", "1");
+        p.addEventListener("click", async (e) => {
+            const b = e.target.closest("[data-m]");
+            if (!b) return;
+            const m = b.dataset.m;
+            if (m === "collection") { openCollectionPopup(anchor, [it]); return; }
+            if (m === "rate") { openRatePopup(anchor, [it]); return; }
+            closePopup();
+            try {
+                if (m === "fav") await toggleFavorite(it.name);
+                else if (m === "select") { setSelecting(true); toggleSelectKey(K(it)); state.lastClickedKey = K(it); syncSelectionUi(); }
+                else if (m === "animate") await animateItems([it]);
+                else if (m === "copy") await copyPrompts([it]);
+                else if (m === "save") {
+                    if (typeof saveOutputCopy === "function") await saveOutputCopy(it.name);
+                    else await exportItems([it], "folder");
+                } else if (m === "folder") await apiJson("/api/ah/outputs/open-folder", { method: "POST", body: JSON.stringify(refOf(it)) });
+                else if (m === "delete") confirmDialog({
+                    title: `Delete ${it.name}?`, body: "It disappears now and is removed from disk after 8 seconds. Press Undo in the notice to bring it back.",
+                    cta: "Delete", danger: true, items: [it], onOk: () => scheduleDelete(it),
+                });
+            } catch (err) {
+                gtoast(`That did not work: ${err && err.message || err}`, "error");
+            }
+        });
+    }
+
+    // ------------------------------------------------------- COMPARE (shared with the Experiments page)
+    // sides: [{src, label, sub}], synced zoom + pan, side-by-side / swipe / flicker.
+    const CMP = { open: false, sides: [], mode: "side", zoom: 1, px: 0, py: 0, swipe: 50, flick: 0, timer: 0 };
+    function cmpSide(it) {
+        return { src: `${it.url}?v=${it.mtime || 0}`, label: it.name, sub: it.date || "" };
+    }
+    function buildCompareDom() {
+        if ($("ah-cmp")) return;
+        const c = document.createElement("div");
+        c.id = "ah-cmp";
+        c.setAttribute("role", "dialog");
+        c.setAttribute("aria-label", "Compare two images");
+        c.hidden = true;
+        c.innerHTML =
+            '<div class="ah-cmp-bar">' +
+            '<button type="button" class="ah-v-btn" id="ah-cmp-close">' + SVG.left + 'Back</button>' +
+            '<div class="ah-cmp-modes" role="tablist" aria-label="Compare style">' +
+            '<button type="button" class="ah-cmp-mode on" data-cmode="side" data-tip="Both images next to each other (stacked if the window is narrow)">Side by side</button>' +
+            '<button type="button" class="ah-cmp-mode" data-cmode="swipe" data-tip="Drag the divider to reveal one image over the other">Swipe</button>' +
+            '<button type="button" class="ah-cmp-mode" data-cmode="flicker" data-tip="Flip between the two images in the same spot · Space">Flicker</button>' +
+            "</div>" +
+            '<span class="ah-cmp-hint" id="ah-cmp-hint">Scroll to zoom · drag to move · double-click to reset (both images move together)</span>' +
+            '<button type="button" class="ah-v-btn" id="ah-cmp-reset" data-tip="Reset zoom and position">Reset</button>' +
+            "</div>" +
+            '<div class="ah-cmp-stage" id="ah-cmp-stage"></div>';
+        document.body.appendChild(c);
+        $("ah-cmp-close").addEventListener("click", closeCompare);
+        $("ah-cmp-reset").addEventListener("click", () => { CMP.zoom = 1; CMP.px = 0; CMP.py = 0; applyCompareTransform(); });
+        c.querySelectorAll("[data-cmode]").forEach((b) => b.addEventListener("click", () => { CMP.mode = b.dataset.cmode; renderCompare(); }));
+        const stage = $("ah-cmp-stage");
+        let drag = null;
+        stage.addEventListener("wheel", (e) => {
+            e.preventDefault();
+            CMP.zoom = Math.max(0.5, Math.min(10, CMP.zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
+            if (CMP.zoom <= 1.01) { CMP.zoom = 1; CMP.px = 0; CMP.py = 0; }
+            applyCompareTransform();
+        }, { passive: false });
+        // Touch: one finger pans, two fingers pinch (both images move together).
+        {
+            const tp = new Map(); let base = null;
+            const d2 = () => { const a = [...tp.values()]; return Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y) || 1; };
+            stage.addEventListener("pointerdown", (e) => {
+                if (e.pointerType === "mouse" || e.target.closest(".ah-cmp-handle")) return;
+                tp.set(e.pointerId, { x: e.clientX, y: e.clientY });
+                try { stage.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+                base = { x: e.clientX, y: e.clientY, px: CMP.px, py: CMP.py, d: tp.size === 2 ? d2() : 0, z: CMP.zoom };
+            });
+            stage.addEventListener("pointermove", (e) => {
+                if (!tp.has(e.pointerId) || !base) return;
+                tp.set(e.pointerId, { x: e.clientX, y: e.clientY });
+                if (tp.size >= 2) {
+                    if (!base.d) base.d = d2(), base.z = CMP.zoom;
+                    CMP.zoom = Math.max(1, Math.min(10, base.z * d2() / base.d));
+                } else { CMP.px = base.px + (e.clientX - base.x); CMP.py = base.py + (e.clientY - base.y); }
+                applyCompareTransform();
+            });
+            const up = (e) => { tp.delete(e.pointerId); base = tp.size ? base : null; if (tp.size === 1) { const a = [...tp.values()][0]; base = { x: a.x, y: a.y, px: CMP.px, py: CMP.py, d: 0, z: CMP.zoom }; } };
+            stage.addEventListener("pointerup", up);
+            stage.addEventListener("pointercancel", up);
+        }
+        stage.addEventListener("mousedown", (e) => {
+            if (e.button !== 0 || e.target.closest(".ah-cmp-handle")) return;
+            drag = { x: e.clientX, y: e.clientY, px: CMP.px, py: CMP.py };
+            e.preventDefault();
+        });
+        window.addEventListener("mousemove", (e) => {
+            if (!drag) return;
+            CMP.px = drag.px + (e.clientX - drag.x);
+            CMP.py = drag.py + (e.clientY - drag.y);
+            applyCompareTransform();
+        });
+        window.addEventListener("mouseup", () => { drag = null; });
+        stage.addEventListener("dblclick", () => { CMP.zoom = 1; CMP.px = 0; CMP.py = 0; applyCompareTransform(); });
+        stage.addEventListener("click", (e) => { if (CMP.mode === "flicker" && !e.target.closest(".ah-cmp-handle")) { CMP.flick = 1 - CMP.flick; renderCompare(); } });
+    }
+    function applyCompareTransform() {
+        const t = `translate(${CMP.px}px, ${CMP.py}px) scale(${CMP.zoom})`;
+        document.querySelectorAll("#ah-cmp .ah-cmp-img").forEach((i) => { i.style.transform = t; });
+    }
+    function renderCompare() {
+        const stage = $("ah-cmp-stage");
+        if (!stage) return;
+        document.querySelectorAll("#ah-cmp [data-cmode]").forEach((b) => b.classList.toggle("on", b.dataset.cmode === CMP.mode));
+        const [A, B] = CMP.sides;
+        const cell = (s, cls) => `<div class="ah-cmp-cell ${cls || ""}"><img class="ah-cmp-img" src="${esc(s.src)}" alt="${esc(s.label)}" draggable="false"><span class="ah-cmp-cap">${esc(s.label)}${s.sub ? ` · ${esc(s.sub)}` : ""}</span></div>`;
+        clearInterval(CMP.timer);
+        if (CMP.mode === "side") {
+            stage.className = "ah-cmp-stage side";
+            stage.innerHTML = cell(A) + cell(B);
+        } else if (CMP.mode === "swipe") {
+            stage.className = "ah-cmp-stage swipe";
+            stage.innerHTML = cell(A, "under") + cell(B, "over") + '<div class="ah-cmp-handle" id="ah-cmp-handle" role="slider" aria-label="Divider" tabindex="0"></div>';
+            const setSwipe = (pct) => {
+                CMP.swipe = Math.max(2, Math.min(98, pct));
+                const over = stage.querySelector(".over");
+                if (over) over.style.clipPath = `inset(0 0 0 ${CMP.swipe}%)`;
+                const h = $("ah-cmp-handle");
+                if (h) h.style.left = `${CMP.swipe}%`;
+            };
+            setSwipe(CMP.swipe);
+            const h = $("ah-cmp-handle");
+            const move = (e) => { const r = stage.getBoundingClientRect(); setSwipe(((e.clientX - r.left) / r.width) * 100); };
+            h.addEventListener("pointerdown", (e) => {
+                e.preventDefault(); e.stopPropagation();
+                try { h.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+                const mv = (ev) => move(ev);
+                const up = () => { h.removeEventListener("pointermove", mv); h.removeEventListener("pointerup", up); h.removeEventListener("pointercancel", up); };
+                h.addEventListener("pointermove", mv); h.addEventListener("pointerup", up); h.addEventListener("pointercancel", up);
+            });
+        } else {
+            stage.className = "ah-cmp-stage flicker";
+            stage.innerHTML = cell(CMP.flick ? B : A, "single");
+            const cap = stage.querySelector(".ah-cmp-cap");
+            if (cap) cap.textContent = `${CMP.flick ? "B" : "A"} · ${cap.textContent}`;
+        }
+        applyCompareTransform();
+    }
+    function openCompare(sides) {
+        if (!sides || sides.length < 2) { gtoast("Need two images to compare.", "error"); return; }
+        buildCompareDom();
+        CMP.sides = sides.slice(0, 2);
+        CMP.open = true; CMP.zoom = 1; CMP.px = 0; CMP.py = 0; CMP.flick = 0;
+        $("ah-cmp").hidden = false;
+        renderCompare();
+        glog(`Compare opened: ${CMP.sides[0].label} vs ${CMP.sides[1].label}.`);
+    }
+    function closeCompare() {
+        CMP.open = false;
+        clearInterval(CMP.timer);
+        const c = $("ah-cmp");
+        if (c) c.hidden = true;
+    }
+
     // --------------------------------------------------- FULL-SCREEN VIEWER
-    const MORE_BASE_ACTIONS = [
+    // The More menu lists these ordered by how often YOU use them: clicks counted in the
+    // [UI] lines of dashboard.log (server, /api/ah/viewer-usage) plus this window's own taps.
+    // Details, Favorite, Publish and Delete live in the main bar, so they are not here.
+    const MORE_ITEMS = [
+        { id: "copy_prompt", icon: "copy", label: "Copy prompt", key: "C" },
+        { id: "ask_ai", icon: "chat", label: "Ask the AI about this image", key: "A" },
+        { id: "animate", icon: "video", label: "Animate into a video", key: "V" },
         { id: "save_ref", icon: "bookmark", label: "Save as reference", key: "S" },
         { id: "show_folder", icon: "folder", label: "Show in folder", key: "E" },
-        { id: "rotate", icon: "rotate", label: "Rotate", key: "R" },
-        { id: "animate", icon: "video", label: "Animate into a video", key: "V" },
         { id: "more_like_this", icon: "shuffle", label: "More like this", key: "X" },
+        { id: "vision", icon: "eye", label: "Analyze with AI Vision", key: "Shift A" },
         { id: "set_bg", icon: "image", label: "Set as background", key: "B" },
-        { id: "rate", icon: "star", label: "Rate", key: "1 – 5" },
-        { id: "compare_next", icon: "layers", label: "Compare with next", key: "K" },
+        { id: "rate", icon: "star", label: "Rate and give feedback", key: "1 – 5" },
         { id: "save_recipe", icon: "book", label: "Save as a recipe", key: "Shift S" },
         { id: "save_copy", icon: "download", label: "Save a copy…", key: "Ctrl S" },
+        { id: "compare_next", icon: "compare", label: "Compare with next", key: "K" },
+        { id: "open_exp", icon: "layers", label: "Open this image's experiment", key: "", when: (it) => state.expKeys.has(K(it)) },
+        { id: "copy_all", icon: "copy", label: "Copy the whole recipe", key: "" },
+        { id: "rotate", icon: "rotate", label: "Rotate 90°", key: "R" },
+        { id: "strip", icon: "rows", label: "Show / hide the filmstrip", key: "" },
+        { id: "fullscreen", icon: "layers", label: "Full screen window", key: "F11" },
     ];
-    const ASK_AI_ACTIONS = [
-        { id: "ask_ai", icon: "chat", label: "Ask about this image", key: "A" },
-        { id: "vision", icon: "eye", label: "Analyze with vision", key: "Shift A" },
-    ];
+    const MORE_DEFAULT_ORDER = MORE_ITEMS.map((a) => a.id);
 
     function bumpMoreUsage(actionId) {
         state.moreUsage[actionId] = (Number(state.moreUsage[actionId]) || 0) + 1;
         saveJsonMap(STORAGE_MORE_USAGE, state.moreUsage);
     }
 
-    function orderedMoreGroups() {
-        const sorted = MORE_BASE_ACTIONS.map((a, idx) => ({
-            ...a,
-            count: Number(state.moreUsage[a.id]) || 0,
-            defIdx: idx,
-        })).sort((a, b) => (b.count - a.count) || (a.defIdx - b.defIdx));
-        const mostUsed = sorted.slice(0, 4);
-        const mostIds = new Set(mostUsed.map((x) => x.id));
-        const rest = MORE_BASE_ACTIONS.filter((a) => !mostIds.has(a.id));
-        return [
-            { head: "Most used", items: mostUsed },
-            { head: "Ask the AI", items: ASK_AI_ACTIONS },
-            { head: "More", items: rest },
-        ];
+    async function loadViewerUsage() {
+        if (state.usageLoaded) return;
+        state.usageLoaded = true;
+        try {
+            const res = await apiJson("/api/ah/viewer-usage");
+            state.usageServer = (res && res.counts) || {};
+            glog(`Viewer usage for the More menu: ${JSON.stringify(state.usageServer)} (from ${((res && res.files) || []).length} log file(s)).`);
+        } catch (err) {
+            glog(`Could not read the viewer usage (${err && err.message || err}); the More menu keeps its default order.`, "warn");
+        }
+    }
+
+    // Most used first; ties and never-used items keep the default order. Mirrors backend rank_viewer_items().
+    function orderedMoreItems(it) {
+        const total = (id) => (Number(state.usageServer[id]) || 0) + (Number(state.moreUsage[id]) || 0);
+        return MORE_ITEMS.filter((a) => !a.when || (it && a.when(it)))
+            .map((a) => ({ ...a, count: total(a.id), defIdx: MORE_DEFAULT_ORDER.indexOf(a.id) }))
+            .sort((a, b) => (b.count - a.count) || (a.defIdx - b.defIdx));
     }
 
     function buildViewerDom() {
@@ -795,28 +1814,47 @@
         v.setAttribute("aria-label", "Image viewer");
         v.hidden = true;
         v.innerHTML =
-            '<div class="ah-v-top">' +
-            `<button type="button" class="ah-v-btn" id="ah-v-back">${SVG.left}Back</button>` +
-            '<span class="ah-v-title" id="ah-v-title">—</span>' +
-            '<span class="ah-v-chip" id="ah-v-rate-chip" hidden></span>' +
-            '<span class="ah-v-chip" id="ah-v-zoom-chip" hidden>100%</span>' +
-            '<span class="ah-v-pos" id="ah-v-pos">0 of 0</span>' +
-            "</div>" +
+            '<div class="ah-v-main" id="ah-v-main">' +
             '<div class="ah-v-stage" id="ah-v-stage">' +
             '<img class="ah-v-media" id="ah-v-img" alt="Generated image">' +
             '<video class="ah-v-media" id="ah-v-video" muted loop controls hidden></video>' +
             "</div>" +
+            '<div class="ah-v-resizer" id="ah-v-resizer" hidden data-tip="Drag to resize the panel"></div>' +
+            '<aside class="ah-v-details" id="ah-v-details" aria-label="Generation recipe" hidden>' +
+            '<div class="ah-v-details-head">Generation recipe</div>' +
+            '<div class="ah-v-details-body" id="ah-v-details-body"></div>' +
+            '<div class="ah-v-details-actions">' +
+            '<button type="button" class="ah-gal-btn" id="ah-v-dcopy" data-tip="Copy the prompt to the clipboard">Copy prompt</button>' +
+            '<button type="button" class="ah-gal-btn" id="ah-v-dcopyall" data-tip="Copy the whole recipe to the clipboard">Copy all</button>' +
+            "</div></aside>" +
+            "</div>" +
+            // Overlay chrome: hidden at rest, revealed by pointer zones (see updateViewerZones).
+            '<div class="ah-v-pill ah-v-pill-l" id="ah-v-pill-l">' +
+            `<button type="button" class="ah-v-btn" id="ah-v-back" data-tip="Close the viewer · Esc">${SVG.left}Back</button>` +
+            '<span class="ah-v-title" id="ah-v-title">—</span>' +
+            '<span class="ah-v-chip" id="ah-v-rate-chip" hidden></span>' +
+            '<span class="ah-v-pos" id="ah-v-pos">0 of 0</span>' +
+            "</div>" +
+            '<div class="ah-v-pill ah-v-pill-r" id="ah-v-pill-r">' +
+            '<span class="ah-v-zoom" role="group" aria-label="Zoom">' +
+            '<button type="button" class="ah-v-btn ah-v-zbtn" id="ah-v-zout" aria-label="Zoom out" data-tip="Zoom out · scroll down">−</button>' +
+            '<button type="button" class="ah-v-btn ah-v-zbtn" id="ah-v-zfit" data-tip="Fit to window · double-click the image">Fit</button>' +
+            '<span class="ah-v-zpct" id="ah-v-zoom-chip">100%</span>' +
+            '<button type="button" class="ah-v-btn ah-v-zbtn" id="ah-v-zin" aria-label="Zoom in" data-tip="Zoom in · scroll up">+</button>' +
+            "</span></div>" +
+            '<div class="ah-v-strip" id="ah-v-strip" aria-label="Filmstrip"></div>' +
             '<div id="ah-v-compare" hidden></div>' +
             '<div id="ah-v-subpanel" hidden></div>' +
-            '<div class="ah-v-dock-wrap">' +
+            '<div class="ah-v-dock-wrap" id="ah-v-dock-wrap">' +
             '<div id="ah-v-more-menu" role="menu" aria-label="More actions" hidden></div>' +
-            '<div class="ah-v-dock" role="toolbar" aria-label="Image actions">' +
+            '<div class="ah-v-dock" id="ah-v-dock" role="toolbar" aria-label="Image actions">' +
             `<button type="button" class="ah-v-btn" id="ah-v-prev" aria-label="Previous" data-tip="Previous · ←" style="padding:0 14px">${SVG.left}</button>` +
             `<button type="button" class="ah-v-btn" id="ah-v-fav" data-tip="Favorite · F">${SVG.heart}Favorite</button>` +
-            `<button type="button" class="ah-v-btn" id="ah-v-copy" data-tip="Copy prompt · C">${SVG.copy}Copy prompt</button>` +
+            `<button type="button" class="ah-v-btn" id="ah-v-details-btn" aria-pressed="false" data-tip="Show the full generation recipe · I">${SVG.info}Details</button>` +
             `<button type="button" class="ah-v-btn" id="ah-v-pub" data-tip="Publish to Civitai · P">${SVG.upload}Publish</button>` +
             `<button type="button" class="ah-v-btn del" id="ah-v-del" data-tip="Delete · Del · undo for 8 s">${SVG.trash}Delete</button>` +
             `<button type="button" class="ah-v-btn" id="ah-v-more" aria-haspopup="menu" aria-expanded="false" data-tip="More actions · M">${SVG.more}More</button>` +
+            `<button type="button" class="ah-v-btn" id="ah-v-full" aria-pressed="false" aria-label="Full screen" data-tip="Full screen · F11">${SVG.full}</button>` +
             `<button type="button" class="ah-v-btn" id="ah-v-next" aria-label="Next" data-tip="Next · →" style="padding:0 14px">${SVG.right}</button>` +
             "</div>" +
             "</div>";
@@ -831,30 +1869,98 @@
             await toggleFavorite(it.name);
             syncViewerChrome();
         });
-        $("ah-v-copy").addEventListener("click", copyViewerPrompt);
+        $("ah-v-details-btn").addEventListener("click", () => toggleViewerDetails());
+        $("ah-v-dcopy").addEventListener("click", copyViewerPrompt);
+        $("ah-v-dcopyall").addEventListener("click", copyViewerRecipe);
         $("ah-v-pub").addEventListener("click", () => openSubpanel("publish"));
         $("ah-v-del").addEventListener("click", deleteCurrentViewerItem);
         $("ah-v-more").addEventListener("click", (e) => {
             e.stopPropagation();
             toggleMoreMenu();
         });
+        $("ah-v-full").addEventListener("click", toggleViewerFullscreen);
+        wireViewerZones(v);
+        $("ah-v-zin").addEventListener("click", () => viewerZoomBy(1.2));
+        $("ah-v-zout").addEventListener("click", () => viewerZoomBy(1 / 1.2));
+        $("ah-v-zfit").addEventListener("click", viewerResetView);
 
-        // Stage wheel zoom + drag pan + backdrop click-to-close when zoom === 1
+        // Stage: wheel zoom to the cursor, drag to move, double-click resets zoom AND position.
         const stage = $("ah-v-stage");
         stage.addEventListener("wheel", (e) => {
-            if (!state.vOpen || state.vSubpanel || state.vCompareOpen) return;
+            if (!state.vOpen || state.vCompareOpen) return;
             e.preventDefault();
-            const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
-            state.vZoom = Math.max(0.5, Math.min(8, state.vZoom * factor));
-            if (state.vZoom <= 1.01) { state.vZoom = 1; state.vPanX = 0; state.vPanY = 0; }
-            applyViewerTransform();
+            viewerZoomBy(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX, e.clientY);
         }, { passive: false });
+        stage.addEventListener("dblclick", (e) => {
+            if (!state.vOpen) return;
+            e.preventDefault();
+            viewerResetView();
+            glog("Viewer: double-click reset the zoom and position.");
+        });
 
-        let dragging = false, startX = 0, startY = 0, baseX = 0, baseY = 0;
+        // Touch: pinch to zoom, drag to pan when zoomed, swipe left/right = next/previous, swipe down = close,
+        // double-tap = reset, a single tap reveals the bars for a few seconds.
+        {
+            const ptrs = new Map();
+            let g = null, lastTap = { t: 0, x: 0, y: 0 };
+            const dist = () => { const a = [...ptrs.values()]; return Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y) || 1; };
+            const mid = () => { const a = [...ptrs.values()]; return { x: (a[0].x + a[1].x) / 2, y: (a[0].y + a[1].y) / 2 }; };
+            stage.addEventListener("pointerdown", (e) => {
+                if (e.pointerType === "mouse" || !state.vOpen || state.vCompareOpen) return;
+                if (e.target.tagName === "VIDEO") return;
+                ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+                try { stage.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+                if (ptrs.size === 1) g = { x0: e.clientX, y0: e.clientY, t0: Date.now(), px: state.vPanX, py: state.vPanY, moved: false, pinch: false };
+                else if (ptrs.size === 2 && g) { g.pinch = true; g.moved = true; g.d = dist(); g.m = mid(); }
+            });
+            stage.addEventListener("pointermove", (e) => {
+                if (!ptrs.has(e.pointerId) || !g) return;
+                ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+                if (ptrs.size >= 2 && g.pinch) {
+                    const d = dist(), m = mid();
+                    viewerZoomBy(d / g.d, m.x, m.y);
+                    state.vPanX += m.x - g.m.x; state.vPanY += m.y - g.m.y;
+                    g.d = d; g.m = m;
+                    applyViewerTransform();
+                    return;
+                }
+                const dx = e.clientX - g.x0, dy = e.clientY - g.y0;
+                if (Math.hypot(dx, dy) > 10) g.moved = true;
+                if (state.vZoom > 1.02) {
+                    state.vPanX = g.px + dx; state.vPanY = g.py + dy;
+                    applyViewerTransform();
+                }
+            });
+            const endPtr = (e) => {
+                if (!ptrs.has(e.pointerId)) return;
+                const gg = g;
+                ptrs.delete(e.pointerId);
+                try { stage.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+                if (ptrs.size) { if (gg && ptrs.size === 1) { const a = [...ptrs.values()][0]; gg.x0 = a.x; gg.y0 = a.y; gg.px = state.vPanX; gg.py = state.vPanY; } return; }
+                g = null;
+                if (!gg || e.type === "pointercancel") return;
+                const dx = e.clientX - gg.x0, dy = e.clientY - gg.y0, dt = Date.now() - gg.t0;
+                if (gg.pinch) { glog(`Viewer touch: pinch zoom now ${Math.round(state.vZoom * 100)}%.`); return; }
+                if (state.vZoom <= 1.02 && gg.moved) {
+                    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) { glog(`Viewer touch: swipe ${dx < 0 ? "left, next" : "right, previous"} image.`); stepAhViewer(dx < 0 ? 1 : -1); }
+                    else if (dy > 90 && dy > Math.abs(dx) * 1.5) { glog("Viewer touch: swipe down closed the viewer."); closeAhViewer(); }
+                    return;
+                }
+                if (!gg.moved && dt < 350) {
+                    const now = Date.now();
+                    if (now - lastTap.t < 340 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 36) {
+                        lastTap.t = 0; viewerResetView(); glog("Viewer touch: double-tap reset the zoom and position.");
+                    } else { lastTap = { t: now, x: e.clientX, y: e.clientY }; revealViewerBars(3500); }
+                }
+            };
+            stage.addEventListener("pointerup", endPtr);
+            stage.addEventListener("pointercancel", endPtr);
+        }
+
+        let dragging = false, startX = 0, startY = 0, baseX = 0, baseY = 0, moved = false;
         stage.addEventListener("mousedown", (e) => {
-            if (e.target === stage) {
-                if (state.vMoreOpen) { toggleMoreMenu(false); return; }
-            }
+            moved = false;
+            if (e.target === stage && state.vMoreOpen) { toggleMoreMenu(false); return; }
             if (state.vZoom <= 1 || e.button !== 0) return;
             const media = currentViewerMediaEl();
             if (!media || e.target !== media) return;
@@ -866,6 +1972,7 @@
         });
         window.addEventListener("mousemove", (e) => {
             if (!dragging) return;
+            moved = true;
             state.vPanX = baseX + (e.clientX - startX);
             state.vPanY = baseY + (e.clientY - startY);
             applyViewerTransform();
@@ -876,11 +1983,163 @@
             const media = currentViewerMediaEl();
             if (media) media.classList.remove("dragging");
         });
+        // A click on the empty area around the picture (not zoomed in) closes the viewer, like the old one.
+        stage.addEventListener("click", (e) => {
+            if (e.target === stage && !moved && state.vZoom <= 1 && !state.vMoreOpen && !state.vSubpanel) closeAhViewer();
+        });
         v.addEventListener("click", (e) => {
             if (state.vMoreOpen && !e.target.closest("#ah-v-more-menu") && !e.target.closest("#ah-v-more")) {
                 toggleMoreMenu(false);
             }
         });
+
+        // Drag the edge of the recipe panel to resize it (width is remembered, same key as the old viewer).
+        const rz = $("ah-v-resizer");
+        let rdrag = null;
+        const savedW = parseInt(localStorage.getItem("viewerPaneWidth") || "", 10);
+        if (savedW >= 260 && savedW <= 640) v.style.setProperty("--ah-pane-w", savedW + "px");
+        rz.addEventListener("pointerdown", (e) => {
+            const pane = $("ah-v-details");
+            rdrag = { x: e.clientX, w: pane.getBoundingClientRect().width };
+            try { rz.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+            e.preventDefault();
+        });
+        rz.addEventListener("pointermove", (e) => {
+            if (!rdrag) return;
+            const w = Math.min(640, Math.max(260, Math.round(rdrag.w + (rdrag.x - e.clientX))));
+            v.style.setProperty("--ah-pane-w", w + "px");
+        });
+        const endDrag = () => {
+            if (!rdrag) return;
+            rdrag = null;
+            const w = parseInt(v.style.getPropertyValue("--ah-pane-w"), 10) || 360;
+            try { localStorage.setItem("viewerPaneWidth", String(w)); } catch { /* ignore */ }
+            applyViewerTransform();
+        };
+        rz.addEventListener("pointerup", endDrag);
+        rz.addEventListener("pointercancel", endDrag);
+
+        state.vStripHidden = (() => { try { return localStorage.getItem("viewerStripHidden") === "1"; } catch { return false; } })();
+    }
+
+    // ---- hover zones: the chrome is hidden at rest and shown only while the pointer is near it.
+    const ZONE_PAD = 140;          // px of invisible margin around each bar
+    let zoneHideTimer = 0, zoneHold = 0, lastPtr = { x: -1, y: -1 };
+    function pointInRectPad(x, y, el, pad, extra) {
+        if (!el) return false;
+        const r = el.getBoundingClientRect();
+        if (!r.width) return false;
+        return x >= r.left - pad && x <= r.right + pad && y >= r.top - pad - (extra && extra.up || 0) && y <= r.bottom + pad + (extra && extra.down || 0);
+    }
+    function viewerWants(x, y) {
+        const v = $("ah-viewer");
+        const w = innerWidth, h = innerHeight;
+        const left = pointInRectPad(x, y, $("ah-v-pill-l"), 60) || (y < 120 && x < Math.max(520, ($("ah-v-pill-l") ? $("ah-v-pill-l").getBoundingClientRect().right : 0) + 80));
+        const right = pointInRectPad(x, y, $("ah-v-pill-r"), 60) || (y < 120 && x > w - 360);
+        const dock = $("ah-v-dock");
+        const dr = dock ? dock.getBoundingClientRect() : null;
+        const bottom = !!dr && dr.width > 0 && y > h - 150 && x >= dr.left - ZONE_PAD && x <= dr.right + ZONE_PAD;
+        const strip = !state.vStripHidden && pointInRectPad(x, y, $("ah-v-strip"), 24);
+        return { left: left || strip, right, bottom: bottom || strip, any: left || right || bottom || strip };
+    }
+    function viewerHoldOpen() {
+        const v = $("ah-viewer");
+        return state.vMoreOpen || !!state.vSubpanel || (v && v.contains(document.activeElement) && /^(BUTTON|INPUT|TEXTAREA)$/.test(document.activeElement.tagName) && document.activeElement.matches(":focus-visible"))
+            || Date.now() < zoneHold;
+    }
+    function setBars(l, r, b) {
+        const v = $("ah-viewer");
+        if (!v) return;
+        v.classList.toggle("show-l", !!l);
+        v.classList.toggle("show-r", !!r);
+        v.classList.toggle("show-b", !!b);
+    }
+    function applyZones() {
+        const want = viewerWants(lastPtr.x, lastPtr.y);
+        const hold = viewerHoldOpen();
+        clearTimeout(zoneHideTimer);
+        const v = $("ah-viewer");
+        if (!v) return;
+        const cur = { l: v.classList.contains("show-l"), r: v.classList.contains("show-r"), b: v.classList.contains("show-b") };
+        // Show at once; hide after a short delay so the bar never flickers at the zone edge.
+        if (want.left || want.right || want.bottom || hold) setBars(cur.l || want.left || hold, cur.r || want.right || hold, cur.b || want.bottom || hold);
+        if (!hold) {
+            zoneHideTimer = setTimeout(() => {
+                const w2 = viewerWants(lastPtr.x, lastPtr.y);
+                if (viewerHoldOpen()) return;
+                setBars(w2.left, w2.right, w2.bottom);
+            }, 320);
+        }
+    }
+    function revealViewerBars(ms) {
+        zoneHold = Date.now() + (ms || 2200);
+        setBars(true, true, true);
+        clearTimeout(zoneHideTimer);
+        zoneHideTimer = setTimeout(applyZones, (ms || 2200) + 20);
+    }
+    function wireViewerZones(v) {
+        v.addEventListener("mousemove", (e) => { lastPtr = { x: e.clientX, y: e.clientY }; applyZones(); });
+        v.addEventListener("mouseleave", () => { lastPtr = { x: -1, y: -1 }; applyZones(); });
+        v.addEventListener("touchstart", () => revealViewerBars(3200), { passive: true });
+        v.addEventListener("focusin", (e) => { if (e.target.matches && e.target.matches(":focus-visible")) revealViewerBars(2600); });
+    }
+
+    // ---- full screen: the app window via the desktop bridge; a plain browser uses the Fullscreen API
+    async function toggleViewerFullscreen() {
+        const api = window.pywebview && window.pywebview.api;
+        const fn = api && ((api.window && typeof api.window.toggle_fullscreen === "function" && api.window.toggle_fullscreen.bind(api.window))
+            || (typeof api.toggle_fullscreen === "function" && api.toggle_fullscreen.bind(api)));
+        try {
+            if (fn) {
+                const ok = await fn();
+                state.vFull = !state.vFull;
+                glog(`Viewer fullscreen toggled through the desktop window bridge (toggle_fullscreen returned ${ok}); now ${state.vFull ? "full screen" : "windowed"}.`);
+            } else if (document.fullscreenElement) {
+                await document.exitFullscreen();
+                state.vFull = false;
+                glog("Viewer fullscreen: left browser full screen.");
+            } else {
+                await document.documentElement.requestFullscreen();
+                state.vFull = true;
+                glog("Viewer fullscreen: entered browser full screen (no desktop bridge found).");
+            }
+        } catch (err) {
+            glog(`Viewer fullscreen toggle failed: ${err && err.message || err}`, "warn");
+            gtoast("Could not switch full screen.", "error");
+            return;
+        }
+        syncFullscreenBtn();
+        setTimeout(applyViewerTransform, 150);
+    }
+    function syncFullscreenBtn() {
+        const b = $("ah-v-full");
+        if (!b) return;
+        b.setAttribute("aria-pressed", state.vFull ? "true" : "false");
+        b.setAttribute("data-tip", state.vFull ? "Leave full screen · F11" : "Full screen · F11");
+        b.setAttribute("aria-label", state.vFull ? "Leave full screen" : "Full screen");
+        b.innerHTML = state.vFull ? SVG.fullExit : SVG.full;
+    }
+    document.addEventListener("fullscreenchange", () => { state.vFull = !!document.fullscreenElement; syncFullscreenBtn(); });
+
+    function viewerResetView() {
+        state.vZoom = 1; state.vPanX = 0; state.vPanY = 0;
+        applyViewerTransform();
+    }
+
+    // Zoom by a factor; with a cursor position the point under the cursor stays put (like the old viewer).
+    function viewerZoomBy(factor, ax, ay) {
+        const old = state.vZoom;
+        const nz = Math.max(0.5, Math.min(8, old * factor));
+        if (ax != null && ay != null) {
+            const r = $("ah-v-stage").getBoundingClientRect();
+            const px = ax - (r.left + r.width / 2), py = ay - (r.top + r.height / 2);
+            const ratio = nz / old;
+            state.vPanX = px - (px - state.vPanX) * ratio;
+            state.vPanY = py - (py - state.vPanY) * ratio;
+        }
+        state.vZoom = nz;
+        if (nz <= 1.01 && Math.abs(nz - 1) < 0.02) { state.vZoom = 1; state.vPanX = 0; state.vPanY = 0; }
+        applyViewerTransform();
     }
 
     function currentViewerItem() {
@@ -897,21 +2156,92 @@
             media.style.transform = `translate(${state.vPanX}px, ${state.vPanY}px) scale(${state.vZoom}) rotate(${state.vRotation}deg)`;
         }
         const zc = $("ah-v-zoom-chip");
-        if (zc) {
-            const pct = Math.round(state.vZoom * 100);
-            zc.hidden = pct === 100 && state.vRotation === 0;
-            const parts = [];
-            if (pct !== 100) parts.push(`${pct}%`);
-            if (state.vRotation !== 0) parts.push(`${state.vRotation}°`);
-            zc.textContent = parts.join(" · ");
+        if (zc) zc.textContent = `${Math.round(state.vZoom * 100)}%${state.vRotation ? " · " + state.vRotation + "°" : ""}`;
+    }
+
+    // ---- open/close animation: the picture grows out of its tile (and returns to it on close).
+    // Only transform / clip-path / the plain backdrop colour animate; glass bars stay hidden meanwhile.
+    function reducedMotion() { try { return matchMedia("(prefers-reduced-motion: reduce)").matches; } catch { return false; } }
+    function fittedRect(aspect) {
+        const st = $("ah-v-stage");
+        const r = st ? st.getBoundingClientRect() : { left: 0, top: 0, width: innerWidth, height: innerHeight };
+        let w = r.width, h = r.width / aspect;
+        if (h > r.height) { h = r.height; w = r.height * aspect; }
+        return { left: r.left + (r.width - w) / 2, top: r.top + (r.height - h) / 2, width: w, height: h };
+    }
+    function rectInView(r) { return r && r.width > 4 && r.height > 4 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth; }
+    function flipGhost(src, from, aspect, reverse, done) {
+        const F = fittedRect(aspect);
+        const g = document.createElement("img");
+        g.src = src; g.alt = ""; g.setAttribute("aria-hidden", "true");
+        g.style.cssText = `position:fixed;left:${F.left}px;top:${F.top}px;width:${F.width}px;height:${F.height}px;object-fit:cover;z-index:2400;pointer-events:none;transform-origin:0 0;border-radius:0;will-change:transform,clip-path`;
+        document.body.appendChild(g);
+        const sc = Math.max(from.width / F.width, from.height / F.height);
+        // transform-origin is the ghost's top-left, so shift by the centre difference
+        const cx = from.left + from.width / 2, cy = from.top + from.height / 2;
+        const fx = F.left + (F.width * sc) / 2, fy = F.top + (F.height * sc) / 2;
+        const t0 = `translate(${cx - fx}px, ${cy - fy}px) scale(${sc})`;
+        const vx = Math.max(0, (F.width - from.width / sc) / 2), vy = Math.max(0, (F.height - from.height / sc) / 2);
+        const c0 = `inset(${vy}px ${vx}px ${vy}px ${vx}px round ${Math.round(14 / sc)}px)`;
+        const c1 = "inset(0px 0px 0px 0px round 0px)";
+        const frames = reverse ? [{ transform: "none", clipPath: c1 }, { transform: t0, clipPath: c0 }] : [{ transform: t0, clipPath: c0 }, { transform: "none", clipPath: c1 }];
+        const a = g.animate(frames, { duration: reverse ? 200 : 260, easing: "cubic-bezier(0.25, 1, 0.5, 1)", fill: "both" });
+        const fin = () => { g.remove(); if (done) done(); };
+        a.onfinish = fin; a.oncancel = fin;
+        return g;
+    }
+    function tileRectFor(it) {
+        if (!it) return null;
+        const sel = `.ah-tile[data-k="${(typeof CSS !== "undefined" && CSS.escape) ? CSS.escape(K(it)) : K(it)}"]`;
+        const t = document.querySelector(sel);
+        if (t && t.offsetParent !== null) { const r = t.getBoundingClientRect(); if (rectInView(r)) return r; }
+        const o = state.vOrigin;
+        if (o && o.el && o.el.isConnected && o.key === K(it)) { const r = o.el.getBoundingClientRect(); if (rectInView(r)) return r; }
+        return null;
+    }
+    function animateViewerOpen(it, srcRect, srcImg) {
+        if (reducedMotion() || !srcRect) return;
+        const v = $("ah-viewer"), media = $("ah-v-img");
+        if (!v || !media || isVideo(it.name)) return;
+        let aspect = srcImg && srcImg.naturalWidth ? srcImg.naturalWidth / srcImg.naturalHeight : srcRect.width / srcRect.height;
+        const src = srcImg && (srcImg.currentSrc || srcImg.src);
+        if (!src) return;
+        media.style.visibility = "hidden";
+        try { v.animate([{ backgroundColor: "rgba(5,1,10,0)" }, { backgroundColor: "rgba(5,1,10,1)" }], { duration: 240, easing: "cubic-bezier(0.25, 1, 0.5, 1)", fill: "backwards" }); } catch { /* ignore */ }
+        flipGhost(src, srcRect, aspect, false, () => { media.style.visibility = ""; });
+        setTimeout(() => { media.style.visibility = ""; }, 600); // safety: never leave the picture hidden
+    }
+    function animateViewerClose(it, v, finish) {
+        const media = currentViewerMediaEl();
+        const rect = tileRectFor(it);
+        if (reducedMotion() || !media || isVideo(it.name) || !media.naturalWidth) { finish(); return; }
+        const aspect = media.naturalWidth / media.naturalHeight;
+        v.classList.remove("show-l", "show-r", "show-b");
+        let ended = false;
+        const end = () => { if (ended) return; ended = true; media.style.visibility = ""; finish(); };
+        try { v.animate([{ backgroundColor: "rgba(5,1,10,1)" }, { backgroundColor: "rgba(5,1,10,0)" }], { duration: 200, easing: "cubic-bezier(0.25, 1, 0.5, 1)", fill: "both" }); } catch { /* ignore */ }
+        media.style.visibility = "hidden";
+        if (rect) {
+            flipGhost(media.currentSrc || media.src, rect, aspect, true, end);
+        } else {
+            const g = flipGhost(media.currentSrc || media.src, { left: fittedRect(aspect).left, top: fittedRect(aspect).top, width: fittedRect(aspect).width, height: fittedRect(aspect).height }, aspect, true, end);
+            try { g.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: "both" }); } catch { /* ignore */ }
         }
+        setTimeout(end, 500);
+    }
+    function crossfadeMedia(dir) {
+        if (reducedMotion()) return;
+        const m = currentViewerMediaEl();
+        if (!m || !m.animate) return;
+        try { m.animate([{ opacity: 0, translate: `${dir * 28}px 0` }, { opacity: 1, translate: "0 0" }], { duration: 200, easing: "cubic-bezier(0.25, 1, 0.5, 1)" }); } catch { /* ignore */ }
     }
 
     function openAhViewer(list, index, opts = {}) {
         buildViewerDom();
+        loadViewerUsage();
         const rawList = Array.isArray(list) ? list : [];
         const target = rawList[index || 0] || null;
-        const activeList = rawList.filter((it) => it && !state.pendingDeletes.has(it.name));
+        const activeList = rawList.filter((it) => it && !state.pendingDeletes.has(K(it)));
         if (!activeList.length) return;
         const mapped = target ? activeList.indexOf(target) : 0;
         state.vList = activeList;
@@ -925,35 +2255,158 @@
         $("ah-v-more-menu").hidden = true;
         $("ah-v-subpanel").hidden = true;
         $("ah-v-compare").hidden = true;
+        state.vOpenFeedback = opts.existingFeedback || null;
+        setViewerDetails(!!opts.openDetails, true);
         loadCurrentViewerMedia();
+        revealViewerBars(2600);
         if (opts.openRate) openSubpanel("rate");
         glog(`Opened viewer on ${currentViewerItem().name} (${state.vIndex + 1}/${state.vList.length}).`);
+        try {
+            const cur = currentViewerItem();
+            const o = state.vOrigin;
+            if (o && o.el && o.el.isConnected && o.key === K(cur)) {
+                const im = o.el.matches && o.el.matches("img") ? o.el : o.el.querySelector && o.el.querySelector("img");
+                animateViewerOpen(cur, o.el.getBoundingClientRect(), im);
+            }
+        } catch (err) { glog(`Viewer open animation skipped: ${err && err.message || err}`, "warn"); }
+        state.vOrigin = null;
     }
 
     function closeAhViewer() {
         if (!state.vOpen) return;
+        const closing = currentViewerItem();
         state.vOpen = false;
         state.vMoreOpen = false;
         state.vSubpanel = "";
         state.vCompareOpen = false;
         const v = $("ah-viewer");
-        if (v) v.hidden = true;
         const vid = $("ah-v-video");
         if (vid && !vid.paused) vid.pause();
+        const finish = () => { if (v && !state.vOpen) v.hidden = true; };
+        if (v && closing) {
+            try { animateViewerClose(closing, v, finish); } catch (err) { glog(`Viewer close animation skipped: ${err && err.message || err}`, "warn"); finish(); }
+        } else finish();
         glog("Viewer closed.");
     }
 
-    function stepAhViewer(delta) {
+    function gotoViewerIndex(i, dir) {
         if (!state.vList.length) return;
-        state.vIndex = (state.vIndex + delta + state.vList.length) % state.vList.length;
+        const before = state.vIndex;
+        state.vIndex = (i + state.vList.length) % state.vList.length;
         state.vMoreOpen = false;
         state.vSubpanel = "";
         state.vCompareOpen = false;
+        state.vOpenFeedback = null;
         state.vZoom = 1; state.vPanX = 0; state.vPanY = 0; state.vRotation = 0;
         $("ah-v-more-menu").hidden = true;
         $("ah-v-subpanel").hidden = true;
         $("ah-v-compare").hidden = true;
-        loadCurrentViewerMedia();
+        loadCurrentViewerMedia(); // the recipe panel, if open, stays open and shows this image
+        crossfadeMedia(dir || (state.vIndex >= before ? 1 : -1));
+    }
+    function stepAhViewer(delta) { gotoViewerIndex(state.vIndex + delta, delta); }
+
+    // ---- recipe (Details) panel: same rows as the old viewer's "Generation recipe" pane
+    function setViewerDetails(on, quiet) {
+        state.vDetailsOpen = !!on;
+        const pane = $("ah-v-details"), rz = $("ah-v-resizer"), btn = $("ah-v-details-btn");
+        if (pane) pane.hidden = !on;
+        if (rz) rz.hidden = !on;
+        const vv = $("ah-viewer");
+        if (vv) vv.classList.toggle("has-details", !!on);
+        if (btn) {
+            btn.classList.toggle("on", !!on);
+            btn.setAttribute("aria-pressed", on ? "true" : "false");
+            const lab = btn.lastChild;
+            if (lab && lab.nodeType === 3) lab.textContent = on ? "Hide details" : "Details";
+        }
+        if (on) { renderViewerDetails(); const it = currentViewerItem(); if (it) fetchDetailsFor(it).then(() => { if (state.vDetailsOpen && currentViewerItem() === it) renderViewerDetails(); }); }
+        if (!quiet) { applyViewerTransform(); glog(`Details panel ${on ? "opened" : "closed"}.`); }
+    }
+    function toggleViewerDetails() { setViewerDetails(!state.vDetailsOpen); }
+
+    function renderViewerDetails() {
+        const body = $("ah-v-details-body");
+        if (!body) return;
+        const it = currentViewerItem();
+        if (!it) { body.innerHTML = ""; return; }
+        const meta = state.detailsByFile.get(K(it));
+        const s = (meta && meta.summary) || {};
+        const fb = (it.feedback && typeof it.feedback === "object") ? it.feedback : null;
+        const rows = [];
+        if (!meta) {
+            body.innerHTML = '<p class="ah-v-hint">Reading the recipe…</p>';
+            return;
+        }
+        if (s.intent) rows.push(["🧪 Test intent", s.intent]);
+        const exp = (s.experiment && typeof s.experiment === "object") ? s.experiment : null;
+        if (exp && exp.group) {
+            rows.push(["Image ID", String(exp.image_id || "?")]);
+            rows.push(["Experiment", String(exp.group)]);
+            if (exp.variable) rows.push(["Variable tested", String(exp.variable)]);
+            if (exp.role) rows.push(["Role", exp.role === "baseline" ? "baseline" : "variant"]);
+        }
+        if (fb && fb.note) rows.push(["Your feedback", `"${fb.note}"`]);
+        if (meta.generated_at) rows.push(["Generated", meta.generated_at]);
+        if (s.positive) rows.push(["Prompt", s.positive]);
+        if (s.negative) rows.push(["Negative prompt", s.negative]);
+        const models = Array.isArray(s.models) ? s.models.slice() : [];
+        if (s.checkpoint && !models.length) models.push({ type: "checkpoint", name: s.checkpoint });
+        for (const m of models) {
+            const label = m.type ? `${String(m.type)[0].toUpperCase()}${String(m.type).slice(1)}` : "Model";
+            rows.push([label, m.name]);
+        }
+        for (const l of (Array.isArray(s.loras) ? s.loras : [])) {
+            const st = (l.strength !== undefined && l.strength !== null) ? ` — strength ${l.strength}` : "";
+            rows.push(["LoRA", `${l.name}${st}`]);
+        }
+        if (s.resolution) rows.push(["Resolution", s.resolution]);
+        if (s.steps !== undefined && s.steps !== null) rows.push(["Steps", String(s.steps)]);
+        if (s.cfg !== undefined && s.cfg !== null) rows.push(["CFG", String(s.cfg)]);
+        if (s.sampler) rows.push(["Sampler", `${s.sampler}${s.scheduler ? ` / ${s.scheduler}` : ""}`]);
+        if (s.seed !== undefined && s.seed !== null) rows.push(["Seed", String(s.seed)]);
+        if (!rows.length) rows.push(["", "No recipe metadata found for this image."]);
+        let raw = "";
+        if (meta.graph) {
+            let txt = "";
+            try { txt = JSON.stringify(meta.graph, null, 2); } catch { txt = String(meta.graph); }
+            raw = `<details class="ah-v-raw"><summary>Raw workflow JSON</summary><pre>${esc(txt)}</pre></details>`;
+        }
+        body.innerHTML = rows.map(([k, v]) => k
+            ? `<div class="ah-v-drow"><span class="ah-v-dkey">${esc(k)}</span><span class="ah-v-dval">${esc(v)}</span></div>`
+            : `<p class="ah-v-hint">${esc(v)}</p>`).join("") + raw;
+    }
+
+    // ---- filmstrip (windowed: only a handful of previews either side of the current image)
+    const STRIP_WINDOW = 40;
+    function renderViewerStrip() {
+        const strip = $("ah-v-strip");
+        if (!strip) return;
+        strip.hidden = state.vStripHidden;
+        strip.replaceChildren();
+        if (state.vStripHidden) return;
+        const total = state.vList.length;
+        const start = Math.max(0, state.vIndex - STRIP_WINDOW);
+        const end = Math.min(total, state.vIndex + STRIP_WINDOW + 1);
+        for (let i = start; i < end; i += 1) {
+            const it = state.vList[i];
+            const th = document.createElement("img");
+            th.loading = "lazy"; // before src, per frontend.md
+            th.src = it.thumb ? `${it.thumb}&v=${it.mtime || 0}` : `${it.url}?v=${it.mtime || 0}`;
+            th.alt = it.name;
+            th.title = it.name;
+            th.className = "ah-v-thumb" + (i === state.vIndex ? " active" : "");
+            th.addEventListener("click", () => gotoViewerIndex(i));
+            strip.appendChild(th);
+        }
+        const active = strip.children[state.vIndex - start];
+        if (active) strip.scrollTo({ top: Math.max(0, active.offsetTop - strip.clientHeight / 2 + active.clientHeight / 2) });
+    }
+    function toggleViewerStrip() {
+        state.vStripHidden = !state.vStripHidden;
+        try { localStorage.setItem("viewerStripHidden", state.vStripHidden ? "1" : "0"); } catch { /* ignore */ }
+        renderViewerStrip();
+        applyViewerTransform();
     }
 
     function loadCurrentViewerMedia() {
@@ -993,6 +2446,7 @@
         }
 
         applyViewerTransform();
+        renderViewerStrip();
         syncViewerChrome();
         fetchDetailsFor(it).then(() => {
             if (currentViewerItem() === it && state.vOpen) syncViewerChrome();
@@ -1010,7 +2464,8 @@
         if (posEl) posEl.textContent = `${state.vIndex + 1} of ${state.vList.length}`;
         const favBtn = $("ah-v-fav");
         if (favBtn) favBtn.classList.toggle("fav-on", state.favorites.has(it.name));
-        const r = getRating(it.name);
+        if (state.vDetailsOpen) renderViewerDetails();
+        const r = getRating(it);
         const rc = $("ah-v-rate-chip");
         if (rc) {
             rc.hidden = r === 0;
@@ -1031,22 +2486,21 @@
     function renderMoreMenu() {
         const menu = $("ah-v-more-menu");
         if (!menu) return;
-        const groups = orderedMoreGroups();
         menu.replaceChildren();
-        for (const g of groups) {
-            const head = document.createElement("div");
-            head.className = "ah-v-more-head";
-            head.textContent = g.head;
-            menu.appendChild(head);
-            for (const row of g.items) {
-                const b = document.createElement("button");
-                b.type = "button";
-                b.className = "ah-v-btn ah-v-more-row";
-                b.setAttribute("role", "menuitem");
-                b.innerHTML = `${SVG[row.icon] || ""}<span class="ah-v-more-row-label">${esc(row.label)}</span><span class="ah-v-kbd">${esc(row.key)}</span>`;
-                b.addEventListener("click", () => runMoreAction(row.id));
-                menu.appendChild(b);
-            }
+        const head = document.createElement("div");
+        head.className = "ah-v-more-head";
+        head.textContent = "More · most used first";
+        menu.appendChild(head);
+        for (const row of orderedMoreItems(currentViewerItem())) {
+            const b = document.createElement("button");
+            b.type = "button";
+            b.className = "ah-v-btn ah-v-more-row";
+            b.setAttribute("role", "menuitem");
+            b.dataset.more = row.id;
+            const label = row.id === "strip" ? (state.vStripHidden ? "Show the filmstrip" : "Hide the filmstrip") : row.label;
+            b.innerHTML = `${SVG[row.icon] || ""}<span class="ah-v-more-row-label">${esc(label)}</span>${row.key ? `<span class="ah-v-kbd">${esc(row.key)}</span>` : ""}`;
+            b.addEventListener("click", () => runMoreAction(row.id));
+            menu.appendChild(b);
         }
     }
 
@@ -1091,6 +2545,24 @@
         loadCurrentViewerMedia();
     }
 
+    async function copyViewerRecipe() {
+        const it = currentViewerItem();
+        if (!it) return;
+        await fetchDetailsFor(it);
+        const meta = state.detailsByFile.get(K(it));
+        const s = (meta && meta.summary) || {};
+        const lines = [
+            `Image: ${it.name}`,
+            `Prompt: ${s.positive || "(unknown)"}`,
+            `Negative prompt: ${s.negative || "(none)"}`,
+            `Model: ${s.checkpoint || "?"}`,
+            `Steps: ${s.steps ?? "?"} | CFG: ${s.cfg ?? "?"} | Sampler: ${s.sampler || "?"}${s.scheduler ? ` / ${s.scheduler}` : ""} | Seed: ${s.seed ?? "?"}`,
+        ];
+        if (typeof copyToClipboard === "function") await copyToClipboard(lines.join("\n"));
+        else if (navigator.clipboard) await navigator.clipboard.writeText(lines.join("\n"));
+        gtoast("Recipe copied to the clipboard.");
+    }
+
     async function runMoreAction(id) {
         const it = currentViewerItem();
         if (!it) return;
@@ -1098,7 +2570,20 @@
         bumpMoreUsage(id);
         glog(`More action '${id}' on ${it.name}.`);
 
-        if (id === "save_ref") {
+        if (id === "copy_prompt") {
+            await copyViewerPrompt();
+        } else if (id === "copy_all") {
+            await copyViewerRecipe();
+        } else if (id === "open_exp") {
+            const info = state.expKeys.get(K(it));
+            closeAhViewer();
+            if (AH() && typeof AH().openExperiment === "function") AH().openExperiment(info && info.group_id, it.name);
+            else if (AH() && AH().openPage) AH().openPage("experiments");
+        } else if (id === "strip") {
+            toggleViewerStrip();
+        } else if (id === "fullscreen") {
+            await toggleViewerFullscreen();
+        } else if (id === "save_ref") {
             const thumb = it.thumb ? `${it.thumb}&v=${it.mtime || 0}` : `${it.url}?v=${it.mtime || 0}`;
             if (typeof openSavedRefModalWith === "function") {
                 openSavedRefModalWith({ kind: "output", name: it.name, thumb });
@@ -1207,26 +2692,14 @@
     }
 
     function openCompareWithNext() {
-        const cmp = $("ah-v-compare");
         const cur = currentViewerItem();
-        if (!cmp || !cur || state.vList.length < 2) {
+        if (!cur || state.vList.length < 2) {
             gtoast("Need at least two images to compare.", "error");
             return;
         }
         const next = state.vList[(state.vIndex + 1) % state.vList.length];
-        state.vCompareOpen = true;
-        cmp.hidden = false;
-        cmp.innerHTML =
-            '<div class="ah-v-sub-head"><h3 class="ah-v-sub-title">Compare with next</h3>' +
-            '<button type="button" class="ah-v-btn" id="ah-v-cmp-close">Close</button></div>' +
-            '<div class="ah-v-cmp-grid">' +
-            `<div class="ah-v-cmp-slot"><img src="${cur.url}?v=${cur.mtime || 0}" alt="${esc(cur.name)}"><span class="ah-v-pos">${esc(cur.name)}</span></div>` +
-            `<div class="ah-v-cmp-slot"><img src="${next.url}?v=${next.mtime || 0}" alt="${esc(next.name)}"><span class="ah-v-pos">${esc(next.name)}</span></div>` +
-            "</div>";
-        $("ah-v-cmp-close").addEventListener("click", () => {
-            state.vCompareOpen = false;
-            cmp.hidden = true;
-        });
+        if (isVideo(cur.name) || isVideo(next.name)) { gtoast("Compare works on images only.", "error"); return; }
+        openCompare([cmpSide(cur), cmpSide(next)]);
     }
 
     function openSubpanel(kind) {
@@ -1241,40 +2714,60 @@
         box.hidden = false;
 
         if (kind === "rate") {
-            const curRating = getRating(it.name);
-            const curNote = (it.feedback && it.feedback.note) || "";
+            const curRating = getRating(it);
+            const prev = state.vOpenFeedback || it.feedback || null;
+            const curNote = (prev && prev.note) || "";
+            const isVid = isVideo(it.name);
+            const meta0 = state.detailsByFile.get(K(it));
+            const sum0 = (meta0 && meta0.summary) || {};
+            const expI = sum0.experiment || null;
+            const intent = sum0.intent ? `🧪 ${expI && expI.image_id ? `[ID ${expI.image_id}] ` : ""}${sum0.intent}` : "";
+            const crit = (typeof feedbackCriteria !== "undefined" && Array.isArray(feedbackCriteria) ? feedbackCriteria : [])
+                .filter((c) => c && (isVid || c.media !== "video"));
             box.innerHTML =
                 '<div class="ah-v-sub-head"><h3 class="ah-v-sub-title">Rate &amp; feedback</h3>' +
                 '<button type="button" class="ah-v-btn" id="ah-v-sub-x">Close</button></div>' +
+                `<div class="ah-v-sub-target">${esc(it.name)}</div>` +
+                (intent ? `<div class="ah-v-sub-intent">${esc(intent)}</div>` : "") +
                 '<div class="ah-v-stars">' +
                 [1, 2, 3, 4, 5].map((n) => `<button type="button" class="ah-v-star${curRating === n ? " on" : ""}" data-star="${n}">★ ${n}</button>`).join("") +
                 "</div>" +
-                `<textarea class="ah-v-textarea" id="ah-v-rate-note" rows="3" placeholder="Optional note for the AI (what worked or what to change)…">${esc(curNote)}</textarea>` +
+                (crit.length ? `<div class="ah-v-sub-guide">Ideas for your feedback: ${crit.map((c) => esc(c.label || c.key || "?")).join(" · ")}</div>` : "") +
+                `<textarea class="ah-v-textarea" id="ah-v-rate-note" rows="4" placeholder="What did you like or want changed? e.g. I love the lighting but the pose feels stiff.">${esc(curNote)}</textarea>` +
+                `<label class="ah-v-check"><input type="checkbox" id="ah-v-rate-img" ${isVid ? "disabled" : ""}>Include the picture so the AI can look at it</label>` +
                 '<div class="ah-v-sub-actions">' +
                 '<button type="button" class="ah-gal-btn" id="ah-v-rate-clear">Clear rating</button>' +
-                '<button type="button" class="ah-gal-btn accent" id="ah-v-rate-save">Save note to AI</button>' +
+                '<button type="button" class="ah-gal-btn accent" id="ah-v-rate-save" data-tip="Saves your note and sends it to the AI agent in the chat">Save feedback</button>' +
                 "</div>";
             $("ah-v-sub-x").addEventListener("click", closeSubpanel);
             box.querySelectorAll("[data-star]").forEach((b) => b.addEventListener("click", () => {
                 const n = Number(b.dataset.star);
-                setRating(it.name, n);
+                setRating(it, n);
                 box.querySelectorAll("[data-star]").forEach((x) => x.classList.toggle("on", Number(x.dataset.star) === n));
                 syncViewerChrome();
                 renderGallery();
             }));
             $("ah-v-rate-clear").addEventListener("click", () => {
-                setRating(it.name, 0);
+                setRating(it, 0);
                 box.querySelectorAll("[data-star]").forEach((x) => x.classList.remove("on"));
                 syncViewerChrome();
                 renderGallery();
             });
+            if (!prev) {
+                apiJson(`/api/tracking/episode/${encodeURIComponent(it.name)}`).then((ep) => {
+                    const t = $("ah-v-rate-note");
+                    if (ep && ep.note && t && !t.value.trim() && currentViewerItem() === it) t.value = String(ep.note);
+                }).catch(() => { /* no saved episode */ });
+            }
             $("ah-v-rate-save").addEventListener("click", async () => {
                 const note = ($("ah-v-rate-note").value || "").trim();
+                const includeImg = !!($("ah-v-rate-img") && !$("ah-v-rate-img").disabled && $("ah-v-rate-img").checked);
                 try {
                     await apiJson("/api/tracking/feedback", { method: "POST", body: JSON.stringify({ output: it.name, note }) });
                     it.feedback = { note, ts: Math.floor(Date.now() / 1000) };
-                    gtoast("Feedback saved for the AI.");
+                    glog(`Feedback saved for ${it.name}${note ? `: "${note}"` : " (empty note)"}.`);
                     closeSubpanel();
+                    await sendFeedbackEpisode(it, includeImg);
                 } catch (err) {
                     gtoast(`Could not save feedback: ${err && err.message || err}`, "error");
                 }
@@ -1359,6 +2852,46 @@
         state.vSubpanel = "";
         const box = $("ah-v-subpanel");
         if (box) box.hidden = true;
+    }
+
+    // Same hand-over as the old viewer's "Save feedback": the episode goes to the AI as ONE message (the user's consent).
+    async function sendFeedbackEpisode(it, includeImage) {
+        try {
+            const ep = await apiJson(`/api/tracking/episode/${encodeURIComponent(it.name)}`);
+            const parts = [
+                `image: ${ep.output}`,
+                `prompt: ${ep.prompt || "(unknown)"}`,
+                `negative prompt: ${ep.negative_prompt || "(none)"}`,
+                `model: ${ep.checkpoint || "?"}`,
+                `loras: ${(Array.isArray(ep.loras) && ep.loras.length) ? ep.loras.join(", ") : "none"}`,
+                `workflow: ${ep.workflow || "?"} | gpu: ${ep.gpu || "?"}`,
+                `steps: ${ep.steps ?? "?"} | cfg: ${ep.cfg ?? "?"} | sampler: ${ep.sampler || "?"}/${ep.scheduler || "?"} | seed: ${ep.seed ?? "?"}`,
+            ];
+            if (ep.note) parts.push(`user feedback: "${ep.note}"`);
+            if (ep.previous_feedback) {
+                const p = ep.previous_feedback;
+                parts.push(`PREVIOUS feedback (the user CHANGED their mind — weigh the direction of the change in their words): ${p.note ? `"${p.note}"` : "(no previous note)"}`);
+            }
+            let imageData = null;
+            if (includeImage && !isVideo(it.name) && typeof downscaleImageToDataUrl === "function") {
+                imageData = await downscaleImageToDataUrl(it.url);
+                if (imageData) parts.push("the PICTURE itself is ATTACHED below — look at it while reading this feedback");
+            }
+            closeAhViewer();
+            goCreate();
+            const input = $("assistant-input");
+            if (input) input.value = "[FEEDBACK EPISODE — attached because you just submitted feedback on this image; that submission is the user's consent to share THIS ONE episode. Process it per the META-GUIDELINES and propose edit action(s) (target: guidelines) in your reply, naming this file in the episodes field.]\n\n" + parts.join("\n");
+            if (typeof sendAssistantMessageBridge === "function" && sendAssistantMessageBridge) {
+                if (typeof pendingAssistantImageData !== "undefined") pendingAssistantImageData = imageData;
+                sendAssistantMessageBridge();
+                if (typeof pendingAssistantImageData !== "undefined") pendingAssistantImageData = null;
+                glog(`Feedback episode for ${it.name} sent to the assistant${imageData ? " with the picture" : ""}.`);
+                gtoast("Thanks! Your feedback teaches the AI what you like.");
+            }
+        } catch (epErr) {
+            glog(`Could not send the feedback episode for ${it.name}: ${epErr && epErr.message || epErr}`, "error");
+            gtoast("Feedback was saved, but it could not be sent to the AI.", "error");
+        }
     }
 
     async function buildRecipeParts(name) {
@@ -1513,11 +3046,20 @@
         $("ah-qr-fav").addEventListener("click", () => qrAct("fav"));
     }
 
-    async function openQuickReview(label) {
+    // items (optional): [{name,date}] to review exactly those images (selection bar, Create page's Review button).
+    async function openQuickReview(label, items) {
         if (!isAhOn()) return;
         buildQuickReviewDom();
         if (!state.loadedOnce) await refreshData(false);
-        const list = filteredItems();
+        let list;
+        if (Array.isArray(items) && items.length) {
+            list = items.map((r) => (r && r.url ? r : itemByKey(`${(r && r.date) || ""}|${(r && r.name) || ""}`)
+                || state.items.find((x) => x.name === (r && r.name)) || null)).filter(Boolean)
+                .filter((it) => !state.pendingDeletes.has(K(it)));
+            glog(`Quick review asked to review ${items.length} specific image(s); ${list.length} found in the gallery.`);
+        } else {
+            list = filteredItems();
+        }
         if (!list.length) {
             gtoast("No images to review here.", "error");
             return;
@@ -1525,7 +3067,7 @@
         const tabObj = TABS.find((t) => t.id === state.tab);
         state.qrList = list.slice();
         state.qrIndex = 0;
-        state.qrLabel = label || (state.query ? `Search: ${state.query}` : (tabObj ? tabObj.label : "All"));
+        state.qrLabel = (typeof label === "string" && label) || (state.query ? `Search: ${state.query}` : (tabObj ? tabObj.label : "All"));
         state.qrKept = 0;
         state.qrLoved = 0;
         state.qrDeleted = 0;
@@ -1558,7 +3100,7 @@
             return;
         }
         const it = state.qrList[state.qrIndex];
-        const r = getRating(it.name);
+        const r = getRating(it);
         if (stats) {
             const rateTxt = r > 0 ? ` · ★ ${r}` : "";
             stats.textContent = `${state.qrIndex + 1} of ${state.qrList.length}${rateTxt} · ${state.qrKept} kept · ${state.qrLoved} loved · ${state.qrDeleted} deleted`;
@@ -1624,7 +3166,7 @@
             await ensureFavorite(last.item.name, last.prevFav);
         } else if (last.type === "del") {
             state.qrDeleted = Math.max(0, state.qrDeleted - 1);
-            undoDelete(last.item.name);
+            undoDelete(K(last.item));
         }
         state.qrIndex = last.index;
         renderQuickReview();
@@ -1657,7 +3199,7 @@
 
     function openBatchPublishModal() {
         buildBatchPublishDom();
-        const chosen = state.items.filter((it) => state.selected.has(it.name) && !state.pendingDeletes.has(it.name));
+        const chosen = state.items.filter((it) => state.selected.has(K(it)) && !state.pendingDeletes.has(K(it)));
         if (!chosen.length) { gtoast("Select at least one image first.", "error"); return; }
         state.bpItems = chosen;
         state.bpOpen = true;
@@ -1742,8 +3284,15 @@
         const k = e.key;
         const typing = isTypingTarget(e.target);
 
+        if ($("ah-confirm")) return; // the confirmation dialog handles its own keys
         if (state.bpOpen) {
             if (k === "Escape" && !state.bpRunning) { e.preventDefault(); closeBatchPublishModal(); }
+            return;
+        }
+
+        if (CMP.open) {
+            if (k === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); closeCompare(); }
+            else if (k === " " && CMP.mode === "flicker" && !typing) { e.preventDefault(); CMP.flick = 1 - CMP.flick; renderCompare(); }
             return;
         }
 
@@ -1767,7 +3316,7 @@
             } else if (/^[1-5]$/.test(k)) {
                 e.preventDefault();
                 const it = state.qrList[state.qrIndex];
-                if (it) { setRating(it.name, Number(k)); renderQuickReview(); }
+                if (it) { setRating(it, Number(k)); renderQuickReview(); }
             }
             return;
         }
@@ -1782,6 +3331,8 @@
                 return;
             }
             if (typing) return;
+            if (k === "F11") { e.preventDefault(); toggleViewerFullscreen(); return; }
+            revealViewerBars(2200);
             if ((e.ctrlKey || e.metaKey) && String(k).toLowerCase() === "s") {
                 e.preventDefault(); runMoreAction("save_copy"); return;
             }
@@ -1789,8 +3340,11 @@
             const kl = String(k).toLowerCase();
             if (k === "ArrowLeft") { e.preventDefault(); stepAhViewer(-1); }
             else if (k === "ArrowRight") { e.preventDefault(); stepAhViewer(1); }
+            else if (k === "ArrowUp") { e.preventDefault(); stepAhViewer(-1); }
+            else if (k === "ArrowDown") { e.preventDefault(); stepAhViewer(1); }
+            else if (kl === "i") { e.preventDefault(); toggleViewerDetails(); }
             else if (kl === "f") { e.preventDefault(); $("ah-v-fav").click(); }
-            else if (kl === "c") { e.preventDefault(); copyViewerPrompt(); }
+            else if (kl === "c") { e.preventDefault(); runMoreAction("copy_prompt"); }
             else if (kl === "p") { e.preventDefault(); openSubpanel("publish"); }
             else if (k === "Delete") { e.preventDefault(); deleteCurrentViewerItem(); }
             else if (kl === "m") { e.preventDefault(); toggleMoreMenu(); }
@@ -1807,9 +3361,15 @@
             else if (/^[1-5]$/.test(k)) {
                 e.preventDefault();
                 const it = currentViewerItem();
-                if (it) { setRating(it.name, Number(k)); syncViewerChrome(); renderGallery(); }
+                if (it) { setRating(it, Number(k)); syncViewerChrome(); renderGallery(); }
             }
             return;
+        }
+
+        // Ctrl+A in the Gallery selects every image shown.
+        if (!typing && (e.ctrlKey || e.metaKey) && !e.altKey && String(k).toLowerCase() === "a") {
+            const gv = $("view-gallery");
+            if (gv && gv.classList.contains("active")) { e.preventDefault(); selectAllVisible(); return; }
         }
 
         // Global shortcut R for Quick Review when in Gallery or Create and not typing
@@ -1840,6 +3400,12 @@
                     ? galleryItems
                     : state.items;
                 if (!list.length) return orig.apply(this, arguments);
+                try {
+                    const ev = window.event;
+                    const img = ev && ev.target && ev.target.closest ? (ev.target.matches("img") ? ev.target : ev.target.querySelector && ev.target.querySelector("img") || ev.target.closest("img")) : null;
+                    const target = list[index || 0];
+                    state.vOrigin = (img && target) ? { el: img, key: K(target) } : null;
+                } catch { state.vOrigin = null; }
                 openAhViewer(list, index, opts || {});
             };
         }
@@ -1873,6 +3439,7 @@
                 closeAhViewer();
                 closeQuickReview();
                 closeBatchPublishModal();
+                closeCompare();
             } else {
                 const gv = $("view-gallery");
                 if (gv && gv.classList.contains("active")) {
@@ -1883,7 +3450,8 @@
         });
 
         window.addEventListener("ah-open-review", (ev) => {
-            openQuickReview(ev && ev.detail && ev.detail.label);
+            const d = (ev && ev.detail) || {};
+            openQuickReview(d.label, Array.isArray(d.items) ? d.items : null);
         });
 
         // Register Quick Review in the AH command bar
@@ -1899,6 +3467,10 @@
     }
 
     function init() {
+        if (AH()) {
+            AH().openCompare = (sides) => openCompare(sides);          // shared compare view (side by side / swipe / flicker)
+            AH().setImageRating = (it, n) => { setRating(it, n); if (isAhOn()) renderGallery(); };
+        }
         buildGalleryShell();
         hookExistingApp();
         window.addEventListener("keydown", onKeyDown, true);

@@ -91,6 +91,8 @@ from backend.spending_api import router as spending_router
 app.include_router(spending_router)
 from backend.gpu_live_api import router as gpu_live_router
 app.include_router(gpu_live_router)
+from backend.ah_gallery_api import router as _ah_gallery_router  # noqa: E402
+app.include_router(_ah_gallery_router)
 
 # CORS: allow the civitai.red / civitai.com browser pages (where the
 # TamperMonkey bridge runs) to POST extracted image metadata to this app.
