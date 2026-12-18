@@ -78,6 +78,7 @@ class SessionPatchRequest(BaseModel):
     chat_html: str | None = None
     inline_images: list[dict[str, Any]] | None = None
     outputs: list[dict[str, Any]] | None = None
+    outputs_deleted: list[str] | None = None
     chat_meta: dict[str, Any] | None = None
 
 
@@ -105,6 +106,7 @@ def _new_session(title: str = "New session", is_experiment: bool = False) -> dic
         "chat_html": "",
         "inline_images": [],
         "outputs": [],
+        "outputs_deleted": [],
         "chat_meta": {},
     }
 
@@ -177,6 +179,7 @@ def _full_session(s: dict[str, Any]) -> dict[str, Any]:
     out["chat_html"] = str(s.get("chat_html") or "")
     out["inline_images"] = list(s.get("inline_images") or [])
     out["outputs"] = list(s.get("outputs") or [])
+    out["outputs_deleted"] = [str(n) for n in (s.get("outputs_deleted") or [])]
     out["chat_meta"] = dict(s.get("chat_meta") or {})
     return out
 
@@ -218,6 +221,8 @@ def _apply_patch(found: dict[str, Any], req: "SessionPatchRequest") -> None:
         found["inline_images"] = [dict(x) for x in list(req.inline_images)[-MAX_INLINE_IMAGES:] if isinstance(x, dict)]
     if req.outputs is not None:
         found["outputs"] = [dict(x) for x in list(req.outputs)[-MAX_OUTPUTS:] if isinstance(x, dict)]
+    if req.outputs_deleted is not None:
+        found["outputs_deleted"] = [str(n)[:200] for n in list(req.outputs_deleted)[-2000:] if n]
     if req.chat_meta is not None:
         found["chat_meta"] = dict(req.chat_meta)
     found["updated_at"] = time.time()
@@ -240,12 +245,12 @@ def _group_label(ts: float, now_dt: datetime) -> str:
 
 def _grouped_sessions(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     now_dt = datetime.now()
-    ordered = sorted(sessions, key=lambda s: float(s.get("updated_at") or s.get("created_at") or 0), reverse=True)
+    ordered = sorted(sessions, key=lambda s: float(s.get("created_at") or s.get("updated_at") or 0), reverse=True)
     groups: list[dict[str, Any]] = []
     by_label: dict[str, list[dict[str, Any]]] = {}
     for raw in ordered:
         pub = _public_session(raw)
-        lbl = _group_label(pub["updated_at"], now_dt)
+        lbl = _group_label(pub["created_at"], now_dt)
         if lbl not in by_label:
             by_label[lbl] = []
             groups.append({"label": lbl, "sessions": by_label[lbl]})
@@ -303,7 +308,7 @@ def _smart_title_from_prompt(prompt: str, is_experiment: bool = False) -> str:
 def list_sessions() -> dict[str, Any]:
     with _lock:
         data = _load_unlocked()
-        ordered = sorted(data["sessions"], key=lambda s: float(s.get("updated_at") or s.get("created_at") or 0), reverse=True)
+        ordered = sorted(data["sessions"], key=lambda s: float(s.get("created_at") or s.get("updated_at") or 0), reverse=True)
         return {
             "ok": True,
             "active_id": data["active_id"],
@@ -470,7 +475,7 @@ def delete_session(session_id: str) -> dict[str, Any]:
             data["sessions"] = [fresh]
             data["active_id"] = fresh["id"]
         elif data["active_id"] == session_id:
-            ordered = sorted(data["sessions"], key=lambda s: float(s.get("updated_at") or s.get("created_at") or 0), reverse=True)
+            ordered = sorted(data["sessions"], key=lambda s: float(s.get("created_at") or s.get("updated_at") or 0), reverse=True)
             data["active_id"] = ordered[0]["id"]
         _save_unlocked(data)
         logger.info("[Sessions] Deleted session %s; active session is now %s.", session_id, data["active_id"])

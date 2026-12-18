@@ -1415,3 +1415,50 @@ html.ah .ah-tile { -webkit-touch-callout: none; }
     html.ah .ah-cmp-handle::after { width: 46px; height: 46px; }
     html.ah .ah-sel-bar { max-width: calc(100% - 16px); overflow-x: auto; }
 }
+
+/* ---------- Infinite scroll sentinel (replaces the "Show more" button) ---------- */
+html.ah .ah-gal-sentinel { height: 1px; width: 100%; visibility: hidden; pointer-events: none; }
+
+/* ---------- Viewer: Edit image popover (glass moves with transform only; its inner content fades) ---------- */
+#ah-v-edit-pop[hidden] { display: none !important; }
+html.ah #ah-v-edit-pop {
+    position: absolute; bottom: 90px; left: 50%; width: 420px; max-width: calc(100vw - 32px); z-index: 26;
+    border-radius: 22px; padding: 0;
+    background: color-mix(in srgb, var(--ah-base) 90%, transparent);
+    -webkit-backdrop-filter: blur(var(--blur, 24px)) saturate(1.4); backdrop-filter: blur(var(--blur, 24px)) saturate(1.4);
+    border: 1px solid var(--line); box-shadow: 0 28px 80px rgba(0, 0, 0, .6); color: var(--text);
+    transform: translate(-50%, 14px) scale(.98); pointer-events: none;
+    transition: transform var(--dur, 240ms) var(--ease, ease);
+}
+html.ah #ah-v-edit-pop.open { transform: translate(-50%, 0) scale(1); pointer-events: auto; }
+html.ah #ah-v-edit-pop .ah-v-edit-in { padding: 16px 18px; opacity: 0; transition: opacity var(--dur, 240ms) var(--ease, ease); }
+html.ah #ah-v-edit-pop.open .ah-v-edit-in { opacity: 1; }
+html.ah .ah-v-edit-title { font: italic 600 21px/1.2 "Cormorant Garamond", Georgia, serif; margin-bottom: 10px; }
+html.ah .ah-v-edit-hint { font-size: 11.5px; color: var(--dim); margin: 6px 0 2px; }
+
+/* ---------- Viewer: recipe panel slides in / out ---------- */
+@keyframes ahVPaneIn { from { transform: translateX(28px); } to { transform: none; } }
+@keyframes ahVPaneOut { from { transform: none; } to { transform: translateX(28px); } }
+@keyframes ahVPaneFadeIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ahVPaneFadeOut { from { opacity: 1; } to { opacity: 0; } }
+html.ah #ah-viewer .ah-v-details.enter { animation: ahVPaneIn var(--dur, 240ms) var(--ease, ease) both; }
+html.ah #ah-viewer .ah-v-details.enter > * { animation: ahVPaneFadeIn calc(var(--dur, 240ms) * 1.4) var(--ease, ease) both; }
+html.ah #ah-viewer .ah-v-details.leaving { animation: ahVPaneOut .18s var(--ease, ease) both; }
+html.ah #ah-viewer .ah-v-details.leaving > * { animation: ahVPaneFadeOut .15s var(--ease, ease) both; }
+/* ---------- Viewer: More menu & subpanels animate cleanly (glass moves transform-only) ---------- */
+html.ah #ah-v-more-menu:not([hidden]),
+html.ah #ah-v-subpanel:not([hidden]) {
+    animation: ahMenuInUp var(--dur, 220ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+html.ah #ah-v-more-menu:not([hidden]) > *,
+html.ah #ah-v-subpanel:not([hidden]) > * {
+    animation: ahFadeIn var(--dur, 220ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+html.ah .ah-gal-bar, html.ah .ah-gal-head { clip-path: inset(0 round 28px); isolation: isolate; }
+@media (prefers-reduced-motion: reduce) {
+    html.ah #ah-viewer .ah-v-details.enter, html.ah #ah-viewer .ah-v-details.enter > *,
+    html.ah #ah-viewer .ah-v-details.leaving, html.ah #ah-viewer .ah-v-details.leaving > *,
+    html.ah #ah-v-more-menu, html.ah #ah-v-more-menu > *,
+    html.ah #ah-v-subpanel, html.ah #ah-v-subpanel > *,
+    html.ah #ah-v-edit-pop, html.ah #ah-v-edit-pop .ah-v-edit-in { animation: none !important; transition-duration: .001ms !important; }
+}

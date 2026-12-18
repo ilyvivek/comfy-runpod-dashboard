@@ -1185,6 +1185,17 @@ class RunPodManager:
             "ComfyUI already installed (pre-built image)"
             if baked_manifest else "Downloading ComfyUI itself"
         )
+        # COMFYUI SOURCE MIRROR (user decision 2026-12-18): the user's private HF copy
+        # of the ComfyUI master tarball (backend/comfy_mirror.py). "" = GitHub only.
+        try:
+            from backend import comfy_mirror as _cm
+            _mirror_url = _cm.current_mirror_url().replace('"', "")
+            _cm.refresh_in_background("pod launch")
+        except Exception as _exc:
+            logger.warning("[PodManager] ComfyUI source mirror unavailable (%s) — pods fetch the source from GitHub only.", _exc)
+            _mirror_url = ""
+        logger.info("[PodManager] ComfyUI source for this pod: %s.",
+                    f"racing GitHub against the HuggingFace copy {_mirror_url}" if _mirror_url else "GitHub only (no HuggingFace copy yet)")
         lines: list[str] = [
             "#!/bin/bash",
             "set -euo pipefail",
@@ -1284,6 +1295,46 @@ class RunPodManager:
             # diagnosable from bootstrap.log alone (which phase ate the time).
             "BOOT_T0=$(date +%s)",
             "",
+            # COMFYUI SOURCE PREFETCH RACE (user decision 2026-12-18, "cheap GPUs fail to
+            # start"): on COMMUNITY machines the GitHub tarball took 100-144 s and only
+            # started AFTER the apt step (up to 70 s), pushing boots past 180 s. Start the
+            # fetch at second 0 (or right after apt when curl is missing) and race GitHub
+            # against the user's private HuggingFace copy; the first valid download wins.
+            # The per-source 120 s cap is the SAME as the existing tarball attempt; the
+            # existing tarball attempts + git clone stay as the fallback. No stall
+            # threshold or boot budget is touched.
+            'SRC_PREFETCH_PID=""',
+            f'COMFY_MIRROR_URL="{_mirror_url}"',
+            "start_comfy_prefetch() {",
+            f'  if [ -f {_cdir}/main.py ] || {{ [ "$FAST_BOOT" = "1" ] && [ -f "$FAST_BOOT_MARKER" ]; }}; then return 0; fi',
+            "  rm -rf /tmp/comfy_src.lock /tmp/comfy_src.winner /tmp/src_gh.tgz /tmp/src_hf.tgz /tmp/comfy_prefetch.tgz",
+            '  if [ -n "$COMFY_MIRROR_URL" ] && [ -n "${HF_TOKEN:-}" ]; then _SRC_LIST="GitHub + the HuggingFace copy"; else _SRC_LIST="GitHub only (no HuggingFace copy)"; fi',
+            '  echo "[bootstrap] ComfyUI source PREFETCH started at $(( $(date +%s) - BOOT_T0 )) s from: $_SRC_LIST"',
+            '  python3 /tmp/pod_status.py detail "Fetching ComfyUI source from $_SRC_LIST" 2>/dev/null || true',
+            "  (",
+            '    ( timeout 120 curl -fsSL --retry 2 --retry-all-errors --connect-timeout 15 -o /tmp/src_gh.tgz "https://codeload.github.com/comfyanonymous/ComfyUI/tar.gz/refs/heads/master" 2>/tmp/src_gh.err && gzip -t /tmp/src_gh.tgz && mkdir /tmp/comfy_src.lock 2>/dev/null && mv /tmp/src_gh.tgz /tmp/comfy_prefetch.tgz && echo GitHub > /tmp/comfy_src.winner ) &',
+            "    _G=$!; _H=\"\"",
+            '    if [ -n "$COMFY_MIRROR_URL" ] && [ -n "${HF_TOKEN:-}" ]; then',
+            '      ( timeout 120 curl -fsSL --retry 2 --retry-all-errors --connect-timeout 15 --header "Authorization: Bearer ${HF_TOKEN:-}" -o /tmp/src_hf.tgz "$COMFY_MIRROR_URL" 2>/tmp/src_hf.err && gzip -t /tmp/src_hf.tgz && mkdir /tmp/comfy_src.lock 2>/dev/null && mv /tmp/src_hf.tgz /tmp/comfy_prefetch.tgz && echo HuggingFace > /tmp/comfy_src.winner ) &',
+            "      _H=$!",
+            "    fi",
+            '    while [ ! -f /tmp/comfy_src.winner ]; do',
+            '      if ! kill -0 "$_G" 2>/dev/null && { [ -z "$_H" ] || ! kill -0 "$_H" 2>/dev/null; }; then break; fi',
+            "      sleep 1",
+            "    done",
+            "    sleep 1",
+            '    if [ -f /tmp/comfy_src.winner ]; then',
+            '      echo "[bootstrap] ComfyUI source PREFETCH won by $(cat /tmp/comfy_src.winner) at $(( $(date +%s) - BOOT_T0 )) s"',
+            '      python3 /tmp/pod_status.py detail "ComfyUI source downloaded from $(cat /tmp/comfy_src.winner)" 2>/dev/null || true',
+            "    else",
+            '      echo "[bootstrap] WARNING: ComfyUI source PREFETCH failed on every source at $(( $(date +%s) - BOOT_T0 )) s — GitHub: $(tail -c 200 /tmp/src_gh.err 2>/dev/null) | HuggingFace: $(tail -c 200 /tmp/src_hf.err 2>/dev/null). The normal tarball attempts follow."',
+            "    fi",
+            '    kill $_G $_H 2>/dev/null || true; pkill -f "/tmp/src_(gh|hf).tgz" 2>/dev/null || true',
+            "  ) &",
+            "  SRC_PREFETCH_PID=$!",
+            "}",
+            'if command -v curl >/dev/null 2>&1; then start_comfy_prefetch; else echo "[bootstrap] curl not in the image yet — the ComfyUI source prefetch starts right after the download tools install."; fi',
+            "",
             "# ---- GPU HEALTH SAMPLER (user request 2026-08-26) ----",
             "# Logs utilization, temperature, and VRAM every 5 s to /tmp/gpu.log",
             "# (served by the status reporter on /gpulog). This is the ONLY place",
@@ -1314,6 +1365,7 @@ class RunPodManager:
             # invisible and got billed to the "tarball" time. Log it separately
             # so the boot-time split is exact.
             'echo "[bootstrap] TIMING: download tools (apt) ready at $(( $(date +%s) - BOOT_T0 )) s"',
+            'if [ -z "$SRC_PREFETCH_PID" ] && command -v curl >/dev/null 2>&1; then start_comfy_prefetch; fi',
             # FAST-BOOT VOLUME (2026-11-29): /workspace is the network volume when
             # FAST_BOOT=1 (absent otherwise). A ready marker means this pod mounts
             # the filled volume and goes STRAIGHT to ComfyUI; the block CONFIRMS
@@ -1387,6 +1439,12 @@ class RunPodManager:
             'python3 /tmp/pod_status.py detail "$_P_LABEL - ${_P_EL} s elapsed" 2>/dev/null || true; '
             "fi; done ) &",
             "COMFY_HB_PID=$!",
+            'if [ -n "$SRC_PREFETCH_PID" ]; then wait "$SRC_PREFETCH_PID" 2>/dev/null || true; fi',
+            f"if [ ! -f {_cdir}/main.py ] && [ -f /tmp/comfy_src.winner ] && [ -f /tmp/comfy_prefetch.tgz ]; then "
+            f"mkdir -p {_cdir} && tar -xzf /tmp/comfy_prefetch.tgz -C {_cdir} --strip-components=1 "
+            '&& echo "[bootstrap] ComfyUI source extracted from the $(cat /tmp/comfy_src.winner) download." '
+            '|| echo "[bootstrap] WARNING: extracting the prefetched ComfyUI source failed — the normal tarball attempts follow."; '
+            "rm -f /tmp/comfy_prefetch.tgz; fi",
             f"if [ ! -f {_cdir}/main.py ]; then "
             'COMFY_TARBALL="https://codeload.github.com/comfyanonymous/ComfyUI/tar.gz/refs/heads/master"; '
             "for attempt in 1 2; do "

@@ -17,6 +17,9 @@ EXE = "dist/ComfyRunPodDashboard.exe"
 # module -> list of (label, marker, kind) where kind is "string" (a substring
 # of any string constant) or "name" (a co_names entry anywhere in the module).
 CHECKS: dict[str, list[tuple[str, str, str]]] = {
+    "backend.comfy_mirror": [
+        ("HF ComfyUI source mirror (2026-12-18)", "HuggingFace copy updated:", "string"),
+    ],
     # NOTE (fix 2026-09-23): a dict literal with a DUPLICATE module key silently
     # keeps ONLY the last entry — earlier markers were never checked (seen live:
     # new agent_loop/assistant markers were added to the FIRST entry and the
@@ -185,6 +188,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("time-lock 24-hour window (2026-10-02)", "WINDOW CHANGED TO 24 HOURS", "string"),
     ],
     "backend.runpod_manager": [
+        # 2026-12-18 (cheap GPUs fail to start): ComfyUI source fetch starts at second 0
+        # and races GitHub against the user's private HuggingFace copy.
+        ("ComfyUI source prefetch race (2026-12-18)", "ComfyUI source PREFETCH won by", "string"),
         # 2026-11-29 (CUDA fix for Blackwell): each pod carries the torch variant
         # for ITS GPU family; the bootstrap builds/uses a per-family venv on the
         # volume and launches ComfyUI with it (cu13 = torch 2.9.0+cu130 for

@@ -87,6 +87,11 @@
         restored: false,      // the active session has been loaded back into the page (saving is blocked until then)
         dirty: false,
         expIds: {},           // output file name -> experiment image id
+        pods: [],             // pod cards of the ACTIVE session (live card -> summary card), saved with the outputs
+        deleted: new Set(),   // image names the user deleted from this session (never shown again, saved)
+        runAlias: {},         // a retried plan's NEW run id -> the ORIGINAL run id (so both attempts show as ONE plan entry)
+        jobPod: {},           // job id -> pod card key the job ran on
+        lastLaunchSid: "",    // the session that was active when the last pod launch started
     };
 
     // ---- LIVE GENERATION FEED (2026-12-18): the same status / progress / download events
@@ -102,6 +107,7 @@
         lastDone: null,
         queueDrained: false,
         podRunning: false,
+        steps: {},            // setup timeline: step key -> {start, end (ms), msg, failed}
     };
     function newJobFeed(promptId) {
         return { promptId: promptId || "", submittedAt: Date.now(), accepted: false, node: "", nodeClass: "",
@@ -215,7 +221,7 @@
         if (!E) return;
 
         const wide = W >= 900;
-        const railShown = S.railOpen && wide && !isExpMode();
+        const railShown = S.railOpen && wide;   // experiment sessions behave exactly like normal ones: the user opens / closes the rail
         const slimW = 68;
         const shift = railShown ? 0 : (E[0] + slimW) - E[1];
         const eff = [
@@ -497,6 +503,10 @@
         return "";
     }
 
+    // A retried plan's new run id maps back to the ORIGINAL run id so both attempts are ONE plan entry.
+    function aliasRun(id) { id = String(id || ""); return Object.prototype.hasOwnProperty.call(S.runAlias, id) ? S.runAlias[id] : id; }
+    try { Object.assign(S.runAlias, JSON.parse(localStorage.getItem("ahRunAlias") || "{}")); } catch (e) { /* none saved */ }
+
     function recordFromJob(j) {
         const p = j.params || {};
         const rawOut = (j.output_files && j.output_files[0]) ? String(j.output_files[0]) : "";
@@ -510,8 +520,10 @@
             status: st === "done" ? "done" : (st === "failed" || st === "error" || st === "cancelled") ? "failed" : "open",
             error: st === "failed" || st === "error" ? String(j.error || "").slice(0, 200) : "",
             source: j.source || "",
-            run_id: j.run_id || "",
+            run_id: aliasRun(j.run_id) || "",
             ts: Number(j.created_at || 0),
+            fin: Number(j.finished_at || 0),
+            pod_k: S.jobPod[j.job_id] || "",
             dur: (j.finished_at && j.started_at) ? Math.max(1, Math.round(j.finished_at - j.started_at)) : 0,
             exp_id: S.expIds[u.name] || "",
             p: {
@@ -531,9 +543,41 @@
 
     // Claim jobs / images / plan cards that no session owns yet for the ACTIVE session, then mirror the
     // active session's items into S.outputs (the list that is saved with the session).
+    // ONE record per image name: a job record (it knows the job, run and pod) always beats an "img:" record that
+    // the classic-card scan made before the job had its file name (seen in dist/sessions.json 2026-12-18).
+    function dedupeOutputs(list) {
+        const byName = new Map();
+        const keep = [];
+        for (const r of list) {
+            if (!r || r.kind === "pod") continue;
+            if (r.name && S.deleted.has(r.name)) continue;
+            if (!r.name) { keep.push(r); continue; }
+            const old = byName.get(r.name);
+            if (!old) { byName.set(r.name, r); continue; }
+            const winner = (r.job_id && !old.job_id) ? r : (!r.job_id && old.job_id) ? old : ((r.ts || 0) >= (old.ts || 0) ? old : r);
+            byName.set(r.name, winner);
+        }
+        return keep.concat(Array.from(byName.values())).sort((a, b) => (a.ts || 0) - (b.ts || 0));
+    }
+
+    function openPod() { return S.pods.find((p) => p.open) || null; }
+
+    // Which pod card a job belongs to: the pod that was open when it was queued / ran (pods never overwrite each other).
+    function assignPods() {
+        const op = openPod();
+        if (!op) return;
+        for (const j of (S.queueJobs || [])) {
+            if (S.jobPod[j.job_id] || jobOwner(j) !== S.activeId) continue;
+            const st = String(j.status || "").toLowerCase();
+            if (!JOB_LIVE.includes(st) && Number(j.finished_at || 0) && Number(j.finished_at) < op.ts) continue; // finished before this pod existed
+            S.jobPod[j.job_id] = op.k;
+        }
+    }
+
     function syncOutputsRecords() {
         const ses = currentSessionObj();
         if (!ses || !S.restored) return;
+        assignPods();
         let claimed = 0;
         for (const j of (S.queueJobs || [])) {
             const key = "job:" + j.job_id;
@@ -547,7 +591,9 @@
         let changed = false;
         for (const j of (S.queueJobs || [])) {
             if (jobOwner(j) !== S.activeId) continue;
+            if (S.dropJobs && S.dropJobs.has(j.job_id)) continue;   // a retried attempt's dead job: never shown again
             const rec = recordFromJob(j);
+            if (rec.name && S.deleted.has(rec.name)) continue;
             const old = byKey.get(rec.k);
             if (!old || JSON.stringify(old) !== JSON.stringify(rec)) {
                 byKey.set(rec.k, rec);
@@ -558,7 +604,7 @@
         document.querySelectorAll("#chat-gen-list .msg-image, #assistant-messages .msg-image").forEach((card) => {
             const img = card.querySelector("img, video");
             const name = baseName(img ? (img.getAttribute("alt") || img.getAttribute("title") || img.getAttribute("src") || "") : "");
-            if (!name || /^[?]/.test(name)) return;
+            if (!name || /^[?]/.test(name) || S.deleted.has(name)) return;
             const key = "img:" + name;
             if (!S.owner[key]) { S.owner[key] = S.activeId; claimed++; }
             if (S.owner[key] !== S.activeId) return;
@@ -569,16 +615,33 @@
                 changed = true;
             }
         });
+        const merged = dedupeOutputs(Array.from(byKey.values()));
+        if (merged.length !== byKey.size) changed = true;   // an "img:" twin was dropped
         if (changed || claimed) {
-            S.outputs = Array.from(byKey.values()).sort((a, b) => (a.ts || 0) - (b.ts || 0)).slice(-400);
+            S.outputs = merged.slice(-400);
             for (const r of S.outputs) S.owner[r.k] = S.activeId;
             scheduleSave("outputs changed");
         }
     }
 
+    // finished images, one per name, never a deleted one
+    function doneImages() {
+        const seen = new Set();
+        return S.outputs.filter((r) => r.status === "done" && r.name && !S.deleted.has(r.name) && !seen.has(r.name) && seen.add(r.name));
+    }
+
     function sessionThumbs() {
-        return S.outputs.filter((r) => r.status === "done" && r.name).slice(-4).reverse()
+        return doneImages().slice(-4).reverse()
             .map((r) => `/api/outputs/thumb?date=${encodeURIComponent(r.date)}&name=${encodeURIComponent(r.name)}`);
+    }
+
+    // the sessions rail follows what is in the panel right now (no waiting for a reload)
+    function refreshRailRow() {
+        const cur = S.sessions.find((x) => x.id === S.activeId);
+        if (!cur) return;
+        cur.thumbs = sessionThumbs();
+        cur.image_count = doneImages().length;
+        renderSessionsRail();
     }
 
     // ---- saving ---------------------------------------------------------------
@@ -590,9 +653,10 @@
         const payload = {
             messages: msgs,
             messages_count: msgs.length,
-            outputs: S.outputs,
+            outputs: S.outputs.concat(S.pods),
+            outputs_deleted: Array.from(S.deleted).slice(-2000),
             thumbs,
-            image_count: S.outputs.filter((r) => r.status === "done").length,
+            image_count: doneImages().length,
             experiment_state: { ratings: S.expRatings, notes: S.expNotes, pinned: S.expPinned, general: S.expGeneralNote, exp_ids: S.expIds },
         };
         if (cs) {
@@ -638,7 +702,7 @@
             const cur = S.sessions.find((s) => s.id === id);
             if (cur) {
                 cur.thumbs = payload.thumbs; cur.image_count = payload.image_count; cur.messages_count = payload.messages_count;
-                cur.owned_keys = S.outputs.map((r) => r.k);
+                cur.owned_keys = S.outputs.concat(S.pods).map((r) => r.k);
                 if (payload.cost_usd) cur.cost_usd = payload.cost_usd;
             }
         } catch (e) {
@@ -699,8 +763,18 @@
             if (cs) cs.reset();
             if (Array.isArray(ses.messages) && ses.messages.length) restoreSessionMessages(ses.messages);
         }
-        S.outputs = Array.isArray(ses.outputs) ? ses.outputs.slice() : [];
+        S.deleted = new Set(Array.isArray(ses.outputs_deleted) ? ses.outputs_deleted : []);
+        const rawOut = Array.isArray(ses.outputs) ? ses.outputs.slice() : [];
+        S.pods = rawOut.filter((r) => r && r.kind === "pod");
+        // Clean up older saved sessions: one record per image name, none deleted, thumbnails and count recomputed.
+        const before = rawOut.length - S.pods.length;
+        S.outputs = dedupeOutputs(rawOut.filter((r) => !(r && r.kind === "pod")));
+        S.jobPod = {};
+        for (const r of S.outputs) { if (r.job_id && r.pod_k) S.jobPod[r.job_id] = r.pod_k; }
+        if (S.outputs.length !== before) clog(`Cleaned the saved outputs of "${ses.title}": ${before} records -> ${S.outputs.length} (duplicates and deleted images removed).`);
         for (const r of S.outputs) { if (r.k) S.owner[r.k] = ses.id || S.activeId; if (r.name && r.exp_id) S.expIds[r.name] = r.exp_id; }
+        for (const r of S.pods) S.owner[r.k] = ses.id || S.activeId;
+        if (S.outputs.length !== before) { const cur = S.sessions.find((x) => x.id === ses.id); if (cur) { cur.thumbs = sessionThumbs(); cur.image_count = doneImages().length; } scheduleSave("duplicate image records cleaned"); }
         const ex = ses.experiment_state || {};
         S.expRatings = Object.assign({}, ex.ratings || {});
         S.expNotes = Object.assign({}, ex.notes || {});
@@ -981,13 +1055,53 @@
         G.queueDrained = false;
         G.podDoneAt = 0;
         G.slowBoot = false;
+        G.steps = { race: { start: Date.now() } };
         setLight(1, "active", SETUP_DEFAULTS[1]);
         for (const n of [2, 3, 4]) setLight(n, "off", SETUP_DEFAULTS[n]);
+    }
+
+    // ---- the setup timeline: race -> pod -> tools -> ComfyUI source -> models -> packages -> custom nodes -> launch -> ready ----
+    const SETUP_ORDER = ["race", "pod", "tools", "source", "models", "pip", "nodes", "launch", "ready"];
+    const SETUP_LABEL = {
+        race: "Finding a GPU", pod: "Pod starting (billing is active)", tools: "Download tools", source: "ComfyUI source",
+        models: "Model downloads", pip: "Python packages", nodes: "Custom nodes", launch: "Launching ComfyUI", ready: "Ready",
+    };
+    function stepActive(key, msg) {
+        const now = Date.now();
+        const idx = SETUP_ORDER.indexOf(key);
+        if (!G.steps) G.steps = {};
+        SETUP_ORDER.forEach((k, i) => {
+            if (i >= idx) return;
+            if ((key === "pip" && k === "models") || (key === "models" && k === "pip")) return;   // these two overlap on the pod
+            const t = G.steps[k] || (G.steps[k] = { start: now });
+            if (!t.end) t.end = now;
+        });
+        const t = G.steps[key] || (G.steps[key] = { start: now });
+        if (msg) t.msg = msg;
+    }
+    function stepDone(key) {
+        const t = G.steps[key] || (G.steps[key] = { start: Date.now() });
+        if (!t.end) t.end = Date.now();
+    }
+    function noteBootSteps(d) {
+        const stage = String(d.stage || "").toLowerCase();
+        const detail = String(d.detail || "").trim();
+        if (/boot cache ready/.test(stage)) { stepActive("tools"); ["tools", "source", "models", "pip"].forEach(stepDone); }
+        else if (/preparing pod/.test(stage)) stepActive("tools", detail);
+        else if (/downloading comfyui/.test(stage)) stepActive("source", detail);
+        else if (/models downloaded/.test(stage)) { stepActive("models"); stepDone("models"); }
+        else if (/downloading models/.test(stage)) stepActive("models", detail);
+        else if (/custom nodes installed/.test(stage)) { stepActive("nodes"); stepDone("nodes"); }
+        else if (/installing custom nodes/.test(stage)) stepActive("nodes", detail);
+        else if (/launching comfyui/.test(stage)) stepActive("launch", detail);
+        if (/pip|requirement|python package|dependenc/i.test(detail) && !(G.steps.pip && G.steps.pip.end)) stepActive("pip", detail);
+        if (G.steps.nodes && G.steps.pip && !G.steps.pip.end) G.steps.pip.end = Date.now();
     }
 
     function onBootProgress(d) {
         G.boot = d;
         G.bootAt = Date.now();
+        noteBootSteps(d);
         const stage = String(d.stage || "");
         if (/downloading models/i.test(stage)) {
             setLight(2, "active", "Downloading models...");
@@ -1044,6 +1158,10 @@
                 resetFeedForLaunch();
                 G.job = null;
                 G.lastDone = null;
+                S.lastLaunchSid = S.activeId;
+                const prevPod = openPod();
+                if (prevPod) closePodRecord(prevPod, "a new launch started");
+                openPodRecord("pod launch started");
             } else if (type === "boot_stage") {
                 const st = d.stage || 0;
                 if (st <= 1) setLight(1, d.status === "failed" ? "failed" : "active", d.label || "Launching pod...");
@@ -1336,6 +1454,232 @@
         return String(sel.value) !== String(provKey || "runpod_pod");
     }
 
+    // ------------------------------------------------------------------ Pod cards in the session timeline
+    // Each pod gets ONE card in the Outputs timeline: live while the pod runs, then it turns into a summary card that stays.
+    // A later pod adds a new card at the END, after the last image of the previous pod. Nothing is ever overwritten.
+    function chatCostNow() {
+        try { const cs = window.__chatState && window.__chatState.get(); return cs && cs.meta ? (Number(cs.meta.cost_total) || 0) : null; } catch (e) { return null; }
+    }
+
+    function openPodRecord(why) {
+        const ses = currentSessionObj();
+        if (!ses || !S.restored || openPod()) return;
+        const now = Date.now() / 1000;
+        const rec = { k: "pod:" + Math.floor(now * 1000), kind: "pod", open: true, ts: now, t_launch: now, t_ready: 0, t_end: 0, pod_id: "", seen_live: false, chat0: chatCostNow(), setup: {}, stats: {} };
+        S.pods.push(rec);
+        S.owner[rec.k] = S.activeId;
+        // everything still unfinished in this session (queued jobs of the plan) runs on this pod
+        let claimed = 0;
+        for (const j of (S.queueJobs || [])) {
+            if (jobOwner(j) !== S.activeId || S.jobPod[j.job_id]) continue;
+            const st = String(j.status || "").toLowerCase();
+            if (st === "done" || st === "failed" || st === "cancelled" || st === "error") continue;
+            S.jobPod[j.job_id] = rec.k; claimed++;
+        }
+        for (const r of S.outputs) { if (!r.pod_k && r.status !== "done") { r.pod_k = rec.k; claimed++; } }
+        clog(`New pod card in this session's timeline (${why}); ${claimed} unfinished image(s) now run on it.`);
+        scheduleSave("a pod card was added");
+    }
+
+    function closePodRecord(rec, why) {
+        if (!rec || !rec.open) return;
+        syncOutputsRecords();
+        const now = Date.now() / 1000;
+        rec.open = false;
+        rec.t_end = now;
+        const mine = S.outputs.filter((r) => r.pod_k === rec.k);
+        const done = mine.filter((r) => r.status === "done" && r.name);
+        const failed = mine.filter((r) => r.status === "failed");
+        const reqTs = Math.min(rec.t_launch || now, ...mine.map((r) => Number(r.ts) || Infinity));
+        const fins = done.map((r) => Number(r.fin) || 0).filter(Boolean);
+        const durs = done.map((r) => Number(r.dur) || 0).filter(Boolean);
+        const c1 = chatCostNow();
+        const aiCost = (rec.chat0 != null && c1 != null) ? Math.max(0, c1 - rec.chat0) : null;
+        const st = {
+            gpu: rec.gpu || null, cloud: rec.cloud || null, rate: rec.rate != null ? rec.rate : null,
+            start_s: rec.t_ready ? Math.max(0, Math.round(rec.t_ready - rec.t_launch)) : null,
+            run_s: rec.run_s ? Math.round(rec.run_s) : null,
+            cost: rec.cost != null ? rec.cost : null,
+            done_n: done.length, fail_n: failed.length,
+            first_s: fins.length && isFinite(reqTs) ? Math.max(0, Math.round(Math.min(...fins) - reqTs)) : null,
+            avg_s: durs.length ? Math.round(durs.reduce((a, b) => a + b, 0) / durs.length) : null,
+            ai_cost: aiCost && aiCost > 0 ? aiCost : null,
+        };
+        rec.failed_boot = !rec.t_ready;
+        rec.stats = st;
+        rec.setup = Object.assign({}, G.steps || {});
+        S.flipPod = rec.k;
+        const missing = Object.keys(st).filter((k) => st[k] == null);
+        clog(`Pod card turned into a summary (${why}): ${done.length} image(s) finished, ${failed.length} failed.${missing.length ? " Not available, so left out: " + missing.join(", ") + "." : ""}`);
+        scheduleSave("a pod card finished");
+    }
+
+    function trackPod() {
+        if (!S.restored) return;
+        const st = S.podStatus || window.__lastPodStatus;
+        if (!st) return;
+        const status = String(st.status || "offline").toLowerCase();
+        const live = ["creating", "starting", "running", "terminating"].includes(status);
+        const now = Date.now() / 1000;
+        let op = openPod();
+        if (op && live && st.pod_id && op.pod_id && op.pod_id !== st.pod_id) { closePodRecord(op, "a different pod took over"); op = null; }
+        if (!op && live) {
+            const mine = S.lastLaunchSid === S.activeId || (S.queueJobs || []).some((j) => jobOwner(j) === S.activeId && JOB_LIVE.includes(String(j.status || "").toLowerCase()));
+            if (mine) { openPodRecord("the pod is " + status); op = openPod(); }
+        }
+        if (!op) return;
+        if (live) {
+            op.seen_live = true;
+            if (st.pod_id) op.pod_id = st.pod_id;
+            if (st.gpu_label) op.gpu = st.gpu_label;
+            if (st.cloud_type) op.cloud = st.cloud_type;
+            if (Number(st.cost_per_hr) > 0) op.rate = Number(st.cost_per_hr);
+            const c = Number(st.estimated_cost || 0); if (c > (op.cost || 0)) op.cost = c;
+            const rs = Number(st.runtime_seconds || 0); if (rs > (op.run_s || 0)) op.run_s = rs;
+            if (status === "running" && st.comfy_ready && !op.t_ready) { op.t_ready = now; clog(`Pod ready ${Math.round(now - op.t_launch)} s after the GPU race started.`); scheduleSave("the pod became ready"); }
+        } else if (op.seen_live || now - op.t_launch > 90) {
+            closePodRecord(op, "the pod is " + status);
+        }
+    }
+
+    // A retry re-runs the SAME plan: the old attempt's dead jobs leave the panel, the new jobs land in the same plan entry.
+    function onPlanRetry(d) {
+        if (d.phase === "start") {
+            const dead = S.outputs.filter((r) => r.job_id && !r.name && r.status !== "done");
+            if (!S.dropJobs) S.dropJobs = new Set();
+            const ids = new Set(dead.map((r) => r.job_id));
+            for (const j of (S.queueJobs || [])) { if (jobOwner(j) === S.activeId && !outName(j)) ids.add(j.job_id); }
+            ids.forEach((id) => { S.dropJobs.add(id); S.owner["job:" + id] = "-"; delete S.jobPod[id]; });
+            const lastRun = (dead.slice().reverse().find((r) => r.run_id !== undefined) || {}).run_id;
+            S.retryOrigRun = lastRun !== undefined ? lastRun : (S.outputs.length ? S.outputs[S.outputs.length - 1].run_id : "");
+            S.outputs = S.outputs.filter((r) => !(r.job_id && ids.has(r.job_id)));
+            // a pod that never became ready leaves nothing to show for this attempt, its card stays as a calm summary
+            clog(`Retry: removed ${ids.size} unfinished image entr${ids.size === 1 ? "y" : "ies"} of the failed attempt; the new attempt will join plan entry "${S.retryOrigRun || "current"}".`);
+            renderOutputsPanel();
+            scheduleSave("a failed attempt was cleared for a retry");
+        } else if (d.phase === "started" && d.runId && S.retryOrigRun !== undefined) {
+            S.runAlias[d.runId] = S.retryOrigRun;
+            try { const keys = Object.keys(S.runAlias).slice(-50); const o = {}; keys.forEach((k) => { o[k] = S.runAlias[k]; }); localStorage.setItem("ahRunAlias", JSON.stringify(o)); } catch (e) { /* ignore */ }
+            clog(`Retry: the new run ${d.runId} is shown inside the original plan entry.`);
+        }
+    }
+
+    function podStepFiles() {
+        const b = G.boot || {};
+        const norm = (f) => {
+            const st = String(f.status || "").toLowerCase();
+            const state = /fail|error/.test(st) ? "failed" : /skip|present|exist|already/.test(st) ? "skipped" : /done|complete|finish/.test(st) ? "done" : /active|download|running/.test(st) ? "active" : "waiting";
+            const total = Number(f.total_mb) || 0, got = Number(f.downloaded_mb) || 0;
+            return { name: String(f.name || "model"), state, got, total, speed: Number(f.speed_mbs) || 0, eta: Number(f.eta_seconds) || 0, stalled: !!f.stalled };
+        };
+        if (Array.isArray(b.files) && b.files.length) return b.files.map(norm);
+        // The boot event only carries totals (no per-file list): build rows from what is known — the file being fetched now,
+        // the live-download lists, and the failed names.
+        const rows = [];
+        const seen = new Set();
+        const push = (r) => { if (r.name && !seen.has(r.name)) { seen.add(r.name); rows.push(r); } };
+        if (b.current_file) push(norm({ name: b.current_file, status: "active", downloaded_mb: b.downloaded_mb, total_mb: b.total_mb, speed_mbs: b.speed_mbs, eta_seconds: b.eta_seconds, stalled: b.stalled }));
+        const live = (G.liveDl.active.length || G.liveDl.done.length || G.liveDl.failed.length) ? G.liveDl : (S.liveDownloads || {});
+        (live.active || []).forEach((f) => push(norm(Object.assign({ status: "active" }, f))));
+        (live.done || []).forEach((f) => push(norm(Object.assign({ status: "done" }, f))));
+        (live.failed || []).forEach((f) => push(norm(Object.assign({ status: "failed" }, typeof f === "string" ? { name: f } : f))));
+        (b.failed_files || []).forEach((n) => push(norm({ name: n, status: "failed" })));
+        return rows;
+    }
+
+    function setupFileRowsHtml() {
+        const b = G.boot || {};
+        const rows = podStepFiles();
+        const out = [];
+        const n = Number(b.files_total) || rows.length;
+        if (n || rows.length) {
+            const pct = Math.max(0, Math.min(100, Math.round(b.overall_percent || 0)));
+            out.push(`<div class="ah-st-filesum"><span>${n ? `${Number(b.files_done) || rows.filter((r) => r.state === "done").length} of ${n} models` : "Models"}</span><span>${pct}%</span></div>` +
+                `<div class="ah-bar${b.overall_percent < 100 ? " live" : ""}"><i style="width:${pct}%"></i></div>`);
+        }
+        const stateText = { waiting: "waiting", active: "downloading", done: "done", failed: "failed", skipped: "already on the pod" };
+        for (const r of rows) {
+            const pct = r.state === "done" || r.state === "skipped" ? 100 : (r.total ? Math.min(100, Math.round((r.got / r.total) * 100)) : 0);
+            const bits = [];
+            if (r.state === "active" || r.state === "done") { if (r.total) bits.push(`${fmtMb(r.got)} / ${fmtMb(r.total)}`); else if (r.got) bits.push(fmtMb(r.got)); }
+            if (r.state === "active" && r.speed) bits.push(`${r.speed >= 10 ? Math.round(r.speed) : r.speed.toFixed(1)} MB/s`);
+            if (r.state === "active" && r.eta) bits.push(`${fmtSecsShort(r.eta)} left`);
+            if (r.stalled) bits.push("stalled");
+            out.push(`<div class="ah-st-file ${r.state}"><div class="ah-st-file-head"><span class="ah-st-file-name" title="${esc(r.name)}">${esc(r.name)}</span><span class="ah-st-file-state">${esc(stateText[r.state])}</span></div>` +
+                `<div class="ah-bar${r.state === "active" ? " live" : ""}"><i style="width:${pct}%"></i></div>` +
+                `<span class="ah-st-file-info">${esc(bits.join(" · ") || (r.state === "waiting" ? "queued to download" : ""))}</span></div>`);
+        }
+        return `<div class="ah-st-files">${out.join("")}</div>`;
+    }
+
+    function setupTimelineHtml(st) {
+        const now = Date.now();
+        const status = String(st.status || "").toLowerCase();
+        const op = openPod();
+        const T = G.steps || {};
+        if (!T.race && (op || status)) T.race = { start: (op ? op.t_launch * 1000 : now) };
+        G.steps = T;
+        // race / pod / ready come from the pod status itself
+        if (status !== "creating" && status !== "offline" && T.race && !T.race.end) { T.race.end = now; T.pod = T.pod || { start: now }; }
+        if (status === "running" && T.pod && !T.pod.end) { T.pod.end = now; }
+        if (st.comfy_ready) { stepActive("ready"); stepDone("ready"); }
+        const failed = [1, 2, 3, 4].some((n) => G.setup[n] && G.setup[n].state === "failed");
+        const t0 = T.race ? T.race.start : (op ? op.t_launch * 1000 : now);
+        const keys = SETUP_ORDER.filter((k) => k !== "ready" || st.comfy_ready || T.launch);
+        const curKey = keys.slice().reverse().find((k) => T[k] && !T[k].end) || "";
+        const li = keys.map((k) => {
+            const t = T[k];
+            let state = !t ? "pending" : t.end ? "done" : "active";
+            if (state === "active" && failed && k === curKey) state = "failed";
+            if (k === "models" && G.boot && Array.isArray(G.boot.failed_files) && G.boot.failed_files.length && t && t.end) state = "failed";
+            let msg = t && t.msg ? t.msg : "";
+            if (k === "race") msg = state === "done" ? (st.gpu_label ? `Got ${String(st.gpu_label).split(" · ")[0]}${st.cloud_type ? " · " + String(st.cloud_type).toLowerCase() : ""}${st.cost_per_hr ? " · $" + Number(st.cost_per_hr).toFixed(2) + "/hr" : ""}` : "GPU found") : ((G.setup[1] && G.setup[1].label) || "Trying GPUs from your launch order");
+            if (k === "pod") msg = state === "pending" ? "" : state === "done" ? "Machine is running" : "Machine is starting · billing has started";
+            if (k === "ready") msg = state === "done" ? "ComfyUI is ready" : "Waiting for ComfyUI to answer";
+            if (k === "models" && state === "pending") msg = "";
+            const secs = t ? Math.max(0, Math.round(((t.end || now) - t.start) / 1000)) : null;
+            const timeTxt = secs == null ? "" : fmtDuration(secs);
+            const showFiles = k === "models" && t && (state === "active" || state === "failed" || (G.boot && (Number(G.boot.files_total) || podStepFiles().length)));
+            return `<li class="ah-st ${state}" data-step="${k}"><span class="ah-st-dot">${state === "done" ? "✓" : state === "failed" ? "✕" : ""}</span>` +
+                `<div class="ah-st-body"><div class="ah-st-head"><span class="ah-st-lbl">${esc(SETUP_LABEL[k])}</span><span class="ah-st-time">${esc(timeTxt)}</span></div>` +
+                (msg && state !== "pending" ? `<div class="ah-st-msg">${esc(msg)}</div>` : "") +
+                (showFiles ? setupFileRowsHtml() : "") + `</div></li>`;
+        }).join("");
+        const b = G.boot;
+        const caption = (b && (b.detail || b.stage)) ? String(b.detail || b.stage) : ((G.setup[1] && G.setup[1].label) || "Starting");
+        let stall = "";
+        if (G.stall) {
+            stall = `<div class="ah-pod-stall"><span>${esc(G.stall.text)}</span><div class="ah-pod-stall-btns">` +
+                `<button type="button" class="ah-b ah-outline" data-ah-pod-act="retry">Retry the launch</button>` +
+                `<button type="button" class="ah-b ah-outline" data-ah-pod-act="stop">Stop the pod</button></div></div>`;
+        }
+        return `<div class="ah-setup"><div class="ah-pod-prog-top"><span>Setting up the pod</span><span>${esc(fmtDuration((now - t0) / 1000))} since the GPU race started</span></div>` +
+            `<ol class="ah-setup-steps">${li}</ol>` +
+            `<div class="ah-setup-caption"><i></i><span>${esc(caption)}</span></div></div>` + stall;
+    }
+
+    // Update the card in place (matching elements are kept and only their text / classes / widths change), so bars glide.
+    function morphChildren(a, b) {
+        const an = Array.from(a.childNodes);
+        const bn = Array.from(b.childNodes);
+        const n = Math.max(an.length, bn.length);
+        for (let i = 0; i < n; i++) {
+            const x = an[i], y = bn[i];
+            if (!y) { a.removeChild(x); continue; }
+            if (!x) { a.appendChild(y.cloneNode(true)); continue; }
+            if (x.nodeType !== y.nodeType || x.nodeName !== y.nodeName) { a.replaceChild(y.cloneNode(true), x); continue; }
+            if (x.nodeType !== 1) { if (x.nodeValue !== y.nodeValue) x.nodeValue = y.nodeValue; continue; }
+            for (const at of Array.from(x.attributes)) if (!y.hasAttribute(at.name)) x.removeAttribute(at.name);
+            for (const at of Array.from(y.attributes)) if (x.getAttribute(at.name) !== at.value) x.setAttribute(at.name, at.value);
+            morphChildren(x, y);
+        }
+    }
+    function morphHtml(host, html) {
+        const tpl = document.createElement("template");
+        tpl.innerHTML = html;
+        morphChildren(host, tpl.content);
+    }
+
     function renderPodCard() {
         const host = $("ah-pod-card");
         if (!host) return;
@@ -1398,7 +1742,10 @@
         }
 
         let bodyHtml = "";
-        if (isBooting) {
+        const useTimeline = isBooting && provKey === "runpod_pod";
+        if (useTimeline) {
+            bodyHtml = setupTimelineHtml(st);
+        } else if (isBooting) {
             const rows = startupRows(P, st);
             const n = rows.length;
             const doneN = rows.filter((r) => r.state === "done").length;
@@ -1476,7 +1823,7 @@
             const titleChanged = host._lastTitle !== undefined && host._lastTitle !== title;
             host._lastHtml = nextHtml;
             host._lastTitle = title;
-            host.innerHTML = nextHtml;
+            morphHtml(host, nextHtml);
             if (titleChanged) {
                 host.classList.add("ah-pod-swap");
                 clearTimeout(host._swapT);
@@ -1650,7 +1997,8 @@
             models: r.models || [],
             output_files: r.name ? [r.name] : [],
             date: r.date,
-            run_id: r.run_id,
+            run_id: aliasRun(r.run_id),
+            _podK: r.pod_k || "",
             source: r.source,
             created_at: r.ts,
             started_at: r.ts,
@@ -1664,7 +2012,8 @@
 
     function collectTimelineGroups() {
         const sid = S.activeId;
-        const jobs = (S.queueJobs || []).filter((j) => jobOwner(j) === sid && !S.pendingDelete[outName(j)]).map((j) => Object.assign({}, j));
+        const jobs = (S.queueJobs || []).filter((j) => jobOwner(j) === sid && !S.pendingDelete[outName(j)] && !S.deleted.has(outName(j)) && !(S.dropJobs && S.dropJobs.has(j.job_id)))
+            .map((j) => Object.assign({}, j, { _podK: S.jobPod[j.job_id] || "", run_id: aliasRun(j.run_id) }));
         const liveIds = new Set(jobs.map((j) => j.job_id));
         const names = new Set();
         for (const j of jobs) for (const f of (j.output_files || [])) names.add(baseName(f));
@@ -1678,7 +2027,7 @@
             const img = card.querySelector("img, video");
             const src = img ? img.getAttribute("src") : "";
             const base = baseName(img ? (img.getAttribute("alt") || img.getAttribute("title") || "") : "");
-            if (!base || names.has(base) || storedNames.has(base) || S.owner["img:" + base] !== sid || S.pendingDelete[base]) return;
+            if (!base || names.has(base) || storedNames.has(base) || S.owner["img:" + base] !== sid || S.pendingDelete[base] || S.deleted.has(base)) return;
             const parsed = buildOutputUrls(src || base);
             const titleText = (card.querySelector(".msg-image-caption span") || {}).textContent || base;
             const target = jobs.find((j) => {
@@ -1691,7 +2040,9 @@
                 target._thumbUrl = src || parsed.thumbUrl;
                 target._fullUrl = parsed.fullUrl || src;
             } else {
+                const lastPod = openPod() || S.pods[S.pods.length - 1] || null;
                 domImages.push({
+                    _podK: lastPod ? lastPod.k : "",
                     job_id: "dom_" + base, status: "done", params: { post_title: titleText }, output_files: [base],
                     _thumbUrl: src || parsed.thumbUrl, _fullUrl: parsed.fullUrl || src, models: [],
                 });
@@ -1702,44 +2053,42 @@
         const stored = [];
         for (const r of S.outputs) {
             if (r.job_id && liveIds.has(r.job_id)) continue;
-            if (r.name && (names.has(r.name) || S.pendingDelete[r.name])) continue;
+            if (S.dropJobs && r.job_id && S.dropJobs.has(r.job_id)) continue;
+            if (r.name && (names.has(r.name) || S.pendingDelete[r.name] || S.deleted.has(r.name))) continue;
             stored.push(pseudoJobFromRecord(r));
         }
         stored.sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
 
         const allJobs = stored.concat(jobs, domImages);
-        const groups = [];
-        const byRun = new Map();
+        // TIMELINE: images without a pod first (older work), then each pod card (oldest first) with ITS images beneath it.
+        const podOrder = S.pods.slice().sort((a, b) => (a.ts || 0) - (b.ts || 0));
+        const known = new Set(podOrder.map((p) => p.k));
+        const sections = [{ pod: null, jobs: [] }].concat(podOrder.map((p) => ({ pod: p, jobs: [] })));
         for (const j of allJobs) {
-            const rk = j.run_id || "current";
-            if (!byRun.has(rk)) {
-                const g = { key: rk, jobs: [] };
-                byRun.set(rk, g);
-                groups.push(g);
-            }
-            byRun.get(rk).jobs.push(j);
+            const idx = j._podK && known.has(j._podK) ? 1 + podOrder.findIndex((p) => p.k === j._podK) : 0;
+            sections[idx].jobs.push(j);
         }
-        return { allJobs, groups };
+        const groups = [];
+        for (const sec of sections) {
+            sec.groups = [];
+            const byRun = new Map();
+            for (const j of sec.jobs) {
+                const rk = j.run_id || "current";
+                if (!byRun.has(rk)) {
+                    const g = { key: rk, jobs: [] };
+                    byRun.set(rk, g);
+                    sec.groups.push(g);
+                    groups.push(g);
+                }
+                byRun.get(rk).jobs.push(j);
+            }
+        }
+        return { allJobs, groups, sections };
     }
 
     function outName(j) {
         const f = j && j.output_files && j.output_files[0];
         return f ? baseName(f) : "";
-    }
-
-    function jobChips(j) {
-        const p = j.params || {};
-        const loras = (j.models || []).filter((m) => String(m.type || "").toLowerCase().includes("lora"));
-        const chips = [];
-        if (p.seed != null && p.seed !== "") chips.push(`seed ${p.seed}`);
-        if (p.width && p.height) chips.push(`${p.width} × ${p.height}`);
-        if (p.steps) chips.push(`${p.steps} steps`);
-        loras.slice(0, 2).forEach((l) => {
-            const nm = String(l.filename || "LoRA").replace(/\.safetensors$/i, "");
-            chips.push(`${nm.length > 22 ? nm.slice(0, 21) + "…" : nm}${l.strength != null ? " " + l.strength : ""}`);
-        });
-        if (loras.length > 2) chips.push(`+${loras.length - 2} LoRA`);
-        return chips;
     }
 
     function jobTexts(j) {
@@ -1861,14 +2210,18 @@
             const focusedInExp = document.activeElement && container.contains(document.activeElement) && document.activeElement.matches(".ah-exp-note");
             if (focusedInExp || container.dataset.structSig === expSig) return;
             container.dataset.structSig = expSig;
+            parkPodHost(container);
             container.innerHTML = planApprovalHtml(pendingPlans) +
                 (cells.length ? `<div class="ah-exp-banner">${ICONS.flask}<span style="flex:1">Experiment — rows are the values being tested, columns are seeds. Rate, note and pin two images to compare them.</span></div>` : "") +
                 renderExperimentSectionHtml(cells);
+            // the live pod card (or the idle one when no pod was ever used) stays at the top of the experiment grid
+            const hostX = $("ah-pod-card");
+            if (hostX && (openPod() || !S.pods.length)) { hostX.style.display = ""; container.insertBefore(hostX, container.firstChild); }
             return;
         }
 
         if (expBar) expBar.hidden = true;
-        const { allJobs, groups } = collectTimelineGroups();
+        const { allJobs, groups, sections } = collectTimelineGroups();
         const hasPreviewCap = providerProfile((S.podStatus || {}).provider).preview;
         const stdSig = "STD::" + S.activeId + "::" + approvalSig + "::" + (
             !allJobs.length ? "EMPTY" : groups.map((g, gi) => g.jobs.map((j, ji) => {
@@ -1876,18 +2229,28 @@
                 const st = String(j.status || "pending").toLowerCase();
                 const outName0 = buildOutputUrls(j.output_files && j.output_files[0] ? String(j.output_files[0]) : "", j.date, j.finished_at || j.created_at).name;
                 const hasLive = (st === "generating" && j.prompt_id && hasPreviewCap) ? 1 : 0;
-                const exp = S.expandedCards[key] ? 1 : 0;
                 const land = jobAspect(j) ? 1 : 0;
-                return `${key}:${st}:${exp}:${outName0}:${hasLive}:${land}`;
+                return `${key}:${st}:${outName0}:${hasLive}:${land}`;   // (Details open/closed is animated in place, not rebuilt)
             }).join(",")).join(";")
-        );
+        ) + "::PODS::" + S.pods.map((pp) => `${pp.k}:${pp.open ? 1 : 0}:${pp.t_end || 0}`).join("|") + "::" + (sections || []).map((sec) => (sec.pod ? sec.pod.k : "-") + ">" + sec.jobs.length).join(",");
 
         if (container.dataset.structSig === stdSig) {
             if (!allJobs.length || patchStandardTimelineInPlace(container, groups)) return;
         }
         container.dataset.structSig = stdSig;
-        container.innerHTML = planApprovalHtml(pendingPlans) + renderStandardTimelineHtml(allJobs, groups);
+        parkPodHost(container);   // the live pod card survives the rebuild and is put back in its slot
+        container.innerHTML = planApprovalHtml(pendingPlans) + renderStandardTimelineHtml(allJobs, groups, sections);
+        const slot = container.querySelector("#ah-pod-slot");
+        const host = $("ah-pod-card");
+        if (host) { if (slot) { host.style.display = ""; slot.replaceWith(host); } else host.style.display = "none"; }
+        if (S.flipPod) { const k = S.flipPod; setTimeout(() => { if (S.flipPod === k) S.flipPod = ""; }, 900); }
         markNewCards(container);
+    }
+
+    // Move the persistent live pod card out of the timeline before the timeline is rebuilt (so it is not destroyed).
+    function parkPodHost(container) {
+        const host = $("ah-pod-card");
+        if (host && container.contains(host)) container.parentNode.insertBefore(host, container);
     }
 
     // New output cards glide in once (transform-only rise). The first render of a session only records what is there.
@@ -1906,18 +2269,73 @@
         S.seenPrimed = true;
     }
 
-    function renderStandardTimelineHtml(allJobs, groups) {
+    const MODEL_TYPE_LABEL = [[/lora/i, "LoRA"], [/vae/i, "VAE"], [/text.?encoder|clip/i, "Text encoder"], [/control/i, "ControlNet"], [/upscal/i, "Upscaler"], [/checkpoint|diffusion|unet/i, "Checkpoint"]];
+    function modelTypeLabel(t) {
+        const f = MODEL_TYPE_LABEL.find(([re]) => re.test(String(t || "")));
+        return f ? f[1] : (String(t || "Model").replace(/_/g, " ") || "Model");
+    }
+    function modelsDetailHtml(models) {
+        const list = (models || []).filter((m) => m && m.filename);
+        if (!list.length) return `<div class="ah-out-models"><div class="ah-out-model none"><span class="ah-out-model-name">No models recorded</span></div></div>`;
+        return `<div class="ah-out-models">` + list.map((m) => {
+            const full = String(m.filename);
+            const nice = full.replace(/\.(safetensors|ckpt|pt|pth|gguf|bin)$/i, "");
+            const str = (m.strength != null && m.strength !== "") ? String(m.strength) : "";
+            return `<div class="ah-out-model"><span class="ah-out-model-type">${esc(modelTypeLabel(m.type))}</span>` +
+                `<span class="ah-out-model-name" title="${esc(full)}">${esc(nice)}</span>` +
+                (str ? `<span class="ah-out-model-str">${esc(str)}</span>` : "") + `</div>`;
+        }).join("") + `</div>`;
+    }
+
+    function fmtStatDur(sec) {
+        sec = Math.max(0, Math.round(Number(sec || 0)));
+        if (sec >= 3600) return `${Math.floor(sec / 3600)} h ${Math.floor((sec % 3600) / 60)} min`;
+        if (sec >= 60) return `${Math.floor(sec / 60)} min ${sec % 60} s`;
+        return `${sec} s`;
+    }
+
+    // The summary card a finished pod keeps forever. A stat whose source did not exist is simply left out.
+    function podSummaryHtml(rec) {
+        const st = rec.stats || {};
+        const cells = [];
+        const cell = (label, value, cls) => { cells.push(`<div class="ah-pod-stat${cls ? " " + cls : ""}"><span class="ah-pod-stat-k">${esc(label)}</span><span class="ah-pod-stat-v">${esc(value)}</span></div>`); };
+        if (st.start_s != null) cell("Start-up", fmtStatDur(st.start_s));
+        if (st.run_s != null) cell("Billed run time", fmtStatDur(st.run_s));
+        if (st.cost != null) cell("Pod cost", `$${Number(st.cost).toFixed(2)}`, "accent");
+        if (st.done_n != null) cell("Images", `${st.done_n} finished${st.fail_n ? ` · ${st.fail_n} failed` : ""}`);
+        if (st.first_s != null) cell("Request to first image", fmtStatDur(st.first_s));
+        if (st.avg_s != null) cell("Average per image", fmtStatDur(st.avg_s));
+        if (st.ai_cost != null) cell("AI chat cost", `$${Number(st.ai_cost).toFixed(4)}`);
+        const gpu = st.gpu ? String(st.gpu).split(" · ")[0] : "";
+        const tag = st.cloud ? String(st.cloud).toLowerCase() : "";
+        const sub = [st.rate != null ? `$${Number(st.rate).toFixed(2)}/hr` : "", rec.t_end ? new Date(rec.t_end * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : ""].filter(Boolean).join(" · ");
+        const flip = S.flipPod === rec.k ? " flip" : "";
+        return `<section class="ah-gs ah-pod-sum${flip}" data-pod-key="${esc(rec.k)}">` +
+            `<div class="ah-pod-top"><span class="ah-pod-dot done"></span>` +
+            `<div class="ah-pod-titles"><span class="ah-pod-title">${esc(gpu || "Pod")}${tag ? `<span class="ah-pod-tag" style="margin-left:8px">${esc(tag)}</span>` : ""}</span>` +
+            `<span class="ah-pod-sub">${esc(rec.failed_boot ? "The pod never became ready" : "Pod finished")}${sub ? " · " + esc(sub) : ""}</span></div></div>` +
+            (cells.length ? `<div class="ah-pod-stats">${cells.join("")}</div>` : "") + `</section>`;
+    }
+
+    function renderStandardTimelineHtml(allJobs, groups, sections) {
         if (!allJobs) {
             const collected = collectTimelineGroups();
             allJobs = collected.allJobs;
             groups = collected.groups;
+            sections = collected.sections;
         }
-        if (!allJobs.length) {
-            return `<div class="ah-out-empty">No outputs in this session yet. Describe an image in the chat or approve a plan to start generating.</div>`;
+        const noPods = !S.pods.length;
+        if (!allJobs.length && !S.pods.length) {
+            return `<div id="ah-pod-slot"></div><div class="ah-out-empty">No outputs in this session yet. Describe an image in the chat or approve a plan to start generating.</div>`;
         }
 
         const out = [];
-        groups.forEach((g, gi) => {
+        if (noPods) out.push(`<div id="ah-pod-slot"></div>`);
+        let gi = -1;
+        (sections || [{ pod: null, groups }]).forEach((sec) => {
+            if (sec.pod) out.push(sec.pod.open ? `<div id="ah-pod-slot"></div>` : podSummaryHtml(sec.pod));
+            sec.groups.forEach((g) => {
+            gi++;
             const planTitle = (g.jobs[0] && g.jobs[0].params && g.jobs[0].params.plan_title) || (g.key === "current" ? "Current plan" : `Plan ${gi + 1}`);
             const doneN = g.jobs.filter((x) => x.status === "done").length;
             const meta = `${g.jobs.length} image${g.jobs.length === 1 ? "" : "s"}${doneN ? ` · ${doneN} saved` : ""}`;
@@ -1940,12 +2358,12 @@
                     ? `/api/preview/latest?prompt_id=${encodeURIComponent(j.prompt_id)}&t=${Math.floor(Date.now() / 2000)}`
                     : "";
                 const imgSrc = thumbUrl || liveUrl;
+                const isLiveImg = !thumbUrl && !!liveUrl;
                 const stateCls = isFailed ? " fail" : (isRunning || isLoading) ? " active" : "";
-                const chips = jobChips(j);
                 const exp = !!S.expandedCards[key];
-                const loras = (j.models || []).filter((m) => String(m.type || "").toLowerCase().includes("lora"));
-                const ckpt = (j.models || []).find((m) => /checkpoint|diffusion/i.test(String(m.type || "")));
 
+                // MAIN VIEW STAYS SIMPLE (user request 2026-12-18): image, title, status / progress, actions.
+                // Models, LoRAs, settings and prompts live ONLY in Details.
                 let actHtml = `<button type="button" class="ah-b" data-ah-toggle-details="${esc(key)}" style="color:var(--dim)">${exp ? "Hide details" : "Details"}</button>`;
                 if (isDone) {
                     actHtml += `<button type="button" class="ah-b" data-ah-more-like="${esc(key)}">More like this</button>`;
@@ -1957,23 +2375,28 @@
 
                 const extra = live.stage === "Sampling" ? live.text.replace(/^Step\s+/i, "").replace(/\s+of\s+/i, "/") : "";
                 const pipsHtml = (isRunning || isLoading) ? buildStagePipsHtml(live.stageIdx, extra) : "";
-                const placeholder = `<div class="ah-out-thumb-placeholder">${isWaiting ? "Queued" : isFailed ? "Failed" : isDone ? "Loading…" : "Rendering"}</div>`;
+                const phCls = (isRunning || isLoading) ? " shimmer" : "";
+                const placeholder = `<div class="ah-out-thumb-placeholder${phCls}">${isWaiting ? "Queued" : isFailed ? "Failed" : isDone ? "Loading…" : "Rendering…"}</div>`;
+                // A live preview has no picture until the first preview frame exists: that is NOT an error, it keeps the
+                // soft "Rendering…" placeholder and the next tick tries again. Only a finished image whose file AND fallback
+                // both fail shows the calm "File missing" state.
+                const onErr = "(function(i){var ph=i.previousElementSibling;if(i.dataset.live==='1'){i.classList.remove('loaded');if(ph){ph.textContent='Rendering\\u2026';ph.classList.add('shimmer');}return;}" +
+                    "if(i.dataset.fbTried!=='1'&&i.dataset.fallbackSrc){i.dataset.fbTried='1';i.src=i.dataset.fallbackSrc;return;}" +
+                    "i.classList.remove('loaded');if(ph){ph.textContent='File missing';ph.classList.remove('shimmer');ph.classList.add('missing');}})(this)";
                 const thumbInner = imgSrc
-                    ? placeholder + `<img class="ah-hid-img" style="position:relative;z-index:1" src="${esc(imgSrc)}" data-ah-src="${esc(imgSrc)}"${fallbackUrl ? ` data-fallback-src="${esc(fallbackUrl)}"` : ""} alt="${esc(title)}" onload="this.dataset.loaded='1';this.classList.add('loaded')" onerror="if(this.dataset.fbTried!=='1'&&this.dataset.fallbackSrc){this.dataset.fbTried='1';this.src=this.dataset.fallbackSrc;}else{this.classList.remove('loaded');if(this.previousElementSibling)this.previousElementSibling.textContent='Image not found';}">`
+                    ? placeholder + `<img class="ah-hid-img" style="position:relative;z-index:1" src="${esc(imgSrc)}" data-ah-src="${esc(imgSrc)}"${isLiveImg ? ` data-live="1"` : ""}${fallbackUrl ? ` data-fallback-src="${esc(fallbackUrl)}"` : ""} alt="${esc(title)}" onload="this.dataset.loaded='1';this.classList.add('loaded')" onerror="${esc(onErr)}">`
                     : placeholder;
 
-                const detailsHtml = exp ? (
-                    `<div class="ah-out-details">` +
+                const detailsHtml =
+                    `<div class="ah-out-details-wrap${exp ? " open" : ""}"${exp ? "" : " inert"}><div class="ah-out-details-clip"><div class="ah-out-details">` +
                     (p.prompt ? `<div><span class="ah-out-details-k">Prompt · </span>${esc(p.prompt)}</div>` : "") +
                     (p.negative_prompt ? `<div><span class="ah-out-details-k">Avoid · </span>${esc(p.negative_prompt)}</div>` : "") +
+                    `<div class="ah-out-details-sec">Models</div>` + modelsDetailHtml(j.models) +
                     `<div class="ah-out-details-grid">` +
-                    `<span class="ah-out-details-k">Model</span><span>${esc((ckpt && ckpt.filename) || "—")}</span>` +
-                    `<span class="ah-out-details-k">LoRAs</span><span>${esc(loras.map((l) => l.filename + (l.strength != null ? ` ${l.strength}` : "")).join(" · ") || "None")}</span>` +
                     `<span class="ah-out-details-k">Settings</span><span>${esc([p.steps ? `${p.steps} steps` : "", p.cfg != null ? `CFG ${p.cfg}` : "", p.sampler || "", p.width && p.height ? `${p.width} × ${p.height}` : ""].filter(Boolean).join(" · ") || "Default")}</span>` +
                     `<span class="ah-out-details-k">Seed</span><span>${esc(p.seed != null ? p.seed : "random")}</span>` +
                     `<span class="ah-out-details-k">Render</span><span>${esc(t.dur || "—")}</span>` +
-                    `</div></div>`
-                ) : "";
+                    `</div></div></div></div>`;
 
                 out.push(
                     `<article class="ah-gs ah-out-card${land ? " land" : ""}" data-job-key="${esc(key)}" data-out-name="${esc(firstOut)}" data-out-date="${esc(outUrls.date)}">` +
@@ -1989,7 +2412,6 @@
                     `<span class="ah-out-state${stateCls}">${esc(t.stateText)}</span>` +
                     ((isRunning || isLoading) ? `<div class="ah-bar live"><i style="width:${live.pct}%"></i></div><span class="ah-out-detail-txt">${esc(live.text)}</span><span class="ah-out-rate">${esc(live.rate)}</span>` : "") +
                     pipsHtml +
-                    `<div class="ah-out-chips">${chips.map((c) => `<span class="ah-out-chip">${esc(c)}</span>`).join("")}</div>` +
                     `<div class="ah-out-actions">${actHtml}</div>` +
                     `</div></div>` +
                     detailsHtml +
@@ -1997,6 +2419,7 @@
                 );
             });
             out.push(`</div>`);
+            });
         });
         return out.join("");
     }
@@ -2541,8 +2964,9 @@
     }
 
     function renderOutputsPanel() {
+        trackPod();
+        renderOutputsTimeline();   // puts the live pod card in its slot first
         renderPodCard();
-        renderOutputsTimeline();
     }
 
     // ------------------------------------------------------------------ Where to generate (next to the AI configuration pill)
@@ -2723,6 +3147,52 @@
         return stored;
     }
 
+    // The viewer opens with ONLY the finished images this Outputs panel shows right now, in panel order.
+    function outputsPanelItems() {
+        const { sections } = collectTimelineGroups();
+        const list = [];
+        const seen = new Set();
+        for (const sec of sections) for (const g of sec.groups) for (const j of g.jobs) {
+            const st = String(j.status || "").toLowerCase();
+            if (st !== "done" || !j.output_files || !j.output_files.length) continue;
+            const u = buildOutputUrls(String(j.output_files[0]), j.date, j.finished_at || j.created_at);
+            if (!u.name || seen.has(u.name) || S.pendingDelete[u.name]) continue;
+            seen.add(u.name);
+            list.push({ name: u.name, date: u.date });
+        }
+        return list;
+    }
+
+    async function openOutputInViewer(name, opts) {
+        const list = outputsPanelItems();
+        const idx = list.findIndex((x) => x.name === name);
+        if (idx >= 0 && window.AHG && typeof window.AHG.openViewerWithList === "function" && window.AHG.openViewerWithList(list, idx, opts || {})) {
+            clog(`Opened ${name} in the viewer with only this panel's ${list.length} image(s).`);
+            return;
+        }
+        clog(`Could not open ${name} with the panel's own list (${idx < 0 ? "not among the finished images shown" : "new viewer not ready"}); using the gallery viewer.`, "warn");
+        if (typeof window.openViewerByFilename === "function") {
+            await window.openViewerByFilename(name);
+            if (opts && opts.openDetails) setTimeout(() => { const d = $("viewer-details"); if (d) d.click(); }, 350);
+        }
+    }
+
+    // "Edit image" from the viewer: attach the picture as a reference and send the request through the normal composer.
+    async function editImageInChat(name, date, message) {
+        try {
+            if (!date) { const one = await apiJson(`/api/outputs/one?name=${encodeURIComponent(name)}`).catch(() => null); date = (one && one.date) || ""; }
+            await attachOutputAsReference(name, date);
+            prefillChat(message);
+            const send = $("assistant-send");
+            if (send) send.click();
+            clog(`Edit image: attached ${name} and sent the request to the agent.`);
+        } catch (err) {
+            AH.toast(`Could not start the edit: ${err && err.message || err}`, "error");
+            clog(`Edit image failed for ${name}: ${err && err.message || err}`, "warn");
+        }
+    }
+    window.AHCreate = { editImageInChat, openOutputInViewer, attachOutputAsReference };
+
     function prefillChat(text) {
         const inp = $("assistant-input");
         if (!inp) return;
@@ -2746,6 +3216,14 @@
         showUndoDelete._t = setTimeout(() => { el.hidden = true; }, 8000);
     }
 
+    // An image the user deleted never comes back: not from the queue job, a chat card, the rail thumbnails or the count.
+    function forgetOutput(name) {
+        S.deleted.add(name);
+        S.outputs = S.outputs.filter((r) => r.name !== name);
+        refreshRailRow();
+        scheduleSave("an image was deleted");
+    }
+
     function deleteOutputWithUndo(name, date) {
         if (!name || S.pendingDelete[name]) return;
         if (!date) { const rr = S.outputs.find((r) => r.name === name); date = (rr && rr.date) || ""; }
@@ -2753,8 +3231,7 @@
             delete S.pendingDelete[name];
             try {
                 await apiJson("/api/ah/outputs/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ date, name }) });
-                S.outputs = S.outputs.filter((r) => r.name !== name);
-                scheduleSave("an image was deleted");
+                forgetOutput(name);
                 clog(`Deleted ${name} from disk after the 8 s undo window.`);
             } catch (e) {
                 AH.toast(`Delete failed for ${name}: ${e && e.message || e}`, "error");
@@ -2843,10 +3320,7 @@
                 await navigator.clipboard.writeText(text);
                 AH.toast("Prompt copied");
             } else if (act === "details") {
-                if (typeof window.openViewerByFilename === "function") {
-                    await window.openViewerByFilename(name);
-                    setTimeout(() => { const d = $("viewer-details"); if (d) d.click(); }, 350);
-                }
+                await openOutputInViewer(name, { openDetails: true });
             } else if (act === "folder") {
                 await apiJson("/api/outputs/open-folder", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
             }
@@ -3291,7 +3765,13 @@
             if (detBtn) {
                 const k = detBtn.dataset.ahToggleDetails;
                 S.expandedCards[k] = !S.expandedCards[k];
-                renderOutputsTimeline();
+                const cardEl = detBtn.closest(".ah-out-card");
+                const wrap = cardEl && cardEl.querySelector(".ah-out-details-wrap");
+                if (wrap) {   // no rebuild: the panel slides open / closed
+                    wrap.classList.toggle("open", !!S.expandedCards[k]);
+                    if (S.expandedCards[k]) wrap.removeAttribute("inert"); else wrap.setAttribute("inert", "");
+                    detBtn.textContent = S.expandedCards[k] ? "Hide details" : "Details";
+                } else renderOutputsTimeline();
                 return;
             }
             const cancelBtn = e.target.closest("[data-ah-cancel-job]");
@@ -3343,9 +3823,7 @@
             if (openThumb) {
                 if (HV.swallowOpen) { HV.swallowOpen = false; clog("Touch: first tap on an output shows its action bar; tap again to open the viewer."); return; }
                 const name = openThumb.dataset.ahOpenOutput;
-                if (name && typeof window.openViewerByFilename === "function") {
-                    window.openViewerByFilename(name).catch(() => {});
-                }
+                if (name) openOutputInViewer(name).catch(() => {});
                 return;
             }
             const pinBtn = e.target.closest("[data-ah-pin]");
@@ -3550,6 +4028,17 @@
         window.addEventListener("beforeunload", saveOnUnload);
         document.addEventListener("visibilitychange", () => { if (document.hidden) saveOnUnload(); });
         wireHoverBar();
+        window.addEventListener("ah-plan-retry", (e) => onPlanRetry((e && e.detail) || {}));
+        // The gallery viewer deleted an image that is in this session: it leaves the Outputs panel too.
+        window.addEventListener("ah:output-deleted", (e) => {
+            const name = e && e.detail && e.detail.name;
+            if (!name) return;
+            const inSession = S.outputs.some((r) => r.name === name) || (S.queueJobs || []).some((j) => outName(j) === name && jobOwner(j) === S.activeId) || S.owner["img:" + name] === S.activeId;
+            if (!inSession) return;
+            clog(`The gallery deleted ${name}; removing it from this session's Outputs.`);
+            forgetOutput(name);
+            renderOutputsPanel();
+        });
 
         // Layout resize & look listeners
         const vc = $("view-chat");
@@ -3595,6 +4084,8 @@
             if (!AH.isOn() || !createVisible()) return;
             const st = S.podStatus || window.__lastPodStatus || {};
             const busy = (String(st.status || "offline").toLowerCase() !== "offline") || (S.queueJobs || []).some((j) => JOB_LIVE.includes(String(j.status || "").toLowerCase()));
+            const stN = String(st.status || "offline").toLowerCase();
+            if (stN === "creating" || stN === "starting" || (stN === "running" && !st.comfy_ready)) renderPodCard();   // elapsed timers tick every second while setting up
             if (Date.now() - lastPoll >= (busy ? 2500 : 8000)) {
                 lastPoll = Date.now();
                 refreshOutputsData();

@@ -3403,6 +3403,8 @@ async function retryFailedLaunch() {
     // stale generation cards so the fresh launch starts with a clean panel
     // (user re-test 2026-11-28: freezing the old card left it sitting beside the
     // new one, so the old "Generation Ended" cards were never removed).
+    // The redesigned Outputs panel drops the dead attempt's entries and keeps ONE plan entry (see ah_create.js onPlanRetry).
+    try { window.dispatchEvent(new CustomEvent("ah-plan-retry", { detail: { phase: "start" } })); } catch (e) { /* panel not loaded */ }
     try {
         await api("/api/queue/cancel-all", { method: "POST" });
         await api("/api/queue/clear", { method: "POST" });
@@ -3456,6 +3458,7 @@ async function retryFailedLaunch() {
     try {
         const res = await api("/api/agent/start", { method: "POST", body: JSON.stringify(last) });
         if (res && res.run_id) {
+            try { window.dispatchEvent(new CustomEvent("ah-plan-retry", { detail: { phase: "started", runId: res.run_id } })); } catch (e) { /* panel not loaded */ }
             if (preservedCard) {
                 preservedCard._runId = res.run_id;
                 setPlanStatusLine(preservedCard._planStatus, "started", "Agent run started");

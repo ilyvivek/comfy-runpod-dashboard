@@ -690,6 +690,14 @@ async def on_startup() -> None:
 
     asyncio.create_task(_baked_image_self_heal())
 
+    # COMFYUI SOURCE MIRROR (user decision 2026-12-18): keep the private HuggingFace
+    # copy of the ComfyUI source current, in the BACKGROUND (startup never waits).
+    try:
+        from backend import comfy_mirror
+        comfy_mirror.refresh_in_background("app startup")
+    except Exception as exc:
+        logger.warning("[Server] ComfyUI source mirror check could not start: %s", exc)
+
     # FAST-BOOT NETWORK VOLUME (2026-11-29): the startup sweep deletes leftover
     # session volumes from a crashed previous session (idle cost $0.00), and the
     # idle watchdog auto-deletes the volume after the configured quiet time.

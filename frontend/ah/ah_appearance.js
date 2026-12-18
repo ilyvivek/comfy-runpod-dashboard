@@ -309,10 +309,11 @@
         const bg = part().bg;
         if (bg.kind === "album") {
             const al = albumOf(bg.album);
-            if (!al || (al.images || []).length < 2) { alog(al ? `Album "${al.name}" has fewer than 2 pictures, so it stays on one picture.` : "The chosen album no longer exists."); return; }
+            if (!al || ((al.images || []).length < 2 && al.id !== "favorites")) { alog(al ? `Album "${al.name}" has fewer than 2 pictures, so it stays on one picture.` : "The chosen album no longer exists."); return; }
             const secs = Math.max(10, Number(al.seconds) || 60);
-            slideTimer = setInterval(() => {
+            slideTimer = setInterval(async () => {
                 if (reduced() || document.hidden || !AH.isOn() || hidden) return;
+                if (part().bg.album === "favorites") { await loadAlbums(); } // stars may have changed since the last tick
                 const cur = albumOf(part().bg.album); if (!cur || !cur.images.length) return;
                 albumIdx = (albumIdx + 1) % cur.images.length;
                 measured = null;
@@ -386,7 +387,7 @@
         const curAlbum = a.bg.kind === "album" ? albumOf(a.bg.album) : null;
         const albumSecs = [10, 20, 30, 60, 120, 300, 600, 1800];
         if (curAlbum && !albumSecs.includes(curAlbum.seconds)) albumSecs.push(curAlbum.seconds);
-        const albumRow = curAlbum ? `<div class="ah-ap-row" id="ah-ap-album-row"><span class="ah-ap-label">Album</span><span class="ah-ap-note" style="margin:0"><b>${esc(curAlbum.name)}</b> changes every</span><select class="input ah-sel" id="ah-ap-album-secs" aria-label="Album interval" data-tip="How often this album switches picture" style="width:auto">${albumSecs.sort((x, y) => x - y).map((v) => `<option value="${v}" ${v === curAlbum.seconds ? "selected" : ""}>${fmtSecs(v)}</option>`).join("")}</select><button type="button" class="btn btn-small" id="ah-ap-album-del" data-tip="Delete this album (your gallery pictures are not touched)">Delete album</button></div>` : "";
+        const albumRow = curAlbum ? `<div class="ah-ap-row" id="ah-ap-album-row"><span class="ah-ap-label">Album</span><span class="ah-ap-note" style="margin:0"><b>${esc(curAlbum.name)}</b> changes every</span><select class="input ah-sel" id="ah-ap-album-secs" aria-label="Album interval" data-tip="How often this album switches picture" style="width:auto">${albumSecs.sort((x, y) => x - y).map((v) => `<option value="${v}" ${v === curAlbum.seconds ? "selected" : ""}>${fmtSecs(v)}</option>`).join("")}</select>${curAlbum.builtin ? "" : `<button type="button" class="btn btn-small" id="ah-ap-album-del" data-tip="Delete this album (your gallery pictures are not touched)">Delete album</button>`}</div>` : "";
         card.innerHTML =
             `<div class="card-title-row"><h2 class="card-title"><span class="title-accent"></span>Appearance</h2></div>` +
             `<label class="toggle-row" for="ah-ap-classic" data-tip="Switch back to the old screens, exactly as before"><input type="checkbox" id="ah-ap-classic" ${on ? "" : "checked"}><span class="toggle-label">Classic look (the old screens, exactly as before)</span></label>` +
@@ -413,7 +414,7 @@
         if (!t) return;
         if (t.id === "ah-ap-album-new") { openAlbumBuilder(); return; }
         if (t.dataset.album) { S.app.bg = { kind: "album", preset: S.app.bg.preset || 0, file: "", album: t.dataset.album }; albumIdx = 0; measured = null; save(null, "background album " + t.dataset.album); applyBackground("chosen in Appearance").then(startSlides); return; }
-        if (t.id === "ah-ap-album-del") { const al = albumOf(S.app.bg.album); if (!al) return; if (t.dataset.sure !== al.id) { t.dataset.sure = al.id; t.textContent = "Click again to delete"; setTimeout(() => { t.dataset.sure = ""; if (t.isConnected) t.textContent = "Delete album"; }, 4000); return; } fetch("/api/appearance/albums/" + encodeURIComponent(al.id), { method: "DELETE" }).then((r) => r.json()).then(async () => { await loadAlbums(); S.app.bg = { kind: "preset", preset: 0, file: "" }; await save(null, "back to preset Velvet (album deleted)"); await applyBackground("album deleted"); startSlides(); AH.toast("Album deleted"); }).catch((err) => alog("Album delete failed: " + (err && err.message || err), "error")); return; }
+        if (t.id === "ah-ap-album-del") { const al = albumOf(S.app.bg.album); if (!al || al.builtin) return; if (t.dataset.sure !== al.id) { t.dataset.sure = al.id; t.textContent = "Click again to delete"; setTimeout(() => { t.dataset.sure = ""; if (t.isConnected) t.textContent = "Delete album"; }, 4000); return; } fetch("/api/appearance/albums/" + encodeURIComponent(al.id), { method: "DELETE" }).then((r) => r.json()).then(async () => { await loadAlbums(); S.app.bg = { kind: "preset", preset: 0, file: "" }; await save(null, "back to preset Velvet (album deleted)"); await applyBackground("album deleted"); startSlides(); AH.toast("Album deleted"); }).catch((err) => alog("Album delete failed: " + (err && err.message || err), "error")); return; }
         if (t.dataset.preset != null) { S.app.bg = { kind: "preset", preset: Number(t.dataset.preset), file: S.app.bg.file || "" }; measured = null; save(null, "background preset " + PRESETS[Number(t.dataset.preset)].name); applyBackground("chosen in Appearance").then(startSlides); }
         else if (t.dataset.file) useFile(t.dataset.file, "chosen in Appearance").then(startSlides);
         else if (t.dataset.del) {

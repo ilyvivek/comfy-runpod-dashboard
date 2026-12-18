@@ -90,6 +90,7 @@
         full: '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
         fullExit: '<svg viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>',
         info: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>',
+        edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>',
         tag: '<svg viewBox="0 0 24 24"><path d="M3 12V4h8l10 10-8 8L3 12z"/><circle cx="7.5" cy="8.5" r="1.2"/></svg>',
         attach: '<svg viewBox="0 0 24 24"><path d="M21 11l-8.5 8.5a5 5 0 01-7-7L14 4a3.3 3.3 0 014.7 4.7L10.2 17.2a1.7 1.7 0 01-2.4-2.4L15 7.6"/></svg>',
         user: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0116 0"/></svg>',
@@ -116,6 +117,7 @@
     ];
 
     const PAGE_SIZE = 72;
+    const LOAD_STEP = 48;   // infinite scroll: each automatic load adds this many pictures
     const VIEWER_PREVIEW_SIZE = 1280;
     const STORAGE_RATINGS = "ahImageRatings";
     const STORAGE_MORE_USAGE = "ahMoreUsage";
@@ -860,20 +862,47 @@
             body.appendChild(grid);
         }
 
+        if (state.moreObserver) { state.moreObserver.disconnect(); state.moreObserver = null; }
         if (items.length > drawn) {
-            const wrap = document.createElement("div");
-            wrap.className = "ah-gal-more-wrap";
-            const moreBtn = document.createElement("button");
-            moreBtn.type = "button";
-            moreBtn.className = "ah-gal-btn";
-            moreBtn.textContent = `Show more (${items.length - drawn} remaining)`;
-            moreBtn.addEventListener("click", () => {
-                state.renderLimit += PAGE_SIZE;
+            // INFINITE SCROLL (user request 2026-12-18): an invisible sentinel near the bottom loads the next small batch
+            // while the pictures are still ~800 px away, so the user never presses a button.
+            const sentinel = document.createElement("div");
+            sentinel.className = "ah-gal-more-wrap ah-gal-sentinel";
+            sentinel.setAttribute("aria-hidden", "true");
+            body.appendChild(sentinel);
+            if ("IntersectionObserver" in window) {
+                const scroller = scrollParentOf(sentinel);
+                const keepTop = scroller ? scroller.scrollTop : 0;
+                state.moreObserver = new IntersectionObserver((entries) => {
+                    if (!entries.some((en) => en.isIntersecting) || state.moreBusy) return;
+                    state.moreBusy = true;
+                    const scr = scrollParentOf(sentinel);
+                    const top = scr ? scr.scrollTop : 0;
+                    state.renderLimit += LOAD_STEP;
+                    glog(`Infinite scroll: showing ${Math.min(items.length, state.renderLimit)} of ${items.length} pictures.`);
+                    renderGallery();
+                    if (scr) scr.scrollTop = top;
+                    setTimeout(() => { state.moreBusy = false; }, 120);
+                }, { root: scroller, rootMargin: "800px 0px" });
+                state.moreObserver.observe(sentinel);
+                if (scroller && keepTop) scroller.scrollTop = keepTop;
+            } else {
+                state.renderLimit = items.length;   // very old engine: just show everything
                 renderGallery();
-            });
-            wrap.appendChild(moreBtn);
-            body.appendChild(wrap);
+            }
         }
+    }
+
+    function scrollParentOf(el) {
+        for (let n = el && el.parentElement; n && n !== document.body; n = n.parentElement) {
+            const o = getComputedStyle(n).overflowY;
+            if ((o === "auto" || o === "scroll") && n.scrollHeight > n.clientHeight + 1) return n;
+        }
+        for (let n = el && el.parentElement; n && n !== document.body; n = n.parentElement) {
+            const o = getComputedStyle(n).overflowY;
+            if (o === "auto" || o === "scroll") return n;
+        }
+        return null;
     }
 
     // --------------------------------------------------- shared popups and dialogs
@@ -1037,6 +1066,8 @@
             state.collections.forEach((c) => { c.items = (c.items || []).filter((k) => k !== key); });
             rebuildColSets();
             glog(`Deleted ${key} from disk.`);
+            // lets the Create page's Outputs panel drop the same image (it belongs to the open session)
+            try { window.dispatchEvent(new CustomEvent("ah:output-deleted", { detail: { name: it.name, date: it.date || "" } })); } catch (e) { /* ignore */ }
         } catch (err) {
             gtoast(`Delete failed for ${it.name}: ${err && err.message || err}`, "error");
         }
@@ -1848,12 +1879,19 @@
             '<div class="ah-v-strip" id="ah-v-strip" aria-label="Filmstrip"></div>' +
             '<div id="ah-v-compare" hidden></div>' +
             '<div id="ah-v-subpanel" hidden></div>' +
+            '<div id="ah-v-edit-pop" role="dialog" aria-label="Edit image" hidden>' +
+            '<div class="ah-v-edit-in"><div class="ah-v-edit-title">Edit image</div>' +
+            '<textarea class="ah-v-textarea" id="ah-v-edit-text" rows="3" placeholder="Describe what to change — leave empty and the agent will find and fix flaws"></textarea>' +
+            '<div class="ah-v-edit-hint">Enter to submit · Shift+Enter for a new line · Esc to close</div>' +
+            '<div class="ah-v-sub-actions"><button type="button" class="ah-gal-btn" id="ah-v-edit-cancel">Cancel</button>' +
+            '<button type="button" class="ah-gal-btn accent" id="ah-v-edit-go">Submit</button></div></div></div>' +
             '<div class="ah-v-dock-wrap" id="ah-v-dock-wrap">' +
             '<div id="ah-v-more-menu" role="menu" aria-label="More actions" hidden></div>' +
             '<div class="ah-v-dock" id="ah-v-dock" role="toolbar" aria-label="Image actions">' +
             `<button type="button" class="ah-v-btn" id="ah-v-prev" aria-label="Previous" data-tip="Previous · ←" style="padding:0 14px">${SVG.left}</button>` +
             `<button type="button" class="ah-v-btn" id="ah-v-fav" data-tip="Favorite · F">${SVG.heart}Favorite</button>` +
             `<button type="button" class="ah-v-btn" id="ah-v-details-btn" aria-pressed="false" data-tip="Show the full generation recipe · I">${SVG.info}Details</button>` +
+            `<button type="button" class="ah-v-btn" id="ah-v-edit" aria-expanded="false" data-tip="Ask the agent to change or fix this picture">${SVG.edit || SVG.info}Edit image</button>` +
             `<button type="button" class="ah-v-btn" id="ah-v-pub" data-tip="Publish to Civitai · P">${SVG.upload}Publish</button>` +
             `<button type="button" class="ah-v-btn del" id="ah-v-del" data-tip="Delete · Del · undo for 8 s">${SVG.trash}Delete</button>` +
             `<button type="button" class="ah-v-btn" id="ah-v-more" aria-haspopup="menu" aria-expanded="false" data-tip="More actions · M">${SVG.more}More</button>` +
@@ -1876,6 +1914,13 @@
         $("ah-v-dcopy").addEventListener("click", copyViewerPrompt);
         $("ah-v-dcopyall").addEventListener("click", copyViewerRecipe);
         $("ah-v-pub").addEventListener("click", () => openSubpanel("publish"));
+        $("ah-v-edit").addEventListener("click", (e) => { e.stopPropagation(); toggleEditPopover(); });
+        $("ah-v-edit-cancel").addEventListener("click", () => toggleEditPopover(false));
+        $("ah-v-edit-go").addEventListener("click", submitEditImage);
+        $("ah-v-edit-text").addEventListener("keydown", (e) => {
+            if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submitEditImage(); }
+            else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); toggleEditPopover(false); }
+        });
         $("ah-v-del").addEventListener("click", deleteCurrentViewerItem);
         $("ah-v-more").addEventListener("click", (e) => {
             e.stopPropagation();
@@ -2244,6 +2289,16 @@
         if (amb && amb.animate) { try { amb.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: "ease-out" }); } catch { /* ignore */ } }
     }
 
+    // {name, date} from another page -> the gallery's own item (same shape the viewer expects), or a minimal one
+    function resolveGalleryItem(x) {
+        if (!x || !x.name) return null;
+        const date = x.date || "";
+        const hit = state.items.find((it) => it.name === x.name && (!date || it.date === date)) || state.items.find((it) => it.name === x.name);
+        if (hit) return hit;
+        const d = encodeURIComponent(date), n = encodeURIComponent(x.name);
+        return { name: x.name, date, url: x.url || `/outputs/${d}/${n}`, thumb: x.thumb || `/api/outputs/thumb?date=${d}&name=${n}`, size_kb: 0, mtime: x.mtime || 0 };
+    }
+
     function openAhViewer(list, index, opts = {}) {
         buildViewerDom();
         loadViewerUsage();
@@ -2280,8 +2335,47 @@
         state.vOrigin = null;
     }
 
+    // ---- Edit image: a small glass popover; Submit closes the viewer and hands the picture to the chat on the Create page
+    function toggleEditPopover(force) {
+        const pop = $("ah-v-edit-pop");
+        if (!pop) return;
+        const open = force === undefined ? !state.vEditOpen : !!force;
+        if (open === !!state.vEditOpen) return;
+        state.vEditOpen = open;
+        $("ah-v-edit").setAttribute("aria-expanded", open ? "true" : "false");
+        clearTimeout(pop._t);
+        if (open) {
+            pop.hidden = false;
+            void pop.offsetWidth;
+            pop.classList.add("open");
+            setTimeout(() => { const t = $("ah-v-edit-text"); if (t) t.focus(); }, 60);
+        } else {
+            pop.classList.remove("open");
+            pop._t = setTimeout(() => { if (!state.vEditOpen) pop.hidden = true; }, 200);
+        }
+    }
+
+    function submitEditImage() {
+        const it = currentViewerItem();
+        if (!it) return;
+        const typed = ($("ah-v-edit-text").value || "").trim();
+        const msg = typed
+            ? `Edit this image: ${typed}. Keep everything else the same.`
+            : "Edit this image: inspect it for flaws (hands, anatomy, skin, artifacts, anything that looks wrong), name the flaws you find, and fix only those — keep everything else the same.";
+        glog(`Edit image requested for ${it.name}${typed ? " with the user's description" : " (no description: the agent inspects it for flaws)"}.`);
+        $("ah-v-edit-text").value = "";
+        toggleEditPopover(false);
+        closeAhViewer();
+        if (AH() && AH().openPage) AH().openPage("create");
+        const create = window.AHCreate;
+        if (create && typeof create.editImageInChat === "function") {
+            setTimeout(() => create.editImageInChat(it.name, it.date || "", msg), 250);
+        } else gtoast("The Create page is not ready to take this edit.", "error");
+    }
+
     function closeAhViewer() {
         if (!state.vOpen) return;
+        if (state.vEditOpen) toggleEditPopover(false);
         const closing = currentViewerItem();
         state.vOpen = false;
         state.vMoreOpen = false;
@@ -2318,7 +2412,12 @@
     function setViewerDetails(on, quiet) {
         state.vDetailsOpen = !!on;
         const pane = $("ah-v-details"), rz = $("ah-v-resizer"), btn = $("ah-v-details-btn");
-        if (pane) pane.hidden = !on;
+        if (pane) {
+            clearTimeout(pane._t);
+            if (on) { pane.hidden = false; pane.classList.remove("leaving"); pane.classList.remove("enter"); void pane.offsetWidth; if (!quiet) pane.classList.add("enter"); }
+            else if (quiet || pane.hidden) pane.hidden = true;
+            else { pane.classList.add("leaving"); pane._t = setTimeout(() => { if (!state.vDetailsOpen) { pane.hidden = true; pane.classList.remove("leaving"); } }, 190); }
+        }
         if (rz) rz.hidden = !on;
         const vv = $("ah-viewer");
         if (vv) vv.classList.toggle("has-details", !!on);
@@ -3340,6 +3439,7 @@
             if (k === "Escape") {
                 e.preventDefault(); e.stopImmediatePropagation();
                 if (state.vCompareOpen) { state.vCompareOpen = false; $("ah-v-compare").hidden = true; return; }
+                if (state.vEditOpen) { toggleEditPopover(false); return; }
                 if (state.vSubpanel) { closeSubpanel(); return; }
                 if (state.vMoreOpen) { toggleMoreMenu(false); return; }
                 closeAhViewer();
@@ -3486,6 +3586,15 @@
             AH().openCompare = (sides) => openCompare(sides);          // shared compare view (side by side / swipe / flicker)
             AH().setImageRating = (it, n) => { setRating(it, n); if (isAhOn()) renderGallery(); };
         }
+        // The Create page's Outputs panel opens the viewer with ONLY the pictures it shows (not the whole gallery).
+        window.AHG = {
+            openViewerWithList(list, index, opts) {
+                const items = (Array.isArray(list) ? list : []).map(resolveGalleryItem).filter(Boolean);
+                if (!items.length) return false;
+                openAhViewer(items, Math.max(0, Math.min(Number(index) || 0, items.length - 1)), opts || {});
+                return true;
+            },
+        };
         buildGalleryShell();
         hookExistingApp();
         window.addEventListener("keydown", onKeyDown, true);

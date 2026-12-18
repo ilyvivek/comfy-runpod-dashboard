@@ -4213,6 +4213,16 @@ The ways a picture can be used (all verified live 2026-10-02):
    KSampler, and the canvas MATCHES the picture's shape (a portrait stays a
    portrait). This copies the picture's COMPOSITION — it is the wrong tool for
    "the same person in a NEW scene".
+   EDIT REQUESTS (user decision 2026-12-18): the viewer's "Edit image" button
+   attaches the picture and sends "Edit this image: ...". That is ONE image, made
+   by START FROM IT on that picture with the SAME model stack, prompt and seed it
+   was made with (an app-generated PNG carries them — reuse them), changing ONLY
+   what the user asked. Pick the denoise from the size of the change: a small fix
+   (a hand, a blemish, an artifact) about 0.3-0.45; a clear change (outfit
+   colour, expression, lighting) about 0.5-0.65; never above 0.75, or the edit
+   becomes a new picture. When the request says "inspect it for flaws", look at
+   the picture first, name each flaw you find in your reply, and fix only those;
+   if you find none, say so and do not generate.
 2. SWAP THIS FACE (ReActor) — the picture's FACE is placed onto the finished
    image. It is a post-process that works with ANY model, so it is the quick
    way to put a specific face into a new scene. The app builds

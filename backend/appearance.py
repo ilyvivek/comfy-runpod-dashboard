@@ -245,7 +245,45 @@ def _clean_gallery_image(item: Any) -> Dict[str, Any] | None:
     return {"kind": "gallery", "date": date, "name": name}
 
 
+FAVORITES_ALBUM_ID = "favorites"
+
+
+def _favorites_album() -> Dict[str, Any]:
+    """The permanent virtual album of the user's starred gallery pictures (re-read every call,
+    so starring or unstarring changes it at once). Pictures whose file is gone are left out."""
+    from backend import gallery_favorites
+    index: Dict[str, Any] = {}
+    try:
+        from backend import main as _main
+        index = getattr(_main, "_OUTPUT_INDEX", {}) or {}
+    except Exception:
+        index = {}
+    out_dir = _outputs_dir()
+    images: List[Dict[str, Any]] = []
+    missing = 0
+    for fav in gallery_favorites.load():
+        name = str(fav)
+        if Path(name).suffix.lower() not in _IMAGE_EXT or "/" in name or "\\" in name:
+            continue
+        path = index.get(name)
+        if path is None or not Path(path).is_file():
+            try:
+                path = next((p for p in out_dir.rglob(name) if p.is_file()), None)
+            except Exception:
+                path = None
+        if path is None:
+            missing += 1
+            continue
+        images.append({"kind": "gallery", "date": Path(path).parent.name, "name": name})
+    if missing:
+        logger.info("[Appearance] Favorites album: %d starred picture(s) have no file on disk and were skipped.", missing)
+    return {"id": FAVORITES_ALBUM_ID, "name": "Favorites", "seconds": _clean_seconds(load_settings().get("favorites_seconds"), 60),
+            "images": images, "builtin": True}
+
+
 def _find_album(settings: Dict[str, Any], album_id: str) -> Dict[str, Any]:
+    if album_id == FAVORITES_ALBUM_ID:
+        return _favorites_album()
     for album in settings.get("albums", []):
         if album.get("id") == album_id:
             return album
@@ -262,8 +300,8 @@ def _album_image_path(image: Dict[str, Any]) -> Path | None:
 
 @router.get("/api/appearance/albums")
 async def list_albums() -> JSONResponse:
-    albums = load_settings().get("albums", [])
-    return JSONResponse({"albums": [dict(_album_summary(a), images=a.get("images", [])) for a in albums]})
+    albums = [_favorites_album()] + list(load_settings().get("albums", []))
+    return JSONResponse({"albums": [dict(_album_summary(a), images=a.get("images", []), builtin=bool(a.get("builtin"))) for a in albums]})
 
 
 @router.post("/api/appearance/albums")
@@ -294,6 +332,8 @@ async def create_album(request: Request) -> JSONResponse:
 
 @router.post("/api/appearance/albums/{album_id}/upload")
 async def upload_to_album(album_id: str, request: Request, name: str = "picture") -> JSONResponse:
+    if album_id == FAVORITES_ALBUM_ID:
+        raise HTTPException(status_code=400, detail="The Favorites album fills itself from your starred pictures. Star a picture in the gallery to add it.")
     data = await request.body()
     if not data or len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=400, detail="The upload was empty or larger than 40 MB.")
@@ -321,6 +361,15 @@ async def patch_album(album_id: str, request: Request) -> JSONResponse:
         raise HTTPException(status_code=400, detail="Body must be JSON.")
     if not isinstance(body, dict):
         raise HTTPException(status_code=400, detail="Body must be a JSON object.")
+    if album_id == FAVORITES_ALBUM_ID:
+        if set(body.keys()) - {"seconds"}:
+            raise HTTPException(status_code=400, detail="The Favorites album cannot be renamed or edited. It always shows your starred pictures. Only its timing can change.")
+        with _lock:
+            settings = load_settings()
+            settings["favorites_seconds"] = _clean_seconds(body.get("seconds"), 60)
+            _save_settings(settings)
+        fav = _favorites_album()
+        return JSONResponse({"ok": True, "album": dict(_album_summary(fav), images=fav["images"])})
     with _lock:
         settings = load_settings()
         album = _find_album(settings, album_id)
@@ -357,6 +406,8 @@ async def patch_album(album_id: str, request: Request) -> JSONResponse:
 
 @router.delete("/api/appearance/albums/{album_id}")
 async def delete_album(album_id: str) -> JSONResponse:
+    if album_id == FAVORITES_ALBUM_ID:
+        raise HTTPException(status_code=400, detail="The Favorites album is permanent and cannot be deleted.")
     with _lock:
         settings = load_settings()
         album = _find_album(settings, album_id)
