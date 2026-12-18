@@ -18,6 +18,7 @@
       const j = await r.json();
       if (!r.ok) throw new Error(j.detail || r.status);
       current = id; markSelected();
+      try { window.dispatchEvent(new Event("ah-app-icon-changed")); } catch (e) {}
       note(j.applied ? "Changed \u2014 taskbar, title bar, shortcuts and tray updated; the .exe file's own icon updates at the next rebuild."
                      : (j.message || "Saved \u2014 applies at next launch."));
     } catch (err) { note("Could not change the icon: " + (err && err.message || String(err))); }
@@ -36,14 +37,14 @@
     (data.icons || []).forEach((ic) => {
       const b = document.createElement("button");
       b.type = "button"; b.className = "ah-icon-tile"; b.dataset.icon = ic.id;
-      b.id = "ah-icon-tile-" + ic.id; b.setAttribute("aria-label", "Use the " + ic.name + " icon"); b.title = ic.blurb || ic.name;
+      b.id = "ah-icon-tile-" + ic.id; b.setAttribute("aria-label", "Use the " + ic.name + " icon"); b.setAttribute("data-tip", ic.blurb || ic.name);
       const img = document.createElement("img"); img.src = ic.png_url; img.alt = ic.name; img.loading = "lazy";
       const s = document.createElement("span"); s.textContent = ic.name;
       b.append(img, s); b.addEventListener("click", () => choose(ic.id)); grid.appendChild(b);
     });
     const win = document.createElement("div");
     win.className = "glass card ah-icon-card"; win.id = "ah-window-card";
-    win.innerHTML = '<h2 class="card-title"><span class="title-accent"></span>Window</h2><label class="ah-window-row" for="ah-tray-toggle"><input type="checkbox" id="ah-tray-toggle" aria-label="Keep running in the tray when I close the window"> Keep running in the tray when I close the window</label><div class="ah-icon-note" id="ah-tray-note">Off: closing the window quits the app and stops any pod. On: it hides to the tray; use the tray icon\'s Quit Comfy to stop everything.</div>';
+    win.innerHTML = '<h2 class="card-title"><span class="title-accent"></span>Window</h2><label class="ah-window-row" for="ah-tray-toggle"><input type="checkbox" id="ah-tray-toggle" aria-label="Keep running in the tray when I close the window" data-tip="Closing the window hides the app to the tray instead of quitting"> Keep running in the tray when I close the window</label><div class="ah-icon-note" id="ah-tray-note">Off: closing the window quits the app and stops any pod. On: it hides to the tray; use the tray icon\'s Quit Comfy to stop everything.</div>';
     view.append(card, win);
     markSelected();
     const tg = win.querySelector("#ah-tray-toggle");

@@ -1556,7 +1556,17 @@ function logRaceResultsTable(rows) {
     while (box.children.length > 300) box.removeChild(box.firstChild);
 }
 
-function toast(message, kind = "") {
+function toast(message, kind = "", opts) {
+    // AFTER HOURS look: stacked glass notifications under the search pill (ah_shell.js).
+    // The old single #toast measured the hidden old top bar (a 0-size box at the left
+    // edge), which is why toasts appeared cut off at the left in the new look.
+    try {
+        if (window.AH && AH.isOn && AH.isOn() && typeof AH.pushToast === "function") {
+            AH.pushToast(message, kind, opts);
+            try { recordNotification(message, kind); } catch (e) { /* never break a toast */ }
+            return;
+        }
+    } catch (e) { /* fall back to the classic toast */ }
     const t = $("toast");
     // ALIGN WITH THE TOP BAR (user report 2026-12-01): the topbar is a
     // centered fit-content pill, so a viewport-centered toast (left:50%) sat

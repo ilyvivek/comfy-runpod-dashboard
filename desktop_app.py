@@ -524,6 +524,90 @@ class AppApi:
         self.window = WindowApi()
         self.files = FilesApi()
 
+    # --- taskbar progress + Windows notifications (2026-12-18) -----------------
+    def set_taskbar_progress(self, fraction=None) -> bool:
+        """Green progress bar on the taskbar button. 0..1 shows it, None/-1 clears it."""
+        return _set_taskbar_progress(fraction)
+
+    def notify(self, title: str = "Comfy", body: str = "") -> bool:
+        """A real Windows notification (shown through the tray icon)."""
+        return _TRAY.notify(str(title or "Comfy"), str(body or ""))
+
+
+# ------------------------------------------------------------------ Taskbar progress (2026-12-18)
+
+_last_taskbar_state = None
+
+
+def _find_main_hwnd():
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    user32.FindWindowW.restype = wintypes.HWND
+    user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+    return user32.FindWindowW(None, APP_WINDOW_TITLE)
+
+
+def _set_taskbar_progress(fraction) -> bool:
+    """ITaskbarList3 through ctypes (no extra package): SetProgressState + SetProgressValue
+    on the main window's taskbar button. Never raises; logs only when the state changes."""
+    global _last_taskbar_state
+    try:
+        from ctypes import wintypes
+        if fraction is None or float(fraction) < 0:
+            state, value = 0, 0          # TBPF_NOPROGRESS
+        else:
+            frac = max(0.0, min(1.0, float(fraction)))
+            state, value = 2, int(round(frac * 1000))   # TBPF_NORMAL, out of 1000
+        hwnd = _find_main_hwnd()
+        if not hwnd:
+            logger.warning("[DesktopApp] Taskbar progress: window not found (title %r) - nothing shown.", APP_WINDOW_TITLE)
+            return False
+
+        class _GUID(ctypes.Structure):
+            _fields_ = [("a", ctypes.c_uint32), ("b", ctypes.c_uint16), ("c", ctypes.c_uint16), ("d", ctypes.c_ubyte * 8)]
+
+        def _guid(text: str) -> "_GUID":
+            import uuid
+            u = uuid.UUID(text)
+            g = _GUID()
+            g.a, g.b, g.c = u.fields[0], u.fields[1], u.fields[2]
+            for i, byte in enumerate(u.bytes[8:]):
+                g.d[i] = byte
+            return g
+
+        ole32 = ctypes.windll.ole32
+        ole32.CoInitialize(None)
+        ole32.CoCreateInstance.argtypes = [ctypes.POINTER(_GUID), ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(_GUID), ctypes.POINTER(ctypes.c_void_p)]
+        ole32.CoCreateInstance.restype = ctypes.c_long
+        clsid = _guid("56FDF344-FD6D-11d0-958A-006097C9A090")      # CLSID_TaskbarList
+        iid = _guid("ea1afb91-9e28-4b86-90e9-9e9f8a5eefaf")        # IID_ITaskbarList3
+        ptr = ctypes.c_void_p()
+        hr = ole32.CoCreateInstance(ctypes.byref(clsid), None, 1, ctypes.byref(iid), ctypes.byref(ptr))   # CLSCTX_INPROC_SERVER
+        if hr != 0 or not ptr.value:
+            logger.warning("[DesktopApp] Taskbar progress: CoCreateInstance failed (HRESULT 0x%08x).", hr & 0xFFFFFFFF)
+            return False
+        vtbl = ctypes.cast(ctypes.cast(ptr, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+        proto_hr = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p)
+        proto_state = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, wintypes.HWND, ctypes.c_int)
+        proto_value = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, wintypes.HWND, ctypes.c_ulonglong, ctypes.c_ulonglong)
+        proto_release = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)
+        try:
+            proto_hr(vtbl[3])(ptr)                                                      # HrInit
+            r1 = proto_state(vtbl[10])(ptr, hwnd, state)                                # SetProgressState
+            r2 = proto_value(vtbl[9])(ptr, hwnd, value, 1000) if state == 2 else 0     # SetProgressValue
+        finally:
+            proto_release(vtbl[2])(ptr)                                                 # Release
+        ok = (r1 == 0 and r2 == 0)
+        key = (state, value // 100)
+        if key != _last_taskbar_state:
+            _last_taskbar_state = key
+            logger.info("[DesktopApp] Taskbar progress %s (fraction %s, HRESULT state=0x%x value=0x%x).",
+                        "set to %d%%" % (value // 10) if state == 2 else "cleared", fraction, r1 & 0xFFFFFFFF, r2 & 0xFFFFFFFF)
+        return ok
+    except Exception as exc:
+        logger.warning("[DesktopApp] Taskbar progress failed: %s", exc)
+        return False
+
 
 # ------------------------------------------------------------------ App icon + tray (2026-12-17)
 
@@ -679,13 +763,14 @@ def _refresh_icon_cache() -> dict:
     return res
 
 
-def _apply_app_icon(icon_id: str, refresh_cache: bool = True, wait_for_window_s: float = 0.0) -> dict:
-    """Apply the chosen icon everywhere the running app can reach. Never raises."""
+def _apply_app_icon(icon_id: str, ico_src=None, png_src=None, refresh_cache: bool = True, wait_for_window_s: float = 0.0) -> dict:
+    """Apply the chosen icon everywhere the running app can reach. Never raises.
+    ico_src / png_src are the accent-tinted copies when the tint setting is on."""
     import shutil
     from backend.app_icon import icon_ico_path
     result: dict = {"ok": False, "icon": icon_id}
     try:
-        src = icon_ico_path(icon_id)
+        src = Path(ico_src) if ico_src else icon_ico_path(icon_id)
         if not src.is_file():
             logger.warning("[DesktopApp] App icon: %s is missing - nothing applied.", src)
             result["error"] = f"{src.name} missing"
@@ -696,7 +781,7 @@ def _apply_app_icon(icon_id: str, refresh_cache: bool = True, wait_for_window_s:
         logger.info("[DesktopApp] App icon: copied %s -> %s (%d bytes).", src.name, dest, dest.stat().st_size)
         result["window"] = _set_window_icon(dest, wait_s=wait_for_window_s)
         result["shortcuts"] = _update_shortcuts(dest)
-        _tray_set_image(icon_id)
+        _tray_set_image(icon_id, png_src)
         if refresh_cache and (result["shortcuts"].get("updated") or wait_for_window_s == 0.0):
             result["cache"] = _refresh_icon_cache()
         result["ok"] = bool(result["window"]) or bool(result["shortcuts"].get("updated"))
@@ -723,16 +808,16 @@ class _Tray:
         self.pod_billing = False
         self._ready = threading.Event()
 
-    def _image(self, icon_id: str):
+    def _image(self, icon_id: str, png=None):
         from PIL import Image
         from backend.app_icon import icons_dir
-        img = Image.open(icons_dir() / f"{icon_id}.png").convert("RGBA")
+        img = Image.open(png if png else icons_dir() / f"{icon_id}.png").convert("RGBA")
         return img.resize((64, 64))
 
     def start(self) -> bool:
         try:
             import pystray
-            from backend.app_icon import current_icon_id
+            from backend.app_icon import current_icon_id, resolve_icon_files
             menu = pystray.Menu(
                 pystray.MenuItem("Show Comfy", lambda icon, item: self.show(), default=True),
                 pystray.MenuItem(lambda item: self.status_text, None, enabled=False),
@@ -740,7 +825,8 @@ class _Tray:
                                  enabled=lambda item: self.pod_billing),
                 pystray.MenuItem("Quit Comfy", lambda icon, item: self.quit()),
             )
-            self.icon = pystray.Icon("ComfyRunPodDashboard", self._image(current_icon_id()), "Comfy RunPod Dashboard", menu)
+            _ico0, _png0, _t0 = resolve_icon_files(current_icon_id())
+            self.icon = pystray.Icon("ComfyRunPodDashboard", self._image(current_icon_id(), _png0), "Comfy RunPod Dashboard", menu)
             threading.Thread(target=self._run, name="tray-icon", daemon=True).start()
             threading.Thread(target=self._poll_loop, name="tray-poll", daemon=True).start()
             ok = self._ready.wait(8.0)
@@ -791,10 +877,23 @@ class _Tray:
                     return
                 time.sleep(0.5)
 
-    def set_image(self, icon_id: str) -> None:
+    def notify(self, title: str, body: str) -> bool:
+        """A Windows toast through the tray icon. False (logged) when the tray is not running."""
+        try:
+            if self.icon is None or not self.alive:
+                logger.warning("[DesktopApp] Notify: the tray icon is not running, so Windows cannot show \"%s\".", title)
+                return False
+            self.icon.notify(str(body)[:250], str(title)[:60])
+            logger.info("[DesktopApp] Notify: Windows notification sent - \"%s\" / \"%s\".", title[:60], str(body)[:80])
+            return True
+        except Exception as exc:
+            logger.warning("[DesktopApp] Notify: could not show \"%s\": %s", title, exc)
+            return False
+
+    def set_image(self, icon_id: str, png=None) -> None:
         try:
             if self.icon is not None and self.alive:
-                self.icon.icon = self._image(icon_id)
+                self.icon.icon = self._image(icon_id, png)
                 logger.info("[DesktopApp] Tray: icon picture changed to %r.", icon_id)
         except Exception as exc:
             logger.warning("[DesktopApp] Tray: could not change the picture: %s", exc)
@@ -849,8 +948,8 @@ class _Tray:
 _TRAY = _Tray()
 
 
-def _tray_set_image(icon_id: str) -> None:
-    _TRAY.set_image(icon_id)
+def _tray_set_image(icon_id: str, png=None) -> None:
+    _TRAY.set_image(icon_id, png)
 
 
 def _on_window_closing():
@@ -877,10 +976,11 @@ def _tray_mode_hook(enabled: bool) -> dict:
 def _startup_shell_work() -> None:
     """At every startup: apply the saved icon (window waits for the window to appear)."""
     try:
-        from backend.app_icon import current_icon_id
+        from backend.app_icon import current_icon_id, resolve_icon_files
         icon_id = current_icon_id()
-        logger.info("[DesktopApp] App icon: applying saved choice %r at startup.", icon_id)
-        _apply_app_icon(icon_id, refresh_cache=True, wait_for_window_s=30.0)
+        ico, png, tinted = resolve_icon_files(icon_id)
+        logger.info("[DesktopApp] App icon: applying saved choice %r at startup (accent-tinted: %s).", icon_id, tinted)
+        _apply_app_icon(icon_id, ico, png, refresh_cache=True, wait_for_window_s=30.0)
         time.sleep(4.0)   # pywebview may set its own icon just after showing - set ours again
         _set_window_icon(_stable_icon_file(), wait_s=0.0)
     except Exception as exc:
@@ -927,6 +1027,68 @@ def _show_locked_window(st: dict) -> None:
     )
     webview.create_window("Comfy RunPod Dashboard - Locked", html=html, width=640, height=440)
     webview.start(private_mode=False, storage_path=str(WEBVIEW_DATA_DIR))
+
+
+# ------------------------------------------------------------------ Alt+Space -> command bar (2026-12-18)
+
+_wndproc_keepalive = {}   # keeps the ctypes callback + old proc alive (a freed callback would crash the app)
+
+
+def _install_alt_space_hook() -> bool:
+    """Alt+Space normally opens the native Windows window menu. For OUR window only, subclass the
+    top-level WndProc: swallow the keyboard-triggered system-menu command (WM_SYSCOMMAND, SC_KEYMENU,
+    lParam == space) and open the in-app command bar instead. Everything else (Alt alone, other system
+    commands, closing, minimise...) goes to the original procedure untouched. Best-effort, never raises."""
+    try:
+        from ctypes import wintypes
+        hwnd = 0
+        for _ in range(100):                      # wait up to ~20 s for the window to exist
+            hwnd = _find_main_hwnd()
+            if hwnd:
+                break
+            time.sleep(0.2)
+        if not hwnd:
+            logger.warning("[DesktopApp] Alt+Space: main window not found - the native menu keeps Alt+Space.")
+            return False
+        user32 = ctypes.windll.user32
+        WM_SYSCOMMAND, SC_KEYMENU, GWLP_WNDPROC = 0x0112, 0xF100, -4
+        LRESULT = ctypes.c_ssize_t
+        WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, ctypes.c_uint, wintypes.WPARAM, wintypes.LPARAM)
+        user32.SetWindowLongPtrW.restype = ctypes.c_void_p
+        user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_void_p]
+        user32.CallWindowProcW.restype = LRESULT
+        user32.CallWindowProcW.argtypes = [ctypes.c_void_p, wintypes.HWND, ctypes.c_uint, wintypes.WPARAM, wintypes.LPARAM]
+        old_holder = {}
+
+        def _open_bar():
+            try:
+                if _main_window is not None:
+                    _main_window.evaluate_js("window.AH && AH.openCommandBar && AH.openCommandBar()")
+            except Exception as exc:
+                logger.warning("[DesktopApp] Alt+Space: could not open the command bar: %s", exc)
+
+        def _proc(h, msg, wparam, lparam):
+            try:
+                if msg == WM_SYSCOMMAND and (int(wparam) & 0xFFF0) == SC_KEYMENU and int(lparam) == 0x20:
+                    logger.info("[DesktopApp] Alt+Space intercepted: native window menu suppressed, opening the command bar.")
+                    threading.Thread(target=_open_bar, name="alt-space-open", daemon=True).start()
+                    return 0
+            except Exception:
+                pass
+            return user32.CallWindowProcW(old_holder["old"], h, msg, wparam, lparam)
+
+        cb = WNDPROC(_proc)
+        old = user32.SetWindowLongPtrW(hwnd, GWLP_WNDPROC, ctypes.cast(cb, ctypes.c_void_p))
+        if not old:
+            logger.warning("[DesktopApp] Alt+Space: could not subclass the window (error %s) - the native menu keeps Alt+Space.", ctypes.GetLastError())
+            return False
+        old_holder["old"] = old
+        _wndproc_keepalive.update({"cb": cb, "old": old, "hwnd": hwnd})
+        logger.info("[DesktopApp] Alt+Space: hooked via WndProc subclass on window %s (WM_SYSCOMMAND/SC_KEYMENU swallowed).", hwnd)
+        return True
+    except Exception as exc:
+        logger.warning("[DesktopApp] Alt+Space hook failed (the native menu keeps Alt+Space): %s", exc)
+        return False
 
 
 def main() -> None:
@@ -1015,6 +1177,7 @@ def main() -> None:
         _main_window.events.closing += _on_window_closing
         threading.Thread(target=_startup_shell_work, name="app-icon-startup", daemon=True).start()
         threading.Thread(target=_TRAY.start, name="tray-start", daemon=True).start()
+        threading.Thread(target=_install_alt_space_hook, name="alt-space-hook", daemon=True).start()
     except Exception as exc:
         logger.warning("[DesktopApp] App icon/tray setup failed (the app runs without them): %s", exc)
 

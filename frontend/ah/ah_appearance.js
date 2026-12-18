@@ -25,17 +25,26 @@
     const DOTS = [[78, 22, 90, .35], [86, 40, 46, .5], [64, 14, 30, .45], [92, 18, 60, .25], [70, 48, 22, .55], [58, 30, 70, .18], [96, 58, 36, .4], [82, 66, 120, .12], [50, 10, 18, .5], [74, 8, 50, .3]];
     const DEFAULT_PART = { bg: { kind: "preset", preset: 0, file: "" }, theme: "auto", accent: "auto", slideshow: { on: false, seconds: 20 } };
 
-    let S = { app: JSON.parse(JSON.stringify(DEFAULT_PART)), pane: JSON.parse(JSON.stringify(DEFAULT_PART)), sync: true, app_icon: "silk" };
+    let S = { app: JSON.parse(JSON.stringify(DEFAULT_PART)), pane: JSON.parse(JSON.stringify(DEFAULT_PART)), sync: true, app_icon: "silk", blur: 24, tint_app_icon: true };
     let BGS = [];
+    let ALBUMS = [];           // [{id,name,seconds,count,images:[...]}]
+    let albumIdx = 0;          // which picture of the active album is showing
+    let albumRev = 0;
+    let hidden = false;        // "Hide all images" is on: the background shows a drawn preset instead
+    let hidePreset = 0;
     let measured = null;       // { file, lum, accent } for the current picture
     let slideTimer = 0;
     let layerSeq = 0;
+    let lastAccent = "";
+    let tintSent = "";
+    let tintTimer = 0;
 
     function part() { return S.app; }
     function mergeDefaults(p) {
         const d = JSON.parse(JSON.stringify(DEFAULT_PART));
         p = p || {};
         d.bg = Object.assign(d.bg, p.bg || {});
+        if (d.bg.kind === "album" && !d.bg.album) d.bg.kind = "preset";
         d.theme = p.theme || d.theme;
         d.accent = p.accent || d.accent;
         d.slideshow = Object.assign(d.slideshow, p.slideshow || {});
@@ -104,19 +113,47 @@
                 resolve(measured);
             };
             img.onerror = () => resolve({ file: name, lum: 0.3, accent: null, failed: true });
-            img.src = fileUrl(name);
+            img.src = name.charAt(0) === "/" ? name : fileUrl(name);
         });
     }
     function fileUrl(name) { return "/api/appearance/background/" + encodeURIComponent(name); }
+    function albumOf(id) { return ALBUMS.find((a) => a.id === id) || null; }
+    // what is really on screen right now: { preset: <preset or null>, url: <picture url or ""> }
+    function effective() {
+        if (hidden) return { preset: PRESETS[hidePreset], url: "", forced: true };
+        const bg = part().bg;
+        if (bg.kind === "file" && bg.file) return { preset: null, url: fileUrl(bg.file) };
+        if (bg.kind === "album") {
+            const al = albumOf(bg.album);
+            if (al && al.images && al.images.length) { albumIdx = albumIdx % al.images.length; return { preset: null, url: `/api/appearance/albums/${encodeURIComponent(al.id)}/image/${albumIdx}?r=${albumRev}` }; }
+        }
+        return { preset: PRESETS[(bg.preset || 0) % PRESETS.length], url: "" };
+    }
 
     // ------------------------------------------------------------------ theming
+    // The whole glass palette is derived from the accent's hue, so nothing stays pink when the
+    // accent is brown or blue. c(h, s, l, a) = a CSS colour from hue / saturation / lightness.
+    function palette(theme, h) {
+        const c = (hh, ss, ll, aa) => { const [r, g, b] = hslToRgb(((hh % 1) + 1) % 1, ss, ll); return aa == null ? rgbToHex(r, g, b) : `rgba(${Math.round(r)},${Math.round(g)},${Math.round(b)},${aa})`; };
+        if (theme === "dark") {
+            return { "--glass": c(h, .58, .075, .32), "--glass2": c(h, .63, .06, .62), "--line": c(h, 1, .88, .16), "--text": c(h, .7, .95), "--dim": c(h, .7, .95, .74), "--dim2": c(h, .7, .95, .5), "--hover": c(h, 1, .9, .09), "--field": c(h, 1, .92, .08),
+                "--ah-base": c(h, .6, .05), "--ah-shadow": c(h, 1, .02, .26), "--bg-0": c(h, .6, .05), "--bg-1": c(h, .55, .075), "--glass-strong": c(h, 1, .9, .13), "--border-bright": c(h, 1, .88, .3),
+                "--ah-card": c(h, .6, .28, .28), "--ah-card-hi": c(h, .58, .4, .36), "--ah-card-border": c(h, 1, .88, .2), "--ah-hl": c(h, 1, .93, .08), "--ah-scrim": c(h, 1, .02, .46),
+                "--danger": "#ff8a9a", "--warn": "#f2c28c", "--ah-ok": "#5ee0a0" };
+        }
+        return { "--glass": c(h, 1, .97, .42), "--glass2": c(h, 1, .975, .78), "--line": c(h, .6, .27, .13), "--text": c(h, .6, .1), "--dim": c(h, .6, .1, .72), "--dim2": c(h, .6, .1, .5), "--hover": c(h, .6, .27, .07), "--field": c(h, .6, .27, .06),
+            "--ah-base": c(h, .5, .89), "--ah-shadow": c(h, .6, .2, .14), "--bg-0": c(h, 1, .97), "--bg-1": c(h, 1, .955), "--glass-strong": c(h, .6, .27, .1), "--border-bright": c(h, .6, .27, .28),
+            "--ah-card": c(h, 1, .98, .56), "--ah-card-hi": c(h, 1, .97, .76), "--ah-card-border": c(h, .6, .27, .16), "--ah-hl": "rgba(255,255,255,0.45)", "--ah-scrim": c(h, .5, .15, .28),
+            "--danger": "#b3263f", "--warn": "#9a5a12", "--ah-ok": "#166534" };
+    }
     async function applyTheme(reason) {
         const a = part();
-        const preset = a.bg.kind === "preset" ? PRESETS[(a.bg.preset || 0) % PRESETS.length] : null;
+        const eff = effective();
+        const preset = eff.preset;
         let lum = null, imgAccent = null;
-        if (!preset) { const m = await measureFile(a.bg.file); lum = m.lum; imgAccent = m.accent; }
+        if (!preset) { const m = await measureFile(eff.url); lum = m.lum; imgAccent = m.accent; }
         const bgTheme = preset ? preset.theme : (lum > 0.55 ? "light" : "dark");
-        const theme = a.theme === "day" ? "light" : a.theme === "night" ? "dark" : bgTheme;
+        const theme = eff.forced ? preset.theme : a.theme === "day" ? "light" : a.theme === "night" ? "dark" : bgTheme;
         let accent;
         if (preset) {
             accent = a.accent === "off" ? (theme === "dark" ? "#F4A9B8" : "#9E2F4A")
@@ -128,18 +165,46 @@
         const [h, s, l] = rgbToHsl(...rgb);
         const accent2 = preset && accent.toLowerCase() === preset.accent.toLowerCase() ? preset.accent2 : rgbToHex(...hslToRgb((h + 0.07) % 1, s, Math.min(0.85, Math.max(0.3, l + (theme === "dark" ? 0.08 : -0.04)))));
         const textOnAccent = contrast(rgb, [42, 14, 24]) >= contrast(rgb, [255, 246, 242]) ? "#2A0E18" : "#FFF6F2";
-        const T = theme === "dark"
-            ? { "--glass": "rgba(30,8,18,0.32)", "--glass2": "rgba(26,6,15,0.62)", "--line": "rgba(255,214,200,0.16)", "--text": "#FBEFEA", "--dim": "rgba(251,239,234,0.74)", "--dim2": "rgba(251,239,234,0.5)", "--hover": "rgba(255,220,210,0.09)", "--field": "rgba(255,228,218,0.08)", "--ah-base": "#14050c", "--ah-shadow": "rgba(10,0,6,0.26)", "--bg-0": "#14050c", "--bg-1": "#1c0a13", "--glass-strong": "rgba(255,220,210,0.13)", "--border-bright": "rgba(255,214,200,0.3)", "--danger": "#ff8a9a", "--warn": "#f2c28c" }
-            : { "--glass": "rgba(255,246,240,0.42)", "--glass2": "rgba(255,248,244,0.78)", "--line": "rgba(110,30,55,0.13)", "--text": "#2A0E18", "--dim": "rgba(42,14,24,0.72)", "--dim2": "rgba(42,14,24,0.5)", "--hover": "rgba(110,30,55,0.07)", "--field": "rgba(110,30,55,0.06)", "--ah-base": "#f5e3d8", "--ah-shadow": "rgba(80,20,40,0.14)", "--bg-0": "#fff6f0", "--bg-1": "#fff1ea", "--glass-strong": "rgba(110,30,55,0.1)", "--border-bright": "rgba(110,30,55,0.28)", "--danger": "#b3263f", "--warn": "#9a5a12" };
-        const vars = Object.assign({}, T, { "--accent": accent, "--accent2": accent2, "--accent-rgb": rgb.join(", "), "--accentText": textOnAccent, "--accent-dim": `rgba(${rgb.join(",")},0.16)`, "--danger-dim": theme === "dark" ? "rgba(255,138,154,0.14)" : "rgba(179,38,63,0.1)" });
+        const T = palette(theme, h);
+        const vars = Object.assign({}, T, { "--accent": accent, "--accent2": accent2, "--accent-rgb": rgb.join(", "), "--accentText": textOnAccent, "--accent-dim": `rgba(${rgb.join(",")},0.16)`, "--danger-dim": theme === "dark" ? "rgba(255,138,154,0.14)" : "rgba(179,38,63,0.1)", "--blur": blurPx() + "px" });
         for (const k in vars) html.style.setProperty(k, vars[k]);
         html.classList.toggle("ah-day", theme === "light");
         html.style.colorScheme = theme === "light" ? "light" : "dark";
-        try { localStorage.setItem("ahVars", JSON.stringify({ vars, day: theme === "light" })); } catch (e) { /* ignore */ }
-        const what = preset ? `preset ${preset.name}` : `picture ${a.bg.file} (brightness ${lum.toFixed(2)})`;
+        // the hidden-images preset is temporary: never cache it as the user's look
+        if (!eff.forced) { try { localStorage.setItem("ahVars", JSON.stringify({ vars, day: theme === "light" })); } catch (e) { /* ignore */ } }
+        AH.accent = accent;
+        const what = preset ? `preset ${preset.name}${eff.forced ? " (images are hidden)" : ""}` : `picture ${eff.url.slice(0, 80)} (brightness ${lum.toFixed(2)})`;
         alog(`Theme ${a.theme === "auto" ? "auto-picked" : "set"}: ${theme === "light" ? "Day" : "Night"} for ${what}; accent ${accent}${a.accent === "off" ? " (default, accent-from-background is off)" : ""}${reason ? " [" + reason + "]" : ""}.`);
+        syncIcons(accent, eff.forced);
+        window.dispatchEvent(new CustomEvent("ah-accent", { detail: { accent, rgb: rgb.join(", "), theme } }));
         renderCard();
     }
+    function blurPx() { const b = Number(S.blur); return Number.isFinite(b) ? Math.max(0, Math.min(60, b)) : 24; }
+    function applyBlur(save_) {
+        html.style.setProperty("--blur", blurPx() + "px");
+        try { const v = JSON.parse(localStorage.getItem("ahVars") || "null"); if (v && v.vars) { v.vars["--blur"] = blurPx() + "px"; localStorage.setItem("ahVars", JSON.stringify(v)); } } catch (e) { /* ignore */ }
+        if (save_) { save({ blur: blurPx() }, "panel blur " + blurPx() + " px"); }
+    }
+    // the in-app logo ALWAYS wears the accent; the window / taskbar / tray icon only when the setting is on
+    function syncIcons(accent, forced) {
+        try {
+            const img = $("ah-app-icon");
+            if (img) { const u = "/api/appearance/app-icon.png?accent=" + encodeURIComponent(accent) + "&i=" + (S.app_icon || ""); if (img.getAttribute("src") !== u) img.setAttribute("src", u); }
+            if (forced || accent === lastAccent) return;
+            lastAccent = accent;
+            if (S.tint_app_icon === false || accent === tintSent) return;
+            clearTimeout(tintTimer);
+            tintTimer = setTimeout(async () => {
+                try {
+                    const r = await fetch("/api/app-icon/tint", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ accent }) });
+                    const j = await r.json();
+                    tintSent = accent;
+                    alog(`App icon tint: accent ${accent} sent; window/taskbar/tray ${j.applied ? "repainted" : "not repainted (" + (j.message || "no desktop shell") + ")"}.`);
+                } catch (e) { alog("App icon tint failed: " + (e && e.message || e), "warn"); }
+            }, 1800);
+        } catch (e) { /* ignore */ }
+    }
+    window.addEventListener("ah-app-icon-changed", () => { tintSent = ""; if (AH.accent) { const img = $("ah-app-icon"); if (img) img.setAttribute("src", "/api/appearance/app-icon.png?accent=" + encodeURIComponent(AH.accent) + "&i=" + Date.now()); } });
 
     // --------------------------------------------------------------- background
     function buildPresetLayer(p) {
@@ -166,14 +231,14 @@
     }
     function applyBackground(reason) {
         const host = $("ah-bg");
-        if (!host) return;
-        const a = part();
+        if (!host) return Promise.resolve();
+        const eff = effective();
         let layer;
-        if (a.bg.kind === "file" && a.bg.file) {
+        if (eff.url) {
             layer = document.createElement("div");
             layer.className = "ah-bglayer";
-            layer.style.backgroundImage = `url("${fileUrl(a.bg.file)}")`;
-        } else layer = buildPresetLayer(PRESETS[(a.bg.preset || 0) % PRESETS.length]);
+            layer.style.backgroundImage = `url("${eff.url}")`;
+        } else layer = buildPresetLayer(eff.preset);
         const seq = ++layerSeq;
         layer.dataset.seq = String(seq);
         host.appendChild(layer);
@@ -184,12 +249,23 @@
             layer.classList.add("on");
             setTimeout(() => old.forEach((n) => n.remove()), reduced() ? 0 : 1400);
         };
-        if (a.bg.kind === "file") { const im = new Image(); im.onload = show; im.onerror = () => { alog(`Background file ${a.bg.file} could not be loaded; keeping the old background.`, "warn"); layer.remove(); }; im.src = fileUrl(a.bg.file); }
+        if (eff.url) { const im = new Image(); im.onload = show; im.onerror = () => { alog(`Background ${eff.url.slice(0, 80)} could not be loaded; keeping the old background.`, "warn"); layer.remove(); if (part().bg.kind === "album") { albumIdx++; } }; im.src = eff.url; }
         else show();
-        try { localStorage.setItem("ahBg", JSON.stringify(a.bg)); } catch (e) { /* ignore */ }
-        alog(`Background ${a.bg.kind === "file" ? "picture " + a.bg.file : "preset " + PRESETS[(a.bg.preset || 0) % PRESETS.length].name} shown${reason ? " [" + reason + "]" : ""}.`);
+        if (!hidden) { try { localStorage.setItem("ahBg", JSON.stringify(part().bg)); } catch (e) { /* ignore */ } }
+        alog(`Background ${eff.url ? "picture " + eff.url.slice(0, 80) : "preset " + eff.preset.name} shown${reason ? " [" + reason + "]" : ""}.`);
         return applyTheme(reason);
     }
+
+    // "Hide all images" also hides the background: a drawn preset takes over while it is on
+    // (Velvet at night, Ivory silk by day); showing images again restores the exact look.
+    window.addEventListener("ah-hide-images", (e) => {
+        const on = !!(e.detail && e.detail.on);
+        if (on === hidden) return;
+        if (on) { const a = part(); hidePreset = a.theme === "day" ? 3 : a.theme === "night" ? 0 : (html.classList.contains("ah-day") ? 3 : 0); }
+        hidden = on;
+        alog(on ? `Images are hidden: the background is now the drawn preset ${PRESETS[hidePreset].name}.` : "Images are shown again: your own background is back.");
+        applyBackground(on ? "images hidden" : "images shown");
+    });
 
     // ------------------------------------------------------------------- server
     async function save(patch, label) {
@@ -230,11 +306,27 @@
     function stopSlides() { clearInterval(slideTimer); slideTimer = 0; }
     function startSlides() {
         stopSlides();
+        const bg = part().bg;
+        if (bg.kind === "album") {
+            const al = albumOf(bg.album);
+            if (!al || (al.images || []).length < 2) { alog(al ? `Album "${al.name}" has fewer than 2 pictures, so it stays on one picture.` : "The chosen album no longer exists."); return; }
+            const secs = Math.max(10, Number(al.seconds) || 60);
+            slideTimer = setInterval(() => {
+                if (reduced() || document.hidden || !AH.isOn() || hidden) return;
+                const cur = albumOf(part().bg.album); if (!cur || !cur.images.length) return;
+                albumIdx = (albumIdx + 1) % cur.images.length;
+                measured = null;
+                alog(`Album "${cur.name}" moved to picture ${albumIdx + 1} of ${cur.images.length}.`);
+                applyBackground("album");
+            }, secs * 1000);
+            alog(`Album "${al.name}" running: a new picture every ${secs} s${reduced() ? " (paused: reduced motion is on)" : ""}.`);
+            return;
+        }
         const ss = part().slideshow;
         if (!ss.on) return;
         const secs = Math.max(5, Number(ss.seconds) || 20);
         slideTimer = setInterval(() => {
-            if (reduced() || document.hidden || !AH.isOn()) return;
+            if (reduced() || document.hidden || !AH.isOn() || hidden) return;
             const p = pool(); if (p.length < 2) return;
             const cur = part().bg;
             let i = p.findIndex((x) => x.kind === cur.kind && (x.kind === "file" ? x.file === cur.file : x.preset === cur.preset));
@@ -246,6 +338,19 @@
         }, secs * 1000);
         alog(`Slideshow running: a new background every ${secs} s${reduced() ? " (paused: reduced motion is on)" : ""}.`);
     }
+    AH.albumTick = function () { const cur = albumOf(part().bg.album); if (!cur || !cur.images.length) return false; albumIdx = (albumIdx + 1) % cur.images.length; measured = null; applyBackground("album (manual step)"); return albumIdx; };
+    function fmtSecs(s_) { return s_ >= 60 ? (s_ / 60) + " min" : s_ + " s"; }
+    async function loadAlbums() {
+        try { const j = await (await fetch("/api/appearance/albums")).json(); ALBUMS = j.albums || []; albumRev++; } catch (e) { alog("Could not load the albums: " + (e && e.message || e), "warn"); }
+    }
+    AH.createAlbum = async function (name, images) {
+        const r = await fetch("/api/appearance/albums", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, images }) });
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.detail || "HTTP " + r.status);
+        await loadAlbums(); renderCard();
+        alog(`Album "${name}" created with ${j.album.count} picture(s).`);
+        return j.album;
+    };
 
     // ------------------------------------------------------------ Appearance card
     function ensureCard() {
@@ -267,24 +372,38 @@
         if (!card) return;
         const a = part();
         const on = AH.isOn();
-        const sw = PRESETS.map((p, i) => `<button type="button" class="ah-sw${a.bg.kind === "preset" && (a.bg.preset || 0) === i ? " on" : ""}" id="ah-ap-preset-${i}" data-preset="${i}" aria-label="Use the ${esc(p.name)} background" style="background:${p.base}"><span>${esc(p.name)}</span></button>`).join("");
-        const files = BGS.map((f, i) => `<div class="ah-sw-wrap"><button type="button" class="ah-sw${a.bg.kind === "file" && a.bg.file === f ? " on" : ""}" id="ah-ap-file-${i}" data-file="${esc(f)}" aria-label="Use your picture ${esc(f)}" style="background-image:url('${fileUrl(f)}')"><span>Mine ${i + 1}</span></button><button type="button" class="ah-sw-del" id="ah-ap-del-${i}" data-del="${esc(f)}" aria-label="Delete the saved picture ${esc(f)}">&#10005;</button></div>`).join("");
-        const seg = (id, cur, items) => `<div class="ah-seg" role="group">${items.map(([v, l]) => `<button type="button" id="ah-ap-${id}-${v}" data-${id}="${v}" class="${cur === v ? "on" : ""}" aria-pressed="${cur === v}">${l}</button>`).join("")}</div>`;
+        const sw = PRESETS.map((p, i) => `<button type="button" class="ah-sw${a.bg.kind === "preset" && (a.bg.preset || 0) === i ? " on" : ""}" id="ah-ap-preset-${i}" data-preset="${i}" aria-label="Use the ${esc(p.name)} background" data-tip="Use the ${esc(p.name)} background" style="background:${p.base}"><span>${esc(p.name)}</span></button>`).join("");
+        const files = BGS.map((f, i) => `<div class="ah-sw-wrap"><button type="button" class="ah-sw${a.bg.kind === "file" && a.bg.file === f ? " on" : ""}" id="ah-ap-file-${i}" data-file="${esc(f)}" aria-label="Use your picture ${esc(f)}" data-tip="Use this saved picture as the background" style="background-image:url('${fileUrl(f)}')"><span>Mine ${i + 1}</span></button><button type="button" class="ah-sw-del" id="ah-ap-del-${i}" data-del="${esc(f)}" aria-label="Delete the saved picture ${esc(f)}" data-tip="Delete this saved picture">&#10005;</button></div>`).join("");
+        const seg = (id, cur, items) => `<div class="ah-seg" role="group">${items.map(([v, l]) => `<button type="button" id="ah-ap-${id}-${v}" data-${id}="${v}" class="${cur === v ? "on" : ""}" aria-pressed="${cur === v}" data-tip="${id === "theme" ? "Theme: " + l : l}">${l}</button>`).join("")}</div>`;
         const secs = [10, 20, 30, 60, 120, 300];
         const curSecs = Number(a.slideshow.seconds) || 20;
         if (!secs.includes(curSecs)) secs.push(curSecs);
+        const albumSw = ALBUMS.map((al, i) => {
+            const im = (al.images || [])[0];
+            const thumb = im ? (im.kind === "gallery" ? `/api/outputs/thumb?date=${encodeURIComponent(im.date)}&name=${encodeURIComponent(im.name)}` : `/api/appearance/albums/${encodeURIComponent(al.id)}/image/0`) : "";
+            return `<div class="ah-sw-wrap"><button type="button" class="ah-sw${a.bg.kind === "album" && a.bg.album === al.id ? " on" : ""}" id="ah-ap-album-${i}" data-album="${esc(al.id)}" aria-label="Use the album ${esc(al.name)}" data-tip="${esc(al.name)} · ${al.count || (al.images || []).length} pictures" style="${thumb ? `background-image:url('${thumb}')` : ""}"><span>${esc(al.name)}</span></button></div>`;
+        }).join("");
+        const curAlbum = a.bg.kind === "album" ? albumOf(a.bg.album) : null;
+        const albumSecs = [10, 20, 30, 60, 120, 300, 600, 1800];
+        if (curAlbum && !albumSecs.includes(curAlbum.seconds)) albumSecs.push(curAlbum.seconds);
+        const albumRow = curAlbum ? `<div class="ah-ap-row" id="ah-ap-album-row"><span class="ah-ap-label">Album</span><span class="ah-ap-note" style="margin:0"><b>${esc(curAlbum.name)}</b> changes every</span><select class="input ah-sel" id="ah-ap-album-secs" aria-label="Album interval" data-tip="How often this album switches picture" style="width:auto">${albumSecs.sort((x, y) => x - y).map((v) => `<option value="${v}" ${v === curAlbum.seconds ? "selected" : ""}>${fmtSecs(v)}</option>`).join("")}</select><button type="button" class="btn btn-small" id="ah-ap-album-del" data-tip="Delete this album (your gallery pictures are not touched)">Delete album</button></div>` : "";
         card.innerHTML =
             `<div class="card-title-row"><h2 class="card-title"><span class="title-accent"></span>Appearance</h2></div>` +
-            `<label class="toggle-row" for="ah-ap-classic"><input type="checkbox" id="ah-ap-classic" ${on ? "" : "checked"}><span class="toggle-label">Classic look (the old screens, exactly as before)</span></label>` +
+            `<label class="toggle-row" for="ah-ap-classic" data-tip="Switch back to the old screens, exactly as before"><input type="checkbox" id="ah-ap-classic" ${on ? "" : "checked"}><span class="toggle-label">Classic look (the old screens, exactly as before)</span></label>` +
             `<div class="ah-full">` +
             `<div class="ah-ap-row"><span class="ah-ap-label">Background</span><div class="ah-swatches" id="ah-ap-swatches">${sw}${files}</div></div>` +
-            `<div class="ah-ap-row"><span class="ah-ap-label"></span><button type="button" class="btn btn-small" id="ah-ap-choose">Choose an image file\u2026</button><button type="button" class="btn btn-small" id="ah-ap-gallery">Use a gallery image</button><input type="file" id="ah-ap-file" accept="image/png,image/jpeg,image/webp,image/gif" hidden></div>` +
-            `<div class="ah-ap-row"><span class="ah-ap-label">Slideshow</span><label class="toggle-row" for="ah-ap-slide" style="margin:0"><input type="checkbox" id="ah-ap-slide" ${a.slideshow.on ? "checked" : ""}><span class="toggle-label">Change the background automatically</span></label>` +
-            `<select class="input ah-sel" id="ah-ap-secs" aria-label="Slideshow interval" style="width:auto">${secs.sort((x, y) => x - y).map((s) => `<option value="${s}" ${s === curSecs ? "selected" : ""}>every ${s >= 60 ? s / 60 + " min" : s + " s"}</option>`).join("")}</select></div>` +
+            `<div class="ah-ap-row"><span class="ah-ap-label"></span><button type="button" class="btn btn-small" id="ah-ap-choose" data-tip="Pick a picture file from this computer as the background">Choose an image file\u2026</button><button type="button" class="btn btn-small" id="ah-ap-gallery" data-tip="Open the gallery to pick a picture">Use a gallery image</button><input type="file" id="ah-ap-file" accept="image/png,image/jpeg,image/webp,image/gif" hidden></div>` +
+            `<div class="ah-ap-row"><span class="ah-ap-label">Albums</span><div class="ah-swatches" id="ah-ap-albums">${albumSw}<button type="button" class="ah-sw ah-sw-new" id="ah-ap-album-new" data-tip="Make a background album from gallery pictures or files"><span>+ New album</span></button></div></div>` +
+            albumRow +
+            `<div class="ah-ap-row"><span class="ah-ap-label">Slideshow</span><label class="toggle-row" for="ah-ap-slide" style="margin:0" data-tip="Rotate through your saved pictures automatically"><input type="checkbox" id="ah-ap-slide" ${a.slideshow.on ? "checked" : ""}><span class="toggle-label">Change the background automatically</span></label>` +
+            `<select class="input ah-sel" id="ah-ap-secs" aria-label="Slideshow interval" data-tip="How often the slideshow changes" style="width:auto">${secs.sort((x, y) => x - y).map((s) => `<option value="${s}" ${s === curSecs ? "selected" : ""}>every ${s >= 60 ? s / 60 + " min" : s + " s"}</option>`).join("")}</select></div>` +
             `<div class="ah-ap-note">The slideshow cycles your saved pictures (or the four drawn backgrounds if you have none). It pauses when your system asks for reduced motion.</div>` +
             `<div class="ah-ap-row"><span class="ah-ap-label">Theme</span>${seg("theme", a.theme, [["auto", "Auto"], ["day", "Day"], ["night", "Night"]])}<span class="ah-ap-note" style="margin:0">Auto follows the brightness of the background.</span></div>` +
-            `<div class="ah-ap-row"><span class="ah-ap-label">Accent</span><label class="toggle-row" for="ah-ap-accent" style="margin:0"><input type="checkbox" id="ah-ap-accent" ${a.accent === "off" ? "" : "checked"}><span class="toggle-label">Accent colour from the background</span></label><span class="ah-accent-chip" title="Current accent colour"></span></div>` +
-            `<div class="ah-ap-row"><span class="ah-ap-label">Antigravity pane</span><label class="toggle-row" for="ah-ap-sync" style="margin:0"><input type="checkbox" id="ah-ap-sync" ${S.sync ? "checked" : ""}><span class="toggle-label">Use the same background in the Antigravity pane</span></label></div>` +
+            `<div class="ah-ap-row"><span class="ah-ap-label">Accent</span><label class="toggle-row" for="ah-ap-accent" style="margin:0" data-tip="Buttons, lines and glass tint follow the background's main colour"><input type="checkbox" id="ah-ap-accent" ${a.accent === "off" ? "" : "checked"}><span class="toggle-label">Accent colour from the background</span></label><span class="ah-accent-chip" data-tip="The accent colour in use right now"></span></div>` +
+            `<div class="ah-ap-row"><span class="ah-ap-label">Panel blur</span><input type="range" id="ah-ap-blur" min="0" max="60" step="1" value="${blurPx()}" aria-label="Panel blur" data-tip="How frosted every panel, menu and popup is (0 = clear glass)" style="width:220px"><span class="ah-ap-note" id="ah-ap-blur-val" style="margin:0">${blurPx() === 0 ? "none" : blurPx() + " px"}</span></div>` +
+            `<div class="ah-ap-row"><span class="ah-ap-label">App icon</span><label class="toggle-row" for="ah-ap-tint" style="margin:0" data-tip="The window, taskbar and tray icon change colour with the accent"><input type="checkbox" id="ah-ap-tint" ${S.tint_app_icon === false ? "" : "checked"}><span class="toggle-label">Tint the app icon to my accent</span></label></div>` +
+            `<div class="ah-ap-note">Applies to the window, taskbar, Alt-Tab and tray icons. The .exe file's own icon in Explorer changes only when the app is rebuilt.</div>` +
+            `<div class="ah-ap-row"><span class="ah-ap-label">Antigravity pane</span><label class="toggle-row" for="ah-ap-sync" style="margin:0" data-tip="The Antigravity pane wears the same background"><input type="checkbox" id="ah-ap-sync" ${S.sync ? "checked" : ""}><span class="toggle-label">Use the same background in the Antigravity pane</span></label></div>` +
             `</div>`;
         const ab = card.querySelector(".ah-accent-chip"); if (ab) ab.removeAttribute("title");
         card.querySelectorAll(".ah-full").forEach((n) => { n.style.display = on ? "" : "none"; });
@@ -292,8 +411,11 @@
     function onCardClick(e) {
         const t = e.target.closest("button");
         if (!t) return;
-        if (t.dataset.preset != null) { S.app.bg = { kind: "preset", preset: Number(t.dataset.preset), file: S.app.bg.file || "" }; measured = null; save(null, "background preset " + PRESETS[Number(t.dataset.preset)].name); applyBackground("chosen in Appearance"); }
-        else if (t.dataset.file) useFile(t.dataset.file, "chosen in Appearance");
+        if (t.id === "ah-ap-album-new") { openAlbumBuilder(); return; }
+        if (t.dataset.album) { S.app.bg = { kind: "album", preset: S.app.bg.preset || 0, file: "", album: t.dataset.album }; albumIdx = 0; measured = null; save(null, "background album " + t.dataset.album); applyBackground("chosen in Appearance").then(startSlides); return; }
+        if (t.id === "ah-ap-album-del") { const al = albumOf(S.app.bg.album); if (!al) return; if (t.dataset.sure !== al.id) { t.dataset.sure = al.id; t.textContent = "Click again to delete"; setTimeout(() => { t.dataset.sure = ""; if (t.isConnected) t.textContent = "Delete album"; }, 4000); return; } fetch("/api/appearance/albums/" + encodeURIComponent(al.id), { method: "DELETE" }).then((r) => r.json()).then(async () => { await loadAlbums(); S.app.bg = { kind: "preset", preset: 0, file: "" }; await save(null, "back to preset Velvet (album deleted)"); await applyBackground("album deleted"); startSlides(); AH.toast("Album deleted"); }).catch((err) => alog("Album delete failed: " + (err && err.message || err), "error")); return; }
+        if (t.dataset.preset != null) { S.app.bg = { kind: "preset", preset: Number(t.dataset.preset), file: S.app.bg.file || "" }; measured = null; save(null, "background preset " + PRESETS[Number(t.dataset.preset)].name); applyBackground("chosen in Appearance").then(startSlides); }
+        else if (t.dataset.file) useFile(t.dataset.file, "chosen in Appearance").then(startSlides);
         else if (t.dataset.del) {
             const f = t.dataset.del;
             fetch("/api/appearance/background/" + encodeURIComponent(f), { method: "DELETE" }).then((r) => r.json()).then(async (j) => {
@@ -312,12 +434,16 @@
             const f = t.files && t.files[0]; t.value = "";
             if (f) AH.setBackgroundFromBlob(f, f.name);
         }
+        else if (t.id === "ah-ap-blur") { S.blur = Number(t.value); const v = $("ah-ap-blur-val"); if (v) v.textContent = S.blur === 0 ? "none" : S.blur + " px"; applyBlur(true); }
+        else if (t.id === "ah-ap-tint") { S.tint_app_icon = t.checked; save({ tint_app_icon: t.checked }, "tint the app icon: " + (t.checked ? "on" : "off")); fetch("/api/app-icon/tint", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: t.checked, accent: AH.accent || undefined }) }).then((r) => r.json()).then((j) => { tintSent = AH.accent || ""; alog(`App icon tint switched ${t.checked ? "on" : "off"}: window/taskbar/tray ${j.applied ? "repainted" : "not repainted"}.`); AH.toast(t.checked ? "App icon now follows your accent" : "App icon back to its normal colours"); }).catch((err) => alog("Tint switch failed: " + (err && err.message || err), "warn")); }
+        else if (t.id === "ah-ap-album-secs") { const al = albumOf(S.app.bg.album); if (al) { al.seconds = Number(t.value); fetch("/api/appearance/albums/" + encodeURIComponent(al.id), { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ seconds: al.seconds }) }).then(() => alog(`Album "${al.name}" now changes every ${al.seconds} s.`)); startSlides(); } }
         else if (t.id === "ah-ap-slide") { S.app.slideshow.on = t.checked; save(null, "slideshow " + (t.checked ? "on" : "off")); startSlides(); }
         else if (t.id === "ah-ap-secs") { S.app.slideshow.seconds = Number(t.value); save(null, "slideshow every " + t.value + " s"); startSlides(); }
         else if (t.id === "ah-ap-accent") { S.app.accent = t.checked ? "auto" : "off"; save(null, "accent from background " + (t.checked ? "on" : "off")); applyTheme("accent switch"); }
         else if (t.id === "ah-ap-sync") { S.sync = t.checked; save(null, "same background in the Antigravity pane: " + (t.checked ? "yes" : "no")); }
     }
     window.addEventListener("ah-look", renderCard);
+    document.addEventListener("input", (e) => { const t = e.target; if (t && t.id === "ah-ap-blur") { S.blur = Number(t.value); html.style.setProperty("--blur", blurPx() + "px"); const v = $("ah-ap-blur-val"); if (v) v.textContent = S.blur === 0 ? "none" : S.blur + " px"; } });
 
     // ---------------------------------------------------- viewer "Set as background"
     function addViewerButton() {
@@ -348,24 +474,138 @@
     AH.addSource(() => {
         const out = [];
         PRESETS.forEach((p, i) => out.push({ group: "Background", label: "Background: " + p.name, hint: "preset", kw: "wallpaper background preset theme", run: () => { S.app.bg = { kind: "preset", preset: i, file: S.app.bg.file || "" }; measured = null; save(null, "background preset " + p.name); applyBackground("command bar"); } }));
+        ALBUMS.forEach((al) => out.push({ group: "Background", label: "Background: album " + al.name, hint: "album", kw: "wallpaper background album slideshow " + al.name, run: () => { S.app.bg = { kind: "album", preset: S.app.bg.preset || 0, file: "", album: al.id }; albumIdx = 0; measured = null; save(null, "background album " + al.name); applyBackground("command bar").then(startSlides); } }));
         BGS.forEach((f, i) => out.push({ group: "Background", label: `Background: my picture ${i + 1}`, hint: "picture", kw: "wallpaper background picture " + f, run: () => useFile(f, "command bar") }));
         [["auto", "Auto (from the background)"], ["day", "Day"], ["night", "Night"]].forEach(([v, l]) => out.push({ group: "Look and layout", label: "Theme: " + l, hint: "theme", kw: "theme light dark day night auto", run: () => { S.app.theme = v; save(null, "theme " + v); applyTheme("command bar"); renderCard(); } }));
         out.push({ group: "Look and layout", label: part().slideshow.on ? "Turn the background slideshow off" : "Turn the background slideshow on", hint: "slideshow", kw: "slideshow background cycle", run: () => { S.app.slideshow.on = !S.app.slideshow.on; save(null, "slideshow " + (S.app.slideshow.on ? "on" : "off")); startSlides(); renderCard(); } });
         return out;
     });
 
+
+    // ----------------------------------------------------------- album builder
+    // A window over the page: name it, pick pictures from the gallery (the same thumbnails the
+    // gallery uses) and/or choose files from the computer, then Create.
+    function openAlbumBuilder() {
+        if ($("ah-album-builder")) return;
+        const picked = [];            // gallery pictures [{date,name}]
+        const files = [];             // File objects to upload
+        const root = document.createElement("div");
+        root.id = "ah-album-builder"; root.className = "ah-ab-back";
+        root.innerHTML = '<div class="ah-ab glass" role="dialog" aria-label="New background album">' +
+            '<div class="ah-ab-head"><h3 class="ah-serif">New background album</h3><button type="button" class="ah-ab-x" id="ah-ab-close" aria-label="Close" data-tip="Close without saving">\u00d7</button></div>' +
+            '<div class="ah-ab-row"><input class="input" id="ah-ab-name" maxlength="60" placeholder="Album name (for example: Candlelit)" aria-label="Album name"><label class="btn btn-small" for="ah-ab-upload" id="ah-ab-upload-lab" data-tip="Add pictures from this computer">Add files\u2026</label><input type="file" id="ah-ab-upload" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden></div>' +
+            '<div class="ah-ab-note" id="ah-ab-count">Pick pictures from your gallery below.</div>' +
+            '<div class="ah-ab-grid" id="ah-ab-grid" role="listbox" aria-label="Gallery pictures"><div class="ah-ab-load">Loading your gallery\u2026</div></div>' +
+            '<div class="ah-ab-foot"><button type="button" class="btn" id="ah-ab-cancel">Cancel</button><button type="button" class="btn btn-primary" id="ah-ab-create" disabled>Create album</button></div></div>';
+        document.body.appendChild(root);
+        const close = () => root.remove();
+        const count = () => {
+            const n = picked.length + files.length;
+            $("ah-ab-count").textContent = n ? `${n} picture${n === 1 ? "" : "s"} chosen (${picked.length} from the gallery, ${files.length} from files).` : "Pick pictures from your gallery below.";
+            $("ah-ab-create").disabled = !n || !$("ah-ab-name").value.trim();
+        };
+        root.addEventListener("click", (e) => { if (e.target === root) close(); });
+        $("ah-ab-close").addEventListener("click", close); $("ah-ab-cancel").addEventListener("click", close);
+        $("ah-ab-name").addEventListener("input", count);
+        $("ah-ab-name").addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+        $("ah-ab-upload").addEventListener("change", (e) => { Array.from(e.target.files || []).forEach((f) => files.push(f)); e.target.value = ""; count(); });
+        $("ah-ab-create").addEventListener("click", async () => {
+            const btn = $("ah-ab-create"); btn.disabled = true; btn.textContent = "Creating\u2026";
+            try {
+                const name = $("ah-ab-name").value.trim();
+                const album = await AH.createAlbum(name, picked);
+                for (const f of files) {
+                    const r = await fetch(`/api/appearance/albums/${encodeURIComponent(album.id)}/upload?name=${encodeURIComponent(f.name)}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: f });
+                    if (!r.ok) alog(`Could not add ${f.name} to the album (HTTP ${r.status}).`, "warn");
+                }
+                await loadAlbums();
+                S.app.bg = { kind: "album", preset: S.app.bg.preset || 0, file: "", album: album.id }; albumIdx = 0; measured = null;
+                await save(null, "background album " + name);
+                close();
+                await applyBackground("album created"); startSlides();
+                AH.toast(`Album "${name}" created and in use`);
+            } catch (err) { alog("Album create failed: " + (err && err.message || err), "error"); AH.toast("Could not create the album: " + (err && err.message || err), "error"); btn.disabled = false; btn.textContent = "Create album"; }
+        });
+        fetch("/api/outputs?caller=album-picker").then((r) => r.json()).then((items) => {
+            const grid = $("ah-ab-grid"); if (!grid) return;
+            const imgs = (items || []).filter((i) => /\.(png|jpe?g|webp|gif)$/i.test(i.name)).slice(0, 400);
+            grid.textContent = "";
+            if (!imgs.length) { grid.innerHTML = '<div class="ah-ab-load">No gallery pictures yet. Use "Add files" instead.</div>'; return; }
+            imgs.forEach((it) => {
+                const b = document.createElement("button");
+                b.type = "button"; b.className = "ah-ab-tile"; b.setAttribute("role", "option"); b.setAttribute("aria-selected", "false"); b.setAttribute("aria-label", it.name);
+                const im = document.createElement("img"); im.loading = "lazy"; im.alt = ""; im.src = it.thumb; b.appendChild(im);
+                b.addEventListener("click", () => {
+                    const k = picked.findIndex((p) => p.date === it.date && p.name === it.name);
+                    if (k >= 0) picked.splice(k, 1); else picked.push({ date: it.date, name: it.name });
+                    b.classList.toggle("on", k < 0); b.setAttribute("aria-selected", String(k < 0)); count();
+                });
+                grid.appendChild(b);
+            });
+            alog(`Album builder: showing ${imgs.length} gallery picture(s) to choose from.`);
+        }).catch((err) => { const g = $("ah-ab-grid"); if (g) g.innerHTML = '<div class="ah-ab-load">Could not load the gallery.</div>'; alog("Album builder could not load the gallery: " + (err && err.message || err), "warn"); });
+        setTimeout(() => { const n = $("ah-ab-name"); if (n) n.focus(); }, 50);
+    }
+    AH.openAlbumBuilder = openAlbumBuilder;
+
+    // ------------------------------------------- Settings -> Generation card
+    // The three controls that used to live in the chat's three-line menu are MOVED here (same
+    // elements, same ids, so the app's own listeners keep working).
+    const GEN_IDS = ["assistant-autofix-label", "assistant-fastboot-label", "assistant-fastboot-timeout-label"];
+    const genHome = {};
+    function ensureGeneration() {
+        if (!AH.isOn()) { restoreGeneration(); return; }
+        const apCard = $("ah-appearance-card");
+        if (!apCard || !apCard.parentElement) return;
+        let card = $("ah-generation-card");
+        if (!card) {
+            card = document.createElement("div");
+            card.className = "glass card"; card.id = "ah-generation-card";
+            card.innerHTML = '<div class="card-title-row"><h2 class="card-title"><span class="title-accent"></span>Generation</h2></div><div class="ah-ap-note" style="margin:0 0 6px">What the app does around a generation. These used to be in the chat\u2019s menu.</div><div id="ah-generation-rows"></div>';
+        }
+        if (card.parentElement !== apCard.parentElement || card.previousElementSibling !== apCard) apCard.insertAdjacentElement("afterend", card);
+        const rows = card.querySelector("#ah-generation-rows");
+        GEN_IDS.forEach((id) => {
+            const el = $(id);
+            if (!el || el.parentElement === rows) return;
+            if (!genHome[id]) genHome[id] = { parent: el.parentElement, next: el.nextSibling };
+            el.classList.add("ah-gen-row"); el.classList.remove("assistant-menu-item");
+            el.setAttribute("data-tip", id === "assistant-autofix-label" ? "Let the agent retry a failed generation with a fix by itself" : id === "assistant-fastboot-label" ? "Keep a network volume so later pods boot faster" : "Minutes of no activity before the boot-cache volume is deleted (never touches the pod)");
+            el.removeAttribute("title");
+            rows.appendChild(el);
+            alog(`Moved "${id}" into Settings > Generation.`);
+        });
+    }
+    function restoreGeneration() {
+        GEN_IDS.forEach((id) => {
+            const el = $(id), h = genHome[id];
+            if (!el || !h || !h.parent || el.parentElement === h.parent) return;
+            el.classList.remove("ah-gen-row"); el.classList.add("assistant-menu-item");
+            h.parent.insertBefore(el, h.next && h.next.parentElement === h.parent ? h.next : null);
+        });
+    }
+    window.addEventListener("ah-look", () => setTimeout(ensureGeneration, 0));
+    let genTimer = 0;
+    function watchGeneration() {
+        const views = $("views"); if (!views) return;
+        new MutationObserver(() => { clearTimeout(genTimer); genTimer = setTimeout(ensureGeneration, 120); }).observe(views, { childList: true, subtree: true });
+        ensureGeneration();
+    }
+
     // --------------------------------------------------------------------- init
     async function init() {
         try { const c = JSON.parse(localStorage.getItem("ahBg") || "null"); if (c) S.app.bg = Object.assign(S.app.bg, c); } catch (e) { /* ignore */ }
-        ensureCard(); addViewerButton();
+        ensureCard(); addViewerButton(); watchGeneration();
         applyBackground("start-up (cached choice)");
         try {
             const r = await fetch("/api/appearance");
             const j = await r.json();
             const s = j.settings || {};
             BGS = j.backgrounds || [];
-            S = { app: mergeDefaults(s.app), pane: mergeDefaults(s.pane), sync: s.sync !== false, app_icon: s.app_icon || "silk" };
-            alog(`Loaded the saved look: ${S.app.bg.kind === "file" ? "picture " + S.app.bg.file : "preset " + PRESETS[S.app.bg.preset % PRESETS.length].name}, theme ${S.app.theme}, ${BGS.length} saved picture(s), same background in the Antigravity pane: ${S.sync}.`);
+            S = { app: mergeDefaults(s.app), pane: mergeDefaults(s.pane), sync: s.sync !== false, app_icon: s.app_icon || "silk", blur: s.blur == null ? 24 : s.blur, tint_app_icon: s.tint_app_icon !== false };
+            applyBlur(false);
+            await loadAlbums();
+            alog(`Loaded the saved look: ${S.app.bg.kind === "file" ? "picture " + S.app.bg.file : S.app.bg.kind === "album" ? "album " + S.app.bg.album : "preset " + PRESETS[S.app.bg.preset % PRESETS.length].name}, panel blur ${blurPx()} px, ${ALBUMS.length} album(s), theme ${S.app.theme}, ${BGS.length} saved picture(s), same background in the Antigravity pane: ${S.sync}.`);
             if (s.look === "classic" && AH.isOn() && !localStorage.getItem("ahLook")) AH.setLook(false, "the saved choice");
             await applyBackground("loaded from the server");
             startSlides();

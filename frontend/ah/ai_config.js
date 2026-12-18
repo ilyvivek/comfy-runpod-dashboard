@@ -58,6 +58,11 @@
         activeRole: "thinking",
         testing: false,
         saving: false,
+        editingId: "",       // id of the configuration being edited ("" = a new one)
+        same: false,         // one editor drives both Thinking and Looking
+        session: null,       // the user's real average session {sessions,input,cached,output}
+        priced: {},          // model id -> cheapest-provider prices (filled lazily)
+        pricing: new Set(),  // ids requested already
         draft: {
             name: "My configuration",
             thinking: { engine: "claude_cli", model: "sonnet", effort: "medium", temperature: null, max_tokens: 0, cheapest_provider: true, _efforts: ["low", "medium", "high"], _effort_in_id: false },
@@ -116,17 +121,33 @@
             if (x == null) return "—";
             const n = Number(x);
             if (n === 0) return "$0";
+            if (n < 0.1) return `$${n.toFixed(3)}`;
             return n < 1 ? `$${n.toFixed(2)}` : `$${n.toFixed(n % 1 === 0 ? 0 : 2)}`;
         };
         return `${f(pIn)} / ${f(pOut)}`;
     }
 
+    function fmtUsd(x) {
+        if (x == null) return "\u2014";
+        const n = Number(x);
+        if (n === 0) return "$0";
+        return n < 0.01 ? `$${n.toFixed(4)}` : n < 1 ? `$${n.toFixed(3)}` : `$${n.toFixed(2)}`;
+    }
+
+    // price numbers for one catalog row: the cheapest provider when known, else the list price
+    function rowPrices(m) {
+        if (m.subscription) return { in: 0, out: 0, cr: null, cw: null, session: 0, via: "your plan", sub: true };
+        const c = state.priced[m.id];
+        if (c) return { in: c.price_in, out: c.price_out, cr: c.price_cache_read, cw: c.price_cache_write, session: c.per_session, via: c.provider, sub: false };
+        return { in: m.price_in, out: m.price_out, cr: m.price_cache_read, cw: m.price_cache_write, session: m.per_session, via: "", sub: false };
+    }
+
     function engineDotColor(engine) {
         const st = state.engines[engine];
         if (engine !== "openrouter" && st && (!st.installed || !st.signed_in)) return "var(--ai-dim)";
-        if (engine === "openrouter") return "#5ee0a0";
-        if (engine === "claude_cli") return "#F2C28C";
-        if (engine === "antigravity_cli") return "#9B8CFF";
+        if (engine === "openrouter") return "var(--ah-ok, #5ee0a0)";
+        if (engine === "claude_cli") return "var(--warn, #F2C28C)";
+        if (engine === "antigravity_cli") return "var(--accent2, #9B8CFF)";
         return "var(--ai-accent)";
     }
 
@@ -231,7 +252,7 @@
                 `<span class="ai-cfg-dot" style="background:${engineDotColor(eng)}"></span>` +
                 `<span class="ai-cfg-item-name">${esc(c.name)}</span>` +
                 `<span class="ai-cfg-item-eng">${esc(shortEngineLabel(c))}</span>` +
-                (canDelete ? `<span class="ai-cfg-item-del" title="Remove configuration" data-del-id="${esc(c.id)}">✕</span>` : "") +
+                (canDelete ? `<span class="ai-cfg-item-del" title="Remove configuration" data-tip="Remove this configuration" data-del-id="${esc(c.id)}">✕</span>` : "") +
                 `</span>` +
                 `<span class="ai-cfg-item-desc">${esc(configDescription(c))}</span>`;
             row.addEventListener("click", async (e) => {
@@ -485,6 +506,57 @@
         return parts.join(" · ");
     }
 
+    function priceCellsHtml(m) {
+        const p = rowPrices(m);
+        const inOut = p.sub ? "$0 \u00b7 plan" : fmtPrice(p.in, p.out);
+        const cache = p.sub ? "\u2014" : (p.cr == null && p.cw == null ? "\u2014" : `${p.cr == null ? "\u2014" : fmtUsd(p.cr)} / ${p.cw == null ? "\u2014" : fmtUsd(p.cw)}`);
+        const sess = p.sub ? "$0 \u00b7 uses your plan" : (p.session == null ? "\u2014" : `\u2248 ${fmtUsd(p.session)}`);
+        const via = p.via && !p.sub ? `<small>${esc(p.via)}</small>` : (!p.sub && !state.priced[m.id] && m.engine === "openrouter" ? `<small>list price</small>` : "");
+        return `<span class="ai-model-price">${esc(inOut)}${via}</span>` +
+            `<span class="ai-model-cache">${esc(cache)}</span>` +
+            `<span class="ai-model-sess">${esc(sess)}</span>`;
+    }
+
+    // Fetch the cheapest-provider prices for the rows on screen (batched, cached on the server).
+    let priceTimer = 0;
+    function schedulePricing() {
+        clearTimeout(priceTimer);
+        priceTimer = setTimeout(async () => {
+            try {
+                const box = els.modelRows; if (!box || !state.browserOpen) return;
+                const top = box.getBoundingClientRect();
+                const ids = [];
+                box.querySelectorAll(".ai-model-row").forEach((row) => {
+                    const r = row.getBoundingClientRect();
+                    if (r.bottom < top.top - 160 || r.top > top.bottom + 160) return;
+                    const m = state.catalog.find((x) => x.key === row.dataset.modelKey);
+                    if (m && m.engine === "openrouter" && !state.pricing.has(m.id)) ids.push(m.id);
+                });
+                const batch = ids.slice(0, 40);
+                if (!batch.length) return;
+                batch.forEach((i) => state.pricing.add(i));
+                const res = await apiJson("/api/ai/model-prices", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: batch }) });
+                if (res.session) state.session = res.session;
+                Object.assign(state.priced, res.prices || {});
+                box.querySelectorAll(".ai-model-row").forEach((row) => {
+                    const m = state.catalog.find((x) => x.key === row.dataset.modelKey);
+                    if (!m || !state.priced[m.id]) return;
+                    ["ai-model-price", "ai-model-cache", "ai-model-sess"].forEach((c) => { const e = row.querySelector("." + c); if (e) e.parentNode.removeChild(e); });
+                    row.insertAdjacentHTML("beforeend", priceCellsHtml(m));
+                });
+                renderSessionNote();
+                schedulePricing();
+            } catch (err) { console.warn("[AIConfig] Could not load provider prices:", err); }
+        }, 250);
+    }
+    function renderSessionNote() {
+        const el = document.getElementById("ai-session-note"); if (!el) return;
+        const a = state.session;
+        el.textContent = a && a.sessions
+            ? `\u2248 per session uses your real average: ${fmtK(a.input)} tokens in (${fmtK(a.cached)} cached), ${fmtK(a.output)} out, over ${a.sessions} chat${a.sessions === 1 ? "" : "s"}. Prices are from each model's cheapest provider.`
+            : "\u2248 per session appears after you have had a few chats (it uses your real average token use).";
+    }
+
     function renderEngFilters() {
         els.engFilters.innerHTML = "";
         for (const f of ENGINE_FILTERS) {
@@ -552,12 +624,13 @@
                 `<span class="ai-model-sub">${esc(modelSubline(m))}</span>` +
                 `</span>` +
                 `<span class="ai-model-ctx">${m.context ? esc(fmtK(m.context)) : "—"}</span>` +
-                `<span class="ai-model-price">${esc(fmtPrice(m.price_in, m.price_out))}</span>` +
-                `<span class="ai-model-speed">${esc(inferSpeedLabel(m))}</span>`;
+                priceCellsHtml(m);
+            btn.title = `${m.name} \u2014 ${modelSubline(m)}`;
             btn.addEventListener("click", () => pickModelForActiveRole(m));
             frag.appendChild(btn);
         }
         els.modelRows.appendChild(frag);
+        schedulePricing();
     }
 
     function pickModelForActiveRole(m) {
@@ -584,9 +657,101 @@
         renderModelsTable();
     }
 
+    function syncSame() {
+        if (state.same) {
+            state.activeRole = "thinking";
+            state.draft.looking = { ...state.draft.thinking };
+        }
+    }
+
+    function rolesEqual(a, b) {
+        a = a || {}; b = b || {};
+        return (a.engine || "") === (b.engine || "") && (a.model || "") === (b.model || "") && (a.effort || "") === (b.effort || "") &&
+            (a.temperature ?? null) === (b.temperature ?? null) && Number(a.max_tokens || 0) === Number(b.max_tokens || 0);
+    }
+
+    function enrichRole(r) {
+        const base = catalogModelBaseId(r.model, r.engine);
+        const found = state.catalog.find((m) => m.engine === r.engine && m.id === base);
+        if (found) { r._efforts = found.efforts || []; r._effort_in_id = !!found.effort_in_id; r._base_id = found.id; }
+        return r;
+    }
+
+    function loadDraftFrom(c, asCopy) {
+        state.draft = {
+            name: asCopy ? `${c.name} copy` : c.name,
+            thinking: enrichRole({ ...c.thinking }),
+            looking: enrichRole({ ...(c.looking || c.thinking) }),
+            fallback: { ...(c.fallback || { mode: "stop", config_id: "" }) },
+        };
+        state.editingId = asCopy ? "" : c.id;
+        state.same = rolesEqual(c.thinking, c.looking);
+        state.activeRole = "thinking";
+        els.testResult.hidden = true;
+        renderBrowser();
+    }
+
+    function renderExisting() {
+        if (!els.existingList) return;
+        const canDelete = state.configs.length > 1;
+        els.existingList.innerHTML = "";
+        for (const c of state.configs) {
+            const isEdit = c.id === state.editingId;
+            const row = document.createElement("div");
+            row.className = "ai-ex-row" + (isEdit ? " editing" : "");
+            const t = c.thinking || {};
+            row.innerHTML =
+                `<span class="ai-ex-main"><span class="ai-ex-name">${esc(c.name)}${c.id === state.activeId ? ' <em>in use</em>' : ""}</span>` +
+                `<span class="ai-ex-sub">${esc(shortEngineLabel(c))} · ${esc(t.model || "default")}</span></span>` +
+                `<span class="ai-ex-btns"><button type="button" class="ai-btn ai-btn-ghost ai-btn-mini" data-act="edit" data-tip="Load this configuration into the editor below">Edit</button>` +
+                `<button type="button" class="ai-btn ai-btn-ghost ai-btn-mini" data-act="dup" data-tip="Make a copy to change">Duplicate</button>` +
+                `<button type="button" class="ai-btn ai-btn-ghost ai-btn-mini ai-ex-del" data-act="del" ${canDelete ? "" : "disabled"} data-tip="${canDelete ? "Delete this configuration" : "Keep at least one configuration"}">Delete</button></span>`;
+            row.querySelector('[data-act="edit"]').addEventListener("click", () => loadDraftFrom(c, false));
+            row.querySelector('[data-act="dup"]').addEventListener("click", () => duplicateConfig(c));
+            const del = row.querySelector('[data-act="del"]');
+            del.addEventListener("click", async () => {
+                if (del.dataset.sure !== "1") { del.dataset.sure = "1"; del.textContent = "Sure?"; setTimeout(() => { if (del.isConnected) { del.dataset.sure = ""; del.textContent = "Delete"; } }, 3500); return; }
+                await deleteConfig(c.id);
+                if (state.editingId === c.id) newConfigDraft();
+            });
+            els.existingList.appendChild(row);
+        }
+    }
+
+    async function duplicateConfig(c) {
+        try {
+            const payload = { name: `${c.name} copy`, thinking: { ...c.thinking }, looking: { ...(c.looking || c.thinking) }, fallback: { ...(c.fallback || { mode: "stop", config_id: "" }) } };
+            for (const k of ["thinking", "looking"]) { for (const f of Object.keys(payload[k])) if (f.startsWith("_")) delete payload[k][f]; }
+            const res = await apiJson("/api/ai/configs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+            await refreshAll();
+            console.log(`[AIConfig] Duplicated '${c.name}' as '${res.config && res.config.name}'.`);
+            if (res.config) loadDraftFrom(res.config, false);
+        } catch (err) {
+            if (typeof window.toast === "function") window.toast(err.message || String(err), "error");
+        }
+    }
+
+    function newConfigDraft() {
+        const cur = activeConfigObj();
+        state.editingId = "";
+        if (cur) {
+            state.draft = { name: `${cur.name} 2`, thinking: enrichRole({ ...cur.thinking }), looking: enrichRole({ ...cur.looking }), fallback: { ...(cur.fallback || { mode: "stop", config_id: "" }) } };
+            state.same = rolesEqual(cur.thinking, cur.looking);
+        }
+        state.activeRole = "thinking";
+        els.testResult.hidden = true;
+        renderBrowser();
+    }
+
     function renderBrowserRight() {
+        syncSame();
         const d = state.draft;
         if (document.activeElement !== els.draftName) els.draftName.value = d.name;
+        els.draftTitle.textContent = state.editingId ? `Edit: ${(state.configs.find((c) => c.id === state.editingId) || {}).name || "configuration"}` : "New configuration";
+        els.draftSave.textContent = state.editingId ? "Save changes" : "Save configuration";
+        els.sameToggle.checked = !!state.same;
+        els.roleLooking.hidden = !!state.same;
+        renderExisting();
 
         const renderCard = (cardEl, roleKey, label, hint) => {
             const r = d[roleKey];
@@ -599,11 +764,11 @@
                 `<span class="ai-role-model">${esc(r.model || "Pick a model on the left")}</span>` +
                 `<span class="ai-role-opts">${esc(engLabel)} · ${esc(effLabel)}</span>`;
         };
-        renderCard(els.roleThinking, "thinking", "Thinking", "chat, plans, prompts");
+        renderCard(els.roleThinking, "thinking", state.same ? "Thinking and Looking" : "Thinking", state.same ? "chat, plans and reading images" : "chat, plans, prompts");
         renderCard(els.roleLooking, "looking", "Looking", "reading images");
 
         const actRole = d[state.activeRole];
-        els.effortHeading.textContent = `Thinking effort (${state.activeRole === "thinking" ? "Thinking" : "Looking"})`;
+        els.effortHeading.textContent = state.same ? "Thinking effort (both)" : `Thinking effort (${state.activeRole === "thinking" ? "Thinking" : "Looking"})`;
         const extraEffs = (actRole._efforts || []).includes("xhigh") ? [...EFFORTS, { id: "xhigh", label: "XHigh" }] : EFFORTS;
         els.effortGroup.innerHTML = "";
         for (const ef of extraEffs) {
@@ -666,6 +831,7 @@
             const res = await apiJson(`/api/ai/catalog${force ? "?force=1" : ""}`);
             state.catalog = Array.isArray(res.models) ? res.models : [];
             state.catalogNote = res.note || "";
+            if (res.session) state.session = res.session;
             state.catalogLoaded = true;
             // Enrich draft metadata if model is already in catalog
             for (const rk of ["thinking", "looking"]) {
@@ -688,6 +854,7 @@
     function openBrowser() {
         setPopovers(false, false);
         const cur = activeConfigObj();
+        state.editingId = "";
         if (cur) {
             state.draft = {
                 name: `${cur.name} 2`,
@@ -695,12 +862,16 @@
                 looking: { ...cur.looking },
                 fallback: { ...(cur.fallback || { mode: "stop", config_id: "" }) },
             };
+            state.same = rolesEqual(cur.thinking, cur.looking);
         }
         state.activeRole = "thinking";
         state.browserOpen = true;
         els.testResult.hidden = true;
         els.browserOverlay.hidden = false;
+        applySavedSize();
         renderBrowser();
+        renderSessionNote();
+        refreshAll();
         if (!state.catalogLoaded) loadCatalog(false);
         setTimeout(() => els.browserSearch && els.browserSearch.focus(), 40);
     }
@@ -719,12 +890,15 @@
             max_tokens: Number(r.max_tokens || 0),
             cheapest_provider: r.cheapest_provider !== false,
         });
-        return {
+        syncSame();
+        const out = {
             name: (els.draftName.value || state.draft.name || "My configuration").trim(),
             thinking: cleanRole(state.draft.thinking),
             looking: cleanRole(state.draft.looking),
             fallback: { ...state.draft.fallback },
         };
+        if (state.editingId) out.id = state.editingId;
+        return out;
     }
 
     async function testDraft() {
@@ -777,10 +951,14 @@
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(payload),
             });
+            const wasActive = !!state.editingId && state.editingId === state.activeId;
+            const wasEdit = !!state.editingId;
             await refreshAll();
-            if (saved && saved.config && saved.config.id) {
+            if (saved && saved.config && saved.config.id && (!wasEdit || wasActive)) {
                 await activateConfig(saved.config.id);
             }
+            console.log(`[AIConfig] ${wasEdit ? "Updated" : "Saved new"} configuration '${payload.name}' (${saved && saved.config && saved.config.id}).`);
+            if (typeof window.toast === "function") window.toast(wasEdit ? `Saved changes to ${payload.name}` : `Added ${payload.name}`, "success");
             closeBrowser();
         } catch (err) {
             els.testResult.hidden = false;
@@ -791,6 +969,58 @@
             els.draftSave.disabled = false;
         }
     }
+
+    // ---------------- resizable window (size is remembered) ----------------
+    const SIZE_KEY = "aiBrowserSize";
+    function applySavedSize() {
+        try {
+            const v = JSON.parse(localStorage.getItem(SIZE_KEY) || "null");
+            if (v && v.w && v.h && els.dialog) {
+                els.dialog.style.width = Math.min(v.w, window.innerWidth - 20) + "px";
+                els.dialog.style.height = Math.min(v.h, window.innerHeight - 20) + "px";
+            }
+        } catch { /* ignore */ }
+    }
+    function wireResize() {
+        document.querySelectorAll("#ai-browser-dialog .ai-rs").forEach((h) => {
+            h.addEventListener("pointerdown", (e) => {
+                e.preventDefault();
+                const dlg = els.dialog; const r0 = dlg.getBoundingClientRect();
+                const sx = e.clientX, sy = e.clientY, mode = h.dataset.rs;
+                h.setPointerCapture(e.pointerId);
+                const move = (ev) => {
+                    // the window is centred, so each edge moves half of the total growth
+                    if (mode === "r" || mode === "c") dlg.style.width = Math.max(760, Math.min(window.innerWidth - 20, r0.width + (ev.clientX - sx) * 2)) + "px";
+                    if (mode === "b" || mode === "c") dlg.style.height = Math.max(480, Math.min(window.innerHeight - 20, r0.height + (ev.clientY - sy) * 2)) + "px";
+                };
+                const up = () => {
+                    h.removeEventListener("pointermove", move); h.removeEventListener("pointerup", up); h.removeEventListener("pointercancel", up);
+                    const r = dlg.getBoundingClientRect();
+                    try { localStorage.setItem(SIZE_KEY, JSON.stringify({ w: Math.round(r.width), h: Math.round(r.height) })); } catch { /* ignore */ }
+                    console.log(`[AIConfig] Window resized to ${Math.round(r.width)}x${Math.round(r.height)} and remembered.`);
+                    schedulePricing();
+                };
+                h.addEventListener("pointermove", move); h.addEventListener("pointerup", up); h.addEventListener("pointercancel", up);
+            });
+        });
+    }
+
+    // A new chat starts clean: drop numbers that belonged to the previous chat, then ask the server.
+    function onSessionChanged() {
+        const live = state.live;
+        if (live) {
+            state.live = { ...live, last: null, chat_cost_usd: 0, last_error: null, context: { used: 0, window: (live.context && live.context.window) || 0 } };
+            renderBar();
+            if (state.usageOpen) renderUsagePopover();
+        }
+        console.log("[AIConfig] New session: cleared the usage numbers of the previous chat.");
+        refreshLive();
+    }
+    window.addEventListener("ah-session-changed", onSessionChanged);
+    document.addEventListener("click", (e) => {
+        const b = e.target && e.target.closest && e.target.closest("#assistant-clear");
+        if (b) setTimeout(onSessionChanged, 400);
+    });
 
     // ---------------- DOM construction ----------------
 
@@ -814,7 +1044,7 @@
                 <span id="ai-usage-meter"></span>
             </button>
             <div class="ai-cfg-pop ai-cfg-menu" id="ai-cfg-popover" role="menu" aria-label="AI configurations" hidden>
-                <div class="ai-pop-kicker">Your shortlist</div>
+                <div class="ai-pop-kicker">Your Configurations</div>
                 <div class="ai-cfg-list" id="ai-cfg-list"></div>
                 <div class="ai-cfg-sep"></div>
                 <button type="button" class="ai-cfg-item ai-cfg-browse-btn" id="ai-cfg-open-browser" role="menuitem">
@@ -854,18 +1084,24 @@
                         <input id="ai-browser-search" aria-label="Search models" placeholder="Search by name, maker or ability">
                     </label>
                     <div class="ai-browser-note" id="ai-browser-note" hidden></div>
-                    <div class="ai-model-thead"><span>Model</span><span>Context</span><span>Price per 1M in / out</span><span>Speed</span></div>
+                    <div class="ai-model-thead"><span>Model</span><span>Context</span><span data-tip="Per 1M tokens, from the cheapest provider for that model">Price in / out</span><span data-tip="Cached-input prices per 1M tokens (read / write)">Cache read / write</span><span data-tip="What one average session of yours would cost">\u2248 per session</span></div>
                     <div class="ai-model-rows" id="ai-model-rows"></div>
+                    <div class="ai-session-note" id="ai-session-note"></div>
                 </div>
                 <div class="ai-browser-right">
                     <div class="ai-right-head">
-                        <h3 class="ai-browser-title" style="padding:0">New configuration</h3>
-                        <button type="button" class="ai-browser-close" id="ai-browser-close" title="Close">✕</button>
+                        <h3 class="ai-browser-title" id="ai-draft-title" style="padding:0">New configuration</h3>
+                        <button type="button" class="ai-browser-close" id="ai-browser-close" title="Close" data-tip="Close this window">✕</button>
+                    </div>
+                    <div class="ai-existing" id="ai-existing">
+                        <div class="ai-existing-head"><span class="ai-field-lbl">Your Configurations</span><button type="button" class="ai-btn ai-btn-ghost ai-btn-mini" id="ai-new-config" data-tip="Start a blank new configuration">+ New</button></div>
+                        <div class="ai-existing-list" id="ai-existing-list"></div>
                     </div>
                     <label class="ai-field">
                         <span class="ai-field-lbl">Name</span>
                         <input class="ai-field-input" id="ai-draft-name" value="My configuration">
                     </label>
+                    <label class="ai-same-row" for="ai-same-toggle" data-tip="One model and one set of settings reads text and looks at pictures"><input type="checkbox" id="ai-same-toggle"><span>Use the same model and settings for both Thinking and Looking</span></label>
                     <button type="button" class="ai-role-card active" id="ai-role-thinking"></button>
                     <button type="button" class="ai-role-card" id="ai-role-looking"></button>
                     <div class="ai-field">
@@ -889,9 +1125,12 @@
                     <div class="ai-test-result" id="ai-test-result" hidden></div>
                     <div class="ai-right-actions">
                         <button type="button" class="ai-btn ai-btn-ghost" id="ai-draft-test">Test it</button>
-                        <button type="button" class="ai-btn ai-btn-primary" id="ai-draft-save">Add to my shortlist</button>
+                        <button type="button" class="ai-btn ai-btn-primary" id="ai-draft-save">Save configuration</button>
                     </div>
                 </div>
+                <span class="ai-rs ai-rs-r" data-rs="r" data-tip="Drag to make the window wider"></span>
+                <span class="ai-rs ai-rs-b" data-rs="b" data-tip="Drag to make the window taller"></span>
+                <span class="ai-rs ai-rs-c" data-rs="c" data-tip="Drag to resize the window"></span>
             </div>
         `;
         document.body.appendChild(overlay);
@@ -937,6 +1176,11 @@
         els.testResult = document.getElementById("ai-test-result");
         els.draftTest = document.getElementById("ai-draft-test");
         els.draftSave = document.getElementById("ai-draft-save");
+        els.draftTitle = document.getElementById("ai-draft-title");
+        els.existingList = document.getElementById("ai-existing-list");
+        els.newConfig = document.getElementById("ai-new-config");
+        els.sameToggle = document.getElementById("ai-same-toggle");
+        els.dialog = document.getElementById("ai-browser-dialog");
 
         // Capability checkboxes
         els.capFilters.innerHTML = "";
@@ -999,6 +1243,14 @@
                 state.draft.fallback = { mode: val, config_id: "" };
             }
         });
+        els.newConfig.addEventListener("click", newConfigDraft);
+        els.sameToggle.addEventListener("change", () => {
+            state.same = !!els.sameToggle.checked;
+            if (state.same) state.draft.looking = { ...state.draft.thinking };
+            renderBrowser();
+        });
+        els.modelRows.addEventListener("scroll", schedulePricing);
+        wireResize();
         els.draftTest.addEventListener("click", testDraft);
         els.draftSave.addEventListener("click", saveDraft);
 
