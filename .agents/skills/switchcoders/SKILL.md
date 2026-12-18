@@ -37,5 +37,14 @@ a fresh Antigravity chat.
      asking"). State each as a plain instruction.
    - **Anything still running:** each background process (what it is, where its output and
      log are, and what "done" looks like).
+   - **Where the original conversation lives** (user mandate 2026-12-18): remind Claude Code
+     that it MAY read the original Antigravity conversation and everything made in it,
+     read-only, whenever it needs to be clear on what the conversation was about and how to
+     continue it accurately toward its goal. Give exact absolute paths: this conversation's
+     id and its stores (`C:\Users\epicv\.gemini\antigravity\conversations\<conversation id>.db`
+     and its artifacts folder `C:\Users\epicv\.gemini\antigravity\brain\<conversation id>\` —
+     task lists, implementation plans, walkthroughs, screenshots), every script, test case,
+     screenshot or note created in this conversation, and the commits/branches it made. The
+     paragraph must still stand on its own.
 3. **No retro, no new work.** Start no new work after the paragraph — nothing else follows
    it. The boundary is sticky: a later "continue" in THIS chat does not restart the task.

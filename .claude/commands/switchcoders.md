@@ -32,5 +32,13 @@ fresh Claude chat.
      asking"). State each as a plain instruction.
    - **Anything still running:** each background process (what it is, where its output and
      log are, and what "done" looks like).
+   - **Where the original conversation lives** (user mandate 2026-12-18): remind Antigravity
+     that it MAY read the original Claude conversation and everything made in it, read-only,
+     whenever it needs to be clear on what the conversation was about and how to continue it
+     accurately toward its goal. Give exact absolute paths: this chat's transcript
+     (`C:\Users\epicv\.claude\projects\f--Stash-comfy-runpod-dashboard\<this session id>.jsonl`
+     — large: search it for keywords, do not read it whole), the scratchpad folder and every
+     script, mockup, screenshot or note created in this chat, any artifact URLs, and the
+     commits/branches/worktrees this chat made. The paragraph must still stand on its own.
 3. **No retro, no new work.** Start no new work after the paragraph — nothing else follows
    it. The boundary is sticky: a later "continue" in THIS chat does not restart the task.
