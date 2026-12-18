@@ -12,7 +12,13 @@
 #ah-header, #ah-bg, #ah-cmd, #ah-tip, #ah-reveal-catch, .ah-hdl, #ah-reveal-hint { display: none; }
 
 html.ah {
+    /* motion tokens (shared: every helper uses these) */
     --ease: cubic-bezier(.22, .9, .24, 1);
+    --ease-out: cubic-bezier(.16, 1, .3, 1);
+    --ease-page: cubic-bezier(.25, 1, .5, 1);     /* the MST strip easing */
+    --dur-fast: .14s;                              /* closing, hover */
+    --dur: .22s;                                   /* opening menus, popovers, modals */
+    --dur-page: .45s;                              /* page change */
     --glass: rgba(30, 8, 18, .32);
     --glass2: rgba(26, 6, 15, .62);
     --line: rgba(255, 214, 200, .16);
@@ -27,6 +33,10 @@ html.ah {
     --accentText: #2A0E18;
     --ah-base: #14050c;
     --ah-shadow: rgba(10, 0, 6, .26);
+    --blur: 24px;                       /* Panel blur setting: ONE value for every glass surface */
+    --ah-hl: rgba(255, 235, 225, .08);  /* top-edge highlight of glass */
+    --ah-scrim: rgba(10, 0, 6, .46);    /* dim layer behind popups */
+    --ah-ok: #5ee0a0;
     --ah-card: rgba(112, 26, 56, 0.28);
     --ah-card-hi: rgba(154, 42, 78, 0.36);
     --ah-card-border: rgba(255, 214, 200, 0.20);
@@ -62,6 +72,9 @@ html.ah.ah-day {
     --ah-card: rgba(255, 250, 246, 0.56);
     --ah-card-hi: rgba(255, 246, 240, 0.76);
     --ah-card-border: rgba(110, 30, 55, 0.16);
+    --ah-hl: rgba(255, 255, 255, .45);
+    --ah-scrim: rgba(60, 20, 35, .28);
+    --ah-ok: #166534;
     --bg-0: #fff6f0;
     --bg-1: #fff1ea;
     --glass-strong: rgba(110, 30, 55, .1);
@@ -90,9 +103,9 @@ html.ah .glass, html.ah .card {
     background: var(--glass);
     border: 1px solid var(--line);
     border-radius: 28px;
-    -webkit-backdrop-filter: blur(26px) saturate(1.5);
-    backdrop-filter: blur(26px) saturate(1.5);
-    box-shadow: 0 18px 50px var(--ah-shadow), inset 0 1px 0 rgba(255, 235, 225, .08);
+    -webkit-backdrop-filter: blur(var(--blur, 24px)) saturate(1.5);
+    backdrop-filter: blur(var(--blur, 24px)) saturate(1.5);
+    box-shadow: 0 18px 50px var(--ah-shadow), inset 0 1px 0 var(--ah-hl);
 }
 /* a glass inside a glass would blur twice: make nested ones a soft field instead */
 html.ah .glass .glass, html.ah .glass .card, html.ah .card .glass, html.ah .card .card {
@@ -121,17 +134,27 @@ html.ah .app-shell { gap: 0; }
 html.ah .main-col { gap: 0; }
 
 /* ---------- views (change animation ~420 ms) ---------- */
+/* BLUR-FLASH RULE (2026-12-18): Chromium draws NO backdrop-filter while the glass element,
+   or any ancestor of it, has opacity < 1 (it becomes a "backdrop root" that sees nothing
+   behind it). So a page switch must never fade opacity on a view or on a glass surface:
+   the old view vanishes instantly, the new one is fully there (blur included) from the
+   first frame and only MOVES in (transform). Inner content may fade (use .ah-fade-in on
+   children that are not glass themselves). Every entrance keyframe on a glass surface
+   (ahRise, ahPop, ahPopC, aiPopRise, toasts...) is transform-only for the same reason. */
 html.ah .view {
     transform: translateY(14px) scale(.992);
-    transition: opacity .42s var(--ease), transform .42s var(--ease);
+    transition: transform .42s var(--ease);
     padding-right: 6px;
     gap: 20px;
 }
 html.ah .view.active { transform: none; }
 html.ah .view.active .card { animation: ahRise .5s var(--ease) both; }
-@keyframes ahRise { from { opacity: 0; transform: translateY(12px) scale(.985); } to { opacity: 1; transform: none; } }
-@keyframes ahPop { from { opacity: 0; transform: translateX(-50%) scale(.96); } to { opacity: 1; transform: translateX(-50%) scale(1); } }
-@keyframes ahPopC { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: none; } }
+@keyframes ahRise { from { transform: translateY(12px) scale(.985); } to { transform: none; } }
+@keyframes ahFadeIn { from { opacity: 0; } to { opacity: 1; } }
+.ah-fade-in { animation: ahFadeIn .4s var(--ease) both; }   /* for CONTENT only, never for a glass surface */
+.ah-rise { animation: ahRise .5s var(--ease) both; }       /* shared glass-safe entrance */
+@keyframes ahPop { from { transform: translateX(-50%) scale(.96); } to { transform: translateX(-50%) scale(1); } }
+@keyframes ahPopC { from { transform: scale(.96); } to { transform: none; } }
 @keyframes ahBreathe { 50% { opacity: .45; } }
 
 /* ---------- buttons ---------- */
@@ -195,17 +218,17 @@ html.ah .assistant-panel {
     background: var(--glass);
     border: 1px solid var(--line);
     border-radius: 28px;
-    box-shadow: 0 18px 50px var(--ah-shadow), inset 0 1px 0 rgba(255, 235, 225, .08);
-    -webkit-backdrop-filter: blur(26px) saturate(1.5);
-    backdrop-filter: blur(26px) saturate(1.5);
+    box-shadow: 0 18px 50px var(--ah-shadow), inset 0 1px 0 var(--ah-hl);
+    -webkit-backdrop-filter: blur(var(--blur, 24px)) saturate(1.5);
+    backdrop-filter: blur(var(--blur, 24px)) saturate(1.5);
     padding: 22px 24px;
 }
 html.ah .msg-ai { background: var(--field); border: 1px solid var(--line); color: var(--text); border-radius: 18px; }
 html.ah .msg-user { background: rgba(var(--accent-rgb), .18); border: 1px solid rgba(var(--accent-rgb), .42); color: var(--text); border-radius: 18px; }
-html.ah .msg-err { background: var(--danger-dim); border-color: rgba(255, 138, 154, .4); color: var(--danger); }
+html.ah .msg-err { background: var(--danger-dim); border-color: color-mix(in srgb, var(--danger) 40%, transparent); color: var(--danger); }
 html.ah .assistant-menu-dropdown, html.ah .notification-panel, html.ah .gpu-cd-dropdown, html.ah .palette {
     background: var(--glass2);
-    -webkit-backdrop-filter: blur(42px) saturate(1.4); backdrop-filter: blur(42px) saturate(1.4);
+    -webkit-backdrop-filter: blur(var(--blur, 24px)) saturate(1.4); backdrop-filter: blur(var(--blur, 24px)) saturate(1.4);
     border: 1px solid var(--line);
     border-radius: 20px;
     color: var(--text);
@@ -223,26 +246,24 @@ html.ah .gallery-tab:hover { color: var(--text); }
 html.ah .gallery-tab.active { color: var(--text); border-bottom-color: var(--accent); background: linear-gradient(180deg, transparent 60%, rgba(var(--accent-rgb), .22)); }
 html.ah .status-pill.running { color: var(--accent); border-color: rgba(var(--accent-rgb), .45); background: var(--accent-dim); }
 html.ah .chip-cooldown { background: var(--accent-dim); color: var(--accent); }
-html.ah .toast { background: var(--glass2); color: var(--text); border: 1px solid var(--line); border-radius: 16px; top: 92px; -webkit-backdrop-filter: blur(30px); backdrop-filter: blur(30px); }
-html.ah .toast.success { border-color: rgba(var(--accent-rgb), .5); color: var(--accent); }
-html.ah .toast.error { color: var(--danger); }
+/* the legacy single toast is replaced by the stacked notifications (#ah-toasts) */
+html.ah #toast { display: none !important; }
 
 /* ---------- popups, windows, drawers ---------- */
-html.ah .feedback-overlay, html.ah .experiment-overlay { background: rgba(10, 0, 6, .46); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
-html.ah.ah-day .feedback-overlay, html.ah.ah-day .experiment-overlay { background: rgba(60, 20, 35, .28); }
+html.ah .feedback-overlay, html.ah .experiment-overlay { background: var(--ah-scrim); -webkit-backdrop-filter: none; backdrop-filter: none; } /* scrim carries no blur: the modal on top blurs the page itself (blur inside blur = grey boxes) */
 html.ah .feedback-modal, html.ah .viewer-modal, html.ah .confirm-modal, html.ah .diagnostics-modal, html.ah .experiment-window, html.ah .drawer {
     background: var(--glass2);
-    -webkit-backdrop-filter: blur(42px) saturate(1.4); backdrop-filter: blur(42px) saturate(1.4);
+    -webkit-backdrop-filter: blur(var(--blur, 24px)) saturate(1.4); backdrop-filter: blur(var(--blur, 24px)) saturate(1.4);
     border: 1px solid var(--line);
     border-radius: 28px;
     color: var(--text);
 }
-html.ah .viewer-modal { border-radius: 24px; background: rgba(20, 5, 12, .74); color: #FBEFEA; }
-html.ah.ah-day .viewer-modal { background: rgba(255, 248, 244, .86); color: var(--text); }
+html.ah .viewer-modal { border-radius: 24px; background: color-mix(in srgb, var(--ah-base) 74%, transparent); color: var(--text); }
+html.ah.ah-day .viewer-modal { background: color-mix(in srgb, var(--bg-0) 86%, transparent); color: var(--text); }
 html.ah .feedback-overlay:not([hidden]) .feedback-modal, html.ah .experiment-overlay:not([hidden]) .experiment-window { animation: ahPopC .35s var(--ease) both; }
 html.ah .feedback-header, html.ah .drawer-head { border-bottom-color: var(--line); }
-html.ah .drawer-backdrop { background: rgba(10, 0, 6, .4); }
-html.ah .time-lock-overlay { background: rgba(20, 5, 12, .94); }
+html.ah .drawer-backdrop { background: var(--ah-scrim); }
+html.ah .time-lock-overlay { background: color-mix(in srgb, var(--ah-base) 94%, transparent); }
 html.ah .time-lock-card { background: var(--glass2); border-color: var(--line); border-radius: 28px; }
 /* the old command palette is replaced by the command bar */
 html.ah #palette-overlay { display: none !important; }
@@ -257,9 +278,9 @@ html.ah #ah-header {
 html.ah #ah-header > * { pointer-events: auto; }
 .ah-g {
     background: var(--glass);
-    -webkit-backdrop-filter: blur(26px) saturate(1.5); backdrop-filter: blur(26px) saturate(1.5);
+    -webkit-backdrop-filter: blur(var(--blur, 24px)) saturate(1.5); backdrop-filter: blur(var(--blur, 24px)) saturate(1.5);
     border: 1px solid var(--line);
-    box-shadow: 0 18px 50px var(--ah-shadow), inset 0 1px 0 rgba(255, 235, 225, .08);
+    box-shadow: 0 18px 50px var(--ah-shadow), inset 0 1px 0 var(--ah-hl);
 }
 .ah-pillbar { display: flex; align-items: center; gap: 2px; padding: 5px; border-radius: 999px; min-width: 0; }
 #ah-left { justify-self: start; padding: 5px 6px 5px 20px; }
@@ -279,14 +300,13 @@ html.ah #ah-header > * { pointer-events: auto; }
 .ah-b.ah-icon { padding: 0 12px; color: var(--text); }
 .ah-b.ah-icon.on { background: var(--glass2); color: var(--accent); }
 .ah-b svg { width: 18px; height: 18px; display: block; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.ah-b.ah-launch { background: var(--accent); color: var(--accentText); padding: 0 16px; }
 .ah-b.ah-stop { background: #c43a4e; color: #fff; padding: 0 16px; }
 .ah-b[hidden] { display: none !important; }
 #ah-header #ah-search.ah-g {
     background: var(--glass);
-    -webkit-backdrop-filter: blur(26px) saturate(1.5); backdrop-filter: blur(26px) saturate(1.5);
+    -webkit-backdrop-filter: blur(var(--blur, 24px)) saturate(1.5); backdrop-filter: blur(var(--blur, 24px)) saturate(1.5);
     border: 1px solid var(--line);
-    box-shadow: 0 18px 50px var(--ah-shadow), inset 0 1px 0 rgba(255, 235, 225, .08);
+    box-shadow: 0 18px 50px var(--ah-shadow), inset 0 1px 0 var(--ah-hl);
 }
 #ah-search { width: 100%; justify-content: flex-start; color: var(--dim); padding: 0 8px 0 18px; min-height: 52px; border-radius: 999px; font-size: 14px; }
 #ah-search span.ah-grow { flex: 1; text-align: left; }
@@ -294,9 +314,9 @@ html.ah #ah-header > * { pointer-events: auto; }
 .ah-kbd { font: 500 11px/1 Jost, sans-serif; padding: 4px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--dim); white-space: nowrap; }
 .ah-podinfo { display: flex; align-items: center; gap: 10px; padding: 0 8px 0 14px; font-size: 13.5px; color: var(--text); white-space: nowrap; }
 .ah-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim2); flex: none; }
-.ah-dot.run { background: #5ee0a0; box-shadow: 0 0 12px #5ee0a0; animation: ahBreathe 2.4s ease-in-out infinite; }
-.ah-dot.busy { background: #f2c28c; box-shadow: 0 0 12px #f2c28c; animation: ahBreathe 1.6s ease-in-out infinite; }
-.ah-dot.err { background: #ff8a9a; box-shadow: 0 0 12px #ff8a9a; }
+.ah-dot.run { background: var(--ah-ok); box-shadow: 0 0 12px var(--ah-ok); animation: ahBreathe 2.4s ease-in-out infinite; }
+.ah-dot.busy { background: var(--warn); box-shadow: 0 0 12px var(--warn); animation: ahBreathe 1.6s ease-in-out infinite; }
+.ah-dot.err { background: var(--danger); box-shadow: 0 0 12px var(--danger); }
 @media (max-width: 1599px) {
     html.ah #ah-header { display: flex; flex-wrap: wrap; justify-content: space-between; }
     html.ah #ah-search { width: 340px; }
@@ -309,8 +329,8 @@ html.ah.ah-reveal body > *:not(#ah-bg):not(#ah-reveal-catch):not(#ah-reveal-hint
 html.ah.ah-reveal #ah-reveal-catch { display: block; position: fixed; inset: 0; z-index: 4000; cursor: pointer; background: transparent; }
 html.ah.ah-reveal #ah-reveal-hint {
     display: block; position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 4001; pointer-events: none;
-    padding: 8px 16px; border-radius: 999px; background: rgba(26, 6, 15, .55); color: #FBEFEA; font: 500 12.5px Jost, sans-serif;
-    -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); animation: ahPop .5s var(--ease) both;
+    padding: 8px 16px; border-radius: 999px; background: var(--glass2); color: var(--text); font: 500 12.5px Jost, sans-serif;
+    -webkit-backdrop-filter: blur(var(--blur, 24px)); backdrop-filter: blur(var(--blur, 24px)); animation: ahPop .5s var(--ease) both;
 }
 html.ah.ah-hide-img img:not(#ah-app-icon):not(.ah-nohide), html.ah.ah-hide-img video, html.ah.ah-hide-img canvas, html.ah.ah-hide-img .gallery-item,
 html.ah.ah-hide-img .viewer-stage {
@@ -323,12 +343,12 @@ html.ah.ah-hide-img #ah-cmd img { filter: none; }
 /* ---------- COMMAND BAR ---------- */
 html.ah #ah-cmd { display: block; position: fixed; inset: 0; z-index: 2000; }
 html.ah #ah-cmd[hidden] { display: none; }
-#ah-cmd-back { all: unset; position: absolute; inset: 0; background: rgba(10, 0, 6, .3); animation: ahPopC .25s var(--ease) both; }
+#ah-cmd-back { all: unset; position: absolute; inset: 0; background: var(--ah-scrim); }
 #ah-cmd-dialog {
     position: absolute; left: 50%; top: 96px; transform: translateX(-50%);
     width: 680px; max-width: calc(100% - 32px); border-radius: 28px; overflow: hidden;
-    background: var(--glass2); -webkit-backdrop-filter: blur(42px) saturate(1.4); backdrop-filter: blur(42px) saturate(1.4);
-    border: 1px solid var(--line); box-shadow: 0 30px 80px rgba(10, 0, 6, .4);
+    background: var(--glass2); -webkit-backdrop-filter: blur(var(--blur, 24px)) saturate(1.4); backdrop-filter: blur(var(--blur, 24px)) saturate(1.4);
+    border: 1px solid var(--line); box-shadow: 0 30px 80px var(--ah-shadow);
     color: var(--text);
     animation: ahPop .35s var(--ease) both;
 }
@@ -349,15 +369,17 @@ html.ah #ah-cmd[hidden] { display: none; }
 
 /* ---------- TOOLTIP ---------- */
 html.ah #ah-tip {
-    display: block; position: fixed; z-index: 5000; left: 0; top: 0; pointer-events: none;
-    max-width: 340px; padding: 7px 12px; border-radius: 12px;
-    background: rgba(26, 6, 15, .9); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
-    border: 1px solid rgba(255, 214, 200, .2); color: #fbefea;
-    font: 500 12.5px/1.3 Jost, sans-serif; box-shadow: 0 8px 24px rgba(0, 0, 0, .3);
-    opacity: 0; transform: translateY(4px) scale(.96); transition: opacity .18s var(--ease), transform .18s var(--ease);
+    display: block; position: fixed; z-index: 100001; left: 0; top: 0; pointer-events: none;
+    max-width: 340px; padding: 7px 12px 8px; border-radius: 12px; overflow: hidden;
+    background: var(--glass2); -webkit-backdrop-filter: none; backdrop-filter: none;
+    border: 1px solid rgba(var(--accent-rgb), .38); color: var(--text);
+    font: 500 12.5px/1.3 Jost, sans-serif; box-shadow: 0 8px 24px var(--ah-shadow), inset 0 -2px 0 rgba(var(--accent-rgb), .55);
+    visibility: hidden; transform: translateY(5px) scale(.96); transition: transform var(--dur-fast) var(--ease-out), visibility 0s var(--dur-fast);
 }
-html.ah #ah-tip.show { opacity: 1; transform: none; }
-html.ah #ah-tip .ah-tip-key { margin-left: 8px; opacity: .65; }
+/* blur only while it is SHOWN (a hidden surface with a backdrop-filter can leave a band behind), and
+   no opacity animation, so the blur is there from the first frame */
+html.ah #ah-tip.show { visibility: visible; transform: none; transition: transform var(--dur) var(--ease-out), visibility 0s; -webkit-backdrop-filter: blur(var(--blur, 24px)) saturate(1.4); backdrop-filter: blur(var(--blur, 24px)) saturate(1.4); }
+html.ah #ah-tip .ah-tip-key { margin-left: 8px; color: var(--accent); opacity: .9; }
 
 /* ---------- APPEARANCE CARD ---------- */
 .ah-ap-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 14px 0 0; }
@@ -372,9 +394,9 @@ html.ah #ah-tip .ah-tip-key { margin-left: 8px; opacity: .65; }
 .ah-sw:hover { transform: scale(1.03); }
 .ah-sw.on { box-shadow: 0 0 0 3px var(--accent); }
 .ah-sw:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.ah-sw span { position: absolute; left: 8px; bottom: 6px; font: 500 12px Jost, sans-serif; color: #fff; padding: 2px 8px; border-radius: 999px; background: rgba(20, 4, 12, .5); }
+.ah-sw span { position: absolute; left: 8px; bottom: 6px; font: 500 12px Jost, sans-serif; color: #fff; padding: 2px 8px; border-radius: 999px; background: rgba(0, 0, 0, .5); }
 .ah-sw-wrap { position: relative; }
-.ah-sw-del { all: unset; cursor: pointer; position: absolute; right: 6px; top: 6px; width: 22px; height: 22px; border-radius: 50%; background: rgba(20, 4, 12, .66); color: #fbefea; font: 600 12px Jost, sans-serif; display: flex; align-items: center; justify-content: center; z-index: 2; opacity: 0; transition: opacity .18s; }
+.ah-sw-del { all: unset; cursor: pointer; position: absolute; right: 6px; top: 6px; width: 22px; height: 22px; border-radius: 50%; background: rgba(0, 0, 0, .66); color: #fff; font: 600 12px Jost, sans-serif; display: flex; align-items: center; justify-content: center; z-index: 2; opacity: 0; transition: opacity .18s; }
 .ah-sw-wrap:hover .ah-sw-del, .ah-sw-del:focus-visible { opacity: 1; }
 .ah-accent-chip { width: 22px; height: 22px; border-radius: 50%; background: var(--accent); border: 1px solid var(--line); display: inline-block; vertical-align: middle; }
 .ah-ap-note { color: var(--dim); font-size: 12.5px; margin-top: 6px; }
@@ -466,3 +488,218 @@ html.ah.ah-day .st-tracking { color: #1d4ed8; background: rgba(29, 78, 216, .1);
 /* Plan-card per-image check/cross colours */
 html.ah .plan-image-status-ok { color: var(--accent); }
 html.ah .plan-image-status-fail { color: var(--danger); }
+
+/* ============================================================
+   Notifications (toasts): glass cards that slide down under the search pill.
+   #ah-toasts is placed by ah_shell.js from the pill's real position.
+   ============================================================ */
+#ah-toasts {
+    position: fixed; z-index: 100000; left: 50%; top: 92px; transform: translateX(-50%);
+    width: min(440px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 10px;
+    pointer-events: none;
+}
+.ah-toast {
+    position: relative; pointer-events: auto; overflow: hidden;
+    display: flex; align-items: center; gap: 12px; padding: 12px 14px 14px 14px;
+    background: var(--glass2); color: var(--text);
+    -webkit-backdrop-filter: blur(var(--blur, 24px)) saturate(1.4); backdrop-filter: blur(var(--blur, 24px)) saturate(1.4);
+    border: 1px solid var(--line); border-radius: 18px;
+    box-shadow: 0 14px 40px var(--ah-shadow), inset 0 1px 0 var(--ah-hl);
+    font: 500 13.5px/1.35 Jost, system-ui, sans-serif;
+    animation: ahToastIn .42s var(--ease, cubic-bezier(.22,.9,.24,1)) both;
+}
+.ah-toast.out { animation: ahToastOut .26s ease both; }
+.ah-toast.bump { animation: ahToastBump .3s ease both; }
+.ah-toast-ico { flex: none; width: 24px; height: 24px; color: var(--accent); display: grid; place-items: center; }
+.ah-toast-ico svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.ah-toast.error { border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
+.ah-toast.error .ah-toast-ico { color: var(--danger); }
+.ah-toast-msg { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ah-toast-act {
+    all: unset; box-sizing: border-box; cursor: pointer; flex: none; min-height: 30px; padding: 0 14px; border-radius: 999px;
+    background: var(--accent); color: var(--accentText); font: 600 12.5px/1 Jost, sans-serif; display: inline-flex; align-items: center;
+}
+.ah-toast-act:hover { filter: brightness(1.08); }
+.ah-toast-act:focus-visible, .ah-toast-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ah-toast-x { all: unset; box-sizing: border-box; cursor: pointer; flex: none; width: 24px; height: 24px; border-radius: 50%; text-align: center; line-height: 24px; color: var(--dim); font-size: 17px; }
+.ah-toast-x:hover { background: var(--hover); color: var(--text); }
+.ah-toast-bar {
+    position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: linear-gradient(90deg, var(--accent), var(--accent2));
+    transform-origin: left center; animation: ahToastBar 4s linear both; opacity: .85;
+}
+.ah-toast.hold .ah-toast-bar { animation-play-state: paused; }
+@keyframes ahToastIn { from { transform: translateY(-22px) scale(.97); } to { transform: none; } }
+@keyframes ahToastOut { to { transform: translateY(-26px) scale(.97); } }
+@keyframes ahToastBump { 50% { transform: scale(1.025); } }
+@keyframes ahToastBar { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) { .ah-toast, .ah-toast.out, .ah-toast.bump { animation: none !important; } .ah-toast-bar { display: none; } }
+
+/* ============================================================
+   Every old popup, menu and window in the glass look (audit 2026-12-18).
+   They all use the theme variables, the accent and --blur.
+   ============================================================ */
+html.ah .attach-menu, html.ah .attach-submenu, html.ah .msg-image-menu, html.ah .gpu-cd-dropdown, html.ah .notification-panel, html.ah .assistant-menu-dropdown {
+    background: var(--glass2); color: var(--text); border: 1px solid var(--line); border-radius: 18px;
+    -webkit-backdrop-filter: blur(var(--blur, 24px)) saturate(1.4); backdrop-filter: blur(var(--blur, 24px)) saturate(1.4);
+    box-shadow: 0 18px 50px var(--ah-shadow), inset 0 1px 0 var(--ah-hl);
+}
+html.ah .msg-image-menu { background: transparent; border: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+html.ah .attach-item:hover, html.ah .attach-subitem:hover, html.ah .notification-item:hover { background: var(--hover); }
+html.ah .attach-item, html.ah .attach-subitem { border-radius: 12px; color: var(--text); }
+html.ah .msg-image-menu-btn { background: var(--field); border: 1px solid var(--line); color: var(--text); -webkit-backdrop-filter: blur(var(--blur, 24px)); backdrop-filter: blur(var(--blur, 24px)); }
+html.ah .msg-image-menu-btn:hover { background: var(--hover); border-color: rgba(var(--accent-rgb), .5); }
+html.ah .msg-image-menu-btn.starred { color: var(--accent); border-color: rgba(var(--accent-rgb), .5); }
+html.ah .feedback-overlay, html.ah .experiment-overlay, html.ah .viewer-overlay { background: var(--ah-scrim); }
+html.ah .confirm-modal, html.ah .stall-modal, html.ah .gpu-order-modal, html.ah .recipe-modal, html.ah .reference-modal, html.ah .training-modal, html.ah .prompt-modal, html.ah .character-modal, html.ah .diagnostics-modal {
+    background: var(--glass2); color: var(--text); border: 1px solid var(--line);
+    -webkit-backdrop-filter: blur(var(--blur, 24px)) saturate(1.4); backdrop-filter: blur(var(--blur, 24px)) saturate(1.4);
+}
+html.ah .feedback-modal .input, html.ah .feedback-modal textarea, html.ah .feedback-modal select { background: var(--field); color: var(--text); }
+html.ah .feedback-modal h2, html.ah .feedback-modal h3 { font-family: "Cormorant Garamond", Georgia, serif; font-style: italic; }
+html.ah .stall-selectable { background: var(--field); border-color: var(--line); color: var(--text); }
+html.ah .stall-selectable:hover { border-color: rgba(var(--accent-rgb), .5); background: var(--hover); }
+html.ah .notification-item { border-color: var(--line); color: var(--text); }
+html.ah .notification-item.success { border-color: rgba(var(--accent-rgb), .4); }
+html.ah input[type="date"], html.ah input[type="time"], html.ah input[type="number"], html.ah input[type="text"], html.ah input[type="search"] { color-scheme: inherit; }
+html.ah input[type="date"]::-webkit-calendar-picker-indicator { filter: none; opacity: .75; cursor: pointer; }
+html.ah:not(.ah-day) input[type="date"]::-webkit-calendar-picker-indicator { filter: invert(.85); }
+html.ah ::selection { background: rgba(var(--accent-rgb), .35); color: var(--text); }
+
+/* ---------- Settings: albums, blur, generation ---------- */
+.ah-sw-new { background: var(--field); display: flex; align-items: center; justify-content: center; border-style: dashed; }
+.ah-sw-new span { position: static; background: transparent; color: var(--text); font-weight: 600; }
+#ah-appearance-card input[type="range"] { accent-color: var(--accent); }
+#ah-generation-card { margin-top: 16px; }
+#ah-generation-rows { display: flex; flex-direction: column; gap: 10px; }
+html.ah .ah-gen-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 14px; cursor: pointer;
+    padding: 12px 16px; border-radius: 16px; background: var(--field); border: 1px solid var(--line); color: var(--text);
+    font: 500 14px/1.3 Jost, sans-serif;
+}
+html.ah .ah-gen-row:hover { background: var(--hover); }
+html.ah .ah-gen-row input[type="checkbox"] {
+    appearance: none; -webkit-appearance: none; flex: none; order: 2; width: 44px; height: 26px; border-radius: 999px; position: relative; cursor: pointer;
+    background: var(--field); border: 1px solid var(--line); transition: background .18s var(--ease), border-color .18s var(--ease);
+}
+html.ah .ah-gen-row input[type="checkbox"]::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--dim); transition: transform .18s var(--ease), background .18s var(--ease); }
+html.ah .ah-gen-row input[type="checkbox"]:checked { background: rgba(var(--accent-rgb), .28); border-color: rgba(var(--accent-rgb), .6); }
+html.ah .ah-gen-row input[type="checkbox"]:checked::after { transform: translateX(18px); background: var(--accent); }
+html.ah .ah-gen-row input[type="number"] { width: 80px; background: var(--field); border: 1px solid var(--line); border-radius: 12px; color: var(--text); padding: 6px 10px; }
+
+/* ---------- album builder ---------- */
+.ah-ab-back { position: fixed; inset: 0; z-index: 3000; background: var(--ah-scrim); display: grid; place-items: center; }
+.ah-ab { animation: ahPopC .3s var(--ease) both; }
+.ah-ab { width: min(860px, calc(100vw - 48px)); max-height: calc(100vh - 80px); display: flex; flex-direction: column; gap: 12px; padding: 22px 24px; border-radius: 28px; background: var(--glass2); color: var(--text); border: 1px solid var(--line); -webkit-backdrop-filter: blur(var(--blur, 24px)) saturate(1.4); backdrop-filter: blur(var(--blur, 24px)) saturate(1.4); box-shadow: 0 30px 80px var(--ah-shadow), inset 0 1px 0 var(--ah-hl); }
+.ah-ab-head { display: flex; align-items: center; justify-content: space-between; }
+.ah-ab-head h3 { margin: 0; font-size: 26px; }
+.ah-ab-x { all: unset; cursor: pointer; width: 32px; height: 32px; border-radius: 50%; text-align: center; line-height: 32px; font-size: 20px; color: var(--dim); }
+.ah-ab-x:hover { background: var(--hover); color: var(--text); }
+.ah-ab-row { display: flex; gap: 10px; align-items: center; }
+.ah-ab-row .input { flex: 1; }
+.ah-ab-note { color: var(--dim); font-size: 12.5px; }
+.ah-ab-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; overflow-y: auto; min-height: 160px; max-height: 46vh; padding: 4px; }
+.ah-ab-load { grid-column: 1 / -1; color: var(--dim); padding: 24px; text-align: center; }
+.ah-ab-tile { all: unset; box-sizing: border-box; cursor: pointer; aspect-ratio: 1; border-radius: 14px; overflow: hidden; position: relative; border: 2px solid transparent; background: var(--field); }
+.ah-ab-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ah-ab-tile:hover { border-color: var(--line); }
+.ah-ab-tile.on { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(var(--accent-rgb), .35); }
+.ah-ab-tile.on::after { content: "\2713"; position: absolute; right: 6px; top: 6px; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: var(--accentText); font: 700 13px/22px Jost, sans-serif; text-align: center; }
+.ah-ab-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ah-ab-foot { display: flex; justify-content: flex-end; gap: 10px; }
+
+
+/* ============================================================
+   GLASS ARTIFACT SWEEP (2026-12-18)
+   Rules: (1) backdrop-filter only on VISIBLE surfaces, (2) never blur inside blur: a popup that lives
+   inside a glass panel gets a solid-ish fill (a nested backdrop-filter can only see the panel's own
+   content and paints a flat, differently coloured rectangle), (3) pages that are not on screen carry
+   no backdrop-filter at all, so at most ~8 blurred surfaces exist at any time (was ~97).
+   ============================================================ */
+html.ah .view:not(.active):not(.ah-leaving) { visibility: hidden; }
+html.ah .view:not(.active):not(.ah-leaving) * { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+html.ah .assistant-panel .attach-menu, html.ah .assistant-panel .attach-submenu, html.ah .assistant-panel .ai-cfg-pop,
+html.ah .assistant-panel .assistant-menu-dropdown, html.ah .glass .gpu-cd-dropdown, html.ah .ah-g .ah-gs,
+html.ah .assistant-panel .msg-image-menu-btn, html.ah .ah-g-card .ah-gs {
+    -webkit-backdrop-filter: none; backdrop-filter: none;
+    background: color-mix(in srgb, var(--bg-1) 94%, var(--accent) 6%);
+}
+html.ah.ah-day .assistant-panel .attach-menu, html.ah.ah-day .assistant-panel .attach-submenu, html.ah.ah-day .assistant-panel .ai-cfg-pop { background: color-mix(in srgb, var(--bg-0) 96%, var(--accent) 4%); }
+html.ah .assistant-menu-dropdown[style*="hidden"], html.ah .assistant-menu-dropdown:not(:hover) { -webkit-backdrop-filter: none; backdrop-filter: none; }
+html.ah #ah-cmd[hidden], html.ah #ah-cmd[hidden] * { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+
+/* ============================================================
+   PAGE TRANSITIONS: a horizontal strip like the MST app. The leaving page slides out and the
+   arriving page slides in from the direction of travel (0.45 s, MST easing). Only transform
+   moves; the glass and its blur are present from the first frame, only inner CONTENT fades.
+   ah_shell.js adds .ah-entering/.ah-enter-r|l and .ah-leaving/.ah-leave-r|l for ~0.5 s.
+   ============================================================ */
+html.ah .views { overflow-x: clip; }
+html.ah .view.ah-entering, html.ah .view.ah-leaving { will-change: transform; }
+html.ah .view.ah-enter-r { animation: ahEnterR var(--dur-page) var(--ease-page) both; }
+html.ah .view.ah-enter-l { animation: ahEnterL var(--dur-page) var(--ease-page) both; }
+html.ah .view.ah-leaving { opacity: 1 !important; visibility: visible !important; pointer-events: none !important; z-index: 1; }
+html.ah .view.ah-leave-r { animation: ahLeaveR var(--dur-page) var(--ease-page) both; }
+html.ah .view.ah-leave-l { animation: ahLeaveL var(--dur-page) var(--ease-page) both; }
+@keyframes ahEnterR { from { transform: translateX(104%); } to { transform: none; } }
+@keyframes ahEnterL { from { transform: translateX(-104%); } to { transform: none; } }
+@keyframes ahLeaveR { from { transform: none; } to { transform: translateX(-104%); } }   /* travelling right: the old page leaves to the left */
+@keyframes ahLeaveL { from { transform: none; } to { transform: translateX(104%); } }
+html.ah .view.ah-entering :is(.glass, .card, .ah-g, .ah-g-card, .assistant-panel) > * { animation: ahFadeIn calc(var(--dur-page) * .9) var(--ease-out) both; }
+html.ah .view.ah-entering.active .card { animation: none; }
+
+/* the glass "active tab" pill that glides between the top-bar tabs */
+#ah-tab-ind { position: absolute; left: 0; top: 5px; height: calc(100% - 10px); width: 0; border-radius: 999px; background: var(--glass2); box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), .35), 0 2px 10px var(--ah-shadow); pointer-events: none; transition: transform var(--dur-page) var(--ease-page), width var(--dur-page) var(--ease-page), opacity var(--dur) ease; opacity: 0; }
+#ah-tab-ind.on { opacity: 1; }
+#ah-left { position: relative; isolation: isolate; }
+#ah-left .ah-b { z-index: 1; }
+#ah-left .ah-b.on { background: transparent; color: var(--text); }
+
+/* ============================================================
+   OPEN / CLOSE ANIMATIONS (menus, popovers, modals, command bar). Opening ~220 ms ease-out
+   (scale + move of the surface, fade of its CONTENT); closing is faster. Transform-only on glass.
+   ============================================================ */
+@keyframes ahMenuIn { from { transform: translateY(-6px) scale(.965); } to { transform: none; } }
+@keyframes ahMenuInUp { from { transform: translateY(6px) scale(.965); } to { transform: none; } }
+@keyframes ahMenuOut { to { transform: translateY(-4px) scale(.97); } }
+html.ah :is(.notification-panel, .gpu-cd-dropdown, .ai-cfg-pop, .ai-usage-pop):not([hidden]) { animation: ahMenuIn var(--dur) var(--ease-out) both; transform-origin: top left; }
+html.ah :is(.attach-menu, .attach-submenu):not([hidden]) { animation: ahMenuInUp var(--dur) var(--ease-out) both; transform-origin: bottom left; }
+html.ah :is(.notification-panel, .gpu-cd-dropdown, .ai-cfg-pop, .attach-menu, .attach-submenu):not([hidden]) > * { animation: ahFadeIn var(--dur) var(--ease-out) both; }
+html.ah .feedback-overlay:not([hidden]) .feedback-modal > *, html.ah .experiment-overlay:not([hidden]) .experiment-window > * { animation: ahFadeIn .3s var(--ease-out) both; }
+html.ah #ah-cmd:not([hidden]) #ah-cmd-dialog { animation: ahPop var(--dur) var(--ease-out) both; }
+html.ah #ah-cmd:not([hidden]) #ah-cmd-dialog > * { animation: ahFadeIn .28s var(--ease-out) both; }
+html.ah #ah-cmd.closing #ah-cmd-dialog { animation: ahCmdOut var(--dur-fast) ease-in both; }
+@keyframes ahCmdOut { to { transform: translateX(-50%) translateY(-8px) scale(.97); } }
+html.ah #ah-cmd.closing #ah-cmd-dialog > * { opacity: 0; transition: opacity var(--dur-fast) ease-in; }
+html.ah .ah-settings-card details[open] > :not(summary), html.ah #ah-appearance-card .ah-full { animation: ahFadeIn .3s var(--ease-out) both; }
+html.ah .drawer { transition: transform var(--dur) var(--ease-out); }
+
+/* ============================================================
+   TOUCH SUPPORT (coarse pointers): 44 px targets, no hover-only controls, easy grab handles.
+   ============================================================ */
+html.ah button, html.ah [role="button"], html.ah .btn, html.ah .ah-b, html.ah select, html.ah input[type="range"], html.ah label.toggle-row { touch-action: manipulation; }
+html.ah input[type="range"] { touch-action: pan-y; }
+@media (pointer: coarse) {
+    html.ah .ah-b { min-height: 46px; min-width: 46px; }
+    html.ah .btn, html.ah .ah-pill-btn, html.ah .ah-toast-act { min-height: 44px; }
+    html.ah .btn-small { min-height: 42px; padding: 0 16px; }
+    html.ah .input, html.ah select.input { min-height: 44px; }
+    html.ah .ah-seg button { min-height: 42px; padding: 0 18px; }
+    html.ah .ah-sw { height: 84px; }
+    html.ah .ah-sw-del { opacity: 1; width: 36px; height: 36px; font-size: 15px; }
+    html.ah .ah-toast-x { width: 40px; height: 40px; line-height: 40px; }
+    html.ah .ah-cmd-row { min-height: 52px; }
+    html.ah input[type="checkbox"], html.ah input[type="radio"] { width: 24px; height: 24px; }
+    html.ah .ah-gen-row input[type="checkbox"] { width: 52px; height: 30px; }
+    html.ah .ah-gen-row input[type="checkbox"]::after { width: 22px; height: 22px; }
+    html.ah .ah-gen-row input[type="checkbox"]:checked::after { transform: translateX(22px); }
+    html.ah input[type="range"] { height: 40px; }
+    html.ah #view-chat > .ah-hdl { width: 30px; margin-left: -15px; }
+    html.ah .ah-hdl > span { opacity: .55; height: 90px; width: 4px; }
+    html.ah .ai-rs-r { width: 22px; } html.ah .ai-rs-b { height: 22px; } html.ah .ai-rs-c { width: 34px; height: 34px; }
+    html.ah .ai-btn-mini { min-height: 38px; padding: 0 12px; }
+    html.ah .attach-item, html.ah .attach-subitem, html.ah .assistant-menu-item { min-height: 44px; }
+    html.ah .ah-ab-tile { min-height: 96px; }
+    html.ah .view, html.ah .ah-model-rows, html.ah .ai-browser-right, html.ah #ah-cmd-list { -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+    html.ah .view { touch-action: pan-y; }
+}
+.ah-hdl, .ai-rs, .ah-create-hdl, [class*="-hdl"] { touch-action: none; }

@@ -116,12 +116,117 @@ def _price_per_m(p: Any) -> Optional[float]:
         return None
 
 
+# ------------------------------------------------------------------ prices and session estimates
+# "A session" = one chat (every ledger row with the same conversation_id). The estimate for a
+# model is: the user's REAL average tokens per session x that model's prices.
+
+def session_averages(rows: Optional[list] = None, days: int = 60) -> dict[str, Any]:
+    """Average input / cached / output tokens per session from the usage ledger."""
+    from datetime import datetime, timedelta, timezone
+    from backend.assistant_usage import _read_rows, _latest_by_request
+    rows = _latest_by_request(_read_rows()) if rows is None else rows
+    cutoff = datetime.now(timezone.utc) - timedelta(days=max(1, int(days)))
+    convs: dict[str, dict] = {}
+    for r in rows:
+        if r.get("status", "success") != "success" or r.get("record_type", "request") != "request":
+            continue
+        cid = str(r.get("conversation_id") or "").strip()
+        if not cid:
+            continue
+        try:
+            ts = datetime.fromisoformat(str(r.get("ts") or "").replace("Z", "+00:00"))
+            if ts.astimezone(timezone.utc) < cutoff:
+                continue
+        except (ValueError, TypeError):
+            pass
+        tk = r.get("tokens") or {}
+        c = convs.setdefault(cid, {"input": 0, "cached": 0, "output": 0, "calls": 0})
+        c["input"] += int(tk.get("prompt_tokens") or 0)
+        c["cached"] += int(tk.get("cached_tokens") or 0)
+        c["output"] += int(tk.get("completion_tokens") or 0)
+        c["calls"] += 1
+    n = len(convs)
+    if not n:
+        return {"sessions": 0, "input": 0, "cached": 0, "output": 0, "calls": 0}
+    return {"sessions": n, "input": round(sum(c["input"] for c in convs.values()) / n), "cached": round(sum(c["cached"] for c in convs.values()) / n),
+            "output": round(sum(c["output"] for c in convs.values()) / n), "calls": round(sum(c["calls"] for c in convs.values()) / n, 1)}
+
+
+def session_cost(pricing: dict, avg: dict) -> Optional[float]:
+    """USD for one average session at ONE pricing card; None when there is no usage data."""
+    if not avg or not avg.get("sessions"):
+        return None
+    from backend.model_catalog import price_usage
+    out = price_usage({"prompt_tokens": avg["input"], "cached_tokens": avg["cached"], "completion_tokens": avg["output"]}, pricing or {})
+    return round(out["total"], 6)
+
+
+def cheapest_endpoint(endpoints: list, avg: dict) -> Optional[dict]:
+    """The provider with the lowest per-session cost (lowest list price when there is no usage data)."""
+    best, best_key = None, None
+    for e in endpoints or []:
+        pr = e.get("pricing") or {}
+        if (e.get("status") not in (None, 0, "0") and str(e.get("status")).lower() in ("down", "unavailable")):
+            continue
+        cost = session_cost(pr, avg)
+        try:
+            key = cost if cost is not None else float(pr.get("prompt") or 0) + float(pr.get("completion") or 0)
+        except (TypeError, ValueError):
+            continue
+        if best_key is None or key < best_key:
+            best, best_key = e, key
+    if best is None:
+        return None
+    pr = best.get("pricing") or {}
+    rates = best.get("rates") or {}
+    return {"provider": best.get("provider_name") or best.get("provider_slug") or "?", "tag": best.get("tag") or best.get("slug"),
+            "price_in": rates.get("prompt_per_1m"), "price_out": rates.get("completion_per_1m"),
+            "price_cache_read": rates.get("cache_read_per_1m"), "price_cache_write": rates.get("cache_write_per_1m"),
+            "per_session": session_cost(pr, avg), "providers": len(endpoints or [])}
+
+
+class PricesBody(BaseModel):
+    ids: list[str] = []
+
+
+@router.post("/model-prices")
+async def model_prices(body: PricesBody) -> dict[str, Any]:
+    """Cheapest-provider prices (from OpenRouter's per-model endpoints) and the per-session
+    estimate for up to 40 models. Endpoints are cached per model by the catalog, so repeated
+    calls are instant; fetches run 6 at a time."""
+    from backend.config import openrouter_api_key
+    from backend.model_catalog import get_catalog
+    key = openrouter_api_key()
+    avg = await asyncio.to_thread(session_averages)
+    ids = [i for i in dict.fromkeys(body.ids or []) if isinstance(i, str) and i][:40]
+    if not key:
+        return {"ok": True, "prices": {}, "session": avg, "note": "OpenRouter has no key yet."}
+    sem = asyncio.Semaphore(6)
+    out: dict[str, Any] = {}
+
+    async def one(mid: str) -> None:
+        async with sem:
+            try:
+                res = await get_catalog().fetch_endpoints(mid, key)
+                ch = cheapest_endpoint(res.get("endpoints") or [], avg)
+                if ch:
+                    out[mid] = ch
+            except Exception as exc:
+                logger.warning("[AIConfig] Could not price %s from its providers: %s", mid, exc)
+
+    await asyncio.gather(*(one(m) for m in ids))
+    logger.info("[AIConfig] Cheapest-provider prices for %d of %d model(s) (average session: %s in / %s cached / %s out tokens over %s session(s)).",
+                len(out), len(ids), avg.get("input"), avg.get("cached"), avg.get("output"), avg.get("sessions"))
+    return {"ok": True, "prices": out, "session": avg}
+
+
 @router.get("/catalog")
 async def catalog(force: int = 0) -> dict[str, Any]:
     from backend.ai_engines import antigravity_cli, claude_cli
     from backend.config import openrouter_api_key
     rows: list = []
     note = ""
+    avg = await asyncio.to_thread(session_averages)
     key = openrouter_api_key()
     if key:
         try:
@@ -131,6 +236,8 @@ async def catalog(force: int = 0) -> dict[str, Any]:
                 pr = m.get("pricing") or {}
                 rows.append({"key": "openrouter|" + m["id"], "engine": "openrouter", "group": "OpenRouter", "id": m["id"], "name": m.get("name") or m["id"],
                              "context": m.get("context_length"), "price_in": _price_per_m(pr.get("prompt")), "price_out": _price_per_m(pr.get("completion")),
+                             "price_cache_read": _price_per_m(pr.get("input_cache_read")), "price_cache_write": _price_per_m(pr.get("input_cache_write")),
+                             "per_session": session_cost(pr, avg), "price_source": "list price",
                              "vision": bool(m.get("vision")), "thinking": None, "efforts": ["low", "medium", "high"], "subscription": False})
             if res.get("note"):
                 note = res["note"]
@@ -156,7 +263,7 @@ async def catalog(force: int = 0) -> dict[str, Any]:
     counts: dict = {}
     for r in rows:
         counts[r["group"]] = counts.get(r["group"], 0) + 1
-    return {"ok": True, "models": rows, "counts": counts, "total": len(rows), "note": note}
+    return {"ok": True, "models": rows, "counts": counts, "total": len(rows), "note": note, "session": avg}
 
 
 async def _test_role(role: dict, name: str) -> dict:
@@ -207,7 +314,17 @@ async def live(conversation: str = "") -> dict[str, Any]:
         conv = conversation or getattr(_a, "_active_conversation_id", "") or ""
     except Exception:
         conv = conversation
-    last = rows[-1] if rows else None
+    # ONLY numbers that belong to the ACTIVE engine and THIS chat. Without this, a subscription
+    # configuration showed "Served by Relace" and 73,451 tokens left over from an earlier
+    # OpenRouter reply (bug 2026-12-17).
+    def _eng(r: dict) -> str:
+        if r.get("engine"):
+            return r["engine"]
+        prov = str(r.get("served_by") or r.get("provider") or "")
+        return "claude_cli" if prov == "Claude subscription" else "antigravity_cli" if prov == "Google plan" else "openrouter"
+    mine = [r for r in rows if conv and r.get("conversation_id") == conv and _eng(r) == engine]
+    last = mine[-1] if mine else None
+    logger.debug("[AIConfig] Live usage: chat %s, engine %s: %d matching row(s) of %d.", conv or "(none)", engine, len(mine), len(rows))
     chat_cost = sum(float(r.get("cost_actual") or 0) for r in rows if conv and r.get("conversation_id") == conv)
     out: dict[str, Any] = {"ok": True, "active": {"id": cfg.get("id"), "name": cfg.get("name"), "engine": engine, "engine_label": ENGINE_LABELS.get(engine, engine),
                                                   "model": t.get("model"), "effort": t.get("effort"), "looking_model": (cfg.get("looking") or {}).get("model")},

@@ -19,8 +19,8 @@
         } catch (e) { /* never break the app */ }
     };
     AH.addSource = (fn) => AH.sources.push(fn);
-    AH.toast = function (msg, kind) {
-        try { if (typeof toast === "function") toast(msg, kind || "success"); } catch (e) { /* ignore */ }
+    AH.toast = function (msg, kind, opts) {
+        try { if (typeof toast === "function") toast(msg, kind || "success", opts); } catch (e) { /* ignore */ }
     };
     function clean(s, n) { return String(s == null ? "" : s).replace(/\s+/g, " ").trim().slice(0, n || 80); }
     function isTyping(t) {
@@ -42,10 +42,15 @@
         eye: '<svg viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg>',
         eyeoff: '<svg viewBox="0 0 24 24"><path d="M3 3l18 18"/><path d="M10.6 5.7A9.5 9.5 0 0112 5.5c6 0 9.5 6.5 9.5 6.5a16 16 0 01-3.2 3.9M6.5 7.3A16 16 0 002.5 12S6 18.5 12 18.5c1.4 0 2.7-.3 3.8-.8"/><path d="M9.9 9.9a3 3 0 004.2 4.2"/></svg>',
         gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg>',
+        flag: '<svg viewBox="0 0 24 24"><path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/></svg>',
+        ok: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.6 2.6L16 9.5"/></svg>',
+        info: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.6v.2"/></svg>',
+        bad: '<svg viewBox="0 0 24 24"><path d="M12 3.5l9.5 16.5h-19z"/><path d="M12 10v4.5"/><path d="M12 17.4v.2"/></svg>',
     };
 
     // ------------------------------------------------------------------ header
     const NAV = [["create", "Create"], ["gallery", "Gallery"], ["experiments", "Experiments"], ["spending", "Spending"], ["library", "Library"]];
+    const NAV_TIP = { create: "Chat with the AI agent and make images", gallery: "Browse, search and organise your pictures", experiments: "Compare A/B runs and see the winners", spending: "Read-only GPU and AI cost totals", library: "Recipes, models, characters, GPUs and logs" };
 
     function buildHeader() {
         if ($("ah-header")) return;
@@ -54,17 +59,18 @@
         h.setAttribute("aria-label", "App header");
         h.innerHTML =
             '<div class="ah-g ah-pillbar" id="ah-left">' +
+            '<span id="ah-tab-ind" aria-hidden="true"></span>' +
             '<img id="ah-app-icon" src="/api/appearance/app-icon.png" alt="App icon">' +
             '<span class="ah-brand">Comfy</span>' +
-            NAV.map((n) => `<button type="button" class="ah-b" id="ah-nav-${n[0]}" data-ah-view="${n[0]}" aria-label="Go to ${n[1]}">${n[1]}</button>`).join("") +
+            NAV.map((n) => `<button type="button" class="ah-b" id="ah-nav-${n[0]}" data-ah-view="${n[0]}" aria-label="Go to ${n[1]}" data-tip="${NAV_TIP[n[0]] || n[1]}">${n[1]}</button>`).join("") +
             "</div>" +
-            `<button type="button" class="ah-g ah-b" id="ah-search" aria-label="Search or run anything">${ICON.search}<span class="ah-grow">Search or run anything</span><span class="ah-kbd">Alt Space</span></button>` +
+            `<button type="button" class="ah-g ah-b" id="ah-search" aria-label="Search or run anything" data-tip="Search or run anything · Alt Space">${ICON.search}<span class="ah-grow">Search or run anything</span><span class="ah-kbd">Alt Space</span></button>` +
             '<div class="ah-g ah-pillbar" id="ah-right">' +
             '<div class="ah-podinfo"><span class="ah-dot" id="ah-pod-dot"></span><span id="ah-pod-text">No pod</span></div>' +
-            '<button type="button" class="ah-b ah-stop" id="ah-btn-stop" aria-label="Stop the pod" hidden>Stop</button>' +
-            '<button type="button" class="ah-b ah-launch" id="ah-btn-launch" aria-label="Launch a pod">Launch</button>' +
-            `<button type="button" class="ah-b ah-icon" id="ah-btn-reveal" aria-label="Reveal the background" data-tip="Reveal the background · \`">${ICON.moon}</button>` +
-            `<button type="button" class="ah-b ah-icon" id="ah-btn-hide" aria-label="Hide all images" data-tip="Hide all images · H">${ICON.eye}</button>` +
+            '<button type="button" class="ah-b ah-stop" id="ah-btn-stop" aria-label="Stop the pod" data-tip="Stop the pod now so nothing keeps billing" hidden>Stop</button>' +
+            `<button type="button" class="ah-b ah-icon" id="ah-btn-reports" aria-label="Reports" data-tip="File or review reports">${ICON.flag}</button>` +
+            `<button type="button" class="ah-b ah-icon" id="ah-btn-reveal" aria-label="Reveal the background" data-tip="Fade the app out to see the background · \`">${ICON.moon}</button>` +
+            `<button type="button" class="ah-b ah-icon" id="ah-btn-hide" aria-label="Hide all images" data-tip="Hide every picture and the background · H">${ICON.eye}</button>` +
             `<button type="button" class="ah-b ah-icon" id="ah-btn-settings" aria-label="Settings" data-tip="Settings · Ctrl ,">${ICON.gear}</button>` +
             "</div>";
         document.body.insertBefore(h, document.body.firstChild);
@@ -79,7 +85,7 @@
         $("ah-btn-hide").addEventListener("click", () => setHide(!html.classList.contains("ah-hide-img"), "the header button"));
         $("ah-btn-settings").addEventListener("click", () => openAppearance());
         $("ah-btn-stop").addEventListener("click", () => { AH.log("Stop pod pressed in the header: pressing the app's Terminate button."); clickId("btn-terminate"); });
-        $("ah-btn-launch").addEventListener("click", () => { AH.log("Launch pressed in the header: pressing the app's Launch Pod button."); clickId("btn-start"); });
+        $("ah-btn-reports").addEventListener("click", () => { AH.log("Reports pressed in the header."); openReports("the header button"); });
 
         // layers that only exist for Reveal mode
         const catcher = document.createElement("div");
@@ -112,6 +118,12 @@
         document.body.appendChild(tip);
     }
 
+    let prevView = "chat";
+    function openReports(by) {
+        try { (typeof AH.goView === "function" ? AH.goView : goView)("reports"); }
+        catch (e) { AH.log("Could not open Reports: " + (e && e.message || e), "warn"); }
+    }
+    AH.openReports = openReports;
     function clickId(id) { const b = $(id); if (b && !b.disabled) b.click(); }
     function goView(v) {
         try {
@@ -143,10 +155,46 @@
     AH.openAppearance = openAppearance;
     AH.goView = goView;
 
+    // ---- page transitions (horizontal strip, see ah.css) -------------------------------
+    const RANK = { chat: 0, gallery: 1, experiments: 2, "ah-experiments": 2, spending: 3, "ah-spending": 3, library: 4, "ah-library": 4, characters: 4, system: 4, reports: 5, settings: 6, "ah-settings": 6 };
+    let lastViewEl = null, transTimer = 0;
+    function trackTransition() {
+        try {
+            const cur = document.querySelector(".views .view.active");
+            if (!cur || cur === lastViewEl) return;
+            const old = lastViewEl; lastViewEl = cur;
+            if (!old || !AH.isOn()) return;
+            const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+            document.querySelectorAll(".views .view.ah-entering, .views .view.ah-leaving").forEach((v) => v.classList.remove("ah-entering", "ah-leaving", "ah-enter-r", "ah-enter-l", "ah-leave-r", "ah-leave-l"));
+            if (reduced) return;
+            const ra = RANK[old.dataset.view], rb = RANK[cur.dataset.view];
+            const dir = (rb == null ? 4 : rb) >= (ra == null ? 4 : ra) ? "r" : "l";
+            cur.classList.add("ah-entering", "ah-enter-" + dir);
+            old.classList.add("ah-leaving", "ah-leave-" + dir);
+            clearTimeout(transTimer);
+            transTimer = setTimeout(() => { cur.classList.remove("ah-entering", "ah-enter-r", "ah-enter-l"); old.classList.remove("ah-leaving", "ah-leave-r", "ah-leave-l"); }, 520);
+            AH.log(`Page change ${old.dataset.view} -> ${cur.dataset.view}: slides ${dir === "r" ? "left" : "right"} (strip transition).`);
+        } catch (e) { /* never break navigation */ }
+    }
+    function moveIndicator() {
+        const ind = $("ah-tab-ind"), left = $("ah-left");
+        if (!ind || !left) return;
+        const on = left.querySelector(".ah-b.on");
+        if (!on) { ind.classList.remove("on"); return; }
+        ind.style.width = on.offsetWidth + "px";
+        ind.style.transform = `translateX(${on.offsetLeft}px)`;
+        ind.classList.add("on");
+    }
+    window.addEventListener("resize", () => setTimeout(moveIndicator, 60));
+    try { if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => setTimeout(moveIndicator, 30)); } catch (e) { /* ignore */ }
+
     function syncNav() {
+        trackTransition();
         const raw = activeView();
+        if (raw && raw !== "reports") prevView = raw;
         const mapped = raw === "chat" ? "create"
-            : raw === "ah-library" || raw === "characters" || raw === "reports" || raw === "system" ? "library"
+            : raw === "reports" ? "reports"
+            : raw === "ah-library" || raw === "characters" || raw === "system" ? "library"
             : raw === "ah-experiments" ? "experiments"
             : raw === "ah-spending" ? "spending"
             : raw === "ah-settings" ? "settings"
@@ -154,6 +202,9 @@
         document.querySelectorAll("#ah-header [data-ah-view]").forEach((b) => b.classList.toggle("on", b.dataset.ahView === mapped));
         const sb = $("ah-btn-settings");
         if (sb) sb.classList.toggle("on", mapped === "settings");
+        const rb = $("ah-btn-reports");
+        if (rb) rb.classList.toggle("on", mapped === "reports");
+        moveIndicator();
     }
 
     const POD_TEXT = { offline: "No pod \u00b7 nothing billing", creating: "Starting a pod\u2026", starting: "Pod starting\u2026", running: "Pod running", terminating: "Stopping the pod\u2026", error: "Pod problem" };
@@ -172,9 +223,6 @@
             const term = $("btn-terminate");
             const active = !!term && !term.disabled;
             $("ah-btn-stop").hidden = !active;
-            const launch = $("ah-btn-launch");
-            launch.hidden = active;
-            launch.disabled = key === "terminating";
         } catch (e) { /* ignore */ }
     }
 
@@ -190,7 +238,8 @@
         html.classList.toggle("ah-hide-img", !!on);
         const b = $("ah-btn-hide");
         if (b) { b.classList.toggle("on", !!on); b.innerHTML = on ? ICON.eyeoff : ICON.eye; }
-        AH.log((on ? "Hide images ON (every picture is blurred)" : "Hide images OFF") + (by ? ` via ${by}` : "") + ".");
+        try { window.dispatchEvent(new CustomEvent("ah-hide-images", { detail: { on: !!on } })); } catch (e) { /* ignore */ }
+        AH.log((on ? "Hide images ON (every picture is blurred, background switched to a drawn preset)" : "Hide images OFF") + (by ? ` via ${by}` : "") + ".");
     }
     AH.setReveal = setReveal;
     AH.setHide = setHide;
@@ -268,8 +317,9 @@
         tip.style.top = Math.round(y) + "px";
         tip.classList.add("show");
     }
+    let lastPtr = "mouse";
     function onTipOver(e) {
-        if (!AH.isOn()) return;
+        if (!AH.isOn() || lastPtr === "touch") return;
         const el = e.target && e.target.closest ? e.target.closest("[title],[data-ah-title],[data-tip]") : null;
         if (!el || el === tipFor) return;
         if (el.hasAttribute("title")) takeTitle(el);
@@ -288,6 +338,7 @@
     let cmdRows = [], cmdSel = 0, cmdOpenedBy = "";
     function viewCommands() {
         const out = NAV.map((n, i) => ({ group: "Go to", label: n[1] === "System" ? "System (GPUs, launch settings, agent mode)" : n[1] === "Create" ? "Create (the AI agent)" : n[1], hint: "view", kw: "go open " + n[1], run: () => goView(n[0]) }));
+        out.push({ group: "Go to", label: "Reports", hint: "view", kw: "reports report bug file feedback problem review", run: () => openReports("the command bar") });
         out.push({ group: "Go to", label: "Appearance settings (background, theme, look)", hint: "Ctrl ,", kw: "settings appearance background theme", run: openAppearance });
         return out;
     }
@@ -432,11 +483,12 @@
         closeCmd("a command ran");
         try { r.run(); } catch (e) { AH.log(`Command "${r.label}" failed: ${e && e.message || e}`, "error"); }
     }
-    function cmdIsOpen() { const c = $("ah-cmd"); return !!c && !c.hidden; }
+    function cmdIsOpen() { const c = $("ah-cmd"); return !!c && !c.hidden && !c.classList.contains("closing"); }
     function openCmd(by) {
         const c = $("ah-cmd");
         if (!c) return;
         hideTip();
+        c.classList.remove("closing");
         c.hidden = false;
         cmdOpenedBy = by;
         const input = $("ah-cmd-input");
@@ -447,11 +499,15 @@
     }
     function closeCmd(why) {
         const c = $("ah-cmd");
-        if (!c || c.hidden) return;
-        c.hidden = true;
+        if (!c || c.hidden || c.classList.contains("closing")) return;
+        const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
         if (why === "Esc" || why === "the backdrop") AH.log(`Command bar closed (${why}).`);
+        if (reduced) { c.hidden = true; return; }
+        c.classList.add("closing");
+        setTimeout(() => { c.hidden = true; c.classList.remove("closing"); }, 150);
     }
     AH.openCmd = openCmd;
+    AH.openCommandBar = function () { openCmd("the desktop shell (Alt+Space)"); };
 
     // --------------------------------------------------------------- shortcuts
     function onKey(e) {
@@ -472,11 +528,113 @@
             if ((e.ctrlKey || e.metaKey) && k === ",") { e.preventDefault(); openAppearance(); return; }
             if (e.ctrlKey || e.metaKey || e.altKey) return;
             if (k === "Escape" && html.classList.contains("ah-reveal")) { setReveal(false, "Esc"); return; }
+            if (k === "Escape" && !typing && !cmdIsOpen() && activeView() === "reports" && !document.querySelector(".feedback-overlay:not([hidden]), .experiment-overlay:not([hidden])")) {
+                AH.log("Esc pressed on the Reports page: going back to " + prevView + ".");
+                (typeof AH.goView === "function" ? AH.goView : goView)(prevView === "chat" ? "create" : String(prevView).replace(/^ah-/, ""));
+                return;
+            }
             if (typing || cmdIsOpen()) return;
             if (e.code === "Backquote") { e.preventDefault(); setReveal(!html.classList.contains("ah-reveal"), "the ` key"); return; }
             if ((k === "h" || k === "H") && !e.shiftKey && !document.querySelector(".feedback-overlay:not([hidden]) textarea:focus")) { setHide(!html.classList.contains("ah-hide-img"), "the H key"); }
         } catch (err) { /* never break typing */ }
     }
+
+    // ----------------------------------------------------- notifications (toasts)
+    // Small glass cards that slide down under the search pill. They stack, pause while the
+    // mouse is over them, close by themselves after ~4 s with an accent line running along
+    // the bottom; errors stay until dismissed and can carry one action button.
+    const TOAST_MS = 4000, TOAST_MAX = 5;
+    function toastKind(k) {
+        k = String(k || "").toLowerCase();
+        if (/err|fail|bad|warn/.test(k)) return "error";
+        if (/^(success|ok|done)$/.test(k)) return "success";
+        return "info";
+    }
+    function placeToasts() {
+        const box = $("ah-toasts");
+        if (!box) return;
+        const s = $("ah-search");
+        const r = s && s.getBoundingClientRect();
+        if (r && r.width > 0) { box.style.left = Math.round(r.left + r.width / 2) + "px"; box.style.top = Math.round(r.bottom + 12) + "px"; }
+        else { box.style.left = "50%"; box.style.top = "92px"; }
+    }
+    function dismissToast(el, why) {
+        if (!el || el.dataset.gone) return;
+        el.dataset.gone = "1";
+        clearTimeout(el._t);
+        el.classList.add("out");
+        setTimeout(() => el.remove(), 260);
+        AH.log(`Notification closed (${why}): "${clean(el.dataset.msg, 70)}".`);
+    }
+    AH.pushToast = function (message, kind, opts) {
+        try {
+            opts = opts || {};
+            let box = $("ah-toasts");
+            if (!box) { box = document.createElement("div"); box.id = "ah-toasts"; box.setAttribute("role", "status"); box.setAttribute("aria-live", "polite"); document.body.appendChild(box); }
+            placeToasts();
+            const kd = toastKind(kind);
+            const msg = String(message == null ? "" : message);
+            const same = Array.from(box.children).find((c) => c.dataset.msg === msg && !c.dataset.gone);
+            if (same) { same.classList.remove("bump"); void same.offsetWidth; same.classList.add("bump"); if (kd !== "error") { restartToast(same); } return same; }
+            const el = document.createElement("div");
+            el.className = "ah-toast " + kd;
+            el.dataset.msg = msg;
+            const act = opts.action || (kd === "error" && $("btn-open-logs") ? { label: "Open logs", run: () => clickId("btn-open-logs") } : null);
+            el.innerHTML = '<span class="ah-toast-ico">' + (kd === "error" ? ICON.bad : kd === "success" ? ICON.ok : ICON.info) + '</span><span class="ah-toast-msg"></span>' +
+                (act ? '<button type="button" class="ah-toast-act"></button>' : "") + '<button type="button" class="ah-toast-x" aria-label="Dismiss">\u00d7</button>' + (kd === "error" ? "" : '<span class="ah-toast-bar"></span>');
+            el.querySelector(".ah-toast-msg").textContent = msg;
+            if (act) { const ab = el.querySelector(".ah-toast-act"); ab.textContent = act.label; ab.addEventListener("click", () => { try { act.run(); } catch (e) { /* ignore */ } dismissToast(el, "action"); }); }
+            el.querySelector(".ah-toast-x").addEventListener("click", () => dismissToast(el, "dismissed"));
+            el.addEventListener("mouseenter", () => { el.classList.add("hold"); clearTimeout(el._t); el._left = Math.max(600, (el._left || TOAST_MS) - (Date.now() - (el._t0 || Date.now()))); });
+            el.addEventListener("mouseleave", () => { el.classList.remove("hold"); armToast(el, el._left); });
+            box.appendChild(el);
+            while (box.children.length > TOAST_MAX) { const old = box.firstElementChild; if (old.classList.contains("error") && box.children.length <= TOAST_MAX + 3) break; dismissToast(old, "stack full"); box.removeChild(old); }
+            if (kd !== "error") { armToast(el, TOAST_MS); const bar = el.querySelector(".ah-toast-bar"); if (bar) bar.style.animationDuration = TOAST_MS + "ms"; }
+            AH.log(`Notification shown (${kd}${act ? ", with button " + act.label : ""}): "${clean(msg, 90)}".`);
+            return el;
+        } catch (e) { AH.log("Could not show a notification: " + (e && e.message || e), "warn"); return null; }
+    };
+    function armToast(el, ms) {
+        if (el.dataset.kind === "error" || el.classList.contains("error")) return;
+        clearTimeout(el._t); el._t0 = Date.now(); el._left = ms;
+        el._t = setTimeout(() => dismissToast(el, "timed out"), ms);
+    }
+    function restartToast(el) {
+        const bar = el.querySelector(".ah-toast-bar");
+        if (bar) { bar.style.animation = "none"; void bar.offsetWidth; bar.style.animation = ""; bar.style.animationDuration = TOAST_MS + "ms"; }
+        armToast(el, TOAST_MS);
+    }
+    window.addEventListener("resize", placeToasts);
+
+    // --------------------------------- Windows notifications + taskbar progress
+    AH.desktopNotify = function (title, body) {
+        try {
+            let on = true;
+            if (typeof AH.notificationsEnabled === "function") on = AH.notificationsEnabled();
+            else { try { on = localStorage.getItem("ahNotifications") !== "false"; } catch (e) { /* ignore */ } }
+            if (!on) { AH.log(`Windows notification "${clean(title, 60)}" skipped: Notifications are switched off in Settings.`); return false; }
+            const api = window.pywebview && window.pywebview.api;
+            if (api && typeof api.notify === "function") {
+                Promise.resolve(api.notify(String(title || "Comfy"), String(body || ""))).then((ok) => AH.log(`Windows notification "${clean(title, 60)}" ${ok ? "sent" : "was not shown by Windows"}.`, ok ? "info" : "warn")).catch((e) => AH.log("Windows notification failed: " + (e && e.message || e), "warn"));
+                return true;
+            }
+            if (typeof Notification !== "undefined") {
+                const show = () => { try { new Notification(title, { body }); AH.log(`Browser notification "${clean(title, 60)}" shown (desktop bridge not available).`); } catch (e) { /* ignore */ } };
+                if (Notification.permission === "granted") show();
+                else if (Notification.permission === "default") Notification.requestPermission().then((p) => { if (p === "granted") show(); }).catch(() => {});
+                return true;
+            }
+            AH.log(`Notification "${clean(title, 60)}" could not be shown: no desktop bridge and no browser notifications.`, "warn");
+        } catch (e) { AH.log("desktopNotify failed: " + (e && e.message || e), "warn"); }
+        return false;
+    };
+    AH.taskbarProgress = function (fraction) {
+        try {
+            const api = window.pywebview && window.pywebview.api;
+            if (api && typeof api.set_taskbar_progress === "function") return Promise.resolve(api.set_taskbar_progress(fraction == null ? null : Number(fraction))).catch(() => false);
+        } catch (e) { /* ignore */ }
+        return Promise.resolve(false);
+    };
 
     // -------------------------------------------------------------------- init
     function init() {
@@ -492,6 +650,23 @@
         if (term) new MutationObserver(syncPod).observe(term, { attributes: true, attributeFilter: ["disabled"] });
         setInterval(syncPod, 2500);
         window.addEventListener("keydown", onKey, true);
+        // touch: remember the last pointer type (no hover tooltips after a tap) and let a long press act as a right click
+        let lpTimer = 0, lpX = 0, lpY = 0, lpEl = null, ctxSeen = false;
+        window.addEventListener("pointerdown", (e) => {
+            lastPtr = e.pointerType || "mouse";
+            clearTimeout(lpTimer);
+            if (e.pointerType !== "touch" || !e.isPrimary) return;
+            lpX = e.clientX; lpY = e.clientY; lpEl = e.target; ctxSeen = false;
+            lpTimer = setTimeout(() => {
+                if (ctxSeen || !lpEl || !lpEl.isConnected) return;
+                const ev = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: lpX, clientY: lpY, button: 2 });
+                lpEl.dispatchEvent(ev);
+                AH.log(`Long press at ${Math.round(lpX)},${Math.round(lpY)} acted as a right click on <${lpEl.tagName.toLowerCase()}>.`);
+            }, 650);
+        }, true);
+        window.addEventListener("pointermove", (e) => { if (e.pointerType === "touch" && Math.hypot(e.clientX - lpX, e.clientY - lpY) > 12) clearTimeout(lpTimer); }, true);
+        ["pointerup", "pointercancel"].forEach((n) => window.addEventListener(n, () => clearTimeout(lpTimer), true));
+        window.addEventListener("contextmenu", () => { ctxSeen = true; clearTimeout(lpTimer); }, true);
         document.addEventListener("mouseover", onTipOver, true);
         document.addEventListener("mouseout", onTipOut, true);
         ["mousedown", "wheel", "keydown", "scroll", "blur"].forEach((ev) => window.addEventListener(ev, hideTip, true));
