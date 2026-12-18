@@ -95,6 +95,16 @@ def _id_for(harness: dict, name_: str) -> str:
     return ""
 
 
+def _gemini_id(harness: dict) -> str:
+    """The user's Gemini configuration, whatever its name ('Gemini 4 Carbon', ...): the first one whose thinking
+    role is a Gemini model on the Google plan engine (a fixed name 'Gemini' gave HTTP 404 on 2026-12-18)."""
+    for c in harness.get("_cfg_list") or []:
+        t = c.get("thinking") or {}
+        if t.get("engine") == "antigravity_cli" and str(t.get("model") or "").lower().startswith("gemini"):
+            return c.get("id") or ""
+    return ""
+
+
 async def teardown(harness: dict) -> None:
     base = app_base(harness)
     orig = harness.get("_orig_ai_cfg") or "everyday"
@@ -210,7 +220,7 @@ async def _look_round(harness: dict, cfg_id: str, cfg_name: str, tag: str) -> di
 
 
 async def _c_sonnet(h): return await _engine_round(h, _id_for(h, "Claude Sonnet"), "Claude Sonnet", "claude_cli", "1_sonnet")
-async def _c_gemini(h): return await _engine_round(h, _id_for(h, "Gemini"), "Gemini", "antigravity_cli", "2_gemini")
+async def _c_gemini(h): return await _engine_round(h, _gemini_id(h), "Gemini", "antigravity_cli", "2_gemini")
 
 
 async def _c_temp(h):
@@ -220,7 +230,7 @@ async def _c_temp(h):
 
 
 async def _l_sonnet(h): return await _look_round(h, _id_for(h, "Claude Sonnet"), "Claude Sonnet", "1_sonnet")
-async def _l_gemini(h): return await _look_round(h, _id_for(h, "Gemini"), "Gemini", "2_gemini")
+async def _l_gemini(h): return await _look_round(h, _gemini_id(h), "Gemini", "2_gemini")
 
 
 async def _l_temp(h):

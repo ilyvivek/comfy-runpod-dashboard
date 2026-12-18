@@ -26,6 +26,11 @@ html.ah #view-gallery.active {
     flex-direction: column;
     flex: 1 1 auto;
     min-height: 0;
+    /* The page must be exactly the window's page area so .ah-gal-body scrolls inside it: #views is a block,
+       not a flex column, so flex:1 alone let the page grow to its content (3,687 px) and, once the window
+       stopped scrolling (page-jump guard, html overflow: clip), the lower images and the selection bar were
+       unreachable (harness 2026-12-18). */
+    height: 100%;
     padding: 0;
     gap: 0;
     overflow: hidden;

@@ -39,6 +39,26 @@ is the approval (paid cases included) — run at once.
   closing (probe every 0.5 s) plus a 20 s log-stall fallback. Never bypass the wrapper. The
   report must say "THE USER CLOSED THE APP WINDOW (detected at HH:MM:SS, signal: ...)".
 - Teardown always terminates the pod, even on failure.
+- Live cases never chat in one of the user's sessions: `agent_flow.standard_setup` remembers the session list and the open session and starts a fresh one; `standard_teardown` deletes every session the run made and reopens the user's. A stopped run skips teardown: after stopping one, delete its leftover sessions (check their text first) (2026-12-18).
+
+## Screens: 1920x1080 and 2560x1440, never resizing the window (user mandates 2026-12-18)
+- Every UI test and screenshot runs on TWO screens: 1920x1080 and 2560x1440. Cases list
+  them in `SIZES = [(1920, 1080), (2560, 1440)]`; screenshot names carry the width.
+- Never resize or un-maximize the user's window ("Why is anything being resized at all?").
+  `page.set_viewport_size()` on the WebView2 page is routed by `AppDriver` to
+  `helpers/real_window.py`, which treats the size as a SCREEN:
+  - 2560x1440 = the user's own screen at 125%: the real maximized window, no emulation
+    (page about 2048x1082) — exactly what the user sees.
+  - 1920x1080 = a 1920x1080 screen at 100%: full screen emulation (screen size, pixel ratio
+    1, the page area a maximized window has there) on ONE long-lived CDP session (an
+    override dies with the session that set it). The window is not touched.
+  - `standard_teardown` clears the emulation and keeps the window maximized.
+- Check the `[RealWindow]` line of each shot (asked screen -> page, screen, pixel ratio).
+  Plain viewport emulation (old pairs) left a white strip and showed a layout the user
+  never sees; resizing the window pulled the app out of full screen. Neither is allowed.
+- `--checks "a|case:b"` runs only the checks whose names contain those parts (`case:part`
+  narrows one case; a bare part narrows every case) — for re-runs of just
+  the unverified checks).
 
 ## UI quirks (do not re-diagnose)
 - The assistant panel is `position: fixed` and slides off-screen when closed — check the

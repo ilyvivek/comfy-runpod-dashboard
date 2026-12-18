@@ -30,7 +30,7 @@ name = "batch1218_b_create_live"
 LABEL = "batch1218_b"
 needs_app = True
 TEST_IMG = "batch1218_hover_test.png"
-SIZES = [(1920, 1080), (2048, 1152)]
+SIZES = [(1920, 1080), (2560, 1440)]  # screens: 1920x1080 at 100% (emulated) and the user's 2560x1440 (real maximized window)
 
 
 def _s(h: dict) -> dict:
@@ -69,6 +69,11 @@ async def setup(harness: dict) -> None:
     await page.evaluate("() => { if (window.AH && !window.AH.isOn()) window.AH.setLook(true, 'harness'); if (window.AH && window.AH.openPage) window.AH.openPage('create'); }")
     await asyncio.sleep(1.2)
     st = _s(harness)
+    # The Sessions list may be folded away (the user's own saved choice): unfold it so its header buttons
+    # have a size, and put the user's choice back in teardown.
+    st["rail_pref"] = await page.evaluate("() => localStorage.getItem('ahRailOpen')")
+    await page.evaluate("() => { const b = document.getElementById('ah-ses-expand-btn'); if (b && b.offsetParent) b.click(); }")
+    await asyncio.sleep(0.8)
     st["made"] = []
     # A harmless COPY of an existing output image (never touches a user image).
     out_dir = Path(str(harness.get("outputs_dir") or ""))
@@ -90,6 +95,11 @@ async def setup(harness: dict) -> None:
 
 async def teardown(harness: dict) -> None:
     st = _s(harness)
+    if st.get("rail_pref") == "0":
+        try:
+            await harness["driver"].page.evaluate("() => { const b = document.getElementById('ah-ses-collapse-btn'); if (b) b.click(); else localStorage.setItem('ahRailOpen', '0'); }")
+        except Exception:  # noqa: BLE001
+            pass
     try:
         # delete every session this run created: the ones it tracked plus any new one it missed (even after a failure)
         extra = []
@@ -145,7 +155,7 @@ async def _check_header(harness: dict) -> dict:
                  oldNew: !!document.querySelector('#ah-sessions-panel .ah-ses-new'), rects,
                  oldSearch: !!document.querySelector('#ah-sessions-panel input[type=search]'), hasHead: !!head };
     }""")
-    sizes = [tuple(r) for r in info["rects"] if r]
+    sizes = [tuple(r) for r in info["rects"] if r and r[0] > 0]
     ok = (not info["named"] and not info["sub"] and len(sizes) == 4 and len(set(sizes)) == 1 and not info["oldNew"])
     return {"ok": ok, "evidence": f"{info}"}
 
@@ -364,7 +374,11 @@ async def _check_touch(harness: dict) -> dict:
         res["search_by_tap"] = await page.evaluate("() => document.querySelector('#ah-sessions-panel .ah-ses-head').classList.contains('searching')")
         await page.keyboard.press("Escape")
         await asyncio.sleep(0.6)
+        await page.evaluate("""() => { window.__plusEv = []; const b = document.getElementById('attach-btn'), m = document.getElementById('attach-menu');
+            ['pointerdown','pointerup','touchstart','touchend','mouseenter','mousedown','click'].forEach(n => b.addEventListener(n, (e) => window.__plusEv.push(n + ':' + (e.pointerType || '') + ':' + (m.hidden ? 'shut' : 'open')), true));
+            document.addEventListener('click', (e) => window.__plusEv.push('doc-click:' + (e.target.id || e.target.className || e.target.tagName) + ':' + (m.hidden ? 'shut' : 'open')), true); }""")
         await tap("#attach-btn")
+        res["plus_events"] = await page.evaluate("() => (window.__plusEv || []).join(' ')")
         res["plus_by_tap"] = await page.evaluate("() => { const m = document.getElementById('attach-menu'); return !m.hidden && m.getBoundingClientRect().width > 0; }")
         await shots(harness, "touch_plus_menu")
         await tap("#attach-btn")
@@ -372,23 +386,61 @@ async def _check_touch(harness: dict) -> dict:
         if st.get("img_path"):
             await tap("#ah-outputs-timeline .ah-out-card")
             res["bar_by_tap"] = await page.evaluate("() => { const b = document.getElementById('ah-hover-bar'); return !!(b && b.classList.contains('on')); }")
+            await asyncio.sleep(0.5)
+            res["viewer_after_first_tap"] = await page.evaluate("() => { const v = document.getElementById('ah-viewer'); return !!(v && !v.hidden); }")
             await shots(harness, "touch_card_bar")
+            # a second tap on the same card opens the viewer; then back out
+            await tap("#ah-outputs-timeline .ah-out-card [data-ah-open-output]")
+            await asyncio.sleep(1.2)
+            res["viewer_after_second_tap"] = await page.evaluate("() => { const v = document.getElementById('ah-viewer'); return !!(v && !v.hidden); }")
+            await page.evaluate("() => { const v = document.getElementById('ah-viewer'); if (v && !v.hidden) document.getElementById('ah-v-back').click(); }")
+            await asyncio.sleep(0.6)
             await tap("#ah-session-title")
         hdl = await page.evaluate("() => { const e = document.getElementById('ah-create-hdl-1'); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, left: r.x }; }")
         if hdl:
-            await cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": hdl["x"], "y": hdl["y"], "id": 0}]})
-            for dx in (-20, -45, -70):
-                await cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": hdl["x"] + dx, "y": hdl["y"], "id": 0}]})
-                await asyncio.sleep(0.05)
-            await cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
-            await asyncio.sleep(0.6)
-            left2 = await page.evaluate("() => document.getElementById('ah-create-hdl-1').getBoundingClientRect().x")
-            res["edge_drag_moved_px"] = round(left2 - hdl["left"], 1)
+            # The edge may already sit at a size limit on one side, so try both directions; the user's own
+            # layout is saved first and put back afterwards.
+            saved_layout = await page.evaluate("() => { const k = `ahCreateLayout:${screen.width}x${screen.height}`; return [k, localStorage.getItem(k)]; }")
+            moved = 0.0
+            tried = []
+            # Edges at a panel's minimum width cannot move (the user's layout may squeeze Outputs to its 340 px
+            # minimum), so the chat panel's right edge is tried first, then others; a move is dragged back after.
+            for hid, sign in (("ah-create-hdl-3", -1), ("ah-create-hdl-3", 1), ("ah-create-hdl-2", 1), ("ah-create-hdl-1", -1)):
+                # close anything an earlier step left open (menus, the attach tray) so nothing covers the edge
+                await page.keyboard.press("Escape")
+                await page.evaluate("() => document.querySelectorAll('.ah-out-more-menu:not([hidden]), #attach-menu:not([hidden])').forEach(m => { m.hidden = true; })")
+                await asyncio.sleep(0.2)
+                start = await page.evaluate("(id) => { const e = document.getElementById(id); if (!e || !e.offsetParent) return null; const r = e.getBoundingClientRect(); const x = r.x + r.width / 2, y = r.y + r.height / 2; const t = document.elementFromPoint(x, y); return { x, y, left: r.x, top: t ? (t.id || String(t.className).slice(0, 40) || t.tagName) : 'none' }; }", hid)
+                if not start:
+                    continue
+                await cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": start["x"], "y": start["y"], "id": 0}]})
+                for dx in (20, 45, 70):
+                    await cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": start["x"] + sign * dx, "y": start["y"], "id": 0}]})
+                    await asyncio.sleep(0.05)
+                await cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+                await asyncio.sleep(0.6)
+                left2 = await page.evaluate("(id) => document.getElementById(id).getBoundingClientRect().x", hid)
+                moved = round(left2 - start["left"], 1)
+                tried.append(f"{hid}:{'+' if sign > 0 else '-'}{moved} (under finger: {start['top']})")
+                if abs(moved) > 5:
+                    # drag it back the same distance so the user's layout is unchanged
+                    back = await page.evaluate("(id) => { const r = document.getElementById(id).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }", hid)
+                    await cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": back["x"], "y": back["y"], "id": 0}]})
+                    for frac in (0.33, 0.66, 1.0):
+                        await cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": back["x"] - moved * frac, "y": back["y"], "id": 0}]})
+                        await asyncio.sleep(0.05)
+                    await cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+                    await asyncio.sleep(0.4)
+                    break
+            res["edge_drag_moved_px"] = moved
+            res["edge_tries"] = tried
+            await page.evaluate("([k, v]) => { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); }", saved_layout)
+            await page.evaluate("() => window.dispatchEvent(new Event('resize'))")
         else:
             res["edge_drag_moved_px"] = None
     finally:
         await cdp.send("Emulation.setTouchEmulationEnabled", {"enabled": False})
-    ok = bool(res.get("search_by_tap") and res.get("plus_by_tap") and (res.get("bar_by_tap", True))
+    ok = bool(res.get("search_by_tap") and res.get("plus_by_tap") and (res.get("bar_by_tap", True)) and not res.get("viewer_after_first_tap") and res.get("viewer_after_second_tap", True)
               and (res.get("edge_drag_moved_px") is None or abs(res["edge_drag_moved_px"]) > 5))
     return {"ok": ok, "evidence": f"{res}"}
 

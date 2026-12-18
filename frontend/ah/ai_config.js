@@ -216,6 +216,10 @@
     function renderBar() {
         if (!els.bar) return;
         const live = state.live || {};
+        // The server's live answer names the active configuration; when it changed elsewhere (another window, a
+        // script) the local copy was stale and the pill showed the new name with the old engine (2026-12-18).
+        const liveId = live.active && live.active.id;
+        if (liveId && liveId !== state.activeId && state.configs.some((c) => c.id === liveId)) state.activeId = liveId;
         const activeCfg = activeConfigObj();
         const name = (live.active && live.active.name) || (activeCfg && activeCfg.name) || "Everyday";
         const eng = (live.active && live.active.engine) || (activeCfg && activeCfg.thinking && activeCfg.thinking.engine) || "openrouter";

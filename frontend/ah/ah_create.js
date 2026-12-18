@@ -1265,7 +1265,9 @@
                 msg = jobsRunning ? "Running your job" : "";
             }
             return { label, state, msg };
-        });
+        }).map((r, i, all) => (i && r.msg && all[i - 1].msg === r.msg ? Object.assign({}, r, { msg: "" }) : r));
+        // ^ two steps can be fed by the same setup light (seen 2026-12-18: "Choosing a GPU" and "Pod running" both
+        //   showed "RTX 4090 ... accepted - booting"); the line is shown once, on the first step.
     }
 
     function downloadsHtml() {
@@ -1311,8 +1313,7 @@
         const name = label.split(" · ")[0].trim() || label;
         const vram = (label.match(/(\d+(?:\.\d+)?)\s*GB/i) || [])[1];
         const specs = [];
-        if (vram) specs.push(`${vram} GB VRAM`);
-        if (Number(st.cost_per_hr) > 0) specs.push(`$${Number(st.cost_per_hr).toFixed(2)}/hr`);
+        if (vram) specs.push(`${vram} GB VRAM`);   // the price is in the subtitle only (no repetition)
         const cloud = String(st.cloud_type || "").toLowerCase();
         const prov = String(st.provider || "runpod_pod");
         const tag = prov !== "runpod_pod" ? (st.provider_label || "") : (cloud === "secure" || cloud === "community" ? cloud : "");
@@ -1321,9 +1322,18 @@
             `<button type="button" class="ah-pod-gpu-btn" data-ah-pod-act="gpu-order" data-tip="Open the GPU launch order">${esc(name)}</button>` +
             (tag ? `<span class="ah-pod-tag">${esc(tag)}</span>` : "") +
             (specs.length ? `<span class="ah-pod-gpu-specs">${esc(specs.join(" · "))}</span>` : "") +
-            (disk ? `<span class="ah-pod-gpu-specs">${esc(disk)}</span>` : "") +
+            // when ready the Disk meter shows it; while the pod shuts down the disk no longer matters
+            (disk && !(String(st.status || "").toLowerCase() === "running" && st.comfy_ready) && String(st.status || "").toLowerCase() !== "terminating" ? `<span class="ah-pod-gpu-specs">${esc(disk)}</span>` : "") +
             `<button type="button" class="ah-pod-logs-btn" data-ah-pod-act="logs" data-tip="Open the live logs">Logs</button>` +
             `</div>`;
+    }
+
+    // The provider badge on the pod card repeats the "Where to generate" selector beside the chat; show it
+    // only when the pod runs somewhere other than what that selector says (no repetition, 2026-12-18).
+    function provDiffers(provKey) {
+        const sel = document.getElementById("compute-provider-select");
+        if (!sel || !sel.value) return false;
+        return String(sel.value) !== String(provKey || "runpod_pod");
     }
 
     function renderPodCard() {
@@ -1367,20 +1377,23 @@
             dotCls += " boot";
             const rows = startupRows(P, st);
             const cur = rows.find((r) => r.state !== "done");
-            title = status === "creating" ? "Choosing a GPU & creating pod…" : (cur ? cur.label : "Starting pod…");
-            sub = status === "creating" ? "Billing has not started yet" : "Pod starting · billing is running";
+            title = "Starting the pod";   // the checklist below shows which step it is on (no repeat in the title)
+            sub = status === "creating" ? "Billing has not started yet" : (st.estimated_cost != null && Number(st.estimated_cost) > 0
+                ? `$${Number(st.estimated_cost).toFixed(2)} so far${st.cost_per_hr ? ` · $${Number(st.cost_per_hr).toFixed(2)}/hr` : ""}` : "Billing is running");
         } else if (isReady) {
             dotCls += " live";
-            const gpu = st.gpu_label ? String(st.gpu_label).split(" · ")[0] : provBadge;
+            // NO REPETITION (user request 2026-12-18): the title is the state only (the GPU name is the button
+            // below); the money spent and the hourly price appear once, here in the subtitle.
+            const money = st.estimated_cost != null ? `$${Number(st.estimated_cost).toFixed(2)} so far${st.cost_per_hr ? ` · $${Number(st.cost_per_hr).toFixed(2)}/hr` : ""}` : "";
             if (finished && S.autoTerminate) {
                 title = "Done · stopping the pod…";
-                sub = st.estimated_cost != null ? `$${Number(st.estimated_cost).toFixed(2)} so far · the pod stops by itself` : "The pod stops by itself";
+                sub = money || "The pod stops by itself";
             } else if (finished) {
-                title = `${gpu} · done`;
-                sub = "Queue finished · the pod stays running (auto-stop is off)";
+                title = "Done";
+                sub = (money ? money + " · " : "") + "the pod stays running";
             } else {
-                title = activeJobs.length ? `${gpu} · generating` : `${gpu} · ready`;
-                sub = st.cost_per_hr ? `$${Number(st.estimated_cost || 0).toFixed(2)} so far` : "Ready for generation";
+                title = activeJobs.length ? "Generating" : "Ready";
+                sub = money || "Ready for generation";
             }
         }
 
@@ -1421,25 +1434,21 @@
             const diskUsed = Number(st.disk_used_gb || 0);
             const memLbl = diskTotal > 0 ? `${diskUsed.toFixed(1)} / ${diskTotal.toFixed(0)} GB` : "—";
             const memPct = diskTotal > 0 ? Math.min(100, Math.round((diskUsed / diskTotal) * 100)) : 0;
-            bodyHtml += `<div class="ah-pod-meters">` +
+            // While the pod shuts down its meters only showed dashes and "Reading the GPU numbers…" (2026-12-18).
+            if (!isStopping) bodyHtml += `<div class="ah-pod-meters">` +
                 `<div class="ah-pod-meter"><div class="ah-pod-meter-top"><span>GPU busy</span><span data-m="util">${esc(busyLbl)}</span></div><div class="ah-bar"><i style="width:${busyPct}%"></i></div></div>` +
                 `<div class="ah-pod-meter"><div class="ah-pod-meter-top"><span>Temperature</span><span data-m="temp">${esc(tempLbl)}</span></div><div class="ah-bar"><i style="width:${tempPct}%"></i></div></div>` +
                 `<div class="ah-pod-meter"><div class="ah-pod-meter-top"><span>GPU memory</span><span data-m="vram">${esc(vramLbl)}</span></div><div class="ah-bar"><i style="width:${vramPct}%"></i></div></div>` +
                 `<div class="ah-pod-meter"><div class="ah-pod-meter-top"><span>Disk</span><span>${esc(memLbl)}</span></div><div class="ah-bar"><i style="width:${memPct}%"></i></div></div>` +
                 `</div>`;
-            if (!g) bodyHtml += `<div class="ah-pod-hint">${esc(S.gpuNote || "Reading the GPU numbers…")}</div>`;
+            if (!g && !isStopping) bodyHtml += `<div class="ah-pod-hint">${esc(S.gpuNote || "Reading the GPU numbers…")}</div>`;
+            // Cost, hourly price and auto-stop are not repeated here (the subtitle and the switch below carry them).
             const chips = [];
-            if (st.cost_per_hr) chips.push(`$${Number(st.cost_per_hr).toFixed(2)} / hr`);
-            if (st.estimated_cost != null) chips.push(`$${Number(st.estimated_cost).toFixed(2)} so far`);
             if (st.runtime_minutes != null) chips.push(`up ${st.runtime_minutes} min`);
-            if (!P.preview) chips.push("no live preview on Serverless");
             const idleMin = Number(st.idle_minutes || 0);
-            if (S.autoTerminate) {
-                chips.push(queueBusy ? "stops when queue finishes" : (finished ? "stopping" : (idleMin > 0 ? `idle ${idleMin} min · auto-stop on` : "auto-stop when queue finishes")));
-            } else {
-                chips.push(idleMin > 0 ? `idle ${idleMin} min · stays running` : "stays running after queue");
-            }
-            bodyHtml += `<div class="ah-pod-chips">${chips.map((c) => `<span class="ah-pod-chip">${esc(c)}</span>`).join("")}</div>`;
+            if (idleMin > 0) chips.push(`idle ${idleMin} min`);
+            if (!P.preview) chips.push("no live preview on Serverless");
+            if (chips.length) bodyHtml += `<div class="ah-pod-chips">${chips.map((c) => `<span class="ah-pod-chip">${esc(c)}</span>`).join("")}</div>`;
             bodyHtml += `<div class="ah-pod-autostop"><span>Stop the pod when the queue finishes</span>` +
                 `<button type="button" id="ah-autostop-switch" class="ah-switch${S.autoTerminate ? " on" : ""}" role="switch" aria-checked="${S.autoTerminate ? "true" : "false"}" aria-label="Stop the pod when the queue finishes"><span></span></button></div>`;
         } else if (isOffline && finished) {
@@ -1458,7 +1467,7 @@
             `<div class="ah-pod-top">` +
             `<span class="${dotCls}"></span>` +
             `<div class="ah-pod-titles"><span class="ah-pod-title">${esc(title)}</span><span class="ah-pod-sub">${esc(sub)}</span></div>` +
-            `<span class="ah-pod-prov">${esc(provBadge)}</span>` +
+            (provDiffers(provKey) ? `<span class="ah-pod-prov">${esc(provBadge)}</span>` : "") +
             `</div>` +
             ((isBooting || isReady || isStopping) ? gpuLineHtml(st) : "") +
             bodyHtml +
@@ -1551,7 +1560,7 @@
     function buildStagePipsHtml(activeIdx, extra) {
         return `<div class="ah-stage-pips">` + STAGE_PIPS.map((lbl, idx) => {
             const cls = idx < activeIdx ? "ah-pip done" : idx === activeIdx ? "ah-pip cur" : "ah-pip";
-            const text = (idx === 3 && activeIdx === 3 && extra) ? `${lbl} ${extra}` : lbl;
+            const text = lbl;   // the step count is in the progress line (no repetition, 2026-12-18)
             return `<span class="${cls}">${esc(text)}</span>`;
         }).join("") + `</div>`;
     }
@@ -1659,13 +1668,17 @@
         const liveIds = new Set(jobs.map((j) => j.job_id));
         const names = new Set();
         for (const j of jobs) for (const f of (j.output_files || [])) names.add(baseName(f));
+        // Images already listed from this session's saved records must not be listed again from the chat
+        // (seen live 2026-12-18: every image showed twice, under "Plan 1" and again under "Current plan").
+        const storedNames = new Set();
+        for (const r of S.outputs) if (r.name && !(r.job_id && liveIds.has(r.job_id))) storedNames.add(r.name);
 
         const domImages = [];
         document.querySelectorAll("#chat-gen-list .msg-image, #assistant-messages .msg-image").forEach((card) => {
             const img = card.querySelector("img, video");
             const src = img ? img.getAttribute("src") : "";
             const base = baseName(img ? (img.getAttribute("alt") || img.getAttribute("title") || "") : "");
-            if (!base || names.has(base) || S.owner["img:" + base] !== sid || S.pendingDelete[base]) return;
+            if (!base || names.has(base) || storedNames.has(base) || S.owner["img:" + base] !== sid || S.pendingDelete[base]) return;
             const parsed = buildOutputUrls(src || base);
             const titleText = (card.querySelector(".msg-image-caption span") || {}).textContent || base;
             const target = jobs.find((j) => {
@@ -1738,10 +1751,12 @@
         const p = j.params || {};
         const live = liveDetail(j);
         const dur = (j.finished_at && j.started_at) ? `${Math.max(1, Math.round(j.finished_at - j.started_at))} s` : "";
-        const badge = isDone ? (dur || "done") : isRunning ? `${live.pct}%` : isLoading ? "loading" : isFailed ? "failed" : "queued";
+        // NO REPETITION (2026-12-18): a finished card says "Saved" once (no extra "done"; the size is a chip);
+        // a running card shows its stage only as the highlighted pill and its step only in the progress line.
+        const badge = isDone ? dur : isRunning ? `${live.pct}%` : isLoading ? "loading" : isFailed ? "failed" : "queued";
         const stateText = isDone
-            ? `Saved${p.width && p.height ? ` · ${p.width} × ${p.height}` : ""}`
-            : (isRunning || isLoading) ? live.stage
+            ? "Saved"
+            : (isRunning || isLoading) ? ""
             : isFailed ? (j.error || "Generation failed")
             : "Waiting in queue";
         return { st, isRunning, isLoading, isFailed, isDone, live, dur, badge, stateText, p };
@@ -1772,8 +1787,7 @@
                     if (pipsEl) {
                         const innerPips = STAGE_PIPS.map((lbl, idx) => {
                             const cls = idx < stageIdx ? "ah-pip done" : idx === stageIdx ? "ah-pip cur" : "ah-pip";
-                            const text = (idx === 3 && stageIdx === 3 && extra) ? `${lbl} ${extra}` : lbl;
-                            return `<span class="${cls}">${esc(text)}</span>`;
+                            return `<span class="${cls}">${esc(lbl)}</span>`;   // the step count is in the progress line
                         }).join("");
                         if (pipsEl.innerHTML !== innerPips) pipsEl.innerHTML = innerPips;
                     }
@@ -1943,9 +1957,9 @@
 
                 const extra = live.stage === "Sampling" ? live.text.replace(/^Step\s+/i, "").replace(/\s+of\s+/i, "/") : "";
                 const pipsHtml = (isRunning || isLoading) ? buildStagePipsHtml(live.stageIdx, extra) : "";
-                const placeholder = `<div class="ah-out-thumb-placeholder">${isWaiting ? "Queued" : isFailed ? "Failed" : "Rendering"}</div>`;
+                const placeholder = `<div class="ah-out-thumb-placeholder">${isWaiting ? "Queued" : isFailed ? "Failed" : isDone ? "Loading…" : "Rendering"}</div>`;
                 const thumbInner = imgSrc
-                    ? placeholder + `<img class="ah-hid-img" style="position:relative;z-index:1" src="${esc(imgSrc)}" data-ah-src="${esc(imgSrc)}"${fallbackUrl ? ` data-fallback-src="${esc(fallbackUrl)}"` : ""} alt="${esc(title)}" onload="this.dataset.loaded='1';this.classList.add('loaded')" onerror="if(this.dataset.fbTried!=='1'&&this.dataset.fallbackSrc){this.dataset.fbTried='1';this.src=this.dataset.fallbackSrc;}else{this.classList.remove('loaded');}">`
+                    ? placeholder + `<img class="ah-hid-img" style="position:relative;z-index:1" src="${esc(imgSrc)}" data-ah-src="${esc(imgSrc)}"${fallbackUrl ? ` data-fallback-src="${esc(fallbackUrl)}"` : ""} alt="${esc(title)}" onload="this.dataset.loaded='1';this.classList.add('loaded')" onerror="if(this.dataset.fbTried!=='1'&&this.dataset.fallbackSrc){this.dataset.fbTried='1';this.src=this.dataset.fallbackSrc;}else{this.classList.remove('loaded');if(this.previousElementSibling)this.previousElementSibling.textContent='Image not found';}">`
                     : placeholder;
 
                 const detailsHtml = exp ? (
@@ -2667,6 +2681,7 @@
         if (!main) return;
         if (bar.parentNode !== main) main.appendChild(bar);
         bar.classList.add("on");
+        placeHoverBar(card, bar);
         const favs = await loadFavs(false);
         const fav = bar.querySelector('[data-hv="fav"]');
         if (fav && HV.card === card) {
@@ -2675,6 +2690,21 @@
             fav.setAttribute("data-tip", on ? "Remove from favourites" : "Add to favourites");
             fav.setAttribute("aria-label", on ? "Remove from favourites" : "Add to favourites");
         }
+    }
+
+    // The row sits ON the picture's bottom edge (it used to sit at the bottom of the whole card, over the
+    // "Saved" text, with buttons squeezed to ~16 px); its buttons are sized to fit the picture's width.
+    function placeHoverBar(card, bar) {
+        const thumb = card.querySelector(".ah-out-thumb");
+        if (!thumb || !thumb.offsetWidth) return;
+        const n = bar.querySelectorAll(".ah-hv-btn").length || 5;
+        const coarse = window.matchMedia && matchMedia("(pointer: coarse)").matches;
+        const room = thumb.offsetWidth - 12 - 10 - (n - 1) * 3;
+        const sz = Math.max(22, Math.min(coarse ? 40 : 32, Math.floor(room / n)));
+        bar.style.setProperty("--hv", sz + "px");
+        bar.style.left = (thumb.offsetLeft + 6) + "px";
+        bar.style.bottom = "auto";
+        bar.style.top = Math.max(thumb.offsetTop + 6, thumb.offsetTop + thumb.offsetHeight - sz - 10 - 6) + "px";
     }
 
     function hideHoverBar() {
@@ -2757,8 +2787,10 @@
                 if (!more.hidden) { closeMore(); return; }
                 const r = btn.getBoundingClientRect();
                 more.hidden = false;
-                more.style.left = Math.max(8, Math.min(window.innerWidth - 220, r.left)) + "px";
-                more.style.top = Math.min(window.innerHeight - 250, r.bottom + 6) + "px";
+                more.style.left = Math.max(8, Math.min(window.innerWidth - more.offsetWidth - 8, r.left)) + "px";
+                // open below the button, or above it when the window has no room below (it ran off the bottom)
+                const mh = more.offsetHeight;
+                more.style.top = (r.bottom + 6 + mh <= window.innerHeight - 8 ? r.bottom + 6 : Math.max(8, r.top - mh - 6)) + "px";
                 return;
             }
             closeMore();
@@ -2835,9 +2867,12 @@
         document.addEventListener("pointerdown", (e) => {
             if (HV.more && !HV.more.hidden && !e.target.closest("#ah-hover-more") && !e.target.closest('[data-hv="more"]')) HV.more.hidden = true;
             // Touch: tapping a finished card shows its action bar and keeps it until a tap elsewhere.
+            // The first tap on a card only shows its bar (its click must not also open the viewer, or the bar
+            // was never reachable by touch); a second tap on the same card opens the viewer (2026-12-18).
+            HV.swallowOpen = false;
             if (e.pointerType === "touch" || e.pointerType === "pen") {
                 const card = e.target.closest("#ah-outputs-timeline .ah-out-card");
-                if (card) { HV.sticky = true; if (card !== HV.card) showHoverBar(card); }
+                if (card) { HV.swallowOpen = !(HV.sticky && card === HV.card); HV.sticky = true; if (card !== HV.card) showHoverBar(card); }
                 else if (!e.target.closest("#ah-hover-bar") && !e.target.closest("#ah-hover-more")) { HV.sticky = false; hideHoverBar(); }
             }
         }, true);
@@ -3306,6 +3341,7 @@
             }
             const openThumb = e.target.closest("[data-ah-open-output]");
             if (openThumb) {
+                if (HV.swallowOpen) { HV.swallowOpen = false; clog("Touch: first tap on an output shows its action bar; tap again to open the viewer."); return; }
                 const name = openThumb.dataset.ahOpenOutput;
                 if (name && typeof window.openViewerByFilename === "function") {
                     window.openViewerByFilename(name).catch(() => {});

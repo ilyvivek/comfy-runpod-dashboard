@@ -679,7 +679,25 @@ async def run_case(case_mod, harness: dict) -> dict:
                 setup_failed = e
                 results.append({"name": "setup", "ok": False, "evidence": str(e)})
         if not setup_failed:
-            for check in case_mod.checks:
+            # "case:part" narrows only that case (case name prefix, e.g. "batch1218_b:touch"); a bare
+            # "part" narrows every case. A case with no matching entry runs all of its checks.
+            _cname = (getattr(case_mod, "name", "") or getattr(case_mod, "__name__", "")).lower()
+            _want = []
+            for _x in os.environ.get("CRD_TEST_CHECKS", "").split("|"):
+                _x = _x.strip().lower()
+                if not _x:
+                    continue
+                if ":" in _x:
+                    _cn, _part = _x.split(":", 1)
+                    if _cname.startswith(_cn.strip()) or _cn.strip() in _cname:
+                        _want.append(_part.strip())
+                else:
+                    _want.append(_x)
+            _checks = [c for c in case_mod.checks if not _want or any(w in c["name"].lower() for w in _want)]
+            if _want:
+                print(f"[harness] --checks filter: running {len(_checks)} of {len(case_mod.checks)} check(s) in {getattr(case_mod, 'name', '?')}: "
+                      f"{[c['name'] for c in _checks]}", flush=True)
+            for check in _checks:
                 remaining = case_deadline - time.time()
                 if remaining <= 0:
                     results.append({
@@ -845,6 +863,12 @@ def main() -> int:
     if "--result-file" in args:
         _i = args.index("--result-file")
         result_file = args[_i + 1] if _i + 1 < len(args) else None
+        del args[_i:_i + 2]
+    # --checks "part one|part two" (2026-12-18): run ONLY the checks whose name contains one of these
+    # parts (case-insensitive), so a rerun tests just what is still unverified. Setup/teardown still run.
+    if "--checks" in args:
+        _i = args.index("--checks")
+        os.environ["CRD_TEST_CHECKS"] = args[_i + 1] if _i + 1 < len(args) else ""
         del args[_i:_i + 2]
     only_names = args or None
     cases = load_cases(only_names)

@@ -58,6 +58,21 @@ commit without your/user approval.)*
    - Every screenshot captured — open each image with `read_file` and judge function,
      clarity, readability, wording, and layout. A PASS score alone does not mean the run was
      clean.
+4c. **Paid cases run in their OWN run, after the free run:** the harness runs cases in NAME order
+   (not the order typed), and a boot-failure abort stops the whole run.
+4a. **Run only what is still unverified (user mandate 2026-12-18):** a check that already
+   PASSED is NOT run again unless its feature code or its test code changed after that pass.
+   Before every run list each check as "verified — skip" or "unverified — run (why)". Run
+   just the needed checks with `--checks "part of name|case:part"` (case-insensitive; `case:part`
+   narrows one case only, e.g. `batch1218_b:touch`; setup and
+   teardown still run). Every re-run in step 5 below follows this rule too.
+4b. **Two screens, never resizing (user mandates 2026-12-18):** every UI check and
+   screenshot runs on 1920x1080 and 2560x1440 (`SIZES = [(1920, 1080), (2560, 1440)]` in the
+   case). Never resize or un-maximize the user's window. `page.set_viewport_size` is routed
+   to `helpers/real_window.py`: 2560x1440 = the real maximized window (the user's screen at
+   125%); 1920x1080 = full screen emulation on one long-lived CDP session, window untouched.
+   Check the `[RealWindow]` lines; a white strip in a screenshot means it is not what the
+   user sees — fix the harness first.
 5. **Fix, rebuild, and re-run until completely clean:** when running the harness at the
    user's request, keep investigating every anomaly/failure/confusion, fixing each issue
    (instruction-first for AI behaviour; stop for user approval ONLY if a fix requires
@@ -75,3 +90,5 @@ commit without your/user approval.)*
    immediately terminates the pod and stops the entire run so it never wastes time or
    RunPod money. Never alter the app's own user-owned stall/boot thresholds; this abort
    lives in the test harness only.
+
+- Live cases never chat in one of the user's sessions: `agent_flow.standard_setup` remembers the session list and the open session and starts a fresh one; `standard_teardown` deletes every session the run made and reopens the user's. A stopped run skips teardown: after stopping one, delete its leftover sessions (check their text first) (2026-12-18).

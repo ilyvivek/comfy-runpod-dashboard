@@ -27,7 +27,16 @@ which cases to run.** Go straight through these steps.
      the change can only be proven with a real pod / real generation — and then ONE paid case
      that covers all pod-dependent changes together.
    - Post a short table: change → case/check that tests it → free or paid.
-3. **Run it, in the background, in ONE run:** offline cases first, then free live, then paid
+2a. **Run only what is still unverified (user mandate 2026-12-18).** A check that already
+   PASSED in this conversation is NOT run again unless its feature code or its test code
+   changed after that pass. Before every run (first or re-run) list each check as
+   "verified — skip" or "unverified — run (why)". Run a whole case only when every check in
+   it is unverified; otherwise run just the needed checks with
+   `--checks "part of name|part of another"` (case-insensitive name match; setup and
+   teardown still run; `case:part` narrows one case only, e.g. `batch1218_b:touch`). A run stopped by something outside the change (slow pod, app
+   closed) re-runs only the checks it never reached. Never re-run passed cases "to be safe".
+3. **Run it, in the background** (the harness runs cases in NAME order, not the order typed, so a
+   paid case goes in its OWN run after the free run — a boot-failure abort stops the whole run): offline cases first, then free live, then paid
    last: `.\venv\Scripts\python.exe scripts\test\run.py <case names>` with
    `run_in_background: true`. The harness restarts the app itself (pod-safe); if a pod is up
    from the user's own session, say so before starting. While it runs, keep doing other
@@ -37,7 +46,10 @@ which cases to run.** Go straight through these steps.
    section of the run (every FAILED/WARNING/ERROR/self-correct line),
    `[Assistant] CONFUSION:` lines and `dist\ai_confusions.jsonl`, and open every screenshot
    (judge function, clarity, readability, wording, layout). A PASS score alone does not mean
-   the run was clean.
+   the run was clean. Every UI check and screenshot runs on two screens, 1920x1080 and
+   2560x1440, and never resizes the user's window (see the harness rule file; check the
+   `[RealWindow]` lines). A white strip at an edge means the screenshot is not what the
+   user sees — fix the harness before judging the UI from it.
 5. **Report:** per change — PASS/FAIL with the evidence, every anomaly found in the log,
    every confusion with a proposed fix, what the screenshots showed. Proposed fixes go through
    the normal plan gate (stop for the user's yes); after approval fix, `/build`, re-run only

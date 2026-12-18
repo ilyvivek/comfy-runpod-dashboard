@@ -112,6 +112,15 @@ class AppDriver:
                             self.page = pg
                             self.mode = "webview2"
                             self.log(f"AppDriver: attached to the ACTUAL app window (WebView2 CDP) — {pg.url}")
+                            # REAL WINDOW SIZES (2026-12-18): set_viewport_size only emulated a size, so the
+                            # window showed a white strip and screenshots showed a layout the user never sees.
+                            # On the real window it now resizes the actual window (helpers/real_window.py).
+                            from helpers.real_window import size_real_window
+                            _log = self.log
+
+                            async def _real_size(size, _pg=pg):
+                                return await size_real_window(_pg, size, _log)
+                            pg.set_viewport_size = _real_size
                             return True
                 # Connected but no page yet — the window may still be opening.
                 await self.browser.close()

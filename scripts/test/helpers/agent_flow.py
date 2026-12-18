@@ -216,6 +216,80 @@ async def reset_ui(harness: dict, label: str, when: str) -> None:
         print(f"[harness {label}] UI reset ({when}) failed (non-fatal): {e!s:.150}", flush=True)
 
 
+def _cfg_http(method: str, path: str) -> dict:
+    import json as _j, urllib.request as _u
+    req = _u.Request("http://127.0.0.1:8777" + path, data=(b"{}" if method == "POST" else None), method=method,
+                     headers={"Content-Type": "application/json"})
+    with _u.urlopen(req, timeout=15) as r:
+        return _j.loads(r.read().decode("utf-8") or "{}")
+
+
+async def use_everyday_config(harness: dict, label: str) -> None:
+    """Agent cases run on the 'Everyday' (OpenRouter) AI configuration: since the AI-engine
+    redesign the ACTIVE configuration, not POST /api/assistant/model, decides which engine
+    answers. The user's own choice is remembered and put back in standard_teardown."""
+    try:
+        d = await asyncio.to_thread(_cfg_http, "GET", "/api/ai/configs")
+        active = d.get("active") or ""
+        every = next((c.get("id") for c in d.get("configs", []) if (c.get("name") or "").lower() == "everyday"), "everyday")
+        harness["_orig_ai_config"] = active
+        if active != every:
+            await asyncio.to_thread(_cfg_http, "POST", f"/api/ai/configs/{every}/activate")
+        print(f"[harness {label}] AI configuration for this case: '{every}' (the user's own was '{active}', restored after the case).", flush=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"[harness {label}] Could not switch to the Everyday AI configuration (non-fatal): {e}", flush=True)
+
+
+async def restore_ai_config(harness: dict, label: str) -> None:
+    orig = harness.pop("_orig_ai_config", "")
+    if not orig:
+        return
+    try:
+        await asyncio.to_thread(_cfg_http, "POST", f"/api/ai/configs/{orig}/activate")
+        print(f"[harness {label}] Restored the user's AI configuration '{orig}'.", flush=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"[harness {label}] Could not restore the user's AI configuration '{orig}': {e}", flush=True)
+
+
+async def use_test_session(harness: dict, label: str) -> None:
+    """Live cases never chat inside one of the user's sessions: the session list and the open session are
+    remembered, the case starts in a fresh session, and standard_teardown deletes every session the run made
+    and reopens the user's (leftovers of stopped runs were found in the user's history on 2026-12-18)."""
+    try:
+        d = await asyncio.to_thread(_cfg_http, "GET", "/api/sessions")
+        harness["_ses_before"] = [x.get("id") for x in d.get("sessions", [])]
+        harness["_ses_orig"] = d.get("active_id") or ""
+        page = harness["driver"].page
+        made = await page.evaluate("""() => { const b = document.getElementById('ah-ses-new-btn') || document.getElementById('ah-ses-slim-new-btn');
+            if (!b) return false; b.click(); return true; }""")
+        await asyncio.sleep(1.5)
+        print(f"[harness {label}] Test session: the user's {len(harness['_ses_before'])} session(s) remembered (open: '{harness['_ses_orig']}'); "
+              f"{'started a fresh session for the case' if made else 'no new-session button found, the case runs in the open session'}.", flush=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"[harness {label}] Could not remember the user's sessions (non-fatal): {e}", flush=True)
+
+
+async def drop_test_sessions(harness: dict, label: str) -> None:
+    before = harness.pop("_ses_before", None)
+    orig = harness.pop("_ses_orig", "")
+    if before is None:
+        return
+    try:
+        page = harness["driver"].page
+        if orig:  # switch back through the UI so the app's own state follows
+            await page.evaluate("(id) => { const r = document.querySelector(`#ah-ses-list [data-ses-id=\"${id}\"]`); if (r) r.click(); }", orig)
+            await asyncio.sleep(1.5)
+        d = await asyncio.to_thread(_cfg_http, "GET", "/api/sessions")
+        extra = [x.get("id") for x in d.get("sessions", []) if x.get("id") not in set(before)]
+        for sid in extra:
+            await asyncio.to_thread(_cfg_http, "DELETE", f"/api/sessions/{sid}")
+        if orig:
+            await asyncio.to_thread(_cfg_http, "POST", f"/api/sessions/{orig}/activate")
+        print(f"[harness {label}] Deleted {len(extra)} test session(s) {extra}; the user's session '{orig}' is open again.", flush=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"[harness {label}] Could not clean up the test sessions: {e}", flush=True)
+
+
 async def standard_setup(harness: dict, label: str) -> None:
     """Shared setup: driver connect, outputs snapshot, panel open, baked OFF."""
     driver = AppDriver(
@@ -231,6 +305,8 @@ async def standard_setup(harness: dict, label: str) -> None:
     harness["outputs_dir"] = outputs
     harness["outputs_before"] = {str(p) for p in outputs.rglob("*") if p.is_file()} if outputs.is_dir() else set()
     await reset_ui(harness, label, "before case")
+    await use_everyday_config(harness, label)
+    await use_test_session(harness, label)
     await driver.open_assistant(timeout_s=20.0)
     # BAKED-IMAGE TOGGLE: LEAVE THE APP'S OWN STATE ALONE (user directive
     # 2026-09-23 — "make sure the harness is running the same way as a normal
@@ -262,6 +338,19 @@ async def standard_teardown(harness: dict, label: str) -> None:
     except Exception as e:  # noqa: BLE001
         msg = str(e) or repr(e) or "(empty error)"
         print(f"[harness {label}] Pod verify/kill failed: {msg}", flush=True)
+    await restore_ai_config(harness, label)
+    if harness.get("driver"):
+        await drop_test_sessions(harness, label)
+    try:  # end any 1920x1080 screen emulation and make sure the user's window is maximized
+        from helpers.real_window import _maximize_sync, _SESSIONS
+        pg = harness.get("driver") and harness["driver"].page
+        cdp = _SESSIONS.pop(id(pg), None) if pg else None
+        if cdp:
+            await cdp.send("Emulation.clearDeviceMetricsOverride")
+            await cdp.detach()
+        await asyncio.to_thread(_maximize_sync)
+    except Exception:  # noqa: BLE001
+        pass
     await reset_ui(harness, label, "after case")
     if harness.get("driver"):
         try:

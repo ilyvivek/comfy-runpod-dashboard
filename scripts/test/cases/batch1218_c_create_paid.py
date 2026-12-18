@@ -55,6 +55,19 @@ _POD_JS = """() => {
         jobDetail: o('.ah-out-detail-txt'), rate: o('.ah-out-rate'),
         dupStep: (o('.ah-out-detail-txt').match(/step \\d+ of \\d+/gi) || []).length > 1,
         cards: document.querySelectorAll('#ah-outputs-timeline .ah-out-card').length,
+        stepMsgDup: (() => { const m = card ? Array.from(card.querySelectorAll('.ah-pod-steps li')).map(li => { const e = li.querySelector('.ah-pod-step-msg'); return e ? e.textContent.trim() : ''; }) : [];
+            return m.some((x, i) => i && x && x === m[i - 1]); })(),
+        reps: (() => {
+            const vis = (e) => !!(e && e.offsetParent !== null && getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden');
+            const txt = Array.from(document.querySelectorAll('#ah-header, #ah-pod-card, #ah-outputs-timeline')).filter(vis).map(e => e.innerText).join(' | ');
+            const gpuBtn = card && card.querySelector('.ah-pod-gpu-btn');
+            const gpu = gpuBtn ? gpuBtn.textContent.trim() : '';
+            const count = (re) => (txt.match(re) || []).length;
+            return { gpu, gpuTimes: gpu ? txt.split(gpu).length - 1 : 0, soFar: count(/so far/gi), perHr: count(/[/] ?hr/gi),
+                     stepOf: count(/step [0-9]+ of [0-9]+/gi), headerText: vis(document.getElementById('ah-pod-text')) };
+        })(),
+        dupCards: (() => { const n = Array.from(document.querySelectorAll('#ah-outputs-timeline .ah-out-card')).map(c => c.dataset.outName).filter(Boolean);
+            return n.length - new Set(n).size; })(),
     };
 }"""
 
@@ -67,6 +80,13 @@ async def _poller(h: dict) -> None:
         try:
             ui = await asyncio.wait_for(drv.page.evaluate(_POD_JS), 10.0)
             st["last_ui"] = ui
+            if ui.get("stepMsgDup"):
+                st["step_msg_dup"] = st.get("step_msg_dup", 0) + 1
+            r = ui.get("reps") or {}
+            if r.get("gpu") and ui.get("util") not in ("", "—"):
+                st.setdefault("rep_samples", []).append(r)
+            if ui.get("dupCards"):
+                st["dup_cards_max"] = max(st.get("dup_cards_max", 0), ui["dupCards"])
             title = ui.get("title", "")
             if ui.get("steps", 0) > 0 and not st["boot_shot"] and ("Done" not in title):
                 st["boot_shot"] = await drv.screenshot(f"batch1218_a_pod_boot")
@@ -159,9 +179,10 @@ async def _check_real_numbers(harness: dict) -> dict:
     with_rate = [s for s in samples if s.get("rate")]
     dup = [s for s in samples if s.get("dupStep")]
     boot = st.get("last_ui") or {}
-    ok = bool(filled) and bool(with_rate) and not dup
+    step_dup = int(st.get("step_msg_dup", 0))
+    ok = bool(filled) and bool(with_rate) and not dup and not step_dup
     ex = filled[-1] if filled else (samples[-1] if samples else boot)
-    return {"ok": ok, "evidence": f"samples={len(samples)}; with_real_gpu_numbers={len(filled)}; with_s_per_step={len(with_rate)}; duplicated_step_line={len(dup)}; example={ex}"}
+    return {"ok": ok, "evidence": f"samples={len(samples)}; with_real_gpu_numbers={len(filled)}; with_s_per_step={len(with_rate)}; duplicated_step_line={len(dup)}; startup_steps_with_repeated_detail={step_dup} samples; example={ex}"}
 
 
 async def _check_done_state(harness: dict) -> dict:
@@ -175,6 +196,8 @@ async def _check_outputs_belong_to_session(harness: dict) -> dict:
     page = harness["driver"].page
     base = app_base(harness)
     mine = await page.evaluate("() => document.querySelectorAll('#ah-outputs-timeline .ah-out-card').length")
+    dup_now = await page.evaluate("() => { const n = Array.from(document.querySelectorAll('#ah-outputs-timeline .ah-out-card')).map(c => c.dataset.outName).filter(Boolean); return n.length - new Set(n).size; }")
+    dup_any = max(int(dup_now or 0), int(st.get("dup_cards_max", 0)))
     await asyncio.sleep(3.0)  # autosave
     ses = (await asyncio.to_thread(_get, base, f"/api/sessions/{st['sid']}")).get("session", {})
     saved = len(ses.get("outputs") or [])
@@ -189,8 +212,9 @@ async def _check_outputs_belong_to_session(harness: dict) -> dict:
         except Exception:
             pass
     await harness["driver"].screenshot("batch1218_a_pod_new_session_empty")
-    return {"ok": bool(mine >= 1 and saved >= 1 and other == 0),
-            "evidence": f"cards in this session={mine}; output records saved in session={saved}; cards in a new session={other}"}
+    return {"ok": bool(mine >= 1 and saved >= 1 and other == 0 and dup_any == 0),
+            "evidence": f"cards in this session={mine}; output records saved in session={saved}; cards in a new session={other}; "
+                        f"same image listed twice (most seen at once)={dup_any}"}
 
 
 async def _check_run_done(harness: dict) -> dict:
@@ -198,11 +222,22 @@ async def _check_run_done(harness: dict) -> dict:
     return {"ok": status == "done", "evidence": f"agent run status={status!r}"}
 
 
+async def _check_no_repeats(harness: dict) -> dict:
+    """User request 2026-12-18: while a pod runs, the GPU name, the money spent, the hourly price and the step
+    count each appear once (top bar + pod card + outputs), and the top bar shows only the dot on Create."""
+    samples = _s(harness).get("rep_samples") or []
+    bad = [r for r in samples if r.get("gpuTimes", 0) > 1 or r.get("soFar", 0) > 1 or r.get("perHr", 0) > 1
+           or r.get("stepOf", 0) > 1 or r.get("headerText")]
+    return {"ok": bool(samples) and not bad,
+            "evidence": f"samples while the pod ran={len(samples)}; with a repeat={len(bad)}; example={(bad or samples or [{}])[-1]}"}
+
+
 checks = [
     {"name": "send prompt in a fresh session & auto-approve plan", "fn": _check_send},
     {"name": "image saved; boot, mid-render and done screenshots", "fn": _check_image},
     {"name": "GPU %, temperature, VRAM, step X of Y, s/step filled from real data", "fn": _check_real_numbers},
     {"name": "Pod card says Done / Stopped and never falls back to the checklist", "fn": _check_done_state},
+    {"name": "No repeated pod information (GPU name, cost, price, step once; top bar dot only)", "fn": _check_no_repeats},
     {"name": "agent run completed cleanly", "fn": _check_run_done},
     {"name": "Outputs belong only to this session", "fn": _check_outputs_belong_to_session},
 ]

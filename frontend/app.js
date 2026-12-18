@@ -659,14 +659,20 @@ function initAttachMenu() {
         // handler used to open the menu and the click then toggled it shut again, so "+" never opened by
         // tap. Remember the pointer type and let hover open the menu only for a real mouse.
         let lastPointerType = "mouse";
-        btn.addEventListener("pointerdown", (ev) => { lastPointerType = ev.pointerType || "mouse"; }, true);
+        (wrap || btn).addEventListener("pointerdown", (ev) => { lastPointerType = ev.pointerType || "mouse"; }, true);
+        menu._lastPointerType = () => lastPointerType;
         btn.addEventListener("click", (ev) => {
             ev.stopPropagation();
             if (menu.hidden) openAttachMenu(); else closeAttachMenu();
         });
         btn.addEventListener("mouseenter", () => { if (lastPointerType === "mouse") openAttachMenu(); });
     }
-    if (wrap) wrap.addEventListener("mouseleave", closeAttachMenu);
+    // Hover-out closes the menu only for a real mouse: after a finger lifts, the browser can report the
+    // pointer "leaving", which shut the menu straight after a tap opened it (harness 2026-12-18).
+    if (wrap) wrap.addEventListener("mouseleave", () => {
+        if (menu && menu._lastPointerType && menu._lastPointerType() !== "mouse") return;
+        closeAttachMenu();
+    });
     document.addEventListener("click", (ev) => {
         if (menu && !menu.hidden && wrap && !wrap.contains(ev.target)) closeAttachMenu();
     });

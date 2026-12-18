@@ -34,7 +34,7 @@ from helpers.b1213 import app_base, post_json  # noqa: E402
 name = "batch1218_h_look_live"
 LABEL = "batch1218_h"
 needs_app = True
-SIZES = [(1920, 1080), (2048, 1152)]
+SIZES = [(1920, 1080), (2560, 1440)]  # screens: 1920x1080 at 100% (emulated) and the user's 2560x1440 (real maximized window)
 
 
 def _get_json(base: str, path: str, timeout: float = 30.0) -> dict:
@@ -463,10 +463,17 @@ async def _check_config_window(harness: dict) -> dict:
     await page.locator(".ai-existing-list .ai-ex-row").nth(1).locator("button[data-act='edit']").click()
     await asyncio.sleep(0.5)
     title = await page.inner_text("#ai-draft-title")
+    # The edited configuration may already use one model for both (then the switch starts ON): each click
+    # must flip the Looking card, whichever way it starts.
+    st0 = await page.evaluate("() => [document.getElementById('ai-same-toggle').checked, document.getElementById('ai-role-looking').hidden]")
     await page.click("#ai-same-toggle")
     await asyncio.sleep(0.3)
-    looking_hidden = await page.evaluate("() => document.getElementById('ai-role-looking').hidden")
+    st1 = await page.evaluate("() => [document.getElementById('ai-same-toggle').checked, document.getElementById('ai-role-looking').hidden]")
     await page.click("#ai-same-toggle")
+    await asyncio.sleep(0.3)
+    st2 = await page.evaluate("() => [document.getElementById('ai-same-toggle').checked, document.getElementById('ai-role-looking').hidden]")
+    # switch ON <=> Looking hidden, in every state; the second click puts it back
+    looking_hidden = all(x[0] == x[1] for x in (st0, st1, st2)) and st1[0] != st0[0] and st2 == st0
     # resize with the corner handle
     box = await page.locator("#ai-browser-dialog").bounding_box()
     h = await page.locator(".ai-rs-c").bounding_box()
@@ -487,7 +494,7 @@ async def _check_config_window(harness: dict) -> dict:
     for k_, v_ in layouts.items():
         if v_["bad"] or v_["phCut"] or not v_["fits"]: bad.append(f"layout at {k_}: {v_}")
     if not title.startswith("Edit:"): bad.append(f"edit title '{title}'")
-    if not looking_hidden: bad.append("same-model toggle did not hide the Looking card")
+    if not looking_hidden: bad.append(f"same-model switch and the Looking card disagree (switch on, Looking hidden): before={st0} after one click={st1} after two={st2}")
     if small["bad"]: bad.append(f"layout when resized smaller: {small}")
     if not (box2["width"] < box["width"] - 50 or box2["height"] < box["height"] - 50) or not saved: bad.append(f"resize: {box['width']}x{box['height']} -> {box2['width']}x{box2['height']}, saved={saved}")
     return {"ok": not bad, "evidence": "; ".join(bad) if bad else f"{info['rows']} configurations with Edit/Duplicate/Delete; edit title '{title}'; same-model toggle hides Looking; cache column + {info['sess']} per-session estimates ({info['via']} from a named cheapest provider); no cut-off names; resized {int(box['width'])}x{int(box['height'])} -> {int(box2['width'])}x{int(box2['height'])} and remembered"}

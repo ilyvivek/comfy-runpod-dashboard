@@ -148,7 +148,7 @@ async def run(req: EngineRequest, stream: bool = True) -> AsyncIterator[dict]:
                         logger.warning("[AIEngine] Isolation WARNING: the Antigravity model used the tool '%s' (no tools were expected).", tname)
                 elif st == "agent_response":
                     d = su.get("text_delta")
-                    if d and su.get("state") == "ACTIVE":
+                    if d and su.get("state") in ("ACTIVE", "DONE"):   # the DONE update can carry the last piece
                         text_parts.append(d)
                         yield {"type": "text", "delta": d}
                     u = su.get("usage")

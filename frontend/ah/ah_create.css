@@ -1906,7 +1906,7 @@ html.ah #ah-hover-bar {
 }
 html.ah #ah-hover-bar.on { display: flex; }
 html.ah .ah-hv-btn {
-    all: unset; box-sizing: border-box; flex: 0 1 30px; min-width: 16px; height: auto; aspect-ratio: 1 / 1; align-self: flex-start; border-radius: 50%; cursor: pointer;
+    all: unset; box-sizing: border-box; flex: 0 0 auto; width: var(--hv, 30px); height: var(--hv, 30px); border-radius: 50%; cursor: pointer;
     display: flex; align-items: center; justify-content: center; color: var(--text);
     background: var(--field); border: 1px solid transparent;
     transition: background .18s var(--ease), color .18s var(--ease), border-color .18s var(--ease);
@@ -2003,7 +2003,7 @@ html.ah #ah-ses-ctx[hidden] { display: none; }
 @media (pointer: coarse) {
     html.ah .ah-b.ah-ses-ibtn { width: 40px; min-width: 40px; height: 40px; min-height: 40px; }
     html.ah .ah-ses-head { padding-right: 6px; }
-    html.ah .ah-hv-btn { width: 40px; height: 40px; }
+    html.ah .ah-hv-btn { width: var(--hv, 40px); height: var(--hv, 40px); }
     html.ah #ah-hover-bar { width: auto; max-width: calc(100% - 12px); }
     html.ah .ah-hv-item, html.ah #assistant-panel .attach-item, html.ah #assistant-panel .attach-subitem { min-height: 44px; display: flex; align-items: center; }
     html.ah .ah-ses-del { min-width: 40px; min-height: 40px; display: inline-flex; align-items: center; justify-content: center; }
@@ -2023,3 +2023,10 @@ html.ah .ah-cv-card h3 { margin: 0 0 8px; font-size: 22px; }
 html.ah .ah-cv-card p { margin: 6px 0; color: var(--dim); font-size: 13px; }
 html.ah .ah-cv-card .ah-cv-name { color: var(--text); word-break: break-all; }
 html.ah .ah-cv-row { display: flex; gap: 10px; justify-content: flex-end; margin-top: 16px; }
+
+/* ---- No repeated information (user request 2026-12-18) ---- */
+html.ah .ah-out-state:empty,
+html.ah .ah-out-badge:empty,
+html.ah .ah-out-chips:empty { display: none; }
+/* On the Create page the Outputs pod card shows the full pod status: the top bar keeps only the dot and Stop. */
+html.ah.ah-on-create #ah-pod-text { display: none; }

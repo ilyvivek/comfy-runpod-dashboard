@@ -2073,6 +2073,10 @@
                 if (viewerHoldOpen()) return;
                 setBars(w2.left, w2.right, w2.bottom);
             }, 320);
+        } else if (Date.now() < zoneHold) {
+            // A timed reveal (viewer just opened, a key press, a tap): the clearTimeout above cancelled its
+            // re-check, so schedule a new one for when the reveal ends, or the bars stayed up at rest (2026-12-18).
+            zoneHideTimer = setTimeout(applyZones, zoneHold - Date.now() + 20);
         }
     }
     function revealViewerBars(ms) {

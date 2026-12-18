@@ -25,7 +25,7 @@ from helpers.b1213 import app_base, blog, log_lines  # noqa: E402
 name = "batch1218_e_gallery_live"
 LABEL = "batch1218_e"
 needs_app = True
-SIZES = [(1920, 1080), (2048, 1152)]
+SIZES = [(1920, 1080), (2560, 1440)]  # screens: 1920x1080 at 100% (emulated) and the user's 2560x1440 (real maximized window)
 TRIPOD = "2026-12-17|174636_ComfyRunPod_00003_.png"
 COL_NAME = "Harness test collection"
 REPORT_TITLE = "HARNESS TEST REPORT (safe to delete)"
@@ -252,6 +252,50 @@ async def _check_collections(harness: dict) -> dict:
     return {"ok": ok, "evidence": f"created={bool(mine)}, tab shown={tab}; items after add={len(added['items'])}; tiles in the collection tab={shown}; items after remove={len(after['items'])}; deleted={gone}"}
 
 
+_FIT_JS = """() => {
+                const i = document.getElementById('ah-v-img'); const b = i.getBoundingClientRect(); const nw = i.naturalWidth, nh = i.naturalHeight;
+                if (!nw) return null;
+                const s = Math.min(b.width / nw, b.height / nh); const rw = nw * s, rh = nh * s;
+                const gapX = (b.width - rw) / 2, gapY = (b.height - rh) / 2;
+                const ai = document.getElementById('ah-v-amb-img'), am = document.getElementById('ah-v-ambient'), vw = document.getElementById('ah-viewer');
+                const ar = am ? am.getBoundingClientRect() : null, ac = ai ? getComputedStyle(ai) : null;
+                const vbg = getComputedStyle(vw).backgroundColor;
+                const amb = { covers: !!ar && ar.left <= 1 && ar.top <= 1 && ar.right >= innerWidth - 1 && ar.bottom >= innerHeight - 1,
+                              loaded: !!ai && ai.complete && ai.naturalWidth > 0, filter: ac ? ac.filter : '', fit: ac ? ac.objectFit : '', viewerBg: vbg,
+                              floorOpaque: !/rgba\\(.*,\\s*0(\\.\\d+)?\\)$/.test(vbg) && vbg !== 'transparent' };
+                amb.ok = amb.covers && amb.loaded && /blur/.test(amb.filter) && amb.fit === 'cover' && amb.floorOpaque;
+                return { orient: nw >= nh ? 'landscape' : 'portrait', box: [Math.round(b.left), Math.round(b.top), Math.round(b.right), Math.round(b.bottom)], win: [innerWidth, innerHeight],
+                         touchX: gapX < 2.5, touchY: gapY < 2.5, amb };
+            }"""
+
+
+async def _mv_bottom(page) -> None:
+    """Pointer into the viewer's bottom bar zone, from the REAL page size (a 1920x1080 screen gives a 1010 px
+    page, so the old fixed y=1020 was outside the page)."""
+    wh = await page.evaluate("() => [innerWidth, innerHeight]")
+    await page.mouse.move(wh[0] / 2, wh[1] - 40)
+
+
+async def _mv_mid(page) -> None:
+    wh = await page.evaluate("() => [innerWidth, innerHeight]")
+    await page.mouse.move(wh[0] / 2, wh[1] * 0.42)
+
+
+async def _open_portrait_viewer(page) -> bool:
+    """Open the viewer on the first PORTRAIT picture in the gallery (most of the user's pictures are landscape)."""
+    await _goto_gallery(page)
+    for _ in range(12):
+        idx = await page.evaluate("""() => { const t = Array.from(document.querySelectorAll('#ah-gallery-shell .ah-tile img'));
+            return t.findIndex(i => i.naturalWidth && i.naturalHeight > i.naturalWidth * 1.05); }""")
+        if idx >= 0:
+            await page.evaluate("(i) => document.querySelectorAll('#ah-gallery-shell .ah-tile img')[i].closest('.ah-tile').click()", idx)
+            await asyncio.sleep(1.0)
+            return True
+        await page.evaluate("() => { const b = document.querySelector('.ah-gal-body'); if (b) b.scrollTop += b.clientHeight; }")
+        await asyncio.sleep(0.8)
+    return False
+
+
 async def _open_first_viewer(page) -> None:
     await _goto_gallery(page)
     await page.locator("#ah-gallery-shell .ah-tile").first.click()
@@ -262,7 +306,7 @@ async def _check_viewer_details_more(harness: dict) -> dict:
     page = harness["driver"].page
     base = app_base(harness)
     await _open_first_viewer(page)
-    await page.mouse.move(960, 1000)
+    await _mv_bottom(page)
     await asyncio.sleep(0.6)
     info = await page.evaluate("""() => ({
         inDock: !!document.querySelector('#ah-v-dock #ah-v-details-btn'),
@@ -274,11 +318,11 @@ async def _check_viewer_details_more(harness: dict) -> dict:
     await asyncio.sleep(0.9)
     det = await page.evaluate("() => { const d = document.getElementById('ah-v-details'); return { shown: !!d && !d.hidden && d.offsetWidth > 200, rows: document.querySelectorAll('#ah-v-details .ah-v-drow').length, copy: !!document.getElementById('ah-v-dcopy') }; }")
     await _shots(harness, "viewer_details")
-    await page.mouse.move(960, 1020)
+    await _mv_bottom(page)
     await asyncio.sleep(0.6)
     await page.click("#ah-v-details-btn")
     await asyncio.sleep(0.3)
-    await page.mouse.move(960, 1000)
+    await _mv_bottom(page)
     await page.click("#ah-v-more")
     await asyncio.sleep(0.5)
     items = await page.evaluate("() => Array.from(document.querySelectorAll('#ah-v-more-menu .ah-v-btn')).map(b => b.textContent.trim().replace(/\\s+/g, ' '))")
@@ -299,21 +343,7 @@ async def _check_viewer_fill_and_bars(harness: dict) -> dict:
         await asyncio.sleep(0.5)
         seen: dict[str, dict] = {}
         for _ in range(14):
-            r = await page.evaluate("""() => {
-                const i = document.getElementById('ah-v-img'); const b = i.getBoundingClientRect(); const nw = i.naturalWidth, nh = i.naturalHeight;
-                if (!nw) return null;
-                const s = Math.min(b.width / nw, b.height / nh); const rw = nw * s, rh = nh * s;
-                const gapX = (b.width - rw) / 2, gapY = (b.height - rh) / 2;
-                const ai = document.getElementById('ah-v-amb-img'), am = document.getElementById('ah-v-ambient'), vw = document.getElementById('ah-viewer');
-                const ar = am ? am.getBoundingClientRect() : null, ac = ai ? getComputedStyle(ai) : null;
-                const vbg = getComputedStyle(vw).backgroundColor;
-                const amb = { covers: !!ar && ar.left <= 1 && ar.top <= 1 && ar.right >= innerWidth - 1 && ar.bottom >= innerHeight - 1,
-                              loaded: !!ai && ai.complete && ai.naturalWidth > 0, filter: ac ? ac.filter : '', fit: ac ? ac.objectFit : '', viewerBg: vbg,
-                              floorOpaque: !/rgba\\(.*,\\s*0(\\.\\d+)?\\)$/.test(vbg) && vbg !== 'transparent' };
-                amb.ok = amb.covers && amb.loaded && /blur/.test(amb.filter) && amb.fit === 'cover' && amb.floorOpaque;
-                return { orient: nw >= nh ? 'landscape' : 'portrait', box: [Math.round(b.left), Math.round(b.top), Math.round(b.right), Math.round(b.bottom)], win: [innerWidth, innerHeight],
-                         touchX: gapX < 2.5, touchY: gapY < 2.5, amb };
-            }""")
+            r = await page.evaluate(_FIT_JS)
             if r and r["orient"] not in seen:
                 seen[r["orient"]] = r
             if len(seen) == 2:
@@ -321,6 +351,17 @@ async def _check_viewer_fill_and_bars(harness: dict) -> dict:
             await page.keyboard.press("ArrowRight")
             await asyncio.sleep(0.5)
         await harness["driver"].screenshot(f"{LABEL}_{w}_viewer_fill")
+        if "portrait" not in seen:
+            await page.keyboard.press("Escape")
+            await asyncio.sleep(0.6)
+            if await _open_portrait_viewer(page):
+                r = await page.evaluate(_FIT_JS)
+                if r:
+                    seen[r["orient"]] = r
+                await harness["driver"].screenshot(f"{LABEL}_{w}_viewer_fill_portrait")
+            await page.keyboard.press("Escape")
+            await asyncio.sleep(0.6)
+            await _open_first_viewer(page)
         res.append({"size": f"{w}x{h}", "found": dict(seen)})
     await page.set_viewport_size({"width": 1920, "height": 1080})
     bad = []
@@ -336,27 +377,32 @@ async def _check_viewer_fill_and_bars(harness: dict) -> dict:
     for r in res:
         if "portrait" not in r["found"]:
             bad.append((r["size"], "portrait", "no portrait image found in the gallery to test"))
-    # bars hidden at rest, shown in the zone, hidden after leaving it
-    await page.mouse.move(960, 450)
+    # bars hidden at rest, shown in the zone, hidden after leaving it. An open side panel (Details remembers
+    # being open) or the More menu holds the bars up by design, so both are closed first.
+    panel_was_open = await page.evaluate("""() => { const d = document.getElementById('ah-v-details'); const b = document.getElementById('ah-v-details-btn');
+        const open = !!(d && !d.hidden && d.offsetWidth > 0); if (open && b) b.click();
+        const m = document.getElementById('ah-v-more-menu'); if (m && !m.hidden) document.getElementById('ah-v-more').click(); return open; }""")
+    await asyncio.sleep(0.4)
+    await _mv_mid(page)
     await asyncio.sleep(3.6)
     rest = await page.evaluate("""() => { const q = s => { const e = document.querySelector(s); const c = getComputedStyle(e); return [c.visibility, c.backdropFilter]; };
         return { dock: q('#ah-v-dock'), pillL: q('#ah-v-pill-l'), pillR: q('#ah-v-pill-r') }; }""")
-    await page.mouse.move(960, 1020)
+    await _mv_bottom(page)
     await asyncio.sleep(0.6)
     shown = await page.evaluate("() => getComputedStyle(document.getElementById('ah-v-dock')).visibility")
-    await page.mouse.move(960, 450)
+    await _mv_mid(page)
     await asyncio.sleep(1.2)
     gone = await page.evaluate("() => getComputedStyle(document.getElementById('ah-v-dock')).visibility")
     ok = not bad and bool(res[0]["found"]) and rest["dock"][0] == "hidden" and rest["pillL"][0] == "hidden" and rest["dock"][1] == "none" \
         and shown == "visible" and gone == "hidden"
-    return {"ok": ok, "evidence": f"fit results={json.dumps(res)[:900]}; violations={bad}; at rest={rest}; in zone={shown}; after leaving={gone}"}
+    return {"ok": ok, "evidence": f"fit results={json.dumps(res)[:900]}; violations={bad}; Details was open before the at-rest check={panel_was_open} (closed first); at rest={rest}; in zone={shown}; after leaving={gone}"}
 
 
 async def _check_viewer_fullscreen_zoom(harness: dict) -> dict:
     page = harness["driver"].page
     before = len(log_lines(harness))
     await page.evaluate("() => { window.__fsCalls = 0; window.__origPw = window.pywebview; window.pywebview = { api: { window: { toggle_fullscreen: async () => { window.__fsCalls += 1; return true; } } } }; }")
-    await page.mouse.move(960, 1020)
+    await _mv_bottom(page)
     await asyncio.sleep(0.6)
     await page.click("#ah-v-full")
     await asyncio.sleep(0.6)

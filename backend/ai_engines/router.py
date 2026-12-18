@@ -312,10 +312,12 @@ async def call_engine_payload(payload: dict, role_name: str, rc: dict, stream: b
 
 async def _produce_stream(payload: dict, role_name: str, rc: dict, q: asyncio.Queue) -> None:
     emitted = [False]
+    streamed: list = []   # every text piece already sent, to reconcile with the engine's final text
 
     async def on_event(ev: dict) -> None:
         if ev.get("type") == "text":
             emitted[0] = True
+            streamed.append(ev["delta"])
             await q.put("data: " + json.dumps({"choices": [{"delta": {"content": ev["delta"]}}]}))
         elif ev.get("type") == "reasoning":
             await q.put("data: " + json.dumps({"choices": [{"delta": {"reasoning": ev["delta"]}}]}))
@@ -324,6 +326,20 @@ async def _produce_stream(payload: dict, role_name: str, rc: dict, q: asyncio.Qu
         res = await _run_with_fallback(payload, role_name, rc, True, on_event, emitted)
         if not emitted[0] and res.text:
             await q.put("data: " + json.dumps({"choices": [{"delta": {"content": res.text}}]}))
+        elif res.text:
+            # STREAM TAIL RECONCILE (fix 2026-12-18): an engine can deliver its last piece only in
+            # the final result (seen live: a Gemini reply cut mid-word at 552 chars, so its
+            # context-fetch block never closed and no plan was made). Send whatever the final
+            # text has beyond what was already streamed.
+            sent = "".join(streamed)
+            if len(res.text) > len(sent) and res.text.startswith(sent):
+                tail = res.text[len(sent):]
+                logger.info("[AIEngine] Stream tail recovered: %d char(s) arrived only in the final result (streamed %d of %d).",
+                            len(tail), len(sent), len(res.text))
+                await q.put("data: " + json.dumps({"choices": [{"delta": {"content": tail}}]}))
+            elif res.text.strip() != sent.strip():
+                logger.warning("[AIEngine] Streamed text differs from the final result (streamed %d chars, final %d) — "
+                               "the streamed version was kept.", len(sent), len(res.text))
         _note_live(res)
         _log_ledger(res, True)
         u = res.usage

@@ -205,6 +205,8 @@
         const rb = $("ah-btn-reports");
         if (rb) rb.classList.toggle("on", mapped === "reports");
         moveIndicator();
+        html.classList.toggle("ah-on-create", mapped === "create");
+        syncPod();
     }
 
     const POD_TEXT = { offline: "No pod \u00b7 nothing billing", creating: "Starting a pod\u2026", starting: "Pod starting\u2026", running: "Pod running", terminating: "Stopping the pod\u2026", error: "Pod problem" };
@@ -217,7 +219,11 @@
             dot.className = "ah-dot" + (pill && pill.classList.contains("running") ? " run" : pill && pill.classList.contains("busy") ? " busy" : pill && pill.classList.contains("error") ? " err" : "");
             let text = POD_TEXT[key] || (key ? key : "No pod");
             const st = window.__lastPodStatus;
-            if (key === "running" && st && st.gpu_label) text = clean(st.gpu_label, 28) + " \u00b7 running";
+            // NO REPETITION (user request 2026-12-18): the GPU name lives on the Outputs pod card. The top bar
+            // carries a short state plus the money spent; on the Create page (where the pod card is) CSS shows
+            // only the dot and Stop.
+            const cost = st && st.estimated_cost != null && Number(st.estimated_cost) > 0 ? ` \u00b7 $${Number(st.estimated_cost).toFixed(2)}` : "";
+            if (key === "running" || key === "starting") text = (key === "running" ? "Pod running" : "Pod starting\u2026") + cost;
             const t = $("ah-pod-text");
             if (t.textContent !== text) t.textContent = text;
             const term = $("btn-terminate");
