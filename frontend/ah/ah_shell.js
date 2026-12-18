@@ -670,6 +670,18 @@
         document.addEventListener("mouseover", onTipOver, true);
         document.addEventListener("mouseout", onTipOut, true);
         ["mousedown", "wheel", "keydown", "scroll", "blur"].forEach((ev) => window.addEventListener(ev, hideTip, true));
+        // PAGE JUMP guard (2026-12-18): the page itself and the Create view never scroll under After Hours.
+        // Something (focus, a toast, a menu) once scrolled the document by the body's top padding (~92 px) and
+        // pushed the whole Create view under the top bar. Pin both back to 0 the moment it happens.
+        const pinScroll = () => {
+            if (!AH.isOn()) return;
+            const se = document.scrollingElement || document.documentElement;
+            if (se && (se.scrollTop || se.scrollLeft)) { AH.log(`Page scrolled by ${se.scrollTop}px (focus or scrollIntoView somewhere); pinned back to the top.`, "warn"); se.scrollTop = 0; se.scrollLeft = 0; }
+            if (document.body.scrollTop || document.body.scrollLeft) { document.body.scrollTop = 0; document.body.scrollLeft = 0; }
+            const vc = $("view-chat");
+            if (vc && (vc.scrollTop || vc.scrollLeft)) { AH.log(`Create view scrolled by ${vc.scrollTop}px; pinned back to the top.`, "warn"); vc.scrollTop = 0; vc.scrollLeft = 0; }
+        };
+        window.addEventListener("scroll", pinScroll, true);
         if (AH.isOn()) stripTitles(document.body);
         // titles of elements created later are taken on first hover (onTipOver).
         // keep Classic reachable even when it is the active look: the Appearance card shows its switch.

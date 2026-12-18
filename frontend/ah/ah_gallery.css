@@ -1260,8 +1260,12 @@ html.ah .ah-cmp-handle::after { content: "↔"; position: absolute; top: 50%; le
 @media (max-width: 900px), (max-aspect-ratio: 1/1) { html.ah .ah-cmp-stage.side { flex-direction: column; } }
 
 /* ---------- viewer: the picture fills the whole window; chrome appears on hover ---------- */
-html.ah #ah-viewer { background: var(--ah-base); color: var(--text); -webkit-backdrop-filter: none; backdrop-filter: none; }
-html.ah #ah-viewer .ah-v-main { position: absolute; inset: 0; display: flex; flex-direction: row; min-height: 0; }
+html.ah #ah-viewer { background: var(--ah-base); color: var(--text); -webkit-backdrop-filter: none; backdrop-filter: none; animation: none; }
+/* ambient fill: opaque floor + the same picture, cover-scaled, strongly blurred and darkened; it never moves with zoom/pan */
+html.ah #ah-viewer .ah-v-ambient { position: absolute; inset: 0; z-index: 0; overflow: hidden; background: var(--ah-base); pointer-events: none; }
+html.ah #ah-viewer .ah-v-ambient img { position: absolute; left: -8%; top: -8%; width: 116%; height: 116%; object-fit: cover; filter: blur(calc(var(--blur, 24px) * 2)) brightness(.5) saturate(1.25); }
+html.ah #ah-viewer .ah-v-ambient img:not([src]) { display: none; }
+html.ah #ah-viewer .ah-v-main { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: row; min-height: 0; }
 html.ah #ah-viewer .ah-v-stage { flex: 1 1 auto; min-width: 0; padding: 0; position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; }
 html.ah #ah-viewer .ah-v-media { max-width: 100%; max-height: 100%; width: 100%; height: 100%; object-fit: contain; border-radius: 0; box-shadow: none; }
 html.ah #ah-viewer .ah-v-resizer { flex: 0 0 6px; cursor: col-resize; background: transparent; position: relative; z-index: 6; }

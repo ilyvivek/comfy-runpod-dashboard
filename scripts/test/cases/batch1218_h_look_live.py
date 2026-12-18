@@ -315,6 +315,37 @@ async def _check_notifications(harness: dict) -> dict:
     return {"ok": not bad, "evidence": "; ".join(bad) if bad else f"{r['count']} stacked, centred under the pill (diff {r['centerDiff']:.1f}px), paused on hover, normal ones closed by ~5 s, error stayed >6 s with button '{err['action']}'"}
 
 
+# ------------------------------------------------------------------ page jump
+async def _check_no_page_jump(harness: dict) -> dict:
+    """After toasts, focusing the chat input, page switches and menus the page itself must still be at scroll 0
+    and the Create panels must sit BELOW the top bar (a past bug shifted them ~92 px up under it)."""
+    page = harness["driver"].page
+    await page.evaluate("() => window.AH.openPage('create')")
+    await asyncio.sleep(0.6)
+    await page.evaluate("() => { window.AH.toast('Jump check one', 'success'); window.AH.toast('Jump check two', 'info'); window.AH.toast('Jump check three', 'success'); }")
+    await asyncio.sleep(0.5)
+    await page.evaluate("() => { const i = document.getElementById('assistant-input'); if (i) i.focus(); }")
+    await page.click("#attach-btn")
+    await asyncio.sleep(0.4)
+    await page.keyboard.press("Escape")
+    for v in ("gallery", "spending", "create"):
+        await page.evaluate("(v) => window.AH.openPage(v)", v)
+        await asyncio.sleep(0.7)
+    # try to force a scroll the way a stray scrollIntoView would
+    await page.evaluate("() => { const i = document.getElementById('assistant-input'); if (i) { i.scrollIntoView(); i.focus(); } document.scrollingElement.scrollTop = 90; }")
+    await asyncio.sleep(0.5)
+    info = await page.evaluate("""() => {
+        const se = document.scrollingElement; const hdr = document.getElementById('ah-header').getBoundingClientRect();
+        const q = id => { const e = document.getElementById(id); return e ? Math.round(e.getBoundingClientRect().top) : null; };
+        return { scrollTop: se.scrollTop, bodyTop: document.body.scrollTop, viewChat: document.getElementById('view-chat').scrollTop,
+                 headerBottom: Math.round(hdr.bottom), sessionsTop: q('ah-sessions-panel'), chatTop: q('assistant-panel'), outputsTop: q('ah-outputs-panel') };
+    }""")
+    await _shot(harness, "page_jump_after")
+    tops = [t for t in (info["sessionsTop"], info["chatTop"], info["outputsTop"]) if t is not None]
+    ok = info["scrollTop"] == 0 and info["bodyTop"] == 0 and info["viewChat"] == 0 and bool(tops) and all(t >= info["headerBottom"] - 2 for t in tops)
+    return {"ok": ok, "evidence": f"after 3 toasts, chat focus, + menu, page switches and a forced scroll: {info}"}
+
+
 # ------------------------------------------------------------------ 6 top bar
 async def _check_topbar_reports(harness: dict) -> dict:
     page = harness["driver"].page
@@ -411,6 +442,24 @@ async def _check_config_window(harness: dict) -> dict:
         return { rows, btns, head, sess, cache, cut, via, kicker: Array.from(document.querySelectorAll('.ai-field-lbl')).map(e => e.textContent).includes('Your Configurations') };
     }""")
     await harness["driver"].screenshot(f"{LABEL}_9_config_window")
+    # layout at both window sizes: no horizontal scrollbars, names not cut, no model id split mid-word
+    HSCROLL_JS = """() => {
+        const bad = [];
+        for (const sel of ['#ai-browser-dialog', '.ai-browser-left', '.ai-browser-center', '#ai-model-rows', '.ai-model-thead', '.ai-browser-right', '.ai-existing-list']) {
+            const e = document.querySelector(sel); if (e && e.scrollWidth > e.clientWidth + 1) bad.push(sel + ' ' + e.scrollWidth + '>' + e.clientWidth);
+        }
+        const ph = document.getElementById('ai-browser-search'); const phCut = ph ? ph.scrollWidth > ph.clientWidth + 1 : false;
+        const dlg = document.getElementById('ai-browser-dialog').getBoundingClientRect();
+        return { bad, phCut, dlg: [Math.round(dlg.width), Math.round(dlg.height)], fits: dlg.right <= innerWidth + 1 && dlg.bottom <= innerHeight + 1 };
+    }"""
+    layouts = {}
+    for w_, h_ in SIZES:
+        await page.set_viewport_size({"width": w_, "height": h_})
+        await asyncio.sleep(0.6)
+        layouts[f"{w_}x{h_}"] = await page.evaluate(HSCROLL_JS)
+        await harness["driver"].screenshot(f"{LABEL}_9_config_window_{w_}x{h_}")
+    await page.set_viewport_size({"width": 1920, "height": 1080})
+    await asyncio.sleep(0.5)
     await page.locator(".ai-existing-list .ai-ex-row").nth(1).locator("button[data-act='edit']").click()
     await asyncio.sleep(0.5)
     title = await page.inner_text("#ai-draft-title")
@@ -428,14 +477,18 @@ async def _check_config_window(harness: dict) -> dict:
     box2 = await page.locator("#ai-browser-dialog").bounding_box()
     saved = await page.evaluate("() => localStorage.getItem('aiBrowserSize')")
     await harness["driver"].screenshot(f"{LABEL}_9_config_window_resized")
+    small = await page.evaluate(HSCROLL_JS)
     await page.evaluate("() => window.aiConfigUI.closeBrowser()")
     bad = []
     if info["rows"] < 2 or info["btns"] != ["Edit", "Duplicate", "Delete"]: bad.append(f"existing list: {info['rows']} rows, buttons {info['btns']}")
     if not any("Cache" in h_ for h_ in info["head"]) or not any("per session" in h_ for h_ in info["head"]): bad.append(f"columns {info['head']}")
     if info["sess"] < 3: bad.append(f"only {info['sess']} rows with a per-session estimate")
     if info["cut"]: bad.append(f"{info['cut']} model names are cut off")
+    for k_, v_ in layouts.items():
+        if v_["bad"] or v_["phCut"] or not v_["fits"]: bad.append(f"layout at {k_}: {v_}")
     if not title.startswith("Edit:"): bad.append(f"edit title '{title}'")
     if not looking_hidden: bad.append("same-model toggle did not hide the Looking card")
+    if small["bad"]: bad.append(f"layout when resized smaller: {small}")
     if not (box2["width"] < box["width"] - 50 or box2["height"] < box["height"] - 50) or not saved: bad.append(f"resize: {box['width']}x{box['height']} -> {box2['width']}x{box2['height']}, saved={saved}")
     return {"ok": not bad, "evidence": "; ".join(bad) if bad else f"{info['rows']} configurations with Edit/Duplicate/Delete; edit title '{title}'; same-model toggle hides Looking; cache column + {info['sess']} per-session estimates ({info['via']} from a named cheapest provider); no cut-off names; resized {int(box['width'])}x{int(box['height'])} -> {int(box2['width'])}x{int(box2['height'])} and remembered"}
 
@@ -598,6 +651,7 @@ checks = [
     {"name": "panel blur slider affects every glass surface equally", "fn": _check_blur_slider},
     {"name": "hide images switches the background and restores it", "fn": _check_hide_images},
     {"name": "notifications: centred, stack, pause, errors stay", "fn": _check_notifications},
+    {"name": "page does not jump: scroll stays 0 and the Create panels stay below the top bar", "fn": _check_no_page_jump},
     {"name": "no Launch button; Reports button + Esc", "fn": _check_topbar_reports},
     {"name": "Settings Generation card", "fn": _check_generation_card},
     {"name": "background album: create, cycle, delete", "fn": _check_albums},

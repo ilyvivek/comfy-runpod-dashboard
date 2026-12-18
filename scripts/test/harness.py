@@ -783,6 +783,9 @@ def _ascii_safe(text: str) -> str:
     return text.encode("ascii", "replace").decode("ascii")
 
 
+_RUN_STAMP = time.strftime("%Y%m%d-%H%M%S")  # fixed once per harness process = one history file per run
+
+
 def write_report(all_results: list[dict]) -> str:
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     lines = [f"Comfy RunPod Dashboard Test Harness - {time.strftime('%Y-%m-%d %H:%M:%S %Z')}"]
@@ -805,10 +808,17 @@ def write_report(all_results: list[dict]) -> str:
     lines.append(f"Overall: {passed_cases}/{total_cases} passed, {failed_cases} failed, {inconclusive_cases} inconclusive. Exit code {0 if all(r['ok'] for r in all_results) else 1}.")
     txt = _ascii_safe("\n".join(lines) + "\n")
     (RESULTS_DIR / "last-run.txt").write_text(txt, encoding="utf-8")
-    (RESULTS_DIR / "last-run.json").write_text(
-        json.dumps({"cases": all_results, "generated": time.strftime("%Y-%m-%d %H:%M:%S %Z")}, indent=2, default=str),
-        encoding="utf-8",
-    )
+    js = json.dumps({"cases": all_results, "generated": time.strftime("%Y-%m-%d %H:%M:%S %Z")}, indent=2, default=str)
+    (RESULTS_DIR / "last-run.json").write_text(js, encoding="utf-8")
+    # HISTORY (2026-12-18): last-run.* is overwritten by every run, so earlier groups of a session were lost.
+    # Keep one timestamped copy per run too (updated after each case of THAT run, never overwritten by a later run).
+    try:
+        hist = RESULTS_DIR / "history"
+        hist.mkdir(parents=True, exist_ok=True)
+        (hist / f"run-{_RUN_STAMP}.txt").write_text(txt, encoding="utf-8")
+        (hist / f"run-{_RUN_STAMP}.json").write_text(js, encoding="utf-8")
+    except Exception as exc:
+        print(f"[harness] could not write the run history copy: {exc}", flush=True)
     return txt
 
 

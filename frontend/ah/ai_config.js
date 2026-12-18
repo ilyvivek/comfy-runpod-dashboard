@@ -226,7 +226,9 @@
         els.cfgEng.textContent = shortEng;
 
         const ctx = live.context || {};
-        const used = Number(ctx.used || 0);
+        // The server's number comes from the ledger of the active engine; the tokens the last reply reported in this
+        // window (state.localCtx, fed from app.js updateTokenLine) fill the gap right after a Claude / Google plan reply.
+        const used = Number(ctx.used || 0) || Number(state.localCtx || 0);
         const win = Number(ctx.window || 0);
         const pct = win > 0 ? Math.min(100, Math.round((used / win) * 100)) : 0;
         els.ctxFill.style.width = `${pct}%`;
@@ -497,9 +499,9 @@
         return "—";
     }
 
-    function modelSubline(m) {
+    function modelSubline(m, noId) {
         const parts = [m.group || ENGINE_LABELS[m.engine] || m.engine];
-        if (m.id && m.id !== m.name) parts.push(m.id);
+        if (!noId && m.id && m.id !== m.name) parts.push(m.id);
         if (m.blurb) parts.push(m.blurb);
         if (m.vision) parts.push("reads images");
         if (m.thinking === true) parts.push("thinking");
@@ -621,7 +623,8 @@
             btn.innerHTML =
                 `<span class="ai-model-main">` +
                 `<span class="ai-model-name">${star}${esc(m.name)}</span>` +
-                `<span class="ai-model-sub">${esc(modelSubline(m))}</span>` +
+                (m.id && m.id !== m.name ? `<span class="ai-model-id">${esc(m.id)}</span>` : "") +
+                `<span class="ai-model-sub">${esc(modelSubline(m, true))}</span>` +
                 `</span>` +
                 `<span class="ai-model-ctx">${m.context ? esc(fmtK(m.context)) : "—"}</span>` +
                 priceCellsHtml(m);
@@ -990,7 +993,7 @@
                 h.setPointerCapture(e.pointerId);
                 const move = (ev) => {
                     // the window is centred, so each edge moves half of the total growth
-                    if (mode === "r" || mode === "c") dlg.style.width = Math.max(760, Math.min(window.innerWidth - 20, r0.width + (ev.clientX - sx) * 2)) + "px";
+                    if (mode === "r" || mode === "c") dlg.style.width = Math.max(Math.min(900, window.innerWidth - 20), Math.min(window.innerWidth - 20, r0.width + (ev.clientX - sx) * 2)) + "px";
                     if (mode === "b" || mode === "c") dlg.style.height = Math.max(480, Math.min(window.innerHeight - 20, r0.height + (ev.clientY - sy) * 2)) + "px";
                 };
                 const up = () => {
@@ -1009,6 +1012,7 @@
     function onSessionChanged() {
         const live = state.live;
         if (live) {
+            state.localCtx = 0;
             state.live = { ...live, last: null, chat_cost_usd: 0, last_error: null, context: { used: 0, window: (live.context && live.context.window) || 0 } };
             renderBar();
             if (state.usageOpen) renderUsagePopover();
@@ -1278,7 +1282,11 @@
             const origUpdateTokenLine = window.updateTokenLine;
             window.__aiCfgTokenWrapped = true;
             window.updateTokenLine = function (usage) {
-                try { origUpdateTokenLine.apply(this, arguments); } finally { refreshLive(); }
+                try { origUpdateTokenLine.apply(this, arguments); } finally {
+                    const c = usage && typeof usage === "object" ? (Number(usage.context_tokens) || Number(usage.prompt_tokens) || 0) : 0;
+                    if (c > 0) { state.localCtx = c; renderBar(); console.log(`[AIConfig] Context meter fed from the reply's input tokens: ${c}.`); }
+                    refreshLive();
+                }
             };
         }
         if (typeof window.handleProgressEvent === "function" && !window.__aiCfgWsWrapped) {

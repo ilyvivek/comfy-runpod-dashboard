@@ -292,38 +292,59 @@
             h.setAttribute("aria-label", `Resize ${k % 2 ? "right" : "left"} edge of ${names[k >> 1]}`);
             h.setAttribute("data-tip", "Drag to resize \u00b7 double-click to close the gap");
             h.innerHTML = "<span></span>";
-            h.addEventListener("pointerdown", (ev) => {
-                if (ev.button !== 0) return;
-                ev.preventDefault();
+            // One drag routine for mouse/pen (pointer events, with pointer capture) and for touch (touch events).
+            // A finger is handled ONLY by the touch path (2026-12-18): it used to depend on pointer capture alone
+            // and the panel edge did not move under touch. touch-action:none (CSS) keeps the page from scrolling.
+            const startEdgeDrag = (x0, subscribe) => {
                 const W = box.clientWidth;
                 const E0 = getEdges();
                 if (!W || !E0) return;
-                const x0 = ev.clientX;
                 S.draggingEdge = k;
                 html.classList.add("ah-dragging");
                 h.classList.add("on");
-                try { h.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
                 let last = E0;
-                const mv = (e) => {
+                let unsub = () => {};
+                const mv = (x) => {
                     const E = E0.slice();
-                    E[k] = clampEdge(E0, k, E0[k] + (e.clientX - x0), W);
+                    E[k] = clampEdge(E0, k, E0[k] + (x - x0), W);
                     last = E;
                     saveLayoutEdges(E);
                     applyLayout();
                 };
                 const up = () => {
-                    h.removeEventListener("pointermove", mv);
-                    h.removeEventListener("pointerup", up);
-                    h.removeEventListener("pointercancel", up);
+                    unsub();
                     h.classList.remove("on");
                     html.classList.remove("ah-dragging");
                     S.draggingEdge = -1;
                     if (last !== E0) clog(`Resized panel edge ${k + 1} of 6.`);
                 };
-                h.addEventListener("pointermove", mv);
-                h.addEventListener("pointerup", up);
-                h.addEventListener("pointercancel", up);
+                unsub = subscribe(mv, up);
+            };
+            h.addEventListener("pointerdown", (ev) => {
+                if (ev.button !== 0 || ev.pointerType === "touch") return;
+                ev.preventDefault();
+                try { h.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+                startEdgeDrag(ev.clientX, (mv, up) => {
+                    const m = (e) => mv(e.clientX);
+                    h.addEventListener("pointermove", m);
+                    h.addEventListener("pointerup", up);
+                    h.addEventListener("pointercancel", up);
+                    return () => { h.removeEventListener("pointermove", m); h.removeEventListener("pointerup", up); h.removeEventListener("pointercancel", up); };
+                });
             });
+            h.addEventListener("touchstart", (ev) => {
+                if (ev.touches.length !== 1) return;
+                ev.preventDefault();
+                const id = ev.touches[0].identifier;
+                const find = (list) => Array.from(list).find((t) => t.identifier === id);
+                startEdgeDrag(ev.touches[0].clientX, (mv, up) => {
+                    const m = (e) => { const t = find(e.touches); if (t) { e.preventDefault(); mv(t.clientX); } };
+                    h.addEventListener("touchmove", m, { passive: false });
+                    h.addEventListener("touchend", up);
+                    h.addEventListener("touchcancel", up);
+                    return () => { h.removeEventListener("touchmove", m); h.removeEventListener("touchend", up); h.removeEventListener("touchcancel", up); };
+                });
+            }, { passive: false });
             h.addEventListener("dblclick", () => {
                 const W = box.clientWidth;
                 const E = getEdges();

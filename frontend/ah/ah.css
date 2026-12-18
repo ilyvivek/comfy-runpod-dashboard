@@ -703,3 +703,8 @@ html.ah input[type="range"] { touch-action: pan-y; }
     html.ah .view { touch-action: pan-y; }
 }
 .ah-hdl, .ai-rs, .ah-create-hdl, [class*="-hdl"] { touch-action: none; }
+
+/* PAGE JUMP guard (2026-12-18): the page and the Create view never scroll; each page scrolls inside itself.
+   overflow: clip (unlike hidden) cannot be scrolled even by focus() / scrollIntoView(). */
+html.ah, html.ah body { overflow: clip; height: 100%; }
+html.ah #view-chat { overflow: clip; }

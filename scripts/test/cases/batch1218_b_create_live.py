@@ -83,13 +83,25 @@ async def setup(harness: dict) -> None:
         shutil.copyfile(src, dst)
         st["img_path"] = str(dst)
         st["img_date"] = src.parent.name
-    st["orig_active"] = ((await api(harness, "/api/sessions")).get("active_id")) or ""
+    listing0 = await api(harness, "/api/sessions")
+    st["orig_active"] = listing0.get("active_id") or ""
+    st["before_ids"] = [x["id"] for x in listing0.get("sessions", [])]
 
 
 async def teardown(harness: dict) -> None:
     st = _s(harness)
     try:
-        for sid in st.get("made", []):
+        # delete every session this run created: the ones it tracked plus any new one it missed (even after a failure)
+        extra = []
+        try:
+            known = set(st.get("before_ids") or [])
+            if st.get("before_ids") is not None:
+                extra = [x["id"] for x in (await api(harness, "/api/sessions")).get("sessions", []) if x["id"] not in known]
+        except Exception:
+            pass
+        for sid in list(dict.fromkeys(list(st.get("made", [])) + extra)):
+            if sid == st.get("orig_active"):
+                continue
             try:
                 await api(harness, f"/api/sessions/{sid}", "DELETE")
             except Exception:

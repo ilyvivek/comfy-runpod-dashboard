@@ -1814,6 +1814,9 @@
         v.setAttribute("aria-label", "Image viewer");
         v.hidden = true;
         v.innerHTML =
+            // Ambient fill: the same picture, cover-scaled, blurred and darkened, behind everything,
+            // so a picture that does not fill the window never shows the app behind it.
+            '<div class="ah-v-ambient" id="ah-v-ambient" aria-hidden="true"><img id="ah-v-amb-img" alt=""></div>' +
             '<div class="ah-v-main" id="ah-v-main">' +
             '<div class="ah-v-stage" id="ah-v-stage">' +
             '<img class="ah-v-media" id="ah-v-img" alt="Generated image">' +
@@ -2044,8 +2047,9 @@
     }
     function viewerHoldOpen() {
         const v = $("ah-viewer");
-        return state.vMoreOpen || !!state.vSubpanel || (v && v.contains(document.activeElement) && /^(BUTTON|INPUT|TEXTAREA)$/.test(document.activeElement.tagName) && document.activeElement.matches(":focus-visible"))
-            || Date.now() < zoneHold;
+        // A focused button no longer holds the bars open forever (they stayed visible at rest);
+        // focusin reveals them for a short time through revealViewerBars -> zoneHold.
+        return state.vMoreOpen || !!state.vSubpanel || Date.now() < zoneHold;
     }
     function setBars(l, r, b) {
         const v = $("ah-viewer");
@@ -2207,7 +2211,6 @@
         const src = srcImg && (srcImg.currentSrc || srcImg.src);
         if (!src) return;
         media.style.visibility = "hidden";
-        try { v.animate([{ backgroundColor: "transparent" }, { backgroundColor: "var(--ah-base)" }], { duration: 240, easing: "cubic-bezier(0.25, 1, 0.5, 1)", fill: "backwards" }); } catch { /* ignore */ }
         flipGhost(src, srcRect, aspect, false, () => { media.style.visibility = ""; });
         setTimeout(() => { media.style.visibility = ""; }, 600); // safety: never leave the picture hidden
     }
@@ -2219,7 +2222,6 @@
         v.classList.remove("show-l", "show-r", "show-b");
         let ended = false;
         const end = () => { if (ended) return; ended = true; media.style.visibility = ""; finish(); };
-        try { v.animate([{ backgroundColor: "var(--ah-base)" }, { backgroundColor: "transparent" }], { duration: 200, easing: "cubic-bezier(0.25, 1, 0.5, 1)", fill: "both" }); } catch { /* ignore */ }
         media.style.visibility = "hidden";
         if (rect) {
             flipGhost(media.currentSrc || media.src, rect, aspect, true, end);
@@ -2234,6 +2236,8 @@
         const m = currentViewerMediaEl();
         if (!m || !m.animate) return;
         try { m.animate([{ opacity: 0, translate: `${dir * 28}px 0` }, { opacity: 1, translate: "0 0" }], { duration: 200, easing: "cubic-bezier(0.25, 1, 0.5, 1)" }); } catch { /* ignore */ }
+        const amb = $("ah-v-amb-img");
+        if (amb && amb.animate) { try { amb.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: "ease-out" }); } catch { /* ignore */ } }
     }
 
     function openAhViewer(list, index, opts = {}) {
@@ -2418,6 +2422,13 @@
         const vidMode = isVideo(it.name);
         img.hidden = vidMode;
         vid.hidden = !vidMode;
+        // Ambient layer source: the picture itself, or a video's poster frame; none = the solid floor only.
+        const amb = $("ah-v-amb-img");
+        if (amb) {
+            const ambUrl = it.thumb ? `${it.thumb}&size=${VIEWER_PREVIEW_SIZE}&v=${it.mtime || 0}` : (vidMode ? "" : bustUrl);
+            if (ambUrl) { if (amb.getAttribute("src") !== ambUrl) amb.src = ambUrl; amb.style.visibility = ""; }
+            else { amb.removeAttribute("src"); amb.style.visibility = "hidden"; }
+        }
 
         if (vidMode) {
             img.removeAttribute("src");

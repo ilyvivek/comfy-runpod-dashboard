@@ -94,7 +94,9 @@ async def setup(harness: dict) -> None:
     harness["http_post"]("/api/assistant/model", {"model": harness["default_model"]})
     harness["b1218c"] = {}
     # a fresh session so the outputs can be checked as THIS session's
-    before = {s["id"] for s in (await asyncio.to_thread(_get, app_base(harness), "/api/sessions")).get("sessions", [])}
+    listing = await asyncio.to_thread(_get, app_base(harness), "/api/sessions")
+    before = {s["id"] for s in listing.get("sessions", [])}
+    _s(harness)["orig_active"] = listing.get("active_id") or ""
     await page.evaluate("() => document.getElementById('ah-ses-new-btn').click()")
     await asyncio.sleep(2.0)
     now = await asyncio.to_thread(_get, app_base(harness), "/api/sessions")
@@ -110,6 +112,23 @@ async def teardown(harness: dict) -> None:
             await asyncio.wait_for(t, 5.0)
         except Exception:
             pass
+    # No junk in the user's data: delete EVERY session this run created (even after a failure) and put the
+    # previously active session back.
+    try:
+        base = app_base(harness)
+        before = set(_s(harness).get("before") or [])
+        listing = await asyncio.to_thread(_get, base, "/api/sessions")
+        for ses in listing.get("sessions", []):
+            if ses["id"] not in before:
+                try:
+                    await asyncio.to_thread(_get, base, f"/api/sessions/{ses['id']}", "DELETE")
+                except Exception as exc:
+                    print(f"[harness {LABEL}] could not delete test session {ses['id']}: {exc}", flush=True)
+        orig = _s(harness).get("orig_active")
+        if orig:
+            await asyncio.to_thread(_get, base, f"/api/sessions/{orig}/activate", "POST", {})
+    except Exception as exc:
+        print(f"[harness {LABEL}] session cleanup failed: {exc}", flush=True)
     await aflow.standard_teardown(harness, LABEL)
 
 

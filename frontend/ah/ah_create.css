@@ -1116,38 +1116,49 @@ html.ah .ah-out-card {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
 }
-html.ah .ah-out-card-main {
+/* Card layout (2026-12-18): the picture and its meta are ALWAYS inside the card.
+   List mode (one column): picture on the left, meta on the right. Grid / narrow: picture on top, meta below.
+   The selectors are longer than the gallery's .ah-tile rule (width:100%, 3/4) so the thumb size here wins. */
+html.ah .ah-out-card .ah-out-card-main {
     display: flex;
     flex-direction: row;
+    align-items: flex-start;
     gap: 12px;
     min-width: 0;
+    max-width: 100%;
 }
-html.ah .ah-out-card.land .ah-out-card-main {
-    flex-direction: row;
-}
-html.ah #ah-outputs-panel[data-cols="2"] .ah-out-card.land .ah-out-card-main,
-html.ah #ah-outputs-panel[data-tiny="1"] .ah-out-card.land .ah-out-card-main {
-    flex-direction: column;
-}
-
-html.ah .ah-out-thumb {
-    width: 128px;
+html.ah .ah-out-card .ah-out-thumb {
+    box-sizing: border-box;
+    flex: 0 0 auto;
+    width: 160px;
+    height: auto;
     aspect-ratio: 3 / 4;
-    flex-shrink: 0;
+    max-height: 60vh;
     border-radius: 14px;
     position: relative;
-}
-html.ah #ah-outputs-panel[data-tiny="1"] .ah-out-thumb {
-    width: 104px;
+    overflow: hidden;
 }
 html.ah .ah-out-card.land .ah-out-thumb {
     width: 220px;
     aspect-ratio: 16 / 9;
 }
+html.ah .ah-out-card .ah-out-body { flex: 1 1 0; min-width: 0; }
+html.ah #ah-outputs-panel[data-cols="2"] .ah-out-card .ah-out-card-main,
+html.ah #ah-outputs-panel[data-tiny="1"] .ah-out-card .ah-out-card-main {
+    flex-direction: column;
+    align-items: stretch;
+}
+html.ah #ah-outputs-panel[data-cols="2"] .ah-out-card .ah-out-thumb,
+html.ah #ah-outputs-panel[data-tiny="1"] .ah-out-card .ah-out-thumb {
+    align-self: center;
+    width: min(100%, calc(60vh * 3 / 4));
+}
 html.ah #ah-outputs-panel[data-cols="2"] .ah-out-card.land .ah-out-thumb,
 html.ah #ah-outputs-panel[data-tiny="1"] .ah-out-card.land .ah-out-thumb {
-    width: 100%;
+    width: min(100%, calc(60vh * 16 / 9));
 }
+html.ah .ah-out-card .ah-out-thumb img { position: relative; width: 100%; height: 100%; object-fit: cover; }
+html.ah .ah-out-card { overflow: hidden; max-width: 100%; }
 
 html.ah .ah-out-thumb-placeholder {
     position: absolute;
@@ -1888,14 +1899,14 @@ html.ah .ah-out-rate:empty { display: none; }
 html.ah .ah-out-card-main { position: relative; }
 html.ah #ah-hover-bar {
     position: absolute; left: 6px; bottom: 6px; z-index: 4;
-    display: none; flex-wrap: wrap; gap: 4px; width: 112px; padding: 4px;
+    display: none; flex-wrap: nowrap; gap: 3px; width: max-content; max-width: calc(100% - 12px); box-sizing: border-box; padding: 4px;
     border-radius: 16px;
     background: var(--glass2);
     border: 1px solid var(--line);
 }
 html.ah #ah-hover-bar.on { display: flex; }
 html.ah .ah-hv-btn {
-    all: unset; box-sizing: border-box; width: 30px; height: 30px; border-radius: 50%; cursor: pointer;
+    all: unset; box-sizing: border-box; flex: 0 1 30px; min-width: 16px; height: auto; aspect-ratio: 1 / 1; align-self: flex-start; border-radius: 50%; cursor: pointer;
     display: flex; align-items: center; justify-content: center; color: var(--text);
     background: var(--field); border: 1px solid transparent;
     transition: background .18s var(--ease), color .18s var(--ease), border-color .18s var(--ease);

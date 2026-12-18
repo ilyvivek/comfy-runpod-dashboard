@@ -304,8 +304,15 @@ async def _check_viewer_fill_and_bars(harness: dict) -> dict:
                 if (!nw) return null;
                 const s = Math.min(b.width / nw, b.height / nh); const rw = nw * s, rh = nh * s;
                 const gapX = (b.width - rw) / 2, gapY = (b.height - rh) / 2;
+                const ai = document.getElementById('ah-v-amb-img'), am = document.getElementById('ah-v-ambient'), vw = document.getElementById('ah-viewer');
+                const ar = am ? am.getBoundingClientRect() : null, ac = ai ? getComputedStyle(ai) : null;
+                const vbg = getComputedStyle(vw).backgroundColor;
+                const amb = { covers: !!ar && ar.left <= 1 && ar.top <= 1 && ar.right >= innerWidth - 1 && ar.bottom >= innerHeight - 1,
+                              loaded: !!ai && ai.complete && ai.naturalWidth > 0, filter: ac ? ac.filter : '', fit: ac ? ac.objectFit : '', viewerBg: vbg,
+                              floorOpaque: !/rgba\\(.*,\\s*0(\\.\\d+)?\\)$/.test(vbg) && vbg !== 'transparent' };
+                amb.ok = amb.covers && amb.loaded && /blur/.test(amb.filter) && amb.fit === 'cover' && amb.floorOpaque;
                 return { orient: nw >= nh ? 'landscape' : 'portrait', box: [Math.round(b.left), Math.round(b.top), Math.round(b.right), Math.round(b.bottom)], win: [innerWidth, innerHeight],
-                         touchX: gapX < 2.5, touchY: gapY < 2.5 };
+                         touchX: gapX < 2.5, touchY: gapY < 2.5, amb };
             }""")
             if r and r["orient"] not in seen:
                 seen[r["orient"]] = r
@@ -323,6 +330,12 @@ async def _check_viewer_fill_and_bars(harness: dict) -> dict:
             w, h = v["win"]
             if abs(b[0]) > 1 or abs(b[1]) > 1 or abs(b[2] - w) > 1 or abs(b[3] - h) > 1 or not (v["touchX"] or v["touchY"]):
                 bad.append((r["size"], orient, v))
+            elif not v["amb"]["ok"]:
+                bad.append((r["size"], orient, "ambient layer missing or not covering the window", v["amb"]))
+    # a PORTRAIT picture must have been checked at both sizes (side areas show the ambient layer, not the app)
+    for r in res:
+        if "portrait" not in r["found"]:
+            bad.append((r["size"], "portrait", "no portrait image found in the gallery to test"))
     # bars hidden at rest, shown in the zone, hidden after leaving it
     await page.mouse.move(960, 450)
     await asyncio.sleep(3.6)

@@ -88,7 +88,10 @@ function formatUsage(usage) {
     // ENDPOINT SELECTION (user request 2026-11-01): show the endpoint that
     // actually served the turn and OpenRouter's exact charge.
     const provider = usage.provider || usage.provider_slug || "";
-    const quant = usage.quantization || "";
+    // A subscription engine has no OpenRouter endpoint, so a leftover "quantization" (it showed
+    // "Claude subscription us") is never appended to it.
+    const isSub = /subscription|google plan|antigravity/i.test(String(provider));
+    const quant = isSub ? "" : (usage.quantization || "");
     const cost = Number(usage.cost ?? usage.total_cost) || 0;
     if (provider) s += ` · ${provider}${quant ? " " + quant : ""}`;
     if (cost) s += ` · $${cost.toFixed(6)}`;
@@ -652,11 +655,16 @@ function initAttachMenu() {
     const wrap = $("attach-wrap");
     const menu = $("attach-menu");
     if (btn && menu) {
+        // TOUCH (2026-12-18): a tap fires pointerdown, then an emulated mouseenter, then click. The hover
+        // handler used to open the menu and the click then toggled it shut again, so "+" never opened by
+        // tap. Remember the pointer type and let hover open the menu only for a real mouse.
+        let lastPointerType = "mouse";
+        btn.addEventListener("pointerdown", (ev) => { lastPointerType = ev.pointerType || "mouse"; }, true);
         btn.addEventListener("click", (ev) => {
             ev.stopPropagation();
             if (menu.hidden) openAttachMenu(); else closeAttachMenu();
         });
-        btn.addEventListener("mouseenter", openAttachMenu);
+        btn.addEventListener("mouseenter", () => { if (lastPointerType === "mouse") openAttachMenu(); });
     }
     if (wrap) wrap.addEventListener("mouseleave", closeAttachMenu);
     document.addEventListener("click", (ev) => {
@@ -13424,6 +13432,9 @@ const summary = document.createElement("summary");
         };
 
         console.log(`[Dashboard] Assistant asked: ${text}`);
+        // This request's own abort controller (cleared in the finally below so
+        // window.__chatState.busy() is false once the reply has finished).
+        let thisChatController = null;
         try {
             // Sanitize history: the API requires every content to be a plain string.
             const safeHistory = assistantHistory.map((h) => ({
@@ -13479,6 +13490,7 @@ const summary = document.createElement("summary");
             // send; Clear aborts it so no further data is received or streamed.
             const controller = new AbortController();
             activeChatAbort = controller;
+            thisChatController = controller;
             const resp = await fetch("/api/assistant/chat/stream", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
@@ -14156,6 +14168,10 @@ const summary = document.createElement("summary");
             errEl.textContent = `Assistant error: ${msg}`;
             box.appendChild(errEl);
             console.warn(`[Dashboard] Assistant failed: ${msg}`);
+        } finally {
+            // Success, error, abort and early returns all end here: release the
+            // "agent is replying" flag, but only if it is still OUR controller.
+            if (thisChatController && activeChatAbort === thisChatController) activeChatAbort = null;
         }
         box.scrollTop = box.scrollHeight;
     }

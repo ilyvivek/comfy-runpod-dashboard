@@ -339,11 +339,11 @@ html.ah .ai-usage-title {
 .ai-browser-dialog {
     position: relative;
     z-index: 1;
-    min-width: 760px;
-    width: 1180px;
-    max-width: calc(100vw - 40px);
-    height: 760px;
-    max-height: calc(100vh - 60px);
+    min-width: min(900px, calc(100vw - 20px));
+    width: min(1280px, 92vw);
+    max-width: calc(100vw - 20px);
+    height: min(820px, 88vh);
+    max-height: calc(100vh - 20px);
     border-radius: 28px;
     background: var(--ai-glass2);
     border: 1px solid var(--ai-line);
@@ -356,8 +356,9 @@ html.ah .ai-usage-title {
 }
 
 .ai-browser-left {
-    width: 226px;
-    flex-shrink: 0;
+    flex: 0 0 clamp(180px, 16%, 226px);
+    width: auto;
+    min-width: 0;
     padding: 20px 14px;
     border-right: 1px solid var(--ai-line);
     display: flex;
@@ -423,7 +424,8 @@ html.ah .ai-eng-btn.active { background: var(--glass2); }
     min-width: 0;
     display: flex;
     flex-direction: column;
-    overflow-x: auto;
+    overflow: hidden;
+    container-type: inline-size;   /* the table drops the cache column when this column is narrow */
 }
 
 .ai-search-wrap {
@@ -447,6 +449,7 @@ html.ah .ai-eng-btn.active { background: var(--glass2); }
     color: var(--ai-text);
     font: 400 14px/1.3 var(--ai-font);
 }
+.ai-search-wrap input { text-overflow: ellipsis; }
 .ai-search-wrap input::placeholder { color: var(--ai-dim); opacity: 0.75; }
 
 .ai-browser-note {
@@ -463,8 +466,7 @@ html.ah .ai-eng-btn.active { background: var(--glass2); }
 
 .ai-model-thead {
     display: grid;
-    grid-template-columns: minmax(150px, 1fr) 56px 136px 96px 96px;
-    min-width: 580px;
+    grid-template-columns: minmax(0, 1fr) 56px 118px 112px 104px;
     gap: 0 12px;
     padding: 6px 30px;
     font-size: 11.5px;
@@ -487,9 +489,8 @@ html.ah .ai-eng-btn.active { background: var(--glass2); }
     box-sizing: border-box;
     cursor: pointer;
     width: 100%;
-    min-width: 580px;
     display: grid;
-    grid-template-columns: minmax(150px, 1fr) 56px 136px 96px 96px;
+    grid-template-columns: minmax(0, 1fr) 56px 118px 112px 104px;
     gap: 0 12px;
     align-items: center;
     padding: 10px 12px;
@@ -514,8 +515,14 @@ html.ah .ai-model-row.selected { background: var(--glass2); }
 .ai-model-name {
     font-size: 13.5px;
     font-weight: 500;
-    white-space: normal;          /* model names are never cut off: they wrap */
-    overflow-wrap: anywhere;
+    white-space: normal;          /* model names are never cut off: they wrap at word boundaries */
+    overflow-wrap: break-word;
+    word-break: normal;
+}
+.ai-model-id { font-size: 11px; color: var(--ai-dim); overflow-wrap: anywhere; line-height: 1.3; }
+@container (max-width: 640px) {
+    .ai-model-thead, .ai-model-row { grid-template-columns: minmax(0, 1fr) 50px 104px 92px; }
+    .ai-model-thead span:nth-child(4), .ai-model-cache { display: none; }
 }
 .ai-model-star { color: var(--ai-accent); margin-right: 4px; }
 .ai-model-sub {
@@ -545,8 +552,9 @@ html.ah .ai-model-row.selected { background: var(--glass2); }
 
 /* Right sidebar: configuration builder */
 .ai-browser-right {
-    width: 340px;
-    flex-shrink: 0;
+    flex: 0 0 clamp(300px, 29%, 380px);
+    width: auto;
+    min-width: 0;
     padding: 20px 18px;
     border-left: 1px solid var(--ai-line);
     display: flex;
@@ -760,6 +768,7 @@ html.ah .ai-effort-btn.active { background: var(--glass2); }
     }
     .ai-browser-left,
     .ai-browser-right {
+        flex: 0 0 auto;
         width: 100%;
         border: 0;
         border-bottom: 1px solid var(--ai-line);
@@ -778,13 +787,13 @@ html.ah .ai-effort-btn.active { background: var(--glass2); }
 .ai-existing { display: flex; flex-direction: column; gap: 6px; margin-bottom: 4px; }
 .ai-existing-head { display: flex; align-items: center; justify-content: space-between; }
 .ai-existing-list { display: flex; flex-direction: column; gap: 4px; max-height: 190px; overflow-y: auto; }
-.ai-ex-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 9px; border-radius: 12px; background: var(--ai-field); border: 1px solid transparent; }
+.ai-ex-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px; padding: 7px 9px; border-radius: 12px; background: var(--ai-field); border: 1px solid transparent; }
 .ai-ex-row.editing { border-color: var(--ai-accent); }
-.ai-ex-main { display: flex; flex-direction: column; min-width: 0; }
-.ai-ex-name { font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
+.ai-ex-main { display: flex; flex-direction: column; flex: 1 1 150px; min-width: 0; }
+.ai-ex-name { font-size: 13px; font-weight: 500; overflow-wrap: break-word; }
 .ai-ex-name em { font-style: normal; font-size: 10.5px; color: var(--ai-accent); margin-left: 6px; }
 .ai-ex-sub { font-size: 11px; color: var(--ai-dim); overflow-wrap: anywhere; }
-.ai-ex-btns { display: flex; gap: 4px; flex: none; }
+.ai-ex-btns { display: flex; gap: 4px; flex: none; margin-left: auto; }
 .ai-btn-mini { padding: 3px 9px; font-size: 11.5px; min-height: 0; }
 .ai-ex-del:hover:not(:disabled) { color: var(--ai-danger); }
 .ai-ex-del:disabled { opacity: .4; cursor: not-allowed; }
