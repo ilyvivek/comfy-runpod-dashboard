@@ -3708,6 +3708,9 @@ function applyVscodeAgentMode(enabled) {
 
 function handleProgressEvent(event) {
     const { type, data } = event;
+    // AFTER HOURS Create page (2026-12-18): re-broadcast every live status / progress / download
+    // payload so the Outputs pod card shows the SAME real data this card does, without scraping DOM.
+    try { window.dispatchEvent(new CustomEvent("ah-progress-event", { detail: event })); } catch (e) { /* never block progress */ }
     if (type === "progress") {
         // ComfyUI sends "value"/"max"; older field names kept as fallback.
         const step = data.step ?? data.value ?? 0;
@@ -11232,8 +11235,65 @@ async function init() {
         const _tokEl = $("assistant-token-line");
         if (_tokEl) { _tokEl.textContent = ""; _tokEl.hidden = true; }
         log("Chat cleared — history, transcript, pending cards, and backend context reset.", "ok");
-        toast("Chat cleared — starting fresh.", "success");
+        if (!window.__chatSilentClear) toast("Chat cleared — starting fresh.", "success");
     });
+
+    /* SESSIONS HOOK (After Hours Create page, 2026-12-18): lets the Sessions rail save and restore
+       a WHOLE conversation — the AI's own memory (assistantHistory), the transcript, the rendered
+       chat (plan cards, images) and the include-images list — so a resumed session continues
+       exactly where it stopped. get() reads, set() restores, reset() starts empty, busy() says
+       whether the agent is still streaming a reply (a switch must wait for it). */
+    function _chatStateReset() {
+        const clr = $("assistant-clear");
+        window.__chatSilentClear = true;
+        try { if (clr) clr.click(); } finally { window.__chatSilentClear = false; }
+    }
+    window.__chatState = {
+        busy() { return !!activeChatAbort; },
+        get() {
+            const box = $("assistant-messages");
+            return {
+                history: assistantHistory.map((h) => ({ role: h.role, content: typeof h.content === "string" ? h.content : JSON.stringify(h.content) })),
+                transcript: transcriptLines.slice(),
+                html: box ? box.innerHTML : "",
+                inline: conversationInlineImages.map((x) => ({ name: x.name, url: x.url })),
+                meta: {
+                    conversation_id: state.conversationId || "",
+                    tokens_total: state.chatTokensTotal || 0,
+                    context_tokens: state.lastContextTokens || 0,
+                    cost_total: state.chatCostTotal || 0,
+                },
+            };
+        },
+        reset() { _chatStateReset(); },
+        set(s) {
+            _chatStateReset();
+            s = s || {};
+            for (const h of (Array.isArray(s.history) ? s.history : [])) {
+                if (h && (h.role === "user" || h.role === "assistant")) assistantHistory.push({ role: h.role, content: String(h.content || "") });
+            }
+            for (const t of (Array.isArray(s.transcript) ? s.transcript : [])) transcriptLines.push(String(t));
+            for (const x of (Array.isArray(s.inline) ? s.inline : [])) {
+                if (x && x.name) conversationInlineImages.push({ name: x.name, url: x.url });
+            }
+            const box = $("assistant-messages");
+            if (box && s.html) {
+                box.innerHTML = s.html;
+                // A restored card is a faithful READ-ONLY copy: its old buttons belonged to a
+                // page that no longer exists, so they must never fire.
+                box.querySelectorAll(".action-card").forEach((c) => c.classList.add("agent-readonly"));
+                box.querySelectorAll(".action-buttons button, .action-card button").forEach((b) => { b.disabled = true; });
+                if (!box.children.length) box.appendChild(chatEmptyEl());
+                box.scrollTop = box.scrollHeight;
+            }
+            const m = s.meta || {};
+            if (m.conversation_id) state.conversationId = m.conversation_id;
+            state.chatTokensTotal = Number(m.tokens_total) || 0;
+            state.lastContextTokens = Number(m.context_tokens) || 0;
+            state.chatCostTotal = Number(m.cost_total) || 0;
+            log(`[Sessions] Restored a conversation: ${assistantHistory.length} AI-memory entries, ${transcriptLines.length} transcript lines, ${conversationInlineImages.length} images.`, "ok");
+        },
+    };
 
     // ---- Clear Current Generations button (report 2026-11-24) ----
     // A DEDICATED clear for the side panel (the chat's own Clear no longer
@@ -13760,6 +13820,7 @@ const summary = document.createElement("summary");
                     ? "\n\n[FETCH RESULTS ALREADY RECEIVED THIS CONVERSATION — reuse these, do not fetch them again]\n" + fetchResultsText
                     : "");
             assistantHistory.push({ role: "assistant", content: historyContent });
+            try { window.dispatchEvent(new CustomEvent("ah-chat-turn")); } catch (e) { /* Sessions autosave hook */ }
             console.log(`[Dashboard] Assistant replied (${replyText.length} chars, ${actions.length} proposed action(s), ${plan.length} plan step(s), ${reasoningText.length} reasoning chars).`);
             // Include the thinking block in the transcript copy (user request).
             if (reasoningText) {

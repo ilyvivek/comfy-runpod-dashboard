@@ -70,7 +70,43 @@
         autonamedIds: new Set(),
         layoutFrac: null,
         draggingEdge: -1,
+        // --- per-session ownership (2026-12-18): every job / image / plan card belongs to the
+        // session that started it. owner maps key -> session id; "-" = older than any session.
+        owner: {},
+        outputs: [],          // saved output records of the ACTIVE session (persisted in sessions.json)
+        sessionBusy: false,   // a switch / new session is in progress
+        saveTimer: 0,
+        lastSavedSig: "",
+        searchOpen: false,
+        gpu: null,            // newest real GPU sample from /api/pod/gpu-live
+        gpuNote: "",
+        gpuAt: 0,
+        lastQueueSig: "",
+        podDoneAt: 0,
+        pendingDelete: {},    // output name -> true while a delete can still be undone
+        restored: false,      // the active session has been loaded back into the page (saving is blocked until then)
+        dirty: false,
+        expIds: {},           // output file name -> experiment image id
     };
+
+    // ---- LIVE GENERATION FEED (2026-12-18): the same status / progress / download events
+    // app.js receives, re-broadcast as "ah-progress-event". The pod card and the image cards
+    // read THIS instead of scraping the hidden classic card. ----
+    const G = {
+        setup: { 1: null, 2: null, 3: null, 4: null },   // {state, label} per startup light
+        boot: null,           // latest boot_progress payload
+        bootAt: 0,
+        liveDl: { active: [], done: [], failed: [] },
+        stall: null,          // {text, kind}
+        job: null,            // the image rendering right now
+        lastDone: null,
+        queueDrained: false,
+        podRunning: false,
+    };
+    function newJobFeed(promptId) {
+        return { promptId: promptId || "", submittedAt: Date.now(), accepted: false, node: "", nodeClass: "",
+            step: 0, max: 0, stepAt: 0, stepSecs: [], lastStepTs: 0, firstStepTs: 0, decode: false, saved: false, downloading: false, done: false, ok: null };
+    }
 
     function esc(s) {
         return String(s == null ? "" : s)
@@ -108,7 +144,7 @@
         if (S.expOverride !== null) return !!S.expOverride;
         const cur = S.sessions.find((s) => s.id === S.activeId);
         if (cur && cur.is_experiment) return true;
-        if (S.queueJobs.some((j) => j.source === "experiment" && (j.status === "pending" || j.status === "preparing" || j.status === "generating"))) {
+        if (S.queueJobs.some((j) => j.source === "experiment" && jobOwner(j) === S.activeId && (j.status === "pending" || j.status === "preparing" || j.status === "generating"))) {
             return true;
         }
         return false;
@@ -321,13 +357,8 @@
     function updateChatSessionHeader() {
         const cur = currentSessionObj();
         const titleEl = $("ah-session-title");
-        const subEl = $("ah-session-sub");
         if (titleEl) titleEl.textContent = cur ? cur.title : "New session";
-        if (subEl) {
-            if (!cur) subEl.textContent = "Ready";
-            else if (cur.named_by_ai) subEl.textContent = cur.is_experiment ? "Named by the AI · experiment · saved" : "Named by the AI · saved";
-            else subEl.textContent = cur.is_experiment ? "Experiment session · click title to rename" : "Click title to rename · auto-names on first prompt";
-        }
+        // (The old "Named by the AI · saved" sub-line was removed on purpose, 2026-12-18.)
     }
 
     function renderSessionsRail() {
@@ -354,9 +385,9 @@
                 rowsHtml.push(
                     `<button type="button" class="ah-ses-row${isAct ? " active" : ""}" data-ses-id="${esc(s.id)}">` +
                     `<span class="ah-ses-row-top">` +
-                    (s.is_experiment ? `<span class="ah-ses-flask" title="Experiment">${ICONS.flask}</span>` : "") +
+                    (s.is_experiment ? `<span class="ah-ses-flask" title="Experiment session">${ICONS.flask}</span>` : "") +
                     `<span class="ah-ses-name">${esc(s.title)}</span>` +
-                    `<span class="ah-ses-del" data-ses-del="${esc(s.id)}" title="Delete session" role="button" tabindex="-1">✕</span>` +
+                    `<span class="ah-ses-del" data-ses-del="${esc(s.id)}" title="Delete this session" role="button" tabindex="-1">✕</span>` +
                     `</span>` +
                     `<span class="ah-ses-row-bot">${thumbs}<span class="ah-ses-meta">${esc(meta)}</span></span>` +
                     `</button>`
@@ -367,6 +398,17 @@
             rowsHtml.push(`<div style="padding:18px 12px;font-size:12.5px;color:var(--dim);text-align:center">No matching sessions</div>`);
         }
         list.innerHTML = rowsHtml.join("");
+        // Newly appeared sessions glide in (transform-only); the first render just records the rows.
+        if (!S.seenSes) S.seenSes = new Set();
+        const firstPaint = !S.sesPrimed;
+        list.querySelectorAll(".ah-ses-row").forEach((r) => {
+            const id = r.dataset.sesId;
+            if (!S.seenSes.has(id)) {
+                S.seenSes.add(id);
+                if (!firstPaint) { r.classList.add("enter"); setTimeout(() => r.classList.remove("enter"), 400); }
+            }
+        });
+        S.sesPrimed = true;
 
         // Collapsed slim rail thumbnails (up to 7)
         slim.innerHTML = S.sessions.slice(0, 7).map((s) => {
@@ -383,12 +425,24 @@
         applyLayout();
     }
 
+    // Which job / image / plan card belongs to which session (built from every saved session).
+    function rebuildOwnerMap() {
+        const next = {};
+        for (const s of S.sessions) {
+            for (const k of (s.owned_keys || [])) next[k] = s.id;
+        }
+        // keep in-memory claims made since the last save (they are not on disk yet)
+        for (const k of Object.keys(S.owner)) if (!next[k]) next[k] = S.owner[k];
+        S.owner = next;
+    }
+
     async function loadSessions() {
         try {
             const data = await apiJson("/api/sessions");
             S.sessions = Array.isArray(data.sessions) ? data.sessions : [];
             S.groups = Array.isArray(data.groups) ? data.groups : [];
             S.activeId = data.active_id || (S.sessions[0] && S.sessions[0].id) || "";
+            rebuildOwnerMap();
             renderSessionsRail();
         } catch (err) {
             clog("Could not load sessions: " + (err && err.message || err), "warn");
@@ -402,49 +456,197 @@
         box.querySelectorAll(":scope > .msg-user, :scope > .msg-ai").forEach((el) => {
             const role = el.classList.contains("msg-user") ? "user" : "assistant";
             const text = (el.textContent || "").trim();
-            if (text) out.push({ role, text: text.slice(0, 2000) });
+            if (text) out.push({ role, text: text.slice(0, 4000) });
         });
-        return out.slice(-40);
+        return out.slice(-300);
     }
 
-    function collectSessionThumbs() {
-        const urls = [];
-        const seen = new Set();
-        document.querySelectorAll("#chat-gen-list .msg-image img, #assistant-messages .msg-image img").forEach((img) => {
-            const src = img.getAttribute("src") || "";
-            if (src && !seen.has(src) && urls.length < 4) {
-                seen.add(src);
-                urls.push(src);
+    // ---- per-session outputs -------------------------------------------------
+    const baseName = (f) => String(f || "").replace(/\\/g, "/").split("/").pop();
+    const JOB_LIVE = ["pending", "preparing", "generating"];
+
+    function jobOwner(j) {
+        if (!j) return "";
+        const byJob = S.owner["job:" + j.job_id];
+        if (byJob) return byJob;
+        for (const f of (j.output_files || [])) {
+            const o = S.owner["img:" + baseName(f)];
+            if (o) return o;
+        }
+        return "";
+    }
+
+    function recordFromJob(j) {
+        const p = j.params || {};
+        const rawOut = (j.output_files && j.output_files[0]) ? String(j.output_files[0]) : "";
+        const u = buildOutputUrls(rawOut, j.date, j.finished_at || j.created_at);
+        const st = String(j.status || "").toLowerCase();
+        return {
+            k: "job:" + j.job_id,
+            job_id: j.job_id,
+            name: u.name,
+            date: u.date,
+            status: st === "done" ? "done" : (st === "failed" || st === "error" || st === "cancelled") ? "failed" : "open",
+            error: st === "failed" || st === "error" ? String(j.error || "").slice(0, 200) : "",
+            source: j.source || "",
+            run_id: j.run_id || "",
+            ts: Number(j.created_at || 0),
+            dur: (j.finished_at && j.started_at) ? Math.max(1, Math.round(j.finished_at - j.started_at)) : 0,
+            exp_id: S.expIds[u.name] || "",
+            p: {
+                post_title: p.post_title || "", plan_title: p.plan_title || "", seed: p.seed, width: p.width, height: p.height,
+                steps: p.steps, cfg: p.cfg, sampler: p.sampler,
+                prompt: String(p.prompt || "").slice(0, 600), negative_prompt: String(p.negative_prompt || "").slice(0, 300),
+            },
+            models: (j.models || []).slice(0, 12).map((m) => ({ type: m.type, filename: m.filename, strength: m.strength })),
+        };
+    }
+
+    function recordFromImage(name, title, date) {
+        const u = buildOutputUrls(name, date || "", 0);
+        return { k: "img:" + u.name, job_id: "", name: u.name, date: u.date, status: "done", source: "", run_id: "", ts: Date.now() / 1000,
+            exp_id: S.expIds[u.name] || "", p: { post_title: title || "" }, models: [] };
+    }
+
+    // Claim jobs / images / plan cards that no session owns yet for the ACTIVE session, then mirror the
+    // active session's items into S.outputs (the list that is saved with the session).
+    function syncOutputsRecords() {
+        const ses = currentSessionObj();
+        if (!ses || !S.restored) return;
+        let claimed = 0;
+        for (const j of (S.queueJobs || [])) {
+            const key = "job:" + j.job_id;
+            if (jobOwner(j)) continue;
+            const live = JOB_LIVE.includes(String(j.status || "").toLowerCase());
+            const fresh = Number(j.created_at || 0) >= Number(ses.created_at || 0) - 2;
+            S.owner[key] = (live || fresh) ? S.activeId : "-";
+            if (S.owner[key] === S.activeId) { claimed++; clog(`Job ${j.job_id} (${j.status}) now belongs to session "${ses.title}".`); }
+        }
+        const byKey = new Map(S.outputs.map((r) => [r.k, r]));
+        let changed = false;
+        for (const j of (S.queueJobs || [])) {
+            if (jobOwner(j) !== S.activeId) continue;
+            const rec = recordFromJob(j);
+            const old = byKey.get(rec.k);
+            if (!old || JSON.stringify(old) !== JSON.stringify(rec)) {
+                byKey.set(rec.k, rec);
+                changed = true;
+            }
+        }
+        // finished images shown by the classic panel that no job record covers
+        document.querySelectorAll("#chat-gen-list .msg-image, #assistant-messages .msg-image").forEach((card) => {
+            const img = card.querySelector("img, video");
+            const name = baseName(img ? (img.getAttribute("alt") || img.getAttribute("title") || img.getAttribute("src") || "") : "");
+            if (!name || /^[?]/.test(name)) return;
+            const key = "img:" + name;
+            if (!S.owner[key]) { S.owner[key] = S.activeId; claimed++; }
+            if (S.owner[key] !== S.activeId) return;
+            const covered = Array.from(byKey.values()).some((r) => r.name === name);
+            if (!covered) {
+                const t = ((card.querySelector(".msg-image-caption span") || {}).textContent || "").trim();
+                byKey.set(key, recordFromImage(name, t, ""));
+                changed = true;
             }
         });
-        return urls;
+        if (changed || claimed) {
+            S.outputs = Array.from(byKey.values()).sort((a, b) => (a.ts || 0) - (b.ts || 0)).slice(-400);
+            for (const r of S.outputs) S.owner[r.k] = S.activeId;
+            scheduleSave("outputs changed");
+        }
     }
 
-    async function syncActiveSessionSnapshot() {
-        if (!S.activeId) return;
+    function sessionThumbs() {
+        return S.outputs.filter((r) => r.status === "done" && r.name).slice(-4).reverse()
+            .map((r) => `/api/outputs/thumb?date=${encodeURIComponent(r.date)}&name=${encodeURIComponent(r.name)}`);
+    }
+
+    // ---- saving ---------------------------------------------------------------
+    function buildSavePayload() {
+        const cs = window.__chatState ? window.__chatState.get() : null;
         const msgs = snapshotCurrentMessages();
-        const thumbs = collectSessionThumbs();
         const pod = S.podStatus || window.__lastPodStatus || {};
+        const thumbs = sessionThumbs();
         const payload = {
             messages: msgs,
             messages_count: msgs.length,
+            outputs: S.outputs,
+            thumbs,
+            image_count: S.outputs.filter((r) => r.status === "done").length,
+            experiment_state: { ratings: S.expRatings, notes: S.expNotes, pinned: S.expPinned, general: S.expGeneralNote, exp_ids: S.expIds },
         };
-        if (thumbs.length) {
-            payload.thumbs = thumbs;
-            payload.image_count = Math.max(thumbs.length, (currentSessionObj() && currentSessionObj().image_count) || 0);
+        if (cs) {
+            payload.history = cs.history;
+            payload.transcript = cs.transcript;
+            payload.chat_html = cs.html;
+            payload.inline_images = cs.inline;
+            payload.chat_meta = cs.meta;
         }
         if (pod && typeof pod.estimated_cost === "number" && pod.estimated_cost > 0) {
-            payload.cost_usd = pod.estimated_cost;
+            const cur = currentSessionObj();
+            payload.cost_usd = Math.max(pod.estimated_cost, (cur && cur.cost_usd) || 0);
         }
+        return payload;
+    }
+
+    function scheduleSave(why) {
+        if (!S.restored || S.sessionBusy || !S.activeId) return;
+        S.dirty = true;
+        clearTimeout(S.saveTimer);
+        S.saveTimer = setTimeout(() => { saveSessionNow(why || "change"); }, 1500);
+    }
+
+    async function saveSessionNow(why) {
+        clearTimeout(S.saveTimer);
+        S.saveTimer = 0;
+        if (!S.restored || !S.activeId) return;
+        const id = S.activeId;
+        const payload = buildSavePayload();
+        const sig = id + "|" + JSON.stringify(payload).length + "|" + (payload.history || []).length + "|" + payload.outputs.length + "|" + (payload.chat_html || "").length;
+        S.dirty = false;
         try {
-            await apiJson(`/api/sessions/${encodeURIComponent(S.activeId)}`, {
+            await apiJson(`/api/sessions/${encodeURIComponent(id)}`, {
                 method: "PATCH",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(payload),
             });
-        } catch (e) { /* best-effort */ }
+            if (sig !== S.lastSavedSig) {
+                S.lastSavedSig = sig;
+                clog(`Saved session ${id} (${why || "change"}): ${(payload.history || []).length} AI-memory entries, ${payload.messages.length} chat lines, ${payload.outputs.length} output records.`);
+            }
+            // keep the rail in step (thumbs, counts) without a full reload
+            const cur = S.sessions.find((s) => s.id === id);
+            if (cur) {
+                cur.thumbs = payload.thumbs; cur.image_count = payload.image_count; cur.messages_count = payload.messages_count;
+                cur.owned_keys = S.outputs.map((r) => r.k);
+                if (payload.cost_usd) cur.cost_usd = payload.cost_usd;
+            }
+        } catch (e) {
+            S.dirty = true;
+            clog("Could not save the session: " + (e && e.message || e), "warn");
+        }
     }
 
+    // Last chance when the window closes or the page reloads: a beacon when small, a blocking request when large.
+    function saveOnUnload() {
+        if (!S.restored || !S.activeId || S.sessionBusy || !S.dirty) return;
+        try {
+            const body = JSON.stringify(buildSavePayload());
+            const url = `/api/sessions/${encodeURIComponent(S.activeId)}/save`;
+            let sent = false;
+            if (body.length < 60000 && navigator.sendBeacon) {
+                sent = navigator.sendBeacon(url, new Blob([body], { type: "application/json" }));
+            }
+            if (!sent) {
+                const x = new XMLHttpRequest();
+                x.open("POST", url, false);
+                x.setRequestHeader("Content-Type", "application/json");
+                x.send(body);
+            }
+            S.dirty = false;
+        } catch (e) { /* the window is closing anyway */ }
+    }
+
+    // ---- restoring --------------------------------------------------------------
     function restoreSessionMessages(msgs) {
         const box = $("assistant-messages");
         if (!box) return;
@@ -466,9 +668,61 @@
         box.scrollTop = box.scrollHeight;
     }
 
-    async function createNewSession(isExperiment = false) {
+    function applySessionLocal(ses) {
+        ses = ses || {};
+        const cs = window.__chatState;
+        const hasFull = !!(ses.chat_html || (ses.history && ses.history.length));
+        if (cs && hasFull) {
+            cs.set({ history: ses.history, transcript: ses.transcript, html: ses.chat_html, inline: ses.inline_images, meta: ses.chat_meta });
+        } else {
+            if (cs) cs.reset();
+            if (Array.isArray(ses.messages) && ses.messages.length) restoreSessionMessages(ses.messages);
+        }
+        S.outputs = Array.isArray(ses.outputs) ? ses.outputs.slice() : [];
+        for (const r of S.outputs) { if (r.k) S.owner[r.k] = ses.id || S.activeId; if (r.name && r.exp_id) S.expIds[r.name] = r.exp_id; }
+        const ex = ses.experiment_state || {};
+        S.expRatings = Object.assign({}, ex.ratings || {});
+        S.expNotes = Object.assign({}, ex.notes || {});
+        S.expPinned = Array.isArray(ex.pinned) ? ex.pinned.slice(0, 2) : [];
+        S.expGeneralNote = ex.general || "";
+        if (ex.exp_ids) Object.assign(S.expIds, ex.exp_ids);
+        const gEl = $("ah-exp-general-note");
+        if (gEl) gEl.value = S.expGeneralNote;
+        S.expOverride = null;
+        S.expandedCards = {};
+        const tl = $("ah-outputs-timeline");
+        if (tl) tl.dataset.structSig = "";
+        // Chat and outputs cross-fade on a switch (inner, non-glass elements only).
+        for (const el of [$("assistant-messages"), tl]) {
+            if (!el) continue;
+            el.classList.remove("ah-xfade"); void el.offsetWidth; el.classList.add("ah-xfade");
+            clearTimeout(el._xfT); el._xfT = setTimeout(() => el.classList.remove("ah-xfade"), 320);
+        }
+    }
+
+    async function restoreActiveSession() {
+        if (!S.activeId) { S.restored = true; return; }
         try {
-            await syncActiveSessionSnapshot();
+            const got = await apiJson(`/api/sessions/${encodeURIComponent(S.activeId)}`);
+            applySessionLocal(got.session || {});
+            clog(`Restored session "${(got.session || {}).title}": ${((got.session || {}).history || []).length} AI-memory entries, ${S.outputs.length} output records.`);
+        } catch (e) {
+            clog("Could not restore the active session: " + (e && e.message || e), "warn");
+        }
+        S.restored = true;
+        renderOutputsPanel();
+    }
+
+    function agentReplying() {
+        return !!(window.__chatState && window.__chatState.busy && window.__chatState.busy());
+    }
+
+    async function createNewSession(isExperiment = false) {
+        if (S.sessionBusy) return;
+        if (agentReplying()) { AH.toast("The agent is still replying — wait for it to finish, then start a new session.", "error"); return; }
+        S.sessionBusy = true;
+        try {
+            await saveSessionNow("before new session");
             const res = await apiJson("/api/sessions", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
@@ -476,58 +730,69 @@
             });
             if (res && res.session) {
                 S.activeId = res.session.id;
-                S.expOverride = null;
-                // Clear current chat via the real clear button so app.js history & backend context reset cleanly
-                const clr = $("assistant-clear");
-                if (clr) clr.click();
+                // A new session starts completely empty: chat, AI memory and outputs.
+                applySessionLocal({ id: res.session.id, outputs: [], experiment_state: {} });
                 await loadSessions();
                 const inp = $("assistant-input");
                 if (inp) inp.focus();
-                clog(`Started new session "${res.session.title}".`);
+                renderOutputsPanel();
+                clog(`Started new ${isExperiment ? "experiment " : ""}session "${res.session.title}" (${res.session.id}) — empty chat, empty AI memory, empty outputs.`);
+                if (isExperiment) {
+                    // the same experiment flow the old menu item opened: the focus box above the composer
+                    const box = $("assistant-experiment-box");
+                    if (box && (box.style.display === "none" || !box.style.display)) {
+                        const b = $("assistant-experiment");
+                        if (b) b.click();
+                    }
+                }
             }
         } catch (err) {
             AH.toast("Could not create session: " + (err && err.message || err), "error");
+        } finally {
+            S.sessionBusy = false;
         }
     }
 
     async function switchSession(id) {
-        if (!id || id === S.activeId) return;
+        if (!id || id === S.activeId || S.sessionBusy) return;
+        if (agentReplying()) { AH.toast("The agent is still replying — wait for it to finish before switching sessions.", "error"); return; }
+        S.sessionBusy = true;
         try {
-            await syncActiveSessionSnapshot();
+            await saveSessionNow("before switching");
             const res = await apiJson(`/api/sessions/${encodeURIComponent(id)}/activate`, { method: "POST" });
             S.activeId = id;
-            S.expOverride = null;
             const ses = res.session || {};
-            // Reset app.js in-memory conversation safely without wiping our newly loaded messages
-            const clr = $("assistant-clear");
-            if (clr) clr.click();
-            if (Array.isArray(ses.messages) && ses.messages.length) {
-                restoreSessionMessages(ses.messages);
-            }
+            applySessionLocal(ses);
             await loadSessions();
             renderOutputsPanel();
-            clog(`Switched to session "${ses.title || id}".`);
+            clog(`Switched to session "${ses.title || id}" — ${(ses.history || []).length} AI-memory entries and ${S.outputs.length} outputs restored.`);
         } catch (err) {
             AH.toast("Could not switch session: " + (err && err.message || err), "error");
+        } finally {
+            S.sessionBusy = false;
         }
     }
 
     async function deleteSession(id) {
+        if (S.sessionBusy) return;
+        S.sessionBusy = true;
         try {
+            const rowEl = document.querySelector(`#ah-ses-list .ah-ses-row[data-ses-id="${CSS.escape(id)}"]`);
+            if (rowEl) { rowEl.classList.add("leaving"); await new Promise((r) => setTimeout(r, 170)); }
             const wasActive = id === S.activeId;
             const res = await apiJson(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
-            await loadSessions();
             if (wasActive && res.active_id) {
-                const got = await apiJson(`/api/sessions/${encodeURIComponent(res.active_id)}`);
-                const clr = $("assistant-clear");
-                if (clr) clr.click();
-                if (got && got.session && Array.isArray(got.session.messages) && got.session.messages.length) {
-                    restoreSessionMessages(got.session.messages);
-                }
+                const got = await apiJson(`/api/sessions/${encodeURIComponent(res.active_id)}/activate`, { method: "POST" });
+                S.activeId = res.active_id;
+                applySessionLocal(got.session || {});
             }
+            await loadSessions();
+            renderOutputsPanel();
             clog(`Deleted session ${id}.`);
         } catch (err) {
             AH.toast("Could not delete session: " + (err && err.message || err), "error");
+        } finally {
+            S.sessionBusy = false;
         }
     }
 
@@ -545,7 +810,7 @@
                 body: JSON.stringify({ prompt: text }),
             });
             if (res && res.title) {
-                clog(`Auto-named session -> "${res.title}".`);
+                clog(`Auto-named session -> "${res.title}" (${res.source === "ai" ? "named by the AI" : "quick title, the AI was not available"}).`);
                 await loadSessions();
             }
         } catch (e) { /* keep working silently */ }
@@ -557,6 +822,20 @@
         animateCreateLayout();
         applyLayout();
         clog(`Sessions rail ${S.railOpen ? "expanded" : "collapsed"}.`);
+    }
+
+    function setSessionSearch(open) {
+        S.searchOpen = !!open;
+        const head = document.querySelector("#ah-sessions-panel .ah-ses-head");
+        const inp = $("ah-ses-search-input");
+        if (head) head.classList.toggle("searching", S.searchOpen);
+        if (S.searchOpen) {
+            if (inp) setTimeout(() => inp.focus(), 60);
+        } else {
+            if (inp) { inp.value = ""; inp.blur(); }
+            if (S.searchQuery) { S.searchQuery = ""; renderSessionsRail(); }
+        }
+        clog(`Session search ${S.searchOpen ? "opened" : "closed"}.`);
     }
 
     // ------------------------------------------------------------------ Character "@" Picker
@@ -622,26 +901,239 @@
         inp.focus();
     }
 
+    // ------------------------------------------------------------------ Live generation feed
+    const SETUP_DEFAULTS = {
+        1: "Creating launch template...",
+        2: "Waiting to download models",
+        3: "Waiting to install custom nodes...",
+        4: "Waiting to launch ComfyUI...",
+    };
+
+    function setLight(n, state, label) {
+        G.setup[n] = { state, label: label || (G.setup[n] && G.setup[n].label) || SETUP_DEFAULTS[n] };
+    }
+
+    function resetFeedForLaunch() {
+        G.setup = { 1: null, 2: null, 3: null, 4: null };
+        G.boot = null;
+        G.liveDl = { active: [], done: [], failed: [] };
+        G.stall = null;
+        G.queueDrained = false;
+        G.podDoneAt = 0;
+        G.slowBoot = false;
+        setLight(1, "active", SETUP_DEFAULTS[1]);
+        for (const n of [2, 3, 4]) setLight(n, "off", SETUP_DEFAULTS[n]);
+    }
+
+    function onBootProgress(d) {
+        G.boot = d;
+        G.bootAt = Date.now();
+        const stage = String(d.stage || "");
+        if (/downloading models/i.test(stage)) {
+            setLight(2, "active", "Downloading models...");
+        } else if (/models downloaded/i.test(stage)) {
+            setLight(2, "done", "All models downloaded");
+        } else if (/installing custom nodes/i.test(stage)) {
+            setLight(3, "active", "Installing custom nodes...");
+        } else if (/custom nodes installed/i.test(stage)) {
+            setLight(3, "done", "Custom nodes installed");
+        } else if (/preparing pod|downloading comfyui/i.test(stage)) {
+            setLight(2, "active", /downloading comfyui/i.test(stage) ? "Downloading ComfyUI..." : "Preparing pod...");
+        }
+        if (/launching comfyui/i.test(stage)) {
+            setLight(2, "done", "All models downloaded");
+            setLight(4, "active", "Launching ComfyUI...");
+        }
+        if (Array.isArray(d.failed_files) && d.failed_files.length) {
+            setLight(2, "failed", `All models downloaded (${d.failed_files.length} failed)`);
+        }
+        // Same wording and same trigger rules as the classic boot-failure banner (no threshold is changed here).
+        if (d.slow_boot) G.slowBoot = true;
+        if (G.slowBoot) {
+            const mins = Math.round((d.threshold_s || 180) / 60);
+            G.stall = { kind: "slow", text: `Boot failure counted — ComfyUI was not ready within ${mins} min. The pod is still starting; this failure is saved for the current GPU + cloud pair no matter what happens next.` };
+        } else if (d.stalled || d.terminating) {
+            G.stall = {
+                kind: d.terminating ? "ended" : "stalled",
+                text: d.terminating
+                    ? "The download made no progress for 5 minutes — the pod was auto-terminated to stop billing."
+                    : `No download progress for ${Math.round(d.stall_minutes || 0)} minute(s) — it may be stuck. You can terminate the pod to stop billing.`,
+            };
+        } else {
+            G.stall = null;
+        }
+    }
+
+    function onLiveDownload(d) {
+        const active = Array.isArray(d.active) ? d.active : [];
+        const done = Array.isArray(d.done) ? d.done : [];
+        const failed = Array.isArray(d.failed) ? d.failed : [];
+        G.liveDl = { active, done, failed };
+        if (active.length) setLight(2, "active", "Downloading models...");
+        else if (active.length + done.length + failed.length) {
+            setLight(2, failed.length ? "failed" : "done", failed.length ? `All models downloaded (${failed.length} failed)` : "All models downloaded");
+        }
+    }
+
+    function onProgressEvent(ev) {
+        try {
+            const type = ev && ev.type;
+            const d = (ev && ev.data) || {};
+            let render = true;
+            if (type === "pod_launch_started") {
+                resetFeedForLaunch();
+                G.job = null;
+                G.lastDone = null;
+            } else if (type === "boot_stage") {
+                const st = d.stage || 0;
+                if (st <= 1) setLight(1, d.status === "failed" ? "failed" : "active", d.label || "Launching pod...");
+                else if (st === 2) setLight(1, d.status === "failed" ? "failed" : "done", "Pod is running");
+                else if (st === 3) { if (d.status === "failed") setLight(4, "failed", d.label || "ComfyUI did not come online"); }
+                else if (st === 4) setLight(2, d.status === "failed" ? "failed" : "done", d.status === "failed" ? (d.label || "Models missing") : "All models downloaded");
+            } else if (type === "boot_progress") {
+                onBootProgress(d);
+            } else if (type === "live_download") {
+                onLiveDownload(d);
+            } else if (type === "pod_ready") {
+                if (d.ready) {
+                    [[1, "Pod is running"], [2, "All models downloaded"], [3, "Custom nodes installed"], [4, "ComfyUI is ready"]].forEach(([n, l]) => {
+                        setLight(n, G.setup[n] && G.setup[n].state === "failed" ? "failed" : "done", G.setup[n] && G.setup[n].state === "failed" ? G.setup[n].label : l);
+                    });
+                    G.stall = null;
+                } else {
+                    setLight(4, "failed", "ComfyUI did not respond in time");
+                }
+            } else if (type === "queue_updated" || type === "queue_drained") {
+                const jobs = Array.isArray(d.jobs) ? d.jobs : null;
+                if (jobs) {
+                    S.queueJobs = jobs;
+                    const running = jobs.find((j) => j.status === "generating");
+                    if (running && (!G.job || G.jobId !== running.job_id)) { G.jobId = running.job_id; G.job = newJobFeed(running.prompt_id); }
+                    if (jobs.some((j) => JOB_LIVE.includes(String(j.status || "").toLowerCase()))) G.queueDrained = false;
+                    syncOutputsRecords();
+                }
+                if (type === "queue_drained") {
+                    G.queueDrained = true;
+                    G.podDoneAt = Date.now();
+                    G.job = null;
+                    clog("The queue finished — the pod card now says Done.");
+                }
+            } else if (type === "workflow_accepted") {
+                if (G.job) G.job.accepted = true;
+            } else if (type === "executing") {
+                if (G.job) {
+                    if (d.node) {
+                        G.job.node = String(d.node);
+                        G.job.nodeClass = String(d.node_class || "");
+                        if (/VAEDecode/i.test(G.job.nodeClass)) G.job.decode = true;
+                        if (/Save|Preview/i.test(G.job.nodeClass)) G.job.saved = true;
+                    } else {
+                        G.job.node = "";
+                        G.job.nodeClass = "";
+                    }
+                }
+            } else if (type === "progress") {
+                if (!G.job) G.job = newJobFeed(d.prompt_id || "");
+                const j = G.job;
+                const step = Number(d.step ?? d.value ?? 0);
+                const max = Number(d.max_step ?? d.max ?? 0);
+                const now = Date.now();
+                if (step !== j.step) {
+                    if (j.lastStepTs && step > j.step && j.step > 0) {
+                        const secs = ((now - j.lastStepTs) / 1000) / Math.max(1, step - j.step);
+                        if (secs > 0 && secs < 600) { j.stepSecs.push(secs); if (j.stepSecs.length > 8) j.stepSecs.shift(); }
+                    }
+                    j.lastStepTs = now;
+                    j.step = step;
+                }
+                j.max = max;
+                j.accepted = true;
+                j.decode = false;
+            } else if (type === "gallery_download_started") {
+                if (G.job) { G.job.downloading = true; G.job.saved = true; }
+            } else if (type === "execution_success") {
+                if (G.job) G.job.decode = true;
+            } else if (type === "generation_done") {
+                G.lastDone = d;
+                const files = Array.isArray(d.files) ? d.files : [];
+                const ids = Array.isArray(d.experiment_image_ids) ? d.experiment_image_ids : [];
+                files.forEach((f, i) => { if (ids[i]) S.expIds[baseName(f)] = String(ids[i]).toUpperCase(); });
+                if (G.job) { G.job.done = true; G.job.ok = true; }
+                // the finished image belongs to the session that owns the running job
+                setTimeout(() => { refreshOutputsData(); loadExperimentsIfNeeded(true); scheduleSave("an image finished"); }, 400);
+            } else if (type === "generation_error") {
+                if (G.job) { G.job.done = true; G.job.ok = false; }
+                scheduleSave("a generation failed");
+            }
+            if (render) scheduleLiveRender();
+        } catch (e) {
+            clog("A progress event could not be shown: " + (e && e.message || e), "warn");
+        }
+    }
+
+    let liveRenderTimer = 0;
+    function scheduleLiveRender() {
+        if (liveRenderTimer) return;
+        liveRenderTimer = setTimeout(() => {
+            liveRenderTimer = 0;
+            if (AH.isOn() && createVisible()) renderOutputsPanel();
+        }, 250);
+    }
+
+    function createVisible() {
+        const v = $("view-chat");
+        return !!(v && v.offsetParent !== null && !document.hidden);
+    }
+
+    // ------------------------------------------------------------------ Real GPU numbers
+    async function pollGpuIfDue(force) {
+        const st = S.podStatus || window.__lastPodStatus || {};
+        const running = String(st.status || "").toLowerCase() === "running";
+        if (!running || !AH.isOn() || !createVisible()) {
+            if (S.gpu && !running) { S.gpu = null; S.gpuNote = ""; }
+            return;
+        }
+        const now = Date.now();
+        if (!force && now - S.gpuAt < 5000) return;
+        S.gpuAt = now;
+        try {
+            const res = await apiJson("/api/pod/gpu-live");
+            if (res && res.available) { S.gpu = res; S.gpuNote = ""; }
+            else { S.gpu = null; S.gpuNote = (res && res.reason) || "No GPU numbers from this machine."; }
+        } catch (e) {
+            S.gpu = null;
+            S.gpuNote = "The GPU numbers could not be read right now.";
+        }
+        scheduleLiveRender();
+    }
+
     // ------------------------------------------------------------------ Pod Card (per provider)
+    // `map` says which startup signal drives each step of the provider's checklist:
+    //   gpu/gpu2 = choosing + renting the machine, pod = machine running, L1..L4 = the four live startup lights,
+    //   ready = ComfyUI answering, job = a job running.
     const PROVIDER_META = {
         runpod_pod: {
             label: "RunPod pod",
             steps: ["Choosing a GPU", "Pod running", "Downloading models", "Installing custom nodes", "Starting ComfyUI", "ComfyUI online"],
+            map: ["gpu", "L1", "L2", "L3", "L4", "ready"],
             preview: true,
         },
         runpod_serverless: {
             label: "Serverless",
             steps: ["Waking a worker", "Worker ready", "Running job"],
+            map: ["gpu", "pod", "job"],
             preview: false,
         },
         vast: {
             label: "Vast.ai",
             steps: ["Searching offers", "Renting host", "Container booting", "Downloading models", "Starting ComfyUI", "ComfyUI online"],
+            map: ["gpu", "gpu2", "L1", "L2", "L4", "ready"],
             preview: true,
         },
         modal: {
             label: "Modal",
             steps: ["Starting Modal session", "Container ready", "Checking models", "ComfyUI online"],
+            map: ["L1", "pod", "L2", "ready"],
             preview: true,
         },
     };
@@ -661,24 +1153,117 @@
         return `${m}:${String(r).padStart(2, "0")}`;
     }
 
-    function readLegacySetupStep() {
-        const card = document.querySelector("#chat-gen-list .gen-progress-card, #assistant-messages .gen-progress-card");
-        if (!card) return { stepIdx: 0, dlPct: 0, dlCount: "", dlName: "", dlMeta: "" };
-        const lights = [1, 2, 3, 4].map((n) => card.querySelector(`.gen-col-setup .setup-light[data-light="${n}"]`));
-        let stepIdx = 0;
-        if (lights[0] && lights[0].classList.contains("done")) stepIdx = 1;
-        if (lights[1] && lights[1].classList.contains("active")) stepIdx = 2;
-        if (lights[1] && lights[1].classList.contains("done")) stepIdx = 3;
-        if (lights[2] && lights[2].classList.contains("active")) stepIdx = 3;
-        if (lights[2] && lights[2].classList.contains("done")) stepIdx = 4;
-        if (lights[3] && lights[3].classList.contains("active")) stepIdx = 4;
-        if (lights[3] && lights[3].classList.contains("done")) stepIdx = 5;
-        const fill = card.querySelector(".setup-dl-fill");
-        const dlPct = fill ? parseFloat(fill.style.width || "0") || 0 : 0;
-        const dlCount = (card.querySelector(".setup-dl-count") || {}).textContent || "";
-        const dlName = (card.querySelector(".setup-dl-name") || {}).textContent || "";
-        const dlMeta = (card.querySelector(".setup-dl-meta") || {}).textContent || "";
-        return { stepIdx, dlPct, dlCount, dlName, dlMeta };
+    function fmtMb(mb) {
+        const n = Number(mb || 0);
+        return n >= 1024 ? `${(n / 1024).toFixed(2)} GB` : `${Math.round(n)} MB`;
+    }
+
+    function fmtSecsShort(s) {
+        s = Math.max(0, Math.round(Number(s || 0)));
+        return s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`;
+    }
+
+    // One startup light, from the live feed when present, else worked out from the pod status.
+    function lightFor(n, st) {
+        const g = G.setup[n];
+        if (g) return g;
+        const status = String(st.status || "").toLowerCase();
+        if (status === "running" && st.comfy_ready) {
+            return { state: "done", label: { 1: "Pod is running", 2: "All models downloaded", 3: "Custom nodes installed", 4: "ComfyUI is ready" }[n] };
+        }
+        if (n === 1 && status === "running") return { state: "done", label: "Pod is running" };
+        if (n === 1 && status === "starting") return { state: "active", label: "Pod is starting..." };
+        return { state: "off", label: SETUP_DEFAULTS[n] };
+    }
+
+    function startupRows(P, st) {
+        const status = String(st.status || "").toLowerCase();
+        const hasPod = !!st.pod_id || status === "starting" || status === "running";
+        const jobsRunning = S.queueJobs.some((j) => j.status === "generating");
+        return P.steps.map((label, i) => {
+            const tok = P.map[i];
+            let state = "off";
+            let msg = "";
+            if (tok === "gpu") {
+                state = status === "creating" ? "active" : hasPod ? "done" : "off";
+                const l1 = G.setup[1];
+                msg = status === "creating" ? ((l1 && l1.label) || "Finding a free GPU and creating the machine") : (st.gpu_label ? `Got ${String(st.gpu_label).split(" · ")[0]}` : "");
+            } else if (tok === "gpu2") {
+                state = status === "creating" ? "off" : hasPod ? "done" : "off";
+            } else if (tok === "pod") {
+                state = status === "running" ? "done" : status === "starting" ? "active" : "off";
+                msg = state === "done" ? "Machine is running" : state === "active" ? "Machine is starting" : "";
+            } else if (/^L[1-4]$/.test(tok)) {
+                const l = lightFor(Number(tok.slice(1)), st);
+                state = l.state;
+                msg = l.label;
+            } else if (tok === "ready") {
+                state = st.comfy_ready ? "done" : (lightFor(4, st).state === "done" ? "active" : "off");
+                msg = st.comfy_ready ? "ComfyUI is ready" : state === "active" ? "Waiting for ComfyUI to answer" : "";
+            } else if (tok === "job") {
+                state = jobsRunning ? "active" : "off";
+                msg = jobsRunning ? "Running your job" : "";
+            }
+            return { label, state, msg };
+        });
+    }
+
+    function downloadsHtml() {
+        const stage = G.boot ? String(G.boot.stage || "") : "";
+        const live = (G.liveDl.active.length || G.liveDl.done.length || G.liveDl.failed.length) ? G.liveDl
+            : (S.liveDownloads || { active: [], done: [], failed: [] });
+        const active = Array.isArray(live.active) ? live.active : [];
+        const b = G.boot;
+        const bootDownloading = !!(b && /downloading models/i.test(stage) && (Date.now() - G.bootAt < 120000));
+        const failedList = ((live.failed || []).map((x) => (x && x.name) || x)).concat((b && b.failed_files) || []);
+        if (!active.length && !bootDownloading && !failedList.length) return "";
+        const out = [];
+        if (bootDownloading) {
+            const pct = Math.max(0, Math.min(100, Math.round(b.overall_percent || 0)));
+            const n = Number(b.files_total) || 0;
+            out.push(`<div class="ah-pod-dl-sum"><span>${n ? `${Number(b.files_done) || 0} of ${n} models` : "Models"}</span><span>${pct}%</span></div><div class="ah-bar live"><i style="width:${pct}%"></i></div>`);
+            if (b.current_file) {
+                const bits = [];
+                if (b.total_mb) bits.push(`${fmtMb(b.downloaded_mb || 0)} / ${fmtMb(b.total_mb)}`);
+                if (b.speed_mbs) bits.push(`${Math.round(b.speed_mbs)} MB/s`);
+                if (b.eta_seconds) bits.push(`${fmtSecsShort(b.eta_seconds)} left`);
+                out.push(`<div class="ah-pod-dl-row"><div class="ah-pod-dl-head"><span class="ah-pod-dl-name">${esc(b.current_file)}</span><span class="ah-pod-dl-info">${esc(bits.join(" · "))}</span></div></div>`);
+            }
+        }
+        for (const d of active) {
+            const dp = d.total_mb ? Math.min(100, Math.round((Number(d.downloaded_mb || 0) / Number(d.total_mb)) * 100)) : 0;
+            const bits = [];
+            if (d.total_mb) bits.push(`${fmtMb(d.downloaded_mb || 0)} / ${fmtMb(d.total_mb)}`);
+            bits.push(`${dp}%`);
+            if (d.speed_mbs) bits.push(`${Math.round(d.speed_mbs)} MB/s`);
+            if (d.stalled) bits.push("stalled");
+            out.push(`<div class="ah-pod-dl-row"><div class="ah-pod-dl-head"><span class="ah-pod-dl-name">${esc(d.name || "Model")}</span><span class="ah-pod-dl-info">${esc(bits.join(" · "))}</span></div><div class="ah-bar live"><i style="width:${dp}%"></i></div></div>`);
+        }
+        const totalLive = active.length + (live.done || []).length;
+        if (totalLive && !bootDownloading) out.push(`<div class="ah-pod-dl-sum"><span>${(live.done || []).length} of ${totalLive} models</span></div>`);
+        if (failedList.length) out.push(`<div class="ah-pod-dl-fail">⚠ ${failedList.length} failed: ${esc(failedList.slice(0, 4).join(", "))}${failedList.length > 4 ? "…" : ""}</div>`);
+        return `<div class="ah-pod-dls">${out.join("")}</div>`;
+    }
+
+    function gpuLineHtml(st) {
+        const label = String(st.gpu_label || "");
+        if (!label) return "";
+        const name = label.split(" · ")[0].trim() || label;
+        const vram = (label.match(/(\d+(?:\.\d+)?)\s*GB/i) || [])[1];
+        const specs = [];
+        if (vram) specs.push(`${vram} GB VRAM`);
+        if (Number(st.cost_per_hr) > 0) specs.push(`$${Number(st.cost_per_hr).toFixed(2)}/hr`);
+        const cloud = String(st.cloud_type || "").toLowerCase();
+        const prov = String(st.provider || "runpod_pod");
+        const tag = prov !== "runpod_pod" ? (st.provider_label || "") : (cloud === "secure" || cloud === "community" ? cloud : "");
+        const disk = Number(st.disk_total_gb) > 0 ? `Disk ${Number(st.disk_used_gb || 0).toFixed(1)} / ${Number(st.disk_total_gb).toFixed(1)} GB · ${Number(st.disk_free_gb || 0).toFixed(1)} GB free` : "";
+        return `<div class="ah-pod-gpuline">` +
+            `<button type="button" class="ah-pod-gpu-btn" data-ah-pod-act="gpu-order" data-tip="Open the GPU launch order">${esc(name)}</button>` +
+            (tag ? `<span class="ah-pod-tag">${esc(tag)}</span>` : "") +
+            (specs.length ? `<span class="ah-pod-gpu-specs">${esc(specs.join(" · "))}</span>` : "") +
+            (disk ? `<span class="ah-pod-gpu-specs">${esc(disk)}</span>` : "") +
+            `<button type="button" class="ah-pod-logs-btn" data-ah-pod-act="logs" data-tip="Open the live logs">Logs</button>` +
+            `</div>`;
     }
 
     function renderPodCard() {
@@ -689,96 +1274,116 @@
         const provKey = st.provider || "runpod_pod";
         const P = providerProfile(provKey);
         const provBadge = st.provider_label || P.label;
-        const activeJobs = S.queueJobs.filter((j) => j.status === "preparing" || j.status === "generating");
-        const pendingJobs = S.queueJobs.filter((j) => j.status === "pending");
+        const jobsAll = S.queueJobs || [];
+        const activeJobs = jobsAll.filter((j) => j.status === "preparing" || j.status === "generating");
+        const pendingJobs = jobsAll.filter((j) => j.status === "pending");
+        const queueBusy = activeJobs.length + pendingJobs.length > 0;
+        if (st.estimated_cost != null && Number(st.estimated_cost) > 0) G.lastCost = Number(st.estimated_cost);
 
         const isOffline = status === "offline" || status === "terminated";
         const isError = status === "error";
+        const isStopping = status === "terminating";
         const isReady = status === "running" && !!st.comfy_ready;
-        const isBooting = !isOffline && !isError && !isReady;
+        const isBooting = !isOffline && !isError && !isStopping && !isReady;
+        const finished = G.queueDrained && !queueBusy;
 
         let dotCls = "ah-pod-dot";
         let title = "No pod running";
-        let sub = "Nothing is billing · send a plan or press Launch";
+        let sub = "Nothing is billing · The agent starts one when you send a plan";
         if (isError) {
             dotCls += " err";
             title = "Pod problem";
             sub = st.error || "Check logs for details";
+        } else if (isStopping) {
+            dotCls += " boot";
+            title = finished ? "Done · stopping the pod…" : "Stopping the pod…";
+            sub = "The pod is being shut down · billing ends when it is gone";
         } else if (isOffline) {
-            dotCls = "ah-pod-dot";
+            if (finished) {
+                title = "Stopped";
+                sub = G.lastCost ? `Nothing is billing now · $${G.lastCost.toFixed(2)} spent on the last pod` : "Nothing is billing now";
+            }
         } else if (isBooting) {
             dotCls += " boot";
-            const legacy = readLegacySetupStep();
-            const stepNo = Math.min(P.steps.length, Math.max(1, legacy.stepIdx + 1));
-            title = status === "creating" ? "Choosing a GPU & creating pod…" : (P.steps[stepNo - 1] || "Starting pod…");
+            const rows = startupRows(P, st);
+            const cur = rows.find((r) => r.state !== "done");
+            title = status === "creating" ? "Choosing a GPU & creating pod…" : (cur ? cur.label : "Starting pod…");
             sub = status === "creating" ? "Billing has not started yet" : "Pod starting · billing is running";
         } else if (isReady) {
             dotCls += " live";
-            const gpu = st.gpu_label || provBadge;
-            title = activeJobs.length ? `${gpu} · generating` : `${gpu} · ready`;
-            sub = st.cost_per_hr ? `$${Number(st.estimated_cost || 0).toFixed(2)} so far` : "Ready for generation";
+            const gpu = st.gpu_label ? String(st.gpu_label).split(" · ")[0] : provBadge;
+            if (finished && S.autoTerminate) {
+                title = "Done · stopping the pod…";
+                sub = st.estimated_cost != null ? `$${Number(st.estimated_cost).toFixed(2)} so far · the pod stops by itself` : "The pod stops by itself";
+            } else if (finished) {
+                title = `${gpu} · done`;
+                sub = "Queue finished · the pod stays running (auto-stop is off)";
+            } else {
+                title = activeJobs.length ? `${gpu} · generating` : `${gpu} · ready`;
+                sub = st.cost_per_hr ? `$${Number(st.estimated_cost || 0).toFixed(2)} so far` : "Ready for generation";
+            }
         }
 
         let bodyHtml = "";
         if (isBooting) {
-            const legacy = readLegacySetupStep();
-            const n = P.steps.length;
-            const curIdx = Math.min(n - 1, Math.max(0, legacy.stepIdx));
-            const pct = Math.min(98, Math.max(8, Math.round(((curIdx + (legacy.dlPct / 100 || 0.35)) / n) * 100)));
+            const rows = startupRows(P, st);
+            const n = rows.length;
+            const doneN = rows.filter((r) => r.state === "done").length;
+            let curIdx = rows.findIndex((r) => r.state !== "done");
+            if (curIdx < 0) curIdx = n - 1;
+            const dlPct = G.boot && /downloading models/i.test(String(G.boot.stage || "")) ? (Number(G.boot.overall_percent) || 0) / 100 : 0;
+            const pct = Math.min(98, Math.max(6, Math.round(((doneN + (rows[curIdx] && rows[curIdx].state === "active" ? (dlPct || 0.35) : 0)) / n) * 100)));
             const elapsed = fmtDuration(st.runtime_seconds || 0);
-            bodyHtml += `<div style="display:flex;flex-direction:column;gap:6px">` +
-                `<div style="display:flex;font-size:12px;color:var(--dim)"><span style="flex:1">Startup · step ${curIdx + 1} of ${n}</span><span>${esc(elapsed)}</span></div>` +
-                `<div class="ah-bar live"><i style="width:${pct}%"></i></div>` +
-                `</div>`;
-            bodyHtml += `<ol class="ah-pod-steps">` + P.steps.map((lbl, idx) => {
-                const cls = idx < curIdx ? "done" : idx === curIdx ? "cur" : "pend";
-                const mark = idx < curIdx ? "✓" : idx === curIdx ? "›" : "";
-                return `<li class="${cls}"><span class="ah-pod-step-mark">${mark}</span><span class="ah-pod-step-lbl">${esc(lbl)}</span></li>`;
+            bodyHtml += `<div class="ah-pod-prog">` +
+                `<div class="ah-pod-prog-top"><span>Startup · step ${curIdx + 1} of ${n}</span><span>${esc(elapsed)}</span></div>` +
+                `<div class="ah-bar live"><i style="width:${pct}%"></i></div></div>`;
+            bodyHtml += `<ol class="ah-pod-steps">` + rows.map((r, idx) => {
+                const cls = r.state === "done" ? "done" : r.state === "failed" ? "fail" : (idx === curIdx || r.state === "active") ? "cur" : "pend";
+                const mark = r.state === "done" ? "✓" : r.state === "failed" ? "✕" : cls === "cur" ? "›" : "";
+                const msg = (r.state !== "off" && r.msg) ? `<span class="ah-pod-step-msg">${esc(r.msg)}</span>` : "";
+                return `<li class="${cls}"><span class="ah-pod-step-mark">${mark}</span><span class="ah-pod-step-lbl">${esc(r.label)}</span>${msg}</li>`;
             }).join("") + `</ol>`;
-
-            const dls = Array.isArray(S.liveDownloads && S.liveDownloads.active) ? S.liveDownloads.active : [];
-            if (dls.length || legacy.dlName) {
-                const rows = dls.length
-                    ? dls.map((d) => {
-                        const dp = d.total_mb ? Math.min(100, Math.round((Number(d.downloaded_mb || 0) / Number(d.total_mb)) * 100)) : 0;
-                        const info = `${dp}%${d.speed_mbs ? ` · ${Math.round(d.speed_mbs)} MB/s` : ""}`;
-                        return `<div class="ah-pod-dl-row"><div class="ah-pod-dl-head"><span class="ah-pod-dl-name">${esc(d.name || "Model")}</span><span class="ah-pod-dl-info">${esc(info)}</span></div><div class="ah-bar live"><i style="width:${dp}%"></i></div></div>`;
-                    }).join("")
-                    : `<div class="ah-pod-dl-row"><div class="ah-pod-dl-head"><span class="ah-pod-dl-name">${esc(legacy.dlName)}</span><span class="ah-pod-dl-info">${esc(legacy.dlCount || legacy.dlMeta)}</span></div><div class="ah-bar live"><i style="width:${Math.round(legacy.dlPct)}%"></i></div></div>`;
-                bodyHtml += `<div class="ah-pod-dls">${rows}</div>`;
+            bodyHtml += downloadsHtml();
+            if (G.stall) {
+                bodyHtml += `<div class="ah-pod-stall"><span>${esc(G.stall.text)}</span><div class="ah-pod-stall-btns">` +
+                    `<button type="button" class="ah-b ah-outline" data-ah-pod-act="retry">Retry the launch</button>` +
+                    `<button type="button" class="ah-b ah-outline" data-ah-pod-act="stop">Stop the pod</button></div></div>`;
             }
-        } else if (isReady) {
-            if (!provKey.includes("serverless")) {
-                const busyPct = activeJobs.length ? "100%" : "0%";
-                const busyLbl = activeJobs.length ? "100%" : "Idle";
-                const diskTotal = Number(st.disk_total_gb || 0);
-                const diskUsed = Number(st.disk_used_gb || 0);
-                const memLbl = diskTotal > 0 ? `${diskUsed.toFixed(1)} / ${diskTotal.toFixed(0)} GB` : "Ready";
-                const memPct = diskTotal > 0 ? `${Math.min(100, Math.round((diskUsed / diskTotal) * 100))}%` : "40%";
-                const tempLbl = st.gpu_temp != null ? `${st.gpu_temp} °C` : "—";
-                const tempPct = st.gpu_temp != null ? `${Math.min(100, Math.round(Number(st.gpu_temp)))}%` : "0%";
-                bodyHtml += `<div class="ah-pod-meters">` +
-                    `<div class="ah-pod-meter"><div class="ah-pod-meter-top"><span>GPU busy</span><span>${esc(busyLbl)}</span></div><div class="ah-bar"><i style="width:${busyPct}"></i></div></div>` +
-                    `<div class="ah-pod-meter"><div class="ah-pod-meter-top"><span>Disk</span><span>${esc(memLbl)}</span></div><div class="ah-bar"><i style="width:${memPct}"></i></div></div>` +
-                    `<div class="ah-pod-meter"><div class="ah-pod-meter-top"><span>Temperature</span><span>${esc(tempLbl)}</span></div><div class="ah-bar"><i style="width:${tempPct}"></i></div></div>` +
-                    `</div>`;
-            }
+        } else if (isReady || isStopping) {
+            const g = S.gpu;
+            const busyLbl = g ? `${Math.round(g.util_pct)}%` : "—";
+            const busyPct = g ? Math.min(100, Math.round(g.util_pct)) : 0;
+            const tempLbl = g ? `${Math.round(g.temp_c)} °C` : "—";
+            const tempPct = g ? Math.min(100, Math.round(g.temp_c)) : 0;
+            const vramLbl = g ? `${(g.vram_used_mb / 1024).toFixed(1)} / ${(g.vram_total_mb / 1024).toFixed(1)} GB` : "—";
+            const vramPct = g ? Math.min(100, Math.round(g.vram_pct)) : 0;
+            const diskTotal = Number(st.disk_total_gb || 0);
+            const diskUsed = Number(st.disk_used_gb || 0);
+            const memLbl = diskTotal > 0 ? `${diskUsed.toFixed(1)} / ${diskTotal.toFixed(0)} GB` : "—";
+            const memPct = diskTotal > 0 ? Math.min(100, Math.round((diskUsed / diskTotal) * 100)) : 0;
+            bodyHtml += `<div class="ah-pod-meters">` +
+                `<div class="ah-pod-meter"><div class="ah-pod-meter-top"><span>GPU busy</span><span data-m="util">${esc(busyLbl)}</span></div><div class="ah-bar"><i style="width:${busyPct}%"></i></div></div>` +
+                `<div class="ah-pod-meter"><div class="ah-pod-meter-top"><span>Temperature</span><span data-m="temp">${esc(tempLbl)}</span></div><div class="ah-bar"><i style="width:${tempPct}%"></i></div></div>` +
+                `<div class="ah-pod-meter"><div class="ah-pod-meter-top"><span>GPU memory</span><span data-m="vram">${esc(vramLbl)}</span></div><div class="ah-bar"><i style="width:${vramPct}%"></i></div></div>` +
+                `<div class="ah-pod-meter"><div class="ah-pod-meter-top"><span>Disk</span><span>${esc(memLbl)}</span></div><div class="ah-bar"><i style="width:${memPct}%"></i></div></div>` +
+                `</div>`;
+            if (!g) bodyHtml += `<div class="ah-pod-hint">${esc(S.gpuNote || "Reading the GPU numbers…")}</div>`;
             const chips = [];
             if (st.cost_per_hr) chips.push(`$${Number(st.cost_per_hr).toFixed(2)} / hr`);
             if (st.estimated_cost != null) chips.push(`$${Number(st.estimated_cost).toFixed(2)} so far`);
             if (st.runtime_minutes != null) chips.push(`up ${st.runtime_minutes} min`);
-            if (st.cloud_type) chips.push(String(st.cloud_type).toLowerCase());
             if (!P.preview) chips.push("no live preview on Serverless");
-            // Display-only idle countdown / status chip (purely informational; never triggers any kill)
             const idleMin = Number(st.idle_minutes || 0);
             if (S.autoTerminate) {
-                chips.push(activeJobs.length || pendingJobs.length ? "stops when queue finishes" : (idleMin > 0 ? `idle ${idleMin} min · auto-stop on` : "auto-stop when queue finishes"));
+                chips.push(queueBusy ? "stops when queue finishes" : (finished ? "stopping" : (idleMin > 0 ? `idle ${idleMin} min · auto-stop on` : "auto-stop when queue finishes")));
             } else {
                 chips.push(idleMin > 0 ? `idle ${idleMin} min · stays running` : "stays running after queue");
             }
             bodyHtml += `<div class="ah-pod-chips">${chips.map((c) => `<span class="ah-pod-chip">${esc(c)}</span>`).join("")}</div>`;
             bodyHtml += `<div class="ah-pod-autostop"><span>Stop the pod when the queue finishes</span>` +
                 `<button type="button" id="ah-autostop-switch" class="ah-switch${S.autoTerminate ? " on" : ""}" role="switch" aria-checked="${S.autoTerminate ? "true" : "false"}" aria-label="Stop the pod when the queue finishes"><span></span></button></div>`;
+        } else if (isOffline && finished) {
+            bodyHtml += `<div class="ah-pod-hint">All images are saved. Start a new plan whenever you like — the agent starts a pod for it.</div>`;
         }
 
         // Surface stray pod alert if the legacy scanner detected any
@@ -795,11 +1400,19 @@
             `<div class="ah-pod-titles"><span class="ah-pod-title">${esc(title)}</span><span class="ah-pod-sub">${esc(sub)}</span></div>` +
             `<span class="ah-pod-prov">${esc(provBadge)}</span>` +
             `</div>` +
+            ((isBooting || isReady || isStopping) ? gpuLineHtml(st) : "") +
             bodyHtml +
             strayHtml;
         if (host._lastHtml !== nextHtml) {
+            const titleChanged = host._lastTitle !== undefined && host._lastTitle !== title;
             host._lastHtml = nextHtml;
+            host._lastTitle = title;
             host.innerHTML = nextHtml;
+            if (titleChanged) {
+                host.classList.add("ah-pod-swap");
+                clearTimeout(host._swapT);
+                host._swapT = setTimeout(() => host.classList.remove("ah-pod-swap"), 300);
+            }
         }
     }
 
@@ -826,36 +1439,42 @@
     // ------------------------------------------------------------------ Unified Outputs Timeline + Experiment Grid
     const STAGE_PIPS = ["Model", "LoRAs", "Prompt", "Sampling", "Decode", "Save", "Download"];
 
-    function jobStageIndex(job) {
-        const st = String(job.status || "pending").toLowerCase();
-        if (st === "pending") return -1;
-        if (st === "preparing") return 0;
-        if (st === "generating") {
-            const card = document.querySelector("#chat-gen-list .gen-progress-card, #assistant-messages .gen-progress-card");
-            if (card) {
-                const l2 = card.querySelector('.gen-col-job .job-light[data-light="2"]');
-                const l3 = card.querySelector('.gen-col-job .job-light[data-light="3"]');
-                const l4 = card.querySelector('.gen-col-job .job-light[data-light="4"]');
-                const lbl2 = (l2 && l2.textContent) || "";
-                if (l4 && l4.classList.contains("active")) return 6;
-                if (l3 && l3.classList.contains("active")) return 5;
-                if (/vae|decode/i.test(lbl2)) return 4;
-                if (/step/i.test(lbl2)) return 3;
-                if (/lora/i.test(lbl2)) return 1;
-            }
-            return 3;
+    // What one image is doing RIGHT NOW, from the live feed G (the same events app.js receives).
+    // stageIdx points into STAGE_PIPS; stage is a short name; text is the one detail line;
+    // rate is "0.9 s/step · about 8 s left".
+    function liveDetail(job) {
+        const st = String((job && job.status) || "").toLowerCase();
+        if (st === "preparing") return { pct: 14, stageIdx: 0, stage: "Loading the model", text: "Loading the model and LoRAs onto the GPU", rate: "" };
+        if (st !== "generating") return { pct: 0, stageIdx: -1, stage: "", text: "", rate: "" };
+        const f = G.job;
+        if (!f) return { pct: 8, stageIdx: 1, stage: "Submitted", text: "Sent to ComfyUI · waiting for it to start", rate: "" };
+        const node = f.node ? `node ${f.node}${f.nodeClass ? " · " + f.nodeClass : ""}` : "";
+        let rate = "";
+        if (f.stepSecs.length && f.max > 0) {
+            const avg = f.stepSecs.reduce((a, b) => a + b, 0) / f.stepSecs.length;
+            const left = Math.max(0, f.max - f.step) * avg;
+            rate = `${avg.toFixed(avg < 10 ? 2 : 1)} s/step${f.step < f.max ? ` · about ${fmtSecsShort(left)} left` : ""}`;
         }
+        if (f.downloading) return { pct: 99, stageIdx: 6, stage: "Downloading", text: "Downloading the finished image to your gallery", rate: "" };
+        if (f.saved) return { pct: 98, stageIdx: 5, stage: "Saving", text: "Saving the image on the pod", rate: "" };
+        if (f.decode && f.max > 0 && f.step >= f.max) return { pct: 96, stageIdx: 4, stage: "Decoding", text: "Turning the result into a picture" + (node ? ` · ${node}` : ""), rate: "" };
+        if (f.step > 0 && f.max > 0) {
+            return { pct: Math.max(5, Math.min(95, Math.round((f.step / f.max) * 100))), stageIdx: 3, stage: "Sampling", text: `Step ${f.step} of ${f.max}`, rate };
+        }
+        if (f.accepted) return { pct: 12, stageIdx: 2, stage: "Reading your prompt", text: node || "ComfyUI accepted the workflow", rate: "" };
+        return { pct: 8, stageIdx: 1, stage: "Submitted", text: "Sent to ComfyUI · waiting for it to start", rate: "" };
+    }
+
+    function jobStageIndex(job) {
+        const st = String((job && job.status) || "pending").toLowerCase();
+        if (st === "pending") return -1;
+        if (st === "preparing" || st === "generating") return liveDetail(job).stageIdx;
         return 7;
     }
 
-    function jobLiveDetail() {
-        const card = document.querySelector("#chat-gen-list .gen-progress-card, #assistant-messages .gen-progress-card");
-        if (!card) return { pct: 18, text: "Preparing generation…" };
-        const fill = card.querySelector(".job-step-fill");
-        const pct = fill ? (parseFloat(fill.style.width || "0") || 0) : 0;
-        const l2 = card.querySelector('.gen-col-job .job-light[data-light="2"] .light-label');
-        const txt = (l2 && l2.textContent) ? l2.textContent.trim() : "Generating…";
-        return { pct: Math.max(5, Math.min(100, Math.round(pct))), text: txt };
+    function jobLiveDetail(job) {
+        const d = liveDetail(job || { status: "generating" });
+        return { pct: d.pct, text: d.stage ? `${d.stage} · ${d.text}` : d.text };
     }
 
     function jobAspect(job) {
@@ -941,30 +1560,54 @@
             const denyBtn = Array.from(pc.querySelectorAll("button")).find((b) =>
                 /deny|cancel/i.test(b.textContent || "") && !b.disabled && !isHiddenInline(b)
             );
+            // a plan waiting for approval belongs to the session that was open when it appeared
+            const akey = "card:" + (pc.dataset.approvalId || pc.dataset.runId || (pc.querySelector(".action-title") || {}).textContent || "plan");
+            if (!S.owner[akey]) S.owner[akey] = S.activeId;
+            if (S.owner[akey] !== S.activeId) return;
             pending.push({ pc, approveBtn, denyBtn });
         });
         return pending;
     }
 
+    // Everything THIS session owns: live queue jobs, saved output records, and finished images shown by the classic panel.
+    function pseudoJobFromRecord(r) {
+        const u = buildOutputUrls(r.name || "", r.date, r.ts);
+        const done = !!r.name && r.status !== "failed";
+        return {
+            job_id: r.job_id || r.k,
+            status: done ? "done" : "failed",
+            error: r.error || "This image did not finish — the app was closed before it was done.",
+            params: Object.assign({}, r.p || {}),
+            models: r.models || [],
+            output_files: r.name ? [r.name] : [],
+            date: r.date,
+            run_id: r.run_id,
+            source: r.source,
+            created_at: r.ts,
+            started_at: r.ts,
+            finished_at: r.dur ? r.ts + r.dur : 0,
+            _thumbUrl: r.name ? u.thumbUrl : "",
+            _fullUrl: r.name ? u.fullUrl : "",
+            _stored: true,
+            _expId: r.exp_id || "",
+        };
+    }
+
     function collectTimelineGroups() {
-        const jobs = (S.queueJobs || []).map((j) => Object.assign({}, j));
+        const sid = S.activeId;
+        const jobs = (S.queueJobs || []).filter((j) => jobOwner(j) === sid && !S.pendingDelete[outName(j)]).map((j) => Object.assign({}, j));
+        const liveIds = new Set(jobs.map((j) => j.job_id));
+        const names = new Set();
+        for (const j of jobs) for (const f of (j.output_files || [])) names.add(baseName(f));
+
         const domImages = [];
-        const queueFiles = new Set();
-        for (const j of jobs) {
-            for (const f of (j.output_files || [])) {
-                queueFiles.add(String(f).replace(/\\/g, "/").split("/").pop());
-            }
-        }
         document.querySelectorAll("#chat-gen-list .msg-image, #assistant-messages .msg-image").forEach((card) => {
             const img = card.querySelector("img, video");
             const src = img ? img.getAttribute("src") : "";
-            const name = img ? (img.getAttribute("alt") || img.getAttribute("title") || "") : "";
-            const base = name.replace(/\\/g, "/").split("/").pop();
-            if (!base || queueFiles.has(base)) return;
+            const base = baseName(img ? (img.getAttribute("alt") || img.getAttribute("title") || "") : "");
+            if (!base || names.has(base) || S.owner["img:" + base] !== sid || S.pendingDelete[base]) return;
             const parsed = buildOutputUrls(src || base);
             const titleText = (card.querySelector(".msg-image-caption span") || {}).textContent || base;
-            // Attach to an existing queue job that finished/is generating without output_files yet
-            // so the finished image never flashes as a duplicate card below the real job card.
             const target = jobs.find((j) => {
                 const st = String(j.status || "").toLowerCase();
                 return (st === "generating" || st === "done") && !(j.output_files && j.output_files.length) && !j._thumbUrl;
@@ -974,22 +1617,24 @@
                 target.output_files = [base];
                 target._thumbUrl = src || parsed.thumbUrl;
                 target._fullUrl = parsed.fullUrl || src;
-                queueFiles.add(base);
             } else {
                 domImages.push({
-                    job_id: "dom_" + base,
-                    status: "done",
-                    params: { post_title: titleText },
-                    output_files: [base],
-                    _thumbUrl: src || parsed.thumbUrl,
-                    _fullUrl: parsed.fullUrl || src,
-                    models: [],
+                    job_id: "dom_" + base, status: "done", params: { post_title: titleText }, output_files: [base],
+                    _thumbUrl: src || parsed.thumbUrl, _fullUrl: parsed.fullUrl || src, models: [],
                 });
-                queueFiles.add(base);
             }
+            names.add(base);
         });
 
-        const allJobs = jobs.concat(domImages);
+        const stored = [];
+        for (const r of S.outputs) {
+            if (r.job_id && liveIds.has(r.job_id)) continue;
+            if (r.name && (names.has(r.name) || S.pendingDelete[r.name])) continue;
+            stored.push(pseudoJobFromRecord(r));
+        }
+        stored.sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
+
+        const allJobs = stored.concat(jobs, domImages);
         const groups = [];
         const byRun = new Map();
         for (const j of allJobs) {
@@ -1004,72 +1649,76 @@
         return { allJobs, groups };
     }
 
-    function patchStandardTimelineInPlace(container, groups, activeDls) {
-        const dlRows = container.querySelectorAll(".ah-out-line[data-dl-key]");
-        activeDls.forEach((dl, di) => {
-            const row = dlRows[di];
-            if (!row) return;
-            const pct = dl.total_mb ? Math.min(100, Math.round((Number(dl.downloaded_mb || 0) / Number(dl.total_mb)) * 100)) : 0;
-            const pctEl = row.querySelector(".ah-out-line-pct");
-            if (pctEl) {
-                const txt = `${pct}%`;
-                if (pctEl.textContent !== txt) pctEl.textContent = txt;
-            }
-            const barFill = row.querySelector(".ah-bar > i");
-            if (barFill) barFill.style.width = `${pct}%`;
-        });
+    function outName(j) {
+        const f = j && j.output_files && j.output_files[0];
+        return f ? baseName(f) : "";
+    }
 
+    function jobChips(j) {
+        const p = j.params || {};
+        const loras = (j.models || []).filter((m) => String(m.type || "").toLowerCase().includes("lora"));
+        const chips = [];
+        if (p.seed != null && p.seed !== "") chips.push(`seed ${p.seed}`);
+        if (p.width && p.height) chips.push(`${p.width} × ${p.height}`);
+        if (p.steps) chips.push(`${p.steps} steps`);
+        loras.slice(0, 2).forEach((l) => {
+            const nm = String(l.filename || "LoRA").replace(/\.safetensors$/i, "");
+            chips.push(`${nm.length > 22 ? nm.slice(0, 21) + "…" : nm}${l.strength != null ? " " + l.strength : ""}`);
+        });
+        if (loras.length > 2) chips.push(`+${loras.length - 2} LoRA`);
+        return chips;
+    }
+
+    function jobTexts(j) {
+        const st = String(j.status || "pending").toLowerCase();
+        const isRunning = st === "generating";
+        const isLoading = st === "preparing";
+        const isFailed = st === "failed" || st === "error";
+        const isDone = st === "done";
+        const p = j.params || {};
+        const live = liveDetail(j);
+        const dur = (j.finished_at && j.started_at) ? `${Math.max(1, Math.round(j.finished_at - j.started_at))} s` : "";
+        const badge = isDone ? (dur || "done") : isRunning ? `${live.pct}%` : isLoading ? "loading" : isFailed ? "failed" : "queued";
+        const stateText = isDone
+            ? `Saved${p.width && p.height ? ` · ${p.width} × ${p.height}` : ""}`
+            : (isRunning || isLoading) ? live.stage
+            : isFailed ? (j.error || "Generation failed")
+            : "Waiting in queue";
+        return { st, isRunning, isLoading, isFailed, isDone, live, dur, badge, stateText, p };
+    }
+
+    function patchStandardTimelineInPlace(container, groups) {
         let ok = true;
         groups.forEach((g, gi) => {
             g.jobs.forEach((j, ji) => {
                 const key = j.job_id || `${gi}_${ji}`;
-                const card = Array.from(container.querySelectorAll(".ah-out-card[data-job-key]")).find(
-                    (el) => el.getAttribute("data-job-key") === String(key)
-                );
+                const card = Array.from(container.querySelectorAll(".ah-out-card[data-job-key]")).find((el) => el.getAttribute("data-job-key") === String(key));
                 if (!card) { ok = false; return; }
-                const st = String(j.status || "pending").toLowerCase();
-                const isRunning = st === "generating";
-                const isLoading = st === "preparing";
-                const isFailed = st === "failed" || st === "error";
-                const isDone = st === "done";
-                const p = j.params || {};
-                const live = isRunning ? jobLiveDetail() : { pct: isLoading ? 20 : 0, text: isLoading ? "Loading models…" : "" };
-                const dur = (j.finished_at && j.started_at) ? `${Math.max(1, Math.round(j.finished_at - j.started_at))} s` : "";
-                const badge = isDone ? (dur || "done") : isRunning ? `${live.pct}%` : isLoading ? "loading" : isFailed ? "failed" : "queued";
-                const stateText = isDone
-                    ? `Saved${p.width && p.height ? ` · ${p.width} × ${p.height}` : ""}`
-                    : isRunning ? live.text
-                    : isLoading ? "Loading model & LoRAs…"
-                    : isFailed ? (j.error || "Generation failed")
-                    : "Waiting in queue";
-
+                const t = jobTexts(j);
                 const badgeEl = card.querySelector(".ah-out-badge");
-                if (badgeEl && badgeEl.textContent !== badge) badgeEl.textContent = badge;
+                if (badgeEl && badgeEl.textContent !== t.badge) badgeEl.textContent = t.badge;
                 const stateEl = card.querySelector(".ah-out-state");
-                if (stateEl && stateEl.textContent !== stateText) stateEl.textContent = stateText;
-                const barFill = card.querySelector(".ah-bar > i");
-                if (barFill) {
-                    const w = `${live.pct}%`;
-                    if (barFill.style.width !== w) barFill.style.width = w;
-                }
-                const detailEl = card.querySelector(".ah-out-detail-txt");
-                if (detailEl && detailEl.textContent !== live.text) detailEl.textContent = live.text;
-
-                if (isRunning || isLoading) {
-                    const stageIdx = jobStageIndex(j);
-                    const stepExtra = (live.text.match(/(\d+\s*\/\s*\d+|\d+\s+of\s+\d+)/i) || [""])[0].replace(/\s+of\s+/i, "/");
+                if (stateEl && stateEl.textContent !== t.stateText) stateEl.textContent = t.stateText;
+                if (t.isRunning || t.isLoading) {
+                    const barFill = card.querySelector(".ah-bar > i");
+                    if (barFill) { const w = `${t.live.pct}%`; if (barFill.style.width !== w) barFill.style.width = w; }
+                    const detailEl = card.querySelector(".ah-out-detail-txt");
+                    if (detailEl && detailEl.textContent !== t.live.text) detailEl.textContent = t.live.text;
+                    const rateEl = card.querySelector(".ah-out-rate");
+                    if (rateEl && rateEl.textContent !== t.live.rate) rateEl.textContent = t.live.rate;
+                    const stageIdx = t.live.stageIdx;
+                    const extra = t.live.stage === "Sampling" ? t.live.text.replace(/^Step\s+/i, "").replace(/\s+of\s+/i, "/") : "";
                     const pipsEl = card.querySelector(".ah-stage-pips");
                     if (pipsEl) {
                         const innerPips = STAGE_PIPS.map((lbl, idx) => {
                             const cls = idx < stageIdx ? "ah-pip done" : idx === stageIdx ? "ah-pip cur" : "ah-pip";
-                            const text = (idx === 3 && stageIdx === 3 && stepExtra) ? `${lbl} ${stepExtra}` : lbl;
+                            const text = (idx === 3 && stageIdx === 3 && extra) ? `${lbl} ${extra}` : lbl;
                             return `<span class="${cls}">${esc(text)}</span>`;
                         }).join("");
                         if (pipsEl.innerHTML !== innerPips) pipsEl.innerHTML = innerPips;
                     }
                 }
-
-                const liveUrl = (isRunning && j.prompt_id && providerProfile((S.podStatus || {}).provider).preview)
+                const liveUrl = (t.isRunning && j.prompt_id && providerProfile((S.podStatus || {}).provider).preview)
                     ? `/api/preview/latest?prompt_id=${encodeURIComponent(j.prompt_id)}&t=${Math.floor(Date.now() / 2000)}`
                     : "";
                 if (liveUrl) {
@@ -1090,6 +1739,21 @@
             });
         });
         return ok;
+    }
+
+    function planApprovalHtml(pendingPlans) {
+        return pendingPlans.map(({ pc, approveBtn, denyBtn }, idx) => {
+            const titleText = (pc.querySelector(".action-title") || {}).textContent || "Proposed plan";
+            const stepItems = Array.from(pc.querySelectorAll(".plan-list li")).slice(0, 6).map((li) => `<div>• ${esc((li.textContent || "").trim().slice(0, 140))}</div>`).join("");
+            pc.dataset.ahPlanIdx = String(idx);
+            return `<div class="ah-gs ah-plan-approval">` +
+                `<div class="ah-plan-approval-head">${esc(titleText)}</div>` +
+                (stepItems ? `<div class="ah-plan-approval-steps">${stepItems}</div>` : "") +
+                `<div class="ah-plan-approval-btns">` +
+                (approveBtn ? `<button type="button" class="ah-b ah-accent" data-ah-plan-approve="${idx}">Approve Plan</button>` : "") +
+                (denyBtn ? `<button type="button" class="ah-b ah-outline" data-ah-plan-deny="${idx}">Deny</button>` : "") +
+                `</div></div>`;
+        }).join("");
     }
 
     function renderOutputsTimeline() {
@@ -1117,119 +1781,81 @@
                 updateExpBottomBar();
             }
             const cells = collectExperimentModel();
-            const latestGrp = S.experiments[0];
-            const expSig = "EXP::" + approvalSig + "::" + cells.map((c) =>
-                `${c.id}:${c.running ? 1 : 0}:${c.outputName}:${S.expPinned.indexOf(c.id)}:${S.expRatings[c.id] || 0}`
-            ).join("|") + "::" + ((latestGrp && latestGrp.summary) || "");
+            const expSig = "EXP::" + S.activeId + "::" + approvalSig + "::" + cells.map((c) =>
+                `${c.id}:${c.running ? 1 : 0}:${c.outputName}:${S.expPinned.indexOf(c.id)}:${S.expRatings[c.id] || 0}:${c.seed}:${c.variant}:${c.diff}`
+            ).join("|");
             const focusedInExp = document.activeElement && container.contains(document.activeElement) && document.activeElement.matches(".ah-exp-note");
-            if (focusedInExp || container.dataset.structSig === expSig) {
-                return;
-            }
-            const parts = [];
-            parts.push(`<div class="ah-exp-banner">${ICONS.flask}<span style="flex:1">Experiment mode — images are laid out by variant and seed so you can rate, note, and compare them side by side.</span></div>`);
-            pendingPlans.forEach(({ pc, approveBtn, denyBtn }, idx) => {
-                const titleText = (pc.querySelector(".action-title") || {}).textContent || "Proposed plan";
-                const stepItems = Array.from(pc.querySelectorAll(".plan-list li")).slice(0, 6).map((li) => `<div>• ${esc((li.textContent || "").trim().slice(0, 140))}</div>`).join("");
-                pc.dataset.ahPlanIdx = String(idx);
-                parts.push(
-                    `<div class="ah-gs ah-plan-approval">` +
-                    `<div class="ah-plan-approval-head">${esc(titleText)}</div>` +
-                    (stepItems ? `<div class="ah-plan-approval-steps">${stepItems}</div>` : "") +
-                    `<div class="ah-plan-approval-btns">` +
-                    (approveBtn ? `<button type="button" class="ah-b ah-accent" data-ah-plan-approve="${idx}">Approve Plan</button>` : "") +
-                    (denyBtn ? `<button type="button" class="ah-b ah-outline" data-ah-plan-deny="${idx}">Deny</button>` : "") +
-                    `</div></div>`
-                );
-            });
-            parts.push(renderExperimentSectionHtml(cells));
+            if (focusedInExp || container.dataset.structSig === expSig) return;
             container.dataset.structSig = expSig;
-            container.innerHTML = parts.join("");
+            container.innerHTML = planApprovalHtml(pendingPlans) +
+                (cells.length ? `<div class="ah-exp-banner">${ICONS.flask}<span style="flex:1">Experiment — rows are the values being tested, columns are seeds. Rate, note and pin two images to compare them.</span></div>` : "") +
+                renderExperimentSectionHtml(cells);
             return;
         }
 
         if (expBar) expBar.hidden = true;
         const { allJobs, groups } = collectTimelineGroups();
-        const activeDls = Array.isArray(S.liveDownloads && S.liveDownloads.active) ? S.liveDownloads.active : [];
         const hasPreviewCap = providerProfile((S.podStatus || {}).provider).preview;
-        const stdSig = "STD::" + approvalSig + "::DLS:" + activeDls.map((d) => String(d.name || "model")).join("|") + "::" + (
+        const stdSig = "STD::" + S.activeId + "::" + approvalSig + "::" + (
             !allJobs.length ? "EMPTY" : groups.map((g, gi) => g.jobs.map((j, ji) => {
                 const key = j.job_id || `${gi}_${ji}`;
                 const st = String(j.status || "pending").toLowerCase();
-                const rawOut = (j.output_files && j.output_files[0]) ? String(j.output_files[0]) : "";
-                const outName = buildOutputUrls(rawOut, j.date, j.finished_at || j.created_at).name;
+                const outName0 = buildOutputUrls(j.output_files && j.output_files[0] ? String(j.output_files[0]) : "", j.date, j.finished_at || j.created_at).name;
                 const hasLive = (st === "generating" && j.prompt_id && hasPreviewCap) ? 1 : 0;
                 const exp = S.expandedCards[key] ? 1 : 0;
                 const land = jobAspect(j) ? 1 : 0;
-                return `${key}:${st}:${exp}:${outName}:${hasLive}:${land}`;
+                return `${key}:${st}:${exp}:${outName0}:${hasLive}:${land}`;
             }).join(",")).join(";")
         );
 
         if (container.dataset.structSig === stdSig) {
-            if (!allJobs.length || patchStandardTimelineInPlace(container, groups, activeDls)) {
-                return;
-            }
+            if (!allJobs.length || patchStandardTimelineInPlace(container, groups)) return;
         }
-
-        const parts = [];
-        pendingPlans.forEach(({ pc, approveBtn, denyBtn }, idx) => {
-            const titleText = (pc.querySelector(".action-title") || {}).textContent || "Proposed plan";
-            const stepItems = Array.from(pc.querySelectorAll(".plan-list li")).slice(0, 6).map((li) => `<div>• ${esc((li.textContent || "").trim().slice(0, 140))}</div>`).join("");
-            pc.dataset.ahPlanIdx = String(idx);
-            parts.push(
-                `<div class="ah-gs ah-plan-approval">` +
-                `<div class="ah-plan-approval-head">${esc(titleText)}</div>` +
-                (stepItems ? `<div class="ah-plan-approval-steps">${stepItems}</div>` : "") +
-                `<div class="ah-plan-approval-btns">` +
-                (approveBtn ? `<button type="button" class="ah-b ah-accent" data-ah-plan-approve="${idx}">Approve Plan</button>` : "") +
-                (denyBtn ? `<button type="button" class="ah-b ah-outline" data-ah-plan-deny="${idx}">Deny</button>` : "") +
-                `</div></div>`
-            );
-        });
-        parts.push(renderStandardTimelineHtml(allJobs, groups, activeDls));
         container.dataset.structSig = stdSig;
-        container.innerHTML = parts.join("");
+        container.innerHTML = planApprovalHtml(pendingPlans) + renderStandardTimelineHtml(allJobs, groups);
+        markNewCards(container);
     }
 
-    function renderStandardTimelineHtml(allJobs, groups, activeDls) {
+    // New output cards glide in once (transform-only rise). The first render of a session only records what is there.
+    function markNewCards(container) {
+        const sid = S.activeId || "";
+        if (S.seenSid !== sid) { S.seenSid = sid; S.seenCards = new Set(); S.seenPrimed = false; }
+        const cards = container.querySelectorAll(".ah-out-card");
+        cards.forEach((c) => {
+            const k = c.dataset.jobKey || c.dataset.outName || "";
+            if (!k) return;
+            if (!S.seenCards.has(k)) {
+                S.seenCards.add(k);
+                if (S.seenPrimed) { c.classList.add("enter"); setTimeout(() => c.classList.remove("enter"), 400); }
+            }
+        });
+        S.seenPrimed = true;
+    }
+
+    function renderStandardTimelineHtml(allJobs, groups) {
         if (!allJobs) {
             const collected = collectTimelineGroups();
             allJobs = collected.allJobs;
             groups = collected.groups;
         }
-        if (!activeDls) {
-            activeDls = Array.isArray(S.liveDownloads && S.liveDownloads.active) ? S.liveDownloads.active : [];
-        }
         if (!allJobs.length) {
             return `<div class="ah-out-empty">No outputs in this session yet. Describe an image in the chat or approve a plan to start generating.</div>`;
         }
 
-        const html = [];
+        const out = [];
         groups.forEach((g, gi) => {
             const planTitle = (g.jobs[0] && g.jobs[0].params && g.jobs[0].params.plan_title) || (g.key === "current" ? "Current plan" : `Plan ${gi + 1}`);
             const doneN = g.jobs.filter((x) => x.status === "done").length;
             const meta = `${g.jobs.length} image${g.jobs.length === 1 ? "" : "s"}${doneN ? ` · ${doneN} saved` : ""}`;
-            html.push(`<div class="ah-out-plan-head"><span class="ah-serif ah-out-plan-title">${esc(planTitle)}</span><span class="ah-out-plan-meta">${esc(meta)}</span></div>`);
-            html.push(`<div class="ah-out-grid">`);
-
-            // Live downloads line if active
-            for (const dl of activeDls) {
-                const pct = dl.total_mb ? Math.min(100, Math.round((Number(dl.downloaded_mb || 0) / Number(dl.total_mb)) * 100)) : 0;
-                html.push(
-                    `<div class="ah-out-line active" data-dl-key="${esc(dl.name || "model")}"><div class="ah-out-line-row"><span class="ah-out-line-mark">›</span><span class="ah-out-line-text">Downloading ${esc(dl.name || "model")}</span><span class="ah-out-line-pct">${pct}%</span></div>` +
-                    `<div class="ah-bar live" style="margin-left:24px"><i style="width:${pct}%"></i></div></div>`
-                );
-            }
+            out.push(`<div class="ah-out-plan-head"><span class="ah-serif ah-out-plan-title">${esc(planTitle)}</span><span class="ah-out-plan-meta">${esc(meta)}</span></div>`);
+            out.push(`<div class="ah-out-grid">`);
 
             g.jobs.forEach((j, ji) => {
                 const key = j.job_id || `${gi}_${ji}`;
-                const st = String(j.status || "pending").toLowerCase();
-                const isRunning = st === "generating";
-                const isLoading = st === "preparing";
-                const isWaiting = st === "pending";
-                const isFailed = st === "failed" || st === "error";
-                const isDone = st === "done";
+                const t = jobTexts(j);
+                const { isRunning, isLoading, isFailed, isDone, live, p } = t;
+                const isWaiting = t.st === "pending";
                 const land = jobAspect(j);
-                const p = j.params || {};
                 const title = p.post_title || (p.prompt ? String(p.prompt).slice(0, 42) : `Image ${ji + 1}`);
                 const rawOut = (j.output_files && j.output_files[0]) ? String(j.output_files[0]) : "";
                 const outUrls = buildOutputUrls(rawOut, j.date, j.finished_at || j.created_at);
@@ -1240,38 +1866,23 @@
                     ? `/api/preview/latest?prompt_id=${encodeURIComponent(j.prompt_id)}&t=${Math.floor(Date.now() / 2000)}`
                     : "";
                 const imgSrc = thumbUrl || liveUrl;
-
-                const live = isRunning ? jobLiveDetail() : { pct: isLoading ? 20 : 0, text: isLoading ? "Loading models…" : "" };
-                const dur = (j.finished_at && j.started_at) ? `${Math.max(1, Math.round(j.finished_at - j.started_at))} s` : "";
-                const badge = isDone ? (dur || "done") : isRunning ? `${live.pct}%` : isLoading ? "loading" : isFailed ? "failed" : "queued";
-                const stateText = isDone
-                    ? `Saved${p.width && p.height ? ` · ${p.width} × ${p.height}` : ""}`
-                    : isRunning ? live.text
-                    : isLoading ? "Loading model & LoRAs…"
-                    : isFailed ? (j.error || "Generation failed")
-                    : "Waiting in queue";
                 const stateCls = isFailed ? " fail" : (isRunning || isLoading) ? " active" : "";
-
+                const chips = jobChips(j);
+                const exp = !!S.expandedCards[key];
                 const loras = (j.models || []).filter((m) => String(m.type || "").toLowerCase().includes("lora"));
                 const ckpt = (j.models || []).find((m) => /checkpoint|diffusion/i.test(String(m.type || "")));
-                const chips = [];
-                if (p.seed != null && p.seed !== "") chips.push(`seed ${p.seed}`);
-                if (loras.length) chips.push(`${loras.length} LoRA${loras.length > 1 ? "s" : ""}`);
-                const exp = !!S.expandedCards[key];
 
                 let actHtml = `<button type="button" class="ah-b" data-ah-toggle-details="${esc(key)}" style="color:var(--dim)">${exp ? "Hide details" : "Details"}</button>`;
                 if (isDone) {
                     actHtml += `<button type="button" class="ah-b" data-ah-more-like="${esc(key)}">More like this</button>`;
-                } else if (isFailed) {
+                } else if (isFailed && !j._stored) {
                     actHtml += `<button type="button" class="ah-b ah-outline" data-ah-retry-job="${esc(j.job_id)}">Retry</button>`;
                 } else if (isWaiting || isRunning || isLoading) {
                     actHtml += `<button type="button" class="ah-b" data-ah-cancel-job="${esc(j.job_id)}" style="color:var(--dim)">Cancel</button>`;
                 }
 
-                const stageIdx = jobStageIndex(j);
-                const stepExtra = (live.text.match(/(\d+\s*\/\s*\d+|\d+\s+of\s+\d+)/i) || [""])[0].replace(/\s+of\s+/i, "/");
-                const pipsHtml = (isRunning || isLoading) ? buildStagePipsHtml(stageIdx, stepExtra) : "";
-
+                const extra = live.stage === "Sampling" ? live.text.replace(/^Step\s+/i, "").replace(/\s+of\s+/i, "/") : "";
+                const pipsHtml = (isRunning || isLoading) ? buildStagePipsHtml(live.stageIdx, extra) : "";
                 const placeholder = `<div class="ah-out-thumb-placeholder">${isWaiting ? "Queued" : isFailed ? "Failed" : "Rendering"}</div>`;
                 const thumbInner = imgSrc
                     ? placeholder + `<img class="ah-hid-img" style="position:relative;z-index:1" src="${esc(imgSrc)}" data-ah-src="${esc(imgSrc)}"${fallbackUrl ? ` data-fallback-src="${esc(fallbackUrl)}"` : ""} alt="${esc(title)}" onload="this.dataset.loaded='1';this.classList.add('loaded')" onerror="if(this.dataset.fbTried!=='1'&&this.dataset.fallbackSrc){this.dataset.fbTried='1';this.src=this.dataset.fallbackSrc;}else{this.classList.remove('loaded');}">`
@@ -1286,12 +1897,12 @@
                     `<span class="ah-out-details-k">LoRAs</span><span>${esc(loras.map((l) => l.filename + (l.strength != null ? ` ${l.strength}` : "")).join(" · ") || "None")}</span>` +
                     `<span class="ah-out-details-k">Settings</span><span>${esc([p.steps ? `${p.steps} steps` : "", p.cfg != null ? `CFG ${p.cfg}` : "", p.sampler || "", p.width && p.height ? `${p.width} × ${p.height}` : ""].filter(Boolean).join(" · ") || "Default")}</span>` +
                     `<span class="ah-out-details-k">Seed</span><span>${esc(p.seed != null ? p.seed : "random")}</span>` +
-                    `<span class="ah-out-details-k">Render</span><span>${esc(dur || "—")}</span>` +
+                    `<span class="ah-out-details-k">Render</span><span>${esc(t.dur || "—")}</span>` +
                     `</div></div>`
                 ) : "";
 
-                html.push(
-                    `<article class="ah-gs ah-out-card${land ? " land" : ""}" data-job-key="${esc(key)}">` +
+                out.push(
+                    `<article class="ah-gs ah-out-card${land ? " land" : ""}" data-job-key="${esc(key)}" data-out-name="${esc(firstOut)}" data-out-date="${esc(outUrls.date)}">` +
                     `<div class="ah-out-card-main">` +
                     `<button type="button" class="ah-tile ah-out-thumb" data-ah-open-output="${esc(firstOut)}" aria-label="${esc(title)}">` +
                     thumbInner +
@@ -1300,9 +1911,9 @@
                     (liveUrl ? `<span class="ah-out-live-badge" style="z-index:2">Live preview</span>` : "") +
                     `</button>` +
                     `<div class="ah-out-body">` +
-                    `<div class="ah-out-title-row"><span class="ah-out-title">${esc(title)}</span><span class="ah-out-badge${stateCls}">${esc(badge)}</span></div>` +
-                    `<span class="ah-out-state${stateCls}">${esc(stateText)}</span>` +
-                    ((isRunning || isLoading) ? `<div class="ah-bar live"><i style="width:${live.pct}%"></i></div><span class="ah-out-detail-txt">${esc(live.text)}</span>` : "") +
+                    `<div class="ah-out-title-row"><span class="ah-out-title">${esc(title)}</span><span class="ah-out-badge${stateCls}">${esc(t.badge)}</span></div>` +
+                    `<span class="ah-out-state${stateCls}">${esc(t.stateText)}</span>` +
+                    ((isRunning || isLoading) ? `<div class="ah-bar live"><i style="width:${live.pct}%"></i></div><span class="ah-out-detail-txt">${esc(live.text)}</span><span class="ah-out-rate">${esc(live.rate)}</span>` : "") +
                     pipsHtml +
                     `<div class="ah-out-chips">${chips.map((c) => `<span class="ah-out-chip">${esc(c)}</span>`).join("")}</div>` +
                     `<div class="ah-out-actions">${actHtml}</div>` +
@@ -1311,118 +1922,134 @@
                     `</article>`
                 );
             });
-            html.push(`</div>`);
+            out.push(`</div>`);
         });
-        return html.join("");
+        return out.join("");
+    }
+
+    // ------------------------------------------------------------------ Experiments (this session only)
+    function findExpImage(id) {
+        const want = String(id || "").toUpperCase();
+        if (!want) return null;
+        for (const grp of S.experiments) {
+            for (const img of (grp.images || [])) {
+                if (String(img.image_id || "").toUpperCase() === want) return { grp, img };
+            }
+        }
+        return null;
+    }
+
+    function sessionExperimentJobs() {
+        const { allJobs } = collectTimelineGroups();
+        return allJobs.filter((j) => j.source === "experiment" || j._expId || S.expIds[outName(j)]);
+    }
+
+    let expFetchAt = 0;
+    async function loadExperimentsIfNeeded(force) {
+        if (!AH.isOn()) return;
+        const now = Date.now();
+        if (!force && now - expFetchAt < 15000) return;
+        if (!force && !isExpMode()) return;
+        expFetchAt = now;
+        try {
+            const expRes = await apiJson("/api/experiments");
+            if (expRes && Array.isArray(expRes.groups)) { S.experiments = expRes.groups; if (isExpMode()) renderOutputsTimeline(); }
+        } catch (e) { /* keep the last list */ }
     }
 
     function collectExperimentModel() {
-        // Combine live experiment queue jobs + latest server experiment group
-        const liveExp = S.queueJobs.filter((j) => j.source === "experiment");
         const cells = [];
-        if (liveExp.length) {
-            liveExp.forEach((j, idx) => {
-                const p = j.params || {};
-                const id = String(p.experiment_id || j.job_id || `E${idx + 1}`).slice(0, 6).toUpperCase();
-                const rawOut = (j.output_files && j.output_files[0]) ? String(j.output_files[0]) : "";
-                const outUrls = buildOutputUrls(rawOut, j.date, j.finished_at || j.created_at);
-                const firstOut = outUrls.name;
-                cells.push({
-                    id,
-                    variant: p.variant_label || p.variable_value || "Variant",
-                    diff: p.diff_label || p.variable_value || `variant ${idx + 1}`,
-                    seed: String(p.seed || "random"),
-                    src: outUrls.thumbUrl || (j.prompt_id ? `/api/preview/latest?prompt_id=${encodeURIComponent(j.prompt_id)}` : ""),
-                    fullSrc: outUrls.fullUrl,
-                    outputName: firstOut,
-                    running: j.status === "generating" || j.status === "preparing",
-                    land: jobAspect(j),
-                });
+        sessionExperimentJobs().forEach((j, idx) => {
+            const p = j.params || {};
+            const name = outName(j);
+            const eid = String(j._expId || S.expIds[name] || "").toUpperCase();
+            const found = findExpImage(eid);
+            const urls = buildOutputUrls(j.output_files && j.output_files[0] ? String(j.output_files[0]) : "", j.date, j.finished_at || j.created_at);
+            const applied = (found && found.img.applied) || {};
+            const seed = applied.seed != null ? applied.seed : p.seed;
+            const running = j.status === "generating" || j.status === "preparing" || j.status === "pending";
+            cells.push({
+                id: eid || ("J" + String(j.job_id || idx).replace(/[^A-Za-z0-9]/g, "").slice(-3).toUpperCase()),
+                variable: (found && found.grp.variable) || "",
+                variant: found ? String(found.img.role || "variant") : String(p.variant_label || "variant"),
+                diff: found ? String(found.img.intent || "") : String(p.diff_label || p.variable_value || ""),
+                seed: seed != null && seed !== "" ? String(seed) : "—",
+                src: urls.thumbUrl || j._thumbUrl || (j.prompt_id && running ? `/api/preview/latest?prompt_id=${encodeURIComponent(j.prompt_id)}` : ""),
+                fullSrc: urls.fullUrl || j._fullUrl || "",
+                outputName: name,
+                running,
+                land: jobAspect(j),
             });
-        } else if (S.experiments.length) {
-            const grp = S.experiments[0];
-            const runs = Array.isArray(grp.runs) ? grp.runs : [];
-            const items = runs.length ? runs : (Array.isArray(grp.images) ? grp.images : []);
-            items.forEach((it, idx) => {
-                const rawName = String(it.path || it.filename || it.name || "");
-                const outUrls = buildOutputUrls(rawName, it.date || grp.date || "", it.mtime || grp.created_at);
-                const name = outUrls.name;
-                const id = String(it.short_id || it.id || `X${idx + 1}`).toUpperCase();
-                const gid = grp.group_id || grp.id || "";
-                const src = it.url || it.thumb || (gid && name ? `/api/experiments/batch/${encodeURIComponent(gid)}/${encodeURIComponent(name)}` : outUrls.thumbUrl);
-                cells.push({
-                    id,
-                    variant: it.role || (idx === 0 ? "Baseline" : "Variant"),
-                    diff: it.value || it.label || it.variable_value || `variant ${idx + 1}`,
-                    seed: String(it.seed || "—"),
-                    src,
-                    fullSrc: it.url || outUrls.fullUrl || src,
-                    outputName: name,
-                    running: false,
-                    land: false,
-                });
-            });
-        }
+        });
         return cells;
     }
 
     function renderExperimentSectionHtml(cells) {
         if (!cells) cells = collectExperimentModel();
         if (!cells.length) {
-            return `<div class="ah-out-empty">No experiment images yet. Ask the agent to run an experiment (or click 🧪 Experiment in the chat menu) and images will line up here by variant and seed.</div>`;
+            return `<div class="ah-out-empty">No experiment in this session — start one with the flask button in the Sessions header.</div>`;
         }
-        const seeds = [];
-        const rowsMap = new Map();
+        const byVar = new Map();
         for (const c of cells) {
-            if (!seeds.includes(c.seed)) seeds.push(c.seed);
-            const rKey = `${c.variant}::${c.diff}`;
-            if (!rowsMap.has(rKey)) rowsMap.set(rKey, { label: c.variant, diff: c.diff, map: new Map() });
-            rowsMap.get(rKey).map.set(c.seed, c);
+            const k = c.variable || "Experiment round";
+            if (!byVar.has(k)) byVar.set(k, []);
+            byVar.get(k).push(c);
         }
-        const colsCss = `104px repeat(${Math.max(1, seeds.length)}, minmax(0, 1fr))`;
-        const rowsHtml = [];
-        rowsHtml.push(`<span></span>` + seeds.map((sd) => `<span class="ah-exp-seed-head">seed ${esc(sd)}</span>`).join(""));
-
-        for (const row of rowsMap.values()) {
-            rowsHtml.push(`<div class="ah-exp-row-head"><span class="ah-exp-row-lbl">${esc(row.label)}</span><span class="ah-exp-row-diff">${esc(row.diff)}</span></div>`);
-            for (const sd of seeds) {
-                const c = row.map.get(sd);
-                if (!c) {
-                    rowsHtml.push(`<div class="ah-gs ah-exp-cell" style="opacity:.4;min-height:110px;justify-content:center;align-items:center;font-size:12px;color:var(--dim)">—</div>`);
-                    continue;
-                }
-                const pinIdx = S.expPinned.indexOf(c.id);
-                const rating = S.expRatings[c.id] || 0;
-                const note = S.expNotes[c.id] || "";
-                const starsHtml = [1, 2, 3, 4, 5].map((n) =>
-                    `<button type="button" class="ah-star-btn${n <= rating ? " on" : ""}" data-ah-star="${esc(c.id)}" data-val="${n}" aria-label="Rate ${esc(c.id)} ${n} stars">${n <= rating ? "★" : "☆"}</button>`
-                ).join("");
-                rowsHtml.push(
-                    `<div class="ah-gs ah-exp-cell${pinIdx >= 0 ? " pinned" : ""}" data-exp-id="${esc(c.id)}">` +
-                    `<div class="ah-exp-cell-media">` +
-                    `<button type="button" class="ah-tile ah-exp-cell-tile${c.land ? " land" : ""}" data-ah-open-output="${esc(c.outputName)}" aria-label="Image ${esc(c.id)}">` +
-                    (c.src ? `<img class="ah-hid-img" src="${esc(c.src)}" alt="${esc(c.id)}" loading="lazy">` : `<div class="ah-out-thumb-placeholder">Pending</div>`) +
-                    `<span class="ah-exp-id-pill">${esc(c.id)}</span>` +
-                    (c.running ? `<div class="ah-exp-live-bar">Live preview<div class="ah-bar live"><i style="width:45%"></i></div></div>` : "") +
-                    `</button>` +
-                    `<button type="button" class="ah-pin${pinIdx >= 0 ? " on" : ""}" data-ah-pin="${esc(c.id)}" aria-pressed="${pinIdx >= 0 ? "true" : "false"}" title="Pick to compare side by side">${pinIdx >= 0 ? String(pinIdx + 1) : "+"}</button>` +
-                    `</div>` +
-                    `<div class="ah-stars">${starsHtml}</div>` +
-                    `<input class="ah-exp-note" data-ah-note="${esc(c.id)}" aria-label="Your note on ${esc(c.id)}" placeholder="${c.running ? "Rendering…" : "Your note…"}" value="${esc(note)}">` +
-                    `</div>`
-                );
+        const ROLE_ORDER = { baseline: 0, variant: 1, confirm: 2 };
+        const sections = [];
+        for (const [variable, list] of byVar) {
+            const seeds = [];
+            const rowsMap = new Map();
+            for (const c of list) {
+                if (!seeds.includes(c.seed)) seeds.push(c.seed);
+                const rKey = `${c.variant}::${c.diff}`;
+                if (!rowsMap.has(rKey)) rowsMap.set(rKey, { label: c.variant, diff: c.diff, map: new Map() });
+                rowsMap.get(rKey).map.set(c.seed, c);
             }
+            const rows = Array.from(rowsMap.values()).sort((a, b) => (ROLE_ORDER[a.label] ?? 9) - (ROLE_ORDER[b.label] ?? 9));
+            const colsCss = `104px repeat(${Math.max(1, seeds.length)}, minmax(0, 1fr))`;
+            const cellsHtml = [`<span></span>` + seeds.map((sd) => `<span class="ah-exp-seed-head">seed ${esc(sd)}</span>`).join("")];
+            for (const row of rows) {
+                const roleLbl = row.label ? row.label.charAt(0).toUpperCase() + row.label.slice(1) : "Variant";
+                cellsHtml.push(`<div class="ah-exp-row-head"><span class="ah-exp-row-lbl">${esc(roleLbl)}</span><span class="ah-exp-row-diff">${esc(row.diff)}</span></div>`);
+                for (const sd of seeds) {
+                    const c = row.map.get(sd);
+                    if (!c) {
+                        cellsHtml.push(`<div class="ah-gs ah-exp-cell" style="opacity:.4;min-height:110px;justify-content:center;align-items:center;font-size:12px;color:var(--dim)">—</div>`);
+                        continue;
+                    }
+                    const pinIdx = S.expPinned.indexOf(c.id);
+                    const rating = S.expRatings[c.id] || 0;
+                    const note = S.expNotes[c.id] || "";
+                    const starsHtml = [1, 2, 3, 4, 5].map((n) =>
+                        `<button type="button" class="ah-star-btn${n <= rating ? " on" : ""}" data-ah-star="${esc(c.id)}" data-val="${n}" aria-label="Rate ${esc(c.id)} ${n} stars">${n <= rating ? "★" : "☆"}</button>`
+                    ).join("");
+                    cellsHtml.push(
+                        `<div class="ah-gs ah-exp-cell${pinIdx >= 0 ? " pinned" : ""}" data-exp-id="${esc(c.id)}">` +
+                        `<div class="ah-exp-cell-media">` +
+                        `<button type="button" class="ah-tile ah-exp-cell-tile${c.land ? " land" : ""}" data-ah-open-output="${esc(c.outputName)}" aria-label="Image ${esc(c.id)}">` +
+                        (c.src ? `<img class="ah-hid-img" src="${esc(c.src)}" alt="${esc(c.id)}" loading="lazy" onload="var t=this.closest('.ah-exp-cell-tile');if(t)t.classList.toggle('land',this.naturalWidth>this.naturalHeight)">` : `<div class="ah-out-thumb-placeholder">Pending</div>`) +
+                        `<span class="ah-exp-id-pill">${esc(c.id)}</span>` +
+                        (c.running ? `<div class="ah-exp-live-bar">Rendering<div class="ah-bar live"><i style="width:${Math.max(8, liveDetail({ status: "generating" }).pct)}%"></i></div></div>` : "") +
+                        `</button>` +
+                        `<button type="button" class="ah-pin${pinIdx >= 0 ? " on" : ""}" data-ah-pin="${esc(c.id)}" aria-pressed="${pinIdx >= 0 ? "true" : "false"}" title="Pick to compare side by side">${pinIdx >= 0 ? String(pinIdx + 1) : "+"}</button>` +
+                        `</div>` +
+                        `<div class="ah-stars">${starsHtml}</div>` +
+                        `<input class="ah-exp-note" data-ah-note="${esc(c.id)}" aria-label="Your note on ${esc(c.id)}" placeholder="${c.running ? "Rendering…" : "Your note…"}" value="${esc(note)}">` +
+                        `</div>`
+                    );
+                }
+            }
+            const grp = S.experiments.find((g) => g.variable === variable);
+            const findings = (grp && grp.summary) || "";
+            sections.push(
+                `<div class="ah-out-plan-head"><span class="ah-serif ah-out-plan-title">${esc(variable)}</span><span class="ah-out-plan-meta">${list.length} images · ${seeds.length} seed${seeds.length === 1 ? "" : "s"}</span></div>` +
+                `<div class="ah-exp-wrap"><div class="ah-exp-grid" style="grid-template-columns:${colsCss}">${cellsHtml.join("")}</div>` +
+                (findings ? `<div class="ah-gs ah-exp-findings"><h3 class="ah-serif">Findings so far</h3><p>${esc(findings)}</p></div>` : "") +
+                `</div>`
+            );
         }
-
-        const latestGrp = S.experiments[0];
-        const findings = (latestGrp && latestGrp.summary) || "";
-        return (
-            `<div class="ah-out-plan-head"><span class="ah-serif ah-out-plan-title">${esc((latestGrp && latestGrp.variable) || "Experiment round")}</span><span class="ah-out-plan-meta">${cells.length} images · ${seeds.length} seed${seeds.length === 1 ? "" : "s"}</span></div>` +
-            `<div class="ah-exp-wrap">` +
-            `<div class="ah-exp-grid" style="grid-template-columns:${colsCss}">${rowsHtml.join("")}</div>` +
-            (findings ? `<div class="ah-gs ah-exp-findings"><h3 class="ah-serif">Findings so far</h3><p>${esc(findings)}</p></div>` : "") +
-            `</div>`
-        );
+        return sections.join("");
     }
 
     function updateExpBottomBar() {
@@ -1777,7 +2404,7 @@
         // Taskbar progress
         if (active.length) {
             const running = active.find((j) => j.status === "generating" || j.status === "preparing");
-            const live = running ? jobLiveDetail() : { pct: 10 };
+            const live = running ? jobLiveDetail(running) : { pct: 10 };
             const doneN = jobs.filter((j) => j.status === "done").length;
             const totalN = jobs.length || 1;
             const frac = Math.min(0.99, Math.max(0.05, (doneN + (live.pct / 100)) / totalN));
@@ -1816,7 +2443,11 @@
                 apiJson("/api/queue").catch(() => null),
             ]);
             if (podRes) S.podStatus = podRes;
-            if (qRes && Array.isArray(qRes.jobs)) S.queueJobs = qRes.jobs;
+            if (qRes && Array.isArray(qRes.jobs)) {
+                S.queueJobs = qRes.jobs;
+                if (qRes.jobs.some((j) => JOB_LIVE.includes(String(j.status || "").toLowerCase()))) G.queueDrained = false;
+                syncOutputsRecords();
+            }
 
             const legacyAuto = $("queue-auto-terminate");
             if (legacyAuto) S.autoTerminate = !!legacyAuto.checked;
@@ -1827,13 +2458,10 @@
             } else {
                 S.liveDownloads = { active: [], done: [], failed: [] };
             }
-
-            if (isExpMode()) {
-                const expRes = await apiJson("/api/experiments").catch(() => null);
-                if (expRes && Array.isArray(expRes.groups)) S.experiments = expRes.groups;
-            }
+            if (isExpMode()) loadExperimentsIfNeeded(false);
         } catch (e) { /* keep last snapshot */ }
 
+        pollGpuIfDue(false);
         renderOutputsPanel();
         updateProgressAndNotifications();
     }
@@ -1841,6 +2469,284 @@
     function renderOutputsPanel() {
         renderPodCard();
         renderOutputsTimeline();
+    }
+
+    // ------------------------------------------------------------------ Where to generate (next to the AI configuration pill)
+    function placeWhereToGenerate() {
+        const row = $("compute-provider-row");
+        const info = $("compute-provider-info");
+        if (!row) return;
+        let wrap = $("ah-where-wrap");
+        const tryPlace = () => {
+            const pill = $("ai-cfg-pill");
+            if (!pill) return false;
+            if (!wrap) {
+                wrap = document.createElement("div");
+                wrap.id = "ah-where-wrap";
+                wrap.className = "ah-where";
+                wrap.appendChild(row);
+                if (info) wrap.appendChild(info);
+            }
+            if (pill.nextElementSibling !== wrap) pill.insertAdjacentElement("afterend", wrap);
+            return true;
+        };
+        if (tryPlace()) { clog("Where to generate now sits beside the AI configuration pill."); return; }
+        let tries = 0;
+        const t = setInterval(() => {
+            tries += 1;
+            if (tryPlace() || tries > 50) {
+                clearInterval(t);
+                if (tries <= 50) clog("Where to generate now sits beside the AI configuration pill.");
+                else clog("The AI configuration pill never appeared; Where to generate stays hidden in the old menu.", "warn");
+            }
+        }, 300);
+    }
+
+    // ------------------------------------------------------------------ Hover actions on finished output cards
+    // ONE bar is built once and moved onto whichever finished card the pointer (or keyboard focus) is on.
+    const HV = { bar: null, more: null, card: null, favs: null, favAt: 0 };
+    const HV_ICONS = {
+        heart: '<svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 017-2.6A4 4 0 0119 10c0 5.6-7 10-7 10z"/></svg>',
+        attach: '<svg viewBox="0 0 24 24"><path d="M20 12.5l-7.5 7.5a5 5 0 01-7-7l8-8a3.3 3.3 0 014.7 4.7l-8 8a1.7 1.7 0 01-2.4-2.4l7.3-7.3"/></svg>',
+        similar: '<svg viewBox="0 0 24 24"><path d="M16 3h5v5M21 3l-7 7M8 21H3v-5M3 21l7-7M16 21h5v-5M21 21l-7-7M8 3H3v5M3 3l7 7"/></svg>',
+        trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
+        more: '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></svg>',
+    };
+
+    function recordForCard(card) {
+        const name = card.dataset.outName || "";
+        const date = card.dataset.outDate || "";
+        const key = card.dataset.jobKey || "";
+        const job = S.queueJobs.find((j) => j.job_id === key);
+        const rec = S.outputs.find((r) => r.name === name);
+        return { name, date, job, rec, p: (job && job.params) || (rec && rec.p) || {} };
+    }
+
+    function ensureHoverBar() {
+        if (HV.bar) return HV.bar;
+        const bar = document.createElement("div");
+        bar.id = "ah-hover-bar";
+        bar.setAttribute("role", "toolbar");
+        bar.setAttribute("aria-label", "Actions for this image");
+        const mk = (act, icon, tip) => `<button type="button" class="ah-hv-btn" data-hv="${act}" aria-label="${tip}" data-tip="${tip}">${icon}</button>`;
+        bar.innerHTML =
+            mk("fav", HV_ICONS.heart, "Add to favourites") +
+            mk("attach", HV_ICONS.attach, "Attach to the chat as a reference") +
+            mk("similar", HV_ICONS.similar, "More like this") +
+            mk("delete", HV_ICONS.trash, "Delete this image (you can undo)") +
+            mk("more", HV_ICONS.more, "More actions");
+        bar.addEventListener("click", onHoverBarClick);
+        HV.bar = bar;
+
+        const more = document.createElement("div");
+        more.id = "ah-hover-more";
+        more.hidden = true;
+        more.setAttribute("role", "menu");
+        const mi = (act, label) => `<button type="button" role="menuitem" class="ah-hv-item" data-hv="${act}">${label}</button>`;
+        more.innerHTML =
+            mi("rerun", "Re-run with a new seed") + mi("animate", "Animate") + mi("background", "Set as background") +
+            mi("copy", "Copy prompt") + mi("details", "Details") + mi("folder", "Show in folder");
+        more.addEventListener("click", onHoverBarClick);
+        document.body.appendChild(more);
+        HV.more = more;
+        return bar;
+    }
+
+    async function loadFavs(force) {
+        if (!force && HV.favs && Date.now() - HV.favAt < 20000) return HV.favs;
+        try {
+            const r = await apiJson("/api/gallery/favorites");
+            HV.favs = new Set(Array.isArray(r.favorites) ? r.favorites : []);
+            HV.favAt = Date.now();
+        } catch (e) { HV.favs = HV.favs || new Set(); }
+        return HV.favs;
+    }
+
+    async function showHoverBar(card) {
+        if (!card || !card.dataset.outName) return;
+        if (!card.querySelector(".ah-out-badge:not(.active)") || card.querySelector(".ah-out-thumb-overlay")) return;
+        const done = !card.querySelector(".ah-bar.live") && !card.querySelector(".ah-out-state.fail");
+        if (!done) return;
+        const bar = ensureHoverBar();
+        HV.card = card;
+        const main = card.querySelector(".ah-out-card-main");
+        if (!main) return;
+        if (bar.parentNode !== main) main.appendChild(bar);
+        bar.classList.add("on");
+        const favs = await loadFavs(false);
+        const fav = bar.querySelector('[data-hv="fav"]');
+        if (fav && HV.card === card) {
+            const on = favs.has(card.dataset.outName);
+            fav.classList.toggle("on", on);
+            fav.setAttribute("data-tip", on ? "Remove from favourites" : "Add to favourites");
+            fav.setAttribute("aria-label", on ? "Remove from favourites" : "Add to favourites");
+        }
+    }
+
+    function hideHoverBar() {
+        if (HV.more && !HV.more.hidden) return;
+        if (HV.bar) HV.bar.classList.remove("on");
+        HV.card = null;
+    }
+
+    async function attachOutputAsReference(name, date) {
+        const r = await fetch(`/outputs/${encodeURIComponent(date)}/${encodeURIComponent(name)}`);
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        const blob = await r.blob();
+        const file = new File([blob], name, { type: blob.type || "image/png" });
+        const stored = await uploadDroppedAsReference(file);
+        if (typeof window.addAttachment === "function") window.addAttachment([stored], "reference", name, "image");
+        return stored;
+    }
+
+    function prefillChat(text) {
+        const inp = $("assistant-input");
+        if (!inp) return;
+        inp.value = text;
+        inp.dispatchEvent(new Event("input", { bubbles: true }));
+        inp.focus();
+    }
+
+    function showUndoDelete(name, onUndo) {
+        let el = $("ah-create-undo");
+        if (!el) {
+            el = document.createElement("div");
+            el.id = "ah-create-undo";
+            el.innerHTML = '<span id="ah-create-undo-msg"></span><button type="button" id="ah-create-undo-btn">Undo</button>';
+            document.body.appendChild(el);
+        }
+        el.hidden = false;
+        $("ah-create-undo-msg").textContent = `Deleted ${name} · undo within 8 s`;
+        $("ah-create-undo-btn").onclick = () => { onUndo(); el.hidden = true; };
+        clearTimeout(showUndoDelete._t);
+        showUndoDelete._t = setTimeout(() => { el.hidden = true; }, 8000);
+    }
+
+    function deleteOutputWithUndo(name) {
+        if (!name || S.pendingDelete[name]) return;
+        S.pendingDelete[name] = setTimeout(async () => {
+            delete S.pendingDelete[name];
+            try {
+                await apiJson("/api/outputs", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+                S.outputs = S.outputs.filter((r) => r.name !== name);
+                scheduleSave("an image was deleted");
+                clog(`Deleted ${name} from disk after the 8 s undo window.`);
+            } catch (e) {
+                AH.toast(`Delete failed for ${name}: ${e && e.message || e}`, "error");
+            }
+            renderOutputsPanel();
+        }, 8000);
+        clog(`Delete of ${name} scheduled — it can be undone for 8 s.`);
+        showUndoDelete(name, () => {
+            clearTimeout(S.pendingDelete[name]);
+            delete S.pendingDelete[name];
+            clog(`Undid the delete of ${name}.`);
+            AH.toast(`Restored ${name}`);
+            renderOutputsPanel();
+        });
+        renderOutputsPanel();
+    }
+
+    async function onHoverBarClick(e) {
+        const btn = e.target.closest("[data-hv]");
+        if (!btn || !HV.card) return;
+        e.stopPropagation();
+        const act = btn.dataset.hv;
+        const card = HV.card;
+        const { name, date, job, p } = recordForCard(card);
+        const title = p.post_title || (p.prompt ? String(p.prompt).slice(0, 40) : name);
+        const closeMore = () => { if (HV.more) HV.more.hidden = true; };
+        try {
+            if (act === "more") {
+                const more = HV.more;
+                if (!more.hidden) { closeMore(); return; }
+                const r = btn.getBoundingClientRect();
+                more.hidden = false;
+                more.style.left = Math.max(8, Math.min(window.innerWidth - 220, r.left)) + "px";
+                more.style.top = Math.min(window.innerHeight - 250, r.bottom + 6) + "px";
+                return;
+            }
+            closeMore();
+            clog(`Hover action "${act}" on ${name}.`);
+            if (act === "fav") {
+                const res = await apiJson("/api/gallery/favorites/toggle", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+                await loadFavs(true);
+                AH.toast(res && res.favorited ? `Added ${name} to favourites` : `Removed ${name} from favourites`);
+                showHoverBar(card);
+            } else if (act === "attach") {
+                await attachOutputAsReference(name, date);
+                AH.toast("Attached to the chat as a reference");
+            } else if (act === "similar") {
+                const seedNote = p.seed != null ? ` (keeping light & vibe near seed ${p.seed})` : "";
+                prefillChat(`2 more images like "${title}"${seedNote}: `);
+            } else if (act === "delete") {
+                hideHoverBar();
+                deleteOutputWithUndo(name);
+            } else if (act === "rerun") {
+                if (job && job.params) {
+                    await apiJson("/api/queue", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ source: job.source || "user", models: job.models || [], params: Object.assign({}, job.params, { seed: Math.floor(Math.random() * 4294967295) }), recipe_id: job.recipe_id || "", workflow: job.workflow || null }),
+                    });
+                    AH.toast("Queued again with a new seed");
+                    refreshOutputsData();
+                } else {
+                    prefillChat(`Re-run "${title}" with a new seed, everything else the same.`);
+                    AH.toast("Ask the agent: this image's exact settings are no longer in memory.");
+                }
+            } else if (act === "animate") {
+                await attachOutputAsReference(name, date);
+                prefillChat("Animate this image into a short smooth video");
+            } else if (act === "background") {
+                const r = await fetch(`/outputs/${encodeURIComponent(date)}/${encodeURIComponent(name)}`);
+                if (!r.ok) throw new Error("HTTP " + r.status);
+                if (typeof AH.setBackgroundFromBlob === "function") await AH.setBackgroundFromBlob(await r.blob(), name);
+                else AH.toast("Setting a background is not available right now", "error");
+            } else if (act === "copy") {
+                let text = p.prompt || "";
+                if (!text) {
+                    const row = await apiJson(`/api/outputs/details?name=${encodeURIComponent(name)}&date=${encodeURIComponent(date)}`).catch(() => null);
+                    text = (row && (row.prompt || (row.metadata && row.metadata.prompt))) || "";
+                }
+                if (!text) { AH.toast("This image has no saved prompt", "error"); return; }
+                await navigator.clipboard.writeText(text);
+                AH.toast("Prompt copied");
+            } else if (act === "details") {
+                if (typeof window.openViewerByFilename === "function") {
+                    await window.openViewerByFilename(name);
+                    setTimeout(() => { const d = $("viewer-details"); if (d) d.click(); }, 350);
+                }
+            } else if (act === "folder") {
+                await apiJson("/api/outputs/open-folder", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+            }
+        } catch (err) {
+            AH.toast(`Could not do that: ${err && err.message || err}`, "error");
+        }
+    }
+
+    function wireHoverBar() {
+        const tl = $("ah-outputs-timeline");
+        if (!tl) return;
+        tl.addEventListener("pointerover", (e) => {
+            const card = e.target.closest(".ah-out-card");
+            if (card && card !== HV.card) showHoverBar(card);
+        });
+        tl.addEventListener("pointerleave", () => setTimeout(() => { if (HV.sticky) return; if (!(HV.bar && HV.bar.matches(":hover")) && !(HV.more && HV.more.matches(":hover"))) hideHoverBar(); }, 120));
+        tl.addEventListener("focusin", (e) => { const card = e.target.closest(".ah-out-card"); if (card) showHoverBar(card); });
+        document.addEventListener("pointerdown", (e) => {
+            if (HV.more && !HV.more.hidden && !e.target.closest("#ah-hover-more") && !e.target.closest('[data-hv="more"]')) HV.more.hidden = true;
+            // Touch: tapping a finished card shows its action bar and keeps it until a tap elsewhere.
+            if (e.pointerType === "touch" || e.pointerType === "pen") {
+                const card = e.target.closest("#ah-outputs-timeline .ah-out-card");
+                if (card) { HV.sticky = true; if (card !== HV.card) showHoverBar(card); }
+                else if (!e.target.closest("#ah-hover-bar") && !e.target.closest("#ah-hover-more")) { HV.sticky = false; hideHoverBar(); }
+            }
+        }, true);
+        tl.addEventListener("pointermove", (e) => {
+            const card = e.target.closest(".ah-out-card");
+            if (!card && HV.card && !HV.sticky && !(HV.bar && HV.bar.matches(":hover"))) hideHoverBar();
+        });
     }
 
     // ------------------------------------------------------------------ DOM Injection & Event Wiring
@@ -1857,15 +2763,18 @@
             ses.setAttribute("aria-label", "Sessions");
             ses.innerHTML =
                 `<div class="ah-ses-full">` +
-                `<div class="ah-ses-head"><h2 class="ah-serif">Sessions</h2><button type="button" class="ah-b" id="ah-ses-collapse-btn" aria-label="Collapse sessions" data-tip="Collapse · Ctrl B" style="padding:0 12px">${ICONS.sidebar}</button></div>` +
-                `<div class="ah-ses-controls">` +
-                `<button type="button" class="ah-b ah-accent" id="ah-ses-new-btn" data-tip="New session · Ctrl N">${ICONS.plus}New session</button>` +
-                `<label class="ah-ses-search">${ICONS.search}<input id="ah-ses-search-input" aria-label="Search sessions" placeholder="Search sessions"></label>` +
+                `<div class="ah-ses-head"><h2 class="ah-serif">Sessions</h2><div class="ah-ses-head-btns">` +
+                `<button type="button" class="ah-b ah-ses-ibtn ah-accent" id="ah-ses-new-btn" aria-label="New session" data-tip="New session · Ctrl N">${ICONS.plus}</button>` +
+                `<button type="button" class="ah-b ah-ses-ibtn" id="ah-ses-exp-btn" aria-label="New experiment" data-tip="New experiment session">${ICONS.flask}</button>` +
+                `<button type="button" class="ah-b ah-ses-ibtn" id="ah-ses-search-btn" aria-label="Search sessions" data-tip="Search sessions">${ICONS.search}</button>` +
+                `<button type="button" class="ah-b ah-ses-ibtn" id="ah-ses-collapse-btn" aria-label="Collapse sessions" data-tip="Collapse the sessions list · Ctrl B">${ICONS.sidebar}</button>` +
+                `</div>` +
+                `<div class="ah-ses-searchbar" id="ah-ses-searchbar">${ICONS.search}<input id="ah-ses-search-input" aria-label="Search sessions" placeholder="Search sessions" autocomplete="off"><button type="button" class="ah-ses-search-x" id="ah-ses-search-x" aria-label="Close search" data-tip="Close search · Esc">${ICONS.close}</button></div>` +
                 `</div>` +
                 `<div class="ah-scroll ah-ses-list" id="ah-ses-list"></div>` +
                 `</div>` +
                 `<div class="ah-ses-slim">` +
-                `<button type="button" class="ah-b" id="ah-ses-expand-btn" aria-label="Expand sessions" data-tip="Sessions · Ctrl B" style="width:44px;padding:0">${ICONS.sidebar}</button>` +
+                `<button type="button" class="ah-b" id="ah-ses-expand-btn" aria-label="Expand sessions" data-tip="Show the sessions list · Ctrl B" style="width:44px;padding:0">${ICONS.sidebar}</button>` +
                 `<button type="button" class="ah-b ah-accent" id="ah-ses-slim-new-btn" aria-label="New session" data-tip="New session · Ctrl N" style="width:44px;padding:0">${ICONS.plus}</button>` +
                 `<div class="ah-ses-divider"></div>` +
                 `<div id="ah-ses-slim-dots" style="display:flex;flex-direction:column;align-items:center;gap:10px"></div>` +
@@ -1883,8 +2792,7 @@
                 `<div class="ah-chat-title-row">` +
                 `<h1 class="ah-serif" id="ah-session-title" title="Click to rename">New session</h1>` +
                 `<input id="ah-session-title-input" hidden aria-label="Rename session">` +
-                `</div>` +
-                `<div id="ah-session-sub">Click title to rename · auto-names on first prompt</div>`;
+                `</div>`;
             hdr.insertBefore(wrap, hdr.firstChild);
 
             const narrowOut = document.createElement("button");
@@ -1898,30 +2806,35 @@
         }
 
         const inputRow = chatPanel.querySelector(".assistant-input-row");
-        const attachWrap = $("attach-wrap");
-        if (inputRow && !$("ah-char-picker-btn")) {
-            const charBtn = document.createElement("button");
-            charBtn.type = "button";
-            charBtn.id = "ah-char-picker-btn";
-            charBtn.className = "ah-b";
-            charBtn.setAttribute("aria-label", "Pick a character");
-            charBtn.setAttribute("data-tip", "Pick a character · @");
-            charBtn.innerHTML = ICONS.people;
-            if (attachWrap && attachWrap.nextSibling) {
-                inputRow.insertBefore(charBtn, attachWrap.nextSibling);
-            } else {
-                inputRow.insertBefore(charBtn, inputRow.firstChild);
-            }
-
+        if (inputRow && !$("ah-char-popover")) {
             const pop = document.createElement("div");
             pop.id = "ah-char-popover";
             pop.className = "ah-gs";
             pop.hidden = true;
             pop.innerHTML =
-                `<div class="ah-char-pop-head"><span>Characters & body types</span><button type="button" id="ah-char-pop-close" class="ah-b" style="min-height:24px;padding:0 6px;font-size:12px">✕</button></div>` +
+                `<div class="ah-char-pop-head"><span>Characters & body types</span><button type="button" id="ah-char-pop-close" class="ah-b" aria-label="Close" style="min-height:24px;padding:0 6px;font-size:12px">✕</button></div>` +
                 `<div class="ah-char-pop-list" id="ah-char-pop-list"></div>`;
             inputRow.appendChild(pop);
         }
+        // "Pick a character" lives inside the "+" menu now; the "+" button itself has no tooltip.
+        const attachMenu = $("attach-menu");
+        if (attachMenu && !$("ah-attach-char")) {
+            const item = document.createElement("button");
+            item.type = "button";
+            item.className = "attach-item";
+            item.id = "ah-attach-char";
+            item.innerHTML = `<span>Pick a character</span><span class="attach-arrow">@</span>`;
+            attachMenu.insertBefore(item, attachMenu.firstChild);
+        }
+        const plus = $("attach-btn");
+        if (plus) {
+            ["title", "data-tip", "data-ah-title"].forEach((a) => plus.removeAttribute(a));
+            plus.setAttribute("aria-label", "Add to this message");
+        }
+
+        // Where to generate sits beside the AI configuration pill (that pill is added by ai_config.js, a moment later).
+        placeWhereToGenerate();
+        // The old menu button is hidden by CSS; its nodes stay in the page because app.js still uses their ids.
 
         // 3. Outputs Panel
         if (!$("ah-outputs-panel")) {
@@ -1932,9 +2845,9 @@
             out.innerHTML =
                 `<div class="ah-out-head">` +
                 `<h2 class="ah-serif">Outputs</h2>` +
-                `<button type="button" class="ah-b ah-out-head-btn" id="ah-exp-toggle-btn" aria-pressed="false" data-tip="Switch to Experiment comparison grid">${ICONS.flask}Experiment</button>` +
-                `<button type="button" class="ah-b ah-out-head-btn" id="ah-review-btn" data-tip="Quick review · R">Review</button>` +
-                `<button type="button" class="ah-b" id="ah-out-close-btn" aria-label="Close outputs">${ICONS.close}</button>` +
+                `<button type="button" class="ah-b ah-out-head-btn" id="ah-exp-toggle-btn" aria-pressed="false" data-tip="Show this session's experiment grid">${ICONS.flask}Experiment</button>` +
+                `<button type="button" class="ah-b ah-out-head-btn" id="ah-review-btn" data-tip="Quick review of this session's images · R">Review</button>` +
+                `<button type="button" class="ah-b" id="ah-out-close-btn" aria-label="Close outputs" data-tip="Close the outputs panel">${ICONS.close}</button>` +
                 `</div>` +
                 `<div class="ah-scroll" id="ah-outputs-scroll">` +
                 `<section class="ah-gs" id="ah-pod-card"></section>` +
@@ -2018,16 +2931,82 @@
         initCreateHandles();
     }
 
+    // Long-press (touch) or right-click on a session row: a small Rename / Delete menu.
+    function wireSessionContextMenu() {
+        const list = $("ah-ses-list");
+        if (!list || list._ctxWired) return;
+        list._ctxWired = true;
+        let menu = $("ah-ses-ctx");
+        if (!menu) {
+            menu = document.createElement("div");
+            menu.id = "ah-ses-ctx"; menu.hidden = true; menu.setAttribute("role", "menu");
+            menu.innerHTML = `<button type="button" class="ah-hv-item" data-ctx="rename" role="menuitem">Rename</button>` +
+                `<button type="button" class="ah-hv-item" data-ctx="delete" role="menuitem">Delete session</button>`;
+            document.body.appendChild(menu);
+        }
+        let timer = null, startX = 0, startY = 0, targetId = "";
+        const close = () => { menu.hidden = true; };
+        const openAt = (id, x, y) => {
+            targetId = id;
+            menu.hidden = false;
+            const w = menu.offsetWidth || 180, h = menu.offsetHeight || 96;
+            menu.style.left = Math.max(8, Math.min(x, window.innerWidth - w - 8)) + "px";
+            menu.style.top = Math.max(8, Math.min(y, window.innerHeight - h - 8)) + "px";
+            clog(`Session menu opened for ${id}.`);
+        };
+        list.addEventListener("pointerdown", (e) => {
+            if (e.pointerType !== "touch") return;
+            const row = e.target.closest(".ah-ses-row");
+            if (!row) return;
+            startX = e.clientX; startY = e.clientY;
+            clearTimeout(timer);
+            timer = setTimeout(() => { list._suppressClick = true; openAt(row.dataset.sesId, startX, startY); }, 550);
+        });
+        const cancel = () => clearTimeout(timer);
+        list.addEventListener("pointermove", (e) => { if (Math.abs(e.clientX - startX) + Math.abs(e.clientY - startY) > 10) cancel(); });
+        list.addEventListener("pointerup", cancel);
+        list.addEventListener("pointercancel", cancel);
+        list.addEventListener("contextmenu", (e) => {
+            const row = e.target.closest(".ah-ses-row");
+            if (!row) return;
+            e.preventDefault();
+            openAt(row.dataset.sesId, e.clientX, e.clientY);
+        });
+        list.addEventListener("click", (e) => {
+            if (list._suppressClick) { list._suppressClick = false; e.stopPropagation(); e.preventDefault(); }
+        }, true);
+        menu.addEventListener("click", async (e) => {
+            const b = e.target.closest("[data-ctx]");
+            if (!b) return;
+            const id = targetId; close();
+            if (b.dataset.ctx === "delete") { deleteSession(id); return; }
+            if (id !== S.activeId) { try { await switchSession(id); } catch (err) { return; } }
+            const t = $("ah-session-title");
+            if (t) t.click();
+        });
+        document.addEventListener("pointerdown", (e) => { if (!menu.hidden && !e.target.closest("#ah-ses-ctx")) close(); }, true);
+        document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+    }
+
     function wireEvents() {
+        wireSessionContextMenu();
         // Sessions rail events
         $("ah-ses-collapse-btn")?.addEventListener("click", () => toggleRail(false));
         $("ah-ses-expand-btn")?.addEventListener("click", () => toggleRail(true));
         $("ah-ses-new-btn")?.addEventListener("click", () => createNewSession(false));
         $("ah-ses-slim-new-btn")?.addEventListener("click", () => createNewSession(false));
-        $("ah-ses-search-input")?.addEventListener("input", (e) => {
-            S.searchQuery = e.target.value || "";
-            renderSessionsRail();
-        });
+        $("ah-ses-exp-btn")?.addEventListener("click", () => createNewSession(true));
+        $("ah-ses-search-btn")?.addEventListener("click", () => setSessionSearch(!S.searchOpen));
+        $("ah-ses-search-x")?.addEventListener("click", () => setSessionSearch(false));
+        const searchInp = $("ah-ses-search-input");
+        if (searchInp) {
+            searchInp.addEventListener("input", (e) => {
+                S.searchQuery = e.target.value || "";
+                renderSessionsRail();
+            });
+            searchInp.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setSessionSearch(false); } });
+            searchInp.addEventListener("blur", () => { setTimeout(() => { if (S.searchOpen && !searchInp.value.trim() && document.activeElement !== searchInp) setSessionSearch(false); }, 160); });
+        }
         $("ah-sessions-panel")?.addEventListener("click", (e) => {
             const del = e.target.closest("[data-ses-del]");
             if (del) {
@@ -2091,8 +3070,10 @@
         }
 
         // Character "@" picker
-        $("ah-char-picker-btn")?.addEventListener("click", (e) => {
+        $("ah-attach-char")?.addEventListener("click", (e) => {
             e.stopPropagation();
+            const m = $("attach-menu");
+            if (m) m.hidden = true;
             openCharPopover();
         });
         $("ah-char-pop-close")?.addEventListener("click", () => {
@@ -2107,7 +3088,7 @@
         });
         document.addEventListener("click", (e) => {
             const pop = $("ah-char-popover");
-            if (pop && !pop.hidden && !pop.contains(e.target) && e.target.id !== "ah-char-picker-btn" && !e.target.closest("#ah-char-picker-btn")) {
+            if (pop && !pop.hidden && !pop.contains(e.target) && !e.target.closest("#ah-attach-char")) {
                 pop.hidden = true;
             }
         });
@@ -2115,11 +3096,15 @@
         // Outputs panel actions
         $("ah-out-close-btn")?.addEventListener("click", () => html.classList.remove("ah-narrow-outputs"));
         $("ah-review-btn")?.addEventListener("click", () => {
-            clog("Opened Quick Review from Outputs header.");
-            window.dispatchEvent(new CustomEvent("ah-open-review"));
+            const cur = currentSessionObj();
+            const items = S.outputs.filter((r) => r.status === "done" && r.name && !S.pendingDelete[r.name]).map((r) => ({ name: r.name, date: r.date }));
+            clog(`Opened Quick Review over this session's ${items.length} image(s).`);
+            if (!items.length) { AH.toast("This session has no images to review yet.", "error"); return; }
+            window.dispatchEvent(new CustomEvent("ah-open-review", { detail: { items, label: (cur && cur.title) || "This session" } }));
         });
         $("ah-exp-toggle-btn")?.addEventListener("click", () => {
             S.expOverride = !isExpMode();
+            if (S.expOverride) loadExperimentsIfNeeded(true);
             animateCreateLayout();
             applyLayout();
             renderOutputsPanel();
@@ -2127,12 +3112,22 @@
         });
         $("ah-exp-compare-btn")?.addEventListener("click", openCompareModal);
         $("ah-exp-send-btn")?.addEventListener("click", sendExperimentFeedbackToAgent);
-        $("ah-exp-general-note")?.addEventListener("input", (e) => { S.expGeneralNote = e.target.value; });
+        $("ah-exp-general-note")?.addEventListener("input", (e) => { S.expGeneralNote = e.target.value; scheduleSave("experiment comments"); });
 
         // Pod card clicks (auto-stop switch, stray stop)
         $("ah-pod-card")?.addEventListener("click", (e) => {
             if (e.target.closest("#ah-autostop-switch")) {
                 toggleAutoTerminate();
+                return;
+            }
+            const podAct = e.target.closest("[data-ah-pod-act]");
+            if (podAct) {
+                const act = podAct.dataset.ahPodAct;
+                clog(`Pod card button "${act}" pressed.`);
+                if (act === "gpu-order" && typeof window.openGpuOrderWindow === "function") window.openGpuOrderWindow();
+                else if (act === "logs" && typeof window.openDiagnostics === "function") window.openDiagnostics("app");
+                else if (act === "retry") { const b = $("btn-stall-retry"); if (b) b.click(); else if (typeof window.retryFailedLaunch === "function") window.retryFailedLaunch(); }
+                else if (act === "stop") { const b = $("btn-stall-terminate"); if (b) b.click(); else if (typeof window.terminatePod === "function") window.terminatePod(); }
                 return;
             }
             if (e.target.closest("#ah-stray-stop-btn")) {
@@ -2225,6 +3220,7 @@
                 S.expPinned = S.expPinned.includes(id)
                     ? S.expPinned.filter((x) => x !== id)
                     : S.expPinned.concat(id).slice(-2);
+                scheduleSave("experiment pins");
                 renderOutputsTimeline();
                 return;
             }
@@ -2233,6 +3229,7 @@
                 const id = starBtn.dataset.ahStar;
                 const val = Number(starBtn.dataset.val || 0);
                 S.expRatings[id] = S.expRatings[id] === val ? 0 : val;
+                scheduleSave("experiment rating");
                 renderOutputsTimeline();
             }
         });
@@ -2241,6 +3238,7 @@
             if (noteInp) {
                 S.expNotes[noteInp.dataset.ahNote] = noteInp.value;
                 updateExpBottomBar();
+                scheduleSave("experiment note");
             }
         });
 
@@ -2401,15 +3399,23 @@
             }
         }, true);
 
-        // Observe legacy DOM containers so Outputs updates immediately as plans/progress/images arrive
+        // Observe the classic containers so Outputs and the saved session follow plans / images as they arrive.
         const watch = (el, fn) => { if (el) new MutationObserver(fn).observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden"] }); };
-        watch($("chat-gen-list"), () => { renderOutputsPanel(); syncActiveSessionSnapshot(); });
-        watch($("queue-list"), () => { refreshOutputsData(); });
-        watch($("status-text"), () => { refreshOutputsData(); });
+        watch($("chat-gen-list"), () => {
+            clearTimeout(wireEvents._genT);
+            wireEvents._genT = setTimeout(() => { syncOutputsRecords(); if (createVisible()) renderOutputsPanel(); }, 150);
+        });
         watch($("assistant-messages"), () => {
             clearTimeout(wireEvents._snapT);
-            wireEvents._snapT = setTimeout(syncActiveSessionSnapshot, 800);
+            wireEvents._snapT = setTimeout(() => scheduleSave("the chat changed"), 400);
         });
+        // The same live events app.js receives (status, progress, downloads, queue) feed the pod card directly.
+        window.addEventListener("ah-progress-event", (e) => onProgressEvent(e.detail));
+        window.addEventListener("ah-chat-turn", () => setTimeout(() => saveSessionNow("a reply finished"), 900));
+        window.addEventListener("pagehide", saveOnUnload);
+        window.addEventListener("beforeunload", saveOnUnload);
+        document.addEventListener("visibilitychange", () => { if (document.hidden) saveOnUnload(); });
+        wireHoverBar();
 
         // Layout resize & look listeners
         const vc = $("view-chat");
@@ -2446,13 +3452,21 @@
     function init() {
         buildCreateDom();
         wireEvents();
-        loadSessions();
+        loadSessions().then(restoreActiveSession);
         refreshOutputsData();
         applyLayout();
+        // One light timer: fast while something is happening, slow when idle, silent when the Create page is not on screen.
+        let lastPoll = Date.now();
         setInterval(() => {
-            if (AH.isOn()) refreshOutputsData();
-        }, 2500);
-        clog("Create view ready (3-panel layout, sessions, outputs timeline, experiment compare, drag-and-drop).");
+            if (!AH.isOn() || !createVisible()) return;
+            const st = S.podStatus || window.__lastPodStatus || {};
+            const busy = (String(st.status || "offline").toLowerCase() !== "offline") || (S.queueJobs || []).some((j) => JOB_LIVE.includes(String(j.status || "").toLowerCase()));
+            if (Date.now() - lastPoll >= (busy ? 2500 : 8000)) {
+                lastPoll = Date.now();
+                refreshOutputsData();
+            }
+        }, 1000);
+        clog("Create view ready (3-panel layout, sessions that save fully, per-session outputs, live generation detail, experiment compare, drag-and-drop).");
     }
 
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

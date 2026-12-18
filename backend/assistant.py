@@ -160,6 +160,24 @@ def get_last_generation_error() -> str:
     """Return the most recent generation error ('' if none)."""
     return _last_generation_error
 
+def _engine_for_log(has_images: bool) -> tuple[str, str]:
+    """(engine name, model) that REALLY serves this turn, for the log line.
+
+    With the OpenRouter configuration active it is ("OpenRouter", the OpenRouter model); with a
+    subscription configuration (Claude / Antigravity) the log names that engine and its model,
+    never OpenRouter (2026-12-18)."""
+    try:
+        cfg = _ai_router.active_config()
+        role = cfg.get("looking" if has_images else "thinking") or cfg.get("thinking") or {}
+        eng = str(role.get("engine") or "openrouter")
+        if eng == "openrouter":
+            return "OpenRouter", str(role.get("model") or _active_model)
+        labels = {"claude_cli": "the Claude subscription (claude_cli)", "antigravity_cli": "the Antigravity subscription (antigravity_cli)"}
+        return labels.get(eng, eng), str(role.get("model") or "(engine default)")
+    except Exception:
+        return "OpenRouter", _active_model
+
+
 def get_active_model() -> str:
     """Return the currently-selected OpenRouter model id."""
     return _active_model
@@ -3287,7 +3305,7 @@ _AI_BEHAVIOR_START = "===== AI BEHAVIOR (turn) ====="
 _AI_BEHAVIOR_END = "===== END AI THINKING ====="
 _AI_TURN_SUMMARY_RE = re.compile(
     r"\[Assistant\].*(Reply received|Streamed reply received|Reply proposes|"
-    r"Sending chat to OpenRouter|Streaming chat to OpenRouter|State snapshot built)"
+    r"Sending chat to |Streaming chat to |State snapshot built)"
 )
 
 
@@ -5703,9 +5721,10 @@ async def _chat_inner(
     }
     if _provider_obj:
         payload["provider"] = _provider_obj
+    _eng_name, _eng_model = _engine_for_log(bool(_image_count))
     logger.info(
-        "[Assistant] Sending chat to OpenRouter (model=%s, endpoint=%s, mode=%s, %d turns of history, user message: %.80s).",
-        _active_model, _selection_info.get("endpoint") or "(auto)", _selection_info.get("mode"), len(history), message,
+        "[Assistant] Sending chat to %s (model=%s, endpoint=%s, mode=%s, %d turns of history, user message: %.80s).",
+        _eng_name, _eng_model, _selection_info.get("endpoint") or "(auto)", _selection_info.get("mode"), len(history), message,
     )
 
     # OpenRouter sometimes returns HTTP 200 with an error BODY instead of a
@@ -6141,9 +6160,10 @@ async def _chat_stream_inner(
     }
     if _provider_obj:
         payload["provider"] = _provider_obj
+    _eng_name, _eng_model = _engine_for_log(bool(_image_count))
     logger.info(
-        "[Assistant] Streaming chat to OpenRouter (model=%s, endpoint=%s, mode=%s, %d turns of history, user message: %.80s).",
-        _active_model, _selection_info.get("endpoint") or "(auto)", _selection_info.get("mode"), len(history), message,
+        "[Assistant] Streaming chat to %s (model=%s, endpoint=%s, mode=%s, %d turns of history, user message: %.80s).",
+        _eng_name, _eng_model, _selection_info.get("endpoint") or "(auto)", _selection_info.get("mode"), len(history), message,
     )
 
     last_error = "unknown error"

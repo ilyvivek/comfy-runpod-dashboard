@@ -91,6 +91,7 @@ REM are untouched.
     --hidden-import backend.data_paths ^
     --hidden-import backend.appearance ^
     --hidden-import backend.sessions_api ^
+    --hidden-import backend.gpu_live_api ^
     --hidden-import backend.spending_api ^
     --hidden-import backend.model_catalog ^
     --hidden-import backend.assistant_usage ^

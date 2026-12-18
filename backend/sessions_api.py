@@ -8,8 +8,10 @@ All log lines use the [Sessions] prefix in plain English.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import os
 import re
 import threading
 import time
@@ -45,6 +47,17 @@ _LOWER_WORDS = {"a", "an", "and", "as", "at", "by", "for", "from", "in", "into",
 _PRESERVE_UPPER = {"lora", "loras", "cfg", "gpu", "vram", "vae", "sdxl", "krea", "ai", "2d", "3d", "4k", "hd"}
 
 
+# ---- Storage caps (2026-12-18): a session now stores the AI's own memory, the rendered
+# chat, and its own outputs so a resumed session continues exactly where it stopped. ----
+MAX_MESSAGES = 400          # plain-text chat lines kept per session (was 80)
+MAX_HISTORY = 240           # AI-memory entries (user/assistant turns) kept per session
+MAX_HISTORY_CHARS = 60000   # per history entry
+MAX_TRANSCRIPT = 400        # transcript lines
+MAX_CHAT_HTML = 600000      # characters of the rendered chat
+MAX_INLINE_IMAGES = 80
+MAX_OUTPUTS = 400           # per-session image / job records
+
+
 class SessionCreateRequest(BaseModel):
     title: str = Field(default="New session", max_length=120)
     is_experiment: bool = Field(default=False)
@@ -60,6 +73,12 @@ class SessionPatchRequest(BaseModel):
     messages_count: int | None = None
     messages: list[dict[str, Any]] | None = None
     experiment_state: dict[str, Any] | None = None
+    history: list[dict[str, Any]] | None = None
+    transcript: list[str] | None = None
+    chat_html: str | None = None
+    inline_images: list[dict[str, Any]] | None = None
+    outputs: list[dict[str, Any]] | None = None
+    chat_meta: dict[str, Any] | None = None
 
 
 class SessionAutonameRequest(BaseModel):
@@ -81,6 +100,12 @@ def _new_session(title: str = "New session", is_experiment: bool = False) -> dic
         "messages_count": 0,
         "messages": [],
         "experiment_state": {},
+        "history": [],
+        "transcript": [],
+        "chat_html": "",
+        "inline_images": [],
+        "outputs": [],
+        "chat_meta": {},
     }
 
 
@@ -113,7 +138,15 @@ def _save_unlocked(data: dict[str, Any]) -> None:
     path = data_file(SESSIONS_FILE)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    # Write the whole file to a temp name, flush it to disk, then swap it in with one
+    # rename: a crash or a closed window can never leave a half-written sessions.json.
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(data, indent=1))
+        fh.flush()
+        try:
+            os.fsync(fh.fileno())
+        except OSError:
+            pass
     tmp.replace(path)
 
 
@@ -129,7 +162,65 @@ def _public_session(s: dict[str, Any]) -> dict[str, Any]:
         "image_count": int(s.get("image_count") or 0),
         "cost_usd": round(float(s.get("cost_usd") or 0.0), 4),
         "messages_count": int(s.get("messages_count") or len(s.get("messages") or [])),
+        "outputs_count": len(s.get("outputs") or []),
+        "owned_keys": [str(o.get("k")) for o in (s.get("outputs") or []) if isinstance(o, dict) and o.get("k")][:MAX_OUTPUTS],
     }
+
+
+def _full_session(s: dict[str, Any]) -> dict[str, Any]:
+    """The public summary plus everything needed to resume the session."""
+    out = _public_session(s)
+    out["messages"] = list(s.get("messages") or [])
+    out["experiment_state"] = dict(s.get("experiment_state") or {})
+    out["history"] = list(s.get("history") or [])
+    out["transcript"] = list(s.get("transcript") or [])
+    out["chat_html"] = str(s.get("chat_html") or "")
+    out["inline_images"] = list(s.get("inline_images") or [])
+    out["outputs"] = list(s.get("outputs") or [])
+    out["chat_meta"] = dict(s.get("chat_meta") or {})
+    return out
+
+
+def _apply_patch(found: dict[str, Any], req: "SessionPatchRequest") -> None:
+    """Apply a save request to one session (caller holds the lock)."""
+    if req.title is not None:
+        clean_title = req.title.strip()[:120]
+        if clean_title:
+            found["title"] = clean_title
+    if req.named_by_ai is not None:
+        found["named_by_ai"] = bool(req.named_by_ai)
+    if req.is_experiment is not None:
+        found["is_experiment"] = bool(req.is_experiment)
+    if req.thumbs is not None:
+        found["thumbs"] = [str(u) for u in req.thumbs if u][:8]
+    if req.image_count is not None:
+        found["image_count"] = max(0, int(req.image_count))
+    if req.cost_usd is not None:
+        found["cost_usd"] = max(0.0, float(req.cost_usd))
+    if req.messages is not None:
+        found["messages"] = list(req.messages)[-MAX_MESSAGES:]
+        found["messages_count"] = len(found["messages"])
+    if req.messages_count is not None:
+        found["messages_count"] = max(0, int(req.messages_count))
+    if req.experiment_state is not None:
+        found["experiment_state"] = dict(req.experiment_state)
+    if req.history is not None:
+        hist: list[dict[str, Any]] = []
+        for h in list(req.history)[-MAX_HISTORY:]:
+            if isinstance(h, dict) and h.get("role") in ("user", "assistant"):
+                hist.append({"role": h["role"], "content": str(h.get("content") or "")[:MAX_HISTORY_CHARS]})
+        found["history"] = hist
+    if req.transcript is not None:
+        found["transcript"] = [str(t)[:MAX_HISTORY_CHARS] for t in list(req.transcript)[-MAX_TRANSCRIPT:]]
+    if req.chat_html is not None:
+        found["chat_html"] = str(req.chat_html)[:MAX_CHAT_HTML]
+    if req.inline_images is not None:
+        found["inline_images"] = [dict(x) for x in list(req.inline_images)[-MAX_INLINE_IMAGES:] if isinstance(x, dict)]
+    if req.outputs is not None:
+        found["outputs"] = [dict(x) for x in list(req.outputs)[-MAX_OUTPUTS:] if isinstance(x, dict)]
+    if req.chat_meta is not None:
+        found["chat_meta"] = dict(req.chat_meta)
+    found["updated_at"] = time.time()
 
 
 def _group_label(ts: float, now_dt: datetime) -> str:
@@ -228,10 +319,7 @@ def get_session(session_id: str) -> dict[str, Any]:
         found = next((s for s in data["sessions"] if s["id"] == session_id), None)
         if not found:
             raise HTTPException(status_code=404, detail=f"Session '{session_id}' was not found.")
-        out = _public_session(found)
-        out["messages"] = list(found.get("messages") or [])
-        out["experiment_state"] = dict(found.get("experiment_state") or {})
-        return {"ok": True, "session": out}
+        return {"ok": True, "session": _full_session(found)}
 
 
 @router.post("")
@@ -256,10 +344,7 @@ def activate_session(session_id: str) -> dict[str, Any]:
         data["active_id"] = session_id
         _save_unlocked(data)
         logger.info("[Sessions] Activated session '%s' (%s).", found.get("title"), session_id)
-        out = _public_session(found)
-        out["messages"] = list(found.get("messages") or [])
-        out["experiment_state"] = dict(found.get("experiment_state") or {})
-        return {"ok": True, "active_id": session_id, "session": out}
+        return {"ok": True, "active_id": session_id, "session": _full_session(found)}
 
 
 @router.patch("/{session_id}")
@@ -269,46 +354,107 @@ def patch_session(session_id: str, req: SessionPatchRequest) -> dict[str, Any]:
         found = next((s for s in data["sessions"] if s["id"] == session_id), None)
         if not found:
             raise HTTPException(status_code=404, detail=f"Session '{session_id}' was not found.")
-        if req.title is not None:
-            clean_title = req.title.strip()[:120]
-            if clean_title:
-                found["title"] = clean_title
-        if req.named_by_ai is not None:
-            found["named_by_ai"] = bool(req.named_by_ai)
-        if req.is_experiment is not None:
-            found["is_experiment"] = bool(req.is_experiment)
-        if req.thumbs is not None:
-            found["thumbs"] = [str(u) for u in req.thumbs if u][:8]
-        if req.image_count is not None:
-            found["image_count"] = max(0, int(req.image_count))
-        if req.cost_usd is not None:
-            found["cost_usd"] = max(0.0, float(req.cost_usd))
-        if req.messages is not None:
-            found["messages"] = list(req.messages)[-80:]
-            found["messages_count"] = len(found["messages"])
-        if req.messages_count is not None:
-            found["messages_count"] = max(0, int(req.messages_count))
-        if req.experiment_state is not None:
-            found["experiment_state"] = dict(req.experiment_state)
-        found["updated_at"] = time.time()
+        _apply_patch(found, req)
         _save_unlocked(data)
+        logger.info(
+            "[Sessions] Saved session %s: %d chat line(s), %d AI-memory entr(ies), %d output record(s), %d chars of rendered chat.",
+            session_id, len(found.get("messages") or []), len(found.get("history") or []),
+            len(found.get("outputs") or []), len(found.get("chat_html") or ""),
+        )
         return {"ok": True, "session": _public_session(found)}
 
 
+@router.post("/{session_id}/save")
+def save_session_beacon(session_id: str, req: SessionPatchRequest) -> dict[str, Any]:
+    """Same as PATCH, but reachable by navigator.sendBeacon (which can only POST) so the
+    window closing or the page reloading never loses the last reply."""
+    return patch_session(session_id, req)
+
+
+_TITLE_PROMPT = (
+    "Give a 2 to 5 word evocative title for an image-making session that begins with the request below. "
+    "Reply with ONLY the title: no quotes, no trailing punctuation, no explanation.\n\nRequest: "
+)
+
+
+def _clean_ai_title(raw: str) -> str:
+    """Turn the AI's reply into a safe short title, or '' when it is unusable."""
+    text = str(raw or "").strip().splitlines()[0].strip() if str(raw or "").strip() else ""
+    text = re.sub(r"^(?:title\s*[:\-]\s*)", "", text, flags=re.IGNORECASE)
+    text = text.strip(" \t\"'`*#_.,;:!?()[]{}")
+    text = re.sub(r"\s+", " ", text)
+    words = text.split(" ") if text else []
+    if not (1 <= len(words) <= 7) or len(text) > 60:
+        return ""
+    return text
+
+
+async def _ai_title(prompt: str) -> str:
+    """Ask the ACTIVE AI configuration (OpenRouter or a subscription engine) for a short title.
+
+    Returns '' on any error so the caller falls back to the instant heuristic title."""
+    try:
+        from backend import assistant as _assistant
+        from backend.ai_engines import router as _router
+
+        key = _assistant._openrouter_api_key()
+        if not key and _router.needs_openrouter_key():
+            logger.info("[Sessions] AI naming skipped: no OpenRouter key and the active configuration needs one.")
+            return ""
+        payload = {
+            "model": _assistant.get_active_model(),
+            "messages": [
+                {"role": "system", "content": "You name image-making sessions with short, evocative titles."},
+                {"role": "user", "content": _TITLE_PROMPT + str(prompt or "")[:600]},
+            ],
+            "temperature": 0.7,
+            "max_tokens": 40,
+        }
+        async def _call() -> str:
+            async with _router.make_client(25.0) as client:
+                resp = await client.post(_assistant.OPENROUTER_URL, json=payload, headers={"Authorization": f"Bearer {key}"})
+            if resp.status_code != 200:
+                raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:160]}")
+            data = resp.json()
+            return str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
+        raw = await asyncio.wait_for(_call(), timeout=30)
+        title = _clean_ai_title(raw)
+        cfg = _router.active_config()
+        logger.info("[Sessions] AI naming via configuration '%s' (%s): reply %r -> title %r.",
+                    cfg.get("name"), (cfg.get("thinking") or {}).get("engine"), str(raw)[:80], title)
+        return title
+    except Exception as exc:
+        logger.warning("[Sessions] AI naming failed (%s); using the instant heuristic title instead.", exc)
+        return ""
+
+
 @router.post("/{session_id}/autoname")
-def autoname_session(session_id: str, req: SessionAutonameRequest) -> dict[str, Any]:
+async def autoname_session(session_id: str, req: SessionAutonameRequest) -> dict[str, Any]:
     with _lock:
         data = _load_unlocked()
         found = next((s for s in data["sessions"] if s["id"] == session_id), None)
         if not found:
             raise HTTPException(status_code=404, detail=f"Session '{session_id}' was not found.")
-        title = _smart_title_from_prompt(req.prompt, is_experiment=bool(found.get("is_experiment")))
-        found["title"] = title
-        found["named_by_ai"] = True
-        found["updated_at"] = time.time()
-        _save_unlocked(data)
-        logger.info("[Sessions] Auto-named session %s -> '%s'.", session_id, title)
-        return {"ok": True, "title": title, "session": _public_session(found)}
+        is_exp = bool(found.get("is_experiment"))
+    # The AI call happens OUTSIDE the lock so other saves are never blocked by a slow reply.
+    title = await _ai_title(req.prompt)
+    source = "ai"
+    if not title:
+        title = _smart_title_from_prompt(req.prompt, is_experiment=is_exp)
+        source = "heuristic"
+    with _lock:
+        data = _load_unlocked()
+        found = next((s for s in data["sessions"] if s["id"] == session_id), None)
+        if not found:
+            raise HTTPException(status_code=404, detail=f"Session '{session_id}' was not found.")
+        # Do not overwrite a title the user typed while the AI was thinking.
+        if found.get("named_by_ai") or str(found.get("title") or "") in ("New session", "New experiment", ""):
+            found["title"] = title
+            found["named_by_ai"] = True
+            found["updated_at"] = time.time()
+            _save_unlocked(data)
+        logger.info("[Sessions] Auto-named session %s -> '%s' (%s).", session_id, found["title"], source)
+        return {"ok": True, "title": found["title"], "source": source, "session": _public_session(found)}
 
 
 @router.delete("/{session_id}")
