@@ -146,17 +146,17 @@ async def check_collapsed_rail_and_experiment(harness: dict) -> dict:
 
 async def check_session_order_and_clean_cards(harness: dict) -> dict:
     page = harness["driver"].page
-    order1 = await page.evaluate("""() => Array.from(document.querySelectorAll('#ah-ses-list .ah-ses-row')).map(r => r.dataset.sid).filter(Boolean)""")
+    order1 = await page.evaluate("""() => Array.from(document.querySelectorAll('#ah-ses-list .ah-ses-row')).map(r => r.dataset.sesId).filter(Boolean)""")
     if len(order1) >= 3:
-        await page.evaluate("(sid) => { const r = document.querySelector(`#ah-ses-list .ah-ses-row[data-sid='${sid}']`); if (r) r.click(); }", order1[2])
+        await page.evaluate("(sid) => { const r = document.querySelector(`#ah-ses-list .ah-ses-row[data-ses-id='${sid}']`); if (r) r.click(); }", order1[2])
         await asyncio.sleep(0.9)
-        order2 = await page.evaluate("""() => Array.from(document.querySelectorAll('#ah-ses-list .ah-ses-row')).map(r => r.dataset.sid).filter(Boolean)""")
+        order2 = await page.evaluate("""() => Array.from(document.querySelectorAll('#ah-ses-list .ah-ses-row')).map(r => r.dataset.sesId).filter(Boolean)""")
         if order2 != order1:
             return {"ok": False, "evidence": f"Clicking a session reordered the list: before={order1[:5]} after={order2[:5]}"}
 
     found_cards = None
     for sid in order1[:8]:
-        await page.evaluate("(s) => { const r = document.querySelector(`#ah-ses-list .ah-ses-row[data-sid='${s}']`); if (r) r.click(); }", sid)
+        await page.evaluate("(s) => { const r = document.querySelector(`#ah-ses-list .ah-ses-row[data-ses-id='${s}']`); if (r) r.click(); }", sid)
         await asyncio.sleep(0.7)
         info = await page.evaluate("""() => {
             const cards = Array.from(document.querySelectorAll('#ah-outputs-timeline .ah-out-card'));
@@ -223,10 +223,10 @@ async def check_favorites_album_and_gallery_scroll(harness: dict) -> dict:
     await page.evaluate("() => window.AH && window.AH.openPage('gallery')")
     await asyncio.sleep(0.9)
     gal = await page.evaluate("""() => {
-        const btns = Array.from(document.querySelectorAll('#ah-gallery button')).map(b => b.textContent.trim());
+        const btns = Array.from(document.querySelectorAll('#view-gallery button')).map(b => b.textContent.trim());
         const showMore = btns.filter(t => /show more/i.test(t));
-        const sentinel = document.querySelector('#ah-gallery .ah-gal-sentinel');
-        const tiles = document.querySelectorAll('#ah-gallery .ah-tile').length;
+        const sentinel = document.querySelector('#view-gallery .ah-gal-sentinel');
+        const tiles = document.querySelectorAll('#view-gallery .ah-tile').length;
         return { showMore, hasSentinel: !!sentinel, tiles };
     }""")
     await shots(harness, "gallery_infinite")
@@ -236,9 +236,50 @@ async def check_favorites_album_and_gallery_scroll(harness: dict) -> dict:
     return {"ok": True, "evidence": f"Favorites album present in Settings; Gallery has no 'Show more' button (tiles={gal['tiles']}, sentinel={gal['hasSentinel']})."}
 
 
+async def check_chat_panel_redesign(harness: dict) -> dict:
+    page = harness["driver"].page
+    await page.evaluate("() => window.AH && window.AH.openPage('create')")
+    await asyncio.sleep(0.6)
+    await page.evaluate("() => { const b = document.getElementById('ah-ses-new-btn'); if (b) b.click(); }")
+    await asyncio.sleep(0.7)
+
+    info = await page.evaluate("""() => {
+        const bar = document.getElementById('ah-composer-bar');
+        const cfg = document.getElementById('ai-cfg-bar');
+        const emptyH3 = document.querySelector('#assistant-messages .assistant-empty h3');
+        const hint = document.getElementById('ah-composer-hint');
+        return {
+            inCapsule: !!(bar && cfg && bar.contains(cfg)),
+            emptyHeading: emptyH3 ? emptyH3.textContent.trim() : '',
+            hasHint: !!hint,
+        };
+    }""")
+    await shots(harness, "chat_direction_a_empty")
+    if not info["inCapsule"]:
+        return {"ok": False, "evidence": f"AI config bar is not inside #ah-composer-bar: {info}"}
+
+    # Open the AI model popover from inside the bottom composer capsule and verify it opens UPWARD in viewport
+    await page.evaluate("() => { const p = document.getElementById('ai-cfg-pill'); if (p) p.click(); }")
+    await asyncio.sleep(0.35)
+    pop = await page.evaluate("""() => {
+        const p = document.getElementById('ai-cfg-popover');
+        if (!p || p.hidden) return { open: false };
+        const r = p.getBoundingClientRect();
+        return { open: true, top: Math.round(r.top), bottom: Math.round(r.bottom), vh: window.innerHeight };
+    }""")
+    await harness["driver"].screenshot("batch1218_j_chat_composer_popover_1920")
+    await page.evaluate("() => { const p = document.getElementById('ai-cfg-pill'); if (p) p.click(); }")
+    await asyncio.sleep(0.2)
+    if not pop.get("open") or pop.get("bottom", 9999) > pop.get("vh", 0):
+        return {"ok": False, "evidence": f"Composer AI popover did not open upward inside viewport: {pop}"}
+
+    return {"ok": True, "evidence": f"Direction A chat panel verified: inCapsule={info['inCapsule']}, heading={info['emptyHeading']!r}, popover={pop}."}
+
+
 checks = [
     {"name": "Top-bar hover glitch & panel corner clipping", "fn": check_topbar_hover_and_corners},
     {"name": "Collapsed sessions rail & experiment session rail behavior", "fn": check_collapsed_rail_and_experiment},
     {"name": "Session order stability, clean output cards, animated Details & viewer Edit", "fn": check_session_order_and_clean_cards},
     {"name": "Favorites background album & Gallery infinite scroll", "fn": check_favorites_album_and_gallery_scroll},
+    {"name": "Direction A agent chat panel redesign & upward composer popover", "fn": check_chat_panel_redesign},
 ]

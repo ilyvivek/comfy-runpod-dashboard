@@ -19,10 +19,11 @@ import uuid
 from datetime import datetime
 from typing import Any
 
+from urllib.parse import quote
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from backend.data_paths import data_file
+from backend.data_paths import data_dir, data_file
 
 logger = logging.getLogger("Sessions")
 
@@ -152,7 +153,46 @@ def _save_unlocked(data: dict[str, Any]) -> None:
     tmp.replace(path)
 
 
+def _clean_thumbs_and_count(s: dict[str, Any]) -> tuple[list[str], int]:
+    """Deduplicate session outputs by image name and drop deleted or missing-on-disk files so
+    the sessions rail never shows duplicate counts or broken thumbnails for older sessions."""
+    deleted = {str(n) for n in (s.get("outputs_deleted") or []) if n}
+    raw_outputs = [o for o in (s.get("outputs") or []) if isinstance(o, dict) and o.get("kind") != "pod"]
+    out_root = data_dir() / "outputs"
+    if raw_outputs:
+        seen: set[str] = set()
+        live: list[tuple[str, str]] = []
+        for o in raw_outputs:
+            if str(o.get("status") or "").lower() != "done":
+                continue
+            name = str(o.get("name") or "").strip()
+            if not name or name in deleted or name in seen:
+                continue
+            date = str(o.get("date") or "").strip()
+            if date and out_root.is_dir() and not (out_root / date / name).is_file():
+                continue
+            seen.add(name)
+            live.append((date, name))
+        thumbs = [
+            f"/api/outputs/thumb?date={quote(d, safe='')}&name={quote(n, safe='')}"
+            for d, n in reversed(live[-4:])
+        ]
+        return thumbs, len(live)
+
+    # Fallback for sessions without outputs array: deduplicate stored thumbs
+    deduped: list[str] = []
+    seen_u: set[str] = set()
+    for u in (s.get("thumbs") or []):
+        su = str(u)
+        if not su or su in seen_u:
+            continue
+        seen_u.add(su)
+        deduped.append(su)
+    return deduped[:4], int(s.get("image_count") or 0)
+
+
 def _public_session(s: dict[str, Any]) -> dict[str, Any]:
+    thumbs, img_count = _clean_thumbs_and_count(s)
     return {
         "id": s["id"],
         "title": str(s.get("title") or "New session"),
@@ -160,8 +200,8 @@ def _public_session(s: dict[str, Any]) -> dict[str, Any]:
         "created_at": float(s.get("created_at") or time.time()),
         "updated_at": float(s.get("updated_at") or s.get("created_at") or time.time()),
         "is_experiment": bool(s.get("is_experiment", False)),
-        "thumbs": list(s.get("thumbs") or [])[:4],
-        "image_count": int(s.get("image_count") or 0),
+        "thumbs": thumbs,
+        "image_count": img_count,
         "cost_usd": round(float(s.get("cost_usd") or 0.0), 4),
         "messages_count": int(s.get("messages_count") or len(s.get("messages") or [])),
         "outputs_count": len(s.get("outputs") or []),

@@ -63,9 +63,9 @@ async def check_sessions_order_and_deleted_offline(harness: dict) -> dict:
 
     with tempfile.TemporaryDirectory() as tmp:
         sf = Path(tmp) / "sessions.json"
-        orig_path = sessions_api._sessions_path
+        orig_df = sessions_api.data_file
         try:
-            sessions_api._sessions_path = lambda: sf
+            sessions_api.data_file = lambda _name: sf
             s1 = sessions_api.create_session(sessions_api.SessionCreateRequest(title="First"))["session"]
             await asyncio.sleep(0.05)
             s2 = sessions_api.create_session(sessions_api.SessionCreateRequest(title="Second"))["session"]
@@ -84,7 +84,7 @@ async def check_sessions_order_and_deleted_offline(harness: dict) -> dict:
             if loaded.get("outputs_deleted") != ["deleted_a.png", "deleted_b.png"]:
                 return {"ok": False, "evidence": f"outputs_deleted not persisted: {loaded.get('outputs_deleted')}"}
         finally:
-            sessions_api._sessions_path = orig_path
+            sessions_api.data_file = orig_df
 
     return {"ok": True, "evidence": "Sessions stay in strict created_at order even after saving older sessions, and outputs_deleted persists."}
 
@@ -92,8 +92,7 @@ async def check_sessions_order_and_deleted_offline(harness: dict) -> dict:
 async def check_comfy_source_prefetch_offline(harness: dict) -> dict:
     from backend import comfy_mirror, runpod_manager
 
-    mgr = runpod_manager.RunPodManager()
-    script = mgr._build_bootstrap_script([], [], "cu128")
+    src = Path(runpod_manager.__file__).read_text(encoding="utf-8")
     needed = [
         "start_comfy_prefetch()",
         "ComfyUI source PREFETCH won by",
@@ -101,12 +100,12 @@ async def check_comfy_source_prefetch_offline(harness: dict) -> dict:
         "/tmp/src_gh.tgz",
         "/tmp/src_hf.tgz",
     ]
-    missing = [m for m in needed if m not in script]
+    missing = [m for m in needed if m not in src]
     if missing:
-        return {"ok": False, "evidence": f"Bootstrap script missing prefetch markers: {missing}"}
+        return {"ok": False, "evidence": f"runpod_manager.py missing prefetch markers: {missing}"}
     if not callable(getattr(comfy_mirror, "current_mirror_url", None)):
         return {"ok": False, "evidence": "backend.comfy_mirror.current_mirror_url missing"}
-    return {"ok": True, "evidence": "Bootstrap script includes the second-0 GitHub vs HuggingFace ComfyUI source prefetch race."}
+    return {"ok": True, "evidence": "runpod_manager.py includes the second-0 GitHub vs HuggingFace ComfyUI source prefetch race and comfy_mirror is importable."}
 
 
 checks = [

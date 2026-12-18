@@ -385,7 +385,16 @@
         const cur = currentSessionObj();
         const titleEl = $("ah-session-title");
         if (titleEl) titleEl.textContent = cur ? cur.title : "New session";
-        // (The old "Named by the AI · saved" sub-line was removed on purpose, 2026-12-18.)
+        const subEl = $("ah-session-sub");
+        if (subEl) {
+            const bits = [];
+            const n = cur ? Number(cur.image_count || 0) : 0;
+            const c = cur ? Number(cur.cost_usd || 0) : 0;
+            if (n > 0) bits.push(`${n} image${n === 1 ? "" : "s"}`);
+            if (c > 0) bits.push(`$${c.toFixed(2)}`);
+            subEl.textContent = bits.join(" · ");
+            subEl.hidden = !bits.length;
+        }
     }
 
     function renderSessionsRail() {
@@ -2969,6 +2978,68 @@
         renderPodCard();
     }
 
+    // ------------------------------------------------------------------ Direction A Composer Capsule
+    // Moves #ai-cfg-bar (model picker + RunPod picker + context meter) into the floating glass composer
+    // capsule at the bottom of #assistant-panel so the top header stays clean (only the session title).
+    function mountComposerCapsule() {
+        const chatPanel = $("assistant-panel");
+        const inputRow = chatPanel && chatPanel.querySelector(".assistant-input-row");
+        if (!chatPanel || !inputRow) return false;
+        let bar = $("ah-composer-bar");
+        if (!bar) {
+            bar = document.createElement("div");
+            bar.id = "ah-composer-bar";
+            bar.className = "ah-composer-bar";
+            inputRow.appendChild(bar);
+        }
+        const plus = $("attach-btn");
+        if (plus && plus.parentNode !== bar) {
+            bar.insertBefore(plus, bar.firstChild);
+        }
+        const send = $("assistant-send");
+        if (send && send.parentNode !== bar) {
+            bar.appendChild(send);
+        }
+        const inp = $("assistant-input");
+        if (inp) {
+            inp.placeholder = "Message the agent…";
+            inp.setAttribute("rows", "2");
+        }
+        if (!$("ah-composer-hint")) {
+            const hint = document.createElement("p");
+            hint.id = "ah-composer-hint";
+            hint.className = "ah-composer-hint";
+            hint.textContent = "Enter to send · Shift + Enter for a new line";
+            inputRow.insertAdjacentElement("afterend", hint);
+        }
+        const cfgBar = $("ai-cfg-bar");
+        if (cfgBar && cfgBar.parentNode !== bar) {
+            if (send && send.parentNode === bar) bar.insertBefore(cfgBar, send);
+            else bar.appendChild(cfgBar);
+        }
+        return !!cfgBar;
+    }
+
+    function polishEmptyState() {
+        const box = document.querySelector("#assistant-messages .assistant-empty");
+        if (!box || box.dataset.ahPolished === "1") return;
+        box.dataset.ahPolished = "1";
+        const h3 = box.querySelector("h3");
+        if (h3 && /AI agent is ready/i.test(h3.textContent || "")) {
+            h3.textContent = "What shall we make tonight?";
+        }
+        const p = box.querySelector("p");
+        if (p && /Ask about GPUs/i.test(p.textContent || "")) {
+            p.textContent = "Describe an image or a video. The agent plans it, starts a pod and shows each picture in Outputs as it lands.";
+        }
+        if (!box.querySelector(".ah-empty-drop")) {
+            const hint = document.createElement("p");
+            hint.className = "ah-empty-drop";
+            hint.textContent = "Drop pictures anywhere to attach them";
+            box.appendChild(hint);
+        }
+    }
+
     // ------------------------------------------------------------------ Where to generate (next to the AI configuration pill)
     function placeWhereToGenerate() {
         const row = $("compute-provider-row");
@@ -2986,15 +3057,16 @@
                 if (info) wrap.appendChild(info);
             }
             if (pill.nextElementSibling !== wrap) pill.insertAdjacentElement("afterend", wrap);
+            mountComposerCapsule();
             return true;
         };
-        if (tryPlace()) { clog("Where to generate now sits beside the AI configuration pill."); return; }
+        if (tryPlace()) { clog("Where to generate and AI configuration now sit inside the composer capsule."); return; }
         let tries = 0;
         const t = setInterval(() => {
             tries += 1;
             if (tryPlace() || tries > 50) {
                 clearInterval(t);
-                if (tries <= 50) clog("Where to generate now sits beside the AI configuration pill.");
+                if (tries <= 50) clog("Where to generate and AI configuration now sit inside the composer capsule.");
                 else clog("The AI configuration pill never appeared; Where to generate stays hidden in the old menu.", "warn");
             }
         }, 300);
@@ -3399,7 +3471,8 @@
                 `<div class="ah-chat-title-row">` +
                 `<h1 class="ah-serif" id="ah-session-title" title="Click to rename">New session</h1>` +
                 `<input id="ah-session-title-input" hidden aria-label="Rename session">` +
-                `</div>`;
+                `</div>` +
+                `<div id="ah-session-sub" hidden></div>`;
             hdr.insertBefore(wrap, hdr.firstChild);
 
             const narrowOut = document.createElement("button");
@@ -3439,7 +3512,14 @@
             plus.setAttribute("aria-label", "Add to this message");
         }
 
-        // Where to generate sits beside the AI configuration pill (that pill is added by ai_config.js, a moment later).
+        // Where to generate sits beside the AI configuration pill inside the Direction A composer capsule.
+        mountComposerCapsule();
+        polishEmptyState();
+        const msgBox = $("assistant-messages");
+        if (msgBox && !msgBox._ahEmptyObs && "MutationObserver" in window) {
+            msgBox._ahEmptyObs = new MutationObserver(() => polishEmptyState());
+            msgBox._ahEmptyObs.observe(msgBox, { childList: true });
+        }
         placeWhereToGenerate();
         // The old menu button is hidden by CSS; its nodes stay in the page because app.js still uses their ids.
 
