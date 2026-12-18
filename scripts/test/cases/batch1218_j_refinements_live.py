@@ -185,8 +185,8 @@ async def check_session_order_and_clean_cards(harness: dict) -> dict:
         if not det["open"] or det["models"] < 1:
             return {"ok": False, "evidence": f"Outputs card Details did not expand cleanly with model lines: {det}"}
 
-        await page.evaluate("() => { const t = document.querySelector('#ah-outputs-timeline [data-ah-open-output]'); if (t) t.click(); }")
-        await asyncio.sleep(0.6)
+        await page.evaluate("() => { const t = document.querySelector('#ah-outputs-timeline [data-ah-open-output]:not([data-ah-open-output=\"\"])'); if (t) { t.scrollIntoView({block:'center'}); t.click(); } }")
+        await asyncio.sleep(0.7)
         v_info = await page.evaluate("""() => {
             const v = document.getElementById('ah-viewer');
             const countTxt = (document.getElementById('ah-v-count') || {}).textContent || '';
@@ -223,7 +223,7 @@ async def check_favorites_album_and_gallery_scroll(harness: dict) -> dict:
     await page.evaluate("() => window.AH && window.AH.openPage('gallery')")
     await asyncio.sleep(0.9)
     gal = await page.evaluate("""() => {
-        const btns = Array.from(document.querySelectorAll('#view-gallery button')).map(b => b.textContent.trim());
+        const btns = Array.from(document.querySelectorAll('#view-gallery button')).filter(b => b.offsetParent !== null).map(b => b.textContent.trim());
         const showMore = btns.filter(t => /show more/i.test(t));
         const sentinel = document.querySelector('#view-gallery .ah-gal-sentinel');
         const tiles = document.querySelectorAll('#view-gallery .ah-tile').length;
@@ -246,7 +246,7 @@ async def check_chat_panel_redesign(harness: dict) -> dict:
     info = await page.evaluate("""() => {
         const bar = document.getElementById('ah-composer-bar');
         const cfg = document.getElementById('ai-cfg-bar');
-        const emptyH3 = document.querySelector('#assistant-messages .assistant-empty h3');
+        const emptyH3 = document.querySelector('#assistant-messages .assistant-empty h3, #assistant-messages .empty-state h3');
         const hint = document.getElementById('ah-composer-hint');
         return {
             inCapsule: !!(bar && cfg && bar.contains(cfg)),

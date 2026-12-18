@@ -3021,7 +3021,7 @@
     }
 
     function polishEmptyState() {
-        const box = document.querySelector("#assistant-messages .assistant-empty");
+        const box = document.querySelector("#assistant-messages .assistant-empty, #assistant-messages .empty-state");
         if (!box || box.dataset.ahPolished === "1") return;
         box.dataset.ahPolished = "1";
         const h3 = box.querySelector("h3");
