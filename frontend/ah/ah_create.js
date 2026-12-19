@@ -92,6 +92,19 @@
         runAlias: {},         // a retried plan's NEW run id -> the ORIGINAL run id (so both attempts show as ONE plan entry)
         jobPod: {},           // job id -> pod card key the job ran on
         lastLaunchSid: "",    // the session that was active when the last pod launch started
+        parked: {
+            parked_pods: [],
+            count: 0,
+            hourly_storage_usd: 0,
+            keep_warm_remaining_s: 0,
+            keep_warm_at: 0,
+            settings: {
+                park_enabled: true,
+                keep_warm_enabled: true,
+                keep_warm_minutes: 5,
+                parked_idle_terminate_minutes: 60,
+            },
+        },
     };
 
     // ---- LIVE GENERATION FEED (2026-12-18): the same status / progress / download events
@@ -228,8 +241,8 @@
             E[0],
             railShown ? E[1] : E[0] + slimW,
             E[2] + shift,
-            E[3] + shift,
-            E[4] + shift,
+            E[3],
+            E[4],
             E[5],
         ];
 
@@ -1306,6 +1319,9 @@
             } else if (type === "generation_error") {
                 if (G.job) { G.job.done = true; G.job.ok = false; }
                 scheduleSave("a generation failed");
+            } else if (type === "parked_pods_updated") {
+                applyParkedState(d);
+                render = false;
             }
             if (render) scheduleLiveRender();
         } catch (e) {
@@ -3166,31 +3182,209 @@
         }
     }
 
-    // The ONE round "..." button in the header opens the same menu a right-click on the session row opens.
-    function mountSessionMenuButton() {
+    // ------------------------------------------------------------------ Parked pods & Keep-Warm
+    function currentKeepWarmSecs() {
+        const base = Number(S.parked.keep_warm_remaining_s || 0);
+        if (base <= 0) return 0;
+        const elapsed = (Date.now() - (S.parked.keep_warm_at || Date.now())) / 1000;
+        return Math.max(0, Math.ceil(base - elapsed));
+    }
+
+    function fmtWarmRemaining(sec) {
+        const s = Math.max(0, Math.round(sec));
+        const m = Math.floor(s / 60);
+        const r = s % 60;
+        return m > 0 ? `Warm: ${m}m ${r}s` : `Warm: ${r}s`;
+    }
+
+    function fmtParkedRate(usd) {
+        const cents = Number(usd || 0) * 100;
+        if (cents > 0 && cents < 1) return "<1\u00a2/hr";
+        if (cents <= 0) return "0\u00a2/hr";
+        return `~${cents.toFixed(1)}\u00a2/hr`;
+    }
+
+    function applyParkedState(data) {
+        if (!data || typeof data !== "object") return;
+        const p = S.parked;
+        if (Array.isArray(data.parked_pods)) p.parked_pods = data.parked_pods;
+        if (data.count != null) p.count = Math.max(0, Number(data.count) || 0);
+        if (data.hourly_storage_usd != null) p.hourly_storage_usd = Math.max(0, Number(data.hourly_storage_usd) || 0);
+        if (data.keep_warm_remaining_s != null) {
+            p.keep_warm_remaining_s = Math.max(0, Number(data.keep_warm_remaining_s) || 0);
+            p.keep_warm_at = Date.now();
+        }
+        if (data.settings && typeof data.settings === "object") {
+            p.settings = Object.assign({}, p.settings, data.settings);
+        }
+        renderParkedPill();
+        syncParkedSettingsUi();
+    }
+
+    async function refreshParkedPods() {
+        try {
+            const res = await apiJson("/api/pods/parked");
+            applyParkedState(res);
+        } catch (e) { /* keep last state if endpoint unavailable */ }
+    }
+
+    async function terminateAllParkedPods() {
+        const btn = $("ah-parked-term-btn");
+        if (btn) btn.disabled = true;
+        try {
+            const res = await apiJson("/api/pods/parked/terminate-all", { method: "POST" });
+            const n = Array.isArray(res.terminated) ? res.terminated.length : (S.parked.count || 0);
+            clog(`Terminated ${n} parked pod(s).`);
+            AH.toast(n > 0 ? `Terminated ${n} parked pod${n === 1 ? "" : "s"}` : "No parked pods left to terminate");
+            await refreshParkedPods();
+        } catch (err) {
+            AH.toast("Could not terminate parked pods: " + (err && err.message || err), "error");
+            clog("Terminate all parked pods failed: " + (err && err.message || err), "warn");
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    }
+
+    async function saveParkedSettings(patch) {
+        try {
+            const res = await apiJson("/api/pods/parked/settings", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(patch),
+            });
+            applyParkedState(res);
+            clog("Saved faster-pod settings: " + JSON.stringify(patch));
+            AH.toast("Saved faster-pod settings");
+        } catch (err) {
+            syncParkedSettingsUi();
+            AH.toast("Could not save faster-pod settings: " + (err && err.message || err), "error");
+            clog("Saving faster-pod settings failed: " + (err && err.message || err), "warn");
+        }
+    }
+
+    function mountParkedPill() {
         const hdr = document.querySelector("#assistant-panel .assistant-header");
-        if (!hdr || $("ah-session-menu-btn")) return;
-        const b = document.createElement("button");
-        b.type = "button";
-        b.id = "ah-session-menu-btn";
-        b.className = "ah-session-menu-btn";
-        b.setAttribute("aria-label", "Session menu");
-        b.setAttribute("aria-haspopup", "menu");
-        b.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>';
-        b.addEventListener("click", () => {
-            const rect = b.getBoundingClientRect();
-            const rows = Array.from(document.querySelectorAll("#ah-ses-list .ah-ses-row"));
-            const row = rows.find((r) => r.dataset.sesId === String(S.activeId));
-            if (row) {
-                row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: Math.round(rect.right - 190), clientY: Math.round(rect.bottom + 6) }));
-                clog("Session menu opened from the header button.");
-            } else {
-                const t = $("ah-session-title");
-                if (t) t.click();
-                clog("The session is not in the list yet; the header button started a rename instead.", "warn");
-            }
+        if (!hdr || $("ah-parked-pill")) return;
+        const pill = document.createElement("div");
+        pill.id = "ah-parked-pill";
+        pill.hidden = true;
+        pill.style.display = "none";
+        pill.innerHTML =
+            `<span class="ah-parked-dot" aria-hidden="true"></span>` +
+            `<span class="ah-parked-text" id="ah-parked-text"></span>` +
+            `<button type="button" class="ah-parked-term-btn" id="ah-parked-term-btn" hidden>Terminate all parked</button>`;
+        const hdrBtns = hdr.querySelector(".assistant-header-buttons");
+        if (hdrBtns) hdr.insertBefore(pill, hdrBtns);
+        else hdr.appendChild(pill);
+        $("ah-parked-term-btn")?.addEventListener("click", (e) => {
+            e.stopPropagation();
+            terminateAllParkedPods();
         });
-        hdr.appendChild(b);
+    }
+
+    function renderParkedPill() {
+        const pill = $("ah-parked-pill");
+        if (!pill) return;
+        const warmSecs = currentKeepWarmSecs();
+        const count = Number(S.parked.count || 0);
+        const show = count > 0 || warmSecs > 0;
+        const parts = [];
+        if (warmSecs > 0) parts.push(fmtWarmRemaining(warmSecs));
+        if (count > 0) parts.push(`${count} parked (${fmtParkedRate(S.parked.hourly_storage_usd)})`);
+        const text = parts.join(" · ");
+        const sig = `${show ? 1 : 0}|${warmSecs > 0 ? 1 : 0}|${count}|${text}`;
+        if (pill._lastSig === sig) return;
+        pill._lastSig = sig;
+        pill.hidden = !show;
+        pill.style.display = show ? "inline-flex" : "none";
+        pill.classList.toggle("warm", warmSecs > 0);
+        const txtEl = $("ah-parked-text");
+        if (txtEl) txtEl.textContent = text;
+        const termBtn = $("ah-parked-term-btn");
+        if (termBtn) {
+            termBtn.hidden = !(count > 0);
+            termBtn.style.display = count > 0 ? "" : "none";
+        }
+    }
+
+    function syncParkedSettingsUi() {
+        const sec = $("ah-parked-settings");
+        if (!sec) return;
+        const st = S.parked.settings || {};
+        const parkBtn = $("ah-park-enabled");
+        const warmBtn = $("ah-keep-warm-enabled");
+        const warmMins = $("ah-keep-warm-mins");
+        const idleMins = $("ah-parked-idle-mins");
+        if (parkBtn) parkBtn.setAttribute("aria-pressed", st.park_enabled ? "true" : "false");
+        if (warmBtn) warmBtn.setAttribute("aria-pressed", st.keep_warm_enabled ? "true" : "false");
+        if (warmMins) {
+            const v = st.keep_warm_minutes != null ? Number(st.keep_warm_minutes) : 5;
+            if (document.activeElement !== warmMins) warmMins.value = String(v);
+            const wrap = warmMins.closest(".ah-parked-num-wrap");
+            if (wrap) wrap.classList.toggle("dim", !st.keep_warm_enabled);
+        }
+        if (idleMins) {
+            const v = st.parked_idle_terminate_minutes != null ? Number(st.parked_idle_terminate_minutes) : 60;
+            if (document.activeElement !== idleMins) idleMins.value = String(v);
+        }
+    }
+
+    function ensureParkedSettings() {
+        const card = document.querySelector("#ah-view-settings .ah-settings-card");
+        if (!card) return;
+        if (!$("ah-parked-settings")) {
+            const sec = document.createElement("section");
+            sec.id = "ah-parked-settings";
+            sec.setAttribute("aria-label", "Faster Pods (Park & Keep-Warm)");
+            sec.innerHTML =
+                `<div class="ah-parked-settings-head">` +
+                `<div class="ah-settings-row-title">Faster Pods (Park &amp; Keep-Warm)</div>` +
+                `<div class="ah-settings-row-sub">Keep a pod warm briefly or park it between runs so the next batch starts faster.</div>` +
+                `</div>` +
+                `<div class="ah-parked-rows">` +
+                `<div class="ah-parked-row">` +
+                `<span class="ah-parked-row-lbl">Park pods instead of terminating</span>` +
+                `<button type="button" class="ah-switch" id="ah-park-enabled" aria-pressed="true" aria-label="Park pods instead of terminating"><span></span></button>` +
+                `</div>` +
+                `<div class="ah-parked-row">` +
+                `<span class="ah-parked-row-lbl">Keep pod warm before parking</span>` +
+                `<span class="ah-parked-row-ctl">` +
+                `<label class="ah-parked-num-wrap" for="ah-keep-warm-mins"><input type="number" class="ah-parked-num" id="ah-keep-warm-mins" min="0" max="120" step="1" value="5" aria-label="Keep pod warm minutes">min</label>` +
+                `<button type="button" class="ah-switch" id="ah-keep-warm-enabled" aria-pressed="true" aria-label="Keep pod warm before parking"><span></span></button>` +
+                `</span>` +
+                `</div>` +
+                `<div class="ah-parked-row">` +
+                `<label class="ah-parked-row-lbl" for="ah-parked-idle-mins">Auto-terminate parked pods after idle</label>` +
+                `<label class="ah-parked-num-wrap" for="ah-parked-idle-mins"><input type="number" class="ah-parked-num" id="ah-parked-idle-mins" min="5" max="1440" step="5" value="60" aria-label="Auto-terminate parked pods after idle minutes">min</label>` +
+                `</div>` +
+                `</div>` +
+                `<p class="ah-parked-note">All parked pods are always terminated when you close the app.</p>`;
+            const adv = $("ah-settings-advanced");
+            if (adv && adv.parentElement === card) card.insertBefore(sec, adv);
+            else card.appendChild(sec);
+
+            $("ah-park-enabled")?.addEventListener("click", () => {
+                const next = !(S.parked.settings && S.parked.settings.park_enabled);
+                saveParkedSettings({ park_enabled: next });
+            });
+            $("ah-keep-warm-enabled")?.addEventListener("click", () => {
+                const next = !(S.parked.settings && S.parked.settings.keep_warm_enabled);
+                saveParkedSettings({ keep_warm_enabled: next });
+            });
+            $("ah-keep-warm-mins")?.addEventListener("change", (e) => {
+                const raw = parseInt(e.target.value, 10);
+                const val = Number.isFinite(raw) ? Math.max(0, Math.min(120, raw)) : 5;
+                e.target.value = String(val);
+                saveParkedSettings({ keep_warm_minutes: val });
+            });
+            $("ah-parked-idle-mins")?.addEventListener("change", (e) => {
+                const raw = parseInt(e.target.value, 10);
+                const val = Number.isFinite(raw) ? Math.max(5, Math.min(1440, raw)) : 60;
+                e.target.value = String(val);
+                saveParkedSettings({ parked_idle_terminate_minutes: val });
+            });
+        }
+        syncParkedSettingsUi();
     }
 
     // ------------------------------------------------------------------ Direction A: the conversation skin
@@ -4235,7 +4429,7 @@
 
         // Where to generate sits beside the AI configuration pill inside the Direction A composer capsule.
         mountComposerCapsule();
-        mountSessionMenuButton();
+        mountParkedPill();
         polishEmptyState();
         initChatSkin();
         const msgBox = $("assistant-messages");
@@ -4849,7 +5043,11 @@
         window.addEventListener("resize", scheduleLayout);
         window.addEventListener("ah-look", () => {
             scheduleLayout();
-            if (AH.isOn()) refreshOutputsData();
+            if (AH.isOn()) {
+                refreshOutputsData();
+                refreshParkedPods();
+                ensureParkedSettings();
+            }
         });
 
         // Command bar integration
@@ -4880,11 +5078,24 @@
         wireEvents();
         loadSessions().then(restoreActiveSession);
         refreshOutputsData();
+        refreshParkedPods();
+        ensureParkedSettings();
+        const viewsEl = $("views");
+        if (viewsEl && "MutationObserver" in window && !viewsEl._ahParkedObs) {
+            viewsEl._ahParkedObs = true;
+            new MutationObserver(() => {
+                if (AH.isOn() && document.querySelector("#ah-view-settings .ah-settings-card") && !$("ah-parked-settings")) {
+                    ensureParkedSettings();
+                }
+            }).observe(viewsEl, { childList: true });
+        }
         applyLayout();
         // One light timer: fast while something is happening, slow when idle, silent when the Create page is not on screen.
         let lastPoll = Date.now();
         setInterval(() => {
-            if (!AH.isOn() || !createVisible()) return;
+            if (!AH.isOn()) return;
+            if (currentKeepWarmSecs() > 0 || S.parked.count > 0) renderParkedPill();
+            if (!createVisible()) return;
             const st = S.podStatus || window.__lastPodStatus || {};
             const busy = (String(st.status || "offline").toLowerCase() !== "offline") || (S.queueJobs || []).some((j) => JOB_LIVE.includes(String(j.status || "").toLowerCase()));
             const stN = String(st.status || "offline").toLowerCase();

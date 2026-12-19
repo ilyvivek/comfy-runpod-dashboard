@@ -285,7 +285,7 @@ class PodState:
     """Everything the dashboard needs to know about the current pod session."""
     pod_id: Optional[str] = None
     template_id: Optional[str] = None  # ephemeral template carrying this launch's bootstrap
-    status: str = "offline"          # offline | creating | starting | running | terminating | error
+    status: str = "offline"          # offline | idle | creating | starting | running | terminating | error
     gpu_label: str = ""
     cost_per_hr: float = 0.0
     created_at: float = 0.0          # unix seconds when we requested creation
@@ -344,6 +344,9 @@ class PodState:
     boot_via_live: bool = False
     status_base_url: str = ""
     auth_headers: dict = field(default_factory=dict)
+    # PARKED-POD POOL (2026-12-19): True when this RunPod pod was created with
+    # mounts.persistent + PARK_PERSIST=1 so stopping it preserves /workspace.
+    parkable: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         now = time.time()
@@ -569,6 +572,44 @@ def _torch_variant_for_gpu(gpu_id: str) -> str:
     return "cu13" if "blackwell" in str(gpu_id or "").lower() else "cu128"
 
 
+def _load_parked_pod_settings() -> dict[str, Any]:
+    """Load persisted parked-pod + keep-warm settings from data_file('parked_pod_settings.json')."""
+    defaults: dict[str, Any] = {
+        "park_enabled": True,
+        "keep_warm_enabled": True,
+        "keep_warm_minutes": 5,
+        "parked_idle_terminate_minutes": 60,
+    }
+    try:
+        from backend.data_paths import data_file
+        path = data_file("parked_pod_settings.json")
+        if path.exists():
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                kw_min = int(raw.get("keep_warm_minutes", defaults["keep_warm_minutes"]))
+                idle_min = int(raw.get("parked_idle_terminate_minutes", defaults["parked_idle_terminate_minutes"]))
+                return {
+                    "park_enabled": bool(raw.get("park_enabled", defaults["park_enabled"])),
+                    "keep_warm_enabled": bool(raw.get("keep_warm_enabled", defaults["keep_warm_enabled"])),
+                    "keep_warm_minutes": max(1, min(120, kw_min)),
+                    "parked_idle_terminate_minutes": max(5, min(1440, idle_min)),
+                }
+    except Exception as exc:
+        logger.warning("[PodManager] Could not load parked_pod_settings.json (%s) — using defaults.", exc)
+    return defaults
+
+
+def _save_parked_pod_settings(settings: dict[str, Any]) -> None:
+    """Save parked-pod + keep-warm settings to data_file('parked_pod_settings.json')."""
+    try:
+        from backend.data_paths import data_file
+        path = data_file("parked_pod_settings.json")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(settings, indent=2), encoding="utf-8")
+    except Exception as exc:
+        logger.warning("[PodManager] Could not save parked_pod_settings.json: %s", exc)
+
+
 class RunPodManager:
     """Singleton that owns the single ephemeral pod session."""
 
@@ -658,6 +699,21 @@ class RunPodManager:
         # provider, so a Terminate during the start can never leave it billing.
         self._provider_deploy_task: Optional[asyncio.Task] = None
         self._provider_deploy_key: str = ""
+        # PARKED-POD POOL + KEEP-WARM (2026-12-19):
+        # Stop idle pods instead of terminating so /workspace persists across
+        # sessions, with optional Keep-Warm window before parking and automatic
+        # idle / shutdown termination.
+        _ps = _load_parked_pod_settings()
+        self.park_enabled: bool = bool(_ps["park_enabled"])
+        self.keep_warm_enabled: bool = bool(_ps["keep_warm_enabled"])
+        self.keep_warm_minutes: int = int(_ps["keep_warm_minutes"])
+        self.parked_idle_terminate_minutes: int = int(_ps["parked_idle_terminate_minutes"])
+        self._parked_pods: list[dict[str, Any]] = []
+        self._keep_warm_task: Optional[asyncio.Task] = None
+        self._keep_warm_deadline: float = 0.0
+        self._last_park_activity_ts: float = 0.0
+        self._current_pod_models: list[str] = []
+        self._manual_terminate_ts: float = 0.0
 
     def status_base(self) -> str:
         """Base URL of the pod status helper for the CURRENT session: the
@@ -989,6 +1045,7 @@ class RunPodManager:
         # this line is a volume nothing will clean up.
         self._shutting_down = True
         # 1) The session pod (if any) — full state cleanup.
+        self.cancel_keep_warm("terminate_all_pods")
         if self.state.pod_id:
             try:
                 await self.terminate_pod(reason=reason)
@@ -996,6 +1053,18 @@ class RunPodManager:
             except Exception as exc:
                 logger.error("[PodManager] terminate_all_pods: session pod %s failed: %s", self.state.pod_id, exc)
                 failed.append(self.state.pod_id)
+        # 1a) Any parked pods in the pool — parallel termination.
+        if self._parked_pods:
+            try:
+                _park_res = await self.terminate_all_parked_pods(reason=reason)
+                for _pid in (_park_res.get("terminated") or []):
+                    if _pid not in terminated:
+                        terminated.append(_pid)
+                for _pid in (_park_res.get("failed") or []):
+                    if _pid not in failed:
+                        failed.append(_pid)
+            except Exception as exc:
+                logger.error("[PodManager] terminate_all_pods: parked pod cleanup failed: %s", exc)
         # 1b) WHERE-TO-GENERATE (2026-12-15): $0-IDLE for the other providers. Runs
         # BEFORE the RunPod listing so a RunPod API problem (or no RunPod key) can
         # never skip it; each provider has its own try + timeout inside.
@@ -1018,8 +1087,12 @@ class RunPodManager:
             pid = str(p.get("id") or "")
             if not pid or pid == str(self.state.pod_id or ""):
                 continue
-            # Skip pods that are already gone.
-            if str(p.get("desired_status", "")).upper() in ("EXITED", "TERMINATED"):
+            # Skip pods that are already gone (unless it is a leftover comfy-parked-* pod).
+            _st_up = str(p.get("desired_status", "")).upper()
+            _pname = str(p.get("name") or "")
+            if _st_up == "TERMINATED":
+                continue
+            if _st_up == "EXITED" and not _pname.startswith("comfy-parked-"):
                 continue
             try:
                 ok = await self._delete_one_pod(pid)
@@ -1055,12 +1128,12 @@ class RunPodManager:
         custom_nodes: list[str],
         baked_manifest: Optional[dict[str, Any]] = None,
         fast_boot: bool = False,
+        park_persist: bool = False,
     ) -> str:
-        # FAST-BOOT (2026-11-29, user decision): with a network volume, EVERYTHING
-        # lives on the volume — the FILL pod downloads/builds straight into
-        # /workspace/ComfyUI (no copy step, and an interrupted fill keeps every
-        # completed file), and skip-setup pods reuse that path directly.
-        _cdir = "/workspace/ComfyUI" if fast_boot else COMFYUI_DIR
+        # FAST-BOOT / PARK-PERSIST: when either is active, everything lives on
+        # /workspace/ComfyUI so setup + models persist across pod stop/start or
+        # network volume reuse.
+        _cdir = "/workspace/ComfyUI" if (fast_boot or park_persist) else COMFYUI_DIR
         """Build the bash startup script that runs INSIDE the pod.
 
         models: list of {"type": "checkpoints"|"vae"|"loras"|"upscale_models"|..., "url": "...", "filename": "..."}
@@ -1205,6 +1278,9 @@ class RunPodManager:
             # downloaded anything and sat at "Waiting for ComfyUI". Define them
             # here, ONCE, before ANY use.
             'FAST_BOOT="${FAST_BOOT:-0}"',
+            'PARK_PERSIST="${PARK_PERSIST:-0}"',
+            'PERSIST_MODE="0"',
+            'if [ "$FAST_BOOT" = "1" ] || [ "$PARK_PERSIST" = "1" ]; then PERSIST_MODE="1"; fi',
             "FAST_BOOT_MARKER=/workspace/.comfy-ready",
             # PER-GPU-FAMILY PYTHON STACK (2026-11-29): Blackwell GPUs (compute
             # capability 12.0 / sm_120) need CUDA-13 torch wheels, or ComfyUI
@@ -1224,16 +1300,16 @@ class RunPodManager:
             'TORCH_VARIANT="${TORCH_VARIANT:-cu128}"',
             'PIP_BIN="pip"',
             'PY_BIN="python"',
-            # ONLY Blackwell builds a venv (user decision 2026-11-29): the base
-            # image ALREADY ships torch 2.8.0+cu128 in its system Python, which is
-            # exactly what Ampere/Ada/Hopper need — so they keep the original
-            # zero-extra-time path. CUDA-13 torch is NOT in the image, so only
-            # Blackwell pays the one-time venv build (per volume).
+            # ONLY Blackwell builds a venv on Fast Boot; for PARK_PERSIST=1
+            # (stop/resume), cu128 also creates a --system-site-packages venv on
+            # /workspace so ComfyUI/node pip packages survive container stop/start
+            # without re-downloading torch.
             'USE_VENV="0"',
-            'if [ "${FAST_BOOT:-0}" = "1" ]; then',
+            'VENV_SYS_PKGS="0"',
+            'if [ "$PERSIST_MODE" = "1" ]; then',
             '  case "$TORCH_VARIANT" in',
             '    cu13) TORCH_INDEX="https://download.pytorch.org/whl/cu130"; TORCH_PKGS="torch==2.9.0 torchvision==0.24.0"; USE_VENV="1" ;;',
-            '    *)    TORCH_VARIANT=cu128; TORCH_INDEX="https://download.pytorch.org/whl/cu128"; TORCH_PKGS="torch==2.8.0 torchvision==0.23.0" ;;',
+            '    *)    TORCH_VARIANT=cu128; TORCH_INDEX="https://download.pytorch.org/whl/cu128"; TORCH_PKGS="torch==2.8.0 torchvision==0.23.0"; if [ "$PARK_PERSIST" = "1" ]; then USE_VENV="1"; VENV_SYS_PKGS="1"; fi ;;',
             '  esac',
             '  VENV_DIR="/workspace/venvs/${TORCH_VARIANT}"',
             '  VENV_MARKER="/workspace/ComfyUI/venv-${TORCH_VARIANT}.installed"',
@@ -1306,7 +1382,7 @@ class RunPodManager:
             'SRC_PREFETCH_PID=""',
             f'COMFY_MIRROR_URL="{_mirror_url}"',
             "start_comfy_prefetch() {",
-            f'  if [ -f {_cdir}/main.py ] || {{ [ "$FAST_BOOT" = "1" ] && [ -f "$FAST_BOOT_MARKER" ]; }}; then return 0; fi',
+            f'  if [ -f {_cdir}/main.py ] || {{ [ "$PERSIST_MODE" = "1" ] && [ -f "$FAST_BOOT_MARKER" ]; }}; then return 0; fi',
             "  rm -rf /tmp/comfy_src.lock /tmp/comfy_src.winner /tmp/src_gh.tgz /tmp/src_hf.tgz /tmp/comfy_prefetch.tgz",
             '  if [ -n "$COMFY_MIRROR_URL" ] && [ -n "${HF_TOKEN:-}" ]; then _SRC_LIST="GitHub + the HuggingFace copy"; else _SRC_LIST="GitHub only (no HuggingFace copy)"; fi',
             '  echo "[bootstrap] ComfyUI source PREFETCH started at $(( $(date +%s) - BOOT_T0 )) s from: $_SRC_LIST"',
@@ -1354,8 +1430,11 @@ class RunPodManager:
             # curl is used for the ComfyUI source tarball (fix 2026-09-22).
             # FAST-BOOT: a READY volume needs NO tools (no downloads, no clones),
             # so the apt phase is skipped entirely on skip-setup pods.
-            'if [ "$FAST_BOOT" = "1" ] && [ -f "$FAST_BOOT_MARKER" ]; then',
-            '  echo "[bootstrap] FAST BOOT: volume ready — skipping apt (no download tools needed)"',
+            'if [ "$PERSIST_MODE" = "1" ] && [ -f "$FAST_BOOT_MARKER" ]; then',
+            '  echo "[bootstrap] PERSIST MODE: /workspace ready — skipping blocking apt"',
+            '  if [ "$PARK_PERSIST" = "1" ] && ! command -v aria2c >/dev/null 2>&1; then',
+            '    (apt-get update -qq && apt-get install -y -qq aria2 git curl ca-certificates >/dev/null 2>&1 && update-ca-certificates >/dev/null 2>&1 || true) &',
+            '  fi',
             'elif command -v aria2c >/dev/null 2>&1 && command -v git >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then',
             '  echo "[bootstrap] Download tools already installed — skipping apt"',
             "else",
@@ -1372,12 +1451,12 @@ class RunPodManager:
             # the filled volume and goes STRAIGHT to ComfyUI; the block CONFIRMS
             # the volume is present, readable, and usable — in the pod log and the
             # dashboard's boot stages.
-            'if [ "$FAST_BOOT" = "1" ]; then',
-            '  echo "[bootstrap] FAST BOOT ACCESS: /workspace mount —"; df -h /workspace 2>/dev/null | tail -n1 || true',
-            '  echo "[bootstrap] FAST BOOT ACCESS: marker=$([ -f "$FAST_BOOT_MARKER" ] && echo YES || echo NO) main.py=$([ -f /workspace/ComfyUI/main.py ] && echo YES || echo NO) checkpoints=$(ls /workspace/ComfyUI/models/checkpoints 2>/dev/null | wc -l) loras=$(ls /workspace/ComfyUI/models/loras 2>/dev/null | wc -l)"',
+            'if [ "$PERSIST_MODE" = "1" ]; then',
+            '  echo "[bootstrap] PERSIST ACCESS: /workspace mount —"; df -h /workspace 2>/dev/null | tail -n1 || true',
+            '  echo "[bootstrap] PERSIST ACCESS: marker=$([ -f "$FAST_BOOT_MARKER" ] && echo YES || echo NO) main.py=$([ -f /workspace/ComfyUI/main.py ] && echo YES || echo NO) checkpoints=$(ls /workspace/ComfyUI/models/checkpoints 2>/dev/null | wc -l) loras=$(ls /workspace/ComfyUI/models/loras 2>/dev/null | wc -l)"',
             '  if [ -f "$FAST_BOOT_MARKER" ]; then',
             '    python3 /tmp/pod_status.py stage "Boot cache ready — skipping setup and downloads" 2>/dev/null || true',
-            '    echo "[bootstrap] FAST BOOT: boot cache ready — skipping downloads, pip, and node installs; launching ComfyUI directly."',
+            '    echo "[bootstrap] PERSIST MODE: /workspace cache ready — skipping downloads, pip, and node installs; launching ComfyUI directly."',
             "  fi",
             "fi",
             "# __MODEL_DOWNLOADS_PLACEHOLDER__",
@@ -1505,15 +1584,23 @@ class RunPodManager:
             # BACKGROUND so it overlaps the model downloads. cu128 (Ampere/Ada/
             # Hopper) keeps the ORIGINAL system-pip path: the base image already
             # ships torch 2.8.0+cu128, so no download and no extra minutes.
-            f"PIP_PID=\"\"; if [ \"${{FAST_BOOT:-0}}\" = \"1\" ] && [ \"$USE_VENV\" = \"1\" ]; then "
+            f"PIP_PID=\"\"; if [ \"$PERSIST_MODE\" = \"1\" ] && [ \"$USE_VENV\" = \"1\" ]; then "
             f"  if [ ! -f \"$VENV_MARKER\" ]; then "
-            f"    echo \"[bootstrap] TORCH: building the $TORCH_VARIANT Python environment on the volume (once per family; the base image has no CUDA-13 torch)...\"; "
-            f"    python3 -m venv \"$VENV_DIR\" 2>/dev/null || echo \"[bootstrap] WARNING: venv creation FAILED - the system python will be used\"; "
-            f"    if [ -x \"$VENV_PIP\" ]; then PIP_BIN=\"$VENV_PIP\"; "
-            f"      ( timeout 900 \"$VENV_PIP\" install $TORCH_PKGS --index-url \"$TORCH_INDEX\" "
-            f"      && timeout 600 \"$VENV_PIP\" install -q -r {_cdir}/requirements.txt "
-            f"      && touch \"$VENV_MARKER\" ) & "
-            f"      PIP_PID=$!; fi; "
+            f"    echo \"[bootstrap] TORCH: building the $TORCH_VARIANT Python environment on /workspace...\"; "
+            f"    if [ \"$VENV_SYS_PKGS\" = \"1\" ]; then "
+            f"      python3 -m venv --system-site-packages \"$VENV_DIR\" 2>/dev/null || echo \"[bootstrap] WARNING: venv creation FAILED - the system python will be used\"; "
+            f"      if [ -x \"$VENV_PIP\" ]; then PIP_BIN=\"$VENV_PIP\"; "
+            f"        ( timeout 600 \"$VENV_PIP\" install -q -r {_cdir}/requirements.txt "
+            f"        && touch \"$VENV_MARKER\" ) & "
+            f"        PIP_PID=$!; fi; "
+            f"    else "
+            f"      python3 -m venv \"$VENV_DIR\" 2>/dev/null || echo \"[bootstrap] WARNING: venv creation FAILED - the system python will be used\"; "
+            f"      if [ -x \"$VENV_PIP\" ]; then PIP_BIN=\"$VENV_PIP\"; "
+            f"        ( timeout 900 \"$VENV_PIP\" install $TORCH_PKGS --index-url \"$TORCH_INDEX\" "
+            f"        && timeout 600 \"$VENV_PIP\" install -q -r {_cdir}/requirements.txt "
+            f"        && touch \"$VENV_MARKER\" ) & "
+            f"        PIP_PID=$!; fi; "
+            f"    fi; "
             f"  else PIP_BIN=\"$VENV_PIP\"; fi; "
             f"elif [ ! -f {_cdir}/requirements.txt.installed ]; then "
             f"  ( timeout 600 pip install -q -r {_cdir}/requirements.txt "
@@ -1655,9 +1742,9 @@ class RunPodManager:
         # volume already has the base set. Any per-run extras are downloaded LIVE
         # after ComfyUI is ready by the queue (only the missing ones, into the
         # volume). The FILL pod runs the normal download block.
-        if fast_boot:
+        if fast_boot or park_persist:
             dl_lines = [
-                'if [ "${FAST_BOOT:-0}" != "1" ] || [ ! -f "$FAST_BOOT_MARKER" ]; then',
+                'if [ "$PERSIST_MODE" != "1" ] || [ ! -f "$FAST_BOOT_MARKER" ]; then',
                 *dl_lines,
                 "fi",
             ]
@@ -1736,7 +1823,7 @@ class RunPodManager:
             'NODE_FAIL=0',
             'for _np in "${NODE_PIDS[@]:-}"; do wait "$_np" 2>/dev/null || NODE_FAIL=$((NODE_FAIL+1)); done',
             'if [ "$NODE_FAIL" != "0" ]; then echo "[bootstrap] WARNING: $NODE_FAIL custom-node install(s) failed (see above)."; fi',
-            'if [ "${FAST_BOOT:-0}" = "1" ] && [ "$NODE_FAIL" = "0" ]; then touch /workspace/ComfyUI/custom_nodes.installed 2>/dev/null || true; fi',
+            'if [ "$PERSIST_MODE" = "1" ] && [ "$NODE_FAIL" = "0" ]; then touch /workspace/ComfyUI/custom_nodes.installed 2>/dev/null || true; fi',
             'echo "[bootstrap] TIMING: custom nodes installed at $(( $(date +%s) - BOOT_T0 )) s"',
             # NODES-DONE STAGE (user decision 2026-12-01): the dedicated node
             # light goes green HERE — the truth in every path (full boot, the
@@ -1849,7 +1936,7 @@ class RunPodManager:
             node_bg_lines.insert(0, 'python3 /tmp/pod_status.py stage "Installing custom nodes" 2>/dev/null || true')
         # SPLICE THE NODE BLOCK right after the pip background start (the ComfyUI
         # source exists by then) so the clones + installs overlap the downloads.
-        if fast_boot:
+        if fast_boot or park_persist:
             # FAST-BOOT NODE GATE (2026-11-29): skip the clone+pip block only when
             # the node marker exists (all node installs succeeded once). A failed
             # node install leaves the marker absent, so a later pod retries.
@@ -1905,7 +1992,7 @@ class RunPodManager:
             # persists ComfyUI + every downloaded model onto the network volume
             # ONCE, then writes the ready marker. Every later pod sees the
             # marker, symlinks /ComfyUI to the volume, and skips setup+downloads.
-            'if [ "${FAST_BOOT:-0}" = "1" ] && [ ! -f "$FAST_BOOT_MARKER" ]; then',
+            'if [ "$PERSIST_MODE" = "1" ] && [ ! -f "$FAST_BOOT_MARKER" ]; then',
             # MARKER = CODE + MODELS PRESENT (fix 2026-11-29): the marker used to
             # depend on a multi-minute pip run that could fail FATALLY, so the
             # volume was never marked and EVERY next pod re-downloaded 21 GB.
@@ -1913,12 +2000,12 @@ class RunPodManager:
             # custom_nodes.installed): a later pod re-runs ONLY the missing piece.
             '  if [ -f /workspace/ComfyUI/main.py ] && [ -d /workspace/ComfyUI/models/checkpoints ]; then',
             '    touch "$FAST_BOOT_MARKER"',
-            '    echo "[bootstrap] FAST BOOT FILL complete — models + code are on the volume (deps: $([ -f "$VENV_MARKER" ] || [ -f /workspace/ComfyUI/requirements.txt.installed ] && echo installed || echo MISSING), nodes: $([ -f /workspace/ComfyUI/custom_nodes.installed ] && echo installed || echo MISSING))."',
+            '    echo "[bootstrap] PERSIST FILL complete — models + code are on /workspace (deps: $([ -f "$VENV_MARKER" ] || [ -f /workspace/ComfyUI/requirements.txt.installed ] && echo installed || echo MISSING), nodes: $([ -f /workspace/ComfyUI/custom_nodes.installed ] && echo installed || echo MISSING))."',
             '  else',
-            '    echo "[bootstrap] WARNING: FAST BOOT FILL incomplete — models/code missing on the volume; the next pod redoes setup."',
+            '    echo "[bootstrap] WARNING: PERSIST FILL incomplete — models/code missing on /workspace; the next pod redoes setup."',
             "  fi",
             "fi",
-            'if [ "${FAST_BOOT:-0}" = "1" ] && [ "$USE_VENV" = "1" ] && [ -f "$VENV_MARKER" ] && [ -x "$VENV_PY" ]; then PY_BIN="$VENV_PY"; echo "[bootstrap] TORCH: launching ComfyUI with the $TORCH_VARIANT environment ($VENV_DIR)"; fi',
+            'if [ "$PERSIST_MODE" = "1" ] && [ "$USE_VENV" = "1" ] && [ -f "$VENV_MARKER" ] && [ -x "$VENV_PY" ]; then PY_BIN="$VENV_PY"; echo "[bootstrap] TORCH: launching ComfyUI with the $TORCH_VARIANT environment ($VENV_DIR)"; fi',
             f"cd {_cdir} && mkdir -p /tmp/comfy-output && \"$PY_BIN\" main.py --listen 0.0.0.0 --port {COMFYUI_PORT} --disable-smart-memory --preview-method auto --output-directory /tmp/comfy-output 2>&1 | tee /tmp/comfyui.log",
         ]
 
@@ -2080,12 +2167,39 @@ class RunPodManager:
         emitted here (template created); stages 2-4 come from
         wait_until_comfy_ready.
         """
+        # KEEP-WARM REUSE: if a pod is already running in the Keep-Warm window,
+        # cancel the timer and reuse it immediately (zero wait).
+        if (
+            self._keep_warm_deadline > 0
+            and self.state.pod_id
+            and self.state.status == "running"
+            and not self._is_training_pod
+            and not bootstrap_override
+        ):
+            self.cancel_keep_warm("new launch reusing keep-warm pod")
+            self.touch_activity()
+            self.state.queued_models = _merge_model_sets(models, self.state.queued_models)
+            _cur_lower = {fn.lower() for fn in self._current_pod_models}
+            _missing = [
+                dict(m) for m in (models or [])
+                if (m.get("filename") or "").strip().lower() not in _cur_lower
+            ]
+            if _missing:
+                try:
+                    await self.download_models_live(_missing)
+                except Exception as _dl_exc:
+                    logger.warning("[PodManager] Keep-warm reuse live download failed (non-fatal): %s", _dl_exc)
+            logger.info("[PodManager] Reusing Keep-Warm pod %s immediately — zero launch wait.", self.state.pod_id)
+            return self.state
+
+        self.cancel_keep_warm("new pod launch")
+
         # Guard against CONCURRENT create_pod calls. The state.pod_id check
         # alone is not enough: two calls can both pass it before either sets
         # state to "creating" (the first await is the bootstrap generation),
         # which created TWO pods and doubled the cost (seen live 2026-08-25).
         # Set the in-flight flag and the state BEFORE any await.
-        if self._creating or (self.state.pod_id and self.state.status not in ("offline", "error", "terminating")):
+        if self._creating or (self.state.pod_id and self.state.status not in ("offline", "idle", "error", "terminating")):
             logger.warning("[PodManager] Refusing to create pod: a pod is already active or being created (pod=%s, status=%s, creating=%s).",
                            self.state.pod_id, self.state.status, self._creating)
             raise RuntimeError("A pod is already running or launching. Terminate it first — never launch two pods at once (double cost).")
@@ -2233,6 +2347,35 @@ class RunPodManager:
                 logger.warning("[PodManager] FAST BOOT: could not create the network volume (%s) — deploying EPHEMERAL without a volume (normal boot speed).", exc)
                 self._fast_boot_volume = None
                 self._fast_boot_dc = ""
+        _park_persist = (
+            self.park_enabled
+            and not self._fast_boot_volume
+            and not self._is_training_pod
+            and not bootstrap_override
+            and _provider_key == "runpod_pod"
+        )
+        # PARKED-POD RESUME: when park_enabled is True, no fast-boot volume is
+        # active, and parked pods exist in the pool, rank and try resuming one
+        # before creating a fresh pod.
+        if _park_persist and self._parked_pods:
+            try:
+                _resumed_state = await self._try_resume_parked_pod(
+                    models=models,
+                    per_job_sets=per_job_sets,
+                    per_job_resolutions=per_job_resolutions,
+                    per_job_frames=per_job_frames,
+                    min_vram_gb=min_vram_gb,
+                    on_boot=on_boot,
+                    on_live_download=on_live_download,
+                )
+                if _resumed_state is not None:
+                    return _resumed_state
+            except RuntimeError:
+                self._creating = False
+                raise
+            except Exception as _res_exc:
+                logger.warning("[PodManager] Parked-pod resume flow failed (%s) — launching a fresh pod.", _res_exc)
+
         try:
             if bootstrap_override:
                 # LORA TRAINING (Stage 3, 2026-10-02): a training pod runs a
@@ -2256,6 +2399,7 @@ class RunPodManager:
                     baked_manifest=baked_manifest,
                     # Fast Boot volumes are RunPod-pod only; never for other providers.
                     fast_boot=bool(self._fast_boot_volume) and _provider_key == "runpod_pod",
+                    park_persist=_park_persist,
                 )
         except Exception:
             self._creating = False
@@ -2382,6 +2526,9 @@ class RunPodManager:
         # the ready marker — robust against crashes and restarts).
         if self._fast_boot_volume:
             env_map["FAST_BOOT"] = "1"
+        elif _park_persist:
+            env_map["PARK_PERSIST"] = "1"
+            env_map["COMFYUI_DIR"] = "/workspace/ComfyUI"
 
         # Build ONE globally price-sorted option ladder across BOTH clouds
         # (user request, 2026-08): every (GPU, cloud) pair is ranked by its
@@ -2944,11 +3091,11 @@ class RunPodManager:
             async def _race_attempt(gpu: dict[str, Any], cloud_type: str) -> Optional[tuple[dict[str, Any], str, str, float, str]]:
                 try:
                     _body = {
-                        "name": f"comfy-race-{int(time.time() * 1000)}-{gpu['id'][:8]}",
+                        "name": (f"comfy-parked-{int(time.time())}-{gpu['id'][:8]}" if _park_persist else f"comfy-race-{int(time.time() * 1000)}-{gpu['id'][:8]}"),
                         "templateId": template_id,
                         "gpu": {"id": gpu["id"], "count": 1},
                         "cloud": "SECURE" if self._fast_boot_volume else cloud_type,
-                        "disk": disk_gb,
+                        "disk": (20 if _park_persist else disk_gb),
                         "ports": [f"{COMFYUI_PORT}/http", f"{STATUS_PORT}/http"],
                         # PER-GPU-FAMILY STACK (2026-11-29): each candidate
                         # carries the torch variant for ITS OWN GPU, so a
@@ -2963,6 +3110,8 @@ class RunPodManager:
                     if self._fast_boot_volume:
                         _body["dataCenterIds"] = [self._fast_boot_dc]
                         _body["mounts"] = {"network": [{"volumeId": self._fast_boot_volume.get("id"), "path": "/workspace"}]}
+                    elif _park_persist:
+                        _body["mounts"] = {"persistent": {"size": max(10, int(disk_gb)), "path": "/workspace"}}
                     async with httpx.AsyncClient(timeout=RACE_REQUEST_TIMEOUT_S) as client:
                         resp = await client.post(f"{REST_URL}/pods", json=_sanitize_payload(_body), headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
                     if resp.status_code >= 400:
@@ -3197,11 +3346,11 @@ class RunPodManager:
             # simply "omit mounts" (no persistent storage). gpu.id takes the
             # catalog id strings (same as the GraphQL gpuTypes catalog).
             body = {
-                "name": f"comfy-ephemeral-{int(time.time())}",
+                "name": (f"comfy-parked-{int(time.time())}" if _park_persist else f"comfy-ephemeral-{int(time.time())}"),
                 "templateId": template_id,
                 "gpu": {"id": gpu["id"], "count": 1},
                 "cloud": "SECURE" if self._fast_boot_volume else cloud_type,
-                "disk": disk_gb,
+                "disk": (20 if _park_persist else disk_gb),
                 "ports": [f"{COMFYUI_PORT}/http", f"{STATUS_PORT}/http"],
                 "env": {**env_map, "TORCH_VARIANT": _torch_variant_for_gpu(str(gpu.get("id") or ""))},
                 "startJupyter": False,
@@ -3212,6 +3361,8 @@ class RunPodManager:
             if self._fast_boot_volume:
                 body["dataCenterIds"] = [self._fast_boot_dc]
                 body["mounts"] = {"network": [{"volumeId": self._fast_boot_volume.get("id"), "path": "/workspace"}]}
+            elif _park_persist:
+                body["mounts"] = {"persistent": {"size": max(10, int(disk_gb)), "path": "/workspace"}}
             logger.info("[PodManager] Deploy attempt %d/%d: cloud=%s, gpu=%s ($%.2f/hr for this cloud), disk=%d GB, %d model(s), %d custom node(s), volume=0 GB (ephemeral), %d env var(s).",
                         attempt_idx, total_attempts, cloud_type, gpu["label"], _pair_price(gpu, cloud_type), disk_gb, len(models), len(custom_nodes), len(env_map))
             logger.info("[PodManager] Calling RunPod API (machine-to-machine): deploying pod via REST at %s/pods — this is an app-to-API call, not a web page.", REST_URL)
@@ -3236,6 +3387,8 @@ class RunPodManager:
                 template_id=template_id,
                 queued_models=attempt_merged,
                 boot_models=list(models),
+                disk_alloc_gb=float(disk_gb),
+                parkable=_park_persist,
             )
             try:
                 # session 67: same defensive _sanitize as the templates-API above (httpx json= has no default hook).
@@ -3260,6 +3413,12 @@ class RunPodManager:
                 # results) attribute to the right reliability row.
                 self.state.gpu_id = gpu.get("id", "")
                 self.state.cloud_type = cloud_type
+                self.state.parkable = _park_persist
+                self._current_pod_models = []
+                self.record_pod_models([
+                    str(m.get("filename") or (m.get("url") or "").rsplit("/", 1)[-1]).strip()
+                    for m in models
+                ])
                 try:
                     from backend.gpu_stats import record_launch
                     record_launch(gpu.get("id", ""), cloud_type, gpu.get("label", ""))
@@ -3366,11 +3525,18 @@ class RunPodManager:
                 template_id=template_id,
                 queued_models=_winner_merged,
                 boot_models=list(models),
+                disk_alloc_gb=float(disk_gb),
+                parkable=_park_persist,
             )
             self.state.pod_id = _wpid
             self.state.proxy_base_url = _wproxy
             self.state.gpu_id = _wgpu.get("id", "")
             self.state.cloud_type = _wcloud
+            self._current_pod_models = []
+            self.record_pod_models([
+                str(m.get("filename") or (m.get("url") or "").rsplit("/", 1)[-1]).strip()
+                for m in models
+            ])
             try:
                 from backend.gpu_stats import record_launch
                 record_launch(_wgpu.get("id", ""), _wcloud, _wgpu.get("label", ""))
@@ -4367,6 +4533,9 @@ class RunPodManager:
         # a pod-termination threshold — it only schedules the session volume's
         # deletion after this many minutes with no pod + no queue + no generation.
         self._last_pod_end_ts = time.time()
+        self.cancel_keep_warm(f"pod terminated ({reason})")
+        if reason in ("dashboard request", "user request", "agent plan", "app close", "server shutdown", "terminate-all endpoint"):
+            self._manual_terminate_ts = time.time()
         if self.state.status == "terminating":
             logger.info("[PodManager] Termination already in progress.")
             return self.state
@@ -4447,15 +4616,622 @@ class RunPodManager:
                 logger.warning("[PodManager] Could not delete ephemeral template %s: %s (harmless — templates are free).", template_id, exc)
 
         # Cancel background tasks and reset state to a clean offline session.
-        for task in (self._poll_task, self._watchdog_task):
+        for task in (self._poll_task, self._watchdog_task, getattr(self, "_live_dl_task", None)):
             if task and not task.done():
                 task.cancel()
         self._poll_task = None
         self._watchdog_task = None
+        self._live_dl_task = None
         self._all_pod_ids.clear()
+        self._current_pod_models = []
         self._creating = False
         self.state = PodState(status="offline")
         return self.state
+
+    # ------------------------------------------------------------------ Parked-pod pool & Keep-Warm
+
+    def record_pod_models(self, filenames: list[str]) -> None:
+        """Track model filenames known to exist on the active pod."""
+        existing = {fn.lower() for fn in self._current_pod_models}
+        for raw in filenames or []:
+            fn = str(raw or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
+            if fn and fn.lower() not in existing:
+                existing.add(fn.lower())
+                self._current_pod_models.append(fn)
+
+    def remove_pod_models(self, filenames: list[str]) -> None:
+        """Remove model filenames deleted from the active pod."""
+        drop = {str(raw or "").replace("\\", "/").rsplit("/", 1)[-1].strip().lower() for raw in (filenames or []) if raw}
+        if drop:
+            self._current_pod_models = [fn for fn in self._current_pod_models if fn.lower() not in drop]
+
+    @staticmethod
+    def _infer_vram_gb(gpu_id: str, gpu_label: str) -> float:
+        m = re.search(r"(\d+(?:\.\d+)?)\s*GB", gpu_label or "", re.IGNORECASE)
+        if m:
+            try:
+                return float(m.group(1))
+            except ValueError:
+                pass
+        for item in FALLBACK_GPU_CATALOG:
+            if item.get("id") == gpu_id:
+                return float(item.get("vram_gb") or 0)
+        return 0.0
+
+    async def _broadcast_event(self, event: dict[str, Any]) -> None:
+        try:
+            from backend.main import broadcast
+            await broadcast(event)
+        except Exception as exc:
+            logger.debug("[PodManager] Could not broadcast %s: %s", event.get("type"), exc)
+
+    async def _broadcast_parked_updated(self) -> None:
+        await self._broadcast_event({"type": "parked_pods_updated", "data": self.get_parked_status()})
+
+    def get_parked_status(self) -> dict[str, Any]:
+        now = time.time()
+        kw_rem = 0
+        if (
+            self._keep_warm_deadline > now
+            and self.state.status == "running"
+            and self._keep_warm_task is not None
+            and not self._keep_warm_task.done()
+        ):
+            kw_rem = max(0, int(round(self._keep_warm_deadline - now)))
+        parked = [
+            {
+                "pod_id": p["pod_id"],
+                "gpu_id": p.get("gpu_id", ""),
+                "gpu_label": p.get("gpu_label", ""),
+                "vram_gb": p.get("vram_gb", 0),
+                "disk_gb": p.get("disk_gb", 0),
+                "models": list(p.get("models") or []),
+                "parked_at": p.get("parked_at", 0.0),
+                "cloud_type": p.get("cloud_type", ""),
+                "hourly_storage_usd": p.get("hourly_storage_usd", 0.0),
+            }
+            for p in self._parked_pods
+        ]
+        total_storage = round(sum(float(p.get("hourly_storage_usd") or 0.0) for p in parked), 4)
+        return {
+            "parked_pods": parked,
+            "count": len(parked),
+            "hourly_storage_usd": total_storage,
+            "keep_warm_remaining_s": kw_rem,
+            "settings": {
+                "park_enabled": bool(self.park_enabled),
+                "keep_warm_enabled": bool(self.keep_warm_enabled),
+                "keep_warm_minutes": int(self.keep_warm_minutes),
+                "parked_idle_terminate_minutes": int(self.parked_idle_terminate_minutes),
+            },
+        }
+
+    def update_parked_settings(
+        self,
+        *,
+        park_enabled: Optional[bool] = None,
+        keep_warm_enabled: Optional[bool] = None,
+        keep_warm_minutes: Optional[int] = None,
+        parked_idle_terminate_minutes: Optional[int] = None,
+    ) -> dict[str, Any]:
+        if park_enabled is not None:
+            self.park_enabled = bool(park_enabled)
+        if keep_warm_enabled is not None:
+            self.keep_warm_enabled = bool(keep_warm_enabled)
+        if keep_warm_minutes is not None:
+            self.keep_warm_minutes = max(1, min(120, int(keep_warm_minutes)))
+        if parked_idle_terminate_minutes is not None:
+            self.parked_idle_terminate_minutes = max(5, min(1440, int(parked_idle_terminate_minutes)))
+        settings = {
+            "park_enabled": bool(self.park_enabled),
+            "keep_warm_enabled": bool(self.keep_warm_enabled),
+            "keep_warm_minutes": int(self.keep_warm_minutes),
+            "parked_idle_terminate_minutes": int(self.parked_idle_terminate_minutes),
+        }
+        _save_parked_pod_settings(settings)
+        logger.info(
+            "[PodManager] Parked-pod settings updated: park=%s, keep_warm=%s (%d min), parked_idle_terminate=%d min.",
+            self.park_enabled, self.keep_warm_enabled, self.keep_warm_minutes, self.parked_idle_terminate_minutes,
+        )
+        return self.get_parked_status()
+
+    def cancel_keep_warm(self, reason: str = "") -> bool:
+        had_timer = False
+        task = self._keep_warm_task
+        if task is not None and not task.done():
+            task.cancel()
+            had_timer = True
+        if self._keep_warm_deadline > 0:
+            had_timer = True
+        self._keep_warm_task = None
+        self._keep_warm_deadline = 0.0
+        if had_timer:
+            logger.info("[PodManager] Keep-Warm timer cancelled (%s).", reason or "activity")
+            try:
+                loop = asyncio.get_running_loop()
+                loop.create_task(self._broadcast_parked_updated())
+            except RuntimeError:
+                pass
+        return had_timer
+
+    async def park_or_keep_warm(self, reason: str = "work complete") -> PodState:
+        """Keep the pod warm for the configured window or park/terminate it."""
+        if (
+            not self.park_enabled
+            or self._fast_boot_volume
+            or self._is_training_pod
+            or self.state.provider != "runpod_pod"
+            or not self.state.parkable
+            or not self.state.pod_id
+        ):
+            return await self.terminate_pod(reason=reason)
+
+        if self.keep_warm_enabled and self.keep_warm_minutes > 0:
+            if self._keep_warm_task is not None and not self._keep_warm_task.done():
+                self._keep_warm_task.cancel()
+            wait_s = float(self.keep_warm_minutes) * 60.0
+            self._keep_warm_deadline = time.time() + wait_s
+            pod_id = self.state.pod_id
+            logger.info(
+                "[PodManager] Pod %s entering Keep-Warm window for %d min (%s) — staying ready before parking.",
+                pod_id, self.keep_warm_minutes, reason,
+            )
+
+            async def _kw_wait() -> None:
+                try:
+                    await asyncio.sleep(wait_s)
+                    self._keep_warm_deadline = 0.0
+                    try:
+                        from backend.generation_queue import generation_queue
+                        if generation_queue.has_pending():
+                            logger.info("[PodManager] Keep-Warm window ended for pod %s, but queue has pending jobs — staying up.", pod_id)
+                            await self._broadcast_parked_updated()
+                            return
+                    except Exception:
+                        pass
+                    if self.state.pod_id == pod_id and self.state.status == "running":
+                        await self.stop_pod_to_pool(reason="keep-warm window ended")
+                except asyncio.CancelledError:
+                    return
+                except Exception as exc:
+                    logger.warning("[PodManager] Keep-Warm task error for pod %s: %s", pod_id, exc)
+
+            self._keep_warm_task = asyncio.create_task(_kw_wait())
+            await self._broadcast_parked_updated()
+            return self.state
+
+        return await self.stop_pod_to_pool(reason=reason)
+
+    async def stop_pod_to_pool(self, reason: str = "parked") -> PodState:
+        """Stop the active RunPod pod (preserving /workspace) and record it in _parked_pods."""
+        self.cancel_keep_warm(f"parking ({reason})")
+        pid = self.state.pod_id
+        if not pid or self.state.status in ("offline", "idle", "terminating"):
+            return self.state
+        if (
+            not self.state.parkable
+            or self._is_training_pod
+            or self.state.provider != "runpod_pod"
+            or self._fast_boot_volume
+        ):
+            return await self.terminate_pod(reason=reason)
+
+        gpu_id = self.state.gpu_id
+        gpu_label = self.state.gpu_label
+        cloud_type = self.state.cloud_type
+        cost_per_hr = float(self.state.cost_per_hr or 0.0)
+        disk_gb = int(self.state.disk_alloc_gb or 20)
+        vram_gb = self._infer_vram_gb(gpu_id, gpu_label)
+        template_id = self.state.template_id
+        self.record_pod_models([
+            str(m.get("filename") or (m.get("url") or "").rsplit("/", 1)[-1]).strip()
+            for m in (self.state.boot_models or [])
+        ])
+        models_list = list(self._current_pod_models)
+
+        logger.info("[PodManager] Parking pod %s (%s, %d GB disk, %d model(s)) — reason: %s.", pid, gpu_label or gpu_id, disk_gb, len(models_list), reason)
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                resp = await client.post(
+                    f"{REST_URL}/pods/{pid}/action",
+                    json={"action": "stop"},
+                    headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"},
+                )
+            if resp.status_code == 404:
+                logger.warning("[PodManager] Pod %s was already gone (404) when trying to park — clearing state.", pid)
+                for task in (self._poll_task, self._watchdog_task, getattr(self, "_live_dl_task", None)):
+                    if task and not task.done():
+                        task.cancel()
+                self._poll_task = None
+                self._watchdog_task = None
+                self._live_dl_task = None
+                self._all_pod_ids.discard(pid)
+                _SESSION_POD_IDS.discard(pid)
+                self._current_pod_models = []
+                self.state = PodState(status="idle", pod_id=None)
+                await self._broadcast_parked_updated()
+                await self._broadcast_event({"type": "pod_status", "data": self.state.to_dict()})
+                return self.state
+            if resp.status_code >= 400:
+                raise RuntimeError(f"HTTP {resp.status_code}: {_redact(resp.text[:300])}")
+        except Exception as exc:
+            logger.error("[PodManager] Failed to stop pod %s for parking (%s) — terminating it to guarantee $0 idle cost.", pid, exc)
+            return await self.terminate_pod(reason=f"park failed ({reason})")
+
+        for task in (self._poll_task, self._watchdog_task, getattr(self, "_live_dl_task", None)):
+            if task and not task.done():
+                task.cancel()
+        self._poll_task = None
+        self._watchdog_task = None
+        self._live_dl_task = None
+
+        try:
+            from backend.pod_logs_archive import flush_now as _archive_flush, stop as _archive_stop
+            await asyncio.wait_for(_archive_flush(), timeout=3.0)
+            await asyncio.wait_for(_archive_stop(), timeout=3.0)
+        except Exception:
+            pass
+
+        self._all_pod_ids.discard(pid)
+        self._parked_pods = [p for p in self._parked_pods if p.get("pod_id") != pid]
+        hourly_storage = round(max(0, disk_gb) * 0.20 / 730.0, 4)
+        self._parked_pods.append({
+            "pod_id": pid,
+            "gpu_id": gpu_id,
+            "gpu_label": gpu_label,
+            "vram_gb": vram_gb,
+            "disk_gb": disk_gb,
+            "models": models_list,
+            "parked_at": time.time(),
+            "cloud_type": cloud_type,
+            "cost_per_hr": cost_per_hr,
+            "hourly_storage_usd": hourly_storage,
+            "template_id": template_id,
+        })
+        self._last_park_activity_ts = time.time()
+        self._last_pod_end_ts = time.time()
+        self._current_pod_models = []
+        self._creating = False
+        self.state = PodState(status="idle", pod_id=None)
+        try:
+            from backend.generation_queue import generation_queue
+            generation_queue._pod_confirmed_visible.pop(pid, None)
+        except Exception:
+            pass
+        logger.info(
+            "[PodManager] Pod %s parked in pool (%d parked total, storage ~$%.4f/hr).",
+            pid, len(self._parked_pods), sum(float(p.get("hourly_storage_usd") or 0.0) for p in self._parked_pods),
+        )
+        await self._broadcast_parked_updated()
+        await self._broadcast_event({"type": "pod_status", "data": self.state.to_dict()})
+        return self.state
+
+    async def _try_resume_parked_pod(
+        self,
+        *,
+        models: list[dict[str, str]],
+        per_job_sets: list[list[dict[str, Any]]] | None = None,
+        per_job_resolutions: list[tuple[int, int] | None] | None = None,
+        per_job_frames: list[int | None] | None = None,
+        min_vram_gb: float = 0.0,
+        on_boot: Optional[Any] = None,
+        on_live_download: Optional[Any] = None,
+    ) -> Optional[PodState]:
+        """Try resuming a parked pod matching VRAM + model overlap; return ready PodState or None."""
+        if not self._parked_pods:
+            return None
+        eff_min_vram = float(min_vram_gb or 0.0)
+        if models or per_job_sets:
+            try:
+                await self._resolve_floor_sizes([models] + [s for s in (per_job_sets or []) if s])
+            except Exception:
+                pass
+            try:
+                if models and per_job_sets:
+                    _res_list = per_job_resolutions or []
+                    _fr_list = per_job_frames or []
+                    _live_sets = [s for s in per_job_sets if s]
+                    floors = [
+                        _vram_floor_for_set(
+                            s,
+                            resolution=(_res_list[i] if i < len(_res_list) else None),
+                            frames=(_fr_list[i] if i < len(_fr_list) else None),
+                        )
+                        for i, s in enumerate(_live_sets)
+                    ]
+                    floors = [f for f in floors if f[0] > 0]
+                    if floors:
+                        eff_min_vram = max(eff_min_vram, max(floors, key=lambda f: f[0])[0])
+                elif models:
+                    eff_min_vram = max(eff_min_vram, _vram_floor_for_set(models)[0] or 0.0)
+            except Exception:
+                pass
+
+        req_names = {
+            (str(m.get("filename") or "").strip() or str(m.get("url") or "").rsplit("/", 1)[-1]).lower()
+            for m in (models or [])
+            if (m.get("filename") or m.get("url"))
+        }
+
+        candidates = list(self._parked_pods)
+        if eff_min_vram > 0:
+            fitting = [
+                p for p in candidates
+                if float(p.get("vram_gb") or 0) <= 0 or float(p.get("vram_gb") or 0) >= eff_min_vram
+            ]
+            candidates = fitting
+        if not candidates:
+            logger.info("[PodManager] No parked pod meets the %.0f GB VRAM requirement — launching a fresh pod.", eff_min_vram)
+            return None
+
+        def _rank_parked(entry: dict[str, Any]) -> tuple[int, int, float]:
+            vram = float(entry.get("vram_gb") or 0)
+            vram_ok = 1 if (eff_min_vram <= 0 or vram >= eff_min_vram) else 0
+            e_models = {str(fn).strip().lower() for fn in (entry.get("models") or [])}
+            hits = len(req_names & e_models)
+            return (vram_ok, hits, float(entry.get("parked_at") or 0.0))
+
+        candidates.sort(key=_rank_parked, reverse=True)
+        logger.info("[PodManager] Trying %d parked pod(s) before launching fresh (min VRAM %.0f GB).", len(candidates), eff_min_vram)
+
+        try:
+            from backend.main import _relay_boot_progress as _on_progress
+        except Exception:
+            _on_progress = None
+
+        for entry in candidates:
+            pid = str(entry.get("pod_id") or "")
+            if not pid:
+                continue
+            if on_boot:
+                try:
+                    await on_boot(1, f"Resuming parked pod {entry.get('gpu_label') or pid}…", "active")
+                except Exception:
+                    pass
+            try:
+                async with httpx.AsyncClient(timeout=20.0) as client:
+                    resp = await client.post(
+                        f"{REST_URL}/pods/{pid}/action",
+                        json={"action": "start"},
+                        headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"},
+                    )
+            except Exception as exc:
+                logger.warning("[PodManager] Parked pod %s GPU busy — leaving parked and trying next (%s).", pid, exc)
+                continue
+
+            if resp.status_code == 404:
+                logger.info("[PodManager] Parked pod %s no longer exists (404) — removing from parked pool.", pid)
+                self._parked_pods = [p for p in self._parked_pods if p.get("pod_id") != pid]
+                _SESSION_POD_IDS.discard(pid)
+                await self._broadcast_parked_updated()
+                continue
+            if resp.status_code >= 400:
+                logger.warning("[PodManager] Parked pod %s GPU busy — leaving parked and trying next (HTTP %d: %s).", pid, resp.status_code, _redact(resp.text[:200]))
+                continue
+
+            started_pod: Optional[dict[str, Any]] = None
+            gone = False
+            zero_gpu_running = False
+            for _ in range(10):
+                await asyncio.sleep(2.0)
+                try:
+                    async with httpx.AsyncClient(timeout=15.0) as client:
+                        gresp = await client.get(
+                            f"{REST_URL}/pods/{pid}",
+                            headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"},
+                        )
+                    if gresp.status_code == 404:
+                        gone = True
+                        break
+                    if gresp.status_code >= 400:
+                        continue
+                    pod = gresp.json()
+                    desired = str(pod.get("status") or pod.get("desiredStatus") or "").upper()
+                    if desired == "TERMINATED":
+                        gone = True
+                        break
+                    if desired == "RUNNING":
+                        gpu_obj = pod.get("gpu")
+                        gpu_cnt = gpu_obj.get("count") if isinstance(gpu_obj, dict) else pod.get("gpuCount")
+                        has_gpu = (gpu_cnt is None or int(gpu_cnt) > 0) and (gpu_obj is not None or pod.get("gpuCount", 1) != 0)
+                        if has_gpu:
+                            started_pod = pod
+                            break
+                        zero_gpu_running = True
+                        break
+                    if desired in ("ERROR", "FAILED"):
+                        break
+                except Exception:
+                    continue
+
+            if gone:
+                logger.info("[PodManager] Parked pod %s no longer exists — removing from parked pool.", pid)
+                self._parked_pods = [p for p in self._parked_pods if p.get("pod_id") != pid]
+                _SESSION_POD_IDS.discard(pid)
+                await self._broadcast_parked_updated()
+                continue
+
+            if started_pod is None:
+                if zero_gpu_running:
+                    logger.warning("[PodManager] Parked pod %s started with 0 GPUs — stopping it back into parked pool.", pid)
+                logger.warning("[PodManager] Parked pod %s GPU busy — leaving parked and trying next.", pid)
+                try:
+                    async with httpx.AsyncClient(timeout=15.0) as client:
+                        await client.post(
+                            f"{REST_URL}/pods/{pid}/action",
+                            json={"action": "stop"},
+                            headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"},
+                        )
+                except Exception:
+                    pass
+                continue
+
+            self._parked_pods = [p for p in self._parked_pods if p.get("pod_id") != pid]
+            self._all_pod_ids.add(pid)
+            _SESSION_POD_IDS.add(pid)
+            self._node_classes_present.pop(pid, None)
+            existing_models_list = list(entry.get("models") or [])
+            existing_lower = {fn.strip().lower() for fn in existing_models_list}
+            already_on_pod = [
+                dict(m) for m in (models or [])
+                if (str(m.get("filename") or "").strip() or str(m.get("url") or "").rsplit("/", 1)[-1]).lower() in existing_lower
+            ]
+            missing_from_pod = [
+                dict(m) for m in (models or [])
+                if (str(m.get("filename") or "").strip() or str(m.get("url") or "").rsplit("/", 1)[-1]).lower() not in existing_lower
+            ]
+            proxy_url = f"https://{pid}-{COMFYUI_PORT}.proxy.runpod.net"
+            cost_hr = started_pod.get("cost") if isinstance(started_pod.get("cost"), (int, float)) else float(entry.get("cost_per_hr") or 0.0)
+            self.state = PodState(
+                pod_id=pid,
+                template_id=entry.get("template_id"),
+                status="running",
+                gpu_label=str(entry.get("gpu_label") or entry.get("gpu_id") or ""),
+                cost_per_hr=float(cost_hr or 0.0),
+                created_at=time.time(),
+                running_since=time.time(),
+                last_activity=time.time(),
+                proxy_base_url=proxy_url,
+                comfy_ready=False,
+                queued_models=_merge_model_sets(models, self.state.queued_models),
+                boot_models=already_on_pod if already_on_pod else list(models),
+                gpu_id=str(entry.get("gpu_id") or ""),
+                cloud_type=str(entry.get("cloud_type") or ""),
+                disk_alloc_gb=float(entry.get("disk_gb") or 0.0),
+                boot_via_live=bool(missing_from_pod) and not already_on_pod,
+                parkable=True,
+            )
+            self._current_pod_models = list(existing_models_list)
+            self._last_park_activity_ts = time.time()
+            try:
+                from backend.pod_logs_archive import start as _archive_start
+                _archive_start(pid)
+            except Exception as exc:
+                logger.warning("[PodManager] Could not start pod-side log archive for resumed pod %s: %s", pid, exc)
+            if on_boot:
+                try:
+                    await on_boot(1, f"Resumed parked pod {self.state.gpu_label or pid}", "done")
+                    await on_boot(2, "Parked pod is running (billing active)", "done")
+                except Exception:
+                    pass
+            await self._broadcast_parked_updated()
+            self._start_session_tasks(on_live_download)
+            logger.info(
+                "[PodManager] Resumed parked pod %s (%s): %d requested model(s) already on /workspace, %d to live-download.",
+                pid, self.state.gpu_label or pid, len(already_on_pod), len(missing_from_pod),
+            )
+            self._manual_terminate_ts = 0.0
+            ready = await self.wait_until_comfy_ready(timeout=900.0, on_boot=on_boot, on_progress=_on_progress)
+            if not ready:
+                if self._shutting_down or self._manual_terminate_ts > 0:
+                    raise RuntimeError("Pod resume cancelled.")
+                logger.warning("[PodManager] Resumed parked pod %s failed to become ready — trying next option.", pid)
+                self._creating = True
+                continue
+            if missing_from_pod:
+                try:
+                    await self.download_models_live(missing_from_pod)
+                except Exception as exc:
+                    logger.warning("[PodManager] Live download of missing models on resumed pod %s failed (queue will retry): %s", pid, exc)
+            self.state.last_activity = time.time()
+            await self._broadcast_parked_updated()
+            return self.state
+
+        logger.warning("[PodManager] All %d parked pod(s) were unavailable — falling through to launch a fresh pod.", len(candidates))
+        return None
+
+    async def terminate_all_parked_pods(self, reason: str = "user/shutdown") -> dict[str, Any]:
+        """Terminate EVERY parked pod in parallel via DELETE /pods/{pod_id}."""
+        parked = list(self._parked_pods)
+        self._parked_pods = []
+        if not parked:
+            await self._broadcast_parked_updated()
+            return {"ok": True, "terminated": [], "failed": []}
+        pids = [str(p.get("pod_id") or "") for p in parked if p.get("pod_id")]
+        logger.info("[PodManager] Terminating %d parked pod(s) in parallel (%s): %s", len(pids), reason, pids)
+        results = await asyncio.gather(*[self._delete_one_pod(pid) for pid in pids], return_exceptions=True)
+        terminated: list[str] = []
+        failed: list[str] = []
+        for pid, ok in zip(pids, results):
+            if ok is True:
+                terminated.append(pid)
+                _SESSION_POD_IDS.discard(pid)
+            else:
+                failed.append(pid)
+        tids = [str(p.get("template_id") or "") for p in parked if p.get("template_id")]
+        if tids:
+            async def _del_tpl(tid: str) -> None:
+                try:
+                    async with httpx.AsyncClient(timeout=15.0) as client:
+                        await client.delete(f"{REST_URL}/templates/{tid}", headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
+                except Exception:
+                    pass
+            await asyncio.gather(*[_del_tpl(t) for t in tids], return_exceptions=True)
+        await self._broadcast_parked_updated()
+        return {"ok": not failed, "terminated": terminated, "failed": failed}
+
+    async def _parked_idle_watchdog(self, check_interval: float = 60.0) -> None:
+        """Auto-terminate all parked pods after parked_idle_terminate_minutes of inactivity."""
+        while True:
+            await asyncio.sleep(check_interval)
+            try:
+                if not self._parked_pods:
+                    continue
+                if self.state.pod_id or self._all_pod_ids or self.state.status in ("creating", "starting", "running"):
+                    continue
+                try:
+                    from backend.generation_queue import generation_queue
+                    if generation_queue.has_pending():
+                        continue
+                except Exception:
+                    pass
+                if self._last_park_activity_ts <= 0:
+                    continue
+                idle_s = time.time() - self._last_park_activity_ts
+                limit_s = max(5, int(self.parked_idle_terminate_minutes)) * 60.0
+                if idle_s >= limit_s:
+                    logger.warning(
+                        "[PodManager] Parked-pod idle timeout reached (%.0f min >= %d min) — terminating %d parked pod(s).",
+                        idle_s / 60.0, self.parked_idle_terminate_minutes, len(self._parked_pods),
+                    )
+                    await self.terminate_all_parked_pods(reason="parked idle timeout")
+            except Exception as exc:
+                logger.info("[PodManager] Parked-pod idle watchdog error (%s).", exc)
+
+    async def sweep_leftover_parked_pods(self) -> list[str]:
+        """Startup sweep: find and terminate any stopped/exited comfy-parked-* pods on RunPod."""
+        if not RUNPOD_API_KEY:
+            return []
+        try:
+            listing = await self.list_all_pods()
+        except Exception as exc:
+            logger.warning("[PodManager] Startup parked-pod sweep failed to list pods: %s", exc)
+            return []
+        if not listing.get("ok"):
+            return []
+        parked_known = {str(p.get("pod_id") or "") for p in self._parked_pods}
+        targets: list[str] = []
+        for p in listing.get("pods") or []:
+            pid = str(p.get("id") or "")
+            pname = str(p.get("name") or "")
+            desired = str(p.get("desired_status") or "").upper()
+            if (
+                pid
+                and pname.startswith("comfy-parked-")
+                and desired in ("EXITED", "STOPPED", "PAUSED")
+                and pid not in self._all_pod_ids
+                and pid != (self.state.pod_id or "")
+                and pid not in parked_known
+            ):
+                targets.append(pid)
+        if not targets:
+            logger.info("[PodManager] Startup sweep: no leftover parked pods found.")
+            return []
+        logger.warning("[PodManager] Startup sweep: terminating %d leftover parked pod(s) from a previous session: %s", len(targets), targets)
+        results = await asyncio.gather(*[self._delete_one_pod(pid) for pid in targets], return_exceptions=True)
+        terminated = [pid for pid, ok in zip(targets, results) if ok is True]
+        logger.info("[PodManager] Startup sweep: terminated %d of %d leftover parked pod(s).", len(terminated), len(targets))
+        return terminated
 
     async def _probe_models_ready(self) -> tuple[bool, int]:
         """Ask ComfyUI which of the QUEUED model types it can see.
@@ -5754,6 +6530,8 @@ class RunPodManager:
             started.extend(_res[0])
             present.extend(_res[1])
             errors.extend(_res[2])
+        if started or present:
+            self.record_pod_models(started + present)
         return {"ok": not errors, "started": started, "present": present, "errors": errors}
 
     async def _poll_live_downloads(self) -> Optional[dict[str, Any]]:

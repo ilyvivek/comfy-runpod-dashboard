@@ -23,7 +23,7 @@
         { name: "Ivory silk", theme: "light", base: "radial-gradient(120% 100% at 28% 18%, #fffaf6 0%, #f5e3d8 52%, #e3c1b0 100%)", c1: "#ecccbd", c2: "#d8a995", c3: "#c48a76", hl: "#ffffff", accent: "#9E2F4A", accent2: "#C26A4A", bokeh: "255,255,255" },
     ];
     const DOTS = [[78, 22, 90, .35], [86, 40, 46, .5], [64, 14, 30, .45], [92, 18, 60, .25], [70, 48, 22, .55], [58, 30, 70, .18], [96, 58, 36, .4], [82, 66, 120, .12], [50, 10, 18, .5], [74, 8, 50, .3]];
-    const DEFAULT_PART = { bg: { kind: "preset", preset: 0, file: "" }, theme: "auto", accent: "auto", slideshow: { on: false, seconds: 20 } };
+    const DEFAULT_PART = { bg: { kind: "preset", preset: 0, file: "" }, theme: "auto", accent: "auto", slideshow: { on: false, seconds: 20 }, hide_preset: null };
 
     let S = { app: JSON.parse(JSON.stringify(DEFAULT_PART)), pane: JSON.parse(JSON.stringify(DEFAULT_PART)), sync: true, app_icon: "silk", blur: 24, tint_app_icon: true };
     let BGS = [];
@@ -48,6 +48,7 @@
         d.theme = p.theme || d.theme;
         d.accent = p.accent || d.accent;
         d.slideshow = Object.assign(d.slideshow, p.slideshow || {});
+        d.hide_preset = Number.isInteger(p.hide_preset) && PRESETS[p.hide_preset] ? p.hide_preset : null;
         return d;
     }
 
@@ -256,12 +257,19 @@
         return applyTheme(reason);
     }
 
+    function resolveHidePreset() {
+        const a = part();
+        if (Number.isInteger(a.hide_preset) && PRESETS[a.hide_preset]) return a.hide_preset;
+        return a.theme === "day" ? 3 : a.theme === "night" ? 0 : (html.classList.contains("ah-day") ? 3 : 0);
+    }
+
     // "Hide all images" also hides the background: a drawn preset takes over while it is on
-    // (Velvet at night, Ivory silk by day); showing images again restores the exact look.
+    // (saved hide_preset if chosen, otherwise Velvet at night / Ivory silk by day); showing
+    // images again restores the exact look.
     window.addEventListener("ah-hide-images", (e) => {
         const on = !!(e.detail && e.detail.on);
         if (on === hidden) return;
-        if (on) { const a = part(); hidePreset = a.theme === "day" ? 3 : a.theme === "night" ? 0 : (html.classList.contains("ah-day") ? 3 : 0); }
+        if (on) { hidePreset = resolveHidePreset(); }
         hidden = on;
         alog(on ? `Images are hidden: the background is now the drawn preset ${PRESETS[hidePreset].name}.` : "Images are shown again: your own background is back.");
         applyBackground(on ? "images hidden" : "images shown");
@@ -373,8 +381,8 @@
         if (!card) return;
         const a = part();
         const on = AH.isOn();
-        const sw = PRESETS.map((p, i) => `<button type="button" class="ah-sw${a.bg.kind === "preset" && (a.bg.preset || 0) === i ? " on" : ""}" id="ah-ap-preset-${i}" data-preset="${i}" aria-label="Use the ${esc(p.name)} background" data-tip="Use the ${esc(p.name)} background" style="background:${p.base}"><span>${esc(p.name)}</span></button>`).join("");
-        const files = BGS.map((f, i) => `<div class="ah-sw-wrap"><button type="button" class="ah-sw${a.bg.kind === "file" && a.bg.file === f ? " on" : ""}" id="ah-ap-file-${i}" data-file="${esc(f)}" aria-label="Use your picture ${esc(f)}" data-tip="Use this saved picture as the background" style="background-image:url('${fileUrl(f)}')"><span>Mine ${i + 1}</span></button><button type="button" class="ah-sw-del" id="ah-ap-del-${i}" data-del="${esc(f)}" aria-label="Delete the saved picture ${esc(f)}" data-tip="Delete this saved picture">&#10005;</button></div>`).join("");
+        const sw = PRESETS.map((p, i) => `<button type="button" class="ah-sw${(hidden ? hidePreset === i : a.bg.kind === "preset" && (a.bg.preset || 0) === i) ? " on" : ""}" id="ah-ap-preset-${i}" data-preset="${i}" aria-label="Use the ${esc(p.name)} background${hidden ? " while images are hidden" : ""}" data-tip="Use the ${esc(p.name)} background${hidden ? " while images are hidden" : ""}" style="background:${p.base}"><span>${esc(p.name)}</span></button>`).join("");
+        const files = BGS.map((f, i) => `<div class="ah-sw-wrap"><button type="button" class="ah-sw${!hidden && a.bg.kind === "file" && a.bg.file === f ? " on" : ""}" id="ah-ap-file-${i}" data-file="${esc(f)}" aria-label="Use your picture ${esc(f)}" data-tip="Use this saved picture as the background" style="background-image:url('${fileUrl(f)}')"><span>Mine ${i + 1}</span></button><button type="button" class="ah-sw-del" id="ah-ap-del-${i}" data-del="${esc(f)}" aria-label="Delete the saved picture ${esc(f)}" data-tip="Delete this saved picture">&#10005;</button></div>`).join("");
         const seg = (id, cur, items) => `<div class="ah-seg" role="group">${items.map(([v, l]) => `<button type="button" id="ah-ap-${id}-${v}" data-${id}="${v}" class="${cur === v ? "on" : ""}" aria-pressed="${cur === v}" data-tip="${id === "theme" ? "Theme: " + l : l}">${l}</button>`).join("")}</div>`;
         const secs = [10, 20, 30, 60, 120, 300];
         const curSecs = Number(a.slideshow.seconds) || 20;
@@ -382,8 +390,9 @@
         const albumSw = ALBUMS.map((al, i) => {
             const im = (al.images || [])[0];
             const thumb = im ? (im.kind === "gallery" ? `/api/outputs/thumb?date=${encodeURIComponent(im.date)}&name=${encodeURIComponent(im.name)}` : `/api/appearance/albums/${encodeURIComponent(al.id)}/image/0`) : "";
-            return `<div class="ah-sw-wrap"><button type="button" class="ah-sw${a.bg.kind === "album" && a.bg.album === al.id ? " on" : ""}" id="ah-ap-album-${i}" data-album="${esc(al.id)}" aria-label="Use the album ${esc(al.name)}" data-tip="${esc(al.name)} · ${al.count || (al.images || []).length} pictures" style="${thumb ? `background-image:url('${thumb}')` : ""}"><span>${esc(al.name)}</span></button></div>`;
+            return `<div class="ah-sw-wrap"><button type="button" class="ah-sw${!hidden && a.bg.kind === "album" && a.bg.album === al.id ? " on" : ""}" id="ah-ap-album-${i}" data-album="${esc(al.id)}" aria-label="Use the album ${esc(al.name)}" data-tip="${esc(al.name)} · ${al.count || (al.images || []).length} pictures" style="${thumb ? `background-image:url('${thumb}')` : ""}"><span>${esc(al.name)}</span></button></div>`;
         }).join("");
+        const hideNote = hidden ? `<div class="ah-ap-note" id="ah-ap-hide-note">Images are hidden \u2014 clicking a drawn background above picks the look used while hidden without changing your usual background.</div>` : "";
         const curAlbum = a.bg.kind === "album" ? albumOf(a.bg.album) : null;
         const albumSecs = [10, 20, 30, 60, 120, 300, 600, 1800];
         if (curAlbum && !albumSecs.includes(curAlbum.seconds)) albumSecs.push(curAlbum.seconds);
@@ -393,6 +402,7 @@
             `<label class="toggle-row" for="ah-ap-classic" data-tip="Switch back to the old screens, exactly as before"><input type="checkbox" id="ah-ap-classic" ${on ? "" : "checked"}><span class="toggle-label">Classic look (the old screens, exactly as before)</span></label>` +
             `<div class="ah-full">` +
             `<div class="ah-ap-row"><span class="ah-ap-label">Background</span><div class="ah-swatches" id="ah-ap-swatches">${sw}${files}</div></div>` +
+            hideNote +
             `<div class="ah-ap-row"><span class="ah-ap-label"></span><button type="button" class="btn btn-small" id="ah-ap-choose" data-tip="Pick a picture file from this computer as the background">Choose an image file\u2026</button><button type="button" class="btn btn-small" id="ah-ap-gallery" data-tip="Open the gallery to pick a picture">Use a gallery image</button><input type="file" id="ah-ap-file" accept="image/png,image/jpeg,image/webp,image/gif" hidden></div>` +
             `<div class="ah-ap-row"><span class="ah-ap-label">Albums</span><div class="ah-swatches" id="ah-ap-albums">${albumSw}<button type="button" class="ah-sw ah-sw-new" id="ah-ap-album-new" data-tip="Make a background album from gallery pictures or files"><span>+ New album</span></button></div></div>` +
             albumRow +
@@ -415,7 +425,18 @@
         if (t.id === "ah-ap-album-new") { openAlbumBuilder(); return; }
         if (t.dataset.album) { S.app.bg = { kind: "album", preset: S.app.bg.preset || 0, file: "", album: t.dataset.album }; albumIdx = 0; measured = null; save(null, "background album " + t.dataset.album); applyBackground("chosen in Appearance").then(startSlides); return; }
         if (t.id === "ah-ap-album-del") { const al = albumOf(S.app.bg.album); if (!al || al.builtin) return; if (t.dataset.sure !== al.id) { t.dataset.sure = al.id; t.textContent = "Click again to delete"; setTimeout(() => { t.dataset.sure = ""; if (t.isConnected) t.textContent = "Delete album"; }, 4000); return; } fetch("/api/appearance/albums/" + encodeURIComponent(al.id), { method: "DELETE" }).then((r) => r.json()).then(async () => { await loadAlbums(); S.app.bg = { kind: "preset", preset: 0, file: "" }; await save(null, "back to preset Velvet (album deleted)"); await applyBackground("album deleted"); startSlides(); AH.toast("Album deleted"); }).catch((err) => alog("Album delete failed: " + (err && err.message || err), "error")); return; }
-        if (t.dataset.preset != null) { S.app.bg = { kind: "preset", preset: Number(t.dataset.preset), file: S.app.bg.file || "" }; measured = null; save(null, "background preset " + PRESETS[Number(t.dataset.preset)].name); applyBackground("chosen in Appearance").then(startSlides); }
+        if (t.dataset.preset != null) {
+            const idx = Number(t.dataset.preset);
+            if (!PRESETS[idx]) return;
+            if (hidden) {
+                part().hide_preset = idx;
+                hidePreset = idx;
+                save(null, "hidden-mode background preset");
+                applyBackground("hidden-mode preset in Appearance");
+                return;
+            }
+            S.app.bg = { kind: "preset", preset: idx, file: S.app.bg.file || "" }; measured = null; save(null, "background preset " + PRESETS[idx].name); applyBackground("chosen in Appearance").then(startSlides);
+        }
         else if (t.dataset.file) useFile(t.dataset.file, "chosen in Appearance").then(startSlides);
         else if (t.dataset.del) {
             const f = t.dataset.del;
@@ -604,6 +625,7 @@
             const s = j.settings || {};
             BGS = j.backgrounds || [];
             S = { app: mergeDefaults(s.app), pane: mergeDefaults(s.pane), sync: s.sync !== false, app_icon: s.app_icon || "silk", blur: s.blur == null ? 24 : s.blur, tint_app_icon: s.tint_app_icon !== false };
+            if (hidden) hidePreset = resolveHidePreset();
             applyBlur(false);
             await loadAlbums();
             alog(`Loaded the saved look: ${S.app.bg.kind === "file" ? "picture " + S.app.bg.file : S.app.bg.kind === "album" ? "album " + S.app.bg.album : "preset " + PRESETS[S.app.bg.preset % PRESETS.length].name}, panel blur ${blurPx()} px, ${ALBUMS.length} album(s), theme ${S.app.theme}, ${BGS.length} saved picture(s), same background in the Antigravity pane: ${S.sync}.`);

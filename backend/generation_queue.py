@@ -351,11 +351,13 @@ class GenerationQueue:
         )
         self._wake.set()
         self._ensure_worker()
-        # PREFETCH-ON-ADD (user mandate 2026-09-21): if a pod is already up,
-        # start downloading this job's models immediately — don't wait for the
-        # job's turn. Fire-and-forget; the job's own _ensure_models retries.
+        # KEEP-WARM CANCEL (2026-12-19): a new generation request arrived —
+        # cancel any active Keep-Warm timer and refresh pod activity so the
+        # pod stays up for this job.
         try:
             from backend.runpod_manager import runpod_manager
+            runpod_manager.cancel_keep_warm("new generation job enqueued")
+            runpod_manager.touch_activity()
             if runpod_manager.state.status in ("running", "creating", "starting") and runpod_manager.state.proxy_base_url:
                 asyncio.create_task(self._prefetch_models([job]))
         except Exception as exc:
@@ -1543,6 +1545,10 @@ class GenerationQueue:
             # of pure overhead between jobs, 11-25 run).
             if all_needed_lower:
                 self._pod_confirmed_visible.setdefault(_pod_key_now, set()).update(all_needed_lower)
+                runpod_manager.record_pod_models([
+                    ((m.get("filename") or "").strip() or (m.get("url") or "").rsplit("/", 1)[-1])
+                    for m in job.models
+                ])
         finally:
             await client.close()
 
@@ -1787,6 +1793,7 @@ class GenerationQueue:
                         _fn = str(_d.get("filename") or "").replace("\\", "/").rsplit("/", 1)[-1].lower()
                         _conf_rec.discard(_fn)
                         _conf_rec.discard(_fn.removesuffix(".aria2"))
+                runpod_manager.remove_pod_models([str(_d.get("filename") or "") for _d in deleted])
             if errors:
                 logger.warning(
                     "[GenQueue] Pod disk reclaim: %d file(s) could not be deleted: %s",
@@ -1810,8 +1817,8 @@ class GenerationQueue:
                 getattr(runpod_manager.state, "ai_started", False)
                 and runpod_manager.state.status in ("running", "creating", "starting")
             ):
-                logger.info("[GenQueue] Queue drained and the pod was AI-started — auto-terminating pod %s.", runpod_manager.state.pod_id)
-                await runpod_manager.terminate_pod(reason="generation queue drained — pod auto-stopped")
+                logger.info("[GenQueue] Queue drained and the pod was AI-started — parking/keeping warm pod %s.", runpod_manager.state.pod_id)
+                await runpod_manager.park_or_keep_warm(reason="generation queue drained — pod auto-stopped")
         except Exception as exc:
             logger.warning("[GenQueue] Auto-terminate on drain failed: %s", exc)
 

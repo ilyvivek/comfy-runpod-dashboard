@@ -405,7 +405,7 @@ async def _relay_pod_ready(ready: bool) -> None:
     global _pod_ready_announced
     if not ready and (
         runpod_manager.state.terminate_requested
-        or runpod_manager.state.status in ("terminating", "offline")
+        or runpod_manager.state.status in ("terminating", "offline", "idle")
     ):
         logger.info("[Server] Skipping pod_ready(False) broadcast — pod was deliberately terminated (not a ComfyUI timeout).")
         return
@@ -706,6 +706,10 @@ async def on_startup() -> None:
         await runpod_manager.fast_boot_startup_sweep()
     except Exception as exc:
         logger.warning("[Server] Fast-boot startup sweep failed (%s).", exc)
+    try:
+        await runpod_manager.sweep_leftover_parked_pods()
+    except Exception as exc:
+        logger.warning("[Server] Leftover parked-pod startup sweep failed (%s).", exc)
     # WHERE-TO-GENERATE (2026-12-15): $0-idle startup sweep for the NON-RunPod
     # providers too — stop anything this app left on Modal / Vast / RunPod
     # Serverless from a crashed previous session (each in its own try + timeout).
@@ -724,6 +728,11 @@ async def on_startup() -> None:
         logger.info("[Server] Fast-boot volume idle watchdog started (default timeout 60 min).")
     except Exception as exc:
         logger.warning("[Server] Fast-boot volume idle watchdog could not start (%s).", exc)
+    try:
+        asyncio.create_task(runpod_manager._parked_idle_watchdog())
+        logger.info("[Server] Parked-pod idle watchdog started.")
+    except Exception as exc:
+        logger.warning("[Server] Parked-pod idle watchdog could not start (%s).", exc)
 
     # MODEL-KNOWLEDGE CATCH-UP SWEEP (user-approved plan 2026-09-23): any
     # library model that still has no auto-knowledge (its earlier enrichment
@@ -761,6 +770,12 @@ async def on_shutdown() -> None:
         logger.info("[Server] Shutdown terminate-all result: %s", result)
     except Exception as exc:
         logger.error("[Server] Shutdown failsafe terminate FAILED: %s — check the RunPod console manually!", exc)
+    try:
+        parked_res = await asyncio.wait_for(runpod_manager.terminate_all_parked_pods(reason="app shutdown"), timeout=20.0)
+        if parked_res.get("terminated") or parked_res.get("failed"):
+            logger.info("[Server] Shutdown parked-pod terminate-all result: %s", parked_res)
+    except Exception as exc:
+        logger.error("[Server] Shutdown parked-pod terminate-all FAILED: %s", exc)
     try:
         from backend.agent_loop import cancel_all_runs
         await cancel_all_runs()
@@ -1424,7 +1439,10 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
     if _readiness_task and not _readiness_task.done():
         _readiness_task.cancel()
         logger.info("[Server] Cancelled the previous pod-readiness waiter before starting a new one.")
-    _readiness_task = asyncio.create_task(_wait_ready())
+    if state.comfy_ready:
+        await _relay_pod_ready(True)
+    else:
+        _readiness_task = asyncio.create_task(_wait_ready())
     return state.to_dict()
 
 
@@ -1757,8 +1775,11 @@ async def studio_launch_pod(req: StudioLaunchPodRequest) -> dict[str, Any]:
     if _readiness_task and not _readiness_task.done():
         _readiness_task.cancel()
         logger.info("[Server] Cancelled the previous pod-readiness waiter before starting a new one.")
-    _readiness_task = asyncio.create_task(_wait_ready())
-    return {"ok": True, "reused": False, "pod": state.to_dict()}
+    if state.comfy_ready:
+        await _relay_pod_ready(True)
+    else:
+        _readiness_task = asyncio.create_task(_wait_ready())
+    return {"ok": True, "reused": bool(state.comfy_ready), "pod": state.to_dict()}
 
 
 @app.post("/api/pod/early-start")
@@ -4453,6 +4474,46 @@ async def assistant_fast_boot_set(req: FastBootToggleRequest) -> dict[str, Any]:
     return {"ok": True,
             "enabled": bool(generation_queue.fast_boot_enabled),
             "timeout_min": float(generation_queue.fast_boot_timeout_min)}
+
+
+class ParkedPodSettingsRequest(BaseModel):
+    park_enabled: bool | None = None
+    keep_warm_enabled: bool | None = None
+    keep_warm_minutes: int | None = None
+    parked_idle_terminate_minutes: int | None = None
+
+
+@app.get("/api/pods/parked")
+async def pods_parked_get() -> dict[str, Any]:
+    """Return the parked-pod pool, storage cost, keep-warm countdown, and settings."""
+    return runpod_manager.get_parked_status()
+
+
+@app.post("/api/pods/parked/settings")
+async def pods_parked_settings_set(req: ParkedPodSettingsRequest) -> dict[str, Any]:
+    """Update parked-pod + keep-warm settings, persist them, and broadcast."""
+    was_kw_enabled = bool(runpod_manager.keep_warm_enabled)
+    status = runpod_manager.update_parked_settings(
+        park_enabled=req.park_enabled,
+        keep_warm_enabled=req.keep_warm_enabled,
+        keep_warm_minutes=req.keep_warm_minutes,
+        parked_idle_terminate_minutes=req.parked_idle_terminate_minutes,
+    )
+    if (
+        was_kw_enabled
+        and not runpod_manager.keep_warm_enabled
+        and runpod_manager._keep_warm_deadline > 0
+        and runpod_manager.state.status == "running"
+    ):
+        asyncio.create_task(runpod_manager.stop_pod_to_pool(reason="keep-warm turned off"))
+    await broadcast({"type": "parked_pods_updated", "data": status})
+    return status
+
+
+@app.post("/api/pods/parked/terminate-all")
+async def pods_parked_terminate_all() -> dict[str, Any]:
+    """Terminate every parked pod immediately."""
+    return await runpod_manager.terminate_all_parked_pods(reason="manual clear")
 
 
 class AgentModeToggleRequest(BaseModel):

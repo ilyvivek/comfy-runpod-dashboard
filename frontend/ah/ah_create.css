@@ -14,6 +14,8 @@
 #ah-drop-modal,
 #ah-drop-halo,
 #ah-char-popover,
+#ah-parked-pill,
+#ah-parked-settings,
 .ah-create-hdl {
     display: none;
 }
@@ -1841,6 +1843,7 @@ html.ah .ah-where #compute-provider-row { display: inline-flex; align-items: cen
 html.ah .ah-where .assistant-model-label { display: none; }
 html.ah .ah-where #compute-provider-select {
     appearance: none; -webkit-appearance: none;
+    field-sizing: content; width: auto;
     min-height: 32px; padding: 0 28px 0 12px; border-radius: 999px; max-width: 190px;
     border: 1px solid var(--line); background: var(--field); color: var(--text);
     font: 500 12.5px/1.1 Jost, system-ui, sans-serif; cursor: pointer;
@@ -2153,7 +2156,7 @@ html.ah #view-chat > #ah-outputs-panel { clip-path: inset(0 round 28px); isolati
 
 /* ====================================================================
    2026-12-19 Direction A: Agent Chat Panel (approved mockups Main / Approval / Empty)
-   - clean header: serif title + meta line + ONE round "..." button
+   - clean header: serif title + meta line + optional parked-pod pill
    - user = glass pill on the right; agent = no box, a small header row, clean 15px prose
    - thinking = one quiet line; fetches = a tiny step list; plan = the Plan Sheet
    - composer = one capsule: attachments, text box, ONE tool row that never wraps (container queries)
@@ -2175,18 +2178,68 @@ html.ah #assistant-panel .assistant-header-buttons { display: none; }
 html.ah #ah-session-title { font-size: 27px; line-height: 1.1; letter-spacing: .01em; }
 html.ah #ah-session-sub { font-size: 12.5px; color: var(--dim); margin-top: 5px; }
 html.ah #ah-session-sub[hidden] { display: none; }
-html.ah .ah-session-menu-btn {
-    flex: none; width: 40px; height: 40px; padding: 0; border-radius: 999px; cursor: pointer;
-    border: 1px solid var(--line); background: var(--field); color: var(--text);
-    display: grid; place-items: center;
-    transition: background var(--dur-fast, 140ms) var(--ease, ease), border-color var(--dur-fast, 140ms) var(--ease, ease);
+
+/* ---------- Parked & keep-warm status pill in Create header ---------- */
+html.ah #ah-parked-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    padding: 5px 7px 5px 11px;
+    border-radius: 999px;
+    background: var(--field);
+    border: 1px solid var(--line);
+    color: var(--text);
+    font: 500 12px/1.2 Jost, system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
 }
-html.ah .ah-session-menu-btn:hover { background: var(--hover); border-color: rgba(var(--accent-rgb), .45); }
-html.ah .ah-session-menu-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+html.ah #ah-parked-pill[hidden] { display: none; }
+html.ah .ah-parked-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex: none;
+    background: var(--warn, #fbbf24);
+    box-shadow: 0 0 8px rgba(251, 191, 36, .45);
+}
+html.ah #ah-parked-pill.warm .ah-parked-dot {
+    background: var(--ah-ok, #34d399);
+    box-shadow: 0 0 8px var(--ah-ok, #34d399);
+}
+html.ah .ah-parked-text {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+html.ah .ah-parked-term-btn {
+    all: unset;
+    box-sizing: border-box;
+    cursor: pointer;
+    flex: none;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--danger) 42%, var(--line));
+    background: color-mix(in srgb, var(--danger) 14%, transparent);
+    color: var(--text);
+    font: 500 11.5px/1.1 Jost, system-ui, sans-serif;
+    white-space: nowrap;
+    transition: background var(--dur-fast, 140ms) var(--ease, ease), border-color var(--dur-fast, 140ms) var(--ease, ease), opacity var(--dur-fast, 140ms);
+}
+html.ah .ah-parked-term-btn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--danger) 26%, transparent);
+    border-color: var(--danger);
+}
+html.ah .ah-parked-term-btn:disabled { opacity: .55; cursor: wait; }
+html.ah .ah-parked-term-btn[hidden] { display: none; }
+html.ah .ah-parked-term-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* ---------- conversation stream ---------- */
 html.ah #assistant-messages {
-    padding: 4px 26px 14px;
+    box-sizing: border-box;
+    width: 100%;
+    padding: 4px max(26px, calc((100% - 760px) / 2)) 14px;
     gap: 12px;
     display: flex;
     flex-direction: column;
@@ -2436,7 +2489,9 @@ html.ah #assistant-messages .chat-empty .ah-empty-drop { margin-top: 6px; font-s
 html.ah #assistant-panel .assistant-input-row {
     container-type: inline-size; container-name: composer;
     flex-shrink: 0; position: relative;
-    margin: 6px 16px 16px; padding: 12px 12px 10px 16px;
+    box-sizing: border-box;
+    width: min(760px, calc(100% - 32px));
+    margin: 6px auto 16px; padding: 12px 12px 10px 16px;
     border-radius: 24px;
     background: var(--ah-card); border: 1px solid var(--ah-card-border); box-shadow: inset 0 1px 0 var(--ah-hl);
     display: flex; flex-direction: column; align-items: stretch; gap: 6px;
@@ -2488,18 +2543,18 @@ html.ah #assistant-panel #attach-btn {
 html.ah #assistant-panel #attach-btn:hover { background: var(--hover); border-color: rgba(var(--accent-rgb), .45); }
 html.ah #assistant-panel .ah-composer-bar #ai-cfg-bar { display: contents; }
 html.ah #assistant-panel .ah-composer-bar .ai-cfg-pill:not(.ai-usage-pill) {
-    flex: 0 1 auto; min-width: 0; max-width: 200px; height: 38px; min-height: 38px; padding: 0 12px; gap: 7px;
+    flex: 0 1 auto; width: auto; min-width: 0; max-width: 200px; height: 38px; min-height: 38px; padding: 0 10px; gap: 6px;
     border: 1px solid transparent; background: var(--field); color: var(--text); font: 500 13px Jost, system-ui, sans-serif;
 }
 html.ah #assistant-panel .ah-composer-bar .ai-cfg-pill:not(.ai-usage-pill):hover { background: var(--hover); border-color: var(--line); }
 html.ah #assistant-panel .ah-composer-bar .ai-cfg-pill[aria-expanded="true"] { background: rgba(var(--accent-rgb), .18); }
-html.ah #assistant-panel .ah-composer-bar .ai-cfg-pill-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.ah #assistant-panel .ah-composer-bar .ai-cfg-pill-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html.ah #assistant-panel .ah-composer-bar .ai-cfg-pill-eng { display: none; }
 html.ah #assistant-panel .ah-composer-bar .ai-cfg-dot, html.ah #assistant-panel .ah-composer-bar .ai-cfg-chev { flex: none; }
 html.ah #assistant-panel .ah-composer-bar .ah-where { flex: 0 1 auto; min-width: 0; }
 html.ah #assistant-panel .ah-composer-bar .ah-where #compute-provider-row { min-width: 0; }
 html.ah #assistant-panel .ah-composer-bar .ah-where #compute-provider-select {
-    height: 38px; min-height: 38px; min-width: 0; max-width: 170px; border-color: transparent; text-overflow: ellipsis;
+    width: auto; height: 38px; min-height: 38px; min-width: 0; max-width: 170px; border-color: transparent; text-overflow: ellipsis;
     font: 500 13px Jost, system-ui, sans-serif;
 }
 html.ah #assistant-panel .ah-composer-bar .ah-where #compute-provider-select:hover { border-color: var(--line); }
@@ -2546,7 +2601,7 @@ html.ah #assistant-panel .ah-composer-bar .ai-usage-pop { left: auto; right: 0; 
     html.ah #assistant-panel .ah-composer-bar .ai-cfg-pill:not(.ai-usage-pill) { max-width: 124px; padding: 0 10px; }
     html.ah #assistant-panel .ah-composer-bar .ai-cfg-chev { display: none; }
     html.ah #assistant-panel .ah-composer-bar .ah-where #compute-provider-select {
-        width: 38px; min-width: 38px; max-width: 38px; padding: 0; color: transparent; text-shadow: none;
+        field-sizing: fixed; width: 38px; min-width: 38px; max-width: 38px; padding: 0; color: transparent; text-shadow: none;
         background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23999' stroke-width='1.8'><path d='M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9.5 4 4 0 0 1 17.5 18z'/></svg>");
         background-position: center; background-size: 18px;
     }
@@ -2586,3 +2641,70 @@ html.ah #assistant-messages .agent-req-line[data-state="stopped"] .agent-req-dot
 html.ah #assistant-messages .agent-req-line[data-state="stopped"] .agent-req-dot { background: var(--dim2); }
 @media (prefers-reduced-motion: reduce) { html.ah #assistant-messages .agent-req-dot { animation: none !important; } }
 html.ah #assistant-panel .ah-ctx-lbl[hidden] { display: none; }
+
+/* ---------- Faster Pods (Park & Keep-Warm) section inside Settings ---------- */
+html.ah #ah-parked-settings {
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+html.ah .ah-parked-settings-head {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+html.ah .ah-parked-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+html.ah .ah-parked-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 10px 14px;
+    border-radius: 16px;
+    background: var(--field);
+    border: 1px solid var(--line);
+    font: 500 13.5px/1.35 Jost, system-ui, sans-serif;
+    color: var(--text);
+}
+html.ah .ah-parked-row-lbl {
+    flex: 1;
+    min-width: 0;
+}
+html.ah .ah-parked-row-ctl {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    flex: none;
+}
+html.ah .ah-parked-num-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    color: var(--dim);
+    transition: opacity .18s var(--ease);
+}
+html.ah .ah-parked-num-wrap.dim { opacity: .55; }
+html.ah .ah-parked-num {
+    width: 68px;
+    padding: 5px 8px;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    background: var(--glass2, var(--field));
+    color: var(--text);
+    font: 500 13px/1.2 Jost, system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+}
+html.ah .ah-parked-num:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+html.ah .ah-parked-note {
+    margin: 2px 0 0;
+    font-size: 12.5px;
+    color: var(--dim);
+}

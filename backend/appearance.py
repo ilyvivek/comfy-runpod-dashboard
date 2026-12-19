@@ -39,6 +39,7 @@ _DEFAULT_PART: Dict[str, Any] = {
     "theme": "auto",
     "accent": "auto",
     "slideshow": {"on": False, "seconds": 20},
+    "hide_preset": None,
 }
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "version": 1,
@@ -79,6 +80,20 @@ def _merge(base: Dict[str, Any], patch: Dict[str, Any]) -> Dict[str, Any]:
     return base
 
 
+def _clean_hide_preset(value: Any) -> int | None:
+    """Return a non-negative integer preset index, or None for the automatic default."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    if isinstance(value, float):
+        v = int(round(value))
+        return v if v >= 0 and v == value else None
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value.strip())
+    return None
+
+
 def load_settings() -> Dict[str, Any]:
     settings = _clone(DEFAULT_SETTINGS)
     path = data_file(SETTINGS_FILE)
@@ -89,6 +104,10 @@ def load_settings() -> Dict[str, Any]:
                 _merge(settings, saved)
         except Exception as exc:
             logger.warning("[Appearance] Could not read %s (%s); using the default look.", path, exc)
+    for part_key in ("app", "pane"):
+        part_dict = settings.get(part_key)
+        if isinstance(part_dict, dict):
+            part_dict["hide_preset"] = _clean_hide_preset(part_dict.get("hide_preset"))
     return settings
 
 
@@ -148,6 +167,18 @@ async def save_appearance(request: Request) -> JSONResponse:
             patch["blur"] = max(0, min(60, int(round(float(patch["blur"])))))
         except (TypeError, ValueError):
             patch.pop("blur")
+    for part_key in ("app", "pane"):
+        part_patch = patch.get(part_key)
+        if isinstance(part_patch, dict) and "hide_preset" in part_patch:
+            raw_hp = part_patch["hide_preset"]
+            if raw_hp is None:
+                part_patch["hide_preset"] = None
+            else:
+                cleaned_hp = _clean_hide_preset(raw_hp)
+                if cleaned_hp is None:
+                    part_patch.pop("hide_preset")
+                else:
+                    part_patch["hide_preset"] = cleaned_hp
     if len(json.dumps(patch)) > 20000:
         raise HTTPException(status_code=413, detail="Settings are too large.")
     with _lock:

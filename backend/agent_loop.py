@@ -1025,7 +1025,7 @@ def _pod_is_active() -> bool:
     st = runpod_manager.state
     if getattr(runpod_manager, "_creating", False):
         return True
-    return bool(st.pod_id) and st.status not in ("offline", "error", "terminating")
+    return bool(st.pod_id) and st.status not in ("offline", "idle", "error", "terminating")
 
 
 def _early_pod_claimed_by_run(run_id: str) -> None:
@@ -1050,6 +1050,8 @@ async def start_pod_early() -> str:
         return "NO ACTION: the pod start is already underway in the background. Do not start another; your plan's normal steps will reuse it."
     if _pod_is_active():
         st = runpod_manager.state
+        runpod_manager.cancel_keep_warm("start_pod_early")
+        runpod_manager.touch_activity()
         logger.info("[AgentLoop] start_pod requested but a pod is already %s — nothing to do.", st.status)
         return (f"NO ACTION: a pod is already {st.status}"
                 + (f" ({st.gpu_label})" if st.gpu_label else "")
@@ -1238,6 +1240,8 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # the live-download path, and continue the plan on the existing pod.
         if _pod_is_active():
             _st = runpod_manager.state
+            runpod_manager.cancel_keep_warm("agent launch_pod")
+            runpod_manager.touch_activity()
             logger.info(
                 "[AgentLoop] launch_pod: a pod is already %s (pod=%s, GPU=%s) — REUSING it, no second launch. Plan models beyond the boot set go through the live-download path.",
                 _st.status, _st.pod_id or "(still being created)", _st.gpu_label or "(GPU not chosen yet)",
@@ -3534,9 +3538,9 @@ async def _run_agent(session: AgentSession) -> None:
                     )
                 else:
                     from backend.runpod_manager import runpod_manager
-                    await runpod_manager.terminate_pod(reason="agent plan complete — pod auto-stopped")
+                    await runpod_manager.park_or_keep_warm(reason="agent plan complete — pod auto-stopped")
                     logger.info(
-                        "[AgentLoop] Run %s auto-terminated the pod it launched (plan status '%s').",
+                        "[AgentLoop] Run %s parked/kept warm the pod it launched (plan status '%s').",
                         session.run_id, session.status,
                     )
             except Exception as exc:
