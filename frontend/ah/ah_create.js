@@ -1798,8 +1798,14 @@
             sub = "The pod is being shut down · billing ends when it is gone";
         } else if (isOffline) {
             if (finished) {
-                title = "Stopped";
-                sub = G.lastCost ? `Nothing is billing now · $${G.lastCost.toFixed(2)} spent on the last pod` : "Nothing is billing now";
+                // A PARKED pod still bills a little storage (harness 2026-12-19: the card said
+                // "Nothing is billing now" beside the "1 parked (<1¢/hr)" badge).
+                const nParked = Number((S.parked && S.parked.count) || 0);
+                title = nParked > 0 ? "Parked" : "Stopped";
+                const billing = nParked > 0
+                    ? `${nParked} pod${nParked === 1 ? "" : "s"} parked · storage only, ${fmtParkedRate(S.parked.hourly_storage_usd)}`
+                    : "Nothing is billing now";
+                sub = G.lastCost ? `${billing} · $${G.lastCost.toFixed(2)} spent on the last pod` : billing;
             }
         } else if (isBooting) {
             dotCls += " boot";
@@ -2384,7 +2390,8 @@
         const cells = [];
         const cell = (label, value, cls) => { cells.push(`<div class="ah-pod-stat${cls ? " " + cls : ""}"><span class="ah-pod-stat-k">${esc(label)}</span><span class="ah-pod-stat-v">${esc(value)}</span></div>`); };
         if (st.start_s != null) cell("Start-up", fmtStatDur(st.start_s));
-        if (st.dl_mbs != null) cell("Model downloads", `${st.dl_mb ? (st.dl_mb / 1024).toFixed(1) + " GB · " : ""}${Math.round(st.dl_mbs)} MB/s`);   // fits the cell; the time is part of Start-up
+        // "20.8 GB · 880 MB/s" was cut to "20.8 GB · 880 M…" in a narrow cell (harness 2026-12-19): this value may wrap
+        if (st.dl_mbs != null) cell("Model downloads", `${st.dl_mb ? (st.dl_mb / 1024).toFixed(1) + " GB · " : ""}${Math.round(st.dl_mbs)} MB/s`, "wrap");   // the time is part of Start-up
         if (st.run_s != null) cell("Billed run time", fmtStatDur(st.run_s));
         if (st.cost != null) cell("Pod cost", `$${Number(st.cost).toFixed(2)}`, "accent");
         if (st.done_n != null) cell("Images", `${st.done_n} finished${st.fail_n ? ` · ${st.fail_n} failed` : ""}`);
@@ -2395,10 +2402,12 @@
         const tag = st.cloud ? String(st.cloud).toLowerCase() : "";
         const sub = [st.rate != null ? `$${Number(st.rate).toFixed(2)}/hr` : "", rec.t_end ? new Date(rec.t_end * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : ""].filter(Boolean).join(" · ");
         const flip = S.flipPod === rec.k ? " flip" : "";
+        // A parked pod is not "finished" (harness 2026-12-19): say so while it sits in the parked pool.
+        const parkedNow = !!rec.pod_id && ((S.parked && S.parked.parked_pods) || []).some((p) => p && p.pod_id === rec.pod_id);
         return `<section class="ah-gs ah-pod-sum${flip}" data-pod-key="${esc(rec.k)}">` +
             `<div class="ah-pod-top"><span class="ah-pod-dot done"></span>` +
             `<div class="ah-pod-titles"><span class="ah-pod-title">${esc(gpu || "Pod")}${tag ? `<span class="ah-pod-tag" style="margin-left:8px">${esc(tag)}</span>` : ""}</span>` +
-            `<span class="ah-pod-sub">${esc(rec.failed_boot ? "The pod never became ready" : "Pod finished")}${sub ? " · " + esc(sub) : ""}</span></div></div>` +
+            `<span class="ah-pod-sub">${esc(rec.failed_boot ? "The pod never became ready" : (parkedNow ? "Pod parked · wakes for your next request" : "Pod finished"))}${sub ? " · " + esc(sub) : ""}</span></div></div>` +
             (cells.length ? `<div class="ah-pod-stats">${cells.join("")}</div>` : "") + `</section>`;
     }
 
@@ -3207,6 +3216,8 @@
     function applyParkedState(data) {
         if (!data || typeof data !== "object") return;
         const p = S.parked;
+        const idsKey = (arr) => (arr || []).map((x) => x && x.pod_id).filter(Boolean).sort().join(",");
+        const idsBefore = idsKey(p.parked_pods);
         if (Array.isArray(data.parked_pods)) p.parked_pods = data.parked_pods;
         if (data.count != null) p.count = Math.max(0, Number(data.count) || 0);
         if (data.hourly_storage_usd != null) p.hourly_storage_usd = Math.max(0, Number(data.hourly_storage_usd) || 0);
@@ -3219,6 +3230,8 @@
         }
         renderParkedPill();
         syncParkedSettingsUi();
+        // the Outputs pod card says "Pod parked" only while its pod is in the pool: redraw when the pool changes
+        if (idsKey(p.parked_pods) !== idsBefore) { try { renderOutputsPanel(); } catch (_) { /* panel not built yet */ } }
     }
 
     async function refreshParkedPods() {
@@ -3335,10 +3348,10 @@
         if (!$("ah-parked-settings")) {
             const sec = document.createElement("section");
             sec.id = "ah-parked-settings";
-            sec.setAttribute("aria-label", "Faster Pods (Park & Keep-Warm)");
+            sec.setAttribute("aria-label", "Faster pods (park and keep warm)");
             sec.innerHTML =
                 `<div class="ah-parked-settings-head">` +
-                `<div class="ah-settings-row-title">Faster Pods (Park &amp; Keep-Warm)</div>` +
+                `<div class="ah-settings-row-title">Faster pods (park and keep warm)</div>` +
                 `<div class="ah-settings-row-sub">Keep a pod warm briefly or park it between runs so the next batch starts faster.</div>` +
                 `</div>` +
                 `<div class="ah-parked-rows">` +

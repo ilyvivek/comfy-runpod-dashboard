@@ -1,6 +1,9 @@
 """CASES: batch1219_c_ui_and_parked_live
 
 FREE live checks through the real UI (no pod, no AI spend) covering the 2026-12-19 batch:
+  0 Fix 2026-12-19: chat messages sit in a centred column (max ~760 px), rail open and collapsed, both screens
+  0a Harness finding 2026-12-19: saved-picture / album swatches are hidden while Hide Images is on
+  0b Harness finding 2026-12-19: the Settings "Window" card is not clipped by the glass card's rounded mask
   1 Item 2: Collapsing the Sessions rail leaves Outputs stationary; only the chat panel left edge grows (1920x1080 & 2560x1440)
   2 Item 3: Picking a preset swatch while Hide Images is ON saves hide_preset separately without altering normal bg
   3 Item 4: Three-dots session menu button (#ah-session-menu-btn) is removed from the chat header
@@ -278,7 +281,84 @@ async def check_parked_pod_settings_and_api(harness: dict) -> dict:
     }
 
 
+async def check_chat_column_centred(harness: dict) -> dict:
+    """2026-12-19 fix: chat messages sit in a centred column at most 760 px wide, rail open and collapsed."""
+    page = harness["driver"].page
+    await page.evaluate("() => window.AH && window.AH.openPage && window.AH.openPage('create')")
+    await asyncio.sleep(0.5)
+    measure = """() => {
+        const box = document.getElementById('assistant-messages');
+        if (!box) return null;
+        const r = box.getBoundingClientRect();
+        const cs = getComputedStyle(box);
+        const pl = parseFloat(cs.paddingLeft), pr = parseFloat(cs.paddingRight);
+        return { panelW: Math.round(r.width), colW: Math.round(r.width - pl - pr), pl: Math.round(pl), pr: Math.round(pr),
+                 colLeft: Math.round(r.left + pl), colRight: Math.round(r.right - pr) };
+    }"""
+    results, ok = [], True
+    for w, h in SIZES:
+        await page.set_viewport_size({"width": w, "height": h})
+        await asyncio.sleep(0.5)
+        for state, btn in (("open", "ah-ses-expand-btn"), ("collapsed", "ah-ses-collapse-btn")):
+            await page.evaluate(
+                "(args) => { const ses = document.getElementById('ah-sessions-panel'); const want = args[0] === 'collapsed';"
+                " if (ses && ses.classList.contains('collapsed') !== want) { const b = document.getElementById(args[1]); if (b) b.click(); } }",
+                [state, btn],
+            )
+            await asyncio.sleep(0.5)
+            m = await page.evaluate(measure)
+            await harness["driver"].screenshot(f"{LABEL}_chat_column_{state}_{w}x{h}")
+            step_ok = bool(m) and m["colW"] <= 762 and abs(m["pl"] - m["pr"]) <= 2
+            ok = ok and step_ok
+            results.append(f"{w}x{h} rail {state}: {m}")
+        await page.evaluate("() => { const b = document.getElementById('ah-ses-expand-btn'); const s = document.getElementById('ah-sessions-panel'); if (s && s.classList.contains('collapsed') && b) b.click(); }")
+    await page.set_viewport_size({"width": 1920, "height": 1080})
+    return {"ok": ok, "evidence": "; ".join(results)}
+
+
+async def check_hidden_mode_hides_picture_swatches(harness: dict) -> dict:
+    """Harness finding 2026-12-19: saved-picture / album swatches must not show while images are hidden."""
+    page = harness["driver"].page
+    await page.evaluate("() => { window.AH.openPage('settings'); window.AH.setHide(true, 'harness'); }")
+    await asyncio.sleep(0.8)
+    info = await page.evaluate("""() => {
+        const sw = Array.from(document.querySelectorAll('.ah-sw[style*="background-image"]'));
+        return { count: sw.length, visible: sw.filter(e => getComputedStyle(e).backgroundImage !== 'none').map(e => e.id) };
+    }""")
+    await _shot_both(harness, "hidden_mode_swatches")
+    await page.evaluate("() => window.AH.setHide(false, 'harness')")
+    await asyncio.sleep(0.5)
+    shown_again = await page.evaluate("""() => Array.from(document.querySelectorAll('.ah-sw[style*="background-image"]'))
+        .filter(e => getComputedStyle(e).backgroundImage !== 'none').length""")
+    ok = info["count"] == 0 or (not info["visible"] and shown_again == info["count"])
+    return {"ok": ok, "evidence": f"picture swatches={info['count']}; still showing a picture while hidden={info['visible']}; showing again after un-hide={shown_again}"}
+
+
+async def check_settings_window_heading_not_clipped(harness: dict) -> dict:
+    """Harness finding 2026-12-19: the Window card's rounded clip cut its first letters ("Vindow")."""
+    page = harness["driver"].page
+    await page.evaluate("() => { window.AH.setHide(false, 'harness'); window.AH.openPage('settings'); }")
+    await asyncio.sleep(0.8)
+    info = await page.evaluate("""() => {
+        const out = {};
+        for (const id of ['ah-window-card', 'ah-icon-card', 'ah-appearance-card']) {
+            const el = document.getElementById(id);
+            if (el) out[id] = getComputedStyle(el).clipPath;
+        }
+        const w = document.getElementById('ah-window-card');
+        if (w) w.scrollIntoView({ block: 'center' });
+        return out;
+    }""")
+    await asyncio.sleep(0.5)
+    await _shot_both(harness, "settings_window_card")
+    ok = bool(info.get("ah-window-card") is not None) and all(v in ("none", "") for v in info.values())
+    return {"ok": ok, "evidence": f"clip-path per Settings card (expected none)={json.dumps(info)}"}
+
+
 checks = [
+    {"name": "hidden mode hides picture swatches", "fn": check_hidden_mode_hides_picture_swatches},
+    {"name": "settings window heading not clipped", "fn": check_settings_window_heading_not_clipped},
+    {"name": "chat messages sit in a centred column", "fn": check_chat_column_centred},
     {"name": "outputs stay stationary when Sessions rail collapses", "fn": check_outputs_stationary_on_rail_collapse},
     {"name": "Hide Images saves separate background preset", "fn": check_hidden_mode_preset},
     {"name": "three-dots button removed and composer controls fit text", "fn": check_three_dots_removed_and_tight_controls},

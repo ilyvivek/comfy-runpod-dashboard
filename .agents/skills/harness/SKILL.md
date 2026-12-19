@@ -57,7 +57,9 @@ commit without your/user approval.)*
    - `[Assistant] CONFUSION:` lines and `dist\ai_confusions.jsonl`
    - Every screenshot captured — open each image with `read_file` and judge function,
      clarity, readability, wording, and layout. A PASS score alone does not mean the run was
-     clean.
+     clean. **Look thoroughly and closely at every aspect of every screenshot and result — the
+     whole screen, not just the element a check measured — to find every related or unrelated
+     issue that needs fixing (user mandate 2026-12-19).**
 4c. **Paid cases run in their OWN run, after the free run:** the harness runs cases in NAME order
    (not the order typed), and a boot-failure abort stops the whole run.
 4a. **Run only what is still unverified (user mandate 2026-12-18):** a check that already
@@ -74,7 +76,9 @@ commit without your/user approval.)*
    Check the `[RealWindow]` lines; a white strip in a screenshot means it is not what the
    user sees — fix the harness first.
 5. **Fix, rebuild, and re-run until completely clean:** when running the harness at the
-   user's request, keep investigating every anomaly/failure/confusion, fixing each issue
+   user's request, keep investigating every anomaly/failure/confusion, fixing each issue —
+   INCLUDING issues unrelated to this conversation's changes and bugs in the harness/test code
+   itself (user mandate 2026-12-19), each with a check of its own —
    (instruction-first for AI behaviour; stop for user approval ONLY if a fix requires
    altering a user-owned threshold or an unsettled product choice), running the `build-exe`
    skill once per fix batch, and re-running until you achieve a completely clean PASS with

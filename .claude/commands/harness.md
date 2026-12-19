@@ -45,14 +45,22 @@ which cases to run.** Go straight through these steps.
 4. **Read everything:** `scripts/test/results/last-run.txt`, the WHOLE `dist\dashboard.log`
    section of the run (every FAILED/WARNING/ERROR/self-correct line),
    `[Assistant] CONFUSION:` lines and `dist\ai_confusions.jsonl`, and open every screenshot
-   (judge function, clarity, readability, wording, layout). A PASS score alone does not mean
+   (judge function, clarity, readability, wording, layout). **Look thoroughly and closely at
+   every aspect of every screenshot and result — the whole screen, not just the element a
+   check measured — to find every related or unrelated issue (user mandate 2026-12-19).**
+   A PASS score alone does not mean
    the run was clean. Every UI check and screenshot runs on two screens, 1920x1080 and
    2560x1440, and never resizes the user's window (see the harness rule file; check the
    `[RealWindow]` lines). A white strip at an edge means the screenshot is not what the
    user sees — fix the harness before judging the UI from it.
-5. **Report:** per change — PASS/FAIL with the evidence, every anomaly found in the log,
-   every confusion with a proposed fix, what the screenshots showed. Proposed fixes go through
-   the normal plan gate (stop for the user's yes); after approval fix, `/build`, re-run only
-   the affected cases, commit. Commit the new case files with the work.
+5. **Fix everything the run reveals, then report (user mandate 2026-12-19):** every issue the
+   run turns up gets fixed in the same task — failures, log anomalies, confusions, screenshot
+   problems, harness/test bugs, AND issues unrelated to this conversation's changes. The
+   harness request is the approval for these fixes: no plan gate. Still stop and ask ONLY for
+   a user-owned threshold, a money/billing rule, hiding a model, or an unsettled product
+   choice. After fixing: add a check for each fix, `/build` once, re-run only the affected or
+   still-unverified checks, and repeat until clean. Then report per change — PASS/FAIL with
+   evidence, every anomaly and what was done about it, what the screenshots showed — and
+   commit (new case files included).
 6. If the user closed the app mid-run: say so plainly, read the log for what went wrong
    before the close, and report it.

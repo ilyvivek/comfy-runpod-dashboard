@@ -79,6 +79,24 @@ _last_usage_by_model: dict[str, dict[str, Any]] = {}
 _last_endpoint_by_model: dict[str, dict[str, Any]] = {}
 # How long an endpoint is kept for cache continuity before it is reconsidered.
 ENDPOINT_STICKY_SECONDS = 600.0
+
+# CONTENT-REFUSAL REROUTE (harness finding 2026-12-19): some OpenRouter endpoints
+# (seen: alibaba for deepseek-v4.1-flash, 3 of 3 turns) cut the stream with
+# "Output data may contain inappropriate content". The refused call was then kept
+# as the sticky "previous endpoint", so the next turns went straight back to it.
+# A refusing endpoint is remembered per model for REFUSAL_AVOID_SECONDS and skipped
+# by AUTO selection; a refused request is re-sent at once to the next endpoint.
+# A PINNED endpoint (the user's own choice) is never overridden.
+_refused_endpoints_by_model: dict[str, dict[str, float]] = {}
+REFUSAL_AVOID_SECONDS = 3600.0
+
+
+def _fresh_refused_endpoints(model: str) -> set[str]:
+    now = time.time()
+    rec = _refused_endpoints_by_model.get(model) or {}
+    for slug in [k for k, ts in rec.items() if now - ts > REFUSAL_AVOID_SECONDS]:
+        rec.pop(slug, None)
+    return set(rec)
 # The CURRENT chat's conversation id (user report 2026-11-28, "Cost tracking"):
 # every ledger row written while a turn runs carries it, so whole-conversation
 # costs can be summed and averaged for the endpoint picker's new-chat estimate.
@@ -5397,6 +5415,12 @@ async def _resolve_provider_for_request(
     last = _last_endpoint_by_model.get(_active_model)
     if last and (time.time() - float(last.get("ts") or 0)) > ENDPOINT_STICKY_SECONDS:
         last = None
+    _refused = _fresh_refused_endpoints(_active_model)
+    if last and last.get("slug") in _refused:
+        last = None
+    if _refused:
+        logger.info("[Assistant] Skipping endpoint(s) that refused this app's content in the last %d min: %s.",
+                    int(REFUSAL_AVOID_SECONDS // 60), ", ".join(sorted(_refused)))
     try:
         result = await get_catalog().choose_endpoint(
             _active_model,
@@ -5406,6 +5430,7 @@ async def _resolve_provider_for_request(
             last_endpoint=last,
             allow_free=False,
             allow_fallbacks=bool(sel.get("allow_fallbacks", True)),
+            exclude_slugs=_refused or None,
         )
     except Exception as exc:
         logger.warning("[Assistant] Auto endpoint selection failed (%s) — letting OpenRouter route.", exc)
@@ -6189,6 +6214,7 @@ async def _chat_stream_inner(
     # the request, and re-issue with the fetch-first instruction right away.
     _early_plan_refresh = False
     _early_buf = ""
+    _refusal_reroutes = 0                # content-refusal reroutes this turn (capped at 2)
     async with _ai_router.make_client(120.0) as client:
         # NETWORK-RETRY loop. In-turn round-trips (context-fetch / web-tool /
         # JSON retry / empty retry) decrement `attempt` before continuing so
@@ -6203,6 +6229,7 @@ async def _chat_stream_inner(
             latency_ms = 0
             _stream_meta = {"id": None, "model": None, "provider": None}
             _last_call_usage = {}
+            _stream_refused = False
             # A pass whose attempt number went UP is a network retry of the same
             # request; an in-turn round-trip (fetch / web tool / re-ask) decrements
             # `attempt` first, so it lands on the same number = a NEW request.
@@ -6275,6 +6302,8 @@ async def _chat_stream_inner(
                             err = chunk.get("error") or {}
                             last_error = err.get("message", str(err)) if isinstance(err, dict) else str(err)
                             logger.warning("[Assistant] OpenRouter stream error: %s", last_error)
+                            if "inappropriate content" in str(last_error).lower():
+                                _stream_refused = True
                             break
                         # Mods_to_make.md line 23 (2026-10-02): the final chunk
                         # carries the exact usage (choices is empty on it).
@@ -6335,6 +6364,38 @@ async def _chat_stream_inner(
                         _prompt_labels.append("Instruction — re-read pod/queue, re-send plan")
                         attempt -= 1
                         continue
+                    if _stream_refused and not reply:
+                        _bad_ep = str(_selection_info.get("endpoint") or "")
+                        if _bad_ep and _selection_info.get("mode") != "pinned" and _refusal_reroutes < 2:
+                            _refusal_reroutes += 1
+                            if reasoning:
+                                logger.info("[Assistant] ===== AI BEHAVIOR (turn) =====")
+                                logger.info("[Assistant] AI THINKING (%d chars, round REFUSED by endpoint %s):\n%s", len(reasoning), _bad_ep, reasoning)
+                                logger.info("[Assistant] ===== END AI THINKING =====")
+                            _refused_endpoints_by_model.setdefault(_active_model, {})[_bad_ep] = time.time()
+                            if (_last_endpoint_by_model.get(_active_model) or {}).get("slug") == _bad_ep:
+                                _last_endpoint_by_model.pop(_active_model, None)
+                            _provider_obj, _selection_info = await _resolve_provider_for_request(
+                                messages, _image_count, stream=True, api_key=_api_key, selection=_selection,
+                            )
+                            if _provider_obj:
+                                payload["provider"] = _provider_obj
+                            else:
+                                # No other priced endpoint qualified: let OpenRouter route, but never back to a refuser.
+                                payload["provider"] = {
+                                    "ignore": sorted({s.split("/", 1)[0] for s in _fresh_refused_endpoints(_active_model)}),
+                                    "allow_fallbacks": True,
+                                }
+                            logger.warning(
+                                "[Assistant] Endpoint %s REFUSED the reply as inappropriate content (%d reasoning chars lost) — "
+                                "avoiding it for %d min and re-sending this request to %s (reroute %d of 2).",
+                                _bad_ep, len(reasoning), int(REFUSAL_AVOID_SECONDS // 60),
+                                _selection_info.get("endpoint") or "OpenRouter's own routing", _refusal_reroutes,
+                            )
+                            attempt -= 1
+                            continue
+                        if _selection_info.get("mode") == "pinned":
+                            logger.warning("[Assistant] The PINNED endpoint %s refused the reply as inappropriate content — not rerouting (it is the user's own choice).", _bad_ep or "?")
                     # FULL REASONING LOG (user mandate 2026-11-25): store EVERY
                     # round's reasoning IN FULL so the AI's decisions can be
                     # analyzed later. Previously only the FINAL round was logged

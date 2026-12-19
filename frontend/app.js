@@ -91,7 +91,8 @@ function formatUsage(usage) {
     // A subscription engine has no OpenRouter endpoint, so a leftover "quantization" (it showed
     // "Claude subscription us") is never appended to it.
     const isSub = /subscription|google plan|antigravity/i.test(String(provider));
-    const quant = isSub ? "" : (usage.quantization || "");
+    // An unknown quantization showed as "Relace unknown" (harness 2026-12-19): leave it out instead.
+    const quant = isSub || /^unknown$/i.test(String(usage.quantization || "")) ? "" : (usage.quantization || "");
     const cost = Number(usage.cost ?? usage.total_cost) || 0;
     if (provider) s += ` · ${provider}${quant ? " " + quant : ""}`;
     if (cost) s += ` · $${cost.toFixed(6)}`;

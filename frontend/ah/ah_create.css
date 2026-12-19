@@ -995,6 +995,8 @@ html.ah .ah-switch.on {
     justify-content: flex-end;
     background: var(--accent);
     border-color: transparent;
+    /* A pale accent (taken from a light background) made the "on" track vanish: keep an outline so on stays visible */
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .35);
 }
 html.ah .ah-switch > span {
     width: 18px;
@@ -2096,6 +2098,7 @@ html.ah .ah-pod-stat { display: flex; flex-direction: column; gap: 2px; min-widt
 html.ah .ah-pod-stat-k { font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); }
 html.ah .ah-pod-stat-v { font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html.ah .ah-pod-stat.accent .ah-pod-stat-v { color: var(--accent); font-size: 16px; }
+html.ah .ah-pod-stat.wrap .ah-pod-stat-v { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.25; }
 /* live -> summary: the card settles into place (transform only); its inner content fades in */
 @keyframes ahPodSettle { from { transform: translateY(6px) scale(.985); } to { transform: none; } }
 @keyframes ahPodContentIn { from { opacity: 0; } to { opacity: 1; } }

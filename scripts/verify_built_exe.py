@@ -286,6 +286,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # the 5-minute budget).
         ("pip install overlapped with downloads (2026-09-22)", "ComfyUI deps install STARTED in the background", "string"),
         ("pip install awaited before ComfyUI, non-fatal since 2026-11-29", "pip install of ComfyUI requirements FAILED or timed out", "string"),
+        ("install marker write can no longer fail the pip step (2026-12-19)", 'mkdir -p "$(dirname "$VENV_MARKER")"', "string"),
         # 2026-09-24 (user request): GPU blacklist + stats hooks.
         ("deploy ladder blacklist filter (2026-09-24)", "user-blacklisted GPU+cloud pairs, never attempted", "string"),
         # 2026-09-27 (user mandate): the ladder is ordered by the measured GPU
@@ -691,6 +692,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("queued model lora strength fallback (2026-12-14)", "Seeded per-LoRA strength from queued model dict", "string"),
     ],
     "backend.assistant": [
+        ("content-refusal reroute to the next endpoint (2026-12-19)", "REFUSED the reply as inappropriate content", "string"),
         # 2026-12-13: cache-stable stepped history window + the system_rules edit target.
         ("stepped history window (2026-12-13)", "_stepped_history_window", "name"),
         ("system rules edit (2026-12-13)", "apply_system_rules_edit", "name"),

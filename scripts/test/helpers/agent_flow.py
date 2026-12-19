@@ -506,7 +506,12 @@ async def step_wait_image(harness: dict, label: str, grace_s: float = IMAGE_GRAC
     # harness TOP level (standard_setup stores harness["outputs_before"]) — the
     # old code read it from the af() state dict, found nothing, and reported
     # ALL 41 historical images as "new".
-    new_files = find_new_output(harness, harness.get("outputs_before") or set())
+    # PER-ATTEMPT FILE (fix 2026-12-19, seen live): find_new_output returns EVERY file made
+    # since setup, sorted by name, so a case's 2nd/3rd generation got the 1st one's file back.
+    # Drop files an earlier attempt already returned and put the newest first.
+    _already = set(af(harness).get("images") or [])
+    new_files = [f for f in find_new_output(harness, harness.get("outputs_before") or set()) if f not in _already]
+    new_files.sort(key=lambda f: Path(f).stat().st_mtime if Path(f).exists() else 0.0, reverse=True)
     pod_id = current_pod_id(harness)
     if pod_id:
         af(harness).setdefault("pod_ids", [])

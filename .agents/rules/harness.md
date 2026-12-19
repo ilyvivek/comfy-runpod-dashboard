@@ -9,6 +9,16 @@ description: "Playwright UI test harness architecture, WebView2 quirks, case con
 The procedure for running it is `.agents/skills/harness/SKILL.md`. Never run it unasked;
 when the user asks, that is the approval (paid cases included) — run at once.
 
+**Fix what it finds (user mandate 2026-12-19):** every issue a harness run reveals is fixed
+in the same task, including issues unrelated to the change being tested and bugs in the
+harness itself — no separate approval step. Exceptions that still need the user's yes:
+user-owned thresholds, money/billing, hiding a model, unsettled product choices.
+
+**Look closely at everything (user mandate 2026-12-19):** when analysing a run, examine every
+screenshot and every result thoroughly — every panel, label, edge, thumbnail, spacing, cut-off
+text, wrong wording, stale value and log line — not just the element the check measured.
+List every related OR unrelated issue found; each one is then fixed (rule above).
+
 ## What gets tested
 - Exactly the changes of the current conversation: every change has at least one check, and
   no check covers anything unchanged. New cases are named
@@ -21,6 +31,11 @@ when the user asks, that is the approval (paid cases included) — run at once.
   everything that needs a real pod.
 - The harness writes `last-run.txt` after every case, so a stopped run still leaves a
   current report.
+- A stopped run skips teardown, and stopping the harness kills the app it started WITHOUT its
+  shutdown cleanup, so parked pods survive. After stopping one: list the account's pods and
+  delete every `comfy-parked-*` test pod; delete the run's leftover chat sessions (check their
+  text first); restore what the case changed (`dist\parked_pod_settings.json`, the active AI
+  configuration in `dist\ai_configurations.json`, the open session in `dist\sessions.json`).
 - The ~24 general cases from Sept–Nov 2026 are not part of normal runs; many may no longer
   match the app.
 

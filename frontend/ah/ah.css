@@ -353,6 +353,13 @@ html.ah.ah-hide-img .viewer-stage {
 }
 html.ah.ah-hide-img .gallery-item img, html.ah.ah-hide-img .gallery-item video { filter: none; }
 html.ah.ah-hide-img #ah-cmd img { filter: none; }
+/* Appearance swatches show saved pictures / album covers as CSS background images, which the
+   img blur above never reached — they stayed visible while images were hidden (harness
+   2026-12-19). Hide the picture; the swatch keeps its label. Drawn presets (gradients) stay. */
+html.ah.ah-hide-img .ah-sw[style*="background-image"] {
+    background-image: none !important;
+    background-color: var(--field) !important;
+}
 
 /* ---------- COMMAND BAR ---------- */
 html.ah #ah-cmd { display: block; position: fixed; inset: 0; z-index: 2000; }

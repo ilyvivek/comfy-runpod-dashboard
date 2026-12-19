@@ -9,6 +9,16 @@ paths:
 The procedure for running it is `/harness`. Never run it unasked; when the user asks, that
 is the approval (paid cases included) — run at once.
 
+**Fix what it finds (user mandate 2026-12-19):** every issue a harness run reveals is fixed
+in the same task, including issues unrelated to the change being tested and bugs in the
+harness itself — no separate plan gate. Exceptions that still need the user's yes:
+user-owned thresholds, money/billing, hiding a model, unsettled product choices.
+
+**Look closely at everything (user mandate 2026-12-19):** when analysing a run, examine every
+screenshot and every result thoroughly — every panel, label, edge, thumbnail, spacing, cut-off
+text, wrong wording, stale value and log line — not just the element the check measured.
+List every related OR unrelated issue found; each one is then fixed (rule above).
+
 ## What gets tested
 - Exactly the changes of the current conversation: every change has at least one check, and
   no check covers anything unchanged. New cases are named
@@ -39,7 +49,7 @@ is the approval (paid cases included) — run at once.
   closing (probe every 0.5 s) plus a 20 s log-stall fallback. Never bypass the wrapper. The
   report must say "THE USER CLOSED THE APP WINDOW (detected at HH:MM:SS, signal: ...)".
 - Teardown always terminates the pod, even on failure.
-- Live cases never chat in one of the user's sessions: `agent_flow.standard_setup` remembers the session list and the open session and starts a fresh one; `standard_teardown` deletes every session the run made and reopens the user's. A stopped run skips teardown: after stopping one, delete its leftover sessions (check their text first) (2026-12-18).
+- Live cases never chat in one of the user's sessions: `agent_flow.standard_setup` remembers the session list and the open session and starts a fresh one; `standard_teardown` deletes every session the run made and reopens the user's. A stopped run skips teardown: after stopping one, delete its leftover sessions (check their text first) (2026-12-18). Stopping the harness also kills the app it started WITHOUT its shutdown cleanup, so parked pods survive: list the account's pods and delete every `comfy-parked-*` test pod, and restore what the case changed (parked-pod settings in `dist\parked_pod_settings.json`, the active AI configuration in `dist\ai_configurations.json`, the open session in `dist\sessions.json`) (2026-12-19).
 
 ## Screens: 1920x1080 and 2560x1440, never resizing the window (user mandates 2026-12-18)
 - Every UI test and screenshot runs on TWO screens: 1920x1080 and 2560x1440. Cases list

@@ -420,8 +420,13 @@ class ModelCatalog:
         last_endpoint: Optional[dict[str, Any]] = None,
         allow_free: bool = False,
         allow_fallbacks: bool = True,
+        exclude_slugs: Optional[set[str]] = None,
     ) -> dict[str, Any]:
-        """Pick the cheapest usable endpoint for `model` and the given mix."""
+        """Pick the cheapest usable endpoint for `model` and the given mix.
+
+        `exclude_slugs`: endpoints that recently REFUSED this app's content
+        (OpenRouter stream error "may contain inappropriate content") are skipped.
+        """
         result = await self.fetch_endpoints(model, api_key)
         endpoints = result.get("endpoints") or []
         note = result.get("note")
@@ -445,6 +450,8 @@ class ModelCatalog:
 
         usable: list[dict[str, Any]] = []
         for e in endpoints:
+            if exclude_slugs and e.get("slug") in exclude_slugs:
+                continue  # this endpoint refused the app's content recently
             pricing = e.get("pricing") or {}
             if _dec(pricing.get("prompt")) is None and _dec(pricing.get("completion")) is None:
                 continue
