@@ -101,7 +101,7 @@ async def check_outputs_stationary_on_rail_collapse(harness: dict) -> dict:
         # Ensure rail is open first
         await page.evaluate("""() => {
             const ses = document.getElementById('ah-sessions-panel');
-            const btn = document.querySelector('#ah-sessions-panel .ah-rail-toggle, #ah-rail-toggle');
+            const btn = document.getElementById('ah-ses-expand-btn');
             if (ses && ses.classList.contains('collapsed') && btn) btn.click();
         }""")
         await asyncio.sleep(0.45)
@@ -116,7 +116,7 @@ async def check_outputs_stationary_on_rail_collapse(harness: dict) -> dict:
 
         # Collapse rail
         await page.evaluate("""() => {
-            const btn = document.querySelector('#ah-sessions-panel .ah-rail-toggle, #ah-rail-toggle');
+            const btn = document.getElementById('ah-ses-collapse-btn');
             if (btn) btn.click();
         }""")
         await asyncio.sleep(0.45)
@@ -131,7 +131,7 @@ async def check_outputs_stationary_on_rail_collapse(harness: dict) -> dict:
 
         # Re-open rail
         await page.evaluate("""() => {
-            const btn = document.querySelector('#ah-sessions-panel .ah-rail-toggle, #ah-rail-toggle');
+            const btn = document.getElementById('ah-ses-expand-btn');
             if (btn) btn.click();
         }""")
         await asyncio.sleep(0.35)

@@ -1130,10 +1130,12 @@ class RunPodManager:
         fast_boot: bool = False,
         park_persist: bool = False,
     ) -> str:
-        # FAST-BOOT / PARK-PERSIST: when either is active, everything lives on
-        # /workspace/ComfyUI so setup + models persist across pod stop/start or
-        # network volume reuse.
-        _cdir = "/workspace/ComfyUI" if (fast_boot or park_persist) else COMFYUI_DIR
+        # FAST-BOOT: lives on /workspace/ComfyUI directly (network volume).
+        # PARK-PERSIST: cold boot downloads onto fast local SSD (/ComfyUI) so
+        # aria2c never thrashes networked /workspace storage, then syncs /ComfyUI
+        # to /workspace/ComfyUI in the background while the first image renders.
+        # On resume, /ComfyUI is symlinked to /workspace/ComfyUI immediately.
+        _cdir = "/workspace/ComfyUI" if fast_boot else COMFYUI_DIR
         """Build the bash startup script that runs INSIDE the pod.
 
         models: list of {"type": "checkpoints"|"vae"|"loras"|"upscale_models"|..., "url": "...", "filename": "..."}
@@ -1311,7 +1313,13 @@ class RunPodManager:
             '    cu13) TORCH_INDEX="https://download.pytorch.org/whl/cu130"; TORCH_PKGS="torch==2.9.0 torchvision==0.24.0"; USE_VENV="1" ;;',
             '    *)    TORCH_VARIANT=cu128; TORCH_INDEX="https://download.pytorch.org/whl/cu128"; TORCH_PKGS="torch==2.8.0 torchvision==0.23.0"; if [ "$PARK_PERSIST" = "1" ]; then USE_VENV="1"; VENV_SYS_PKGS="1"; fi ;;',
             '  esac',
-            '  VENV_DIR="/workspace/venvs/${TORCH_VARIANT}"',
+            '  if [ "$PARK_PERSIST" = "1" ] && [ "$VENV_SYS_PKGS" = "1" ]; then',
+            '    VENV_DIR="/tmp/comfy_venv"',
+            '    VENV_TAR="/workspace/comfy_venv_${TORCH_VARIANT}.tar"',
+            '  else',
+            '    VENV_DIR="/workspace/venvs/${TORCH_VARIANT}"',
+            '    VENV_TAR=""',
+            '  fi',
             '  VENV_MARKER="/workspace/ComfyUI/venv-${TORCH_VARIANT}.installed"',
             '  VENV_PIP="${VENV_DIR}/bin/pip"',
             '  VENV_PY="${VENV_DIR}/bin/python"',
@@ -1455,6 +1463,10 @@ class RunPodManager:
             '  echo "[bootstrap] PERSIST ACCESS: /workspace mount —"; df -h /workspace 2>/dev/null | tail -n1 || true',
             '  echo "[bootstrap] PERSIST ACCESS: marker=$([ -f "$FAST_BOOT_MARKER" ] && echo YES || echo NO) main.py=$([ -f /workspace/ComfyUI/main.py ] && echo YES || echo NO) checkpoints=$(ls /workspace/ComfyUI/models/checkpoints 2>/dev/null | wc -l) loras=$(ls /workspace/ComfyUI/models/loras 2>/dev/null | wc -l)"',
             '  if [ -f "$FAST_BOOT_MARKER" ]; then',
+            '    if [ "$PARK_PERSIST" = "1" ] && [ -d /workspace/ComfyUI ]; then',
+            '      rm -rf /ComfyUI && ln -s /workspace/ComfyUI /ComfyUI',
+            '      echo "[bootstrap] PERSIST MODE: linked /ComfyUI -> /workspace/ComfyUI"',
+            '    fi',
             '    python3 /tmp/pod_status.py stage "Boot cache ready — skipping setup and downloads" 2>/dev/null || true',
             '    echo "[bootstrap] PERSIST MODE: /workspace cache ready — skipping downloads, pip, and node installs; launching ComfyUI directly."',
             "  fi",
@@ -1585,12 +1597,15 @@ class RunPodManager:
             # Hopper) keeps the ORIGINAL system-pip path: the base image already
             # ships torch 2.8.0+cu128, so no download and no extra minutes.
             f"PIP_PID=\"\"; if [ \"$PERSIST_MODE\" = \"1\" ] && [ \"$USE_VENV\" = \"1\" ]; then "
-            f"  if [ ! -f \"$VENV_MARKER\" ]; then "
-            f"    echo \"[bootstrap] TORCH: building the $TORCH_VARIANT Python environment on /workspace...\"; "
+            f"  if [ -n \"$VENV_TAR\" ] && [ -f \"$VENV_TAR\" ]; then "
+            f"    echo \"[bootstrap] PERSIST: restoring $TORCH_VARIANT Python environment from $VENV_TAR...\"; "
+            f"    tar -xf \"$VENV_TAR\" -C /tmp && PIP_BIN=\"$VENV_PIP\" && echo \"[bootstrap] PERSIST: Python environment restored in $(( $(date +%s) - BOOT_T0 )) s\"; "
+            f"  elif [ ! -f \"$VENV_MARKER\" ] || [ ! -x \"$VENV_PY\" ]; then "
+            f"    echo \"[bootstrap] TORCH: building the $TORCH_VARIANT Python environment ($VENV_DIR)...\"; "
             f"    if [ \"$VENV_SYS_PKGS\" = \"1\" ]; then "
-            f"      python3 -m venv --system-site-packages \"$VENV_DIR\" 2>/dev/null || echo \"[bootstrap] WARNING: venv creation FAILED - the system python will be used\"; "
+            f"      python -m venv --system-site-packages \"$VENV_DIR\" 2>/dev/null || echo \"[bootstrap] WARNING: venv creation FAILED - the system python will be used\"; "
             f"      if [ -x \"$VENV_PIP\" ]; then PIP_BIN=\"$VENV_PIP\"; "
-            f"        ( timeout 600 \"$VENV_PIP\" install -q -r {_cdir}/requirements.txt "
+            f"        ( timeout 600 \"$VENV_PIP\" install --no-compile -q -r {_cdir}/requirements.txt "
             f"        && touch \"$VENV_MARKER\" ) & "
             f"        PIP_PID=$!; fi; "
             f"    else "
@@ -1992,12 +2007,13 @@ class RunPodManager:
             # persists ComfyUI + every downloaded model onto the network volume
             # ONCE, then writes the ready marker. Every later pod sees the
             # marker, symlinks /ComfyUI to the volume, and skips setup+downloads.
-            'if [ "$PERSIST_MODE" = "1" ] && [ ! -f "$FAST_BOOT_MARKER" ]; then',
-            # MARKER = CODE + MODELS PRESENT (fix 2026-11-29): the marker used to
-            # depend on a multi-minute pip run that could fail FATALLY, so the
-            # volume was never marked and EVERY next pod re-downloaded 21 GB.
-            # Dependencies are tracked separately (requirements.txt.installed /
-            # custom_nodes.installed): a later pod re-runs ONLY the missing piece.
+            'if [ "$PARK_PERSIST" = "1" ] && [ ! -f "$FAST_BOOT_MARKER" ]; then',
+            '  ( echo "[bootstrap] PERSIST: starting background sync of /ComfyUI + venv to /workspace (in parallel with generation)..."',
+            '    if [ -n "$VENV_TAR" ] && [ -d "$VENV_DIR" ]; then tar -cf "${VENV_TAR}.tmp" -C /tmp comfy_venv 2>/dev/null && mv "${VENV_TAR}.tmp" "$VENV_TAR" && echo "[bootstrap] PERSIST: saved Python environment tarball to $VENV_TAR"; fi',
+            '    rm -rf /workspace/ComfyUI.tmp 2>/dev/null || true',
+            '    if cp -a /ComfyUI /workspace/ComfyUI.tmp 2>/dev/null; then rm -rf /workspace/ComfyUI && mv /workspace/ComfyUI.tmp /workspace/ComfyUI && touch /workspace/ComfyUI/custom_nodes.installed "$FAST_BOOT_MARKER" && echo "[bootstrap] PERSIST: background sync to /workspace complete at $(( $(date +%s) - BOOT_T0 )) s"; else echo "[bootstrap] WARNING: background sync to /workspace failed"; fi',
+            '  ) &',
+            'elif [ "$FAST_BOOT" = "1" ] && [ ! -f "$FAST_BOOT_MARKER" ]; then',
             '  if [ -f /workspace/ComfyUI/main.py ] && [ -d /workspace/ComfyUI/models/checkpoints ]; then',
             '    touch "$FAST_BOOT_MARKER"',
             '    echo "[bootstrap] PERSIST FILL complete — models + code are on /workspace (deps: $([ -f "$VENV_MARKER" ] || [ -f /workspace/ComfyUI/requirements.txt.installed ] && echo installed || echo MISSING), nodes: $([ -f /workspace/ComfyUI/custom_nodes.installed ] && echo installed || echo MISSING))."',
@@ -2005,7 +2021,7 @@ class RunPodManager:
             '    echo "[bootstrap] WARNING: PERSIST FILL incomplete — models/code missing on /workspace; the next pod redoes setup."',
             "  fi",
             "fi",
-            'if [ "$PERSIST_MODE" = "1" ] && [ "$USE_VENV" = "1" ] && [ -f "$VENV_MARKER" ] && [ -x "$VENV_PY" ]; then PY_BIN="$VENV_PY"; echo "[bootstrap] TORCH: launching ComfyUI with the $TORCH_VARIANT environment ($VENV_DIR)"; fi',
+            'if [ "$PERSIST_MODE" = "1" ] && [ "$USE_VENV" = "1" ] && [ -x "$VENV_PY" ]; then PY_BIN="$VENV_PY"; echo "[bootstrap] TORCH: launching ComfyUI with the $TORCH_VARIANT environment ($VENV_DIR)"; fi',
             f"cd {_cdir} && mkdir -p /tmp/comfy-output && \"$PY_BIN\" main.py --listen 0.0.0.0 --port {COMFYUI_PORT} --disable-smart-memory --preview-method auto --output-directory /tmp/comfy-output 2>&1 | tee /tmp/comfyui.log",
         ]
 
@@ -2528,7 +2544,6 @@ class RunPodManager:
             env_map["FAST_BOOT"] = "1"
         elif _park_persist:
             env_map["PARK_PERSIST"] = "1"
-            env_map["COMFYUI_DIR"] = "/workspace/ComfyUI"
 
         # Build ONE globally price-sorted option ladder across BOTH clouds
         # (user request, 2026-08): every (GPU, cloud) pair is ranked by its
@@ -3095,7 +3110,7 @@ class RunPodManager:
                         "templateId": template_id,
                         "gpu": {"id": gpu["id"], "count": 1},
                         "cloud": "SECURE" if self._fast_boot_volume else cloud_type,
-                        "disk": (20 if _park_persist else disk_gb),
+                        "disk": disk_gb,
                         "ports": [f"{COMFYUI_PORT}/http", f"{STATUS_PORT}/http"],
                         # PER-GPU-FAMILY STACK (2026-11-29): each candidate
                         # carries the torch variant for ITS OWN GPU, so a
@@ -3238,12 +3253,14 @@ class RunPodManager:
                     for _bstart in range(0, len(options), RACE_MAX_PODS):
                         if _race_winner is not None:
                             break
-                        if _fb_batches >= _fb_max_batches:
+                        if self._fast_boot_volume and _fb_batches >= _fb_max_batches:
                             break
                         if not self._fast_boot_volume and time.time() >= _race_deadline:
                             break
                         _race_winner = await _race_batch(options[_bstart:_bstart + RACE_MAX_PODS])
                         _fb_batches += 1
+                    if _race_winner is None and not self._fast_boot_volume and time.time() < _race_deadline:
+                        await asyncio.sleep(2.0)
                 if _race_winner is not None:
                     break
                 if not self._fast_boot_volume:
@@ -3350,7 +3367,7 @@ class RunPodManager:
                 "templateId": template_id,
                 "gpu": {"id": gpu["id"], "count": 1},
                 "cloud": "SECURE" if self._fast_boot_volume else cloud_type,
-                "disk": (20 if _park_persist else disk_gb),
+                "disk": disk_gb,
                 "ports": [f"{COMFYUI_PORT}/http", f"{STATUS_PORT}/http"],
                 "env": {**env_map, "TORCH_VARIANT": _torch_variant_for_gpu(str(gpu.get("id") or ""))},
                 "startJupyter": False,
@@ -4829,6 +4846,33 @@ class RunPodManager:
         ])
         models_list = list(self._current_pod_models)
 
+        _park_seq_start = int(getattr(self, "_terminate_all_parked_seq", 0))
+        self._parking_pod_id = pid
+        # Wait briefly if the first-boot background sync to /workspace is still running
+        # so stopping the pod never cuts off an in-progress /ComfyUI -> /workspace copy.
+        _sync_wait_deadline = time.time() + 45.0
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as _sc:
+                while time.time() < _sync_wait_deadline:
+                    if int(getattr(self, "_terminate_all_parked_seq", 0)) != _park_seq_start:
+                        break
+                    _lr = await _sc.get(f"https://{pid}-{STATUS_PORT}.proxy.runpod.net/bootstraplog")
+                    if _lr.status_code == 200:
+                        _txt = _lr.text or ""
+                        if (
+                            "PERSIST: background sync to /workspace complete" in _txt
+                            or "PERSIST MODE: /workspace cache ready" in _txt
+                            or "WARNING: background sync to /workspace failed" in _txt
+                        ):
+                            break
+                        if "PERSIST: starting background sync" not in _txt:
+                            break
+                    else:
+                        break
+                    await asyncio.sleep(3.0)
+        except Exception:
+            pass
+
         logger.info("[PodManager] Parking pod %s (%s, %d GB disk, %d model(s)) — reason: %s.", pid, gpu_label or gpu_id, disk_gb, len(models_list), reason)
         try:
             async with httpx.AsyncClient(timeout=30.0) as client:
@@ -4873,6 +4917,18 @@ class RunPodManager:
             pass
 
         self._all_pod_ids.discard(pid)
+        if getattr(self, "_parking_pod_id", None) == pid:
+            self._parking_pod_id = None
+        if int(getattr(self, "_terminate_all_parked_seq", 0)) != _park_seq_start:
+            logger.info("[PodManager] Terminate-all parked ran while pod %s was parking — terminating %s instead of keeping it parked.", pid, pid)
+            await self._delete_one_pod(pid)
+            _SESSION_POD_IDS.discard(pid)
+            self._current_pod_models = []
+            self._creating = False
+            self.state = PodState(status="idle", pod_id=None)
+            await self._broadcast_parked_updated()
+            await self._broadcast_event({"type": "pod_status", "data": self.state.to_dict()})
+            return self.state
         self._parked_pods = [p for p in self._parked_pods if p.get("pod_id") != pid]
         hourly_storage = round(max(0, disk_gb) * 0.20 / 730.0, 4)
         self._parked_pods.append({
@@ -5142,12 +5198,16 @@ class RunPodManager:
 
     async def terminate_all_parked_pods(self, reason: str = "user/shutdown") -> dict[str, Any]:
         """Terminate EVERY parked pod in parallel via DELETE /pods/{pod_id}."""
+        self._terminate_all_parked_seq = int(getattr(self, "_terminate_all_parked_seq", 0)) + 1
         parked = list(self._parked_pods)
         self._parked_pods = []
-        if not parked:
+        in_flight = getattr(self, "_parking_pod_id", None)
+        pids = [str(p.get("pod_id") or "") for p in parked if p.get("pod_id")]
+        if in_flight and in_flight not in pids:
+            pids.append(in_flight)
+        if not pids:
             await self._broadcast_parked_updated()
             return {"ok": True, "terminated": [], "failed": []}
-        pids = [str(p.get("pod_id") or "") for p in parked if p.get("pod_id")]
         logger.info("[PodManager] Terminating %d parked pod(s) in parallel (%s): %s", len(pids), reason, pids)
         results = await asyncio.gather(*[self._delete_one_pod(pid) for pid in pids], return_exceptions=True)
         terminated: list[str] = []

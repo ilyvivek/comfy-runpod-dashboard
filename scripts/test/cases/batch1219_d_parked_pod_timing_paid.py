@@ -62,7 +62,7 @@ async def setup(harness: dict) -> None:
         "() => { if (window.AH && !window.AH.isOn()) window.AH.setLook(true, 'harness'); if (window.AH && window.AH.openPage) window.AH.openPage('create'); }"
     )
     harness["default_model"] = aflow.read_default_model(harness)
-    await aflow.set_assistant_model(harness, harness["default_model"])
+    harness["http_post"]("/api/assistant/model", {"model": harness["default_model"]})
     harness["_orig_parked"] = await asyncio.to_thread(_req, base, "/api/pods/parked")
     # Enable parking with keep_warm OFF so the pod parks immediately after Run 1 for clean resume timing
     await asyncio.to_thread(
@@ -99,13 +99,14 @@ async def check_run1_cold_start_and_park(harness: dict) -> dict:
     """Run 1: Cold start a parkable pod, generate image #1, and verify it parks cleanly."""
     base = app_base(harness)
     t0 = time.time()
-    res = await aflow.send_and_approve(harness, PROMPT, timeout_min=7.0, label=f"{LABEL}_run1")
+    await aflow.step_send_prompt(harness, PROMPT, f"{LABEL}_run1", 7.0)
+    path = await aflow.step_wait_image(harness, f"{LABEL}_run1")
     elapsed = round(time.time() - t0, 1)
     harness["timing"]["run1_total_s"] = elapsed
-    harness["timing"]["run1_res"] = res
+    harness["timing"]["run1_img"] = path
 
-    if not res.get("ok"):
-        return {"ok": False, "evidence": f"Run 1 failed after {elapsed}s: {res.get('evidence')}"}
+    if not path:
+        return {"ok": False, "evidence": f"Run 1 produced no image after {elapsed}s"}
 
     parked = await _wait_parked_count(base, min_count=1, timeout_s=90.0)
     await asyncio.sleep(1.0)
@@ -120,7 +121,7 @@ async def check_run1_cold_start_and_park(harness: dict) -> dict:
     ok = cnt >= 1 and bool(pill_info.get("exists")) and (pill_info.get("hidden") is False)
     return {
         "ok": ok,
-        "evidence": f"Run 1 cold start + render = {elapsed}s; parked_count={cnt}; hourly=${parked.get('hourly_storage_usd')}; pill={json.dumps(pill_info)}",
+        "evidence": f"Run 1 cold start + render = {elapsed}s (image={Path(path).name}); parked_count={cnt}; hourly=${parked.get('hourly_storage_usd')}; pill={json.dumps(pill_info)}",
     }
 
 
@@ -130,12 +131,13 @@ async def check_run2_resume_parked_and_compare(harness: dict) -> dict:
     # Give RunPod a few seconds to finish settling the STOPPED state before resuming
     await asyncio.sleep(5.0)
     t0 = time.time()
-    res = await aflow.send_and_approve(harness, PROMPT, timeout_min=6.0, label=f"{LABEL}_run2")
+    await aflow.step_send_prompt(harness, PROMPT, f"{LABEL}_run2", 6.0)
+    path = await aflow.step_wait_image(harness, f"{LABEL}_run2")
     elapsed = round(time.time() - t0, 1)
     harness["timing"]["run2_total_s"] = elapsed
 
-    if not res.get("ok"):
-        return {"ok": False, "evidence": f"Run 2 failed after {elapsed}s: {res.get('evidence')}"}
+    if not path:
+        return {"ok": False, "evidence": f"Run 2 produced no image after {elapsed}s"}
 
     parked = await _wait_parked_count(base, min_count=1, timeout_s=90.0)
     await harness["driver"].screenshot(f"{LABEL}_run2_done")
@@ -144,7 +146,7 @@ async def check_run2_resume_parked_and_compare(harness: dict) -> dict:
     saved = round(t1 - elapsed, 1)
     return {
         "ok": True,
-        "evidence": f"Run 1 (cold) = {t1}s vs Run 2 (resumed parked) = {elapsed}s (saved {saved}s); parked_count={parked.get('count')}",
+        "evidence": f"Run 1 (cold) = {t1}s vs Run 2 (resumed parked) = {elapsed}s (saved {saved}s, image={Path(path).name}); parked_count={parked.get('count')}",
     }
 
 
