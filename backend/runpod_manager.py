@@ -581,8 +581,8 @@ RESUME_READY_TIMEOUT_S = 180.0
 def _load_parked_pod_settings() -> dict[str, Any]:
     """Load persisted parked-pod + keep-warm settings from data_file('parked_pod_settings.json')."""
     defaults: dict[str, Any] = {
-        "park_enabled": False,
-        "keep_warm_enabled": False,
+        "park_enabled": True,
+        "keep_warm_enabled": True,
         "keep_warm_minutes": 5,
         "parked_idle_terminate_minutes": 60,
     }

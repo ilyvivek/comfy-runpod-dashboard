@@ -99,8 +99,8 @@
             keep_warm_remaining_s: 0,
             keep_warm_at: 0,
             settings: {
-                park_enabled: false,
-                keep_warm_enabled: false,
+                park_enabled: true,
+                keep_warm_enabled: true,
                 keep_warm_minutes: 5,
                 parked_idle_terminate_minutes: 60,
             },
@@ -3344,13 +3344,13 @@
                 `<div class="ah-parked-rows">` +
                 `<div class="ah-parked-row">` +
                 `<span class="ah-parked-row-lbl">Park pods instead of terminating</span>` +
-                `<button type="button" class="ah-switch" id="ah-park-enabled" aria-pressed="false" aria-label="Park pods instead of terminating"><span></span></button>` +
+                `<button type="button" class="ah-switch" id="ah-park-enabled" aria-pressed="true" aria-label="Park pods instead of terminating"><span></span></button>` +
                 `</div>` +
                 `<div class="ah-parked-row">` +
                 `<span class="ah-parked-row-lbl">Keep pod warm before parking</span>` +
                 `<span class="ah-parked-row-ctl">` +
                 `<label class="ah-parked-num-wrap" for="ah-keep-warm-mins"><input type="number" class="ah-parked-num" id="ah-keep-warm-mins" min="0" max="120" step="1" value="5" aria-label="Keep pod warm minutes">min</label>` +
-                `<button type="button" class="ah-switch" id="ah-keep-warm-enabled" aria-pressed="false" aria-label="Keep pod warm before parking"><span></span></button>` +
+                `<button type="button" class="ah-switch" id="ah-keep-warm-enabled" aria-pressed="true" aria-label="Keep pod warm before parking"><span></span></button>` +
                 `</span>` +
                 `</div>` +
                 `<div class="ah-parked-row">` +
