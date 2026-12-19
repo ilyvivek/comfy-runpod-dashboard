@@ -2327,7 +2327,16 @@ class RunPodManager:
         # The user's pick must carry its vram_gb (from the candidates) so the
         # VRAM floor below does not wrongly drop it (fix 2026-08-26).
         user_vram = next((c.get("vram_gb") or 0 for c in (gpu_candidates or []) if c.get("id") == gpu_id), 0)
-        attempts: list[dict[str, Any]] = [{"id": gpu_id, "label": gpu_label, "cost_per_hr": cost_per_hr, "vram_gb": user_vram}]
+        # PICK PRICED PER CLOUD (fix 2026-12-19, seen live in the harness): the pick used to carry ONLY the
+        # dropdown's single price (the SECURE price), so its COMMUNITY option was priced at the Secure rate and
+        # the price guard silently dropped it (RTX 3090 Community $0.22 was checked as $0.50 against a $0.45 cap).
+        # Merge the catalog candidate so community_price / secure_price are both known.
+        _pick_cat = next((c for c in (gpu_candidates or []) if c.get("id") == gpu_id), None) or {}
+        attempts: list[dict[str, Any]] = [{**_pick_cat, "id": gpu_id, "label": gpu_label or _pick_cat.get("label") or gpu_id,
+                                           "cost_per_hr": cost_per_hr, "vram_gb": user_vram}]
+        logger.info("[PodManager] Your picked GPU '%s' is priced per cloud: Community $%.2f/hr, Secure $%.2f/hr (dropdown price $%.2f/hr).",
+                    attempts[0]["label"], float(_pick_cat.get("community_price") or cost_per_hr or 0),
+                    float(_pick_cat.get("secure_price") or cost_per_hr or 0), float(cost_per_hr or 0))
         for cand in (gpu_candidates or []):
             if cand.get("id") and cand["id"] != gpu_id and all(c["id"] != cand["id"] for c in attempts):
                 attempts.append(cand)
@@ -2699,6 +2708,18 @@ class RunPodManager:
                 # a sold-out pick surfaces as PodSoldOutError (not a silent
                 # downgrade). The user's pick is attempts[0] (gpu_id).
                 options = [(g, c) for (g, c) in options if g.get("id") == gpu_id]
+                if not options:
+                    # STRICT PICK FILTERED OUT (fix 2026-12-19, seen live): the price guard or the blacklist had
+                    # already removed every option of the picked GPU, so strict mode left nothing. Refuse plainly
+                    # and clear the in-flight state (it used to stay "creating" forever with no message).
+                    _msg = (f"Your picked GPU '{gpu_label}' cannot be used with 'Use ONLY my picked GPU' on: every option "
+                            "for it is above your price cap or blacklisted. Raise the cap, un-blacklist it, pick another GPU, "
+                            "or turn the switch off.")
+                    self._creating = False
+                    self.state.status = "error"
+                    self.state.error = _msg
+                    logger.error("[PodManager] Strict GPU: launch REFUSED - %s", _msg)
+                    raise RuntimeError(_msg)
             before = len(options)
             _max_avail = max(((g.get("vram_gb") or 0) for g, _ in options), default=0.0)
             options = [(g, c) for (g, c) in options if (g.get("vram_gb") or 0) >= min_vram]
@@ -2707,6 +2728,11 @@ class RunPodManager:
                 # LOUD REFUSAL BEFORE ANY SPEND (user mandate 2026-11-23): a
                 # job that needs more VRAM than the biggest available GPU is a
                 # GUARANTEED OOM — refuse now instead of deploying a doomed pod.
+                # Clear the in-flight state first (fix 2026-12-19): this was the one refusal that left
+                # status "creating" behind, so the screen showed a pod being created that never came.
+                self._creating = False
+                self.state.status = "error"
+                logger.error("[PodManager] VRAM floor: launch REFUSED - no option has >= %.0f GB VRAM (largest left: %.0f GB).", min_vram, _max_avail)
                 raise RuntimeError(
                     "No GPU in your account can run the queued job: it needs >= %.0f GB of VRAM "
                     "(video jobs count frames, so a long/high-res clip can need far more than an image) "
