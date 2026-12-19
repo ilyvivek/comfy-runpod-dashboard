@@ -31,6 +31,15 @@ List every related OR unrelated issue found; each one is then fixed (rule above)
   everything that needs a real pod.
 - The harness writes `last-run.txt` after every case, so a stopped run still leaves a
   current report.
+- **Budget paid cases before writing them (2026-12-19):** add up the expected run times
+  (about 190 s per paid generation, plus waits for parking) against the 900 s per-case cap
+  (`CRD_TEST_CASE_TIMEOUT_S`) and the 360 s per-check cap; split a case that does not fit.
+  Five paid runs in one case overran the cap, cut the last run off after 9 s and its
+  cleanup spoiled the result.
+- **Never chain a rebuild and a harness run in one command (2026-12-19):** the build opens
+  the app itself; a harness started while that copy boots finds no debug port and falls
+  back to a separate browser window. Wait for the build to finish, then start the harness
+  from the project folder with full paths.
 - The ~24 general cases from Sept–Nov 2026 are not part of normal runs; many may no longer
   match the app.
 
