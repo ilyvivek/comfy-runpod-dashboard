@@ -1079,6 +1079,14 @@ async def get_gpu_stats() -> dict[str, Any]:
     except Exception:
         pass
     rows = summary(price_lookup=price_lookup)
+    # AVERAGE DOWNLOAD SPEED per pair (2026-12-19, display only).
+    try:
+        from backend.gpu_stats import avg_download_mbs, load as _gs_load
+        _gs = _gs_load()
+        for r in rows:
+            r["avg_download_mbs"] = avg_download_mbs(str(r.get("gpu_id", "")), str(r.get("cloud", "")), _gs)
+    except Exception as exc:
+        logger.warning("[Server] Could not merge download speeds into GPU stats (%s).", exc)
     try:
         from backend.gpu_cooldowns import active as _cd_active
         _cd = _cd_active()

@@ -1066,6 +1066,8 @@
         G.podDoneAt = 0;
         G.slowBoot = false;
         G.steps = { race: { start: Date.now() } };
+        G.bootFirstAt = 0;
+        G.lastStageSig = "";
         setLight(1, "active", SETUP_DEFAULTS[1]);
         for (const n of [2, 3, 4]) setLight(n, "off", SETUP_DEFAULTS[n]);
     }
@@ -1106,6 +1108,49 @@
         else if (/launching comfyui/.test(stage)) stepActive("launch", detail);
         if (/pip|requirement|python package|dependenc/i.test(detail) && !(G.steps.pip && G.steps.pip.end)) stepActive("pip", detail);
         if (G.steps.nodes && G.steps.pip && !G.steps.pip.end) G.steps.pip.end = Date.now();
+        applyPodStageTimes(d.stage_secs);
+    }
+    // The pod records WHEN each setup stage began (seconds on its own clock). Use those real times for the step
+    // durations instead of the moment this app happened to poll (which made finished steps read 0:00).
+    // Models and Python packages overlap on the pod, so pip is never ended from the models stage.
+    function applyPodStageTimes(ss) {
+        if (!ss || typeof ss !== "object" || !G.steps) return;
+        const map = [
+            [/boot cache ready/, null, "all"], [/preparing pod/, "tools", "start"], [/downloading comfyui/, "source", "start"],
+            [/models downloaded/, "models", "end"], [/downloading models/, "models", "start"],
+            [/custom nodes installed/, "nodes", "end"], [/installing custom nodes/, "nodes", "start"], [/launching comfyui/, "launch", "start"],
+        ];
+        const prevOf = { source: "tools", models: "source", launch: "nodes" };   // sequential steps: a new one ends the one before
+        const anchor = (G.steps.tools && G.steps.tools.start) || G.bootFirstAt || (G.bootFirstAt = Date.now());
+        const applied = [];
+        Object.keys(ss).forEach((label) => {
+            const off = Number(ss[label]);
+            if (!isFinite(off) || off < 0) return;
+            const low = String(label).toLowerCase();
+            const hit = map.find((m) => m[0].test(low));
+            if (!hit) return;
+            const at = anchor + Math.round(off * 1000);
+            if (hit[2] === "all") {
+                ["tools", "source", "models", "pip"].forEach((k) => { const t = G.steps[k] || (G.steps[k] = { start: at }); t.start = at; t.end = at; });
+                applied.push(`${label}=${off}s`);
+                return;
+            }
+            const key = hit[1];
+            const t = G.steps[key] || (G.steps[key] = { start: at });
+            if (hit[2] === "start") {
+                t.start = at;
+                const pk = prevOf[key];
+                if (pk && G.steps[pk]) { G.steps[pk].end = Math.max(at, G.steps[pk].start || at); }
+            } else {
+                t.end = Math.max(at, t.start || at);
+            }
+            applied.push(`${label}=${off}s`);
+        });
+        const sig = applied.join("|");
+        if (sig && sig !== G.lastStageSig) {
+            G.lastStageSig = sig;
+            clog(`Setup step times taken from the pod clock: ${sig}`);
+        }
     }
 
     function onBootProgress(d) {
@@ -1514,6 +1559,10 @@
             first_s: fins.length && isFinite(reqTs) ? Math.max(0, Math.round(Math.min(...fins) - reqTs)) : null,
             avg_s: durs.length ? Math.round(durs.reduce((a, b) => a + b, 0) / durs.length) : null,
             ai_cost: aiCost && aiCost > 0 ? aiCost : null,
+            // model downloads, measured on the pod's own clock (2026-12-19)
+            dl_mbs: (G.boot && G.boot.download_avg_mbs != null) ? Number(G.boot.download_avg_mbs) : null,
+            dl_s: (G.boot && G.boot.download_secs != null) ? Number(G.boot.download_secs) : null,
+            dl_mb: (G.boot && G.boot.total_mb) ? Number(G.boot.total_mb) : null,
         };
         rec.failed_boot = !rec.t_ready;
         rec.stats = st;
@@ -2310,6 +2359,7 @@
         const cells = [];
         const cell = (label, value, cls) => { cells.push(`<div class="ah-pod-stat${cls ? " " + cls : ""}"><span class="ah-pod-stat-k">${esc(label)}</span><span class="ah-pod-stat-v">${esc(value)}</span></div>`); };
         if (st.start_s != null) cell("Start-up", fmtStatDur(st.start_s));
+        if (st.dl_mbs != null) cell("Model downloads", `${st.dl_mb ? (st.dl_mb / 1024).toFixed(1) + " GB · " : ""}${st.dl_s != null ? fmtStatDur(st.dl_s) + " · " : ""}${Math.round(st.dl_mbs)} MB/s`);
         if (st.run_s != null) cell("Billed run time", fmtStatDur(st.run_s));
         if (st.cost != null) cell("Pod cost", `$${Number(st.cost).toFixed(2)}`, "accent");
         if (st.done_n != null) cell("Images", `${st.done_n} finished${st.fail_n ? ` · ${st.fail_n} failed` : ""}`);
@@ -3051,7 +3101,10 @@
             const pct = fill ? Math.max(0, Math.min(100, parseFloat(fill.style.width) || 0)) : 0;
             const full = txt ? String(txt.textContent || "").trim() : "";
             const used = full.split("/")[0].trim();
-            const short = !used || used === "—" ? "0k" : used;
+            // nothing used yet (empty, a dash, or a bare 0): the label stays hidden and the ring stays empty
+            const isEmpty = !used || used === "—" || !(parseFloat(String(used).replace(/,/g, "")) > 0);
+            const short = isEmpty ? "0k" : used;
+            if (lbl.hidden !== isEmpty) lbl.hidden = isEmpty;
             const fg = ring.querySelector(".fg");
             const dash = `${(pct * 0.8796).toFixed(1)} 88`;
             if (fg && fg.getAttribute("stroke-dasharray") !== dash) fg.setAttribute("stroke-dasharray", dash);
@@ -3135,7 +3188,7 @@
     // Agent header rows, time dividers, "Thought for N s", the plan sheet and the boot-failure notice are all built here
     // from the chat that app.js already renders. Nothing here changes what is sent to the AI.
     const CHAT = { obs: null, timer: 0, busy: false };
-    const AI_SEL = ".msg-ai, .agent-activity, .assistant-thinking, .design-cards, .ah-plan-sheet, .msg-image, .action-group, .fetch-receipt, .ah-boot-note, .action-card";
+    const AI_SEL = ".msg-ai, .agent-activity, .assistant-thinking, .design-cards, .ah-plan-sheet, .msg-image, .action-group, .fetch-receipt, .ah-boot-note, .action-card, .agent-req-line";
     const OBS_OPTS = { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "hidden", "open"] };
 
     function fmtClock(ts) {
@@ -3163,6 +3216,14 @@
         Array.from(box.children).forEach((el) => { if (!el.dataset.ahT) { el.dataset.ahT = "0"; n++; } });
         box.querySelectorAll(".streaming").forEach((el) => el.classList.remove("streaming"));
         box.querySelectorAll(".agent-activity-spinner, .ah-boot-note").forEach((el) => el.remove());
+        // a request line saved mid-wait can never still be waiting: settle it
+        box.querySelectorAll(".agent-req-line").forEach((el) => {
+            if (el.dataset.state === "waiting" || el.dataset.state === "thinking") {
+                el.dataset.state = "stopped";
+                const t = el.querySelector(".agent-req-text");
+                if (t) t.textContent = `Request ${el.dataset.n || ""} · stopped`.replace("  ", " ");
+            }
+        });
         box.querySelectorAll(".plan-status.sending").forEach((el) => { el.classList.remove("sending"); el.classList.add("finished"); });
         // a saved plan sheet is only a snapshot: the next pass re-derives its state from live data
         box.querySelectorAll(".ah-plan-sheet").forEach((el) => { el.dataset.restored = "1"; });
@@ -3388,7 +3449,7 @@
         String(txt || "").split("\n").forEach((line) => {
             line = line.trim();
             if (!line || line === "(none)") return;
-            const m = line.match(/^(.*?)(?:\s*\[([^\]]*)\])?(?:\s*@\s*([\d.]+))?$/);
+            const m = line.match(/^(.*?)(?:\s*\[([^\]]*)\])?(?:\s*@\s*(-?[\d.]+))?$/);
             if (!m) return;
             out.push({ file: m[1].trim(), type: (m[2] || "").trim(), strength: m[3] || "" });
         });
@@ -3486,9 +3547,15 @@
         }).join("");
     }
 
+    // The main model for the plan header: a diffusion model / unet / checkpoint first, then any other "Base" entry.
+    // Never a LoRA, and never a line that still carries "[type]" or "@strength" text (a mis-read line).
     function sheetModelName(items) {
-        for (const it of items) for (const m of it.models) if (/^base$/i.test(modelLabel(m.type))) return m.file.replace(MODEL_EXT, "");
-        return "";
+        const ok = (m) => m && m.file && !/[\[\]@]/.test(m.file) && !/lora/i.test(String(m.type || "")) && /^base$/i.test(modelLabel(m.type));
+        const pick = (re) => {
+            for (const it of items) for (const m of it.models) if (ok(m) && re.test(String(m.type || ""))) return m.file.replace(MODEL_EXT, "");
+            return "";
+        };
+        return pick(/diffusion|unet/i) || pick(/checkpoint|base/i) || pick(/./) || pick(/^$/);
     }
 
     function ensureSheet(box, host) {
@@ -3603,7 +3670,8 @@
             const t1 = Math.max.apply(null, dones.map((j) => j.finished_at || 0));
             if (isFinite(t0) && t1 > t0) totalSecs = t1 - t0;
         } else if (snap && snap.total) totalSecs = snap.total;
-        const model = sheetModelName(items) || (snap && snap.model) || "";
+        const _snapModel = snap && snap.model && !/[\[\]@]/.test(String(snap.model)) ? String(snap.model) : "";
+        const model = sheetModelName(items) || _snapModel;
         const meta = [`${total} image${total === 1 ? "" : "s"}`, model].filter(Boolean).join(" · ");
         let chip;
         if (state === "approval") chip = `<span class="ah-ps-chip warn">Needs approval</span>`;

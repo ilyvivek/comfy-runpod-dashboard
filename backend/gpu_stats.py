@@ -130,6 +130,34 @@ def _key(gpu_id: str, cloud: str) -> str:
     return f"{str(gpu_id or '').strip()}|{str(cloud or '').strip().upper()}"
 
 
+def record_download_speed(gpu_id: str, cloud: str, mbs: float, total_mb: float, secs: float) -> None:
+    """Remember one pod's AVERAGE model-download speed (MB/s) for its GPU+cloud pair.
+
+    Diagnostic + display only (2026-12-19 network probe: Community machines sit on
+    home/ISP internet lines at ~60-120 MB/s vs ~350-520 MB/s in Secure data
+    centers). It never changes the score, a threshold, or which pods are killed.
+    """
+    if not str(cloud or "").strip() or not mbs or mbs <= 0:
+        return
+    key = _key(gpu_id, cloud)
+    data = load()
+    p = _pair(data, key)
+    samp = p.setdefault("download_mbs_samples", [])
+    samp.append(round(float(mbs), 1))
+    del samp[:-MAX_SAMPLES]
+    save(data)
+    logger.info("[GpuStats] Model download speed recorded: %s (%s) averaged %.1f MB/s (%.0f MB in %.0f s; last %d sample(s), avg %.1f MB/s).",
+                p.get("label") or key, cloud, mbs, total_mb, secs, len(samp), sum(samp) / len(samp))
+
+
+def avg_download_mbs(gpu_id: str, cloud: str, data: dict[str, Any] | None = None) -> float | None:
+    """Average recorded model-download speed (MB/s) for a GPU+cloud pair, or None."""
+    data = data if data is not None else load()
+    p = (data.get("pairs") or {}).get(_key(gpu_id, cloud)) or {}
+    samp = [x for x in (p.get("download_mbs_samples") or []) if isinstance(x, (int, float))]
+    return round(sum(samp) / len(samp), 1) if samp else None
+
+
 def _pair(data: dict[str, Any], key: str) -> dict[str, Any]:
     pairs = data.setdefault("pairs", {})
     if key not in pairs or not isinstance(pairs[key], dict):

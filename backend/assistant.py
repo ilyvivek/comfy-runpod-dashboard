@@ -6194,13 +6194,28 @@ async def _chat_stream_inner(
         # JSON retry / empty retry) decrement `attempt` before continuing so
         # they do NOT consume the 3 network retry attempts.
         attempt = 0
+        _req_n = 0              # model requests started this turn (the chat shows one line each)
+        _req_prev_attempt = 0   # attempt number of the previous loop pass (to tell a retry from a new request)
+        _req_retry = 0          # network retries of the CURRENT request
         while attempt < 3:
             attempt += 1
             _t0 = time.monotonic()
             latency_ms = 0
             _stream_meta = {"id": None, "model": None, "provider": None}
             _last_call_usage = {}
-            yield {"type": "status", "message": "API Request..."}
+            # A pass whose attempt number went UP is a network retry of the same
+            # request; an in-turn round-trip (fetch / web tool / re-ask) decrements
+            # `attempt` first, so it lands on the same number = a NEW request.
+            if _req_n and attempt > _req_prev_attempt:
+                _req_retry += 1
+                logger.info("[Assistant] Model request %d of this turn is being retried (network retry %d).", _req_n, _req_retry)
+                yield {"type": "status", "message": "API Request...", "request_n": _req_n, "phase": "waiting", "retry": _req_retry}
+            else:
+                _req_n += 1
+                _req_retry = 0
+                logger.info("[Assistant] Model request %d of this turn started.", _req_n)
+                yield {"type": "status", "message": "API Request...", "request_n": _req_n, "phase": "waiting"}
+            _req_prev_attempt = attempt
             try:
                 async with client.stream(
                     "POST", OPENROUTER_URL, json=payload,
@@ -6243,7 +6258,7 @@ async def _chat_stream_inner(
                         try:
                             line = await asyncio.wait_for(_line_iter.__anext__(), timeout=15.0)
                         except asyncio.TimeoutError:
-                            yield {"type": "status", "message": f"Still thinking... {int(time.monotonic() - _turn_start)}s"}
+                            yield {"type": "status", "message": f"Still thinking... {int(time.monotonic() - _turn_start)}s", "request_n": _req_n, "phase": "thinking", "elapsed_s": int(time.monotonic() - _turn_start)}
                             continue
                         except StopAsyncIteration:
                             break

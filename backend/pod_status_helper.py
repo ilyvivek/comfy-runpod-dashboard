@@ -120,10 +120,18 @@ def cmd_stage(label):
         d = _read()
         d.setdefault("files", [])
         current = d.get("stage") or ""
+        # TRUE STEP TIMES (2026-12-19, setup timeline showed 0:00 for every
+        # finished step): record the pod-clock time each stage label is FIRST
+        # reached, so the dashboard can show real per-step durations instead of
+        # the moment its (slower) poll happened to notice the change.
+        st = d.setdefault("stage_times", {})
+        if label not in st:
+            st[label] = time.time()
         # Only move FORWARD through the known stages. Unknown labels (e.g. a future
         # bootstrap) are always allowed through so we never block a real advance.
         if current in _STAGE_ORDER and label in _STAGE_ORDER:
             if _STAGE_ORDER.index(label) < _STAGE_ORDER.index(current):
+                _write(d)  # keep the recorded step time, but never regress the stage
                 return  # never regress — keep the furthest stage reached
         d["stage"] = label
         _write(d)

@@ -257,11 +257,11 @@ async def _c_everyday(h):
 
 
 checks = [
-    {"name": "Claude Sonnet: real chat reply, isolation CLEAN, own usage", "fn": _c_sonnet},
-    {"name": "Gemini (Google plan): real chat reply, isolation CLEAN, own usage", "fn": _c_gemini},
-    {"name": "Claude via Google plan (temp config): reply, isolation CLEAN, own usage", "fn": _c_temp},
+    {"name": "Claude Sonnet - real chat reply, isolation CLEAN, own usage", "fn": _c_sonnet},
+    {"name": "Gemini (Google plan) - real chat reply, isolation CLEAN, own usage", "fn": _c_gemini},
+    {"name": "Claude via Google plan (temp config) - reply, isolation CLEAN, own usage", "fn": _c_temp},
     {"name": "Claude Sonnet reads a real picture", "fn": _l_sonnet},
     {"name": "Gemini reads a real picture", "fn": _l_gemini},
     {"name": "Claude via Google plan reads a real picture", "fn": _l_temp},
-    {"name": "Everyday re-activated: OpenRouter serves again", "fn": _c_everyday},
+    {"name": "Everyday re-activated - OpenRouter serves again", "fn": _c_everyday},
 ]

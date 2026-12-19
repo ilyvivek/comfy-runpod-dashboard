@@ -4888,3 +4888,7 @@ body.resizing .topbar { transition: none; }
 .st-other { color: var(--text-1); background: rgba(255, 255, 255, 0.05); border-color: var(--border); }
 
 #report-store-note { margin-top: 14px; word-break: break-all; }
+
+/* Per-request line in the agent chat (the After Hours skin restyles it). */
+.agent-req-line { display: flex; align-items: center; gap: 8px; padding: 2px 4px; font-size: 12px; opacity: .75; }
+.agent-req-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }

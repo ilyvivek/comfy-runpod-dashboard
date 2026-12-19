@@ -126,6 +126,15 @@ async def teardown(harness: dict) -> None:
             Path(p).unlink()
     except Exception:
         pass
+    # The run also leaves a copy of the test picture in the user's REFERENCE pictures
+    # (<timestamp>_batch1218_hover_test.png, 9 copies found 2026-12-19) — remove only those.
+    try:
+        for it in (await api(harness, "/api/reference-images")).get("images", []):
+            fn = str(it.get("filename") or "")
+            if fn.endswith("_" + TEST_IMG):
+                await api(harness, "/api/reference-images", "DELETE", {"filename": fn})
+    except Exception:
+        pass
     await aflow.standard_teardown(harness, LABEL)
 
 
@@ -462,14 +471,14 @@ async def _check_no_outputs_polling(harness: dict) -> dict:
 
 
 checks = [
-    {"name": "Sessions header: no sub-line, round + / flask / search buttons", "fn": _check_header},
+    {"name": "Sessions header - no sub-line, round + / flask / search buttons", "fn": _check_header},
     {"name": "Search slides out; Esc closes", "fn": _check_search},
-    {"name": "Chat: old menu gone, Where-to-generate beside the pill, no tooltip on +", "fn": _check_chat_panel},
+    {"name": "Chat - old menu gone, Where-to-generate beside the pill, no tooltip on +", "fn": _check_chat_panel},
     {"name": "+ menu holds the character item", "fn": _check_plus_menu},
-    {"name": "Sessions: chat + AI memory + outputs saved and restored; new session empty", "fn": _check_session_roundtrip},
+    {"name": "Sessions - chat + AI memory + outputs saved and restored; new session empty", "fn": _check_session_roundtrip},
     {"name": "Reload restores the active session", "fn": _check_reload_restores},
     {"name": "Experiment empty state and Review hands this session's images", "fn": _check_experiment_empty_and_review},
-    {"name": "Output card hover bar: attach, more menu, delete + undo", "fn": _check_hover_bar},
-    {"name": "Touch: taps, action bar by tap, edge drag", "fn": _check_touch},
+    {"name": "Output card hover bar - attach, more menu, delete + undo", "fn": _check_hover_bar},
+    {"name": "Touch - taps, action bar by tap, edge drag", "fn": _check_touch},
     {"name": "No /api/outputs polling while idle", "fn": _check_no_outputs_polling},
 ]

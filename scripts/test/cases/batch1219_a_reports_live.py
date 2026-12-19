@@ -199,7 +199,7 @@ async def check_freeze_and_cost(harness: dict) -> dict:
 
 
 checks = [
-    {"name": "List of GPUs: Show All / Hide Unused", "fn": check_gpu_show_all},
+    {"name": "List of GPUs - Show All / Hide Unused", "fn": check_gpu_show_all},
     {"name": "Opening attached image in the viewer", "fn": check_attached_image_opens},
     {"name": "No freeze while the agent streams + cost total matches the ledger", "fn": check_freeze_and_cost},
 ]

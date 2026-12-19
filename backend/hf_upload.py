@@ -43,12 +43,12 @@ def _hf_headers() -> dict[str, str]:
 
 
 async def _hf_username() -> str:
-    """Return the HF username for the configured token (via /api/whoami)."""
+    """Return the HF username for the configured token (via /api/whoami-v2)."""
     headers = _hf_headers()
     if not headers:
         raise RuntimeError("HF_TOKEN is not configured — set it in .env to upload models to HuggingFace.")
     async with httpx.AsyncClient(timeout=20.0) as client:
-        resp = await client.get(f"{HF_API}/whoami", headers=headers)
+        resp = await client.get(f"{HF_API}/whoami-v2", headers=headers)
     if resp.status_code != 200:
         raise RuntimeError(f"HuggingFace whoami failed (HTTP {resp.status_code}) — check your HF_TOKEN.")
     data = resp.json()

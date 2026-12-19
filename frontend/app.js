@@ -9325,7 +9325,13 @@ function renderGpuSelect() {
         const blocked = (gClouds.length > 1 && allowed.length === 1) ? ` (only ${allowed[0].toLowerCase()} allowed)` : "";
         const cooling = (gpu.cooldowns && Object.keys(gpu.cooldowns).length) ? " (cooling)" : "";
         const estTxt = gpu.est_cost_1_img != null ? ` (~$${Number(gpu.est_cost_1_img).toFixed(2)}/img)` : "";
-        opt.textContent = `${gpu.cost_per_hr ? `${gpu.label} — $${gpu.cost_per_hr.toFixed(2)}/hr${estTxt}` : gpu.label}${blocked}${cooling}`;
+        // Show BOTH cloud prices when both exist and differ ("$0.34 Community · $0.89 Secure"); one price otherwise.
+        const _comm = Number(gpu.community_price) || 0;
+        const _sec = Number(gpu.secure_price) || 0;
+        const priceTxt = (_comm > 0 && _sec > 0 && _comm.toFixed(2) !== _sec.toFixed(2))
+            ? `$${_comm.toFixed(2)} Community · $${_sec.toFixed(2)} Secure${estTxt}`
+            : (gpu.cost_per_hr ? `$${gpu.cost_per_hr.toFixed(2)}/hr${estTxt}` : "");
+        opt.textContent = `${priceTxt ? `${gpu.label} — ${priceTxt}` : gpu.label}${blocked}${cooling}`;
         const tips = [];
         if (gpu.score_label === "proven") tips.push("Proven reliable");
         else if (gpu.score_label === "poor") tips.push("Poor record — used last");
@@ -9555,6 +9561,7 @@ async function refreshGpuStats() {
             `<span class="ok">${p.boots_ok || 0} boot(s)</span>` +
             `<span class="bad">${p.boot_failures || 0} fail(s)</span>` +
             `<span>${boot}</span>` +
+            (p.avg_download_mbs != null ? `<span title="Average model download speed measured on this GPU + cloud. Secure data-center pods measured ~350-520 MB/s; Community machines (home/ISP internet lines) ~60-120 MB/s.">${Math.round(Number(p.avg_download_mbs))} MB/s download</span>` : "") +
             `<span>${img1Txt}</span>` +
             `<span>${imgExTxt}</span>` +
             `<span>${p.stalls} stall(s)</span>` +
@@ -13313,11 +13320,65 @@ const summary = document.createElement("summary");
         makeUserMessageClickable(userMsg);
         box.scrollTop = box.scrollHeight;
 
-        // Status line: "API Request..." while the connection is being made.
-        const statusEl = document.createElement("div");
-        statusEl.className = "assistant-status";
-        statusEl.textContent = "API Request...";
-        box.appendChild(statusEl);
+        // REQUEST LINES (user request 2026-12-19): every model request of the turn
+        // (the first one, and one more after each round of fetches) gets its OWN
+        // small line, placed in the stream at the point where that request starts.
+        // waiting -> thinking -> answered ("Request N · answered in 1.8 s");
+        // an error/abort settles it to "stopped"; a network retry updates the same line.
+        const reqLines = [];
+        let curReq = null;
+        const reqSetText = (r, txt) => {
+            const t = r.el.querySelector(".agent-req-text");
+            if (t && t.textContent !== txt) t.textContent = txt;
+        };
+        const startReqLine = (n) => {
+            const el = document.createElement("div");
+            el.className = "agent-req-line";
+            el.dataset.n = String(n);
+            el.dataset.state = "waiting";
+            el.innerHTML = '<span class="agent-req-dot" aria-hidden="true"></span><span class="agent-req-text"></span>';
+            const r = { n, el, t0: Date.now() };
+            reqSetText(r, `Request ${n} · waiting for the model…`);
+            box.appendChild(el);
+            reqLines.push(r);
+            curReq = r;
+            return r;
+        };
+        const settleReq = (state) => {
+            const r = curReq;
+            if (!r) return;
+            curReq = null;
+            const secs = (Date.now() - r.t0) / 1000;
+            r.el.dataset.state = state;
+            reqSetText(r, state === "answered"
+                ? `Request ${r.n} · answered in ${secs.toFixed(1)} s`
+                : `Request ${r.n} · stopped`);
+        };
+        const onReqStatus = (evt) => {
+            const n = Number(evt.request_n) || 0;
+            if (!n) {
+                // older backend without request numbers: just reword the current line
+                if (curReq) reqSetText(curReq, `Request ${curReq.n} · ${evt.message || "waiting for the model…"}`);
+                return;
+            }
+            // a late "still thinking" heartbeat for a request that already answered must not reopen it
+            if (!curReq && reqLines.length && n <= reqLines[reqLines.length - 1].n) return;
+            if (!curReq || curReq.n !== n) {
+                settleReq("answered");
+                startReqLine(n);
+            }
+            if (evt.retry) {
+                curReq.el.dataset.state = "waiting";
+                reqSetText(curReq, `Request ${n} · retrying (${evt.retry})…`);
+            } else if (evt.phase === "thinking") {
+                curReq.el.dataset.state = "thinking";
+                reqSetText(curReq, `Request ${n} · still thinking · ${Math.max(0, Math.round((Date.now() - curReq.t0) / 1000))} s`);  // this request's own time, not the turn's
+            } else {
+                curReq.el.dataset.state = "waiting";
+                reqSetText(curReq, `Request ${n} · waiting for the model…`);
+            }
+        };
+        startReqLine(1);
         box.scrollTop = box.scrollHeight;
 
         // PER-ROUND THINKING BLOCKS (user request 2026-09-28): each fetch round
@@ -13595,9 +13656,10 @@ const summary = document.createElement("summary");
                     let evt;
                     try { evt = JSON.parse(data); } catch { continue; }
                     if (evt.type === "status") {
-                        statusEl.textContent = evt.message || "API Request...";
+                        onReqStatus(evt);
                         followScroll();
                     } else if (evt.type === "reasoning") {
+                        settleReq("answered");
                         // PER-ROUND THINKING (user request 2026-09-28): stream
                         // this round's reasoning into its OWN thinking block.
                         const t = ensureThinking();
@@ -13612,6 +13674,7 @@ const summary = document.createElement("summary");
                         if (t.isLocked()) t.body.scrollTop = t.body.scrollHeight;
                         followScroll();
                     } else if (evt.type === "content") {
+                        settleReq("answered");
                         replyText += evt.delta || "";
                         // RENDER BATCHING (user report 2026-11-28, "App freezing"):
                         // renderStream is a FULL markdown render + DOM reconcile —
@@ -13632,6 +13695,7 @@ const summary = document.createElement("summary");
                             });
                         }
                     } else if (evt.type === "fetch") {
+                        settleReq("answered");
                         // ROUND BOUNDARY (user request 2026-09-28): this round is
                         // done — finalize its thinking block so the NEXT round's
                         // reasoning starts a fresh one.
@@ -13651,7 +13715,6 @@ const summary = document.createElement("summary");
                             }
                             populateFetchCard(card, evt.receipts);
                         }
-                        statusEl.textContent = "Fetched app data — continuing…";
                         followScroll();
 } else if (evt.type === "plan_restarted") {
                         // PERSIST (user decision 2026-11-29): the backend dropped
@@ -13675,7 +13738,7 @@ const summary = document.createElement("summary");
                         }
                         streamSegs.length = 0;
                         replyText = "";
-                        if (statusEl) statusEl.textContent = evt.message || "Re-reading the live app state — continuing…";
+                        settleReq("answered");
                         if (currentThinking) { currentThinking.toggle.classList.remove("streaming"); currentThinking = null; }
                     } else if (evt.type === "done") {
                         // CONCEPT NAMES (user request 2026-09-28): the AI prints
@@ -13769,7 +13832,7 @@ const summary = document.createElement("summary");
                 el.innerHTML = renderMarkdown(replyText || "(proposed an action below)");
                 box.appendChild(el);
             }
-            statusEl.remove();
+            settleReq("answered");
             // TOKEN USAGE (Mods_to_make.md line 23, 2026-10-02): a small line under
             // this turn showing exactly how many tokens it used.
             if (turnUsage) {
@@ -14166,7 +14229,9 @@ const summary = document.createElement("summary");
             }
         } catch (err) {
             const msg = err?.message || String(err);
-            statusEl.remove();
+            const _wasAborted = myGen !== chatAbortGen || (err && err.name === "AbortError");
+            if (_wasAborted) { for (const r of reqLines) r.el.remove(); curReq = null; }
+            else { settleReq("stopped"); for (const r of reqLines) if (r.el.dataset.state === "waiting" || r.el.dataset.state === "thinking") { r.el.dataset.state = "stopped"; reqSetText(r, `Request ${r.n} · stopped`); } }
             for (const t of thinkingBlocks) t.toggle.remove();
             for (const s of streamSegs) s.el.remove();
             // Mods_to_make.md line 19 (2026-09-28): a Clear-aborted stream is NOT

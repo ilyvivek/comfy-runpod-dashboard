@@ -4922,10 +4922,37 @@ class RunPodManager:
             "files_total": len(files),
             "files_done": len([f for f in files if f.get("status") == "done"]),
         }
+        # TRUE STEP TIMES (2026-12-19): seconds since the FIRST recorded stage,
+        # measured on the pod's own clock (offset-free), keyed by stage label.
+        _st = progress.get("stage_times") if isinstance(progress.get("stage_times"), dict) else {}
+        _st = {k: v for k, v in _st.items() if isinstance(v, (int, float))}
+        if _st:
+            _base = min(_st.values())
+            event["stage_secs"] = {k: round(v - _base, 1) for k, v in sorted(_st.items(), key=lambda kv: kv[1])}
+            # AVERAGE DOWNLOAD SPEED (2026-12-19): total model MB / the pod-clock time
+            # between "Downloading models" and "Models downloaded". Recorded ONCE per
+            # pod for its GPU+cloud pair (display + diagnostics only — no score/kill change).
+            _dl0, _dl1 = _st.get("Downloading models"), _st.get("Models downloaded")
+            if isinstance(_dl0, (int, float)) and isinstance(_dl1, (int, float)) and _dl1 > _dl0 and total > 0:
+                _avg = total / (_dl1 - _dl0)
+                event["download_avg_mbs"] = round(_avg, 1)
+                event["download_secs"] = round(_dl1 - _dl0, 1)
+                if getattr(self, "_boot_speed_recorded_for", None) != self.state.pod_id:
+                    self._boot_speed_recorded_for = self.state.pod_id
+                    logger.info("[PodManager] Model downloads on this pod: %.0f MB in %.0f s = %.1f MB/s average (%s, %s cloud). For reference: Secure data-center pods measured ~350-520 MB/s, Community machines ~60-120 MB/s (network probe 2026-12-19).",
+                                total, _dl1 - _dl0, _avg, self.state.gpu_label or self.state.gpu_id, self.state.cloud_type or "?")
+                    try:
+                        from backend.gpu_stats import record_download_speed
+                        record_download_speed(self.state.gpu_id, self.state.cloud_type, _avg, total, _dl1 - _dl0)
+                    except Exception as exc:
+                        logger.warning("[PodManager] Could not record the download speed: %s", exc)
         sig = (event["stage"], event["detail"], event["current_file"], pct, stalled, terminating, tuple(event["failed_files"]), tuple(event["stalled_files"]))
         if sig == self._boot_last_sig:
             return None  # nothing changed — do NOT spam the websocket
         self._boot_last_sig = sig
+        if event.get("stage_secs") and event["stage_secs"] != getattr(self, "_boot_last_stage_secs", None):
+            self._boot_last_stage_secs = event["stage_secs"]
+            logger.info("[PodManager] Pod step times (seconds after the first step, pod clock): %s", event["stage_secs"])
         if stalled and not self._boot_stall_warned:
             self._boot_stall_warned = True
             logger.warning(

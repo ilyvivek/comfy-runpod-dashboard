@@ -1591,6 +1591,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
     "backend.gpu_stats": [
         ("gpu stats store filename", "gpu_stats.json", "string"),
         ("gpu stats boot record", "Boot time recorded", "string"),
+        ("per-pod model download speed recorded (2026-12-19)", "Model download speed recorded", "string"),
         ("gpu stats stall record", "Stall event recorded", "string"),
         ("gpu stats boot-failure record", "BOOT FAILURE recorded", "string"),
         ("gpu stats trusted-pair helper (2026-09-26)", "A pair is TRUSTED (high-performing)", "string"),
@@ -1771,6 +1772,7 @@ def main() -> int:
         # download of a file already present (source bundled as data).
         ("backend/pod_status_helper.py", "skipping redundant download"),
         ("backend/pod_status_helper.py", "FULL-LOG ARCHIVING (2026-12-18"),
+        ("backend/pod_status_helper.py", "TRUE STEP TIMES (2026-12-19"),
         # 2026-10-01 (user decision): the pod-side helper serves the pod's REAL
         # disk usage at /disk and removes a deleted model's leftover .aria2
         # control file so a re-download starts clean (source bundled as data).

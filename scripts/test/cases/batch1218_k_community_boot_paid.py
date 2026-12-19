@@ -335,9 +335,45 @@ async def _check_boot_timing_report(harness: dict) -> dict:
     return {"ok": ok, "evidence": f"boot marks={marks}; gaps={gaps}; agent steps={acts}"}
 
 
+async def _check_step_times_and_speed(harness: dict) -> dict:
+    """2026-12-19: real per-step setup times come from the pod clock, and the pod's average
+    model-download speed is logged, saved for its GPU+cloud pair, and shown on the summary card."""
+    import re as _re
+    import json as _json
+    import urllib.request as _ur
+    lines = harness["log_watcher"].raw_lines[_s(harness).get("log_start", 0):]
+    steps = [ln for ln in lines if "Pod step times (seconds after the first step" in ln]
+    last_steps = steps[-1].split("): ", 1)[-1][:400] if steps else ""
+    labels = _re.findall(r"'([^']+)': [0-9.]+", last_steps)
+    offs = [float(x) for x in _re.findall(r"': ([0-9.]+)", last_steps)]
+    speed_line = next((ln for ln in lines if "Model downloads on this pod:" in ln), "")
+    saved_line = next((ln for ln in lines if "Model download speed recorded" in ln), "")
+    m = _re.search(r"= ([0-9.]+) MB/s average", speed_line)
+    mbs = float(m.group(1)) if m else None
+    api_mbs = None
+    try:
+        with _ur.urlopen("http://127.0.0.1:8777/api/gpu/stats", timeout=10) as r:
+            pairs = _json.loads(r.read().decode("utf-8")).get("pairs", [])
+        api_mbs = [(p.get("gpu_id"), p.get("cloud"), p.get("avg_download_mbs")) for p in pairs if p.get("avg_download_mbs") is not None]
+    except Exception as exc:  # noqa: BLE001
+        api_mbs = f"error {exc}"
+    page = harness["driver"].page
+    card = await page.evaluate("() => { const c = document.querySelector('.ah-pod-sum'); return c ? c.innerText.replace(/\\s+/g, ' ').slice(0, 400) : ''; }")
+    shot = await harness["driver"].screenshot("batch1219_k_summary_card_speed")
+    spread_ok = len(labels) >= 4 and len(set(offs)) >= 3
+    ok = spread_ok and mbs is not None and bool(saved_line) and isinstance(api_mbs, list) and bool(api_mbs) and "Model downloads" in card
+    short = lambda t: t.split("] ", 1)[-1][:240]
+    return {"ok": ok, "evidence": (
+        f"step times line={last_steps or 'MISSING'} ({len(labels)} steps, {len(set(offs))} distinct offsets); "
+        f"speed={short(speed_line) or 'MISSING'}; saved={short(saved_line) or 'MISSING'}; api pairs with speed={api_mbs}; "
+        f"summary card='{card}'; shot={shot}"
+    )}
+
+
 checks = [
     {"name": "Real pod boot timeline, no Image-not-found shimmer, and Pod Summary card", "fn": _check_generate_and_timeline},
     {"name": "Community GPU booted under 180 s with the full boot log relayed", "fn": _check_community_boot_logged},
-    {"name": "Reports: plan sheet status, image names, plan indicator, LoRA strengths, GPU shown", "fn": _check_plan_reports},
-    {"name": "Reports: ComfyUI launch timing and agent step timing", "fn": _check_boot_timing_report},
+    {"name": "Reports - plan sheet status, image names, plan indicator, LoRA strengths, GPU shown", "fn": _check_plan_reports},
+    {"name": "Reports - ComfyUI launch timing and agent step timing", "fn": _check_boot_timing_report},
+    {"name": "Real step times from the pod clock and download speed saved and shown", "fn": _check_step_times_and_speed},
 ]
