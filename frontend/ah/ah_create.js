@@ -99,8 +99,8 @@
             keep_warm_remaining_s: 0,
             keep_warm_at: 0,
             settings: {
-                park_enabled: true,
-                keep_warm_enabled: true,
+                park_enabled: false,
+                keep_warm_enabled: false,
                 keep_warm_minutes: 5,
                 parked_idle_terminate_minutes: 60,
             },
@@ -1704,7 +1704,7 @@
         if (!T.race && (op || status)) T.race = { start: (op ? op.t_launch * 1000 : now) };
         G.steps = T;
         // race / pod / ready come from the pod status itself
-        if (status !== "creating" && status !== "offline" && T.race && !T.race.end) { T.race.end = now; T.pod = T.pod || { start: now }; }
+        if (status !== "creating" && status !== "offline" && status !== "idle" && T.race && !T.race.end) { T.race.end = now; T.pod = T.pod || { start: now }; }
         if (status === "running" && T.pod && !T.pod.end) { T.pod.end = now; }
         if (st.comfy_ready) { stepActive("ready"); stepDone("ready"); }
         const failed = [1, 2, 3, 4].some((n) => G.setup[n] && G.setup[n].state === "failed");
@@ -1778,7 +1778,7 @@
         const queueBusy = activeJobs.length + pendingJobs.length > 0;
         if (st.estimated_cost != null && Number(st.estimated_cost) > 0) G.lastCost = Number(st.estimated_cost);
 
-        const isOffline = status === "offline" || status === "terminated";
+        const isOffline = status === "offline" || status === "terminated" || status === "idle";
         const isError = status === "error";
         const isStopping = status === "terminating";
         const isReady = status === "running" && !!st.comfy_ready;
@@ -3344,13 +3344,13 @@
                 `<div class="ah-parked-rows">` +
                 `<div class="ah-parked-row">` +
                 `<span class="ah-parked-row-lbl">Park pods instead of terminating</span>` +
-                `<button type="button" class="ah-switch" id="ah-park-enabled" aria-pressed="true" aria-label="Park pods instead of terminating"><span></span></button>` +
+                `<button type="button" class="ah-switch" id="ah-park-enabled" aria-pressed="false" aria-label="Park pods instead of terminating"><span></span></button>` +
                 `</div>` +
                 `<div class="ah-parked-row">` +
                 `<span class="ah-parked-row-lbl">Keep pod warm before parking</span>` +
                 `<span class="ah-parked-row-ctl">` +
                 `<label class="ah-parked-num-wrap" for="ah-keep-warm-mins"><input type="number" class="ah-parked-num" id="ah-keep-warm-mins" min="0" max="120" step="1" value="5" aria-label="Keep pod warm minutes">min</label>` +
-                `<button type="button" class="ah-switch" id="ah-keep-warm-enabled" aria-pressed="true" aria-label="Keep pod warm before parking"><span></span></button>` +
+                `<button type="button" class="ah-switch" id="ah-keep-warm-enabled" aria-pressed="false" aria-label="Keep pod warm before parking"><span></span></button>` +
                 `</span>` +
                 `</div>` +
                 `<div class="ah-parked-row">` +
@@ -5097,7 +5097,7 @@
             if (currentKeepWarmSecs() > 0 || S.parked.count > 0) renderParkedPill();
             if (!createVisible()) return;
             const st = S.podStatus || window.__lastPodStatus || {};
-            const busy = (String(st.status || "offline").toLowerCase() !== "offline") || (S.queueJobs || []).some((j) => JOB_LIVE.includes(String(j.status || "").toLowerCase()));
+            const busy = (!["offline", "idle"].includes(String(st.status || "offline").toLowerCase())) || (S.queueJobs || []).some((j) => JOB_LIVE.includes(String(j.status || "").toLowerCase()));
             const stN = String(st.status || "offline").toLowerCase();
             if (stN === "creating" || stN === "starting" || (stN === "running" && !st.comfy_ready)) renderPodCard();   // elapsed timers tick every second while setting up
             if (Date.now() - lastPoll >= (busy ? 2500 : 8000)) {

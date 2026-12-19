@@ -572,11 +572,17 @@ def _torch_variant_for_gpu(gpu_id: str) -> str:
     return "cu13" if "blackwell" in str(gpu_id or "").lower() else "cu128"
 
 
+# USER DECISION 2026-12-19 ("Let's do your recommended 3 min"): a WOKEN parked pod
+# (its disk already holds ComfyUI + the models) must be ready within 3 minutes or it
+# is terminated. Fresh pods keep the normal 900 s default of wait_until_comfy_ready.
+RESUME_READY_TIMEOUT_S = 180.0
+
+
 def _load_parked_pod_settings() -> dict[str, Any]:
     """Load persisted parked-pod + keep-warm settings from data_file('parked_pod_settings.json')."""
     defaults: dict[str, Any] = {
-        "park_enabled": True,
-        "keep_warm_enabled": True,
+        "park_enabled": False,
+        "keep_warm_enabled": False,
         "keep_warm_minutes": 5,
         "parked_idle_terminate_minutes": 60,
     }
@@ -685,6 +691,9 @@ class RunPodManager:
         # pod IDs whose boot outcome has already been recorded so GpuStats / DC
         # stats / cooldowns record at most ONE sample per pod.
         self._boot_recorded_pod_ids: set[str] = set()
+        # WOKEN PARKED PODS (2026-12-19): a pod resumed from the parked pool is NOT a
+        # fresh boot — its boot time / boot failure must never enter GPU reliability.
+        self._woken_pod_ids: set[str] = set()
         # PER-POD BOOT-FAILURE GUARD (2026-12-13): prevent two concurrent
         # wait_until_comfy_ready watchers from double-counting the 180 s boot
         # failure for the same pod in gpu_stats / gpu_cooldowns / dc_stats.
@@ -2191,6 +2200,13 @@ class RunPodManager:
             and self.state.status == "running"
             and not self._is_training_pod
             and not bootstrap_override
+            and not await self._keep_warm_pod_too_small(
+                models=models,
+                per_job_sets=per_job_sets,
+                per_job_resolutions=per_job_resolutions,
+                per_job_frames=per_job_frames,
+                min_vram_gb=min_vram_gb,
+            )
         ):
             self.cancel_keep_warm("new launch reusing keep-warm pod")
             self.touch_activity()
@@ -4962,7 +4978,7 @@ class RunPodManager:
         await self._broadcast_event({"type": "pod_status", "data": self.state.to_dict()})
         return self.state
 
-    async def _try_resume_parked_pod(
+    async def _compute_vram_floor(
         self,
         *,
         models: list[dict[str, str]],
@@ -4970,12 +4986,8 @@ class RunPodManager:
         per_job_resolutions: list[tuple[int, int] | None] | None = None,
         per_job_frames: list[int | None] | None = None,
         min_vram_gb: float = 0.0,
-        on_boot: Optional[Any] = None,
-        on_live_download: Optional[Any] = None,
-    ) -> Optional[PodState]:
-        """Try resuming a parked pod matching VRAM + model overlap; return ready PodState or None."""
-        if not self._parked_pods:
-            return None
+    ) -> float:
+        """Minimum GPU VRAM (GB) the requested models/jobs need (shared by wake-up and keep-warm reuse)."""
         eff_min_vram = float(min_vram_gb or 0.0)
         if models or per_job_sets:
             try:
@@ -5002,6 +5014,46 @@ class RunPodManager:
                     eff_min_vram = max(eff_min_vram, _vram_floor_for_set(models)[0] or 0.0)
             except Exception:
                 pass
+        return eff_min_vram
+
+    async def _keep_warm_pod_too_small(self, **floor_kwargs: Any) -> bool:
+        """True (after parking the warm pod) when the new request needs more VRAM than the warm pod has."""
+        try:
+            need = await self._compute_vram_floor(**floor_kwargs)
+            have = self._infer_vram_gb(self.state.gpu_id, self.state.gpu_label)
+        except Exception as exc:
+            logger.info("[PodManager] Keep-warm VRAM check failed (%s) — reusing the warm pod as before.", exc)
+            return False
+        if need > 0 and have > 0 and have < need:
+            logger.info(
+                "[PodManager] Keep-warm reuse check: expected >= %.0f GB VRAM, warm pod has %.0f GB — parking it and launching a fresh pod.",
+                need, have,
+            )
+            await self.stop_pod_to_pool(reason="warm pod too small for the new request")
+            return True
+        return False
+
+    async def _try_resume_parked_pod(
+        self,
+        *,
+        models: list[dict[str, str]],
+        per_job_sets: list[list[dict[str, Any]]] | None = None,
+        per_job_resolutions: list[tuple[int, int] | None] | None = None,
+        per_job_frames: list[int | None] | None = None,
+        min_vram_gb: float = 0.0,
+        on_boot: Optional[Any] = None,
+        on_live_download: Optional[Any] = None,
+    ) -> Optional[PodState]:
+        """Try resuming a parked pod matching VRAM + model overlap; return ready PodState or None."""
+        if not self._parked_pods:
+            return None
+        eff_min_vram = await self._compute_vram_floor(
+            models=models,
+            per_job_sets=per_job_sets,
+            per_job_resolutions=per_job_resolutions,
+            per_job_frames=per_job_frames,
+            min_vram_gb=min_vram_gb,
+        )
 
         req_names = {
             (str(m.get("filename") or "").strip() or str(m.get("url") or "").rsplit("/", 1)[-1]).lower()
@@ -5177,11 +5229,29 @@ class RunPodManager:
                 pid, self.state.gpu_label or pid, len(already_on_pod), len(missing_from_pod),
             )
             self._manual_terminate_ts = 0.0
-            ready = await self.wait_until_comfy_ready(timeout=900.0, on_boot=on_boot, on_progress=_on_progress)
+            self._woken_pod_ids.add(pid)
+            ready = await self.wait_until_comfy_ready(timeout=RESUME_READY_TIMEOUT_S, on_boot=on_boot, on_progress=_on_progress)
             if not ready:
                 if self._shutting_down or self._manual_terminate_ts > 0:
                     raise RuntimeError("Pod resume cancelled.")
-                logger.warning("[PodManager] Resumed parked pod %s failed to become ready — trying next option.", pid)
+                logger.warning(
+                    "[PodManager] Woken parked pod %s: expected ready within %.0f s, not ready — terminating it to stop billing.",
+                    pid, RESUME_READY_TIMEOUT_S,
+                )
+                # wait_until_comfy_ready normally terminates the pod itself on a
+                # timeout; make sure of it so a not-ready pod can never keep billing
+                # while a second pod launches (double billing).
+                try:
+                    await self._delete_one_pod(pid)
+                except Exception as _del_exc:
+                    logger.warning("[PodManager] Could not delete not-ready woken pod %s: %s", pid, _del_exc)
+                self._all_pod_ids.discard(pid)
+                _SESSION_POD_IDS.discard(pid)
+                self._woken_pod_ids.discard(pid)
+                self._current_pod_models = []
+                self.state = PodState(status="offline")
+                await self._broadcast_event({"type": "pod_status", "data": self.state.to_dict()})
+                await self._broadcast_parked_updated()
                 self._creating = True
                 continue
             if missing_from_pod:
@@ -5913,7 +5983,7 @@ class RunPodManager:
             _is_runpod_pod = (self.state.provider or "runpod_pod") == "runpod_pod"
             _clock_start = self.state.running_since if self.state.running_since > 0 else t_start
             _elapsed = time.time() - _clock_start
-            if _is_runpod_pod and not _failure_recorded and not self.state.comfy_ready and _elapsed >= _fail_threshold_s:
+            if _is_runpod_pod and not _failure_recorded and not self.state.comfy_ready and _elapsed >= _fail_threshold_s and (self.state.pod_id or "") not in self._woken_pod_ids:
                 # FAST-BOOT FILL EXEMPTION (fix 2026-11-29, seen live): the FILL pod
                 # downloads ~21 GB straight onto the volume, so it legitimately
                 # exceeds the edge threshold (the user's 180 s setting). A slow fill
@@ -6044,7 +6114,12 @@ class RunPodManager:
                         "[PodManager] *** COMFYUI FULLY BOOTED *** at %s after %.0f s (health check HTTP 200). Ready to generate.",
                         self.state.proxy_base_url, timeout - (deadline - time.time()),
                     )
-                    if _is_runpod_pod:
+                    if _is_runpod_pod and (self.state.pod_id or "") in self._woken_pod_ids:
+                        logger.info(
+                            "[PodManager] Woken parked pod %s ready in %.0f s (not counted as a fresh boot).",
+                            self.state.pod_id, max(0.0, time.time() - (self.state.running_since if self.state.running_since > 0 else t_start)),
+                        )
+                    elif _is_runpod_pod:
                         _boot_pod_id = self.state.pod_id or ""
                         if _boot_pod_id and _boot_pod_id in self._boot_recorded_pod_ids:
                             logger.info("[PodManager] Boot stats already recorded for pod %s — skipping duplicate boot record.", _boot_pod_id)
@@ -6361,7 +6436,7 @@ class RunPodManager:
         # watchdog in the loop ALREADY counted this failure (the threshold is
         # always below this budget), so record NOTHING here — double-recording
         # would double the failure count and skip a cooldown cycle.
-        if not _failure_recorded:
+        if not _failure_recorded and (self.state.pod_id or "") not in self._woken_pod_ids:
             try:
                 from backend.gpu_cooldowns import record_outcome
                 from backend.gpu_stats import record_boot_failure

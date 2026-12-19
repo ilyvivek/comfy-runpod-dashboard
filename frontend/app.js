@@ -2215,7 +2215,7 @@ function installKeyboardShortcuts() {
 /* ---------------- Pod status polling ---------------- */
 
 const STATUS_LABELS = {
-    offline: "OFFLINE", creating: "CREATING", starting: "STARTING",
+    offline: "OFFLINE", idle: "OFFLINE", creating: "CREATING", starting: "STARTING",
     running: "RUNNING", terminating: "TERMINATING", error: "ERROR",
 };
 
@@ -2240,7 +2240,10 @@ function updatePodUi(status) {
 
     // UI refinement (2026-09-26): FREEZE the active generation card in place as
     // a record when the pod stops (the two-column tracker keeps its final state).
-    if (status.status === "offline") {
+    // "idle" = the pod is parked (stopped, no active pod) — same as offline here.
+    const noActivePod = (status.status === "offline" || status.status === "idle");
+    const prevNoActivePod = (prevStatus === "offline" || prevStatus === "idle");
+    if (noActivePod) {
         if (activeProgressCard) freezeProgressCard("ended");
     }
 
@@ -2295,7 +2298,7 @@ function updatePodUi(status) {
     // the offline transition, reset the form + model rows to a fresh-app state
     // so the next AI run behaves exactly like a fresh app start (the user's
     // requested behavior: settings reset on pod termination).
-    if (status.status === "offline" && prevStatus && prevStatus !== "offline") {
+    if (noActivePod && prevStatus && !prevNoActivePod) {
         // AUTO-SELECT RESET (user request 2026-09-27): if the dropdown GPU was
         // chosen by the app's auto-selection, clear it when the pod ends so the
         // NEXT launch auto-selects again. A GPU the user picked by hand stays.

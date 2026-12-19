@@ -24,7 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from helpers import agent_flow as aflow  # noqa: E402
-from helpers.b1213 import app_base  # noqa: E402
+from helpers.b1213 import app_base, lines_since, log_lines  # noqa: E402
 
 name = "batch1219_d_parked_pod_timing_paid"
 LABEL = "batch1219_d"
@@ -130,11 +130,24 @@ async def check_run2_resume_parked_and_compare(harness: dict) -> dict:
     base = app_base(harness)
     # Give RunPod a few seconds to finish settling the STOPPED state before resuming
     await asyncio.sleep(5.0)
+    log_start = len(log_lines(harness))
     t0 = time.time()
     await aflow.step_send_prompt(harness, PROMPT, f"{LABEL}_run2", 6.0)
     path = await aflow.step_wait_image(harness, f"{LABEL}_run2")
     elapsed = round(time.time() - t0, 1)
     harness["timing"]["run2_total_s"] = elapsed
+
+    # The wake-up must be PROVEN from the log: a refused wake-up (RunPod has no free GPU on the
+    # parked pod's host) makes the app launch a fresh pod, so the time says nothing about resuming.
+    resumed = lines_since(harness, log_start, "Resumed parked pod")
+    refused = lines_since(harness, log_start, "could not wake") + lines_since(harness, log_start, "not enough free GPUs") + lines_since(harness, log_start, "GPU busy")
+    if not resumed:
+        reason = (refused[0].strip()[:300] if refused else "no 'Resumed parked pod' line in the log")
+        return {
+            "ok": False,
+            "inconclusive": True,
+            "evidence": f"INCONCLUSIVE: the parked pod did not actually wake up ({reason}); Run 2 took {elapsed}s (image={Path(path).name if path else 'none'}) and was a fresh launch, not a resume.",
+        }
 
     if not path:
         return {"ok": False, "evidence": f"Run 2 produced no image after {elapsed}s"}
@@ -144,15 +157,26 @@ async def check_run2_resume_parked_and_compare(harness: dict) -> dict:
 
     t1 = harness["timing"].get("run1_total_s", 0.0)
     saved = round(t1 - elapsed, 1)
+    run1_name = Path(str(harness["timing"].get("run1_img") or "")).name
+    differs = Path(path).name != run1_name
     return {
-        "ok": True,
-        "evidence": f"Run 1 (cold) = {t1}s vs Run 2 (resumed parked) = {elapsed}s (saved {saved}s, image={Path(path).name}); parked_count={parked.get('count')}",
+        "ok": bool(differs and saved > 0),
+        "evidence": f"Run 1 (cold) = {t1}s vs Run 2 (resumed parked) = {elapsed}s (saved {saved}s, image={Path(path).name}, run1 image={run1_name}, different image={differs}); resumed line={resumed[0].strip()[:160]}; parked_count={parked.get('count')}",
     }
 
 
 async def check_terminate_all_parked_clean(harness: dict) -> dict:
     """Clear all parked pods and verify 0 pods remain on RunPod."""
     base = app_base(harness)
+    # First wait (bounded, 60 s) until no park is still in flight, otherwise a pod that is
+    # mid-stop could be missed by terminate-all and then show up on the account.
+    deadline = time.time() + 60.0
+    while time.time() < deadline:
+        ps = await asyncio.to_thread(_req, base, "/api/pod/status")
+        parked_now = await asyncio.to_thread(_req, base, "/api/pods/parked")
+        if str(ps.get("status") or "").lower() in ("offline", "idle", "") and int(parked_now.get("count") or 0) >= 0 and not ps.get("pod_id"):
+            break
+        await asyncio.sleep(2.5)
     res = await asyncio.to_thread(_req, base, "/api/pods/parked/terminate-all", "POST", {}, 60.0)
     await asyncio.sleep(3.0)
     parked = await asyncio.to_thread(_req, base, "/api/pods/parked")
