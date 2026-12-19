@@ -20,6 +20,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
     "backend.comfy_mirror": [
         ("HF ComfyUI source mirror (2026-12-18)", "HuggingFace copy updated:", "string"),
     ],
+    "backend.pod_logs_archive": [
+        ("full pod boot log relayed to dashboard.log (2026-12-19)", "BOOT TIMELINE SUMMARY", "string"),
+    ],
     # NOTE (fix 2026-09-23): a dict literal with a DUPLICATE module key silently
     # keeps ONLY the last entry — earlier markers were never checked (seen live:
     # new agent_loop/assistant markers were added to the FIRST entry and the
@@ -1767,6 +1770,7 @@ def main() -> int:
         # 2026-09-28 (Mods_to_make.md line 11): the pod-side helper skips a live
         # download of a file already present (source bundled as data).
         ("backend/pod_status_helper.py", "skipping redundant download"),
+        ("backend/pod_status_helper.py", "FULL-LOG ARCHIVING (2026-12-18"),
         # 2026-10-01 (user decision): the pod-side helper serves the pod's REAL
         # disk usage at /disk and removes a deleted model's leftover .aria2
         # control file so a re-download starts clean (source bundled as data).

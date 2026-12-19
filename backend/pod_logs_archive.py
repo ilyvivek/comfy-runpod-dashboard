@@ -72,6 +72,9 @@ LOG_SOURCES: tuple[tuple[str, str], ...] = (
     ("all", "/alllogs"),
 )
 
+# Sources the pod reporter can serve from a byte position (?offset=N), archived in full and in order.
+OFFSET_SOURCES = {"bootstrap", "comfyui", "gpu"}
+
 # Poll cadence. The pod reporter returns the WHOLE accumulated log on every
 # fetch; we append only the new tail. 10 s is a good balance between
 # diagnostic freshness and not flooding the network / disk.
@@ -133,6 +136,12 @@ class _PodArchive:
         # Per-source "what we already wrote" state. Keyed by source name.
         self._written_hashes: dict[str, str] = {}
         self._written_lengths: dict[str, int] = {}
+        # FULL-LOG ARCHIVING (2026-12-18): byte offset already copied, per source, for the
+        # sources the pod reporter can serve from a position (None = old reporter, use the tail diff).
+        self._offsets: dict[str, Optional[int]] = {}
+        self._relay_partial: str = ""
+        self._relayed_lines = 0
+        self._boot_milestones: list[str] = []
         # Track prompt_ids the user submitted so meta.json can show them.
         self.prompt_ids: list[str] = []
 
@@ -189,6 +198,11 @@ class _PodArchive:
             logger.warning("[PodLogsArchive] Final snapshot failed for pod %s: %s", self.pod_id, exc)
         self._write_meta()
         logger.info("[PodLogsArchive] Stopped archiving for pod %s (final snapshot fetched).", self.pod_id)
+        if self._boot_milestones:
+            logger.info("[PodBoot] %s BOOT TIMELINE SUMMARY (%d setup-log lines relayed): %s",
+                        self.pod_id, self._relayed_lines, " | ".join(self._boot_milestones))
+        elif self._offsets.get("bootstrap") is None:
+            logger.info("[PodBoot] %s: no boot timeline — this pod's reporter could not serve its setup log from a position.", self.pod_id)
 
     # --- background loop ------------------------------------------------
 
@@ -241,6 +255,10 @@ class _PodArchive:
         except Exception:
             pass
         for source_name, path in LOG_SOURCES:
+            if source_name in OFFSET_SOURCES and self._offsets.get(source_name, 0) is not None:
+                handled = await self._fetch_from_offset(httpx, base, _auth, source_name, path)
+                if handled:
+                    continue
             try:
                 async with httpx.AsyncClient(timeout=10.0, headers=_auth) as hc:
                     resp = await hc.get(f"{base}{path}")
@@ -310,6 +328,69 @@ class _PodArchive:
             if not getattr(self, "_container_warned", False):
                 self._container_warned = True
                 logger.warning("[PodLogsArchive] Container log fetch for pod %s errored (%s) — the archive will rely on the in-pod reporter.", self.pod_id, exc)
+
+    async def _fetch_from_offset(self, httpx: Any, base: str, auth: Any, source_name: str, path: str) -> bool:
+        """Copy the source's NEW bytes in order (the pod serves them from our offset).
+        Returns False when the reporter is too old to know offsets (the tail diff is used then)."""
+        off = int(self._offsets.get(source_name) or 0)
+        for _ in range(8):  # up to 8 x 512 KB per poll, so a burst of output is caught up quickly
+            try:
+                async with httpx.AsyncClient(timeout=15.0, headers=auth) as hc:
+                    resp = await hc.get(f"{base}{path}?offset={off}")
+            except Exception as exc:
+                self._written_hashes[source_name] = f"err_{exc.__class__.__name__}"
+                return True
+            if resp.status_code != 200:
+                self._written_hashes[source_name] = f"http_{resp.status_code}"
+                return True
+            size_h = resp.headers.get("X-Log-Size")
+            if size_h is None:
+                self._offsets[source_name] = None
+                logger.info("[PodLogsArchive] Pod %s reporter does not serve %s from a position (older reporter) — keeping the last-8000-characters copy for it.", self.pod_id, source_name)
+                return False
+            served_from = int(resp.headers.get("X-Log-Offset") or 0)
+            if served_from < off:
+                logger.warning("[PodLogsArchive] Pod %s: %s restarted on the pod (we had %d bytes, it now has %s) — starting a new section in the archive.", self.pod_id, source_name, off, size_h)
+                self._append_raw(source_name, f"\n----- {source_name}.log restarted on the pod at {time.strftime('%H:%M:%S')} -----\n")
+                off = served_from
+            chunk = resp.content or b""
+            if not chunk:
+                break
+            text = _redact(chunk.decode("utf-8", errors="replace"))
+            self._append_raw(source_name, text)
+            if source_name == "bootstrap":
+                self._relay_bootstrap_lines(text)
+            off += len(chunk)
+            self._offsets[source_name] = off
+            if off >= int(size_h or 0):
+                break
+        self._offsets[source_name] = off
+        return True
+
+    def _append_raw(self, source_name: str, text: str) -> None:
+        path = self.folder / f"{source_name}.log"
+        try:
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write(text)
+            if path.stat().st_size > MAX_FILE_BYTES:
+                self._truncate(path)
+        except OSError as exc:
+            logger.warning("[PodLogsArchive] Could not append to %s: %s", path, exc)
+
+    def _relay_bootstrap_lines(self, text: str) -> None:
+        """Mirror every '[bootstrap] ...' line of the pod's setup log into dashboard.log, so the
+        whole boot (phase timings, which ComfyUI source won, each download, warnings) is
+        readable from ONE log without opening the pod archive."""
+        buf = self._relay_partial + text
+        lines = buf.split("\n")
+        self._relay_partial = lines.pop() if not buf.endswith("\n") else ""
+        for ln in lines:
+            ln = ln.strip()
+            if ln.startswith("[bootstrap]") or ln.startswith("[download]"):
+                self._relayed_lines += 1
+                logger.info("[PodBoot] %s: %s", self.pod_id, ln[:600])
+                if "TIMING:" in ln or "PREFETCH" in ln or "extracted from the" in ln:
+                    self._boot_milestones.append(ln.replace("[bootstrap]", "").strip()[:160])
 
     def _write_diff(self, source_name: str, text: str) -> None:
         """Append only the new tail of the source to the local file.

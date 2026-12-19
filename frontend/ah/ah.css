@@ -632,10 +632,17 @@ html.ah .ah-gen-row input[type="number"] { width: 80px; background: var(--field)
 html.ah .view:not(.active):not(.ah-leaving) { visibility: hidden; }
 html.ah .view:not(.active):not(.ah-leaving) * { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 html.ah .assistant-panel .attach-menu, html.ah .assistant-panel .attach-submenu, html.ah .assistant-panel .ai-cfg-pop,
-html.ah .assistant-panel .assistant-menu-dropdown, html.ah .glass .gpu-cd-dropdown, html.ah .ah-g .ah-gs,
-html.ah .assistant-panel .msg-image-menu-btn, html.ah .ah-g-card .ah-gs {
+html.ah .assistant-panel .assistant-menu-dropdown, html.ah .glass .gpu-cd-dropdown, html.ah #ah-exp-bar.ah-gs,
+html.ah .assistant-panel .msg-image-menu-btn {
     -webkit-backdrop-filter: none; backdrop-filter: none;
     background: color-mix(in srgb, var(--bg-1) 94%, var(--accent) 6%);
+}
+/* 2026-12-19: cards nested in a glass panel (pod cards, summary cards, output cards...) use the SAME light
+   warm card fill as the rest of the app. They used to get the near-black --bg-1 fill above, which made them
+   look like heavy black slabs. */
+html.ah .ah-g .ah-gs:not(#ah-exp-bar), html.ah .ah-g-card .ah-gs {
+    -webkit-backdrop-filter: none; backdrop-filter: none;
+    background: var(--ah-card);
 }
 html.ah.ah-day .assistant-panel .attach-menu, html.ah.ah-day .assistant-panel .attach-submenu, html.ah.ah-day .assistant-panel .ai-cfg-pop { background: color-mix(in srgb, var(--bg-0) 96%, var(--accent) 4%); }
 html.ah .assistant-menu-dropdown[style*="hidden"], html.ah .assistant-menu-dropdown:not(:hover) { -webkit-backdrop-filter: none; backdrop-filter: none; }

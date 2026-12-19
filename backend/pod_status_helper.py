@@ -552,6 +552,37 @@ def cmd_server():
     import http.server
 
     class H(http.server.BaseHTTPRequestHandler):
+        def _send_log_from_offset(self, log_path, missing_text):
+            """FULL-LOG ARCHIVING (2026-12-18, user: "every single detail possible is tracked").
+            With ?offset=N the reporter returns the file's bytes from N (at most 512 KB per call)
+            plus X-Log-Size / X-Log-Offset headers, so the app can archive the WHOLE log in order.
+            Without ?offset the endpoints keep their old last-8000-characters answer."""
+            m = re.search(r"[?&]offset=(\d+)", self.path)
+            if not m:
+                return False
+            off = int(m.group(1))
+            size = 0
+            data = b""
+            try:
+                size = os.path.getsize(log_path)
+                if off > size:
+                    off = 0  # the file was recreated on the pod: start again from the top
+                with open(log_path, "rb") as fh:
+                    fh.seek(off)
+                    data = fh.read(512 * 1024)
+            except Exception:
+                data = b""
+                size = 0
+                off = 0
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("X-Log-Size", str(size))
+            self.send_header("X-Log-Offset", str(off))
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return True
+
         def do_GET(self):
             if self.path.startswith("/health"):
                 # REPORTER LIVENESS (fix 2026-08-26): lets the dashboard
@@ -656,6 +687,8 @@ def cmd_server():
                     print(f"[reporter] output file {name!r} stopped mid-send: {exc}", flush=True)
                 return
             if self.path.startswith("/bootstraplog"):
+                if self._send_log_from_offset("/tmp/bootstrap.log", "(no log yet)"):
+                    return
                 # FULL SETUP LOG (user mandate 2026-08-26): every process's
                 # output — apt, pip, git, downloads, ComfyUI — captured by the
                 # bootstrap's `exec > >(tee /tmp/bootstrap.log)`.
@@ -671,6 +704,8 @@ def cmd_server():
                 self.wfile.write(data)
                 return
             if self.path.startswith("/comfylog"):
+                if self._send_log_from_offset("/tmp/comfyui.log", "(no log yet)"):
+                    return
                 # LIVE COMFYUI LOG (diagnosis mandate 2026-08-26): the
                 # bootstrap now tees ComfyUI's stdout/stderr to
                 # /tmp/comfyui.log so failures (crash on startup, model scan
@@ -688,6 +723,8 @@ def cmd_server():
                 self.wfile.write(data)
                 return
             if self.path.startswith("/gpulog"):
+                if self._send_log_from_offset("/tmp/gpu.log", "(no log yet)"):
+                    return
                 # LIVE GPU LOG (user request 2026-08-26): the bootstrap runs a
                 # background nvidia-smi sampler that appends utilization, temp,
                 # and VRAM to /tmp/gpu.log every few seconds. This is the ONLY

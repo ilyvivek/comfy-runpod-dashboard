@@ -153,7 +153,14 @@ def _latest_by_request(rows: list) -> list:
             continue
         if rid not in latest:
             order.append(rid)
-        latest[rid] = row
+            latest[rid] = row
+        else:
+            # MERGE, don't replace (report "Cost tracking", 2026-12-19): a correction row carries
+            # only the confirmed cost/tokens — replacing the original lost its conversation_id,
+            # status and engine, so confirmed replies vanished from the chat's cost total.
+            merged = dict(latest[rid])
+            merged.update({k: v for k, v in row.items() if v not in (None, "", {}, [])})
+            latest[rid] = merged
     return [latest[rid] for rid in order]
 
 

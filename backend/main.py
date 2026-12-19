@@ -265,8 +265,8 @@ async def _relay_boot_progress(data: dict[str, Any]) -> None:
     progress and stall flags to the frontend.
     """
     logger.info(
-        "[Server] Boot progress: stage=%s file=%s %s/%s MB (%s%%) at %s MB/s ETA %ss stalled=%s",
-        data.get("stage"), data.get("current_file") or "-",
+        "[Server] Boot progress: stage=%s detail=%r file=%s %s/%s MB (%s%%) at %s MB/s ETA %ss stalled=%s",
+        data.get("stage"), (data.get("detail") or "")[:200], data.get("current_file") or "-",
         data.get("downloaded_mb"), data.get("total_mb"), data.get("overall_percent"),
         data.get("speed_mbs"), data.get("eta_seconds"), data.get("stalled"),
     )

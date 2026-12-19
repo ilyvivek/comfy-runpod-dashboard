@@ -772,6 +772,7 @@
             if (cs) cs.reset();
             if (Array.isArray(ses.messages) && ses.messages.length) restoreSessionMessages(ses.messages);
         }
+        try { sealRestoredChat(); } catch (e) { /* chat skin not ready yet */ }
         S.deleted = new Set(Array.isArray(ses.outputs_deleted) ? ses.outputs_deleted : []);
         const rawOut = Array.isArray(ses.outputs) ? ses.outputs.slice() : [];
         S.pods = rawOut.filter((r) => r && r.kind === "pod");
@@ -2976,11 +2977,17 @@
         trackPod();
         renderOutputsTimeline();   // puts the live pod card in its slot first
         renderPodCard();
+        scheduleChatSkin();        // the plan sheet in the chat follows the same live data
     }
 
-    // ------------------------------------------------------------------ Direction A Composer Capsule
-    // Moves #ai-cfg-bar (model picker + RunPod picker + context meter) into the floating glass composer
-    // capsule at the bottom of #assistant-panel so the top header stays clean (only the session title).
+    // ------------------------------------------------------------------ Direction A: composer capsule
+    // One capsule: attachments row on top, the text box, then ONE tool row:
+    //   [+] [AI model] [where to generate] ........ [context ring + 78k] [Send]
+    // The row never wraps; CSS container queries (ah_create.css) shrink it step by step as the panel narrows.
+    const SVG_SEND = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>';
+    const SVG_SPARK = '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2z"/></svg>';
+    const SVG_CHECK = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+
     function mountComposerCapsule() {
         const chatPanel = $("assistant-panel");
         const inputRow = chatPanel && chatPanel.querySelector(".assistant-input-row");
@@ -2990,54 +2997,691 @@
             bar = document.createElement("div");
             bar.id = "ah-composer-bar";
             bar.className = "ah-composer-bar";
-            inputRow.appendChild(bar);
         }
-        const plus = $("attach-btn");
-        if (plus && plus.parentNode !== bar) {
-            bar.insertBefore(plus, bar.firstChild);
-        }
-        const send = $("assistant-send");
-        if (send && send.parentNode !== bar) {
-            bar.appendChild(send);
-        }
+        // attachments (and the vision warning) sit on top INSIDE the capsule
+        const tray = $("attach-tray");
+        if (tray && tray.parentNode !== inputRow) inputRow.insertBefore(tray, inputRow.firstChild);
+        const banner = $("attach-banner");
+        if (banner && banner.parentNode !== inputRow) inputRow.insertBefore(banner, tray ? tray.nextSibling : inputRow.firstChild);
         const inp = $("assistant-input");
         if (inp) {
-            inp.placeholder = "Message the agent…";
-            inp.setAttribute("rows", "2");
+            if (!inp.dataset.ahPh) { inp.placeholder = "Message the agent…"; inp.dataset.ahPh = "1"; }
+            if (inp.getAttribute("rows") !== "2") inp.setAttribute("rows", "2");
         }
-        if (!$("ah-composer-hint")) {
-            const hint = document.createElement("p");
-            hint.id = "ah-composer-hint";
-            hint.className = "ah-composer-hint";
-            hint.textContent = "Enter to send · Shift + Enter for a new line";
-            inputRow.insertAdjacentElement("afterend", hint);
+        if (bar.parentNode !== inputRow) inputRow.appendChild(bar);
+        const wrap = $("attach-wrap");
+        if (wrap && wrap.parentNode !== bar) bar.insertBefore(wrap, bar.firstChild);
+        const send = $("assistant-send");
+        if (send && send.parentNode !== bar) bar.appendChild(send);
+        if (send && !send.dataset.ahIcon) {
+            send.dataset.ahIcon = "1";
+            send.innerHTML = SVG_SEND;
+            send.setAttribute("aria-label", "Send");
         }
         const cfgBar = $("ai-cfg-bar");
         if (cfgBar && cfgBar.parentNode !== bar) {
             if (send && send.parentNode === bar) bar.insertBefore(cfgBar, send);
             else bar.appendChild(cfgBar);
         }
+        // the old "Enter to send" hint is gone for good (user request 2026-12-19)
+        const oldHint = $("ah-composer-hint");
+        if (oldHint) oldHint.remove();
+        mountContextRing();
+        syncWhereChip();
         return !!cfgBar;
     }
 
+    // The context meter becomes a small ring + short label; the long text lives in the tooltip and the usage popover.
+    function mountContextRing() {
+        const pill = $("ai-usage-pill");
+        if (!pill || pill.querySelector(".ah-ctx-ring")) return;
+        const ring = document.createElement("span");
+        ring.className = "ah-ctx-ring";
+        ring.setAttribute("aria-hidden", "true");
+        ring.innerHTML = '<svg viewBox="0 0 36 36"><circle class="bg" cx="18" cy="18" r="14" fill="none" stroke-width="4"/><circle class="fg" cx="18" cy="18" r="14" fill="none" stroke-width="4" stroke-linecap="round" stroke-dasharray="0 88" transform="rotate(-90 18 18)"/></svg>';
+        const lbl = document.createElement("span");
+        lbl.className = "ah-ctx-lbl";
+        lbl.textContent = "0k";
+        pill.insertBefore(lbl, pill.firstChild);
+        pill.insertBefore(ring, pill.firstChild);
+        const update = () => {
+            const fill = $("ai-ctx-fill");
+            const txt = $("ai-ctx-text");
+            const meter = $("ai-usage-meter");
+            const pct = fill ? Math.max(0, Math.min(100, parseFloat(fill.style.width) || 0)) : 0;
+            const full = txt ? String(txt.textContent || "").trim() : "";
+            const used = full.split("/")[0].trim();
+            const short = !used || used === "—" ? "0k" : used;
+            const fg = ring.querySelector(".fg");
+            const dash = `${(pct * 0.8796).toFixed(1)} 88`;
+            if (fg && fg.getAttribute("stroke-dasharray") !== dash) fg.setAttribute("stroke-dasharray", dash);
+            if (lbl.textContent !== short) lbl.textContent = short;
+            let cost = "";
+            try { const c = window.__chatState && window.__chatState.get().meta.cost_total; if (c > 0) cost = ` · this chat $${Number(c).toFixed(2)}`; } catch (e) { /* ignore */ }
+            const tip = `Context used: ${full || "nothing yet"}${meter && meter.textContent ? " · " + String(meter.textContent).trim() : ""}${cost}`;
+            if (pill.title !== tip) { pill.title = tip; pill.setAttribute("aria-label", tip); }
+        };
+        update();
+        if ("MutationObserver" in window) {
+            const mo = new MutationObserver(update);
+            ["ai-ctx-fill", "ai-ctx-text", "ai-usage-meter"].forEach((id) => {
+                const el = $(id);
+                if (el) mo.observe(el, { attributes: true, childList: true, characterData: true, subtree: true });
+            });
+        }
+        clog("The context meter is now a small ring with the full details in its tooltip and popover.");
+    }
+
+    // "Where to generate" is a chip; when the panel is narrow only its icon shows, so its full name goes in the tooltip.
+    function syncWhereChip() {
+        const sel = $("compute-provider-select");
+        if (!sel) return;
+        const opt = sel.options && sel.options[sel.selectedIndex];
+        const name = opt ? String(opt.textContent || "").trim() : "";
+        if (name && sel.title !== name) { sel.title = name; sel.setAttribute("aria-label", "Where to generate: " + name); }
+        if (!sel._ahChip) {
+            sel._ahChip = true;
+            sel.addEventListener("change", syncWhereChip);
+            if ("MutationObserver" in window) new MutationObserver(syncWhereChip).observe(sel, { childList: true });
+        }
+    }
+
     function polishEmptyState() {
-        const box = document.querySelector("#assistant-messages .assistant-empty, #assistant-messages .empty-state");
+        const box = document.querySelector("#assistant-messages .chat-empty");
         if (!box || box.dataset.ahPolished === "1") return;
         box.dataset.ahPolished = "1";
+        const icon = box.querySelector(".chat-empty-icon");
+        if (icon) icon.innerHTML = '<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2z"/></svg>';
         const h3 = box.querySelector("h3");
-        if (h3 && /AI agent is ready/i.test(h3.textContent || "")) {
-            h3.textContent = "What shall we make tonight?";
-        }
+        if (h3) h3.textContent = "What shall we make tonight?";
         const p = box.querySelector("p");
-        if (p && /Ask about GPUs/i.test(p.textContent || "")) {
-            p.textContent = "Describe an image or a video. The agent plans it, starts a pod and shows each picture in Outputs as it lands.";
-        }
+        if (p) p.textContent = "Describe an image or a video. The agent plans it, starts a pod and shows each picture in Outputs as it lands.";
         if (!box.querySelector(".ah-empty-drop")) {
             const hint = document.createElement("p");
             hint.className = "ah-empty-drop";
             hint.textContent = "Drop pictures anywhere to attach them";
             box.appendChild(hint);
         }
+    }
+
+    // The ONE round "..." button in the header opens the same menu a right-click on the session row opens.
+    function mountSessionMenuButton() {
+        const hdr = document.querySelector("#assistant-panel .assistant-header");
+        if (!hdr || $("ah-session-menu-btn")) return;
+        const b = document.createElement("button");
+        b.type = "button";
+        b.id = "ah-session-menu-btn";
+        b.className = "ah-session-menu-btn";
+        b.setAttribute("aria-label", "Session menu");
+        b.setAttribute("aria-haspopup", "menu");
+        b.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>';
+        b.addEventListener("click", () => {
+            const rect = b.getBoundingClientRect();
+            const rows = Array.from(document.querySelectorAll("#ah-ses-list .ah-ses-row"));
+            const row = rows.find((r) => r.dataset.sesId === String(S.activeId));
+            if (row) {
+                row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: Math.round(rect.right - 190), clientY: Math.round(rect.bottom + 6) }));
+                clog("Session menu opened from the header button.");
+            } else {
+                const t = $("ah-session-title");
+                if (t) t.click();
+                clog("The session is not in the list yet; the header button started a rename instead.", "warn");
+            }
+        });
+        hdr.appendChild(b);
+    }
+
+    // ------------------------------------------------------------------ Direction A: the conversation skin
+    // Agent header rows, time dividers, "Thought for N s", the plan sheet and the boot-failure notice are all built here
+    // from the chat that app.js already renders. Nothing here changes what is sent to the AI.
+    const CHAT = { obs: null, timer: 0, busy: false };
+    const AI_SEL = ".msg-ai, .agent-activity, .assistant-thinking, .design-cards, .ah-plan-sheet, .msg-image, .action-group, .fetch-receipt, .ah-boot-note, .action-card";
+    const OBS_OPTS = { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "hidden", "open"] };
+
+    function fmtClock(ts) {
+        try { return new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); } catch (e) { return ""; }
+    }
+    function fmtStamp(ts, prev) {
+        const d = new Date(ts);
+        const same = prev && new Date(prev).toDateString() === d.toDateString();
+        const today = d.toDateString() === new Date().toDateString();
+        if (same || today) return fmtClock(ts);
+        try { return d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }) + " · " + fmtClock(ts); } catch (e) { return fmtClock(ts); }
+    }
+    function fmtTotal(sec) {
+        sec = Math.max(0, Math.round(sec));
+        if (sec < 60) return `${sec} s`;
+        return `${Math.floor(sec / 60)} min ${sec % 60} s`;
+    }
+    function stampOf(el) { return Number(el && el.dataset && el.dataset.ahT) || 0; }
+
+    // Anything already in the chat when a session is opened has an unknown time and can never be "running".
+    function sealRestoredChat() {
+        const box = $("assistant-messages");
+        if (!box) return;
+        let n = 0;
+        Array.from(box.children).forEach((el) => { if (!el.dataset.ahT) { el.dataset.ahT = "0"; n++; } });
+        box.querySelectorAll(".streaming").forEach((el) => el.classList.remove("streaming"));
+        box.querySelectorAll(".agent-activity-spinner, .ah-boot-note").forEach((el) => el.remove());
+        box.querySelectorAll(".plan-status.sending").forEach((el) => { el.classList.remove("sending"); el.classList.add("finished"); });
+        // a saved plan sheet is only a snapshot: the next pass re-derives its state from live data
+        box.querySelectorAll(".ah-plan-sheet").forEach((el) => { el.dataset.restored = "1"; });
+        if (n) clog(`Restored chat sealed: ${n} saved block(s), spinners cleared; plan sheets will take their state from live data.`);
+        scheduleChatSkin();
+    }
+
+    function scheduleChatSkin() {
+        if (CHAT.timer) return;
+        CHAT.timer = setTimeout(() => { CHAT.timer = 0; runChatSkin(); }, 90);
+    }
+
+    function runChatSkin() {
+        const box = $("assistant-messages");
+        if (!box || CHAT.busy) return;
+        CHAT.busy = true;
+        if (CHAT.obs) CHAT.obs.disconnect();
+        try {
+            stampNewChildren(box);
+            decorateThinking(box);
+            hideLegacyPlanLines(box);
+            syncPlanSheets(box);
+            syncBootNotice(box);
+            stampNewChildren(box);
+            decorateTurns(box);
+            syncApprovalPlaceholder(box);
+        } catch (e) {
+            clog("Chat skin pass failed: " + (e && e.message ? e.message : e), "warn");
+        } finally {
+            CHAT.busy = false;
+            if (CHAT.obs) CHAT.obs.observe(box, OBS_OPTS);
+        }
+    }
+
+    function stampNewChildren(box) {
+        const now = Date.now();
+        Array.from(box.children).forEach((el) => {
+            if (el.dataset.ahT === undefined && !el.matches(".ah-ag-head, .ah-day-div")) el.dataset.ahT = String(now);
+        });
+    }
+
+    function decorateThinking(box) {
+        box.querySelectorAll(".assistant-thinking").forEach((el) => {
+            const live = el.classList.contains("streaming");
+            if (live && !el.dataset.ahT0) el.dataset.ahT0 = String(Date.now());
+            if (!live && el.dataset.ahT0 && !el.dataset.ahSecs) {
+                el.dataset.ahSecs = String(Math.max(1, Math.round((Date.now() - Number(el.dataset.ahT0)) / 1000)));
+            }
+            const lab = el.querySelector(".thinking-label");
+            if (!lab) return;
+            const secs = Number(el.dataset.ahSecs) || 0;
+            const txt = live ? "Thinking" : (secs ? `Thought for ${secs} s` : "Thought");
+            if (lab.textContent !== txt) lab.textContent = txt;
+        });
+    }
+
+    // The old "Plan running..." / "Plan completed" lines are replaced by the plan sheet (which reads live data).
+    function hideLegacyPlanLines(box) {
+        box.querySelectorAll(".plan-status").forEach((el) => { if (el.parentElement === box) el.classList.add("ah-legacy-hide"); });
+        box.querySelectorAll(".agent-activity-transient, .agent-activity-transient-done").forEach((el) => {
+            const t = String((el.querySelector(".agent-activity-label") || {}).textContent || "").trim();
+            if (/^(Plan |Retrying the plan)/i.test(t)) el.classList.add("ah-legacy-hide");
+        });
+    }
+
+    function decorateTurns(box) {
+        const kids = Array.from(box.children);
+        let inTurn = false;
+        let lastUserT = 0;
+        kids.forEach((el) => {
+            if (el.classList.contains("ah-ag-head") || el.classList.contains("ah-day-div")) return;
+            if (el.classList.contains("msg-user")) {
+                inTurn = false;
+                const t = stampOf(el);
+                const prev = el.previousElementSibling;
+                const hasDiv = prev && prev.classList.contains("ah-day-div");
+                const need = t > 0 && (!lastUserT || t - lastUserT > 30 * 60 * 1000);
+                if (need && !hasDiv) {
+                    const d = document.createElement("div");
+                    d.className = "ah-day-div";
+                    d.dataset.ahFor = String(t);
+                    d.innerHTML = `<span></span>${esc(fmtStamp(t, lastUserT))}<span></span>`;
+                    box.insertBefore(d, el);
+                } else if (!need && hasDiv) {
+                    prev.remove();
+                }
+                if (t > 0) lastUserT = t;
+                return;
+            }
+            if (el.matches(AI_SEL) && !el.classList.contains("ah-legacy-hide") && !el.hidden) {
+                if (!inTurn) {
+                    inTurn = true;
+                    const prev = el.previousElementSibling;
+                    if (!(prev && prev.classList.contains("ah-ag-head"))) {
+                        const h = document.createElement("div");
+                        h.className = "ah-ag-head";
+                        const t = stampOf(el);
+                        h.innerHTML =
+                            `<span class="ah-ag-av">${SVG_SPARK}</span><span class="ah-ag-name">Agent</span>` +
+                            `<span class="ah-ag-time">${t > 0 ? "· " + esc(fmtClock(t)) : ""}</span><span class="ah-ag-live" hidden><span class="ah-ps-pulse" aria-hidden="true"></span>Writing</span>` +
+                            `<span class="ah-ag-acts">` +
+                            `<button type="button" data-ah-act="copy" aria-label="Copy this reply" title="Copy this reply"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button>` +
+                            `<button type="button" data-ah-act="prompt" aria-label="See the exact prompt sent" title="See the exact prompt sent"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg></button>` +
+                            `</span>`;
+                        box.insertBefore(h, el);
+                    }
+                }
+            }
+        });
+        // the "Writing" pulse sits on the newest agent header while a reply is streaming
+        const all = Array.from(box.querySelectorAll(":scope > .ah-ag-head"));
+        const busy = !!(window.__chatState && window.__chatState.busy && window.__chatState.busy());
+        all.forEach((h, i) => {
+            const live = h.querySelector(".ah-ag-live");
+            if (live) live.hidden = !(busy && i === all.length - 1);
+        });
+    }
+
+    function wireChatActions(box) {
+        box.addEventListener("click", (e) => {
+            const btn = e.target.closest("[data-ah-act]");
+            if (btn) {
+                const head = btn.closest(".ah-ag-head");
+                if (!head) return;
+                const act = btn.dataset.ahAct;
+                const turn = [];
+                for (let n = head.nextElementSibling; n && !n.matches(".msg-user, .ah-ag-head, .ah-day-div"); n = n.nextElementSibling) turn.push(n);
+                if (act === "copy") {
+                    const text = turn.filter((n) => n.classList.contains("msg-ai")).map((n) => (n.innerText || n.textContent || "").trim()).filter(Boolean).join("\n\n");
+                    if (!text) { AH.toast("There is no reply text to copy in this turn.", "error"); return; }
+                    const done = () => { AH.toast("Reply copied.", "success"); clog(`Copied the agent reply (${text.length} characters).`); };
+                    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => AH.toast("Could not copy the reply.", "error"));
+                    else AH.toast("Copy is not available here.", "error");
+                } else if (act === "prompt") {
+                    let u = head.previousElementSibling;
+                    while (u && !u.classList.contains("msg-user")) u = u.previousElementSibling;
+                    if (u) { u.click(); clog("Opened the exact prompt for this turn."); }
+                    else AH.toast("There is no prompt for this reply.", "error");
+                }
+                return;
+            }
+            const open = e.target.closest("[data-ah-open]");
+            if (open) { openOutputInViewer(open.dataset.ahOpen, {}); return; }
+            const tg = e.target.closest("[data-ah-ps-toggle]");
+            if (tg) {
+                const sh = tg.closest(".ah-plan-sheet");
+                if (!sh) return;
+                const on = sh.dataset.det !== "1";
+                sh.dataset.det = on ? "1" : "0";
+                tg.setAttribute("aria-expanded", on ? "true" : "false");
+                clog(`Plan sheet details ${on ? "opened" : "closed"}.`);
+                return;
+            }
+            const ps = e.target.closest("[data-ah-ps]");
+            if (ps) {
+                const sh = ps.closest(".ah-plan-sheet");
+                const card = sh && sh._approvalCard;
+                const kind = ps.dataset.ahPs;
+                if (kind === "change") {
+                    const inp = $("assistant-input");
+                    if (inp) { inp.focus(); clog("Change requested on the plan sheet: the composer is ready for the changes."); }
+                    return;
+                }
+                if (!card || !card.isConnected) { AH.toast("This plan is no longer waiting for approval.", "error"); return; }
+                const re = kind === "approve" ? /approve/i : /deny|cancel/i;
+                const real = Array.from(card.querySelectorAll("button")).find((b) => re.test(b.textContent || "") && !b.disabled);
+                if (real) { clog(`Plan sheet ${kind}: clicking the real "${(real.textContent || "").trim()}" button.`); real.click(); }
+                else AH.toast("The plan's own button is not available right now.", "error");
+                scheduleChatSkin();
+            }
+        });
+    }
+
+    function syncApprovalPlaceholder(box) {
+        const inp = $("assistant-input");
+        if (!inp) return;
+        const waiting = !!box.querySelector('.ah-plan-sheet[data-state="approval"]');
+        const want = waiting ? "Ask for changes before approving…" : "Message the agent…";
+        if (inp.placeholder !== want) inp.placeholder = want;
+    }
+
+    // ---- boot-failure notice (the old yellow banner, restyled, with the existing Retry)
+    function syncBootNotice(box) {
+        const banner = Array.from(document.querySelectorAll(".boot-stall-banner")).find((b) => !b.hidden);
+        let note = box.querySelector(":scope > .ah-boot-note");
+        if (!banner) { if (note) note.remove(); return; }
+        const raw = String((banner.querySelector(".boot-stall-text") || {}).textContent || "").replace(/^[^A-Za-z0-9]+/, "").trim();
+        if (!raw) { if (note) note.remove(); return; }
+        const st = S.podStatus || {};
+        const gpu = String(st.gpu_label || "").split(" · ")[0];
+        const cloud = st.cloud_type ? String(st.cloud_type) : "";
+        const m = raw.match(/^(.*?[.!?])(\s+[\s\S]*)?$/);
+        const first = m ? m[1] : raw;
+        const rest = ((m && m[2]) || "").trim();
+        const where = gpu && cloud ? `${gpu} · ${cloud.charAt(0).toUpperCase()}${cloud.slice(1).toLowerCase()}.` : (gpu ? gpu + "." : "");
+        const sub = [where, rest].filter(Boolean).join(" ");
+        const sig = first + "|" + sub;
+        if (note && note.dataset.sig === sig) return;
+        if (!note) {
+            note = document.createElement("div");
+            note.className = "ah-boot-note";
+            note.setAttribute("role", "alert");
+            box.appendChild(note);
+            clog(`Boot-failure notice shown in the chat: ${first}`, "warn");
+        }
+        note.dataset.sig = sig;
+        note.innerHTML =
+            `<svg class="ah-bn-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.01"/></svg>` +
+            `<div class="ah-bn-txt"><strong>${esc(first)}</strong> <span>${esc(sub)}</span></div>` +
+            `<button type="button" class="ah-bn-retry" data-ah-bn="retry">Retry</button>`;
+    }
+
+    // ---- plan sheet ---------------------------------------------------------------------------------------------
+    const MODEL_EXT = /\.(safetensors|ckpt|pt|pth|gguf|bin)$/i;
+    function modelLabel(t) {
+        t = String(t || "").toLowerCase();
+        if (/lora/.test(t)) return "LoRA";
+        if (/checkpoint|diffusion|unet|model/.test(t) || !t) return "Base";
+        return t.charAt(0).toUpperCase() + t.slice(1);
+    }
+    function parseModelLines(txt) {
+        const out = [];
+        String(txt || "").split("\n").forEach((line) => {
+            line = line.trim();
+            if (!line || line === "(none)") return;
+            const m = line.match(/^(.*?)(?:\s*\[([^\]]*)\])?(?:\s*@\s*([\d.]+))?$/);
+            if (!m) return;
+            out.push({ file: m[1].trim(), type: (m[2] || "").trim(), strength: m[3] || "" });
+        });
+        return out;
+    }
+    function modelsBoxHtml(models) {
+        if (!models.length) return "";
+        return `<div class="ah-ps-models"><p class="ah-ps-k">Models</p>` + models.map((m) =>
+            `<div class="ah-ps-ml"><span class="ah-ps-ml-t">${esc(modelLabel(m.type))}</span>` +
+            `<span class="ah-ps-ml-n" title="${esc(m.file)}">${esc(m.file.replace(MODEL_EXT, ""))}</span>` +
+            (m.strength && isFinite(Number(m.strength)) ? `<span class="ah-ps-ml-s">${esc(Number(m.strength).toFixed(2))}</span>` : "") + `</div>`).join("") + `</div>`;
+    }
+
+    function planCardItems(pc) {
+        const details = Array.from(pc.querySelectorAll(":scope > details.plan-image"));
+        return (pc._imageJobs || []).map((s, i) => {
+            const act = (s && s.action) || {};
+            const p = act.params || {};
+            const det = details[i];
+            const rows = {};
+            if (det) det.querySelectorAll(".plan-image-row").forEach((r) => {
+                const k = (r.querySelector(".plan-image-key") || {}).textContent || "";
+                rows[k] = (r.querySelector(".plan-image-val") || {}).textContent || "";
+            });
+            const label = det ? String((det.querySelector(".plan-image-label") || {}).textContent || "").trim() : "";
+            const w = Number(p.width || act.width) || 0, h = Number(p.height || act.height) || 0;
+            return {
+                name: (act.post_title && String(act.post_title).trim()) || label || `Image ${i + 1}`,
+                size: w && h ? `${w} × ${h}` : (p.resolution ? String(p.resolution).replace(/x/i, " × ") : ""),
+                landscape: w && h ? w > h : false,
+                prompt: rows["Prompt"] || "", avoid: rows["Negative prompt"] || "", settings: rows["Settings"] || "",
+                models: parseModelLines(rows["Models"] || ""),
+            };
+        });
+    }
+
+    function approvalItems(card) {
+        return Array.from(card.querySelectorAll(".plan-list li")).map((li, i) => {
+            const t = li.firstChild ? String(li.firstChild.textContent || "").trim() : String(li.textContent || "").trim();
+            return { name: t.replace(/^\d+\.\s*/, "") || `Step ${i + 1}`, size: "", landscape: false, prompt: "", avoid: "", settings: "", models: [] };
+        });
+    }
+
+    function assignJobs(items, jobs) {
+        const used = new Set();
+        const res = items.map(() => null);
+        items.forEach((it, i) => {
+            const j = jobs.find((x) => !used.has(x) && x.params && x.params.post_title && String(x.params.post_title).trim() === it.name);
+            if (j) { used.add(j); res[i] = j; }
+        });
+        const rest = jobs.filter((j) => !used.has(j)).sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
+        res.forEach((r, i) => { if (!r && rest.length) res[i] = rest.shift(); });
+        return res;
+    }
+
+    function rowModel(it, job, alive) {
+        const r = { name: it.name, size: it.size, landscape: it.landscape, st: "none", text: "", pct: 0, thumb: "", file: "", date: "", dur: 0, error: "" };
+        if (!job) { r.st = alive ? "queued" : "none"; r.text = alive ? "Queued" : "Not run"; return r; }
+        const st = String(job.status || "").toLowerCase();
+        const dur = (job.finished_at && job.started_at) ? Math.max(1, Math.round(job.finished_at - job.started_at)) : 0;
+        if (st === "done") {
+            r.st = "done"; r.dur = dur; r.text = dur ? `Done · ${dur} s` : "Done";
+            const f = job.output_files && job.output_files[0] ? String(job.output_files[0]) : "";
+            const u = buildOutputUrls(f, job.date, job.finished_at || job.created_at);
+            r.thumb = job._thumbUrl || u.thumbUrl; r.file = u.name; r.date = u.date;
+        } else if (st === "generating") {
+            const d = liveDetail(job);
+            r.st = "live"; r.pct = d.pct;
+            r.text = d.stage === "Sampling" ? d.text.replace(/^Step\s+(\d+)\s+of\s+(\d+)/i, "Step $1/$2") : (d.stage || "Working");
+        } else if (st === "preparing") { r.st = "live"; r.pct = 14; r.text = "Loading the model"; }
+        else if (st === "failed" || st === "error" || st === "cancelled") { r.st = "failed"; r.text = st === "cancelled" ? "Cancelled" : "Failed"; r.error = String(job.error || ""); }
+        else { r.st = "queued"; r.text = "Queued"; }
+        return r;
+    }
+
+    function sheetRowsHtml(rows, mode) {
+        return rows.map((r, i) => {
+            let th;
+            if (mode === "approval") th = `<span class="ah-ps-num">${i + 1}</span>`;
+            else if (r.st === "done" && r.thumb) th = `<button type="button" class="ah-ps-th has" data-ah-open="${esc(r.file)}" aria-label="Open ${esc(r.name)} in the viewer"><img src="${esc(r.thumb)}" alt="" loading="lazy"></button>`;
+            else th = `<span class="ah-ps-th ${r.st === "live" ? "cur" : ""}" aria-hidden="true"></span>`;
+            let st;
+            if (mode === "approval") st = r.size ? `<span class="ah-ps-st dim">${esc(r.size)}</span>` : "";
+            else if (r.st === "live") st = `<span class="ah-ps-st live"><span class="ah-ps-mini"><i style="width:${Math.max(4, Math.min(100, r.pct))}%"></i></span>${esc(r.text)}</span>`;
+            else st = `<span class="ah-ps-st ${esc(r.st)}"${r.error ? ` title="${esc(r.error)}"` : ""}>${esc(r.text)}</span>`;
+            return `<li class="ah-ps-row" data-st="${esc(r.st)}">${th}<span class="ah-ps-name">${esc(r.name)}</span>${st}</li>`;
+        }).join("");
+    }
+
+    function sheetDetailsHtml(items) {
+        return items.map((it) => {
+            const kv = (k, v) => (v ? `<div class="ah-ps-kv"><span class="ah-ps-k">${k}</span><span class="ah-ps-v">${esc(v)}</span></div>` : "");
+            return `<div class="ah-ps-item"><div class="ah-ps-item-h">${esc(it.name)}</div>` +
+                kv("Prompt", it.prompt) + kv("Avoid", it.avoid) + modelsBoxHtml(it.models) + kv("Settings", it.settings) + `</div>`;
+        }).join("");
+    }
+
+    function sheetModelName(items) {
+        for (const it of items) for (const m of it.models) if (/^base$/i.test(modelLabel(m.type))) return m.file.replace(MODEL_EXT, "");
+        return "";
+    }
+
+    function ensureSheet(box, host) {
+        let sh = host._ahSheet;
+        if (sh && sh.isConnected) return sh;
+        sh = document.createElement("section");
+        sh.className = "ah-plan-sheet ah-ps-enter";
+        sh.dataset.state = "running";
+        sh.dataset.det = "0";
+        sh.dataset.ahT = String(Date.now());
+        sh.setAttribute("aria-label", "Plan");
+        sh.innerHTML =
+            `<div class="ah-ps-top"></div>` +
+            `<button type="button" class="ah-ps-toggle" data-ah-ps-toggle aria-expanded="false">Prompts, models and settings<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>` +
+            `<div class="ah-ps-det-wrap"><div class="ah-ps-det"></div></div>`;
+        // the design cards the AI just wrote for this plan live inside the sheet's details (collapsed by default)
+        const designs = [];
+        let n = box.lastElementChild;
+        while (n && !n.classList.contains("msg-user")) {
+            if (n.classList.contains("design-cards")) designs.unshift(n);
+            n = n.previousElementSibling;
+        }
+        box.appendChild(sh);
+        host._ahSheet = sh;
+        sh._designs = designs;
+        setTimeout(() => sh.classList.remove("ah-ps-enter"), 700);
+        clog("Plan sheet added to the chat.");
+        return sh;
+    }
+
+    function syncPlanSheets(box) {
+        const planCards = Array.from(document.querySelectorAll("#chat-gen-list .plan-card, #assistant-messages .plan-card"));
+        const pending = getPendingApprovalCards();
+        const claimed = new Set();
+        const bindings = [];
+        const sid = S.activeId;
+        planCards.forEach((pc) => {
+            if (!pc._ahOwner) pc._ahOwner = sid;
+            if (pc._ahOwner !== sid) return;
+            bindings.push({ host: pc, pc, approval: null });
+        });
+        pending.forEach((it) => {
+            let b = null;
+            if (it.pc.classList.contains("plan-card")) b = bindings.find((x) => x.pc === it.pc);
+            if (!b) {
+                const rid = it.pc.dataset.runId || "";
+                b = bindings.find((x) => !claimed.has(x) && x.pc._runId && rid && x.pc._runId === rid)
+                    || bindings.slice().reverse().find((x) => !claimed.has(x) && !x.pc._runId && !x.approval);
+            }
+            if (b) { b.approval = it; claimed.add(b); }
+            else {
+                if (!it.pc._ahOwner) it.pc._ahOwner = sid;
+                if (it.pc._ahOwner === sid) bindings.push({ host: it.pc, pc: null, approval: it });
+            }
+        });
+        const jobsAll = collectTimelineGroups().allJobs;
+        const live = new Set();
+        bindings.forEach((b) => {
+            try { const sh = ensureSheet(box, b.host); live.add(sh); updateSheet(sh, b, jobsAll); }
+            catch (e) { clog("Plan sheet update failed: " + (e && e.message ? e.message : e), "warn"); }
+        });
+        // saved sheets (restored from the session): refresh from live data, never trust the saved state
+        box.querySelectorAll(":scope > .ah-plan-sheet").forEach((sh) => {
+            if (live.has(sh)) return;
+            let snap = null;
+            try { snap = JSON.parse(sh.dataset.snap || "null"); } catch (e) { snap = null; }
+            try { updateSheet(sh, { host: null, pc: null, approval: null, snap }, jobsAll); }
+            catch (e) { clog("Saved plan sheet update failed: " + (e && e.message ? e.message : e), "warn"); }
+        });
+    }
+
+    function updateSheet(sh, b, jobsAll) {
+        const pc = b.pc, snap = b.snap || null;
+        let items = [];
+        if (pc && pc._imageJobs && pc._imageJobs.length) items = planCardItems(pc);
+        else if (b.approval) items = approvalItems(b.approval.pc);
+        else if (snap && Array.isArray(snap.rows)) items = snap.rows.map((r) => ({ name: r.name, size: r.size || "", landscape: !!r.landscape, prompt: "", avoid: "", settings: "", models: [] }));
+        const rawRun = (pc && pc._runId) || (b.approval && b.approval.pc.dataset.runId) || (snap && snap.runId) || sh.dataset.run || "";
+        const runId = aliasRun(rawRun);
+        if (runId) sh.dataset.run = runId;
+        const jobs = runId ? jobsAll.filter((j) => String(aliasRun(j.run_id)) === String(runId)) : [];
+        const liveJobs = jobs.some((j) => JOB_LIVE.includes(String(j.status || "").toLowerCase()));
+        const runActive = !!(pc && window.__agentPlanCards && window.__agentPlanCards.has(pc));
+        const approving = !!b.approval;
+        sh._approvalCard = b.approval ? b.approval.pc : null;
+        const denied = !approving && !!(pc && pc._runId && Array.from(document.querySelectorAll(".action-card[data-run-id]")).some((c) => c.dataset.runId === pc._runId && c.querySelector(".action-status.no")));
+        const alive = liveJobs || runActive;
+        const assigned = assignJobs(items, jobs);
+        let rows = items.map((it, i) => rowModel(it, assigned[i], alive));
+        if (!pc && snap && Array.isArray(snap.rows) && !jobs.length) {
+            // nothing live is known about this run: keep what was finished, call the rest "Not finished"
+            rows = snap.rows.map((r) => (r.st === "done" ? Object.assign({}, r) : Object.assign({}, r, { st: r.st === "failed" ? "failed" : "none", text: r.st === "failed" ? "Failed" : "Not finished", pct: 0 })));
+        }
+        const total = rows.length;
+        const nDone = rows.filter((r) => r.st === "done").length;
+        const nFail = rows.filter((r) => r.st === "failed").length;
+        const nLive = rows.filter((r) => r.st === "live").length;
+        const planFailed = !!(pc && pc.querySelector(".plan-status.failed"));
+        let state;
+        if (approving) state = "approval";
+        else if (denied) state = "denied";
+        else if (alive) state = "running";
+        else if (total && nDone === total) state = "finished";
+        else if ((nFail && !nDone) || planFailed) state = "failed";
+        else if (nDone) state = "mixed";
+        else state = "ended";
+        // times
+        const dones = jobs.filter((j) => String(j.status || "").toLowerCase() === "done");
+        let totalSecs = 0;
+        if (dones.length) {
+            const t0 = Math.min.apply(null, dones.map((j) => j.started_at || j.created_at || Infinity));
+            const t1 = Math.max.apply(null, dones.map((j) => j.finished_at || 0));
+            if (isFinite(t0) && t1 > t0) totalSecs = t1 - t0;
+        } else if (snap && snap.total) totalSecs = snap.total;
+        const model = sheetModelName(items) || (snap && snap.model) || "";
+        const meta = [`${total} image${total === 1 ? "" : "s"}`, model].filter(Boolean).join(" · ");
+        let chip;
+        if (state === "approval") chip = `<span class="ah-ps-chip warn">Needs approval</span>`;
+        else if (state === "running") chip = `<span class="ah-ps-chip run"><span class="ah-ps-pulse" aria-hidden="true"></span>Running${total ? ` · ${nDone} of ${total}` : ""}</span>`;
+        else if (state === "finished") chip = `<span class="ah-ps-chip ok">${SVG_CHECK}Finished</span>`;
+        else if (state === "failed") chip = `<span class="ah-ps-chip bad">Failed</span>`;
+        else if (state === "denied") chip = `<span class="ah-ps-chip dim">Denied</span>`;
+        else if (state === "mixed") chip = `<span class="ah-ps-chip dim">Finished · ${nDone} of ${total}${nFail ? `, ${nFail} failed` : ""}</span>`;
+        else chip = `<span class="ah-ps-chip dim">Plan ended</span>`;
+        const pctAll = total ? Math.round(((nDone + (nLive ? 0.5 : 0)) / total) * 100) : 0;
+        let top = "";
+        if (state === "finished") {
+            top += `<div class="ah-ps-head"><span class="ah-ps-okico">${SVG_CHECK}</span><span class="ah-ps-title">Plan finished</span><span class="ah-ps-meta right">${nDone} of ${total}${totalSecs ? " · " + esc(fmtTotal(totalSecs)) : ""}</span></div>`;
+            top += `<div class="ah-ps-thumbs">` + rows.map((r) => (r.thumb
+                ? `<button type="button" class="ah-ps-tn${r.landscape ? " land" : ""}" data-ah-open="${esc(r.file)}" aria-label="Open ${esc(r.name)} in the viewer"><img src="${esc(r.thumb)}" alt="" loading="lazy"></button>`
+                : `<span class="ah-ps-tn${r.landscape ? " land" : ""}"></span>`)).join("") + `</div>`;
+            top += `<p class="ah-ps-note">Pictures open in the viewer; full stats are on the pod card in Outputs.</p>`;
+        } else {
+            top += `<div class="ah-ps-head"><span class="ah-ps-title">Plan</span><span class="ah-ps-meta">${esc(meta)}</span>${chip}</div>`;
+            if (state === "running") top += `<div class="ah-ps-bar" role="progressbar" aria-valuenow="${pctAll}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pctAll}%"></i></div>`;
+            if (total) top += `<ul class="ah-ps-rows">${sheetRowsHtml(rows, approving ? "approval" : "run")}</ul>`;
+            if (approving) {
+                const seen = new Set(), union = [];
+                items.forEach((it) => it.models.forEach((m) => { const k = m.file + "|" + m.strength; if (!seen.has(k)) { seen.add(k); union.push(m); } }));
+                top += modelsBoxHtml(union);
+                top += `<div class="ah-ps-actions"><button type="button" class="ah-ps-go" data-ah-ps="approve">Approve and run</button>` +
+                    `<button type="button" class="ah-ps-alt" data-ah-ps="change">Change…</button>` +
+                    `<button type="button" class="ah-ps-no" data-ah-ps="deny">Deny</button></div>`;
+            }
+        }
+        const topEl = sh.querySelector(".ah-ps-top");
+        if (sh._top !== top) { sh._top = top; topEl.innerHTML = top; }
+        if (sh.dataset.state !== state) { sh.dataset.state = state; clog(`Plan sheet state is now "${state}" (${nDone} of ${total} done, ${nLive} running, ${nFail} failed${runId ? ", run " + runId : ""}).`); }
+        // details: built from the plan card; a saved sheet keeps the details it was saved with
+        const toggle = sh.querySelector(".ah-ps-toggle");
+        const det = sh.querySelector(".ah-ps-det");
+        if (pc && pc._imageJobs && pc._imageJobs.length) {
+            const dhtml = sheetDetailsHtml(items);
+            if (sh._designs && sh._designs.length && !sh._dw) {
+                sh._dw = document.createElement("div");
+                sh._dw.className = "ah-ps-designs";
+                sh._designs.forEach((n) => sh._dw.appendChild(n));
+            }
+            if (sh._dets !== dhtml) {
+                sh._dets = dhtml;
+                det.innerHTML = dhtml;
+                if (sh._dw) det.insertBefore(sh._dw, det.firstChild);
+            }
+        }
+        const hasDet = !!det.firstElementChild;
+        toggle.hidden = !hasDet;
+        sh.querySelector(".ah-ps-det-wrap").hidden = !hasDet;
+        // snapshot for saving (the state is re-derived on restore; this only keeps names, sizes and finished pictures)
+        const snapNew = JSON.stringify({ runId, model, total: totalSecs, rows: rows.map((r) => ({ name: r.name, size: r.size, landscape: r.landscape, st: r.st, text: r.text, thumb: r.thumb, file: r.file, date: r.date })) });
+        if (sh.dataset.snap !== snapNew) sh.dataset.snap = snapNew;
+        if (sh.dataset.restored) sh.dataset.restored = "";
+    }
+
+    function initChatSkin() {
+        const box = $("assistant-messages");
+        if (!box || box._ahSkin) return;
+        box._ahSkin = true;
+        wireChatActions(box);
+        box.addEventListener("click", (e) => {
+            const r = e.target.closest("[data-ah-bn='retry']");
+            if (!r) return;
+            const real = $("btn-stall-retry");
+            if (real) { clog("Boot-failure notice: Retry clicked; using the existing Retry."); real.click(); }
+            else if (typeof window.retryFailedLaunch === "function") window.retryFailedLaunch();
+        });
+        if ("MutationObserver" in window) {
+            CHAT.obs = new MutationObserver(() => scheduleChatSkin());
+            CHAT.obs.observe(box, OBS_OPTS);
+        }
+        // live data (queue, progress) changes without touching the chat, so the sheet also refreshes on a slow beat
+        setInterval(() => { if (!document.hidden && createVisible() && box.querySelector(".ah-plan-sheet, .ah-boot-note")) scheduleChatSkin(); }, 1500);
+        sealRestoredChat();
+        clog("Chat skin (Direction A) is active.");
     }
 
     // ------------------------------------------------------------------ Where to generate (next to the AI configuration pill)
@@ -3514,7 +4158,9 @@
 
         // Where to generate sits beside the AI configuration pill inside the Direction A composer capsule.
         mountComposerCapsule();
+        mountSessionMenuButton();
         polishEmptyState();
+        initChatSkin();
         const msgBox = $("assistant-messages");
         if (msgBox && !msgBox._ahEmptyObs && "MutationObserver" in window) {
             msgBox._ahEmptyObs = new MutationObserver(() => polishEmptyState());

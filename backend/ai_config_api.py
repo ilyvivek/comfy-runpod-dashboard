@@ -128,7 +128,7 @@ def session_averages(rows: Optional[list] = None, days: int = 60) -> dict[str, A
     cutoff = datetime.now(timezone.utc) - timedelta(days=max(1, int(days)))
     convs: dict[str, dict] = {}
     for r in rows:
-        if r.get("status", "success") != "success" or r.get("record_type", "request") != "request":
+        if r.get("status", "success") != "success" or r.get("record_type", "request") not in ("request", "correction"):
             continue
         cid = str(r.get("conversation_id") or "").strip()
         if not cid:
@@ -308,7 +308,10 @@ async def live(conversation: str = "") -> dict[str, Any]:
     cfg = eng_router.active_config()
     t = cfg.get("thinking") or {}
     engine = t.get("engine") or "openrouter"
-    rows = [r for r in _ledger_tail() if r.get("status", "success") == "success" and r.get("record_type", "request") == "request"]
+    # COST FIX (report "Cost tracking", 2026-12-19): _ledger_tail keeps the NEWEST row per request,
+    # so a reply OpenRouter confirmed later is represented by its "correction" row. Filtering on
+    # record_type == "request" dropped every confirmed reply from the chat total (undercount).
+    rows = [r for r in _ledger_tail() if r.get("status", "success") == "success" and r.get("record_type", "request") in ("request", "correction")]
     try:
         import backend.assistant as _a
         conv = conversation or getattr(_a, "_active_conversation_id", "") or ""
