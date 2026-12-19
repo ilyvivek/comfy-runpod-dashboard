@@ -4,7 +4,8 @@ LIVE (no pod; ONE short real AI reply, about $0.001-0.006) - verifies Pending Ve
 that can be proven without a pod, on BOTH 1920x1080 and 2560x1440:
   1 "List of GPUs" (2026-11-27): Settings -> GPUs has a "Show All" button that lists every catalog GPU
     (more rows) and flips to "Hide Unused"; the user's previous choice is restored afterwards.
-  2 "Opening attached image" (2026-11-26): clicking an attached picture opens it in the viewer.
+  2 "Opening attached image" (2026-11-26): clicking an attached picture opens it in the NEW viewer, view-only
+    (Favorite / Delete / Publish / Edit hidden - it is a reference file, not an output).
   3 "App freezing" (2026-11-28): while the agent streams a real reply, the page never stalls - the
     longest gap between animation frames and between 50 ms timer ticks is measured (pass: < 1000 ms).
   4 "Cost tracking" (2026-11-28): the chat's running total (/api/ai/live chat_cost_usd) equals the sum
@@ -122,14 +123,16 @@ async def check_attached_image_opens(harness: dict) -> dict:
     await page.evaluate("() => { const im = document.querySelector('#attach-tray .attach-thumb img'); if (im) im.click(); }")
     await asyncio.sleep(1.5)
     view = await page.evaluate("""() => { const vis = (el) => !!el && !el.hidden && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 100;
-        const ah = document.getElementById('ah-viewer'); const old = document.getElementById('viewer');
-        const img = document.querySelector('#ah-viewer img, #viewer img');
-        return { ahViewer: vis(ah), oldViewer: vis(old), imgSrc: img ? (img.getAttribute('src') || '').slice(0, 120) : '' }; }""")
+        const ah = document.getElementById('ah-viewer'); const old = document.querySelector('.viewer-modal');
+        const img = document.querySelector('#ah-v-img');
+        const hidden = ['ah-v-fav', 'ah-v-del', 'ah-v-pub', 'ah-v-edit'].filter(id => { const b = document.getElementById(id); return !b || getComputedStyle(b).display === 'none'; });
+        return { ahViewer: vis(ah), oldViewer: vis(old), viewOnly: ah ? ah.classList.contains('ah-v-attach') : false, hiddenButtons: hidden,
+                 imgSrc: img ? (img.getAttribute('src') || '').slice(0, 120) : '' }; }""")
     shot_view = await shots(harness, "attach_viewer")
     await page.evaluate("() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))")
     await asyncio.sleep(0.6)
     await page.evaluate("() => { if (typeof state !== 'undefined') { state.attachments = []; if (typeof renderAttachTray === 'function') renderAttachTray(); } }")
-    ok = isinstance(added, int) and added >= 1 and (view["ahViewer"] or view["oldViewer"])
+    ok = isinstance(added, int) and added >= 1 and view["ahViewer"] and not view["oldViewer"] and view["viewOnly"] and len(view["hiddenButtons"]) == 4 and "/api/reference-images/" in view["imgSrc"]
     return {"ok": ok, "evidence": f"attached={fn} tray_imgs={added}; viewer={view}; shots={shot_tray + shot_view}"}
 
 

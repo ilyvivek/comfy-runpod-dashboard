@@ -729,3 +729,11 @@ html.ah input[type="range"] { touch-action: pan-y; }
    overflow: clip (unlike hidden) cannot be scrolled even by focus() / scrollIntoView(). */
 html.ah, html.ah body { overflow: clip; height: 100%; }
 html.ah #view-chat { overflow: clip; }
+
+/* GPU RELIABILITY ROWS (2026-12-19): every row uses the same two-line layout - name, price and cloud on top,
+   numbers bottom-left, buttons bottom-right - so a row with no price/estimate no longer pulls its numbers up
+   beside the name and drops its buttons onto a third line. */
+html.ah .gpu-stat-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 14px; row-gap: 8px; }
+html.ah .gpu-stat-row > div:first-child { grid-column: 1 / -1; }
+html.ah .gpu-stat-row > .gpu-stat-nums { grid-column: 1; min-width: 0; }
+html.ah .gpu-stat-row > .gpu-stat-actions { grid-column: 2; justify-self: end; }

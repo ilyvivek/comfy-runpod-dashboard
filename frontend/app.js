@@ -6304,6 +6304,10 @@ function openViewer(index, opts = {}) {
    message's attached pictures; each attached file is its own page. */
 function openAttachmentViewer(items, index) {
     if (!Array.isArray(items) || !items.length) return;
+    // New look: attached pictures open in the After Hours viewer (view-only), like every other picture.
+    if (window.AH && window.AH.isOn && window.AH.isOn() && window.AHG && typeof window.AHG.openAttachments === "function") {
+        try { if (window.AHG.openAttachments(items, index)) return; } catch (e) { console.warn("[Viewer] New viewer could not open the attachment, using the classic one:", e); }
+    }
     viewerSource = "attachment";
     viewerAttachItems = items;
     return _openViewer(index);

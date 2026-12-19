@@ -2315,6 +2315,10 @@
         state.vCompareOpen = false;
         state.vZoom = 1; state.vPanX = 0; state.vPanY = 0; state.vRotation = 0;
         $("ah-viewer").hidden = false;
+        // ATTACHED PICTURES (report "Opening attached image", 2026-12-19): view-only — they are reference files,
+        // not outputs, so Favorite / Delete / Publish / Edit / rating / More are hidden and their keys ignored.
+        state.vAttach = !!opts.attachments;
+        $("ah-viewer").classList.toggle("ah-v-attach", state.vAttach);
         $("ah-v-more-menu").hidden = true;
         $("ah-v-subpanel").hidden = true;
         $("ah-v-compare").hidden = true;
@@ -3453,6 +3457,7 @@
             }
             if (e.ctrlKey || e.metaKey || e.altKey) return;
             const kl = String(k).toLowerCase();
+            if (state.vAttach && !/^Arrow/.test(k) && kl !== "i") return;
             if (k === "ArrowLeft") { e.preventDefault(); stepAhViewer(-1); }
             else if (k === "ArrowRight") { e.preventDefault(); stepAhViewer(1); }
             else if (k === "ArrowUp") { e.preventDefault(); stepAhViewer(-1); }
@@ -3588,6 +3593,15 @@
         }
         // The Create page's Outputs panel opens the viewer with ONLY the pictures it shows (not the whole gallery).
         window.AHG = {
+            // Attached pictures (reference files) in the new viewer, view-only.
+            openAttachments(list, index) {
+                const items = (Array.isArray(list) ? list : []).filter((x) => x && x.url).map((x) => ({
+                    name: x.label || x.filename || x.name, date: "", url: x.url, thumb: x.url + "?thumb=1", size_kb: 0, mtime: 0, attach: true,
+                }));
+                if (!items.length) return false;
+                openAhViewer(items, Math.max(0, Math.min(Number(index) || 0, items.length - 1)), { attachments: true });
+                return true;
+            },
             openViewerWithList(list, index, opts) {
                 const items = (Array.isArray(list) ? list : []).map(resolveGalleryItem).filter(Boolean);
                 if (!items.length) return false;

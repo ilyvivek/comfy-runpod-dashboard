@@ -1462,3 +1462,6 @@ html.ah .ah-gal-bar, html.ah .ah-gal-head { clip-path: inset(0 round 28px); isol
     html.ah #ah-v-subpanel, html.ah #ah-v-subpanel > *,
     html.ah #ah-v-edit-pop, html.ah #ah-v-edit-pop .ah-v-edit-in { animation: none !important; transition-duration: .001ms !important; }
 }
+
+/* Attached pictures are view-only in the viewer (report "Opening attached image", 2026-12-19). */
+#ah-viewer.ah-v-attach :is(#ah-v-fav, #ah-v-del, #ah-v-pub, #ah-v-edit, #ah-v-rate-chip, #ah-v-more, #ah-v-compare-btn) { display: none !important; }
