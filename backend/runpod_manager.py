@@ -1311,6 +1311,7 @@ class RunPodManager:
             '  if [ -n "$COMFY_MIRROR_URL" ] && [ -n "${HF_TOKEN:-}" ]; then _SRC_LIST="GitHub + the HuggingFace copy"; else _SRC_LIST="GitHub only (no HuggingFace copy)"; fi',
             '  echo "[bootstrap] ComfyUI source PREFETCH started at $(( $(date +%s) - BOOT_T0 )) s from: $_SRC_LIST"',
             '  python3 /tmp/pod_status.py detail "Fetching ComfyUI source from $_SRC_LIST" 2>/dev/null || true',
+            '  python3 /tmp/pod_status.py mark "ComfyUI source started" 2>/dev/null || true',
             "  (",
             '    ( timeout 120 curl -fsSL --retry 2 --retry-all-errors --connect-timeout 15 -o /tmp/src_gh.tgz "https://codeload.github.com/comfyanonymous/ComfyUI/tar.gz/refs/heads/master" 2>/tmp/src_gh.err && gzip -t /tmp/src_gh.tgz && mkdir /tmp/comfy_src.lock 2>/dev/null && mv /tmp/src_gh.tgz /tmp/comfy_prefetch.tgz && echo GitHub > /tmp/comfy_src.winner ) &',
             "    _G=$!; _H=\"\"",
@@ -1486,6 +1487,7 @@ class RunPodManager:
             f"&& cp -a /tmp/comfy_src/. {_cdir}/ "
             f"|| {{ echo '[bootstrap] FATAL: could not obtain ComfyUI (tarball + git clone both failed)'; exit 1; }}; fi",
             'echo "[bootstrap] TIMING: ComfyUI source ready at $(( $(date +%s) - BOOT_T0 )) s"',
+            'python3 /tmp/pod_status.py mark "ComfyUI source ready" 2>/dev/null || true',
             # OVERLAP THE PIP INSTALL WITH THE MODEL DOWNLOADS (fix 2026-09-22,
             # seen live): the pip install (37-184 s across today's nodes) used to
             # run BEFORE the ~19.5 GB of model downloads, so the two costs ADDED
@@ -1518,6 +1520,7 @@ class RunPodManager:
             f"  && touch {_cdir}/requirements.txt.installed ) & "
             f"  PIP_PID=$!; fi",
             'echo "[bootstrap] TIMING: ComfyUI deps install STARTED in the background at $(( $(date +%s) - BOOT_T0 )) s (overlapped with the model downloads)"',
+            'python3 /tmp/pod_status.py mark "Python packages started" 2>/dev/null || true',
             # SPLICE POINT for the custom-node block. This MUST be a real string
             # element: it used to be a Python comment, so lines.index() could
             # never find it and the node installs were APPENDED AFTER the
@@ -1722,6 +1725,7 @@ class RunPodManager:
             # gate below records exactly what completed.
             'if [ -n "$PIP_PID" ]; then wait "$PIP_PID" || echo "[bootstrap] WARNING: pip install of ComfyUI requirements FAILED or timed out — launching anyway (some custom nodes may not import)."; fi',
             'echo "[bootstrap] TIMING: ComfyUI deps installed at $(( $(date +%s) - BOOT_T0 )) s"',
+            'python3 /tmp/pod_status.py mark "Python packages installed" 2>/dev/null || true',
             'kill "$COMFY_HB_PID" 2>/dev/null || true',
             # WAIT FOR THE BACKGROUNDED CUSTOM-NODE INSTALLS (overlap fix
             # 2026-11-29, user report "Launching ComfyUI"): the node clones and

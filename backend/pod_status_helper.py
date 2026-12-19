@@ -137,6 +137,18 @@ def cmd_stage(label):
         _write(d)
 
 
+def cmd_mark(label):
+    """Record WHEN a background step began/ended (TRUE STEP TIMES, 2026-12-19) without
+    changing the displayed stage — for steps that overlap others (ComfyUI source,
+    Python packages), which have no stage of their own."""
+    with _StatusLock():
+        d = _read()
+        st = d.setdefault("stage_times", {})
+        if label not in st:
+            st[label] = time.time()
+        _write(d)
+
+
 def cmd_detail(text):
     """Record a SUB-stage detail line so a slow stage reads clearly.
 
@@ -1032,6 +1044,8 @@ if __name__ == "__main__":
         cmd_stage(sys.argv[2])
     elif cmd == "detail":
         cmd_detail(sys.argv[2])
+    elif cmd == "mark":
+        cmd_mark(sys.argv[2])
     elif cmd == "file":
         cmd_file(sys.argv[2], sys.argv[3], *sys.argv[4:])
     elif cmd == "watch":

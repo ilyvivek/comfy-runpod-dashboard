@@ -143,8 +143,10 @@ async def setup(harness: dict) -> None:
     # COMMUNITY PIN: choose the GPU by hand and block its SECURE option for this run only.
     gpus = harness["http_get"]("/api/gpus") or []
     items = gpus if isinstance(gpus, list) else (gpus.get("gpus") or [])
+    # remember the user's GPU picker value so teardown puts it back (2026-12-19: a run left 'RTX 3090 Ti' picked)
+    _s(harness)["gpu_sel_was"] = await harness["driver"].page.evaluate("() => { const s = document.getElementById('gpu-select'); return s ? s.value : null; }")
     hits = sorted([(str(g.get("id") or ""), str(g.get("label") or "")) for g in items
-                   if GPU_PIN.lower() in str(g.get("label") or "").lower()], key=lambda h: len(h[1]))
+                   if GPU_PIN and GPU_PIN.lower() in str(g.get("label") or "").lower()], key=lambda h: len(h[1]))
     if hits:
         gid, glabel = hits[0]
         _s(harness)["gpu"] = (gid, glabel)
@@ -164,7 +166,7 @@ async def setup(harness: dict) -> None:
         except Exception:
             await harness["driver"].set_gpu(GPU_PIN, timeout_s=10.0)
     else:
-        print(f"[harness {LABEL}] WARNING: no GPU matching '{GPU_PIN}' — the app will auto-pick (Community not forced).", flush=True)
+        print(f"[harness {LABEL}] {'No GPU named (CRD_TEST_GPU empty)' if not GPU_PIN else f'WARNING: no GPU matching {GPU_PIN!r}'} — the app will auto-pick (Community not forced).", flush=True)
     listing = await asyncio.to_thread(_get, app_base(harness), "/api/sessions")
     before = {s["id"] for s in listing.get("sessions", [])}
     _s(harness)["orig_active"] = listing.get("active_id") or ""
@@ -183,6 +185,12 @@ async def teardown(harness: dict) -> None:
             print(f"[harness {LABEL}] 'Use ONLY my picked GPU' restored to {bool(_s(harness)['strict_was'])}.", flush=True)
         except Exception as e:  # noqa: BLE001
             print(f"[harness {LABEL}] WARNING: could not restore 'Use ONLY my picked GPU': {e}", flush=True)
+    if _s(harness).get("gpu_sel_was") is not None:
+        try:
+            await harness["driver"].page.evaluate("(v) => { const s = document.getElementById('gpu-select'); if (s && s.value !== v) { s.value = v; s.dispatchEvent(new Event('change', { bubbles: true })); } }", _s(harness)["gpu_sel_was"])
+            print(f"[harness {LABEL}] GPU picker restored to '{_s(harness)['gpu_sel_was'] or 'automatic'}'.", flush=True)
+        except Exception as e:  # noqa: BLE001
+            print(f"[harness {LABEL}] WARNING: could not restore the GPU picker: {e}", flush=True)
     g = _s(harness).get("gpu")
     if g and not _s(harness).get("secure_was_blacklisted"):
         try:
@@ -361,7 +369,7 @@ async def _check_step_times_and_speed(harness: dict) -> dict:
     card = await page.evaluate("() => { const c = document.querySelector('.ah-pod-sum'); return c ? c.innerText.replace(/\\s+/g, ' ').slice(0, 400) : ''; }")
     shot = await harness["driver"].screenshot("batch1219_k_summary_card_speed")
     spread_ok = len(labels) >= 4 and len(set(offs)) >= 3
-    ok = spread_ok and mbs is not None and bool(saved_line) and isinstance(api_mbs, list) and bool(api_mbs) and "Model downloads" in card
+    ok = spread_ok and mbs is not None and bool(saved_line) and isinstance(api_mbs, list) and bool(api_mbs) and "model downloads" in card.lower()  # the card shows its labels in capitals
     short = lambda t: t.split("] ", 1)[-1][:240]
     return {"ok": ok, "evidence": (
         f"step times line={last_steps or 'MISSING'} ({len(labels)} steps, {len(set(offs))} distinct offsets); "

@@ -1117,6 +1117,9 @@
         if (!ss || typeof ss !== "object" || !G.steps) return;
         const map = [
             [/boot cache ready/, null, "all"], [/preparing pod/, "tools", "start"], [/downloading comfyui/, "source", "start"],
+            // background steps the pod time-stamps without a stage of their own (they overlap others, so no "ends the one before")
+            [/comfyui source started/, "source", "bgstart"], [/comfyui source ready/, "source", "end"],
+            [/python packages started/, "pip", "bgstart"], [/python packages installed/, "pip", "end"],
             [/models downloaded/, "models", "end"], [/downloading models/, "models", "start"],
             [/custom nodes installed/, "nodes", "end"], [/installing custom nodes/, "nodes", "start"], [/launching comfyui/, "launch", "start"],
         ];
@@ -1137,7 +1140,9 @@
             }
             const key = hit[1];
             const t = G.steps[key] || (G.steps[key] = { start: at });
-            if (hit[2] === "start") {
+            if (hit[2] === "bgstart") {
+                t.start = at;
+            } else if (hit[2] === "start") {
                 t.start = at;
                 const pk = prevOf[key];
                 if (pk && G.steps[pk]) { G.steps[pk].end = Math.max(at, G.steps[pk].start || at); }
@@ -1146,6 +1151,10 @@
             }
             applied.push(`${label}=${off}s`);
         });
+        // a background step the pod says has STARTED but not finished stays open (older code ended pip when nodes began)
+        const keys = Object.keys(ss).map((k) => String(k).toLowerCase());
+        const openBg = [["python packages started", "python packages installed", "pip"], ["comfyui source started", "comfyui source ready", "source"]];
+        openBg.forEach(([a, b, k]) => { if (keys.includes(a) && !keys.includes(b) && G.steps[k]) delete G.steps[k].end; });
         const sig = applied.join("|");
         if (sig && sig !== G.lastStageSig) {
             G.lastStageSig = sig;
@@ -2359,7 +2368,7 @@
         const cells = [];
         const cell = (label, value, cls) => { cells.push(`<div class="ah-pod-stat${cls ? " " + cls : ""}"><span class="ah-pod-stat-k">${esc(label)}</span><span class="ah-pod-stat-v">${esc(value)}</span></div>`); };
         if (st.start_s != null) cell("Start-up", fmtStatDur(st.start_s));
-        if (st.dl_mbs != null) cell("Model downloads", `${st.dl_mb ? (st.dl_mb / 1024).toFixed(1) + " GB · " : ""}${st.dl_s != null ? fmtStatDur(st.dl_s) + " · " : ""}${Math.round(st.dl_mbs)} MB/s`);
+        if (st.dl_mbs != null) cell("Model downloads", `${st.dl_mb ? (st.dl_mb / 1024).toFixed(1) + " GB · " : ""}${Math.round(st.dl_mbs)} MB/s`);   // fits the cell; the time is part of Start-up
         if (st.run_s != null) cell("Billed run time", fmtStatDur(st.run_s));
         if (st.cost != null) cell("Pod cost", `$${Number(st.cost).toFixed(2)}`, "accent");
         if (st.done_n != null) cell("Images", `${st.done_n} finished${st.fail_n ? ` · ${st.fail_n} failed` : ""}`);

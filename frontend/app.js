@@ -2283,7 +2283,10 @@ function updatePodUi(status) {
     window.__lastPodStatus = status;
     _updateProgressGpuLine(status);
 
-    if (status.error) log(`Pod error: ${status.error}`, "err");
+    // log a pod error ONCE per distinct message — this runs on every 5 s status poll (seen 2026-12-19: the same
+    // "sold out" line repeated every 5 s for minutes)
+    if (status.error && status.error !== window.__lastPodErrLogged) log(`Pod error: ${status.error}`, "err");
+    window.__lastPodErrLogged = status.error || "";
 
     // POD-TERMINATION RESET (fix 2026-09-22, seen live): when a pod stops, the
     // server queue is cleared but the form rows were NOT — the AI's snapshot
