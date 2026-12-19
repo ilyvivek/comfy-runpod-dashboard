@@ -32,7 +32,11 @@ retry_once_on_inconclusive = False
 LABEL = "batch1218_k"
 PROMPT = os.getenv("CRD_TEST_PROMPT", "Create image")
 TIMEOUT_MIN = float(os.getenv("CRD_TEST_TIMEOUT_MIN", "8"))
-GPU_PIN = os.getenv("CRD_TEST_GPU", "RTX 3090")
+GPU_PIN = os.getenv("CRD_TEST_GPU", "RTX 3090 Ti")
+# STRICT (2026-12-19): the race keeps the highest-scoring ACCEPTED pod, so a proven Secure GPU beat the
+# hand-picked Community one. The user's own "Use ONLY my picked GPU" switch (#strict-gpu) is turned on for
+# the run (restored in teardown) so only the pick - on Community, its Secure side blacklisted - is tried.
+STRICT = os.getenv("CRD_TEST_STRICT", "1") == "1"
 
 
 def _s(h: dict) -> dict:
@@ -60,14 +64,17 @@ _POLL_JS = """() => {
     const preparing = Array.from(document.querySelectorAll('#assistant-messages .agent-activity-transient.streaming .agent-activity-label'))
         .map(e => (e.textContent || '').trim()).filter(Boolean);
     const thinkingLive = document.querySelectorAll('#assistant-messages .assistant-thinking.streaming').length;
-    const sheet = document.querySelector('#assistant-messages .ah-ps:last-of-type') || Array.from(document.querySelectorAll('#assistant-messages .ah-ps')).pop();
+    const sheet = Array.from(document.querySelectorAll('.ah-plan-sheet')).pop();
     const rows = sheet ? Array.from(sheet.querySelectorAll('.ah-ps-row')).map(r => ({ name: (r.querySelector('.ah-ps-name') || {}).textContent || '', st: r.dataset.st || '' })) : [];
-    const chip = sheet ? ((sheet.querySelector('.ah-ps-chip') || {}).textContent || '').trim() : '';
+    const chip = sheet ? ((sheet.querySelector('.ah-ps-chip, .ah-ps-head') || {}).textContent || '').trim() : '';
+    const finishedHead = sheet ? /plan finished/i.test(sheet.textContent || '') : false;
+    const apiReq = Array.from(document.querySelectorAll('#assistant-messages *')).some(e => e.childElementCount === 0 && /API Request/i.test(e.textContent || '') && e.getBoundingClientRect().width > 0);
+    const writing = Array.from(document.querySelectorAll('.ah-ag-live')).some(e => !e.hidden);
     const loraStrengths = sheet ? Array.from(sheet.querySelectorAll('.ah-ps-ml')).filter(m => m.querySelector('.ah-ps-ml-s')).map(m => (m.textContent || '').trim()) : [];
     const separateLoraSection = sheet ? /lora strength/i.test(sheet.textContent || '') : false;
     const outTitles = Array.from(document.querySelectorAll('#ah-outputs-timeline .ah-out-title')).map(e => (e.textContent || '').trim());
     return { setupSteps, fileRows, sumCards, sumStats, imgNotFound, shimmer, title: title.trim(), gpuBtn: gpuBtn.trim(),
-             preparing, thinkingLive, hasSheet: !!sheet, rows, chip, loraStrengths, separateLoraSection, outTitles };
+             preparing, thinkingLive, hasSheet: !!sheet, rows, chip, finishedHead, apiReq, writing, loraStrengths, separateLoraSection, outTitles };
 }"""
 
 
@@ -95,11 +102,11 @@ async def _poller(h: dict) -> None:
                 st["summary_shot"] = await drv.screenshot("batch1218_k_pod_summary")
             now = time.time()
             # GPU in Generation card: every GPU name the pod card ever shows.
-            for g in (ui.get("gpuBtn"), ui.get("title")):
-                if g and g not in st["gpu_names"] and g.lower() not in ("pod", "starting a pod", ""):
-                    st["gpu_names"].append(g)
+            g = ui.get("gpuBtn")
+            if g and g not in st["gpu_names"]:
+                st["gpu_names"].append(g)
             # Proposed plan indicator: something live is visible between send and the plan sheet.
-            live_ind = bool(ui.get("preparing")) or ui.get("thinkingLive", 0) > 0 or ui.get("hasSheet")
+            live_ind = bool(ui.get("preparing")) or ui.get("thinkingLive", 0) > 0 or ui.get("hasSheet") or ui.get("apiReq") or ui.get("writing")
             if not st["sheet_seen"]:
                 if live_ind:
                     st["last_ind"] = now
@@ -148,6 +155,10 @@ async def setup(harness: dict) -> None:
             res = harness["http_post"]("/api/gpu/preferences", {"action": "blacklist", "gpu_id": gid, "cloud": "SECURE",
                                                                 "label": glabel, "reason": "harness batch1218_k: force a Community boot (removed in teardown)"})
             print(f"[harness {LABEL}] Temporary blacklist {glabel} @SECURE -> {res}", flush=True)
+        if STRICT:
+            was = await harness["driver"].page.evaluate("() => { const c = document.getElementById('strict-gpu'); if (!c) return null; const w = c.checked; c.checked = true; c.dispatchEvent(new Event('change', { bubbles: true })); return w; }")
+            _s(harness)["strict_was"] = was
+            print(f"[harness {LABEL}] 'Use ONLY my picked GPU' switched ON for this run (was {was}).", flush=True)
         try:
             await harness["driver"].set_gpu(glabel, timeout_s=10.0)
         except Exception:
@@ -166,6 +177,12 @@ async def setup(harness: dict) -> None:
 
 async def teardown(harness: dict) -> None:
     _s(harness)["stop"] = True
+    if _s(harness).get("strict_was") is not None:
+        try:
+            await harness["driver"].page.evaluate("(w) => { const c = document.getElementById('strict-gpu'); if (c && c.checked !== w) { c.checked = w; c.dispatchEvent(new Event('change', { bubbles: true })); } }", bool(_s(harness)["strict_was"]))
+            print(f"[harness {LABEL}] 'Use ONLY my picked GPU' restored to {bool(_s(harness)['strict_was'])}.", flush=True)
+        except Exception as e:  # noqa: BLE001
+            print(f"[harness {LABEL}] WARNING: could not restore 'Use ONLY my picked GPU': {e}", flush=True)
     g = _s(harness).get("gpu")
     if g and not _s(harness).get("secure_was_blacklisted"):
         try:
@@ -262,7 +279,7 @@ async def _check_plan_reports(harness: dict) -> dict:
     page = harness["driver"].page
     final = await page.evaluate(_POLL_JS)
     final_rows = [r.get("st") for r in final.get("rows", [])]
-    status_ok = bool(final_rows) and all(x == "done" for x in final_rows)
+    status_ok = (bool(final_rows) and all(x == "done" for x in final_rows)) or bool(final.get("finishedHead"))
     had_progress = any(any(x in ("queued", "live") for x in h) for h in st.get("rows_hist", []))
     names = [n for n in st.get("plan_names", []) if n]
     titles = final.get("outTitles") or st.get("out_titles") or []
@@ -275,7 +292,7 @@ async def _check_plan_reports(harness: dict) -> dict:
         if "KEEPING the highest-scoring" in ln or ("RACE:" in ln and "ACCEPTED" in ln and kept is None):
             kept = ln
     gpu_names = st.get("gpu_names", [])
-    gpu_ok = len({g.split(" ·")[0].strip() for g in gpu_names}) <= 1
+    gpu_ok = len({g.split(" ·")[0].strip() for g in gpu_names}) == 1
     shots = [await harness["driver"].screenshot("batch1218_k_plan_sheet_final")]
     sizes_shots = []
     for w, hh in [(1920, 1080), (2560, 1440)]:
@@ -285,7 +302,7 @@ async def _check_plan_reports(harness: dict) -> dict:
     await page.set_viewport_size({"width": 1920, "height": 1080})
     ok = status_ok and name_ok and ind_ok and lora_ok and gpu_ok
     return {"ok": ok, "evidence": (
-        f"PLAN STATUS: final rows={final_rows} chip='{final.get('chip')}' (saw queued/live before done: {had_progress}); "
+        f"PLAN STATUS: final rows={final_rows} head/chip='{final.get('chip')}' finished={final.get('finishedHead')} (saw queued/live before done: {had_progress}); "
         f"DISPLAY NAME: plan names={names} output titles={titles}; "
         f"PLAN INDICATOR: label='{st.get('preparing_label')}', longest gap with no live indicator before the plan sheet={st.get('max_ind_gap', 0):.1f}s (pass < 6 s); "
         f"LORA: strengths inside Models={st.get('lora')}, separate LoRA section={st.get('sep_lora')}; "

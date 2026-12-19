@@ -2563,3 +2563,10 @@ html.ah #assistant-panel .ah-composer-bar .ai-usage-pop { left: auto; right: 0; 
     html.ah .ah-out-details-wrap, html.ah .ah-out-details-wrap .ah-out-details, html.ah .ah-st-dot, html.ah .ah-st::before { transition-duration: .001ms !important; }
     html.ah .ah-pod-sum.flip, html.ah .ah-pod-sum.flip > *, html.ah .ah-st.active .ah-st-dot, html.ah .ah-out-thumb-placeholder.shimmer, html.ah #ah-exp-bar, html.ah .ah-setup-caption > i { animation-duration: .001ms !important; animation-iteration-count: 1 !important; }
 }
+
+/* A still-running working line ("Writing the concept pass…", "Preparing a plan…") shows a pulsing DOT, never the
+   finished checkmark - the check appeared next to the spinner (seen in the 2026-12-19 harness run). */
+html.ah #assistant-messages .agent-activity.streaming > summary::before,
+html.ah #assistant-messages .agent-activity-transient.streaming::before {
+    -webkit-mask: none; mask: none; width: 8px; height: 8px; margin: 0 3px; border-radius: 50%;
+}
