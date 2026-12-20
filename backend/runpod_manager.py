@@ -667,6 +667,7 @@ class RunPodManager:
         self._boot_last_growth = 0.0     # unix time of the last byte growth
         self._boot_stall_warned = False  # warned the user about a stall already
         self._boot_last_sig = None       # last broadcast progress signature
+        self._boot_is_video = False      # True while booting for a video launch (picks the video boot limit)
         self._race_candidates_log = None  # the GPUs requested in the launch race (relayed to the app log)
         # DELIBERATE-TERMINATE TIMESTAMP (user report 2026-11-28, "Auto fix
         # inappropriately"): unix seconds of the last terminate_pod() call. Lets
@@ -2737,6 +2738,8 @@ class RunPodManager:
         # cap. A launch that needs a pricier card STOPS with a plain reason
         # instead of silently overspending.
         _is_video_launch = any((_f or 0) > 0 for _f in (per_job_frames or []))
+        # Remember the medium so the boot-failure watchdog can use the VIDEO limit (2026-12-20).
+        self._boot_is_video = bool(_is_video_launch)
         try:
             from backend.gpu_preferences import max_price_hr as _max_price_pref
             _price_cap = float(_max_price_pref("video" if _is_video_launch else "image") or 0.0)
@@ -5963,9 +5966,16 @@ class RunPodManager:
         # or terminates anything — the pod keeps booting normally.
         try:
             from backend.gpu_preferences import boot_failure_threshold_s as _thr_s
-            _fail_threshold_s = _thr_s()
+            from backend.gpu_preferences import boot_failure_threshold_video_s as _thr_vid_s
+            if getattr(self, "_boot_is_video", False):
+                _fail_threshold_s = _thr_vid_s()
+                _thr_kind = "video"
+            else:
+                _fail_threshold_s = _thr_s()
+                _thr_kind = "image"
         except Exception:
             _fail_threshold_s = 180.0
+            _thr_kind = "image"
         # TRAINING PODS (user decision 2026-11-26): never record a boot failure
         # before the training pod's own 5-minute budget — a slow-but-healthy
         # training boot must not pollute the GPU score.
@@ -6011,8 +6021,8 @@ class RunPodManager:
                         if _fail_pod_id:
                             self._boot_failure_recorded_pod_ids.add(_fail_pod_id)
                         logger.warning(
-                            "[PodManager] BOOT FAILURE recorded at the %.0f s mark (user threshold %.0f s) — ComfyUI was not ready in time. The failure counts for this GPU+cloud pair no matter what happens next (the pod keeps booting and may still generate).",
-                            _elapsed, _fail_threshold_s,
+                            "[PodManager] BOOT FAILURE recorded at the %.0f s mark (user %s threshold %.0f s) — ComfyUI was not ready in time. The failure counts for this GPU+cloud pair no matter what happens next (the pod keeps booting and may still generate).",
+                            _elapsed, _thr_kind, _fail_threshold_s,
                         )
                         try:
                             from backend.gpu_cooldowns import record_outcome
@@ -6649,8 +6659,16 @@ class RunPodManager:
                 # An exception with an empty message (a timeout) used to log a blank
                 # "FAILED: " - fall back to the exception's type name (e.g. ReadTimeout).
                 _exc_txt = str(exc) or type(exc).__name__
-                r_errors.append(f"{filename}: {_exc_txt}")
-                logger.warning("[PodManager] Live download request for %s FAILED: %s", filename, _exc_txt)
+                if "timeout" in type(exc).__name__.lower():
+                    # A ReadTimeout only means the pod did not ANSWER in time; the pod often
+                    # starts the download anyway (seen live 2026-12-20: finished ~70 s later).
+                    _exc_txt = (f"no reply within 20 s ({type(exc).__name__}) - the pod may still be "
+                                f"downloading; watching for the file")
+                    r_errors.append(f"{filename}: {_exc_txt}")
+                    logger.warning("[PodManager] Live download request for %s: %s", filename, _exc_txt)
+                else:
+                    r_errors.append(f"{filename}: {_exc_txt}")
+                    logger.warning("[PodManager] Live download request for %s FAILED: %s", filename, _exc_txt)
             return r_started, r_present, r_errors
 
         _names_this_call: set[str] = set()

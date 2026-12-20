@@ -10814,6 +10814,11 @@ async function init() {
                 const mins = (Number(prefs?.boot_failure_threshold_s) || 180) / 60;
                 thrInput.value = Math.round(mins * 10) / 10;
             }
+            const thrVidInput = $("gpu-failure-threshold-video");
+            if (thrVidInput) {
+                const vmins = (Number(prefs?.boot_failure_threshold_video_s) || 300) / 60;
+                thrVidInput.value = Math.round(vmins * 10) / 10;
+            }
             const imgCap = Number(prefs?.max_price_hr_image) || 0;
             const vidCap = Number(prefs?.max_price_hr_video) || 0;
             const imgInput = $("gpu-max-price-image");
@@ -10846,6 +10851,32 @@ async function init() {
                 toast("Failure threshold saved.", "success");
             } catch (err) {
                 toast(`Threshold not saved: ${err?.message || String(err)}`, "error");
+            }
+        });
+    }
+
+    const thrVidInputEl = $("gpu-failure-threshold-video");
+    const thrVidSave = $("btn-gpu-threshold-video-save");
+    if (thrVidInputEl && thrVidSave) {
+        thrVidSave.addEventListener("click", async () => {
+            const mins = Number(thrVidInputEl.value);
+            if (!(mins > 0)) {
+                toast("Enter a video boot limit in minutes (e.g. 5).", "error");
+                return;
+            }
+            try {
+                const res = await api("/api/gpu/preferences", {
+                    method: "POST",
+                    body: JSON.stringify({ action: "set_threshold_video", value: mins * 60 }),
+                });
+                if (!res || res.ok === false) {
+                    toast(`Video boot limit not saved: ${res?.error || "unknown error"}`, "error");
+                    return;
+                }
+                log(`Video boot limit saved: ${res.boot_failure_threshold_video_s / 60} min per video pod startup (feeds the automatic cooldown).`, "ok");
+                toast("Video boot limit saved.", "success");
+            } catch (err) {
+                toast(`Video boot limit not saved: ${err?.message || String(err)}`, "error");
             }
         });
     }

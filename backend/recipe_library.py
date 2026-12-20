@@ -1502,11 +1502,13 @@ _VIDEO_FAMILY_DEFAULTS: dict[str, dict[str, Any]] = {
     # res_multistep sampler with the simple scheduler (the template's own
     # KSamplerSelect + BasicScheduler defaults — euler gives noticeably softer
     # video), and a 17-frame temporal block (lengths snap to 17k+5, min 5).
-    # Default canvas is 1344x768 — H3's native 16:9 training size (user decision
-    # 2026-12-19; 2K forces a multi-piece render that takes 2-3x longer). 2K
-    # (2048x1152) only when the user explicitly asks for it; 864x480 for drafts.
+    # Default canvas is 2048x1152 (2K), 8 steps, no turbo LoRA (user decision
+    # 2026-12-20, after the harness realism comparison: 2K/8-step 8/10,
+    # 1344x768/8-step 7/10, 8-step turbo 6/10, 4-step turbo 4.5-5/10, 864x480
+    # 3.5/10). 1344x768 is the cheaper/faster option; 1344x768 + 4-step turbo
+    # LoRA is DRAFT mode only (AI instruction text, not enforced here).
     "minimax": {
-        "width": 1344, "height": 768, "fps": 24, "step": 32, "clip_type": "minimax",
+        "width": 2048, "height": 1152, "fps": 24, "step": 32, "clip_type": "minimax",
         "sampler": "res_multistep", "scheduler": "simple",
         "frame_block": 17, "frame_offset": 5, "frame_min": 5,
     },

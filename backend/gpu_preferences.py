@@ -53,6 +53,8 @@ def _empty_store() -> dict[str, Any]:
     return {
         "blacklist": {},
         "boot_failure_threshold_s": 180.0,
+        # VIDEO pods (user decision 2026-12-20): heavier boot, own limit (default 300 s).
+        "boot_failure_threshold_video_s": 300.0,
         "max_price_hr_image": 0.0,
         "max_price_hr_video": 0.0,
         "provider_max_price_hr": {},
@@ -99,6 +101,12 @@ def load() -> dict[str, Any]:
                 "[GpuPrefs] Split the price cap into image + video: carried $%.2f/hr into both (set them independently in the GPU panel).",
                 _legacy_cap,
             )
+            save(base)
+        # MIGRATION (2026-12-20): separate VIDEO boot limit. Older files get 300 s.
+        if "boot_failure_threshold_video_s" not in data:
+            base["boot_failure_threshold_video_s"] = 300.0
+            logger.info("[GpuPrefs] Added the video boot limit (300 s) to the stored preferences; images keep %.0f s.",
+                        float(base.get("boot_failure_threshold_s") or 180.0))
             save(base)
         return base
     except (json.JSONDecodeError, OSError) as exc:
@@ -161,6 +169,31 @@ def set_boot_failure_threshold_s(seconds: float) -> dict[str, Any]:
     save(data)
     logger.info("[GpuPrefs] Boot-failure threshold set to %.0f s (%.1f min).", seconds, seconds / 60.0)
     return {"ok": True, "boot_failure_threshold_s": seconds}
+
+
+def boot_failure_threshold_video_s() -> float:
+    """Boot-failure threshold for VIDEO pods in seconds (default 300 s). USER-OWNED."""
+    data = load()
+    try:
+        val = float(data.get("boot_failure_threshold_video_s") or 300.0)
+    except (TypeError, ValueError):
+        val = 300.0
+    return min(max(val, 60.0), 7200.0)
+
+
+def set_boot_failure_threshold_video_s(seconds: float) -> dict[str, Any]:
+    """Store the user's VIDEO boot-failure threshold (seconds)."""
+    try:
+        seconds = float(seconds)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "Threshold must be a number of seconds."}
+    if seconds < 60.0 or seconds > 7200.0:
+        return {"ok": False, "error": "Threshold must be between 60 s (1 min) and 7200 s (2 h)."}
+    data = load()
+    data["boot_failure_threshold_video_s"] = seconds
+    save(data)
+    logger.info("[GpuPrefs] Video boot-failure threshold set to %.0f s (%.1f min).", seconds, seconds / 60.0)
+    return {"ok": True, "boot_failure_threshold_video_s": seconds}
 
 
 def max_price_hr(media: str = "image", provider: str = "runpod_pod") -> float:

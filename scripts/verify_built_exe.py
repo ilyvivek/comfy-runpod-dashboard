@@ -1832,6 +1832,15 @@ def main() -> int:
         # text (frontend, bundled as data) and the instruction that maps that
         # request to the video's first frame (knowledge mirror).
         ("frontend/app.js", "Make a video from this image"),
+        # 2026-12-20: custom video player, video tile previews, video boot limit, H3 2K default.
+        ("frontend/ah/ah_player.js", "[AHPlayer]"),
+        ("frontend/ah/ah_player.css", ".ahp-bar"),
+        ("frontend/ah/ah_gallery.js", "attachViewerPlayer"),
+        ("frontend/ah/ah_create.js", "ah-out-vid-badge"),
+        ("frontend/app.js", "set_threshold_video"),
+        ("backend/gpu_preferences.py", "boot_failure_threshold_video_s"),
+        ("backend/runpod_manager.py", "user %s threshold %.0f s"),
+        ("backend/assistant_knowledge.md", "DEFAULT = 2048x1152 (2K), 8 steps, no turbo, fp8 pruned checkpoint"),
         ("dist/assistant_knowledge.md", "A request to make a video from the attached picture"),
         # 2026-11-24 (long-video loss fix): each finished segment is saved on the
         # pod as its own file and the segments are joined on the user's OWN

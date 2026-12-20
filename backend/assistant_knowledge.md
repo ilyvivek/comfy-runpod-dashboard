@@ -3110,15 +3110,19 @@ A MINIMAX H3 VIDEO ALSO REQUIRES ITS OWN text encoder, VIDEO VAE, AND AUDIO
 MINIMAX H3 OPTIMAL SETTINGS (the app's own defaults; you set the parameters and
       the app fills any you leave out): use sampler res_multistep with scheduler
       simple (NOT euler — the official MiniMax template uses res_multistep and
-      euler gives noticeably softer video), steps 8, cfg 1.0, fps 24. For about
-      half the generation time, use the 4-step turbo LoRA
-      minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16 at steps 4 instead of
-      the 8-step turbo LoRA at steps 8. The canvas is a multiple of 32; the
-      app's default is 1344x768 (H3's native 16:9 training size; 2K takes 2-3
-      times longer), 2048x1152 only when the user explicitly asks for 2K or a
-      higher resolution, and 864x480 is the DRAFT size (about 2-3 seconds, steps 4
-      with the 4-step turbo LoRA; re-render the chosen draft at full size with the
-      same seed). State the canvas and length you pick. The frame count is snapped UP
+      euler gives noticeably softer video), steps 8, cfg 1.0, fps 24, NO turbo
+      LoRA. DEFAULT = 2048x1152 (2K), 8 steps, no turbo, fp8 pruned checkpoint
+      minimax_h3_fl2va_pruned_fp8_scaled.safetensors (user decision 2026-12-20;
+      measured realism: 2K 8-step 8/10, 1344x768 8-step 7/10, 8-step turbo 6/10,
+      4-step turbo 4.5-5/10, 864x480 3.5/10). The int8 checkpoint is a known
+      alternative but about 40% slower with no quality gain. The canvas is a
+      multiple of 32. CHEAPER / FASTER request: 1344x768 at 8 steps (still no
+      turbo). DRAFT request (draft, preview, framing check): 1344x768, steps 4 with
+      the 4-step turbo LoRA minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16;
+      tell the user it is a framing/motion check only (turbo skin looks oily and
+      airbrushed) and re-render the chosen draft at the default (2K, 8 steps, no
+      turbo, same seed). NEVER use the 8-step turbo LoRA (no faster, worse), and
+      never use turbo on a final render unless the user explicitly asks. State the canvas and length you pick. The frame count is snapped UP
       automatically to the model's 17-frame grid (17k+5) — give the length you
       want and the app rounds it. The MiniMax LoRAs are applied model-only
       automatically.
@@ -3131,7 +3135,7 @@ A video model whose filename matches none of these is REJECTED at
    count (MiniMax H3 8, Wan 16-20). When the user asks for maximum realism,
    raise the step count (MiniMax H3 to 16, Wan to 25-30) and, for Wan 2.1
    image-to-video, set `hold_identity`; never lower the canvas below the
-   family default to chase speed unless the user asked for a fast draft.
+   family default to chase speed unless the user asked for cheaper/faster or a draft.
 5. **GPU requirement (the app sizes the GPU for ONE segment — 2026-11-24):**
    a video job's VRAM needs grow with frames × width × height, not just the
    canvas. A LONG clip is therefore split into segments and the card only has to

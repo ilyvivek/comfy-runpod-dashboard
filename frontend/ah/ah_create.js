@@ -2477,7 +2477,17 @@
                 const onErr = "(function(i){var ph=i.previousElementSibling;if(i.dataset.live==='1'){i.classList.remove('loaded');if(ph){ph.textContent='Rendering\\u2026';ph.classList.add('shimmer');}return;}" +
                     "if(i.dataset.fbTried!=='1'&&i.dataset.fallbackSrc){i.dataset.fbTried='1';i.src=i.dataset.fallbackSrc;return;}" +
                     "i.classList.remove('loaded');if(ph){ph.textContent='File missing';ph.classList.remove('shimmer');ph.classList.add('missing');}})(this)";
-                const thumbInner = imgSrc
+                // VIDEO OUTPUTS (2026-12-20): the backend has no thumbnail for .mp4/.webm, so an <img> always showed
+                // "File missing". Render the clip itself as a muted first-frame <video> with a play badge + duration;
+                // hovering the tile plays a muted preview.
+                const isVidOut = !!firstOut && /\.(mp4|webm)$/i.test(firstOut) && !isRunning && !isLoading && !!fallbackUrl;
+                const vidOnErr = "(function(v){v.classList.remove('loaded');var ph=v.previousElementSibling;if(ph){ph.textContent='File missing';ph.classList.remove('shimmer');ph.classList.add('missing');}})(this)";
+                const vidOnMeta = "(function(v){var b=v.parentNode.querySelector('.ah-out-vid-dur');if(b&&isFinite(v.duration)){var s=Math.round(v.duration),m=Math.floor(s/60);b.textContent=m+':'+('0'+(s%60)).slice(-2);}})(this)";
+                const vidInner = isVidOut
+                    ? placeholder + `<video class="ah-out-vid" style="position:relative;z-index:1" muted playsinline loop preload="metadata" src="${esc(fallbackUrl)}#t=0.1" onloadeddata="this.classList.add('loaded')" onloadedmetadata="${esc(vidOnMeta)}" onerror="${esc(vidOnErr)}"></video>` +
+                      `<span class="ah-out-vid-badge" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" stroke="none"><path d="M8 5.5v13l11-6.5z"/></svg><span class="ah-out-vid-dur"></span></span>`
+                    : "";
+                const thumbInner = isVidOut ? vidInner : imgSrc
                     ? placeholder + `<img class="ah-hid-img" style="position:relative;z-index:1" src="${esc(imgSrc)}" data-ah-src="${esc(imgSrc)}"${isLiveImg ? ` data-live="1"` : ""}${fallbackUrl ? ` data-fallback-src="${esc(fallbackUrl)}"` : ""} alt="${esc(title)}" onload="this.dataset.loaded='1';this.classList.add('loaded')" onerror="${esc(onErr)}">`
                     : placeholder;
 
@@ -2495,7 +2505,7 @@
                 out.push(
                     `<article class="ah-gs ah-out-card${land ? " land" : ""}" data-job-key="${esc(key)}" data-out-name="${esc(firstOut)}" data-out-date="${esc(outUrls.date)}">` +
                     `<div class="ah-out-card-main">` +
-                    `<button type="button" class="ah-tile ah-out-thumb" data-ah-open-output="${esc(firstOut)}" aria-label="${esc(title)}">` +
+                    `<button type="button" class="ah-tile ah-out-thumb" data-ah-open-output="${esc(firstOut)}" aria-label="${esc(title)}"${isVidOut ? ` onmouseenter="var v=this.querySelector('video');if(v){var pr=v.play();if(pr&&pr.catch)pr.catch(function(){});}" onmouseleave="var v=this.querySelector('video');if(v){v.pause();try{v.currentTime=0.1;}catch(e){}}"` : ""}>` +
                     thumbInner +
                     (isWaiting ? `<div class="ah-out-thumb-overlay"></div>` : "") +
                     (isFailed ? `<div class="ah-out-thumb-overlay fail"></div>` : "") +

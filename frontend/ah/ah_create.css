@@ -1182,6 +1182,36 @@ html.ah .ah-out-thumb img {
 html.ah .ah-out-thumb img.loaded {
     opacity: 1;
 }
+html.ah .ah-out-card .ah-out-thumb video.ah-out-vid {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    opacity: 0;
+    transition: opacity .22s var(--ease);
+}
+html.ah .ah-out-thumb video.ah-out-vid.loaded { opacity: 1; }
+html.ah .ah-out-vid-badge {
+    position: absolute;
+    right: 7px;
+    bottom: 7px;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: var(--glass2);
+    border: 1px solid var(--line);
+    color: var(--text);
+    font: 500 11px/1.2 Jost, system-ui, sans-serif;
+    backdrop-filter: blur(var(--blur, 24px));
+    pointer-events: none;
+    transition: opacity .2s var(--ease);
+}
+html.ah .ah-out-vid-dur:empty { display: none; }
+html.ah .ah-out-thumb:hover .ah-out-vid-badge { opacity: .55; }
 html.ah .ah-out-thumb-overlay {
     position: absolute;
     inset: 0;

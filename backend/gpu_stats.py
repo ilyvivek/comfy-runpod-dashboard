@@ -59,6 +59,9 @@ EXPLORATION_BONUS = 0.25  # starting boost for untried GPUs (0 boots, 0 fails) t
 STD_IMAGE_STEPS = 12.0
 STD_IMAGE_PIXELS = 2048.0 * 1152.0
 STD_VIDEO_FRAMES = 81.0
+# Video timings are normalised to this reference clip (2026-12-20): 1344x768, 8 steps, 81 frames.
+STD_VIDEO_PIXELS = 1344.0 * 768.0
+STD_VIDEO_STEPS = 8.0
 
 CLOUD_TO_PROVIDER = {
     "COMMUNITY": "runpod_pod",
@@ -288,7 +291,13 @@ def record_generation_timing(
     raw_s = float(seconds)
     m = "video" if str(media or "").strip().lower().startswith("vid") else "image"
     if m == "video":
-        factor = max(0.25, min(4.0, max(1.0, float(frames or STD_VIDEO_FRAMES)) / STD_VIDEO_FRAMES)) if frames else 1.0
+        # Seconds per (megapixel x frame x step), expressed as the time a standard clip
+        # (1344x768, 8 steps, 81 frames) would take. Before 2026-12-20 only the frame
+        # count was normalised, so a 2K/8-step and a 480p/4-step sample were averaged raw.
+        _fr = max(1.0, float(frames or STD_VIDEO_FRAMES))
+        _px = max(64.0, float(width or 1344)) * max(64.0, float(height or 768))
+        _st = max(1.0, float(steps or STD_VIDEO_STEPS))
+        factor = max(0.05, min(20.0, (_fr / STD_VIDEO_FRAMES) * (_px / STD_VIDEO_PIXELS) * (_st / STD_VIDEO_STEPS)))
     else:
         st_ratio = max(1.0, float(steps or STD_IMAGE_STEPS)) / STD_IMAGE_STEPS
         px_ratio = (max(64.0, float(width or 2048)) * max(64.0, float(height or 1152))) / STD_IMAGE_PIXELS
@@ -297,6 +306,19 @@ def record_generation_timing(
     slot = f"{m}_{'first' if is_first else 'extra'}_samples"
     data = load()
     p = _pair(data, key)
+    if m == "video" and not p.get("video_norm_v2"):
+        # OLD video samples were only frame-normalised (mixed resolutions/steps), so
+        # their average is meaningless. Keep them under a legacy key (nothing reads it)
+        # and start a clean, fully normalised list.
+        _old_f = p.get("video_first_samples") or []
+        _old_e = p.get("video_extra_samples") or []
+        if _old_f or _old_e:
+            p["video_legacy_samples"] = {"first": list(_old_f), "extra": list(_old_e)}
+            logger.info("[GpuStats] Moved %d old video timing sample(s) on %s to 'video_legacy_samples' (they were not resolution/step normalised); starting normalised video averages.",
+                        len(_old_f) + len(_old_e), p.get("label") or key)
+        p["video_first_samples"] = []
+        p["video_extra_samples"] = []
+        p["video_norm_v2"] = True
     lst = p.setdefault(slot, [])
     lst.append(norm_s)
     del lst[:-MAX_SAMPLES]
@@ -304,9 +326,9 @@ def record_generation_timing(
     save(data)
     avg_s = sum(float(x) for x in lst) / len(lst)
     logger.info(
-        "[GpuStats] %s %s timing recorded on %s (%s): raw %.1f s -> norm %.1f s (factor %.2f, %d sample(s), avg %.1f s).",
+        "[GpuStats] %s %s timing recorded on %s (%s): raw %.1f s -> norm %.1f s (factor %.2f, %d sample(s), avg %.1f s; video norm = 1344x768 / 8 steps / 81 frames; this job %dx%d, %d steps, %d frames).",
         m, "first" if is_first else "extra", p.get("label") or key, cloud,
-        raw_s, norm_s, factor, len(lst), avg_s,
+        raw_s, norm_s, factor, len(lst), avg_s, int(width or 0), int(height or 0), int(steps or 0), int(frames or 0),
     )
 
 

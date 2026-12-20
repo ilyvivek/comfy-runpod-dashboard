@@ -1010,11 +1010,30 @@ class GpuPreferenceRequest(BaseModel):
     provider: str = ""  # optional compute provider (defaults to active provider)
 
 
+def _describe_submit_error(exc: BaseException) -> str:
+    """Readable reason for a failed /prompt submission (2026-12-20): str() of a
+    timeout/dropped-connection error is EMPTY, which produced the useless
+    'ComfyUI rejected the workflow:' message. Fall back to type + repr + HTTP status."""
+    txt = str(exc).strip()
+    if txt:
+        return txt
+    resp = getattr(exc, "response", None)
+    status = getattr(resp, "status_code", None)
+    body = ""
+    try:
+        body = (resp.text or "")[:300] if resp is not None else ""
+    except Exception:
+        body = ""
+    extra = f" HTTP {status}, body: {body!r}." if status else ""
+    return (f"{type(exc).__name__} with no message (repr {exc!r}).{extra} This usually means the pod did not "
+            f"answer the workflow submission in time or the connection dropped - check the pod and try again.")
+
+
 @app.get("/api/gpu/preferences")
 async def get_gpu_preferences(provider: str = "") -> dict[str, Any]:
     """The user's GPU blacklist + boot-failure threshold + provider-scoped price caps (USER-ONLY)."""
     from backend.providers import registry
-    from backend.gpu_preferences import load as load_prefs, boot_failure_threshold_s, max_price_hr
+    from backend.gpu_preferences import load as load_prefs, boot_failure_threshold_s, boot_failure_threshold_video_s, max_price_hr
     prov = str(provider or "").strip().lower() or registry.get_selected()
     data = load_prefs()
     logger.info("[Server] GPU preferences requested (provider=%s): %d blacklisted pair(s).",
@@ -1026,6 +1045,7 @@ async def get_gpu_preferences(provider: str = "") -> dict[str, Any]:
         "clouds": list(_provider_clouds_for(prov)),
         "blacklist": data.get("blacklist", {}),
         "boot_failure_threshold_s": boot_failure_threshold_s(),
+        "boot_failure_threshold_video_s": boot_failure_threshold_video_s(),
         "max_price_hr_image": img_cap,
         "max_price_hr_video": vid_cap,
         "max_price_hr": img_cap,
@@ -1045,6 +1065,8 @@ async def set_gpu_preference(req: GpuPreferenceRequest) -> dict[str, Any]:
         result = gp.remove_blacklist(req.gpu_id, req.cloud)
     elif action == "set_threshold":
         result = gp.set_boot_failure_threshold_s(req.value or 180.0)
+    elif action == "set_threshold_video":
+        result = gp.set_boot_failure_threshold_video_s(req.value or 300.0)
     elif action == "set_max_price":
         result = gp.set_max_price_hr(req.value or 0.0, media=req.media, provider=prov)
     else:
@@ -3188,11 +3210,11 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                     set_last_generation_error(str(exc2))
                 except Exception:
                     pass
-                raise HTTPException(status_code=502, detail=f"ComfyUI rejected the workflow: {exc2}")
+                raise HTTPException(status_code=502, detail=f"ComfyUI rejected the workflow: {_describe_submit_error(exc2)}")
         else:
             await _active_client.close()
             _active_client = None
-            logger.error("[Server] Workflow submission failed: %s", exc)
+            logger.error("[Server] Workflow submission failed: %s (exception type %s, repr %r)", _describe_submit_error(exc), type(exc).__name__, exc)
             # Record the error so the assistant snapshot can surface it even if the
             # frontend's real-time error hook did not fire (fix 2026-08-27).
             try:
@@ -3200,7 +3222,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 set_last_generation_error(str(exc))
             except Exception:
                 pass
-            raise HTTPException(status_code=502, detail=f"ComfyUI rejected the workflow: {exc}")
+            raise HTTPException(status_code=502, detail=f"ComfyUI rejected the workflow: {_describe_submit_error(exc)}")
 
     async def _run_generation() -> None:
         global _active_client

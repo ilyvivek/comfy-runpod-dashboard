@@ -1,0 +1,152 @@
+/* ah_player.css — custom video player controls (2026-12-20). Matches the After Hours look: frosted glass,
+   accent line, Jost, pill buttons. Only transform / opacity / visibility animate. */
+html.ah .ahp {
+    position: absolute; inset: 0; z-index: 7; pointer-events: none; overflow: hidden;
+    --ahp-bottom: 18px; --ahp-v: 80%;
+    font: 500 13px/1.2 Jost, system-ui, sans-serif; color: var(--text);
+}
+html.ah .ahp[hidden] { display: none; }
+html.ah .ahp.ahp-host-v { --ahp-bottom: 100px; }
+html.ah .ahp.ahp-host-qr { --ahp-bottom: 12px; }
+
+/* centre play/pause pulse */
+html.ah .ahp-pulse {
+    position: absolute; left: 50%; top: 50%; width: 76px; height: 76px; margin: -38px 0 0 -38px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center; opacity: 0; transform: scale(.7);
+    background: var(--glass2); border: 1px solid rgba(var(--accent-rgb), .3); color: var(--text);
+}
+html.ah .ahp-pulse svg { width: 30px; height: 30px; }
+html.ah .ahp-pulse.go { animation: ahp-pulse .5s var(--ease-out, cubic-bezier(.16, 1, .3, 1)); }
+@keyframes ahp-pulse { 0% { opacity: .95; transform: scale(.7); } 100% { opacity: 0; transform: scale(1.25); } }
+
+/* status message + "tap for sound" chip */
+html.ah .ahp-msg {
+    position: absolute; left: 50%; top: 22px; transform: translateX(-50%); padding: 7px 14px; border-radius: 999px;
+    background: var(--glass2); border: 1px solid var(--line); color: var(--text); font-size: 13px; white-space: nowrap;
+}
+html.ah .ahp-msg[hidden] { display: none; }
+html.ah .ahp-sound {
+    all: unset; box-sizing: border-box; position: absolute; left: 50%; top: 22px; transform: translateX(-50%);
+    display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 16px; border-radius: 999px; cursor: pointer;
+    pointer-events: auto; background: var(--glass2); border: 1px solid rgba(var(--accent-rgb), .45); color: var(--text);
+    font: 500 13px/1 Jost, system-ui, sans-serif; z-index: 3;
+    -webkit-backdrop-filter: blur(var(--blur, 24px)) saturate(1.4); backdrop-filter: blur(var(--blur, 24px)) saturate(1.4);
+    animation: ahp-chip 1.8s var(--ease, ease) infinite alternate;
+}
+html.ah .ahp-sound[hidden] { display: none; }
+html.ah .ahp-sound:hover { background: var(--hover); }
+html.ah .ahp-sound:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+html.ah .ahp-sound svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+@keyframes ahp-chip { from { box-shadow: 0 0 0 0 rgba(var(--accent-rgb), .0); } to { box-shadow: 0 0 0 5px rgba(var(--accent-rgb), .18); } }
+
+/* control bar */
+html.ah .ahp-bar {
+    position: absolute; left: 16px; right: 16px; bottom: var(--ahp-bottom); margin: 0 auto; max-width: 780px;
+    padding: 6px 12px 8px; border-radius: 22px; pointer-events: auto;
+    background: var(--glass2); border: 1px solid rgba(var(--accent-rgb), .28);
+    box-shadow: 0 10px 30px var(--ah-shadow), inset 0 1px 0 var(--ah-hl);
+    -webkit-backdrop-filter: blur(var(--blur, 24px)) saturate(1.4); backdrop-filter: blur(var(--blur, 24px)) saturate(1.4);
+    opacity: 1; transform: none; visibility: visible;
+    transition: transform .22s var(--ease), opacity .22s var(--ease), visibility 0s;
+}
+html.ah .ahp.idle .ahp-bar { opacity: 0; transform: translateY(10px); visibility: hidden; pointer-events: none; transition: transform .22s var(--ease), opacity .22s var(--ease), visibility 0s linear .22s; }
+html.ah .ahp.idle .ahp-pop { opacity: 0; visibility: hidden; }
+
+/* timeline */
+html.ah .ahp-tl { position: relative; height: 20px; cursor: pointer; outline: none; touch-action: none; }
+html.ah .ahp-tl:focus-visible .ahp-track { box-shadow: 0 0 0 2px var(--accent); }
+html.ah .ahp-track {
+    position: absolute; left: 0; right: 0; top: 8px; height: 4px; border-radius: 4px; background: var(--field);
+    transform-origin: center; transition: transform .16s var(--ease);
+}
+html.ah .ahp-tl:hover .ahp-track, html.ah .ahp-tl.drag .ahp-track { transform: scaleY(1.7); }
+html.ah .ahp-track > i { position: absolute; left: 0; top: 0; height: 100%; width: 100%; border-radius: 4px; transform-origin: left center; transform: scaleX(0); pointer-events: none; }
+html.ah .ahp-buf { background: rgba(255, 255, 255, .2); }
+html.ah.ah-day .ahp-buf { background: rgba(110, 30, 55, .2); }
+html.ah .ahp-prog { background: linear-gradient(90deg, var(--accent), var(--accent2)); }
+html.ah .ahp-track > i.ahp-ab { display: none; transform: none; background: rgba(var(--accent-rgb), .28); width: 0; }
+html.ah .ahp-track > i.ahp-mk { width: 3px; top: -3px; height: 10px; border-radius: 2px; background: var(--text); transform: none; margin-left: -1px; }
+html.ah .ahp-track > i.ahp-mk[hidden] { display: none; }
+html.ah .ahp-knob {
+    position: absolute; left: -6px; top: 4px; width: 12px; height: 12px; border-radius: 50%; background: var(--accent);
+    box-shadow: 0 0 0 4px rgba(var(--accent-rgb), .22); transform: translateX(0); pointer-events: none;
+    opacity: 0; transition: opacity .16s var(--ease);
+}
+html.ah .ahp-tl:hover .ahp-knob, html.ah .ahp-tl.drag .ahp-knob, html.ah .ahp-tl:focus-visible .ahp-knob { opacity: 1; }
+html.ah .ahp-bubble {
+    position: absolute; bottom: 26px; left: 0; width: 172px; padding: 6px 6px 5px; border-radius: 14px; pointer-events: none;
+    background: var(--glass2); border: 1px solid rgba(var(--accent-rgb), .38); text-align: center; box-shadow: 0 8px 24px var(--ah-shadow);
+}
+html.ah .ahp-bubble[hidden] { display: none; }
+html.ah .ahp-bubble canvas { display: block; width: 160px; height: auto; max-height: 100px; border-radius: 9px; background: var(--field); }
+html.ah .ahp-bubble span { display: block; margin-top: 4px; font-size: 12px; color: var(--text); font-variant-numeric: tabular-nums; }
+
+/* buttons row */
+html.ah .ahp-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+html.ah .ahp-grp { display: flex; align-items: center; gap: 2px; min-width: 0; }
+html.ah .ahp-b {
+    all: unset; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    min-width: 34px; min-height: 34px; padding: 0 8px; border-radius: 999px; cursor: pointer; color: var(--text); white-space: nowrap;
+    font: 500 13px/1 Jost, system-ui, sans-serif; transition: background .2s var(--ease), transform .16s var(--ease), color .2s var(--ease);
+}
+html.ah .ahp-b:hover { background: var(--hover); }
+html.ah .ahp-b:active { transform: scale(.95); }
+html.ah .ahp-b:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+html.ah .ahp-b svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+html.ah .ahp-b svg.ahp-fill, html.ah .ahp-pulse svg.ahp-fill { fill: currentColor; stroke: none; }
+html.ah .ahp-b.on { color: var(--accent); }
+html.ah .ahp-b.ahp-play { min-width: 38px; background: rgba(var(--accent-rgb), .16); color: var(--accent); }
+html.ah .ahp-b.ahp-play:hover { background: rgba(var(--accent-rgb), .26); }
+html.ah .ahp-time { font-variant-numeric: tabular-nums; padding: 0 10px; color: var(--dim); }
+html.ah .ahp-t-sep { opacity: .55; white-space: pre; }
+html.ah .ahp-speed { min-width: 42px; font-variant-numeric: tabular-nums; }
+html.ah .ahp-abbtn span, html.ah .ahp-help span { font-size: 12.5px; letter-spacing: .02em; }
+html.ah .ahp-volwrap { display: inline-flex; align-items: center; }
+html.ah .ahp-vol {
+    -webkit-appearance: none; appearance: none; width: 0; opacity: 0; height: 4px; margin: 0; border-radius: 4px; cursor: pointer;
+    background: linear-gradient(90deg, var(--accent) var(--ahp-v), var(--field) var(--ahp-v));
+    transition: width .22s var(--ease), opacity .22s var(--ease), margin .22s var(--ease);
+}
+html.ah .ahp-volwrap:hover .ahp-vol, html.ah .ahp-volwrap:focus-within .ahp-vol { width: 74px; opacity: 1; margin: 0 8px 0 2px; }
+html.ah .ahp-vol::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; border-radius: 50%; background: var(--accent); border: 0; box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .22); }
+html.ah .ahp-vol::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: var(--accent); border: 0; }
+
+/* popovers (info, speed, shortcuts) */
+html.ah .ahp-pop {
+    position: absolute; right: 24px; bottom: calc(var(--ahp-bottom) + 84px); pointer-events: auto; min-width: 190px; padding: 10px 12px; border-radius: 16px;
+    background: var(--glass2); border: 1px solid rgba(var(--accent-rgb), .38); box-shadow: 0 12px 30px var(--ah-shadow);
+    -webkit-backdrop-filter: blur(var(--blur, 24px)) saturate(1.4); backdrop-filter: blur(var(--blur, 24px)) saturate(1.4);
+    transition: opacity .18s var(--ease), visibility 0s;
+}
+html.ah .ahp-pop[hidden] { display: none; }
+html.ah .ahp-speedmenu { display: flex; flex-direction: column; gap: 2px; min-width: 96px; padding: 6px; right: 88px; }
+html.ah .ahp-speedmenu[hidden] { display: none; }
+html.ah .ahp-sp { all: unset; box-sizing: border-box; cursor: pointer; padding: 7px 14px; border-radius: 10px; font: 500 13px/1 Jost, system-ui, sans-serif; color: var(--text); text-align: center; }
+html.ah .ahp-sp:hover { background: var(--hover); }
+html.ah .ahp-sp.on { color: var(--accent); background: rgba(var(--accent-rgb), .14); }
+html.ah .ahp-sp:focus-visible { outline: 2px solid var(--accent); }
+html.ah .ahp-ir { display: flex; justify-content: space-between; gap: 18px; padding: 4px 0; font-size: 13px; }
+html.ah .ahp-ir span { color: var(--dim); }
+html.ah .ahp-ir b { font-weight: 500; font-variant-numeric: tabular-nums; }
+html.ah .ahp-sheet { left: 50%; right: auto; bottom: auto; top: 50%; transform: translate(-50%, -50%); min-width: 300px; max-width: min(440px, calc(100% - 40px)); padding: 14px 18px; cursor: pointer; }
+html.ah .ahp-sheet[hidden] { display: none; }
+html.ah .ahp-sheet-h { font-size: 15px; margin-bottom: 8px; }
+html.ah .ahp-sheet-r { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 4px 0; font-size: 13px; color: var(--dim); }
+html.ah .ahp-sheet kbd { font: 500 12px/1 Jost, system-ui, sans-serif; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--field); color: var(--text); white-space: nowrap; }
+html.ah .ahp-sheet-f { margin-top: 8px; font-size: 12px; color: var(--dim2); }
+
+/* buffering ring on the pulse area */
+html.ah .ahp.busy .ahp-pulse { animation: ahp-busy 1s linear infinite; opacity: .6; transform: scale(.7); }
+@keyframes ahp-busy { from { opacity: .35; } to { opacity: .8; } }
+
+/* the video itself: no native chrome, no outline */
+html.ah #ah-v-video, html.ah #ah-qr-video { outline: none; }
+
+@media (max-width: 720px) {
+    html.ah .ahp-bar { left: 8px; right: 8px; padding: 4px 8px 6px; }
+    html.ah .ahp-b { min-width: 30px; min-height: 30px; padding: 0 5px; }
+    html.ah .ahp-snap, html.ah .ahp-abbtn, html.ah .ahp-help { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+    html.ah .ahp *, html.ah .ahp { transition-duration: .001ms !important; animation-duration: .001ms !important; animation-iteration-count: 1 !important; }
+}

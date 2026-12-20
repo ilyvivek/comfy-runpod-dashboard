@@ -825,8 +825,13 @@
                     vid.className = "ah-tile-media";
                     vid.preload = "metadata";
                     vid.muted = true;
+                    vid.playsInline = true;
+                    vid.loop = true;
                     vid.src = bustUrl;
                     tile.appendChild(vid);
+                    // Muted hover preview (2026-12-20): play while the pointer is over the tile, rewind on leave.
+                    tile.addEventListener("mouseenter", () => { const pr = vid.play(); if (pr && pr.catch) pr.catch(() => {}); });
+                    tile.addEventListener("mouseleave", () => { vid.pause(); try { vid.currentTime = 0; } catch (_) { /* not seekable yet */ } });
                 } else {
                     const img = document.createElement("img");
                     img.className = "ah-tile-media";
@@ -849,6 +854,15 @@
                     badge.className = "ah-tile-badge";
                     badge.textContent = isVideo(it.name) ? (rating > 0 ? `Video · ★ ${rating}` : "Video") : `★ ${rating}`;
                     tile.appendChild(badge);
+                    if (isVideo(it.name)) {
+                        const vEl = tile.querySelector("video.ah-tile-media");
+                        const base = badge.textContent;
+                        if (vEl) vEl.addEventListener("loadedmetadata", () => {
+                            if (!isFinite(vEl.duration)) return;
+                            const sec = Math.round(vEl.duration);
+                            badge.textContent = `${base} · ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+                        }, { once: true });
+                    }
                 }
 
                 const chk = document.createElement("span");
@@ -1837,6 +1851,49 @@
             .sort((a, b) => (b.count - a.count) || (a.defIdx - b.defIdx));
     }
 
+    // ---- custom video player (ah_player.js): replaces the native controls in the viewer and Quick Review
+    function fpsForItem(it) {
+        try {
+            const m = it ? metaFor(it) : null;
+            const f = Number(m && m.details && m.details.summary && m.details.summary.fps);
+            return f > 0 ? f : 24;
+        } catch { return 24; }
+    }
+    function attachViewerPlayer() {
+        if (state.vPlayer || !window.AHPlayer) return;
+        const vid = $("ah-v-video");
+        if (!vid) return;
+        state.vPlayer = window.AHPlayer.attach(vid, {
+            host: $("ah-v-stage"),
+            bottomClass: "ahp-host-v",
+            getFps: () => fpsForItem(currentViewerItem()),
+            getName: () => (currentViewerItem() || {}).name || "video",
+            onFullscreen: toggleViewerFullscreen,
+            isFullscreen: () => !!state.vFull,
+            // the first decoded frame feeds the blurred ambient glow, so a video glows like a picture
+            onAmbient: (url) => {
+                const it = currentViewerItem();
+                const amb = $("ah-v-amb-img");
+                if (amb && it && isVideo(it.name)) { amb.src = url; amb.style.visibility = ""; }
+            },
+        });
+    }
+    function attachQuickReviewPlayer() {
+        if (state.qrPlayer || !window.AHPlayer) return;
+        const vid = $("ah-qr-video");
+        const host = vid && vid.parentNode;
+        if (!vid || !host) return;
+        state.qrPlayer = window.AHPlayer.attach(vid, {
+            host,
+            bottomClass: "ahp-host-qr",
+            reserved: ["k"], // K = Keep in Quick Review; Space still plays / pauses
+            getFps: () => fpsForItem(state.qrList[state.qrIndex]),
+            getName: () => (state.qrList[state.qrIndex] || {}).name || "video",
+            onFullscreen: toggleViewerFullscreen,
+            isFullscreen: () => !!state.vFull,
+        });
+    }
+
     function buildViewerDom() {
         if ($("ah-viewer")) return;
         const v = document.createElement("div");
@@ -1851,7 +1908,7 @@
             '<div class="ah-v-main" id="ah-v-main">' +
             '<div class="ah-v-stage" id="ah-v-stage">' +
             '<img class="ah-v-media" id="ah-v-img" alt="Generated image">' +
-            '<video class="ah-v-media" id="ah-v-video" muted loop controls hidden></video>' +
+            '<video class="ah-v-media" id="ah-v-video" muted loop playsinline hidden></video>' +
             "</div>" +
             '<div class="ah-v-resizer" id="ah-v-resizer" hidden data-tip="Drag to resize the panel"></div>' +
             '<aside class="ah-v-details" id="ah-v-details" aria-label="Generation recipe" hidden>' +
@@ -1931,6 +1988,7 @@
         $("ah-v-zin").addEventListener("click", () => viewerZoomBy(1.2));
         $("ah-v-zout").addEventListener("click", () => viewerZoomBy(1 / 1.2));
         $("ah-v-zfit").addEventListener("click", viewerResetView);
+        attachViewerPlayer();
 
         // Stage: wheel zoom to the cursor, drag to move, double-click resets zoom AND position.
         const stage = $("ah-v-stage");
@@ -2387,7 +2445,8 @@
         state.vCompareOpen = false;
         const v = $("ah-viewer");
         const vid = $("ah-v-video");
-        if (vid && !vid.paused) vid.pause();
+        if (state.vPlayer) state.vPlayer.close();
+        else if (vid && !vid.paused) vid.pause();
         const finish = () => { if (v && !state.vOpen) v.hidden = true; };
         if (v && closing) {
             try { animateViewerClose(closing, v, finish); } catch (err) { glog(`Viewer close animation skipped: ${err && err.message || err}`, "warn"); finish(); }
@@ -2539,9 +2598,11 @@
 
         if (vidMode) {
             img.removeAttribute("src");
-            vid.src = bustUrl;
+            if (state.vPlayer) state.vPlayer.open(bustUrl, { name: it.name });
+            else { vid.controls = true; vid.src = bustUrl; }
         } else {
-            if (!vid.paused) vid.pause();
+            if (state.vPlayer) state.vPlayer.close();
+            else if (!vid.paused) vid.pause();
             vid.removeAttribute("src");
             img.removeAttribute("src");
             img.alt = it.name;
@@ -2567,7 +2628,7 @@
         renderViewerStrip();
         syncViewerChrome();
         fetchDetailsFor(it).then(() => {
-            if (currentViewerItem() === it && state.vOpen) syncViewerChrome();
+            if (currentViewerItem() === it && state.vOpen) { syncViewerChrome(); if (state.vPlayer) state.vPlayer.refreshInfo(); }
         });
     }
 
@@ -3148,7 +3209,7 @@
             "</div>" +
             '<div class="ah-qr-stage">' +
             '<img class="ah-qr-media" id="ah-qr-img" alt="Image under review">' +
-            '<video class="ah-qr-media" id="ah-qr-video" muted loop controls hidden></video>' +
+            '<video class="ah-qr-media" id="ah-qr-video" muted loop playsinline hidden></video>' +
             "</div>" +
             '<div class="ah-qr-actions">' +
             '<button type="button" class="ah-qr-pill del" id="ah-qr-del">Delete <span class="ah-v-kbd" style="color:inherit">D</span></button>' +
@@ -3162,6 +3223,7 @@
         $("ah-qr-del").addEventListener("click", () => qrAct("del"));
         $("ah-qr-keep").addEventListener("click", () => qrAct("keep"));
         $("ah-qr-fav").addEventListener("click", () => qrAct("fav"));
+        attachQuickReviewPlayer();
     }
 
     // items (optional): [{name,date}] to review exactly those images (selection bar, Create page's Review button).
@@ -3202,7 +3264,8 @@
         const qr = $("ah-quick-review");
         if (qr) qr.hidden = true;
         const vid = $("ah-qr-video");
-        if (vid && !vid.paused) vid.pause();
+        if (state.qrPlayer) state.qrPlayer.close();
+        else if (vid && !vid.paused) vid.pause();
         glog(`Closed Quick Review (${state.qrKept} kept, ${state.qrLoved} loved, ${state.qrDeleted} deleted).`);
     }
 
@@ -3231,9 +3294,11 @@
         vid.hidden = !vidMode;
         if (vidMode) {
             img.removeAttribute("src");
-            vid.src = bustUrl;
+            if (state.qrPlayer) state.qrPlayer.open(bustUrl, { name: it.name });
+            else { vid.controls = true; vid.src = bustUrl; }
         } else {
-            if (!vid.paused) vid.pause();
+            if (state.qrPlayer) state.qrPlayer.close();
+            else if (!vid.paused) vid.pause();
             vid.removeAttribute("src");
             img.removeAttribute("src");
             img.alt = it.name;
@@ -3417,6 +3482,8 @@
         if (state.qrOpen) {
             if (k === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); closeQuickReview(); return; }
             if (typing) return;
+            const qrIt = state.qrList[state.qrIndex];
+            if (qrIt && isVideo(qrIt.name) && state.qrPlayer && state.qrPlayer.handleKey(e)) return;
             const kl = String(k).toLowerCase();
             if (k === "ArrowRight" || kl === "k") { e.preventDefault(); qrAct("keep"); }
             else if (k === "ArrowLeft") { e.preventDefault(); if (state.qrIndex > 0) { state.qrIndex -= 1; renderQuickReview(); } }
@@ -3458,6 +3525,10 @@
             if (e.ctrlKey || e.metaKey || e.altKey) return;
             const kl = String(k).toLowerCase();
             if (state.vAttach && !/^Arrow/.test(k) && kl !== "i") return;
+            // VIDEO PLAYER KEYS (2026-12-20): Space/K play, , . frame step, J/L seek, [ ] speed, Shift+[ ] loop A/B,
+            // Home/End, Shift+M mute, ? cheat-sheet. K therefore no longer means "compare next" on a video.
+            const curVid = currentViewerItem();
+            if (curVid && isVideo(curVid.name) && state.vPlayer && state.vPlayer.handleKey(e)) return;
             if (k === "ArrowLeft") { e.preventDefault(); stepAhViewer(-1); }
             else if (k === "ArrowRight") { e.preventDefault(); stepAhViewer(1); }
             else if (k === "ArrowUp") { e.preventDefault(); stepAhViewer(-1); }
