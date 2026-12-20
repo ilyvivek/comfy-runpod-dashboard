@@ -225,6 +225,10 @@ async def check_first_plan(harness: dict) -> dict:
     still, video = await _wait_still_and_video(harness, set(), 420.0, "p1")
     s["t_job1"] = time.time()
     s["still1"], s["video1"] = str(still.get("job_id") or ""), str(video.get("job_id"))
+    for _ln in lines_since(harness, s["log_start"], "STEP "):
+        _m = re.search(r'enqueue_generation \{"type": "enqueue_generation", "post_title": "([^"]+)", "models"', _ln)
+        if _m and "post_title_video1" not in s:
+            s["post_title_video1"] = _m.group(1)
     await asyncio.sleep(8.0)
     still, video = _fresh(harness, s["still1"]) if s["still1"] else {}, _fresh(harness, s["video1"])
     p = video.get("params") or {}
@@ -305,6 +309,8 @@ async def check_first_plan(harness: dict) -> dict:
         probs.append("no 'Per-job VRAM floor' line appeared within 90 s")
     elif gb > 48.0:
         probs.append(f"the largest-job VRAM floor is {gb} GB (> 48 GB card)")
+    elif gb < 34.0:
+        probs.append(f"the largest-job VRAM floor is only {gb} GB: the 2K H3 video job should size to about 36-38 GB")
     if any("Price guard (image)" in ln for ln in lines):
         probs.append("priced as an IMAGE job (Price guard (image))")
     if any("launch REFUSED" in ln for ln in lines_since(harness, s["log_start"], "")):
@@ -328,7 +334,17 @@ async def check_wait_pod_and_start_render(harness: dict) -> dict:
     boot = [ln for ln in lines if "Boot time recorded" in ln or "BOOT FAILURE" in ln or "boot-failure" in ln.lower()]
     s["boot_lines"] = boot[-4:]
     ok = str(job.get("status")) != "failed"
-    return {"ok": ok, "evidence": f"opening still status={job.get('status')} after {time.time() - s['t_job1']:.0f} s from queueing ({time.time() - t0:.0f} s in this check); pod {s['pod']}; boot lines: {[b[-210:] for b in boot[-3:]]}"}
+    gl = str(s["pod"].get("gpu") or "")
+    try:
+        cph = float(s["pod"].get("cost_per_hr") or 0)
+    except (TypeError, ValueError):
+        cph = 0.0
+    if "48 GB" not in gl and "80 GB" not in gl and "96 GB" not in gl:
+        ok = False
+        s["pod_note"] = f"the pod is {gl!r}, not a 48 GB or larger card"
+    if cph > 1.0:
+        ok = False
+    return {"ok": ok, "evidence": f"{s.get('pod_note', '')} opening still status={job.get('status')} after {time.time() - s['t_job1']:.0f} s from queueing ({time.time() - t0:.0f} s in this check); pod {s['pod']}; boot lines: {[b[-210:] for b in boot[-3:]]}"}
 
 
 async def check_draft_plan(harness: dict) -> dict:
@@ -431,8 +447,13 @@ async def check_log_evidence(harness: dict) -> dict:
     sizesrc = [ln.strip()[-190:] for ln in lines if "Size lookup for" in ln]
     floorv = [ln.strip()[-200:] for ln in lines if "Video VRAM floor (peak stage)" in ln]
     price = [ln.strip()[-170:] for ln in lines if "Price guard (video)" in ln]
+    sidecar = [ln.strip()[-170:] for ln in lines if "video post title sidecar" in ln]
+    if not sidecar:
+        probs_pre = "no 'Wrote video post title sidecar' line"
+    else:
+        probs_pre = ""
     bad = [ln for ln in lines if any(k in ln for k in ("FAILED", "ERROR", "Traceback")) and "uvicorn.access" not in ln]
-    probs = []
+    probs = [probs_pre] if probs_pre else []
     if len(timing) < 2:
         probs.append(f"expected 2 'Video render timing' lines, found {len(timing)}")
     if not gst:
@@ -445,7 +466,7 @@ async def check_log_evidence(harness: dict) -> dict:
     if fails and not any("user video threshold" in k for k in kind):
         probs.append("a boot failure was recorded but not with '(user video threshold ...)'")
     ev = (f"render timing: {[t[-230:] for t in timing]}; gpustats: {[g[-330:] for g in gst]}; boot: {[b[-200:] for b in boot]}; "
-          f"boot failure lines: {len(fails)}; threshold-kind lines: {kind}; size lookups: {sizesrc[:6]}; video floor: {floorv[-2:]}; video price guard: {price[:2]}; pod {s.get('pod')}; configured video limit {s['prefs'].get('boot_failure_threshold_video_s')} s; other WARN/ERROR lines: {[b[-160:] for b in bad[:6]]}")
+          f"boot failure lines: {len(fails)}; threshold-kind lines: {kind}; size lookups: {sizesrc[:6]}; video floor: {floorv[-2:]}; video price guard: {price[:2]}; sidecar: {sidecar[:2]}; pod {s.get('pod')}; configured video limit {s['prefs'].get('boot_failure_threshold_video_s')} s; other WARN/ERROR lines: {[b[-160:] for b in bad[:6]]}")
     return {"ok": not probs, "evidence": ("; ".join(probs) + " | " if probs else "") + ev}
 
 
@@ -487,30 +508,41 @@ async def check_fresh_outputs_ui(harness: dict) -> dict:
             out.push(d); } } catch (e) { return 'canvas error: ' + e; }
         return out; }""")
     notes.append(f"still-vs-first-frame diff matrix (rows = video tiles, cols = still tiles, 0 = identical): {diff}")
-    # the custom player on the real fresh 2K video
+    # the custom player on the real fresh videos, opened the way a user does: a click on the card's thumbnail in Outputs
     for w, hh in SIZES:
         await page.set_viewport_size({"width": w, "height": hh})
         await asyncio.sleep(1.0)
-        await page.evaluate("([a, b]) => window.AHG.openViewerWithList([a, b].map(x => ({name: x.name, date: x.date})), 0)",
-                            [{"name": s["out_video1"], "date": s["date_video1"]}, {"name": s["out_video2"], "date": s["date_video2"]}])
-        await asyncio.sleep(2.5)
-        await page.evaluate("() => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); }")
-        await page.mouse.move(w / 2, hh / 2)
-        await asyncio.sleep(0.8)
-        st = await page.evaluate("""() => { const v = document.getElementById('ah-v-video'); const r = document.querySelector('#ah-v-stage .ahp');
-            return { dur: v.duration, w: v.videoWidth, h: v.videoHeight, muted: v.muted, paused: v.paused, bar: !!r && !r.hidden, t: v.currentTime }; }""")
-        title = await page.evaluate("() => { const t = document.querySelector('#ah-viewer .ah-v-title, #ah-v-title, #ah-viewer [class*=title]'); return t ? t.innerText : ''; }")
-        await page.evaluate("() => document.querySelector('#ah-v-stage .ahp-infobtn').click()")
-        await asyncio.sleep(0.4)
-        rows = await page.evaluate("() => [...document.querySelectorAll('#ah-v-stage .ahp-info .ahp-ir')].map(r => r.innerText.replace(/\\s+/g, ' '))")
-        await harness["driver"].screenshot(f"{LABEL}_fresh_player_{w}x{hh}")
-        await page.keyboard.press("Escape")
-        await asyncio.sleep(0.6)
-        if not (st["dur"] and st["w"] == 2048 and st["h"] == 1152 and not st["muted"] and not st["paused"] and st["bar"]):
-            probs.append(f"{w}: player on the 2K file: {st}")
-        notes.append(f"{w}: viewer title shown for the new video: {title!r}; player {st['w']}x{st['h']} dur {st['dur']:.2f}s muted={st['muted']} playing={not st['paused']}; info {rows}")
+        for tag, want_w, want_h in (("video1", 2048, 1152), ("video2", 1344, 768)):
+            nm = str(s.get("out_" + tag) or "")
+            if not nm:
+                probs.append(f"{w} {tag}: the job has NO output file, nothing to open")
+                continue
+            card = await page.evaluate("""(nm) => { const c = [...document.querySelectorAll('#ah-outputs-panel .ah-out-card')].find(x => (x.getAttribute('data-out-name') || '') === nm);
+                if (!c) return null; const t = c.querySelector('.ah-out-thumb'); t.scrollIntoView({block: 'center'}); return { title: (c.querySelector('.ah-out-title') || {}).textContent || '' }; }""", nm)
+            if card is None:
+                probs.append(f"{w} {tag}: no Outputs card for {nm}")
+                continue
+            await asyncio.sleep(0.6)
+            await page.evaluate("""(nm) => { const c = [...document.querySelectorAll('#ah-outputs-panel .ah-out-card')].find(x => (x.getAttribute('data-out-name') || '') === nm); c.querySelector('.ah-out-thumb').click(); }""", nm)
+            await asyncio.sleep(3.0)
+            await page.evaluate("() => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); }")
+            await page.mouse.move(w / 2, hh / 2)
+            await asyncio.sleep(0.8)
+            st = await page.evaluate("""() => { const v = document.getElementById('ah-v-video'); const r = document.querySelector('#ah-v-stage .ahp');
+                return { src: (v.currentSrc || '').split('/').pop().split('?')[0], dur: v.duration, w: v.videoWidth, h: v.videoHeight, muted: v.muted, paused: v.paused, bar: !!r && !r.hidden, t: v.currentTime }; }""")
+            title = await page.evaluate("() => { const t = document.getElementById('ah-v-title'); return t ? t.textContent : ''; }")
+            if (title or "").strip().lower() != card["title"].strip().lower():
+                probs.append(f"{w} {tag}: viewer title {title!r} differs from the Outputs card title {card['title']!r}")
+            await page.evaluate("() => document.querySelector('#ah-v-stage .ahp-infobtn').click()")
+            await asyncio.sleep(0.4)
+            rows = await page.evaluate("() => [...document.querySelectorAll('#ah-v-stage .ahp-info .ahp-ir')].map(r => r.innerText.replace(/\\s+/g, ' '))")
+            await harness["driver"].screenshot(f"{LABEL}_fresh_player_{tag}_{w}x{hh}")
+            await page.keyboard.press("Escape")
+            await asyncio.sleep(0.6)
+            if not (st["dur"] and st["w"] == want_w and st["h"] == want_h and not st["muted"] and not st["paused"] and st["bar"]):
+                probs.append(f"{w} {tag}: player on the file: {st}")
+            notes.append(f"{w} {tag}: viewer title {title!r} (card {card['title']!r}); player {st['w']}x{st['h']} dur {st['dur']:.2f}s muted={st['muted']} playing={not st['paused']}; info {rows}")
     return {"ok": not probs, "evidence": ("; ".join(probs) + " | " if probs else "") + " | ".join(notes)}
-
 
 checks = [
     {"name": "1 chat video request without size -> still job + H3-only 2K 8-step video job", "fn": check_first_plan},
