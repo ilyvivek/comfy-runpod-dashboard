@@ -467,7 +467,12 @@ async def check_all_jobs_finish(harness: dict) -> dict:
     s["v1_start"] = _t(res.get("video1") or {}, "started_at")
     summary = "; ".join(f"{k}={(res[k] or {}).get('status')}->{s['out_' + k]}" for k in ids if ids[k])
     errs = [(k, (res[k] or {}).get("error")) for k in ids if (res[k] or {}).get("error")]
-    return {"ok": ok, "evidence": f"{summary}; errors: {errs}{order}"}
+    kept = [ln.strip()[-230:] for ln in lines_since(harness, s["log_start"], "Kept finished still")]
+    s["kept_lines"] = kept
+    needs = any("needs scene 1" in str(e[1]) for e in errs)
+    if needs:
+        ok = False
+    return {"ok": ok, "evidence": f"{summary}; errors: {errs}{order} | 'Kept finished still' lines: {kept[:2]} | first-frame-still failure present: {needs}"}
 
 
 async def check_log_evidence(harness: dict) -> dict:
@@ -529,6 +534,19 @@ async def check_fresh_outputs_ui(harness: dict) -> dict:
               txt: /File missing/i.test(document.getElementById('ah-outputs-panel').innerText),
               sub, metas, badges: vids.map(v => (v.parentNode.querySelector('.ah-out-vid-dur') || {}).textContent || '') }; }""")
         await harness["driver"].screenshot(f"{LABEL}_fresh_outputs_{w}x{hh}")
+        # chat Plan cards (403f2e8): video rows are muted first-frame <video> tiles, no broken-image icon
+        pc = await page.evaluate("""() => { const root = document.getElementById('ah-chat') || document.body;
+            const vids = [...root.querySelectorAll('.ah-ps-vid')];
+            const imgs = [...root.querySelectorAll('.ah-ps-th img, .ah-ps-tn img, .ah-plan-strip img, .ah-ps-strip img')];
+            const broken = imgs.filter(i => i.complete && i.naturalWidth === 0 && i.style.visibility !== 'hidden' && i.offsetParent !== null).length;
+            const hiddenVid = vids.filter(v => v.style.visibility === 'hidden').length;
+            const first = root.querySelector('.ah-ps-vid, .ah-ps-th, .ah-ps-tn'); if (first) first.scrollIntoView({block: 'center'});
+            return { planVideos: vids.length, hiddenVideos: hiddenVid, loadedVideos: vids.filter(v => v.videoWidth > 0).length, imgs: imgs.length, brokenImgs: broken }; }""")
+        await asyncio.sleep(1.0)
+        await harness["driver"].screenshot(f"{LABEL}_plan_cards_{w}x{hh}")
+        notes.append(f"{w}: chat plan cards {pc}")
+        if pc["planVideos"] < 2 or pc["brokenImgs"] or pc["hiddenVideos"]:
+            probs.append(f"{w}: plan card thumbnails {pc} (expected >=2 <video> tiles, no broken images)")
         wording = " ".join([info["sub"]] + info["metas"]).lower()
         if info["n"] < 2 or info["loaded"] < 2 or info["missing"] or info["txt"]:
             probs.append(f"{w}: tiles {info}")
