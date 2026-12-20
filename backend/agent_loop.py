@@ -1170,7 +1170,10 @@ async def _early_launch_task(models: list[dict[str, Any]]) -> None:
     except Exception as exc:
         _EARLY_POD["active"] = False
         _EARLY_POD["failed"] = str(exc) or type(exc).__name__
-        logger.warning("[AgentLoop] The early launch FAILED after %.1f s: %s — the plan's own launch_pod step will start a pod the normal way.", time.monotonic() - t0, exc)
+        if str(exc).startswith("GPU race stopped by"):
+            logger.warning("[AgentLoop] The early launch was stopped by the user (%s) after %.1f s — no pod started.", str(exc).replace("GPU race stopped by ", "", 1), time.monotonic() - t0)
+        else:
+            logger.warning("[AgentLoop] The early launch FAILED after %.1f s: %s — the plan's own launch_pod step will start a pod the normal way.", time.monotonic() - t0, exc)
         return
     finally:
         _EARLY_POD["launching"] = False
@@ -1305,7 +1308,9 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                 await asyncio.shield(_early_t)
             except Exception as _early_exc:
                 logger.warning("[AgentLoop] launch_pod: the early race ended with an error (%s).", _early_exc)
-            if _EARLY_POD.get("failed"):
+            if str(_EARLY_POD.get("failed") or "").startswith("GPU race stopped by"):
+                logger.warning("[AgentLoop] launch_pod: the early launch was stopped by the user (%s) after waiting %.1f s.", str(_EARLY_POD.get("failed")).replace("GPU race stopped by ", "", 1), time.monotonic() - _w0)
+            elif _EARLY_POD.get("failed"):
                 logger.warning("[AgentLoop] launch_pod: the early launch FAILED (%s) after waiting %.1f s — falling through to the normal launch.", _EARLY_POD.get("failed"), time.monotonic() - _w0)
             else:
                 logger.info("[AgentLoop] launch_pod: the early race finished after waiting %.1f s — reusing its pod.", time.monotonic() - _w0)

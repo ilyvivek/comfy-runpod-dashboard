@@ -107,7 +107,7 @@ async def check_race_cancel(harness: dict) -> dict:
         m._race_cancel_reason = ""
         m.request_race_cancel(reason)
         got[reason] = m._race_cancel_reason
-    exp = {"dashboard request": "terminate", "terminate-all endpoint": "terminate", "agent plan": "terminate", "agent cancel": "cancel", "app close": "shutdown", "time lock": "shutdown"}
+    exp = {"dashboard request": "terminate", "terminate-all endpoint": "terminate-all", "agent plan": "terminate", "agent cancel": "cancel", "app close": "shutdown", "time lock": "shutdown"}
     if got != exp:
         probs.append(f"reason mapping {got}, expected {exp}")
     for need in ("GPU race stopped by %s after %d batch(es)", "self.request_race_cancel(reason)", 'self._race_cancel_reason = ""   # a new launch starts with the cancel flag cleared'):

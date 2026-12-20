@@ -46,9 +46,15 @@ WINDOW_END_HOUR = 24     # 12:00am next day (was 21 = 9:00pm)
 TZ_NAME = "America/Chicago"
 
 # Internet time sources (tried in order). Each returns the Chicago wall-clock.
+# 2026-12-20: worldtimeapi.org now answers HTTP 410 (gone) and the old timeapi.io
+# path failed in the app, so the list is: timeapi.io v1 (verified live, returns an
+# offset), the old timeapi.io path, then the HTTP "Date" header of two large HTTPS
+# sites (UTC, converted to Chicago).
 _INTERNET_SOURCES = (
-    "https://worldtimeapi.org/api/timezone/America/Chicago",
+    "https://timeapi.io/api/v1/time/current/zone?timeZone=America%2FChicago",
     "https://timeapi.io/api/Time/current/zone?timeZone=America/Chicago",
+    "https://www.google.com",
+    "https://www.cloudflare.com",
 )
 
 # Cache the last verified time so we do not hit the network on every check.
@@ -72,21 +78,53 @@ def _parse_timeapi(data: dict) -> Optional[datetime]:
     return datetime.fromisoformat(str(raw))
 
 
+def _parse_date_header(value: str) -> Optional[datetime]:
+    from email.utils import parsedate_to_datetime
+    dt = parsedate_to_datetime(value)  # e.g. "Sun, 20 Dec 2026 16:56:58 GMT" (UTC)
+    try:
+        from zoneinfo import ZoneInfo
+        return dt.astimezone(ZoneInfo(TZ_NAME))
+    except Exception:
+        # No tz database in this build: apply the US Central rule by hand
+        # (CDT UTC-5 from the 2nd Sunday of March 08:00 UTC to the 1st Sunday of
+        # November 07:00 UTC, otherwise CST UTC-6).
+        from datetime import timedelta, timezone
+        u = dt.astimezone(timezone.utc)
+        def _nth_sunday(year: int, month: int, n: int) -> int:
+            first = datetime(year, month, 1).weekday()  # Monday=0
+            return 1 + ((6 - first) % 7) + 7 * (n - 1)
+        dst_start = datetime(u.year, 3, _nth_sunday(u.year, 3, 2), 8, tzinfo=timezone.utc)
+        dst_end = datetime(u.year, 11, _nth_sunday(u.year, 11, 1), 7, tzinfo=timezone.utc)
+        off = -5 if dst_start <= u < dst_end else -6
+        return u.astimezone(timezone(timedelta(hours=off)))
+
+
 async def _internet_now() -> Optional[datetime]:
     for url in _INTERNET_SOURCES:
         try:
-            async with httpx.AsyncClient(timeout=4.0) as client:
-                resp = await client.get(url)
+            async with httpx.AsyncClient(timeout=6.0, follow_redirects=True) as client:
+                if "timeapi.io" in url:
+                    resp = await client.get(url)
+                else:
+                    resp = await client.head(url)
                 if resp.status_code != 200:
-                    logger.warning("[TimeLock] Internet time source %s returned HTTP %d.", url, resp.status_code)
+                    logger.warning("[TimeLock] Internet time source %s: expected HTTP 200, found HTTP %d.", url, resp.status_code)
                     continue
-                data = resp.json()
-                dt = _parse_worldtimeapi(data) if "worldtimeapi" in url else _parse_timeapi(data)
+                if "timeapi.io" in url:
+                    data = resp.json()
+                    dt = _parse_timeapi(data)
+                else:
+                    _hdr = resp.headers.get("date")
+                    if not _hdr:
+                        logger.warning("[TimeLock] Internet time source %s: expected a Date header, found none.", url)
+                        continue
+                    dt = _parse_date_header(_hdr)
                 if dt is not None:
                     logger.info("[TimeLock] Internet time verified from %s: %s", url, dt.isoformat())
                     return dt
+                logger.warning("[TimeLock] Internet time source %s: expected a time value, found none in the reply.", url)
         except Exception as exc:
-            logger.warning("[TimeLock] Internet time source %s failed: %s", url, exc)
+            logger.warning("[TimeLock] Internet time source %s failed: expected a reply within 6 s, found %s: %s", url, type(exc).__name__, exc)
     return None
 
 

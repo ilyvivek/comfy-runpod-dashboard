@@ -1085,12 +1085,26 @@ class RunPodManager:
         """Stop a running GPU race at once (2026-12-20). The race itself has no give-up; only a
         deliberate terminate / cancel / shutdown ends it. The flag resets at the next launch."""
         r = str(reason or "").lower()
-        kind = "shutdown" if ("shutdown" in r or "app close" in r or "time" in r) else ("cancel" if "cancel" in r else "terminate")
+        if "terminate-all" in r:
+            kind = "terminate-all"
+        else:
+            kind = "shutdown" if ("shutdown" in r or "app close" in r or "time" in r) else ("cancel" if "cancel" in r else "terminate")
         if self._creating and not self._race_cancel_reason:
             logger.warning("[PodManager] GPU race: stop requested by %s (reason text: %s) — the race will stop before its next batch.", kind, reason)
         self._race_cancel_reason = kind
 
     async def terminate_all_pods(self, reason: str = "app close") -> dict[str, Any]:
+        """Wrapper: runs the real sweep, then clears the shutdown flag when the app keeps
+        running (only the Terminate-all button; app close / server shutdown / time-lock
+        keep it set because the app really is going away or locked)."""
+        try:
+            return await self._terminate_all_pods_inner(reason)
+        finally:
+            if "terminate-all" in str(reason or "").lower():
+                self._shutting_down = False
+                logger.info("[PodManager] Terminate-all finished (reason: %s) — app keeps running, shutdown flag cleared.", reason)
+
+    async def _terminate_all_pods_inner(self, reason: str = "app close") -> dict[str, Any]:
         """Terminate EVERY pod on the account (session + strays) — best effort.
 
         USER MANDATE 2026-10-02 (Mods_to_make.md line 17): when the app closes
@@ -3276,6 +3290,8 @@ class RunPodManager:
                         dc_stats.record_race_waste(_waste, len(_losers), _longest)
                     except Exception as _rw_exc:
                         logger.info("[DcStats] race-waste record failed (%s) — stats only.", _rw_exc)
+            elif self._race_cancel_reason:
+                logger.info("[PodManager] RACE: batch of %d — none accepted; the race was stopped by %s, not racing another batch.", len(_race_candidates), self._race_cancel_reason)
             else:
                 logger.warning("[PodManager] RACE: batch of %d — none accepted. Racing the next batch of GPUs.", len(_race_candidates))
 
@@ -5333,6 +5349,22 @@ class RunPodManager:
             ready = await self.wait_until_comfy_ready(timeout=RESUME_READY_TIMEOUT_S, on_boot=on_boot, on_progress=_on_progress)
             if not ready:
                 if self._shutting_down or self._manual_terminate_ts > 0:
+                    # Cancelled/terminated while waking. The terminate normally already
+                    # removed this pod; if it is STILL the session pod, delete it now so
+                    # nothing keeps billing.
+                    if str(self.state.pod_id or "") == str(pid) or pid in self._all_pod_ids:
+                        logger.warning("[PodManager] Woken parked pod %s: resume cancelled (shutdown=%s, manual terminate=%s) but the pod is still tracked — terminating it to stop billing.", pid, self._shutting_down, self._manual_terminate_ts > 0)
+                        try:
+                            await self._delete_one_pod(pid)
+                        except Exception as _del_exc2:
+                            logger.warning("[PodManager] Could not delete cancelled woken pod %s: %s — check the RunPod console.", pid, _del_exc2)
+                        self._all_pod_ids.discard(pid)
+                        _SESSION_POD_IDS.discard(pid)
+                        self._woken_pod_ids.discard(pid)
+                        self._current_pod_models = []
+                        self.state = PodState(status="offline")
+                        await self._broadcast_event({"type": "pod_status", "data": self.state.to_dict()})
+                        await self._broadcast_parked_updated()
                     raise RuntimeError("Pod resume cancelled.")
                 logger.warning(
                     "[PodManager] Woken parked pod %s: expected ready within %.0f s, not ready — terminating it to stop billing.",

@@ -3,7 +3,7 @@
 PAID but SHORT (a race pod, if one is accepted at all, lives for seconds): a deliberate stop must end the GPU race at once and leave NO pod.
   1 start the early launch (the real GPU race), as soon as "PARALLEL LAUNCH RACE: firing" is logged press Terminate
     (/api/pod/terminate) -> "GPU race stopped by terminate" (or the in-flight "RACE: cancelled" line) in the log, no pod on the RunPod account (REST)
-  2 same, stopped with Terminate-ALL (/api/pods/terminate-all) -> "GPU race stopped by terminate"
+  2 same, stopped with Terminate-ALL (/api/pods/terminate-all) -> "GPU race stopped by terminate-all"
   Agent cancel maps to kind "cancel" (offline case batch1220_e) and ends in terminate_pod; with no stock the race keeps racing (no give-up) - not asserted.
 Teardown: terminate, REST kill + verify 0 pods, parked settings and provider restored.
 
