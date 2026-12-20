@@ -53,8 +53,8 @@ def _empty_store() -> dict[str, Any]:
     return {
         "blacklist": {},
         "boot_failure_threshold_s": 180.0,
-        # VIDEO pods (user decision 2026-12-20): heavier boot, own limit (default 300 s).
-        "boot_failure_threshold_video_s": 300.0,
+        # VIDEO pods: own limit, same 180 s as images (user decision 2026-12-20, was 300 s).
+        "boot_failure_threshold_video_s": 180.0,
         "max_price_hr_image": 0.0,
         "max_price_hr_video": 0.0,
         "provider_max_price_hr": {},
@@ -102,10 +102,10 @@ def load() -> dict[str, Any]:
                 _legacy_cap,
             )
             save(base)
-        # MIGRATION (2026-12-20): separate VIDEO boot limit. Older files get 300 s.
+        # MIGRATION (2026-12-20): separate VIDEO boot limit. Older files get 180 s.
         if "boot_failure_threshold_video_s" not in data:
-            base["boot_failure_threshold_video_s"] = 300.0
-            logger.info("[GpuPrefs] Added the video boot limit (300 s) to the stored preferences; images keep %.0f s.",
+            base["boot_failure_threshold_video_s"] = 180.0
+            logger.info("[GpuPrefs] Added the video boot limit (180 s) to the stored preferences; images keep %.0f s.",
                         float(base.get("boot_failure_threshold_s") or 180.0))
             save(base)
         return base
@@ -172,12 +172,12 @@ def set_boot_failure_threshold_s(seconds: float) -> dict[str, Any]:
 
 
 def boot_failure_threshold_video_s() -> float:
-    """Boot-failure threshold for VIDEO pods in seconds (default 300 s). USER-OWNED."""
+    """Boot-failure threshold for VIDEO pods in seconds (default 180 s). USER-OWNED."""
     data = load()
     try:
-        val = float(data.get("boot_failure_threshold_video_s") or 300.0)
+        val = float(data.get("boot_failure_threshold_video_s") or 180.0)
     except (TypeError, ValueError):
-        val = 300.0
+        val = 180.0
     return min(max(val, 60.0), 7200.0)
 
 

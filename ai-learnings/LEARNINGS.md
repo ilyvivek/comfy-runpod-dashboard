@@ -74,20 +74,20 @@ helper** — the user never has to switch the main chat's model or thinking leve
 
 ## 5. Harness and test runs — the fix-until-clean loop
 
-1. Only when the user asks; the request is the approval (paid cases included).
-2. The main model decides WHICH checks prove the changes (the change → check table), then
-   hands the run to the harness-runner helper with a complete brief.
-3. The helper writes/updates the cases, runs them, watches live, reads last-run, the log
-   section, AI confusions and EVERY screenshot closely, and reports every issue with evidence.
-   It may fix harness/test-code bugs itself; app-code issues go back to the main model.
-4. The main model diagnoses each app issue and sends the fixes to the implementer helper
-   (edit + one rebuild + commit), then sends the harness-runner (continued, not new) to
-   re-run only the unverified checks.
-5. **Repeat until completely clean** — zero failures, anomalies or screenshot problems,
-   related or unrelated (user mandate). Stop only for a user-owned threshold, money/billing,
-   hiding a model or an unsettled product choice.
-6. If the same issue survives two fix rounds, the main model re-thinks the diagnosis from
-   fresh evidence before the next round instead of repeating the same kind of fix.
+1. Only when the user asks; the request is the approval (paid cases included). The main model
+   picks the checks that prove the changes, then briefs the harness-runner helper completely.
+2. The helper writes/runs/watches the cases, reads the log, AI confusions and EVERY screenshot,
+   reports every issue with evidence, fixes harness bugs itself; app issues go to the main model.
+3. The main model diagnoses each app issue, sends fixes to the implementer (edit + one rebuild
+   + commit), then has the same harness-runner re-run only the unverified checks.
+4. **Repeat until completely clean** — zero failures, anomalies or screenshot problems, related
+   or not (user mandate). Stop only for a user-owned threshold, money, hiding a model or an
+   unsettled product choice. An issue that survives two fix rounds gets a fresh diagnosis.
+5. **App AI during a harness run (user mandate 2026-12-20):** any case that chats with the app's
+   AI selects the cheapest AI configuration of the OTHER subscription than the coder running the
+   harness, never OpenRouter: Claude Code runs → "Gemini 4 Hydrogen"; Antigravity runs →
+   "Claude Haiku". Only if that subscription hit its limit, use the coder's own cheapest config.
+   The case restores the user's active configuration in teardown.
 
 ## 6. End-of-task retrospective — AUTOMATIC (every task that changed a file)
 

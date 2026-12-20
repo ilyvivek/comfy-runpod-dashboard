@@ -9,6 +9,12 @@ paths:
 The procedure for running it is `/harness`. Never run it unasked; when the user asks, that
 is the approval (paid cases included) — run at once.
 
+**App AI configuration during a run (user mandate 2026-12-20):** a case that chats with the
+app's AI selects "Gemini 4 Hydrogen" (the cheapest Google configuration — Claude Code started
+the run, so the OTHER subscription is used), never OpenRouter/"Everyday". Only if Google has hit
+its usage limit, use "Claude Haiku". Teardown (and the pending-restore file) restores the
+user's active configuration. Rule source: `ai-learnings/LEARNINGS.md` §5.5.
+
 **Fix what it finds (user mandate 2026-12-19):** every issue a harness run reveals is fixed
 in the same task, including issues unrelated to the change being tested and bugs in the
 harness itself — no separate plan gate. Exceptions that still need the user's yes:

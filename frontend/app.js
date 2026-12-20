@@ -10816,7 +10816,7 @@ async function init() {
             }
             const thrVidInput = $("gpu-failure-threshold-video");
             if (thrVidInput) {
-                const vmins = (Number(prefs?.boot_failure_threshold_video_s) || 300) / 60;
+                const vmins = (Number(prefs?.boot_failure_threshold_video_s) || 180) / 60;
                 thrVidInput.value = Math.round(vmins * 10) / 10;
             }
             const imgCap = Number(prefs?.max_price_hr_image) || 0;
