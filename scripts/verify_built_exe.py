@@ -2114,6 +2114,8 @@ def main() -> int:
         ('dist/tier0_rules.md', 'RECORD AND RETIRE AT CLOSE'),
         ('backend/tier0_rules.md', 'TO RETIRE TEXT A NEW RESULT SUPERSEDES'),
         ('dist/tier0_rules.md', 'TO RETIRE TEXT A NEW RESULT SUPERSEDES'),
+        ('backend/tier0_rules.md', 'include start_pod_video instead (never both)'),
+        ('dist/tier0_rules.md', 'include start_pod_video instead (never both)'),
         ('backend/tier0_rules.md', 'FULFILL ONLY THE LATEST REQUEST'),
         ('dist/tier0_rules.md', 'FULFILL ONLY THE LATEST REQUEST'),
         ('backend/tier0_rules.md', 'APP STATE IS ATTACHED BY THE APP'),

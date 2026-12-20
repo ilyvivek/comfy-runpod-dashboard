@@ -1031,7 +1031,73 @@ _EARLY_POD: dict[str, Any] = {
     # flight (the task then terminates the pod the moment it lands); "failed" holds
     # the reason when the early launch did not produce a pod.
     "task": None, "doomed": False, "doom_reason": "", "failed": "",
+    # EARLY VIDEO START (user decision 2026-12-20): the kind of the last early start
+    # (video, draft), reused by the Retry button; "per_job" is the sizing hint the
+    # launch step turns into per-job model sets / canvases / frame counts.
+    "last_kind": None, "per_job": None,
 }
+
+_EARLY_VIDEO_FRAMES = 73   # about 3 s at 24 fps on the 17k+5 grid
+_H3_EARLY_FILES = (
+    "minimax_h3_fl2va_pruned_fp8_scaled.safetensors",
+    "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+    "minimax_h3_video_vae_fp16.safetensors",
+    "minimax_h3_audio_vae_fp32.safetensors",
+)
+_H3_DRAFT_LORA = "minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors"
+
+
+def _h3_early_model_set(draft: bool) -> tuple[list[dict[str, Any]], list[str]]:
+    """The MiniMax H3 default model set for an early video pod start, from the model
+    library (real URLs and sizes). Returns (models, missing filenames)."""
+    from backend.recipe_library import load_library
+    lib = load_library().get("models") or {}
+    names = list(_H3_EARLY_FILES) + ([_H3_DRAFT_LORA] if draft else [])
+    out: list[dict[str, Any]] = []
+    missing: list[str] = []
+    for fn in names:
+        rec = lib.get(fn) or {}
+        url = str(rec.get("url") or "").strip()
+        if not url:
+            missing.append(fn)
+            continue
+        out.append({"type": str(rec.get("type") or "checkpoints"), "url": url, "filename": fn,
+                    "size_mb": float(rec.get("size_mb") or 0)})
+    return out, missing
+
+
+async def _plan_largest_floor_gb() -> tuple[float, str]:
+    """Read-only: the VRAM floor (GB) of the LARGEST single enqueue job in the active run's
+    plan, with a short description of which job. (0.0, "") when there is no plan."""
+    from backend.runpod_manager import runpod_manager, _vram_floor_for_set, _normalise_model_types
+    session = get_session(_active_run_id) if _active_run_id else None
+    if not session or not session.plan:
+        return 0.0, ""
+    steps = [(st.get("action") or {}) for st in session.plan]
+    best, desc = 0.0, ""
+    for idx, _a in enumerate(steps):
+        if str(_a.get("type") or "") != "enqueue_generation":
+            continue
+        _raw = _a.get("models")
+        _uses_default = (
+            bool(_a.get("use_default_models")) or bool((_a.get("params") or {}).get("use_default_models"))
+            or (isinstance(_raw, str) and _raw.strip().lower() in ("__default__", "default", "@default"))
+        )
+        _s = [dict(m) for m in _raw if isinstance(m, dict)] if isinstance(_raw, (list, tuple)) else []
+        _normalise_model_types(_s)
+        if not _s and _uses_default:
+            _s = [dict(m) for m in (runpod_manager.state.queued_models or []) if isinstance(m, dict)]
+        if not _s:
+            continue
+        _w, _h, _fr, _how = _plan_job_video_fields(_a, steps, _s)
+        _p = _a.get("params") if isinstance(_a.get("params"), dict) else {}
+        _fr_eff = int(_p.get("_video_segment_frames") or 0) or _fr
+        await runpod_manager._resolve_floor_sizes([_s])
+        floor = _vram_floor_for_set(_s, (_w, _h) if _w > 0 and _h > 0 else None, _fr_eff if _fr_eff > 0 else None, _legacy_sum=True)[0]
+        if floor > best:
+            best = floor
+            desc = f"step {idx + 1}: {'video, ' + str(_fr_eff) + ' frames at ' + str(_w) + 'x' + str(_h) if _fr_eff > 0 else 'image'}"
+    return best, desc
 
 
 def _early_task_in_flight() -> bool:
@@ -1112,7 +1178,7 @@ def _early_pod_claimed_by_run(run_id: str) -> None:
         _EARLY_POD["run_id"] = run_id
 
 
-async def start_pod_early() -> str:
+async def start_pod_early(video: bool | None = None, draft: bool = False) -> str:
     """Begin the GPU race with the user's DEFAULT MODEL STACK IN THE BACKGROUND.
 
     Used by the start_pod fetcher and the Retry button. Returns IMMEDIATELY with a
@@ -1141,14 +1207,35 @@ async def start_pod_early() -> str:
     if not models:
         logger.warning("[AgentLoop] start_pod REFUSED: the default model stack is empty.")
         return "REFUSED: the default model stack is empty, so there is nothing to boot with. No pod was started."
+    # A Retry (video=None) repeats the kind of the last early start (video/draft or plain image).
+    if video is None:
+        _lk = _EARLY_POD.get("last_kind")
+        video, draft = (bool(_lk[0]), bool(_lk[1])) if _lk else (False, False)
+    per_job: dict[str, Any] | None = None
+    if video:
+        _h3, _h3_missing = _h3_early_model_set(bool(draft))
+        if _h3_missing:
+            logger.warning("[AgentLoop] Early VIDEO pod start REFUSED: the model library has no download link for %s.", ", ".join(_h3_missing))
+            return f"REFUSED: the model library has no download link for {', '.join(_h3_missing)}. No pod was started."
+        from backend.recipe_library import _VIDEO_FAMILY_DEFAULTS
+        _vd = _VIDEO_FAMILY_DEFAULTS.get("minimax", {})
+        _w, _h = (1344, 768) if draft else (int(_vd.get("width") or 2048), int(_vd.get("height") or 1152))
+        from backend.runpod_manager import _vram_floor_for_set, _merge_model_sets
+        _floor = _vram_floor_for_set([dict(m) for m in _h3], (_w, _h), _EARLY_VIDEO_FRAMES, _legacy_sum=True)[0]
+        per_job = {"sets": [[dict(m) for m in models], [dict(m) for m in _h3]],
+                   "res": [None, (_w, _h)], "frames": [None, _EARLY_VIDEO_FRAMES]}
+        models = _merge_model_sets(models, _h3)
+        logger.info("[AgentLoop] Early VIDEO pod start: still + H3%s at %dx%d, %d frames -> floor %.1f GB (video price cap, video boot limit); boot set = image stack + H3 files (%d model(s)).",
+                    " (draft, 4-step turbo LoRA)" if draft else "", _w, _h, _EARLY_VIDEO_FRAMES, _floor, len(models))
     runpod_manager.state.queued_models = [dict(m) for m in models]
     _EARLY_POD.update({"active": True, "started_ts": time.time(), "pod_id": "", "run_id": "",
-                       "doomed": False, "doom_reason": "", "failed": ""})
-    logger.info("[AgentLoop] start_pod: AI-requested early pod start with the default stack (%d model(s)): %s — handing the launch to a BACKGROUND task, the AI does not wait for it.",
-                len(models), ", ".join(str(m.get("filename") or "") for m in models))
+                       "doomed": False, "doom_reason": "", "failed": "",
+                       "last_kind": (bool(video), bool(draft)), "per_job": per_job})
+    logger.info("[AgentLoop] start_pod: AI-requested early pod start with the %s stack (%d model(s)): %s — handing the launch to a BACKGROUND task, the AI does not wait for it.",
+                "default + H3 video" if video else "default", len(models), ", ".join(str(m.get("filename") or "") for m in models))
     _EARLY_POD["task"] = asyncio.create_task(_early_launch_task(models))
-    return (f"STARTED IN THE BACKGROUND: the pod start was begun with the default model stack ({len(models)} model(s)). "
-            "The GPU race runs while you design; do not wait for it and do not call start_pod again.")
+    return (f"STARTED IN THE BACKGROUND: the pod start was begun with the {'default image stack plus the MiniMax H3 video files' if video else 'default model stack'} ({len(models)} model(s)). "
+            f"The GPU race runs while you design; do not wait for it and do not call {'start_pod_video' if video else 'start_pod'} again.")
 
 
 async def _early_launch_task(models: list[dict[str, Any]]) -> None:
@@ -1157,7 +1244,7 @@ async def _early_launch_task(models: list[dict[str, Any]]) -> None:
     t0 = time.monotonic()
     _EARLY_POD["launching"] = True
     try:
-        await _execute_backend_action({"type": "launch_pod"})
+        await _execute_backend_action({"type": "launch_pod", "_early_per_job": _EARLY_POD.get("per_job")})
     except asyncio.CancelledError:
         # Never cancelled on purpose; if it happens anyway, stop every pod the race registered.
         logger.warning("[AgentLoop] The early launch task was CANCELLED after %.1f s — terminating any pod it registered.", time.monotonic() - t0)
@@ -1319,6 +1406,37 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # any pod is already up, the plan's launch_pod step must NOT race a second
         # pod (double cost). Say so, send any extra queued models to that pod through
         # the live-download path, and continue the plan on the existing pod.
+        # REUSE SIZE CHECK (user decision 2026-12-20): a running pod is reused only when it is big
+        # enough for the plan's largest job. Too small -> release it through the normal end-of-session
+        # path (parks it when the user's park setting is on, terminates otherwise; a pod already in
+        # the parked pool is never touched) and race a new pod sized for the job.
+        _chk = runpod_manager.state
+        if _chk.pod_id and _chk.status in ("running", "starting") and not getattr(runpod_manager, "_creating", False):
+            try:
+                _need_gb, _need_desc = await _plan_largest_floor_gb()
+                _have_gb = runpod_manager._infer_vram_gb(_chk.gpu_id, _chk.gpu_label)
+            except Exception as _sz_exc:
+                logger.warning("[AgentLoop] launch_pod: could not check the running pod's size (%s) — reusing it as before.", _sz_exc)
+                _need_gb, _have_gb, _need_desc = 0.0, 0.0, ""
+            if _need_gb > 0 and _have_gb > 0:
+                logger.info("[AgentLoop] launch_pod: reuse size check — expected >= %.0f GB (%s), found %.0f GB on %s.",
+                            _need_gb, _need_desc or "plan", _have_gb, _chk.gpu_label or _chk.gpu_id or "the pod")
+                if _have_gb < _need_gb:
+                    _old_id = _chk.pod_id
+                    _saved_queue = [dict(m) for m in (_chk.queued_models or []) if isinstance(m, dict)]
+                    _park_it = bool(getattr(runpod_manager, "park_enabled", False))
+                    logger.warning("[AgentLoop] Running pod %s (%.0f GB) is too small for this plan's largest job (%.0f GB) — %s; starting a new pod.",
+                                   _old_id, _have_gb, _need_gb,
+                                   "released via the park path (the pod is parked, not deleted)" if _park_it else "released via terminate (parking is off)")
+                    try:
+                        if _park_it:
+                            await runpod_manager.stop_pod_to_pool(reason="running pod too small for the plan's largest job")
+                        else:
+                            await runpod_manager.terminate_pod(reason="running pod too small for the plan's largest job")
+                    finally:
+                        runpod_manager.state.queued_models = _saved_queue   # the queue must survive the release
+                    if _EARLY_POD.get("pod_id") == _old_id:
+                        _EARLY_POD["pod_id"] = ""
         if _pod_is_active():
             _st = runpod_manager.state
             runpod_manager.cancel_keep_warm("agent launch_pod")
@@ -1457,6 +1575,15 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                     )
         except Exception as exc:
             logger.warning("[AgentLoop] Could not gather the plan's job model sets for the per-job VRAM floor: %s", exc)
+        # EARLY VIDEO START (user decision 2026-12-20): no plan exists yet, so the early start
+        # carries its own per-job hint (opening still + H3 video) and the floor, video price cap
+        # and video boot limit are sized from it exactly as a plan would be.
+        _early_hint = action.get("_early_per_job")
+        if not per_job_sets and isinstance(_early_hint, dict) and _early_hint.get("sets"):
+            per_job_sets = [list(s) for s in _early_hint["sets"]]
+            per_job_resolutions = list(_early_hint.get("res") or [])
+            per_job_frames = list(_early_hint.get("frames") or [])
+            logger.info("[AgentLoop] launch_pod: early VIDEO start — GPU sized for the largest of %d job(s) (frames %s).", len(per_job_sets), per_job_frames)
         # USER GPU CONTROL (user mandate 2026-08-31): the AI has NO GPU control.
         # The GPU is decided by the USER (dashboard dropdown) or the APP (the
         # VRAM-aware auto-pick below when the user left it on auto). Any gpu_id

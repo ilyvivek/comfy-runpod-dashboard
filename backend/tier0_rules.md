@@ -318,7 +318,10 @@ use_default_models (plus add_model ONLY for what differs) → build_workflow →
   and the attached live app state shows no pod running or starting, include start_pod in your FIRST fetch
   block (the same block as the creative inputs), so the pod boots while you design. Never use start_pod
   for chat, questions, edits, video, a different base model or an unusual VRAM need, and never use it
-  twice in one turn. start_pod runs in the background: it answers at once, and you keep designing
+  twice in one turn. For a clear VIDEO request, when the attached state shows no pod running or starting,
+  include start_pod_video instead (never both) in the FIRST fetch block, giving the query draft when the user asks for a draft, quick or cheap test: it
+  boots the pod with the default image stack for the opening still AND the MiniMax H3 video files, sized for the H3 job.
+  Never use start_pod_video for chat, questions, edits or a different base model, and never twice in one turn. start_pod runs in the background: it answers at once, and you keep designing
   without waiting for the pod to be chosen or to boot. start_pod boots the pod with the default model stack; any model beyond that stack
   reaches the booting pod through your plan's add_model steps. If start_pod answers that a pod is already
   starting or running, or that it was refused, carry on with the normal plan. If your turn ends without a

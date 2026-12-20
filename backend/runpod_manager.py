@@ -431,6 +431,7 @@ _VIDEO_EXTRA_FLOOR_GB = 4.0
 # Seconds of zero download growth after which the app stops the pod (user-owned value, unchanged;
 # one constant so the warning text and the auto-terminate always agree).
 _BOOT_STALL_TERMINATE_S = 300
+_ESTIMATE_WARNED: set[str] = set()   # models already warned about (size unknown -> estimate)
 
 
 def _normalise_model_types(model_set: Any) -> int:
@@ -491,6 +492,14 @@ def _vram_floor_for_set(
             # 2026-08-26). Convert MB -> GB.
             return size_mb / 1024.0
         # Fallback per-type estimates when the real size is unknown.
+        if mtype in ("diffusion_models", "checkpoints", "text_encoders", "vae"):
+            _fn = str(m.get("filename") or m.get("name") or "?")
+            if _fn not in _ESTIMATE_WARNED:
+                _ESTIMATE_WARNED.add(_fn)
+                logger.warning(
+                    "[PodManager] Size unknown for %s (%s) — using the %.0f GB estimate for the VRAM floor.",
+                    _fn, mtype, 13.0 if mtype in ("diffusion_models", "checkpoints") else 5.0 if mtype == "text_encoders" else 1.0,
+                )
         if mtype in ("diffusion_models", "checkpoints"):
             return 13.0  # a large diffusion model / checkpoint (~12.8 GB)
         if mtype in ("text_encoders",):
@@ -5212,6 +5221,12 @@ class RunPodManager:
                 p for p in candidates
                 if float(p.get("vram_gb") or 0) <= 0 or float(p.get("vram_gb") or 0) >= eff_min_vram
             ]
+            for _p in candidates:
+                if _p not in fitting:
+                    logger.info(
+                        "[PodManager] Parked pod %s (%s, %.0f GB) is too small for this job (expected >= %.0f GB) — leaving it parked and untouched.",
+                        _p.get("pod_id"), _p.get("gpu_label") or _p.get("gpu_id") or "?", float(_p.get("vram_gb") or 0), eff_min_vram,
+                    )
             candidates = fitting
         if not candidates:
             logger.info("[PodManager] No parked pod meets the %.0f GB VRAM requirement — launching a fresh pod.", eff_min_vram)
@@ -5867,6 +5882,41 @@ class RunPodManager:
                 pass
         return size_mb
 
+    def _fill_known_model_fields(self, model_sets: list[list[dict[str, Any]]]) -> int:
+        """A plan job's own model list often carries only filename + model_type (no url, no size_mb).
+        Without a url the size lookup cannot run and the floor falls back to a fixed estimate
+        (seen live 2026-12-20 13:18: a 20 GB checkpoint counted as 13 GB, so the clip was split
+        and the card was too small). Fill url / size_mb / type on EVERY copy from the queued
+        models, then the model library, matched by filename."""
+        known: dict[str, dict[str, Any]] = {}
+        try:
+            for m in (self.state.queued_models or []):
+                if isinstance(m, dict) and m.get("filename"):
+                    known.setdefault(str(m["filename"]).strip().lower(), m)
+            from backend.recipe_library import load_library
+            for fn, rec in ((load_library().get("models") or {}).items()):
+                if isinstance(rec, dict):
+                    known.setdefault(str(fn).strip().lower(), rec)
+        except Exception as exc:
+            logger.debug("[PodManager] Could not read the queue/library to fill model fields: %s", exc)
+        filled = 0
+        for _set in model_sets:
+            for m in _set or []:
+                if not isinstance(m, dict):
+                    continue
+                k = known.get(str(m.get("filename") or "").strip().lower())
+                if not k or k is m:
+                    continue
+                changed = False
+                for key in ("url", "size_mb", "type"):
+                    if not m.get(key) and k.get(key):
+                        m[key] = k[key]
+                        changed = True
+                filled += 1 if changed else 0
+        if filled:
+            logger.info("[PodManager] Filled the missing url / size / type of %d plan model(s) from the queue and the model library (matched by filename) so the VRAM floor uses real sizes.", filled)
+        return filled
+
     async def _resolve_floor_sizes(self, model_sets: list[list[dict[str, Any]]]) -> None:
         """Patch REAL file sizes into concurrent-load models so the VRAM floor
         never uses a STALE or missing size (a 26 GB text encoder used to be
@@ -5880,6 +5930,8 @@ class RunPodManager:
         _concurrent = ("diffusion_models", "checkpoints", "text_encoders", "vae")
         for _set in model_sets:
             _normalise_model_types(_set)
+        self._fill_known_model_fields(model_sets)
+        for _set in model_sets:
             for _m in _set or []:
                 if (str(_m.get("type") or "")).lower() not in _concurrent:
                     continue

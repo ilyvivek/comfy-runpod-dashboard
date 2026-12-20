@@ -602,6 +602,19 @@ async def _f_start_pod(query: str, seen: set[str]) -> FetcherResult:
     return result, 1, []
 
 
+async def _f_start_pod_video(query: str, seen: set[str]) -> FetcherResult:
+    """SIDE-EFFECTING fetcher (user decision 2026-12-20): start the GPU pod now for a VIDEO request.
+
+    The pod boots with the default image stack (for the opening still) PLUS the MiniMax H3
+    video files, sized for the H3 job. The query "draft" selects the draft canvas (1344x768 with
+    the 4-step turbo LoRA). Background start, same launch path as start_pod."""
+    from backend.agent_loop import start_pod_early
+    draft = "draft" in (query or "").strip().lower()
+    result = await start_pod_early(video=True, draft=draft)
+    logger.info("[ContextFetch] start_pod_video%s (requested by the AI) -> %s", " draft" if draft else "", result[:160])
+    return result, 1, []
+
+
 async def _f_taste_profile(query: str, seen: set[str]) -> FetcherResult:
     from backend.visual_taste import render_profile_for_snapshot
     txt = render_profile_for_snapshot()
@@ -1529,6 +1542,7 @@ FETCHERS: dict[str, Fetcher] = {
     "default_models": _f_default_models,
     "system_rules": _f_system_rules,
     "start_pod": _f_start_pod,
+    "start_pod_video": _f_start_pod_video,
     "settings_library": _f_settings_library,
     "guidelines_toc": _f_guidelines_toc,
     "guidelines_section": _f_guidelines_section,
@@ -1587,6 +1601,7 @@ CATALOG_LINES: list[str] = [
     "model_get — one model's full record by filename [repeat: yes — new filename]",
     "default_models — the standing DEFAULT MODEL STACK the app injects for a normal image (base + text encoder + VAE + the standing LoRAs with strengths) [repeat: no — complete set]",
     "start_pod — STARTS the GPU pod right now with the default model stack, IN THE BACKGROUND (it answers at once; do not wait for it), so it boots while you design; use it ONLY as the rule in the request-type map says (a normal image request on the default base family when the live app state shows no pod running or starting); it returns started, no action needed, or refused with the reason [repeat: no — never call it twice]",
+    "start_pod_video — STARTS the GPU pod right now for a VIDEO request, IN THE BACKGROUND (it answers at once; do not wait for it): the pod boots with the default image stack (for the opening still) AND the MiniMax H3 video files, sized for the H3 job; give the query draft when the user asks for a draft, quick or cheap test; use it ONLY as the video rule in the request-type map says [repeat: no — never call it twice]",
     "settings_library — the settings building blocks [repeat: yes — new query]",
     "guidelines_toc — section list of the guidelines file [repeat: no — complete set]",
     "guidelines_section — one full verbatim guidelines section by name [repeat: yes — new section]",
@@ -1641,7 +1656,7 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "guidelines_section \"LoRA usage\", "
     "guidelines_section \"Subject & anatomy priorities\", guidelines_section \"Prompting notes\", "
     "guidelines_section \"Speed discipline\", "
-    "characters_and_body_types, reference_images, default_models. EARLY POD START: in this FIRST fetch round, also include start_pod, but ONLY when the request will generate a normal image on the default base family AND the live app state shows no pod running or starting; never include it for chat, questions, edits, video, a different base model, or an unusual VRAM need, and never call it twice in one turn; it boots the pod while you design, and your plan then keeps its normal launch_pod step (the app reuses the pod that is already starting). IMMEDIATELY after this round — before ANY other fetch — "
+    "characters_and_body_types, reference_images, default_models. EARLY POD START: in this FIRST fetch round, also include start_pod, but ONLY when the request will generate a normal image on the default base family AND the live app state shows no pod running or starting; never include start_pod for chat, questions, edits, video (a video request uses start_pod_video instead), a different base model, or an unusual VRAM need, and never call it twice in one turn; it boots the pod while you design, and your plan then keeps its normal launch_pod step (the app reuses the pod that is already starting). IMMEDIATELY after this round — before ANY other fetch — "
     "in your visible reply, state ONLY the concept you selected for each image, its vibe, and why (STEP 5 PART A — never the discarded ones). The six-concept divergence happens in your REASONING, never the visible reply: for EVERY image write six concepts one line each under the image's label, then the two survivors, then your choice — never mentally and never one shared pool (this write-out is required process and is EXEMPT from Speed discipline, never verbosity — you may NOT state any selected concept until the six for EVERY image are written); the count is six times the number of images. That choice is LOCKED, and the concept pass must never see the user's likes. ROUND 2 "
     "(seasoning + models + settings, in ONE round, after the concept is written): fetch the user's taste — "
 "guidelines_occasional (EVERY [OCCASIONAL] preference in the file, so no preference is missed), "
@@ -1663,7 +1678,7 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "models_search) BEFORE concluding the route is unavailable; never abandon a diffusion route for lack "
     "of companion URLs without first checking the library, and never choose a self-contained checkpoint "
     "route MERELY to avoid the companion fetch.",
-    "- create video(s) — VIDEO GENERATION (user mandate 2026-11-23): VIDEO PLAN CHECKLIST (user decision 2026-12-20) — a video is normally TWO jobs: JOB 1 = the OPENING STILL, a normal high-quality IMAGE designed exactly like an image request (the default image stack via \"use_default_models\": true on ITS enqueue_generation, a photographic still prompt, image settings, no frames); JOB 2 = the MiniMax H3 VIDEO that starts from that still. The VIDEO job: (1) carries its OWN full explicit \"models\" list = the H3 fp8 pruned checkpoint + the H3 text encoder + the H3 video VAE + the H3 audio VAE (+ any video LoRA) and NOTHING from the image stack, and never \"use_default_models\": true — a video job with no models list inherits every queued model (image stack + H3), the app then sizes it at ~55 GB and NO GPU can start it; (2) its params carry frames (17k+5 grid, e.g. 73 for about 3 s), fps 24 and \"auto_first_frame\": true; (3) sampler res_multistep, scheduler simple, steps 8, cfg 1.0, 2048x1152 (draft: 1344x768 + the 4-step turbo LoRA); (4) its prompt continues the still with MOTION over time (camera move + action). Queue the H3 files with add_model too, so the pod downloads them. The image-creation route applies "
+    "- create video(s) — VIDEO GENERATION (user mandate 2026-11-23): VIDEO PLAN CHECKLIST (user decision 2026-12-20) — a video is normally TWO jobs: JOB 1 = the OPENING STILL, a normal high-quality IMAGE designed exactly like an image request (the default image stack via \"use_default_models\": true on ITS enqueue_generation, a photographic still prompt, image settings, no frames); JOB 2 = the MiniMax H3 VIDEO that starts from that still. The VIDEO job: (1) carries its OWN full explicit \"models\" list = the H3 fp8 pruned checkpoint + the H3 text encoder + the H3 video VAE + the H3 audio VAE (+ any video LoRA) and NOTHING from the image stack, and never \"use_default_models\": true — a video job with no models list inherits every queued model (image stack + H3), the app then sizes it at ~55 GB and NO GPU can start it; (2) its params carry frames (17k+5 grid, e.g. 73 for about 3 s), fps 24 and \"auto_first_frame\": true; (3) sampler res_multistep, scheduler simple, steps 8, cfg 1.0, 2048x1152 (draft: 1344x768 + the 4-step turbo LoRA); (4) its prompt continues the still with MOTION over time (camera move + action). EARLY VIDEO POD START: in the FIRST fetch round of a clear video request, when the live app state shows no pod running or starting, also include start_pod_video (give the query draft when the user asks for a draft, quick or cheap test) so the pod boots with the image stack and the H3 files while you design; never for chat, questions, edits or a different base model, and never twice in one turn; do NOT also call start_pod. Queue the H3 files with add_model too, so the pod downloads them. The image-creation route applies "
     "verbatim (two rounds; the app already attached pod_state + queue_state, and a video uses an EXPLICIT models list rather than the image default stack) — fetch "
     "knowledge_section \"13.1a VIDEO GENERATION\" in ROUND 1 (the full video creative process, the "
     "one-job-one-shot rule, the multi-scene rule, the segment-continuity rule, and the H3 settings) — with the video "

@@ -290,10 +290,52 @@ async def check_history_wait(harness: dict) -> dict:
     return {"ok": True, "evidence": "late-filed history downloaded after 3 empty polls; never-filed history returns no files; 0-output job fails before any timing sample"}
 
 
+async def check_plan_order_sizes(harness: dict) -> dict:
+    """The 13:18 run: launch_pod BEFORE the enqueues, H3 files queued with add_model (url + size), the video job's own
+    models list carries only filename + model_type. Sizes must be filled from the queue, frames stay 73, floor about 36 GB."""
+    from backend.runpod_manager import runpod_manager as rm, _vram_floor_for_set
+    from backend.agent_loop import _plan_job_video_fields
+    from backend.video_segments import plan_segment_frames
+    probs = []
+    queued = [
+        {"type": "checkpoints", "filename": "minimax_h3_fl2va_pruned_fp8_scaled.safetensors", "url": "https://example.invalid/a", "size_mb": 19987.3},
+        {"type": "text_encoders", "filename": "qwen3vl_32b_minimax_h3_int8_convrot.safetensors", "url": "https://example.invalid/b", "size_mb": 25884.0},
+        {"type": "vae", "filename": "minimax_h3_video_vae_fp16.safetensors", "url": "https://example.invalid/c", "size_mb": 4966.5},
+        {"type": "vae", "filename": "minimax_h3_audio_vae_fp32.safetensors", "url": "https://example.invalid/d", "size_mb": 577.2},
+    ]
+    plan_models = [{"filename": q["filename"], "model_type": q["type"]} for q in queued]
+    saved_q = list(rm.state.queued_models or [])
+    orig = rm._model_download_size_mb
+    async def no_net(m):
+        return 0.0
+    rm._model_download_size_mb = no_net
+    rm.state.queued_models = [dict(q) for q in queued]
+    try:
+        job_set = [dict(m) for m in plan_models]
+        action = {"type": "enqueue_generation", "models": plan_models, "params": {"width": 2048, "height": 1152, "frames": 73, "fps": 24, "auto_first_frame": True}}
+        w, h, fr, how = _plan_job_video_fields(action, [action], job_set)
+        await rm._resolve_floor_sizes([job_set])
+        if any(not m.get("size_mb") or not m.get("url") for m in job_set):
+            probs.append("the video job's copies still lack url/size_mb after the size pass")
+        seg = plan_segment_frames(job_set, w, h, fr)
+        floor = _vram_floor_for_set(job_set, (w, h), seg)[0]
+        if fr != 73 or seg != 73:
+            probs.append(f"frames {fr}, segment length {seg} (expected 73 and no split)")
+        if not (36.0 <= floor <= 40.5):
+            probs.append(f"floor {floor:.1f} GB, expected about 36-38 (the 13 GB / 5 GB estimates would give about 24)")
+    finally:
+        rm._model_download_size_mb = orig
+        rm.state.queued_models = saved_q
+    if probs:
+        return {"ok": False, "evidence": "; ".join(probs)}
+    return {"ok": True, "evidence": f"launch_pod-before-enqueue plan order: copies filled from the queue, {fr} frames ({how}), no segment split ({seg}), floor {floor:.1f} GB"}
+
+
 checks = [
     {"name": "A launch VRAM floor: 2K H3 ~38 GB, peak stage, mixed sets split", "fn": check_floor},
     {"name": "A AI plan shape (model_type keys, no size_mb) is sized", "fn": check_plan_shape_model_type},
     {"name": "A history filed late is waited for; 0-output job fails", "fn": check_history_wait},
+    {"name": "A plan order launch_pod-before-enqueue: sizes filled, 73 frames, ~36 GB", "fn": check_plan_order_sizes},
     {"name": "A planned-enqueue frames reading", "fn": check_plan_fields},
     {"name": "B race cancel reasons and stop log", "fn": check_race_cancel},
     {"name": "C H3 wording in backend and live dist copies", "fn": check_live_copies},
