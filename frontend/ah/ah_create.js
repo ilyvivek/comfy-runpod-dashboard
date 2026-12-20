@@ -552,6 +552,7 @@
             pod_k: S.jobPod[j.job_id] || "",
             dur: (j.finished_at && j.started_at) ? Math.max(1, Math.round(j.finished_at - j.started_at)) : 0,
             exp_id: S.expIds[u.name] || "",
+            is_video: isVideoJob(j),
             p: {
                 post_title: p.post_title || "", plan_title: p.plan_title || "", seed: p.seed, width: p.width, height: p.height,
                 steps: p.steps, cfg: p.cfg, sampler: p.sampler,
@@ -655,6 +656,7 @@
     function isVideoName(n) { return /\.(mp4|webm)$/i.test(String(n || "")); }
     function isVideoJob(j) {
         if (!j) return false;
+        if (Boolean(j.is_video)) return true;
         const f = Number(j.params && j.params.frames);
         return (f > 0) || isVideoName(j.output_files && j.output_files[0]);
     }
@@ -2441,7 +2443,7 @@
         if (st.dl_mbs != null) cell("Model downloads", `${st.dl_mb ? (st.dl_mb / 1024).toFixed(1) + " GB · " : ""}${Math.round(st.dl_mbs)} MB/s`, "wrap");   // the time is part of Start-up
         if (st.run_s != null) cell("Billed run time", fmtStatDur(st.run_s));
         if (st.cost != null) cell("Pod cost", `$${Number(st.cost).toFixed(2)}`, "accent");
-        if (st.done_n != null) cell("Images", `${st.done_n} finished${st.fail_n ? ` · ${st.fail_n} failed` : ""}`);
+        if (st.done_n != null) cell("Images", `${st.done_n} finished${st.fail_n ? ` · ${st.fail_n} failed` : ""}`, "wrap");
         if (st.first_s != null) cell("Request to first image", fmtStatDur(st.first_s));
         if (st.avg_s != null) cell("Average per image", fmtStatDur(st.avg_s));
         if (st.ai_cost != null) cell("AI chat cost", `$${Number(st.ai_cost).toFixed(4)}`);
@@ -3681,12 +3683,17 @@
 
     // ---- boot-failure notice (the old yellow banner, restyled, with the existing Retry)
     function syncBootNotice(box) {
-        const banner = Array.from(document.querySelectorAll(".boot-stall-banner")).find((b) => !b.hidden);
+        const st = S.podStatus || {};
+        const stStatus = String(st.status || "").toLowerCase();
         let note = box.querySelector(":scope > .ah-boot-note");
+        if (st.comfy_ready === true || ["offline", "idle", "terminating"].includes(stStatus)) {
+            if (note) note.remove();
+            return;
+        }
+        const banner = Array.from(document.querySelectorAll(".boot-stall-banner")).find((b) => !b.hidden);
         if (!banner) { if (note) note.remove(); return; }
         const raw = String((banner.querySelector(".boot-stall-text") || {}).textContent || "").replace(/^[^A-Za-z0-9]+/, "").trim();
         if (!raw) { if (note) note.remove(); return; }
-        const st = S.podStatus || {};
         const gpu = String(st.gpu_label || "").split(" · ")[0];
         const cloud = st.cloud_type ? String(st.cloud_type) : "";
         const m = raw.match(/^(.*?[.!?])(\s+[\s\S]*)?$/);

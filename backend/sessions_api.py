@@ -455,7 +455,7 @@ async def _ai_title(prompt: str) -> str:
                 {"role": "user", "content": _TITLE_PROMPT + str(prompt or "")[:600]},
             ],
             "temperature": 0.7,
-            "max_tokens": 40,
+            "max_tokens": 200,
         }
         async def _call() -> str:
             async with _router.make_client(25.0) as client:

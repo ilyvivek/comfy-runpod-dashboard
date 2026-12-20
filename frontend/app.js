@@ -2565,6 +2565,8 @@ function _resetSetupColumn() {
 }
 /* Snap the LEFT column to all-green (pod already running / setup done). */
 function _snapSetupGreen() {
+    window.__slowBootCounted = false;
+    for (const b of document.querySelectorAll(".boot-stall-banner")) b.hidden = true;
     _setSetupLight(1, "done", "Pod is running");
     _setSetupLight(2, "done", "All models downloaded");
     // CUSTOM-NODES LIGHT (user decision 2026-12-01): a ready/reused pod's

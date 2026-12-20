@@ -1953,6 +1953,7 @@ class RunPodManager:
             'NODE_FAIL=0',
             'for _np in "${NODE_PIDS[@]:-}"; do wait "$_np" 2>/dev/null || NODE_FAIL=$((NODE_FAIL+1)); done',
             'if [ "$NODE_FAIL" != "0" ]; then echo "[bootstrap] WARNING: $NODE_FAIL custom-node install(s) failed (see above)."; fi',
+            "# __CUSTOM_NODES_PIP_PLACEHOLDER__",
             'if [ "$PERSIST_MODE" = "1" ] && [ "$NODE_FAIL" = "0" ]; then touch /workspace/ComfyUI/custom_nodes.installed 2>/dev/null || true; fi',
             'echo "[bootstrap] TIMING: custom nodes installed at $(( $(date +%s) - BOOT_T0 )) s"',
             # NODES-DONE STAGE (user decision 2026-12-01): the dedicated node
@@ -2008,6 +2009,7 @@ class RunPodManager:
         node_bg_lines: list[str] = [
             "NODE_PIDS=()",
         ]
+        node_pip_lines: list[str] = []
         for node_url in custom_nodes:
             name = node_url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
             # BAKED-NODE SKIP (2026-08-27, tiered GHCR design): a custom node
@@ -2022,11 +2024,18 @@ class RunPodManager:
             node_bg_lines.append(f'echo "[bootstrap] Installing custom node {name}..."')
             node_bg_lines.append(f'if [ -d {_cdir}/custom_nodes/{shlex.quote(name)} ]; then rm -rf {_cdir}/custom_nodes/{shlex.quote(name)}; fi')
             node_bg_lines.append(f"timeout 180 git clone --depth 1 {shlex.quote(node_url)} {_cdir}/custom_nodes/{shlex.quote(name)} || echo \"[bootstrap] WARNING: clone FAILED for {name} — its nodes will be missing\"")
-            node_bg_lines.append(f'if [ -f "{_cdir}/custom_nodes/{shlex.quote(name)}/requirements.txt" ]; then')
-            node_bg_lines.append(f'  python3 /tmp/pod_status.py detail "Installing Python deps for custom node {name}" 2>/dev/null || true')
-            node_bg_lines.append(f'  echo "[bootstrap] Installing python deps for {name}..."')
-            node_bg_lines.append(f"  timeout 300 \"$PIP_BIN\" install -q -r {_cdir}/custom_nodes/{shlex.quote(name)}/requirements.txt || echo \"[bootstrap] WARNING: pip install FAILED for {name} — the node may not load\"")
-            node_bg_lines.append("fi")
+            # Custom-node pip installs run AFTER both PIP_PID (ComfyUI deps) and
+            # NODE_PIDS (git clones) finish so two pip processes never race on
+            # the same Python environment or pip cache.
+            node_pip_lines.append(f'if [ -f "{_cdir}/custom_nodes/{shlex.quote(name)}/requirements.txt" ]; then')
+            node_pip_lines.append(f'  python3 /tmp/pod_status.py detail "Installing Python deps for custom node {name}" 2>/dev/null || true')
+            node_pip_lines.append(f'  echo "[bootstrap] Installing python deps for {name}..."')
+            node_pip_lines.append(
+                f'  timeout 300 "$PIP_BIN" install --prefer-binary --no-input -q -r {_cdir}/custom_nodes/{shlex.quote(name)}/requirements.txt '
+                f'|| timeout 300 "$PIP_BIN" install --prefer-binary --no-input -r {_cdir}/custom_nodes/{shlex.quote(name)}/requirements.txt '
+                f'|| echo "[bootstrap] WARNING: pip install FAILED for {name} — the node may not load"'
+            )
+            node_pip_lines.append("fi")
             # REACTOR RUNTIME DEP (fix 2026-11-26, verified live): the ReActor pack's
             # OWN requirements.txt OMITS onnxruntime, which its nodes.py imports at
             # line 10 — so the pack fails to import and ReActorFaceSwap never registers,
@@ -2034,8 +2043,12 @@ class RunPodManager:
             # insightface. Install the GPU build (the pod has CUDA); fall back to the
             # CPU build so the import at least succeeds.
             if node_url.rstrip("/").removesuffix(".git") == REACTOR_PACK_URL.rstrip("/").removesuffix(".git"):
-                node_bg_lines.append('echo "[bootstrap] Installing the ReActor runtime dependency (onnxruntime)..."')
-                node_bg_lines.append(f"timeout 600 \"$PIP_BIN\" install -q {' '.join(FACE_SWAP_EXTRA_PIP)} || timeout 600 \"$PIP_BIN\" install -q {' '.join(FACE_SWAP_EXTRA_PIP_FALLBACK)} || echo \"[bootstrap] WARNING: onnxruntime install FAILED for ReActor — the face-swap node will not load\"")
+                node_pip_lines.append('echo "[bootstrap] Installing the ReActor runtime dependency (onnxruntime)..."')
+                node_pip_lines.append(
+                    f'timeout 600 "$PIP_BIN" install --prefer-binary --no-input -q {" ".join(FACE_SWAP_EXTRA_PIP)} '
+                    f'|| timeout 600 "$PIP_BIN" install --prefer-binary --no-input -q {" ".join(FACE_SWAP_EXTRA_PIP_FALLBACK)} '
+                    f'|| echo "[bootstrap] WARNING: onnxruntime install FAILED for ReActor — the face-swap node will not load"'
+                )
                 # NSFW FILTER OFF (user decision 2026-12-01, report "Images come
                 # back completely black"): the pack's NSFW detector has NO
                 # toggle in this version — it runs on EVERY image, and when it
@@ -2090,6 +2103,12 @@ class RunPodManager:
                 'fi',
                 "fi",
             ]
+            if node_pip_lines:
+                node_pip_lines = [
+                    'if [ ! -f /workspace/ComfyUI/custom_nodes.installed ]; then',
+                    *node_pip_lines,
+                    "fi",
+                ]
         _nodes_marker = "# __CUSTOM_NODES_BG_PLACEHOLDER__"
         try:
             _nn_idx = lines.index(_nodes_marker)
@@ -2097,6 +2116,13 @@ class RunPodManager:
         except ValueError:
             logger.warning("[PodManager] Custom-node background splice marker not found — appending node installs at the end of the bootstrap.")
             lines += node_bg_lines
+        _nodes_pip_marker = "# __CUSTOM_NODES_PIP_PLACEHOLDER__"
+        try:
+            _np_idx = lines.index(_nodes_pip_marker)
+            lines[_np_idx:_np_idx + 1] = node_pip_lines
+        except ValueError:
+            logger.warning("[PodManager] Custom-node pip splice marker not found — appending node pip installs at the end of the bootstrap.")
+            lines += node_pip_lines
 
         lines += [
             "",
