@@ -293,6 +293,16 @@ def title_for(path: Path) -> str:
     from backend.image_metadata import read_post_title_metadata, recipe_for_path
 
     path = Path(path)
+    if path.suffix.lower() in (".mp4", ".webm"):
+        try:
+            import json as _json
+            side = path.with_name(path.name + ".json")
+            if side.is_file():
+                _t = str((_json.loads(side.read_text(encoding="utf-8")) or {}).get("post_title") or "").strip()
+                if _t:
+                    return _t
+        except Exception:
+            pass
     title = read_post_title_metadata(path)
     if title:
         return title

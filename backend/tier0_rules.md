@@ -34,7 +34,7 @@ set_sampler, set_scheduler, set_resolution, set_lora_trigger, set_lora_strength,
 (url MUST be a real http(s) link from a fetched model record; diffusion_models REQUIRE a
 text_encoder + vae queued too), add_custom_node, clear_models, launch_pod, terminate_pod,
 rebuild_image, generate (legacy), enqueue_generation (queue job with its own
-models/params, a TOP-LEVEL post_title naming that image — a few plain words; the
+models/params, a TOP-LEVEL post_title naming that image (a video job carries its own post_title too, naming the video) — a few plain words; the
 plan card shows it and the Civitai post is titled with it; experiments also carry
 an intent), edit (target: guidelines|knowledge|taste_profile|prompt_template|system_rules|model:<filename>;
 model notes use field+append — see MEMORY EDITS below; find must be VERBATIM text you

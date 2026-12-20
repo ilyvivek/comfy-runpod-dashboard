@@ -3306,11 +3306,27 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             if _post_title:
                 try:
                     from backend.image_metadata import write_post_title_metadata
+                    _img_n = 0
                     for _p in saved:
+                        if Path(_p).suffix.lower() in _VIDEO_SIDECAR_EXTS:
+                            continue
                         write_post_title_metadata(Path(_p), _post_title)
-                    logger.info("[Server] Wrote Civitai post title '%s' into %d image(s).", _post_title, len(saved))
+                        _img_n += 1
+                    if _img_n:
+                        logger.info("[Server] Wrote Civitai post title '%s' into %d image(s).", _post_title, _img_n)
                 except Exception as exc:
                     logger.warning("[Server] Could not write the Civitai post title into the image metadata: %s", exc)
+            # VIDEO POST TITLE (user decision 2026-12-20): a video cannot carry a
+            # PNG chunk, so its title lives in "<video>.json" next to the file.
+            _video_files = [Path(_p) for _p in saved if Path(_p).suffix.lower() in _VIDEO_SIDECAR_EXTS]
+            if _video_files and not _post_title:
+                logger.info("[Server] No post title on this video job; no title sidecar written.")
+            for _vp in _video_files if _post_title else []:
+                try:
+                    _write_video_title_sidecar(_vp, _post_title)
+                    logger.info("[Server] Wrote video post title sidecar for %s: '%s'", _vp.name, _post_title)
+                except Exception as exc:
+                    logger.warning("[Server] Could not write the video post title sidecar for %s: %s", _vp.name, exc)
             # CIVITAI METADATA (user decision 2026-11-24): every saved image gets
             # the A1111 "parameters" chunk with its prompt, settings and the
             # "Civitai resources" list of exact modelVersionIds. Civitai's own
@@ -6329,6 +6345,30 @@ async def ws_progress(ws: WebSocket) -> None:
 # ------------------------------------------------------------------ Outputs gallery
 
 _OUTPUT_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm"}
+_VIDEO_SIDECAR_EXTS = {".mp4", ".webm"}
+
+
+def _video_sidecar_path(video: Path) -> Path:
+    """The title sidecar of a video: '<video filename>.json' beside it."""
+    return video.with_name(video.name + ".json")
+
+
+def _write_video_title_sidecar(video: Path, title: str) -> None:
+    import json as _json
+    _video_sidecar_path(video).write_text(_json.dumps({"post_title": title}, ensure_ascii=False), encoding="utf-8")
+
+
+def _read_video_title_sidecar(video: Path) -> str:
+    """The saved post title of a video, or '' when missing or unreadable."""
+    import json as _json
+    try:
+        side = _video_sidecar_path(video)
+        if not side.is_file():
+            return ""
+        data = _json.loads(side.read_text(encoding="utf-8"))
+        return str(data.get("post_title") or "").strip() if isinstance(data, dict) else ""
+    except Exception:
+        return ""
 
 
 # OUTPUT INDEX (user request 2026-12-13): bare file name -> full path, rebuilt by
@@ -6372,6 +6412,10 @@ def _output_entry(f: Path) -> dict[str, Any]:
                 entry["training_group"] = meta["training_set"]
         except Exception:
             pass
+    elif f.suffix.lower() in _VIDEO_SIDECAR_EXTS:
+        _vt = _read_video_title_sidecar(f)
+        if _vt:
+            entry["post_title"] = _vt
     return entry
 
 
@@ -6684,6 +6728,11 @@ async def outputs_delete(req: OutputActionRequest) -> dict[str, Any]:
     path = _resolve_output_file(req.name)
     try:
         path.unlink()
+        if path.suffix.lower() in _VIDEO_SIDECAR_EXTS:
+            try:
+                _video_sidecar_path(path).unlink(missing_ok=True)
+            except OSError as exc:
+                logger.warning("[Server] Could not delete the title sidecar of %s: %s", req.name, exc)
         _OUTPUT_INDEX.pop(req.name, None)
         try:
             from backend.image_metadata import forget_cached
