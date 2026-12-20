@@ -54,7 +54,9 @@ html.ah .ahp.idle .ahp-pop { opacity: 0; visibility: hidden; }
 
 /* timeline */
 html.ah .ahp-tl { position: relative; height: 20px; cursor: pointer; outline: none; touch-action: none; }
-html.ah .ahp-tl:focus-visible .ahp-track { box-shadow: 0 0 0 2px var(--accent); }
+html.ah .ahp-tl:focus, html.ah .ahp-tl:focus:not(:focus-visible) { outline: none; box-shadow: none; }
+html.ah .ahp-tl:focus-visible { outline: none; }
+html.ah .ahp-tl:focus-visible .ahp-track { box-shadow: 0 0 0 4px rgba(var(--accent-rgb), .32); }
 html.ah .ahp-track {
     position: absolute; left: 0; right: 0; top: 8px; height: 4px; border-radius: 4px; background: var(--field);
     transform-origin: center; transition: transform .16s var(--ease);
@@ -113,13 +115,13 @@ html.ah .ahp-vol::-moz-range-thumb { width: 12px; height: 12px; border-radius: 5
 
 /* popovers (info, speed, shortcuts) */
 html.ah .ahp-pop {
-    position: absolute; right: 24px; bottom: calc(var(--ahp-bottom) + 84px); pointer-events: auto; min-width: 190px; padding: 10px 12px; border-radius: 16px;
+    position: absolute; left: 0; bottom: calc(var(--ahp-bottom) + 84px); pointer-events: auto; min-width: 190px; padding: 10px 12px; border-radius: 16px;
     background: var(--glass2); border: 1px solid rgba(var(--accent-rgb), .38); box-shadow: 0 12px 30px var(--ah-shadow);
     -webkit-backdrop-filter: blur(var(--blur, 24px)) saturate(1.4); backdrop-filter: blur(var(--blur, 24px)) saturate(1.4);
     transition: opacity .18s var(--ease), visibility 0s;
 }
 html.ah .ahp-pop[hidden] { display: none; }
-html.ah .ahp-speedmenu { display: flex; flex-direction: column; gap: 2px; min-width: 96px; padding: 6px; right: 88px; }
+html.ah .ahp-speedmenu { display: flex; flex-direction: column; gap: 2px; min-width: 96px; padding: 6px; }
 html.ah .ahp-speedmenu[hidden] { display: none; }
 html.ah .ahp-sp { all: unset; box-sizing: border-box; cursor: pointer; padding: 7px 14px; border-radius: 10px; font: 500 13px/1 Jost, system-ui, sans-serif; color: var(--text); text-align: center; }
 html.ah .ahp-sp:hover { background: var(--hover); }

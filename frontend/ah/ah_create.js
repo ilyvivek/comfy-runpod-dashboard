@@ -425,7 +425,7 @@
             for (const s of matches) {
                 const isAct = s.id === S.activeId;
                 const thumbs = (s.thumbs || []).slice(0, 3).map((u) =>
-                    `<span class="ah-ses-thumb"><img class="ah-hid-img" src="${esc(u)}" alt="" loading="lazy"></span>`
+                    `<span class="ah-ses-thumb">${railThumbHtml(u, "ah-hid-img")}</span>`
                 ).join("");
                 const metaParts = [];
                 if (s.image_count > 0) metaParts.push(String(s.image_count));
@@ -465,7 +465,7 @@
             const thumb = (s.thumbs && s.thumbs[0]) || "";
             return `<button type="button" class="ah-tile ah-ses-dot-tile${isAct ? " active" : ""}" data-ses-id="${esc(s.id)}" aria-label="${esc(s.title)}" data-tip="${esc(s.title)}">` +
                 (thumb
-                    ? `<img class="ah-hid-img" src="${esc(thumb)}" alt="" loading="lazy">`
+                    ? railThumbHtml(thumb, "ah-hid-img")
                     : `<span class="ah-ses-dot-tile-empty">${esc((s.title || "S").slice(0, 2).toUpperCase())}</span>`) +
                 `</button>`;
         }).join("");
@@ -2027,6 +2027,20 @@
             date = /^\d{4}-\d{2}-\d{2}$/.test(fb) ? fb : localDateStr(fallbackTs);
         }
         return { date, name };
+    }
+
+    // Session-rail thumbnails (2026-12-20): the server has no thumbnail for .mp4/.webm (404), so a video's stored
+    // thumb URL renders the clip's first frame as a muted <video> instead of a broken <img>.
+    function railThumbHtml(u, cls) {
+        const m = /[?&]date=([^&]*)&name=([^&]*)/.exec(String(u || ""));
+        if (m) {
+            let nm = m[2];
+            try { nm = decodeURIComponent(m[2]); } catch (_) { /* keep raw */ }
+            if (/\.(mp4|webm)$/i.test(nm)) {
+                return `<video class="${cls} ah-ses-vid" muted playsinline preload="metadata" src="/outputs/${m[1]}/${m[2]}#t=0.1"></video>`;
+            }
+        }
+        return `<img class="${cls}" src="${esc(u)}" alt="" loading="lazy">`;
     }
 
     function buildOutputUrls(raw, fallbackDate, fallbackTs) {

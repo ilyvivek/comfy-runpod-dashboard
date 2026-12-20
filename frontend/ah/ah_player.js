@@ -137,6 +137,28 @@
         const tip = (b, t) => b.setAttribute("data-tip", t);
 
         function setHidden(node, hide) { node.hidden = !!hide; node.style.display = hide ? "none" : ""; }
+        // Anchor a popover above its own button, kept inside the stage (2026-12-20).
+        function placePop(pop, btn) {
+            const rr = root.getBoundingClientRect(), br = btn.getBoundingClientRect(), bar = el.bar.getBoundingClientRect();
+            const pw = pop.offsetWidth || 160;
+            const cx = br.left + br.width / 2 - rr.left;
+            pop.style.left = `${clamp(cx - pw / 2, 8, Math.max(8, rr.width - pw - 8))}px`;
+            pop.style.right = "auto";
+            pop.style.bottom = `${Math.max(8, rr.bottom - bar.top + 10)}px`;
+        }
+        // Keep the bar inside the picture itself (Quick Review): compute the rendered picture box (object-fit: contain).
+        function fitBar() {
+            if (!opts.fitToMedia || !isOpen || !video.videoWidth) return;
+            const rr = root.getBoundingClientRect(), vr = video.getBoundingClientRect();
+            if (!rr.width || !vr.width) return;
+            const asp = video.videoWidth / video.videoHeight;
+            let w = vr.width, h = vr.width / asp;
+            if (h > vr.height) { h = vr.height; w = vr.height * asp; }
+            const bottom = vr.top + (vr.height + h) / 2;
+            const inset = 10;
+            root.style.setProperty("--ahp-bottom", `${Math.max(6, rr.bottom - bottom + inset)}px`);
+            el.bar.style.maxWidth = `${Math.max(240, w - inset * 2)}px`;
+        }
         function allPopsClosed() { return el.info.hidden && el.speedMenu.hidden && el.sheet.hidden; }
         function closePops(except) {
             [el.info, el.speedMenu, el.sheet].forEach((p) => { if (p !== except) setHidden(p, true); });
@@ -408,7 +430,7 @@
         on(video, "volumechange", syncVolume);
         on(video, "ratechange", syncSpeed);
         on(video, "durationchange", () => { syncTime(); syncAB(); });
-        on(video, "loadedmetadata", () => { syncTime(); renderInfo(); log(`Loaded ${(opts.getName && opts.getName()) || "video"}: ${video.videoWidth}x${video.videoHeight}, ${fmt(dur())}, assumed ${fps()} fps.`); });
+        on(video, "loadedmetadata", () => { syncTime(); renderInfo(); fitBar(); log(`Loaded ${(opts.getName && opts.getName()) || "video"}: ${video.videoWidth}x${video.videoHeight}, ${fmt(dur())}, assumed ${fps()} fps.`); });
         on(video, "loadeddata", () => { ambient(); });
         on(video, "error", () => {
             if (!isOpen) return;
@@ -440,7 +462,7 @@
         on(el.bar, "pointerenter", () => { hoverBar = true; wake(); });
         on(el.bar, "pointerleave", () => { hoverBar = false; wake(); });
         // mouse clicks must not leave a button focused (Space would then press it a second time)
-        on(root, "mousedown", (e) => { if (e.target.closest("button")) e.preventDefault(); });
+        on(root, "mousedown", (e) => { if (e.target.closest("button,.ahp-tl")) e.preventDefault(); });
 
         on(el.play, "click", toggle);
         on(el.fb, "click", () => stepFrame(-1));
@@ -449,16 +471,17 @@
         on(el.mute, "click", () => setMuted(!(video.muted || video.volume === 0)));
         on(el.vol, "input", () => setVolume(Number(el.vol.value)));
         on(el.vol, "keydown", (e) => { if (/^Arrow/.test(e.key)) e.stopPropagation(); });
-        on(el.speed, "click", () => { const open = el.speedMenu.hidden; closePops(open ? el.speedMenu : null); if (open) { syncSpeed(); setHidden(el.speedMenu, false); } el.speed.setAttribute("aria-expanded", String(open)); wake(); });
+        on(el.speed, "click", () => { const open = el.speedMenu.hidden; closePops(open ? el.speedMenu : null); if (open) { syncSpeed(); setHidden(el.speedMenu, false); placePop(el.speedMenu, el.speed); } el.speed.setAttribute("aria-expanded", String(open)); wake(); });
         on(el.speedMenu, "click", (e) => { const b = e.target.closest(".ahp-sp"); if (!b) return; setSpeed(Number(b.dataset.s)); closePops(null); wake(); });
         on(el.loop, "click", () => { video.loop = !video.loop; lsSet(LS.loop, video.loop ? "1" : "0"); syncLoop(); });
         on(el.ab, "click", abClick);
         on(el.snap, "click", saveFrame);
-        on(el.infoBtn, "click", () => { const open = el.info.hidden; closePops(open ? el.info : null); if (open) { renderInfo(); setHidden(el.info, false); } el.infoBtn.setAttribute("aria-expanded", String(open)); wake(); });
+        on(el.infoBtn, "click", () => { const open = el.info.hidden; closePops(open ? el.info : null); if (open) { renderInfo(); setHidden(el.info, false); placePop(el.info, el.infoBtn); } el.infoBtn.setAttribute("aria-expanded", String(open)); wake(); });
         on(el.help, "click", () => toggleSheet());
         on(el.sheet, "click", () => toggleSheet(false));
         on(el.fs, "click", () => { if (opts.onFullscreen) opts.onFullscreen(); setTimeout(syncFs, 250); setTimeout(syncFs, 900); });
         on(document, "fullscreenchange", syncFs);
+        on(window, "resize", fitBar);
         on(el.sound, "click", () => { setMuted(false); if (video.volume === 0) setVolume(0.8); log("The user turned the sound on with the 'Tap for sound' chip."); });
         // dismiss popovers when clicking elsewhere on the controls' host
         on(host, "click", (e) => { if (!e.target.closest(".ahp-pop,.ahp-infobtn,.ahp-speed,.ahp-help")) closePops(null); });

@@ -1886,6 +1886,7 @@
         state.qrPlayer = window.AHPlayer.attach(vid, {
             host,
             bottomClass: "ahp-host-qr",
+            fitToMedia: true,
             reserved: ["k"], // K = Keep in Quick Review; Space still plays / pauses
             getFps: () => fpsForItem(state.qrList[state.qrIndex]),
             getName: () => (state.qrList[state.qrIndex] || {}).name || "video",
@@ -2357,8 +2358,20 @@
         return { name: x.name, date, url: x.url || `/outputs/${d}/${n}`, thumb: x.thumb || `/api/outputs/thumb?date=${d}&name=${n}`, size_kb: 0, mtime: x.mtime || 0 };
     }
 
+    // Keys did nothing while focus sat in the chat box: leave any text field outside the overlay (2026-12-20).
+    function blurTextFocus(overlayId) {
+        try {
+            const a = document.activeElement;
+            if (!a || a === document.body) return;
+            const overlay = $(overlayId);
+            if (overlay && overlay.contains(a)) return;
+            if (isTypingTarget(a)) { a.blur(); glog(`Blurred the text field "${a.id || a.tagName}" so the viewer's keys work.`); }
+        } catch { /* focus handling is best effort */ }
+    }
+
     function openAhViewer(list, index, opts = {}) {
         buildViewerDom();
+        blurTextFocus("ah-viewer");
         loadViewerUsage();
         const rawList = Array.isArray(list) ? list : [];
         const target = rawList[index || 0] || null;
@@ -3254,6 +3267,7 @@
         state.qrHistory = [];
         state.qrOpen = true;
         $("ah-quick-review").hidden = false;
+        blurTextFocus("ah-quick-review");
         renderQuickReview();
         glog(`Started Quick Review (${state.qrList.length} item(s), "${state.qrLabel}").`);
     }

@@ -3107,6 +3107,15 @@ A MINIMAX H3 VIDEO ALSO REQUIRES ITS OWN text encoder, VIDEO VAE, AND AUDIO
       higher-quality alternative), the video VAE
       minimax_h3_video_vae_fp16.safetensors, and the audio VAE
       minimax_h3_audio_vae_fp32.safetensors.
+VIDEO PLAN CHECKLIST — every item or the plan is wrong: (1) no use_default_models
+      step, and use_default_models is not true on the enqueue; (2) explicit models =
+      H3 fp8 pruned checkpoint + H3 text encoder + video VAE + audio VAE (+ LoRAs),
+      nothing from the image stack; (3) build_workflow AND enqueue params carry
+      frames (17k+5 grid, e.g. 73 for about 3 s) and fps 24; (4) sampler
+      res_multistep, scheduler simple, steps 8, cfg 1.0, 2048x1152 (draft: 1344x768
+      + the 4-step turbo LoRA); (5) the prompt describes MOTION over time (camera
+      move + action), never "still" / "photo" / "photograph"; (6) an image
+      first-frame job only when the guidelines' first-frame route applies.
 MINIMAX H3 OPTIMAL SETTINGS (the app's own defaults; you set the parameters and
       the app fills any you leave out): use sampler res_multistep with scheduler
       simple (NOT euler — the official MiniMax template uses res_multistep and

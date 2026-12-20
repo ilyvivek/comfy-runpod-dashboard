@@ -404,6 +404,9 @@ html.ah .ah-tile-badge {
     backdrop-filter: blur(var(--blur, 24px));
 }
 
+html.ah .ah-tile-badge { transition: opacity .16s var(--ease); }
+html.ah .ah-tile:hover .ah-tile-badge, html.ah .ah-tile:focus-within .ah-tile-badge { opacity: 0; }
+
 html.ah .ah-tile-chk {
     position: absolute;
     top: 10px;
