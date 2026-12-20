@@ -1,0 +1,625 @@
+"""CASES: batch1220_c_player_tiles_live
+
+FREE live checks (no pod, no AI spend) through the real UI, both screens (1920x1080 and 2560x1440), 2026-12-20:
+  B  Outputs-panel video tiles (first frame, play badge + duration, hover preview, no "File missing") and Gallery tiles
+  C  custom video player in the AH viewer (dark and light) and Quick Review
+  E  GPU panel "Video boot limit" field: shows 5 min, saving persists (original restored)
+Uses two existing H3 clips from dist\\outputs (read-only). Never resizes the window; fullscreen is exercised through a stub of the window
+bridge so the user's real window is not toggled. The user's remembered player settings (localStorage) are restored afterwards.
+
+Run:  .\\venv\\Scripts\\python.exe -u scripts\\test\\run.py batch1220_c_player_tiles_live
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from helpers import agent_flow as aflow  # noqa: E402
+from helpers.b1213 import app_base, blog  # noqa: E402
+
+name = "batch1220_c_player_tiles_live"
+LABEL = "batch1220_c"
+needs_app = True
+SIZES = [(1920, 1080), (2560, 1440)]
+DATE = "2026-12-20"
+CLIPS = ["001039_ComfyRunPod_00001-audio.mp4", "001225_ComfyRunPod_00002-audio.mp4"]
+LS_KEYS = ["ahpVolume", "ahpMuted", "ahpSpeed", "ahpLoop", "ahpTimeMode"]
+
+
+def _req(base: str, path: str, method: str = "GET", payload: dict | None = None) -> dict:
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    rq = urllib.request.Request(f"{base}{path}", data=data, method=method, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(rq, timeout=20) as r:
+        raw = r.read().decode("utf-8", "replace")
+        return json.loads(raw) if raw.strip() else {}
+
+
+def _pg(h):
+    return h["driver"].page
+
+
+async def _size(h, w, hh):
+    await _pg(h).set_viewport_size({"width": w, "height": hh})
+    await asyncio.sleep(0.6)
+
+
+async def _shot(h, tag, w, hh):
+    return await h["driver"].screenshot(f"{LABEL}_{tag}_{w}x{hh}")
+
+
+async def setup(harness: dict) -> None:
+    await aflow.standard_setup(harness, LABEL)
+    base = app_base(harness)
+    page = _pg(harness)
+    harness["_b1220c"] = {}
+    s = harness["_b1220c"]
+    s["ls"] = await page.evaluate("(ks) => Object.fromEntries(ks.map(k => [k, localStorage.getItem(k)]))", LS_KEYS)
+    s["day"] = await page.evaluate("() => document.documentElement.classList.contains('ah-day')")
+    s["theme"] = "day" if s["day"] else "night"
+    s["appearance"] = (await asyncio.to_thread(_req, base, "/api/appearance")).get("settings")
+    s["prefs"] = await asyncio.to_thread(_req, base, "/api/gpu/preferences")
+    await page.evaluate("() => { if (window.AH && !window.AH.isOn()) window.AH.setLook(true, 'harness'); }")
+    for k in LS_KEYS:
+        await page.evaluate("(k) => localStorage.removeItem(k)", k)
+    await asyncio.sleep(0.5)
+
+
+async def teardown(harness: dict) -> None:
+    s = harness.get("_b1220c") or {}
+    page = _pg(harness) if harness.get("driver") else None
+    base = app_base(harness)
+    try:
+        if page:
+            await page.keyboard.press("Escape")
+            for k, v in (s.get("ls") or {}).items():
+                await page.evaluate("([k, v]) => { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); }", [k, v])
+            await _set_theme(harness, s.get("theme") or "night")
+    except Exception as e:  # noqa: BLE001
+        blog(LABEL, f"teardown UI restore note: {e}")
+    try:
+        if s.get("appearance"):
+            await asyncio.to_thread(_req, base, "/api/appearance", "POST", s["appearance"])
+    except Exception as e:  # noqa: BLE001
+        blog(LABEL, f"teardown appearance restore note: {e}")
+    try:
+        orig = (s.get("prefs") or {}).get("boot_failure_threshold_video_s")
+        if orig:
+            await asyncio.to_thread(_req, base, "/api/gpu/preferences", "POST", {"action": "set_threshold_video", "value": float(orig)})
+    except Exception as e:  # noqa: BLE001
+        blog(LABEL, f"teardown prefs restore note: {e}")
+    await aflow.standard_teardown(harness, LABEL)
+
+
+# ----------------------------------------------------------------------------- B: tiles
+
+async def _seed_session_videos(h) -> str:
+    base = app_base(h)
+    d = await asyncio.to_thread(_req, base, "/api/sessions")
+    sid = d.get("active_id") or ""
+    ts = time.time()
+    outs = [{"k": f"img:{c}", "job_id": "", "name": c, "date": DATE, "status": "done", "source": "", "run_id": "", "ts": ts - i,
+             "p": {"post_title": f"Harness clip {i + 1}", "prompt": "harness test clip", "width": 2048, "height": 1152, "steps": 8}, "models": []}
+            for i, c in enumerate(CLIPS)]
+    page = _pg(h)
+    other = (h.get("_ses_before") or [None])[0]
+    if other:   # leave the test session first, so its own (empty) autosave cannot overwrite the seeded records
+        await page.evaluate("(id) => { const r = document.querySelector(`#ah-ses-list [data-ses-id=\"${id}\"]`); if (r) r.click(); }", other)
+        await asyncio.sleep(2.5)
+    r1 = await asyncio.to_thread(_req, base, f"/api/sessions/{sid}", "PATCH", {"outputs": outs})
+    blog(LABEL, f"seeded {len(outs)} video records into test session {sid}: {str(r1)[:120]}")
+    if other:
+        await page.evaluate("(id) => { const r = document.querySelector(`#ah-ses-list [data-ses-id=\"${id}\"]`); if (r) r.click(); }", sid)
+        await asyncio.sleep(2.5)
+    return sid
+
+
+async def check_outputs_tiles(harness: dict) -> dict:
+    page = _pg(harness)
+    await _seed_session_videos(harness)
+    await page.evaluate("() => window.AH.openPage('create')")
+    await asyncio.sleep(1.5)
+    notes, ok = [], True
+    for w, hh in SIZES:
+        await _size(harness, w, hh)
+        await asyncio.sleep(2.0)
+        info = await page.evaluate("""() => {
+            const vids = [...document.querySelectorAll('#ah-outputs-panel .ah-out-thumb video.ah-out-vid')];
+            const missing = [...document.querySelectorAll('#ah-outputs-panel .ah-out-thumb-placeholder.missing')].length;
+            const txt = document.getElementById('ah-outputs-panel').innerText;
+            return { n: vids.length, missing, fileMissingText: /File missing/i.test(txt),
+                v: vids.map(v => ({ loaded: v.classList.contains('loaded'), w: v.videoWidth, dur: v.duration, paused: v.paused, muted: v.muted,
+                    badge: (v.parentNode.querySelector('.ah-out-vid-dur') || {}).textContent || '', badgeVis: !!v.parentNode.querySelector('.ah-out-vid-badge'),
+                    r: v.getBoundingClientRect().toJSON() })) };
+        }""")
+        await _shot(harness, "outputs_tiles", w, hh)
+        v0 = (info.get("v") or [None])[0]
+        if not v0:
+            ok = False
+            notes.append(f"{w}: no video tile found (n={info.get('n')})")
+            continue
+        cx, cy = v0["r"]["x"] + v0["r"]["width"] / 2, v0["r"]["y"] + v0["r"]["height"] / 2
+        await page.mouse.move(cx, cy)
+        await asyncio.sleep(1.0)
+        hov = await page.evaluate("() => { const v = document.querySelector('#ah-outputs-panel .ah-out-thumb video.ah-out-vid'); return { paused: v.paused, t: v.currentTime, muted: v.muted }; }")
+        await _shot(harness, "outputs_tiles_hover", w, hh)
+        await page.mouse.move(5, 5)
+        await asyncio.sleep(0.6)
+        after = await page.evaluate("() => document.querySelector('#ah-outputs-panel .ah-out-thumb video.ah-out-vid').paused")
+        good = (info["n"] >= 2 and info["missing"] == 0 and not info["fileMissingText"]
+                and all(x["loaded"] and x["w"] > 0 and x["badgeVis"] and ":" in x["badge"] for x in info["v"])
+                and hov["paused"] is False and hov["muted"] is True and after is True)
+        ok = ok and good
+        notes.append(f"{w}: {info['n']} tiles, loaded {[x['loaded'] for x in info['v']]}, badges {[x['badge'] for x in info['v']]}, missing={info['missing']}, hover playing={not hov['paused']} muted={hov['muted']}, paused after leave={after}")
+    return {"ok": ok, "evidence": " | ".join(notes)}
+
+
+async def check_gallery_tiles(harness: dict) -> dict:
+    page = _pg(harness)
+    await page.evaluate("() => window.AH.openPage('gallery')")
+    await asyncio.sleep(2.5)
+    notes, ok = [], True
+    for w, hh in SIZES:
+        await _size(harness, w, hh)
+        await asyncio.sleep(2.0)
+        info = await page.evaluate("""() => {
+            const tiles = [...document.querySelectorAll('.ah-tile')].filter(t => t.querySelector('video.ah-tile-media'));
+            return { n: tiles.length, t: tiles.slice(0, 6).map(t => { const v = t.querySelector('video'); const b = t.querySelector('.ah-tile-badge');
+                return { badge: b ? b.textContent : '', w: v.videoWidth }; }) };
+        }""")
+        await _shot(harness, "gallery_tiles", w, hh)
+        if not info["n"]:
+            ok = False
+            notes.append(f"{w}: no video tile in the gallery")
+            continue
+        await page.evaluate("() => { const t = [...document.querySelectorAll('.ah-tile')].find(t => t.querySelector('video.ah-tile-media')); t.scrollIntoView({block: 'center'}); }")
+        await asyncio.sleep(0.8)
+        r = await page.evaluate("() => { const t = [...document.querySelectorAll('.ah-tile')].find(t => t.querySelector('video.ah-tile-media')); return t.getBoundingClientRect().toJSON(); }")
+        await page.mouse.move(r["x"] + r["width"] / 2, r["y"] + r["height"] / 2)
+        await asyncio.sleep(1.0)
+        hov = await page.evaluate("() => { const t = [...document.querySelectorAll('.ah-tile')].find(t => t.querySelector('video.ah-tile-media')); const v = t.querySelector('video'); return { paused: v.paused, muted: v.muted }; }")
+        await _shot(harness, "gallery_tile_hover", w, hh)
+        await page.mouse.move(5, 5)
+        await asyncio.sleep(0.5)
+        durs = [x["badge"] for x in info["t"]]
+        good = all(("Video" in b and ":" in b) for b in durs) and hov["paused"] is False and hov["muted"] is True
+        ok = ok and good
+        notes.append(f"{w}: {info['n']} video tiles, badges {durs[:4]}, hover playing={not hov['paused']} muted={hov['muted']}")
+    return {"ok": ok, "evidence": " | ".join(notes)}
+
+
+# ----------------------------------------------------------------------------- C: viewer
+
+VSTATE = """() => {
+  const v = document.getElementById('ah-v-video'); const root = document.querySelector('#ah-v-stage .ahp');
+  const bar = root && root.querySelector('.ahp-bar'); const st = document.getElementById('ah-v-stage');
+  const q = (s) => root && root.querySelector(s);
+  const vis = (e) => !!e && !e.hidden && getComputedStyle(e).display !== 'none';
+  return { open: !document.getElementById('ah-viewer').hidden, src: (v.currentSrc || v.src || '').split('/').pop().split('?')[0], paused: v.paused, muted: v.muted, volume: v.volume,
+    t: v.currentTime, dur: v.duration, rate: v.playbackRate, loop: v.loop, vw: v.videoWidth, idle: !!(root && root.classList.contains('idle')),
+    barOpacity: bar ? getComputedStyle(bar).opacity : null, barRect: bar ? bar.getBoundingClientRect().toJSON() : null, stRect: st.getBoundingClientRect().toJSON(),
+    vTransform: getComputedStyle(v).transform, nativeControls: v.hasAttribute('controls') || v.controls,
+    timeTxt: (q('.ahp-time') || {}).textContent, speedTxt: (q('.ahp-speed') || {}).textContent, markA: vis(q('.ahp-mk.a')), markB: vis(q('.ahp-mk.b')),
+    abTxt: (q('.ahp-abbtn') || {}).textContent, sound: vis(q('.ahp-sound')), amb: ((document.getElementById('ah-v-amb-img') || {}).src || '').slice(0, 22),
+    rootVisible: vis(root) };
+}"""
+
+
+async def _set_theme(h, theme: str) -> None:
+    """Switch Day / Night through the real Appearance card (Settings), so every theme variable changes, not just a class."""
+    page = _pg(h)
+    await page.evaluate("() => window.AH.openPage('settings')")
+    await asyncio.sleep(1.0)
+    ok = await page.evaluate("(t) => { const b = document.querySelector(`[data-theme=\"${t}\"]`); if (!b) return false; b.click(); return true; }", theme)
+    await asyncio.sleep(1.5)
+    day = await page.evaluate("() => document.documentElement.classList.contains('ah-day')")
+    blog(LABEL, f"theme set to {theme}: button found={ok}, html.ah-day={day}")
+    await page.evaluate("() => window.AH.openPage('create')")
+    await asyncio.sleep(0.8)
+
+
+async def _open_viewer(h, idx=0):
+    page = _pg(h)
+    await page.evaluate("([clips, date, i]) => window.AHG.openViewerWithList(clips.map(n => ({name: n, date})), i)", [CLIPS, DATE, idx])
+    st = {}
+    for _ in range(40):
+        await asyncio.sleep(0.25)
+        st = await page.evaluate(VSTATE)
+        if st["open"] and st["dur"] and st["dur"] > 0:
+            await page.evaluate("() => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); }")  # a real user clicked a tile: focus is not in the chat box
+            return st
+    return st
+
+
+async def _move_to(h, sel):
+    r = await _pg(h).evaluate("(s) => { const e = document.querySelector(s); const r = e.getBoundingClientRect(); return {x: r.x + r.width/2, y: r.y + r.height/2, w: r.width, h: r.height, left: r.x}; }", sel)
+    await _pg(h).mouse.move(r["x"], r["y"])
+    return r
+
+
+async def _viewer_suite(h, w, hh, light: bool) -> tuple[bool, str]:
+    page = _pg(h)
+    theme = "light" if light else "dark"
+    probs, notes = [], []
+    await _open_viewer(h, 0)
+    await asyncio.sleep(0.8)
+    st = await page.evaluate(VSTATE)
+    if not st["open"] or not st["dur"]:
+        return False, f"{theme} {w}: viewer did not open / no duration ({st})"
+    if st["muted"] or st["volume"] <= 0:
+        probs.append(f"sound not on at open (muted={st['muted']}, volume={st['volume']})")
+    if st["paused"]:
+        probs.append("not playing after open")
+    if st["nativeControls"]:
+        probs.append("native controls still on")
+    notes.append(f"open: muted={st['muted']} vol={st['volume']:.2f} paused={st['paused']}")
+    await page.mouse.move(w / 2, hh / 2)
+    await asyncio.sleep(0.5)
+    await _shot(h, f"viewer_{theme}_playing", w, hh)
+    b, s2 = st["barRect"], st["stRect"]
+    if b:
+        off = abs((b["x"] + b["width"] / 2) - (s2["x"] + s2["width"] / 2))
+        if off > 4 or b["bottom"] > s2["bottom"] + 1 or b["x"] < s2["x"] - 1 or b["right"] > s2["right"] + 1:
+            probs.append(f"bar misaligned: bar {b['x']:.0f}..{b['right']:.0f} bottom {b['bottom']:.0f} vs stage {s2['x']:.0f}..{s2['right']:.0f} bottom {s2['bottom']:.0f}")
+        notes.append(f"bar x {b['x']:.0f}-{b['right']:.0f} (centre off {off:.1f}px) in stage {s2['x']:.0f}-{s2['right']:.0f}")
+    await page.mouse.move(w / 2, hh * 0.35)
+    await asyncio.sleep(3.2)
+    hid = await page.evaluate(VSTATE)
+    await _shot(h, f"viewer_{theme}_idle", w, hh)
+    if not hid["idle"] or float(hid["barOpacity"] or 1) > 0.05:
+        probs.append(f"bar did not auto-hide (idle={hid['idle']}, opacity={hid['barOpacity']})")
+    await page.mouse.move(w / 2 + 40, hh * 0.35 + 25)
+    await asyncio.sleep(0.6)
+    shown = await page.evaluate(VSTATE)
+    if shown["idle"] or float(shown["barOpacity"] or 0) < 0.9:
+        probs.append(f"bar did not reappear on mouse move (idle={shown['idle']}, opacity={shown['barOpacity']})")
+    notes.append(f"autohide idle={hid['idle']} op={hid['barOpacity']} -> back op={shown['barOpacity']}")
+    if not (shown["amb"] or "").startswith("data:image"):
+        probs.append(f"ambient glow image not set (src starts '{shown['amb']}')")
+    await _move_to(h, "#ah-v-stage .ahp-play")
+    await page.evaluate("() => document.querySelector('#ah-v-stage .ahp-play').click()")
+    await asyncio.sleep(0.5)
+    p1 = await page.evaluate(VSTATE)
+    if not p1["paused"]:
+        probs.append("play button did not pause")
+    t0 = p1["t"]
+    await page.keyboard.press(".")
+    await asyncio.sleep(0.4)
+    p2 = await page.evaluate(VSTATE)
+    await page.keyboard.press(",")
+    await asyncio.sleep(0.4)
+    p3 = await page.evaluate(VSTATE)
+    d1, d2 = p2["t"] - t0, p2["t"] - p3["t"]
+    await page.evaluate("() => document.querySelector('#ah-v-stage .ahp-infobtn').click()")
+    await asyncio.sleep(0.4)
+    info_rows = await page.evaluate("() => [...document.querySelectorAll('#ah-v-stage .ahp-info .ahp-ir')].map(r => r.innerText.replace(/\\s+/g, ' '))")
+    await _shot(h, f"viewer_{theme}_info", w, hh)
+    fps_txt = next((r for r in info_rows if r.startswith("Frame rate")), "")
+    try:
+        fps = float(fps_txt.split()[-2])
+    except Exception:  # noqa: BLE001
+        fps = 24.0
+    if not (0.5 / fps < d1 < 1.6 / fps) or not (0.5 / fps < d2 < 1.6 / fps):
+        probs.append(f"frame step wrong: '.' moved {d1:.4f} s, ',' moved back {d2:.4f} s, expected about {1 / fps:.4f} s")
+    notes.append(f"frame step +{d1:.4f}s / -{d2:.4f}s (1/fps={1 / fps:.4f})")
+    joined = " ".join(info_rows)
+    if not ("×" in joined and "Frame rate" in joined and "Length" in joined and "Audio" in joined):
+        probs.append(f"info popover rows incomplete: {info_rows}")
+    elif "Yes" not in joined:
+        probs.append(f"info says audio is not 'Yes' for an -audio clip: {info_rows}")
+    notes.append(f"info {info_rows}")
+    await page.evaluate("() => document.querySelector('#ah-v-stage .ahp-infobtn').click()")
+    await page.evaluate("() => document.querySelector('#ah-v-stage .ahp-time').click()")
+    await asyncio.sleep(0.3)
+    tf = await page.evaluate(VSTATE)
+    await _shot(h, f"viewer_{theme}_frames", w, hh)
+    if "frame" not in (tf["timeTxt"] or ""):
+        probs.append(f"frame mode text: {tf['timeTxt']!r}")
+    await page.evaluate("() => document.querySelector('#ah-v-stage .ahp-time').click()")
+    r = await _move_to(h, "#ah-v-stage .ahp-tl")
+    await page.mouse.move(r["left"] + r["w"] * 0.6, r["y"])
+    await asyncio.sleep(1.6)
+    bub = await page.evaluate("""() => { const b = document.querySelector('#ah-v-stage .ahp-bubble'); const c = b.querySelector('canvas');
+        let nonblank = false; try { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 0; i < d.length; i += 40) { if (d[i] + d[i+1] + d[i+2] > 30) { nonblank = true; break; } } } catch (e) {}
+        return { shown: !b.hidden && getComputedStyle(b).display !== 'none', text: b.querySelector('span').textContent, nonblank }; }""")
+    await _shot(h, f"viewer_{theme}_bubble", w, hh)
+    if not bub["shown"] or not bub["nonblank"]:
+        probs.append(f"hover bubble: {bub}")
+    notes.append(f"bubble {bub}")
+    await page.mouse.move(r["left"] + r["w"] * 0.2, r["y"])
+    await page.mouse.down()
+    await page.mouse.move(r["left"] + r["w"] * 0.8, r["y"], steps=6)
+    await page.mouse.up()
+    await asyncio.sleep(0.4)
+    sc = await page.evaluate(VSTATE)
+    if abs(sc["t"] / sc["dur"] - 0.8) > 0.08:
+        probs.append(f"drag scrub landed at {sc['t'] / sc['dur']:.2f} of the clip, expected ~0.80")
+    await page.evaluate("() => document.querySelector('#ah-v-stage .ahp-speed').click()")
+    await asyncio.sleep(0.3)
+    await _shot(h, f"viewer_{theme}_speedmenu", w, hh)
+    await page.evaluate("() => document.querySelector('#ah-v-stage .ahp-sp[data-s=\"0.5\"]').click()")
+    await asyncio.sleep(0.3)
+    sp = await page.evaluate(VSTATE)
+    if sp["rate"] != 0.5 or "0.5" not in (sp["speedTxt"] or ""):
+        probs.append(f"speed menu: rate {sp['rate']}, label {sp['speedTxt']!r}")
+    await page.evaluate("() => document.querySelector('#ah-v-stage .ahp-speed').click()")
+    await page.evaluate("() => document.querySelector('#ah-v-stage .ahp-sp[data-s=\"1\"]').click()")
+    l0 = (await page.evaluate(VSTATE))["loop"]
+    await page.evaluate("() => document.querySelector('#ah-v-stage .ahp-loop').click()")
+    l1 = (await page.evaluate(VSTATE))["loop"]
+    await page.evaluate("() => document.querySelector('#ah-v-stage .ahp-loop').click()")
+    l2 = (await page.evaluate(VSTATE))["loop"]
+    if not (l0 is True and l1 is False and l2 is True):
+        probs.append(f"loop toggle sequence {l0},{l1},{l2} (expected true,false,true)")
+    await page.evaluate("() => { const v = document.getElementById('ah-v-video'); v.currentTime = v.duration * 0.25; }")
+    await asyncio.sleep(0.3)
+    await page.keyboard.press("Shift+[")
+    await page.evaluate("() => { const v = document.getElementById('ah-v-video'); v.currentTime = v.duration * 0.6; }")
+    await asyncio.sleep(0.3)
+    await page.keyboard.press("Shift+]")
+    await asyncio.sleep(0.3)
+    ab = await page.evaluate(VSTATE)
+    await _shot(h, f"viewer_{theme}_ab", w, hh)
+    if not (ab["markA"] and ab["markB"]) or "✕" not in (ab["abTxt"] or ""):
+        probs.append(f"A-B markers: A={ab['markA']} B={ab['markB']} label {ab['abTxt']!r}")
+    await page.evaluate("() => { const v = document.getElementById('ah-v-video'); v.currentTime = v.duration * 0.58; v.play(); }")
+    await asyncio.sleep(1.6)
+    lp = await page.evaluate(VSTATE)
+    if lp["t"] / lp["dur"] > 0.64:
+        probs.append(f"A-B loop did not hold: at {lp['t'] / lp['dur']:.2f} of the clip, B is 0.60")
+    await page.evaluate("() => document.querySelector('#ah-v-stage .ahp-abbtn').click()")
+    cl = await page.evaluate(VSTATE)
+    if cl["markA"] or cl["markB"]:
+        probs.append("A-B markers not cleared")
+    notes.append(f"A-B ok={ab['markA'] and ab['markB']}")
+    await page.keyboard.press("?")
+    await asyncio.sleep(0.4)
+    sheet = await page.evaluate("() => { const s = document.querySelector('#ah-v-stage .ahp-sheet'); return { shown: !s.hidden && getComputedStyle(s).display !== 'none', rows: s.querySelectorAll('.ahp-sheet-r').length }; }")
+    await _shot(h, f"viewer_{theme}_sheet", w, hh)
+    if not sheet["shown"] or sheet["rows"] < 8:
+        probs.append(f"cheat-sheet: {sheet}")
+    await page.keyboard.press("?")
+    await page.evaluate("""() => { window.__dl = null; const o = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () {
+        if (this.download) { const a = this; fetch(a.href).then(r => r.blob()).then(async b => { const h = new Uint8Array(await b.arrayBuffer()).slice(0, 4); window.__dl = { name: a.download, size: b.size, type: b.type, png: h[1] === 0x50 && h[2] === 0x4e && h[3] === 0x47 }; }); return; }
+        return o.apply(this, arguments); }; window.__dlOrig = o; }""")
+    await page.evaluate("() => document.querySelector('#ah-v-stage .ahp-snap').click()")
+    await asyncio.sleep(1.2)
+    dl = await page.evaluate("() => { HTMLAnchorElement.prototype.click = window.__dlOrig; return window.__dl; }")
+    if not dl or not dl.get("png") or not str(dl.get("name", "")).endswith(".png") or dl.get("size", 0) < 5000:
+        probs.append(f"save-frame: {dl}")
+    notes.append(f"save frame {dl}")
+    fs = await page.evaluate("""async () => { const had = window.pywebview; window.__fsCalls = 0;
+        window.pywebview = { api: { toggle_fullscreen: async () => { window.__fsCalls++; return true; } } };
+        const before = document.querySelector('#ah-v-stage .ahp-fs').innerHTML;
+        document.querySelector('#ah-v-stage .ahp-fs').click(); await new Promise(r => setTimeout(r, 1200));
+        const mid = document.querySelector('#ah-v-stage .ahp-fs').innerHTML;
+        document.querySelector('#ah-v-stage .ahp-fs').click(); await new Promise(r => setTimeout(r, 1200));
+        const end = document.querySelector('#ah-v-stage .ahp-fs').innerHTML;
+        window.pywebview = had; return { calls: window.__fsCalls, changed: before !== mid, back: before === end }; }""")
+    if fs["calls"] != 2 or not fs["changed"] or not fs["back"]:
+        probs.append(f"fullscreen button: {fs}")
+    barb = (await page.evaluate(VSTATE))["barRect"]
+    await page.mouse.move(w / 2, hh * 0.4)
+    for _ in range(4):
+        await page.mouse.wheel(0, -300)
+        await asyncio.sleep(0.15)
+    await asyncio.sleep(0.5)
+    z = await page.evaluate(VSTATE)
+    await _shot(h, f"viewer_{theme}_zoom", w, hh)
+    zb = z["barRect"]
+    sc_ok = z["vTransform"] not in ("none", "matrix(1, 0, 0, 1, 0, 0)")
+    if not sc_ok or abs(zb["width"] - barb["width"]) > 2 or abs(zb["height"] - barb["height"]) > 2:
+        probs.append(f"zoom: transform {z['vTransform']}, bar {barb['width']:.0f}x{barb['height']:.0f} -> {zb['width']:.0f}x{zb['height']:.0f}")
+    notes.append(f"zoom transform {z['vTransform'][:40]}, bar w {barb['width']:.0f}->{zb['width']:.0f}")
+    await page.mouse.dblclick(w / 2, hh * 0.4)
+    await asyncio.sleep(0.4)
+    return not probs, f"{theme} {w}x{hh}: " + ("; ".join(probs) if probs else "all OK") + " [" + "; ".join(notes)[:420] + "]"
+
+
+async def check_viewer_player(harness: dict) -> dict:
+    page = _pg(harness)
+    ok, out = True, []
+    for light in (False, True):
+        await _set_theme(harness, "day" if light else "night")
+        for w, hh in SIZES:
+            await _size(harness, w, hh)
+            good, ev = await _viewer_suite(harness, w, hh, light)
+            ok = ok and good
+            out.append(ev)
+            await page.keyboard.press("Escape")
+            await asyncio.sleep(0.5)
+    await _set_theme(harness, harness["_b1220c"].get("theme") or "night")
+    return {"ok": ok, "evidence": " || ".join(out)[:3500]}
+
+
+async def check_viewer_keys_and_sound(harness: dict) -> dict:
+    """Arrows change the item, Esc closes, mute one clip then open another -> sound on again, Home/End/J/speed keys."""
+    page = _pg(harness)
+    probs, notes = [], []
+    for w, hh in SIZES:
+        await _size(harness, w, hh)
+        st = await _open_viewer(harness, 0)
+        await asyncio.sleep(0.6)
+        if st.get("muted"):
+            probs.append(f"{w}: first open muted")
+        await page.keyboard.press("Shift+M")
+        await asyncio.sleep(0.3)
+        mu = await page.evaluate(VSTATE)
+        if not mu["muted"]:
+            probs.append(f"{w}: Shift+M did not mute")
+        await page.keyboard.press("ArrowRight")
+        await asyncio.sleep(1.5)
+        nx = await page.evaluate(VSTATE)
+        if nx["src"] != CLIPS[1] or nx["muted"]:
+            probs.append(f"{w}: after ArrowRight src={nx['src']} muted={nx['muted']} (expected {CLIPS[1]} with sound on)")
+        await page.keyboard.press("ArrowLeft")
+        await asyncio.sleep(1.5)
+        pv = await page.evaluate(VSTATE)
+        if pv["src"] != CLIPS[0]:
+            probs.append(f"{w}: ArrowLeft src={pv['src']}")
+        await page.keyboard.press("Home")
+        await asyncio.sleep(0.3)
+        h0 = (await page.evaluate(VSTATE))["t"]
+        await page.keyboard.press("End")
+        await asyncio.sleep(0.4)
+        h1 = await page.evaluate(VSTATE)
+        await page.keyboard.press("j")
+        await asyncio.sleep(0.3)
+        j = (await page.evaluate(VSTATE))["t"]
+        await page.keyboard.press("]")
+        await asyncio.sleep(0.3)
+        sp = (await page.evaluate(VSTATE))["rate"]
+        for _ in range(3):
+            await page.keyboard.press("[")
+        await asyncio.sleep(0.3)
+        sp2 = (await page.evaluate(VSTATE))["rate"]
+        await page.keyboard.press("]")
+        await page.keyboard.press("]")
+        await asyncio.sleep(0.2)
+        sp3 = (await page.evaluate(VSTATE))["rate"]
+        if sp != 1.5 or sp2 != 0.25 or sp3 != 1:
+            probs.append(f"{w}: speed keys ] -> {sp}, [[[ -> {sp2}, ]] -> {sp3} (expected 1.5, 0.25, 1)")
+        if h0 > 0.3:
+            probs.append(f"{w}: Home went to {h0:.2f} s")
+        notes.append(f"{w}: Home t={h0:.2f}, End t={h1['t']:.2f}/{h1['dur']:.2f}, J ->{j:.2f}, speeds {sp}/{sp2}/{sp3}")
+        await page.keyboard.press("Space")
+        await asyncio.sleep(0.4)
+        a = (await page.evaluate(VSTATE))["paused"]
+        await page.keyboard.press("k")
+        await asyncio.sleep(0.4)
+        b = (await page.evaluate(VSTATE))["paused"]
+        if not (a is True and b is False):
+            probs.append(f"{w}: Space/K play-pause sequence paused={a},{b} (expected True,False)")
+        await page.keyboard.press("Escape")
+        await asyncio.sleep(0.5)
+        if not await page.evaluate("() => document.getElementById('ah-viewer').hidden"):
+            probs.append(f"{w}: Esc did not close the viewer")
+        await _open_viewer(harness, 0)
+        await page.keyboard.press("Shift+M")
+        await asyncio.sleep(0.2)
+        await page.keyboard.press("Escape")
+        await asyncio.sleep(0.5)
+        again = await _open_viewer(harness, 1)
+        await asyncio.sleep(0.5)
+        again = await page.evaluate(VSTATE)
+        if again["muted"]:
+            probs.append(f"{w}: muted a clip, opened another -> still muted")
+        await page.keyboard.press("Escape")
+        await asyncio.sleep(0.4)
+        notes.append(f"{w}: reopen after mute -> muted={again['muted']}")
+    return {"ok": not probs, "evidence": ("; ".join(probs) if probs else "all OK") + " [" + " | ".join(notes) + "]"}
+
+
+async def check_quick_review_player(harness: dict) -> dict:
+    page = _pg(harness)
+    probs, notes = [], []
+    qs = """() => { const v = document.getElementById('ah-qr-video'); const r = v && v.parentNode.querySelector('.ahp');
+        const bar = r && r.querySelector('.ahp-bar'); const p = window.AHPlayer.get(v);
+        const mk = (key, code) => { const e = new KeyboardEvent('keydown', { key, code: code || '', cancelable: true }); return p.handleKey(e); };
+        return { open: !document.getElementById('ah-quick-review').hidden, paused: v.paused, muted: v.muted, vol: v.volume, native: v.controls, t: v.currentTime, dur: v.duration,
+          bar: bar ? bar.getBoundingClientRect().toJSON() : null, vis: !!r && !r.hidden }; }"""
+    probe = """() => { const v = document.getElementById('ah-qr-video'); const p = window.AHPlayer.get(v);
+        const mk = (key) => p.handleKey(new KeyboardEvent('keydown', { key, cancelable: true })); return { kHandled: mk('k'), jHandled: mk('j') }; }"""
+    for w, hh in SIZES:
+        await _size(harness, w, hh)
+        await page.evaluate("([clips, date]) => window.dispatchEvent(new CustomEvent('ah-open-review', { detail: { label: 'Harness clips', items: clips.map(n => ({name: n, date})) } }))", [CLIPS, DATE])
+        await asyncio.sleep(2.5)
+        await page.evaluate("() => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); }")
+        await page.mouse.move(w / 2, hh / 2)
+        await asyncio.sleep(0.5)
+        st = await page.evaluate(qs)
+        st.update(await page.evaluate(probe))   # one-off key probe (J seeks back 2 s; K must not be taken)
+        await page.evaluate("() => { const v = document.getElementById('ah-qr-video'); v.currentTime = 0.5; v.play(); }")
+        await asyncio.sleep(0.4)
+        await _shot(harness, "quickreview_player", w, hh)
+        if not st["open"] or not st["vis"]:
+            probs.append(f"{w}: Quick Review/player not shown ({st})")
+            await page.keyboard.press("Escape")
+            continue
+        if st["muted"] or st["paused"] or st["native"]:
+            probs.append(f"{w}: QR open muted={st['muted']} paused={st['paused']} native={st['native']}")
+        if st["kHandled"]:
+            probs.append(f"{w}: K is handled by the player (must stay Keep in Quick Review)")
+        if not st["jHandled"]:
+            probs.append(f"{w}: J not handled by the player")
+        await page.keyboard.press("Space")
+        await asyncio.sleep(0.4)
+        p1 = (await page.evaluate(qs))["paused"]
+        await page.keyboard.press(".")
+        await asyncio.sleep(0.4)
+        t1 = (await page.evaluate(qs))["t"]
+        await page.keyboard.press(",")
+        await asyncio.sleep(0.4)
+        t0 = (await page.evaluate(qs))["t"]
+        if p1 is not True or not (0.01 < t1 - t0 < 0.1):
+            probs.append(f"{w}: Space paused={p1}, frame step delta {t1 - t0:.4f}")
+        await page.keyboard.press("?")
+        await asyncio.sleep(0.3)
+        await _shot(harness, "quickreview_sheet", w, hh)
+        await page.keyboard.press("?")
+        notes.append(f"{w}: sound on, Space pause ok, step {t1 - t0:.4f}s, K not taken, bar x {st['bar']['x']:.0f}-{st['bar']['right']:.0f}")
+        await page.keyboard.press("Escape")
+        await asyncio.sleep(0.6)
+        if not await page.evaluate("() => document.getElementById('ah-quick-review').hidden"):
+            probs.append(f"{w}: Esc did not close Quick Review")
+    return {"ok": not probs, "evidence": ("; ".join(probs) if probs else "all OK") + " [" + " | ".join(notes) + "]"}
+
+
+# ----------------------------------------------------------------------------- E: GPU panel field
+
+async def check_gpu_panel_video_limit(harness: dict) -> dict:
+    page = _pg(harness)
+    base = app_base(harness)
+    probs, notes = [], []
+    await page.evaluate("() => window.AH.openPage('library')")
+    await asyncio.sleep(1.2)
+    clicked = await page.evaluate("() => { const b = [...document.querySelectorAll('.ah-lib-card')].find(x => /GPUs/.test(x.textContent)); if (!b) return false; b.click(); return true; }")
+    blog(LABEL, f"Library 'GPUs & providers' card clicked: {clicked}")
+    await asyncio.sleep(2.0)
+    for w, hh in SIZES:
+        await _size(harness, w, hh)
+        await page.evaluate("() => { const e = document.getElementById('gpu-failure-threshold-video'); if (e) e.scrollIntoView({block: 'center'}); }")
+        await asyncio.sleep(0.8)
+        vals = await page.evaluate("""() => ({ video: (document.getElementById('gpu-failure-threshold-video') || {}).value, image: (document.getElementById('gpu-failure-threshold') || {}).value,
+            labels: [...document.querySelectorAll('#launch-settings-card .field-label')].map(l => l.textContent.trim()).filter(t => /boot|limit|minutes/i.test(t)),
+            vis: !!(document.getElementById('gpu-failure-threshold-video') && document.getElementById('gpu-failure-threshold-video').offsetParent) })""")
+        await _shot(harness, "gpu_video_limit", w, hh)
+        if not vals["vis"]:
+            probs.append(f"{w}: video limit field not visible ({vals})")
+            continue
+        srv = await asyncio.to_thread(_req, base, "/api/gpu/preferences")
+        sv, si = srv.get("boot_failure_threshold_video_s"), srv.get("boot_failure_threshold_s")
+        notes.append(f"{w}: panel video={vals['video']} min / image={vals['image']} min; server video={sv} s image={si} s; labels {vals['labels']}")
+        if float(vals["video"]) * 60 != float(sv) or float(vals["image"]) * 60 != float(si):
+            probs.append(f"{w}: panel shows video {vals['video']} / image {vals['image']} min but server has {sv} s / {si} s")
+    srv = await asyncio.to_thread(_req, base, "/api/gpu/preferences")
+    if float(srv.get("boot_failure_threshold_video_s")) != 300.0 or float(srv.get("boot_failure_threshold_s")) != 180.0:
+        probs.append(f"expected defaults video 300 s / image 180 s, server has {srv.get('boot_failure_threshold_video_s')} / {srv.get('boot_failure_threshold_s')}")
+    await page.evaluate("() => { const e = document.getElementById('gpu-failure-threshold-video'); e.value = '6'; e.dispatchEvent(new Event('input', {bubbles: true})); document.getElementById('btn-gpu-threshold-video-save').click(); }")
+    await asyncio.sleep(1.5)
+    srv2 = await asyncio.to_thread(_req, base, "/api/gpu/preferences")
+    if float(srv2.get("boot_failure_threshold_video_s")) != 360.0 or float(srv2.get("boot_failure_threshold_s")) != float(srv.get("boot_failure_threshold_s")):
+        probs.append(f"save 6 min: server video {srv2.get('boot_failure_threshold_video_s')} image {srv2.get('boot_failure_threshold_s')}")
+    await _shot(harness, "gpu_video_limit_saved", 1920, 1080)
+    await page.evaluate("() => { const e = document.getElementById('gpu-failure-threshold-video'); e.value = '5'; document.getElementById('btn-gpu-threshold-video-save').click(); }")
+    await asyncio.sleep(1.5)
+    srv3 = await asyncio.to_thread(_req, base, "/api/gpu/preferences")
+    if float(srv3.get("boot_failure_threshold_video_s")) != 300.0:
+        probs.append(f"restore to 5 min failed: {srv3.get('boot_failure_threshold_video_s')}")
+    notes.append(f"saved 6 min -> {srv2.get('boot_failure_threshold_video_s')} s, restored -> {srv3.get('boot_failure_threshold_video_s')} s")
+    await page.evaluate("() => window.AH.openPage('create')")
+    return {"ok": not probs, "evidence": ("; ".join(probs) if probs else "all OK") + " [" + " | ".join(notes) + "]"}
+
+
+checks = [
+    {"name": "B Outputs panel video tiles", "fn": check_outputs_tiles},
+    {"name": "B Gallery video tiles", "fn": check_gallery_tiles},
+    {"name": "C viewer custom player dark and light", "fn": check_viewer_player},
+    {"name": "C viewer keys, items, sound on every open", "fn": check_viewer_keys_and_sound},
+    {"name": "C Quick Review player", "fn": check_quick_review_player},
+    {"name": "E GPU panel video boot limit", "fn": check_gpu_panel_video_limit},
+]
