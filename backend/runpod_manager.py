@@ -428,6 +428,11 @@ _VIDEO_BYTES_PER_TOKEN = 15_000.0
 _VIDEO_EXTRA_FLOOR_GB = 4.0
 
 
+# Seconds of zero download growth after which the app stops the pod (user-owned value, unchanged;
+# one constant so the warning text and the auto-terminate always agree).
+_BOOT_STALL_TERMINATE_S = 300
+
+
 def _normalise_model_types(model_set: Any) -> int:
     """Make every model dict carry "type" (IN PLACE). The AI's plan writes the
     kind as "model_type" (checkpoints / text_encoders / vae / loras); the
@@ -5994,7 +5999,7 @@ class RunPodManager:
         hb = progress.get("heartbeat")
         heartbeat_stale = isinstance(hb, (int, float)) and (now - hb > 180)
         stalled = bool(active) and active_running_for > 90 and (stalled_since > 60 or heartbeat_stale)
-        terminating = bool(active) and active_running_for > 90 and stalled_since > 300
+        terminating = bool(active) and active_running_for > 90 and stalled_since > _BOOT_STALL_TERMINATE_S
 
         event = {
             "stage": progress.get("stage") or "",
@@ -6007,6 +6012,12 @@ class RunPodManager:
             "eta_seconds": eta,
             "stalled": stalled,
             "stall_minutes": round(stalled_since / 60, 1),
+            # Wording helpers for the stall warning (text only; no timing is decided from these).
+            "stall_terminate_min": round(_BOOT_STALL_TERMINATE_S / 60),
+            "stall_file_percent": next(
+                (int(round(100 * min(f.get("downloaded_mb") or 0, f["total_mb"]) / f["total_mb"]))
+                 for f in known if f.get("name") == progress.get("current_file")), pct),
+            "stall_other_steps": bool(progress.get("stage")) and str(progress.get("stage")) != "Downloading models",
             "terminating": terminating,
             "failed_files": [f.get("name") for f in files if f.get("status") == "failed"],
             # STALLED FILES (2026-09-01): names of downloads the pod-side watcher
@@ -6060,8 +6071,8 @@ class RunPodManager:
         if stalled and not self._boot_stall_warned:
             self._boot_stall_warned = True
             logger.warning(
-                "[PodManager] Download looks STALLED: %s has not grown for %.1f min (warn at 1 min, auto-terminate at 5 min).",
-                event["current_file"] or "the download", event["stall_minutes"],
+                "[PodManager] Download looks STALLED: %s has not grown for %.1f min (warn at 1 min, auto-terminate at 5 min) while stage: %s.",
+                event["current_file"] or "the download", event["stall_minutes"], event["stage"] or "(none reported)",
             )
         return event
 

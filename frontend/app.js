@@ -3220,7 +3220,7 @@ function handleBootProgress(data) {
         } else if (data.stalled || data.terminating) {
             if (bannerText) bannerText.textContent = data.terminating
                 ? "The download made no progress for 5 minutes — the pod was auto-terminated to stop billing."
-                : `No download progress for ${Math.round(data.stall_minutes || 0)} minute(s) — it may be stuck. You can terminate the pod to stop billing.`;
+                : `${(data.current_file || "The download")} has not grown for ${Math.max(1, Math.round(data.stall_minutes || 0))} min (${data.stall_file_percent != null ? data.stall_file_percent : (data.overall_percent || 0)}%)${data.stall_other_steps ? " while the pod installs other parts. This often recovers on its own; the app stops the pod automatically if nothing changes for " : ". The app stops the pod automatically if nothing changes for "}${data.stall_terminate_min || 5} minutes${data.stall_other_steps ? "." : "; you can also terminate it now."}`;
             banner.hidden = false;
         } else {
             banner.hidden = true;

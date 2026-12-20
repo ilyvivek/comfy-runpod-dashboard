@@ -1226,7 +1226,7 @@
                 kind: d.terminating ? "ended" : "stalled",
                 text: d.terminating
                     ? "The download made no progress for 5 minutes — the pod was auto-terminated to stop billing."
-                    : `No download progress for ${Math.round(d.stall_minutes || 0)} minute(s) — it may be stuck. You can terminate the pod to stop billing.`,
+                    : `${(d.current_file || "The download")} has not grown for ${Math.max(1, Math.round(d.stall_minutes || 0))} min (${d.stall_file_percent != null ? d.stall_file_percent : (d.overall_percent || 0)}%)${d.stall_other_steps ? " while the pod installs other parts. This often recovers on its own; the app stops the pod automatically if nothing changes for " : ". The app stops the pod automatically if nothing changes for "}${d.stall_terminate_min || 5} minutes${d.stall_other_steps ? "." : "; you can also terminate it now."}`,
             };
         } else {
             G.stall = null;
