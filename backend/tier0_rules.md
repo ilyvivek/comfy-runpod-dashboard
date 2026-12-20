@@ -299,17 +299,8 @@ the reply does not restate the prompt text. The plan's steps carry actions only.
   mis-typed (a LoRA becomes a checkpoint) and the workflow build fails or loses the LoRA. Copy
   the filename and the loader/type EXACTLY from the fetched model record.
 
-PLAN SHAPE (HARD RULE — the ORDER is mandatory) — FOR AN IMAGE: set_prompt → set_negative_prompt →
+PLAN SHAPE (HARD RULE — the ORDER is mandatory): set_prompt → set_negative_prompt →
 use_default_models (plus add_model ONLY for what differs) → build_workflow → launch_pod → enqueue_generation.
-FOR A VIDEO (user decision 2026-12-20) the shape is DIFFERENT and has NO use_default_models anywhere:
-set_prompt (a MOTION description: camera move + action over time — never "still", "photo" or
-"photograph") → set_negative_prompt → add_model for EACH video file (the MiniMax H3 fp8 pruned
-checkpoint, the H3 text encoder, the H3 video VAE, the H3 audio VAE, plus any video LoRA) →
-build_workflow with frames (17k+5 grid, 73 for ~3 s), fps 24, 2048x1152, steps 8, cfg 1.0,
-res_multistep/simple (a draft: 1344x768, steps 4 + the 4-step turbo LoRA) → launch_pod →
-enqueue_generation with the SAME explicit models list and frames + fps in its params, and NOT
-"use_default_models": true. The image default stack (Krea2 base, its encoder, its VAE, its LoRAs)
-must never be queued for a video: it breaks the video build and doubles the GPU memory the app asks for.
 - build_workflow takes NO models list (HARD RULE 2026-11-27): there is no "models"
   key in its params. Queue every model with its own add_model step FIRST; build_workflow
   then builds from exactly that queued set. A models array written inside build_workflow
@@ -401,8 +392,7 @@ AGENT PLAN EXECUTION (how the app runs your plan):
   params carry only a prompt. ORDERING PREREQUISITE (HARD RULE): you may not emit the plan until
   EVERY enqueue_generation step already contains its full settings — prompt, negative_prompt, lora_strengths,
   steps, cfg, sampler, scheduler (plus seed and width/height when set) — written one step at a time.
-- THE DEFAULT MODEL STACK IS THE NORMAL SET (HARD RULE, user decision 2026-11-30) — IMAGES ONLY; a
-  video never uses it (see the video plan shape above): for a normal
+- THE DEFAULT MODEL STACK IS THE NORMAL SET (HARD RULE, user decision 2026-11-30): for a normal
   image you do NOT write the model list. Emit ONE use_default_models step; the app replaces it with
   the complete standing set (base + text encoder + VAE + the standing LoRAs with strengths) and puts
   the RESOLVED list on every job. Add ONLY what differs with add_model (a character/body-type LoRA,
