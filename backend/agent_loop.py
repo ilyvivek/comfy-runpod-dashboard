@@ -1410,6 +1410,8 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                     )
                     if isinstance(_raw_models, (list, tuple)):
                         _s = [dict(m) for m in _raw_models if isinstance(m, dict)]
+                        from backend.runpod_manager import _normalise_model_types
+                        _normalise_model_types(_s)
                     else:
                         _s = []
                     if not _s and _uses_default_job:
@@ -2041,6 +2043,8 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             )
         if isinstance(_raw_models, (list, tuple)):
             models = [dict(m) for m in _raw_models if isinstance(m, dict)]
+            from backend.runpod_manager import _normalise_model_types
+            _normalise_model_types(models)
         else:
             models = []
         params = dict(action.get("params") or {})

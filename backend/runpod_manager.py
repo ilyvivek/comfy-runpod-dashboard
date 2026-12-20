@@ -428,10 +428,32 @@ _VIDEO_BYTES_PER_TOKEN = 15_000.0
 _VIDEO_EXTRA_FLOOR_GB = 4.0
 
 
+def _normalise_model_types(model_set: Any) -> int:
+    """Make every model dict carry "type" (IN PLACE). The AI's plan writes the
+    kind as "model_type" (checkpoints / text_encoders / vae / loras); the
+    sizing code reads "type" only, which sized a 2K H3 video job at 0 GB.
+    Returns how many entries were fixed; logs once per call when any were."""
+    fixed: list[str] = []
+    try:
+        for m in model_set or []:
+            if isinstance(m, dict) and not m.get("type") and m.get("model_type"):
+                m["type"] = m["model_type"]
+                fixed.append(str(m["model_type"]))
+    except TypeError:
+        return 0
+    if fixed:
+        logger.info(
+            "[PodManager] Model entry used 'model_type' (%s) — treated as type for sizing (%d entr%s).",
+            ", ".join(sorted(set(fixed))), len(fixed), "y" if len(fixed) == 1 else "ies",
+        )
+    return len(fixed)
+
+
 def _vram_floor_for_set(
     model_set: list[dict[str, Any]],
     resolution: tuple[int, int] | None = None,
     frames: int | None = None,
+    _legacy_sum: bool = False,
 ) -> tuple[float, float, float]:
     """Compute the VRAM floor (GB) for ONE model set, mirroring the deploy
     ladder's CONCURRENT-LOAD floor (2026-08-27): only the models that load
@@ -474,6 +496,7 @@ def _vram_floor_for_set(
 
     if not model_set:
         return 0.0, 0.0, 0.0
+    _normalise_model_types(model_set)
     # MIXED QUEUE (2026-12-20, seen live 02:17): a plan that makes an opening still AND a video queues
     # BOTH model stacks, and a job with no explicit models copies the whole queue. Sizing the still for
     # the H3 files too (or the video for the image stack) produced a 55 GB floor that dropped every 48 GB
@@ -492,7 +515,8 @@ def _vram_floor_for_set(
             _drop = _img if int(frames or 0) > 0 else _vid
             _keep_ids = {id(m) for m in _drop}
             model_set = [m for m in model_set if id(m) not in _keep_ids]
-            logger.info(
+            logger.log(
+                logging.DEBUG if _legacy_sum else logging.INFO,
                 "[PodManager] VRAM floor for a %s job: ignoring %d %s-stack model(s) queued for other jobs in the same plan.",
                 "video" if int(frames or 0) > 0 else "image", len(_drop), "image" if int(frames or 0) > 0 else "video",
             )
@@ -2913,8 +2937,8 @@ class RunPodManager:
                 if floors:
                     min_vram, concurrent, _bump = max(floors, key=lambda f: f[0])
                     logger.info(
-                        "[PodManager] Per-job VRAM floor: %d queued job(s) -> the LARGEST single job needs >= %.0f GB (the old global-queue sum would have been %.0f GB).",
-                        len(per_job_sets), min_vram, _vram_floor_for_set(models)[0] or 0.0,
+                        "[PodManager] Per-job VRAM floor: %d queued job(s) -> the LARGEST single job needs >= %.0f GB (the legacy whole-queue sum, not a real job, would have been %.0f GB).",
+                        len(per_job_sets), min_vram, _vram_floor_for_set(models, _legacy_sum=True)[0] or 0.0,
                     )
                 else:
                     min_vram, concurrent, _bump = _vram_floor_for_set(models)
@@ -5850,6 +5874,7 @@ class RunPodManager:
         _tasks: list[tuple[dict[str, Any], Any]] = []
         _concurrent = ("diffusion_models", "checkpoints", "text_encoders", "vae")
         for _set in model_sets:
+            _normalise_model_types(_set)
             for _m in _set or []:
                 if (str(_m.get("type") or "")).lower() not in _concurrent:
                     continue

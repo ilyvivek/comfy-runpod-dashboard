@@ -184,8 +184,54 @@ async def check_price_cap(harness: dict) -> dict:
     return {"ok": ok, "evidence": f"max_price_hr_video={p.get('max_price_hr_video')}, max_price_hr_image={p.get('max_price_hr_image')} (user values: 1.0 / 0.45), boot limits video {p.get('boot_failure_threshold_video_s')} s image {p.get('boot_failure_threshold_s')} s"}
 
 
+async def check_plan_shape_model_type(harness: dict) -> dict:
+    """The AI's real plan shape: model_type keys, no "type", no size_mb."""
+    from backend.runpod_manager import _vram_floor_for_set, _normalise_model_types
+    from backend.agent_loop import _plan_job_video_fields
+    probs = []
+    def plan_set() -> list[dict]:
+        return [
+            {"filename": "minimax_h3_fl2va_pruned_fp8_scaled.safetensors", "model_type": "checkpoints"},
+            {"filename": "qwen3vl_32b_minimax_h3_int8_convrot.safetensors", "model_type": "text_encoders"},
+            {"filename": "minimax_h3_video_vae_fp16.safetensors", "model_type": "vae"},
+            {"filename": "minimax_h3_audio_vae_fp32.safetensors", "model_type": "vae"},
+        ]
+    # real-size variant (what _resolve_floor_sizes patches in) ; and the no-size fallback variant
+    sized = plan_set()
+    for m, mb in zip(sized, (19998.9, 25884.0, 4966.5, 577.2)):
+        m["size_mb"] = mb
+    solo, _c, _b = _vram_floor_for_set(sized, (2048, 1152), 73)
+    if not (36.0 <= solo <= 40.5):
+        probs.append(f"model_type plan with sizes: floor {solo:.1f} GB, expected about 38")
+    if solo < 24.0 + 2.0:
+        probs.append(f"floor {solo:.1f} GB would still allow a 24 GB card")
+    unsized, _c, _b = _vram_floor_for_set(plan_set(), (2048, 1152), 73)
+    if unsized <= 24.0:
+        probs.append(f"model_type plan without sizes: floor {unsized:.1f} GB would allow a 24 GB card")
+    s = plan_set()
+    if _normalise_model_types(s) != 4 or any(m.get("type") != m["model_type"] for m in s):
+        probs.append("_normalise_model_types did not copy model_type into type")
+    # mixed still (default stack, type keys) + video (model_type keys): per-job fields and floors
+    still_models = [{"type": "diffusion_models", "filename": "krea2_test_image_model.safetensors", "size_mb": 14000.0},
+                    {"type": "text_encoders", "filename": "qwen3vl_4b_test.safetensors", "size_mb": 4800.0},
+                    {"type": "vae", "filename": "qwen_image_vae_test.safetensors", "size_mb": 300.0}]
+    vid_action = {"params": {"width": 2048, "height": 1152, "frames": 73, "fps": 24}}
+    vm = [dict(m, size_mb=mb) for m, mb in zip(plan_set(), (19998.9, 25884.0, 4966.5, 577.2))]
+    w, h, fr, _how = _plan_job_video_fields(vid_action, [], vm)
+    vfloor, _c, _b = _vram_floor_for_set(vm + still_models, (w, h), fr)
+    ifloor, _c, _b = _vram_floor_for_set(vm + still_models, (1024, 1024), 0)
+    if fr != 73 or not (36.0 <= vfloor <= 40.5):
+        probs.append(f"mixed plan video job: frames {fr}, floor {vfloor:.1f} GB (expected 73 / about 38)")
+    if ifloor >= vfloor:
+        probs.append(f"mixed plan still floor {ifloor:.1f} GB is not below the video floor {vfloor:.1f} GB")
+    if probs:
+        return {"ok": False, "evidence": "; ".join(probs)}
+    return {"ok": True, "evidence": f"model_type plan: sized {solo:.1f} GB, unsized {unsized:.1f} GB (both exclude 24 GB cards); mixed plan video {vfloor:.1f} GB at {fr} frames, still {ifloor:.1f} GB"}
+
+
 checks = [
     {"name": "A launch VRAM floor: 2K H3 ~38 GB, peak stage, mixed sets split", "fn": check_floor},
+    {"name": "A AI plan shape (model_type keys, no size_mb) is sized", "fn": check_plan_shape_model_type},
     {"name": "A planned-enqueue frames reading", "fn": check_plan_fields},
     {"name": "B race cancel reasons and stop log", "fn": check_race_cancel},
     {"name": "C H3 wording in backend and live dist copies", "fn": check_live_copies},
