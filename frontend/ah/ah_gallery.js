@@ -2353,9 +2353,9 @@
         if (!x || !x.name) return null;
         const date = x.date || "";
         const hit = state.items.find((it) => it.name === x.name && (!date || it.date === date)) || state.items.find((it) => it.name === x.name);
-        if (hit) return hit;
+        if (hit) return (!hit.post_title && x.post_title) ? { ...hit, post_title: x.post_title } : hit;
         const d = encodeURIComponent(date), n = encodeURIComponent(x.name);
-        return { name: x.name, date, url: x.url || `/outputs/${d}/${n}`, thumb: x.thumb || `/api/outputs/thumb?date=${d}&name=${n}`, size_kb: 0, mtime: x.mtime || 0 };
+        return { name: x.name, date, url: x.url || `/outputs/${d}/${n}`, thumb: x.thumb || `/api/outputs/thumb?date=${d}&name=${n}`, size_kb: 0, mtime: x.mtime || 0, post_title: x.post_title || "" };
     }
 
     // Keys did nothing while focus sat in the chat box: leave any text field outside the overlay (2026-12-20).

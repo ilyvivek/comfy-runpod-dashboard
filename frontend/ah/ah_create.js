@@ -4224,7 +4224,8 @@
             const u = buildOutputUrls(String(j.output_files[0]), j.date, j.finished_at || j.created_at);
             if (!u.name || seen.has(u.name) || S.pendingDelete[u.name]) continue;
             seen.add(u.name);
-            list.push({ name: u.name, date: u.date });
+            const pt = String((j.params && j.params.post_title) || "").trim();
+            list.push(pt ? { name: u.name, date: u.date, post_title: pt } : { name: u.name, date: u.date });
         }
         return list;
     }
