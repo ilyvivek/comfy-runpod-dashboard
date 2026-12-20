@@ -1451,7 +1451,10 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                 _boot_names = {str(m.get("filename") or "").strip().lower() for m in (_st.boot_models or [])}
                 _extra = [dict(m) for m in (_st.queued_models or [])
                           if isinstance(m, dict) and str(m.get("filename") or "").strip().lower() not in _boot_names]
-                if _extra and _st.pod_id and _st.status in ("running", "starting", "creating"):
+                if _extra and _st.pod_id and not _st.comfy_ready:
+                    logger.info("[AgentLoop] launch_pod (reuse): pod still booting — %d model(s) outside the boot set (%s) will be fetched once ComfyUI is ready (the generation queue's missing-model check downloads them before the job runs).",
+                                len(_extra), ", ".join(str(m.get("filename") or "") for m in _extra))
+                elif _extra and _st.pod_id and _st.status in ("running", "starting", "creating"):
                     _dl = await runpod_manager.download_models_live(_extra)
                     logger.info(
                         "[AgentLoop] launch_pod (reuse): %d queued model(s) not in the boot set sent to the pod's live-download path (started: %s).",
@@ -2026,7 +2029,17 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # "clip_name not in []" (the text encoder was queued but not on disk).
         # When a pod is running, queue the download through the port-8189
         # reporter so the model actually lands on the pod.
-        if runpod_manager.state.status in ("running", "starting", "creating") and runpod_manager.state.pod_id:
+        _booting = (runpod_manager.state.status in ("running", "starting", "creating")
+                    and bool(runpod_manager.state.pod_id) and not runpod_manager.state.comfy_ready)
+        if _booting:
+            # BOOTING POD (user decision 2026-12-20, seen live 14:23: the pod's download route answers 404
+            # until ComfyUI is ready, so every live download from the plan's add_model steps failed).
+            _fn_l = str(model["filename"] or "").strip().lower()
+            if _fn_l and _fn_l in {str(m.get("filename") or "").strip().lower() for m in (runpod_manager.state.boot_models or [])}:
+                logger.info("[AgentLoop] add_model: %s is already in the booting pod's boot downloads — nothing to fetch.", model["filename"])
+            else:
+                logger.info("[AgentLoop] add_model: pod still booting — %s will be fetched once ComfyUI is ready (the generation queue's missing-model check downloads it before the job runs).", model["filename"])
+        elif runpod_manager.state.status in ("running", "starting", "creating") and runpod_manager.state.pod_id:
             try:
                 dl = await runpod_manager.download_models_live([model])
                 if dl.get("ok") and dl.get("started"):
