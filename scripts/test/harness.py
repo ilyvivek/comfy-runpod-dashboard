@@ -111,6 +111,47 @@ def _mark_app_closed(reason: str) -> None:
         )
 
 
+def _what_was_wrong_before(lines: list[str]) -> str:
+    """Last minutes of the log before an app close: how long nothing meaningful happened, whether a pod was billing,
+    job failures and warnings. A user close is a problem report, so this says what the person was looking at."""
+    import re as _re
+    skip = ("uvicorn.access", "Pod scan:", "Fetched pod log", "PodGPU", "TimeLock", "Tray: status", "StallHistory", "asyncio")
+    stamp = _re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)")
+    events, last_ts, pod_line, bad = [], None, "", []
+    for ln in lines:
+        m = stamp.match(ln)
+        if not m:
+            continue
+        last_ts = m.group(1)
+        if "Pod scan:" in ln and "RUNNING" in ln:
+            pod_line = ln.strip()[-110:]
+        if any(k in ln for k in ("FAILED", " ERROR", "WARNING", "BOOT FAILURE", "stall")) and not any(k in ln for k in skip):
+            bad.append(ln.strip()[-170:])
+        if not any(k in ln for k in skip):
+            events.append((m.group(1), ln.strip()[-150:]))
+    if not events or last_ts is None:
+        return "no log lines available"
+    import datetime as _dt
+    f = "%Y-%m-%d %H:%M:%S"
+    try:
+        idle = (_dt.datetime.strptime(last_ts, f) - _dt.datetime.strptime(events[-6][0] if len(events) > 6 else events[0][0], f)).total_seconds()
+    except Exception:  # noqa: BLE001
+        idle = -1
+    quiet = ""
+    # find the longest quiet stretch between meaningful events in the window
+    gaps = []
+    for a, b in zip(events, events[1:]):
+        try:
+            gaps.append(((_dt.datetime.strptime(b[0], f) - _dt.datetime.strptime(a[0], f)).total_seconds(), a[0], b[0]))
+        except Exception:  # noqa: BLE001
+            pass
+    if gaps:
+        g = max(gaps)
+        quiet = f"longest quiet stretch {g[0]:.0f} s ({g[1][11:]} -> {g[2][11:]}); "
+    return (quiet + f"last meaningful event {events[-1][0][11:]}: {events[-1][1]}; pod: {pod_line or 'no running pod seen in the last log window'}; "
+            f"problems in the last log window: {bad[-3:] or 'none'}")
+
+
 def _app_closed_evidence(context: str, harness: dict | None = None) -> str:
     """Diagnose SPECIFICALLY why the app closed (user close vs crash vs freeze vs
     time-lock) and include the last meaningful non-polling log lines."""
@@ -137,13 +178,22 @@ def _app_closed_evidence(context: str, harness: dict | None = None) -> str:
         except Exception:
             pass
         recent_lines = list(watcher.raw_lines[-45:])
+        wide_lines = list(watcher.raw_lines[-600:])
+    else:
+        wide_lines = []
     recent_text = "\n".join(recent_lines)
+    wide_text = "\n".join(wide_lines)
 
     if "outside the allowed window" in recent_text or ("TimeLock" in recent_text and "locking" in recent_text):
         cause = "CAUSE: TIME-LOCK CLOSED THE APP"
-    elif "Exit failsafe fired" in recent_text or "Terminate-ALL requested (app close or time-lock)" in recent_text:
+    elif "[DesktopApp] Tray: window closing" in wide_text:
+        # desktop_app.py:964 - the window's close button (or tray Quit) was used: a person did it
         ec_note = f" (exit code {exit_code})" if exit_code is not None else ""
-        cause = f"CAUSE: USER CLOSED THE APP WINDOW{ec_note}"
+        cause = f"CAUSE: USER CLOSED THE APP WINDOW{ec_note} [log: '[DesktopApp] Tray: window closing' = the window close button / tray Quit]"
+    elif "Exit failsafe fired" in recent_text:
+        cause = "CAUSE: APP EXIT FAILSAFE (the app itself shut down; no 'window closing' line = not the window close button)"
+    elif "Terminate-ALL requested (app close or time-lock)" in recent_text:
+        cause = "CAUSE: APP EXIT, SOURCE UNCLEAR (terminate-all ran but no 'window closing' / time-lock line: failsafe, crash or harness kill)"
     elif (exit_code is not None and exit_code != 0) or "Traceback (most recent call last)" in recent_text:
         err_line = ""
         for ln in reversed(recent_lines):
@@ -173,11 +223,13 @@ def _app_closed_evidence(context: str, harness: dict | None = None) -> str:
         if ln.strip() and not any(tok in ln for tok in _ignore_tokens)
     ]
     last_events = meaningful[-5:]
+    before = _what_was_wrong_before(wide_lines)
     print(f"[harness] App close diagnosis: {cause}", flush=True)
+    print(f"[harness] What the run was doing before the close: {before}", flush=True)
     prefix = "THE USER CLOSED THE APP WINDOW - " if "USER CLOSED THE APP WINDOW" in cause else "APP CLOSED - "
     return (
         f"{prefix}{cause} (detected at {ts}, {context}; signal: {reason}). "
-        f"Last events before close: {last_events}"
+        f"Last events before close: {last_events}. WHAT THE RUN WAS DOING BEFORE THE CLOSE (a user close is a problem report - treat as a finding): {before}"
     )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
