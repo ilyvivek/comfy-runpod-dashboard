@@ -523,12 +523,28 @@ def _vram_floor_for_set(
                 _tokens = _frames * (_mw // 16) * (_mh // 16)
                 _video_extra = max(_tokens * _VIDEO_BYTES_PER_TOKEN / (1024 ** 3), _VIDEO_EXTRA_FLOOR_GB)
                 _ckpt_gb = _model_vram_gb(_base)
-                _sampler_need = _ckpt_gb + _video_extra + 2.0
-                min_vram = max(min_vram, _sampler_need)
+                # PEAK-STAGE SIZING (user-approved 2026-12-20): ComfyUI runs with
+                # --disable-smart-memory, so the text encoder is freed after the
+                # prompt is encoded and is NOT resident while the sampler runs
+                # (backend/video_segments.py sizes segments the same way). A video
+                # job therefore needs max(text-encode stage, sampling stage), not
+                # the sum of every model. The image resolution bump is NOT added on
+                # top: the video working set already scales with the canvas
+                # (frames x W/16 x H/16 tokens), so adding it would count the canvas twice.
+                _te_gb = sum(_model_vram_gb(m) for m in model_set if (m.get("type") or "").lower() == "text_encoders")
+                _dit_gb = sum(_model_vram_gb(m) for m in model_set
+                              if (m.get("type") or "").lower() in ("diffusion_models", "checkpoints"))
+                if _dit_gb <= 0:
+                    _dit_gb = _ckpt_gb
+                _vae_gb = sum(_model_vram_gb(m) for m in model_set if (m.get("type") or "").lower() == "vae")
+                _lora_gb = sum(_model_vram_gb(m) for m in model_set if (m.get("type") or "").lower() == "loras")
+                _text_stage = (_te_gb + 2.0) if _te_gb > 0 else 0.0
+                _sampling_stage = _dit_gb + _vae_gb + _lora_gb + _video_extra + 2.0
+                min_vram = max(_text_stage, _sampling_stage)
                 bump = _video_extra
                 logger.info(
-                    "[PodManager] Video VRAM floor: %d frame(s) at %dx%d -> %d token(s), +%.0f GB working set (checkpoint %.0f GB) — floor now %.0f GB.",
-                    _frames, _mw, _mh, _tokens, _video_extra, _ckpt_gb, min_vram,
+                    "[PodManager] Video VRAM floor (peak stage): text-encode %.1f GB, sampling %.1f GB (checkpoint %.1f + VAEs %.1f + LoRAs %.1f + working set %.1f for %d frames at %dx%d) -> floor %.1f GB.",
+                    _text_stage, _sampling_stage, _dit_gb, _vae_gb, _lora_gb, _video_extra, _frames, _mw, _mh, min_vram,
                 )
             elif _ratio > 1.0:
                 # RESOLUTION BUMP (recalibrated 2026-09-21): the bump covers the
@@ -640,6 +656,9 @@ class RunPodManager:
         # NEW volume, so a shutdown in the middle of a hop cannot spawn another
         # volume that nothing will ever clean up.
         self._shutting_down = False
+        # GPU-RACE CANCEL (2026-12-20): set by terminate / terminate-all / agent cancel / shutdown so a running race stops at once.
+        self._race_cancel_reason = ""
+        self._race_batches_run = 0
         self._nv_available_dcs: list[str] = []  # learned from the API's 400 hint
         self._live_dc_avail: dict[str, Any] = {}   # catalog stock snapshot
         self._live_dc_avail_ts = 0.0
@@ -1038,6 +1057,15 @@ class RunPodManager:
             return {"ok": True}
         return {"ok": False, "error": f"Both termination attempts failed for pod {pod_id} — check the RunPod console."}
 
+    def request_race_cancel(self, reason: str = "terminate") -> None:
+        """Stop a running GPU race at once (2026-12-20). The race itself has no give-up; only a
+        deliberate terminate / cancel / shutdown ends it. The flag resets at the next launch."""
+        r = str(reason or "").lower()
+        kind = "shutdown" if ("shutdown" in r or "app close" in r or "time" in r) else ("cancel" if "cancel" in r else "terminate")
+        if self._creating and not self._race_cancel_reason:
+            logger.warning("[PodManager] GPU race: stop requested by %s (reason text: %s) — the race will stop before its next batch.", kind, reason)
+        self._race_cancel_reason = kind
+
     async def terminate_all_pods(self, reason: str = "app close") -> dict[str, Any]:
         """Terminate EVERY pod on the account (session + strays) — best effort.
 
@@ -1054,6 +1082,7 @@ class RunPodManager:
         # stops creating volumes the moment close begins — a volume created after
         # this line is a volume nothing will clean up.
         self._shutting_down = True
+        self.request_race_cancel(reason)
         # 1) The session pod (if any) — full state cleanup.
         self.cancel_keep_warm("terminate_all_pods")
         if self.state.pod_id:
@@ -2250,6 +2279,8 @@ class RunPodManager:
             custom_nodes = [*custom_nodes, _VIDEO_PACK_URL]
             logger.info("[PodManager] ComfyUI-VideoHelperSuite appended to the launch custom-nodes list (video pack always installed).")
         self._creating = True
+        self._race_cancel_reason = ""   # a new launch starts with the cancel flag cleared
+        self._race_batches_run = 0
         # CONCURRENT-ADD MERGE (fix 2026-09-24, seen live 23:41 run): models can
         # be queued WHILE this launch is starting (an agent plan's add_model
         # steps, a queue job's models). Merge anything already queued into the
@@ -3095,6 +3126,9 @@ class RunPodManager:
             # each row carries that SAME value so the in-app race table shows
             # exactly why each GPU was attempted (user report 2026-11-28, "GPU
             # race selection").
+            if self._race_cancel_reason:
+                return None
+            self._race_batches_run += 1
             from backend.gpu_stats import corrected_score as _race_corr
             _race_m = "video" if any((_f or 0) > 0 for _f in (per_job_frames or [])) else "image"
             _race_q = max(1, len(per_job_sets or []))
@@ -3176,6 +3210,14 @@ class RunPodManager:
 
             _race_results = await asyncio.gather(*[_race_attempt(g, c) for g, c in _race_candidates], return_exceptions=True)
             _accepted = [r for r in _race_results if isinstance(r, tuple) and r]
+            if _accepted and self._race_cancel_reason:
+                # Cancelled while this batch was in flight: every pod it created must go ($0 idle).
+                logger.warning("[PodManager] RACE: cancelled (%s) while a batch was in flight — terminating the %d pod(s) it just created.",
+                               self._race_cancel_reason, len(_accepted))
+                await asyncio.gather(*[self._delete_one_pod(a[2]) for a in _accepted], return_exceptions=True)
+                for a in _accepted:
+                    self._all_pod_ids.discard(a[2])
+                _accepted = []
             if _accepted:
                 # HIGHEST-SCORE WINS (user report 2026-11-28, "GPU race selection"):
                 # the race already WAITS for every deploy (asyncio.gather, one
@@ -3255,6 +3297,9 @@ class RunPodManager:
                 _fb_hop_dcs = list(await self._rank_fast_boot_dcs(gpu_candidates))
                 _fb_hop_tried = [self._fast_boot_dc] if self._fast_boot_dc else []
             while True:
+                if self._race_cancel_reason:
+                    _race_winner = None
+                    break
                 if self._shutting_down:
                     logger.warning("[PodManager] FAST BOOT: shutdown began during the race — stopping the DC-hop loop WITHOUT creating another volume.")
                     _race_winner = None
@@ -3264,13 +3309,13 @@ class RunPodManager:
                 _fb_max_batches = FAST_BOOT_DC_CYCLES * max(
                     1, (len(options) + RACE_MAX_PODS - 1) // max(1, RACE_MAX_PODS)
                 )
-                while _race_winner is None and (
+                while _race_winner is None and not self._race_cancel_reason and (
                     _fb_batches < _fb_max_batches
                     if self._fast_boot_volume
                     else time.time() < _race_deadline
                 ):
                     for _bstart in range(0, len(options), RACE_MAX_PODS):
-                        if _race_winner is not None:
+                        if _race_winner is not None or self._race_cancel_reason:
                             break
                         if self._fast_boot_volume and _fb_batches >= _fb_max_batches:
                             break
@@ -3279,8 +3324,12 @@ class RunPodManager:
                         _race_winner = await _race_batch(options[_bstart:_bstart + RACE_MAX_PODS])
                         _fb_batches += 1
                     if _race_winner is None and not self._fast_boot_volume and time.time() < _race_deadline:
-                        await asyncio.sleep(2.0)
-                if _race_winner is not None:
+                        # interruptible 2 s pause: a cancel ends it within 0.2 s
+                        for _ in range(10):
+                            if self._race_cancel_reason:
+                                break
+                            await asyncio.sleep(0.2)
+                if _race_winner is not None or self._race_cancel_reason:
                     break
                 if not self._fast_boot_volume:
                     last_error = "all GPUs within the price cap rejected across every batch"
@@ -3355,8 +3404,31 @@ class RunPodManager:
                 _pending_options = list(options_full)
                 break
 
+        if self._race_cancel_reason:
+            # STOPPED BY THE USER / SHUTDOWN: leave nothing behind, then abort this launch.
+            _why = self._race_cancel_reason
+            _left = [pid for pid in list(self._all_pod_ids) if pid != (self.state.pod_id or "")]
+            if _left:
+                await asyncio.gather(*[self._delete_one_pod(pid) for pid in _left], return_exceptions=True)
+                for pid in _left:
+                    self._all_pod_ids.discard(pid)
+            logger.warning(
+                "[PodManager] GPU race stopped by %s after %d batch(es) — no pod left running (verified: %d stray pod(s) deleted, %d pod id(s) still tracked).",
+                _why, self._race_batches_run, len(_left), len(self._all_pod_ids),
+            )
+            self._creating = False
+            self.state.status = "offline"
+            self.state.error = f"GPU race stopped by {_why}"
+            raise RuntimeError(f"GPU race stopped by {_why}")
+
         attempt_idx = 0
         while _pending_options and _race_winner is None and not _race_enabled:
+            if self._race_cancel_reason:
+                _why2 = self._race_cancel_reason
+                logger.warning("[PodManager] GPU launch stopped by %s before attempt %d — no pod left running (%d pod id(s) tracked).", _why2, attempt_idx + 1, len(self._all_pod_ids))
+                self._creating = False
+                self.state.status = "offline"
+                raise RuntimeError(f"GPU race stopped by {_why2}")
             gpu, cloud_type = _pending_options.pop(0)
             attempt_idx += 1
             # LADDER PROGRESS (fix 2026-09-28, Mods_to_make.md line 3): the boot
@@ -4569,6 +4641,7 @@ class RunPodManager:
         # a pod-termination threshold — it only schedules the session volume's
         # deletion after this many minutes with no pod + no queue + no generation.
         self._last_pod_end_ts = time.time()
+        self.request_race_cancel(reason)
         self.cancel_keep_warm(f"pod terminated ({reason})")
         if reason in ("dashboard request", "user request", "agent plan", "app close", "server shutdown", "terminate-all endpoint"):
             self._manual_terminate_ts = time.time()

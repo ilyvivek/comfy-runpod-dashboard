@@ -405,7 +405,7 @@
             const c = cur ? Number(cur.cost_usd || 0) : 0;
             if (n > 0) {
                 // the active session knows its outputs, so split the count into images and videos
-                const nVid = (cur && cur.id === S.activeId && Array.isArray(S.outputs)) ? doneImages().filter((r) => isVideoName(r.name)).length : 0;
+                const nVid = (cur && cur.id === S.activeId && Array.isArray(S.outputs)) ? doneImages().filter((r) => isVideoName(r.name)).length : Math.min(n, Number(cur && cur.video_count) || 0);
                 bits.push(mediaCountText(Math.max(0, n - nVid), nVid));
             }
             if (c > 0) bits.push(`$${c.toFixed(2)}`);
@@ -741,7 +741,7 @@
             // keep the rail in step (thumbs, counts) without a full reload
             const cur = S.sessions.find((s) => s.id === id);
             if (cur) {
-                cur.thumbs = payload.thumbs; cur.image_count = payload.image_count; cur.messages_count = payload.messages_count;
+                cur.thumbs = payload.thumbs; cur.image_count = payload.image_count; cur.video_count = Number(payload.video_count) || 0; cur.messages_count = payload.messages_count;
                 cur.owned_keys = S.outputs.concat(S.pods).map((r) => r.k);
                 if (payload.cost_usd) cur.cost_usd = payload.cost_usd;
             }

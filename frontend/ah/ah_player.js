@@ -89,17 +89,17 @@
             '<div class="ahp-pop ahp-speedmenu" role="menu" aria-label="Playback speed" hidden></div>' +
             '<div class="ahp-pop ahp-sheet" role="dialog" aria-label="Video shortcuts" hidden></div>' +
             '<div class="ahp-bar">' +
-            '<div class="ahp-tl" role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">' +
-            '<div class="ahp-track"><i class="ahp-buf"></i><i class="ahp-ab"></i><i class="ahp-prog"></i><i class="ahp-mk a" hidden></i><i class="ahp-mk b" hidden></i></div>' +
-            '<span class="ahp-knob"></span>' +
-            '<div class="ahp-bubble" hidden><canvas width="160" height="90"></canvas><span></span></div>' +
-            '</div>' +
             '<div class="ahp-row">' +
             '<div class="ahp-grp">' +
             '<button type="button" class="ahp-b ahp-play" data-tip="Play · Space">' + I.play + '</button>' +
             '<button type="button" class="ahp-b ahp-fb" data-tip="Previous frame · ,">' + I.back + '</button>' +
             '<button type="button" class="ahp-b ahp-ff" data-tip="Next frame · .">' + I.fwd + '</button>' +
             '<button type="button" class="ahp-b ahp-time" data-tip="Switch between time and frame numbers"><span class="ahp-t-cur">0:00.0</span><span class="ahp-t-sep"> / </span><span class="ahp-t-dur">0:00.0</span></button>' +
+            '</div>' +
+            '<div class="ahp-tl" role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">' +
+            '<div class="ahp-track"><i class="ahp-buf"></i><i class="ahp-ab"></i><i class="ahp-prog"></i><i class="ahp-mk a" hidden></i><i class="ahp-mk b" hidden></i></div>' +
+            '<span class="ahp-knob"></span>' +
+            '<div class="ahp-bubble" hidden><canvas width="160" height="90"></canvas><span></span></div>' +
             '</div>' +
             '<div class="ahp-grp">' +
             '<span class="ahp-volwrap"><button type="button" class="ahp-b ahp-mute" data-tip="Mute · Shift+M">' + I.vol + '</button>' +

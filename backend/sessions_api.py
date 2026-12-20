@@ -153,7 +153,7 @@ def _save_unlocked(data: dict[str, Any]) -> None:
     tmp.replace(path)
 
 
-def _clean_thumbs_and_count(s: dict[str, Any]) -> tuple[list[str], int]:
+def _clean_thumbs_and_count(s: dict[str, Any]) -> tuple[list[str], int, int]:
     """Deduplicate session outputs by image name and drop deleted or missing-on-disk files so
     the sessions rail never shows duplicate counts or broken thumbnails for older sessions."""
     deleted = {str(n) for n in (s.get("outputs_deleted") or []) if n}
@@ -177,7 +177,8 @@ def _clean_thumbs_and_count(s: dict[str, Any]) -> tuple[list[str], int]:
             f"/api/outputs/thumb?date={quote(d, safe='')}&name={quote(n, safe='')}"
             for d, n in reversed(live[-4:])
         ]
-        return thumbs, len(live)
+        _vids = sum(1 for _d, _n in live if _n.lower().endswith((".mp4", ".webm")))
+        return thumbs, len(live), _vids
 
     # Fallback for sessions without outputs array: deduplicate stored thumbs
     deduped: list[str] = []
@@ -188,11 +189,11 @@ def _clean_thumbs_and_count(s: dict[str, Any]) -> tuple[list[str], int]:
             continue
         seen_u.add(su)
         deduped.append(su)
-    return deduped[:4], int(s.get("image_count") or 0)
+    return deduped[:4], int(s.get("image_count") or 0), int(s.get("video_count") or 0)
 
 
 def _public_session(s: dict[str, Any]) -> dict[str, Any]:
-    thumbs, img_count = _clean_thumbs_and_count(s)
+    thumbs, img_count, vid_count = _clean_thumbs_and_count(s)
     return {
         "id": s["id"],
         "title": str(s.get("title") or "New session"),
@@ -201,7 +202,8 @@ def _public_session(s: dict[str, Any]) -> dict[str, Any]:
         "updated_at": float(s.get("updated_at") or s.get("created_at") or time.time()),
         "is_experiment": bool(s.get("is_experiment", False)),
         "thumbs": thumbs,
-        "image_count": img_count,
+        "image_count": img_count,   # all finished outputs (videos included)
+        "video_count": vid_count,   # how many of those are videos (2026-12-20)
         "cost_usd": round(float(s.get("cost_usd") or 0.0), 4),
         "messages_count": int(s.get("messages_count") or len(s.get("messages") or [])),
         "outputs_count": len(s.get("outputs") or []),
