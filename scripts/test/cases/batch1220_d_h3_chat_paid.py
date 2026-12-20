@@ -160,59 +160,145 @@ async def _abort_paid(harness: dict, why: str) -> None:
         pass
 
 
+
+IMAGE_STACK_KEYS = ("krea", "qwen3vl_4b", "qwen_image_vae", "snofs", "areola", "nipples", "saggy")
+
+
+def _model_names(job: dict) -> list[str]:
+    """Only the job's own models list (file names), not params such as lora_strengths."""
+    out = []
+    for m in job.get("models") or []:
+        out.append(str((m.get("filename") or m.get("name") or "") if isinstance(m, dict) else m))
+    return out
+
+
+def _is_video(j: dict) -> bool:
+    p = j.get("params") or {}
+    try:
+        return int(p.get("frames") or p.get("length") or 0) > 0
+    except (TypeError, ValueError):
+        return False
+
+
 def _plan_steps_from_log(harness: dict, start_idx: int) -> list[str]:
     out = []
     for ln in lines_since(harness, start_idx, "STEP "):
         m = re.search(r"Run \S+ STEP (\d+)/(\d+): (\w+) (\{.*)", ln)
         if m:
-            out.append(f"{m.group(1)}:{m.group(3)} {m.group(4)[:170]}")
+            out.append(f"{m.group(1)}:{m.group(3)} {m.group(4)[:150]}")
     return out
 
 
-async def check_first_clip_defaults(harness: dict) -> dict:
+async def _wait_still_and_video(harness: dict, known: set[str], timeout_s: float, tag: str) -> tuple[dict, dict]:
+    """Send nothing; wait until the AI has queued the opening STILL (no frames) and the VIDEO (frames). Nudges once."""
+    t0 = time.time()
+    nudged = False
+    still = video = None
+    t_video_seen = None
+    while time.time() - t0 < timeout_s:
+        new = [j for j in aflow.queue_jobs(harness) if str(j.get("job_id")) not in known]
+        videos = [j for j in new if _is_video(j)]
+        stills = [j for j in new if not _is_video(j)]
+        if videos and t_video_seen is None:
+            t_video_seen = time.time()
+        if videos and stills:
+            await asyncio.sleep(3.0)
+            new = [j for j in aflow.queue_jobs(harness) if str(j.get("job_id")) not in known]
+            return ([j for j in new if not _is_video(j)][0], [j for j in new if _is_video(j)][0])
+        if videos and t_video_seen and time.time() - t_video_seen > 60.0:
+            return (stills[0] if stills else {}), videos[0]
+        if not nudged and time.time() - t0 > 170.0 and not new:
+            blog(LABEL, f"{tag}: no job after 170 s; answering once with 'go ahead'")
+            await harness["driver"].send_prompt("Yes, go ahead with your best choices.", timeout_s=20.0)
+            nudged = True
+        await asyncio.sleep(2.0)
+    raise TimeoutError(f"{tag}: the AI did not queue a still + video within {timeout_s:.0f} s")
+
+
+def _fresh(harness: dict, jid: str) -> dict:
+    return next((j for j in aflow.queue_jobs(harness) if str(j.get("job_id")) == jid), {})
+
+
+async def check_first_plan(harness: dict) -> dict:
     s = _s(harness)
-    job = await _send_and_wait_for_job(harness, s["prompts"]["p1"], "p1", set())
-    s["job1"] = str(job.get("job_id"))
+    await aflow.step_send_prompt(harness, s["prompts"]["p1"], f"{LABEL}_p1", 25.0)
+    still, video = await _wait_still_and_video(harness, set(), 420.0, "p1")
     s["t_job1"] = time.time()
-    await asyncio.sleep(2.0)
-    job = next((j for j in aflow.queue_jobs(harness) if str(j.get("job_id")) == s["job1"]), job)
-    p = job.get("params") or {}
-    flat = _flat_names(job)
-    names = [n.lower() for n in flat]
+    s["still1"], s["video1"] = str(still.get("job_id") or ""), str(video.get("job_id"))
+    await asyncio.sleep(8.0)
+    still, video = _fresh(harness, s["still1"]) if s["still1"] else {}, _fresh(harness, s["video1"])
+    p = video.get("params") or {}
+    vflat = _flat_names(video)
+    vnames = [n.lower() for n in _model_names(video)]
+    vparam_loras = [n for n in vflat if n.startswith("lora_strengths=") and any(k in n.lower() for k in IMAGE_STACK_KEYS)]
+    sflat = _model_names(still) if still else []
     probs = []
-    if not any(FP8 in n for n in flat):
-        probs.append(f"checkpoint is not {FP8}")
+    # the early abort (before any pod): the video job must carry its OWN H3-only models list and frames
+    if not (video.get("models") or []):
+        probs.append("the VIDEO enqueue has NO explicit models list (it would inherit the whole queue)")
+    img_in_video = [n for n in vnames if any(k in n for k in IMAGE_STACK_KEYS)]
+    if img_in_video:
+        probs.append(f"the VIDEO job lists image-stack models: {img_in_video[:5]}")
+    if not _is_video(video):
+        probs.append("the video job has no frames")
+    if not any(FP8 in n for n in vflat):
+        probs.append(f"video checkpoint is not {FP8}")
     for need in ("qwen3vl_32b_minimax_h3", "minimax_h3_video_vae", "minimax_h3_audio_vae"):
-        if not any(need in n for n in names):
-            probs.append(f"missing {need}")
-    image_stack = [n for n in names if any(k in n for k in ("krea", "qwen3vl_4b", "qwen_image_vae", "snofs", "areola", "nipples"))]
-    if image_stack:
-        probs.append(f"IMAGE-stack models are queued: {image_stack[:5]}")
+        if not any(need in n for n in vnames):
+            probs.append(f"video job missing {need}")
     if (p.get("width"), p.get("height")) != (2048, 1152):
-        probs.append(f"size {p.get('width')}x{p.get('height')} (expected 2048x1152)")
+        probs.append(f"video size {p.get('width')}x{p.get('height')} (expected 2048x1152)")
     if int(p.get("steps") or 0) != 8:
-        probs.append(f"steps {p.get('steps')} (expected 8)")
+        probs.append(f"video steps {p.get('steps')} (expected 8)")
     if str(p.get("sampler")) != "res_multistep" or str(p.get("scheduler")) != "simple":
-        probs.append(f"sampler/scheduler {p.get('sampler')}/{p.get('scheduler')} (expected res_multistep/simple)")
-    frames = int(p.get("frames") or p.get("length") or 0)
-    if frames <= 0:
-        probs.append("no frames in the job (it is an image job)")
-    if any("turbo" in n for n in names):
-        probs.append("a turbo LoRA is attached")
+        probs.append(f"video sampler/scheduler {p.get('sampler')}/{p.get('scheduler')} (expected res_multistep/simple)")
+    if not p.get("fps"):
+        probs.append("video job has no fps")
+    if p.get("auto_first_frame") is not True:
+        probs.append(f"auto_first_frame is {p.get('auto_first_frame')!r} (expected true)")
+    if any("turbo" in n and "krea" not in n for n in vnames):
+        probs.append("a turbo LoRA is attached to the 2K video")
+    if not still:
+        probs.append("no separate opening-still image job was queued")
+    else:
+        if _is_video(still):
+            probs.append("the still job has frames")
+        if not any("krea" in n.lower() for n in sflat):
+            probs.append(f"the still job does not use the Krea image stack: {sflat[:4]}")
     lines = lines_since(harness, s["log_start"], "")
-    price = [ln.strip()[-170:] for ln in lines if "Price guard (" in ln]
-    if any("Price guard (image)" in ln for ln in lines):
-        probs.append("priced as an IMAGE job (Price guard (image))")
-    floor = [ln.strip()[-200:] for ln in lines if "VRAM floor" in ln or "launch REFUSED" in ln]
-    if any("REFUSED" in ln for ln in floor):
+    if any("launch REFUSED" in ln for ln in lines):
         probs.append("the VRAM floor refused the launch")
     steps = _plan_steps_from_log(harness, s["log_start"])
     reply = await harness["driver"].read_messages()
     s["reply1"] = reply[-1500:]
     s["shot_plan1"] = await harness["driver"].screenshot(f"{LABEL}_after_prompt1")
-    ev = ("; ".join(probs) + " | " if probs else "") + _describe(job) + f" | price guard lines: {price[:2]} | floor lines: {floor[-2:]} | plan steps: {steps}"
     if probs:
-        await _abort_paid(harness, "; ".join(probs)[:200])
+        await _abort_paid(harness, "; ".join(probs)[:220])
+        return {"ok": False, "evidence": "; ".join(probs) + f" | VIDEO {_describe(video)} | STILL {_describe(still) if still else None} | plan steps: {steps}"}
+    # price guard + per-job floor appear a few seconds after launch_pod; give them up to 90 s
+    floor, price = [], []
+    for _ in range(30):
+        lines = lines_since(harness, s["log_start"], "")
+        floor = [ln.strip()[-210:] for ln in lines if "Per-job VRAM floor" in ln]
+        price = [ln.strip()[-170:] for ln in lines if "Price guard (" in ln]
+        if floor:
+            break
+        await asyncio.sleep(3.0)
+    gb = None
+    if floor:
+        m = re.search(r">=\s*([\d.]+)\s*GB", floor[-1])
+        gb = float(m.group(1)) if m else None
+    if gb is None:
+        probs.append("no 'Per-job VRAM floor' line appeared within 90 s")
+    elif gb > 48.0:
+        probs.append(f"the largest-job VRAM floor is {gb} GB (> 48 GB card)")
+    if any("Price guard (image)" in ln for ln in lines):
+        probs.append("priced as an IMAGE job (Price guard (image))")
+    if any("launch REFUSED" in ln for ln in lines_since(harness, s["log_start"], "")):
+        probs.append("the VRAM floor refused the launch")
+    ev = (("; ".join(probs) + " | ") if probs else "") + f"VIDEO {_describe(video)} auto_first_frame={p.get('auto_first_frame')} | STILL {_describe(still)} | Krea lora_strengths carried in the VIDEO params (note, not a failure): {bool(vparam_loras)} | price: {price[:2]} | floor: {floor[-1:]} | plan steps: {steps}"
+    if probs:
+        await _abort_paid(harness, "; ".join(probs)[:220])
     return {"ok": not probs, "evidence": ev}
 
 
@@ -221,7 +307,7 @@ async def check_wait_pod_and_start_render(harness: dict) -> dict:
     if s.get("abort"):
         return {"ok": False, "evidence": f"SKIPPED: paid part aborted after check 1 ({s['abort']})"}
     t0 = time.time()
-    job = await _wait_job(harness, lambda j: str(j.get("job_id")) == s["job1"] and str(j.get("status")) in ("generating", "done", "failed"), 700.0, "first clip to start rendering")
+    job = await _wait_job(harness, lambda j: str(j.get("job_id")) == s["still1"] and str(j.get("status")) in ("generating", "done", "failed"), 700.0, "the opening still to start rendering")
     s["t_render1"] = time.time()
     pod = harness["http_get"]("/api/pod/status") or {}
     s["pod"] = {"gpu": pod.get("gpu_label"), "cloud": pod.get("cloud_type"), "cost_per_hr": pod.get("cost_per_hr"), "pod_id": pod.get("pod_id")}
@@ -229,31 +315,37 @@ async def check_wait_pod_and_start_render(harness: dict) -> dict:
     boot = [ln for ln in lines if "Boot time recorded" in ln or "BOOT FAILURE" in ln or "boot-failure" in ln.lower()]
     s["boot_lines"] = boot[-4:]
     ok = str(job.get("status")) != "failed"
-    return {"ok": ok, "evidence": f"first clip status={job.get('status')} after {time.time() - s['t_job1']:.0f} s from queueing ({time.time() - t0:.0f} s in this check); pod {s['pod']}; boot lines: {[b[-210:] for b in boot[-3:]]}"}
+    return {"ok": ok, "evidence": f"opening still status={job.get('status')} after {time.time() - s['t_job1']:.0f} s from queueing ({time.time() - t0:.0f} s in this check); pod {s['pod']}; boot lines: {[b[-210:] for b in boot[-3:]]}"}
 
 
-async def check_draft_clip_settings(harness: dict) -> dict:
+async def check_draft_plan(harness: dict) -> dict:
     s = _s(harness)
     if s.get("abort"):
         return {"ok": False, "evidence": f"SKIPPED: paid part aborted after check 1 ({s['abort']})"}
-    known = {s["job1"]}
-    t_send = time.time()
+    known = {s["still1"], s["video1"]} - {""}
     await aflow.step_send_prompt(harness, s["prompts"]["p2"], f"{LABEL}_p2", 25.0)
-    job = await _send_and_wait_for_job_after(harness, known, 420.0)
-    s["job2"] = str(job.get("job_id"))
-    await asyncio.sleep(3.0)
-    job = next((j for j in aflow.queue_jobs(harness) if str(j.get("job_id")) == s["job2"]), job)
-    p = job.get("params") or {}
-    names = _flat_names(job)
+    still, video = await _wait_still_and_video(harness, known, 420.0, "p2")
+    s["still2"], s["video2"] = str(still.get("job_id") or ""), str(video.get("job_id"))
+    await asyncio.sleep(6.0)
+    video = _fresh(harness, s["video2"])
+    still = _fresh(harness, s["still2"]) if s["still2"] else {}
+    p = video.get("params") or {}
+    names = _flat_names(video)
+    low_names = [n.lower() for n in names]
+    model_only = [n.lower() for n in _model_names(video)]
     probs = []
     if (p.get("width"), p.get("height")) != (1344, 768):
-        probs.append(f"size {p.get('width')}x{p.get('height')} (expected 1344x768)")
+        probs.append(f"draft size {p.get('width')}x{p.get('height')} (expected 1344x768)")
     if int(p.get("steps") or 0) != 4:
-        probs.append(f"steps {p.get('steps')} (expected 4)")
-    if not any("turbo_4step" in n for n in names):
+        probs.append(f"draft steps {p.get('steps')} (expected 4)")
+    if not any("turbo_4step" in n for n in low_names):
         probs.append("the 4-step turbo LoRA is not attached")
-    if any("turbo_8step" in n for n in names):
+    if any("turbo_8step" in n for n in low_names):
         probs.append("the 8-step turbo LoRA is attached")
+    if any(any(k in n for k in IMAGE_STACK_KEYS) for n in model_only):
+        probs.append("the draft video job lists image-stack models")
+    if not still:
+        probs.append("no separate still job for the draft")
     await asyncio.sleep(8.0)   # let the AI finish its reply text
     txt = await harness["driver"].read_messages()
     tail = txt[txt.rfind("DRAFT"):] if "DRAFT" in txt else txt[-2500:]
@@ -266,49 +358,48 @@ async def check_draft_clip_settings(harness: dict) -> dict:
         probs.append("the AI reply does not call it a framing / draft check")
     if not offers_2k:
         probs.append("the AI reply does not offer the 2K re-render")
-    return {"ok": not probs, "evidence": ("; ".join(probs) + " | " if probs else "") + _describe(job) + f" | reply tail: {tail[-500:]!r}"}
+    return {"ok": not probs, "evidence": ("; ".join(probs) + " | " if probs else "") + f"VIDEO {_describe(video)} | STILL {_describe(still) if still else None} | reply tail: {tail[-500:]!r}"}
 
 
-async def _send_and_wait_for_job_after(harness: dict, known_ids: set[str], timeout_s: float) -> dict:
-    deadline = time.time() + timeout_s
-    nudged = False
-    t0 = time.time()
-    while time.time() < deadline:
-        for j in aflow.queue_jobs(harness):
-            if str(j.get("job_id")) not in known_ids:
-                return j
-        if not nudged and time.time() - t0 > 170.0:
-            await harness["driver"].send_prompt("Yes, go ahead with your best choices.", timeout_s=20.0)
-            nudged = True
-        await asyncio.sleep(2.0)
-    raise TimeoutError("the draft request did not queue a job in time")
-
-
-async def check_both_clips_finish(harness: dict) -> dict:
+async def check_all_jobs_finish(harness: dict) -> dict:
     s = _s(harness)
     if s.get("abort"):
         return {"ok": False, "evidence": f"SKIPPED: paid part aborted after check 1 ({s['abort']})"}
+    ids = {k: s.get(k) for k in ("still1", "video1", "still2", "video2")}
     deadline = time.time() + 1000.0
     last = ""
     while time.time() < deadline:
         jobs = {str(j.get("job_id")): j for j in aflow.queue_jobs(harness)}
-        j1, j2 = jobs.get(s["job1"]), jobs.get(s["job2"])
-        sig = f"{(j1 or {}).get('status')}/{(j2 or {}).get('status')}"
+        st = {k: str((jobs.get(v) or {}).get("status")) for k, v in ids.items() if v}
+        sig = " ".join(f"{k}={v}" for k, v in st.items())
         if sig != last:
-            blog(LABEL, f"clips: 2K={sig.split('/')[0]} draft={sig.split('/')[1]}")
+            blog(LABEL, f"jobs: {sig}")
             last = sig
-        if j1 and j2 and str(j1.get("status")) in ("done", "failed") and str(j2.get("status")) in ("done", "failed"):
+        if st and all(v in ("done", "failed") for v in st.values()):
             break
         pod = harness["http_get"]("/api/pod/status") or {}
         if str(pod.get("status")) == "error":
             return {"ok": False, "evidence": f"pod error: {pod.get('error')}"}
         await asyncio.sleep(4.0)
     jobs = {str(j.get("job_id")): j for j in aflow.queue_jobs(harness)}
-    j1, j2 = jobs.get(s["job1"]) or {}, jobs.get(s["job2"]) or {}
-    s["out1"], s["out2"] = (j1.get("output_files") or [""])[0], (j2.get("output_files") or [""])[0]
-    s["date1"], s["date2"] = j1.get("date") or "", j2.get("date") or ""
-    ok = str(j1.get("status")) == "done" and str(j2.get("status")) == "done" and bool(s["out1"]) and bool(s["out2"])
-    return {"ok": ok, "evidence": f"2K clip {j1.get('status')} -> {s['out1']}; draft clip {j2.get('status')} -> {s['out2']}; errors: {j1.get('error')!r} / {j2.get('error')!r}"}
+    res = {}
+    for k, v in ids.items():
+        j = jobs.get(v) or {}
+        res[k] = j
+        s["out_" + k] = (j.get("output_files") or [""])[0]
+        s["date_" + k] = j.get("date") or ""
+    ok = all(str((res[k] or {}).get("status")) == "done" and bool(s["out_" + k]) for k in ids if ids[k])
+    # order: the opening still must finish before its video starts
+    def _t(j, key):
+        return j.get(key) or 0
+    order = ""
+    if res.get("still1") and res.get("video1"):
+        order = f" | still1 finished_at={_t(res['still1'], 'finished_at'):.0f} video1 started_at={_t(res['video1'], 'started_at'):.0f}"
+    s["s1_done"] = _t(res.get("still1") or {}, "finished_at")
+    s["v1_start"] = _t(res.get("video1") or {}, "started_at")
+    summary = "; ".join(f"{k}={(res[k] or {}).get('status')}->{s['out_' + k]}" for k in ids if ids[k])
+    errs = [(k, (res[k] or {}).get("error")) for k in ids if (res[k] or {}).get("error")]
+    return {"ok": ok, "evidence": f"{summary}; errors: {errs}{order}"}
 
 
 async def check_log_evidence(harness: dict) -> dict:
@@ -316,12 +407,14 @@ async def check_log_evidence(harness: dict) -> dict:
     if s.get("abort"):
         return {"ok": False, "evidence": f"SKIPPED: paid part aborted after check 1 ({s['abort']})"}
     lines = lines_since(harness, s["log_start"], "")
+
     def pick(needle: str) -> list[str]:
         return [ln.strip() for ln in lines if needle in ln]
     timing = pick("Video render timing")
     gst = [ln for ln in pick("[GpuStats]") if "video" in ln and "timing recorded" in ln]
     boot = pick("Boot time recorded")
     fails = pick("BOOT FAILURE")
+    kind = [ln.strip()[-200:] for ln in lines if "user video threshold" in ln or "user image threshold" in ln]
     bad = [ln for ln in lines if any(k in ln for k in ("FAILED", "ERROR", "Traceback")) and "uvicorn.access" not in ln]
     probs = []
     if len(timing) < 2:
@@ -333,7 +426,7 @@ async def check_log_evidence(harness: dict) -> dict:
     if fails:
         probs.append(f"BOOT FAILURE line(s) present: {fails[:2]}")
     ev = (f"render timing: {[t[-230:] for t in timing]}; gpustats: {[g[-330:] for g in gst]}; boot: {[b[-200:] for b in boot]}; "
-          f"boot failure lines: {len(fails)}; pod {s.get('pod')}; limit kind used by the watchdog = video (limit {s['prefs'].get('boot_failure_threshold_video_s')} s); other WARN/ERROR lines: {[b[-160:] for b in bad[:6]]}")
+          f"boot failure lines: {len(fails)}; threshold-kind lines: {kind}; pod {s.get('pod')}; configured video limit {s['prefs'].get('boot_failure_threshold_video_s')} s; other WARN/ERROR lines: {[b[-160:] for b in bad[:6]]}")
     return {"ok": not probs, "evidence": ("; ".join(probs) + " | " if probs else "") + ev}
 
 
@@ -349,26 +442,43 @@ async def check_fresh_outputs_ui(harness: dict) -> dict:
         await page.set_viewport_size({"width": w, "height": hh})
         await asyncio.sleep(2.5)
         info = await page.evaluate("""() => { const vids = [...document.querySelectorAll('#ah-outputs-panel .ah-out-thumb video.ah-out-vid')];
+            const sub = (document.getElementById('ah-session-sub') || {}).innerText || '';
+            const metas = [...document.querySelectorAll('#ah-outputs-panel .ah-out-plan-meta')].map(x => x.innerText);
             return { n: vids.length, loaded: vids.filter(v => v.classList.contains('loaded') && v.videoWidth > 0).length,
+              stills: document.querySelectorAll('#ah-outputs-panel .ah-out-thumb img').length,
               missing: document.querySelectorAll('#ah-outputs-panel .ah-out-thumb-placeholder.missing').length,
               txt: /File missing/i.test(document.getElementById('ah-outputs-panel').innerText),
-              badges: vids.map(v => (v.parentNode.querySelector('.ah-out-vid-dur') || {}).textContent || '') }; }""")
+              sub, metas, badges: vids.map(v => (v.parentNode.querySelector('.ah-out-vid-dur') || {}).textContent || '') }; }""")
         await harness["driver"].screenshot(f"{LABEL}_fresh_outputs_{w}x{hh}")
+        wording = " ".join([info["sub"]] + info["metas"]).lower()
         if info["n"] < 2 or info["loaded"] < 2 or info["missing"] or info["txt"]:
             probs.append(f"{w}: tiles {info}")
-        notes.append(f"{w}: {info['n']} tiles, {info['loaded']} with a first frame, badges {info['badges']}, missing={info['missing']}")
-    # the custom player on the real fresh 2K file
+        if "video" not in wording:
+            probs.append(f"{w}: header wording never says 'video': sub={info['sub']!r} metas={info['metas']}")
+        notes.append(f"{w}: {info['n']} video tiles ({info['loaded']} with a first frame), {info['stills']} still imgs, badges {info['badges']}, header={info['sub']!r}, plan metas={info['metas']}, missing={info['missing']}")
+    # still vs first frame of its video (mean absolute difference on a 48x27 grid; 0 = identical)
+    diff = await page.evaluate("""async () => {
+        const imgs = [...document.querySelectorAll('#ah-outputs-panel .ah-out-thumb img')].filter(i => i.naturalWidth > 0);
+        const vids = [...document.querySelectorAll('#ah-outputs-panel .ah-out-thumb video.ah-out-vid')].filter(v => v.videoWidth > 0);
+        const grab = (el) => { const c = document.createElement('canvas'); c.width = 48; c.height = 27; const x = c.getContext('2d'); x.drawImage(el, 0, 0, 48, 27); return x.getImageData(0, 0, 48, 27).data; };
+        const out = [];
+        try { for (let vi = 0; vi < vids.length; vi++) { const d = [];
+            const vd = grab(vids[vi]);
+            for (let ii = 0; ii < imgs.length; ii++) { const id = grab(imgs[ii]); let sum = 0; for (let k = 0; k < id.length; k += 4) sum += Math.abs(id[k]-vd[k]) + Math.abs(id[k+1]-vd[k+1]) + Math.abs(id[k+2]-vd[k+2]); d.push(+(sum / (id.length / 4 * 3 * 255)).toFixed(3)); }
+            out.push(d); } } catch (e) { return 'canvas error: ' + e; }
+        return out; }""")
+    notes.append(f"still-vs-first-frame diff matrix (rows = video tiles, cols = still tiles, 0 = identical): {diff}")
+    # the custom player on the real fresh 2K video
     for w, hh in SIZES:
         await page.set_viewport_size({"width": w, "height": hh})
         await asyncio.sleep(1.0)
         await page.evaluate("([a, b]) => window.AHG.openViewerWithList([a, b].map(x => ({name: x.name, date: x.date})), 0)",
-                            [{"name": s["out1"], "date": s["date1"]}, {"name": s["out2"], "date": s["date2"]}])
+                            [{"name": s["out_video1"], "date": s["date_video1"]}, {"name": s["out_video2"], "date": s["date_video2"]}])
         await asyncio.sleep(2.5)
         await page.evaluate("() => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); }")
         await page.mouse.move(w / 2, hh / 2)
         await asyncio.sleep(0.8)
         st = await page.evaluate("""() => { const v = document.getElementById('ah-v-video'); const r = document.querySelector('#ah-v-stage .ahp');
-            const rows = [...document.querySelectorAll('#ah-v-stage .ahp-info .ahp-ir')];
             return { dur: v.duration, w: v.videoWidth, h: v.videoHeight, muted: v.muted, paused: v.paused, bar: !!r && !r.hidden, t: v.currentTime }; }""")
         await page.evaluate("() => document.querySelector('#ah-v-stage .ahp-infobtn').click()")
         await asyncio.sleep(0.4)
@@ -383,10 +493,10 @@ async def check_fresh_outputs_ui(harness: dict) -> dict:
 
 
 checks = [
-    {"name": "1 chat video request without size -> 2K 8 steps fp8 no turbo", "fn": check_first_clip_defaults},
-    {"name": "2 pod boots (video limit) and the 2K clip starts rendering", "fn": check_wait_pod_and_start_render},
-    {"name": "3 draft request -> 1344x768 4 steps 4-step turbo and framing-check wording", "fn": check_draft_clip_settings},
-    {"name": "4 both clips finish", "fn": check_both_clips_finish},
+    {"name": "1 chat video request without size -> still job + H3-only 2K 8-step video job", "fn": check_first_plan},
+    {"name": "2 pod boots (video limit) and the opening still starts rendering", "fn": check_wait_pod_and_start_render},
+    {"name": "3 draft request -> still + 1344x768 4 steps 4-step turbo and framing-check wording", "fn": check_draft_plan},
+    {"name": "4 all four jobs finish", "fn": check_all_jobs_finish},
     {"name": "5 render timing, GpuStats normalised line, boot lines", "fn": check_log_evidence},
-    {"name": "6 fresh outputs: tiles and custom player on the real files", "fn": check_fresh_outputs_ui},
+    {"name": "6 fresh outputs: tiles, header wording, still-vs-frame, custom player", "fn": check_fresh_outputs_ui},
 ]
