@@ -9,7 +9,7 @@ PAID (ONE pod session, two video jobs) - proves the 2026-12-20 H3 defaults and v
   4 The fresh outputs: tiles in the Outputs panel (screenshots, both screens) and the custom player on the real new file
 The prompt text lives in scripts/test/results/b1220d_prompts.json (explicit, NOT committed).
 
-Needs long caps:  CRD_TEST_CASE_TIMEOUT_S=3000  CRD_TEST_CHECK_TIMEOUT_S=1200   (no slow-boot opt-in: the 300 s video limit applies)
+Needs long caps:  CRD_TEST_CASE_TIMEOUT_S=3000  CRD_TEST_CHECK_TIMEOUT_S=1200   (no slow-boot opt-in: the video boot limit (180 s since 2026-12-20) applies)
 Run:  .\\venv\\Scripts\\python.exe -u scripts\\test\\run.py batch1220_d_h3_chat_paid
 """
 from __future__ import annotations

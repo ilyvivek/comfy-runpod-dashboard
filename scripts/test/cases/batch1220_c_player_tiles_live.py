@@ -598,19 +598,19 @@ async def check_gpu_panel_video_limit(harness: dict) -> dict:
         if float(vals["video"]) * 60 != float(sv) or float(vals["image"]) * 60 != float(si):
             probs.append(f"{w}: panel shows video {vals['video']} / image {vals['image']} min but server has {sv} s / {si} s")
     srv = await asyncio.to_thread(_req, base, "/api/gpu/preferences")
-    if float(srv.get("boot_failure_threshold_video_s")) != 300.0 or float(srv.get("boot_failure_threshold_s")) != 180.0:
-        probs.append(f"expected defaults video 300 s / image 180 s, server has {srv.get('boot_failure_threshold_video_s')} / {srv.get('boot_failure_threshold_s')}")
+    if float(srv.get("boot_failure_threshold_video_s")) != 180.0 or float(srv.get("boot_failure_threshold_s")) != 180.0:
+        probs.append(f"expected video 180 s / image 180 s (user decision 2026-12-20), server has {srv.get('boot_failure_threshold_video_s')} / {srv.get('boot_failure_threshold_s')}")
     await page.evaluate("() => { const e = document.getElementById('gpu-failure-threshold-video'); e.value = '6'; e.dispatchEvent(new Event('input', {bubbles: true})); document.getElementById('btn-gpu-threshold-video-save').click(); }")
     await asyncio.sleep(1.5)
     srv2 = await asyncio.to_thread(_req, base, "/api/gpu/preferences")
     if float(srv2.get("boot_failure_threshold_video_s")) != 360.0 or float(srv2.get("boot_failure_threshold_s")) != float(srv.get("boot_failure_threshold_s")):
         probs.append(f"save 6 min: server video {srv2.get('boot_failure_threshold_video_s')} image {srv2.get('boot_failure_threshold_s')}")
     await _shot(harness, "gpu_video_limit_saved", 2560, 1440)   # the viewport is at the 2560 screen here
-    await page.evaluate("() => { const e = document.getElementById('gpu-failure-threshold-video'); e.value = '5'; document.getElementById('btn-gpu-threshold-video-save').click(); }")
+    await page.evaluate("() => { const e = document.getElementById('gpu-failure-threshold-video'); e.value = '3'; document.getElementById('btn-gpu-threshold-video-save').click(); }")
     await asyncio.sleep(1.5)
     srv3 = await asyncio.to_thread(_req, base, "/api/gpu/preferences")
-    if float(srv3.get("boot_failure_threshold_video_s")) != 300.0:
-        probs.append(f"restore to 5 min failed: {srv3.get('boot_failure_threshold_video_s')}")
+    if float(srv3.get("boot_failure_threshold_video_s")) != 180.0:
+        probs.append(f"restore to 3 min failed: {srv3.get('boot_failure_threshold_video_s')}")
     notes.append(f"saved 6 min -> {srv2.get('boot_failure_threshold_video_s')} s, restored -> {srv3.get('boot_failure_threshold_video_s')} s")
     await page.evaluate("() => window.AH.openPage('create')")
     return {"ok": not probs, "evidence": ("; ".join(probs) if probs else "all OK") + " [" + " | ".join(notes) + "]"}

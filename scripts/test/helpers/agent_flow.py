@@ -298,20 +298,25 @@ def apply_pending_restore(label: str) -> None:
 
 
 async def use_everyday_config(harness: dict, label: str) -> None:
-    """Agent cases run on the 'Everyday' (OpenRouter) AI configuration: since the AI-engine
-    redesign the ACTIVE configuration, not POST /api/assistant/model, decides which engine
-    answers. The user's own choice is remembered and put back in standard_teardown."""
+    """Agent cases chat on the CHEAPEST config of the OTHER subscription (user mandate 2026-12-20): Claude Code
+    starts the run, so Google: 'Gemini 4 Hydrogen' (id gemini-4-hydrogen). Only when Google hit its usage limit,
+    set CRD_TEST_AI_CONFIG=claude-haiku. Never OpenRouter/Everyday. The user's own active choice is written to
+    the pending-restore file at once and put back in standard_teardown."""
+    want = os.getenv("CRD_TEST_AI_CONFIG", "gemini-4-hydrogen")
     try:
         d = await asyncio.to_thread(_cfg_http, "GET", "/api/ai/configs")
         active = d.get("active") or ""
-        every = next((c.get("id") for c in d.get("configs", []) if (c.get("name") or "").lower() == "everyday"), "everyday")
+        ids = [c.get("id") for c in d.get("configs", [])]
+        if want not in ids:
+            raise RuntimeError(f"AI configuration '{want}' not found (have {ids})")
         harness["_orig_ai_config"] = active
         pending_update(ai_config=active)
-        if active != every:
-            await asyncio.to_thread(_cfg_http, "POST", f"/api/ai/configs/{every}/activate")
-        print(f"[harness {label}] AI configuration for this case: '{every}' (the user's own was '{active}', restored after the case).", flush=True)
+        if active != want:
+            await asyncio.to_thread(_cfg_http, "POST", f"/api/ai/configs/{want}/activate")
+        harness["_test_ai_config"] = want
+        print(f"[harness {label}] AI configuration for this case: '{want}' (the user's own was '{active}', restored after the case).", flush=True)
     except Exception as e:  # noqa: BLE001
-        print(f"[harness {label}] Could not switch to the Everyday AI configuration (non-fatal): {e}", flush=True)
+        print(f"[harness {label}] Could not switch to the '{want}' AI configuration (non-fatal, the chat uses whatever is active): {e}", flush=True)
 
 
 async def restore_ai_config(harness: dict, label: str) -> None:

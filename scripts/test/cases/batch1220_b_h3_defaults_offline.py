@@ -1,7 +1,7 @@
 """CASES: batch1220_b_h3_defaults_offline
 
 OFFLINE ($0, no app, no pod). Real backend code with the data folder redirected to a TEMP folder (dist\\ is not touched):
-  E  video boot limit: migration adds 300 s, getters/setters, bounds, image limit untouched, watchdog picks by _boot_is_video
+  E  video boot limit: migration adds 180 s (user decision 2026-12-20, same as images), getters/setters, bounds, image limit untouched, watchdog picks by _boot_is_video
   D  _describe_submit_error: empty-message exception and an HTTP error body give a non-empty reason
   D  video timing normalisation math, legacy samples moved once, averages
   A  recipe default 2048x1152 and the instruction texts carry the new rules
@@ -50,12 +50,12 @@ async def check_video_boot_limit(harness: dict) -> dict:
             d = gp.load()
             mig = d.get("boot_failure_threshold_video_s")
             on_disk = json.loads((tmp / "gpu_preferences.json").read_text(encoding="utf-8")).get("boot_failure_threshold_video_s")
-            if mig != 300.0 or on_disk != 300.0:
-                return {"ok": False, "evidence": f"migration: expected 300.0 in memory and on disk, found {mig} / {on_disk}"}
+            if mig != 180.0 or on_disk != 180.0:
+                return {"ok": False, "evidence": f"migration: expected 180.0 in memory and on disk, found {mig} / {on_disk}"}
             if gp.boot_failure_threshold_s() != 150.0:
                 return {"ok": False, "evidence": f"image limit changed by the migration: found {gp.boot_failure_threshold_s()}, expected 150.0"}
-            if gp.boot_failure_threshold_video_s() != 300.0:
-                return {"ok": False, "evidence": "getter did not return 300"}
+            if gp.boot_failure_threshold_video_s() != 180.0:
+                return {"ok": False, "evidence": "getter did not return 180"}
             r = gp.set_boot_failure_threshold_video_s(420)
             if not r.get("ok") or gp.boot_failure_threshold_video_s() != 420.0 or gp.boot_failure_threshold_s() != 150.0:
                 return {"ok": False, "evidence": f"set 420 failed or touched the image limit: {r}, vid={gp.boot_failure_threshold_video_s()}, img={gp.boot_failure_threshold_s()}"}
@@ -71,8 +71,8 @@ async def check_video_boot_limit(harness: dict) -> dict:
                 fd = gp.boot_failure_threshold_video_s()
             finally:
                 undo2(); _redirect(tmp); fresh.cleanup()
-            if fd != 300.0:
-                return {"ok": False, "evidence": f"fresh store default expected 300, found {fd}"}
+            if fd != 180.0:
+                return {"ok": False, "evidence": f"fresh store default expected 180, found {fd}"}
         finally:
             undo()
     # the watchdog picks the limit by _boot_is_video
@@ -82,7 +82,7 @@ async def check_video_boot_limit(harness: dict) -> dict:
     miss = [n for n in need if n not in src]
     if miss:
         return {"ok": False, "evidence": f"runpod_manager selection code missing: {miss}"}
-    return {"ok": True, "evidence": "old file -> video 300 s added (image 150 s kept); set 420 ok; 30/99999/'abc' refused; image and video independent; fresh default 300; watchdog selects by _boot_is_video (video->video limit, else image limit)"}
+    return {"ok": True, "evidence": "old file -> video 180 s added (image 150 s kept); set 420 ok; 30/99999/'abc' refused; image and video independent; fresh default 180; watchdog selects by _boot_is_video (video->video limit, else image limit)"}
 
 
 async def check_describe_submit_error(harness: dict) -> dict:
