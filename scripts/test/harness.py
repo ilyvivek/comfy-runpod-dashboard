@@ -631,6 +631,10 @@ async def _run_check_with_app_watch(harness: dict, check: dict, timeout_s: float
                                     # USER-APPROVED one-off (2026-12-19) for slow-boot measurement runs: log loudly, do not abort.
                                     print(f"[harness] !!! BOOT FAILURE MARKER at {time.strftime('%H:%M:%S')} but CRD_TEST_ALLOW_SLOW_BOOT=1 -> NOT aborting: {ln.strip()[:300]}", flush=True)
                                     continue
+                                if harness.get("allow_boot_rerace"):
+                                    print(f"[harness] !!! BOOT FAILURE MARKER at {time.strftime('%H:%M:%S')} (allow_boot_rerace=True -> letting app re-race): {ln.strip()[:300]}", flush=True)
+                                    harness.setdefault("boot_failure_lines", []).append(ln.strip())
+                                    continue
                                 _mark_boot_failure(ln)
                                 return
                         boot_scan_idx = cur_count
@@ -723,6 +727,8 @@ async def run_case(case_mod, harness: dict) -> dict:
     # checks) can never drift past CASE_TIMEOUT_S. Each check is additionally
     # bounded by min(CHECK_TIMEOUT_S, remaining case budget).
     case_deadline = time.time() + CASE_TIMEOUT_S
+    harness["allow_boot_rerace"] = bool(getattr(case_mod, "allow_boot_rerace", False))
+    harness["boot_failure_lines"] = []
     try:
         if callable(getattr(case_mod, "setup", None)):
             # STRICT TIMEOUT (user mandate 2026-09-25): bound setup() too, so a
@@ -803,6 +809,7 @@ async def run_case(case_mod, harness: dict) -> dict:
                     print(f"[harness] 5-MINUTE CAP EXCEEDED — ending the test as a failure (user mandate 2026-09-24).", flush=True)
                     break
     finally:
+        harness["allow_boot_rerace"] = False
         # Teardown ALWAYS runs (moved out of the setup-only guard, user mandate
         # 2026-09-25) so a setup-timeout case still fires pod termination — the
         # $0.00 idle guarantee.

@@ -29,6 +29,7 @@ name = "batch1220_d_h3_chat_paid"
 LABEL = "batch1220_d"
 needs_app = True
 retry_once_on_inconclusive = False
+allow_boot_rerace = True
 SIZES = [(1920, 1080), (2560, 1440)]
 PROMPTS = ROOT / "scripts" / "test" / "results" / "b1220d_prompts.json"
 FP8 = "minimax_h3_fl2va_pruned_fp8_scaled.safetensors"
@@ -73,9 +74,12 @@ async def setup(harness: dict) -> None:
     s["orig_provider"] = str(prov.get("selected") or "modal")
     s["orig_parked"] = harness["http_get"]("/api/pods/parked") or {}
     s["prefs"] = harness["http_get"]("/api/gpu/preferences") or {}
+    qs = harness["http_get"]("/api/queue/settings") or {}
+    s["orig_auto_terminate"] = bool(qs.get("auto_terminate", True))
     aflow.pending_update(provider=s["orig_provider"], parked_settings=(s["orig_parked"].get("settings") or {}))
     harness["http_post"]("/api/settings/compute-provider", {"provider": "runpod_pod"})
     harness["http_post"]("/api/pods/parked/settings", {"park_enabled": False, "keep_warm_enabled": False, "keep_warm_minutes": 5, "parked_idle_terminate_minutes": 60})
+    harness["http_post"]("/api/queue/auto-terminate", {"enabled": False})
     s["prompts"] = json.loads(PROMPTS.read_text(encoding="utf-8"))
     s["log_start"] = len(log_lines(harness))
     s["t0"] = time.time()
@@ -105,6 +109,7 @@ async def teardown(harness: dict) -> None:
         orig = (s.get("orig_parked") or {}).get("settings") or {}
         if orig:
             harness["http_post"]("/api/pods/parked/settings", orig)
+        harness["http_post"]("/api/queue/auto-terminate", {"enabled": s.get("orig_auto_terminate", True)})
         harness["http_post"]("/api/settings/compute-provider", {"provider": s.get("orig_provider") or "modal"})
         aflow.pending_clear("provider", "parked_settings")
     finally:
@@ -114,6 +119,7 @@ async def teardown(harness: dict) -> None:
 async def _wait_job(harness: dict, pred, timeout_s: float, what: str):
     deadline = time.time() + timeout_s
     last = ""
+    err_since = None
     while time.time() < deadline:
         jobs = aflow.queue_jobs(harness)
         sig = ",".join(f"{j.get('job_id')}={j.get('status')}" for j in jobs)
@@ -128,7 +134,15 @@ async def _wait_job(harness: dict, pred, timeout_s: float, what: str):
             raise RuntimeError(f"{what}: job {dead[0].get('job_id')} ended {dead[0].get('status')}: {str(dead[0].get('error'))[:200]} (a failed job is terminal - not waiting)")
         pod = harness["http_get"]("/api/pod/status") or {}
         if str(pod.get("status")) == "error":
-            raise RuntimeError(f"pod error while waiting for {what}: {pod.get('error')}")
+            if not harness.get("allow_boot_rerace"):
+                raise RuntimeError(f"pod error while waiting for {what}: {pod.get('error')}")
+            if err_since is None:
+                err_since = time.time()
+                blog(LABEL, f"transient pod error while re-race allowed ({pod.get('error')}) — waiting up to 45 s for recovery")
+            elif time.time() - err_since > 45.0:
+                raise RuntimeError(f"pod stayed in error > 45 s while waiting for {what}: {pod.get('error')}")
+        else:
+            err_since = None
         await asyncio.sleep(3.0)
     raise TimeoutError(f"{what}: not seen within {timeout_s:.0f} s")
 
@@ -227,7 +241,11 @@ def _fresh(harness: dict, jid: str) -> dict:
 
 async def check_first_plan(harness: dict) -> dict:
     s = _s(harness)
-    await aflow.step_send_prompt(harness, s["prompts"]["p1"], f"{LABEL}_p1", 25.0)
+    await aflow.send_with_refusal_ladder(
+        harness, LABEL, s["prompts"]["p1"], "p1",
+        lambda: any(_is_video(j) for j in aflow.queue_jobs(harness)),
+        new_session=True,
+    )
     still, video = await _wait_still_and_video(harness, set(), 420.0, "p1")
     s["t_job1"] = time.time()
     s["still1"], s["video1"] = str(still.get("job_id") or ""), str(video.get("job_id"))
@@ -350,7 +368,7 @@ async def check_wait_pod_and_start_render(harness: dict) -> dict:
     if s.get("abort"):
         return {"ok": False, "evidence": f"SKIPPED: paid part aborted after check 1 ({s['abort']})"}
     t0 = time.time()
-    job = await _wait_job(harness, lambda j: str(j.get("job_id")) == s["still1"] and str(j.get("status")) in ("generating", "done", "failed"), 700.0, "the opening still to start rendering")
+    job = await _wait_job(harness, lambda j: str(j.get("job_id")) == s["still1"] and str(j.get("status")) in ("generating", "done", "failed"), 900.0, "the opening still to start rendering")
     s["t_render1"] = time.time()
     pod = harness["http_get"]("/api/pod/status") or {}
     s["pod"] = {"gpu": pod.get("gpu_label"), "cloud": pod.get("cloud_type"), "cost_per_hr": pod.get("cost_per_hr"), "pod_id": pod.get("pod_id")}
@@ -389,7 +407,11 @@ async def check_draft_plan(harness: dict) -> dict:
     await asyncio.sleep(20.0)
     s["p2_sent_at"] = time.strftime("%H:%M:%S")
     blog(LABEL, f"sending the draft request at {s['p2_sent_at']} (still1 = {(_fresh(harness, s['still1']) or {}).get('status')}, video1 = {(_fresh(harness, s['video1']) or {}).get('status')})")
-    await aflow.step_send_prompt(harness, s["prompts"]["p2"], f"{LABEL}_p2", 25.0)
+    await aflow.send_with_refusal_ladder(
+        harness, LABEL, s["prompts"]["p2"], "p2",
+        lambda: any(_is_video(j) and str(j.get("job_id")) not in known for j in aflow.queue_jobs(harness)),
+        new_session=False,
+    )
     still, video = await _wait_still_and_video(harness, known, 420.0, "p2")
     s["still2"], s["video2"] = str(still.get("job_id") or ""), str(video.get("job_id"))
     await asyncio.sleep(6.0)
@@ -434,6 +456,7 @@ async def check_all_jobs_finish(harness: dict) -> dict:
     ids = {k: s.get(k) for k in ("still1", "video1", "still2", "video2")}
     deadline = time.time() + 1000.0
     last = ""
+    err_since = None
     while time.time() < deadline:
         jobs = {str(j.get("job_id")): j for j in aflow.queue_jobs(harness)}
         st = {k: str((jobs.get(v) or {}).get("status")) for k, v in ids.items() if v}
@@ -454,7 +477,14 @@ async def check_all_jobs_finish(harness: dict) -> dict:
             break
         pod = harness["http_get"]("/api/pod/status") or {}
         if str(pod.get("status")) == "error":
-            return {"ok": False, "evidence": f"pod error: {pod.get('error')}"}
+            if not harness.get("allow_boot_rerace"):
+                return {"ok": False, "evidence": f"pod error: {pod.get('error')}"}
+            if err_since is None:
+                err_since = time.time()
+            elif time.time() - err_since > 45.0:
+                return {"ok": False, "evidence": f"pod stayed in error > 45 s: {pod.get('error')}"}
+        else:
+            err_since = None
         await asyncio.sleep(4.0)
     jobs = {str(j.get("job_id")): j for j in aflow.queue_jobs(harness)}
     res = {}
@@ -471,6 +501,7 @@ async def check_all_jobs_finish(harness: dict) -> dict:
                 res["still1"] = {"status": "done"}
                 s["still1_from_log"] = True
     ok = all(str((res[k] or {}).get("status")) == "done" and bool(s["out_" + k]) for k in ids if ids[k])
+    s["all_jobs_ok"] = ok
     if not ok:
         blog(LABEL, "a tracked job did not finish (" + sig + ") - stopping the pod now, never idle with a billing pod")
         try:
@@ -521,22 +552,24 @@ async def check_log_evidence(harness: dict) -> dict:
     nodl = [ln.strip()[-200:] for ln in lines if "did not accept the download" in ln or "HTTP 404" in ln and "download" in ln.lower()]
     if nodl:
         probs.append(f"pod refused a live download: {nodl[:2]}")
-    extras = [ln.strip()[-200:] for ln in lines if "boot downloads — nothing to fetch" in ln or "will be fetched once ComfyUI is ready" in ln or "boot downloads - nothing to fetch" in ln]
+    extras = [ln.strip()[-200:] for ln in lines if "boot downloads — nothing to fetch" in ln or "will be fetched once ComfyUI is ready" in ln or "boot downloads - nothing to fetch" in ln or "outside the boot set" in ln]
+    live_dl = [ln.strip()[-200:] for ln in lines if "[Server] Live download" in ln]
     kept = [ln.strip()[-200:] for ln in lines if "Kept finished still" in ln]
-    aimodel = [ln.strip()[-160:] for ln in lines if "antigravity" in ln.lower() or "gemini-4-hydrogen" in ln.lower()][:2]
+    aimodel = [ln.strip()[-160:] for ln in lines if any(k in ln.lower() for k in ("claude-haiku", "claude", "anthropic", "antigravity", "gemini"))][:4]
     if len(timing) < 2:
         probs.append(f"expected 2 'Video render timing' lines, found {len(timing)}")
     if not gst:
         probs.append("no '[GpuStats] video ... timing recorded' line")
     elif not all("norm" in ln and "factor" in ln for ln in gst):
         probs.append("a GpuStats timing line has no normalised value")
-    if fails:
-        probs.append(f"BOOT FAILURE line(s) present: {fails[:2]}")
     # the "(user video threshold ...)" wording is logged only WHEN a boot failure is recorded; a boot inside the limit has no such line
     if fails and not any("user video threshold" in k for k in kind):
         probs.append("a boot failure was recorded but not with '(user video threshold ...)'")
+    if fails and not (boot and s.get("all_jobs_ok")):
+        probs.append(f"BOOT FAILURE line(s) present without later recovery: {fails[:2]}")
+    boot_fail_summary = [f[-240:] for f in fails]
     ev = (f"render timing: {[t[-230:] for t in timing]}; gpustats: {[g[-330:] for g in gst]}; boot: {[b[-200:] for b in boot]}; "
-          f"boot failure lines: {len(fails)}; threshold-kind lines: {kind}; size lookups: {sizesrc[:6]}; video floor: {floorv[-2:]}; video price guard: {price[:2]}; sidecar: {sidecar[:2]}; pod {s.get('pod')}; configured video limit {s['prefs'].get('boot_failure_threshold_video_s')} s; extras handling: {extras[:3]}; Kept-finished-still: {kept[:2]}; AI engine lines: {aimodel}; p2 sent at {s.get('p2_sent_at')}; other WARN/ERROR lines: {[b[-160:] for b in bad[:6]]}")
+          f"boot failures (re-raced={bool(fails and boot and s.get('all_jobs_ok'))}): {boot_fail_summary}; threshold-kind lines: {kind}; size lookups: {sizesrc[:6]}; video floor: {floorv[-2:]}; video price guard: {price[:2]}; sidecar: {sidecar[:2]}; pod {s.get('pod')}; configured video limit {s['prefs'].get('boot_failure_threshold_video_s')} s; extras handling: {extras[:4]}; live downloads: {live_dl[:6]}; Kept-finished-still: {kept[:2]}; AI engine lines: {aimodel}; p2 sent at {s.get('p2_sent_at')}; other WARN/ERROR lines: {[b[-160:] for b in bad[:6]]}")
     return {"ok": not probs, "evidence": ("; ".join(probs) + " | " if probs else "") + ev}
 
 

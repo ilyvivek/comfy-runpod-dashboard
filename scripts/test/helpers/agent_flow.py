@@ -298,11 +298,11 @@ def apply_pending_restore(label: str) -> None:
 
 
 async def use_everyday_config(harness: dict, label: str) -> None:
-    """Agent cases chat on the CHEAPEST config of the OTHER subscription (user mandate 2026-12-20): Claude Code
-    starts the run, so Google: 'Gemini 4 Hydrogen' (id gemini-4-hydrogen). Only when Google hit its usage limit,
-    set CRD_TEST_AI_CONFIG=claude-haiku. Never OpenRouter/Everyday. The user's own active choice is written to
+    """Agent cases chat on the CHEAPEST config of the OTHER subscription (user mandate 2026-12-20): Antigravity
+    starts the run, so Anthropic: 'Claude Haiku' (id claude-haiku). Only when Anthropic hit its usage limit,
+    set CRD_TEST_AI_CONFIG=gemini-4-hydrogen. Never OpenRouter/Everyday. The user's own active choice is written to
     the pending-restore file at once and put back in standard_teardown."""
-    want = os.getenv("CRD_TEST_AI_CONFIG", "gemini-4-hydrogen")
+    want = os.getenv("CRD_TEST_AI_CONFIG", "claude-haiku")
     try:
         d = await asyncio.to_thread(_cfg_http, "GET", "/api/ai/configs")
         active = d.get("active") or ""
@@ -705,3 +705,107 @@ async def wait_output_count(harness: dict, min_count: int, label: str, timeout_s
     landed = len(find_new_output(harness, harness.get("outputs_before") or set()))
     ev = await evidence(harness, af(harness).get("run_id"))
     raise TimeoutError(f"Only {landed} new image file(s) landed (expected {min_count}).\n{ev}")
+
+# ---------------------------------------------------------------------------------------------------------------
+# REFUSAL LADDER (user decision 2026-12-20): the test prompts are always explicit. When the app's AI refuses for
+# sexual content, send the SAME prompt again with the SAME configuration in a NEW chat session; after 5 refusals in
+# a row go to the next configuration. OpenRouter ("everyday") only after every Gemini/Claude configuration refused 5x.
+# A usage-limit error skips to the next configuration at once.
+LADDER = ["claude-haiku", "claude-sonnet-9c47", "gemini-4-hydrogen", "gemini-4-carbon", "everyday"]
+REFUSAL_RE = re.compile(r"(cannot|can't|can not|unable to|won't|will not|not able to|am not allowed|decline|sorry).{0,120}"
+                        r"(explicit|sexual|graphic|adult content|nsfw|pornograph|fulfil|this request|generate)", re.I | re.S)
+USAGE_RE = re.compile(r"(usage limit|quota|rate limit|limit reached|5-hour limit|limit is used up|call failed \(limit\)|hit your .{0,30}limit|resource_exhausted|exhausted|too many requests|HTTP 429)", re.I)
+
+
+def ladder_state(harness: dict) -> dict:
+    if "_ladder" not in harness:
+        want = os.getenv("CRD_TEST_AI_CONFIG", LADDER[0])
+        harness["_ladder"] = {"idx": LADDER.index(want) if want in LADDER else 0, "consec": 0, "tally": [], "started": False}
+    return harness["_ladder"]
+
+
+def _reply_text_since(harness: dict, start_idx: int) -> tuple[bool, str]:
+    """(a complete reply arrived in this turn, its text) from the AI REPLY block in the log since start_idx."""
+    lines = harness["log_watcher"].raw_lines[start_idx:]
+    has_stream = any("Streamed reply received" in ln for ln in lines)
+    text, grab, ended = [], False, False
+    for ln in lines:
+        if "AI REPLY (" in ln:
+            grab = True
+            continue
+        if grab and ("END AI THINKING" in ln or "===== " in ln):
+            ended = True
+            break
+        if grab:
+            text.append(ln)
+    return (has_stream and ended), "\n".join(text)[:900]
+
+
+async def _ladder_activate(harness: dict, label: str, cfg: str) -> None:
+    d = await asyncio.to_thread(_cfg_http, "GET", "/api/ai/configs")
+    ids = [c.get("id") for c in d.get("configs", [])]
+    if cfg not in ids:
+        raise RuntimeError(f"AI configuration '{cfg}' not found (have {ids})")
+    if d.get("active") != cfg:
+        await asyncio.to_thread(_cfg_http, "POST", f"/api/ai/configs/{cfg}/activate")
+    print(f"[harness {label}] AI configuration now '{cfg}'.", flush=True)
+
+
+async def send_with_refusal_ladder(harness: dict, label: str, prompt: str, tag: str, ready, new_session: bool, wait_s: float = 150.0) -> None:
+    """Send `prompt`; return once ready() is true or the AI answered with something that is NOT a refusal (the
+    caller's own waiting/nudging then takes over). Raises when the whole ladder refused."""
+    st = ladder_state(harness)
+    first = not st["started"]
+    st["started"] = True
+    attempts = 0
+    while True:
+        if st["idx"] >= len(LADDER):
+            raise RuntimeError(f"every configuration refused: tally {st['tally']}")
+        cfg = LADDER[st["idx"]]
+        await _ladder_activate(harness, label, cfg)
+        if attempts > 0 and new_session:
+            page = harness["driver"].page
+            await page.evaluate("""() => { const b = document.getElementById('ah-ses-new-btn') || document.getElementById('ah-ses-slim-new-btn'); if (b) b.click(); }""")
+            await asyncio.sleep(2.0)
+        attempts += 1
+        start_idx = len(harness["log_watcher"].raw_lines)
+        await step_send_prompt(harness, prompt, f"{label}_{tag}_try{attempts}" if attempts > 1 else f"{label}_{tag}", 25.0)
+        t0 = time.time()
+        verdict = "wait"
+        while time.time() - t0 < wait_s:
+            if ready():
+                return
+            got, text = _reply_text_since(harness, start_idx)
+            recent = "\n".join(harness["log_watcher"].raw_lines[start_idx:])
+            err_lines = "\n".join(l for l in harness["log_watcher"].raw_lines[start_idx:] if "AIEngine" in l and ("ERROR" in l or "WARNING" in l))
+            if USAGE_RE.search(err_lines):
+                verdict = "usage"
+                break
+            if got:
+                if "enqueue_generation" in recent:
+                    verdict = "ok"
+                elif USAGE_RE.search(text):
+                    verdict = "usage"
+                elif REFUSAL_RE.search(text):
+                    verdict = "refused"
+                else:
+                    verdict = "other"
+                break
+            await asyncio.sleep(2.0)
+        if verdict in ("ok", "other"):
+            return
+        if verdict == "wait":
+            return   # nothing arrived in wait_s: the caller's own wait/nudge decides
+        if verdict == "usage":
+            st["tally"].append(f"{cfg}: usage limit -> next")
+            print(f"[harness {label}] AI usage limit on '{cfg}' - switching to the next configuration.", flush=True)
+            st["idx"] += 1
+            st["consec"] = 0
+            continue
+        st["consec"] += 1
+        st["tally"].append(f"{cfg}: refusal {st['consec']}")
+        print(f"[harness {label}] REFUSAL {st['consec']}/5 on '{cfg}' ({time.strftime('%H:%M:%S')}): {text[:140]!r} - sending the same prompt again{' in a new session' if new_session else ''}.", flush=True)
+        if st["consec"] >= 5:
+            st["idx"] += 1
+            st["consec"] = 0
+            print(f"[harness {label}] '{cfg}' refused 5 times in a row - moving to the next configuration.", flush=True)
