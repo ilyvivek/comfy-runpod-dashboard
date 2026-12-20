@@ -376,6 +376,19 @@ async def check_draft_plan(harness: dict) -> dict:
     if s.get("abort"):
         return {"ok": False, "evidence": f"SKIPPED: paid part aborted after check 1 ({s['abort']})"}
     known = {s["still1"], s["video1"]} - {""}
+    # Time the draft request to hit the race the 4de3efb fix covers: the AI's reply (about 40-100 s) should land around the
+    # moment still1 finishes while video1 still waits for it. Send 20 s after still1 started rendering.
+    t_w = time.time()
+    while time.time() - t_w < 300.0:
+        j = _fresh(harness, s["still1"]) if s["still1"] else {}
+        if str(j.get("status")) == "generating" or not j:
+            break
+        if str(j.get("status")) in TERMINAL_BAD + ("done",):
+            break
+        await asyncio.sleep(2.0)
+    await asyncio.sleep(20.0)
+    s["p2_sent_at"] = time.strftime("%H:%M:%S")
+    blog(LABEL, f"sending the draft request at {s['p2_sent_at']} (still1 = {(_fresh(harness, s['still1']) or {}).get('status')}, video1 = {(_fresh(harness, s['video1']) or {}).get('status')})")
     await aflow.step_send_prompt(harness, s["prompts"]["p2"], f"{LABEL}_p2", 25.0)
     still, video = await _wait_still_and_video(harness, known, 420.0, "p2")
     s["still2"], s["video2"] = str(still.get("job_id") or ""), str(video.get("job_id"))
@@ -505,6 +518,12 @@ async def check_log_evidence(harness: dict) -> dict:
         probs_pre = ""
     bad = [ln for ln in lines if any(k in ln for k in ("FAILED", "ERROR", "Traceback")) and "uvicorn.access" not in ln]
     probs = [probs_pre] if probs_pre else []
+    nodl = [ln.strip()[-200:] for ln in lines if "did not accept the download" in ln or "HTTP 404" in ln and "download" in ln.lower()]
+    if nodl:
+        probs.append(f"pod refused a live download: {nodl[:2]}")
+    extras = [ln.strip()[-200:] for ln in lines if "boot downloads — nothing to fetch" in ln or "will be fetched once ComfyUI is ready" in ln or "boot downloads - nothing to fetch" in ln]
+    kept = [ln.strip()[-200:] for ln in lines if "Kept finished still" in ln]
+    aimodel = [ln.strip()[-160:] for ln in lines if "antigravity" in ln.lower() or "gemini-4-hydrogen" in ln.lower()][:2]
     if len(timing) < 2:
         probs.append(f"expected 2 'Video render timing' lines, found {len(timing)}")
     if not gst:
@@ -517,7 +536,7 @@ async def check_log_evidence(harness: dict) -> dict:
     if fails and not any("user video threshold" in k for k in kind):
         probs.append("a boot failure was recorded but not with '(user video threshold ...)'")
     ev = (f"render timing: {[t[-230:] for t in timing]}; gpustats: {[g[-330:] for g in gst]}; boot: {[b[-200:] for b in boot]}; "
-          f"boot failure lines: {len(fails)}; threshold-kind lines: {kind}; size lookups: {sizesrc[:6]}; video floor: {floorv[-2:]}; video price guard: {price[:2]}; sidecar: {sidecar[:2]}; pod {s.get('pod')}; configured video limit {s['prefs'].get('boot_failure_threshold_video_s')} s; other WARN/ERROR lines: {[b[-160:] for b in bad[:6]]}")
+          f"boot failure lines: {len(fails)}; threshold-kind lines: {kind}; size lookups: {sizesrc[:6]}; video floor: {floorv[-2:]}; video price guard: {price[:2]}; sidecar: {sidecar[:2]}; pod {s.get('pod')}; configured video limit {s['prefs'].get('boot_failure_threshold_video_s')} s; extras handling: {extras[:3]}; Kept-finished-still: {kept[:2]}; AI engine lines: {aimodel}; p2 sent at {s.get('p2_sent_at')}; other WARN/ERROR lines: {[b[-160:] for b in bad[:6]]}")
     return {"ok": not probs, "evidence": ("; ".join(probs) + " | " if probs else "") + ev}
 
 
