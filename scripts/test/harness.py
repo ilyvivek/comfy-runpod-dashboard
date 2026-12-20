@@ -235,6 +235,10 @@ class LogWatcher:
             size = self.file_path.stat().st_size
         except OSError:
             return  # file does not exist yet — the poller will pick it up
+        if size < self._offset:
+            # the app rotated dashboard.log (midnight rollover, seen 2026-12-20 00:00): read the new file from the start
+            self._offset = 0
+            self._buffer = ""
         if size <= self._offset:
             return
         try:
@@ -571,6 +575,10 @@ async def _run_check_with_app_watch(harness: dict, check: dict, timeout_s: float
                     if cur_count > boot_scan_idx:
                         for ln in cur_lines[boot_scan_idx:cur_count]:
                             if BOOT_FAILURE_MARKER in ln:
+                                if os.getenv("CRD_TEST_ALLOW_SLOW_BOOT") == "1":
+                                    # USER-APPROVED one-off (2026-12-19) for slow-boot measurement runs: log loudly, do not abort.
+                                    print(f"[harness] !!! BOOT FAILURE MARKER at {time.strftime('%H:%M:%S')} but CRD_TEST_ALLOW_SLOW_BOOT=1 -> NOT aborting: {ln.strip()[:300]}", flush=True)
+                                    continue
                                 _mark_boot_failure(ln)
                                 return
                         boot_scan_idx = cur_count
