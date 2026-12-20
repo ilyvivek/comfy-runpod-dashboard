@@ -1576,8 +1576,7 @@ class ComfyClient:
         """Poll /history/<id> until the prompt is filed with outputs (up to max_wait_s).
 
         Cancel/terminate cancel the awaiting task, which ends the sleep at once; a pod that
-        has gone away ends the wait early. Returns the last history seen."""
-        from backend.runpod_manager import runpod_manager
+        has gone away ends the wait early (its history fetch fails). Returns the last history seen."""
         logger.info(
             "[ComfyClient] History for prompt %s not filed yet — waiting up to %.0f s (expected the prompt key with outputs, found keys: %s).",
             prompt_id, max_wait_s, list(history.keys()),
@@ -1586,9 +1585,8 @@ class ComfyClient:
         t0 = loop.time()
         while loop.time() - t0 < max_wait_s:
             await asyncio.sleep(poll_s)
-            if not getattr(getattr(runpod_manager, "state", None), "pod_id", "") and getattr(runpod_manager, "state", None) is not None:
-                logger.info("[ComfyClient] The pod is gone — no longer waiting for the history of prompt %s.", prompt_id)
-                break
+            # No RunPod pod-id check here: other compute providers have no pod id, and a
+            # pod that is really gone makes the history fetch below fail, which ends the wait.
             try:
                 history = await self._history_with_retry(prompt_id)
             except Exception as exc:
