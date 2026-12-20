@@ -287,7 +287,10 @@ async def _viewer_suite(h, w, hh, light: bool) -> tuple[bool, str]:
     p1 = await page.evaluate(VSTATE)
     if not p1["paused"]:
         probs.append("play button did not pause")
-    t0 = p1["t"]
+    # a pause lands between frames; the first step snaps to the frame grid, so snap first and measure after
+    await page.keyboard.press(".")
+    await asyncio.sleep(0.4)
+    t0 = (await page.evaluate(VSTATE))["t"]
     await page.keyboard.press(".")
     await asyncio.sleep(0.4)
     p2 = await page.evaluate(VSTATE)
