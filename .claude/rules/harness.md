@@ -57,6 +57,13 @@ List every related OR unrelated issue found; each one is then fixed (rule above)
 - App-close detection lives ONLY in the core (`_run_check_with_app_watch`): the CDP port
   closing (probe every 0.5 s) plus a 20 s log-stall fallback. Never bypass the wrapper. The
   report must say "THE USER CLOSED THE APP WINDOW (detected at HH:MM:SS, signal: ...)".
+- **A user close means something was wrong (user mandate 2026-12-20).** Every app close during a
+  run is classified by source (user window close vs app crash/failsafe/time-lock vs harness) with
+  the evidence line. When the USER closed it, treat that as a problem report, never as
+  interference: find what the run was doing in the minutes before (idle/frozen waits, stuck
+  jobs, a billing pod with nothing running, misleading banners, broken UI in the last
+  screenshots) and report the cause as a finding to fix. User clicks during a run (Publish,
+  Retry, Reports) are the user's own actions — never block or undo them; note them in the report.
 - Teardown always terminates the pod, even on failure.
 - Live cases never chat in one of the user's sessions: `agent_flow.standard_setup` remembers the session list and the open session and starts a fresh one; `standard_teardown` deletes every session the run made and reopens the user's. A stopped run skips teardown: after stopping one, delete its leftover sessions (check their text first) (2026-12-18). Stopping the harness also kills the app it started WITHOUT its shutdown cleanup, so parked pods survive: list the account's pods and delete every `comfy-parked-*` test pod, and restore what the case changed (parked-pod settings in `dist\parked_pod_settings.json`, the active AI configuration in `dist\ai_configurations.json`, the open session in `dist\sessions.json`) (2026-12-19).
 
