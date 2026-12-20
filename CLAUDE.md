@@ -64,6 +64,16 @@ without a one-line explanation. Cite a file as a clickable link only when it hel
    babysits a build, harness or log.
 5. **Done** — the closing message (§8).
 
+**Fix what you find — always (user mandate 2026-12-20):** any issue you notice during ANY task
+— a bug, a stale or out-of-sync file, a wrong label, a broken thumbnail, a misleading log line —
+is fixed in the SAME conversation, whether or not it belongs to the task (the same rule as the
+harness's "fix what it finds"). No separate plan gate for these: fold them into the current
+work (or a follow-up helper run), and list each one in the closing message (what, why, fix).
+Still ask first for: user-owned thresholds (stall/boot timeouts, VRAM or price limits), money/
+billing, hiding or blacklisting a model, and unsettled product choices — name the issue and
+your recommendation in the same question round. Never: Kilo files, `Mods_to_make.md`, the
+read-only MST folder, or anything else §3 forbids.
+
 ## 2a. Speed: background and parallel (user mandate 2026-12-13)
 
 - **Anything that may take more than a few seconds runs in the background**
