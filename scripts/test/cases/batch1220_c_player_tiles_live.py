@@ -689,22 +689,31 @@ async def check_player_polish(harness: dict) -> dict:
         await _shot(harness, "player_after_mouse", w, hh)
         if (ms["outline"].startswith("solid") and not ms["outline"].endswith(" 0px")) or ms["trackShadow"] != "none" or ms["tlShadow"] != "none":
             probs.append(f"{w}: after a mouse click/drag the timeline still has an outline/glow: {ms}")
-        # keyboard focus: Tab until the timeline has focus
-        await page.evaluate("() => { document.activeElement && document.activeElement.blur && document.activeElement.blur(); }")
+        # keyboard focus: Tab until the timeline has focus. The mouse drag above left the browser's Tab starting point ON the timeline
+        # (the next Tab then goes to Mute), so reopen the viewer first = what a user pressing Tab right after opening it gets.
+        await page.keyboard.press("Escape")
+        await asyncio.sleep(0.5)
+        await _open_viewer(harness, 0)
+        await asyncio.sleep(0.6)
+        # the browser's Tab starting point after opening is unpredictable (it landed on Mute), so start from the Play button and
+        # press Tab like a keyboard user: Frame back, Frame forward, Time, then the Seek timeline MUST be next
+        await page.evaluate("() => document.querySelector('#ah-v-stage .ahp-play').focus()")
         got = False
         seq = []
-        for _ in range(40):
+        for _ in range(8):
             await page.keyboard.press("Tab")
             ac = await page.evaluate("() => { const a = document.activeElement; return a ? (a.id || a.className || a.tagName).toString().slice(0, 30) : ''; }")
             seq.append(ac)
             if await page.evaluate("() => document.activeElement && document.activeElement.classList.contains('ahp-tl')"):
                 got = True
                 break
-        if not got:   # Tab never reached the timeline: give it focus right after a key press (keyboard-modality focus)
+        if not got:   # the timeline MUST be in the Tab order (2026-12-20): a failure, then focus it by hand so the glow check can still run
+            probs.append(f"{w}: Tab from Play never reached the timeline within 8 presses (stops: {seq[:10]})")
             notes.append(f"{w}: Tab order never reached the timeline (first stops: {seq[:8]}); focusing it after a key press instead")
             await page.keyboard.press("Shift")
             await page.evaluate("() => document.querySelector('#ah-v-stage .ahp-tl').focus()")
             got = await page.evaluate("() => document.activeElement && document.activeElement.classList.contains('ahp-tl')")
+        notes.append(f"{w}: Tab reached the timeline after {len(seq)} press(es): {seq[-4:]}")
         ks = await page.evaluate("""() => { const tl = document.querySelector('#ah-v-stage .ahp-tl'); const t = tl.querySelector('.ahp-track'); const a = getComputedStyle(tl), b = getComputedStyle(t);
             return { outline: a.outlineStyle + ' ' + a.outlineWidth, trackShadow: b.boxShadow, matches: tl.matches(':focus-visible') }; }""")
         await page.mouse.move(w / 2, hh / 2)
@@ -843,6 +852,39 @@ async def check_gpu_label_and_typing_keys(harness: dict) -> dict:
     return {"ok": not probs, "evidence": ("; ".join(probs) if probs else "all OK") + " [" + " | ".join(notes) + "]"}
 
 
+async def check_video_count_inactive_session(harness: dict) -> dict:
+    """video_count for a NON-active session (backend/sessions_api.py): seed 2 video records, leave the session, read the list."""
+    page = _pg(harness)
+    base = app_base(harness)
+    probs, notes = [], []
+    sid = await _seed_session_videos(harness)
+    other = (harness.get("_ses_before") or [None])[0]
+    if other:
+        await page.evaluate("(id) => { const r = document.querySelector(`#ah-ses-list [data-ses-id=\"${id}\"]`); if (r) r.click(); }", other)
+        await asyncio.sleep(3.0)
+    d = await asyncio.to_thread(_req, base, "/api/sessions")
+    row = next((x for x in d.get("sessions", []) if x.get("id") == sid), {})
+    active = d.get("active_id")
+    notes.append(f"session {sid[:8]} active={active == sid}: image_count={row.get('image_count')} video_count={row.get('video_count')}")
+    if active == sid:
+        probs.append("could not leave the test session (no other session to switch to)")
+    if row.get("video_count") != 2 or row.get("image_count") != 2:
+        probs.append(f"inactive session with 2 videos reports image_count={row.get('image_count')} video_count={row.get('video_count')} (expected 2 and 2)")
+    for w, hh in SIZES:
+        await _size(harness, w, hh)
+        await asyncio.sleep(1.5)
+        await _shot(harness, "video_count_inactive_rail", w, hh)
+    # open it: the header must say "2 videos" (not "2 images")
+    await page.evaluate("(id) => { const r = document.querySelector(`#ah-ses-list [data-ses-id=\"${id}\"]`); if (r) r.click(); }", sid)
+    await asyncio.sleep(3.0)
+    sub = await page.evaluate("() => (document.getElementById('ah-session-sub') || {}).innerText || ''")
+    notes.append(f"header after opening it: {sub!r}")
+    if "video" not in sub.lower() or "image" in sub.lower().replace("2 videos", ""):
+        probs.append(f"header wording {sub!r} (expected '2 videos')")
+    await _shot(harness, "video_count_header", 2560, 1440)
+    return {"ok": not probs, "evidence": ("; ".join(probs) if probs else "all OK") + " [" + " | ".join(notes) + "]"}
+
+
 checks = [
     {"name": "B Outputs panel video tiles", "fn": check_outputs_tiles},
     {"name": "B Gallery video tiles", "fn": check_gallery_tiles},
@@ -855,4 +897,5 @@ checks = [
     {"name": "F Quick Review bar fits the picture", "fn": check_qr_bar_fit},
     {"name": "F tile badges vs hover icons", "fn": check_tile_badges_vs_hover},
     {"name": "F GPU image label and keys after typing", "fn": check_gpu_label_and_typing_keys},
+    {"name": "G video_count for an inactive session", "fn": check_video_count_inactive_session},
 ]
