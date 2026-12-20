@@ -301,12 +301,30 @@ async def check_first_plan(harness: dict) -> dict:
         if floor:
             break
         await asyncio.sleep(3.0)
+    # 2026-12-20 early VIDEO pod start: the AI's first fetch block should carry start_pod_video, the early line carries the
+    # floor and the plan's launch_pod REUSES that pod (reuse size check line, only ONE race).
+    _all = lines_since(harness, s["log_start"], "")
+    early = [ln.strip()[-230:] for ln in _all if "Early VIDEO pod start:" in ln and "REFUSED" not in ln]
+    fetched = [ln.strip()[-160:] for ln in _all if "[ContextFetch] start_pod_video" in ln]
+    reuse = [ln.strip()[-200:] for ln in _all if "reuse size check" in ln]
+    races = [ln for ln in _all if "PARALLEL LAUNCH RACE: firing" in ln]
+    s["early_notes"] = f"start_pod_video fetched: {fetched[:1]} | early line: {early[:1]} | reuse check: {reuse[:2]} | races fired: {len(races)}"
+    s["early_findings"] = []
+    if not fetched:
+        s["early_findings"].append("AI-INSTRUCTION FINDING: the AI did NOT call start_pod_video in its first fetch block")
+    if not early:
+        s["early_findings"].append("no 'Early VIDEO pod start' log line")
+    if len(races) > 1:
+        probs.append(f"{len(races)} GPU races fired (the plan's launch_pod should reuse the early pod)")
     gb = None
     if floor:
         m = re.search(r">=\s*([\d.]+)\s*GB", floor[-1])
         gb = float(m.group(1)) if m else None
+    if gb is None and early:
+        m = re.search(r"floor\s*([\d.]+)\s*GB", early[0])
+        gb = float(m.group(1)) if m else None
     if gb is None:
-        probs.append("no 'Per-job VRAM floor' line appeared within 90 s")
+        probs.append("no 'Per-job VRAM floor' or 'Early VIDEO pod start ... floor' line appeared within 90 s")
     elif gb > 48.0:
         probs.append(f"the largest-job VRAM floor is {gb} GB (> 48 GB card)")
     elif gb < 34.0:
@@ -315,7 +333,7 @@ async def check_first_plan(harness: dict) -> dict:
         probs.append("priced as an IMAGE job (Price guard (image))")
     if any("launch REFUSED" in ln for ln in lines_since(harness, s["log_start"], "")):
         probs.append("the VRAM floor refused the launch")
-    ev = (("; ".join(probs) + " | ") if probs else "") + f"VIDEO {_describe(video)} auto_first_frame={p.get('auto_first_frame')} | STILL {_describe(still)} | Krea lora_strengths carried in the VIDEO params (note, not a failure): {bool(vparam_loras)} | price: {price[:2]} | floor: {floor[-1:]} | plan steps: {steps}"
+    ev = (("; ".join(probs) + " | ") if probs else "") + f"{s.get('early_findings')} {s.get('early_notes')} | VIDEO {_describe(video)} auto_first_frame={p.get('auto_first_frame')} | STILL {_describe(still)} | Krea lora_strengths carried in the VIDEO params (note, not a failure): {bool(vparam_loras)} | price: {price[:2]} | floor: {floor[-1:]} | plan steps: {steps}"
     if probs:
         await _abort_paid(harness, "; ".join(probs)[:220])
     return {"ok": not probs, "evidence": ev}
