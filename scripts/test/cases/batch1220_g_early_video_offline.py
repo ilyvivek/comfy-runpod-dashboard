@@ -227,9 +227,57 @@ async def check_still_kept(harness: dict) -> dict:
     return {"ok": True, "evidence": "auto-clear kept the finished still for the waiting video (older done job dropped); lookup finds its file; explicit clear drops it but the video remembers the path"}
 
 
+async def check_enqueue_keeps_still(harness: dict) -> dict:
+    """Real GenerationQueue.enqueue() auto-clear keeps a done opening still needed by a pending video and logs it."""
+    import logging
+    import tempfile
+    from backend.generation_queue import GenerationQueue, GenerationJob
+
+    probs = []
+    tmp = Path(tempfile.mkdtemp()) / "still.png"
+    tmp.write_bytes(b"\x89PNG\r\n\x1a\n")
+    q = GenerationQueue()
+    q._ensure_worker = lambda: None
+    old = GenerationJob(job_id="qj_old_done", source="ai", status="done", output_files=[], finished_at=50.0, params={})
+    still = GenerationJob(job_id="qj_still", source="ai", status="done", output_files=[str(tmp)], finished_at=100.0, params={})
+    video = GenerationJob(job_id="qj_video", source="ai", status="pending", params={"auto_first_frame": True, "frames": 73})
+    q._jobs = [old, still, video]
+
+    captured: list[str] = []
+
+    class _Cap(logging.Handler):
+        def emit(self, record):
+            captured.append(self.format(record))
+
+    cap = _Cap()
+    log = logging.getLogger("GenQueue")
+    log.addHandler(cap)
+    old_lvl = log.level
+    if log.level > logging.INFO or log.level == logging.NOTSET:
+        log.setLevel(logging.INFO)
+    try:
+        new_job = await q.add_job(source="ai", models=[], params={"prompt": "draft shot"})
+    finally:
+        log.removeHandler(cap)
+        log.setLevel(old_lvl)
+
+    ids = [j.job_id for j in q._jobs]
+    kept_logs = [ln for ln in captured if "[GenQueue] Kept finished still qj_still" in ln]
+    if not kept_logs:
+        probs.append(f"missing '[GenQueue] Kept finished still qj_still' log (got {captured})")
+    if "qj_still" not in ids or "qj_old_done" in ids or new_job.job_id not in ids:
+        probs.append(f"unexpected queue after enqueue: {ids}")
+    if video.params.get("_first_frame_still") != str(tmp):
+        probs.append(f"_first_frame_still={video.params.get('_first_frame_still')!r}, expected {str(tmp)!r}")
+    if probs:
+        return {"ok": False, "evidence": "; ".join(probs)}
+    return {"ok": True, "evidence": f"enqueue() logged {kept_logs[0]!r}; queue={ids}; _first_frame_still={video.params.get('_first_frame_still')}"}
+
+
 checks = [
     {"name": "A early VIDEO start: still + H3 sizing, draft, Retry", "fn": check_early_video_start},
     {"name": "B reuse size check: park/terminate too-small pod, never a parked one", "fn": check_reuse_size},
     {"name": "D auto-clear keeps the still a waiting video needs", "fn": check_still_kept},
+    {"name": "E enqueue() auto-clear keeps finished still and logs Kept finished still", "fn": check_enqueue_keeps_still},
     {"name": "C AI rules name start_pod_video (backend + dist)", "fn": check_rules_text},
 ]

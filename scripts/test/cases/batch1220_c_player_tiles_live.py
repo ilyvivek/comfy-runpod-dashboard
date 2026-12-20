@@ -888,6 +888,63 @@ async def check_video_count_inactive_session(harness: dict) -> dict:
     return {"ok": not probs, "evidence": ("; ".join(probs) if probs else "all OK") + " [" + " | ".join(notes) + "]"}
 
 
+async def check_video_title_sidecar(harness: dict) -> dict:
+    """Verify #ah-v-title shows the video post_title ('Linen Light', 'Steam Wall') via both Outputs-panel list and Gallery /api/outputs sidecar."""
+    page = _pg(harness)
+    base = app_base(harness)
+    out_dir = Path(__file__).resolve().parents[3] / "dist" / "outputs" / DATE
+    v1 = next((p.name for p in sorted(out_dir.glob("170840_*.mp4"))), "")
+    v2 = next((p.name for p in sorted(out_dir.glob("171218_*.mp4"))), "")
+    if not v1 or not v2:
+        return {"ok": False, "evidence": f"missing fresh 170840/171218 mp4s in {out_dir} (found v1={v1!r}, v2={v2!r})"}
+    targets = [(v1, "Linen Light"), (v2, "Steam Wall")]
+    probs, notes = [], []
+
+    async def _wait_title() -> str:
+        for _ in range(40):
+            await asyncio.sleep(0.25)
+            st = await page.evaluate(VSTATE)
+            if st["open"] and st["dur"] and st["dur"] > 0:
+                await page.evaluate("() => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); }")
+                return await page.evaluate("() => (document.getElementById('ah-v-title') || {}).textContent || ''")
+        return ""
+
+    # Fetch /api/outputs once to verify the backend sidecar path returns post_title
+    api_outs = await asyncio.to_thread(_req, base, "/api/outputs")
+    raw_items = api_outs if isinstance(api_outs, list) else (api_outs.get("items") or api_outs.get("outputs") or [])
+    api_items = {it.get("name"): it for it in raw_items if isinstance(it, dict)}
+
+    for w, hh in SIZES:
+        await _size(harness, w, hh)
+        for nm, want in targets:
+            # 1) Outputs-panel path: pass post_title explicitly on an uncached item
+            await page.evaluate("([n, d, t]) => window.AHG.openViewerWithList([{ name: n, date: d, post_title: t }], 0)", [nm, DATE, want])
+            got1 = (await _wait_title()).strip()
+            if got1 != want:
+                probs.append(f"{w} {nm} outputs-path: #ah-v-title={got1!r} (expected {want!r})")
+            await page.keyboard.press("Escape")
+            await asyncio.sleep(0.4)
+
+            # 2) Gallery /api/outputs sidecar path
+            it = api_items.get(nm)
+            if not it:
+                probs.append(f"{w} {nm}: not found in /api/outputs")
+            else:
+                if (it.get("post_title") or "").strip() != want:
+                    probs.append(f"{w} {nm} /api/outputs post_title={it.get('post_title')!r} (expected {want!r})")
+                await page.evaluate("(it) => window.AHG.openViewerWithList([it], 0)", it)
+                got2 = (await _wait_title()).strip()
+                if got2 != want:
+                    probs.append(f"{w} {nm} gallery-sidecar-path: #ah-v-title={got2!r} (expected {want!r})")
+                if nm == v1:
+                    await _shot(harness, "video_title", w, hh)
+                await page.keyboard.press("Escape")
+                await asyncio.sleep(0.4)
+                notes.append(f"{w} {nm}: outputs={got1!r}, sidecar={got2!r}")
+
+    return {"ok": not probs, "evidence": ("; ".join(probs) + " | " if probs else "") + " | ".join(notes)}
+
+
 checks = [
     {"name": "B Outputs panel video tiles", "fn": check_outputs_tiles},
     {"name": "B Gallery video tiles", "fn": check_gallery_tiles},
@@ -901,4 +958,5 @@ checks = [
     {"name": "F tile badges vs hover icons", "fn": check_tile_badges_vs_hover},
     {"name": "F GPU image label and keys after typing", "fn": check_gpu_label_and_typing_keys},
     {"name": "G video_count for an inactive session", "fn": check_video_count_inactive_session},
+    {"name": "H video title sidecar in viewer", "fn": check_video_title_sidecar},
 ]
