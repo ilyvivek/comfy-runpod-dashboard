@@ -403,7 +403,11 @@
             const bits = [];
             const n = cur ? Number(cur.image_count || 0) : 0;
             const c = cur ? Number(cur.cost_usd || 0) : 0;
-            if (n > 0) bits.push(`${n} image${n === 1 ? "" : "s"}`);
+            if (n > 0) {
+                // the active session knows its outputs, so split the count into images and videos
+                const nVid = (cur && cur.id === S.activeId && Array.isArray(S.outputs)) ? doneImages().filter((r) => isVideoName(r.name)).length : 0;
+                bits.push(mediaCountText(Math.max(0, n - nVid), nVid));
+            }
             if (c > 0) bits.push(`$${c.toFixed(2)}`);
             subEl.textContent = bits.join(" · ");
             subEl.hidden = !bits.length;
@@ -647,6 +651,20 @@
     }
 
     // finished images, one per name, never a deleted one
+    // Videos are counted as videos, not images (2026-12-20): a job is a video when params.frames > 0 or its output is .mp4/.webm.
+    function isVideoName(n) { return /\.(mp4|webm)$/i.test(String(n || "")); }
+    function isVideoJob(j) {
+        if (!j) return false;
+        const f = Number(j.params && j.params.frames);
+        return (f > 0) || isVideoName(j.output_files && j.output_files[0]);
+    }
+    function mediaCountText(nImg, nVid) {
+        const parts = [];
+        if (nImg > 0) parts.push(`${nImg} image${nImg === 1 ? "" : "s"}`);
+        if (nVid > 0) parts.push(`${nVid} video${nVid === 1 ? "" : "s"}`);
+        return parts.join(" · ");
+    }
+
     function doneImages() {
         const seen = new Set();
         return S.outputs.filter((r) => r.status === "done" && r.name && !S.deleted.has(r.name) && !seen.has(r.name) && seen.add(r.name));
@@ -2446,7 +2464,8 @@
             gi++;
             const planTitle = (g.jobs[0] && g.jobs[0].params && g.jobs[0].params.plan_title) || (g.key === "current" ? "Current plan" : `Plan ${gi + 1}`);
             const doneN = g.jobs.filter((x) => x.status === "done").length;
-            const meta = `${g.jobs.length} image${g.jobs.length === 1 ? "" : "s"}${doneN ? ` · ${doneN} saved` : ""}`;
+            const nVidG = g.jobs.filter(isVideoJob).length;
+            const meta = `${mediaCountText(g.jobs.length - nVidG, nVidG)}${doneN ? ` · ${doneN} saved` : ""}`;
             out.push(`<div class="ah-out-plan-head"><span class="ah-serif ah-out-plan-title">${esc(planTitle)}</span><span class="ah-out-plan-meta">${esc(meta)}</span></div>`);
             out.push(`<div class="ah-out-grid">`);
 
@@ -3035,7 +3054,7 @@
             if (doneCount > 0) {
                 sendDesktopNotification(
                     "Generation finished",
-                    `${doneCount} image${doneCount === 1 ? "" : "s"} saved${failedCount ? ` (${failedCount} failed)` : ""}.`
+                    `${mediaCountText(jobs.filter((j) => j.status === "done" && !isVideoJob(j)).length, jobs.filter((j) => j.status === "done" && isVideoJob(j)).length)} saved${failedCount ? ` (${failedCount} failed)` : ""}.`
                 );
             }
         }
@@ -3912,7 +3931,8 @@
         } else if (snap && snap.total) totalSecs = snap.total;
         const _snapModel = snap && snap.model && !/[\[\]@]/.test(String(snap.model)) ? String(snap.model) : "";
         const model = sheetModelName(items) || _snapModel;
-        const meta = [`${total} image${total === 1 ? "" : "s"}`, model].filter(Boolean).join(" · ");
+        const nVidSheet = (assigned || []).filter((j) => j && isVideoJob(j)).length;
+        const meta = [mediaCountText(total - nVidSheet, nVidSheet) || `${total} image${total === 1 ? "" : "s"}`, model].filter(Boolean).join(" · ");
         let chip;
         if (state === "approval") chip = `<span class="ah-ps-chip warn">Needs approval</span>`;
         else if (state === "running") chip = `<span class="ah-ps-chip run"><span class="ah-ps-pulse" aria-hidden="true"></span>Running${total ? ` · ${nDone} of ${total}` : ""}</span>`;
