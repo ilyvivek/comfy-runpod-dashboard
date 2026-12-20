@@ -542,9 +542,9 @@
             setHidden(root, false);
             video.controls = false; video.removeAttribute("controls");
             const savedVol = parseFloat(lsGet(LS.vol, "0.8"));
-            video.volume = isFinite(savedVol) ? clamp(savedVol, 0, 1) : 0.8;
-            const savedMuted = lsGet(LS.muted, "0") === "1";
-            video.muted = savedMuted;                      // sound ON unless the user deliberately muted
+            video.volume = (isFinite(savedVol) && savedVol > 0) ? clamp(savedVol, 0, 1) : 0.8;  // a saved 0 would be a silent "sound on"
+            const savedMuted = false;                      // user decision 2026-12-20: sound ON at every open
+            video.muted = false;                           // (volume is remembered; mute lasts only for this clip)
             video.loop = lsGet(LS.loop, "1") !== "0";
             const sp = parseFloat(lsGet(LS.speed, "1"));
             video.playbackRate = SPEEDS.includes(sp) ? sp : 1;
