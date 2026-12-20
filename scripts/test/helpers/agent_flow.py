@@ -769,6 +769,7 @@ async def send_with_refusal_ladder(harness: dict, label: str, prompt: str, tag: 
             await asyncio.sleep(2.0)
         attempts += 1
         start_idx = len(harness["log_watcher"].raw_lines)
+        harness["_ladder_attempt_log_start"] = start_idx
         await step_send_prompt(harness, prompt, f"{label}_{tag}_try{attempts}" if attempts > 1 else f"{label}_{tag}", 25.0)
         t0 = time.time()
         verdict = "wait"

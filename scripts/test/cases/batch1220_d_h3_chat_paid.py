@@ -248,8 +248,10 @@ async def check_first_plan(harness: dict) -> dict:
     )
     still, video = await _wait_still_and_video(harness, set(), 420.0, "p1")
     s["t_job1"] = time.time()
+    win_start = harness.get("_ladder_attempt_log_start", s["log_start"])
+    s["win_start"] = win_start
     s["still1"], s["video1"] = str(still.get("job_id") or ""), str(video.get("job_id"))
-    for _ln in lines_since(harness, s["log_start"], "STEP "):
+    for _ln in lines_since(harness, win_start, "STEP "):
         _m = re.search(r'enqueue_generation \{"type": "enqueue_generation", "post_title": "([^"]+)", "models"', _ln)
         if _m and "post_title_video1" not in s:
             s["post_title_video1"] = _m.group(1)
@@ -293,13 +295,13 @@ async def check_first_plan(harness: dict) -> dict:
             probs.append("the still job has frames")
         if not any("krea" in n.lower() for n in sflat):
             probs.append(f"the still job does not use the Krea image stack: {sflat[:4]}")
-    lines = lines_since(harness, s["log_start"], "")
+    lines = lines_since(harness, win_start, "")
     if any("launch REFUSED" in ln for ln in lines):
         probs.append("the VRAM floor refused the launch")
-    steps = _plan_steps_from_log(harness, s["log_start"])
+    steps = _plan_steps_from_log(harness, win_start)
     # the opening still's enqueue must say use_default_models true; the video's must not
     udm = []
-    for ln in lines_since(harness, s["log_start"], "STEP "):
+    for ln in lines_since(harness, win_start, "STEP "):
         if "enqueue_generation" in ln:
             udm.append(('"use_default_models": true' in ln) or ("'use_default_models': True" in ln) or ('"use_default_models":true' in ln))
     if udm:
@@ -319,7 +321,7 @@ async def check_first_plan(harness: dict) -> dict:
     # price guard + per-job floor appear a few seconds after launch_pod; give them up to 90 s
     floor, price = [], []
     for _ in range(30):
-        lines = lines_since(harness, s["log_start"], "")
+        lines = lines_since(harness, win_start, "")
         floor = [ln.strip()[-210:] for ln in lines if "Per-job VRAM floor" in ln]
         price = [ln.strip()[-170:] for ln in lines if "Price guard (" in ln]
         if floor:
@@ -327,7 +329,7 @@ async def check_first_plan(harness: dict) -> dict:
         await asyncio.sleep(3.0)
     # 2026-12-20 early VIDEO pod start: the AI's first fetch block should carry start_pod_video, the early line carries the
     # floor and the plan's launch_pod REUSES that pod (reuse size check line, only ONE race).
-    _all = lines_since(harness, s["log_start"], "")
+    _all = lines_since(harness, win_start, "")
     early = [ln.strip()[-230:] for ln in _all if "Early VIDEO pod start:" in ln and "REFUSED" not in ln]
     fetched = [ln.strip()[-160:] for ln in _all if "[ContextFetch] start_pod_video" in ln]
     reuse = [ln.strip()[-200:] for ln in _all if "reuse size check" in ln]
@@ -355,7 +357,7 @@ async def check_first_plan(harness: dict) -> dict:
         probs.append(f"the largest-job VRAM floor is only {gb} GB: the 2K H3 video job should size to about 36-38 GB")
     if any("Price guard (image)" in ln for ln in lines):
         probs.append("priced as an IMAGE job (Price guard (image))")
-    if any("launch REFUSED" in ln for ln in lines_since(harness, s["log_start"], "")):
+    if any("launch REFUSED" in ln for ln in lines_since(harness, win_start, "")):
         probs.append("the VRAM floor refused the launch")
     ev = (("; ".join(probs) + " | ") if probs else "") + f"{s.get('early_findings')} {s.get('early_notes')} | VIDEO {_describe(video)} auto_first_frame={p.get('auto_first_frame')} | STILL {_describe(still)} | Krea lora_strengths carried in the VIDEO params (note, not a failure): {bool(vparam_loras)} | price: {price[:2]} | floor: {floor[-1:]} | plan steps: {steps}"
     if probs:
