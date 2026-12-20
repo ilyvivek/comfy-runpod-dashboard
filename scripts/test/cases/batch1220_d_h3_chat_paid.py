@@ -332,16 +332,18 @@ async def check_first_plan(harness: dict) -> dict:
     _all = lines_since(harness, win_start, "")
     early = [ln.strip()[-230:] for ln in _all if "Early VIDEO pod start:" in ln and "REFUSED" not in ln]
     fetched = [ln.strip()[-160:] for ln in _all if "[ContextFetch] start_pod_video" in ln]
-    reuse = [ln.strip()[-200:] for ln in _all if "reuse size check" in ln]
+    reuse = [ln.strip()[-200:] for ln in _all if "reuse size check" in ln or "reusing it instead of launching a second one" in ln]
     races = [ln for ln in _all if "PARALLEL LAUNCH RACE: firing" in ln]
-    s["early_notes"] = f"start_pod_video fetched: {fetched[:1]} | early line: {early[:1]} | reuse check: {reuse[:2]} | races fired: {len(races)}"
+    lp_idx = next((i for i, ln in enumerate(_all) if "launch_pod" in ln and "STEP " in ln), None)
+    races_in_plan = [ln for ln in (_all[lp_idx:] if lp_idx is not None else []) if "PARALLEL LAUNCH RACE: firing" in ln]
+    s["early_notes"] = f"start_pod_video fetched: {fetched[:1]} | early line: {early[:1]} | reuse check: {reuse[:2]} | races fired: {len(races)} (in plan: {len(races_in_plan)})"
     s["early_findings"] = []
     if not fetched:
         s["early_findings"].append("AI-INSTRUCTION FINDING: the AI did NOT call start_pod_video in its first fetch block")
     if not early:
         s["early_findings"].append("no 'Early VIDEO pod start' log line")
-    if len(races) > 1:
-        probs.append(f"{len(races)} GPU races fired (the plan's launch_pod should reuse the early pod)")
+    if races_in_plan or (early and not reuse):
+        probs.append(f"plan launch_pod did not reuse the early pod (races_in_plan={len(races_in_plan)}, reuse={len(reuse)})")
     gb = None
     if floor:
         m = re.search(r">=\s*([\d.]+)\s*GB", floor[-1])
