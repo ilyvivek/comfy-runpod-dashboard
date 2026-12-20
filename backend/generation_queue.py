@@ -339,7 +339,12 @@ class GenerationQueue:
             # had to click Clear queue by hand. Drop them the moment a new job
             # arrives — the queue then always reads as "the current work".
             before = len(self._jobs)
-            self._jobs = [j for j in self._jobs if j.status in ("pending", "preparing", "generating")]
+            # KEEP A WAITING VIDEO'S STILL (user decision 2026-12-20, seen live 13:36: a second request
+            # cleared plan 1's finished opening still while its video was still waiting, and the video
+            # then failed with "no completed image job"). Automatic clears keep every finished still a
+            # pending video needs as its first frame; an explicit "Clear finished" can still drop it.
+            _kept_ids = self._stills_needed_by_pending_videos()
+            self._jobs = [j for j in self._jobs if j.status in ("pending", "preparing", "generating") or j.job_id in _kept_ids]
             cleared = before - len(self._jobs)
             self._jobs.append(job)
         if cleared:
@@ -450,6 +455,45 @@ class GenerationQueue:
             logger.info("[GenQueue] Cancelled %d queued job(s) (%s).", len(jobs), reason or "manual pod termination")
             await self._broadcast_queue()
         return len(jobs)
+
+    def _first_frame_still_for(self, video: "GenerationJob") -> tuple["GenerationJob | None", str]:
+        """The finished image job (and its picture path) a video job would take as its first frame:
+        the same selection the first-frame step uses (this scene's still for a film, else the newest)."""
+        _scene_group = str((video.params or {}).get("scene_group") or "").strip()
+        _scene_index = int((video.params or {}).get("scene_index") or 0)
+        best_job, best_path, best_ts = None, "", -1.0
+        for _other in self._jobs:
+            if _other is video or _other.status != "done":
+                continue
+            if _scene_group:
+                if str((_other.params or {}).get("scene_group") or "").strip() != _scene_group \
+                        or int((_other.params or {}).get("scene_index") or 0) != _scene_index:
+                    continue
+            for _f in (_other.output_files or []):
+                if str(_f).lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+                    _ts = float(_other.finished_at or 0.0)
+                    if _ts >= best_ts:
+                        best_job, best_path, best_ts = _other, str(_f), _ts
+                    break
+        return best_job, best_path
+
+    def _stills_needed_by_pending_videos(self) -> set[str]:
+        """Job ids of finished stills that a still-waiting auto-first-frame video depends on.
+        Also remembers the still's saved path on the video job (survives even an explicit clear)."""
+        keep: set[str] = set()
+        for v in self._jobs:
+            if v.status not in ("pending", "preparing", "generating"):
+                continue
+            p = v.params or {}
+            if not p.get("auto_first_frame") or v.reference_image:
+                continue
+            still, path = self._first_frame_still_for(v)
+            if still is not None:
+                keep.add(still.job_id)
+                v.params["_first_frame_still"] = path
+                logger.info("[GenQueue] Kept finished still %s — pending video %s uses it as its first frame (%s).",
+                            still.job_id, v.job_id, path)
+        return keep
 
     async def clear_finished(self) -> int:
         """Remove done/failed/cancelled jobs. Returns how many were removed."""
@@ -938,6 +982,11 @@ class GenerationQueue:
                             _candidate_ts = _ts
                             _candidate_path = str(_f)
                         break
+            if not _candidate_path:
+                _remembered = str(job.params.get("_first_frame_still") or "")
+                if _remembered and _Path(_remembered).is_file():
+                    _candidate_path = _remembered
+                    logger.info("[GenQueue] Job %s: the still's job record is gone — using the remembered still file %s.", job.job_id, _remembered)
             if not _candidate_path:
                 raise RuntimeError(
                     ("This video needs scene %d's still as its first frame, but no completed image job for that scene "

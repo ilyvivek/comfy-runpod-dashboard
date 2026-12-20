@@ -194,8 +194,42 @@ async def check_rules_text(harness: dict) -> dict:
     return {"ok": True, "evidence": "start_pod_video is in the fetcher list, catalog, video route and both identical tier0_rules.md copies"}
 
 
+async def check_still_kept(harness: dict) -> dict:
+    """A second request's auto-clear must keep the finished still a waiting video needs as its first frame."""
+    import tempfile
+    from backend.generation_queue import GenerationQueue, GenerationJob
+    probs = []
+    tmp = Path(tempfile.mkdtemp()) / "still.png"
+    tmp.write_bytes(b"\x89PNG\r\n\x1a\n")
+    q = GenerationQueue()
+    still = GenerationJob(job_id="qj_still", source="ai", status="done", output_files=[str(tmp)], finished_at=100.0, params={})
+    old = GenerationJob(job_id="qj_old_done", source="ai", status="done", output_files=[], finished_at=50.0, params={})
+    video = GenerationJob(job_id="qj_video", source="ai", status="pending", params={"auto_first_frame": True, "frames": 73})
+    q._jobs = [old, still, video]
+    keep = q._stills_needed_by_pending_videos()
+    if keep != {"qj_still"}:
+        probs.append(f"kept {keep}, expected only the still")
+    q._jobs = [j for j in q._jobs if j.status in ("pending", "preparing", "generating") or j.job_id in keep]
+    ids = [j.job_id for j in q._jobs]
+    if ids != ["qj_still", "qj_video"]:
+        probs.append(f"after the auto-clear: {ids}, expected still + video")
+    found_job, found_path = q._first_frame_still_for(video)
+    if found_job is None or found_path != str(tmp):
+        probs.append(f"first-frame lookup after the auto-clear found {found_path!r}")
+    removed = await q.clear_finished()
+    if removed != 1 or video.params.get("_first_frame_still") != str(tmp):
+        probs.append(f"explicit clear removed {removed}; remembered path {video.params.get('_first_frame_still')!r}")
+    src = (ROOT / "backend" / "generation_queue.py").read_text(encoding="utf-8")
+    if "the still's job record is gone" not in src:
+        probs.append("the remembered-still fallback is missing from the first-frame step")
+    if probs:
+        return {"ok": False, "evidence": "; ".join(probs)}
+    return {"ok": True, "evidence": "auto-clear kept the finished still for the waiting video (older done job dropped); lookup finds its file; explicit clear drops it but the video remembers the path"}
+
+
 checks = [
     {"name": "A early VIDEO start: still + H3 sizing, draft, Retry", "fn": check_early_video_start},
     {"name": "B reuse size check: park/terminate too-small pod, never a parked one", "fn": check_reuse_size},
+    {"name": "D auto-clear keeps the still a waiting video needs", "fn": check_still_kept},
     {"name": "C AI rules name start_pod_video (backend + dist)", "fn": check_rules_text},
 ]
