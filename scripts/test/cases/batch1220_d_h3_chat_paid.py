@@ -73,6 +73,7 @@ async def setup(harness: dict) -> None:
     s["orig_provider"] = str(prov.get("selected") or "modal")
     s["orig_parked"] = harness["http_get"]("/api/pods/parked") or {}
     s["prefs"] = harness["http_get"]("/api/gpu/preferences") or {}
+    aflow.pending_update(provider=s["orig_provider"], parked_settings=(s["orig_parked"].get("settings") or {}))
     harness["http_post"]("/api/settings/compute-provider", {"provider": "runpod_pod"})
     harness["http_post"]("/api/pods/parked/settings", {"park_enabled": False, "keep_warm_enabled": False, "keep_warm_minutes": 5, "parked_idle_terminate_minutes": 60})
     s["prompts"] = json.loads(PROMPTS.read_text(encoding="utf-8"))
@@ -105,6 +106,7 @@ async def teardown(harness: dict) -> None:
         if orig:
             harness["http_post"]("/api/pods/parked/settings", orig)
         harness["http_post"]("/api/settings/compute-provider", {"provider": s.get("orig_provider") or "modal"})
+        aflow.pending_clear("provider", "parked_settings")
     finally:
         await aflow.standard_teardown(harness, LABEL)
 
@@ -121,6 +123,9 @@ async def _wait_job(harness: dict, pred, timeout_s: float, what: str):
         for j in jobs:
             if pred(j):
                 return j
+        dead = [j for j in jobs if str(j.get("status")) in TERMINAL_BAD]
+        if dead:
+            raise RuntimeError(f"{what}: job {dead[0].get('job_id')} ended {dead[0].get('status')}: {str(dead[0].get('error'))[:200]} (a failed job is terminal - not waiting)")
         pod = harness["http_get"]("/api/pod/status") or {}
         if str(pod.get("status")) == "error":
             raise RuntimeError(f"pod error while waiting for {what}: {pod.get('error')}")
@@ -161,6 +166,7 @@ async def _abort_paid(harness: dict, why: str) -> None:
 
 
 
+TERMINAL_BAD = ("failed", "cancelled", "canceled", "stopped")
 IMAGE_STACK_KEYS = ("krea", "qwen3vl_4b", "qwen_image_vae", "snofs", "areola", "nipples", "saggy")
 
 
@@ -422,7 +428,16 @@ async def check_all_jobs_finish(harness: dict) -> dict:
         if sig != last:
             blog(LABEL, f"jobs: {sig}")
             last = sig
-        if st and all(v in ("done", "failed") for v in st.values()):
+        # terminal = done / failed / cancelled / stopped / gone from the queue (e.g. auto-cleared)
+        term = {k: (v in ("done",) + TERMINAL_BAD or v == "None") for k, v in st.items()}
+        if sig != s.get("_sig4"):
+            s["_sig4"], s["_sig4_t"] = sig, time.time()
+        if st and all(term.values()):
+            break
+        if any(v in TERMINAL_BAD for v in st.values()) and not any(v in ("generating", "preparing", "pending", "queued") for v in st.values()):
+            break
+        if time.time() - s["_sig4_t"] > 60.0 and not any(v in ("generating", "preparing") for v in st.values()):
+            blog(LABEL, f"no job is running and nothing changed for 60 s ({sig}) - stopping this check and tearing down")
             break
         pod = harness["http_get"]("/api/pod/status") or {}
         if str(pod.get("status")) == "error":
@@ -436,6 +451,12 @@ async def check_all_jobs_finish(harness: dict) -> dict:
         s["out_" + k] = (j.get("output_files") or [""])[0]
         s["date_" + k] = j.get("date") or ""
     ok = all(str((res[k] or {}).get("status")) == "done" and bool(s["out_" + k]) for k in ids if ids[k])
+    if not ok:
+        blog(LABEL, "a tracked job did not finish (" + sig + ") - stopping the pod now, never idle with a billing pod")
+        try:
+            await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=30.0)
+        except Exception as exc:  # noqa: BLE001
+            blog(LABEL, f"terminate_pod note: {exc}")
     # order: the opening still must finish before its video starts
     def _t(j, key):
         return j.get(key) or 0

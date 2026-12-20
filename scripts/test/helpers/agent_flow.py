@@ -224,6 +224,79 @@ def _cfg_http(method: str, path: str) -> dict:
         return _j.loads(r.read().decode("utf-8") or "{}")
 
 
+# ---- pending-restore file (2026-12-20): what a run changed is written to disk at once, so a run that dies
+# (app window closed, harness stopped) can still be put right by the NEXT run's setup.
+_PENDING = Path(__file__).resolve().parent.parent / "results" / "pending-restore.json"
+
+
+def pending_update(**kv) -> None:
+    import json as _j
+    try:
+        cur = _j.loads(_PENDING.read_text(encoding="utf-8")) if _PENDING.exists() else {}
+    except Exception:  # noqa: BLE001
+        cur = {}
+    cur.update(kv)
+    _PENDING.parent.mkdir(parents=True, exist_ok=True)
+    _PENDING.write_text(_j.dumps(cur, indent=1), encoding="utf-8")
+
+
+def pending_clear(*keys: str) -> None:
+    import json as _j
+    try:
+        cur = _j.loads(_PENDING.read_text(encoding="utf-8")) if _PENDING.exists() else {}
+    except Exception:  # noqa: BLE001
+        cur = {}
+    for k in keys:
+        cur.pop(k, None)
+    if cur:
+        _PENDING.write_text(_j.dumps(cur, indent=1), encoding="utf-8")
+    elif _PENDING.exists():
+        _PENDING.unlink()
+
+
+def apply_pending_restore(label: str) -> None:
+    """Finish what a previous run could not restore: the user's AI configuration, leftover test sessions,
+    the compute provider and the parked-pod settings. Safe to call when nothing is pending."""
+    import json as _j
+    if not _PENDING.exists():
+        return
+    try:
+        cur = _j.loads(_PENDING.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return
+    print(f"[harness {label}] A previous run left things to restore: {sorted(cur)}", flush=True)
+    done = []
+    try:
+        if cur.get("ai_config"):
+            _cfg_http("POST", f"/api/ai/configs/{cur['ai_config']}/activate")
+            print(f"[harness {label}] Restored the user's AI configuration '{cur['ai_config']}' (left by a previous run).", flush=True)
+            done.append("ai_config")
+        if cur.get("ses_before") is not None:
+            d = _cfg_http("GET", "/api/sessions")
+            extra = [x.get("id") for x in d.get("sessions", []) if x.get("id") not in set(cur["ses_before"])]
+            for sid in extra:
+                _cfg_http("DELETE", f"/api/sessions/{sid}")
+            if cur.get("ses_orig"):
+                _cfg_http("POST", f"/api/sessions/{cur['ses_orig']}/activate")
+            print(f"[harness {label}] Deleted {len(extra)} leftover test session(s) {extra} from a previous run.", flush=True)
+            done += ["ses_before", "ses_orig"]
+        import urllib.request as _u
+        def _post(path, payload):
+            req = _u.Request("http://127.0.0.1:8777" + path, data=_j.dumps(payload).encode(), method="POST", headers={"Content-Type": "application/json"})
+            _u.urlopen(req, timeout=20).read()
+        if cur.get("provider"):
+            _post("/api/settings/compute-provider", {"provider": cur["provider"]})
+            done.append("provider")
+        if cur.get("parked_settings"):
+            _post("/api/pods/parked/settings", cur["parked_settings"])
+            done.append("parked_settings")
+    except Exception as e:  # noqa: BLE001
+        print(f"[harness {label}] Pending restore not finished (will retry next run): {e}", flush=True)
+    if done:
+        pending_clear(*done)
+
+
+
 async def use_everyday_config(harness: dict, label: str) -> None:
     """Agent cases run on the 'Everyday' (OpenRouter) AI configuration: since the AI-engine
     redesign the ACTIVE configuration, not POST /api/assistant/model, decides which engine
@@ -233,6 +306,7 @@ async def use_everyday_config(harness: dict, label: str) -> None:
         active = d.get("active") or ""
         every = next((c.get("id") for c in d.get("configs", []) if (c.get("name") or "").lower() == "everyday"), "everyday")
         harness["_orig_ai_config"] = active
+        pending_update(ai_config=active)
         if active != every:
             await asyncio.to_thread(_cfg_http, "POST", f"/api/ai/configs/{every}/activate")
         print(f"[harness {label}] AI configuration for this case: '{every}' (the user's own was '{active}', restored after the case).", flush=True)
@@ -247,6 +321,7 @@ async def restore_ai_config(harness: dict, label: str) -> None:
     try:
         await asyncio.to_thread(_cfg_http, "POST", f"/api/ai/configs/{orig}/activate")
         print(f"[harness {label}] Restored the user's AI configuration '{orig}'.", flush=True)
+        pending_clear("ai_config")
     except Exception as e:  # noqa: BLE001
         print(f"[harness {label}] Could not restore the user's AI configuration '{orig}': {e}", flush=True)
 
@@ -259,6 +334,7 @@ async def use_test_session(harness: dict, label: str) -> None:
         d = await asyncio.to_thread(_cfg_http, "GET", "/api/sessions")
         harness["_ses_before"] = [x.get("id") for x in d.get("sessions", [])]
         harness["_ses_orig"] = d.get("active_id") or ""
+        pending_update(ses_before=harness["_ses_before"], ses_orig=harness["_ses_orig"])
         page = harness["driver"].page
         made = await page.evaluate("""() => { const b = document.getElementById('ah-ses-new-btn') || document.getElementById('ah-ses-slim-new-btn');
             if (!b) return false; b.click(); return true; }""")
@@ -286,6 +362,7 @@ async def drop_test_sessions(harness: dict, label: str) -> None:
         if orig:
             await asyncio.to_thread(_cfg_http, "POST", f"/api/sessions/{orig}/activate")
         print(f"[harness {label}] Deleted {len(extra)} test session(s) {extra}; the user's session '{orig}' is open again.", flush=True)
+        pending_clear("ses_before", "ses_orig")
     except Exception as e:  # noqa: BLE001
         print(f"[harness {label}] Could not clean up the test sessions: {e}", flush=True)
 
@@ -304,6 +381,7 @@ async def standard_setup(harness: dict, label: str) -> None:
     outputs = outputs_dir_for(harness)
     harness["outputs_dir"] = outputs
     harness["outputs_before"] = {str(p) for p in outputs.rglob("*") if p.is_file()} if outputs.is_dir() else set()
+    await asyncio.to_thread(apply_pending_restore, label)
     await reset_ui(harness, label, "before case")
     await use_everyday_config(harness, label)
     await use_test_session(harness, label)
