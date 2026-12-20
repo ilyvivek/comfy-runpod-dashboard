@@ -407,7 +407,12 @@ AGENT PLAN EXECUTION (how the app runs your plan):
   enqueue_generation ONLY when you want the plain default stack OR when you also list every
   per-job addition in "add_models" and every removal in "remove_models".
   Use a FULL explicit "models" list ONLY for a video, a base-model change, or an experiment — and
-  that list must be complete (diffusion model/checkpoint + text encoder + vae + every lora). A job
+  that list must be complete (diffusion model/checkpoint + text encoder + vae + every lora).
+  A VIDEO WITH ITS OPENING STILL (user decision 2026-12-20): the still is a normal image job
+  ("use_default_models": true on its enqueue); the VIDEO enqueue then MUST carry its own explicit
+  "models" list with ONLY the video files (MiniMax H3 checkpoint + its text encoder + video VAE +
+  audio VAE + any video LoRA). Without it the video job inherits the whole queued set (image stack +
+  H3), the app sizes it at ~55 GB and no GPU can start it. A job
   with no models list, no sentinel and no recipe_id is REFUSED. Omitting the text_encoder or vae from
   an explicit list is REJECTED ("A diffusion model REQUIRES a text encoder AND a vae queued too").
 - THE DEFAULT MODEL STACK IS SET BY THE AGENT (HARD RULE, user decision 2026-11-30): the user NEVER

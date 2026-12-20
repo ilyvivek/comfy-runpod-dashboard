@@ -2051,6 +2051,10 @@ def main() -> int:
         ("dist/tier0_rules.md", "THE `target` VALUE IS EXACTLY ONE OF THE SEVEN PLAIN TOKENS"),
         ("backend/tier0_rules.md", "start_pod runs in the background: it answers at once"),
         ("dist/tier0_rules.md", "start_pod runs in the background: it answers at once"),
+        # 2026-12-20: a video's opening still uses the image stack; the VIDEO job carries its own H3 list.
+        ("backend/tier0_rules.md", "A VIDEO WITH ITS OPENING STILL (user decision 2026-12-20)"),
+        ("dist/tier0_rules.md", "A VIDEO WITH ITS OPENING STILL (user decision 2026-12-20)"),
+        ("dist/assistant_knowledge.md", "JOB 1 = the OPENING STILL"),
         ("backend/tier0_rules.md", "EARLY POD START (HARD RULE)"),
         ("dist/tier0_rules.md", "EARLY POD START (HARD RULE)"),
         ("backend/tier0_rules.md", "Before sending the plan, check its brackets"),
