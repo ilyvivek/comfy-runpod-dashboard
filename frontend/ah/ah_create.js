@@ -2061,6 +2061,21 @@
         return `<img class="${cls}" src="${esc(u)}" alt="" loading="lazy">`;
     }
 
+    // Plan-card thumbnails (2026-12-20): a finished VIDEO has no server thumbnail (404), so it shows the clip's first
+    // frame as a muted <video> (like the session rail); a picture whose thumbnail fails to load hides itself
+    // instead of showing the browser's broken-image icon.
+    function planThumbHtml(u) {
+        const m = /[?&]date=([^&]*)&name=([^&]*)/.exec(String(u || ""));
+        if (m) {
+            let nm = m[2];
+            try { nm = decodeURIComponent(m[2]); } catch (_) { /* keep raw */ }
+            if (/\.(mp4|webm)$/i.test(nm)) {
+                return `<video class="ah-ps-vid" muted playsinline preload="metadata" src="/outputs/${m[1]}/${m[2]}#t=0.1" onerror="this.style.visibility='hidden'"></video>`;
+            }
+        }
+        return `<img src="${esc(u)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`;
+    }
+
     function buildOutputUrls(raw, fallbackDate, fallbackTs) {
         const { date, name } = parseOutputDateName(raw, fallbackDate, fallbackTs);
         if (!name) return { date: "", name: "", thumbUrl: "", fullUrl: "" };
@@ -3788,7 +3803,7 @@
         return rows.map((r, i) => {
             let th;
             if (mode === "approval") th = `<span class="ah-ps-num">${i + 1}</span>`;
-            else if (r.st === "done" && r.thumb) th = `<button type="button" class="ah-ps-th has" data-ah-open="${esc(r.file)}" aria-label="Open ${esc(r.name)} in the viewer"><img src="${esc(r.thumb)}" alt="" loading="lazy"></button>`;
+            else if (r.st === "done" && r.thumb) th = `<button type="button" class="ah-ps-th has" data-ah-open="${esc(r.file)}" aria-label="Open ${esc(r.name)} in the viewer">${planThumbHtml(r.thumb)}</button>`;
             else th = `<span class="ah-ps-th ${r.st === "live" ? "cur" : ""}" aria-hidden="true"></span>`;
             let st;
             if (mode === "approval") st = r.size ? `<span class="ah-ps-st dim">${esc(r.size)}</span>` : "";
@@ -3946,7 +3961,7 @@
         if (state === "finished") {
             top += `<div class="ah-ps-head"><span class="ah-ps-okico">${SVG_CHECK}</span><span class="ah-ps-title">Plan finished</span><span class="ah-ps-meta right">${nDone} of ${total}${totalSecs ? " · " + esc(fmtTotal(totalSecs)) : ""}</span></div>`;
             top += `<div class="ah-ps-thumbs">` + rows.map((r) => (r.thumb
-                ? `<button type="button" class="ah-ps-tn${r.landscape ? " land" : ""}" data-ah-open="${esc(r.file)}" aria-label="Open ${esc(r.name)} in the viewer"><img src="${esc(r.thumb)}" alt="" loading="lazy"></button>`
+                ? `<button type="button" class="ah-ps-tn${r.landscape ? " land" : ""}" data-ah-open="${esc(r.file)}" aria-label="Open ${esc(r.name)} in the viewer">${planThumbHtml(r.thumb)}</button>`
                 : `<span class="ah-ps-tn${r.landscape ? " land" : ""}"></span>`)).join("") + `</div>`;
             top += `<p class="ah-ps-note">Pictures open in the viewer; full stats are on the pod card in Outputs.</p>`;
         } else {
