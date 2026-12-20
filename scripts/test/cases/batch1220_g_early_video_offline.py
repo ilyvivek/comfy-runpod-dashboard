@@ -162,7 +162,7 @@ async def check_reuse_size(harness: dict) -> dict:
         # (d) wake path: a too-small parked pod is skipped and left parked
         rm._parked_pods = [{"pod_id": "parked-2", "gpu_label": "RTX 4090 · 24 GB VRAM", "vram_gb": 24, "models": []}]
         h3 = [{"type": "checkpoints", "filename": "minimax_h3_fl2va_pruned_fp8_scaled.safetensors", "size_mb": 19998.9},
-              {"type": "text_encoders", "filename": "qwen3vl_32b_minimax_h3_int8_convrot.safetensors", "size_mb": 25884.0},
+              {"type": "text_encoders", "filename": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors", "size_mb": 14960.4},
               {"type": "vae", "filename": "minimax_h3_video_vae_fp16.safetensors", "size_mb": 4966.5}]
         woke = await rm._try_resume_parked_pod(models=h3, per_job_sets=[h3], per_job_resolutions=[(2048, 1152)], per_job_frames=[73])
         if woke is not None or [p.get("pod_id") for p in rm._parked_pods] != ["parked-2"]:

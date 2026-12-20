@@ -1040,7 +1040,9 @@ _EARLY_POD: dict[str, Any] = {
 _EARLY_VIDEO_FRAMES = 73   # about 3 s at 24 fps on the 17k+5 grid
 _H3_EARLY_FILES = (
     "minimax_h3_fl2va_pruned_fp8_scaled.safetensors",
-    "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+    # Same text encoder the AI's video route queues (context_fetchers.py video route:
+    # nvfp4_awq is the default; int8_convrot is only the optional higher-quality pick).
+    "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
     "minimax_h3_video_vae_fp16.safetensors",
     "minimax_h3_audio_vae_fp32.safetensors",
 )
