@@ -1570,6 +1570,43 @@ class ComfyClient:
         saved.append(joined)
         return saved
 
+    async def _wait_for_history_entry(
+        self, prompt_id: str, history: dict[str, Any], max_wait_s: float = 60.0, poll_s: float = 2.0,
+    ) -> dict[str, Any]:
+        """Poll /history/<id> until the prompt is filed with outputs (up to max_wait_s).
+
+        Cancel/terminate cancel the awaiting task, which ends the sleep at once; a pod that
+        has gone away ends the wait early. Returns the last history seen."""
+        from backend.runpod_manager import runpod_manager
+        logger.info(
+            "[ComfyClient] History for prompt %s not filed yet — waiting up to %.0f s (expected the prompt key with outputs, found keys: %s).",
+            prompt_id, max_wait_s, list(history.keys()),
+        )
+        loop = asyncio.get_event_loop()
+        t0 = loop.time()
+        while loop.time() - t0 < max_wait_s:
+            await asyncio.sleep(poll_s)
+            if not getattr(getattr(runpod_manager, "state", None), "pod_id", "") and getattr(runpod_manager, "state", None) is not None:
+                logger.info("[ComfyClient] The pod is gone — no longer waiting for the history of prompt %s.", prompt_id)
+                break
+            try:
+                history = await self._history_with_retry(prompt_id)
+            except Exception as exc:
+                logger.info("[ComfyClient] History poll for prompt %s failed (%s) — stopping the wait.", prompt_id, exc)
+                break
+            if history.get("outputs"):
+                n = sum(len(v) for no in history["outputs"].values() if isinstance(no, dict) for v in no.values() if isinstance(v, list))
+                logger.info(
+                    "[ComfyClient] History for prompt %s appeared after %.0f s with %d output(s).",
+                    prompt_id, loop.time() - t0, n,
+                )
+                return history
+        logger.warning(
+            "[ComfyClient] History for prompt %s still has no outputs after %.0f s (found keys: %s).",
+            prompt_id, loop.time() - t0, list(history.keys()),
+        )
+        return history
+
     async def download_outputs(self, prompt_id: str) -> list[Path]:
         """Fetch /history for the prompt, download every image/video to ./outputs/YYYY-MM-DD/."""
         # FINAL PIECE FETCH (user mandate 2026-11-24): one last listing so any
@@ -1592,6 +1629,12 @@ class ComfyClient:
                 return rescued
             raise
         outputs = history.get("outputs", {})
+        if not outputs:
+            # HISTORY FILING DELAY (seen live 2026-12-20 12:46: a finished 10-minute 2K video was lost):
+            # ComfyUI announces execution_success BEFORE it files the prompt in /history, so a fetch a
+            # fraction of a second later can return {}. Wait for the entry before giving up.
+            history = await self._wait_for_history_entry(prompt_id, history)
+            outputs = history.get("outputs", {})
         if not outputs:
             logger.warning("[ComfyClient] History for prompt %s contained 0 outputs (expected at least one). Full history keys: %s", prompt_id, list(history.keys()))
             return await self._salvage_segment_outputs(prompt_id, "the pod reported no outputs")

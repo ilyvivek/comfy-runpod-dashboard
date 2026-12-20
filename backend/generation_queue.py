@@ -1007,6 +1007,15 @@ class GenerationQueue:
             raise RuntimeError(str(outcome.get("error") or "Generation failed."))
 
         job.output_files = [str(p) for p in (outcome.get("files") or [])]
+        if not job.output_files:
+            # A job that expected a picture or clip must never end DONE with nothing (seen live
+            # 2026-12-20: a finished 2K video was counted done with 0 files). Fail it plainly and
+            # record no timing sample.
+            logger.error(
+                "[GenQueue] Job %s finished on the pod but 0 output file(s) were downloaded (expected at least 1) — marking it FAILED, no timing recorded.",
+                job.job_id,
+            )
+            raise RuntimeError("ComfyUI finished the render but reported no output file — nothing could be downloaded.")
         job.status = "done"
         job.finished_at = time.time()
         try:

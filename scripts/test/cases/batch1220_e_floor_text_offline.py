@@ -229,9 +229,71 @@ async def check_plan_shape_model_type(harness: dict) -> dict:
     return {"ok": True, "evidence": f"model_type plan: sized {solo:.1f} GB, unsized {unsized:.1f} GB (both exclude 24 GB cards); mixed plan video {vfloor:.1f} GB at {fr} frames, still {ifloor:.1f} GB"}
 
 
+async def check_history_wait(harness: dict) -> dict:
+    """Fake ComfyUI: /history empty for a few polls then filed -> downloaded; always empty -> no files."""
+    import asyncio
+    from backend import comfy_client as cc
+    probs = []
+    class Resp:
+        def __init__(self, code, js=None, content=b""):
+            self.status_code, self._js, self.content = code, js, content
+        def json(self):
+            return self._js
+    def make(empty_polls):
+        state = {"n": 0}
+        class Http:
+            async def get(self, url, params=None, timeout=None):
+                if "/history/" in url:
+                    state["n"] += 1
+                    if state["n"] <= empty_polls:
+                        return Resp(200, {})
+                    return Resp(200, {"pid": {"outputs": {"9": {"gifs": [{"filename": "t_00001.mp4", "subfolder": "", "type": "output"}]}}}})
+                return Resp(200, content=b"fakevideo")
+        return Http()
+    client = cc.ComfyClient.__new__(cc.ComfyClient)
+    client.base_url = "http://fake"
+    client._prefetched_segments = {}
+    client._has_video_output = False
+    orig_sleep = asyncio.sleep
+    async def fast_sleep(s, *a, **k):
+        await orig_sleep(0)
+    cc.asyncio.sleep = fast_sleep
+    from backend.runpod_manager import runpod_manager as _rm
+    _old_pod = _rm.state.pod_id
+    _rm.state.pod_id = "fake-pod"
+    try:
+        client._http = make(3)
+        files = await client.download_outputs("pid")
+        if len(files) != 1:
+            probs.append(f"entry filed after 3 empty polls: got {len(files)} file(s), expected 1")
+        for f in files:
+            try:
+                f.unlink()
+            except OSError:
+                pass
+        client._http = make(10**9)
+        async def no_salvage(pid, why):
+            return []
+        client._salvage_segment_outputs = no_salvage
+        files2 = await client.download_outputs("pid")
+        if files2:
+            probs.append(f"history never filed: got {len(files2)} file(s), expected none")
+    finally:
+        cc.asyncio.sleep = orig_sleep
+        _rm.state.pod_id = _old_pod
+    src = (ROOT / "backend" / "generation_queue.py").read_text(encoding="utf-8")
+    gate = src.index("0 output file(s) were downloaded")
+    if gate > src.index("record_generation_timing(") or "raise RuntimeError(\"ComfyUI finished the render but reported no output file" not in src:
+        probs.append("the 0-output failure gate is missing or sits after the timing record in generation_queue")
+    if probs:
+        return {"ok": False, "evidence": "; ".join(probs)}
+    return {"ok": True, "evidence": "late-filed history downloaded after 3 empty polls; never-filed history returns no files; 0-output job fails before any timing sample"}
+
+
 checks = [
     {"name": "A launch VRAM floor: 2K H3 ~38 GB, peak stage, mixed sets split", "fn": check_floor},
     {"name": "A AI plan shape (model_type keys, no size_mb) is sized", "fn": check_plan_shape_model_type},
+    {"name": "A history filed late is waited for; 0-output job fails", "fn": check_history_wait},
     {"name": "A planned-enqueue frames reading", "fn": check_plan_fields},
     {"name": "B race cancel reasons and stop log", "fn": check_race_cancel},
     {"name": "C H3 wording in backend and live dist copies", "fn": check_live_copies},
