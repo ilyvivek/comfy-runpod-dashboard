@@ -2051,6 +2051,10 @@ def main() -> int:
         ("dist/tier0_rules.md", "THE `target` VALUE IS EXACTLY ONE OF THE SEVEN PLAIN TOKENS"),
         ("backend/tier0_rules.md", "start_pod runs in the background: it answers at once"),
         ("dist/tier0_rules.md", "start_pod runs in the background: it answers at once"),
+        # 2026-12-20: the video plan shape (no default image stack for a video).
+        ("backend/tier0_rules.md", "FOR A VIDEO (user decision 2026-12-20) the shape is DIFFERENT"),
+        ("dist/tier0_rules.md", "FOR A VIDEO (user decision 2026-12-20) the shape is DIFFERENT"),
+        ("dist/assistant_knowledge.md", "VIDEO PLAN CHECKLIST"),
         ("backend/tier0_rules.md", "EARLY POD START (HARD RULE)"),
         ("dist/tier0_rules.md", "EARLY POD START (HARD RULE)"),
         ("backend/tier0_rules.md", "Before sending the plan, check its brackets"),
