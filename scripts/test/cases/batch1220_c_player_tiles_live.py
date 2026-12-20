@@ -222,7 +222,7 @@ async def _set_theme(h, theme: str) -> None:
     await asyncio.sleep(0.8)
 
 
-async def _open_viewer(h, idx=0):
+async def _open_viewer(h, idx=0, blur=True):
     page = _pg(h)
     await page.evaluate("([clips, date, i]) => window.AHG.openViewerWithList(clips.map(n => ({name: n, date})), i)", [CLIPS, DATE, idx])
     st = {}
@@ -230,7 +230,8 @@ async def _open_viewer(h, idx=0):
         await asyncio.sleep(0.25)
         st = await page.evaluate(VSTATE)
         if st["open"] and st["dur"] and st["dur"] > 0:
-            await page.evaluate("() => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); }")  # a real user clicked a tile: focus is not in the chat box
+            if blur:
+                await page.evaluate("() => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); }")  # a real user clicked a tile: focus is not in the chat box
             return st
     return st
 
@@ -604,7 +605,7 @@ async def check_gpu_panel_video_limit(harness: dict) -> dict:
     srv2 = await asyncio.to_thread(_req, base, "/api/gpu/preferences")
     if float(srv2.get("boot_failure_threshold_video_s")) != 360.0 or float(srv2.get("boot_failure_threshold_s")) != float(srv.get("boot_failure_threshold_s")):
         probs.append(f"save 6 min: server video {srv2.get('boot_failure_threshold_video_s')} image {srv2.get('boot_failure_threshold_s')}")
-    await _shot(harness, "gpu_video_limit_saved", 1920, 1080)
+    await _shot(harness, "gpu_video_limit_saved", 2560, 1440)   # the viewport is at the 2560 screen here
     await page.evaluate("() => { const e = document.getElementById('gpu-failure-threshold-video'); e.value = '5'; document.getElementById('btn-gpu-threshold-video-save').click(); }")
     await asyncio.sleep(1.5)
     srv3 = await asyncio.to_thread(_req, base, "/api/gpu/preferences")
@@ -615,6 +616,233 @@ async def check_gpu_panel_video_limit(harness: dict) -> dict:
     return {"ok": not probs, "evidence": ("; ".join(probs) if probs else "all OK") + " [" + " | ".join(notes) + "]"}
 
 
+# ----------------------------------------------------------------------------- Fix round 1 re-checks (2026-12-20)
+
+def _dash_log_size() -> int:
+    from helpers.b1213 import ROOT
+    try:
+        return (ROOT / "dist" / "dashboard.log").stat().st_size
+    except OSError:
+        return 0
+
+
+def _dash_log_since(pos: int) -> str:
+    from helpers.b1213 import ROOT
+    try:
+        with open(ROOT / "dist" / "dashboard.log", "rb") as f:
+            f.seek(pos)
+            return f.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+async def check_rail_video_thumbs(harness: dict) -> dict:
+    page = _pg(harness)
+    pos = _dash_log_size()
+    await _seed_session_videos(harness)
+    await page.evaluate("() => window.AH.openPage('create')")
+    await asyncio.sleep(2.0)
+    probs, notes = [], []
+    JS = """() => { const rail = document.getElementById('ah-sessions-panel');
+        const vids = [...rail.querySelectorAll('video')]; const imgs = [...rail.querySelectorAll('img')];
+        return { collapsed: rail.classList.contains('collapsed'), vids: vids.length, vidsOk: vids.filter(v => v.videoWidth > 0 && v.readyState >= 2).length,
+          imgs: imgs.length, broken: imgs.filter(i => i.complete && i.naturalWidth === 0).length, brokenSrc: imgs.filter(i => i.complete && i.naturalWidth === 0).slice(0, 2).map(i => i.src.slice(-70)) }; }"""
+    for w, hh in SIZES:
+        await _size(harness, w, hh)
+        await page.evaluate("() => { const ses = document.getElementById('ah-sessions-panel'); const b = document.getElementById('ah-ses-expand-btn'); if (ses && ses.classList.contains('collapsed') && b) b.click(); }")
+        await asyncio.sleep(2.5)
+        full = await page.evaluate(JS)
+        await _shot(harness, "rail_full", w, hh)
+        await page.evaluate("() => { const b = document.getElementById('ah-ses-collapse-btn'); if (b) b.click(); }")
+        await asyncio.sleep(2.0)
+        slim = await page.evaluate(JS)
+        await _shot(harness, "rail_slim", w, hh)
+        await page.evaluate("() => { const b = document.getElementById('ah-ses-expand-btn'); if (b) b.click(); }")
+        await asyncio.sleep(0.8)
+        notes.append(f"{w}: full {full['vids']} video thumbs ({full['vidsOk']} with a frame), {full['broken']} broken imgs; slim ({'collapsed' if slim['collapsed'] else 'NOT collapsed'}) {slim['vids']} videos ({slim['vidsOk']} ok), {slim['broken']} broken")
+        if full["vids"] < 1 or full["vidsOk"] < full["vids"] or full["broken"]:
+            probs.append(f"{w} full rail: {full}")
+        if not slim["collapsed"] or slim["vidsOk"] < slim["vids"] or slim["broken"]:
+            probs.append(f"{w} slim rail: {slim}")
+    log = _dash_log_since(pos)
+    bad = [ln for ln in log.splitlines() if "/api/outputs/thumb" in ln and ".mp4" in ln and '" 404' in ln]
+    if bad:
+        probs.append(f"{len(bad)} /api/outputs/thumb ...mp4 404 line(s) since the check started, e.g. {bad[0][-150:]}")
+    notes.append(f"mp4 thumb 404s from the rail in this check: {len(bad)}")
+    return {"ok": not probs, "evidence": ("; ".join(probs) if probs else "all OK") + " [" + " | ".join(notes) + "]"}
+
+
+async def check_player_polish(harness: dict) -> dict:
+    """Timeline outline after mouse vs keyboard, popovers above their own buttons inside the stage."""
+    page = _pg(harness)
+    probs, notes = [], []
+    for w, hh in SIZES:
+        await _size(harness, w, hh)
+        await _open_viewer(harness, 0)
+        await asyncio.sleep(0.8)
+        await page.mouse.move(w / 2, hh / 2)
+        r = await _move_to(harness, "#ah-v-stage .ahp-tl")
+        await page.mouse.down(); await page.mouse.move(r["left"] + r["w"] * 0.7, r["y"], steps=4); await page.mouse.up()
+        await asyncio.sleep(0.5)
+        ms = await page.evaluate("""() => { const tl = document.querySelector('#ah-v-stage .ahp-tl'); const t = tl.querySelector('.ahp-track'); const a = getComputedStyle(tl), b = getComputedStyle(t);
+            return { outline: a.outlineStyle + ' ' + a.outlineWidth, tlShadow: a.boxShadow, trackShadow: b.boxShadow, focused: document.activeElement === tl }; }""")
+        await _shot(harness, "player_after_mouse", w, hh)
+        if (ms["outline"].startswith("solid") and not ms["outline"].endswith(" 0px")) or ms["trackShadow"] != "none" or ms["tlShadow"] != "none":
+            probs.append(f"{w}: after a mouse click/drag the timeline still has an outline/glow: {ms}")
+        # keyboard focus: Tab until the timeline has focus
+        await page.evaluate("() => { document.activeElement && document.activeElement.blur && document.activeElement.blur(); }")
+        got = False
+        seq = []
+        for _ in range(40):
+            await page.keyboard.press("Tab")
+            ac = await page.evaluate("() => { const a = document.activeElement; return a ? (a.id || a.className || a.tagName).toString().slice(0, 30) : ''; }")
+            seq.append(ac)
+            if await page.evaluate("() => document.activeElement && document.activeElement.classList.contains('ahp-tl')"):
+                got = True
+                break
+        if not got:   # Tab never reached the timeline: give it focus right after a key press (keyboard-modality focus)
+            notes.append(f"{w}: Tab order never reached the timeline (first stops: {seq[:8]}); focusing it after a key press instead")
+            await page.keyboard.press("Shift")
+            await page.evaluate("() => document.querySelector('#ah-v-stage .ahp-tl').focus()")
+            got = await page.evaluate("() => document.activeElement && document.activeElement.classList.contains('ahp-tl')")
+        ks = await page.evaluate("""() => { const tl = document.querySelector('#ah-v-stage .ahp-tl'); const t = tl.querySelector('.ahp-track'); const a = getComputedStyle(tl), b = getComputedStyle(t);
+            return { outline: a.outlineStyle + ' ' + a.outlineWidth, trackShadow: b.boxShadow, matches: tl.matches(':focus-visible') }; }""")
+        await page.mouse.move(w / 2, hh / 2)
+        await asyncio.sleep(0.3)
+        await _shot(harness, "player_keyboard_focus", w, hh)
+        if not got or ks["trackShadow"] == "none" or (ks["outline"].startswith("solid") and not ks["outline"].endswith(" 0px")):
+            probs.append(f"{w}: keyboard focus (reached={got}): expected a soft glow on the track and no outline, found {ks}")
+        # popovers
+        await page.evaluate("() => { document.activeElement && document.activeElement.blur && document.activeElement.blur(); }")
+        geo = {}
+        for tag, btn, pop in (("speed", ".ahp-speed", ".ahp-speedmenu"), ("info", ".ahp-infobtn", ".ahp-info")):
+            await page.mouse.move(w / 2, hh / 2)
+            await page.evaluate("(b) => document.querySelector('#ah-v-stage ' + b).click()", btn)
+            await asyncio.sleep(0.5)
+            g = await page.evaluate("""([b, p]) => { const B = document.querySelector('#ah-v-stage ' + b).getBoundingClientRect(), P = document.querySelector('#ah-v-stage ' + p).getBoundingClientRect(), S = document.getElementById('ah-v-stage').getBoundingClientRect();
+                return { bcx: B.x + B.width / 2, btop: B.y, pcx: P.x + P.width / 2, pleft: P.x, pright: P.right, pbottom: P.bottom, ptop: P.y, sl: S.x, sr: S.right, st: S.y, vis: P.width > 0 }; }""", [btn, pop])
+            await _shot(harness, f"player_{tag}_popover", w, hh)
+            await page.evaluate("(b) => document.querySelector('#ah-v-stage ' + b).click()", btn)
+            geo[tag] = g
+            inside = g["pleft"] >= g["sl"] - 1 and g["pright"] <= g["sr"] + 1 and g["ptop"] >= g["st"]
+            above = g["pbottom"] <= g["btop"] + 1
+            near = abs(g["pcx"] - g["bcx"]) < 60 or g["pright"] >= g["sr"] - 12 or g["pleft"] <= g["sl"] + 12   # centred on the button unless clamped to the stage edge
+            if not (g["vis"] and inside and above and near):
+                probs.append(f"{w} {tag} popover: {g}")
+            notes.append(f"{w} {tag}: popover centre {g['pcx']:.0f} vs button centre {g['bcx']:.0f}, bottom {g['pbottom']:.0f} <= button top {g['btop']:.0f}, inside stage={inside}")
+        await page.keyboard.press("Escape")
+        await asyncio.sleep(0.5)
+    return {"ok": not probs, "evidence": ("; ".join(probs) if probs else "all OK") + " [" + " | ".join(notes) + "]"}
+
+
+async def check_qr_bar_fit(harness: dict) -> dict:
+    page = _pg(harness)
+    probs, notes = [], []
+    for w, hh in SIZES:
+        await _size(harness, w, hh)
+        await page.evaluate("([clips, date]) => window.dispatchEvent(new CustomEvent('ah-open-review', { detail: { label: 'Harness clips', items: clips.map(n => ({name: n, date})) } }))", [CLIPS, DATE])
+        await asyncio.sleep(2.5)
+        await page.mouse.move(w / 2, hh / 2)
+        await asyncio.sleep(0.6)
+        g = await page.evaluate("""() => { const v = document.getElementById('ah-qr-video'); const bar = v.parentNode.querySelector('.ahp-bar').getBoundingClientRect(); const vr = v.getBoundingClientRect();
+            const asp = v.videoWidth / v.videoHeight; let pw = vr.width, ph = vr.width / asp; if (ph > vr.height) { ph = vr.height; pw = vr.height * asp; }
+            const px = vr.x + (vr.width - pw) / 2, py = vr.y + (vr.height - ph) / 2;
+            return { bl: bar.x, br: bar.right, bt: bar.y, bb: bar.bottom, pl: px, pr: px + pw, pt: py, pb: py + ph }; }""")
+        await _shot(harness, "qr_bar_fit", w, hh)
+        inside = g["bl"] >= g["pl"] - 1 and g["br"] <= g["pr"] + 1 and g["bb"] <= g["pb"] + 1 and g["bt"] >= g["pt"]
+        notes.append(f"{w}: bar x {g['bl']:.0f}-{g['br']:.0f} bottom {g['bb']:.0f} vs picture x {g['pl']:.0f}-{g['pr']:.0f} bottom {g['pb']:.0f}")
+        if not inside:
+            probs.append(f"{w}: bar not inside the picture: {g}")
+        await page.keyboard.press("Escape")
+        await asyncio.sleep(0.6)
+    return {"ok": not probs, "evidence": ("; ".join(probs) if probs else "all OK") + " [" + " | ".join(notes) + "]"}
+
+
+async def check_tile_badges_vs_hover(harness: dict) -> dict:
+    page = _pg(harness)
+    probs, notes = [], []
+    await _seed_session_videos(harness)
+    for w, hh in SIZES:
+        await _size(harness, w, hh)
+        await page.evaluate("() => window.AH.openPage('create')")
+        await asyncio.sleep(2.5)
+        r = await page.evaluate("() => document.querySelector('#ah-outputs-panel .ah-out-thumb video.ah-out-vid').getBoundingClientRect().toJSON()")
+        before = await page.evaluate("() => getComputedStyle(document.querySelector('#ah-outputs-panel .ah-out-vid-badge')).opacity")
+        await page.mouse.move(r["x"] + r["width"] / 2, r["y"] + r["height"] / 2)
+        await asyncio.sleep(0.9)
+        after = await page.evaluate("() => getComputedStyle(document.querySelector('#ah-outputs-panel .ah-out-card:first-child .ah-out-vid-badge, #ah-outputs-panel .ah-out-vid-badge')).opacity")
+        await _shot(harness, "outputs_badge_hover", w, hh)
+        await page.mouse.move(5, 5)
+        notes.append(f"{w} Outputs badge opacity {before} -> {after} on hover")
+        if float(after) > 0.05 or float(before) < 0.5:
+            probs.append(f"{w} Outputs: badge opacity {before} -> {after}")
+        await page.evaluate("() => window.AH.openPage('gallery')")
+        await asyncio.sleep(2.5)
+        await page.evaluate("() => { const t = [...document.querySelectorAll('.ah-tile')].find(t => t.querySelector('video.ah-tile-media')); t.scrollIntoView({block: 'center'}); }")
+        await asyncio.sleep(0.8)
+        gr = await page.evaluate("() => { const t = [...document.querySelectorAll('.ah-tile')].find(t => t.querySelector('video.ah-tile-media')); return t.getBoundingClientRect().toJSON(); }")
+        gb = await page.evaluate("() => getComputedStyle([...document.querySelectorAll('.ah-tile')].find(t => t.querySelector('video.ah-tile-media')).querySelector('.ah-tile-badge')).opacity")
+        await page.mouse.move(gr["x"] + gr["width"] / 2, gr["y"] + gr["height"] / 2)
+        await asyncio.sleep(0.9)
+        ga = await page.evaluate("() => getComputedStyle([...document.querySelectorAll('.ah-tile')].find(t => t.querySelector('video.ah-tile-media')).querySelector('.ah-tile-badge')).opacity")
+        await _shot(harness, "gallery_badge_hover", w, hh)
+        await page.mouse.move(5, 5)
+        notes.append(f"{w} Gallery badge opacity {gb} -> {ga} on hover")
+        if float(ga) > 0.05 or float(gb) < 0.5:
+            probs.append(f"{w} Gallery: badge opacity {gb} -> {ga}")
+        await page.evaluate("() => window.AH.openPage('create')")
+    return {"ok": not probs, "evidence": ("; ".join(probs) if probs else "all OK") + " [" + " | ".join(notes) + "]"}
+
+
+async def check_gpu_label_and_typing_keys(harness: dict) -> dict:
+    page = _pg(harness)
+    probs, notes = [], []
+    await page.evaluate("() => window.AH.openPage('library')")
+    await asyncio.sleep(1.2)
+    await page.evaluate("() => { const b = [...document.querySelectorAll('.ah-lib-card')].find(x => /GPUs/.test(x.textContent)); if (b) b.click(); }")
+    await asyncio.sleep(2.0)
+    lab = await page.evaluate("() => ((document.querySelector('label[for=gpu-failure-threshold]') || {}).textContent || '').trim()")
+    await page.evaluate("() => { const e = document.getElementById('gpu-failure-threshold'); if (e) e.scrollIntoView({block: 'center'}); }")
+    await asyncio.sleep(0.6)
+    await _shot(harness, "gpu_image_label", 2560, 1440)
+    notes.append(f"label: {lab!r}")
+    if lab != "Image boot limit (minutes)":
+        probs.append(f"GPU label is {lab!r}, expected 'Image boot limit (minutes)'")
+    await page.evaluate("() => window.AH.openPage('create')")
+    await asyncio.sleep(1.2)
+    for w, hh in SIZES:
+        await _size(harness, w, hh)
+        await page.click("#assistant-input")
+        await page.keyboard.type("hello harness", delay=15)
+        inbox = await page.evaluate("() => document.activeElement && document.activeElement.id")
+        # open a video in the viewer while the chat box has focus; the keys must work at once
+        await _open_viewer(harness, 0, blur=False)
+        await asyncio.sleep(0.8)
+        await page.keyboard.press("Shift+M")
+        await asyncio.sleep(0.3)
+        mu = (await page.evaluate(VSTATE))["muted"]
+        await page.keyboard.press("Space")
+        await asyncio.sleep(0.4)
+        pa = (await page.evaluate(VSTATE))["paused"]
+        await page.keyboard.press("Escape")
+        await asyncio.sleep(0.5)
+        # Quick Review too
+        await page.click("#assistant-input")
+        await page.evaluate("([clips, date]) => window.dispatchEvent(new CustomEvent('ah-open-review', { detail: { label: 'Harness clips', items: clips.map(n => ({name: n, date})) } }))", [CLIPS, DATE])
+        await asyncio.sleep(2.5)
+        await page.keyboard.press("Space")
+        await asyncio.sleep(0.4)
+        qp = await page.evaluate("() => document.getElementById('ah-qr-video').paused")
+        await page.keyboard.press("Escape")
+        await asyncio.sleep(0.5)
+        txt = await page.evaluate("() => document.getElementById('assistant-input').value")
+        await page.evaluate("() => { const e = document.getElementById('assistant-input'); e.value = ''; e.dispatchEvent(new Event('input', {bubbles: true})); e.blur(); }")
+        notes.append(f"{w}: typed in {inbox}; viewer Shift+M muted={mu}, Space paused={pa}; Quick Review Space paused={qp}; chat text after = {txt!r}")
+        if mu is not True or pa is not True or qp is not True:
+            probs.append(f"{w}: keys after typing in the chat box: viewer muted={mu} paused={pa}, Quick Review paused={qp}")
+    return {"ok": not probs, "evidence": ("; ".join(probs) if probs else "all OK") + " [" + " | ".join(notes) + "]"}
+
+
 checks = [
     {"name": "B Outputs panel video tiles", "fn": check_outputs_tiles},
     {"name": "B Gallery video tiles", "fn": check_gallery_tiles},
@@ -622,4 +850,9 @@ checks = [
     {"name": "C viewer keys, items, sound on every open", "fn": check_viewer_keys_and_sound},
     {"name": "C Quick Review player", "fn": check_quick_review_player},
     {"name": "E GPU panel video boot limit", "fn": check_gpu_panel_video_limit},
+    {"name": "F rail video thumbs full and slim", "fn": check_rail_video_thumbs},
+    {"name": "F player timeline focus and popover placement", "fn": check_player_polish},
+    {"name": "F Quick Review bar fits the picture", "fn": check_qr_bar_fit},
+    {"name": "F tile badges vs hover icons", "fn": check_tile_badges_vs_hover},
+    {"name": "F GPU image label and keys after typing", "fn": check_gpu_label_and_typing_keys},
 ]

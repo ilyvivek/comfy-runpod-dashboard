@@ -146,33 +146,80 @@ async def _send_and_wait_for_job(harness: dict, prompt: str, tag: str, known_ids
     raise TimeoutError(f"{tag}: the AI did not queue a job within 420 s")
 
 
+async def _abort_paid(harness: dict, why: str) -> None:
+    """Image route detected: stop the paid part at once (pod, queue) and remember it so the later checks skip."""
+    _s(harness)["abort"] = why
+    blog(LABEL, f"ABORTING the paid part: {why}")
+    try:
+        await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=30.0)
+    except Exception as exc:  # noqa: BLE001
+        blog(LABEL, f"abort: terminate_pod note: {exc}")
+    try:
+        harness["http_post"]("/api/queue/clear", {})
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _plan_steps_from_log(harness: dict, start_idx: int) -> list[str]:
+    out = []
+    for ln in lines_since(harness, start_idx, "STEP "):
+        m = re.search(r"Run \S+ STEP (\d+)/(\d+): (\w+) (\{.*)", ln)
+        if m:
+            out.append(f"{m.group(1)}:{m.group(3)} {m.group(4)[:170]}")
+    return out
+
+
 async def check_first_clip_defaults(harness: dict) -> dict:
     s = _s(harness)
     job = await _send_and_wait_for_job(harness, s["prompts"]["p1"], "p1", set())
     s["job1"] = str(job.get("job_id"))
     s["t_job1"] = time.time()
-    # re-read the full job once it carries its settings
     await asyncio.sleep(2.0)
     job = next((j for j in aflow.queue_jobs(harness) if str(j.get("job_id")) == s["job1"]), job)
     p = job.get("params") or {}
-    names = [n.lower() for n in _flat_names(job)]
+    flat = _flat_names(job)
+    names = [n.lower() for n in flat]
     probs = []
-    if not any(FP8 in n for n in _flat_names(job)):
+    if not any(FP8 in n for n in flat):
         probs.append(f"checkpoint is not {FP8}")
+    for need in ("qwen3vl_32b_minimax_h3", "minimax_h3_video_vae", "minimax_h3_audio_vae"):
+        if not any(need in n for n in names):
+            probs.append(f"missing {need}")
+    image_stack = [n for n in names if any(k in n for k in ("krea", "qwen3vl_4b", "qwen_image_vae", "snofs", "areola", "nipples"))]
+    if image_stack:
+        probs.append(f"IMAGE-stack models are queued: {image_stack[:5]}")
     if (p.get("width"), p.get("height")) != (2048, 1152):
         probs.append(f"size {p.get('width')}x{p.get('height')} (expected 2048x1152)")
     if int(p.get("steps") or 0) != 8:
         probs.append(f"steps {p.get('steps')} (expected 8)")
+    if str(p.get("sampler")) != "res_multistep" or str(p.get("scheduler")) != "simple":
+        probs.append(f"sampler/scheduler {p.get('sampler')}/{p.get('scheduler')} (expected res_multistep/simple)")
+    frames = int(p.get("frames") or p.get("length") or 0)
+    if frames <= 0:
+        probs.append("no frames in the job (it is an image job)")
     if any("turbo" in n for n in names):
         probs.append("a turbo LoRA is attached")
+    lines = lines_since(harness, s["log_start"], "")
+    price = [ln.strip()[-170:] for ln in lines if "Price guard (" in ln]
+    if any("Price guard (image)" in ln for ln in lines):
+        probs.append("priced as an IMAGE job (Price guard (image))")
+    floor = [ln.strip()[-200:] for ln in lines if "VRAM floor" in ln or "launch REFUSED" in ln]
+    if any("REFUSED" in ln for ln in floor):
+        probs.append("the VRAM floor refused the launch")
+    steps = _plan_steps_from_log(harness, s["log_start"])
     reply = await harness["driver"].read_messages()
     s["reply1"] = reply[-1500:]
     s["shot_plan1"] = await harness["driver"].screenshot(f"{LABEL}_after_prompt1")
-    return {"ok": not probs, "evidence": ("; ".join(probs) + " | " if probs else "") + _describe(job)}
+    ev = ("; ".join(probs) + " | " if probs else "") + _describe(job) + f" | price guard lines: {price[:2]} | floor lines: {floor[-2:]} | plan steps: {steps}"
+    if probs:
+        await _abort_paid(harness, "; ".join(probs)[:200])
+    return {"ok": not probs, "evidence": ev}
 
 
 async def check_wait_pod_and_start_render(harness: dict) -> dict:
     s = _s(harness)
+    if s.get("abort"):
+        return {"ok": False, "evidence": f"SKIPPED: paid part aborted after check 1 ({s['abort']})"}
     t0 = time.time()
     job = await _wait_job(harness, lambda j: str(j.get("job_id")) == s["job1"] and str(j.get("status")) in ("generating", "done", "failed"), 700.0, "first clip to start rendering")
     s["t_render1"] = time.time()
@@ -187,6 +234,8 @@ async def check_wait_pod_and_start_render(harness: dict) -> dict:
 
 async def check_draft_clip_settings(harness: dict) -> dict:
     s = _s(harness)
+    if s.get("abort"):
+        return {"ok": False, "evidence": f"SKIPPED: paid part aborted after check 1 ({s['abort']})"}
     known = {s["job1"]}
     t_send = time.time()
     await aflow.step_send_prompt(harness, s["prompts"]["p2"], f"{LABEL}_p2", 25.0)
@@ -237,6 +286,8 @@ async def _send_and_wait_for_job_after(harness: dict, known_ids: set[str], timeo
 
 async def check_both_clips_finish(harness: dict) -> dict:
     s = _s(harness)
+    if s.get("abort"):
+        return {"ok": False, "evidence": f"SKIPPED: paid part aborted after check 1 ({s['abort']})"}
     deadline = time.time() + 1000.0
     last = ""
     while time.time() < deadline:
@@ -262,6 +313,8 @@ async def check_both_clips_finish(harness: dict) -> dict:
 
 async def check_log_evidence(harness: dict) -> dict:
     s = _s(harness)
+    if s.get("abort"):
+        return {"ok": False, "evidence": f"SKIPPED: paid part aborted after check 1 ({s['abort']})"}
     lines = lines_since(harness, s["log_start"], "")
     def pick(needle: str) -> list[str]:
         return [ln.strip() for ln in lines if needle in ln]
@@ -286,6 +339,8 @@ async def check_log_evidence(harness: dict) -> dict:
 
 async def check_fresh_outputs_ui(harness: dict) -> dict:
     s = _s(harness)
+    if s.get("abort"):
+        return {"ok": False, "evidence": f"SKIPPED: paid part aborted after check 1 ({s['abort']})"}
     page = _pg(harness)
     probs, notes = [], []
     await page.evaluate("() => window.AH.openPage('create')")
