@@ -60,3 +60,11 @@ Went well: the two script jobs (record.js + both scorecard upgrades) ran in a So
 Misses: (1) the first scorecard upgrade counted rule TEXT that mentions "harness"/"build" as main-model jobs, giving false alarms; fixed to count only real commands and read targets. (2) The scratch folder vanished mid-chat, so a temp script failed once. (3) One edit anchor was quoted from memory and missed; one agent-file frontmatter edit had to be resent whole. (4) Only ~40% of Opus steps were batched.
 
 Strategy next time: verify a new measuring tool against a chat whose answer you already know before trusting its flags; recreate the scratch folder before writing to it; copy anchors from a fresh read.
+
+## 2026-12-20 — Claude Code — Cheap/quick H3 video: defaults, draft mode, settings comparison
+
+Task: explore cheap/quick video (MiniMax H3): measured old runs, web research, set default 1344x768 + draft mode + video timing log, paid A-G comparison.
+Numbers: main 30 steps (76k avg ctx); helpers: harness-runner 93 steps (140k avg ctx, 13.0M sent), investigator 21, implementer 14, researcher 5.
+Went well: research + log digging ran in parallel helpers; implementer correctly refused to build while a user pod was running; plan-before-edit respected.
+Misses: (1) first paid run wasted (~$0.04 + ~10 min) because the H3 model set (~42 GB) could not boot inside the user's 180 s boot-failure threshold that aborts harness runs - should have been foreseen from the download size and asked up front; (2) main ran the build itself instead of the implementer (after the implementer had to defer it); (3) harness-runner context grew to 140k avg per step - long single helper run.
+Next time: before a paid case that boots >30 GB of models, compare expected download time against the boot-failure threshold and ask the user about a one-off exception in the same question round; hand deferred builds back to the implementer.

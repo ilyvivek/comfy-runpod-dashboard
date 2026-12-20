@@ -115,3 +115,4 @@ helper** — the user never has to switch the main chat's model or thinking leve
 1. Before writing a temp file to the scratch folder, recreate it first (mkdir -p) - it can vanish mid-chat. (Claude Code, 2026-12-19)
 2. Rule-file and policy wording that needs the main model's judgment stays with the main model; hand the code/tool parts of the same task to a helper running in parallel. (Claude Code, 2026-12-19)
 3. Before trusting a new or changed measuring tool, run it on a chat whose answer is already known and confirm its flags are real. (Claude Code, 2026-12-19)
+4. Before a paid harness case whose boot set is over ~30 GB (e.g. MiniMax H3), estimate download time against the user's 180 s boot-failure threshold and, if it may not fit, ask about a one-off CRD_TEST_ALLOW_SLOW_BOOT exception in the same question round as the run approval. (Claude Code, 2026-12-20)
