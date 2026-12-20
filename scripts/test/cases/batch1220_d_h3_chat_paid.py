@@ -269,6 +269,19 @@ async def check_first_plan(harness: dict) -> dict:
     if any("launch REFUSED" in ln for ln in lines):
         probs.append("the VRAM floor refused the launch")
     steps = _plan_steps_from_log(harness, s["log_start"])
+    # the opening still's enqueue must say use_default_models true; the video's must not
+    udm = []
+    for ln in lines_since(harness, s["log_start"], "STEP "):
+        if "enqueue_generation" in ln:
+            udm.append(('"use_default_models": true' in ln) or ("'use_default_models': True" in ln) or ('"use_default_models":true' in ln))
+    if udm:
+        s["udm"] = udm
+        if not udm[0]:
+            probs.append(f"first enqueue (the still) has no use_default_models true (flags per enqueue step: {udm})")
+        if len(udm) > 1 and udm[1]:
+            probs.append(f"second enqueue (the video) carries use_default_models true (flags {udm})")
+    else:
+        probs.append("no enqueue_generation STEP line found in the log to read use_default_models from")
     reply = await harness["driver"].read_messages()
     s["reply1"] = reply[-1500:]
     s["shot_plan1"] = await harness["driver"].screenshot(f"{LABEL}_after_prompt1")
@@ -415,6 +428,9 @@ async def check_log_evidence(harness: dict) -> dict:
     boot = pick("Boot time recorded")
     fails = pick("BOOT FAILURE")
     kind = [ln.strip()[-200:] for ln in lines if "user video threshold" in ln or "user image threshold" in ln]
+    sizesrc = [ln.strip()[-190:] for ln in lines if "Size lookup for" in ln]
+    floorv = [ln.strip()[-200:] for ln in lines if "Video VRAM floor (peak stage)" in ln]
+    price = [ln.strip()[-170:] for ln in lines if "Price guard (video)" in ln]
     bad = [ln for ln in lines if any(k in ln for k in ("FAILED", "ERROR", "Traceback")) and "uvicorn.access" not in ln]
     probs = []
     if len(timing) < 2:
@@ -425,8 +441,11 @@ async def check_log_evidence(harness: dict) -> dict:
         probs.append("a GpuStats timing line has no normalised value")
     if fails:
         probs.append(f"BOOT FAILURE line(s) present: {fails[:2]}")
+    # the "(user video threshold ...)" wording is logged only WHEN a boot failure is recorded; a boot inside the limit has no such line
+    if fails and not any("user video threshold" in k for k in kind):
+        probs.append("a boot failure was recorded but not with '(user video threshold ...)'")
     ev = (f"render timing: {[t[-230:] for t in timing]}; gpustats: {[g[-330:] for g in gst]}; boot: {[b[-200:] for b in boot]}; "
-          f"boot failure lines: {len(fails)}; threshold-kind lines: {kind}; pod {s.get('pod')}; configured video limit {s['prefs'].get('boot_failure_threshold_video_s')} s; other WARN/ERROR lines: {[b[-160:] for b in bad[:6]]}")
+          f"boot failure lines: {len(fails)}; threshold-kind lines: {kind}; size lookups: {sizesrc[:6]}; video floor: {floorv[-2:]}; video price guard: {price[:2]}; pod {s.get('pod')}; configured video limit {s['prefs'].get('boot_failure_threshold_video_s')} s; other WARN/ERROR lines: {[b[-160:] for b in bad[:6]]}")
     return {"ok": not probs, "evidence": ("; ".join(probs) + " | " if probs else "") + ev}
 
 
@@ -480,6 +499,7 @@ async def check_fresh_outputs_ui(harness: dict) -> dict:
         await asyncio.sleep(0.8)
         st = await page.evaluate("""() => { const v = document.getElementById('ah-v-video'); const r = document.querySelector('#ah-v-stage .ahp');
             return { dur: v.duration, w: v.videoWidth, h: v.videoHeight, muted: v.muted, paused: v.paused, bar: !!r && !r.hidden, t: v.currentTime }; }""")
+        title = await page.evaluate("() => { const t = document.querySelector('#ah-viewer .ah-v-title, #ah-v-title, #ah-viewer [class*=title]'); return t ? t.innerText : ''; }")
         await page.evaluate("() => document.querySelector('#ah-v-stage .ahp-infobtn').click()")
         await asyncio.sleep(0.4)
         rows = await page.evaluate("() => [...document.querySelectorAll('#ah-v-stage .ahp-info .ahp-ir')].map(r => r.innerText.replace(/\\s+/g, ' '))")
@@ -488,7 +508,7 @@ async def check_fresh_outputs_ui(harness: dict) -> dict:
         await asyncio.sleep(0.6)
         if not (st["dur"] and st["w"] == 2048 and st["h"] == 1152 and not st["muted"] and not st["paused"] and st["bar"]):
             probs.append(f"{w}: player on the 2K file: {st}")
-        notes.append(f"{w}: player {st['w']}x{st['h']} dur {st['dur']:.2f}s muted={st['muted']} playing={not st['paused']}; info {rows}")
+        notes.append(f"{w}: viewer title shown for the new video: {title!r}; player {st['w']}x{st['h']} dur {st['dur']:.2f}s muted={st['muted']} playing={not st['paused']}; info {rows}")
     return {"ok": not probs, "evidence": ("; ".join(probs) + " | " if probs else "") + " | ".join(notes)}
 
 
