@@ -836,6 +836,82 @@ def _min_vram_for_models(models: list[dict[str, Any]]) -> float:
     return concurrent + 2.0 if concurrent > 0 else 0.0
 
 
+def _lenient_int(v: Any) -> int:
+    """First whole number found in v (73, "73", "73 frames", 73.0) or 0 — never raises."""
+    if isinstance(v, bool) or v is None:
+        return 0
+    if isinstance(v, (int, float)):
+        return int(v)
+    m = re.search(r"\d+(?:\.\d+)?", str(v))
+    return int(float(m.group(0))) if m else 0
+
+
+def _plan_job_video_fields(
+    action: dict[str, Any], plan_actions: list[dict[str, Any]], models: list[dict[str, Any]],
+) -> tuple[int, int, int, str]:
+    """(width, height, frames, how) for one planned enqueue_generation, read the way the job will be built.
+
+    LAUNCH-FLOOR FIX (2026-12-20, seen live 02:17): the launch look-ahead read ONLY action["params"]["frames"]
+    with a bare int(), so a video job whose fields sat on the action itself (the model often writes them there;
+    the job builder moves them later), carried a count like "73 frames", or gave only seconds, was sized as an
+    IMAGE job and the 2K image bump was used. Reads params first, then the action, then aliases, then
+    seconds x fps, then the plan's build_workflow step; a job with an auto first frame or fps on a video
+    checkpoint counts as a video even with no frame count (73 = 3 s at 24 fps). `how` names the source for the log."""
+    p = action.get("params") if isinstance(action.get("params"), dict) else {}
+    def pick(*keys: str) -> Any:
+        for src in (p, action):
+            for k in keys:
+                if src.get(k) not in (None, "", 0, "0"):
+                    return src.get(k)
+        return None
+    w, h = _lenient_int(pick("width")), _lenient_int(pick("height"))
+    if (w <= 0 or h <= 0):
+        m = re.match(r"^\s*(\d+)\s*[xX]\s*(\d+)\s*$", str(pick("resolution", "size") or ""))
+        if m:
+            w, h = int(m.group(1)), int(m.group(2))
+    fr = _lenient_int(pick("frames"))
+    how = "params.frames" if _lenient_int(p.get("frames")) > 0 else "action.frames"
+    if fr <= 0:
+        fr = _lenient_int(pick("num_frames", "length", "video_frames", "frame_count"))
+        how = "a frame-count alias"
+    # fps may live on the job or on the plan's build_workflow step
+    fps = _lenient_int(pick("fps"))
+    bw: dict[str, Any] = {}
+    for st in plan_actions:
+        if isinstance(st, dict) and str(st.get("type") or "") == "build_workflow":
+            bw = st
+            break
+    if fps <= 0:
+        fps = _lenient_int((bw.get("params") or {}).get("fps") if isinstance(bw.get("params"), dict) else None) or _lenient_int(bw.get("fps")) or 24
+    if fr <= 0:
+        sec = pick("seconds", "duration_seconds", "duration_s", "duration")
+        try:
+            secf = float(re.search(r"\d+(?:\.\d+)?", str(sec)).group(0)) if sec not in (None, "") else 0.0
+        except Exception:
+            secf = 0.0
+        if secf > 0:
+            fr = int(round(secf * fps))
+            how = f"seconds x fps ({secf:g} s x {fps})"
+    if fr <= 0:
+        fr = _lenient_int(bw.get("frames")) or _lenient_int((bw.get("params") or {}).get("frames") if isinstance(bw.get("params"), dict) else None)
+        how = "the plan's build_workflow step"
+    if fr <= 0:
+        try:
+            from backend.recipe_library import _detect_video_family
+            _names = [str(m.get("filename") or "") for m in models
+                      if str(m.get("type") or "").lower() in ("checkpoints", "diffusion_models", "unet")]
+            _fam = _detect_video_family(_names) if _names else ""
+        except Exception:
+            _fam = ""
+        _aff = pick("auto_first_frame")
+        if _fam and (_aff or pick("fps")):
+            fr = 73
+            how = f"a {_fam} video checkpoint with fps/auto_first_frame but no frame count (assumed 73 = 3 s at 24 fps)"
+    if fr <= 0:
+        how = ""
+    return w, h, fr, how
+
+
 def _min_vram_for_job_sets(
     job_sets: list[list[dict[str, Any]]],
     resolutions: list[tuple[int, int] | None] | None = None,
@@ -1339,11 +1415,11 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                     if not isinstance(_p, dict):
                         _p = {}
                         _a["params"] = _p
-                    try:
-                        _w, _h = int(_p.get("width") or 0), int(_p.get("height") or 0)
-                        _fr = int(_p.get("frames") or 0)
-                    except (TypeError, ValueError):
-                        _w = _h = _fr = 0
+                    _w, _h, _fr, _fr_how = _plan_job_video_fields(_a, [(_st.get("action") or {}) for _st in session.plan], _s)
+                    if _fr > 0:
+                        logger.info("[AgentLoop] launch_pod floor: job counted as a VIDEO (%d frames from %s, canvas %dx%d).", _fr, _fr_how, _w, _h)
+                        if not _lenient_int(_p.get("frames")) and "assumed" not in _fr_how:
+                            _p["frames"] = _fr   # keep the job and the floor in agreement
                     # LONG-VIDEO SEGMENTATION (2026-11-24, user mandate): size
                     # the GPU for ONE segment, not the whole clip, and remember
                     # the split on the action so the enqueued job and the graph

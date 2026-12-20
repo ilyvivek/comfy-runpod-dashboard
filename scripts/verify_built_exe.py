@@ -1840,6 +1840,8 @@ def main() -> int:
         ("frontend/app.js", "set_threshold_video"),
         ("backend/gpu_preferences.py", "boot_failure_threshold_video_s"),
         ("backend/runpod_manager.py", "user %s threshold %.0f s"),
+        ("backend/runpod_manager.py", "(source: ranged GET)"),
+        ("backend/agent_loop.py", "_plan_job_video_fields"),
         ("backend/assistant_knowledge.md", "DEFAULT = 2048x1152 (2K), 8 steps, no turbo, fp8 pruned checkpoint"),
         ("dist/assistant_knowledge.md", "A request to make a video from the attached picture"),
         # 2026-11-24 (long-video loss fix): each finished segment is saved on the

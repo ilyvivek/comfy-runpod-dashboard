@@ -474,6 +474,30 @@ def _vram_floor_for_set(
 
     if not model_set:
         return 0.0, 0.0, 0.0
+    # MIXED QUEUE (2026-12-20, seen live 02:17): a plan that makes an opening still AND a video queues
+    # BOTH model stacks, and a job with no explicit models copies the whole queue. Sizing the still for
+    # the H3 files too (or the video for the image stack) produced a 55 GB floor that dropped every 48 GB
+    # card. A job only loads ITS OWN family: for a video, drop the image stack; for an image, drop the
+    # video-family files. Applied only when the set really holds both kinds.
+    try:
+        _VID_TOK = ("minimax", "h3_", "wan", "ltx", "vace", "umt5")
+        _CORE = ("diffusion_models", "checkpoints", "text_encoders", "vae")
+        def _is_vid(m: dict[str, Any]) -> bool:
+            _fn = str(m.get("filename") or m.get("name") or "").lower()
+            return any(t in _fn for t in _VID_TOK)
+        _core = [m for m in model_set if isinstance(m, dict) and (m.get("type") or "").lower() in _CORE]
+        _vid = [m for m in _core if _is_vid(m)]
+        _img = [m for m in _core if not _is_vid(m)]
+        if _vid and _img:
+            _drop = _img if int(frames or 0) > 0 else _vid
+            _keep_ids = {id(m) for m in _drop}
+            model_set = [m for m in model_set if id(m) not in _keep_ids]
+            logger.info(
+                "[PodManager] VRAM floor for a %s job: ignoring %d %s-stack model(s) queued for other jobs in the same plan.",
+                "video" if int(frames or 0) > 0 else "image", len(_drop), "image" if int(frames or 0) > 0 else "video",
+            )
+    except Exception as _mx_exc:
+        logger.info("[PodManager] Mixed-queue VRAM split skipped (%s) — sizing the whole set.", _mx_exc)
     concurrent = sum(
         _model_vram_gb(m) for m in model_set
         if (m.get("type") or "").lower() in CONCURRENT_TYPES
@@ -5717,11 +5741,48 @@ class RunPodManager:
                     logger.info("[PodManager] Size HEAD for %s: HTTP %d, Content-Length=%s (%.0f MB).",
                                 fname, r.status_code, cl, size_mb)
                 else:
-                    logger.info("[PodManager] Size HEAD for %s: HTTP %d, no Content-Length — using per-type fallback.",
+                    logger.info("[PodManager] Size HEAD for %s: HTTP %d, no Content-Length — trying a 1-byte ranged GET next.",
                                 fname, r.status_code)
+                if not measured:
+                    # RANGED GET (2026-12-20, seen live: the Civitai CDN answered HEAD with HTTP 400 for the H3 checkpoint,
+                    # so a 13 GB guess replaced the real ~21 GB). Ask for byte 0 only and read the total from Content-Range.
+                    # A pre-signed CDN link can also reject our Authorization header, so retry without it. Tokens are never logged.
+                    for _with_auth in ((True, False) if headers else (False,)):
+                        _h = dict(headers) if _with_auth else {}
+                        _h["Range"] = "bytes=0-0"
+                        try:
+                            async with hc.stream("GET", head_url, headers=_h) as gr:
+                                _cr = gr.headers.get("Content-Range", "")
+                                _tot = _cr.rsplit("/", 1)[-1].strip() if "/" in _cr else ""
+                                _cl2 = gr.headers.get("Content-Length", "")
+                                if _tot.isdigit():
+                                    size_mb = int(_tot) / (1024 * 1024)
+                                elif gr.status_code == 200 and _cl2.isdigit() and int(_cl2) > 1:
+                                    size_mb = int(_cl2) / (1024 * 1024)   # server ignored Range and sent the whole file's length
+                                if size_mb > 0:
+                                    measured = True
+                                    logger.info("[PodManager] Size lookup for %s: ranged GET %s auth -> HTTP %d, total %.0f MB (source: ranged GET).",
+                                                fname, "with" if _with_auth else "without", gr.status_code, size_mb)
+                                    break
+                                logger.info("[PodManager] Size lookup for %s: ranged GET %s auth -> HTTP %d, no total size in the reply.",
+                                            fname, "with" if _with_auth else "without", gr.status_code)
+                        except Exception as _rg_exc:
+                            logger.info("[PodManager] Size lookup for %s: ranged GET failed (%.80s).", fname, _rg_exc)
         except Exception as exc:
             logger.info("[PodManager] Could not HEAD %s for size (%.80s) — using per-type fallback.", url[:80], exc)
         if size_mb <= 0:
+            # LIBRARY RECORD (2026-12-20): before the generic guess, use the size stored on the model's library record.
+            try:
+                from backend.recipe_library import get_model_entry
+                _ent = get_model_entry(str(fname)) or {}
+                _lib_mb = float(_ent.get("size_mb") or 0.0)
+                if _lib_mb > 0:
+                    size_mb = _lib_mb
+                    logger.info("[PodManager] Size lookup for %s: URL gave no size — using the model library's stored size %.0f MB (source: library record).", fname, size_mb)
+            except Exception as _lib_exc:
+                logger.info("[PodManager] Library size lookup for %s skipped (%.80s).", fname, _lib_exc)
+        if size_mb <= 0:
+            logger.info("[PodManager] Size lookup for %s: no real size found anywhere — using the per-type fallback guess (source: fallback).", fname)
             # CONSERVATIVE per-type fallback (fix 2026-08-31).
             if mtype in ("diffusion_models", "checkpoints"):
                 size_mb = 13.0 * 1024.0  # ~12.8 GB
