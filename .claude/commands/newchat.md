@@ -12,9 +12,9 @@ or an unmistakable equivalent, at any point in the conversation.
    investigation. The task is now deferred to the next chat.
 2. **Close out THIS chat first (only if it changed any file):** write the short
    "How this chat went" review with the `/retro` procedure
-   (`node .claude/tools/retro_scorecard.js`, judge the numbers, name real misses, propose
-   any rule tweak — applied only after the user's yes, and NOT in this chat once the
-   hand-off is written). Claude Code has no cost ledger and never writes `LESSONS.md`.
+   (`node .claude/tools/retro_scorecard.js`, judge the numbers, name real misses, and record
+   the entry and any new rules automatically with `node ai-learnings/record.js` BEFORE the
+   hand-off paragraph). Claude Code has no cost ledger and never writes `LESSONS.md`.
 3. **Write ONE detailed, self-contained paragraph inside ONE fenced code block** (three
    backticks + `text`) so the user can copy it in one action. Never plain prose, never
    split across several blocks. A fresh chat must be able to continue from it without

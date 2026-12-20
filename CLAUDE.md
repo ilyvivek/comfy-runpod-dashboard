@@ -12,7 +12,11 @@ never edits, moves or deletes `AGENTS.md`, `LESSONS.md`, `reference/rules/`, `.k
 before. **Every change to how Claude works goes ONLY into Claude's own files:** this file,
 `.claude/rules/`, `.claude/commands/`, `.claude/agents/`, `.claude/hooks/`,
 `.claude/settings.json`. `.claude/settings.json` blocks edits to the Kilo files; never work
-around that block (no shell writes, scripts or helpers).
+around that block (no shell writes, scripts or helpers). The one shared place is
+`ai-learnings/` (shared with Antigravity, user decision 2026-12-19).
+
+**USAGE-LIMIT RULES (shared with Antigravity, loaded every chat — follow them):**
+@ai-learnings/LEARNINGS.md
 
 ## 1. Who the user is
 
@@ -26,6 +30,8 @@ without a one-line explanation. Cite a file as a clickable link only when it hel
 2. **Look** — investigate quietly and efficiently: batch independent reads/searches in one
    message, read whole functions, read `dist\dashboard.log` before asking the user for
    evidence. A diagnosis needs EVIDENCE (a log line, a file:line, a screenshot), not a guess.
+   1–5 known files: read them yourself. Broad sweeps or log digging: the `investigator`
+   helper (Sonnet), which returns conclusions with evidence.
 3. **Plan, then STOP** — post in the chat, plain English:
    - what you found, with the evidence;
    - what is broken and why;
@@ -49,6 +55,13 @@ without a one-line explanation. Cite a file as a clickable link only when it hel
    RESULT line — fix or re-delegate anything wrong, then write the closing message. If it
    stopped on something unexpected, bring that question to the user. Small fixes (a couple
    of edits in one file) you do yourself. Always tell the user which route you took.
+   **Helpers (user mandate 2026-12-19):** `implementer` (edits, build, commit),
+   `harness-runner` (writes/runs/watches the harness, reads every result and screenshot),
+   `investigator` (read-only digging). The user never switches this chat's model or thinking
+   level: any job a cheaper model or lower thinking level does just as well goes to a helper.
+   Continue a helper (SendMessage) for follow-up work on the same topic instead of starting
+   a new one. Opus plans, diagnoses, reviews by diff and talks to the user — it never
+   babysits a build, harness or log.
 5. **Done** — the closing message (§8).
 
 ## 2a. Speed: background and parallel (user mandate 2026-12-13)
@@ -179,8 +192,9 @@ Short and plain:
   the user says yes, run it immediately per `/harness`).
 - **"How this chat went"** — when the task changed any file, a short self-review (5–8 plain
   lines) made with the `/retro` procedure: run `node .claude/tools/retro_scorecard.js`, judge
-  the numbers, name real misses, and propose any rule tweak (applied only after the user's
-  yes, only to Claude's files). Skip it for chats that only answered questions.
+  the numbers, name real misses, and RECORD the analysis and any new rules automatically with
+  `node ai-learnings/record.js` (no approval needed — user decision 2026-12-19); say in one
+  line which rules were added. Skip it for chats that only answered questions.
 No token ledger, no cost report, no opening confirmation sentence.
 
 ## 9. Commands the user can type

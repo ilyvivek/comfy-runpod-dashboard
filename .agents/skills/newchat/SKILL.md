@@ -16,10 +16,9 @@ or an unmistakable equivalent, at any point in the conversation.
    investigation. The task is now deferred to the next chat.
 2. **Close out THIS chat first (only if it changed any file):** write the short
    "How this chat went" review using `.agents/skills/retro/SKILL.md`
-   (`node .agents/tools/retro_scorecard.js`, judge the numbers, name real misses, propose
-   any rule tweak for Antigravity's files ONLY — applied only after the user's yes, and NOT
-   in this chat once the hand-off is written). Never write `LESSONS.md` or any Kilo/Claude
-   file.
+   (`node .agents/tools/retro_scorecard.js`, judge the numbers, name real misses, and record
+   the entry and any new rules automatically with `node ai-learnings/record.js` BEFORE the
+   hand-off paragraph). Never write `LESSONS.md` or any Kilo/Claude file.
 3. **Write ONE detailed, self-contained paragraph inside ONE fenced code block** (opening
    with ```` ```text ```` and closing with ```` ``` ````) so the user can copy the whole
    paragraph in one click. Never output it as plain prose and never split it across several

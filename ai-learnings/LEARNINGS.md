@@ -1,99 +1,117 @@
 # LEARNINGS.md — how Claude Code and Antigravity save usage limits on this app
 
-Shared by **Claude Code** and **Antigravity**. Every chat in either tool follows it.
-Kilo Code does NOT use this file (Kilo has `AGENTS.md` + `LESSONS.md`, which stay untouched).
-Keep this file SHORT (hard cap: 120 lines). It is read in every chat, so every extra line
-costs usage forever. History and evidence go in `ai-learnings/LOG.md` (read on demand only).
+Shared by **Claude Code** and **Antigravity**; every chat in either tool follows it.
+Kilo Code does NOT use it (Kilo pays per token through an API and has its own
+`AGENTS.md` + `LESSONS.md`, which stay untouched). Keep this file at or under 120 lines: it is
+read in every chat. History and evidence go in `ai-learnings/LOG.md` (read on demand only).
 
 Words used below:
-- **Main model** = the smart, expensive one that plans and reviews:
-  Claude Opus (Claude Code) / Gemini Neon (Antigravity).
-- **Helper** = a cheaper subagent that does the legwork:
+- **Main model** = the smart, expensive seat that plans, diagnoses and reviews:
+  Claude Opus (Claude Code) / Gemini Neon (Antigravity). Its model and thinking level are
+  NEVER switched by the user mid-chat.
+- **Helper** = a subagent on a cheaper model and/or lower thinking level that does legwork:
   Sonnet (Claude Code) / Gemini Hydrogen (Antigravity).
 - **Context** = the whole conversation so far. EVERY step re-sends all of it, so a long chat
-  makes every later step cost more. This is the #1 limit burner (see LOG.md 2026-12-19).
+  makes every later step cost more. This is the #1 limit burner (LOG.md 2026-12-19).
 
 ## 1. Who does what
 
 | Job | Who |
 |---|---|
-| Understand the request, decide, write the plan, talk to the user | Main model |
+| Understand the request, decide, plan, diagnose causes, talk to the user | Main model |
 | Targeted lookups (1–5 known files, one grep) | Main model (a helper's cold start costs more) |
-| Broad searches, log digging, "find where X happens" across many files | Helper (read-only) |
-| Implementing an approved plan (more than ~2 small edits in one file) | Helper (implementer) |
-| Building the exe | Helper (inside the implementer's job) |
-| Running AND watching the harness, collecting its results | Helper (harness runner) |
-| Reviewing the helper's work, final verdict, closing message | Main model |
+| Broad searches, log digging, "find where X happens" across many files | Investigator helper |
+| Implementing an approved plan (more than ~2 small edits in one file), building the exe | Implementer helper |
+| Writing harness cases, running AND watching the harness, reading results + screenshots | Harness-runner helper |
+| Reviewing helpers' work, final verdict, closing message | Main model |
+
+**Any job that a cheaper model or a lower thinking level can do just as well goes to a
+helper** — the user never has to switch the main chat's model or thinking level.
 
 ## 2. Main-model rules (the expensive seat)
 
-1. **The main model never babysits.** No watching a running harness, no polling logs, no
-   checking a build every few minutes. A helper runs it, watches it, stops it at the first
-   sign of trouble, and returns ONE short report.
-2. **Ask helpers for conclusions, not dumps.** A helper's report is capped (~40 lines):
-   verdict, evidence lines (file:line or one log line each), what it changed, what it is
-   unsure of. Never "paste the whole log/file back".
-3. **Review by diff, not by re-reading.** Check a helper's work with `git show --stat` plus
-   the specific hunks that matter (guards, conditions, loops, markers). Do not re-read
-   whole files the helper already edited.
-4. **Briefs are complete and one-shot.** Every helper brief carries: the approved plan item by
-   item, exact files/functions, known facts with file:line, what must NOT change, whether to
-   rebuild, the commit message, the report format. A vague brief = a second helper run.
-5. **One question round.** Gather everything, then ask all the user's decisions in ONE
-   message. Never drip questions across turns.
-6. **Short messages.** Plans and closing messages stay tight (plain English, no essays).
-   Output words are the most expensive words.
+1. **The main model never babysits.** No watching a running harness, build or race, no
+   polling logs. A helper runs it, watches it live, stops it at the first sign of trouble,
+   and returns ONE short report.
+2. **Ask helpers for conclusions, not dumps.** Reports are capped (~40 lines): verdict,
+   evidence (file:line or one log line each), what changed, what is uncertain.
+3. **Review by diff, not by re-reading.** `git show --stat` plus the hunks that matter
+   (guards, conditions, loops, build markers). Don't re-read files a helper already edited.
+4. **Briefs are complete and one-shot:** the approved plan item by item, exact
+   files/functions, known facts with file:line, what must NOT change, rebuild yes/no, commit
+   message, report format. A vague brief = a second helper run.
+5. **Continue a helper instead of starting a new one** for follow-up work on the same topic
+   (it keeps what it already read). Start fresh only for a new topic.
+6. **One question round.** Gather everything, then ask all the user's decisions in ONE message.
+7. **Short messages.** Plain English, no essays. Output words are the most expensive words.
 
 ## 3. Chat length rules
 
-1. **One task (or one mods/reports batch) per chat.** When a task is closed (committed,
-   reviewed, closing message sent), the next unrelated task goes in a NEW chat (`/newchat`).
-2. **Start a fresh chat early** when the chat is long (roughly: after ~150 main-model steps,
-   after a summarize-and-continue has happened once, or when switching to an unrelated
-   area). The hand-off paragraph carries what matters; a fresh chat is far cheaper.
-3. **Don't drag big outputs into the chat.** Never print a whole log, a whole JSON file, a
-   big diff or a long command output. Grep with a pattern, take the tail, count, or let a
-   helper summarise.
-4. **Screenshots and images are costly.** Ask for or open one only when the text evidence
-   (logs, DOM, state files) can't answer the question.
+1. **One task (or one mods/reports batch) per chat.** After a task is closed, the next
+   unrelated task goes in a NEW chat (`/newchat`).
+2. **Start a fresh chat early:** after ~150 main-model steps, after the first
+   summarize-and-continue, or when moving to an unrelated area. The hand-off carries what matters.
+3. **Don't drag big outputs into the chat:** no whole logs, JSON files, big diffs or long
+   command output. Grep with a pattern, take the tail, count, or let a helper summarise.
+4. **Images are costly in the main chat.** Helpers judge screenshots; the main model opens
+   only the ones a helper flags as needing a decision.
+5. **Don't leave a chat idle for hours and resume it** — after ~1 hour idle the next step
+   re-loads the whole conversation at full price. Start a new chat instead.
+6. **One tool per task.** Don't have Claude re-check work Antigravity already tested (or the
+   reverse) unless the user asks. Use the two subscriptions on DIFFERENT tasks in parallel.
 
 ## 4. Grouping and batching (adapted from Kilo's cost mandate)
 
 1. **Batch every independent read/search into ONE step** — never one call per fact.
-2. **Read a whole function in ONE read** (span its body) — never a series of tiny reads.
+2. **Read a whole function in ONE read** — never a series of tiny slices of the same file.
 3. **Don't re-read what you already saw this chat**; re-search with a grep if unsure.
 4. **All edits to a file in one pass**; independent files edited in the same step.
 5. **All verification greps in one step** after an edit batch, confirming every block landed.
 6. **Long things run in the background** (build, harness, big scripts); keep working on
-   anything independent meanwhile; wait for the notification — never sleep/poll loops.
-7. **Build ONCE, after the last edit** (`git diff --stat` first). An early build is a wasted build.
-8. **Never chain a rebuild and a harness run inside one helper call without a check in
-   between** (the rebuild must pass first).
+   anything independent; wait for the notification — never sleep/poll loops.
+7. **Build ONCE per fix batch, after the last edit** (`git diff --stat` first).
+8. **Never start the harness while a build is still running** — the build must pass first.
 
-## 5. Harness and test runs
+## 5. Harness and test runs — the fix-until-clean loop
 
-1. Only when the user asks (safety rules unchanged).
-2. A helper runs it. It stops at the FIRST real failure, collects evidence, and reports back.
-   The main model decides the fix; a helper implements it; a helper re-runs.
-3. **Fix loops are capped:** at most 3 fix-and-rerun rounds per chat without checking back
-   with the user. Repeated failures mean the diagnosis is wrong — the main model re-thinks.
+1. Only when the user asks; the request is the approval (paid cases included).
+2. The main model decides WHICH checks prove the changes (the change → check table), then
+   hands the run to the harness-runner helper with a complete brief.
+3. The helper writes/updates the cases, runs them, watches live, reads last-run, the log
+   section, AI confusions and EVERY screenshot closely, and reports every issue with evidence.
+   It may fix harness/test-code bugs itself; app-code issues go back to the main model.
+4. The main model diagnoses each app issue and sends the fixes to the implementer helper
+   (edit + one rebuild + commit), then sends the harness-runner (continued, not new) to
+   re-run only the unverified checks.
+5. **Repeat until completely clean** — zero failures, anomalies or screenshot problems,
+   related or unrelated (user mandate). Stop only for a user-owned threshold, money/billing,
+   hiding a model or an unsettled product choice.
+6. If the same issue survives two fix rounds, the main model re-thinks the diagnosis from
+   fresh evidence before the next round instead of repeating the same kind of fix.
 
-## 6. End-of-task retrospective (every task that changed a file)
+## 6. End-of-task retrospective — AUTOMATIC (every task that changed a file)
 
-1. Run the tool's scorecard (`node .claude/tools/retro_scorecard.js` /
-   `node .agents/tools/retro_scorecard.js`).
-2. Judge: main-model steps vs helper steps, what the main model did that a helper should
-   have, average context size, how many times anything was redone, the slowest step.
-3. Write "How this chat went" (5–8 plain lines) for the user.
-4. **Append ONE dated entry to `ai-learnings/LOG.md`** (tool, task, numbers, misses, the
-   strategy for next time). Append only; never rewrite other entries.
-5. **Propose** any new rule for THIS file as one line; it is added only after the user's yes.
-   When this file nears its cap, merge or drop the weakest rules instead of growing it.
+1. Run the scorecard: `node .claude/tools/retro_scorecard.js` / `node .agents/tools/retro_scorecard.js`.
+2. Judge: main vs helper steps and usage, main-model jobs a helper should have done, average
+   context per step, anything redone, the slowest step, plan-before-edit, batching.
+3. Write "How this chat went" (5–8 plain lines) in the closing message.
+4. **Record it automatically, no approval needed:** write the entry (tool, task, numbers,
+   misses, strategy for next time) and any new rules to temp files, then ONE command:
+   `node ai-learnings/record.js --tool <claude|antigravity> --title "<task>" --entry <file> [--rules <file>]`.
+   New rules are concrete, one line, and name the trigger and the action. Tell the user in
+   one line which rules were added.
+5. If it reports OVER CAP, merge or drop the weakest rules in this file in the same step.
+6. Commit `ai-learnings/` with the task's other files (only your own LOG entry — `git diff`
+   first; another session may be writing too).
 
-## 7. Working with the other tool
+## 7. Working with the other tools
 
-- This folder (`ai-learnings/`) is the ONLY shared rules place. Each tool still edits only
-  its own rulebook (`CLAUDE.md` + `.claude/` / `GEMINI.md` + `.agents/`). Kilo files stay
-  off-limits to both.
-- Both tools may append to `LOG.md`. Before committing it, `git diff` it: commit only your
-  own entry (another session may be writing at the same time).
+- `ai-learnings/` is the ONLY shared rules place. Each tool otherwise edits only its own
+  rulebook (`CLAUDE.md` + `.claude/` / `GEMINI.md` + `.agents/`); Kilo files stay off-limits.
+- Kilo's `LESSONS.md` (TOP TRAPS, KNOWN PROJECT FACTS) stays a read-only reference for app
+  facts; Kilo's cost-ledger and cheapest-model rules do not apply here.
+
+## 8. Rules learned from retrospectives (newest last)
+1. Before writing a temp file to the scratch folder, recreate it first (mkdir -p) - it can vanish mid-chat. (Claude Code, 2026-12-19)
+2. Rule-file and policy wording that needs the main model's judgment stays with the main model; hand the code/tool parts of the same task to a helper running in parallel. (Claude Code, 2026-12-19)
+3. Before trusting a new or changed measuring tool, run it on a chat whose answer is already known and confirm its flags are real. (Claude Code, 2026-12-19)

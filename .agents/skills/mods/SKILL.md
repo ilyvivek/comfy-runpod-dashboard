@@ -34,7 +34,7 @@ and `Later:` (discuss/brainstorm only — never implement unless the user moves 
    - Below the table, give one short block per item you will change (plain-English issue,
      cause with evidence, proposed fix, anything the user must know), then one consolidated
      file list and any open questions.
-5. **After approval:** implement all approved items (handing off to the Flash implementer
+5. **After approval:** implement all approved items (handing off to the Hydrogen implementer
    per `.agents/skills/implement/SKILL.md` if more than a couple of small edits in one file),
    rebuild once (`.agents/skills/build-exe/SKILL.md`), commit explicit paths only (never stage
    `Mods_to_make.md`), and push.

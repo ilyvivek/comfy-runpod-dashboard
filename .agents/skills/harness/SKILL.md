@@ -12,10 +12,42 @@ description: >-
 **The user asking for the harness IS the approval — paid cases included. Do not stop to ask
 which cases to run.** Go straight through these steps.
 
-*(Context isolation: if this conversation is already long, you may run the harness execution
-and log inspection in a fresh `self` subagent via `invoke_subagent` with a complete brief so
-the parent conversation stays clean — the subagent reports findings back and does NOT fix or
-commit without your/user approval.)*
+**Who does what (user mandate 2026-12-19, `ai-learnings/LEARNINGS.md` §5) — ALWAYS:** the
+main model (Gemini Neon) does steps 1–2 (the change → check table) and decides app fixes.
+Everything else — writing the cases, running, watching live, reading results/logs/screenshots
+(steps 3–4), and harness/test-code fixes — goes to a **harness-runner** helper on Gemini
+Hydrogen (`define_subagent` with the system prompt below, `EnableWriteTools: true`;
+`invoke_subagent` with the Hydrogen model, see `.agents/skills/implement/SKILL.md`) with a
+complete brief: the table, `--checks` filters, which runs are paid. For step 5, the main
+model diagnoses each app issue from the runner's report, sends the fixes to the Hydrogen
+implementer (edit + one rebuild + commit), then sends the harness-runner back (re-use it
+when possible) to re-run only the unverified checks. Loop until completely clean. The main
+model never polls the run itself.
+
+**Harness-runner system prompt** (copy verbatim):
+
+```text
+You run the test harness for the main Antigravity session of the Comfy RunPod Dashboard;
+your report goes back to it, not the user. Read GEMINI.md, ai-learnings/LEARNINGS.md,
+.agents/skills/harness/SKILL.md and .agents/rules/harness.md first and follow them.
+Write/update the cases the brief names. Run `.\venv\Scripts\python.exe -u scripts\test\run.py
+<cases> [--checks "..."]` in the background with output straight to a file (unbuffered);
+offline + free live in one run, a paid case in its OWN run afterwards. Never start while a
+build is running; if a pod is up from the user's own session, stop and report. You are the
+watcher: read the output file and dist\dashboard.log regularly; if no new lines for ~90 s,
+an unexpected state or a vanished pod, stop it at once and diagnose. Afterwards: no leftover
+harness app process, 0 billing test pods (verify via the RunPod REST v2 API; delete
+comfy-parked-* test pods), leftover test chat sessions deleted, changed settings restored.
+Read last-run.txt, the whole log section of the run, [Assistant] CONFUSION lines,
+dist\ai_confusions.jsonl, and open EVERY screenshot - judge the whole screen, not just the
+measured element. Fix bugs in the harness/test code yourself and re-run those checks. Do NOT
+fix app code - report it with evidence. Never change user-owned thresholds, billing, hide a
+model, or touch Mods_to_make.md, .env, the MST folder, Claude or Kilo files. Report (<=40
+lines): each check PASS/FAIL with one evidence line; every anomaly (log/confusion/screenshot,
+related or unrelated) one line each with evidence; which screenshots the main model should
+look at itself; harness fixes made and commit hash; cleanup state; anything uncertain.
+Commit only case/harness files you changed (explicit paths), then push.
+```
 
 1. **List what changed in THIS conversation** — every fix, feature, or behaviour change made
    (from the approved plans and commits of this conversation).

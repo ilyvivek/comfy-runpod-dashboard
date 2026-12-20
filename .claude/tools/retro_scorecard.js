@@ -125,10 +125,12 @@ function analyze(label, file) {
       const bg = !!inp.run_in_background;
       if (bg) r.background++;
       {
-        const js = JSON.stringify(inp).toLowerCase();
-        if (/scripts[\\/]+test|run\.py|last-run/.test(js)) r.jobs.harness++;
+        // Count only real commands and read targets, never text being written (rule files mention these words).
+        const js = SHELL.has(a.name) ? String(inp.command || '').toLowerCase() : '';
+        const tgt = READ_TOOLS.has(a.name) ? String(inp.file_path || inp.path || '').toLowerCase() : '';
+        if (/scripts[\\/]+test[\\/]+run\.py|last-run/.test(js)) r.jobs.harness++;
         if (/build_exe|verify_built_exe/.test(js)) r.jobs.build++;
-        if (/dashboard\.log|pod_logs/.test(js)) r.jobs.appLog++;
+        if (/dashboard\.log|pod_logs/.test(js + ' ' + tgt)) r.jobs.appLog++;
         if (/\bsleep\b|start-sleep|until /.test(js) || a.name === 'Monitor' || a.name === 'TaskOutput') r.jobs.polling++;
       }
       if ((isShell || a.name === 'Agent') && !bg && dur !== null && dur > 60) {

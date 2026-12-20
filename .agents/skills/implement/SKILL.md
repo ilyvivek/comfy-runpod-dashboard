@@ -2,11 +2,11 @@
 name: implement
 description: >-
   Delegate an ALREADY-APPROVED multi-file or non-trivial implementation plan to a smaller
-  Flash subagent (Model: "flash") to save quota on the main model. Use only after the user
+  Gemini Hydrogen subagent to save quota on the main model. Use only after the user
   has explicitly approved the plan.
 ---
 
-# Hand-off approved plans to the Flash implementer
+# Hand-off approved plans to the Hydrogen implementer
 
 Use this skill whenever the user has **already approved** an implementation plan that spans
 more than a couple of small edits in one file. (Do tiny 1–2 edit fixes in a single file
@@ -16,14 +16,17 @@ directly yourself.)
 
 1. **Define the implementer subagent once per conversation** via `define_subagent`:
    - `Name`: `"implementer"`
-   - `Description`: `"Carries out an ALREADY-APPROVED implementation plan (edits, syntax checks, exe rebuild, commit, push) on Flash."`
+   - `Description`: `"Carries out an ALREADY-APPROVED implementation plan (edits, syntax checks, exe rebuild, commit, push) on Gemini Hydrogen."`
    - `EnableWriteTools`: `true`
    - `EnableSubagentTools`: `false`
-   - `SystemPrompt`: use the exact **Flash Implementer System Prompt** block below.
+   - `SystemPrompt`: use the exact **Hydrogen Implementer System Prompt** block below.
 2. **Launch it** via `invoke_subagent`:
    - `TypeName`: `"implementer"`
-   - `Role`: `"Flash Implementer"` (or a task-specific 2–5 word role)
-   - `Model`: `"flash"`
+   - `Role`: `"Hydrogen Implementer"` (or a task-specific 2–5 word role)
+   - `Model`: the **Gemini Hydrogen** model — pick it by its exact value from
+     `invoke_subagent`'s own `Model` options (it replaced the older `"flash"` setting; never
+     guess the value). If Hydrogen is not offered, use the cheapest offered model and tell
+     the user in one line.
    - `Workspace`: `"inherit"`
    - `Prompt`: a **complete, self-contained brief** containing:
      - every approved plan item, step by step;
@@ -40,12 +43,31 @@ directly yourself.)
    - Run `git show --stat` and read `git diff` of its commit.
    - Verify the syntax check and build `RESULT: ALL MARKERS IN BUNDLE` line (if rebuilt).
    - Verify ZERO Claude or Kilo files were touched.
-   - Fix or re-delegate anything wrong, tell the user you delegated implementation to Flash,
+   - Fix or re-delegate anything wrong, tell the user you delegated implementation to the Hydrogen helper,
      and write the closing message (including `.agents/skills/retro/SKILL.md`).
    - If the implementer stopped because something didn't match the plan, bring that exact
      question to the user.
 
-## Flash Implementer System Prompt
+## Other helpers (user mandate 2026-12-19 — `ai-learnings/LEARNINGS.md` §1)
+
+All on Gemini Hydrogen, defined once per conversation with `define_subagent`, launched with
+`invoke_subagent` (`Workspace: "inherit"`). Reports are capped at ~40 lines: conclusions with
+evidence, never dumps. Re-use the same helper for follow-up work on the same topic when the
+tool allows it, instead of defining a fresh one.
+
+- **investigator** (`EnableWriteTools: false`): broad code searches, log and pod-log digging,
+  "find where X happens". System prompt: "You collect evidence for the main Antigravity
+  session of the Comfy RunPod Dashboard. READ-ONLY: never edit, commit, launch a pod, run the
+  harness, or close the app. Follow `ai-learnings/LEARNINGS.md` §4 (batch searches, whole
+  functions, no re-reads). `dist\dashboard.log` first; pod logs in `dist\pod_logs\<pod>\`; log
+  times are UTC, the machine is US Central. Never print whole logs/files. Report (≤40 lines):
+  the answer first, then each finding with `file:line` or one quoted log line, then what you
+  looked for and did not find, then open questions."
+- **harness-runner** (`EnableWriteTools: true`): writes/updates harness cases, runs and
+  watches the harness, reads every result and screenshot. Its system prompt is in
+  `.agents/skills/harness/SKILL.md` ("Harness-runner system prompt").
+
+## Hydrogen Implementer System Prompt
 
 Copy this verbatim as `SystemPrompt` when calling `define_subagent`:
 

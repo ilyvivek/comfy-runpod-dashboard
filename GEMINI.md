@@ -24,7 +24,14 @@ Claude Code and Kilo Code must keep working completely unchanged. **Every future
 the rules MUST be applied ONLY to Antigravity's own files:** `GEMINI.md`, `.agents/rules/`,
 `.agents/skills/`, `.agents/hooks.json`, `.agents/hooks/`, and `.agents/tools/`.
 `.agents/hooks.json` (`protect_files.js`) blocks edits to Claude and Kilo files at runtime;
-never work around that block (no shell writes, scripts, or helpers).
+never work around that block (no shell writes, scripts, or helpers). The one shared place is
+`ai-learnings/` (shared with Claude Code, user decision 2026-12-19).
+
+**USAGE-LIMIT RULES (shared with Claude Code) — read `ai-learnings/LEARNINGS.md` in the FIRST
+batch of reads of EVERY chat and follow it.** Gemini Neon is the main model (plans,
+diagnoses, reviews, talks to the user); Gemini Hydrogen helpers do the legwork. The user
+never switches this chat's model or thinking level: any job a cheaper model or lower thinking
+level does just as well goes to a helper.
 
 ## 1. Who the user is
 
@@ -38,8 +45,9 @@ no jargon without a one-line explanation. Cite files as clickable links only whe
 2. **Look** — investigate quietly and efficiently: batch independent reads/searches in one
    turn, read whole functions, and read `dist\dashboard.log` before asking the user for
    evidence. A diagnosis needs EVIDENCE (a log line, a `file:line`, a screenshot), not a
-   guess. Use the `research` subagent only for broad multi-file sweeps that would clutter
-   context; do targeted lookups yourself.
+   guess. 1–5 known files: read them yourself. Broad multi-file sweeps or log digging: a
+   read-only investigator helper on Gemini Hydrogen (`.agents/skills/implement/SKILL.md`,
+   "Other helpers"), which returns conclusions with evidence, never dumps.
 3. **Plan, then STOP** — post in the chat, in plain English:
    - what you found, with the evidence;
    - what is broken and why;
@@ -54,11 +62,13 @@ no jargon without a one-line explanation. Cite files as clickable links only whe
    told you to just do in the same message.
 4. **Do** — implement the approved plan in one pass, then rebuild (§6), then commit and
    push (§7).
-   **Hand-off to the Flash implementer:** when the approved work is more than a couple of
-   small edits in one file, delegate it to a `flash` implementer subagent to save quota on
-   the larger main model. Follow `.agents/skills/implement/SKILL.md`: define the implementer
-   with `define_subagent` (`EnableWriteTools: true`) and launch it via `invoke_subagent`
-   with `Model: "flash"`. Give it a complete brief: the approved plan item by item, exact
+   **Hand-off to the Hydrogen implementer:** when the approved work is more than a couple of
+   small edits in one file, delegate it to an implementer subagent on Gemini Hydrogen to
+   save quota on the main model. Follow `.agents/skills/implement/SKILL.md`: define the
+   implementer with `define_subagent` (`EnableWriteTools: true`) and launch it via
+   `invoke_subagent` with the Gemini Hydrogen model. Harness runs go to the harness-runner
+   helper (`.agents/skills/harness/SKILL.md`). The main model never babysits a build,
+   harness or log. Give it a complete brief: the approved plan item by item, exact
    files and functions, relevant facts (`file:line`), what must NOT change, whether a
    rebuild is needed, and the commit message. When it returns, review its work yourself —
    read `git diff` of its commit and the build RESULT line — fix or re-delegate anything
@@ -219,9 +229,10 @@ Short and plain:
   the user says yes, run it immediately per `.agents/skills/harness/SKILL.md`);
 - **"How this chat went"** — whenever the task changed any file, a short self-review (5–8
   plain lines) made with `.agents/skills/retro/SKILL.md`: run
-  `node .agents/tools/retro_scorecard.js`, judge the numbers, name real misses, and propose
-  any rule tweak (applied ONLY after the user's yes, and ONLY to Antigravity's files —
-  never Claude or Kilo files). Skip it for chats that only answered questions.
+  `node .agents/tools/retro_scorecard.js`, judge the numbers, name real misses, and RECORD
+  the analysis and any new rules automatically with `node ai-learnings/record.js` (no
+  approval needed — user decision 2026-12-19; never Claude or Kilo files); say in one line
+  which rules were added. Skip it for chats that only answered questions.
 
 No manual token-paste ask, no Kilo cost ledger, no opening confirmation sentence.
 
@@ -237,7 +248,7 @@ read the matching skill file before acting:
 - **Fresh chat hand-off** (`/newchat`, "New Chat", "new chat", "start a new chat") → `.agents/skills/newchat/SKILL.md` (always runs immediately!)
 - **Chat self-review** (`/retro`, "how did this chat go") → `.agents/skills/retro/SKILL.md`
 - **Switch coders** (`/switchcoders`, "Switch coders", "switch to Claude") → `.agents/skills/switchcoders/SKILL.md` (always runs immediately! Claude Code follows only its own rules; this chat's specific behaviours travel in the paragraph)
-- **Flash implementer hand-off** (internal, after plan approval) → `.agents/skills/implement/SKILL.md`
+- **Hydrogen implementer hand-off** (internal, after plan approval) → `.agents/skills/implement/SKILL.md`
 
 ## 10. Experiment analysis
 

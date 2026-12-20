@@ -47,4 +47,16 @@ How the old chats behaved (second pass over the same records):
   (34.8M cached tokens re-read).
 
 Strategy adopted (now in LEARNINGS.md): helpers run and watch the harness and return one
-short report; one task per chat; fresh chat early; review by diff; capped fix loops.
+short report; one task per chat; fresh chat early; review by diff; the fix-until-clean harness loop (kept by user decision 2026-12-19) runs through helpers.
+
+## 2026-12-19 — Claude Code — Shared usage-limit system set-up
+
+Task: set up the shared usage-limit system (LEARNINGS.md, LOG.md, record.js, harness-runner and investigator helpers, Hydrogen helpers in Antigravity, automatic retros).
+
+Numbers (scorecard): Opus ~27 steps, average conversation ~120k tokens per step, 46k output; one Sonnet implementer helper, 5 steps at ~61k per step. 0 foreground waits over 60 s; no app touched; no Kilo files written.
+
+Went well: the two script jobs (record.js + both scorecard upgrades) ran in a Sonnet helper in the background while Opus edited the rule files, which saved a serial wait. Measurement came before advice (real per-chat token numbers from the saved records).
+
+Misses: (1) the first scorecard upgrade counted rule TEXT that mentions "harness"/"build" as main-model jobs, giving false alarms; fixed to count only real commands and read targets. (2) The scratch folder vanished mid-chat, so a temp script failed once. (3) One edit anchor was quoted from memory and missed; one agent-file frontmatter edit had to be resent whole. (4) Only ~40% of Opus steps were batched.
+
+Strategy next time: verify a new measuring tool against a chat whose answer you already know before trusting its flags; recreate the scratch folder before writing to it; copy anchors from a fresh read.

@@ -163,8 +163,10 @@ function analyze(label, file) {
       const inp = parseArgs(a.args);
       const res = results[k];
       {
-        const js = JSON.stringify(a.args || {}).toLowerCase();
-        if (/scripts[\\/]+test|run\.py|last-run/.test(js)) r.jobs.harness++;
+        // Count only real commands and read targets, never text being written (rule files mention these words).
+        const js = nm === 'run_command' ? String(inp.CommandLine || '').toLowerCase()
+          : (READ_TOOLS.has(nm) ? JSON.stringify(a.args || {}).toLowerCase() : '');
+        if (/scripts[\\/]+test[\\/]+run\.py|last-run/.test(js)) r.jobs.harness++;
         if (/build_exe|verify_built_exe/.test(js)) r.jobs.build++;
         if (/dashboard\.log|pod_logs/.test(js)) r.jobs.appLog++;
         if (/\bsleep\b|start-sleep|until /.test(js)) r.jobs.polling++;

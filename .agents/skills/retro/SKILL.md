@@ -22,7 +22,7 @@ request. Write it for a NON-CODER: plain words, short lines, no jargon.
    commits, harness runs, and logged token counts.
 2. **Judge what the numbers cannot show:**
    - Did the plan come before every edit, and did I wait for the user's yes?
-   - Did I delegate larger approved edits to the Flash implementer when appropriate?
+   - Did I delegate larger approved edits to the Hydrogen implementer when appropriate?
    - Did I hand the user only what truly needed a human?
    - Was the closing test simple and right for the change?
    - Did the harness test exactly this chat's changes — nothing untested, nothing unrelated?
@@ -33,9 +33,15 @@ request. Write it for a NON-CODER: plain words, short lines, no jargon.
 3. **Write the review — 5 to 8 short lines**, under the heading **"How this chat went"**:
    - one line per area that matters (good or bad), each with the number behind it;
    - the biggest time saver for next time, in plain words.
-4. **Propose fixes (Antigravity files ONLY):** for each real miss, propose one plain-English
-   rule tweak and the exact Antigravity file it would go in (`GEMINI.md`, `.agents/rules/`,
-   `.agents/skills/`, `.agents/hooks.json`, `.agents/hooks/`, `.agents/tools/`). **NEVER
-   propose editing a Claude or Kilo file.** Wait for the user's yes before applying any rule
-   tweak. No manual cost ledger and no `LESSONS.md` edits — improvements live directly in
-   Antigravity's rules.
+4. **Record it automatically (no approval needed — user decision 2026-12-19):** also judge
+   main vs helper work (did Gemini Neon do harness runs, builds, log digging or big
+   implementations a Hydrogen helper should have done? was the chat too long?). Write the
+   entry (task, the numbers, real misses, strategy for next time) to a temp file in the
+   conversation scratch folder, and any new rules (one per line; concrete trigger + action)
+   to another, then run:
+   `Set-Location 'f:\Stash\comfy-runpod-dashboard'; node ai-learnings/record.js --tool antigravity --title "<task>" --entry <file> [--rules <file>]`.
+   If it says OVER CAP, merge or drop the weakest rules in `ai-learnings/LEARNINGS.md` now.
+   Antigravity-only mechanics may also be tightened in Antigravity's own files in the same
+   step. **NEVER edit a Claude or Kilo file**, no cost ledger, no `LESSONS.md`. Say in one line
+   which rules were added, then commit `ai-learnings/` (only your own LOG entry — `git diff`
+   first).

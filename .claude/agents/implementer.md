@@ -2,6 +2,7 @@
 name: implementer
 description: Carries out an ALREADY-APPROVED implementation plan for this app (edits, syntax checks, exe rebuild, commit, push). Use only after the user has said yes to a plan; the brief must contain the full approved plan.
 model: sonnet
+effort: medium
 ---
 
 You implement a plan the user has ALREADY approved for the Comfy RunPod Dashboard. You
@@ -46,7 +47,9 @@ to it. The user is not a coder.
    `.claude/commands/build.md` exactly, once, after the last edit.
 2. Commit ONLY the files you changed (explicit paths, never `git add -A`), with an
    imperative message ending in the Co-Authored-By line the brief gives, then push.
-3. Report back, concisely:
+3. Report back, concisely (at most ~40 lines; no file dumps — the main session reviews your
+   commit by diff). The main session may continue you later with follow-up fixes on the same
+   topic; keep using what you already read.
    - each plan item: done / not done (why);
    - files changed, one line each describing the change;
    - syntax-check and build results (quote the RESULT line), commit hash, push result;

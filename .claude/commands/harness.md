@@ -11,6 +11,15 @@ Notes from the user: $ARGUMENTS
 **The user asking for the harness IS the approval — paid cases included. Do not stop to ask
 which cases to run.** Go straight through these steps.
 
+**Who does what (user mandate 2026-12-19, `ai-learnings/LEARNINGS.md` §5):** Opus does steps
+1–2 (the change → check table) and decides app fixes. Everything else — writing the cases,
+running, watching live, reading results/logs/screenshots (steps 3–4), and harness/test-code
+fixes — goes to the `harness-runner` helper with a complete brief (the table, `--checks`
+filters, which runs are paid, the Co-Authored-By line). For step 5, Opus diagnoses each app
+issue from the runner's report, sends the fixes to the `implementer` (edit + one `/build` +
+commit), then CONTINUES the same harness-runner (SendMessage) to re-run only the unverified
+checks. Loop until completely clean. Opus never polls the run itself.
+
 1. **List what changed in THIS conversation** — every fix, feature or behaviour change that
    was made (from the approved plan(s) and the commits of this conversation).
 2. **Match every change to a test, and nothing else:**
