@@ -56,6 +56,7 @@ function analyze(label, file) {
   const steps = new Map();      // message.id -> {actions:[{id,name,input,ts}]}
   const order = [];
   const results = new Map();    // tool_use_id -> ts
+  const usageById = new Map();  // message.id -> {model, ctx, out}
   let first = null, last = null;
   for (const e of entries) {
     const ts = Date.parse(e && e.timestamp);
@@ -66,6 +67,12 @@ function analyze(label, file) {
     } else if (since) continue;
     const content = e && e.message && Array.isArray(e.message.content) ? e.message.content : [];
     if (e.type === 'assistant') {
+      const um = e.message && e.message.usage, mdl = e.message && e.message.model;
+      if (um && e.message.id && mdl && mdl !== '<synthetic>') {
+        usageById.set(e.message.id, { model: String(mdl).replace(/^claude-/, ''),
+          ctx: (um.input_tokens || 0) + (um.cache_read_input_tokens || 0) + (um.cache_creation_input_tokens || 0),
+          out: um.output_tokens || 0 });
+      }
       const mid = (e.message && e.message.id) || e.uuid || ('x' + order.length);
       for (const b of content) {
         if (b && b.type === 'tool_use') {
@@ -83,8 +90,13 @@ function analyze(label, file) {
   const r = {
     label, steps: 0, batched: 0, longestReadStreak: 0, background: 0,
     slow: [], sleeps: [], builds: [], rereads: [], appKills: [], kiloWrites: [],
-    addAll: [], commits: 0, harness: [], newCases: [], firstTs: first, lastTs: last, waitSec: 0
+    addAll: [], commits: 0, harness: [], newCases: [], firstTs: first, lastTs: last, waitSec: 0,
+    jobs: { harness: 0, build: 0, appLog: 0, polling: 0 }, usage: {}
   };
+  for (const u of usageById.values()) {
+    const m = r.usage[u.model] || (r.usage[u.model] = { steps: 0, ctx: 0, out: 0 });
+    m.steps++; m.ctx += u.ctx; m.out += u.out;
+  }
   const readCount = {};
   let streak = 0;
   for (const mid of order) {
@@ -112,6 +124,13 @@ function analyze(label, file) {
       const dur = rts && a.ts ? (rts - a.ts) / 1000 : null;
       const bg = !!inp.run_in_background;
       if (bg) r.background++;
+      {
+        const js = JSON.stringify(inp).toLowerCase();
+        if (/scripts[\\/]+test|run\.py|last-run/.test(js)) r.jobs.harness++;
+        if (/build_exe|verify_built_exe/.test(js)) r.jobs.build++;
+        if (/dashboard\.log|pod_logs/.test(js)) r.jobs.appLog++;
+        if (/\bsleep\b|start-sleep|until /.test(js) || a.name === 'Monitor' || a.name === 'TaskOutput') r.jobs.polling++;
+      }
       if ((isShell || a.name === 'Agent') && !bg && dur !== null && dur > 60) {
         r.slow.push({ sec: dur, what: short(isShell ? cmd : (inp.description || inp.prompt || 'helper agent'), 60), kind: a.name });
         r.waitSec += dur;
@@ -184,9 +203,19 @@ const t0 = main.firstTs !== null ? main.firstTs : Math.min.apply(null, times);
 const t1 = ends.length ? Math.max.apply(null, ends) : null;
 const chatSec = t0 !== null && t1 !== null && isFinite(t0) ? (t1 - t0) / 1000 : 0;
 
+const mainCtx = Object.keys(main.usage).reduce((n, k) => n + main.usage[k].ctx, 0);
+const mainUsageSteps = Object.keys(main.usage).reduce((n, k) => n + main.usage[k].steps, 0);
+const mainAvgCtx = mainUsageSteps ? mainCtx / mainUsageSteps : 0;
+const jobsBad = main.jobs.harness + main.jobs.build + main.jobs.polling > 0;
+const logBad = main.jobs.appLog > 10;
+const longChat = mainAvgCtx > 150000 || main.steps > 150;
+const fmtTok = n => n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : Math.round(n / 1000) + 'k';
+
 if (asJson) {
   console.log(JSON.stringify({ sessionId: sid, since: since ? new Date(since).toISOString() : null,
-    chatSeconds: chatSec, helpers: helpers.length, total, reports: all }, null, 2));
+    chatSeconds: chatSec, helpers: helpers.length, total,
+    mainModelJobs: main.jobs, mainAvgContextPerStep: Math.round(mainAvgCtx), freshChatAdvised: longChat,
+    usage: { main: main.usage, helpers: helpers.map(h => ({ label: h.label, usage: h.usage })) }, reports: all }, null, 2));
   process.exit(0);
 }
 
@@ -267,9 +296,23 @@ L.push('9. Time');
 L.push('   Chat length ' + fmtSec(chatSec) + '; waited in the foreground (over 60s each): ' + fmtSec(total.waitSec) + '.');
 
 L.push('');
+L.push('10. Usage (limits)');
+for (const r of all) {
+  const ks = Object.keys(r.usage);
+  if (!ks.length) continue;
+  for (const k of ks) { const u = r.usage[k]; L.push('   ' + r.label + ' [' + k + ']: ' + u.steps + ' API steps, context sent ' + fmtTok(u.ctx) + ', output ' + fmtTok(u.out) + ', average context per step ' + fmtTok(u.ctx / u.steps) + '.'); }
+}
+L.push('11. Main-model jobs a helper should do');
+L.push('   Main chat tool calls: harness ' + main.jobs.harness + ', build ' + main.jobs.build + ', app-log reads ' + main.jobs.appLog + ', polling/waiting ' + main.jobs.polling + '.');
+if (jobsBad) L.push('   CHECK: harness/build/polling ran in the main chat; these should run in a helper.');
+if (logBad) L.push('   CHECK: ' + main.jobs.appLog + ' app-log reads in the main chat (over 10); a helper should read logs.');
+if (longChat) L.push('   CHECK: start a fresh chat sooner (main average context ' + fmtTok(mainAvgCtx) + ' per step, ' + main.steps + ' main steps).');
+L.push('');
 L.push('BIGGEST SPEED OPPORTUNITIES');
 L.push('   1. Foreground waits: ' + (slowAll.length ? fmtSec(total.waitSec) + ' over ' + slowAll.length + ' action(s); the longest was ' + fmtSec(slowAll[0].sec) + ' (' + slowAll[0].what + ').' : 'none over 60s.'));
 const worst = all.slice().sort((a, b) => b.longestReadStreak - a.longestReadStreak)[0];
 L.push('   2. Longest run of look-only single steps: ' + worst.longestReadStreak + ' (' + worst.label + '); batching them would save steps.');
 L.push('   3. Only ' + pct(total.batched, total.steps) + ' of steps were batched; ' + (total.steps - total.batched) + ' steps did one thing at a time.');
+if (jobsBad || logBad) L.push('   4. Main-model jobs a helper should do: harness ' + main.jobs.harness + ', build ' + main.jobs.build + ', polling ' + main.jobs.polling + ', app-log reads ' + main.jobs.appLog + '.');
+if (longChat) L.push('   5. Chat too long: start a fresh chat sooner (average context ' + fmtTok(mainAvgCtx) + '/step, ' + main.steps + ' steps).');
 console.log(L.join('\n'));

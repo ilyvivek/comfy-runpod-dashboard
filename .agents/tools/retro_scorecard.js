@@ -102,7 +102,8 @@ function analyze(label, file) {
     label, steps: 0, batched: 0, longestReadStreak: 0, background: 0,
     slow: [], sleeps: [], builds: [], rereads: [], appKills: [], protectedWrites: [],
     addAll: [], commits: 0, harness: [], newCases: [], firstTs: null, lastTs: null, waitSec: 0,
-    tokens: { input: 0, cacheRead: 0, output: 0 }, models: new Set(), subagentIds: []
+    tokens: { input: 0, cacheRead: 0, output: 0 }, models: new Set(), subagentIds: [], plSteps: 0,
+    jobs: { harness: 0, build: 0, appLog: 0, polling: 0 }
   };
 
   const readCount = {};
@@ -122,6 +123,7 @@ function analyze(label, file) {
     r.tokens.input += Number(e.input_tokens || 0);
     r.tokens.cacheRead += Number(e.cache_read_tokens || 0);
     r.tokens.output += Number(e.output_tokens || 0);
+    r.plSteps++;
 
     const calls = Array.isArray(e.tool_calls) ? e.tool_calls : [];
     if (!calls.length) continue;
@@ -160,6 +162,13 @@ function analyze(label, file) {
       const nm = String(a.name || '').toLowerCase();
       const inp = parseArgs(a.args);
       const res = results[k];
+      {
+        const js = JSON.stringify(a.args || {}).toLowerCase();
+        if (/scripts[\\/]+test|run\.py|last-run/.test(js)) r.jobs.harness++;
+        if (/build_exe|verify_built_exe/.test(js)) r.jobs.build++;
+        if (/dashboard\.log|pod_logs/.test(js)) r.jobs.appLog++;
+        if (/\bsleep\b|start-sleep|until /.test(js)) r.jobs.polling++;
+      }
       const dur = res ? parseDurationFromContent(res.content) : null;
 
       // Capture spawned subagent conversation IDs
@@ -273,8 +282,14 @@ const t0 = main.firstTs !== null ? main.firstTs : (times.length ? Math.min.apply
 const t1 = ends.length ? Math.max.apply(null, ends) : null;
 const chatSec = t0 !== null && t1 !== null && isFinite(t0) ? (t1 - t0) / 1000 : 0;
 
+const mainAvgCtx = main.plSteps ? (main.tokens.input + main.tokens.cacheRead) / main.plSteps : 0;
+const jobsBad = main.jobs.harness + main.jobs.build + main.jobs.polling > 0;
+const logBad = main.jobs.appLog > 10;
+const longChat = main.steps > 150 || mainAvgCtx > 150000;
+
 if (asJson) {
   console.log(JSON.stringify({
+    mainModelJobs: main.jobs, mainAvgContextPerStep: Math.round(mainAvgCtx), freshChatAdvised: longChat,
     conversationId: sid,
     since: since ? new Date(since).toISOString() : null,
     chatSeconds: chatSec,
@@ -375,11 +390,19 @@ L.push('9. Time & logged tokens');
 L.push('   Chat length ' + fmtSec(chatSec) + '; waited in the foreground (over 60s each): ' + fmtSec(total.waitSec) + '.');
 L.push('   Tokens: In ' + fmtNum(total.inputTokens) + ' · Cache R ' + fmtNum(total.cacheReadTokens) + ' (' + pct(total.cacheReadTokens, totalPromptTokens) + ' cache hit) · Out ' + fmtNum(total.outputTokens) + '.');
 
+L.push('10. Main-model jobs a helper should do');
+L.push('   Main chat tool calls: harness ' + main.jobs.harness + ', build ' + main.jobs.build + ', app-log reads ' + main.jobs.appLog + ', polling/waiting ' + main.jobs.polling + '.');
+if (jobsBad) L.push('   CHECK: harness/build/polling ran in the main chat; these should run in a helper.');
+if (logBad) L.push('   CHECK: ' + main.jobs.appLog + ' app-log reads in the main chat (over 10); a helper should read logs.');
+if (longChat) L.push('   CHECK: start a fresh chat sooner (main average context ' + fmtNum(mainAvgCtx) + ' tokens per step, ' + main.steps + ' main steps).');
+
 L.push('');
 L.push('BIGGEST SPEED OPPORTUNITIES');
 L.push('   1. Foreground waits: ' + (slowAll.length ? fmtSec(total.waitSec) + ' over ' + slowAll.length + ' action(s); longest was ' + fmtSec(slowAll[0].sec) + ' (' + slowAll[0].what + ').' : 'none over 60s.'));
 const worst = all.slice().sort((a, b) => b.longestReadStreak - a.longestReadStreak)[0];
 L.push('   2. Longest run of look-only single steps: ' + worst.longestReadStreak + ' (' + worst.label + '); batching them saves steps.');
 L.push('   3. ' + pct(total.batched, total.steps) + ' of steps were batched (' + (total.steps - total.batched) + ' single-action steps).');
+if (jobsBad || logBad) L.push('   4. Main-model jobs a helper should do: harness ' + main.jobs.harness + ', build ' + main.jobs.build + ', polling ' + main.jobs.polling + ', app-log reads ' + main.jobs.appLog + '.');
+if (longChat) L.push('   5. Chat too long: start a fresh chat sooner (' + main.steps + ' main steps, average context ' + fmtNum(mainAvgCtx) + '/step).');
 
 console.log(L.join('\n'));
