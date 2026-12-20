@@ -78,16 +78,16 @@ helper** — the user never has to switch the main chat's model or thinking leve
    picks the checks that prove the changes, then briefs the harness-runner helper completely.
 2. The helper writes/runs/watches the cases, reads the log, AI confusions and EVERY screenshot,
    reports every issue with evidence, fixes harness bugs itself; app issues go to the main model.
-3. The main model diagnoses each app issue, sends fixes to the implementer (edit + one rebuild
-   + commit), then has the same harness-runner re-run only the unverified checks.
+3. Main model diagnoses app issues → implementer fixes (one rebuild) → same runner re-runs.
 4. **Repeat until completely clean** — zero failures, anomalies or screenshot problems, related
    or not (user mandate). Stop only for a user-owned threshold, money, hiding a model or an
    unsettled product choice. An issue that survives two fix rounds gets a fresh diagnosis.
-5. **App AI during a harness run (user mandate 2026-12-20):** any case that chats with the app's
-   AI selects the cheapest AI configuration of the OTHER subscription than the coder running the
-   harness, never OpenRouter: Claude Code runs → "Gemini 4 Hydrogen"; Antigravity runs →
-   "Claude Haiku". Only if that subscription hit its limit, use the coder's own cheapest config.
-   The case restores the user's active configuration in teardown.
+5. **App AI during a harness run (user mandates 2026-12-20):** chat cases use the cheapest config
+   of the OTHER subscription than the coder (Claude Code → "Gemini 4 Hydrogen"; Antigravity →
+   "Claude Haiku"); the coder's own cheapest only if that one hit its limit. A refusal over sexual
+   content → retry the same config in a NEW session; 5 refusals in a row → next higher model
+   (other subscription first, then the coder's: Hydrogen → Carbon → Haiku → Sonnet), same rule;
+   OpenRouter only after all refuse. Test prompts are ALWAYS explicit. Teardown restores the config.
 
 ## 6. End-of-task retrospective — AUTOMATIC (every task that changed a file)
 
