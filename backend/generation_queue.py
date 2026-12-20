@@ -1036,6 +1036,23 @@ class GenerationQueue:
                 frames=_frames_n,
             )
             self._session_media_counts[_media_kind] = _prior_cnt + 1
+            if _frames_n > 0:
+                # Diagnostics only: one plain-English line per finished video job.
+                _vsecs = job.finished_at - _gen_t0
+                _vckpt = ", ".join(
+                    str(m.get("filename") or "") for m in (job.models or [])
+                    if str(m.get("type") or "").strip().lower() in ("checkpoints", "diffusion_models", "unet") and m.get("filename")
+                ) or "(unknown)"
+                _vlora = ", ".join(
+                    str(m.get("filename") or "") for m in (job.models or [])
+                    if str(m.get("type") or "").strip().lower() == "loras" and m.get("filename")
+                ) or "none"
+                _vcost = _vsecs / 3600.0 * float(runpod_manager.state.cost_per_hr or 0.0)
+                logger.info(
+                    "[GenerationQueue] Video render timing: %d frames at %dx%d, %d steps, checkpoint %s, LoRAs %s, rendered in %.1f s on %s (~$%.3f)",
+                    _frames_n, _w_n, _h_n, _steps_n, _vckpt, _vlora, _vsecs,
+                    runpod_manager.state.gpu_label or runpod_manager.state.gpu_id or "unknown GPU", _vcost,
+                )
         except Exception as _gt_exc:
             logger.debug("[GenQueue] Generation timing record skipped: %s", _gt_exc)
         logger.info(

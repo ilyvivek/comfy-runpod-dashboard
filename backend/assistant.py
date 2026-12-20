@@ -633,9 +633,9 @@ VIDEO PACK REQUIREMENT (HARD RULE):
                                                     preference when one exists; else decide the value yourself
                                                     from the concept you chose, exactly like an image generation's
                                                     settings. NEVER ask the user about a video parameter and never
-                                                    block a generation to ask. The default canvas is 2048x1152
-                                                    (2K — the SAME canvas as the images); a smaller canvas is for
-                                                    speed or drafts only. The
+                                                    block a generation to ask. The default canvas is 1344x768
+                                                    (H3's native size); 2048x1152 only on an explicit 2K request;
+                                                    a smaller canvas (864x480) is for drafts only. The
                                                     user may choose any length freely — there is NO length limit.
                                                     STATE THE CHOSEN VIDEO PARAMETERS IN YOUR REPLY (HARD RULE):
                                                     before the plan, write ONE line naming the length (frames or

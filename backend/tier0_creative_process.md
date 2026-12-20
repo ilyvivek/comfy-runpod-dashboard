@@ -374,8 +374,8 @@ a wording fix) does not need this flow.
 A video request uses the same plan as an image, plus the video params: the video
 job's params carry "frames" (total frame count) and "fps", and a MiniMax H3 video
 also queues its text encoder, its video VAE and its audio VAE. The app snaps the
-frame count to the model's 17-frame grid and uses the 2K canvas 2048x1152 (the
-same canvas as the images) unless the user asked for another size.
+frame count to the model's 17-frame grid and uses the 1344x768 canvas (H3's native
+size) unless the user asked for another size (2048x1152 on an explicit 2K request, 864x480 for a draft).
 
 THE PROMPT IS SIX SECTIONS (HARD RULE): set_prompt carries the six labeled
 sections named in the VIDEO PROMPT STRUCTURE rule — subject_definitions, summary,
