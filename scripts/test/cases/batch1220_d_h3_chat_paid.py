@@ -450,6 +450,13 @@ async def check_all_jobs_finish(harness: dict) -> dict:
         res[k] = j
         s["out_" + k] = (j.get("output_files") or [""])[0]
         s["date_" + k] = j.get("date") or ""
+    if ids.get("still1") and not s.get("out_still1"):
+        for _ln in lines_since(harness, s["log_start"], f"Job {ids['still1']} DONE"):
+            _m = re.search(r"output file\(s\): (.+)$", _ln.strip())
+            if _m:
+                s["out_still1"] = _m.group(1).strip()
+                res["still1"] = {"status": "done"}
+                s["still1_from_log"] = True
     ok = all(str((res[k] or {}).get("status")) == "done" and bool(s["out_" + k]) for k in ids if ids[k])
     if not ok:
         blog(LABEL, "a tracked job did not finish (" + sig + ") - stopping the pod now, never idle with a billing pod")
@@ -570,7 +577,7 @@ async def check_fresh_outputs_ui(harness: dict) -> dict:
         await page.set_viewport_size({"width": w, "height": hh})
         await asyncio.sleep(1.0)
         for tag, want_w, want_h in (("video1", 2048, 1152), ("video2", 1344, 768)):
-            nm = str(s.get("out_" + tag) or "")
+            nm = Path(str(s.get("out_" + tag) or "")).name   # the card's data-out-name is the file NAME, not the full path
             if not nm:
                 probs.append(f"{w} {tag}: the job has NO output file, nothing to open")
                 continue
