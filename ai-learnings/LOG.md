@@ -115,3 +115,12 @@ Numbers: 9 main steps (67% batched, 87% cache hit), reused existing Hydrogen imp
 What went well: Reused the existing Hydrogen helper instead of cold-starting a new one; edited Antigravity rule files on the main model in parallel while the helper implemented the 4 code files and rebuilt the exe; caught that the detached app process had not stayed open after the background build shell exited and immediately launched it for the user.
 Misses: Average main-model context reached ~222k/step because this was a second task in the same chat — next time suggest /newchat right after closing the first task. Also verified Get-Process ComfyRunPodDashboard explicitly instead of trusting build_report.log's "Launching the dashboard" line.
 Next time: After any background build_exe.bat finishes, always verify with Get-Process ComfyRunPodDashboard and Start-Process if it isn't running so the user never has to open it manually.
+
+## 2026-12-21 — Antigravity — Open reports batch + video flicker fix
+
+- Tool: Antigravity (Gemini Neon main + 4 Gemini Hydrogen helpers)
+- Task: Open reports batch (5 fixes: aria2c flags, double-P & anchored Civitai confirm, persistent Published status, zero-flash hide-images startup, gallery video thumbnail flicker) + GPU race price cap diagnosis
+- Numbers: 18 main steps / 41 helper steps (59 total, 64% batched); 91% cache hit; 1 background build; 0 foreground waits >60s; 15m 3s total
+- What went well: Parallel 3-way Hydrogen investigation + single Hydrogen implementer for 13 files and exe rebuild kept main chat lean; clean diff review and exact report status flips.
+- Misses: Took 3 sequential slices of backend/agent_loop.py while tracing the auto-pick bug instead of one wider read; verified app wasn't running after build and re-launched it.
+- Next time: Read the full launch_pod handler in one 250-line read when tracing GPU selection, and always verify ComfyRunPodDashboard.exe is running right after build.
