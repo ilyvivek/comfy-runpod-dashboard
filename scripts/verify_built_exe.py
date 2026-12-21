@@ -192,6 +192,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("time-lock 24-hour window (2026-10-02)", "WINDOW CHANGED TO 24 HOURS", "string"),
     ],
     "backend.runpod_manager": [
+        ("overlapped ComfyUI launch during downloads (2026-12-21)", "overlapped with model downloads", "string"),
         ("Wan 2.2 MoE sequential VRAM sizing (2026-12-21)", "Wan 2.2 MoE sequential experts", "string"),
         ("HF relative redirect urljoin (2026-12-21)", "urljoin", "name"),
         # 2026-12-18 (cheap GPUs fail to start): ComfyUI source fetch starts at second 0

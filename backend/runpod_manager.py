@@ -1908,81 +1908,25 @@ class RunPodManager:
         except ValueError:
             logger.warning("[PodManager] Model-download splice marker not found — appending the downloads at the end of the bootstrap instead.")
             lines += dl_lines
-        # WAIT FOR ALL DOWNLOADS (parallel): after every download is launched
-        # in the background, wait for all watchers to finish, then verify each
-        # destination file. A slow download no longer blocks the others.
+        # OVERLAPPED BOOT (2026-12-21): custom-node pip installs and ComfyUI
+        # startup run IN PARALLEL with the model downloads instead of sitting
+        # serially after them. ComfyUI starts in the background while aria2c
+        # finishes downloading, then we wait for all downloads, emit "Models
+        # downloaded", and finally `wait "$COMFY_PID"` keeps the container alive.
         lines += [
             "",
-            "# ---- Wait for all parallel downloads ----",
+            "# ---- Wait for ComfyUI deps & custom nodes (overlapped with model downloads) ----",
             'echo "[bootstrap] Disk space (downloads running):"; df -h / 2>/dev/null || true',
-            'echo "[bootstrap] All downloads launched in parallel — waiting for them to finish..."',
-            "for i in $(seq 1 $DL_N); do",
-            '  wait "${DL_WATCHES[$i]}" 2>/dev/null || true',
-            "done",
-            "# SKIP-FAILED-DOWNLOAD (fix 2026-09-20, seen live): a single dead URL",
-            "# (e.g. a removed Civitai model) used to ABORT the whole boot with exit 1,",
-            "# so ComfyUI never launched even though every other model downloaded fine.",
-            "# Now a failed download is logged loudly and SKIPPED — the pod still boots,",
-            "# and the generate step's pre-submission model check + the AI self-correct",
-            "# loop handle a missing model (the user can also replace the URL via the",
-            "# stall popup / recipe edit).",
-            "for i in $(seq 1 $DL_N); do",
-            '  dest="${DL_DESTS[$i]}"',
-            '  if [ ! -f "$dest" ] || [ -f "$dest.aria2" ]; then',
-            '    echo "[bootstrap] WARNING: download FAILED for $dest — skipping it (the pod will boot without this model; the app will report it as missing if the workflow needs it)."',
-            '    echo "[bootstrap] Last download log:"; tail -n 20 "${DL_LOGS[$i]}" 2>/dev/null || true;',
-            "  fi",
-            "done",
-            # DISK GROUND TRUTH (fix 2026-09-22): if the disk is full here, the
-            # downloads above silently failed and ComfyUI cannot start.
-            f'echo "[bootstrap] Disk space after downloads:"; df -h / 2>/dev/null || true; du -sh {_cdir} 2>/dev/null || true',
-            'echo "[bootstrap] TIMING: models downloaded at $(( $(date +%s) - BOOT_T0 )) s"',
-            # MODELS-DONE STAGE (user report 2026-11-30, false "All models
-            # downloaded"): the node installs now START beside the downloads, so
-            # the frontend can no longer treat "Installing custom nodes" as
-            # models-done. Emit an EXPLICIT stage the UI keys the green model
-            # light on — the truth in every path (downloads or fast-boot skip).
-            'python3 /tmp/pod_status.py stage "Models downloaded" 2>/dev/null || true',
-            # FACE-SWAP UNZIP (Stage 2, 2026-10-02): the insightface face-DETECTION
-            # models ship as buffalo_l.zip (downloaded to models/insightface/).
-            # ReActor reads them from models/insightface/models/buffalo_l/ (the
-            # path its README documents), so unzip the archive once when the
-            # folder is not there yet. Non-fatal on failure — the face-swap node
-            # reports a clear error if the detection models are missing.
-            f'if [ -f {_cdir}/models/insightface/buffalo_l.zip ] && [ ! -d {_cdir}/models/insightface/models/buffalo_l ]; then\n'
-            f'  echo "[bootstrap] Unzipping the insightface face-detection models (buffalo_l)..."\n'
-            f'  mkdir -p {_cdir}/models/insightface/models\n'
-            f'  (cd {_cdir}/models/insightface && unzip -q -o buffalo_l.zip -d models/ || echo "[bootstrap] WARNING: buffalo_l unzip FAILED — the face-swap node will report a missing detection model")\n'
-            f'  ls {_cdir}/models/insightface/models/buffalo_l/ 2>/dev/null || true\n'
-            f'fi',
-            # AWAIT THE BACKGROUNDED PIP INSTALL (see the overlap note above).
-            # It ran concurrently with the downloads; ComfyUI cannot start until
-            # its Python deps are in place, so this is the last gate.
-            # PIP IS NON-FATAL (fix 2026-11-29, seen live): a pip failure/timeout used to
-            # EXIT the whole script here — the pod then died silently with models
-            # downloaded and no ComfyUI, the volume was never marked, and EVERY next
-            # pod re-downloaded everything. Log loudly and continue; ComfyUI gets a
-            # chance to start (the base image already ships torch), and the marker
-            # gate below records exactly what completed.
             'if [ -n "$PIP_PID" ]; then wait "$PIP_PID" || echo "[bootstrap] WARNING: pip install of ComfyUI requirements FAILED or timed out — launching anyway (some custom nodes may not import)."; fi',
             'echo "[bootstrap] TIMING: ComfyUI deps installed at $(( $(date +%s) - BOOT_T0 )) s"',
             'python3 /tmp/pod_status.py mark "Python packages installed" 2>/dev/null || true',
             'kill "$COMFY_HB_PID" 2>/dev/null || true',
-            # WAIT FOR THE BACKGROUNDED CUSTOM-NODE INSTALLS (overlap fix
-            # 2026-11-29, user report "Launching ComfyUI"): the node clones and
-            # their pip installs ran beside the model downloads, so their whole
-            # serial time no longer sits between "models downloaded" and
-            # "Launching ComfyUI". Failures stay non-fatal (matches the
-            # per-node WARNING behaviour of the old sequential loop).
             'NODE_FAIL=0',
             'for _np in "${NODE_PIDS[@]:-}"; do wait "$_np" 2>/dev/null || NODE_FAIL=$((NODE_FAIL+1)); done',
             'if [ "$NODE_FAIL" != "0" ]; then echo "[bootstrap] WARNING: $NODE_FAIL custom-node install(s) failed (see above)."; fi',
             "# __CUSTOM_NODES_PIP_PLACEHOLDER__",
             'if [ "$PERSIST_MODE" = "1" ] && [ "$NODE_FAIL" = "0" ]; then touch /workspace/ComfyUI/custom_nodes.installed 2>/dev/null || true; fi',
             'echo "[bootstrap] TIMING: custom nodes installed at $(( $(date +%s) - BOOT_T0 )) s"',
-            # NODES-DONE STAGE (user decision 2026-12-01): the dedicated node
-            # light goes green HERE — the truth in every path (full boot, the
-            # fast-boot volume marker, or a launch with no custom nodes at all).
             'python3 /tmp/pod_status.py stage "Custom nodes installed" 2>/dev/null || true',
         ]
         # BAKED-MODEL VERIFICATION (2026-08-27, tiered GHCR design): models that
@@ -2150,28 +2094,37 @@ class RunPodManager:
 
         lines += [
             "",
-            "# ---- Custom nodes installed (per-node, failures are visible above) ----",
-            "",
-            "# ---- Launch ComfyUI (listens on all interfaces so RunPod proxy can reach it) ----",
+            "# ---- Launch ComfyUI in background (overlapped with model downloads) ----",
+            'COMFY_PID=""',
+            'if [ "$PERSIST_MODE" = "1" ] && [ "$USE_VENV" = "1" ] && [ -x "$VENV_PY" ]; then PY_BIN="$VENV_PY"; echo "[bootstrap] TORCH: launching ComfyUI with the $TORCH_VARIANT environment ($VENV_DIR)"; fi',
             'python3 /tmp/pod_status.py stage "Launching ComfyUI" 2>/dev/null || true',
-            'python3 /tmp/pod_status.py detail "Starting ComfyUI (loading models, up to ~1 min)" 2>/dev/null || true',
+            'python3 /tmp/pod_status.py detail "Starting ComfyUI (overlapped with model downloads)" 2>/dev/null || true',
             f'echo "[bootstrap] Launching ComfyUI on port {COMFYUI_PORT}"',
-            'echo "[bootstrap] TIMING: ComfyUI launching at $(( $(date +%s) - BOOT_T0 )) s"',
-            # TEE the stdout/stderr to /tmp/comfyui.log (served by the status
-            # reporter on /comfylog). Without this, a ComfyUI crash on startup
-            # or a model-scan problem is completely invisible — the dashboard
-            # just sees endless 502/404 health checks with no reason (the
-            # exact blind spot of the 2026-08-25/26 stuck sessions).
-            # TEXT-ENCODER OFFLOAD (user mandate 2026-11-28): --disable-smart-memory
-            # makes ComfyUI free a model from VRAM as soon as it is no longer
-            # needed. The H3 text encoder (~15 GB) is used only to encode the
-            # prompt, so it is freed BEFORE the sampler runs — the sampler's
-            # working set then shares the card with the diffusion model + VAEs
-            # only, which lets much longer video segments fit a 48 GB card.
-            # FAST-BOOT FILL (2026-11-29): the FIRST pod of a fast-boot burst
-            # persists ComfyUI + every downloaded model onto the network volume
-            # ONCE, then writes the ready marker. Every later pod sees the
-            # marker, symlinks /ComfyUI to the volume, and skips setup+downloads.
+            f'( cd {_cdir} && mkdir -p /tmp/comfy-output && "$PY_BIN" main.py --listen 0.0.0.0 --port {COMFYUI_PORT} --disable-smart-memory --preview-method auto --output-directory /tmp/comfy-output 2>&1 | tee /tmp/comfyui.log ) &',
+            'COMFY_PID=$!',
+            'echo "[bootstrap] TIMING: ComfyUI launched in background (overlapped with model downloads) at $(( $(date +%s) - BOOT_T0 )) s"',
+            "",
+            "# ---- Wait for all parallel downloads ----",
+            'echo "[bootstrap] All downloads launched in parallel — waiting for them to finish..."',
+            "for i in $(seq 1 $DL_N); do",
+            '  wait "${DL_WATCHES[$i]}" 2>/dev/null || true',
+            "done",
+            "for i in $(seq 1 $DL_N); do",
+            '  dest="${DL_DESTS[$i]}"',
+            '  if [ ! -f "$dest" ] || [ -f "$dest.aria2" ]; then',
+            '    echo "[bootstrap] WARNING: download FAILED for $dest — skipping it (the pod will boot without this model; the app will report it as missing if the workflow needs it)."',
+            '    echo "[bootstrap] Last download log:"; tail -n 20 "${DL_LOGS[$i]}" 2>/dev/null || true;',
+            "  fi",
+            "done",
+            f'echo "[bootstrap] Disk space after downloads:"; df -h / 2>/dev/null || true; du -sh {_cdir} 2>/dev/null || true',
+            'echo "[bootstrap] TIMING: models downloaded at $(( $(date +%s) - BOOT_T0 )) s"',
+            'python3 /tmp/pod_status.py stage "Models downloaded" 2>/dev/null || true',
+            f'if [ -f {_cdir}/models/insightface/buffalo_l.zip ] && [ ! -d {_cdir}/models/insightface/models/buffalo_l ]; then\n'
+            f'  echo "[bootstrap] Unzipping the insightface face-detection models (buffalo_l)..."\n'
+            f'  mkdir -p {_cdir}/models/insightface/models\n'
+            f'  (cd {_cdir}/models/insightface && unzip -q -o buffalo_l.zip -d models/ || echo "[bootstrap] WARNING: buffalo_l unzip FAILED — the face-swap node will report a missing detection model")\n'
+            f'  ls {_cdir}/models/insightface/models/buffalo_l/ 2>/dev/null || true\n'
+            f'fi',
             'if [ "$PARK_PERSIST" = "1" ] && [ ! -f "$FAST_BOOT_MARKER" ]; then',
             '  ( echo "[bootstrap] PERSIST: starting background sync of /ComfyUI + venv to /workspace (in parallel with generation)..."',
             '    if [ -n "$VENV_TAR" ] && [ -d "$VENV_DIR" ]; then tar -cf "${VENV_TAR}.tmp" -C /tmp comfy_venv 2>/dev/null && mv "${VENV_TAR}.tmp" "$VENV_TAR" && echo "[bootstrap] PERSIST: saved Python environment tarball to $VENV_TAR"; fi',
@@ -2186,8 +2139,7 @@ class RunPodManager:
             '    echo "[bootstrap] WARNING: PERSIST FILL incomplete — models/code missing on /workspace; the next pod redoes setup."',
             "  fi",
             "fi",
-            'if [ "$PERSIST_MODE" = "1" ] && [ "$USE_VENV" = "1" ] && [ -x "$VENV_PY" ]; then PY_BIN="$VENV_PY"; echo "[bootstrap] TORCH: launching ComfyUI with the $TORCH_VARIANT environment ($VENV_DIR)"; fi',
-            f"cd {_cdir} && mkdir -p /tmp/comfy-output && \"$PY_BIN\" main.py --listen 0.0.0.0 --port {COMFYUI_PORT} --disable-smart-memory --preview-method auto --output-directory /tmp/comfy-output 2>&1 | tee /tmp/comfyui.log",
+            'wait "$COMFY_PID"',
         ]
 
         script = "\n".join(lines)
@@ -6257,6 +6209,7 @@ class RunPodManager:
                 timeout, total_mb, rate, measured,
             )
         stage2_done = False
+        _logged_overlapped_wait = False
         t_start = time.time()
         last_heartbeat = 0.0
         last_waiting_broadcast = 0.0  # throttle for the "waiting for ComfyUI" UI event (fix 2026-09-20)
@@ -6417,6 +6370,17 @@ class RunPodManager:
                     if resp.status_code != 200:
                         resp = await hc.get(f"{self.state.proxy_base_url}/system_stats")
                 if resp.status_code == 200:
+                    _dl_still_running = (
+                        bool(self.state.boot_downloads)
+                        and "Models downloaded" not in (self.state.boot_stage_times or {})
+                        and any((d or {}).get("status") != "done" for d in self.state.boot_downloads)
+                    )
+                    if _dl_still_running:
+                        if not _logged_overlapped_wait:
+                            _logged_overlapped_wait = True
+                            logger.info("[PodManager] ComfyUI is already up on port 8188 while model downloads finish (overlapped boot) — waiting for Models downloaded.")
+                        await asyncio.sleep(2.0)
+                        continue
                     self.state.comfy_ready = True
                     # CLEAR BOOT-COMPLETE MARKER (user request 2026-08-26): this
                     # is the ONE unambiguous line that means ComfyUI is fully
