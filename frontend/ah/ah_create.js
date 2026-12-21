@@ -907,6 +907,7 @@
             if (res && res.session) {
                 S.activeId = res.session.id;
                 // A new session starts completely empty: chat, AI memory and outputs.
+                if (window.__ahControls && typeof window.__ahControls.reset === "function") window.__ahControls.reset();
                 applySessionLocal({ id: res.session.id, outputs: [], experiment_state: {} });
                 await loadSessions();
                 const inp = $("assistant-input");
@@ -3132,6 +3133,645 @@
     const SVG_SPARK = '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2z"/></svg>';
     const SVG_CHECK = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 
+    const SVG_SLIDERS = '<svg viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="9" cy="7" r="2.2"/><circle cx="15" cy="17" r="2.2"/></svg>';
+
+    // ------------------------------------------------------------------ Generator Controls (Options A + C)
+    const CTRL_DEFAULTS = {
+        preset: "",
+        mode: "auto",
+        model: "",
+        aspect: "auto",
+        resolution: "",
+        duration_s: 0,
+        fps: 0,
+        quality: "auto",
+        steps: 0,
+        cfg: 0,
+        loras: [],
+        opening_still: null,
+        multi_scene: false,
+        start_end_bridge: false,
+        cinema_grade: "auto",
+        rife_2x: false,
+    };
+    const CTRL = Object.assign({}, CTRL_DEFAULTS, { loras: [] });
+    const ctrlLib = { loaded: false, loading: false, images: [], videos: [], loras: [] };
+
+    function ctrlIsH3(modelStr, presetStr) {
+        return /minimax|h3/i.test(String(modelStr || "") + " " + String(presetStr || ""));
+    }
+    function ctrlIsVideoModel(text) {
+        return /wan|hunyuan|minimax|h3|ltx|cogvideo|svd|i2v|t2v|v2v|video/i.test(String(text || ""));
+    }
+    function ctrlIsVideoContext() {
+        return CTRL.mode === "video" || ctrlIsVideoModel(CTRL.model) || !!CTRL.preset || CTRL.multi_scene || CTRL.start_end_bridge || CTRL.rife_2x;
+    }
+    function ctrlSnapFrames(durS, modelStr, presetStr) {
+        const d = Number(durS) || 0;
+        if (d <= 0) return 0;
+        const h3 = ctrlIsH3(modelStr, presetStr);
+        const fps = Number(CTRL.fps) || (h3 ? 24 : 16);
+        const raw = Math.round(d * fps);
+        return h3
+            ? Math.max(9, Math.round((raw - 1) / 8) * 8 + 1)
+            : Math.max(5, Math.round((raw - 1) / 4) * 4 + 1);
+    }
+    function ctrlShortModel(name) {
+        if (!name) return "Auto";
+        const base = String(name).replace(/\.(safetensors|ckpt|pt|gguf)$/i, "");
+        return base.length > 18 ? base.slice(0, 17) + "…" : base;
+    }
+    function ctrlActiveCount() {
+        let n = 0;
+        if (CTRL.preset) n++;
+        if (CTRL.mode !== "auto") n++;
+        if (CTRL.model) n++;
+        if (CTRL.aspect !== "auto") n++;
+        if (CTRL.resolution) n++;
+        if (CTRL.duration_s > 0) n++;
+        if (CTRL.fps > 0) n++;
+        if (CTRL.quality !== "auto") n++;
+        if (CTRL.steps > 0) n++;
+        if (CTRL.cfg > 0) n++;
+        if (CTRL.loras.length > 0) n += CTRL.loras.length;
+        if (CTRL.opening_still !== null) n++;
+        if (CTRL.multi_scene) n++;
+        if (CTRL.start_end_bridge) n++;
+        if (CTRL.cinema_grade !== "auto") n++;
+        if (CTRL.rife_2x) n++;
+        return n;
+    }
+    function ctrlBuildPayload() {
+        const out = {};
+        if (CTRL.preset) out.preset = CTRL.preset;
+        if (CTRL.mode !== "auto") out.mode = CTRL.mode;
+        if (CTRL.model) out.model = CTRL.model;
+        if (CTRL.aspect !== "auto") out.aspect = CTRL.aspect;
+        if (CTRL.resolution) out.resolution = CTRL.resolution;
+        if (CTRL.duration_s > 0) {
+            out.duration_s = CTRL.duration_s;
+            const frames = ctrlSnapFrames(CTRL.duration_s, CTRL.model, CTRL.preset);
+            if (frames > 0) out.frames = frames;
+        }
+        if (CTRL.fps > 0) out.fps = CTRL.fps;
+        if (CTRL.quality !== "auto") out.quality = CTRL.quality;
+        if (CTRL.steps > 0) out.steps = CTRL.steps;
+        if (CTRL.cfg > 0) out.cfg = CTRL.cfg;
+        if (CTRL.loras.length > 0) {
+            out.loras = CTRL.loras.map((l) => ({ filename: l.filename, strength: Number(l.strength) || 0.8 }));
+        }
+        if (CTRL.opening_still !== null) out.opening_still = !!CTRL.opening_still;
+        if (CTRL.multi_scene) out.multi_scene = true;
+        if (CTRL.start_end_bridge) out.start_end_bridge = true;
+        if (CTRL.cinema_grade !== "auto") out.cinema_grade = CTRL.cinema_grade;
+        if (CTRL.rife_2x) out.rife_2x = true;
+        return out;
+    }
+    function ctrlSummaryPills() {
+        const pills = [];
+        if (CTRL.preset) pills.push(CTRL.preset);
+        if (CTRL.mode !== "auto") pills.push(CTRL.mode === "video" ? "Video" : "Image");
+        if (CTRL.model) pills.push(ctrlShortModel(CTRL.model));
+        if (CTRL.duration_s > 0) pills.push(`${CTRL.duration_s}s`);
+        if (CTRL.aspect !== "auto") pills.push(CTRL.aspect);
+        if (CTRL.resolution) pills.push(CTRL.resolution);
+        if (CTRL.quality !== "auto") pills.push(CTRL.quality[0].toUpperCase() + CTRL.quality.slice(1));
+        if (CTRL.fps > 0) pills.push(`${CTRL.fps}fps`);
+        if (CTRL.steps > 0) pills.push(`${CTRL.steps} steps`);
+        if (CTRL.cfg > 0) pills.push(`CFG ${CTRL.cfg}`);
+        for (const l of CTRL.loras) pills.push(`${ctrlShortModel(l.filename)} @ ${l.strength}`);
+        if (CTRL.opening_still === true) pills.push("Opening Still");
+        else if (CTRL.opening_still === false) pills.push("No Opening Still");
+        if (CTRL.multi_scene) pills.push("Multi-Scene");
+        if (CTRL.start_end_bridge) pills.push("Start→End");
+        if (CTRL.cinema_grade !== "auto") pills.push(CTRL.cinema_grade);
+        if (CTRL.rife_2x) pills.push("RIFE 2×");
+        return pills;
+    }
+    function ctrlMatchLibraryModel(pattern, fallback) {
+        const all = ctrlLib.videos.concat(ctrlLib.images);
+        const hit = all.find((m) => pattern.test(m.value + " " + m.label));
+        return hit ? hit.value : fallback;
+    }
+    function ctrlApplyPreset(name) {
+        Object.assign(CTRL, CTRL_DEFAULTS, { loras: [] });
+        CTRL.preset = name;
+        CTRL.mode = "video";
+        if (name === "H3 2K Cinema") {
+            CTRL.model = ctrlMatchLibraryModel(/minimax|h3/i, "MiniMax H3");
+            CTRL.resolution = "2048x1152";
+            CTRL.aspect = "16:9";
+            CTRL.duration_s = 3;
+            CTRL.fps = 24;
+            CTRL.quality = "cinema";
+            CTRL.opening_still = true;
+        } else if (name === "H3 Fast Draft") {
+            CTRL.model = ctrlMatchLibraryModel(/minimax|h3/i, "MiniMax H3");
+            CTRL.resolution = "1344x768";
+            CTRL.aspect = "16:9";
+            CTRL.duration_s = 3;
+            CTRL.fps = 24;
+            CTRL.quality = "draft";
+            CTRL.opening_still = true;
+        } else if (name === "Wan 2.2 720p Full Realism") {
+            CTRL.model = ctrlMatchLibraryModel(/wan.*2\.?2|a14b/i, "Wan 2.2 A14B");
+            CTRL.resolution = "1280x720";
+            CTRL.aspect = "16:9";
+            CTRL.duration_s = 5;
+            CTRL.fps = 16;
+            CTRL.quality = "cinema";
+            CTRL.opening_still = true;
+        } else if (name === "3-Scene Movie") {
+            CTRL.multi_scene = true;
+            CTRL.opening_still = true;
+            CTRL.cinema_grade = "Kodak 2383";
+            CTRL.rife_2x = true;
+        }
+        ctrlSyncUI();
+    }
+    function ctrlReset() {
+        Object.assign(CTRL, CTRL_DEFAULTS, { loras: [] });
+        ctrlSyncUI();
+    }
+
+    async function ctrlLoadLibrary() {
+        if (ctrlLib.loaded || ctrlLib.loading) return;
+        ctrlLib.loading = true;
+        try {
+            const data = await apiJson("/api/models/library?limit=300");
+            const models = Array.isArray(data.models) ? data.models : [];
+            const imgs = [];
+            const vids = [];
+            const loras = [];
+            const seenWanPairs = new Set();
+            for (const m of models) {
+                const fn = String(m.filename || "").trim();
+                if (!fn) continue;
+                const t = String(m.type || "").toLowerCase();
+                if (t === "lora") {
+                    loras.push({ filename: fn, strength: Number(m.strength) || 0.8 });
+                } else if (t === "checkpoint" || t === "diffusion model") {
+                    const text = fn + " " + (m.base_family || "") + " " + (m.purpose || "");
+                    if (ctrlIsVideoModel(text)) {
+                        // Deduplicate Wan 2.2 High+Low noise pairs into a single clean entry
+                        if (/wan.*2\.?2/i.test(fn) && /high|low/i.test(fn)) {
+                            const key = fn.replace(/[_-]?(high|low)[_-]?(noise)?/gi, "").replace(/\.(safetensors|ckpt|pt|gguf)$/i, "");
+                            if (seenWanPairs.has(key)) continue;
+                            seenWanPairs.add(key);
+                            vids.push({ value: key, label: key + " (High+Low pair)" });
+                        } else {
+                            vids.push({ value: fn, label: fn });
+                        }
+                    } else {
+                        imgs.push({ value: fn, label: fn });
+                    }
+                }
+            }
+            ctrlLib.images = imgs;
+            ctrlLib.videos = vids;
+            ctrlLib.loras = loras;
+            ctrlLib.loaded = true;
+            ctrlRenderModelSelect();
+            ctrlRenderLoraDatalist();
+        } catch (err) {
+            clog("Could not load model library for Controls: " + (err && err.message || err), "warn");
+        } finally {
+            ctrlLib.loading = false;
+        }
+    }
+
+    function ctrlRenderModelSelect() {
+        const sel = $("ah-ctrl-model-select");
+        if (!sel) return;
+        const cur = CTRL.model;
+        let htmlStr = '<option value="">Auto (Agent decides)</option>';
+        if (ctrlLib.images.length) {
+            htmlStr += '<optgroup label="Image Models">' +
+                ctrlLib.images.map((m) => `<option value="${esc(m.value)}">${esc(m.label)}</option>`).join("") +
+                '</optgroup>';
+        }
+        if (ctrlLib.videos.length) {
+            htmlStr += '<optgroup label="Video Models">' +
+                ctrlLib.videos.map((m) => `<option value="${esc(m.value)}">${esc(m.label)}</option>`).join("") +
+                '</optgroup>';
+        }
+        const allVals = new Set(ctrlLib.images.concat(ctrlLib.videos).map((m) => m.value));
+        if (cur && !allVals.has(cur)) {
+            htmlStr += `<option value="${esc(cur)}">${esc(cur)}</option>`;
+        }
+        sel.innerHTML = htmlStr;
+        sel.value = cur || "";
+    }
+    function ctrlRenderLoraDatalist() {
+        const dl = $("ah-ctrl-lora-dl");
+        if (!dl) return;
+        dl.innerHTML = ctrlLib.loras.map((l) => `<option value="${esc(l.filename)}"></option>`).join("");
+    }
+
+    function ctrlSyncUI() {
+        const strip = $("ah-gen-controls-strip");
+        if (!strip) return;
+        const nActive = ctrlActiveCount();
+
+        // Strip pills
+        const modeBtn = $("ah-ctrl-mode");
+        if (modeBtn) {
+            const lbl = CTRL.mode === "auto" ? "Mode: Auto" : (CTRL.mode === "video" ? "Mode: Video" : "Mode: Image");
+            modeBtn.querySelector(".ah-ctrl-pill-lbl").textContent = lbl;
+            modeBtn.classList.toggle("active", CTRL.mode !== "auto");
+        }
+        const modelBtn = $("ah-ctrl-model");
+        if (modelBtn) {
+            modelBtn.querySelector(".ah-ctrl-pill-lbl").textContent = "Model: " + ctrlShortModel(CTRL.model);
+            modelBtn.classList.toggle("active", !!CTRL.model);
+            modelBtn.title = CTRL.model || "Auto (Agent decides)";
+        }
+        const vidQuick = $("ah-ctrl-vid-quick");
+        if (vidQuick) vidQuick.hidden = !ctrlIsVideoContext();
+        const durBtn = $("ah-ctrl-dur");
+        if (durBtn) {
+            durBtn.querySelector(".ah-ctrl-pill-lbl").textContent = CTRL.duration_s > 0 ? `Dur: ${CTRL.duration_s}s` : "Dur: Auto";
+            durBtn.classList.toggle("active", CTRL.duration_s > 0);
+        }
+        const aspBtn = $("ah-ctrl-aspect");
+        if (aspBtn) {
+            aspBtn.querySelector(".ah-ctrl-pill-lbl").textContent = CTRL.aspect !== "auto" ? `Aspect: ${CTRL.aspect}` : "Aspect: Auto";
+            aspBtn.classList.toggle("active", CTRL.aspect !== "auto");
+        }
+        const qualBtn = $("ah-ctrl-quality");
+        if (qualBtn) {
+            const qLbl = CTRL.quality !== "auto" ? (CTRL.quality[0].toUpperCase() + CTRL.quality.slice(1)) : "Auto";
+            qualBtn.querySelector(".ah-ctrl-pill-lbl").textContent = `Quality: ${qLbl}`;
+            qualBtn.classList.toggle("active", CTRL.quality !== "auto");
+        }
+        const openBtn = $("ah-ctrl-open-btn");
+        if (openBtn) {
+            openBtn.querySelector(".ah-ctrl-pill-lbl").textContent = nActive > 0 ? `Controls · ${nActive}` : "Controls";
+            openBtn.classList.toggle("active", nActive > 0);
+        }
+        const qReset = $("ah-ctrl-quick-reset");
+        if (qReset) qReset.hidden = nActive === 0;
+
+        // Popover fields
+        const pop = $("ah-ctrl-popover");
+        if (!pop) return;
+        pop.querySelectorAll("[data-ctrl-preset]").forEach((b) => b.classList.toggle("active", b.dataset.ctrlPreset === CTRL.preset));
+        pop.querySelectorAll("[data-ctrl-mode]").forEach((b) => b.classList.toggle("active", b.dataset.ctrlMode === CTRL.mode));
+        const modSel = $("ah-ctrl-model-select");
+        if (modSel) {
+            if (CTRL.model && !Array.from(modSel.options).some((o) => o.value === CTRL.model)) {
+                const opt = document.createElement("option");
+                opt.value = CTRL.model;
+                opt.textContent = CTRL.model;
+                modSel.appendChild(opt);
+            }
+            modSel.value = CTRL.model || "";
+        }
+        pop.querySelectorAll("[data-ctrl-aspect]").forEach((b) => b.classList.toggle("active", b.dataset.ctrlAspect === CTRL.aspect));
+        pop.querySelectorAll("[data-ctrl-res]").forEach((b) => b.classList.toggle("active", b.dataset.ctrlRes === (CTRL.resolution || "")));
+        const rw = $("ah-ctrl-res-w"), rh = $("ah-ctrl-res-h");
+        if (rw && rh) {
+            const parts = String(CTRL.resolution || "").split("x");
+            if (parts.length === 2) { rw.value = parts[0]; rh.value = parts[1]; }
+            else { rw.value = ""; rh.value = ""; }
+        }
+        const durSlider = $("ah-ctrl-dur-slider");
+        const durReadout = $("ah-ctrl-dur-readout");
+        if (durSlider) durSlider.value = String(CTRL.duration_s || 0);
+        if (durReadout) {
+            if (CTRL.duration_s > 0) {
+                const h3 = ctrlIsH3(CTRL.model, CTRL.preset);
+                const frames = ctrlSnapFrames(CTRL.duration_s, CTRL.model, CTRL.preset);
+                durReadout.textContent = `${CTRL.duration_s}s · ${frames} frames (${h3 ? "8n+1" : "4n+1"})`;
+            } else {
+                durReadout.textContent = "Auto";
+            }
+        }
+        pop.querySelectorAll("[data-ctrl-fps]").forEach((b) => b.classList.toggle("active", Number(b.dataset.ctrlFps) === Number(CTRL.fps)));
+        const stepsInp = $("ah-ctrl-steps"), cfgInp = $("ah-ctrl-cfg");
+        if (stepsInp) stepsInp.value = CTRL.steps > 0 ? String(CTRL.steps) : "";
+        if (cfgInp) cfgInp.value = CTRL.cfg > 0 ? String(CTRL.cfg) : "";
+
+        const loraChips = $("ah-ctrl-lora-chips");
+        if (loraChips) {
+            loraChips.innerHTML = CTRL.loras.map((l, idx) =>
+                `<span class="ah-ctrl-lora-chip">` +
+                `<span>${esc(ctrlShortModel(l.filename))}</span>` +
+                `<input type="number" class="ah-ctrl-lora-str" data-lora-idx="${idx}" min="0" max="2" step="0.05" value="${esc(l.strength)}" title="LoRA strength">` +
+                `<button type="button" class="ah-ctrl-lora-rm" data-lora-rm="${idx}" aria-label="Remove LoRA">✕</button>` +
+                `</span>`
+            ).join("");
+        }
+
+        const openStillBtn = $("ah-ctrl-vid-opening");
+        if (openStillBtn) {
+            openStillBtn.classList.toggle("active", CTRL.opening_still !== null);
+            openStillBtn.textContent = CTRL.opening_still === true
+                ? "Opening Still: On"
+                : CTRL.opening_still === false ? "Opening Still: Off" : "Opening Still: Auto";
+        }
+        const msBtn = $("ah-ctrl-vid-multi");
+        if (msBtn) msBtn.classList.toggle("active", !!CTRL.multi_scene);
+        const sbBtn = $("ah-ctrl-vid-bridge");
+        if (sbBtn) sbBtn.classList.toggle("active", !!CTRL.start_end_bridge);
+        const rfBtn = $("ah-ctrl-vid-rife");
+        if (rfBtn) rfBtn.classList.toggle("active", !!CTRL.rife_2x);
+        const cgSel = $("ah-ctrl-cinema-grade");
+        if (cgSel) cgSel.value = CTRL.cinema_grade || "auto";
+    }
+
+    function toggleCtrlPopover(forceOpen, focusModel) {
+        const pop = $("ah-ctrl-popover");
+        if (!pop) return;
+        const willOpen = typeof forceOpen === "boolean" ? forceOpen : pop.hidden;
+        pop.hidden = !willOpen;
+        if (willOpen) {
+            ctrlLoadLibrary();
+            ctrlSyncUI();
+            if (focusModel) {
+                setTimeout(() => { const s = $("ah-ctrl-model-select"); if (s) s.focus(); }, 20);
+            }
+        }
+    }
+
+    function mountGenControls(inputRow, inp) {
+        if (!inputRow) return;
+        if (!$("ah-gen-controls-strip")) {
+            const strip = document.createElement("div");
+            strip.id = "ah-gen-controls-strip";
+            strip.innerHTML =
+                `<button type="button" id="ah-ctrl-mode" class="ah-ctrl-pill" title="Cycle generation mode"><span class="ah-ctrl-pill-lbl">Mode: Auto</span></button>` +
+                `<button type="button" id="ah-ctrl-model" class="ah-ctrl-pill" title="Pick base model"><span class="ah-ctrl-pill-lbl">Model: Auto</span></button>` +
+                `<span id="ah-ctrl-vid-quick" hidden>` +
+                    `<button type="button" id="ah-ctrl-dur" class="ah-ctrl-pill" title="Cycle video duration"><span class="ah-ctrl-pill-lbl">Dur: Auto</span></button>` +
+                    `<button type="button" id="ah-ctrl-aspect" class="ah-ctrl-pill" title="Cycle aspect ratio"><span class="ah-ctrl-pill-lbl">Aspect: Auto</span></button>` +
+                    `<button type="button" id="ah-ctrl-quality" class="ah-ctrl-pill" title="Cycle quality tier"><span class="ah-ctrl-pill-lbl">Quality: Auto</span></button>` +
+                `</span>` +
+                `<button type="button" id="ah-ctrl-open-btn" class="ah-ctrl-pill" title="Open Generator Controls">${SVG_SLIDERS}<span class="ah-ctrl-pill-lbl">Controls</span></button>` +
+                `<button type="button" id="ah-ctrl-quick-reset" title="Reset all controls to Auto" aria-label="Reset all controls to Auto" hidden>✕</button>`;
+            if (inp && inp.parentNode === inputRow) inputRow.insertBefore(strip, inp);
+            else inputRow.appendChild(strip);
+
+            strip.addEventListener("click", (e) => {
+                const t = e.target.closest("button");
+                if (!t) return;
+                if (t.id === "ah-ctrl-mode") {
+                    const order = ["auto", "image", "video"];
+                    CTRL.mode = order[(order.indexOf(CTRL.mode) + 1) % order.length];
+                    CTRL.preset = "";
+                    ctrlSyncUI();
+                } else if (t.id === "ah-ctrl-model") {
+                    toggleCtrlPopover(true, true);
+                } else if (t.id === "ah-ctrl-dur") {
+                    const order = [0, 3, 5, 8, 10];
+                    const idx = order.indexOf(Number(CTRL.duration_s) || 0);
+                    CTRL.duration_s = order[(idx + 1) % order.length];
+                    CTRL.preset = "";
+                    ctrlSyncUI();
+                } else if (t.id === "ah-ctrl-aspect") {
+                    const order = ["auto", "16:9", "9:16", "1:1", "4:3"];
+                    CTRL.aspect = order[(order.indexOf(CTRL.aspect) + 1) % order.length];
+                    CTRL.preset = "";
+                    ctrlSyncUI();
+                } else if (t.id === "ah-ctrl-quality") {
+                    const order = ["auto", "draft", "standard", "cinema"];
+                    CTRL.quality = order[(order.indexOf(CTRL.quality) + 1) % order.length];
+                    CTRL.preset = "";
+                    ctrlSyncUI();
+                } else if (t.id === "ah-ctrl-open-btn") {
+                    toggleCtrlPopover();
+                } else if (t.id === "ah-ctrl-quick-reset") {
+                    ctrlReset();
+                }
+            });
+        }
+
+        if (!$("ah-ctrl-popover")) {
+            const pop = document.createElement("div");
+            pop.id = "ah-ctrl-popover";
+            pop.className = "ah-gs";
+            pop.hidden = true;
+            pop.innerHTML =
+                `<div class="ah-ctrl-pop-head">` +
+                    `<span class="ah-ctrl-pop-title">Generator Controls</span>` +
+                    `<button type="button" id="ah-ctrl-reset-btn" class="ah-ctrl-pop-btn">Reset to Auto</button>` +
+                    `<button type="button" id="ah-ctrl-close-btn" class="ah-ctrl-pop-btn" aria-label="Close">✕</button>` +
+                `</div>` +
+                `<div class="ah-ctrl-sec">` +
+                    `<div class="ah-ctrl-sec-lbl">1-Click Presets</div>` +
+                    `<div class="ah-ctrl-presets">` +
+                        `<button type="button" class="ah-ctrl-chip" data-ctrl-preset="H3 2K Cinema">H3 2K Cinema</button>` +
+                        `<button type="button" class="ah-ctrl-chip" data-ctrl-preset="H3 Fast Draft">H3 Fast Draft</button>` +
+                        `<button type="button" class="ah-ctrl-chip" data-ctrl-preset="Wan 2.2 720p Full Realism">Wan 2.2 720p Full Realism</button>` +
+                        `<button type="button" class="ah-ctrl-chip" data-ctrl-preset="3-Scene Movie">3-Scene Movie</button>` +
+                    `</div>` +
+                `</div>` +
+                `<div class="ah-ctrl-sec">` +
+                    `<div class="ah-ctrl-sec-lbl">Mode &amp; Model</div>` +
+                    `<div class="ah-ctrl-chips">` +
+                        `<button type="button" class="ah-ctrl-chip" data-ctrl-mode="auto">Auto</button>` +
+                        `<button type="button" class="ah-ctrl-chip" data-ctrl-mode="image">Image</button>` +
+                        `<button type="button" class="ah-ctrl-chip" data-ctrl-mode="video">Video</button>` +
+                    `</div>` +
+                    `<div class="ah-ctrl-row">` +
+                        `<span class="ah-ctrl-field-lbl">Base Model</span>` +
+                        `<select id="ah-ctrl-model-select" class="ah-ctrl-select"><option value="">Auto (Agent decides)</option></select>` +
+                    `</div>` +
+                `</div>` +
+                `<div class="ah-ctrl-sec">` +
+                    `<div class="ah-ctrl-sec-lbl">Canvas &amp; Motion</div>` +
+                    `<div class="ah-ctrl-chips">` +
+                        `<button type="button" class="ah-ctrl-chip" data-ctrl-aspect="auto">Aspect: Auto</button>` +
+                        `<button type="button" class="ah-ctrl-chip" data-ctrl-aspect="16:9">16:9</button>` +
+                        `<button type="button" class="ah-ctrl-chip" data-ctrl-aspect="9:16">9:16</button>` +
+                        `<button type="button" class="ah-ctrl-chip" data-ctrl-aspect="1:1">1:1</button>` +
+                        `<button type="button" class="ah-ctrl-chip" data-ctrl-aspect="4:3">4:3</button>` +
+                        `<button type="button" class="ah-ctrl-chip" data-ctrl-aspect="21:9">21:9</button>` +
+                    `</div>` +
+                    `<div class="ah-ctrl-chips">` +
+                        `<button type="button" class="ah-ctrl-chip" data-ctrl-res="">Res: Auto</button>` +
+                        `<button type="button" class="ah-ctrl-chip" data-ctrl-res="1024x1024">1024×1024</button>` +
+                        `<button type="button" class="ah-ctrl-chip" data-ctrl-res="1280x720">1280×720</button>` +
+                        `<button type="button" class="ah-ctrl-chip" data-ctrl-res="1344x768">1344×768</button>` +
+                        `<button type="button" class="ah-ctrl-chip" data-ctrl-res="1920x1080">1920×1080</button>` +
+                        `<button type="button" class="ah-ctrl-chip" data-ctrl-res="2048x1152">2048×1152</button>` +
+                    `</div>` +
+                    `<div class="ah-ctrl-row">` +
+                        `<span class="ah-ctrl-field-lbl">Custom W×H</span>` +
+                        `<input type="number" id="ah-ctrl-res-w" class="ah-ctrl-input ah-ctrl-num" placeholder="W" min="256" max="4096" step="16">` +
+                        `<span style="color:var(--dim)">×</span>` +
+                        `<input type="number" id="ah-ctrl-res-h" class="ah-ctrl-input ah-ctrl-num" placeholder="H" min="256" max="4096" step="16">` +
+                    `</div>` +
+                    `<div class="ah-ctrl-row">` +
+                        `<span class="ah-ctrl-field-lbl">Duration</span>` +
+                        `<div class="ah-ctrl-slider-wrap">` +
+                            `<input type="range" id="ah-ctrl-dur-slider" class="ah-ctrl-slider" min="0" max="10" step="1" value="0">` +
+                            `<span id="ah-ctrl-dur-readout" class="ah-ctrl-slider-readout">Auto</span>` +
+                        `</div>` +
+                    `</div>` +
+                    `<div class="ah-ctrl-row">` +
+                        `<span class="ah-ctrl-field-lbl">FPS</span>` +
+                        `<div class="ah-ctrl-chips">` +
+                            `<button type="button" class="ah-ctrl-chip" data-ctrl-fps="0">Auto</button>` +
+                            `<button type="button" class="ah-ctrl-chip" data-ctrl-fps="16">16 fps</button>` +
+                            `<button type="button" class="ah-ctrl-chip" data-ctrl-fps="24">24 fps</button>` +
+                        `</div>` +
+                    `</div>` +
+                `</div>` +
+                `<div class="ah-ctrl-sec">` +
+                    `<div class="ah-ctrl-sec-lbl">Sampler &amp; LoRAs</div>` +
+                    `<div class="ah-ctrl-row">` +
+                        `<span class="ah-ctrl-field-lbl">Steps</span>` +
+                        `<input type="number" id="ah-ctrl-steps" class="ah-ctrl-input ah-ctrl-num" placeholder="Auto" min="1" max="150" step="1">` +
+                        `<span class="ah-ctrl-field-lbl" style="min-width:34px;margin-left:8px">CFG</span>` +
+                        `<input type="number" id="ah-ctrl-cfg" class="ah-ctrl-input ah-ctrl-num" placeholder="Auto" min="0.5" max="20" step="0.5">` +
+                    `</div>` +
+                    `<div class="ah-ctrl-row">` +
+                        `<span class="ah-ctrl-field-lbl">Add LoRA</span>` +
+                        `<input type="text" id="ah-ctrl-lora-search" class="ah-ctrl-input" list="ah-ctrl-lora-dl" placeholder="Search library LoRAs…">` +
+                        `<datalist id="ah-ctrl-lora-dl"></datalist>` +
+                        `<button type="button" id="ah-ctrl-lora-add" class="ah-ctrl-pop-btn">Add</button>` +
+                    `</div>` +
+                    `<div id="ah-ctrl-lora-chips" class="ah-ctrl-lora-chips"></div>` +
+                `</div>` +
+                `<div class="ah-ctrl-sec">` +
+                    `<div class="ah-ctrl-sec-lbl">Video Extras</div>` +
+                    `<div class="ah-ctrl-chips">` +
+                        `<button type="button" id="ah-ctrl-vid-opening" class="ah-ctrl-chip">Opening Still: Auto</button>` +
+                        `<button type="button" id="ah-ctrl-vid-multi" class="ah-ctrl-chip">Multi-Scene Film</button>` +
+                        `<button type="button" id="ah-ctrl-vid-bridge" class="ah-ctrl-chip">Start→End Bridge</button>` +
+                        `<button type="button" id="ah-ctrl-vid-rife" class="ah-ctrl-chip">RIFE 2× smooth</button>` +
+                    `</div>` +
+                    `<div class="ah-ctrl-row">` +
+                        `<span class="ah-ctrl-field-lbl">Cinema Grade</span>` +
+                        `<select id="ah-ctrl-cinema-grade" class="ah-ctrl-select">` +
+                            `<option value="auto">Auto</option>` +
+                            `<option value="Kodak 2383">Kodak 2383</option>` +
+                            `<option value="Fuji Eterna">Fuji Eterna</option>` +
+                            `<option value="Bleach Bypass">Bleach Bypass</option>` +
+                            `<option value="Teal & Orange">Teal &amp; Orange</option>` +
+                            `<option value="Warm Sunset">Warm Sunset</option>` +
+                            `<option value="Noir B&W">Noir B&amp;W</option>` +
+                        `</select>` +
+                    `</div>` +
+                `</div>`;
+            inputRow.appendChild(pop);
+
+            pop.addEventListener("click", (e) => {
+                const btn = e.target.closest("button");
+                if (!btn) return;
+                if (btn.id === "ah-ctrl-close-btn") { toggleCtrlPopover(false); return; }
+                if (btn.id === "ah-ctrl-reset-btn") { ctrlReset(); return; }
+                if (btn.dataset.ctrlPreset) { ctrlApplyPreset(btn.dataset.ctrlPreset); return; }
+                if (btn.dataset.ctrlMode) { CTRL.mode = btn.dataset.ctrlMode; CTRL.preset = ""; ctrlSyncUI(); return; }
+                if (btn.dataset.ctrlAspect) { CTRL.aspect = btn.dataset.ctrlAspect; CTRL.preset = ""; ctrlSyncUI(); return; }
+                if (Object.prototype.hasOwnProperty.call(btn.dataset, "ctrlRes")) {
+                    CTRL.resolution = btn.dataset.ctrlRes || "";
+                    CTRL.preset = "";
+                    ctrlSyncUI();
+                    return;
+                }
+                if (Object.prototype.hasOwnProperty.call(btn.dataset, "ctrlFps")) {
+                    CTRL.fps = Number(btn.dataset.ctrlFps) || 0;
+                    CTRL.preset = "";
+                    ctrlSyncUI();
+                    return;
+                }
+                if (btn.id === "ah-ctrl-vid-opening") {
+                    CTRL.opening_still = CTRL.opening_still === null ? true : (CTRL.opening_still === true ? false : null);
+                    CTRL.preset = "";
+                    ctrlSyncUI();
+                    return;
+                }
+                if (btn.id === "ah-ctrl-vid-multi") { CTRL.multi_scene = !CTRL.multi_scene; CTRL.preset = ""; ctrlSyncUI(); return; }
+                if (btn.id === "ah-ctrl-vid-bridge") { CTRL.start_end_bridge = !CTRL.start_end_bridge; CTRL.preset = ""; ctrlSyncUI(); return; }
+                if (btn.id === "ah-ctrl-vid-rife") { CTRL.rife_2x = !CTRL.rife_2x; CTRL.preset = ""; ctrlSyncUI(); return; }
+                if (btn.id === "ah-ctrl-lora-add") {
+                    const inpLora = $("ah-ctrl-lora-search");
+                    const val = (inpLora && inpLora.value || "").trim();
+                    if (!val) return;
+                    const match = ctrlLib.loras.find((l) => l.filename.toLowerCase() === val.toLowerCase()) ||
+                                  ctrlLib.loras.find((l) => l.filename.toLowerCase().includes(val.toLowerCase()));
+                    const fname = match ? match.filename : val;
+                    if (!CTRL.loras.some((l) => l.filename === fname)) {
+                        CTRL.loras.push({ filename: fname, strength: match ? match.strength : 0.8 });
+                    }
+                    if (inpLora) inpLora.value = "";
+                    ctrlSyncUI();
+                    return;
+                }
+                if (Object.prototype.hasOwnProperty.call(btn.dataset, "loraRm")) {
+                    const idx = Number(btn.dataset.loraRm);
+                    if (!Number.isNaN(idx)) { CTRL.loras.splice(idx, 1); ctrlSyncUI(); }
+                }
+            });
+
+            pop.addEventListener("change", (e) => {
+                const t = e.target;
+                if (t.id === "ah-ctrl-model-select") {
+                    CTRL.model = t.value || "";
+                    CTRL.preset = "";
+                    ctrlSyncUI();
+                } else if (t.id === "ah-ctrl-cinema-grade") {
+                    CTRL.cinema_grade = t.value || "auto";
+                    CTRL.preset = "";
+                    ctrlSyncUI();
+                } else if (t.classList.contains("ah-ctrl-lora-str")) {
+                    const idx = Number(t.dataset.loraIdx);
+                    if (CTRL.loras[idx]) {
+                        CTRL.loras[idx].strength = Math.max(0, Math.min(2, Number(t.value) || 0.8));
+                        ctrlSyncUI();
+                    }
+                }
+            });
+
+            pop.addEventListener("input", (e) => {
+                const t = e.target;
+                if (t.id === "ah-ctrl-dur-slider") {
+                    const v = Number(t.value) || 0;
+                    CTRL.duration_s = v === 1 ? 2 : v;
+                    CTRL.preset = "";
+                    ctrlSyncUI();
+                } else if (t.id === "ah-ctrl-res-w" || t.id === "ah-ctrl-res-h") {
+                    const w = parseInt(($("ah-ctrl-res-w") || {}).value, 10) || 0;
+                    const h = parseInt(($("ah-ctrl-res-h") || {}).value, 10) || 0;
+                    CTRL.resolution = (w >= 64 && h >= 64) ? `${w}x${h}` : "";
+                    CTRL.preset = "";
+                    ctrlSyncUI();
+                } else if (t.id === "ah-ctrl-steps") {
+                    CTRL.steps = Math.max(0, parseInt(t.value, 10) || 0);
+                    ctrlSyncUI();
+                } else if (t.id === "ah-ctrl-cfg") {
+                    CTRL.cfg = Math.max(0, parseFloat(t.value) || 0);
+                    ctrlSyncUI();
+                }
+            });
+        }
+
+        if (!window.__ahCtrlListeners) {
+            window.__ahCtrlListeners = true;
+            document.addEventListener("click", (e) => {
+                const pop = $("ah-ctrl-popover");
+                if (pop && !pop.hidden && !pop.contains(e.target) && !e.target.closest("#ah-gen-controls-strip")) {
+                    pop.hidden = true;
+                }
+            });
+            document.addEventListener("keydown", (e) => {
+                if (e.key === "Escape") {
+                    const pop = $("ah-ctrl-popover");
+                    if (pop && !pop.hidden) pop.hidden = true;
+                }
+            });
+        }
+
+        window.__ahControls = {
+            getPayload: ctrlBuildPayload,
+            getSummaryPills: ctrlSummaryPills,
+            reset: ctrlReset,
+        };
+        ctrlSyncUI();
+    }
+
     function mountComposerCapsule() {
         const chatPanel = $("assistant-panel");
         const inputRow = chatPanel && chatPanel.querySelector(".assistant-input-row");
@@ -3148,6 +3788,7 @@
         const banner = $("attach-banner");
         if (banner && banner.parentNode !== inputRow) inputRow.insertBefore(banner, tray ? tray.nextSibling : inputRow.firstChild);
         const inp = $("assistant-input");
+        mountGenControls(inputRow, inp);
         if (inp) {
             if (!inp.dataset.ahPh) { inp.placeholder = "Message the agent…"; inp.dataset.ahPh = "1"; }
             if (inp.getAttribute("rows") !== "2") inp.setAttribute("rows", "2");

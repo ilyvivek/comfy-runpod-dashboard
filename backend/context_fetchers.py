@@ -597,7 +597,7 @@ async def _f_start_pod(query: str, seen: set[str]) -> FetcherResult:
     path as the agent's launch_pod step. The app never calls this on its own.
     """
     from backend.agent_loop import start_pod_early
-    result = await start_pod_early()
+    result = await start_pod_early(video=False)
     logger.info("[ContextFetch] start_pod (requested by the AI) -> %s", result[:160])
     return result, 1, []
 

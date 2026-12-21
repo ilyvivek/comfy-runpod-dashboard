@@ -11348,6 +11348,7 @@ async function init() {
         state.chatAttachments = [];
         state.referenceImage = "";
         renderAttachTray();
+        if (window.__ahControls && typeof window.__ahControls.reset === "function") window.__ahControls.reset();
         const _tokEl = $("assistant-token-line");
         if (_tokEl) { _tokEl.textContent = ""; _tokEl.hidden = true; }
         log("Chat cleared — history, transcript, pending cards, and backend context reset.", "ok");
@@ -13381,6 +13382,19 @@ const summary = document.createElement("summary");
         const userMsg = document.createElement("div");
         userMsg.className = "msg msg-user";
         userMsg.textContent = text;
+        const lockedPayload = (window.__ahControls && typeof window.__ahControls.getPayload === "function") ? window.__ahControls.getPayload() : {};
+        const lockedPills = (window.__ahControls && typeof window.__ahControls.getSummaryPills === "function") ? window.__ahControls.getSummaryPills() : [];
+        if (lockedPills.length > 0) {
+            const pillsRow = document.createElement("div");
+            pillsRow.className = "ah-msg-lock-pills";
+            for (const label of lockedPills) {
+                const sp = document.createElement("span");
+                sp.className = "ah-msg-lock-pill";
+                sp.textContent = label;
+                pillsRow.appendChild(sp);
+            }
+            userMsg.appendChild(pillsRow);
+        }
         // ATTACHMENTS (user mandate 2026-11-25): the attached pictures move INTO
         // the message with their chat-unique numbers, and the tray clears.
         const sentAttachments = state.attachments.slice();
@@ -13652,6 +13666,7 @@ const summary = document.createElement("summary");
                     history: safeHistory,
                     ui_state: uiState,
                     conversation_id: state.conversationId,
+                    ...(Object.keys(lockedPayload).length ? { locked_settings: lockedPayload } : {}),
                     // The user's GPU dropdown + pre-built-image + strict-GPU choices, so an
                     // AI-requested early pod start honours them like an agent run does.
                     launch_prefs: {
