@@ -642,10 +642,9 @@ def _vram_floor_for_set(
                 # delivered — the old 4K-era formula still forced ~44 GB).
                 # 4K keeps the old conservative formula (capped +25 GB -> a
                 # 48 GB card, the original intent).
-                if _ratio <= 2.5:
-                    bump = 3.0
-                else:
-                    bump = min(concurrent * (_ratio - 1.0), 25.0)
+                # Smooth activation ramp (2026-12-21): replaces the old 2.5x cliff
+                # so extra activation VRAM scales smoothly with latent ratio.
+                bump = min(25.0, round((_ratio - 1.0) * 2.5, 1))
                 min_vram = concurrent + 2.0 + bump
                 logger.info(
                     "[PodManager] Resolution-aware VRAM bump: base model max %dx%d -> latent ratio %.1fx, +%.0f GB (floor now %.0f GB).",
@@ -6435,13 +6434,36 @@ class RunPodManager:
                             _logged_overlapped_wait = True
                             logger.info("[PodManager] ComfyUI is already up on port 8188 while model downloads finish (overlapped boot) — waiting for Models downloaded.")
                         progress = await self._poll_boot_progress()
-                        if progress is not None and on_progress:
-                            try:
-                                await on_progress(progress)
-                            except Exception:
-                                pass
-                        await asyncio.sleep(2.0)
-                        continue
+                        if progress is not None:
+                            event = self._assess_boot_progress(progress)
+                            if event and on_progress:
+                                try:
+                                    await on_progress(event)
+                                except Exception as exc:
+                                    logger.warning("[PodManager] Boot-progress callback failed: %s", exc)
+                                if event.get("terminating"):
+                                    logger.error(
+                                        "[PodManager] Model download STALLED: no byte growth for %.1f minute(s) (limit 5). "
+                                        "Auto-terminating pod %s to stop billing.",
+                                        event.get("stall_minutes", 0), self.state.pod_id,
+                                    )
+                                    await self.terminate_pod(reason="model download stalled — no progress for 5 minutes")
+                                    return False
+                            if on_progress:
+                                try:
+                                    await on_progress(progress)
+                                except Exception:
+                                    pass
+                            _stage_secs_now = getattr(self, "_boot_last_stage_secs", None) or {}
+                            if (
+                                "Models downloaded" in _stage_secs_now
+                                or getattr(self, "_boot_last_stage", "") == "Models downloaded"
+                                or progress.get("stage") == "Models downloaded"
+                            ):
+                                _dl_still_running = False
+                        if _dl_still_running:
+                            await asyncio.sleep(2.0)
+                            continue
                     self.state.comfy_ready = True
                     # CLEAR BOOT-COMPLETE MARKER (user request 2026-08-26): this
                     # is the ONE unambiguous line that means ComfyUI is fully
