@@ -4897,7 +4897,8 @@ body.resizing .topbar { transition: none; }
 #still-gate-banner {
     position: fixed;
     left: 50%;
-    bottom: 24px;
+    top: 76px;
+    bottom: auto;
     transform: translateX(-50%);
     z-index: 950;
     display: flex;

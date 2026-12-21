@@ -1883,6 +1883,7 @@
                     if (!res || !res.ok || !res.reference_image) throw new Error((res && res.detail) || "Could not extract frame");
                     if (setStatus) setStatus("");
                     if (typeof addAttachment === "function") addAttachment([res.reference_image], "reference", res.reference_image, "image");
+                    closeAhViewer();
                     goCreate();
                     setChatText("Continue this video smoothly from this exact frame: ");
                     gtoast("Frame attached to Create — ready to extend.", "success");

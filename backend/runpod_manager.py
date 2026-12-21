@@ -64,29 +64,39 @@ class PodSoldOutError(RuntimeError):
 async def resolve_hf_download_url(download_url: str) -> str:
     """Resolve a HuggingFace `resolve/main/...` URL to its final CDN URL.
 
-    HuggingFace `resolve` links answer HTTP 302/307 redirecting to a CDN
-    (cdn-lfs.huggingface.co / cas-bridge.xethub.hf.co). Following the redirect
-    up front lets aria2c hit the CDN directly instead of going through the
-    `resolve` hop, which is where the recurring throttle lives (seen live
-    2026-08-27: the qwen3vl text encoder crawled to 0.5 MB/s at 99%). This is
-    the same pre-resolution the Civitai fix already does for R2 URLs.
-
-    Returns the original URL unchanged if it is not a HuggingFace resolve link
-    or the redirect cannot be followed (the bootstrap then uses the original).
+    HuggingFace `resolve` links may return relative redirects on the first hop
+    (e.g. `/Comfy-Org/Wan-2.2/resolve/main/...`) before redirecting to an
+    external CDN (`cdn-lfs.huggingface.co` / `cas-bridge.xethub.hf.co`).
+    Follow up to 5 redirect hops, sending `HF_TOKEN` ONLY while the host is
+    `huggingface.co`, and stop as soon as a hop lands on a non-`huggingface.co`
+    CDN URL or a non-redirect status.
     """
     if not download_url or "huggingface.co" not in download_url:
         return download_url
-    headers = {}
-    if HF_TOKEN:
-        headers["Authorization"] = f"Bearer {HF_TOKEN}"
+    from urllib.parse import urljoin, urlparse
+    cur_url = download_url
     try:
         async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
-            resp = await client.head(download_url, headers=headers)
-            if resp.status_code in (301, 302, 303, 307, 308):
-                final_url = resp.headers.get("Location")
-                if final_url:
-                    logger.info("[PodManager] Resolved HuggingFace URL: %s -> %s", download_url[:80], final_url[:80])
-                    return final_url
+            for _ in range(5):
+                host = (urlparse(cur_url).hostname or "").lower()
+                headers = {"Authorization": f"Bearer {HF_TOKEN}"} if (HF_TOKEN and host == "huggingface.co") else {}
+                resp = await client.head(cur_url, headers=headers)
+                if resp.status_code not in (301, 302, 303, 307, 308):
+                    break
+                loc = resp.headers.get("Location")
+                if not loc:
+                    break
+                nxt = urljoin(cur_url, loc)
+                if not nxt.startswith(("http://", "https://")):
+                    break
+                cur_url = nxt
+                nxt_host = (urlparse(cur_url).hostname or "").lower()
+                if nxt_host != "huggingface.co":
+                    logger.info("[PodManager] Resolved HuggingFace URL: %s -> %s", download_url[:80], cur_url[:80])
+                    return cur_url
+        if cur_url != download_url and cur_url.startswith(("http://", "https://")):
+            logger.info("[PodManager] Resolved HuggingFace URL: %s -> %s", download_url[:80], cur_url[:80])
+            return cur_url
     except Exception as exc:
         logger.warning("[PodManager] Could not resolve HuggingFace URL for %s: %s (using original)", download_url[:80], exc)
     return download_url

@@ -191,6 +191,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("time-lock 24-hour window (2026-10-02)", "WINDOW CHANGED TO 24 HOURS", "string"),
     ],
     "backend.runpod_manager": [
+        ("HF relative redirect urljoin (2026-12-21)", "urljoin", "name"),
         # 2026-12-18 (cheap GPUs fail to start): ComfyUI source fetch starts at second 0
         # and races GitHub against the user's private HuggingFace copy.
         ("ComfyUI source prefetch race (2026-12-18)", "ComfyUI source PREFETCH won by", "string"),
