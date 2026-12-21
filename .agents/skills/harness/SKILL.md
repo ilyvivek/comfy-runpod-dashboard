@@ -37,7 +37,8 @@ build is running; if a pod is up from the user's own session, stop and report. Y
 watcher: read the output file and dist\dashboard.log regularly; if no new lines for ~90 s,
 an unexpected state or a vanished pod, stop it at once and diagnose. Afterwards: no leftover
 harness app process, 0 billing test pods (verify via the RunPod REST v2 API; delete
-comfy-parked-* test pods), leftover test chat sessions deleted, changed settings restored.
+comfy-parked-* test pods), leftover test chat sessions deleted, changed settings restored,
+and re-launch `dist\ComfyRunPodDashboard.exe` so the user always has the app open (user mandate 2026-12-21).
 Read last-run.txt, the whole log section of the run, [Assistant] CONFUSION lines,
 dist\ai_confusions.jsonl, and open EVERY screenshot - judge the whole screen, not just the
 measured element. Fix bugs in the harness/test code yourself and re-run those checks. Do NOT

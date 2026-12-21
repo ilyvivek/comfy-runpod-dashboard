@@ -133,8 +133,12 @@ user-visible behaviour is added only after the user approves it in a plan.
   when the app closes at the end of the harness run, and you MUST verify via the RunPod
   REST v2 API that 0 pods remain running afterward (and re-enable the toggle when done if
   needed, or only disable it for the run unless testing auto-terminate itself).
-- **Leave the app alone.** The build script opens the app on purpose for the user — never
-  close or kill it to commit, verify, or tidy up. Only the harness restarts it (by design).
+- **Keep the app open at all times (user mandate 2026-12-21).** Whenever we are coding
+  and working on the app, always make sure the packaged app (`dist\ComfyRunPodDashboard.exe`)
+  is left open for the user whenever possible — after every rebuild, code change, or harness
+  run. Never close or kill it to commit, verify, or tidy up. If a harness run or anything
+  else closes the app, re-launch `dist\ComfyRunPodDashboard.exe` before finishing so the
+  user never has to browse File Explorer to open it.
 - **Never close or kill the running app while a pod is up** — its exit failsafe
   terminates the paid session. `scripts\build_exe.bat` kills the app, so check first.
 - **Secrets never get committed or logged.** Never commit `.env`; only `.env.example`. Pass

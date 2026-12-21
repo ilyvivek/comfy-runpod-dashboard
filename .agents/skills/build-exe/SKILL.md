@@ -35,9 +35,10 @@ Run this ONCE, after the LAST edit of the task. Never edit a bundled file while 
    tools until notified.
 4. **Read the end of `build_report.log`** once the build finishes. Success = `[OK]` build
    lines and `RESULT: ALL MARKERS IN BUNDLE`.
-   - The script launches the app at the end **for the user — leave it running. Never close
-     or kill it** to commit, verify, or clean up; committing does not require the app to be
-     closed.
+   - The script launches the app at the end **for the user — leave it running (user mandate
+     2026-12-21). Never close or kill it** to commit, verify, or clean up; committing does
+     not require the app to be closed. If for any reason the app is not running when the
+     build finishes, launch `dist\ComfyRunPodDashboard.exe` so the user always has it open.
 5. **If it failed:**
    - `N MARKER(S) MISSING` → usually a stale marker, not a stale build: search the current
      source for each failing string, fix the marker in `scripts/verify_built_exe.py`, and

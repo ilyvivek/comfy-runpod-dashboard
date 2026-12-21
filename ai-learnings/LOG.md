@@ -107,3 +107,11 @@ Numbers: 8m 10s total; main 13 steps (77% batched), Hydrogen implementer 15 step
 What went well: Diagnosed root cause cleanly with exact log + code evidence (backend/context_fetchers.py:600 missing video=False), presented one consolidated plan and waited for approval, delegated the 5-file implementation + exe rebuild + commit/push to a Gemini Hydrogen helper in one shot, and verified by diff.
 Misses: One PowerShell syntax error on the first log-search command cost 1 retry step; 8 main-model log/code reads could have been ~2 steps fewer with a wider initial Select-String pattern for the pod launch timestamp.
 Next time: Use Select-String directly (not piped foreach blocks) when searching large logs on Windows PowerShell 5.1, and pull the pod-launch window in the very first log search alongside the reuse window.
+
+## 2026-12-21 — Antigravity — Simplify Create controls, fix blur/attach/session-plan, add keep-app-open rule
+
+Task: Follow-up fixes — simplify Create controls ("Guide the Agent") with real document.body portal blur and Base Model Families, smart Mode: Auto guidance, fix duplicate Plan card on session switch, fix Animate-into-a-video attachment bug, verify parked pods, and add keep-app-open Antigravity rule.
+Numbers: 9 main steps (67% batched, 87% cache hit), reused existing Hydrogen implementer helper in parallel with main-model rule edits; 1 background exe rebuild (RESULT: ALL MARKERS IN BUNDLE); 0 protected Claude/Kilo writes; 2 clean explicit-path commits (35eba26 + rules/retro).
+What went well: Reused the existing Hydrogen helper instead of cold-starting a new one; edited Antigravity rule files on the main model in parallel while the helper implemented the 4 code files and rebuilt the exe; caught that the detached app process had not stayed open after the background build shell exited and immediately launched it for the user.
+Misses: Average main-model context reached ~222k/step because this was a second task in the same chat — next time suggest /newchat right after closing the first task. Also verified Get-Process ComfyRunPodDashboard explicitly instead of trusting build_report.log's "Launching the dashboard" line.
+Next time: After any background build_exe.bat finishes, always verify with Get-Process ComfyRunPodDashboard and Start-Process if it isn't running so the user never has to open it manually.
