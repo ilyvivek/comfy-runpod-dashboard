@@ -6420,6 +6420,12 @@ class RunPodManager:
                         if not _logged_overlapped_wait:
                             _logged_overlapped_wait = True
                             logger.info("[PodManager] ComfyUI is already up on port 8188 while model downloads finish (overlapped boot) — waiting for Models downloaded.")
+                        progress = await self._poll_boot_progress()
+                        if progress is not None and on_progress:
+                            try:
+                                await on_progress(progress)
+                            except Exception:
+                                pass
                         await asyncio.sleep(2.0)
                         continue
                     self.state.comfy_ready = True
