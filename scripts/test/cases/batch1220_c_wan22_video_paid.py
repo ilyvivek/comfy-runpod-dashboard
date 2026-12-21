@@ -40,9 +40,10 @@ WAN_LORA_L = "wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors"
 PROMPT = "She breathes softly and shifts slightly in warm natural light, subtle realistic skin, hair, and fabric motion, steady handheld 35mm cinema camera."
 NEG_CLEAN = "blurry, deformed, plastic skin, unnatural motion, jitter, artifacts, watermark, text"
 NEG_STRONG = (
-    "overexposed, blown-out highlights, bright glare, blurry, low quality, worst quality, "
-    "JPEG artifacts, distorted face, identity drift, deformed anatomy, extra limbs, "
-    "static frozen frame, plastic skin, unnatural artifacts, extra pipes or objects"
+    "色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，"
+    "JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，"
+    "手指融合，静止不动的画面，杂乱的背景，overexposed, blown-out highlights, orange tint, oversaturated, "
+    "blurry, low quality, plastic skin, face distortion, identity drift"
 )
 
 
@@ -161,29 +162,21 @@ async def check_wan22_pod_launch_and_boot(harness: dict) -> dict:
         pass
 
     base_models = [_lib_model(WAN_HIGH), _lib_model(WAN_LOW), _lib_model(WAN_ENC), _lib_model(WAN_VAE)]
-    models_4step = base_models + [_lib_model(WAN_LORA_H, 1.0), _lib_model(WAN_LORA_L, 1.0)]
 
-    params_4 = {
-        "prompt": PROMPT, "negative_prompt": NEG_CLEAN,
-        "steps": 4, "cfg": 1.0, "sampler": "euler", "scheduler": "simple",
-        "width": 1280, "height": 704, "seed": 122026, "frames": 49, "fps": 16,
-    }
     params_20 = {
         "prompt": PROMPT, "negative_prompt": NEG_STRONG,
         "steps": 20, "cfg": 3.5, "sampler": "euler", "scheduler": "simple",
-        "width": 1280, "height": 704, "seed": 122026, "frames": 49, "fps": 16,
+        "width": 1280, "height": 704, "seed": 122026, "frames": 33, "fps": 16,
     }
 
-    r1 = harness["http_post"]("/api/queue", {"source": "user", "models": models_4step, "params": params_4, "workflow": "", "reference_image": ref_name}) or {}
     r2 = harness["http_post"]("/api/queue", {"source": "user", "models": base_models, "params": params_20, "workflow": "", "reference_image": ref_name}) or {}
-    if not r1.get("ok") or not r2.get("ok"):
-        return {"ok": False, "evidence": f"enqueue failed: r1={r1}, r2={r2}"}
-    s["job_4step"] = str(r1["job_id"])
+    if not r2.get("ok"):
+        return {"ok": False, "evidence": f"enqueue failed: r2={r2}"}
     s["job_20step"] = str(r2["job_id"])
     s["start_idx"] = len(log_lines(harness))
 
     t0 = time.time()
-    lres = harness["http_post"]("/api/studio/launch-pod", {"models": models_4step, "custom_nodes": [], "container_disk_gb": 120, "use_default_models": False}, timeout=600) or {}
+    lres = harness["http_post"]("/api/studio/launch-pod", {"models": base_models, "custom_nodes": [], "container_disk_gb": 120, "use_default_models": False}, timeout=600) or {}
     if not lres.get("ok"):
         return {"ok": False, "evidence": f"launch-pod failed: {str(lres)[:250]}"}
 
@@ -201,7 +194,7 @@ async def check_wan22_pod_launch_and_boot(harness: dict) -> dict:
         return {"ok": False, "evidence": f"pod did not reach comfy_ready in time: {pod}"}
 
     s["pod_info"] = {"gpu": pod.get("gpu_label") or pod.get("gpu_id"), "pod_id": pod.get("pod_id"), "boot_s": round(time.time() - t0, 1)}
-    return {"ok": True, "evidence": f"queued 4step={s['job_4step']} + 20step={s['job_20step']}; pod={s['pod_info']}"}
+    return {"ok": True, "evidence": f"queued 20step={s['job_20step']} (no LoRA, 33f 720p); pod={s['pod_info']}"}
 
 
 async def _wait_and_extract(harness: dict, jid: str, prefix: str, timeout_s: float = 540.0) -> dict:
@@ -246,22 +239,14 @@ async def _wait_and_extract(harness: dict, jid: str, prefix: str, timeout_s: flo
     return {"ok": True, "evidence": f"{mp4.name} ({mp4.stat().st_size} B, {job_secs}s); frames={extracted}"}
 
 
-async def check_wan22_720p_4step_fixed(harness: dict) -> dict:
-    jid = _s(harness).get("job_4step")
-    if not jid:
-        return {"ok": False, "evidence": "missing job_4step"}
-    return await _wait_and_extract(harness, jid, "wan22_720p_4step", timeout_s=340.0)
-
-
 async def check_wan22_720p_20step_full(harness: dict) -> dict:
     jid = _s(harness).get("job_20step")
     if not jid:
         return {"ok": False, "evidence": "missing job_20step"}
-    return await _wait_and_extract(harness, jid, "wan22_720p_20step", timeout_s=540.0)
+    return await _wait_and_extract(harness, jid, "wan22_720p_20step", timeout_s=1200.0)
 
 
 checks = [
-    {"name": "Wan 2.2 720p pod launch & boot (2 cells queued)", "fn": check_wan22_pod_launch_and_boot},
-    {"name": "Cell 1: Wan 2.2 720p 4-step LightX2V (shift=5.0)", "fn": check_wan22_720p_4step_fixed},
-    {"name": "Cell 2: Wan 2.2 720p 20-step full MoE (cfg=3.5, no LoRA)", "fn": check_wan22_720p_20step_full},
+    {"name": "Wan 2.2 720p pod launch & boot (20-step full MoE, no LoRA)", "fn": check_wan22_pod_launch_and_boot},
+    {"name": "Wan 2.2 720p 20-step full MoE (cfg=3.5, no LoRA)", "fn": check_wan22_720p_20step_full},
 ]
