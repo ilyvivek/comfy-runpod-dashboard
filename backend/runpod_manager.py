@@ -772,6 +772,7 @@ class RunPodManager:
         self._boot_last_growth = 0.0     # unix time of the last byte growth
         self._boot_stall_warned = False  # warned the user about a stall already
         self._boot_last_sig = None       # last broadcast progress signature
+        self._boot_last_stage = ""
         self._boot_last_stage_secs = None
         self._boot_is_video = False      # True while booting for a video launch (picks the video boot limit)
         self._race_candidates_log = None  # the GPUs requested in the launch race (relayed to the app log)
@@ -1882,7 +1883,7 @@ class RunPodManager:
                 f'DL_LOG="/tmp/dl_${{DL_N}}.log"\n'
                 f'DL_DEST={shlex.quote(dest)}\n'
                 f'echo "[bootstrap] Downloading {filename} ({mtype})..."\n'
-                f"aria2c -c -x8 -s8 -k2M --lowest-speed-limit=1M --timeout=15 --connect-timeout=10 --max-tries=5 --retry-wait=2 --file-allocation=none --summary-interval=2 {header_str} "
+                f"aria2c -c -x8 -s8 -k2M --lowest-speed-limit=256K --timeout=15 --connect-timeout=10 --max-tries=8 --retry-wait=2 --file-allocation=none --summary-interval=2 {header_str} "
                 f'-d "$(dirname {shlex.quote(dest)})" -o {shlex.quote(filename)} {shlex.quote(url)} > "$DL_LOG" 2>&1 &\n'
                 f'DL_PID=$!\n'
                 f'python3 /tmp/pod_status.py watch {shlex.quote(filename)} "$DL_LOG" $DL_PID {shlex.quote(dest)} {shlex.quote(url)} 2>/dev/null &\n'
@@ -2685,6 +2686,15 @@ class RunPodManager:
             env_map["FAST_BOOT"] = "1"
         elif _park_persist:
             env_map["PARK_PERSIST"] = "1"
+        try:
+            from backend.gpu_preferences import (
+                boot_failure_threshold_s as _thr_s,
+                boot_failure_threshold_video_s as _thr_vid_s,
+            )
+            _env_boot_limit = _thr_vid_s() if getattr(self, "_boot_is_video", False) else _thr_s()
+        except Exception:
+            _env_boot_limit = 180.0
+        env_map["BOOT_LIMIT_S"] = str(int(round(float(_env_boot_limit))))
 
         # Build ONE globally price-sorted option ladder across BOTH clouds
         # (user request, 2026-08): every (GPU, cloud) pair is ranked by its
@@ -3840,6 +3850,7 @@ class RunPodManager:
         self._boot_last_growth = time.time()
         self._boot_stall_warned = False
         self._boot_last_sig = None
+        self._boot_last_stage = ""
         self._boot_last_stage_secs = None
         self._boot_progress_seen = False
         self._boot_no_progress_warned = False
@@ -6154,13 +6165,15 @@ class RunPodManager:
                         record_download_speed(self.state.gpu_id, self.state.cloud_type, _avg, total, _dl1 - _dl0)
                     except Exception as exc:
                         logger.warning("[PodManager] Could not record the download speed: %s", exc)
+        if event.get("stage"):
+            self._boot_last_stage = str(event["stage"])
+        if event.get("stage_secs") and event["stage_secs"] != getattr(self, "_boot_last_stage_secs", None):
+            self._boot_last_stage_secs = event["stage_secs"]
+            logger.info("[PodManager] Pod step times (seconds after the first step, pod clock): %s", event["stage_secs"])
         sig = (event["stage"], event["detail"], event["current_file"], pct, stalled, terminating, tuple(event["failed_files"]), tuple(event["stalled_files"]))
         if sig == self._boot_last_sig:
             return None  # nothing changed — do NOT spam the websocket
         self._boot_last_sig = sig
-        if event.get("stage_secs") and event["stage_secs"] != getattr(self, "_boot_last_stage_secs", None):
-            self._boot_last_stage_secs = event["stage_secs"]
-            logger.info("[PodManager] Pod step times (seconds after the first step, pod clock): %s", event["stage_secs"])
         if stalled and not self._boot_stall_warned:
             self._boot_stall_warned = True
             logger.warning(
@@ -6410,10 +6423,11 @@ class RunPodManager:
                         resp = await hc.get(f"{self.state.proxy_base_url}/system_stats")
                 if resp.status_code == 200:
                     _stage_secs = getattr(self, "_boot_last_stage_secs", None) or {}
+                    _models_done = ("Models downloaded" in _stage_secs) or (getattr(self, "_boot_last_stage", "") == "Models downloaded")
                     _dl_still_running = (
                         bool(self.state.boot_models)
                         and not self.state.boot_via_live
-                        and "Models downloaded" not in _stage_secs
+                        and not _models_done
                         and (self.state.pod_id or "") not in self._woken_pod_ids
                     )
                     if _dl_still_running:

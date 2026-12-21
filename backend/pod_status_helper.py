@@ -453,7 +453,7 @@ def cmd_download(name, mtype, url):
     header_str = " ".join(headers)
     cmd = (
         f"mkdir -p {shlex.quote(destdir)} && "
-        f"aria2c -x8 -s8 -k2M --lowest-speed-limit=1M --timeout=15 --connect-timeout=10 --max-tries=5 --retry-wait=2 --file-allocation=none --summary-interval=2 {header_str} "
+        f"aria2c -x8 -s8 -k2M --lowest-speed-limit=256K --timeout=15 --connect-timeout=10 --max-tries=8 --retry-wait=2 --file-allocation=none --summary-interval=2 {header_str} "
         f"-d {shlex.quote(destdir)} -o {safe_name} {safe_url} > /tmp/dl_post.log 2>&1 & echo $!"
     )
     try:
@@ -484,11 +484,99 @@ def _log_download(logpath, msg):
         pass
 
 
+def _boot_t0_from_status(fallback_t):
+    try:
+        with open(STATUS_FILE) as f:
+            st = json.load(f)
+        times = [float(v) for v in (st.get("stage_times") or {}).values() if isinstance(v, (int, float))]
+        if times:
+            return min(times)
+    except Exception:
+        pass
+    return fallback_t
+
+
+def _kill_pid(pid, child_proc=None):
+    import signal
+    try:
+        if child_proc is not None:
+            if child_proc.poll() is not None:
+                return
+            child_proc.terminate()
+            try:
+                child_proc.wait(timeout=2.0)
+                return
+            except Exception:
+                child_proc.kill()
+                try:
+                    child_proc.wait(timeout=1.0)
+                except Exception:
+                    pass
+                return
+        os.kill(int(pid), signal.SIGTERM)
+    except OSError:
+        return
+    for _ in range(10):
+        time.sleep(0.2)
+        try:
+            os.kill(int(pid), 0)
+        except OSError:
+            return
+    try:
+        os.kill(int(pid), signal.SIGKILL)
+    except OSError:
+        pass
+
+
+def _spawn_aria2c_resume(dest, url, logpath):
+    headers = []
+    _hf = (
+        "huggingface.co" in url
+        or ".cdn.hf.co" in url
+        or ".xethub.hf.co" in url
+        or "cas-bridge.xethub.hf.co" in url
+        or (url.startswith("https://") and "hf.co" in url)
+    )
+    if _hf and os.environ.get("HF_TOKEN"):
+        headers.append(f"--header=Authorization: Bearer {os.environ['HF_TOKEN']}")
+    elif ("civitai.com" in url or "civitai.red" in url) and os.environ.get("CIVITAI_API_KEY"):
+        headers.append(f"--header=Authorization: Bearer {os.environ['CIVITAI_API_KEY']}")
+    cmd = [
+        "aria2c", "-c", "-x8", "-s8", "-k2M",
+        "--lowest-speed-limit=256K", "--timeout=15", "--connect-timeout=10",
+        "--max-tries=8", "--retry-wait=2", "--file-allocation=none",
+        "--summary-interval=2",
+        *headers,
+        "-d", os.path.dirname(dest) or ".",
+        "-o", os.path.basename(dest),
+        url,
+    ]
+    lf = open(logpath, "a")
+    try:
+        return subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT)
+    finally:
+        lf.close()
+
+
 def cmd_watch(name, logpath, pid, dest, url=""):
     total_mb = _content_length_mb(url)
     cmd_file(name, "active", 0, round(total_mb or 0, 1), 0, 0)
     last_size = 0.0
     last_t = time.time()
+    try:
+        boot_limit_s = float(os.environ.get("BOOT_LIMIT_S") or 0)
+    except (TypeError, ValueError):
+        boot_limit_s = 0.0
+    watch_t0 = last_t
+    boot_t0 = _boot_t0_from_status(watch_t0)
+    slow_eta_since = None
+    resets = 0
+    last_reset_t = 0.0
+    MAX_RESETS = 3
+    SUSTAINED_S = 10.0
+    COOLDOWN_S = 20.0
+    cur_pid = int(pid)
+    child_proc = None
     # SLOW-DOWNLOAD WINDOW REMOVED (user request 2026-11-27, report "Model
     # blacklisting"): the pod-side stall detection that flagged a model as
     # "stalled" (speed / no-growth / hard-timeout) is gone. Downloads fail
@@ -497,11 +585,14 @@ def cmd_watch(name, logpath, pid, dest, url=""):
     # auto-terminate (runpod_manager) remains the ONLY kill.
     while True:
         time.sleep(1)
-        try:
-            os.kill(int(pid), 0)
-            alive = True
-        except OSError:
-            alive = False
+        if child_proc is not None:
+            alive = child_proc.poll() is None
+        else:
+            try:
+                os.kill(cur_pid, 0)
+                alive = True
+            except OSError:
+                alive = False
         if not alive:
             break
         # PRIMARY: real bytes on disk (grows because --file-allocation=none).
@@ -555,6 +646,45 @@ def cmd_watch(name, logpath, pid, dest, url=""):
         if total_mb and shown_done >= total_mb:
             shown_done = max(0.0, total_mb - 0.1)
         cmd_file(name, "active", round(shown_done, 1), round(total_mb or 0, 1), round(speed, 1), round(eta or 0))
+
+        # ETA-BASED CONNECTION RESET (2026-12-21): if a download's ETA + elapsed
+        # boot time exceeds the boot limit for 10 s continuously, restart aria2c -c
+        # (up to 3 times with 20 s cooldown) to drop throttled CDN connections.
+        if (
+            boot_limit_s > 0
+            and url
+            and (now - watch_t0) >= 10.0
+            and total_mb
+            and total_mb > 0
+            and eta is not None
+            and speed > 0
+            and done < total_mb * 0.995
+        ):
+            elapsed = now - boot_t0
+            if elapsed + eta > boot_limit_s:
+                if slow_eta_since is None:
+                    slow_eta_since = now
+                if (now - slow_eta_since) >= SUSTAINED_S and resets < MAX_RESETS and (now - last_reset_t) >= COOLDOWN_S:
+                    resets += 1
+                    last_reset_t = now
+                    slow_eta_since = None
+                    msg = (
+                        f"[watch] ETA reset {resets}/{MAX_RESETS} for {name}: "
+                        f"speed {speed:.1f} MB/s, ETA {eta:.0f} s + elapsed {elapsed:.0f} s > {boot_limit_s:.0f} s boot limit "
+                        f"— restarting aria2c -c (resuming from {done:.1f} MB)."
+                    )
+                    print(msg, flush=True)
+                    _log_download(logpath, msg)
+                    _kill_pid(cur_pid, child_proc)
+                    time.sleep(1.0)
+                    child_proc = _spawn_aria2c_resume(dest, url, logpath)
+                    cur_pid = child_proc.pid
+                    last_t = time.time()
+                    last_size = _dest_size_mb(dest)
+            else:
+                slow_eta_since = None
+        else:
+            slow_eta_since = None
 
         # ---- STALL DETECTION REMOVED (user request 2026-11-27) ----
         # The slow-download window no longer flags a model as "stalled"; only
