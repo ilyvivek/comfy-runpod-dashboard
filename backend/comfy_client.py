@@ -1130,199 +1130,235 @@ class ComfyClient:
             return events
         logger.info("[ComfyClient] Connecting to progress stream at %s ...", ws_url)
 
+        deadline = (asyncio.get_event_loop().time() + timeout) if timeout else None
+        first_event_deadline = asyncio.get_event_loop().time() + first_event_timeout
+        last_step = -1
+        saw_any_event = False
+        progress_stall_seconds = 120.0
+        last_event_ts = time.time()
+        _prev_n = 0
+        _prev_last_ts = 0.0
+        _prev_notified_ts = 0.0
+        _preview_bad_logged = False
+        completed = False
+        reconnect_attempts = 0
+        _max_reconnects = 20
+
         try:
-            async with self._progress_ws(ws_url) as ws:
-                logger.info("[ComfyClient] Progress stream connected. Waiting for events for prompt %s ...", prompt_id)
-                deadline = asyncio.get_event_loop().time() + timeout
-                first_event_deadline = asyncio.get_event_loop().time() + first_event_timeout
-                last_step = -1
-                saw_any_event = False
-                # LONG-WINDOW WATCHDOG STATE (fix 2026-09-08, seen live 2026-09-01/07:
-                # NameError '_time' is not defined). These MUST be initialized BEFORE the
-                # loop: the watchdog at the first 30s timeout tick reads them, and
-                # reading an uninitialized local raised a NameError that killed every
-                # generation the moment the stream went quiet while ComfyUI loaded a
-                # model. Use the module-level `time` (imported at the top of this file),
-                # NOT the per-method `import time as _time` alias that only exists inside
-                # list_models_by_type / list_checkpoints. Stall threshold = 2 * steps,
-                # capped to the 60-300 s band (we don't know steps here, so default 120 s).
-                progress_stall_seconds = 120.0
-                last_event_ts = time.time()
-                _prev_n = 0
-                _prev_last_ts = 0.0
-                _prev_notified_ts = 0.0
-                _preview_bad_logged = False
+            while True:
+                if deadline is not None and asyncio.get_event_loop().time() >= deadline:
+                    break
+                try:
+                    async with self._progress_ws(ws_url) as ws:
+                        logger.info("[ComfyClient] Progress stream connected. Waiting for events for prompt %s ...", prompt_id)
 
-                while True:
-                    remaining = deadline - asyncio.get_event_loop().time()
-                    if remaining <= 0:
-                        logger.error("[ComfyClient] Generation timed out after %.0f s for prompt %s.", timeout, prompt_id)
-                        break
-                    try:
-                        raw = await asyncio.wait_for(ws.recv(), timeout=min(remaining, 30.0))
-                    except asyncio.TimeoutError:
-                        # FIRST-EVENT WATCHDOG (fix 2026-09-01): if ComfyUI
-                        # accepted the workflow but never started executing it
-                        # (no progress/executing/execution_* event), fail loudly
-                        # instead of hanging silently for the whole timeout.
-                        if not saw_any_event and asyncio.get_event_loop().time() > first_event_deadline:
-                            diag = await self._diag_pod_progress_state()
-                            logger.error(
-                                "[ComfyClient] ComfyUI accepted the workflow (prompt %s) but NO progress event arrived within %.0f s — "
-                                "the graph is stuck before execution (e.g. a Krea-2 checkpoint loaded via CheckpointLoaderSimple hangs "
-                                "on the model load). Diag: %s. Generation cancelled.",
-                                prompt_id, first_event_timeout, diag,
-                            )
-                            raise RuntimeError(
-                                "ComfyUI accepted the workflow but never started executing it (no progress for "
-                                f"{first_event_timeout:.0f} s). The graph is stuck before execution \u2014 " + diag + ". "
-                                "Terminate the pod and retry with a fresh workflow built from the queued models."
-                            )
-                        # LONG-WINDOW WATCHDOG (2026-09-01): if ComfyUI
-                        # DID start (saw_any_event) but has now been silent
-                        # for progress_stall_seconds, fetch a /system_stats
-                        # snapshot and raise with a cause-named error
-                        # instead of hanging for the full timeout.
-                        if saw_any_event and (time.time() - last_event_ts) > progress_stall_seconds:
-                            # FALSE-STALL GUARD (fix 2026-09-13, seen live 14:16/14:22 runs):
-                            # the pod-side log proved the generation COMPLETED on the pod
-                            # ("Prompt executed in 33-35 s") while the event stream went
-                            # quiet — the dashboard then falsely declared a stall with
-                            # "VRAM 0.0" (the model was already unloaded). Before raising,
-                            # ask ComfyUI's /history: if the prompt finished, treat it as
-                            # SUCCESS and let the caller download the outputs.
-                            if await self._prompt_completed(prompt_id):
-                                logger.info(
-                                    "[ComfyClient] Progress stream went quiet for prompt %s but /history shows the prompt COMPLETED on the pod — treating as success, not a stall.",
-                                    prompt_id,
-                                )
+                        while True:
+                            remaining = (deadline - asyncio.get_event_loop().time()) if deadline is not None else 30.0
+                            if remaining <= 0:
+                                logger.error("[ComfyClient] Generation timed out after %.0f s for prompt %s.", timeout, prompt_id)
+                                completed = True
                                 break
-                            # REAL-ERROR GUARD (fix 2026-09-24, seen live: 10+ pods):
-                            # /history may show the prompt FAILED with the actual
-                            # exception (e.g. "clip input is invalid: None"). Raise
-                            # THAT instead of the generic stall message so the AI's
-                            # self-correct loop fixes the real cause.
-                            fail_status, fail_err = await self._prompt_history_status(prompt_id)
-                            if fail_status == "failed":
-                                logger.error(
-                                    "[ComfyClient] Progress stream went quiet for prompt %s and /history shows the prompt FAILED on the pod. Real error: %s",
-                                    prompt_id, fail_err,
-                                )
-                                raise RuntimeError(
-                                    f"ComfyUI execution error (from /history): {fail_err}"
-                                )
-                            diag = await self._diag_pod_progress_state()
-                            logger.error(
-                                "[ComfyClient] Progress STALLED for prompt %s (no event for %.0f s, threshold %.0f s). Diag: %s. Generation cancelled.",
-                                prompt_id, time.time() - last_event_ts, progress_stall_seconds, diag,
-                            )
-                            raise RuntimeError(
-                                f"Progress stalled for prompt {prompt_id} (no event for {(time.time() - last_event_ts):.0f} s). "
-                                + diag + ". The pod did not report completion for this prompt — terminate the pod and retry."
-                            )
-                        continue  # no news yet; keep waiting within the deadline
-
-                    if isinstance(raw, bytes):
-                        # LIVE PREVIEW: keep the latest picture only. This runs BEFORE
-                        # last_event_ts / saw_any_event are touched on purpose — a
-                        # preview frame must never reset or arm any stall watchdog.
-                        try:
-                            _parsed = parse_preview_frame(raw)
-                            if _parsed is None:
-                                if not _preview_bad_logged:
-                                    _preview_bad_logged = True
-                                    logger.info(
-                                        "[ComfyClient] Ignored a binary frame for prompt %s that is not a preview picture (%d bytes, type %s).",
-                                        prompt_id, len(raw), int.from_bytes(raw[0:4], "big") if len(raw) >= 4 else "?",
+                            try:
+                                raw = await asyncio.wait_for(ws.recv(), timeout=min(remaining, 30.0))
+                            except asyncio.TimeoutError:
+                                # FIRST-EVENT WATCHDOG (fix 2026-09-01): if ComfyUI
+                                # accepted the workflow but never started executing it
+                                # (no progress/executing/execution_* event), fail loudly
+                                # instead of hanging silently for the whole timeout.
+                                if not saw_any_event and asyncio.get_event_loop().time() > first_event_deadline:
+                                    diag = await self._diag_pod_progress_state()
+                                    logger.error(
+                                        "[ComfyClient] ComfyUI accepted the workflow (prompt %s) but NO progress event arrived within %.0f s — "
+                                        "the graph is stuck before execution (e.g. a Krea-2 checkpoint loaded via CheckpointLoaderSimple hangs "
+                                        "on the model load). Diag: %s. Generation cancelled.",
+                                        prompt_id, first_event_timeout, diag,
                                     )
-                            else:
-                                _pmime, _pimg = _parsed
-                                _prev_n += 1
-                                _prev_last_ts = time.time()
-                                _LATEST_PREVIEWS[str(prompt_id)] = {"bytes": _pimg, "mime": _pmime, "n": _prev_n, "ts": _prev_last_ts}
-                                if _prev_n == 1:
-                                    logger.info(
-                                        "[ComfyClient] First live preview received for prompt %s (%d bytes, %s).",
-                                        prompt_id, len(_pimg), _pmime,
+                                    raise RuntimeError(
+                                        "ComfyUI accepted the workflow but never started executing it (no progress for "
+                                        f"{first_event_timeout:.0f} s). The graph is stuck before execution \u2014 " + diag + ". "
+                                        "Terminate the pod and retry with a fresh workflow built from the queued models."
                                     )
-                                if on_event and (_prev_last_ts - _prev_notified_ts) >= 0.5:
-                                    _prev_notified_ts = _prev_last_ts
-                                    on_event({"type": "preview", "data": {"prompt_id": prompt_id, "n": _prev_n}})
-                        except Exception as _pv_exc:
-                            if not _preview_bad_logged:
-                                _preview_bad_logged = True
-                                logger.warning("[ComfyClient] Could not handle a preview frame for prompt %s (%s) — previews ignored for this frame.", prompt_id, _pv_exc)
-                        continue
+                                # LONG-WINDOW WATCHDOG (2026-09-01): if ComfyUI
+                                # DID start (saw_any_event) but has now been silent
+                                # for progress_stall_seconds, fetch a /system_stats
+                                # snapshot and raise with a cause-named error
+                                # instead of hanging for the full timeout.
+                                if saw_any_event and (time.time() - last_event_ts) > progress_stall_seconds:
+                                    # FALSE-STALL GUARD (fix 2026-09-13, seen live 14:16/14:22 runs):
+                                    # the pod-side log proved the generation COMPLETED on the pod
+                                    # ("Prompt executed in 33-35 s") while the event stream went
+                                    # quiet — the dashboard then falsely declared a stall with
+                                    # "VRAM 0.0" (the model was already unloaded). Before raising,
+                                    # ask ComfyUI's /history: if the prompt finished, treat it as
+                                    # SUCCESS and let the caller download the outputs.
+                                    if await self._prompt_completed(prompt_id):
+                                        logger.info(
+                                            "[ComfyClient] Progress stream went quiet for prompt %s but /history shows the prompt COMPLETED on the pod — treating as success, not a stall.",
+                                            prompt_id,
+                                        )
+                                        completed = True
+                                        break
+                                    # REAL-ERROR GUARD (fix 2026-09-24, seen live: 10+ pods):
+                                    # /history may show the prompt FAILED with the actual
+                                    # exception (e.g. "clip input is invalid: None"). Raise
+                                    # THAT instead of the generic stall message so the AI's
+                                    # self-correct loop fixes the real cause.
+                                    fail_status, fail_err = await self._prompt_history_status(prompt_id)
+                                    if fail_status == "failed":
+                                        logger.error(
+                                            "[ComfyClient] Progress stream went quiet for prompt %s and /history shows the prompt FAILED on the pod. Real error: %s",
+                                            prompt_id, fail_err,
+                                        )
+                                        raise RuntimeError(
+                                            f"ComfyUI execution error (from /history): {fail_err}"
+                                        )
+                                    diag = await self._diag_pod_progress_state()
+                                    logger.error(
+                                        "[ComfyClient] Progress STALLED for prompt %s (no event for %.0f s, threshold %.0f s). Diag: %s. Generation cancelled.",
+                                        prompt_id, time.time() - last_event_ts, progress_stall_seconds, diag,
+                                    )
+                                    raise RuntimeError(
+                                        f"Progress stalled for prompt {prompt_id} (no event for {(time.time() - last_event_ts):.0f} s). "
+                                        + diag + ". The pod did not report completion for this prompt — terminate the pod and retry."
+                                    )
+                                continue  # no news yet; keep waiting within the deadline
 
-                    msg = json.loads(raw)
-                    mtype = msg.get("type")
-                    data = msg.get("data", {})
-                    event: dict[str, Any] = {"type": mtype, "data": data}
-                    # Any JSON event (progress/executing/execution_*) means the
-                    # graph is actually running — disarm the first-event watchdog
-                    # and reset the long-window watchdog's clock.
-                    saw_any_event = True
-                    last_event_ts = time.time()
-                    # PER-PIECE DOWNLOAD (user mandate 2026-11-24): every ~15 s
-                    # while a video graph runs, fetch any segment the pod has
-                    # already finished so the completed work is safe on this PC.
-                    if self._has_video_output and time.time() - self._last_prefetch_ts >= 15.0:
-                        self._last_prefetch_ts = time.time()
-                        try:
-                            await self._prefetch_finished_segments()
-                        except Exception as _pf_exc:
-                            logger.info(
-                                "[ComfyClient] Interim segment download skipped (%s) — the end-of-run download still fetches every piece.",
-                                _pf_exc,
-                            )
+                            if isinstance(raw, bytes):
+                                # LIVE PREVIEW: keep the latest picture only. This runs BEFORE
+                                # last_event_ts / saw_any_event are touched on purpose — a
+                                # preview frame must never reset or arm any stall watchdog.
+                                try:
+                                    _parsed = parse_preview_frame(raw)
+                                    if _parsed is None:
+                                        if not _preview_bad_logged:
+                                            _preview_bad_logged = True
+                                            logger.info(
+                                                "[ComfyClient] Ignored a binary frame for prompt %s that is not a preview picture (%d bytes, type %s).",
+                                                prompt_id, len(raw), int.from_bytes(raw[0:4], "big") if len(raw) >= 4 else "?",
+                                            )
+                                    else:
+                                        _pmime, _pimg = _parsed
+                                        _prev_n += 1
+                                        _prev_last_ts = time.time()
+                                        _LATEST_PREVIEWS[str(prompt_id)] = {"bytes": _pimg, "mime": _pmime, "n": _prev_n, "ts": _prev_last_ts}
+                                        if _prev_n == 1:
+                                            logger.info(
+                                                "[ComfyClient] First live preview received for prompt %s (%d bytes, %s).",
+                                                prompt_id, len(_pimg), _pmime,
+                                            )
+                                        if on_event and (_prev_last_ts - _prev_notified_ts) >= 0.5:
+                                            _prev_notified_ts = _prev_last_ts
+                                            on_event({"type": "preview", "data": {"prompt_id": prompt_id, "n": _prev_n}})
+                                except Exception as _pv_exc:
+                                    if not _preview_bad_logged:
+                                        _preview_bad_logged = True
+                                        logger.warning("[ComfyClient] Could not handle a preview frame for prompt %s (%s) — previews ignored for this frame.", prompt_id, _pv_exc)
+                                continue
 
-                    if mtype == "progress" and data.get("prompt_id") in (None, prompt_id):
-                        # ComfyUI's progress frames carry "value"/"max" (verified
-                        # against the SDXL run that logged "step 0 of 0" — the
-                        # old "step"/"max_step" keys simply do not exist).
-                        step = data.get("step", data.get("value", 0))
-                        max_step = data.get("max_step", data.get("max", 0))
-                        if step != last_step:  # log only on change, not every tick
-                            pct = round(100 * step / max_step) if max_step else 0
-                            logger.info("[ComfyClient] Progress: step %d of %d (%d%%).", step, max_step, pct)
-                            last_step = step
-                    elif mtype == "executing" and data.get("prompt_id") == prompt_id:
-                        node = data.get("node")
-                        if node is None:
-                            logger.info("[ComfyClient] All nodes finished for prompt %s.", prompt_id)
+                            msg = json.loads(raw)
+                            mtype = msg.get("type")
+                            data = msg.get("data", {})
+                            event: dict[str, Any] = {"type": mtype, "data": data}
+                            # Any JSON event (progress/executing/execution_*) means the
+                            # graph is actually running — disarm the first-event watchdog
+                            # and reset the long-window watchdog's clock.
+                            saw_any_event = True
+                            last_event_ts = time.time()
+                            # PER-PIECE DOWNLOAD (user mandate 2026-11-24): every ~15 s
+                            # while a video graph runs, fetch any segment the pod has
+                            # already finished so the completed work is safe on this PC.
+                            if self._has_video_output and time.time() - self._last_prefetch_ts >= 15.0:
+                                self._last_prefetch_ts = time.time()
+                                try:
+                                    await self._prefetch_finished_segments()
+                                except Exception as _pf_exc:
+                                    logger.info(
+                                        "[ComfyClient] Interim segment download skipped (%s) — the end-of-run download still fetches every piece.",
+                                        _pf_exc,
+                                    )
+
+                            if mtype == "progress" and data.get("prompt_id") in (None, prompt_id):
+                                # ComfyUI's progress frames carry "value"/"max" (verified
+                                # against the SDXL run that logged "step 0 of 0" — the
+                                # old "step"/"max_step" keys simply do not exist).
+                                step = data.get("step", data.get("value", 0))
+                                max_step = data.get("max_step", data.get("max", 0))
+                                if step != last_step:  # log only on change, not every tick
+                                    pct = round(100 * step / max_step) if max_step else 0
+                                    logger.info("[ComfyClient] Progress: step %d of %d (%d%%).", step, max_step, pct)
+                                    last_step = step
+                            elif mtype == "executing" and data.get("prompt_id") == prompt_id:
+                                node = data.get("node")
+                                if node is None:
+                                    logger.info("[ComfyClient] All nodes finished for prompt %s.", prompt_id)
+                                    events.append(event)
+                                    if on_event:
+                                        on_event(event)
+                                    completed = True
+                                    break
+                                # NODE CLASS NAME (user request 2026-09-26): attach the
+                                # node's class_type (e.g. "KSampler") so the dashboard can
+                                # show "Running node 3 (KSampler)" instead of a bare id.
+                                try:
+                                    _node_def = (self._last_workflow or {}).get(str(node)) or {}
+                                    _cls = _node_def.get("class_type")
+                                    if _cls:
+                                        data["node_class"] = str(_cls)
+                                except Exception:
+                                    pass
+                                logger.info("[ComfyClient] Executing node %s ...", node)
+                            elif mtype == "execution_error" and data.get("prompt_id") == prompt_id:
+                                logger.error("[ComfyClient] EXECUTION ERROR on node %s: %s — %s", data.get("node_id"), data.get("exception_type"), data.get("exception_message"))
+                                events.append(event)
+                                if on_event:
+                                    on_event(event)
+                                raise RuntimeError(f"ComfyUI execution error: {data.get('exception_type')}: {data.get('exception_message')}")
+                            elif mtype == "execution_success" and data.get("prompt_id") == prompt_id:
+                                logger.info("[ComfyClient] Execution succeeded for prompt %s.", prompt_id)
+                                events.append(event)
+                                if on_event:
+                                    on_event(event)
+                                completed = True
+                                break
+
                             events.append(event)
                             if on_event:
                                 on_event(event)
+                        if completed:
                             break
-                        # NODE CLASS NAME (user request 2026-09-26): attach the
-                        # node's class_type (e.g. "KSampler") so the dashboard can
-                        # show "Running node 3 (KSampler)" instead of a bare id.
-                        try:
-                            _node_def = (self._last_workflow or {}).get(str(node)) or {}
-                            _cls = _node_def.get("class_type")
-                            if _cls:
-                                data["node_class"] = str(_cls)
-                        except Exception:
-                            pass
-                        logger.info("[ComfyClient] Executing node %s ...", node)
-                    elif mtype == "execution_error" and data.get("prompt_id") == prompt_id:
-                        logger.error("[ComfyClient] EXECUTION ERROR on node %s: %s — %s", data.get("node_id"), data.get("exception_type"), data.get("exception_message"))
-                        events.append(event)
-                        if on_event:
-                            on_event(event)
-                        raise RuntimeError(f"ComfyUI execution error: {data.get('exception_type')}: {data.get('exception_message')}")
-                    elif mtype == "execution_success" and data.get("prompt_id") == prompt_id:
-                        logger.info("[ComfyClient] Execution succeeded for prompt %s.", prompt_id)
-                        events.append(event)
-                        if on_event:
-                            on_event(event)
+                except websockets.exceptions.ConnectionClosed:
+                    if completed:
                         break
-
-                    events.append(event)
-                    if on_event:
-                        on_event(event)
-        except websockets.exceptions.ConnectionClosed:
-            logger.warning("[ComfyClient] Progress stream closed by the pod before completion for prompt %s.", prompt_id)
+                    try:
+                        _hresp = await self._http.get(f"{self.base_url}/history/{prompt_id}", timeout=10.0)
+                        if _hresp.status_code == 200 and (_hresp.json() or {}).get(prompt_id, {}).get("outputs"):
+                            logger.info("[ComfyClient] Progress stream closed, but /history shows prompt %s already finished.", prompt_id)
+                            completed = True
+                            break
+                    except Exception:
+                        pass
+                    _still_running = False
+                    try:
+                        _qresp = await self._http.get(f"{self.base_url}/queue", timeout=10.0)
+                        if _qresp.status_code == 200:
+                            _qdata = _qresp.json() or {}
+                            for _qlist in (_qdata.get("queue_running") or [], _qdata.get("queue_pending") or []):
+                                if any(isinstance(item, list) and len(item) > 1 and item[1] == prompt_id for item in _qlist):
+                                    _still_running = True
+                                    break
+                    except Exception:
+                        pass
+                    if _still_running and reconnect_attempts < _max_reconnects and (deadline is None or asyncio.get_event_loop().time() < deadline):
+                        reconnect_attempts += 1
+                        logger.warning(
+                            "[ComfyClient] Progress stream dropped while prompt %s is still running on the pod — reconnecting (attempt %d)...",
+                            prompt_id, reconnect_attempts,
+                        )
+                        last_event_ts = time.time()
+                        await asyncio.sleep(2.0)
+                        continue
+                    logger.warning("[ComfyClient] Progress stream closed by the pod before completion for prompt %s.", prompt_id)
+                    break
         finally:
             _last = _LATEST_PREVIEWS.pop(str(prompt_id), None)
             if _last:

@@ -141,6 +141,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("body type reference image (2026-10-02)", "reference_image", "string"),
     ],
     "backend.comfy_client": [
+        ("ws reconnect while pod running (2026-12-21)", "still running on the pod", "string"),
         # 2026-11-27 (graph pre-flight): the full /object_info read used to
         # confirm a graph's node classes exist on the pod before a paid run.
         ("object_info pre-flight read (2026-11-27)", "node-schema pre-flight will be skipped", "string"),
