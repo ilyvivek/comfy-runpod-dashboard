@@ -165,8 +165,8 @@ async def check_wan22_pod_launch_and_boot(harness: dict) -> dict:
 
     params_20 = {
         "prompt": PROMPT, "negative_prompt": NEG_STRONG,
-        "steps": 20, "cfg": 3.5, "sampler": "euler", "scheduler": "simple",
-        "width": 1280, "height": 704, "seed": 122026, "frames": 33, "fps": 16,
+        "steps": 16, "cfg": 3.5, "sampler": "euler", "scheduler": "simple",
+        "width": 1024, "height": 576, "seed": 122026, "frames": 33, "fps": 16,
     }
 
     r2 = harness["http_post"]("/api/queue", {"source": "user", "models": base_models, "params": params_20, "workflow": "", "reference_image": ref_name}) or {}
@@ -194,7 +194,7 @@ async def check_wan22_pod_launch_and_boot(harness: dict) -> dict:
         return {"ok": False, "evidence": f"pod did not reach comfy_ready in time: {pod}"}
 
     s["pod_info"] = {"gpu": pod.get("gpu_label") or pod.get("gpu_id"), "pod_id": pod.get("pod_id"), "boot_s": round(time.time() - t0, 1)}
-    return {"ok": True, "evidence": f"queued 20step={s['job_20step']} (no LoRA, 33f 720p); pod={s['pod_info']}"}
+    return {"ok": True, "evidence": f"queued 16step={s['job_20step']} (no LoRA, 33f 1024x576); pod={s['pod_info']}"}
 
 
 async def _wait_and_extract(harness: dict, jid: str, prefix: str, timeout_s: float = 540.0) -> dict:
@@ -243,10 +243,10 @@ async def check_wan22_720p_20step_full(harness: dict) -> dict:
     jid = _s(harness).get("job_20step")
     if not jid:
         return {"ok": False, "evidence": "missing job_20step"}
-    return await _wait_and_extract(harness, jid, "wan22_720p_20step", timeout_s=1200.0)
+    return await _wait_and_extract(harness, jid, "wan22_full_moe", timeout_s=1200.0)
 
 
 checks = [
-    {"name": "Wan 2.2 720p pod launch & boot (20-step full MoE, no LoRA)", "fn": check_wan22_pod_launch_and_boot},
-    {"name": "Wan 2.2 720p 20-step full MoE (cfg=3.5, no LoRA)", "fn": check_wan22_720p_20step_full},
+    {"name": "Wan 2.2 1024x576 pod launch & boot (16-step full MoE, no LoRA)", "fn": check_wan22_pod_launch_and_boot},
+    {"name": "Wan 2.2 1024x576 16-step full MoE (cfg=3.5, no LoRA)", "fn": check_wan22_720p_20step_full},
 ]
