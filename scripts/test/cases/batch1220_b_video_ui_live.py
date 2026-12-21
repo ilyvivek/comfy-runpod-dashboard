@@ -202,15 +202,16 @@ async def check_player_grade_and_extend_ui(harness: dict) -> dict:
 
         create_state = await page.evaluate("""() => {
             const chatActive = !!document.querySelector('.views .view[data-view="chat"].active');
+            const viewerHidden = !!document.getElementById('ah-viewer')?.hidden;
             const chat = document.getElementById('assistant-input') || document.getElementById('ah-chat-input');
             const val = chat ? chat.value : '';
             const att = typeof pendingAttachments !== 'undefined' && Array.isArray(pendingAttachments)
                 ? pendingAttachments.length
                 : document.querySelectorAll('.attach-chip, .att-chip, .ah-att-chip, .att-thumb').length;
-            return { chatActive, val, att };
+            return { chatActive, viewerHidden, val, att };
         }""")
-        if not create_state["chatActive"] or "Continue this video smoothly" not in create_state["val"]:
-            problems.append(f"{w}x{hh}: extend did not switch to create + prefill prompt: {create_state}")
+        if not create_state["chatActive"] or not create_state["viewerHidden"] or "Continue this video smoothly" not in create_state["val"]:
+            problems.append(f"{w}x{hh}: extend did not close viewer + switch to create + prefill prompt: {create_state}")
         await _shot(harness, "extend_create", w, hh)
 
         # Clean up attachments/text and close viewer before next size

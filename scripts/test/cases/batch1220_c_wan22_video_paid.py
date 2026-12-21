@@ -61,23 +61,21 @@ def _lib_model(fn: str, strength: float | None = None) -> dict:
 
 
 def _probe_duration_s(mp4_path: Path) -> float:
+    import re
     from backend.video_stitch import ffmpeg_exe
 
     exe = ffmpeg_exe()
     if not exe:
         return 3.0
-    ffprobe = str(Path(exe).with_name("ffprobe.exe" if sys.platform == "win32" else "ffprobe"))
-    if Path(ffprobe).is_file():
-        try:
-            out = subprocess.check_output(
-                [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(mp4_path)],
-                timeout=15,
-            ).decode("utf-8", "replace").strip()
-            d = float(out)
+    try:
+        r = subprocess.run([exe, "-i", str(mp4_path)], capture_output=True, text=True, timeout=15)
+        m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", r.stderr or "")
+        if m:
+            d = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
             if d > 0:
                 return d
-        except Exception:
-            pass
+    except Exception:
+        pass
     return 3.0
 
 
@@ -250,22 +248,23 @@ async def check_wan22_generate_and_frames(harness: dict) -> dict:
     if wan_mp4.stat().st_size < 5000:
         return {"ok": False, "evidence": f"output MP4 too small: {wan_mp4} ({wan_mp4.stat().st_size} B)"}
 
-    # Open in Gallery viewer & screenshot at both sizes
-    page = harness["driver"].page
-    await page.evaluate("() => { if (window.AH && !window.AH.isOn()) window.AH.setLook(true, 'harness'); }")
-    date_part = wan_mp4.parent.name
-    name_part = wan_mp4.name
-    for w, hh in SIZES:
-        await page.set_viewport_size({"width": w, "height": hh})
-        await asyncio.sleep(0.5)
-        await page.evaluate("([n, d]) => window.AHG.openViewerWithList([{name: n, date: d}], 0)", [name_part, date_part])
-        for _ in range(30):
-            await asyncio.sleep(0.25)
-            ok_v = await page.evaluate("() => { const v = document.getElementById('ah-v-video'); return !!(v && v.duration > 0); }")
-            if ok_v:
-                break
-        await asyncio.sleep(0.5)
-        await harness["driver"].screenshot(f"{LABEL}_wan22_viewer_{w}x{hh}")
+    # Open in Gallery viewer & screenshot at both sizes (when driver is attached)
+    page = (harness.get("driver") or None) and harness["driver"].page
+    if page is not None:
+        await page.evaluate("() => { if (window.AH && !window.AH.isOn()) window.AH.setLook(true, 'harness'); }")
+        date_part = wan_mp4.parent.name
+        name_part = wan_mp4.name
+        for w, hh in SIZES:
+            await page.set_viewport_size({"width": w, "height": hh})
+            await asyncio.sleep(0.5)
+            await page.evaluate("([n, d]) => window.AHG.openViewerWithList([{name: n, date: d}], 0)", [name_part, date_part])
+            for _ in range(30):
+                await asyncio.sleep(0.25)
+                ok_v = await page.evaluate("() => { const v = document.getElementById('ah-v-video'); return !!(v && v.duration > 0); }")
+                if ok_v:
+                    break
+            await asyncio.sleep(0.5)
+            await harness["driver"].screenshot(f"{LABEL}_wan22_viewer_{w}x{hh}")
 
     # Extract 3 frames (0.1s, 50%, 90%) from BOTH Wan 2.2 and baseline H3
     FRAMES_DIR.mkdir(parents=True, exist_ok=True)
