@@ -151,3 +151,11 @@ Next time: After any background build_exe.bat finishes, always verify with Get-P
 - What went well: Delegated both the log investigation (10 steps) and the full implementation + exe rebuild + app-running check (8 steps) to Hydrogen helpers; zero main-chat builds this round; clean diff review.
 - Misses: Earlier round's --lowest-speed-limit=1M was too strict for slow Community LoRA links (caused 17 aborts / 2 failed LoRAs before we relaxed it to 256K + ETA reset).
 - Next time: Test per-file download floors against slow Community multi-file bandwidth (~1-6 MiB/s per file) before shipping; keep delegating every build to the warm Hydrogen helper.
+
+## 2026-12-21 — Antigravity — Fix ETA throttle reset crash and sparse-file progress
+
+- **Task:** Diagnose why the `aria2c` ETA throttle reset did not work on the `02:00-02:09 CST` run and fix it (+ sparse-file progress/speed measurement).
+- **Numbers:** 23 total steps (Main: 7 steps, 57% batched; Hydrogen investigator: 7 steps, 86% batched; Hydrogen implementer: 9 steps, 44% batched). 1 background build (`RESULT: ALL MARKERS IN BUNDLE`), 1 explicit-path commit (`04e831b`), 0 foreground waits >60s, 0 protected files touched, 0 app kills. Tokens: In 522,931 / Cache R 2,130,092 (80% hit) / Out 29,275.
+- **What went well:** Plan-before-edit followed cleanly; broad log digging went to a Hydrogen investigator; multi-file edits + exe rebuild + commit/push went to a Hydrogen implementer; reading `pod_status_helper.py` in parallel with defining the investigator immediately caught the missing `subprocess` import, and checking the investigator's open question caught the sparse-file (`os.path.getsize` vs `st_blocks`) progress/speed bug in the same pass.
+- **Real misses:** None major. Minor: main chat read 120 lines of `all.log` directly to verify the investigator's open question (flagged as 1 app-log read in main chat, though it was a targeted 1-file lookup).
+- **Strategy for next time:** Keep this exact split (Hydrogen investigator for logs -> Neon diagnosis & plan -> Hydrogen implementer for edits + background build + push), and ask the investigator upfront to include the exact `aria2c` summary line alongside any discrepancy it flags.
