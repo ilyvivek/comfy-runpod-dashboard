@@ -1658,6 +1658,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                     "[AgentLoop] Launching on the USER-SELECTED GPU: %s (the AI cannot choose a GPU).",
                     chosen.get("label") or gpu_id,
                 )
+        is_user_picked = bool(gpu_id and chosen)
         if not chosen:
             # APP AUTO-PICK (the app decides, not the AI): VRAM-aware GPU that
             # can run the queued models (fix 2026-08-29 — never the bare
@@ -1673,17 +1674,22 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             eligible = [g for g in candidates if (g.get("vram_gb") or 0) >= min_vram] if min_vram > 0 else list(candidates)
 
             def _type_price(g: dict[str, Any]) -> float:
-                return min(
-                    g.get("community_price") or g.get("cost_per_hr") or 0.0,
-                    g.get("secure_price") or g.get("cost_per_hr") or 0.0,
-                )
+                cls = g.get("clouds") or ["COMMUNITY", "SECURE"]
+                prices = []
+                if "COMMUNITY" in cls and (g.get("community_price") or 0.0) > 0:
+                    prices.append(g["community_price"])
+                if "SECURE" in cls and (g.get("secure_price") or 0.0) > 0:
+                    prices.append(g["secure_price"])
+                if prices:
+                    return min(prices)
+                return g.get("cost_per_hr") or 0.0
 
             def _type_cloud(g: dict[str, Any]) -> str:
                 cls = g.get("clouds") or ["COMMUNITY", "SECURE"]
                 if "MODAL" in cls:
                     return "MODAL"
-                cp = g.get("community_price") or 0.0
-                sp = g.get("secure_price") or 0.0
+                cp = (g.get("community_price") or 0.0) if "COMMUNITY" in cls else 0.0
+                sp = (g.get("secure_price") or 0.0) if "SECURE" in cls else 0.0
                 if cp and (not sp or cp <= sp):
                     return "COMMUNITY"
                 return "SECURE" if sp else str(cls[0])
@@ -1818,6 +1824,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             per_job_resolutions=per_job_resolutions,
             per_job_frames=per_job_frames,
             expected_queue_size=_launch_qsize,
+            user_picked=is_user_picked,
         )
         # AI-STARTED FLAG (generation queue, 2026-09-21): remember that the AI
         # launched this pod so the queue worker can auto-terminate it when the

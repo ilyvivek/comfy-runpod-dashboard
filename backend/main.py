@@ -6849,7 +6849,14 @@ def _build_video_thumbnail(src: Path, size: int = THUMB_MAX_SIDE) -> Path:
         ffmpeg_bin, "-y", "-i", str(src),
         "-frames:v", "1", "-vf", vf, "-q:v", "4", str(tmp),
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=20, check=False)
+    proc = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
     if proc.returncode != 0 or not tmp.is_file():
         try:
             if tmp.exists():

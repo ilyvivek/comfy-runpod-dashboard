@@ -903,6 +903,8 @@ class RunPodManager:
             memoryInGb
             securePrice
             communityPrice
+            secureCloud
+            communityCloud
           }
         }
         """
@@ -922,19 +924,25 @@ class RunPodManager:
                     len(data.get("gpuTypes") or []) - len(types),
                     sorted(REST_INVALID_GPU_IDS),
                 )
-            catalog = [
-                {
+            catalog = []
+            for g in types:
+                has_comm = bool(g.get("communityCloud"))
+                has_sec = bool(g.get("secureCloud"))
+                clouds = (["COMMUNITY"] if has_comm else []) + (["SECURE"] if has_sec else [])
+                if not clouds:
+                    continue
+                comm_price = (g.get("communityPrice") or 0.0) if has_comm else 0.0
+                sec_price = (g.get("securePrice") or 0.0) if has_sec else 0.0
+                catalog.append({
                     "id": g["id"],
                     "label": f"{g.get('displayName', g['id'])} · {g.get('memoryInGb', '?')} GB VRAM",
                     "vram_gb": g.get("memoryInGb"),
-                    "cost_per_hr": g.get("securePrice") or g.get("communityPrice") or 0.0,
-                    "community_price": g.get("communityPrice") or 0.0,
-                    "secure_price": g.get("securePrice") or 0.0,
-                    "clouds": ["COMMUNITY", "SECURE"],
+                    "cost_per_hr": sec_price or comm_price or 0.0,
+                    "community_price": comm_price,
+                    "secure_price": sec_price,
+                    "clouds": clouds,
                     "provider": "runpod_pod",
-                }
-                for g in types
-            ]
+                })
             logger.info("[PodManager] Fetched %d GPU types from RunPod (first: %s).", len(catalog), catalog[0]["label"])
             return catalog
         except Exception as exc:
@@ -2289,6 +2297,7 @@ class RunPodManager:
         min_vram_gb: float = 0.0,
         bootstrap_override: Optional[str] = None,
         expected_queue_size: int = 0,
+        user_picked: bool = True,
     ) -> PodState:
         """Deploy a fresh on-demand pod. Refuses if a pod is already active.
 
@@ -2625,9 +2634,14 @@ class RunPodManager:
         _pick_cat = next((c for c in (gpu_candidates or []) if c.get("id") == gpu_id), None) or {}
         attempts: list[dict[str, Any]] = [{**_pick_cat, "id": gpu_id, "label": gpu_label or _pick_cat.get("label") or gpu_id,
                                            "cost_per_hr": cost_per_hr, "vram_gb": user_vram}]
-        logger.info("[PodManager] Your picked GPU '%s' is priced per cloud: Community $%.2f/hr, Secure $%.2f/hr (dropdown price $%.2f/hr).",
-                    attempts[0]["label"], float(_pick_cat.get("community_price") or cost_per_hr or 0),
-                    float(_pick_cat.get("secure_price") or cost_per_hr or 0), float(cost_per_hr or 0))
+        if user_picked:
+            logger.info("[PodManager] Your picked GPU '%s' is priced per cloud: Community $%.2f/hr, Secure $%.2f/hr (dropdown price $%.2f/hr).",
+                        attempts[0]["label"], float(_pick_cat.get("community_price") or cost_per_hr or 0),
+                        float(_pick_cat.get("secure_price") or cost_per_hr or 0), float(cost_per_hr or 0))
+        else:
+            logger.info("[PodManager] GPU selection is on Auto (no manual GPU pinned; top auto candidate '%s', Community $%.2f/hr, Secure $%.2f/hr).",
+                        attempts[0]["label"], float(_pick_cat.get("community_price") or cost_per_hr or 0),
+                        float(_pick_cat.get("secure_price") or cost_per_hr or 0))
         for cand in (gpu_candidates or []):
             if cand.get("id") and cand["id"] != gpu_id and all(c["id"] != cand["id"] for c in attempts):
                 attempts.append(cand)
@@ -2708,7 +2722,7 @@ class RunPodManager:
             if _black_keys:
                 # MANUAL PICK ON A BLACKLISTED TYPE: refuse honestly (never
                 # silently substitute another GPU — user mandate 2026-09-24).
-                if _pair_key(gpu_id, "COMMUNITY") in _black_keys and _pair_key(gpu_id, "SECURE") in _black_keys:
+                if user_picked and _pair_key(gpu_id, "COMMUNITY") in _black_keys and _pair_key(gpu_id, "SECURE") in _black_keys:
                     raise RuntimeError(
                         f"The GPU you picked ('{gpu_label}') is blacklisted on BOTH clouds. "
                         "Remove it from the blacklist (GPU panel) or pick a different GPU."
@@ -2716,7 +2730,7 @@ class RunPodManager:
                 # A GPU blacklisted on BOTH clouds is dropped from the general
                 # ladder entirely; a partially-blacklisted GPU keeps its allowed
                 # cloud (the pair filter below drops just the blocked one).
-                _fully = {a["id"] for a in attempts if a.get("id") != gpu_id
+                _fully = {a["id"] for a in attempts if (not user_picked or a.get("id") != gpu_id)
                           and _pair_key(a["id"], "COMMUNITY") in _black_keys
                           and _pair_key(a["id"], "SECURE") in _black_keys}
                 if _fully:
@@ -2725,10 +2739,22 @@ class RunPodManager:
                         "[PodManager] Blacklist: dropped %d GPU type(s) blacklisted on BOTH clouds (never attempted): %s",
                         len(_fully), sorted(_fully),
                     )
-            user_gpu = attempts[0]
-            rest = attempts[1:]
-            user_options = sorted(((user_gpu, c) for c in CLOUD_ORDER), key=lambda p: _pair_price(*p))
-            rest_options = sorted(((g, c) for g in rest for c in CLOUD_ORDER), key=lambda p: _pair_price(*p))
+
+            def _allowed_clouds(g: dict[str, Any]) -> list[str]:
+                raw_clouds = g.get("clouds")
+                if raw_clouds:
+                    return [c for c in raw_clouds if _pair_price(g, c) > 0]
+                return list(CLOUD_ORDER)
+
+            if user_picked:
+                user_gpu = attempts[0]
+                rest = attempts[1:]
+                user_options = sorted(((user_gpu, c) for c in _allowed_clouds(user_gpu)), key=lambda p: _pair_price(*p))
+                rest_options = sorted(((g, c) for g in rest for c in _allowed_clouds(g)), key=lambda p: _pair_price(*p))
+            else:
+                user_options = []
+                rest_options = []
+                options = sorted(((g, c) for g in attempts for c in _allowed_clouds(g)), key=lambda p: _pair_price(*p))
             # PERFORMANCE ORDER (2026-09-27): proven pairs first (highest
             # boot-success score), then untested pairs cheapest-first, then poor
             # pairs last; price breaks ties. The user's manual pick stays first.
@@ -2745,10 +2771,6 @@ class RunPodManager:
                 except Exception:
                     _rp_pending_q = 0
                 _rp_qsize = max(1, len(per_job_sets or []), _rp_pending_q, int(expected_queue_size or 0))
-                rest_options = sorted(
-                    rest_options,
-                    key=lambda p: _rank_key(p[0].get("id", ""), p[1], _pair_price(*p), media=_rp_media, queue_size=_rp_qsize),
-                )
 
                 def _fmt_option(g, c):
                     pr = _pair_price(g, c)
@@ -2761,13 +2783,28 @@ class RunPodManager:
                         f"est {exp['expected_s']:.0f}s/${ec:.4f}, corr {cs:.3f})"
                     )
 
-                logger.info(
-                    "[PodManager] GPU performance order (after your manual pick): %s — then the rest.",
-                    [_fmt_option(g, c) for g, c in rest_options[:6]] + (["..."] if len(rest_options) > 6 else []),
-                )
+                if user_picked:
+                    rest_options = sorted(
+                        rest_options,
+                        key=lambda p: _rank_key(p[0].get("id", ""), p[1], _pair_price(*p), media=_rp_media, queue_size=_rp_qsize),
+                    )
+                    logger.info(
+                        "[PodManager] GPU performance order (after your manual pick): %s — then the rest.",
+                        [_fmt_option(g, c) for g, c in rest_options[:6]] + (["..."] if len(rest_options) > 6 else []),
+                    )
+                else:
+                    options = sorted(
+                        options,
+                        key=lambda p: _rank_key(p[0].get("id", ""), p[1], _pair_price(*p), media=_rp_media, queue_size=_rp_qsize),
+                    )
+                    logger.info(
+                        "[PodManager] GPU performance order (auto — all pairs ranked by score): %s — then the rest.",
+                        [_fmt_option(g, c) for g, c in options[:6]] + (["..."] if len(options) > 6 else []),
+                    )
             except Exception as _gs_exc:  # never let the score break a launch
                 logger.warning("[PodManager] GPU performance score unavailable (%s) — using the plain price ladder.", _gs_exc)
-            options = user_options + rest_options
+            if user_picked:
+                options = user_options + rest_options
             # FAST-BOOT CLOUD RULE (2026-11-29): a network volume is SECURE-only
             # and pinned to one data center, so in fast-boot mode the ladder is
             # restricted to SECURE pairs (Community GPUs cannot mount a volume).
