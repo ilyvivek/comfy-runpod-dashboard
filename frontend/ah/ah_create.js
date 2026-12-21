@@ -4551,25 +4551,38 @@
 
     // Publishing makes a PUBLIC Civitai post, so it always asks first. The upload itself is the app's existing
     // publishToCivitai() (the same one the viewer / chat-image menu uses).
-    function confirmCivitaiPublish(name) {
+    function confirmCivitaiPublish(name, anchorEl) {
         if (/\.(mp4|webm|mov|mkv|gif)$/i.test(name)) { AH.toast("Civitai does not support video posts yet — only still images can be published."); return; }
         let dlg = $("ah-civitai-confirm");
+        if (dlg && dlg.classList.contains("on") && dlg.dataset.name === name) {
+            dlg.classList.remove("on");
+            hideHoverBar();
+            clog(`Civitai publish confirmed (second click) for ${name}.`);
+            if (typeof window.publishToCivitai === "function") window.publishToCivitai(name);
+            else if (typeof publishToCivitai === "function") publishToCivitai(name);
+            return;
+        }
         if (!dlg) {
             dlg = document.createElement("div");
             dlg.id = "ah-civitai-confirm";
             dlg.setAttribute("role", "dialog");
-            dlg.setAttribute("aria-modal", "true");
+            dlg.setAttribute("aria-label", "Confirm publish to Civitai");
             dlg.innerHTML = `<div class="ah-cv-card"><h3 class="ah-serif">Publish to Civitai?</h3>` +
-                `<p class="ah-cv-name"></p><p>This creates a public post on Civitai. The image's own details (models and settings) fill the post.</p>` +
+                `<p class="ah-cv-name"></p><p>Click Publish again or press Confirm to upload as a public post.</p>` +
                 `<div class="ah-cv-row"><button type="button" class="ah-b" id="ah-cv-cancel">Cancel</button>` +
                 `<button type="button" class="ah-b ah-accent" id="ah-cv-ok">Publish</button></div></div>`;
             document.body.appendChild(dlg);
-            dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.classList.remove("on"); });
-            document.addEventListener("keydown", (e) => { if (e.key === "Escape") dlg.classList.remove("on"); });
+            document.addEventListener("pointerdown", (e) => {
+                if (!dlg.classList.contains("on")) return;
+                if (dlg.contains(e.target) || (e.target && e.target.closest && e.target.closest('[data-hv="publish"]'))) return;
+                dlg.classList.remove("on");
+            });
+            document.addEventListener("keydown", (e) => { if (e.key === "Escape" && dlg.classList.contains("on")) dlg.classList.remove("on"); });
             $("ah-cv-cancel").addEventListener("click", () => { dlg.classList.remove("on"); clog("Civitai publish cancelled."); });
             $("ah-cv-ok").addEventListener("click", () => {
                 const n = dlg.dataset.name;
                 dlg.classList.remove("on");
+                hideHoverBar();
                 clog(`Civitai publish confirmed for ${n}.`);
                 if (typeof window.publishToCivitai === "function") window.publishToCivitai(n);
                 else if (typeof publishToCivitai === "function") publishToCivitai(n);
@@ -4578,8 +4591,16 @@
         dlg.dataset.name = name;
         dlg.querySelector(".ah-cv-name").textContent = name;
         dlg.classList.add("on");
-        clog(`Civitai publish asked for ${name}; waiting for the user's confirmation.`);
-        setTimeout(() => $("ah-cv-cancel")?.focus(), 30);
+        if (anchorEl && anchorEl.getBoundingClientRect) {
+            const r = anchorEl.getBoundingClientRect();
+            const w = dlg.offsetWidth || 320;
+            const h = dlg.offsetHeight || 150;
+            const left = Math.max(12, Math.min(window.innerWidth - w - 12, r.left + r.width / 2 - w / 2));
+            const top = r.top - h - 10 >= 12 ? r.top - h - 10 : Math.min(window.innerHeight - h - 12, r.bottom + 10);
+            dlg.style.left = Math.round(left) + "px";
+            dlg.style.top = Math.round(top) + "px";
+        }
+        clog(`Civitai publish asked for ${name}; waiting for confirmation.`);
     }
 
     function ensureHoverBar() {
@@ -4641,6 +4662,15 @@
             fav.classList.toggle("on", on);
             fav.setAttribute("data-tip", on ? "Remove from favourites" : "Add to favourites");
             fav.setAttribute("aria-label", on ? "Remove from favourites" : "Add to favourites");
+        }
+        const pub = bar.querySelector('[data-hv="publish"]');
+        if (pub && HV.card === card) {
+            const isPub = !!(window.__civitaiPublished && window.__civitaiPublished.has(card.dataset.outName));
+            pub.classList.toggle("published", isPub);
+            pub.innerHTML = isPub ? `${HV_ICONS.publish}<span class="ah-hv-pub-chk" aria-hidden="true">✓</span>` : HV_ICONS.publish;
+            const pubTip = isPub ? "Already published to Civitai — click to publish again" : "Publish to Civitai";
+            pub.setAttribute("data-tip", pubTip);
+            pub.setAttribute("aria-label", pubTip);
         }
     }
 
@@ -4813,8 +4843,7 @@
                 const seedNote = p.seed != null ? ` (keeping light & vibe near seed ${p.seed})` : "";
                 prefillChat(`2 more images like "${title}"${seedNote}: `);
             } else if (act === "publish") {
-                hideHoverBar();
-                confirmCivitaiPublish(name);
+                confirmCivitaiPublish(name, btn);
             } else if (act === "delete") {
                 hideHoverBar();
                 deleteOutputWithUndo(name, date);
@@ -5620,6 +5649,18 @@
         wireEvents();
         loadSessions().then(restoreActiveSession);
         refreshOutputsData();
+        if (!window.__civitaiPublishedLoaded) {
+            apiJson("/api/civitai/published").then((r) => {
+                const pub = (r && r.published) || {};
+                window.__civitaiPublished = window.__civitaiPublished || new Map();
+                for (const [k, v] of Object.entries(pub)) window.__civitaiPublished.set(k, v);
+                window.__civitaiPublishedLoaded = true;
+                if (HV.card && HV.bar && HV.bar.classList.contains("on")) showHoverBar(HV.card);
+            }).catch(() => {});
+        }
+        window.addEventListener("civitai-published-changed", () => {
+            if (HV.card && HV.bar && HV.bar.classList.contains("on")) showHoverBar(HV.card);
+        });
         refreshParkedPods();
         ensureParkedSettings();
         const viewsEl = $("views");

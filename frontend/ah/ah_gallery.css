@@ -366,6 +366,16 @@ html.ah .ah-tile-media {
     pointer-events: none;
 }
 
+html.ah .ah-tile-vid-preview {
+    opacity: 0;
+    transition: opacity .18s var(--ease);
+    z-index: 1;
+}
+
+html.ah .ah-tile-vid-preview.ready {
+    opacity: 1;
+}
+
 html.ah.ah-hide-img .ah-tile-media {
     filter: blur(var(--blur, 24px)) saturate(.4) brightness(.8);
     transition: filter .3s var(--ease);
@@ -686,6 +696,11 @@ html.ah #ah-v-subpanel {
     color: var(--text);
     z-index: 25;
     animation: ahGPop .3s var(--ease) both;
+}
+
+html.ah #ah-v-subpanel.ah-v-subpanel-pub {
+    transform: none;
+    width: min(360px, calc(100vw - 32px));
 }
 
 html.ah .ah-v-sub-head {
@@ -1333,6 +1348,7 @@ html.ah #ah-viewer .ah-v-dock .ah-v-btn.on { color: var(--accent); background: v
 html.ah #ah-viewer .ah-v-dock .ah-v-btn.fav-on, html.ah #ah-viewer .ah-v-dock .ah-v-btn.fav-on svg { color: var(--accent); }
 html.ah #ah-viewer .ah-v-dock .ah-v-btn.fav-on svg { fill: var(--accent); }
 html.ah #ah-viewer .ah-v-dock .ah-v-btn.del { color: var(--danger); }
+html.ah #ah-viewer .ah-v-dock .ah-v-btn.published { color: #6ee7b7; background: rgba(110, 231, 183, .14); }
 html.ah #ah-viewer #ah-v-more-menu, html.ah #ah-viewer #ah-v-subpanel {
     pointer-events: auto; background: var(--glass2); color: var(--text); border: 1px solid rgba(var(--accent-rgb), .3);
     -webkit-backdrop-filter: blur(var(--blur, 24px)) saturate(1.4); backdrop-filter: blur(var(--blur, 24px)) saturate(1.4);

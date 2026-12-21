@@ -453,7 +453,7 @@ def cmd_download(name, mtype, url):
     header_str = " ".join(headers)
     cmd = (
         f"mkdir -p {shlex.quote(destdir)} && "
-        f"aria2c -x16 -s16 -k1M --file-allocation=none --summary-interval=2 {header_str} "
+        f"aria2c -x8 -s8 -k2M --lowest-speed-limit=1M --timeout=15 --connect-timeout=10 --max-tries=5 --retry-wait=2 --file-allocation=none --summary-interval=2 {header_str} "
         f"-d {shlex.quote(destdir)} -o {safe_name} {safe_url} > /tmp/dl_post.log 2>&1 & echo $!"
     )
     try:

@@ -243,7 +243,11 @@
     function setHide(on, by) {
         html.classList.toggle("ah-hide-img", !!on);
         const b = $("ah-btn-hide");
-        if (b) { b.classList.toggle("on", !!on); b.innerHTML = on ? ICON.eyeoff : ICON.eye; }
+        if (b) { b.classList.toggle("on", !!on); b.setAttribute("aria-pressed", on ? "true" : "false"); b.innerHTML = on ? ICON.eyeoff : ICON.eye; }
+        try { localStorage.setItem("ahHideImages", on ? "1" : "0"); } catch (e) { /* ignore */ }
+        try {
+            fetch("/api/appearance", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ hide_images: !!on }) }).catch(() => {});
+        } catch (e) { /* ignore */ }
         try { window.dispatchEvent(new CustomEvent("ah-hide-images", { detail: { on: !!on } })); } catch (e) { /* ignore */ }
         AH.log((on ? "Hide images ON (every picture is blurred, background switched to a drawn preset)" : "Hide images OFF") + (by ? ` via ${by}` : "") + ".");
     }
@@ -645,6 +649,9 @@
     // -------------------------------------------------------------------- init
     function init() {
         buildHeader();
+        const hidInit = html.classList.contains("ah-hide-img");
+        const hb = $("ah-btn-hide");
+        if (hb) { hb.classList.toggle("on", hidInit); hb.setAttribute("aria-pressed", hidInit ? "true" : "false"); hb.innerHTML = hidInit ? ICON.eyeoff : ICON.eye; }
         syncNav(); syncPod();
         const views = $("views");
         if (views) new MutationObserver(syncNav).observe(views, { subtree: true, attributes: true, attributeFilter: ["class"] });

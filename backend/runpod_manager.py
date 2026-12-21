@@ -1874,7 +1874,7 @@ class RunPodManager:
                 f'DL_LOG="/tmp/dl_${{DL_N}}.log"\n'
                 f'DL_DEST={shlex.quote(dest)}\n'
                 f'echo "[bootstrap] Downloading {filename} ({mtype})..."\n'
-                f"aria2c -c -x16 -s16 -k1M --file-allocation=none --summary-interval=2 {header_str} "
+                f"aria2c -c -x8 -s8 -k2M --lowest-speed-limit=1M --timeout=15 --connect-timeout=10 --max-tries=5 --retry-wait=2 --file-allocation=none --summary-interval=2 {header_str} "
                 f'-d "$(dirname {shlex.quote(dest)})" -o {shlex.quote(filename)} {shlex.quote(url)} > "$DL_LOG" 2>&1 &\n'
                 f'DL_PID=$!\n'
                 f'python3 /tmp/pod_status.py watch {shlex.quote(filename)} "$DL_LOG" $DL_PID {shlex.quote(dest)} {shlex.quote(url)} 2>/dev/null &\n'

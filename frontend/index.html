@@ -14,6 +14,7 @@
         try {
             var d = document.documentElement;
             if (localStorage.getItem("ahLook") !== "classic") d.classList.add("ah");
+            if (localStorage.getItem("ahHideImages") === "1") d.classList.add("ah-hide-img");
             var v = JSON.parse(localStorage.getItem("ahVars") || "null");
             if (v && v.vars) { for (var k in v.vars) d.style.setProperty(k, v.vars[k]); }
             if (v && v.day) d.classList.add("ah-day");

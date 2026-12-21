@@ -1954,6 +1954,8 @@ html.ah .ah-hv-btn svg { width: 15px; height: 15px; fill: none; stroke: currentC
 html.ah .ah-hv-btn:hover, html.ah .ah-hv-btn:focus-visible { background: var(--hover); color: var(--accent); border-color: rgba(var(--accent-rgb), .55); outline: 0; }
 html.ah .ah-hv-btn.on { color: var(--accent); }
 html.ah .ah-hv-btn.on svg { fill: var(--accent); }
+html.ah .ah-hv-btn.published { position: relative; color: #6ee7b7; border-color: rgba(110, 231, 183, .5); }
+html.ah .ah-hv-pub-chk { position: absolute; right: 2px; bottom: 1px; font-size: 9px; font-weight: 700; line-height: 1; color: #6ee7b7; pointer-events: none; }
 html.ah #ah-hover-more {
     position: fixed; z-index: 2200; min-width: 200px; padding: 6px; border-radius: 18px;
     background: var(--glass2);
@@ -2054,14 +2056,14 @@ html.ah #ah-ses-ctx[hidden] { display: none; }
     html.ah .ah-where #compute-provider-select { min-height: 40px; }
 }
 
-/* Civitai publish confirmation (plain translucent fill, no nested blur) */
-html.ah #ah-civitai-confirm { position: fixed; inset: 0; z-index: 2600; display: none; align-items: center; justify-content: center; background: rgba(0, 0, 0, .45); }
-html.ah #ah-civitai-confirm.on { display: flex; animation: ahCreateFade var(--dur, 240ms) var(--ease-out, cubic-bezier(0.25,1,0.5,1)) both; }
-html.ah .ah-cv-card { width: min(420px, 90vw); padding: 22px; border-radius: 22px; background: var(--glass2); border: 1px solid var(--line); color: var(--text); }
-html.ah .ah-cv-card h3 { margin: 0 0 8px; font-size: 22px; }
-html.ah .ah-cv-card p { margin: 6px 0; color: var(--dim); font-size: 13px; }
+/* Civitai publish confirmation (anchored card above the Publish button, no full-screen modal) */
+html.ah #ah-civitai-confirm { position: fixed; z-index: 2600; display: none; }
+html.ah #ah-civitai-confirm.on { display: block; animation: ahCreateFade var(--dur, 240ms) var(--ease-out, cubic-bezier(0.25,1,0.5,1)) both; }
+html.ah .ah-cv-card { width: min(320px, calc(100vw - 24px)); padding: 14px 16px; border-radius: 18px; background: var(--glass2); border: 1px solid var(--line); color: var(--text); box-shadow: 0 18px 48px rgba(0, 0, 0, .5); }
+html.ah .ah-cv-card h3 { margin: 0 0 6px; font-size: 18px; }
+html.ah .ah-cv-card p { margin: 4px 0; color: var(--dim); font-size: 12.5px; line-height: 1.4; }
 html.ah .ah-cv-card .ah-cv-name { color: var(--text); word-break: break-all; }
-html.ah .ah-cv-row { display: flex; gap: 10px; justify-content: flex-end; margin-top: 16px; }
+html.ah .ah-cv-row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
 
 /* ---- No repeated information (user request 2026-12-18) ---- */
 html.ah .ah-out-state:empty,

@@ -6826,6 +6826,50 @@ def _build_thumbnail(src: Path, size: int = THUMB_MAX_SIDE) -> Path:
     return out
 
 
+def _build_video_thumbnail(src: Path, size: int = THUMB_MAX_SIDE) -> Path:
+    """Extract and cache a JPEG still frame for a video file using ffmpeg."""
+    import shutil
+    import subprocess
+    out = _thumb_cache_path(src, size)
+    try:
+        if out.exists() and out.stat().st_mtime >= src.stat().st_mtime:
+            return out
+    except OSError:
+        pass
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        win_ffmpeg = Path(r"C:\ffmpeg\ffmpeg.exe")
+        if win_ffmpeg.is_file():
+            ffmpeg_bin = str(win_ffmpeg)
+    if not ffmpeg_bin:
+        raise FileNotFoundError("ffmpeg not found")
+    tmp = out.with_name(out.name + ".tmp.jpg")
+    vf = f"scale='min({size},iw)':'min({size},ih)':force_original_aspect_ratio=decrease"
+    cmd = [
+        ffmpeg_bin, "-y", "-i", str(src),
+        "-frames:v", "1", "-vf", vf, "-q:v", "4", str(tmp),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=20, check=False)
+    if proc.returncode != 0 or not tmp.is_file():
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+        raise RuntimeError(f"ffmpeg exited with code {proc.returncode}")
+    try:
+        tmp.replace(out)
+    except OSError:
+        if out.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        else:
+            raise
+    return out
+
+
 def _resolve_output_in(date: str, name: str) -> Path:
     """Resolve <OUTPUT_DIR>/<date>/<name> (path-safe: both parts are bare)."""
     for part in (date, name):
@@ -6839,31 +6883,37 @@ def _resolve_output_in(date: str, name: str) -> Path:
 
 @app.get("/api/outputs/thumb")
 async def outputs_thumb(request: Request, date: str, name: str, size: int = THUMB_MAX_SIDE) -> FileResponse:
-    """A small cached JPEG preview of one output (images only).
+    """A small cached JPEG preview of one output (images and video still frames).
 
     `size` picks the longest side: the tiles use the default 360, the viewer
     asks for a larger preview so its instant image is not visibly soft.
     """
     path = _resolve_output_in(date, name)
-    if path.suffix.lower() in (".mp4", ".webm"):
-        raise HTTPException(status_code=404, detail="No thumbnail for video outputs.")
+    is_vid = path.suffix.lower() in (".mp4", ".webm")
     try:
         wanted = max(64, min(int(size or THUMB_MAX_SIDE), VIEWER_MAX_SIDE))
     except (TypeError, ValueError):
         wanted = THUMB_MAX_SIDE
-    try:
-        # The resize is CPU heavy (~0.3 s for a 2 MP PNG) and MUST run off the
-        # event loop, or it freezes every other request while it runs (report
-        # "Image display issues pt 2").
-        import time as _time
-        _t0 = _time.perf_counter()
-        thumb = await asyncio.to_thread(_build_thumbnail, path, wanted)
-        _ms = int((_time.perf_counter() - _t0) * 1000)
-        if _ms > 200:
-            logger.info("[Server] Slow thumbnail: %s/%s at %d px took %d ms to prepare (over 200 ms).", date, name, wanted, _ms)
-    except Exception as exc:
-        logger.warning("[Server] Thumbnail build failed for %s/%s (%s) — serving the full image.", date, name, exc)
-        return FileResponse(path)
+    if is_vid:
+        try:
+            thumb = await asyncio.to_thread(_build_video_thumbnail, path, wanted)
+        except Exception as exc:
+            logger.debug("[Server] Video thumbnail unavailable for %s/%s (%s).", date, name, exc)
+            raise HTTPException(status_code=404, detail="No thumbnail for video output.")
+    else:
+        try:
+            # The resize is CPU heavy (~0.3 s for a 2 MP PNG) and MUST run off the
+            # event loop, or it freezes every other request while it runs (report
+            # "Image display issues pt 2").
+            import time as _time
+            _t0 = _time.perf_counter()
+            thumb = await asyncio.to_thread(_build_thumbnail, path, wanted)
+            _ms = int((_time.perf_counter() - _t0) * 1000)
+            if _ms > 200:
+                logger.info("[Server] Slow thumbnail: %s/%s at %d px took %d ms to prepare (over 200 ms).", date, name, wanted, _ms)
+        except Exception as exc:
+            logger.warning("[Server] Thumbnail build failed for %s/%s (%s) — serving the full image.", date, name, exc)
+            return FileResponse(path)
     # The viewer/gallery URLs carry ?v=<mtime>, so a cached copy is never stale.
     headers = {"Cache-Control": "public, max-age=31536000, immutable"} if request.query_params.get("v") not in (None, "", "0") else None
     return FileResponse(thumb, media_type="image/jpeg", headers=headers)
@@ -7033,6 +7083,9 @@ async def civitai_publish(req: CivitaiPublishRequest) -> dict[str, Any]:
         logger.error("[Server] Civitai publish hit an unexpected error for %s — %s", path.name, exc)
         raise HTTPException(status_code=502, detail=f"Civitai publishing hit an unexpected error: {exc}")
     post_url = str(facts.get("url") or "")
+    post_id = str(facts.get("id") or "")
+    from backend.civitai_published import mark_published
+    mark_published(path.name, post_url=post_url, post_id=post_id)
     logger.info(
         "[Server] Civitai post published for %s — link %s; %d image id(s) (%s), %d model resource(s) listed.",
         path.name, post_url or "(no link returned)", len(facts.get("imageIds") or []),
@@ -7049,6 +7102,13 @@ async def civitai_publish(req: CivitaiPublishRequest) -> dict[str, Any]:
         "processing_image_ids": facts.get("processingImageIds") or [],
         "message": facts.get("text") or "",
     }
+
+
+@app.get("/api/civitai/published")
+async def civitai_published_list() -> dict[str, Any]:
+    """Return all output filenames that have been published to Civitai."""
+    from backend.civitai_published import load_published
+    return {"published": load_published()}
 
 
 # ------------------------------------------------------------------ Model tracking (AI learning memory)

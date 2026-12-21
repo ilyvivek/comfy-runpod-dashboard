@@ -6124,7 +6124,16 @@ function renderGalleryList() {
             actions.appendChild(mkBtn("🗑", "Delete from local storage", () => deleteOutput(item.name)));
             if (!/\.(mp4|webm)$/i.test(item.name)) {
                 actions.appendChild(mkBtn("🎬", "Make a video from this image", () => animateImageToVideo(item.name)));
-                actions.appendChild(mkBtn("⬆", "Upload to Civitai (creates a public post)", () => publishToCivitai(item.name)));
+                const isPub = !!(window.__civitaiPublished && window.__civitaiPublished.has(item.name));
+                const pubBtn = mkBtn(
+                    isPub ? "⬆ ✓" : "⬆",
+                    isPub ? "Already published to Civitai — click to publish again" : "Upload to Civitai (creates a public post)",
+                    () => publishToCivitai(item.name)
+                );
+                pubBtn.classList.add("civitai-pub-btn");
+                pubBtn.dataset.pubName = item.name;
+                if (isPub) pubBtn.classList.add("published");
+                actions.appendChild(pubBtn);
             }
             wrap.appendChild(actions);
             gallery.appendChild(wrap);
@@ -6201,6 +6210,31 @@ async function attachOutputToChat(name) {
    (the app embeds it when it saves each image), so Civitai's own parser fills
    the post; the app only uploads and supplies the AI's title. */
 const civitaiPublishing = new Set();
+window.__civitaiPublished = window.__civitaiPublished || new Map();
+window.markCivitaiPublished = function (name, info) {
+    if (!name) return;
+    window.__civitaiPublished.set(name, info || { published_at: Date.now() / 1000 });
+    window.dispatchEvent(new CustomEvent("civitai-published-changed", { detail: { name, info } }));
+};
+(function loadCivitaiPublishedInit() {
+    if (window.__civitaiPublishedLoaded) return;
+    api("/api/civitai/published").then((r) => {
+        const pub = (r && r.published) || {};
+        for (const [k, v] of Object.entries(pub)) window.__civitaiPublished.set(k, v);
+        window.__civitaiPublishedLoaded = true;
+        window.dispatchEvent(new CustomEvent("civitai-published-changed", { detail: { loaded: true } }));
+    }).catch(() => {});
+})();
+window.addEventListener("civitai-published-changed", () => {
+    document.querySelectorAll(".civitai-pub-btn[data-pub-name]").forEach((btn) => {
+        const n = btn.dataset.pubName;
+        if (!n) return;
+        const isPub = window.__civitaiPublished.has(n);
+        btn.classList.toggle("published", isPub);
+        btn.textContent = isPub ? "⬆ ✓" : "⬆";
+        btn.title = isPub ? "Already published to Civitai — click to publish again" : "Upload to Civitai (creates a public post)";
+    });
+});
 async function publishToCivitai(name) {
     if (civitaiPublishing.has(name)) {
         log(`[Dashboard] ${name} is already being published to Civitai — waiting for that upload.`);
@@ -6215,6 +6249,7 @@ async function publishToCivitai(name) {
             body: JSON.stringify({ name }),
         });
         if (res && res.ok) {
+            window.markCivitaiPublished(name, { post_url: res.post_url || "", post_id: res.post_id || "" });
             toast(`Published on Civitai: ${res.post_url || "(no link returned)"}`);
             log(`[Dashboard] Civitai post for ${name} published: ${res.post_url || "(no link)"} — ${(res.resources || []).length} model resource(s) from the image metadata.`, "ok");
         } else {
@@ -10243,13 +10278,15 @@ function appendInlineImageCards(files, imageIds, postTitle) {
         // 2026-11-25): replaces the File Explorer button. Shown for images AND
         // videos; Civitai cannot publish videos yet, so a video click says so
         // plainly instead of firing a doomed upload.
+        const isPub = !isVideo && !!(window.__civitaiPublished && window.__civitaiPublished.has(name));
         const civitaiBtn = document.createElement("button");
         civitaiBtn.type = "button";
-        civitaiBtn.className = "msg-image-menu-btn";
-        civitaiBtn.textContent = "⬆";
+        civitaiBtn.className = "msg-image-menu-btn" + (isVideo ? "" : " civitai-pub-btn") + (isPub ? " published" : "");
+        if (!isVideo) civitaiBtn.dataset.pubName = name;
+        civitaiBtn.textContent = isPub ? "⬆ ✓" : "⬆";
         civitaiBtn.title = isVideo
             ? "Upload to Civitai (video posts are not supported yet)"
-            : "Upload to Civitai (creates a public post)";
+            : (isPub ? "Already published to Civitai — click to publish again" : "Upload to Civitai (creates a public post)");
         civitaiBtn.addEventListener("click", () => {
             if (isVideo) {
                 toast("Civitai does not support video posts yet — only still images can be published.");

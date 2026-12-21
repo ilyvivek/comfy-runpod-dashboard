@@ -821,17 +821,48 @@
                 const thumbUrl = it.thumb ? `${it.thumb}&v=${it.mtime || 0}` : bustUrl;
 
                 if (isVideo(it.name)) {
-                    const vid = document.createElement("video");
-                    vid.className = "ah-tile-media";
-                    vid.preload = "metadata";
-                    vid.muted = true;
-                    vid.playsInline = true;
-                    vid.loop = true;
-                    vid.src = bustUrl;
-                    tile.appendChild(vid);
-                    // Muted hover preview (2026-12-20): play while the pointer is over the tile, rewind on leave.
-                    tile.addEventListener("mouseenter", () => { const pr = vid.play(); if (pr && pr.catch) pr.catch(() => {}); });
-                    tile.addEventListener("mouseleave", () => { vid.pause(); try { vid.currentTime = 0; } catch (_) { /* not seekable yet */ } });
+                    const img = document.createElement("img");
+                    img.className = "ah-tile-media";
+                    img.loading = "lazy"; // MUST precede src per frontend.md
+                    img.alt = it.name;
+                    img.src = thumbUrl;
+                    img.addEventListener("error", () => {
+                        if (!img.isConnected) return;
+                        const fb = document.createElement("video");
+                        fb.className = "ah-tile-media";
+                        fb.preload = "metadata";
+                        fb.muted = true;
+                        fb.playsInline = true;
+                        fb.src = bustUrl;
+                        img.replaceWith(fb);
+                    }, { once: true });
+                    tile.appendChild(img);
+                    // Muted hover preview (2026-12-21): create <video> lazily on hover and destroy on leave
+                    // so zero hardware video overlays sit in the grid at rest.
+                    let previewVid = null;
+                    tile.addEventListener("mouseenter", () => {
+                        if (previewVid) return;
+                        const v = document.createElement("video");
+                        v.className = "ah-tile-media ah-tile-vid-preview";
+                        v.muted = true;
+                        v.playsInline = true;
+                        v.loop = true;
+                        const showReady = () => v.classList.add("ready");
+                        v.addEventListener("playing", showReady, { once: true });
+                        v.addEventListener("loadeddata", showReady, { once: true });
+                        v.src = bustUrl;
+                        tile.appendChild(v);
+                        previewVid = v;
+                        const pr = v.play();
+                        if (pr && pr.catch) pr.catch(() => {});
+                    });
+                    tile.addEventListener("mouseleave", () => {
+                        if (!previewVid) return;
+                        const v = previewVid;
+                        previewVid = null;
+                        try { v.pause(); v.removeAttribute("src"); v.load(); } catch (_) { /* ignore */ }
+                        v.remove();
+                    });
                 } else {
                     const img = document.createElement("img");
                     img.className = "ah-tile-media";
@@ -854,15 +885,6 @@
                     badge.className = "ah-tile-badge";
                     badge.textContent = isVideo(it.name) ? (rating > 0 ? `Video · ★ ${rating}` : "Video") : `★ ${rating}`;
                     tile.appendChild(badge);
-                    if (isVideo(it.name)) {
-                        const vEl = tile.querySelector("video.ah-tile-media");
-                        const base = badge.textContent;
-                        if (vEl) vEl.addEventListener("loadedmetadata", () => {
-                            if (!isFinite(vEl.duration)) return;
-                            const sec = Math.round(vEl.duration);
-                            badge.textContent = `${base} · ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
-                        }, { once: true });
-                    }
                 }
 
                 const chk = document.createElement("span");
@@ -2686,6 +2708,32 @@
         });
     }
 
+    function isCivitaiPublished(name) {
+        return !!(window.__civitaiPublished && window.__civitaiPublished.has(name));
+    }
+
+    function markCivitaiPublishedLocal(name, info) {
+        if (!name) return;
+        if (typeof window.markCivitaiPublished === "function") {
+            window.markCivitaiPublished(name, info);
+            return;
+        }
+        window.__civitaiPublished = window.__civitaiPublished || new Map();
+        window.__civitaiPublished.set(name, info || { published_at: Date.now() / 1000 });
+        window.dispatchEvent(new CustomEvent("civitai-published-changed", { detail: { name, info } }));
+    }
+
+    async function loadCivitaiPublished() {
+        if (window.__civitaiPublishedLoaded) return;
+        try {
+            const r = await apiJson("/api/civitai/published");
+            const pub = (r && r.published) || {};
+            window.__civitaiPublished = window.__civitaiPublished || new Map();
+            for (const [k, v] of Object.entries(pub)) window.__civitaiPublished.set(k, v);
+            window.__civitaiPublishedLoaded = true;
+        } catch (_) { /* ignore */ }
+    }
+
     function syncViewerChrome() {
         const it = currentViewerItem();
         if (!it) return;
@@ -2697,6 +2745,13 @@
         if (posEl) posEl.textContent = `${state.vIndex + 1} of ${state.vList.length}`;
         const favBtn = $("ah-v-fav");
         if (favBtn) favBtn.classList.toggle("fav-on", state.favorites.has(it.name));
+        const pubBtn = $("ah-v-pub");
+        if (pubBtn) {
+            const pub = !isVideo(it.name) && isCivitaiPublished(it.name);
+            pubBtn.classList.toggle("published", pub);
+            pubBtn.innerHTML = `${SVG.upload}${pub ? "Published ✓" : "Publish"}`;
+            pubBtn.setAttribute("data-tip", pub ? "Already published to Civitai — click or press P to publish again" : "Publish to Civitai · P");
+        }
         if (state.vDetailsOpen) renderViewerDetails();
         const r = getRating(it);
         const rc = $("ah-v-rate-chip");
@@ -2940,11 +2995,21 @@
         const it = currentViewerItem();
         if (!box || !it) return;
         if (state.vSubpanel === kind) {
+            const pubBtn = $("ah-v-pub");
+            if (kind === "publish" && !isVideo(it.name) && !(pubBtn && pubBtn.disabled)) {
+                const goBtn = $("ah-v-pub-go");
+                if (goBtn) { goBtn.click(); return; }
+            }
             closeSubpanel();
             return;
         }
         state.vSubpanel = kind;
         box.hidden = false;
+        if (kind !== "publish") {
+            box.classList.remove("ah-v-subpanel-pub");
+            box.style.left = "";
+            box.style.bottom = "";
+        }
 
         if (kind === "rate") {
             const curRating = getRating(it);
@@ -3006,37 +3071,49 @@
                 }
             });
         } else if (kind === "publish") {
+            box.classList.add("ah-v-subpanel-pub");
             if (isVideo(it.name)) {
                 box.innerHTML =
                     '<div class="ah-v-sub-head"><h3 class="ah-v-sub-title">Publish to Civitai</h3>' +
                     '<button type="button" class="ah-v-btn" id="ah-v-sub-x">Close</button></div>' +
                     '<p style="margin:0;opacity:.82;font-size:14px">Only still PNG images can be published to Civitai right now.</p>';
                 $("ah-v-sub-x").addEventListener("click", closeSubpanel);
-                return;
-            }
-            box.innerHTML =
-                '<div class="ah-v-sub-head"><h3 class="ah-v-sub-title">Publish to Civitai?</h3>' +
-                '<button type="button" class="ah-v-btn" id="ah-v-sub-x">Close</button></div>' +
-                `<p style="margin:0;opacity:.84;font-size:13.5px;line-height:1.5">This uploads <strong>${esc(it.name)}</strong> as a public Civitai post with its embedded models and settings.</p>` +
-                '<div class="ah-v-sub-actions">' +
-                '<button type="button" class="ah-gal-btn" id="ah-v-pub-cancel">Cancel</button>' +
-                '<button type="button" class="ah-gal-btn accent" id="ah-v-pub-go">Confirm &amp; publish</button>' +
-                "</div>";
-            $("ah-v-sub-x").addEventListener("click", closeSubpanel);
-            $("ah-v-pub-cancel").addEventListener("click", closeSubpanel);
-            $("ah-v-pub-go").addEventListener("click", async () => {
-                closeSubpanel();
-                if (typeof publishToCivitai === "function") await publishToCivitai(it.name);
-                else {
-                    gtoast(`Publishing ${it.name} to Civitai…`);
-                    try {
-                        const res = await apiJson("/api/civitai/publish", { method: "POST", body: JSON.stringify({ name: it.name }) });
-                        gtoast(res && res.ok ? `Published on Civitai: ${res.post_url || "done"}` : "Civitai upload failed", res && res.ok ? "success" : "error");
-                    } catch (err) {
-                        gtoast(`Civitai upload failed: ${err && err.message || err}`, "error");
+            } else {
+                box.innerHTML =
+                    '<div class="ah-v-sub-head"><h3 class="ah-v-sub-title">Publish to Civitai?</h3>' +
+                    '<button type="button" class="ah-v-btn" id="ah-v-sub-x">Close</button></div>' +
+                    `<p style="margin:0;opacity:.84;font-size:13.5px;line-height:1.5">Uploads <strong>${esc(it.name)}</strong> as a public Civitai post. Press <strong>P</strong> or click <strong>Publish</strong> again to confirm.</p>` +
+                    '<div class="ah-v-sub-actions">' +
+                    '<button type="button" class="ah-gal-btn" id="ah-v-pub-cancel">Cancel</button>' +
+                    '<button type="button" class="ah-gal-btn accent" id="ah-v-pub-go">Confirm &amp; publish</button>' +
+                    "</div>";
+                $("ah-v-sub-x").addEventListener("click", closeSubpanel);
+                $("ah-v-pub-cancel").addEventListener("click", closeSubpanel);
+                $("ah-v-pub-go").addEventListener("click", async () => {
+                    closeSubpanel();
+                    if (typeof publishToCivitai === "function") await publishToCivitai(it.name);
+                    else {
+                        gtoast(`Publishing ${it.name} to Civitai…`);
+                        try {
+                            const res = await apiJson("/api/civitai/publish", { method: "POST", body: JSON.stringify({ name: it.name }) });
+                            if (res && res.ok) markCivitaiPublishedLocal(it.name, { post_url: res.post_url || "", post_id: res.post_id || "" });
+                            gtoast(res && res.ok ? `Published on Civitai: ${res.post_url || "done"}` : "Civitai upload failed", res && res.ok ? "success" : "error");
+                        } catch (err) {
+                            gtoast(`Civitai upload failed: ${err && err.message || err}`, "error");
+                        }
                     }
-                }
-            });
+                });
+            }
+            const pubBtn = $("ah-v-pub");
+            if (pubBtn) {
+                const r = pubBtn.getBoundingClientRect();
+                const w = box.offsetWidth || 360;
+                const left = Math.max(16, Math.min(window.innerWidth - w - 16, r.left + r.width / 2 - w / 2));
+                const bottom = Math.max(82, Math.round(window.innerHeight - r.top + 12));
+                box.style.left = Math.round(left) + "px";
+                box.style.bottom = bottom + "px";
+            }
+            if (isVideo(it.name)) return;
         } else if (kind === "ask") {
             box.innerHTML =
                 '<div class="ah-v-sub-head"><h3 class="ah-v-sub-title">Ask about this image</h3>' +
@@ -3084,7 +3161,12 @@
     function closeSubpanel() {
         state.vSubpanel = "";
         const box = $("ah-v-subpanel");
-        if (box) box.hidden = true;
+        if (box) {
+            box.hidden = true;
+            box.classList.remove("ah-v-subpanel-pub");
+            box.style.left = "";
+            box.style.bottom = "";
+        }
     }
 
     // Same hand-over as the old viewer's "Save feedback": the episode goes to the AI as ONE message (the user's consent).
@@ -3737,6 +3819,8 @@
         };
         buildGalleryShell();
         hookExistingApp();
+        loadCivitaiPublished().then(() => { if (state.vOpen) syncViewerChrome(); });
+        window.addEventListener("civitai-published-changed", () => { if (state.vOpen) syncViewerChrome(); });
         window.addEventListener("keydown", onKeyDown, true);
         const gv = $("view-gallery");
         if (isAhOn() && gv && gv.classList.contains("active")) {

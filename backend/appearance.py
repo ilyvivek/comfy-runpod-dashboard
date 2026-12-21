@@ -50,6 +50,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "pane": _DEFAULT_PART,
     "sync": True,
     "app_icon": "silk",
+    "hide_images": False,
 }
 
 
@@ -167,6 +168,8 @@ async def save_appearance(request: Request) -> JSONResponse:
             patch["blur"] = max(0, min(60, int(round(float(patch["blur"])))))
         except (TypeError, ValueError):
             patch.pop("blur")
+    if "hide_images" in patch:
+        patch["hide_images"] = bool(patch["hide_images"])
     for part_key in ("app", "pane"):
         part_patch = patch.get(part_key)
         if isinstance(part_patch, dict) and "hide_preset" in part_patch:

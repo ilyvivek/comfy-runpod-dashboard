@@ -617,6 +617,7 @@
     // --------------------------------------------------------------------- init
     async function init() {
         try { const c = JSON.parse(localStorage.getItem("ahBg") || "null"); if (c) S.app.bg = Object.assign(S.app.bg, c); } catch (e) { /* ignore */ }
+        if (html.classList.contains("ah-hide-img")) { hidden = true; hidePreset = resolveHidePreset(); }
         ensureCard(); addViewerButton(); watchGeneration();
         applyBackground("start-up (cached choice)");
         try {
@@ -625,6 +626,12 @@
             const s = j.settings || {};
             BGS = j.backgrounds || [];
             S = { app: mergeDefaults(s.app), pane: mergeDefaults(s.pane), sync: s.sync !== false, app_icon: s.app_icon || "silk", blur: s.blur == null ? 24 : s.blur, tint_app_icon: s.tint_app_icon !== false };
+            let cachedHide = null;
+            try { cachedHide = localStorage.getItem("ahHideImages"); } catch (e) { /* ignore */ }
+            if (cachedHide === null && s.hide_images === true) {
+                if (typeof AH.setHide === "function") AH.setHide(true, "saved setting");
+                else { html.classList.add("ah-hide-img"); hidden = true; }
+            }
             if (hidden) hidePreset = resolveHidePreset();
             applyBlur(false);
             await loadAlbums();
