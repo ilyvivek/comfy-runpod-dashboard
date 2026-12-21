@@ -142,3 +142,12 @@ Next time: After any background build_exe.bat finishes, always verify with Get-P
 - What went well: Hydrogen log investigator pinpointed the exact overlapped-boot continue deadlock and live aria2c 339 MiB/s recovery; 6-line fix applied, verified, rebuilt (ALL MARKERS IN BUNDLE), app re-launched, and pushed cleanly.
 - Misses: Ran the 3rd exe rebuild from the main chat instead of delegating to the warm Hydrogen implementer; log investigator ran 29 mostly unbatched steps (3% batched).
 - Next time: Even for a 1-file fix that requires an exe rebuild, hand the rebuild to the warm Hydrogen implementer so main-chat builds stay at 0; remind investigators to batch parallel log reads.
+
+## 2026-12-21 — Antigravity — ETA-based aria2c throttle reset + Models downloaded fix
+
+- Tool: Antigravity (Gemini Neon main + reused Gemini Hydrogen implementer + Hydrogen log investigator)
+- Task: Fix Models downloaded stuck-wait check, add ETA-based aria2c throttle reset, relax speed floor to 256K
+- Numbers: 43 main steps / 96 helper steps cumulative (139 total, 37% batched); 95% cache hit; 4 builds total (1 per approved round; this round delegated to helper); 0 foreground waits >60s; 1h 17m total
+- What went well: Delegated both the log investigation (10 steps) and the full implementation + exe rebuild + app-running check (8 steps) to Hydrogen helpers; zero main-chat builds this round; clean diff review.
+- Misses: Earlier round's --lowest-speed-limit=1M was too strict for slow Community LoRA links (caused 17 aborts / 2 failed LoRAs before we relaxed it to 256K + ETA reset).
+- Next time: Test per-file download floors against slow Community multi-file bandwidth (~1-6 MiB/s per file) before shipping; keep delegating every build to the warm Hydrogen helper.
