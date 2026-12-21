@@ -74,8 +74,13 @@ async def check_wan22_dual_expert_graph(harness: dict) -> dict:
     if class_types.get("4") != "UNETLoader" or class_types.get("4b") != "UNETLoader":
         problems.append(f"expected dual UNETLoader 4 & 4b, got 4={class_types.get('4')}, 4b={class_types.get('4b')}")
     for sk in ("4s", "4bs"):
-        if class_types.get(sk) != "ModelSamplingSD3" or g.get(sk, {}).get("inputs", {}).get("shift") != 8.0:
-            problems.append(f"expected {sk} ModelSamplingSD3 shift=8.0, got {g.get(sk)}")
+        if class_types.get(sk) != "ModelSamplingSD3" or g.get(sk, {}).get("inputs", {}).get("shift") != 5.0:
+            problems.append(f"expected {sk} ModelSamplingSD3 shift=5.0, got {g.get(sk)}")
+        src_node = (g.get(sk, {}).get("inputs", {}).get("model") or [None])[0]
+        if class_types.get(src_node) != "LoraLoaderModelOnly":
+            problems.append(f"expected {sk} after LoraLoaderModelOnly, got model={g.get(sk, {}).get('inputs', {}).get('model')} ({class_types.get(src_node)})")
+    if g.get("3", {}).get("inputs", {}).get("model") != ["4s", 0] or g.get("3b", {}).get("inputs", {}).get("model") != ["4bs", 0]:
+        problems.append(f"expected KSamplerAdvanced 3/3b to read from 4s/4bs, got 3={g.get('3', {}).get('inputs', {}).get('model')}, 3b={g.get('3b', {}).get('inputs', {}).get('model')}")
 
     lora_nodes = {k: v for k, v in g.items() if v.get("class_type") == "LoraLoaderModelOnly"}
     lora_names = [v["inputs"].get("lora_name") for v in lora_nodes.values()]
@@ -158,12 +163,14 @@ async def check_wan22_dual_expert_graph(harness: dict) -> dict:
         return {"ok": False, "evidence": "; ".join(problems)}
     return {
         "ok": True,
-        "evidence": "A14B dual UNETLoader(4/4b)+ModelSamplingSD3(shift=8)+high/low/shared LoRAs+KSamplerAdvanced(3/3b)+WanImageToVideo+VAEDecode(['3b',0]); 5B=Wan22ImageToVideoLatent; Wan FLF=WanFirstLastFrameToVideo; H3 FLF=MiniMaxH3AddGuide(frame_idx=-1)",
+        "evidence": "A14B dual UNETLoader(4/4b)+high/low/shared LoRAs+ModelSamplingSD3(shift=5.0 after LoRA)+KSamplerAdvanced(3/3b)+WanImageToVideo+VAEDecode(['3b',0]); 5B=Wan22ImageToVideoLatent; Wan FLF=WanFirstLastFrameToVideo; H3 FLF=MiniMaxH3AddGuide(frame_idx=-1)",
     }
 
 
 async def check_video_stitch_and_grade(harness: dict) -> dict:
-    from backend.video_stitch import apply_color_grade, extract_video_frame
+    import re
+    import subprocess
+    from backend.video_stitch import apply_color_grade, extract_video_frame, ffmpeg_exe, stitch_scenes
 
     src_dir = ROOT / "dist" / "outputs" / "2026-12-20"
     mp4s = sorted(src_dir.glob("*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
@@ -180,9 +187,28 @@ async def check_video_stitch_and_grade(harness: dict) -> dict:
         png_bytes = extract_video_frame(tmp_mp4, 0.2)
         if not png_bytes or not png_bytes.startswith(b"\x89PNG") or len(png_bytes) < 500:
             return {"ok": False, "evidence": f"extract_video_frame failed or invalid PNG ({len(png_bytes or b'')} bytes)"}
+
+        # Probe duration and test end-of-video clamping (duration and duration + 5.0)
+        r = subprocess.run([ffmpeg_exe(), "-i", str(tmp_mp4)], capture_output=True, text=True, timeout=15)
+        m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", r.stderr or "")
+        dur = (int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))) if m else 3.0
+        for label_t, ts in [("end", dur), ("past_end", dur + 5.0)]:
+            eb = extract_video_frame(tmp_mp4, ts)
+            if not eb or not eb.startswith(b"\x89PNG") or len(eb) < 500:
+                return {"ok": False, "evidence": f"extract_video_frame({label_t}={ts:.2f}s) failed ({len(eb or b'')} B)"}
+
+        # Stitch two copies with crossfade
+        c1 = Path(td) / "scene_1.mp4"
+        c2 = Path(td) / "scene_2.mp4"
+        shutil.copy2(tmp_mp4, c1)
+        shutil.copy2(tmp_mp4, c2)
+        stitched = stitch_scenes([c1, c2], transition="crossfade")
+        if not stitched or not stitched.is_file() or stitched.stat().st_size < 1000:
+            return {"ok": False, "evidence": f"stitch_scenes(crossfade) failed: {stitched}"}
+
         return {
             "ok": True,
-            "evidence": f"src={src_mp4.name}; kodak2383={graded.name} ({graded.stat().st_size} B); frame@0.2s={len(png_bytes)} B (valid PNG)",
+            "evidence": f"src={src_mp4.name}; kodak2383={graded.name} ({graded.stat().st_size} B); frame@0.2s/end/past_end valid PNG; crossfade stitch={stitched.name} ({stitched.stat().st_size} B)",
         }
 
 

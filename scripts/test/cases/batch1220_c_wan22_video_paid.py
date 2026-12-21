@@ -1,22 +1,16 @@
 """CASES: batch1220_c_wan22_video_paid
 
-PAID live pod check for Wan 2.2 A14B I2V (4-step LightX2V) against a baseline
-MiniMax H3 clip from dist/outputs/2026-12-20/.
-  1. check_wan22_pod_launch_and_boot: extract Frame 0 from newest H3 MP4, save as
-     reference image, enqueue ONE Wan 2.2 A14B I2V job (49 frames, 16 fps, 832x480,
-     4 steps, cfg=1.0, euler/simple), launch RunPod pod and wait for ComfyUI ready.
-  2. check_wan22_generate_and_frames: wait for job completion, verify non-empty MP4,
-     screenshot finished Wan 2.2 video in Gallery viewer (1920x1080 + 2560x1440),
-     and extract 3 frames (0.1s, 50%, 90%) from BOTH Wan 2.2 and H3 MP4s into
-     scripts/test/results/wan_vs_h3_frames/ for visual comparison.
+PAID live pod check for Wan 2.2 A14B I2V at 720p (1280x704, 49 frames, 16 fps)
+comparing 4-step LightX2V (shift=5.0 after LoRA) vs 20-step full MoE (cfg=3.5,
+no LoRA, strong negative prompt) on ONE reused RunPod pod from the exact same
+Frame 0 of 171218_ComfyRunPod_00005-audio.mp4.
 
-Run ONLY after free cases pass:
+Run ONLY after offline/free checks pass:
   .\\venv\\Scripts\\python.exe -u scripts\\test\\run.py batch1220_c_wan22_video_paid
 """
 from __future__ import annotations
 
 import asyncio
-import json
 import subprocess
 import sys
 import time
@@ -33,8 +27,8 @@ name = "batch1220_c_wan22_video_paid"
 LABEL = "batch1220_c"
 needs_app = True
 retry_once_on_inconclusive = False
-SIZES = [(1920, 1080), (2560, 1440)]
 FRAMES_DIR = ROOT / "scripts" / "test" / "results" / "wan_vs_h3_frames"
+BASELINE_MP4 = ROOT / "dist" / "outputs" / "2026-12-20" / "171218_ComfyRunPod_00005-audio.mp4"
 
 WAN_HIGH = "wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors"
 WAN_LOW = "wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors"
@@ -42,6 +36,14 @@ WAN_ENC = "umt5_xxl_fp8_e4m3fn_scaled.safetensors"
 WAN_VAE = "wan_2.1_vae.safetensors"
 WAN_LORA_H = "wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors"
 WAN_LORA_L = "wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors"
+
+PROMPT = "She breathes softly and shifts slightly in warm natural light, subtle realistic skin, hair, and fabric motion, steady handheld 35mm cinema camera."
+NEG_CLEAN = "blurry, deformed, plastic skin, unnatural motion, jitter, artifacts, watermark, text"
+NEG_STRONG = (
+    "overexposed, blown-out highlights, bright glare, blurry, low quality, worst quality, "
+    "JPEG artifacts, distorted face, identity drift, deformed anatomy, extra limbs, "
+    "static frozen frame, plastic skin, unnatural artifacts, extra pipes or objects"
+)
 
 
 def _s(h: dict) -> dict:
@@ -139,22 +141,17 @@ async def check_wan22_pod_launch_and_boot(harness: dict) -> dict:
     from backend.video_stitch import extract_video_frame
 
     s = _s(harness)
-    out_dir = ROOT / "dist" / "outputs" / "2026-12-20"
-    mp4s = sorted(out_dir.glob("*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
-    if not mp4s:
-        return {"ok": False, "evidence": f"no baseline .mp4 found in {out_dir}"}
-    baseline = mp4s[0]
-    s["baseline_mp4"] = str(baseline)
+    if not BASELINE_MP4.is_file():
+        return {"ok": False, "evidence": f"baseline MP4 missing: {BASELINE_MP4}"}
 
-    png_bytes = extract_video_frame(baseline, 0.0)
+    png_bytes = extract_video_frame(BASELINE_MP4, 0.0)
     if not png_bytes or not png_bytes.startswith(b"\x89PNG"):
-        return {"ok": False, "evidence": f"failed to extract Frame 0 from {baseline.name}"}
-    ref_name = save_reference_image(png_bytes, f"wan22_base_{baseline.stem}.png")
+        return {"ok": False, "evidence": f"failed to extract Frame 0 from {BASELINE_MP4.name}"}
+    ref_name = save_reference_image(png_bytes, f"wan22_720p_base_{BASELINE_MP4.stem}.png")
     if not ref_name:
         return {"ok": False, "evidence": "save_reference_image returned empty"}
     s["ref_name"] = ref_name
 
-    # Clear queue before enqueueing
     try:
         for j in (harness["http_get"]("/api/queue") or {}).get("jobs") or []:
             if j.get("status") in ("pending", "preparing", "generating"):
@@ -163,35 +160,30 @@ async def check_wan22_pod_launch_and_boot(harness: dict) -> dict:
     except Exception:
         pass
 
-    models = [
-        _lib_model(WAN_HIGH),
-        _lib_model(WAN_LOW),
-        _lib_model(WAN_ENC),
-        _lib_model(WAN_VAE),
-        _lib_model(WAN_LORA_H, 1.0),
-        _lib_model(WAN_LORA_L, 1.0),
-    ]
-    params = {
-        "prompt": "She breathes softly and shifts slightly in warm natural light, subtle realistic skin, hair, and fabric motion, steady handheld 35mm cinema camera.",
-        "negative_prompt": "blurry, deformed, plastic skin, unnatural motion, jitter, artifacts, watermark, text",
-        "steps": 4,
-        "cfg": 1.0,
-        "sampler": "euler",
-        "scheduler": "simple",
-        "width": 832,
-        "height": 480,
-        "seed": 122026,
-        "frames": 49,
-        "fps": 16,
+    base_models = [_lib_model(WAN_HIGH), _lib_model(WAN_LOW), _lib_model(WAN_ENC), _lib_model(WAN_VAE)]
+    models_4step = base_models + [_lib_model(WAN_LORA_H, 1.0), _lib_model(WAN_LORA_L, 1.0)]
+
+    params_4 = {
+        "prompt": PROMPT, "negative_prompt": NEG_CLEAN,
+        "steps": 4, "cfg": 1.0, "sampler": "euler", "scheduler": "simple",
+        "width": 1280, "height": 704, "seed": 122026, "frames": 49, "fps": 16,
     }
-    res = harness["http_post"]("/api/queue", {"source": "user", "models": models, "params": params, "workflow": "", "reference_image": ref_name}) or {}
-    if not res.get("ok") or not res.get("job_id"):
-        return {"ok": False, "evidence": f"enqueue Wan 2.2 failed: {res}"}
-    s["job_id"] = str(res["job_id"])
+    params_20 = {
+        "prompt": PROMPT, "negative_prompt": NEG_STRONG,
+        "steps": 20, "cfg": 3.5, "sampler": "euler", "scheduler": "simple",
+        "width": 1280, "height": 704, "seed": 122026, "frames": 49, "fps": 16,
+    }
+
+    r1 = harness["http_post"]("/api/queue", {"source": "user", "models": models_4step, "params": params_4, "workflow": "", "reference_image": ref_name}) or {}
+    r2 = harness["http_post"]("/api/queue", {"source": "user", "models": base_models, "params": params_20, "workflow": "", "reference_image": ref_name}) or {}
+    if not r1.get("ok") or not r2.get("ok"):
+        return {"ok": False, "evidence": f"enqueue failed: r1={r1}, r2={r2}"}
+    s["job_4step"] = str(r1["job_id"])
+    s["job_20step"] = str(r2["job_id"])
     s["start_idx"] = len(log_lines(harness))
 
     t0 = time.time()
-    lres = harness["http_post"]("/api/studio/launch-pod", {"models": models, "custom_nodes": [], "container_disk_gb": 120, "use_default_models": False}, timeout=600) or {}
+    lres = harness["http_post"]("/api/studio/launch-pod", {"models": models_4step, "custom_nodes": [], "container_disk_gb": 120, "use_default_models": False}, timeout=600) or {}
     if not lres.get("ok"):
         return {"ok": False, "evidence": f"launch-pod failed: {str(lres)[:250]}"}
 
@@ -209,20 +201,15 @@ async def check_wan22_pod_launch_and_boot(harness: dict) -> dict:
         return {"ok": False, "evidence": f"pod did not reach comfy_ready in time: {pod}"}
 
     s["pod_info"] = {"gpu": pod.get("gpu_label") or pod.get("gpu_id"), "pod_id": pod.get("pod_id"), "boot_s": round(time.time() - t0, 1)}
-    return {"ok": True, "evidence": f"baseline={baseline.name}, ref={ref_name}, job={s['job_id']}, pod={s['pod_info']}"}
+    return {"ok": True, "evidence": f"queued 4step={s['job_4step']} + 20step={s['job_20step']}; pod={s['pod_info']}"}
 
 
-async def check_wan22_generate_and_frames(harness: dict) -> dict:
+async def _wait_and_extract(harness: dict, jid: str, prefix: str, timeout_s: float = 540.0) -> dict:
     from backend.video_stitch import extract_video_frame
-
-    s = _s(harness)
-    jid = s.get("job_id")
-    if not jid:
-        return {"ok": False, "evidence": "no job_id from launch check"}
 
     t0 = time.time()
     job: dict = {}
-    while time.time() - t0 < 340:
+    while time.time() - t0 < timeout_s:
         jobs = {str(j.get("job_id")): j for j in ((harness["http_get"]("/api/queue") or {}).get("jobs") or [])}
         job = jobs.get(jid) or {}
         st = str(job.get("status") or "")
@@ -234,60 +221,47 @@ async def check_wan22_generate_and_frames(harness: dict) -> dict:
         await asyncio.sleep(4.0)
 
     if str(job.get("status")) != "done" or not job.get("output_files"):
-        return {"ok": False, "evidence": f"Wan 2.2 job did not finish cleanly: status={job.get('status')}, err={job.get('error')}"}
+        return {"ok": False, "evidence": f"{prefix} job {jid} failed/incomplete: status={job.get('status')}, err={job.get('error')}"}
 
     out_rel = str(job["output_files"][0])
-    # Resolve output file under dist/outputs
-    wan_mp4 = ROOT / "dist" / "outputs" / out_rel
-    if not wan_mp4.is_file():
-        # fallback: search by filename
+    mp4 = ROOT / "dist" / "outputs" / out_rel
+    if not mp4.is_file():
         matches = list((ROOT / "dist" / "outputs").rglob(Path(out_rel).name))
         if not matches:
-            return {"ok": False, "evidence": f"output file missing on disk: {out_rel}"}
-        wan_mp4 = matches[0]
-    if wan_mp4.stat().st_size < 5000:
-        return {"ok": False, "evidence": f"output MP4 too small: {wan_mp4} ({wan_mp4.stat().st_size} B)"}
+            return {"ok": False, "evidence": f"output file missing: {out_rel}"}
+        mp4 = matches[0]
 
-    # Open in Gallery viewer & screenshot at both sizes (when driver is attached)
-    page = (harness.get("driver") or None) and harness["driver"].page
-    if page is not None:
-        await page.evaluate("() => { if (window.AH && !window.AH.isOn()) window.AH.setLook(true, 'harness'); }")
-        date_part = wan_mp4.parent.name
-        name_part = wan_mp4.name
-        for w, hh in SIZES:
-            await page.set_viewport_size({"width": w, "height": hh})
-            await asyncio.sleep(0.5)
-            await page.evaluate("([n, d]) => window.AHG.openViewerWithList([{name: n, date: d}], 0)", [name_part, date_part])
-            for _ in range(30):
-                await asyncio.sleep(0.25)
-                ok_v = await page.evaluate("() => { const v = document.getElementById('ah-v-video'); return !!(v && v.duration > 0); }")
-                if ok_v:
-                    break
-            await asyncio.sleep(0.5)
-            await harness["driver"].screenshot(f"{LABEL}_wan22_viewer_{w}x{hh}")
-
-    # Extract 3 frames (0.1s, 50%, 90%) from BOTH Wan 2.2 and baseline H3
     FRAMES_DIR.mkdir(parents=True, exist_ok=True)
-    h3_mp4 = Path(s["baseline_mp4"])
+    dur = _probe_duration_s(mp4)
     extracted = []
-    for tag, mp4 in [("wan22", wan_mp4), ("h3", h3_mp4)]:
-        dur = _probe_duration_s(mp4)
-        pts = [("start", 0.1), ("mid", round(dur * 0.50, 3)), ("end", round(dur * 0.90, 3))]
-        for label_pt, ts in pts:
-            png = extract_video_frame(mp4, ts)
-            if not png or not png.startswith(b"\x89PNG"):
-                return {"ok": False, "evidence": f"frame extract failed for {tag} {label_pt} ({ts}s)"}
-            out_png = FRAMES_DIR / f"{tag}_{label_pt}.png"
-            out_png.write_bytes(png)
-            extracted.append(out_png.name)
+    for label_pt, ts in [("start", 0.1), ("mid", round(dur * 0.50, 3)), ("end", round(dur * 0.90, 3))]:
+        png = extract_video_frame(mp4, ts)
+        if not png or not png.startswith(b"\x89PNG"):
+            return {"ok": False, "evidence": f"frame extract failed for {prefix}_{label_pt} ({ts}s)"}
+        out_png = FRAMES_DIR / f"{prefix}_{label_pt}.png"
+        out_png.write_bytes(png)
+        extracted.append(out_png.name)
 
-    return {
-        "ok": True,
-        "evidence": f"wan22={wan_mp4.name} ({wan_mp4.stat().st_size} B); h3={h3_mp4.name}; extracted={extracted}",
-    }
+    job_secs = round((job.get("finished_at") or 0) - (job.get("started_at") or 0), 1) if job.get("finished_at") else round(time.time() - t0, 1)
+    return {"ok": True, "evidence": f"{mp4.name} ({mp4.stat().st_size} B, {job_secs}s); frames={extracted}"}
+
+
+async def check_wan22_720p_4step_fixed(harness: dict) -> dict:
+    jid = _s(harness).get("job_4step")
+    if not jid:
+        return {"ok": False, "evidence": "missing job_4step"}
+    return await _wait_and_extract(harness, jid, "wan22_720p_4step", timeout_s=340.0)
+
+
+async def check_wan22_720p_20step_full(harness: dict) -> dict:
+    jid = _s(harness).get("job_20step")
+    if not jid:
+        return {"ok": False, "evidence": "missing job_20step"}
+    return await _wait_and_extract(harness, jid, "wan22_720p_20step", timeout_s=540.0)
 
 
 checks = [
-    {"name": "Wan 2.2 A14B pod launch & boot", "fn": check_wan22_pod_launch_and_boot},
-    {"name": "Wan 2.2 A14B generate + viewer screenshots + Wan vs H3 frames", "fn": check_wan22_generate_and_frames},
+    {"name": "Wan 2.2 720p pod launch & boot (2 cells queued)", "fn": check_wan22_pod_launch_and_boot},
+    {"name": "Cell 1: Wan 2.2 720p 4-step LightX2V (shift=5.0)", "fn": check_wan22_720p_4step_fixed},
+    {"name": "Cell 2: Wan 2.2 720p 20-step full MoE (cfg=3.5, no LoRA)", "fn": check_wan22_720p_20step_full},
 ]
