@@ -175,3 +175,13 @@ Next time: After any background build_exe.bat finishes, always verify with Get-P
 - **What went well:** Measured actual 36h transcript data before recommending fixes (caught that 73% of spend was helpers, 88M tokens from 76 `schedule` timer-polling loops, and 200k+ helper bloat); delegated script upgrades to a `Gemini Hydrogen (Low)` helper in parallel while the main model edited the policy/skill docs; diff review immediately caught two subtle bugs in `record.js` (repeat-miss regex scanning "What went well" lines and missing Claude `subagents/` transcripts) before committing.
 - **Real misses:** Briefly mis-stated Gemini Carbon as lighter than Neon before checking the live docs (user caught it; verified immediately with `search_web`).
 - **Strategy for next time:** Always verify Antigravity model hierarchy against live docs before naming tiers; keep delegating code/script tasks to `Gemini Hydrogen (Low)` helpers in parallel with main-model policy edits.
+
+## 2026-12-21 — Claude Code — Claude usage-limit fixes: scorecard thresholds, window rollup, size hook
+
+- Tool: Claude Code (Opus main + 1 Sonnet implementer)
+- Task: Diagnose early weekly-limit burn; scorecard 50/40-step + 100k thresholds and --window rollup; chat-size warning hook; helper SIZE LIMIT hand-off
+- Numbers: main ~20 AI turns at ~74k avg; helper 6 turns at 62k avg; 0 builds, 0 foreground waits, 1 commit (8bd9290)
+- Findings: last 7 days Opus 2,212 turns / 459M context; 4 marathon chats (670/502/351/338 turns, ~220k avg, 2-8 compactions) were ~90% of Opus usage; helpers of 100-240 turns at ~200k. Output tokens are tiny vs context (1.7M vs 459M).
+- Went well: measured before proposing; rule wording by main in parallel with helper on code; diff review only.
+- Misses: low batching % (sequential lookups in investigation phase could have been one step).
+- Next time: rely on the chat-size hook; start fresh chats at the warning; fresh helpers past ~35 steps.
