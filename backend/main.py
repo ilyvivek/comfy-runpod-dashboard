@@ -2596,6 +2596,19 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             # graph. The control LoRA + node packs must be on the pod (the queue
             # path adds them to the job's model set; the launch path adds them
             # to the bootstrap — see backend/control_net.py).
+            last_frame_pod_name = ""
+            _last_frame_name = str(_p.get("last_frame_image") or "").strip()
+            if _last_frame_name and bool(_p.get("frames")):
+                from backend.reference_images import resolve_reference_path as _lfip
+                _lf_local = _lfip(_last_frame_name)
+                if not _lf_local:
+                    raise HTTPException(status_code=400, detail=f"Last-frame reference image '{_last_frame_name}' was not found in the local store.")
+                _lf_client = ComfyClient(runpod_manager.state.proxy_base_url)
+                try:
+                    last_frame_pod_name = await _lf_client.upload_image(_lf_local)
+                finally:
+                    await _lf_client.close()
+                logger.info("[Server] Last-frame reference '%s' uploaded to the pod as '%s'.", _last_frame_name, last_frame_pod_name)
             control_pod_name = ""
             if req.control_reference:
                 from backend.reference_images import resolve_reference_path as _cip
@@ -2656,6 +2669,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 seed=int(_p.get("seed") or 0),
                 denoise=float(_p.get("denoise") or 1.0),
                 reference_image=ref_pod_name,
+                last_frame_image=last_frame_pod_name,
                 face_swap_reference=face_pod_name,
                 control_reference=control_pod_name,
                 face_identities=identity_pod_names,
@@ -3525,6 +3539,70 @@ async def still_approve(req: StillApproveRequest) -> dict[str, Any]:
     """Approve a scene group's stills so its video render proceeds immediately."""
     from backend.generation_queue import generation_queue
     return await generation_queue.approve_still_group(req.group)
+
+
+def _resolve_output_rel_path(rel_path: str) -> Path:
+    """Resolve a relative path safely inside OUTPUT_DIR (rejects traversal)."""
+    raw = str(rel_path or "").strip().lstrip("/\\")
+    if not raw or ".." in Path(raw).parts:
+        raise HTTPException(status_code=400, detail="Invalid output path.")
+    base = OUTPUT_DIR.resolve()
+    candidate = (base / raw).resolve()
+    if not candidate.is_relative_to(base) or not candidate.is_file():
+        raise HTTPException(status_code=404, detail=f"Output file '{raw}' not found.")
+    return candidate
+
+
+class VideoGradeRequest(BaseModel):
+    path: str
+    preset: str
+
+
+class VideoExtendFrameRequest(BaseModel):
+    path: str
+    time_s: float = 0.0
+
+
+@app.get("/api/video/grade-presets")
+async def video_grade_presets() -> dict[str, Any]:
+    """Return available film color grade presets."""
+    from backend.video_stitch import FILM_GRADE_PRESETS
+    return {
+        "presets": [
+            {"id": k, "label": v["label"], "description": v["description"]}
+            for k, v in FILM_GRADE_PRESETS.items()
+        ]
+    }
+
+
+@app.post("/api/video/grade")
+async def video_grade(req: VideoGradeRequest) -> dict[str, Any]:
+    """Apply a film color grade preset to a generated video in OUTPUT_DIR."""
+    from backend.video_stitch import FILM_GRADE_PRESETS, apply_color_grade
+    preset = str(req.preset or "").strip().lower()
+    if preset not in FILM_GRADE_PRESETS:
+        raise HTTPException(status_code=400, detail=f"Unknown color grade preset '{req.preset}'.")
+    src = _resolve_output_rel_path(req.path)
+    dest = await asyncio.to_thread(apply_color_grade, src, preset)
+    if not dest:
+        raise HTTPException(status_code=500, detail="Color grading failed (check ffmpeg).")
+    rel_path = dest.resolve().relative_to(OUTPUT_DIR.resolve()).as_posix()
+    return {"ok": True, "path": rel_path, "filename": dest.name, "preset": preset}
+
+
+@app.post("/api/video/extend-frame")
+async def video_extend_frame(req: VideoExtendFrameRequest) -> dict[str, Any]:
+    """Extract a frame from a generated video and store it as a reference image."""
+    from backend.video_stitch import extract_video_frame
+    from backend.reference_images import save_reference_image
+    src = _resolve_output_rel_path(req.path)
+    png_bytes = await asyncio.to_thread(extract_video_frame, src, float(req.time_s or 0.0))
+    if not png_bytes:
+        raise HTTPException(status_code=500, detail="Could not extract frame from video (check ffmpeg).")
+    stored_name = save_reference_image(png_bytes, f"{src.stem}_frame.png")
+    if not stored_name:
+        raise HTTPException(status_code=500, detail="Could not save extracted frame.")
+    return {"ok": True, "reference_image": stored_name}
 
 
 @app.post("/api/queue")

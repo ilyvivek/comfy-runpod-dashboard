@@ -306,13 +306,14 @@ def stitch_segments(paths: list[Path]) -> Path | None:
     return dest
 
 
-def stitch_scenes(paths: list[Path]) -> Path | None:
-    """Join finished SCENE videos into ONE film with hard cuts (stream copy).
+def stitch_scenes(paths: list[Path | str], transition: str = "cut") -> Path | None:
+    """Join finished SCENE videos into ONE film.
 
-    A scene boundary is a real cut, so the audio is NOT faded there — the picture
-    and sound are simply copied back to back. After a successful join the
-    individual scene files are REMOVED (user mandate 2026-11-28): they are parts
-    of the film, so only the film should remain. Any other output is untouched.
+    transition="cut" (default): hard cuts via stream copy (re-encodes only on
+    refusal). transition="crossfade": 0.35s video xfade + audio acrossfade.
+    transition="jcut": 0.4s audio overlap across hard video cuts when audio exists.
+    After a successful join the individual scene files are REMOVED (user mandate
+    2026-11-28): they are parts of the film, so only the film should remain.
     Returns the combined film.
     """
     scenes = [Path(p) for p in paths]
@@ -327,37 +328,42 @@ def stitch_scenes(paths: list[Path]) -> Path | None:
     dest = day_dir / f"{stamp}_ComfyRunPod_scenes.mp4"
     while dest.exists():
         dest = dest.with_name(f"{dest.stem}_x{dest.suffix}")
-    list_file = day_dir / f"_scenes_{stamp}_{len(scenes)}.txt"
-    try:
-        list_file.write_text(
-            "".join("file '%s'\n" % str(p).replace("\\", "/") for p in scenes),
-            encoding="utf-8",
-        )
-    except OSError as exc:
-        logger.error("[VideoStitch] Could not write the scene file list (%s) — the scenes are kept as they are.", exc)
-        return None
-    logger.info("[VideoStitch] Joining %d finished scene(s) into ONE film with hard cuts: %s", len(scenes), dest.name)
-    ok, detail = _run_ffmpeg([
-        exe, "-y", "-hide_banner", "-loglevel", "error",
-        "-f", "concat", "-safe", "0", "-i", str(list_file),
-        "-c", "copy", "-movflags", "+faststart", str(dest),
-    ])
-    try:
-        list_file.unlink(missing_ok=True)
-    except OSError:
-        pass
-    if not ok:
-        logger.warning("[VideoStitch] Scene join (stream copy) refused (%s) — re-encoding the %d scene(s).", detail, len(scenes))
-        ok, detail = _run_ffmpeg([
-            exe, "-y", "-hide_banner", "-loglevel", "error",
-            "-f", "concat", "-safe", "0", "-i", str(list_file),
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
-            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(dest),
-        ])
+    trans = (transition or "cut").strip().lower()
+    if trans in ("crossfade", "jcut"):
+        ok, detail = _stitch_with_transition(exe, scenes, dest, trans)
+        if not ok:
+            logger.warning("[VideoStitch] Scene %s join failed (%s) — falling back to hard cuts.", trans, detail)
+            trans = "cut"
+    if trans == "cut":
+        list_file = day_dir / f"_scenes_{stamp}_{len(scenes)}.txt"
         try:
-            list_file.unlink(missing_ok=True)
-        except OSError:
-            pass
+            list_file.write_text(
+                "".join("file '%s'\n" % str(p).replace("\\", "/") for p in scenes),
+                encoding="utf-8",
+            )
+        except OSError as exc:
+            logger.error("[VideoStitch] Could not write the scene file list (%s) — the scenes are kept as they are.", exc)
+            return None
+        logger.info("[VideoStitch] Joining %d finished scene(s) into ONE film with hard cuts: %s", len(scenes), dest.name)
+        try:
+            ok, detail = _run_ffmpeg([
+                exe, "-y", "-hide_banner", "-loglevel", "error",
+                "-f", "concat", "-safe", "0", "-i", str(list_file),
+                "-c", "copy", "-movflags", "+faststart", str(dest),
+            ])
+            if not ok:
+                logger.warning("[VideoStitch] Scene join (stream copy) refused (%s) — re-encoding the %d scene(s).", detail, len(scenes))
+                ok, detail = _run_ffmpeg([
+                    exe, "-y", "-hide_banner", "-loglevel", "error",
+                    "-f", "concat", "-safe", "0", "-i", str(list_file),
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+                    "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(dest),
+                ])
+        finally:
+            try:
+                list_file.unlink(missing_ok=True)
+            except OSError:
+                pass
     if not ok:
         logger.error("[VideoStitch] Scene join FAILED (%s) — the %d scene file(s) are kept.", detail, len(scenes))
         try:
@@ -379,3 +385,160 @@ def stitch_scenes(paths: list[Path]) -> Path | None:
                 path.name, exc,
             )
     return dest
+
+
+def _has_audio(ffmpeg: str, path: Path) -> bool:
+    """Return True if ffmpeg reports an audio stream in path."""
+    try:
+        proc = subprocess.run(
+            [ffmpeg, "-hide_banner", "-i", str(path)],
+            capture_output=True, timeout=15, creationflags=_NO_WINDOW,
+        )
+        text = (proc.stderr or b"").decode("utf-8", "replace")
+        return "Audio:" in text
+    except Exception:
+        return False
+
+
+def _stitch_with_transition(exe: str, scenes: list[Path], dest: Path, mode: str) -> tuple[bool, str]:
+    """Join scenes using crossfade (0.35s) or jcut (0.4s audio overlap)."""
+    durs = [_duration_s(exe, p) for p in scenes]
+    if any(d <= 0.6 for d in durs):
+        return False, "a scene is too short for transition"
+    all_audio = all(_has_audio(exe, p) for p in scenes)
+    inputs: list[str] = []
+    for p in scenes:
+        inputs.extend(["-i", str(p)])
+    filters: list[str] = []
+    if mode == "crossfade":
+        fade_d = 0.35
+        offset = durs[0] - fade_d
+        v_prev = "[0:v]"
+        a_prev = "[0:a]"
+        for i in range(1, len(scenes)):
+            v_out = f"[v{i}]" if i < len(scenes) - 1 else "[vout]"
+            filters.append(f"{v_prev}[{i}:v]xfade=transition=fade:duration={fade_d:.3f}:offset={max(0.0, offset):.3f}{v_out}")
+            v_prev = v_out
+            if all_audio:
+                a_out = f"[a{i}]" if i < len(scenes) - 1 else "[aout]"
+                filters.append(f"{a_prev}[{i}:a]acrossfade=d={fade_d:.3f}{a_out}")
+                a_prev = a_out
+            offset += durs[i] - fade_d
+    else:  # jcut: hard video cut, next scene audio starts 0.4s early
+        if not all_audio:
+            return False, "jcut requires audio on all scenes"
+        v_inputs = "".join(f"[{i}:v]" for i in range(len(scenes)))
+        filters.append(f"{v_inputs}concat=n={len(scenes)}:v=1:a=0[vout]")
+        overlap = 0.4
+        a_prev = "[0:a]"
+        for i in range(1, len(scenes)):
+            a_out = f"[a{i}]" if i < len(scenes) - 1 else "[aout]"
+            filters.append(f"{a_prev}[{i}:a]acrossfade=d={overlap:.3f}:c1=tri:c2=tri{a_out}")
+            a_prev = a_out
+    cmd = [exe, "-y", "-hide_banner", "-loglevel", "error", *inputs, "-filter_complex", ";".join(filters), "-map", "[vout]"]
+    if all_audio:
+        cmd.extend(["-map", "[aout]", "-c:a", "aac", "-b:a", "192k"])
+    else:
+        cmd.append("-an")
+    cmd.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(dest)])
+    return _run_ffmpeg(cmd)
+
+
+FILM_GRADE_PRESETS: dict[str, dict[str, str]] = {
+    "kodak2383": {
+        "label": "Kodak 2383",
+        "description": "Rich cinema print contrast with warm highlights and deep blacks.",
+        "vf": "eq=contrast=1.08:saturation=1.12,curves=r='0/0 0.5/0.52 1/0.98':g='0/0 0.5/0.50 1/0.97':b='0/0.02 0.5/0.47 1/0.93'",
+    },
+    "noir": {
+        "label": "Moody Noir",
+        "description": "High-contrast monochrome with deep shadows and crisp highlights.",
+        "vf": "hue=s=0,eq=contrast=1.22:brightness=-0.04,curves=all='0/0 0.25/0.18 0.75/0.82 1/1'",
+    },
+    "golden_hour": {
+        "label": "Golden Hour",
+        "description": "Warm amber sunlight glow with soft lifted shadows.",
+        "vf": "eq=saturation=1.15:gamma=1.03,colorbalance=rs=0.08:gs=0.03:bs=-0.08:rh=0.10:gh=0.04:bh=-0.06",
+    },
+    "teal_amber": {
+        "label": "Teal & Amber",
+        "description": "Modern blockbuster split-tone with cool teal shadows and warm skin.",
+        "vf": "eq=contrast=1.06:saturation=1.10,colorbalance=rs=-0.07:gs=0.02:bs=0.09:rh=0.09:gh=0.03:bh=-0.07",
+    },
+    "bleach_bypass": {
+        "label": "Bleach Bypass",
+        "description": "Gritty silver-retention look with desaturated color and hard contrast.",
+        "vf": "eq=contrast=1.20:saturation=0.58:brightness=-0.02",
+    },
+    "35mm_grain": {
+        "label": "35mm Grain",
+        "description": "Organic 35mm film grain with subtle cinema curve.",
+        "vf": "eq=contrast=1.04:saturation=1.04,noise=alls=10:allf=t+u",
+    },
+}
+
+
+def apply_color_grade(video_path: Path, preset: str) -> Path | None:
+    """Apply a film color grade preset to video_path, writing <stem>_grade_<preset>.mp4 beside it."""
+    key = (preset or "").strip().lower()
+    spec = FILM_GRADE_PRESETS.get(key)
+    if not spec:
+        logger.warning("[VideoStitch] Unknown color grade preset '%s'.", preset)
+        return None
+    src = Path(video_path)
+    if not src.is_file():
+        logger.warning("[VideoStitch] Color grade source missing: %s", src)
+        return None
+    exe = ffmpeg_exe()
+    if not exe:
+        logger.warning("[VideoStitch] ffmpeg was not found; cannot apply color grade.")
+        return None
+    dest = src.with_name(f"{src.stem}_grade_{key}.mp4")
+    idx = 2
+    while dest.exists():
+        dest = src.with_name(f"{src.stem}_grade_{key}_{idx}.mp4")
+        idx += 1
+    cmd = [
+        exe, "-y", "-hide_banner", "-loglevel", "error",
+        "-i", str(src),
+        "-vf", spec["vf"],
+        "-c:v", "libx264", "-preset", "fast", "-crf", "17",
+        "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart",
+        str(dest),
+    ]
+    logger.info("[VideoStitch] Applying film grade '%s' to %s -> %s", key, src.name, dest.name)
+    ok, detail = _run_ffmpeg(cmd)
+    if not ok:
+        logger.error("[VideoStitch] Color grade '%s' failed (%s).", key, detail)
+        try:
+            dest.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return None
+    return dest
+
+
+def extract_video_frame(video_path: Path, time_s: float) -> bytes | None:
+    """Extract a single PNG frame at time_s seconds from video_path using ffmpeg."""
+    src = Path(video_path)
+    if not src.is_file():
+        return None
+    exe = ffmpeg_exe()
+    if not exe:
+        logger.warning("[VideoStitch] ffmpeg was not found; cannot extract frame.")
+        return None
+    t = max(0.0, float(time_s or 0.0))
+    cmd = [
+        exe, "-y", "-hide_banner", "-loglevel", "error",
+        "-ss", f"{t:.3f}", "-i", str(src),
+        "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-",
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, timeout=30, creationflags=_NO_WINDOW)
+        if proc.returncode != 0 or not proc.stdout:
+            logger.warning("[VideoStitch] Frame extraction failed (%s).", _ffmpeg_tail(proc.stderr))
+            return None
+        return proc.stdout
+    except Exception as exc:
+        logger.warning("[VideoStitch] Frame extraction error: %s", exc)
+        return None

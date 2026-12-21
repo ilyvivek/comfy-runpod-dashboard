@@ -3080,9 +3080,20 @@ enqueue_generation) with THREE differences:
    - Wan 2.1 (filenames containing "wan" without "2.2") — an attached picture
      becomes the clip's start image. Canvas 832x480 at 16 fps; frame count
      snaps to the 4k+1 grid.
-   - Wan 2.2 (filenames containing "wan" and "2.2") — an attached picture
-     becomes the clip's start image. Canvas 1280x704 at 16 fps; frame count
-     snaps to the 4k+1 grid.
+   - Wan 2.2 A14B (filenames containing "wan" and "2.2", such as I2V-A14B or
+     T2V-A14B) — dual-expert High-Noise + Low-Noise model requiring
+     wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors +
+     wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors +
+     umt5_xxl_fp8_e4m3fn_scaled.safetensors + wan_2.1_vae.safetensors (16-channel
+     VAE; only TI2V-5B uses wan2.2_vae.safetensors). Use optional LightX2V
+     4-step High+Low LoRAs at 4 steps CFG 1.0, or 20 steps CFG 3.5 without
+     LightX2V. Canvas 1280x704 at 16 fps; frame count snaps to the 4k+1 grid.
+     Wan uses plain natural-language cinematic prose plus a negative prompt
+     (NOT MiniMax H3's six-section markup).
+   - First-to-last frame bridge shots: set optional `last_frame_image` in the
+     video job's params alongside the attached/opening `reference_image` to
+     bridge cleanly between a start frame and an end frame on both MiniMax H3
+     and Wan 2.2.
    - Wan VACE (filenames containing "vace") — an attached picture is the
      identity reference the clip follows; same umt5 encoder, Wan VAE and
      4k+1 frame grid as Wan 2.1.
@@ -3256,6 +3267,11 @@ this:
   still IS the scene's opening frame: frame it exactly as the scene should begin.
 - The scene's motion prompt describes ONLY that scene's action, camera and the
   two people, never the other scenes.
+
+**DIRECTOR'S BIBLE FOR MULTI-SCENE FILMS:** before enqueuing a multi-scene
+film, lock the three-act story arc (opening hook, rising turn, payoff), the
+exact color grade and film stock, the lighting continuity, and a varied shot
+list across all scenes so every cut belongs to one cohesive movie.
 
 **VIDEO PARAMETER RULE (HARD RULE, user mandate 2026-11-24):** a video
 request follows the same never-ask path as an image. Decide what the video

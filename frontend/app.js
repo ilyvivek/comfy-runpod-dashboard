@@ -3771,20 +3771,58 @@ function handleProgressEvent(event) {
     } else if (type === "still_gate") {
         // SCENE STILL GATE (user decision 2026-11-24): after a multi-scene
         // film's stills render, the app pauses up to 30 s for approval before
-        // the first scene's video spend. Ask the user to approve; approving
-        // early starts the video now, otherwise the 30 s auto-approve fires.
+        // the first scene's video spend. Non-blocking glassmorphic banner.
         const _sgroup = (data && data.group) || "";
-        if (_sgroup && data.state === "waiting") {
-            const _autoIn = (data && data.auto_in_s) || 30;
-            log(`Scene stills ready (group '${_sgroup}') - approving automatically in ${_autoIn} s. Approve now to start the video immediately.`);
-            if (window.confirm(`The scene stills are ready. Approve them now to start the scene video render immediately? (It will auto-approve in ${_autoIn} s if you ignore this.)`)) {
-                fetch("/api/video/still-approve", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ group: _sgroup }),
-                }).catch((err) => log(`Could not approve the scene stills: ${err && err.message ? err.message : err}`, "err"));
+        const _ensureStillBanner = () => {
+            let b = $("still-gate-banner");
+            if (!b) {
+                b = document.createElement("div");
+                b.id = "still-gate-banner";
+                b.className = "still-gate-banner";
+                b.hidden = true;
+                b.style.display = "none";
+                b.innerHTML =
+                    '<span class="still-gate-text">Scene stills ready</span>' +
+                    '<button type="button" class="still-gate-approve">Approve &amp; Render Video</button>' +
+                    '<button type="button" class="still-gate-dismiss">Dismiss</button>';
+                document.body.appendChild(b);
             }
+            return b;
+        };
+        const _hideStillBanner = () => {
+            if (window._stillGateTimer) { clearInterval(window._stillGateTimer); window._stillGateTimer = null; }
+            const b = $("still-gate-banner");
+            if (b) { b.hidden = true; b.style.display = "none"; }
+        };
+        if (_sgroup && data.state === "waiting") {
+            let _rem = Math.max(1, Number((data && data.auto_in_s) || 30));
+            log(`Scene stills ready (group '${_sgroup}') - approving automatically in ${_rem} s. Approve now to start the video immediately.`);
+            const b = _ensureStillBanner();
+            const txt = b.querySelector(".still-gate-text");
+            const appBtn = b.querySelector(".still-gate-approve");
+            const disBtn = b.querySelector(".still-gate-dismiss");
+            if (txt) txt.textContent = `Scene stills ready — auto-approving in ${_rem}s`;
+            if (window._stillGateTimer) clearInterval(window._stillGateTimer);
+            window._stillGateTimer = setInterval(() => {
+                _rem -= 1;
+                if (_rem <= 0) { _hideStillBanner(); return; }
+                if (txt) txt.textContent = `Scene stills ready — auto-approving in ${_rem}s`;
+            }, 1000);
+            if (appBtn) {
+                appBtn.onclick = () => {
+                    _hideStillBanner();
+                    fetch("/api/video/still-approve", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ group: _sgroup }),
+                    }).catch((err) => log(`Could not approve the scene stills: ${err?.message || String(err)}`, "err"));
+                };
+            }
+            if (disBtn) disBtn.onclick = _hideStillBanner;
+            b.hidden = false;
+            b.style.display = "flex";
         } else if (_sgroup && data.state === "approved") {
+            _hideStillBanner();
             log(`Scene stills ${data.reason === "user" ? "approved" : "auto-approved"} (group '${_sgroup}') - rendering the scene video(s) now.`, "ok");
         }
     } else if (type === "scene_film") {

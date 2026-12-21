@@ -1530,6 +1530,7 @@ def build_workflow_from_models(
     seed: int = 0,
     denoise: float = 1.0,
     reference_image: str = "",
+    last_frame_image: str = "",
     face_swap_reference: str = "",
     control_reference: str = "",
     face_identities: list[str] | None = None,
@@ -1631,7 +1632,7 @@ def build_workflow_from_models(
         # (WanVaceToVideo.reference_image) and Wan Animate
         # (WanAnimateToVideo.reference_image). LTX-Video stays text-to-video:
         # its node has no image input.
-        if reference_image and _video_family == "ltx":
+        if (reference_image or last_frame_image) and _video_family == "ltx":
             raise ValueError(
                 "LTX-Video takes no picture - it is text-to-video only. Remove the reference "
                 "picture, or queue a MiniMax H3, Wan 2.1/2.2, Wan VACE or Wan Animate video model."
@@ -1681,19 +1682,66 @@ def build_workflow_from_models(
         height = _mh
 
     model_ref: list[Any] | None = None
+    high_ref: list[Any] | None = None
+    low_ref: list[Any] | None = None
     clip_ref: list[Any] | None = None
     vae_ref: list[Any] | None = None
 
+    _base_list = diffusion if diffusion else checkpoints
+    _high_model = next((m for m in _base_list if "high" in str(m.get("filename") or "").lower()), None)
+    _low_model = next((m for m in _base_list if "low" in str(m.get("filename") or "").lower()), None)
+    _is_wan22_dual = (
+        _video_family == "wan22"
+        and len(_base_list) >= 2
+        and _high_model is not None
+        and _low_model is not None
+        and _high_model is not _low_model
+    )
+    _wan22_is_5b = _video_family == "wan22" and any(
+        ("5b" in str(m.get("filename") or "").lower() or "ti2v" in str(m.get("filename") or "").lower())
+        for m in _base_list
+    )
+    _has_lightning = any(
+        ("lightx2v" in str(m.get("filename") or "").lower() or "lightning" in str(m.get("filename") or "").lower())
+        for m in (diffusion + checkpoints + loras)
+    )
+    _wan22_shift = 8.0 if _has_lightning else 5.0
+
     # Model loader: prefer a diffusion model (UNETLoader) when present, else a
     # checkpoint (CheckpointLoaderSimple supplies model+clip+vae).
-    if diffusion:
+    # Wan 2.2 A14B dual-expert MoE loads BOTH high-noise and low-noise models.
+    if _is_wan22_dual:
+        if diffusion:
+            graph["4"] = {"class_type": "UNETLoader", "inputs": {"unet_name": _high_model["filename"], "weight_dtype": "default"}}
+            graph["4b"] = {"class_type": "UNETLoader", "inputs": {"unet_name": _low_model["filename"], "weight_dtype": "default"}}
+        else:
+            graph["4"] = {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": _high_model["filename"]}}
+            graph["4b"] = {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": _low_model["filename"]}}
+            clip_ref = ["4", 1]
+            vae_ref = ["4", 2]
+        graph["4s"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": ["4", 0], "shift": _wan22_shift}}
+        graph["4bs"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": ["4b", 0], "shift": _wan22_shift}}
+        high_ref = ["4s", 0]
+        low_ref = ["4bs", 0]
+        model_ref = low_ref
+        logger.info(
+            "[RecipeLib] Wan 2.2 A14B dual-expert MoE: high=%s, low=%s (ModelSamplingSD3 shift=%.1f).",
+            _high_model["filename"], _low_model["filename"], _wan22_shift,
+        )
+    elif diffusion:
         graph["4"] = {"class_type": "UNETLoader", "inputs": {"unet_name": diffusion[0]["filename"], "weight_dtype": "default"}}
         model_ref = ["4", 0]
+        if _video_family == "wan22":
+            graph["4s"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": model_ref, "shift": _wan22_shift}}
+            model_ref = ["4s", 0]
     elif checkpoints:
         graph["4"] = {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": checkpoints[0]["filename"]}}
         model_ref = ["4", 0]
         clip_ref = ["4", 1]
         vae_ref = ["4", 2]
+        if _video_family == "wan22":
+            graph["4s"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": model_ref, "shift": _wan22_shift}}
+            model_ref = ["4s", 0]
 
     # Text encoder: a separate CLIPLoader when a text_encoder file is queued
     # (Krea-2 style). A checkpoint loader already supplies clip. The `type`
@@ -1821,16 +1869,34 @@ def build_workflow_from_models(
             )
         nid = str(next_id)
         next_id += 1
-        if _video_family == "minimax":
-            # MiniMax H3 LoRAs (turbo + motion LoRAs) are MODEL-only — the
-            # official template applies them with LoraLoaderModelOnly. Applying
-            # one to the text encoder (the image-path LoraLoader) corrupts the
-            # prompt conditioning and degrades the video (fix 2026-11-24).
-            graph[nid] = {
-                "class_type": "LoraLoaderModelOnly",
-                "inputs": {"lora_name": filename, "strength_model": strength, "model": model_ref},
-            }
-            model_ref = [nid, 0]
+        if _video_family in ("minimax", "wan22"):
+            # MiniMax H3 and Wan 2.2 LoRAs are MODEL-only (LoraLoaderModelOnly).
+            if _is_wan22_dual and high_ref is not None and low_ref is not None:
+                _fn_low = filename.lower()
+                _to_high = ("high" in _fn_low) or ("low" not in _fn_low)
+                _to_low = ("low" in _fn_low) or ("high" not in _fn_low)
+                if _to_high:
+                    graph[nid] = {
+                        "class_type": "LoraLoaderModelOnly",
+                        "inputs": {"lora_name": filename, "strength_model": strength, "model": high_ref},
+                    }
+                    high_ref = [nid, 0]
+                    if _to_low:
+                        nid = str(next_id)
+                        next_id += 1
+                if _to_low:
+                    graph[nid] = {
+                        "class_type": "LoraLoaderModelOnly",
+                        "inputs": {"lora_name": filename, "strength_model": strength, "model": low_ref},
+                    }
+                    low_ref = [nid, 0]
+                model_ref = low_ref
+            else:
+                graph[nid] = {
+                    "class_type": "LoraLoaderModelOnly",
+                    "inputs": {"lora_name": filename, "strength_model": strength, "model": model_ref},
+                }
+                model_ref = [nid, 0]
         else:
             graph[nid] = {
                 "class_type": "LoraLoader",
@@ -1998,6 +2064,17 @@ def build_workflow_from_models(
                     graph["20"] = {"class_type": "LoadImage", "inputs": {"image": reference_image}}
                     graph["25"]["inputs"]["first_frame"] = ["20", 0]
                 _pos, _latent = ["25", 0], ["25", 1]
+            if last_frame_image:
+                graph["20b"] = {"class_type": "LoadImage", "inputs": {"image": last_frame_image}}
+                graph["22b"] = {
+                    "class_type": "MiniMaxH3AddGuide",
+                    "inputs": {
+                        "positive": _pos, "vae": vae_ref, "latent": _latent,
+                        "image": ["20b", 0], "frame_idx": -1,
+                    },
+                }
+                _pos = ["22b", 0]
+                logger.info("[RecipeLib] MiniMax H3 last-frame guide wired (frame_idx=-1): %s.", last_frame_image)
             graph["26"] = {
                 "class_type": "MiniMaxH3SigmaShift",
                 "inputs": {"model": model_ref, "shift_video": 12.0, "shift_audio": 3.0},
@@ -2137,10 +2214,8 @@ def build_workflow_from_models(
                     "inputs": {"width": width, "height": height, "length": _frames, "batch_size": 1},
                 }
                 _pos, _neg, _latent = ["24", 0], ["24", 1], ["25", 0]
-            elif _video_family == "wan22":
-                # Wan 2.2: the node builds ONLY the (48-channel) latent;
-                # conditioning comes from the standard CLIPTextEncode. An
-                # attached picture becomes the clip's start image (I2V).
+            elif _video_family == "wan22" and _wan22_is_5b:
+                # Wan 2.2 TI2V-5B: uses the 48-channel Wan 2.2 VAE latent node.
                 graph["25"] = {
                     "class_type": "Wan22ImageToVideoLatent",
                     "inputs": {"vae": vae_ref, "width": width, "height": height, "length": _frames, "batch_size": 1},
@@ -2196,31 +2271,69 @@ def build_workflow_from_models(
                     graph["25"]["inputs"]["reference_image"] = ["20", 0]
                 graph["26"] = {"class_type": "TrimVideoLatent", "inputs": {"samples": ["25", 2], "trim_amount": ["25", 3]}}
                 _pos, _neg, _latent = ["25", 0], ["25", 1], ["26", 0]
-            else:  # wan (2.1)
-                graph["25"] = {
-                    "class_type": "WanImageToVideo",
-                    "inputs": {
-                        "positive": ["6", 0], "negative": ["7", 0], "vae": vae_ref,
-                        "width": width, "height": height, "length": _frames, "batch_size": 1,
-                    },
-                }
-                if reference_image:
+            else:  # wan (2.1) or wan22 A14B (16-ch Wan 2.1 VAE)
+                if reference_image and last_frame_image:
                     graph["20"] = {"class_type": "LoadImage", "inputs": {"image": reference_image}}
-                    graph["25"]["inputs"]["start_image"] = ["20", 0]
-                    if hold_identity:
-                        # SVI-style anti-drift padding: fills the padding frames
-                        # with the reference so identity holds without pinning.
-                        graph["25"]["inputs"]["ref_pad_image"] = ["20", 0]
-                _pos, _neg, _latent = ["25", 0], ["25", 1], ["25", 2]
-        graph["3"] = {
-            "class_type": "KSampler",
-            "inputs": {
-                "seed": seed, "steps": _steps, "cfg": _cfg,
-                "sampler_name": sampler, "scheduler": scheduler, "denoise": 1.0,
-                "model": model_ref, "positive": _pos, "negative": _neg, "latent_image": _latent,
-            },
-        }
-        graph["8"] = {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": vae_ref}}
+                    graph["20b"] = {"class_type": "LoadImage", "inputs": {"image": last_frame_image}}
+                    graph["25"] = {
+                        "class_type": "WanFirstLastFrameToVideo",
+                        "inputs": {
+                            "positive": ["6", 0], "negative": ["7", 0], "vae": vae_ref,
+                            "width": width, "height": height, "length": _frames,
+                            "batch_size": 1, "start_image": ["20", 0], "end_image": ["20b", 0],
+                        },
+                    }
+                    _pos, _neg, _latent = ["25", 0], ["25", 1], ["25", 2]
+                    logger.info("[RecipeLib] WanFirstLastFrameToVideo wired: start=%s, end=%s.", reference_image, last_frame_image)
+                else:
+                    graph["25"] = {
+                        "class_type": "WanImageToVideo",
+                        "inputs": {
+                            "positive": ["6", 0], "negative": ["7", 0], "vae": vae_ref,
+                            "width": width, "height": height, "length": _frames, "batch_size": 1,
+                        },
+                    }
+                    if reference_image:
+                        graph["20"] = {"class_type": "LoadImage", "inputs": {"image": reference_image}}
+                        graph["25"]["inputs"]["start_image"] = ["20", 0]
+                        if hold_identity:
+                            # SVI-style anti-drift padding: fills the padding frames
+                            # with the reference so identity holds without pinning.
+                            graph["25"]["inputs"]["ref_pad_image"] = ["20", 0]
+                    _pos, _neg, _latent = ["25", 0], ["25", 1], ["25", 2]
+        if _is_wan22_dual and high_ref is not None and low_ref is not None:
+            _split = max(1, int(_steps) // 2)
+            graph["3"] = {
+                "class_type": "KSamplerAdvanced",
+                "inputs": {
+                    "add_noise": "enable", "noise_seed": seed, "steps": _steps, "cfg": _cfg,
+                    "sampler_name": sampler, "scheduler": scheduler,
+                    "start_at_step": 0, "end_at_step": _split,
+                    "return_with_leftover_noise": "enable",
+                    "model": high_ref, "positive": _pos, "negative": _neg, "latent_image": _latent,
+                },
+            }
+            graph["3b"] = {
+                "class_type": "KSamplerAdvanced",
+                "inputs": {
+                    "add_noise": "disable", "noise_seed": seed, "steps": _steps, "cfg": _cfg,
+                    "sampler_name": sampler, "scheduler": scheduler,
+                    "start_at_step": _split, "end_at_step": 10000,
+                    "return_with_leftover_noise": "disable",
+                    "model": low_ref, "positive": _pos, "negative": _neg, "latent_image": ["3", 0],
+                },
+            }
+            graph["8"] = {"class_type": "VAEDecode", "inputs": {"samples": ["3b", 0], "vae": vae_ref}}
+        else:
+            graph["3"] = {
+                "class_type": "KSampler",
+                "inputs": {
+                    "seed": seed, "steps": _steps, "cfg": _cfg,
+                    "sampler_name": sampler, "scheduler": scheduler, "denoise": 1.0,
+                    "model": model_ref, "positive": _pos, "negative": _neg, "latent_image": _latent,
+                },
+            }
+            graph["8"] = {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": vae_ref}}
         _frames_out = ["8", 0]
         _out_fps = _fps
         # DETAIL PASS (opt-in, 2026-11-27): re-encode the decoded frames and run

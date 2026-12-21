@@ -377,7 +377,7 @@ also queues its text encoder, its video VAE and its audio VAE. The app snaps the
 frame count to the model's 17-frame grid and uses the 2048x1152 (2K) canvas at 8 steps with no turbo LoRA unless the user asked for another
 size (1344x768 8-step when they ask for cheaper or faster; 1344x768 with the 4-step turbo LoRA as a DRAFT/framing check only, which you must say is a draft and re-render at the default).
 
-THE PROMPT IS SIX SECTIONS (HARD RULE): set_prompt carries the six labeled
+THE PROMPT IS SIX SECTIONS (HARD RULE, MiniMax H3): for MiniMax H3, set_prompt carries the six labeled
 sections named in the VIDEO PROMPT STRUCTURE rule — subject_definitions, summary,
 retention_analysis, detailed_description (shot by shot, with time codes and the
 locks restated in every shot), overall_soundscape, non_diegetic_music.
@@ -385,7 +385,8 @@ Write 350-500 words of continuous prose, never tags. The two sound sections are
 real content: write the room tone, each audible event tied to its shot, and the
 music (or "No non-diegetic music."). On-screen speech needs an (Sx) speaker id
 and a <d>[Language] line</d> dialogue tag. The app muxes the model's generated
-audio into the clip.
+audio into the clip. Wan uses plain cinematic prose and a negative prompt instead.
+For multi-scene films, lock the color grade, lighting continuity, and three-act story arc across every scene before enqueuing.
 
 NO PICTURE? CREATE THE OPENING IMAGE FIRST (HARD RULE, user mandate 2026-11-24):
 when the user asks for a MiniMax H3 video and NO picture is attached and no

@@ -39,10 +39,21 @@
         mute: '<svg viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6l-5 4z"/><path d="M16.5 9.5l5 5M21.5 9.5l-5 5"/></svg>',
         loop: '<svg viewBox="0 0 24 24"><path d="M17 3l3 3-3 3"/><path d="M4 11V9a3 3 0 013-3h13"/><path d="M7 21l-3-3 3-3"/><path d="M20 13v2a3 3 0 01-3 3H4"/></svg>',
         snap: '<svg viewBox="0 0 24 24"><path d="M4 8h3l1.5-2h7L17 8h3v11H4z"/><circle cx="12" cy="13.5" r="3.2"/></svg>',
+        extend: '<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
+        grade: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 010 16z" class="ahp-fill"/></svg>',
         info: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8v.01"/></svg>',
         full: '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
         fullExit: '<svg viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>',
     };
+
+    const GRADE_PRESETS = [
+        { id: "kodak2383", label: "Kodak 2383" },
+        { id: "noir", label: "Moody Noir" },
+        { id: "golden_hour", label: "Golden Hour" },
+        { id: "teal_amber", label: "Teal & Amber" },
+        { id: "bleach_bypass", label: "Bleach Bypass" },
+        { id: "35mm_grain", label: "35mm Grain" },
+    ];
 
     const SHEET = [
         ["Space / K", "Play or pause"],
@@ -87,6 +98,7 @@
             '<button type="button" class="ahp-sound" hidden>' + I.vol + '<span>Tap for sound</span></button>' +
             '<div class="ahp-pop ahp-info" hidden></div>' +
             '<div class="ahp-pop ahp-speedmenu" role="menu" aria-label="Playback speed" hidden></div>' +
+            '<div class="ahp-pop ahp-grademenu" role="menu" aria-label="Film color grade" hidden></div>' +
             '<div class="ahp-pop ahp-sheet" role="dialog" aria-label="Video shortcuts" hidden></div>' +
             '<div class="ahp-bar">' +
             '<div class="ahp-row">' +
@@ -108,6 +120,8 @@
             '<button type="button" class="ahp-b ahp-loop" aria-pressed="true" data-tip="Loop the clip">' + I.loop + '</button>' +
             '<button type="button" class="ahp-b ahp-abbtn" data-tip="Loop a section · Shift+[ and Shift+]"><span>A–B</span></button>' +
             '<button type="button" class="ahp-b ahp-snap" data-tip="Save this frame as a picture">' + I.snap + '</button>' +
+            '<button type="button" class="ahp-b ahp-extend" data-tip="Extend video from this frame">' + I.extend + '</button>' +
+            '<button type="button" class="ahp-b ahp-grade" aria-haspopup="menu" aria-expanded="false" data-tip="Film color grade">' + I.grade + '</button>' +
             '<button type="button" class="ahp-b ahp-infobtn" aria-expanded="false" data-tip="Video info">' + I.info + '</button>' +
             '<button type="button" class="ahp-b ahp-help" aria-expanded="false" data-tip="Shortcuts · ?"><span>?</span></button>' +
             '<button type="button" class="ahp-b ahp-fs" data-tip="Full screen · F11">' + I.full + '</button>' +
@@ -116,11 +130,11 @@
         const q = (s) => root.querySelector(s);
         const el = {
             pulse: q(".ahp-pulse"), msg: q(".ahp-msg"), sound: q(".ahp-sound"), info: q(".ahp-info"), speedMenu: q(".ahp-speedmenu"),
-            sheet: q(".ahp-sheet"), bar: q(".ahp-bar"), tl: q(".ahp-tl"), track: q(".ahp-track"), buf: q(".ahp-buf"), prog: q(".ahp-prog"),
+            gradeMenu: q(".ahp-grademenu"), sheet: q(".ahp-sheet"), bar: q(".ahp-bar"), tl: q(".ahp-tl"), track: q(".ahp-track"), buf: q(".ahp-buf"), prog: q(".ahp-prog"),
             abFill: q(".ahp-ab"), mkA: q(".ahp-mk.a"), mkB: q(".ahp-mk.b"), knob: q(".ahp-knob"), bubble: q(".ahp-bubble"),
             play: q(".ahp-play"), fb: q(".ahp-fb"), ff: q(".ahp-ff"), time: q(".ahp-time"), tCur: q(".ahp-t-cur"), tDur: q(".ahp-t-dur"),
             mute: q(".ahp-mute"), vol: q(".ahp-vol"), speed: q(".ahp-speed"), loop: q(".ahp-loop"), ab: q(".ahp-abbtn"),
-            snap: q(".ahp-snap"), infoBtn: q(".ahp-infobtn"), help: q(".ahp-help"), fs: q(".ahp-fs"),
+            snap: q(".ahp-snap"), extend: q(".ahp-extend"), grade: q(".ahp-grade"), infoBtn: q(".ahp-infobtn"), help: q(".ahp-help"), fs: q(".ahp-fs"),
         };
         pvCanvas = el.bubble.querySelector("canvas");
         const bubbleTxt = el.bubble.querySelector("span");
@@ -159,11 +173,12 @@
             root.style.setProperty("--ahp-bottom", `${Math.max(6, rr.bottom - bottom + inset)}px`);
             el.bar.style.maxWidth = `${Math.max(240, w - inset * 2)}px`;
         }
-        function allPopsClosed() { return el.info.hidden && el.speedMenu.hidden && el.sheet.hidden; }
+        function allPopsClosed() { return el.info.hidden && el.speedMenu.hidden && el.gradeMenu.hidden && el.sheet.hidden; }
         function closePops(except) {
-            [el.info, el.speedMenu, el.sheet].forEach((p) => { if (p !== except) setHidden(p, true); });
+            [el.info, el.speedMenu, el.gradeMenu, el.sheet].forEach((p) => { if (p !== except) setHidden(p, true); });
             el.infoBtn.setAttribute("aria-expanded", String(except === el.info));
             el.speed.setAttribute("aria-expanded", String(except === el.speedMenu));
+            el.grade.setAttribute("aria-expanded", String(except === el.gradeMenu));
             el.help.setAttribute("aria-expanded", String(except === el.sheet));
         }
         function showMsg(text) {
@@ -476,6 +491,46 @@
         on(el.loop, "click", () => { video.loop = !video.loop; lsSet(LS.loop, video.loop ? "1" : "0"); syncLoop(); });
         on(el.ab, "click", abClick);
         on(el.snap, "click", saveFrame);
+        on(el.extend, "click", () => {
+            video.pause();
+            if (typeof opts.onExtendFrame === "function") {
+                opts.onExtendFrame(video.currentTime || 0, showMsg);
+            } else {
+                showMsg("Extend frame unavailable");
+                clearTimeout(self._msgT); self._msgT = setTimeout(() => showMsg(""), 1400);
+            }
+        });
+        function renderGradeMenu() {
+            if (el.gradeMenu.childElementCount) return;
+            el.gradeMenu.innerHTML = GRADE_PRESETS.map((g) =>
+                `<button type="button" role="menuitem" class="ahp-gd" data-g="${g.id}">${g.label}</button>`
+            ).join("");
+        }
+        on(el.grade, "click", () => {
+            const open = el.gradeMenu.hidden;
+            closePops(open ? el.gradeMenu : null);
+            if (open) {
+                renderGradeMenu();
+                setHidden(el.gradeMenu, false);
+                placePop(el.gradeMenu, el.grade);
+            }
+            el.grade.setAttribute("aria-expanded", String(open));
+            wake();
+        });
+        on(el.gradeMenu, "click", (e) => {
+            const b = e.target.closest(".ahp-gd");
+            if (!b) return;
+            const presetId = b.dataset.g || "";
+            const label = b.textContent || presetId;
+            closePops(null);
+            wake();
+            if (typeof opts.onApplyGrade === "function") {
+                opts.onApplyGrade(presetId, label, showMsg);
+            } else {
+                showMsg("Color grading unavailable");
+                clearTimeout(self._msgT); self._msgT = setTimeout(() => showMsg(""), 1400);
+            }
+        });
         on(el.infoBtn, "click", () => { const open = el.info.hidden; closePops(open ? el.info : null); if (open) { renderInfo(); setHidden(el.info, false); placePop(el.info, el.infoBtn); } el.infoBtn.setAttribute("aria-expanded", String(open)); wake(); });
         on(el.help, "click", () => toggleSheet());
         on(el.sheet, "click", () => toggleSheet(false));
@@ -484,7 +539,7 @@
         on(window, "resize", fitBar);
         on(el.sound, "click", () => { setMuted(false); if (video.volume === 0) setVolume(0.8); log("The user turned the sound on with the 'Tap for sound' chip."); });
         // dismiss popovers when clicking elsewhere on the controls' host
-        on(host, "click", (e) => { if (!e.target.closest(".ahp-pop,.ahp-infobtn,.ahp-speed,.ahp-help")) closePops(null); });
+        on(host, "click", (e) => { if (!e.target.closest(".ahp-pop,.ahp-infobtn,.ahp-speed,.ahp-grade,.ahp-help")) closePops(null); });
 
         // timeline: click / drag to seek, hover bubble with a frame preview, keyboard
         on(el.tl, "pointerdown", (e) => {

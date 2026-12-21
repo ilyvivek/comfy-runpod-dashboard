@@ -1870,6 +1870,46 @@
             getName: () => (currentViewerItem() || {}).name || "video",
             onFullscreen: toggleViewerFullscreen,
             isFullscreen: () => !!state.vFull,
+            onExtendFrame: async (timeS, setStatus) => {
+                const it = currentViewerItem();
+                const rel = it ? (it.date ? `${it.date}/${it.name}` : it.name) : "";
+                if (!rel) return;
+                if (setStatus) setStatus("Extracting frame...");
+                try {
+                    const res = await apiJson("/api/video/extend-frame", {
+                        method: "POST",
+                        body: JSON.stringify({ path: rel, time_s: Number(timeS || 0) }),
+                    });
+                    if (!res || !res.ok || !res.reference_image) throw new Error((res && res.detail) || "Could not extract frame");
+                    if (setStatus) setStatus("");
+                    if (typeof addAttachment === "function") addAttachment([res.reference_image], "reference", res.reference_image, "image");
+                    goCreate();
+                    setChatText("Continue this video smoothly from this exact frame: ");
+                    gtoast("Frame attached to Create — ready to extend.", "success");
+                } catch (err) {
+                    if (setStatus) { setStatus("Frame extract failed"); setTimeout(() => setStatus(""), 1800); }
+                    gtoast(`Could not extend from frame: ${err?.message || String(err)}`, "error");
+                }
+            },
+            onApplyGrade: async (presetId, presetLabel, setStatus) => {
+                const it = currentViewerItem();
+                const rel = it ? (it.date ? `${it.date}/${it.name}` : it.name) : "";
+                if (!rel) return;
+                if (setStatus) setStatus(`Grading with ${presetLabel}...`);
+                try {
+                    const res = await apiJson("/api/video/grade", {
+                        method: "POST",
+                        body: JSON.stringify({ path: rel, preset: presetId }),
+                    });
+                    if (!res || !res.ok) throw new Error((res && res.detail) || "Color grading failed");
+                    if (setStatus) { setStatus("Saved graded clip"); setTimeout(() => setStatus(""), 1800); }
+                    gtoast(`Saved graded clip: ${res.filename || ""}`, "success");
+                    if (typeof refreshGallery === "function") refreshGallery();
+                } catch (err) {
+                    if (setStatus) { setStatus("Grade failed"); setTimeout(() => setStatus(""), 1800); }
+                    gtoast(`Color grade failed: ${err?.message || String(err)}`, "error");
+                }
+            },
             // the first decoded frame feeds the blurred ambient glow, so a video glows like a picture
             onAmbient: (url) => {
                 const it = currentViewerItem();

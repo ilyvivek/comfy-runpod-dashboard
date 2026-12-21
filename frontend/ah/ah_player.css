@@ -128,10 +128,13 @@ html.ah .ahp-pop {
 html.ah .ahp-pop[hidden] { display: none; }
 html.ah .ahp-speedmenu { display: flex; flex-direction: column; gap: 2px; min-width: 96px; padding: 6px; }
 html.ah .ahp-speedmenu[hidden] { display: none; }
-html.ah .ahp-sp { all: unset; box-sizing: border-box; cursor: pointer; padding: 7px 14px; border-radius: 10px; font: 500 13px/1 Jost, system-ui, sans-serif; color: var(--text); text-align: center; }
-html.ah .ahp-sp:hover { background: var(--hover); }
+html.ah .ahp-grademenu { display: flex; flex-direction: column; gap: 2px; min-width: 156px; padding: 6px; }
+html.ah .ahp-grademenu[hidden] { display: none !important; }
+html.ah .ahp-sp, html.ah .ahp-gd { all: unset; box-sizing: border-box; cursor: pointer; padding: 7px 14px; border-radius: 10px; font: 500 13px/1 Jost, system-ui, sans-serif; color: var(--text); text-align: center; }
+html.ah .ahp-gd { text-align: left; }
+html.ah .ahp-sp:hover, html.ah .ahp-gd:hover { background: var(--hover); }
 html.ah .ahp-sp.on { color: var(--accent); background: rgba(var(--accent-rgb), .14); }
-html.ah .ahp-sp:focus-visible { outline: 2px solid var(--accent); }
+html.ah .ahp-sp:focus-visible, html.ah .ahp-gd:focus-visible { outline: 2px solid var(--accent); }
 html.ah .ahp-ir { display: flex; justify-content: space-between; gap: 18px; padding: 4px 0; font-size: 13px; }
 html.ah .ahp-ir span { color: var(--dim); }
 html.ah .ahp-ir b { font-weight: 500; font-variant-numeric: tabular-nums; }

@@ -545,6 +545,8 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("stall history success resets chain (2026-09-26)", "consecutive-stall chain is reset", "string"),
     ],
     "backend.main": [
+        ("video color grade endpoint (2026-12-21)", "/api/video/grade", "string"),
+        ("video extend-frame endpoint (2026-12-21)", "/api/video/extend-frame", "string"),
         # 2026-12-13 (faster gallery/viewer): one-picture details, output index, warm cache, thumbnail cleanup.
         ("one-picture details endpoint (2026-12-13)", "outputs_details", "name"),
         ("new-output cache warm-up (2026-12-13)", "_start_warm_new_outputs", "name"),
@@ -1472,6 +1474,8 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("training gold-standard base file (2026-11-26)", "diffusion_models/krea2_turbo_bf16.safetensors", "string"),
     ],
     "backend.recipe_library": [
+        ("Wan 2.2 A14B dual-expert MoE (2026-12-21)", "Wan 2.2 A14B dual-expert", "string"),
+        ("WanFirstLastFrameToVideo bridge (2026-12-21)", "WanFirstLastFrameToVideo", "string"),
         # 2026-09-27 (fix, seen live): the CLIPLoader type test is now
         # punctuation-insensitive (a "Qwen3-VL" variant fell through to sd3 and
         # Krea-2 rejected the conditioning), the builder prefers a Krea-2
@@ -1558,6 +1562,8 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("long-video segment planner (2026-11-24)", "Long video: targeting the", "string"),
     ],
     "backend.video_stitch": [
+        ("film color grade helper (2026-12-21)", "apply_color_grade", "name"),
+        ("video frame extractor (2026-12-21)", "extract_video_frame", "name"),
         # 2026-11-24 (user decision): the finished per-segment clips of a long
         # video are joined into ONE file on the user's OWN computer with ffmpeg.
         ("long-video local join (2026-11-24)", "Joining %d finished segment(s) into one video on this computer", "string"),
