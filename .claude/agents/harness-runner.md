@@ -22,9 +22,16 @@ never has to look at raw output.
   background. Offline + free live cases in one run; a paid case in its OWN run afterwards.
 - Never start it while a build is still running; if a pod is up from the user's own session,
   stop and report instead of starting.
-- Watch it live: read its output file and `dist\dashboard.log` regularly. If there are no new
-  lines for ~90 s, an unexpected state, or a vanished pod, stop it at once and diagnose. Never
-  sit until a timeout fires.
+- Watch it live WITHOUT polling: right after starting the run, start the stall watcher in the
+  background too: `node .claude/tools/stall_watch.js --file <output file> --log dist/dashboard.log`
+  (add `--pid <harness pid>` when you have it). Point `--file` at the run's own console output
+  file (it ends with the `Overall: N/M passed` line), never at `last-run.txt`. It stays silent and finishes — which wakes you —
+  only when the run ended (FINISHED), produced no new output for ~90 s (STALLED), printed a
+  red-flag line (ALERT) or hit its max time. Then look ONCE: on STALLED/ALERT, read the output
+  tail and the log section, and if it is really stuck, an unexpected state or a vanished pod,
+  stop the run at once and diagnose; if it is fine, restart the watcher. Never check with
+  sleep loops, repeated reads or timers (each check re-sends your whole conversation), and
+  never sit until a timeout fires.
 - After a stopped or finished run: no leftover app process from the harness, 0 billing test
   pods (list the account's pods; delete `comfy-parked-*` test pods), leftover test chat
   sessions deleted, changed settings restored (see the harness rule file).

@@ -20,7 +20,9 @@ Write it for a NON-CODER: plain words, short lines, no jargon.
    - Did Opus do anything a helper should have (harness, builds, log digging, broad searches,
      big implementations)? Were helper briefs complete, reports short, helpers continued
      instead of restarted?
-   - Was the chat too long (one task per chat; fresh chat early)?
+   - Was the chat too long — main chat over 50 steps or 100k average context (one task per
+     chat; fresh chat early)? Did any helper pass 40 steps or 100k average context, or run
+     more than 3 sleep/wait/check calls instead of one background stall watcher?
    - Did I hand the user only what truly needed a human? Was the closing test right?
    - Did the harness test exactly this chat's changes?
    - Did anything need redoing? Why? What was the slowest step?
@@ -33,6 +35,10 @@ Write it for a NON-CODER: plain words, short lines, no jargon.
    entry (task, the numbers, real misses, strategy for next time) to a temp file in the
    scratchpad, and any new rules (one per line; concrete trigger + action) to another, then:
    `node ai-learnings/record.js --tool claude --title "<task>" --entry <file> [--rules <file>]`.
+   **Repeat-miss rule:** if `record.js` prints REPEAT MISS (the same miss in 2+ recent
+   retros), you MUST add a concrete one-line rule for it to `ai-learnings/LEARNINGS.md` §8 in
+   the same step (re-run `record.js` with `--rules`). Also glance at its 24h/7d budget lines
+   and mention in the review if Claude's usage is running hot.
    If it says OVER CAP, merge or drop the weakest rules in `ai-learnings/LEARNINGS.md` now.
    Claude-only mechanics (tool names, commands) may also be tightened in Claude's own files
    (`CLAUDE.md`, `.claude/`) in the same step. Never a Kilo file. Say in one line which rules

@@ -11,7 +11,8 @@ const os = require('os');
 const DIR = path.join(os.homedir(), '.claude', 'projects', 'f--Stash-comfy-runpod-dashboard');
 const args = process.argv.slice(2);
 let sessionId = null, since = null, asJson = false, windowSpec = null;
-const MAIN_MAX_STEPS = 50, HELPER_MAX_STEPS = 40, MAX_AVG_CTX = 100000;
+const MAIN_MAX_STEPS = 50, HELPER_MAX_STEPS = 40, MAX_AVG_CTX = 100000, HELPER_MAX_POLLING = 3;
+const POLL_CMD_RE = /\bsleep\b|start-sleep|until /i;
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--since') since = Date.parse(args[++i]);
   else if (args[i] === '--json') asJson = true;
@@ -135,7 +136,7 @@ function analyze(label, file) {
         if (/scripts[\\/]+test[\\/]+run\.py|last-run/.test(js)) r.jobs.harness++;
         if (/build_exe|verify_built_exe/.test(js)) r.jobs.build++;
         if (/dashboard\.log|pod_logs/.test(js + ' ' + tgt)) r.jobs.appLog++;
-        if (/\bsleep\b|start-sleep|until /.test(js) || a.name === 'Monitor' || a.name === 'TaskOutput') r.jobs.polling++;
+        if (/\bsleep\b|start-sleep|until /.test(js) || a.name === 'Monitor' || a.name === 'TaskOutput' || a.name === 'ScheduleWakeup') r.jobs.polling++;
       }
       if ((isShell || a.name === 'Agent') && !bg && dur !== null && dur > 60) {
         r.slow.push({ sec: dur, what: short(isShell ? cmd : (inp.description || inp.prompt || 'helper agent'), 60), kind: a.name });
@@ -192,10 +193,13 @@ function runWindow(spec) {
   const groups = []; // one per chat file
   const scan = (file, sess, isHelper, label) => {
     try { if (fs.statSync(file).mtimeMs < cutoff) return; } catch (e) { return; }
-    const g = { sess, isHelper, label, models: {}, turns: 0, ctx: 0, out: 0, prompt: '' };
+    const g = { sess, isHelper, label, models: {}, turns: 0, ctx: 0, out: 0, prompt: '', polling: 0 };
     for (const e of readJsonl(file)) {
       if (!isHelper && !g.prompt && e.type === 'user' && e.message && typeof e.message.content === 'string') g.prompt = short(e.message.content, 60);
       if (e.type !== 'assistant' || !e.message) continue;
+      if (isHelper && Array.isArray(e.message.content)) for (const b of e.message.content) {
+        if (b && b.type === 'tool_use' && (['Monitor', 'TaskOutput', 'ScheduleWakeup'].includes(b.name) || (SHELL.has(b.name) && POLL_CMD_RE.test(String((b.input || {}).command || ''))))) g.polling++;
+      }
       const um = e.message.usage, mdl = e.message.model, id = e.message.id;
       if (!um || !id || !mdl || mdl === '<synthetic>') continue;
       const ts = Date.parse(e.timestamp);
@@ -227,12 +231,13 @@ function runWindow(spec) {
     }
   }
   const row = g => ({ session: g.sess.slice(0, 8), label: g.label, models: Object.keys(g.models).join(', '), turns: g.turns,
-    avgCtx: Math.round(g.ctx / g.turns), totalCtx: g.ctx, prompt: g.prompt });
+    avgCtx: Math.round(g.ctx / g.turns), totalCtx: g.ctx, prompt: g.prompt, polling: g.polling });
   const top = groups.slice().sort((a, b) => b.ctx - a.ctx).slice(0, 5).map(row);
   const over = groups.filter(g => g.turns > (g.isHelper ? HELPER_MAX_STEPS : MAIN_MAX_STEPS) || g.ctx / g.turns > MAX_AVG_CTX)
     .sort((a, b) => b.turns - a.turns).map(row);
+  const pollers = groups.filter(g => g.isHelper && g.polling > HELPER_MAX_POLLING).sort((a, b) => b.polling - a.polling).map(row);
   const tot = { turns: side.main.turns + side.helpers.turns, ctx: side.main.ctx + side.helpers.ctx, out: side.main.out + side.helpers.out };
-  if (asJson) { console.log(JSON.stringify({ window: spec, total: tot, main: side.main, helpers: side.helpers, top, overLimits: over }, null, 2)); process.exit(0); }
+  if (asJson) { console.log(JSON.stringify({ window: spec, total: tot, main: side.main, helpers: side.helpers, top, overLimits: over, pollingHelpers: pollers }, null, 2)); process.exit(0); }
   const fM = n => (n / 1e6).toFixed(2) + 'M', fK = n => Math.round(n / 1e3) + 'k';
   const out = [];
   out.push('WINDOW SUMMARY (last ' + spec + ')');
@@ -247,6 +252,9 @@ function runWindow(spec) {
   out.push('OVER LIMITS (main > ' + MAIN_MAX_STEPS + ' turns, helper > ' + HELPER_MAX_STEPS + ' turns, or average context > ' + fK(MAX_AVG_CTX) + '):');
   if (!over.length) out.push('  OK: none');
   for (const r of over) out.push(line(r));
+  out.push('HELPERS WITH TOO MUCH POLLING (more than ' + HELPER_MAX_POLLING + ' sleep/wait/check calls; use .claude/tools/stall_watch.js):');
+  if (!pollers.length) out.push('  OK: none');
+  for (const r of pollers) out.push(line(r) + ' | ' + r.polling + ' polling calls');
   console.log(out.join('\n'));
   process.exit(0);
 }
@@ -300,12 +308,13 @@ const mainTA = turnsAndAvg(main);
 const longChat = mainTA.turns > MAIN_MAX_STEPS || mainTA.avgCtx > MAX_AVG_CTX;
 const bloatedHelpers = helpers.map(h => Object.assign({ label: h.label }, turnsAndAvg(h)))
   .filter(h => h.turns > HELPER_MAX_STEPS || h.avgCtx > MAX_AVG_CTX);
+const pollingHelpers = helpers.filter(h => h.jobs.polling > HELPER_MAX_POLLING).map(h => ({ label: h.label, polling: h.jobs.polling }));
 const fmtTok = n => n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : Math.round(n / 1000) + 'k';
 
 if (asJson) {
   console.log(JSON.stringify({ sessionId: sid, since: since ? new Date(since).toISOString() : null,
     chatSeconds: chatSec, helpers: helpers.length, total,
-    mainModelJobs: main.jobs, mainAvgContextPerStep: Math.round(mainAvgCtx), mainTurns: mainTA.turns, mainAvgCtx: Math.round(mainTA.avgCtx), freshChatAdvised: longChat, bloatedHelpers,
+    mainModelJobs: main.jobs, mainAvgContextPerStep: Math.round(mainAvgCtx), mainTurns: mainTA.turns, mainAvgCtx: Math.round(mainTA.avgCtx), freshChatAdvised: longChat, bloatedHelpers, pollingHelpers,
     usage: { main: main.usage, helpers: helpers.map(h => ({ label: h.label, usage: h.usage })) }, reports: all }, null, 2));
   process.exit(0);
 }
@@ -399,6 +408,7 @@ if (jobsBad) L.push('   CHECK: harness/build/polling ran in the main chat; these
 if (logBad) L.push('   CHECK: ' + main.jobs.appLog + ' app-log reads in the main chat (over 10); a helper should read logs.');
 if (longChat) L.push('   CHECK: main chat ran ' + mainTA.turns + ' AI turns at ' + fmtTok(mainTA.avgCtx) + ' average context (limit ' + MAIN_MAX_STEPS + ' turns / ' + fmtTok(MAX_AVG_CTX) + ') - start a fresh chat sooner.');
 for (const h of bloatedHelpers) L.push('   CHECK: ' + h.label + ' ran ' + h.turns + ' turns at ' + fmtTok(h.avgCtx) + ' average context (limit ' + HELPER_MAX_STEPS + ' turns / ' + fmtTok(MAX_AVG_CTX) + ') - start a fresh helper with a hand-off summary sooner.');
+for (const h of pollingHelpers) L.push('   CHECK: ' + h.label + ' ran ' + h.polling + ' sleep/wait/check calls (limit ' + HELPER_MAX_POLLING + ') - use one background stall watcher (.claude/tools/stall_watch.js) instead of repeated checks.');
 L.push('');
 L.push('BIGGEST SPEED OPPORTUNITIES');
 L.push('   1. Foreground waits: ' + (slowAll.length ? fmtSec(total.waitSec) + ' over ' + slowAll.length + ' action(s); the longest was ' + fmtSec(slowAll[0].sec) + ' (' + slowAll[0].what + ').' : 'none over 60s.'));
@@ -408,4 +418,5 @@ L.push('   3. Only ' + pct(total.batched, total.steps) + ' of steps were batched
 if (jobsBad || logBad) L.push('   4. Main-model jobs a helper should do: harness ' + main.jobs.harness + ', build ' + main.jobs.build + ', polling ' + main.jobs.polling + ', app-log reads ' + main.jobs.appLog + '.');
 if (longChat) L.push('   5. Chat too long: start a fresh chat sooner (' + mainTA.turns + ' AI turns, average context ' + fmtTok(mainTA.avgCtx) + '/turn).');
 if (bloatedHelpers.length) L.push('   6. Helper too long: ' + bloatedHelpers.map(h => h.label + ' (' + h.turns + ' turns, ' + fmtTok(h.avgCtx) + ' avg)').join('; ') + '; start a fresh helper with a hand-off summary sooner.');
+if (pollingHelpers.length) L.push('   7. Helper polling: ' + pollingHelpers.map(h => h.label + ' (' + h.polling + ' calls)').join('; ') + '; use one background stall watcher (.claude/tools/stall_watch.js) instead.');
 console.log(L.join('\n'));

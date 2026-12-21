@@ -48,8 +48,10 @@ checks. Loop until completely clean. Opus never polls the run itself.
    paid case goes in its OWN run after the free run — a boot-failure abort stops the whole run): offline cases first, then free live, then paid
    last: `.\venv\Scripts\python.exe scripts\test\run.py <case names>` with
    `run_in_background: true`. The harness restarts the app itself (pod-safe); if a pod is up
-   from the user's own session, say so before starting. While it runs, keep doing other
-   useful work. A killed or partial run is not evidence — afterwards check for a leftover app
+   from the user's own session, say so before starting. The runner watches it with ONE
+   background stall watcher (`node .claude/tools/stall_watch.js --file <output file> --log
+   dist/dashboard.log`), which wakes it only on finish, ~90 s of silence or a red-flag line —
+   never with repeated check-ins. While it runs, keep doing other useful work. A killed or partial run is not evidence — afterwards check for a leftover app
    process and a billing pod.
 4. **Read everything:** `scripts/test/results/last-run.txt`, the WHOLE `dist\dashboard.log`
    section of the run (every FAILED/WARNING/ERROR/self-correct line),
