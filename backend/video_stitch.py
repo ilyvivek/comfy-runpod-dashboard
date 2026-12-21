@@ -528,17 +528,26 @@ def extract_video_frame(video_path: Path, time_s: float) -> bytes | None:
         logger.warning("[VideoStitch] ffmpeg was not found; cannot extract frame.")
         return None
     t = max(0.0, float(time_s or 0.0))
-    cmd = [
-        exe, "-y", "-hide_banner", "-loglevel", "error",
-        "-ss", f"{t:.3f}", "-i", str(src),
-        "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-",
+    dur = _duration_s(exe, src)
+    if dur > 0:
+        t = min(t, max(0.0, dur - 0.08))
+    attempts = [
+        ("fast-seek", [exe, "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{t:.3f}", "-i", str(src), "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"]),
+        ("sseof-tail", [exe, "-y", "-hide_banner", "-loglevel", "error", "-sseof", "-0.15", "-i", str(src), "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"]),
+        ("first-frame", [exe, "-y", "-hide_banner", "-loglevel", "error", "-ss", "0", "-i", str(src), "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"]),
     ]
-    try:
-        proc = subprocess.run(cmd, capture_output=True, timeout=30, creationflags=_NO_WINDOW)
-        if proc.returncode != 0 or not proc.stdout:
-            logger.warning("[VideoStitch] Frame extraction failed (%s).", _ffmpeg_tail(proc.stderr))
-            return None
-        return proc.stdout
-    except Exception as exc:
-        logger.warning("[VideoStitch] Frame extraction error: %s", exc)
-        return None
+    last_err = ""
+    for label, cmd in attempts:
+        try:
+            proc = subprocess.run(cmd, capture_output=True, timeout=30, creationflags=_NO_WINDOW)
+            if proc.returncode == 0 and proc.stdout:
+                if label != "fast-seek":
+                    logger.info("[VideoStitch] Frame extracted from %s using %s fallback (requested %.3fs).", src.name, label, t)
+                return proc.stdout
+            last_err = _ffmpeg_tail(proc.stderr)
+            logger.warning("[VideoStitch] Frame extraction (%s) failed for %s (%s).", label, src.name, last_err)
+        except Exception as exc:
+            last_err = str(exc)
+            logger.warning("[VideoStitch] Frame extraction (%s) error for %s: %s", label, src.name, exc)
+    logger.warning("[VideoStitch] Frame extraction failed after all fallbacks (%s).", last_err)
+    return None

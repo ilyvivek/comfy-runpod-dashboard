@@ -1563,6 +1563,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("long-video segment planner (2026-11-24)", "Long video: targeting the", "string"),
     ],
     "backend.video_stitch": [
+        ("video frame extractor sseof fallback (2026-12-21)", "-sseof", "string"),
         ("film color grade helper (2026-12-21)", "apply_color_grade", "name"),
         ("video frame extractor (2026-12-21)", "extract_video_frame", "name"),
         # 2026-11-24 (user decision): the finished per-segment clips of a long

@@ -1701,11 +1701,7 @@ def build_workflow_from_models(
         ("5b" in str(m.get("filename") or "").lower() or "ti2v" in str(m.get("filename") or "").lower())
         for m in _base_list
     )
-    _has_lightning = any(
-        ("lightx2v" in str(m.get("filename") or "").lower() or "lightning" in str(m.get("filename") or "").lower())
-        for m in (diffusion + checkpoints + loras)
-    )
-    _wan22_shift = 8.0 if _has_lightning else 5.0
+    _wan22_shift = 5.0
 
     # Model loader: prefer a diffusion model (UNETLoader) when present, else a
     # checkpoint (CheckpointLoaderSimple supplies model+clip+vae).
@@ -1719,10 +1715,8 @@ def build_workflow_from_models(
             graph["4b"] = {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": _low_model["filename"]}}
             clip_ref = ["4", 1]
             vae_ref = ["4", 2]
-        graph["4s"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": ["4", 0], "shift": _wan22_shift}}
-        graph["4bs"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": ["4b", 0], "shift": _wan22_shift}}
-        high_ref = ["4s", 0]
-        low_ref = ["4bs", 0]
+        high_ref = ["4", 0]
+        low_ref = ["4b", 0]
         model_ref = low_ref
         logger.info(
             "[RecipeLib] Wan 2.2 A14B dual-expert MoE: high=%s, low=%s (ModelSamplingSD3 shift=%.1f).",
@@ -1731,17 +1725,11 @@ def build_workflow_from_models(
     elif diffusion:
         graph["4"] = {"class_type": "UNETLoader", "inputs": {"unet_name": diffusion[0]["filename"], "weight_dtype": "default"}}
         model_ref = ["4", 0]
-        if _video_family == "wan22":
-            graph["4s"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": model_ref, "shift": _wan22_shift}}
-            model_ref = ["4s", 0]
     elif checkpoints:
         graph["4"] = {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": checkpoints[0]["filename"]}}
         model_ref = ["4", 0]
         clip_ref = ["4", 1]
         vae_ref = ["4", 2]
-        if _video_family == "wan22":
-            graph["4s"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": model_ref, "shift": _wan22_shift}}
-            model_ref = ["4s", 0]
 
     # Text encoder: a separate CLIPLoader when a text_encoder file is queued
     # (Krea-2 style). A checkpoint loader already supplies clip. The `type`
@@ -1910,6 +1898,18 @@ def build_workflow_from_models(
             }
             model_ref = [nid, 0]
             clip_ref = [nid, 1]
+
+    # Wan 2.2 ModelSamplingSD3 (shift=5.0) applied AFTER LoRA chains, matching Comfy-Org's graph.
+    if _video_family == "wan22":
+        if _is_wan22_dual and high_ref is not None and low_ref is not None:
+            graph["4s"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": high_ref, "shift": _wan22_shift}}
+            graph["4bs"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": low_ref, "shift": _wan22_shift}}
+            high_ref = ["4s", 0]
+            low_ref = ["4bs", 0]
+            model_ref = low_ref
+        elif model_ref is not None:
+            graph["4s"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": model_ref, "shift": _wan22_shift}}
+            model_ref = ["4s", 0]
 
     # ------------------------------------------------------------------ VIDEO
     # VIDEO BRANCH (user mandate 2026-11-23; IMAGE-TO-VIDEO added 2026-11-24 for

@@ -3085,11 +3085,12 @@ enqueue_generation) with THREE differences:
      wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors +
      wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors +
      umt5_xxl_fp8_e4m3fn_scaled.safetensors + wan_2.1_vae.safetensors (16-channel
-     VAE; only TI2V-5B uses wan2.2_vae.safetensors). Use optional LightX2V
-     4-step High+Low LoRAs at 4 steps CFG 1.0, or 20 steps CFG 3.5 without
-     LightX2V. Canvas 1280x704 at 16 fps; frame count snaps to the 4k+1 grid.
-     Wan uses plain natural-language cinematic prose plus a negative prompt
-     (NOT MiniMax H3's six-section markup).
+     VAE; only TI2V-5B uses wan2.2_vae.safetensors), with ModelSamplingSD3
+     shift 5.0 applied after LoRAs. For high realism, use 20 steps, CFG 3.5,
+     1280x704 (720p), and NO LightX2V; reserve 4-step LightX2V High+Low LoRAs
+     at CFG 1.0 for fast drafts only. Canvas 1280x704 at 16 fps; frame count
+     snaps to the 4k+1 grid. Wan uses plain natural-language cinematic prose
+     plus a negative prompt (NOT MiniMax H3's six-section markup).
    - First-to-last frame bridge shots: set optional `last_frame_image` in the
      video job's params alongside the attached/opening `reference_image` to
      bridge cleanly between a start frame and an end frame on both MiniMax H3
