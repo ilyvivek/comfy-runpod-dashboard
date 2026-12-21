@@ -133,3 +133,12 @@ Next time: After any background build_exe.bat finishes, always verify with Get-P
 - What went well: Reused existing Hydrogen implementer (avoided cold start); verified live RunPod GraphQL secureCloud/communityCloud fields before editing; clean diff and app left running (PID 9688).
 - Misses: First ffmpeg thumbnail implementation omitted Windows CREATE_NO_WINDOW, causing console window flashes in the packaged GUI exe and requiring a second build; implementer ran 1 brief sleep checking post-build process.
 - Next time: Always include creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) in every Windows subprocess brief from the start.
+
+## 2026-12-21 — Antigravity — Fix overlapped-boot ComfyUI deadlock
+
+- Tool: Antigravity (Gemini Neon main + Hydrogen investigator & implementer)
+- Task: Diagnose A40 boot failure & fix overlapped-boot _poll_boot_progress deadlock in backend/runpod_manager.py
+- Numbers: 34 main steps / 78 helper steps cumulative (112 total, 40% batched); 94% cache hit; 3 builds total (1 per approved round); 0 foreground waits >60s; 57m 19s total
+- What went well: Hydrogen log investigator pinpointed the exact overlapped-boot continue deadlock and live aria2c 339 MiB/s recovery; 6-line fix applied, verified, rebuilt (ALL MARKERS IN BUNDLE), app re-launched, and pushed cleanly.
+- Misses: Ran the 3rd exe rebuild from the main chat instead of delegating to the warm Hydrogen implementer; log investigator ran 29 mostly unbatched steps (3% batched).
+- Next time: Even for a 1-file fix that requires an exe rebuild, hand the rebuild to the warm Hydrogen implementer so main-chat builds stay at 0; remind investigators to batch parallel log reads.
