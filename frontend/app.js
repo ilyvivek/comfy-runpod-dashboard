@@ -343,7 +343,7 @@ async function animateImageToVideo(name) {
             toast(`Could not set this image as the video's start: ${(res && res.error) || "unknown error"}`, "error");
             return;
         }
-        state.referenceImage = res.filename;
+        addAttachment([res.filename], "reference", base, "image");
         switchView("chat");
         if (assistantPanelBridge) assistantPanelBridge(true);
         const input = $("assistant-input");

@@ -2746,7 +2746,7 @@ html.ah .ah-parked-note {
     color: var(--dim);
 }
 
-/* ---------- Generator Controls (Options A + C) ---------- */
+/* ---------- Generator Controls (Options A + C: "Guide the Agent") ---------- */
 html.ah #assistant-panel .assistant-input-row {
     flex-direction: column;
     align-items: stretch;
@@ -2760,13 +2760,6 @@ html.ah #ah-gen-controls-strip {
     padding: 2px 2px 0;
     min-width: 0;
 }
-html.ah #ah-ctrl-vid-quick {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-}
-html.ah #ah-ctrl-vid-quick[hidden] { display: none !important; }
 html.ah .ah-ctrl-pill {
     all: unset;
     box-sizing: border-box;
@@ -2827,21 +2820,21 @@ html.ah #ah-ctrl-quick-reset {
 html.ah #ah-ctrl-quick-reset:hover { background: var(--danger-dim); color: var(--danger); border-color: transparent; }
 html.ah #ah-ctrl-quick-reset[hidden] { display: none !important; }
 
-/* Option C Floating Controls Popover */
+/* Option C Floating Controls Popover (body portal for real Settings-grade blur) */
 html.ah #ah-ctrl-popover {
     display: flex;
     flex-direction: column;
     gap: 12px;
-    position: absolute;
-    bottom: calc(100% + 10px);
-    left: 12px;
-    right: 12px;
-    max-width: 560px;
-    max-height: min(68vh, 560px);
+    position: fixed;
+    max-width: 480px;
     overflow-y: auto;
-    z-index: 46;
+    z-index: 120;
     border-radius: 22px;
     padding: 14px 16px 16px;
+    background: var(--glass2);
+    -webkit-backdrop-filter: blur(var(--blur, 26px)) saturate(1.5);
+    backdrop-filter: blur(var(--blur, 26px)) saturate(1.5);
+    border: 1px solid var(--line);
     box-shadow: 0 22px 60px var(--ah-shadow), inset 0 1px 0 var(--ah-hl);
     animation: ahCreateRise .22s var(--ease) both;
 }
@@ -2879,19 +2872,30 @@ html.ah .ah-ctrl-pop-btn:hover { background: var(--hover); color: var(--text); }
 html.ah .ah-ctrl-sec {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 7px;
 }
+html.ah .ah-ctrl-sec[hidden] { display: none !important; }
 html.ah .ah-ctrl-sec-lbl {
     font-size: 11px;
     letter-spacing: .08em;
     text-transform: uppercase;
     color: var(--dim);
 }
-html.ah .ah-ctrl-presets,
+html.ah .ah-ctrl-sec-sub {
+    font-size: 12px;
+    color: var(--dim2);
+    margin-top: -3px;
+}
 html.ah .ah-ctrl-chips {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: 6px;
+}
+html.ah .ah-ctrl-chip-grp {
+    font-size: 11px;
+    color: var(--dim);
+    margin-left: 4px;
 }
 html.ah .ah-ctrl-chip {
     all: unset;
@@ -2924,10 +2928,9 @@ html.ah .ah-ctrl-row {
 html.ah .ah-ctrl-field-lbl {
     font-size: 12px;
     color: var(--dim);
-    min-width: 68px;
+    min-width: 78px;
 }
-html.ah .ah-ctrl-select,
-html.ah .ah-ctrl-input {
+html.ah .ah-ctrl-select {
     flex: 1;
     min-width: 0;
     height: 32px;
@@ -2939,73 +2942,39 @@ html.ah .ah-ctrl-input {
     font: 400 12.5px/1.2 Jost, system-ui, sans-serif;
     outline: 0;
 }
-html.ah .ah-ctrl-select:focus-visible,
-html.ah .ah-ctrl-input:focus-visible { border-color: rgba(var(--accent-rgb), .65); }
-html.ah .ah-ctrl-num {
-    width: 72px;
-    flex: none;
-    text-align: center;
-    font-variant-numeric: tabular-nums;
-}
-html.ah .ah-ctrl-slider-wrap {
+html.ah .ah-ctrl-select:focus-visible { border-color: rgba(var(--accent-rgb), .65); }
+html.ah .ah-ctrl-extras {
     display: flex;
-    align-items: center;
-    gap: 10px;
-    flex: 1;
-    min-width: 180px;
-}
-html.ah .ah-ctrl-slider {
-    flex: 1;
-    accent-color: var(--accent);
-    cursor: pointer;
-}
-html.ah .ah-ctrl-slider-readout {
-    font-size: 12px;
-    color: var(--text);
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-}
-html.ah .ah-ctrl-lora-chips {
-    display: flex;
-    flex-wrap: wrap;
+    flex-direction: column;
     gap: 6px;
 }
-html.ah .ah-ctrl-lora-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 8px 4px 10px;
-    border-radius: 999px;
-    background: rgba(var(--accent-rgb), .14);
-    border: 1px solid rgba(var(--accent-rgb), .45);
-    font-size: 12px;
-    color: var(--text);
-}
-html.ah .ah-ctrl-lora-str {
-    width: 52px;
-    height: 22px;
-    padding: 0 4px;
-    border-radius: 6px;
-    border: 1px solid var(--line);
-    background: var(--field);
-    color: var(--text);
-    font-size: 11.5px;
-    text-align: center;
-    font-variant-numeric: tabular-nums;
-}
-html.ah .ah-ctrl-lora-rm {
+html.ah .ah-ctrl-extra-row {
     all: unset;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 8px 12px;
+    border-radius: 14px;
+    background: var(--field);
+    border: 1px solid var(--line);
     cursor: pointer;
-    width: 18px;
-    height: 18px;
-    border-radius: 50%;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--dim);
-    font-size: 11px;
+    transition: background .16s var(--ease), border-color .16s var(--ease);
 }
-html.ah .ah-ctrl-lora-rm:hover { background: var(--danger-dim); color: var(--danger); }
+html.ah .ah-ctrl-extra-row:hover { background: var(--hover); }
+html.ah .ah-ctrl-extra-row.active {
+    background: rgba(var(--accent-rgb), .18);
+    border-color: rgba(var(--accent-rgb), .55);
+}
+html.ah .ah-ctrl-extra-title {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text);
+}
+html.ah .ah-ctrl-extra-sub {
+    font-size: 11.5px;
+    color: var(--dim);
+}
 
 /* Sent message bubble lock pills */
 html.ah #assistant-messages .msg-user .ah-msg-lock-pills {

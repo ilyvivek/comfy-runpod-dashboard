@@ -4212,7 +4212,7 @@ def _with_attachment_numbers_note(message: str, attachments: list, prior_attachm
 
 
 def _with_locked_settings_note(message: str, locked_settings: dict[str, Any] | None) -> str:
-    """Append user-locked generator settings when any non-Auto control is active."""
+    """Append user-guided generator settings when any non-Auto control is active."""
     if not locked_settings or not isinstance(locked_settings, dict):
         return message
 
@@ -4223,105 +4223,81 @@ def _with_locked_settings_note(message: str, locked_settings: dict[str, Any] | N
     lines: list[str] = []
     active_keys: list[str] = []
 
-    if preset := _is_active_str(locked_settings.get("preset")):
-        lines.append(f"- Preset: {preset}")
-        active_keys.append("preset")
-    if mode := _is_active_str(locked_settings.get("mode")):
+    mode = _is_active_str(locked_settings.get("mode")).lower()
+    if mode in ("image", "video"):
         lines.append(f"- Mode: {mode}")
         active_keys.append("mode")
-    if model := _is_active_str(locked_settings.get("model")):
-        lines.append(f"- Model: {model}")
+    else:
+        mode = ""
+
+    if model_family := _is_active_str(locked_settings.get("model_family")):
+        lines.append(
+            f"- Base model family: {model_family} "
+            "(pick the best specific checkpoint, LoRAs, and settings within this family)"
+        )
+        active_keys.append("model_family")
+    elif model := _is_active_str(locked_settings.get("model")):
+        lines.append(
+            f"- Base model family: {model} "
+            "(pick the best specific checkpoint, LoRAs, and settings within this family)"
+        )
         active_keys.append("model")
+
     if aspect := _is_active_str(locked_settings.get("aspect")):
         lines.append(f"- Aspect ratio: {aspect}")
         active_keys.append("aspect")
-    if resolution := _is_active_str(locked_settings.get("resolution")):
-        lines.append(f"- Resolution: {resolution}")
-        active_keys.append("resolution")
 
     dur_raw = locked_settings.get("duration_s")
     if isinstance(dur_raw, (int, float)) and not isinstance(dur_raw, bool) and dur_raw > 0:
-        dur_str = str(int(dur_raw)) if float(dur_raw).is_integer() else f"{float(dur_raw):g}"
-        frames_raw = locked_settings.get("frames")
-        if isinstance(frames_raw, int) and not isinstance(frames_raw, bool) and frames_raw > 0:
-            lines.append(f"- Duration: {dur_str}s ({frames_raw} frames)")
-        else:
-            lines.append(f"- Duration: {dur_str}s")
+        dur_i = int(round(float(dur_raw)))
+        dur_map = {3: "~3s (Short)", 5: "~5s (Medium)", 8: "~8s (Long)"}
+        dur_label = dur_map.get(dur_i, f"{dur_i}s")
+        lines.append(f"- Video length: {dur_label}")
         active_keys.append("duration_s")
 
-    fps_raw = locked_settings.get("fps")
-    if isinstance(fps_raw, int) and not isinstance(fps_raw, bool) and fps_raw > 0:
-        lines.append(f"- FPS: {fps_raw}")
-        active_keys.append("fps")
-
     if quality := _is_active_str(locked_settings.get("quality")):
-        lines.append(f"- Quality: {quality}")
+        q_map = {"draft": "Fast Draft", "cinema": "Cinema"}
+        lines.append(f"- Video quality: {q_map.get(quality.lower(), quality)}")
         active_keys.append("quality")
-
-    steps_raw = locked_settings.get("steps")
-    if isinstance(steps_raw, int) and not isinstance(steps_raw, bool) and steps_raw > 0:
-        lines.append(f"- Steps: {steps_raw}")
-        active_keys.append("steps")
-
-    cfg_raw = locked_settings.get("cfg")
-    if isinstance(cfg_raw, (int, float)) and not isinstance(cfg_raw, bool) and cfg_raw > 0:
-        cfg_str = str(int(cfg_raw)) if float(cfg_raw).is_integer() else f"{float(cfg_raw):g}"
-        lines.append(f"- CFG: {cfg_str}")
-        active_keys.append("cfg")
-
-    loras_raw = locked_settings.get("loras")
-    if isinstance(loras_raw, list) and loras_raw:
-        lora_parts: list[str] = []
-        for item in loras_raw:
-            if not isinstance(item, dict):
-                continue
-            fname = str(item.get("filename") or item.get("name") or "").strip()
-            if not fname:
-                continue
-            strength = item.get("strength")
-            if isinstance(strength, (int, float)) and not isinstance(strength, bool):
-                lora_parts.append(f"{fname} @ {float(strength):g}")
-            else:
-                lora_parts.append(fname)
-        if lora_parts:
-            lines.append(f"- LoRAs: {', '.join(lora_parts)}")
-            active_keys.append("loras")
 
     opening_still = locked_settings.get("opening_still")
     if isinstance(opening_still, bool):
         lines.append(
-            "- Opening still: On (generate opening still first)"
+            "- Opening still first: On (makes a crisp photo first, then animates it)"
             if opening_still
-            else "- Opening still: Off"
+            else "- Opening still first: Off"
         )
         active_keys.append("opening_still")
 
     if locked_settings.get("multi_scene") is True:
-        lines.append("- Multi-scene: On (Multi-Scene Film)")
+        lines.append("- Multi-scene film: On (splits the idea into connected scenes)")
         active_keys.append("multi_scene")
-    if locked_settings.get("start_end_bridge") is True:
-        lines.append("- Start-end bridge: On (First->Last Frame bridge)")
-        active_keys.append("start_end_bridge")
-    if cinema_grade := _is_active_str(locked_settings.get("cinema_grade")):
-        lines.append(f"- Cinema grade: {cinema_grade}")
-        active_keys.append("cinema_grade")
     if locked_settings.get("rife_2x") is True:
-        lines.append("- RIFE 2x: On (RIFE 2x frame interpolation)")
+        lines.append("- Smooth motion (2x): On (doubles smoothness with RIFE)")
         active_keys.append("rife_2x")
+    if cinema_grade := _is_active_str(locked_settings.get("cinema_grade")):
+        lines.append(f"- Film color look: {cinema_grade}")
+        active_keys.append("cinema_grade")
 
     if not lines:
         return message
+
+    if mode in ("image", "video"):
+        header = "[User Guidance — follow the user's chosen settings below; decide everything not listed yourself]"
+    else:
+        header = (
+            "[User Guidance (Mode: Auto) — follow the user's written request FIRST. "
+            "Apply a setting below ONLY if it fits what the user asked for, and IGNORE any setting that does not apply "
+            "(for example, ignore video length or video extras if the user asked for an image). "
+            "Never switch from image to video just because a video option is listed.]"
+        )
 
     logger.info(
         "[Server] Locked generator settings attached (%d): %s",
         len(active_keys),
         ", ".join(active_keys),
     )
-    return (
-        f"{message}\n\n"
-        "[User Locked Settings — follow every locked setting below exactly; decide everything not listed yourself]\n"
-        + "\n".join(lines)
-    )
+    return f"{message}\n\n{header}\n" + "\n".join(lines)
 
 
 def _active_model_sees_images() -> bool:
