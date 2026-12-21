@@ -29,6 +29,7 @@ import fcntl
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 
@@ -226,7 +227,10 @@ def _content_length_mb(url):
 
 def _dest_size_mb(dest):
     try:
-        return os.path.getsize(dest) / (1024 * 1024)
+        st = os.stat(dest)
+        alloc = getattr(st, "st_blocks", 0) * 512
+        bytes_val = min(alloc, st.st_size) if alloc > 0 else st.st_size
+        return bytes_val / (1024 * 1024)
     except OSError:
         return 0.0
 
@@ -273,6 +277,7 @@ def cmd_watch_live(name, logpath, pid, dest, url=""):
     total_mb = _content_length_mb(url)
     _append_download(name, "active", downloaded_mb=0, total_mb=round(total_mb or 0, 1), speed_mbs=0, eta_seconds=0, stalled=0)
     last_size = 0.0
+    last_disk_speed = 0.0
     last_t = time.time()
     # SLOW-DOWNLOAD WINDOW REMOVED (user request 2026-11-27, report "Model
     # blacklisting"): the pod-side stall flag is gone; live progress is still
@@ -286,12 +291,15 @@ def cmd_watch_live(name, logpath, pid, dest, url=""):
             alive = False
         if not alive:
             break
-        done = _dest_size_mb(dest)
-        total_parsed = speed_parsed = None
+        disk_done = _dest_size_mb(dest)
+        done_parsed = total_parsed = speed_parsed = None
         eta_text = None
         try:
             with open(logpath, errors="ignore") as f:
                 for line in f:
+                    m = _RE_DONE.search(line)
+                    if m:
+                        done_parsed = float(m.group(1)) * _UNITS[m.group(2)]
                     m = _RE_TOTAL.search(line)
                     if m and total_parsed is None:
                         total_parsed = float(m.group(1)) * _UNITS[m.group(2)]
@@ -316,14 +324,25 @@ def cmd_watch_live(name, logpath, pid, dest, url=""):
                     _log_download(logpath, f"TOTAL-SIZE MISMATCH {name}: HEAD said {total_mb:.1f} MB, aria2c says {total_parsed:.1f} MB — using aria2c's total.")
                 total_mb = total_parsed
         now = time.time()
+        try:
+            log_fresh = (now - os.path.getmtime(logpath)) <= 6.0
+        except OSError:
+            log_fresh = False
         dt = now - last_t
         if dt >= 1.0:
-            speed = max(0.0, (done - last_size) / dt)
-            last_size, last_t = done, now
+            disk_speed = max(0.0, (disk_done - last_size) / dt)
+            last_size, last_t = disk_done, now
+            last_disk_speed = disk_speed
         else:
-            speed = speed_parsed or 0.0
+            disk_speed = last_disk_speed
+        done = done_parsed if (log_fresh and done_parsed is not None) else disk_done
+        speed = speed_parsed if (log_fresh and speed_parsed is not None) else disk_speed
         eta = None
-        if total_mb and speed > 0.01:
+        if log_fresh and eta_text:
+            eta = _eta_secs(eta_text)
+            if eta is None and total_mb and speed > 0.01:
+                eta = max(0, (total_mb - done) / speed)
+        elif total_mb and speed > 0.01:
             eta = max(0, (total_mb - done) / speed)
         elif eta_text:
             eta = _eta_secs(eta_text)
@@ -562,6 +581,7 @@ def cmd_watch(name, logpath, pid, dest, url=""):
     total_mb = _content_length_mb(url)
     cmd_file(name, "active", 0, round(total_mb or 0, 1), 0, 0)
     last_size = 0.0
+    last_disk_speed = 0.0
     last_t = time.time()
     try:
         boot_limit_s = float(os.environ.get("BOOT_LIMIT_S") or 0)
@@ -595,14 +615,17 @@ def cmd_watch(name, logpath, pid, dest, url=""):
                 alive = False
         if not alive:
             break
-        # PRIMARY: real bytes on disk (grows because --file-allocation=none).
-        done = _dest_size_mb(dest)
+        # PRIMARY: allocated bytes on disk (sparse-aware via st_blocks).
+        disk_done = _dest_size_mb(dest)
         # BONUS: parse whatever summary lines have been flushed so far.
-        total_parsed = speed_parsed = None
+        done_parsed = total_parsed = speed_parsed = None
         eta_text = None
         try:
             with open(logpath, errors="ignore") as f:
                 for line in f:
+                    m = _RE_DONE.search(line)
+                    if m:
+                        done_parsed = float(m.group(1)) * _UNITS[m.group(2)]
                     m = _RE_TOTAL.search(line)
                     if m and total_parsed is None:
                         total_parsed = float(m.group(1)) * _UNITS[m.group(2)]
@@ -626,17 +649,28 @@ def cmd_watch(name, logpath, pid, dest, url=""):
                 if total_mb is not None:
                     _log_download(logpath, f"TOTAL-SIZE MISMATCH {name}: HEAD said {total_mb:.1f} MB, aria2c says {total_parsed:.1f} MB — using aria2c's total.")
                 total_mb = total_parsed
-        # Speed measured ourselves from file growth (reliable even when the
-        # log is fully buffered).
+        # Prefer aria2c's own fresh summary values when logpath was updated
+        # recently; fall back to allocated disk growth otherwise.
         now = time.time()
+        try:
+            log_fresh = (now - os.path.getmtime(logpath)) <= 6.0
+        except OSError:
+            log_fresh = False
         dt = now - last_t
         if dt >= 1.0:
-            speed = max(0.0, (done - last_size) / dt)
-            last_size, last_t = done, now
+            disk_speed = max(0.0, (disk_done - last_size) / dt)
+            last_size, last_t = disk_done, now
+            last_disk_speed = disk_speed
         else:
-            speed = speed_parsed or 0.0
+            disk_speed = last_disk_speed
+        done = done_parsed if (log_fresh and done_parsed is not None) else disk_done
+        speed = speed_parsed if (log_fresh and speed_parsed is not None) else disk_speed
         eta = None
-        if total_mb and speed > 0.01:
+        if log_fresh and eta_text:
+            eta = _eta_secs(eta_text)
+            if eta is None and total_mb and speed > 0.01:
+                eta = max(0, (total_mb - done) / speed)
+        elif total_mb and speed > 0.01:
             eta = max(0, (total_mb - done) / speed)
         elif eta_text:
             eta = _eta_secs(eta_text)
@@ -675,12 +709,17 @@ def cmd_watch(name, logpath, pid, dest, url=""):
                     )
                     print(msg, flush=True)
                     _log_download(logpath, msg)
-                    _kill_pid(cur_pid, child_proc)
-                    time.sleep(1.0)
-                    child_proc = _spawn_aria2c_resume(dest, url, logpath)
-                    cur_pid = child_proc.pid
-                    last_t = time.time()
-                    last_size = _dest_size_mb(dest)
+                    try:
+                        _kill_pid(cur_pid, child_proc)
+                        time.sleep(1.0)
+                        child_proc = _spawn_aria2c_resume(dest, url, logpath)
+                        cur_pid = child_proc.pid
+                        last_t = time.time()
+                        last_size = _dest_size_mb(dest)
+                    except Exception as exc:
+                        err_msg = f"[watch] ETA reset {resets}/{MAX_RESETS} failed for {name}: {exc}"
+                        print(err_msg, flush=True)
+                        _log_download(logpath, err_msg)
             else:
                 slow_eta_since = None
         else:

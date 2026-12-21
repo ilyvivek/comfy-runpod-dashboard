@@ -1886,7 +1886,7 @@ class RunPodManager:
                 f"aria2c -c -x8 -s8 -k2M --lowest-speed-limit=256K --timeout=15 --connect-timeout=10 --max-tries=8 --retry-wait=2 --file-allocation=none --summary-interval=2 {header_str} "
                 f'-d "$(dirname {shlex.quote(dest)})" -o {shlex.quote(filename)} {shlex.quote(url)} > "$DL_LOG" 2>&1 &\n'
                 f'DL_PID=$!\n'
-                f'python3 /tmp/pod_status.py watch {shlex.quote(filename)} "$DL_LOG" $DL_PID {shlex.quote(dest)} {shlex.quote(url)} 2>/dev/null &\n'
+                f'python3 /tmp/pod_status.py watch {shlex.quote(filename)} "$DL_LOG" $DL_PID {shlex.quote(dest)} {shlex.quote(url)} &\n'
                 f'DL_WATCH=$!\n'
                 # Store the per-download log path + dest in indexed arrays so the
                 # wait loop below can verify each one. Arrays are the clean way
