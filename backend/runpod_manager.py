@@ -772,6 +772,7 @@ class RunPodManager:
         self._boot_last_growth = 0.0     # unix time of the last byte growth
         self._boot_stall_warned = False  # warned the user about a stall already
         self._boot_last_sig = None       # last broadcast progress signature
+        self._boot_last_stage_secs = None
         self._boot_is_video = False      # True while booting for a video launch (picks the video boot limit)
         self._race_candidates_log = None  # the GPUs requested in the launch race (relayed to the app log)
         # DELIBERATE-TERMINATE TIMESTAMP (user report 2026-11-28, "Auto fix
@@ -3802,6 +3803,7 @@ class RunPodManager:
         self._boot_last_growth = time.time()
         self._boot_stall_warned = False
         self._boot_last_sig = None
+        self._boot_last_stage_secs = None
         self._boot_progress_seen = False
         self._boot_no_progress_warned = False
         self._boot_active_since = None
@@ -6370,10 +6372,12 @@ class RunPodManager:
                     if resp.status_code != 200:
                         resp = await hc.get(f"{self.state.proxy_base_url}/system_stats")
                 if resp.status_code == 200:
+                    _stage_secs = getattr(self, "_boot_last_stage_secs", None) or {}
                     _dl_still_running = (
-                        bool(self.state.boot_downloads)
-                        and "Models downloaded" not in (self.state.boot_stage_times or {})
-                        and any((d or {}).get("status") != "done" for d in self.state.boot_downloads)
+                        bool(self.state.boot_models)
+                        and not self.state.boot_via_live
+                        and "Models downloaded" not in _stage_secs
+                        and (self.state.pod_id or "") not in self._woken_pod_ids
                     )
                     if _dl_still_running:
                         if not _logged_overlapped_wait:
