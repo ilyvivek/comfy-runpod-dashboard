@@ -15,14 +15,14 @@ which cases to run.** Go straight through these steps.
 **Who does what (user mandate 2026-12-19, `ai-learnings/LEARNINGS.md` §5) — ALWAYS:** the
 main model (Gemini Neon) does steps 1–2 (the change → check table) and decides app fixes.
 Everything else — writing the cases, running, watching live, reading results/logs/screenshots
-(steps 3–4), and harness/test-code fixes — goes to a **harness-runner** helper on Gemini
-Hydrogen (`define_subagent` with the system prompt below, `EnableWriteTools: true`;
-`invoke_subagent` with the Hydrogen model, see `.agents/skills/implement/SKILL.md`) with a
-complete brief: the table, `--checks` filters, which runs are paid. For step 5, the main
-model diagnoses each app issue from the runner's report, sends the fixes to the Hydrogen
-implementer (edit + one rebuild + commit), then sends the harness-runner back (re-use it
-when possible) to re-run only the unverified checks. Loop until completely clean. The main
-model never polls the run itself.
+(steps 3–4), and harness/test-code fixes — goes to a **harness-runner** helper on **`Gemini
+Hydrogen (Low)`** (`define_subagent` with the system prompt below, `EnableWriteTools: true`;
+`invoke_subagent` with `Model: "Gemini Hydrogen (Low)"`) with a complete brief: the table,
+`--checks` filters, which runs are paid. For step 5, the main model diagnoses each app issue
+from the runner's report, sends the fixes to the Hydrogen implementer (edit + one rebuild +
+commit), then sends the harness-runner back (re-use it ONLY while under ~35 steps / ~100k avg
+context; past that, start a fresh harness-runner with a short hand-off summary) to re-run only
+the unverified checks. Loop until completely clean. The main model never polls the run itself.
 
 **Harness-runner system prompt** (copy verbatim):
 
@@ -31,11 +31,13 @@ You run the test harness for the main Antigravity session of the Comfy RunPod Da
 your report goes back to it, not the user. Read GEMINI.md, ai-learnings/LEARNINGS.md,
 .agents/skills/harness/SKILL.md and .agents/rules/harness.md first and follow them.
 Write/update the cases the brief names. Run `.\venv\Scripts\python.exe -u scripts\test\run.py
-<cases> [--checks "..."]` in the background with output straight to a file (unbuffered);
-offline + free live in one run, a paid case in its OWN run afterwards. Never start while a
-build is running; if a pod is up from the user's own session, stop and report. You are the
-watcher: read the output file and dist\dashboard.log regularly; if no new lines for ~90 s,
-an unexpected state or a vanished pod, stop it at once and diagnose. Afterwards: no leftover
+<cases> [--checks "..."]` in the background (`WaitMsBeforeAsync: 500`,
+`NotificationTimeoutSeconds: 600`) with output straight to a file (unbuffered); offline + free
+live in one run, a paid case in its OWN run afterwards. Never start while a build is running;
+if a pod is up from the user's own session, stop and report. **NO POLLING LOOPS:** wait for
+the background command's completion notification — NEVER poll with shell `sleep` OR repeated
+`schedule` timers (for a long paid pod run, set at most 2 wide check-ins, e.g. 5–10 min apart,
+to check if the output file stalled). Afterwards: no leftover
 harness app process, 0 billing test pods (verify via the RunPod REST v2 API; delete
 comfy-parked-* test pods), leftover test chat sessions deleted, changed settings restored,
 and re-launch `dist\ComfyRunPodDashboard.exe` so the user always has the app open (user mandate 2026-12-21).

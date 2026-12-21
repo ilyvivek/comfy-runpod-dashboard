@@ -16,7 +16,7 @@ const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
 const HEADING = '## 8. Rules learned from retrospectives (newest last)';
-const CAP = 120;
+const CAP = 300;
 
 function localDate() {
   const d = new Date();
@@ -98,10 +98,147 @@ function run(opts, dry) {
   if (p.changedLearn) fs.writeFileSync(p.learnFile, p.learnText);
   console.log('LEARNINGS.md: ' + p.lineCount + '/' + CAP + ' lines');
   if (p.lineCount > CAP) {
-    console.log('OVER CAP \u2014 merge or remove the weakest rules in ai-learnings/LEARNINGS.md now (keep it at or under 120 lines)');
+    console.log('OVER CAP \u2014 merge or remove the weakest rules in ai-learnings/LEARNINGS.md now (keep it at or under ' + CAP + ' lines)');
     return { code: 2, p };
   }
+  if (opts.root === ROOT) printBudgetSummary(opts.root);
   return { code: 0, p };
+}
+
+function fmtM(n) { return (n / 1e6).toFixed(2) + 'M'; }
+function fmtK(n) { return Math.round(n / 1e3) + 'k'; }
+
+function scanLog7d(root, now) {
+  const logFile = path.join(root, 'ai-learnings', 'LOG.md');
+  let txt = '';
+  try { txt = fs.readFileSync(logFile, 'utf8'); } catch { return { ag: 0, claude: 0, repeats: [] }; }
+  const cutoff = now - 7 * 86400e3;
+  const sections = txt.split(/^## /m).slice(1);
+  let ag = 0, claude = 0;
+  const themes = [
+    { name: 'long chat / high context', re: /long chat|too long|context|150k|200k|100k|fresh chat/i, count: 0 },
+    { name: 'bloated / reused helper', re: /helper|bloated|reused/i, count: 0 },
+    { name: 'unbatched / sequential', re: /batch|unbatched|sequential/i, count: 0 },
+    { name: 'build in main / extra build', re: /\bbuild\b/i, count: 0 },
+    { name: 'timer / polling / sleep', re: /sleep|poll|schedule|timer/i, count: 0 },
+    { name: 'log reading in main', re: /\blog\b|dashboard\.log/i, count: 0 }
+  ];
+  for (const sec of sections) {
+    const firstLine = sec.split(/\r?\n/)[0] || '';
+    const dm = firstLine.match(/^(\d{4}-\d{2}-\d{2})/);
+    if (!dm) continue;
+    const ts = Date.parse(dm[1] + 'T23:59:59Z');
+    if (isNaN(ts) || ts < cutoff) continue;
+    if (/antigravity/i.test(firstLine)) ag++;
+    else if (/claude/i.test(firstLine)) claude++;
+    // Scan ONLY Misses / Real misses lines so "What went well" never triggers false repeat alarms
+    const missLines = sec.split(/\r?\n/).filter(l => /^\s*[-*]?\s*\*?\*?(Real\s+)?Misses\b/i.test(l)).join('\n');
+    if (missLines && !/misses\*?\*?:?\s*none\.?\s*$/i.test(missLines)) {
+      for (const t of themes) { if (t.re.test(missLines)) t.count++; }
+    }
+  }
+  const repeats = themes.filter(t => t.count >= 2).sort((a, b) => b.count - a.count);
+  return { ag, claude, repeats };
+}
+
+function scanAntigravityTranscripts(now) {
+  const brainDir = path.join(os.homedir(), '.gemini', 'antigravity', 'brain');
+  if (!fs.existsSync(brainDir)) return null;
+  const c24 = now - 86400e3, c7d = now - 7 * 86400e3;
+  const empty = () => ({ main: { steps: 0, inTok: 0, outTok: 0 }, helper: { steps: 0, inTok: 0, outTok: 0 } });
+  const w24 = empty(), w7d = empty();
+  for (const d of fs.readdirSync(brainDir)) {
+    const tf = path.join(brainDir, d, '.system_generated', 'logs', 'transcript.jsonl');
+    if (!fs.existsSync(tf)) continue;
+    try { if (fs.statSync(tf).mtimeMs < c7d) continue; } catch { continue; }
+    let txt = '';
+    try { txt = fs.readFileSync(tf, 'utf8'); } catch { continue; }
+    for (const line of txt.split('\n')) {
+      if (!line.trim()) continue;
+      let e; try { e = JSON.parse(line); } catch { continue; }
+      if (e.type !== 'PLANNER_RESPONSE') continue;
+      const ts = Date.parse(e.created_at);
+      if (isNaN(ts) || ts < c7d) continue;
+      const isHelper = /hydrogen|helium|flash/i.test(String(e.model || ''));
+      const bucket = isHelper ? 'helper' : 'main';
+      const inT = Number(e.input_tokens || 0) + Number(e.cache_read_tokens || 0);
+      const outT = Number(e.output_tokens || 0);
+      w7d[bucket].steps++; w7d[bucket].inTok += inT; w7d[bucket].outTok += outT;
+      if (ts >= c24) { w24[bucket].steps++; w24[bucket].inTok += inT; w24[bucket].outTok += outT; }
+    }
+  }
+  return { w24, w7d };
+}
+
+function scanClaudeTranscripts(now) {
+  const claudeDir = path.join(os.homedir(), '.claude', 'projects', 'f--Stash-comfy-runpod-dashboard');
+  if (!fs.existsSync(claudeDir)) return null;
+  const c24 = now - 86400e3, c7d = now - 7 * 86400e3;
+  const empty = () => ({ main: { steps: 0, inTok: 0, outTok: 0 }, helper: { steps: 0, inTok: 0, outTok: 0 } });
+  const w24 = empty(), w7d = empty();
+  const scanFile = (fp, forceHelper) => {
+    try { if (fs.statSync(fp).mtimeMs < c7d) return; } catch { return; }
+    let txt = '';
+    try { txt = fs.readFileSync(fp, 'utf8'); } catch { return; }
+    const byId = new Map();
+    for (const line of txt.split('\n')) {
+      if (!line.trim()) continue;
+      let e; try { e = JSON.parse(line); } catch { continue; }
+      const u = e.message && e.message.usage;
+      const mid = e.message && e.message.id;
+      const mdl = e.message && e.message.model;
+      if (!u || !mid || !mdl || mdl === '<synthetic>') continue;
+      const ts = Date.parse(e.timestamp);
+      if (isNaN(ts) || ts < c7d) continue;
+      const isHelper = forceHelper || !!e.isSidechain || /sonnet|haiku/i.test(String(mdl));
+      const inT = Number(u.input_tokens || 0) + Number(u.cache_read_input_tokens || 0) + Number(u.cache_creation_input_tokens || 0);
+      const outT = Number(u.output_tokens || 0);
+      byId.set(mid, { bucket: isHelper ? 'helper' : 'main', inT, outT, ts });
+    }
+    for (const v of byId.values()) {
+      w7d[v.bucket].steps++; w7d[v.bucket].inTok += v.inT; w7d[v.bucket].outTok += v.outT;
+      if (v.ts >= c24) { w24[v.bucket].steps++; w24[v.bucket].inTok += v.inT; w24[v.bucket].outTok += v.outT; }
+    }
+  };
+  for (const f of fs.readdirSync(claudeDir)) {
+    if (!f.endsWith('.jsonl')) continue;
+    scanFile(path.join(claudeDir, f), false);
+    const subDir = path.join(claudeDir, f.replace(/\.jsonl$/, ''), 'subagents');
+    if (fs.existsSync(subDir)) {
+      for (const sf of fs.readdirSync(subDir)) {
+        if (/^agent-.*\.jsonl$/.test(sf)) scanFile(path.join(subDir, sf), true);
+      }
+    }
+  }
+  return { w24, w7d };
+}
+
+function fmtBucket(label, b) {
+  return label + ': Main ' + b.main.steps + ' steps (' + fmtM(b.main.inTok) + ' in, ' + fmtK(b.main.outTok) + ' out) | Helpers ' + b.helper.steps + ' steps (' + fmtM(b.helper.inTok) + ' in, ' + fmtK(b.helper.outTok) + ' out)';
+}
+
+function printBudgetSummary(root) {
+  const now = Date.now();
+  const log7d = scanLog7d(root, now);
+  console.log('--- Rolling 7d Budget & Repeat-Miss Summary ---');
+  console.log('LOG.md (7d): ' + log7d.ag + ' Antigravity, ' + log7d.claude + ' Claude Code');
+  if (log7d.repeats.length) {
+    for (const r of log7d.repeats.slice(0, 3)) {
+      console.log('REPEAT MISS (' + r.count + 'x): ' + r.name + ' -> promote to LEARNINGS.md §8');
+    }
+  } else {
+    console.log('Repeat misses (2+ in 7d): none');
+  }
+  const ag = scanAntigravityTranscripts(now);
+  if (ag) {
+    console.log(fmtBucket('Antigravity 24h', ag.w24));
+    console.log(fmtBucket('Antigravity 7d ', ag.w7d));
+  }
+  const cl = scanClaudeTranscripts(now);
+  if (cl) {
+    console.log(fmtBucket('Claude Code 24h', cl.w24));
+    console.log(fmtBucket('Claude Code 7d ', cl.w7d));
+  }
 }
 
 function selftest() {
@@ -143,7 +280,7 @@ function selftest() {
 
 const argv = process.argv.slice(2);
 const o = { root: ROOT };
-let dry = false, self = false;
+let dry = false, self = false, budget = false;
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--tool') o.tool = argv[++i];
   else if (argv[i] === '--title') o.title = argv[++i];
@@ -151,6 +288,8 @@ for (let i = 0; i < argv.length; i++) {
   else if (argv[i] === '--rules') o.rulesPath = argv[++i];
   else if (argv[i] === '--dry') dry = true;
   else if (argv[i] === '--selftest') self = true;
+  else if (argv[i] === '--budget') budget = true;
 }
 if (self) selftest();
+else if (budget) { printBudgetSummary(ROOT); process.exit(0); }
 else process.exit(run(o, dry).code);

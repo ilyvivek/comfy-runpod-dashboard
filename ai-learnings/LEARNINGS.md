@@ -2,7 +2,7 @@
 
 Shared by **Claude Code** and **Antigravity**; every chat in either tool follows it.
 Kilo Code does NOT use it (Kilo pays per token through an API and has its own
-`AGENTS.md` + `LESSONS.md`, which stay untouched). Keep this file at or under 120 lines: it is
+`AGENTS.md` + `LESSONS.md`, which stay untouched). Keep this file at or under 300 lines: it is
 read in every chat. History and evidence go in `ai-learnings/LOG.md` (read on demand only).
 
 Words used below:
@@ -10,7 +10,8 @@ Words used below:
   Claude Opus (Claude Code) / Gemini Neon (Antigravity). Its model and thinking level are
   NEVER switched by the user mid-chat.
 - **Helper** = a subagent on a cheaper model and/or lower thinking level that does legwork:
-  Sonnet (Claude Code) / Gemini Hydrogen (Antigravity).
+  Sonnet (Claude Code) / Gemini Hydrogen (Low) by default in Antigravity (`Medium` only for
+  tricky multi-file code logic).
 - **Context** = the whole conversation so far. EVERY step re-sends all of it, so a long chat
   makes every later step cost more. This is the #1 limit burner (LOG.md 2026-12-19).
 
@@ -40,8 +41,10 @@ helper** — the user never has to switch the main chat's model or thinking leve
 4. **Briefs are complete and one-shot:** the approved plan item by item, exact
    files/functions, known facts with file:line, what must NOT change, rebuild yes/no, commit
    message, report format. A vague brief = a second helper run.
-5. **Continue a helper instead of starting a new one** for follow-up work on the same topic
-   (it keeps what it already read). Start fresh only for a new topic.
+5. **Cap helper lifespans (hard rule):** continue a helper for follow-up work on the same topic
+   ONLY while it is under **~35 steps and ~100k avg context**. Past that, start a fresh helper
+   with a short hand-off summary — a 150–230 step helper at 200k context burns more quota than
+   the main model.
 6. **One question round.** Gather everything, then ask all the user's decisions in ONE message.
 7. **Short messages.** Plain English, no essays. Output words are the most expensive words.
 
@@ -49,8 +52,9 @@ helper** — the user never has to switch the main chat's model or thinking leve
 
 1. **One task (or one mods/reports batch) per chat.** After a task is closed, the next
    unrelated task goes in a NEW chat (`/newchat`).
-2. **Start a fresh chat early:** after ~150 main-model steps, after the first
-   summarize-and-continue, or when moving to an unrelated area. The hand-off carries what matters.
+2. **Start a fresh chat early:** after **~40–50 main-model steps** or **~100k avg context**,
+   after the first summarize-and-continue, or when moving to an unrelated area. The hand-off
+   carries what matters.
 3. **Don't drag big outputs into the chat:** no whole logs, JSON files, big diffs or long
    command output. Grep with a pattern, take the tail, count, or let a helper summarise.
 4. **Images are costly in the main chat.** Helpers judge screenshots; the main model opens
@@ -67,8 +71,10 @@ helper** — the user never has to switch the main chat's model or thinking leve
 3. **Don't re-read what you already saw this chat**; re-search with a grep if unsure.
 4. **All edits to a file in one pass**; independent files edited in the same step.
 5. **All verification greps in one step** after an edit batch, confirming every block landed.
-6. **Long things run in the background** (build, harness, big scripts); keep working on
-   anything independent; wait for the notification — never sleep/poll loops.
+6. **Long things run in the background — NO timer-polling loops:** start builds/harness/big
+   scripts in the background and wait for the completion notification. Never poll with shell
+   `sleep` OR repeated `schedule` timers (max 2 wide check-ins on a long paid pod run).
+   Investigators filter logs with one search command first — never page through raw log files.
 7. **Build ONCE per fix batch, after the last edit** (`git diff --stat` first).
 8. **Never start the harness while a build is still running** — the build must pass first.
 
@@ -91,16 +97,19 @@ helper** — the user never has to switch the main chat's model or thinking leve
 
 ## 6. End-of-task retrospective — AUTOMATIC (every task that changed a file)
 
-1. Run the scorecard: `node .claude/tools/retro_scorecard.js` / `node .agents/tools/retro_scorecard.js`.
-2. Judge: main vs helper steps and usage, main-model jobs a helper should have done, average
-   context per step, anything redone, the slowest step, plan-before-edit, batching.
+1. Run the scorecard + rolling budget check: `node .claude/tools/retro_scorecard.js` or
+   `node .agents/tools/retro_scorecard.js` (plus `--window 24h` and `node ai-learnings/record.js --budget`).
+2. Judge: main vs helper steps and avg context, bloated helpers (>40 steps or >100k avg),
+   timer-polling (>3 `schedule` calls), main-model jobs a helper should have done, anything
+   redone, the slowest step, plan-before-edit, batching.
 3. Write "How this chat went" (5–8 plain lines) in the closing message.
 4. **Record it automatically, no approval needed:** write the entry (tool, task, numbers,
    misses, strategy for next time) and any new rules to temp files, then ONE command:
    `node ai-learnings/record.js --tool <claude|antigravity> --title "<task>" --entry <file> [--rules <file>]`.
-   New rules are concrete, one line, and name the trigger and the action. Tell the user in
+   **Repeat-miss promotion rule:** if a miss appears 2+ times in recent retros (flagged by
+   `record.js`), you MUST add a concrete 1-line rule to §8 in the same step. Tell the user in
    one line which rules were added.
-5. If it reports OVER CAP, merge or drop the weakest rules in this file in the same step.
+5. If it reports OVER CAP (>300 lines), merge or drop the weakest rules in this file now.
 6. Commit `ai-learnings/` with the task's other files (only your own LOG entry — `git diff`
    first; another session may be writing too).
 
@@ -118,3 +127,7 @@ helper** — the user never has to switch the main chat's model or thinking leve
 4. Before a paid harness case whose boot set is over ~30 GB (e.g. MiniMax H3), estimate download time against the user's 180 s boot-failure threshold and, if it may not fit, ask about a one-off CRD_TEST_ALLOW_SLOW_BOOT exception in the same question round as the run approval. (Claude Code, 2026-12-20)
 5. Before changing the app AI's plan rules, read the WHOLE logged plan plus the related route text (e.g. the opening-still route) and state what each step is for; never ban a step whose purpose you have not checked. (Claude Code, 2026-12-20)
 6. Every brief that edits the app AI's instruction files (tier0_rules.md, assistant_knowledge.md, prompt_template.md, guidelines) names BOTH the backend template and the live dist copy; verify both with a diff afterwards. (Claude Code, 2026-12-20)
+7. Never poll a background harness or build with repeated `schedule` timers; wait for the completion notification (max 2 wide check-ins on a long paid run). (Antigravity, 2026-12-21)
+8. Start a fresh helper once an active helper passes ~35 steps or ~100k avg context; continuing a 150–230 step helper burns more quota than the main model. (Antigravity, 2026-12-21)
+9. Default Antigravity helpers (investigator, harness-runner, routine implementer) to `Gemini Hydrogen (Low)`; use `Gemini Hydrogen (Medium)` only for tricky multi-file logic. (Antigravity, 2026-12-21)
+10. Investigators filter `dist\dashboard.log` and pod logs with one search command (`Select-String`/regex) before reading; never page through raw logs with dozens of `read_file` calls. (Antigravity, 2026-12-21)

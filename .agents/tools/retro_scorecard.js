@@ -2,7 +2,7 @@
 // retro_scorecard.js - measures how well an Antigravity chat followed the speed and safety rules.
 // Reads Antigravity's transcript.jsonl (and any invoked subagent transcripts).
 // Antigravity-only file; neither Claude Code nor Kilo Code reads .agents/.
-// Usage: node .agents/tools/retro_scorecard.js [--id <conversationId>] [--transcript <path>] [--since <ISO time>] [--json]
+// Usage: node .agents/tools/retro_scorecard.js [--id <conversationId>] [--transcript <path>] [--since <ISO time>] [--window <Nh|Nd>] [--json]
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -10,11 +10,12 @@ const os = require('os');
 
 const BRAIN_DIR = path.join(os.homedir(), '.gemini', 'antigravity', 'brain');
 const args = process.argv.slice(2);
-let convId = null, explicitTranscript = null, since = null, asJson = false;
+let convId = null, explicitTranscript = null, since = null, asJson = false, windowSpec = null;
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--id') convId = args[++i];
   else if (args[i] === '--transcript') explicitTranscript = args[++i];
   else if (args[i] === '--since') since = Date.parse(args[++i]);
+  else if (args[i] === '--window') windowSpec = args[++i];
   else if (args[i] === '--json') asJson = true;
   else if (!args[i].startsWith('--') && !convId) convId = args[i];
 }
@@ -102,8 +103,8 @@ function analyze(label, file) {
     label, steps: 0, batched: 0, longestReadStreak: 0, background: 0,
     slow: [], sleeps: [], builds: [], rereads: [], appKills: [], protectedWrites: [],
     addAll: [], commits: 0, harness: [], newCases: [], firstTs: null, lastTs: null, waitSec: 0,
-    tokens: { input: 0, cacheRead: 0, output: 0 }, models: new Set(), subagentIds: [], plSteps: 0,
-    jobs: { harness: 0, build: 0, appLog: 0, polling: 0 }
+    tokens: { input: 0, cacheRead: 0, output: 0 }, models: new Set(), subagentIds: [], plSteps: 0, avgCtx: 0,
+    jobs: { harness: 0, build: 0, appLog: 0, polling: 0, timers: 0 }
   };
 
   const readCount = {};
@@ -170,6 +171,7 @@ function analyze(label, file) {
         if (/build_exe|verify_built_exe/.test(js)) r.jobs.build++;
         if (/dashboard\.log|pod_logs/.test(js)) r.jobs.appLog++;
         if (/\bsleep\b|start-sleep|until /.test(js)) r.jobs.polling++;
+        if (nm === 'schedule') r.jobs.timers++;
       }
       const dur = res ? parseDurationFromContent(res.content) : null;
 
@@ -237,14 +239,66 @@ function analyze(label, file) {
   }
   r.slow.sort((a, b) => b.sec - a.sec);
   r.models = Array.from(r.models);
+  r.avgCtx = r.plSteps ? Math.round((r.tokens.input + r.tokens.cacheRead) / r.plSteps) : 0;
   return r;
 }
+
+function runWindow(spec) {
+  const m = String(spec || '').match(/^(\d+)([hd])$/i);
+  if (!m) { console.error('Invalid --window (use e.g. 24h or 7d): ' + spec); process.exit(1); }
+  const ms = parseInt(m[1], 10) * (m[2].toLowerCase() === 'd' ? 86400e3 : 3600e3);
+  const cutoff = Date.now() - ms;
+  if (!fs.existsSync(BRAIN_DIR)) { console.error('Brain dir not found: ' + BRAIN_DIR); process.exit(1); }
+  const main = { steps: 0, prompt: 0, out: 0 };
+  const helper = { steps: 0, prompt: 0, out: 0 };
+  const consumers = [];
+  for (const d of fs.readdirSync(BRAIN_DIR)) {
+    const tf = path.join(BRAIN_DIR, d, '.system_generated', 'logs', 'transcript.jsonl');
+    if (!fs.existsSync(tf)) continue;
+    try { if (fs.statSync(tf).mtimeMs < cutoff) continue; } catch { continue; }
+    let steps = 0, prompt = 0, out = 0, timers = 0;
+    const models = new Set();
+    for (const e of readJsonl(tf)) {
+      if (e.type !== 'PLANNER_RESPONSE') continue;
+      const ts = Date.parse(e.created_at);
+      if (isNaN(ts) || ts < cutoff) continue;
+      const p = Number(e.input_tokens || 0) + Number(e.cache_read_tokens || 0);
+      const o = Number(e.output_tokens || 0);
+      const isHelper = /hydrogen|helium|flash/i.test(String(e.model || ''));
+      const b = isHelper ? helper : main;
+      b.steps++; b.prompt += p; b.out += o;
+      steps++; prompt += p; out += o;
+      if (e.model) models.add(e.model);
+      for (const c of (Array.isArray(e.tool_calls) ? e.tool_calls : [])) {
+        if (String(c.name || '').toLowerCase() === 'schedule') timers++;
+      }
+    }
+    if (steps > 0) consumers.push({ id: d.slice(0, 8), models: Array.from(models).join(', ') || '?', steps, avgCtx: Math.round(prompt / steps), prompt, timers });
+  }
+  consumers.sort((a, b) => b.prompt - a.prompt);
+  const totSteps = main.steps + helper.steps, totPrompt = main.prompt + helper.prompt, totOut = main.out + helper.out;
+  const fM = n => (n / 1e6).toFixed(2) + 'M', fK = n => Math.round(n / 1e3) + 'k';
+  console.log('WINDOW SUMMARY (last ' + spec + ')');
+  console.log('Total: ' + totSteps + ' API steps, ' + fM(totPrompt) + ' prompt tokens, ' + fK(totOut) + ' output tokens');
+  console.log('Main (neon/carbon/orchestrator): ' + main.steps + ' steps, ' + fM(main.prompt) + ' prompt, ' + fK(main.out) + ' out');
+  console.log('Helpers (hydrogen/helium/flash): ' + helper.steps + ' steps, ' + fM(helper.prompt) + ' prompt, ' + fK(helper.out) + ' out');
+  console.log('Top 5 token consumers:');
+  for (const c of consumers.slice(0, 5)) {
+    console.log('  - ' + c.id + ' (' + c.models + '): ' + c.steps + ' steps, avg ' + fmtNum(c.avgCtx) + '/step, ' + fM(c.prompt) + ' prompt, ' + c.timers + ' schedule');
+  }
+  process.exit(0);
+}
+if (windowSpec) runWindow(windowSpec);
 
 // ---- locate transcript ----
 let mainFile = explicitTranscript;
 let sid = convId;
 if (!mainFile) {
   if (sid) {
+    if (!fs.existsSync(path.join(BRAIN_DIR, sid)) && fs.existsSync(BRAIN_DIR)) {
+      const match = fs.readdirSync(BRAIN_DIR).find(d => d.toLowerCase().startsWith(sid.toLowerCase()));
+      if (match) sid = match;
+    }
     mainFile = path.join(BRAIN_DIR, sid, '.system_generated', 'logs', 'transcript.jsonl');
   } else {
     const latest = findLatestTranscript();
@@ -284,14 +338,19 @@ const t0 = main.firstTs !== null ? main.firstTs : (times.length ? Math.min.apply
 const t1 = ends.length ? Math.max.apply(null, ends) : null;
 const chatSec = t0 !== null && t1 !== null && isFinite(t0) ? (t1 - t0) / 1000 : 0;
 
-const mainAvgCtx = main.plSteps ? (main.tokens.input + main.tokens.cacheRead) / main.plSteps : 0;
+const mainAvgCtx = main.avgCtx;
 const jobsBad = main.jobs.harness + main.jobs.build + main.jobs.polling > 0;
 const logBad = main.jobs.appLog > 10;
-const longChat = main.steps > 150 || mainAvgCtx > 150000;
+const longChat = main.steps > 50 || mainAvgCtx > 100000;
+const bloatedHelpers = helpers.filter((h) => h.steps > 40 || h.avgCtx > 100000);
+const highTierHelpers = helpers.filter((h) => h.models.some((m) => /-(medium|high)\b/i.test(m)));
+const timerPolling = all.filter((r) => r.jobs.timers > 3);
 
 if (asJson) {
   console.log(JSON.stringify({
-    mainModelJobs: main.jobs, mainAvgContextPerStep: Math.round(mainAvgCtx), freshChatAdvised: longChat,
+    mainModelJobs: main.jobs, mainAvgContextPerStep: mainAvgCtx, freshChatAdvised: longChat,
+    bloatedHelpers: bloatedHelpers.map((h) => ({ label: h.label, steps: h.steps, avgCtx: h.avgCtx })),
+    timerPolling: timerPolling.map((r) => ({ label: r.label, timers: r.jobs.timers })),
     conversationId: sid,
     since: since ? new Date(since).toISOString() : null,
     chatSeconds: chatSec,
@@ -390,13 +449,27 @@ else {
 
 L.push('9. Time & logged tokens');
 L.push('   Chat length ' + fmtSec(chatSec) + '; waited in the foreground (over 60s each): ' + fmtSec(total.waitSec) + '.');
-L.push('   Tokens: In ' + fmtNum(total.inputTokens) + ' · Cache R ' + fmtNum(total.cacheReadTokens) + ' (' + pct(total.cacheReadTokens, totalPromptTokens) + ' cache hit) · Out ' + fmtNum(total.outputTokens) + '.');
+const fTok = (n) => n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : Math.round(n / 1e3) + 'k';
+for (const r of all) {
+  const rPrompt = r.tokens.input + r.tokens.cacheRead;
+  L.push('   ' + r.label + ' [' + (r.models.join(', ') || '?') + ']: ' + r.plSteps + ' API steps, ' + fTok(rPrompt) + ' prompt, ' + fTok(r.tokens.output) + ' out, ' + pct(r.tokens.cacheRead, rPrompt) + ' cache hit, avg ' + fmtNum(r.avgCtx) + '/step.');
+}
+L.push('   Grand total: In ' + fmtNum(total.inputTokens) + ' · Cache R ' + fmtNum(total.cacheReadTokens) + ' (' + pct(total.cacheReadTokens, totalPromptTokens) + ' cache hit) · Out ' + fmtNum(total.outputTokens) + '.');
 
 L.push('10. Main-model jobs a helper should do');
-L.push('   Main chat tool calls: harness ' + main.jobs.harness + ', build ' + main.jobs.build + ', app-log reads ' + main.jobs.appLog + ', polling/waiting ' + main.jobs.polling + '.');
+L.push('   Main chat tool calls: harness ' + main.jobs.harness + ', build ' + main.jobs.build + ', app-log reads ' + main.jobs.appLog + ', polling/waiting ' + main.jobs.polling + ', timers ' + main.jobs.timers + '.');
 if (jobsBad) L.push('   CHECK: harness/build/polling ran in the main chat; these should run in a helper.');
 if (logBad) L.push('   CHECK: ' + main.jobs.appLog + ' app-log reads in the main chat (over 10); a helper should read logs.');
 if (longChat) L.push('   CHECK: start a fresh chat sooner (main average context ' + fmtNum(mainAvgCtx) + ' tokens per step, ' + main.steps + ' main steps).');
+for (const h of bloatedHelpers) {
+  L.push('   CHECK: ' + h.label + ' bloated helper: start a fresh helper after ~35 steps or ~100k avg context (' + h.steps + ' steps, avg ' + fmtNum(h.avgCtx) + '/step).');
+}
+for (const h of highTierHelpers) {
+  L.push('   CHECK: ' + h.label + ' used Medium/High thinking (' + h.models.join(', ') + '); default helpers to Gemini Hydrogen (Low) unless tricky multi-file logic.');
+}
+for (const r of timerPolling) {
+  L.push('   CHECK: ' + r.label + ' timer-polling loop: ' + r.jobs.timers + ' schedule calls; wait for background completion notification instead.');
+}
 
 L.push('');
 L.push('BIGGEST SPEED OPPORTUNITIES');
@@ -404,7 +477,7 @@ L.push('   1. Foreground waits: ' + (slowAll.length ? fmtSec(total.waitSec) + ' 
 const worst = all.slice().sort((a, b) => b.longestReadStreak - a.longestReadStreak)[0];
 L.push('   2. Longest run of look-only single steps: ' + worst.longestReadStreak + ' (' + worst.label + '); batching them saves steps.');
 L.push('   3. ' + pct(total.batched, total.steps) + ' of steps were batched (' + (total.steps - total.batched) + ' single-action steps).');
-if (jobsBad || logBad) L.push('   4. Main-model jobs a helper should do: harness ' + main.jobs.harness + ', build ' + main.jobs.build + ', polling ' + main.jobs.polling + ', app-log reads ' + main.jobs.appLog + '.');
+if (jobsBad || logBad || timerPolling.length) L.push('   4. Main-model jobs a helper should do: harness ' + main.jobs.harness + ', build ' + main.jobs.build + ', polling ' + main.jobs.polling + ', app-log reads ' + main.jobs.appLog + ', timers ' + main.jobs.timers + '.');
 if (longChat) L.push('   5. Chat too long: start a fresh chat sooner (' + main.steps + ' main steps, average context ' + fmtNum(mainAvgCtx) + '/step).');
 
 console.log(L.join('\n'));

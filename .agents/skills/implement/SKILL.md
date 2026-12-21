@@ -23,10 +23,10 @@ directly yourself.)
 2. **Launch it** via `invoke_subagent`:
    - `TypeName`: `"implementer"`
    - `Role`: `"Hydrogen Implementer"` (or a task-specific 2–5 word role)
-   - `Model`: the **Gemini Hydrogen** model — pick it by its exact value from
-     `invoke_subagent`'s own `Model` options (it replaced the older `"flash"` setting; never
-     guess the value). If Hydrogen is not offered, use the cheapest offered model and tell
-     the user in one line.
+   - `Model`: default to **`"Gemini Hydrogen (Low)"`** (use `"Gemini Hydrogen (Medium)"` ONLY
+     when the approved plan has tricky multi-file logic). Never guess the value — pick it
+     from `invoke_subagent`'s own `Model` options. If Hydrogen is not offered, use the
+     cheapest offered model and tell the user in one line.
    - `Workspace`: `"inherit"`
    - `Prompt`: a **complete, self-contained brief** containing:
      - every approved plan item, step by step;
@@ -50,21 +50,24 @@ directly yourself.)
 
 ## Other helpers (user mandate 2026-12-19 — `ai-learnings/LEARNINGS.md` §1)
 
-All on Gemini Hydrogen, defined once per conversation with `define_subagent`, launched with
-`invoke_subagent` (`Workspace: "inherit"`). Reports are capped at ~40 lines: conclusions with
-evidence, never dumps. Re-use the same helper for follow-up work on the same topic when the
-tool allows it, instead of defining a fresh one.
+All default to **`Gemini Hydrogen (Low)`**, defined once per conversation with `define_subagent`,
+launched with `invoke_subagent` (`Workspace: "inherit"`). Reports are capped at ~40 lines:
+conclusions with evidence, never dumps. **Helper lifespan cap:** re-use the same helper for
+follow-up work on the same topic ONLY while it is under ~35 steps and ~100k avg context; past
+that, start a fresh helper with a short hand-off summary so context does not snowball.
 
-- **investigator** (`EnableWriteTools: false`): broad code searches, log and pod-log digging,
-  "find where X happens". System prompt: "You collect evidence for the main Antigravity
-  session of the Comfy RunPod Dashboard. READ-ONLY: never edit, commit, launch a pod, run the
-  harness, or close the app. Follow `ai-learnings/LEARNINGS.md` §4 (batch searches, whole
-  functions, no re-reads). `dist\dashboard.log` first; pod logs in `dist\pod_logs\<pod>\`; log
-  times are UTC, the machine is US Central. Never print whole logs/files. Report (≤40 lines):
-  the answer first, then each finding with `file:line` or one quoted log line, then what you
-  looked for and did not find, then open questions."
-- **harness-runner** (`EnableWriteTools: true`): writes/updates harness cases, runs and
-  watches the harness, reads every result and screenshot. Its system prompt is in
+- **investigator** (`EnableWriteTools: false`, `Gemini Hydrogen (Low)`): broad code searches,
+  log and pod-log digging, "find where X happens". System prompt: "You collect evidence for
+  the main Antigravity session of the Comfy RunPod Dashboard. READ-ONLY: never edit, commit,
+  launch a pod, run the harness, or close the app. Follow `ai-learnings/LEARNINGS.md` §4 (batch
+  searches, whole functions, no re-reads). `dist\dashboard.log` first; pod logs in
+  `dist\pod_logs\<pod>\`; log times are UTC, the machine is US Central. **Filter logs with one
+  search command (`Select-String`) first — never page through raw logs with repeated `read_file`
+  calls.** Never print whole logs/files. Report (≤40 lines): the answer first, then each finding
+  with `file:line` or one quoted log line, then what you looked for and did not find, then open
+  questions."
+- **harness-runner** (`EnableWriteTools: true`, `Gemini Hydrogen (Low)`): writes/updates harness
+  cases, runs and watches the harness, reads every result and screenshot. Its system prompt is in
   `.agents/skills/harness/SKILL.md` ("Harness-runner system prompt").
 
 ## Hydrogen Implementer System Prompt
