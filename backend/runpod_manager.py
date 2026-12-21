@@ -604,12 +604,26 @@ def _vram_floor_for_set(
                 # top: the video working set already scales with the canvas
                 # (frames x W/16 x H/16 tokens), so adding it would count the canvas twice.
                 _te_gb = sum(_model_vram_gb(m) for m in model_set if (m.get("type") or "").lower() == "text_encoders")
-                _dit_gb = sum(_model_vram_gb(m) for m in model_set
-                              if (m.get("type") or "").lower() in ("diffusion_models", "checkpoints"))
+                _dit_models = [m for m in model_set if (m.get("type") or "").lower() in ("diffusion_models", "checkpoints")]
+                _wan22_high = any("wan" in str(m.get("filename") or "").lower() and "2.2" in str(m.get("filename") or "").lower() and "high" in str(m.get("filename") or "").lower() for m in _dit_models)
+                _wan22_low = any("wan" in str(m.get("filename") or "").lower() and "2.2" in str(m.get("filename") or "").lower() and "low" in str(m.get("filename") or "").lower() for m in _dit_models)
+                _is_wan22_moe = len(_dit_models) >= 2 and _wan22_high and _wan22_low
+                if _is_wan22_moe:
+                    _dit_gb = max(_model_vram_gb(m) for m in _dit_models)
+                    logger.info("[PodManager] Wan 2.2 MoE sequential experts: sizing VRAM for ONE active expert (%.1f GB) instead of both.", _dit_gb)
+                else:
+                    _dit_gb = sum(_model_vram_gb(m) for m in _dit_models)
                 if _dit_gb <= 0:
                     _dit_gb = _ckpt_gb
                 _vae_gb = sum(_model_vram_gb(m) for m in model_set if (m.get("type") or "").lower() == "vae")
-                _lora_gb = sum(_model_vram_gb(m) for m in model_set if (m.get("type") or "").lower() == "loras")
+                _lora_models = [m for m in model_set if (m.get("type") or "").lower() == "loras"]
+                if _is_wan22_moe:
+                    _sum_high = sum(_model_vram_gb(m) for m in _lora_models if "high" in str(m.get("filename") or "").lower() and "low" not in str(m.get("filename") or "").lower())
+                    _sum_low = sum(_model_vram_gb(m) for m in _lora_models if "low" in str(m.get("filename") or "").lower() and "high" not in str(m.get("filename") or "").lower())
+                    _sum_shared = sum(_model_vram_gb(m) for m in _lora_models if not ("high" in str(m.get("filename") or "").lower() or "low" in str(m.get("filename") or "").lower()) or ("high" in str(m.get("filename") or "").lower() and "low" in str(m.get("filename") or "").lower()))
+                    _lora_gb = max(_sum_high, _sum_low) + _sum_shared
+                else:
+                    _lora_gb = sum(_model_vram_gb(m) for m in _lora_models)
                 _text_stage = (_te_gb + 2.0) if _te_gb > 0 else 0.0
                 _sampling_stage = _dit_gb + _vae_gb + _lora_gb + _video_extra + 2.0
                 min_vram = max(_text_stage, _sampling_stage)
