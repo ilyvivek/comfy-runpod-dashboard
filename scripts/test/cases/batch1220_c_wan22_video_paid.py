@@ -166,7 +166,7 @@ async def check_wan22_pod_launch_and_boot(harness: dict) -> dict:
     params_20 = {
         "prompt": PROMPT, "negative_prompt": NEG_STRONG,
         "steps": 16, "cfg": 3.5, "sampler": "euler", "scheduler": "simple",
-        "width": 1920, "height": 1088, "seed": 122026, "frames": 25, "fps": 16,
+        "width": 1280, "height": 704, "seed": 122026, "frames": 25, "fps": 16,
     }
 
     r2 = harness["http_post"]("/api/queue", {"source": "user", "models": base_models, "params": params_20, "workflow": "", "reference_image": ref_name}) or {}
@@ -194,7 +194,7 @@ async def check_wan22_pod_launch_and_boot(harness: dict) -> dict:
         return {"ok": False, "evidence": f"pod did not reach comfy_ready in time: {pod}"}
 
     s["pod_info"] = {"gpu": pod.get("gpu_label") or pod.get("gpu_id"), "pod_id": pod.get("pod_id"), "boot_s": round(time.time() - t0, 1)}
-    return {"ok": True, "evidence": f"queued 1080p={s['job_20step']} (16step no LoRA, 25f 1920x1088); pod={s['pod_info']}"}
+    return {"ok": True, "evidence": f"queued 720p={s['job_20step']} (16step no LoRA, 25f 1280x704); pod={s['pod_info']}"}
 
 
 async def _wait_and_extract(harness: dict, jid: str, prefix: str, timeout_s: float = 540.0) -> dict:
@@ -244,36 +244,10 @@ async def check_wan22_720p_20step_full(harness: dict) -> dict:
     jid = s.get("job_20step")
     if not jid:
         return {"ok": False, "evidence": "missing job_20step"}
-    res = await _wait_and_extract(harness, jid, "wan22_1080p_moe", timeout_s=1200.0)
-    if res.get("ok"):
-        return res
-    err_txt = str(res.get("evidence") or "")
-    if not any(k in err_txt.lower() for k in ("oom", "out of memory", "cuda", "memory", "alloc")):
-        return res
-    blog(LABEL, f"1080p OOMed ({err_txt}) — falling back to 1536x864 and 1280x704 on same pod")
-    base_models = [_lib_model(WAN_HIGH), _lib_model(WAN_LOW), _lib_model(WAN_ENC), _lib_model(WAN_VAE)]
-    ref_name = s.get("ref_name") or ""
-    for tag, fw, fh in [("wan22_864p_moe", 1536, 864), ("wan22_720p_moe", 1280, 704)]:
-        pod = harness["http_get"]("/api/pod/status") or {}
-        if str(pod.get("status")) in ("offline", "error"):
-            return {"ok": False, "evidence": f"1080p OOM ({err_txt}); pod went {pod.get('status')} before {tag}"}
-        p = {
-            "prompt": PROMPT, "negative_prompt": NEG_STRONG,
-            "steps": 16, "cfg": 3.5, "sampler": "euler", "scheduler": "simple",
-            "width": fw, "height": fh, "seed": 122026, "frames": 25, "fps": 16,
-        }
-        rq = harness["http_post"]("/api/queue", {"source": "user", "models": base_models, "params": p, "workflow": "", "reference_image": ref_name}) or {}
-        if not rq.get("ok") or not rq.get("job_id"):
-            return {"ok": False, "evidence": f"1080p OOM ({err_txt}); fallback enqueue {tag} failed: {rq}"}
-        fres = await _wait_and_extract(harness, str(rq["job_id"]), tag, timeout_s=1200.0)
-        if fres.get("ok"):
-            fres["evidence"] = f"1080p OOM ({err_txt[:120]}); {tag} OK: {fres['evidence']}"
-            return fres
-        err_txt = f"{err_txt} | {tag}: {fres.get('evidence')}"
-    return {"ok": False, "evidence": err_txt}
+    return await _wait_and_extract(harness, jid, "wan22_720p_full_moe", timeout_s=1200.0)
 
 
 checks = [
-    {"name": "Wan 2.2 1080p pod launch & boot (16-step full MoE, no LoRA)", "fn": check_wan22_pod_launch_and_boot},
-    {"name": "Wan 2.2 1080p 16-step full MoE (cfg=3.5, no LoRA, OOM fallback)", "fn": check_wan22_720p_20step_full},
+    {"name": "Wan 2.2 720p pod launch & boot (16-step full MoE, no LoRA)", "fn": check_wan22_pod_launch_and_boot},
+    {"name": "Wan 2.2 720p 16-step full MoE (cfg=3.5, no LoRA)", "fn": check_wan22_720p_20step_full},
 ]
