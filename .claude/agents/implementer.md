@@ -50,6 +50,9 @@ to it. The user is not a coder.
 3. Report back, concisely (at most ~40 lines; no file dumps — the main session reviews your
    commit by diff). The main session may continue you later with follow-up fixes on the same
    topic; keep using what you already read.
+   **Size limit:** once you have taken about 35 steps in total (across all continuations),
+   finish the current item, then stop and report "SIZE LIMIT" with a short hand-off summary
+   (what is done, what is left, key facts with file:line) so a fresh helper can take over.
    - each plan item: done / not done (why);
    - files changed, one line each describing the change;
    - syntax-check and build results (quote the RESULT line), commit hash, push result;

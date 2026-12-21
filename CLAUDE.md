@@ -60,7 +60,9 @@ without a one-line explanation. Cite a file as a clickable link only when it hel
    `investigator` (read-only digging). The user never switches this chat's model or thinking
    level: any job a cheaper model or lower thinking level does just as well goes to a helper.
    Continue a helper (SendMessage) for follow-up work on the same topic instead of starting
-   a new one. Opus plans, diagnoses, reviews by diff and talks to the user — it never
+   a new one — but ONLY while it is under ~35 steps and ~100k average context; past that (or
+   when it hands back a "size limit" summary) start a fresh helper with that summary as its
+   brief. Opus plans, diagnoses, reviews by diff and talks to the user — it never
    babysits a build, harness or log.
 5. **Done** — the closing message (§8).
 
@@ -223,6 +225,9 @@ No token ledger, no cost report, no opening confirmation sentence.
 If the user uses the matching words without the slash ("check the mods file", "check my
 reports"), follow the same command file. **"New Chat"** typed without the slash (or "new
 chat", "start a new chat", or an unmistakable equivalent) always runs `/newchat` at once.
+**Chat size warning:** a hook warns (to you and the user) once this chat passes 50 AI steps,
+~150k context on one step or ~100k average. Say so in one line, finish the current task, and
+recommend New Chat — never start another task in the same chat.
 **"Switch coders"** (or "switch to Antigravity", or an unmistakable equivalent) always runs
 `/switchcoders` at once.
 

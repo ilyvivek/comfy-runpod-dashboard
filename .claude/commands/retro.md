@@ -10,7 +10,9 @@ Write it for a NON-CODER: plain words, short lines, no jargon.
 
 1. **Measure** (one command):
    `node .claude/tools/retro_scorecard.js` (add `--since <time the task started>` when the chat
-   held several tasks). It reports batching, background use, foreground waits, builds,
+   held several tasks), then `node .claude/tools/retro_scorecard.js --window 24h` for the
+   rolling 24-hour picture (flags main chats over 50 steps / 100k average context and helpers
+   over 40 steps / 100k). It reports batching, background use, foreground waits, builds,
    re-reading, the app, Kilo files, commits, harness runs, usage per model (Opus vs helpers,
    average context per step) and main-model jobs a helper should have done.
 2. **Judge what the numbers cannot show** (follow `ai-learnings/LEARNINGS.md` §6):

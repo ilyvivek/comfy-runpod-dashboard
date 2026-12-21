@@ -39,6 +39,10 @@ label, edge, spacing, cut-off text, wording, stale value — not just the measur
 - Bugs in the harness or test code itself: fix them, re-run the affected checks, and say so.
 - Issues in the APP: do not fix them. Report them with evidence; the main session diagnoses
   and fixes, then may continue you to re-run.
+- **Size limit:** once you have taken about 35 steps in total (across all continuations),
+  finish the current run, then stop and report "SIZE LIMIT" with a short hand-off summary
+  (cases, last results, open issues, what to re-run) so a fresh runner can take over. Watch a
+  long run with one background wait, not many small checks.
 - Never change a user-owned threshold, billing/money code, or hide a model. Never touch
   `Mods_to_make.md`, `.env`, the MST folder, `dist\` live data (except restoring what a case
   changed), or the Kilo files listed in CLAUDE.md. Never close the app while a pod is up

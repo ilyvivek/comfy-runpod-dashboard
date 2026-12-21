@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // retro_scorecard.js - measures how well a Claude Code chat followed the speed and safety rules.
 // Usage: node .claude/tools/retro_scorecard.js [sessionId] [--since <ISO time>] [--json]
+//        node .claude/tools/retro_scorecard.js --window <Nh|Nd> [--json]   (usage rollup over a time window)
+// Limits (ai-learnings/LEARNINGS.md): main chat > 50 AI turns or > 100k average context; helper > 40 turns or > 100k.
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -8,10 +10,12 @@ const os = require('os');
 
 const DIR = path.join(os.homedir(), '.claude', 'projects', 'f--Stash-comfy-runpod-dashboard');
 const args = process.argv.slice(2);
-let sessionId = null, since = null, asJson = false;
+let sessionId = null, since = null, asJson = false, windowSpec = null;
+const MAIN_MAX_STEPS = 50, HELPER_MAX_STEPS = 40, MAX_AVG_CTX = 100000;
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--since') since = Date.parse(args[++i]);
   else if (args[i] === '--json') asJson = true;
+  else if (args[i] === '--window') windowSpec = args[++i];
   else if (!args[i].startsWith('--')) sessionId = args[i];
 }
 
@@ -173,6 +177,88 @@ function analyze(label, file) {
   return r;
 }
 
+function turnsAndAvg(r) {
+  const ks = Object.keys(r.usage);
+  const turns = ks.reduce((n, k) => n + r.usage[k].steps, 0);
+  const ctx = ks.reduce((n, k) => n + r.usage[k].ctx, 0);
+  return { turns, avgCtx: turns ? ctx / turns : 0 };
+}
+
+function runWindow(spec) {
+  const m = String(spec || '').match(/^(\d+)([hd])$/i);
+  if (!m) { console.error('Invalid --window (use e.g. 24h or 7d): ' + spec); process.exit(1); }
+  const cutoff = Date.now() - parseInt(m[1], 10) * (m[2].toLowerCase() === 'd' ? 86400e3 : 3600e3);
+  const seen = new Set();
+  const groups = []; // one per chat file
+  const scan = (file, sess, isHelper, label) => {
+    try { if (fs.statSync(file).mtimeMs < cutoff) return; } catch (e) { return; }
+    const g = { sess, isHelper, label, models: {}, turns: 0, ctx: 0, out: 0, prompt: '' };
+    for (const e of readJsonl(file)) {
+      if (!isHelper && !g.prompt && e.type === 'user' && e.message && typeof e.message.content === 'string') g.prompt = short(e.message.content, 60);
+      if (e.type !== 'assistant' || !e.message) continue;
+      const um = e.message.usage, mdl = e.message.model, id = e.message.id;
+      if (!um || !id || !mdl || mdl === '<synthetic>') continue;
+      const ts = Date.parse(e.timestamp);
+      if (isNaN(ts) || ts < cutoff || seen.has(id)) continue;
+      seen.add(id);
+      const ctx = (um.input_tokens || 0) + (um.cache_read_input_tokens || 0) + (um.cache_creation_input_tokens || 0);
+      const out = um.output_tokens || 0, k = String(mdl).replace(/^claude-/, '');
+      const mm = g.models[k] || (g.models[k] = { turns: 0, ctx: 0, out: 0 });
+      mm.turns++; mm.ctx += ctx; mm.out += out; g.turns++; g.ctx += ctx; g.out += out;
+    }
+    if (g.turns > 0) groups.push(g);
+  };
+  for (const f of fs.readdirSync(DIR)) {
+    if (!f.endsWith('.jsonl')) continue;
+    const sess = f.replace(/\.jsonl$/, '');
+    scan(path.join(DIR, f), sess, false, 'Main chat');
+    const sd = path.join(DIR, sess, 'subagents');
+    let sf = [];
+    try { sf = fs.readdirSync(sd).filter(x => /^agent-.*\.jsonl$/.test(x)); } catch (e) { /* none */ }
+    for (const a of sf) scan(path.join(sd, a), sess, true, 'Helper ' + helperLabel(sd, a));
+  }
+  const side = { main: { turns: 0, ctx: 0, out: 0, models: {} }, helpers: { turns: 0, ctx: 0, out: 0, models: {} } };
+  for (const g of groups) {
+    const s = g.isHelper ? side.helpers : side.main;
+    s.turns += g.turns; s.ctx += g.ctx; s.out += g.out;
+    for (const k of Object.keys(g.models)) {
+      const t = s.models[k] || (s.models[k] = { turns: 0, ctx: 0, out: 0 });
+      t.turns += g.models[k].turns; t.ctx += g.models[k].ctx; t.out += g.models[k].out;
+    }
+  }
+  const row = g => ({ session: g.sess.slice(0, 8), label: g.label, models: Object.keys(g.models).join(', '), turns: g.turns,
+    avgCtx: Math.round(g.ctx / g.turns), totalCtx: g.ctx, prompt: g.prompt });
+  const top = groups.slice().sort((a, b) => b.ctx - a.ctx).slice(0, 5).map(row);
+  const over = groups.filter(g => g.turns > (g.isHelper ? HELPER_MAX_STEPS : MAIN_MAX_STEPS) || g.ctx / g.turns > MAX_AVG_CTX)
+    .sort((a, b) => b.turns - a.turns).map(row);
+  const tot = { turns: side.main.turns + side.helpers.turns, ctx: side.main.ctx + side.helpers.ctx, out: side.main.out + side.helpers.out };
+  if (asJson) { console.log(JSON.stringify({ window: spec, total: tot, main: side.main, helpers: side.helpers, top, overLimits: over }, null, 2)); process.exit(0); }
+  const fM = n => (n / 1e6).toFixed(2) + 'M', fK = n => Math.round(n / 1e3) + 'k';
+  const out = [];
+  out.push('WINDOW SUMMARY (last ' + spec + ')');
+  out.push('Total: ' + tot.turns + ' AI turns, ' + fM(tot.ctx) + ' context sent, ' + fK(tot.out) + ' output tokens');
+  for (const [name, s] of [['Main chats', side.main], ['Helpers', side.helpers]]) {
+    out.push(name + ': ' + s.turns + ' turns, ' + fM(s.ctx) + ' context, ' + fK(s.out) + ' out');
+    for (const k of Object.keys(s.models)) out.push('    ' + k + ': ' + s.models[k].turns + ' turns, ' + fM(s.models[k].ctx) + ' context, ' + fK(s.models[k].out) + ' out');
+  }
+  const line = r => '  - ' + r.session + ' ' + r.label + ' [' + r.models + ']: ' + r.turns + ' turns, avg ' + fK(r.avgCtx) + '/turn, ' + fM(r.totalCtx) + ' context' + (r.prompt ? ' | "' + r.prompt + '"' : '');
+  out.push('Top 5 consumers:');
+  for (const r of top) out.push(line(r));
+  out.push('OVER LIMITS (main > ' + MAIN_MAX_STEPS + ' turns, helper > ' + HELPER_MAX_STEPS + ' turns, or average context > ' + fK(MAX_AVG_CTX) + '):');
+  if (!over.length) out.push('  OK: none');
+  for (const r of over) out.push(line(r));
+  console.log(out.join('\n'));
+  process.exit(0);
+}
+
+function helperLabel(sd, f) {
+  const idv = f.replace(/^agent-|\.jsonl$/g, '').slice(0, 6);
+  let t = '';
+  try { t = JSON.parse(fs.readFileSync(path.join(sd, f.replace(/\.jsonl$/, '.meta.json')), 'utf8')).agentType || ''; } catch (e) { /* no meta */ }
+  return (t ? t + ' ' : '') + idv;
+}
+if (windowSpec !== null) runWindow(windowSpec);
+
 // ---- locate files ----
 let sid = sessionId;
 if (!sid) {
@@ -187,7 +273,7 @@ let subFiles = [];
 try { subFiles = fs.readdirSync(subDir).filter(f => /^agent-.*\.jsonl$/.test(f)); } catch (e) { /* none */ }
 
 const main = analyze('Main chat', mainFile);
-const helpers = subFiles.map(f => analyze('Helper ' + f.replace(/^agent-|\.jsonl$/g, '').slice(0, 8), path.join(subDir, f)))
+const helpers = subFiles.map(f => analyze('Helper ' + helperLabel(subDir, f), path.join(subDir, f)))
   .filter(h => h.steps > 0);
 const all = [main].concat(helpers);
 
@@ -210,13 +296,16 @@ const mainUsageSteps = Object.keys(main.usage).reduce((n, k) => n + main.usage[k
 const mainAvgCtx = mainUsageSteps ? mainCtx / mainUsageSteps : 0;
 const jobsBad = main.jobs.harness + main.jobs.build + main.jobs.polling > 0;
 const logBad = main.jobs.appLog > 10;
-const longChat = mainAvgCtx > 150000 || main.steps > 150;
+const mainTA = turnsAndAvg(main);
+const longChat = mainTA.turns > MAIN_MAX_STEPS || mainTA.avgCtx > MAX_AVG_CTX;
+const bloatedHelpers = helpers.map(h => Object.assign({ label: h.label }, turnsAndAvg(h)))
+  .filter(h => h.turns > HELPER_MAX_STEPS || h.avgCtx > MAX_AVG_CTX);
 const fmtTok = n => n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : Math.round(n / 1000) + 'k';
 
 if (asJson) {
   console.log(JSON.stringify({ sessionId: sid, since: since ? new Date(since).toISOString() : null,
     chatSeconds: chatSec, helpers: helpers.length, total,
-    mainModelJobs: main.jobs, mainAvgContextPerStep: Math.round(mainAvgCtx), freshChatAdvised: longChat,
+    mainModelJobs: main.jobs, mainAvgContextPerStep: Math.round(mainAvgCtx), mainTurns: mainTA.turns, mainAvgCtx: Math.round(mainTA.avgCtx), freshChatAdvised: longChat, bloatedHelpers,
     usage: { main: main.usage, helpers: helpers.map(h => ({ label: h.label, usage: h.usage })) }, reports: all }, null, 2));
   process.exit(0);
 }
@@ -308,7 +397,8 @@ L.push('11. Main-model jobs a helper should do');
 L.push('   Main chat tool calls: harness ' + main.jobs.harness + ', build ' + main.jobs.build + ', app-log reads ' + main.jobs.appLog + ', polling/waiting ' + main.jobs.polling + '.');
 if (jobsBad) L.push('   CHECK: harness/build/polling ran in the main chat; these should run in a helper.');
 if (logBad) L.push('   CHECK: ' + main.jobs.appLog + ' app-log reads in the main chat (over 10); a helper should read logs.');
-if (longChat) L.push('   CHECK: start a fresh chat sooner (main average context ' + fmtTok(mainAvgCtx) + ' per step, ' + main.steps + ' main steps).');
+if (longChat) L.push('   CHECK: main chat ran ' + mainTA.turns + ' AI turns at ' + fmtTok(mainTA.avgCtx) + ' average context (limit ' + MAIN_MAX_STEPS + ' turns / ' + fmtTok(MAX_AVG_CTX) + ') - start a fresh chat sooner.');
+for (const h of bloatedHelpers) L.push('   CHECK: ' + h.label + ' ran ' + h.turns + ' turns at ' + fmtTok(h.avgCtx) + ' average context (limit ' + HELPER_MAX_STEPS + ' turns / ' + fmtTok(MAX_AVG_CTX) + ') - start a fresh helper with a hand-off summary sooner.');
 L.push('');
 L.push('BIGGEST SPEED OPPORTUNITIES');
 L.push('   1. Foreground waits: ' + (slowAll.length ? fmtSec(total.waitSec) + ' over ' + slowAll.length + ' action(s); the longest was ' + fmtSec(slowAll[0].sec) + ' (' + slowAll[0].what + ').' : 'none over 60s.'));
@@ -316,5 +406,6 @@ const worst = all.slice().sort((a, b) => b.longestReadStreak - a.longestReadStre
 L.push('   2. Longest run of look-only single steps: ' + worst.longestReadStreak + ' (' + worst.label + '); batching them would save steps.');
 L.push('   3. Only ' + pct(total.batched, total.steps) + ' of steps were batched; ' + (total.steps - total.batched) + ' steps did one thing at a time.');
 if (jobsBad || logBad) L.push('   4. Main-model jobs a helper should do: harness ' + main.jobs.harness + ', build ' + main.jobs.build + ', polling ' + main.jobs.polling + ', app-log reads ' + main.jobs.appLog + '.');
-if (longChat) L.push('   5. Chat too long: start a fresh chat sooner (average context ' + fmtTok(mainAvgCtx) + '/step, ' + main.steps + ' steps).');
+if (longChat) L.push('   5. Chat too long: start a fresh chat sooner (' + mainTA.turns + ' AI turns, average context ' + fmtTok(mainTA.avgCtx) + '/turn).');
+if (bloatedHelpers.length) L.push('   6. Helper too long: ' + bloatedHelpers.map(h => h.label + ' (' + h.turns + ' turns, ' + fmtTok(h.avgCtx) + ' avg)').join('; ') + '; start a fresh helper with a hand-off summary sooner.');
 console.log(L.join('\n'));
