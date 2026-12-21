@@ -124,3 +124,12 @@ Next time: After any background build_exe.bat finishes, always verify with Get-P
 - What went well: Parallel 3-way Hydrogen investigation + single Hydrogen implementer for 13 files and exe rebuild kept main chat lean; clean diff review and exact report status flips.
 - Misses: Took 3 sequential slices of backend/agent_loop.py while tracing the auto-pick bug instead of one wider read; verified app wasn't running after build and re-launched it.
 - Next time: Read the full launch_pod handler in one 250-line read when tracing GPU selection, and always verify ComfyRunPodDashboard.exe is running right after build.
+
+## 2026-12-21 — Antigravity — GPU race cloud filter + ffmpeg CREATE_NO_WINDOW
+
+- Tool: Antigravity (Gemini Neon main + reused Gemini Hydrogen implementer)
+- Task: Follow-up — GPU race auto-pick pinning fix, filter unavailable RunPod clouds (secureCloud/communityCloud), hide ffmpeg console window (CREATE_NO_WINDOW)
+- Numbers: 26 main steps / 49 helper steps cumulative (75 total, 57% batched); 93% cache hit; 2 builds total (1 per approved batch); 0 foreground waits >60s; 25m 25s total
+- What went well: Reused existing Hydrogen implementer (avoided cold start); verified live RunPod GraphQL secureCloud/communityCloud fields before editing; clean diff and app left running (PID 9688).
+- Misses: First ffmpeg thumbnail implementation omitted Windows CREATE_NO_WINDOW, causing console window flashes in the packaged GUI exe and requiring a second build; implementer ran 1 brief sleep checking post-build process.
+- Next time: Always include creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) in every Windows subprocess brief from the start.
