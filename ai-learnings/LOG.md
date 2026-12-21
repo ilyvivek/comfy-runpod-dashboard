@@ -159,3 +159,11 @@ Next time: After any background build_exe.bat finishes, always verify with Get-P
 - **What went well:** Plan-before-edit followed cleanly; broad log digging went to a Hydrogen investigator; multi-file edits + exe rebuild + commit/push went to a Hydrogen implementer; reading `pod_status_helper.py` in parallel with defining the investigator immediately caught the missing `subprocess` import, and checking the investigator's open question caught the sparse-file (`os.path.getsize` vs `st_blocks`) progress/speed bug in the same pass.
 - **Real misses:** None major. Minor: main chat read 120 lines of `all.log` directly to verify the investigator's open question (flagged as 1 app-log read in main chat, though it was a targeted 1-file lookup).
 - **Strategy for next time:** Keep this exact split (Hydrogen investigator for logs -> Neon diagnosis & plan -> Hydrogen implementer for edits + background build + push), and ask the investigator upfront to include the exact `aria2c` summary line alongside any discrepancy it flags.
+
+## 2026-12-21 — Antigravity — Fix overlapped-boot Models downloaded deadlock and 2.5x image VRAM cliff
+
+- **Task:** Diagnose and fix the 44.4 GB image VRAM cliff (`1440x1920`) and the overlapped-boot `Models downloaded` deadlock in `wait_until_comfy_ready`.
+- **Numbers:** 6m 9s total; main chat: 4 steps, 0 builds, 0 app-log reads, 0 foreground waits >60s, 0 protected files touched; reused both existing Hydrogen helpers (`investigator` + `implementer`) via `send_message`. Tokens (main): In 18,495 / Cache R 551,810 (97% hit) / Out 6,767. Build (`RESULT: ALL MARKERS IN BUNDLE`) and commit (`bcdce57`) ran in the Hydrogen implementer.
+- **What went well:** Reused both warm Hydrogen helpers instead of spawning new ones; diagnosed both root causes in one investigator pass, proposed a clear plain-English plan, waited for user approval, and shipped in 6 minutes total.
+- **Real misses:** None.
+- **Strategy for next time:** Continuing existing Hydrogen helpers via `send_message` on follow-up bugs in the same area keeps main-model cost tiny (4 steps, 97% cache hit).
