@@ -185,3 +185,12 @@ Next time: After any background build_exe.bat finishes, always verify with Get-P
 - Went well: measured before proposing; rule wording by main in parallel with helper on code; diff review only.
 - Misses: low batching % (sequential lookups in investigation phase could have been one step).
 - Next time: rely on the chat-size hook; start fresh chats at the warning; fresh helpers past ~35 steps.
+
+## 2026-12-21 — Claude Code — Claude usage-limit gaps: stall watcher, helper polling flag, retro repeat-miss rule
+
+- Tool: Claude Code (Opus main + 1 Sonnet implementer)
+- Task: Close gaps vs Antigravity's usage overhaul: background stall watcher for harness-runner (no polling), scorecard helper-polling flag, retro repeat-miss rule + limit checklist
+- Numbers: main ~35 AI turns this chat in total (under 50); helper 9 tool uses; 0 builds; commit c201eef
+- Findings: 7-day helper polling counts: harness-runner 73 / 44 / 36 calls - the main cause of 150-240 step helpers.
+- Misses: first pass of the usage fix missed Antigravity's polling ban; a side-by-side diff of the other tool's overhaul commit should have come first.
+- Next time: when mirroring another tool's rule change, diff its whole commit before planning.

@@ -132,3 +132,4 @@ helper** — the user never has to switch the main chat's model or thinking leve
 9. Default Antigravity helpers (investigator, harness-runner, routine implementer) to `Gemini Hydrogen (Low)`; use `Gemini Hydrogen (Medium)` only for tricky multi-file logic. (Antigravity, 2026-12-21)
 10. Investigators filter `dist\dashboard.log` and pod logs with one search command (`Select-String`/regex) before reading; never page through raw logs with dozens of `read_file` calls. (Antigravity, 2026-12-21)
 11. When the chat-size warning hook fires, finish the current task and recommend New Chat; never continue a chat or helper past its limit to save a hand-off. (Claude Code, 2026-12-21) (Claude Code, 2026-12-21)
+12. When mirroring a rule or tool change made by the other coding tool, read that tool's whole commit diff before planning, so no part is missed. (Claude Code, 2026-12-21) (Claude Code, 2026-12-21)
