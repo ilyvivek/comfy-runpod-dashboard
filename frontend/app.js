@@ -11516,79 +11516,175 @@ async function init() {
         }
     }
 
-    /* Build one red/green diff pair with its OWN Approve/Deny buttons.
-       Approving applies the (possibly edited) green value on its own. */
-    function addEditableDiff(card, edits, key, currentLabel, currentValue, newLabel, newValue, applyPair, multiline = true) {
+    /* EDIT-CARD SECTION (redesign 2026-12-21). One proposed text change, drawn as a plain-English
+       block: a heading that says what happens (Add / Change / Remove), the removed text in red
+       (folded when long), the new text in green (editable in place), and Approve / Edit / Reject.
+       After a decision the block collapses to one tidy line (click it to look again).
+       `opts` (all optional): { mode, title, keepGetter }. mode is worked out from the values when
+       not given: no current text = add, empty new text = remove, otherwise change. */
+    function addEditableDiff(card, edits, key, currentLabel, currentValue, newLabel, newValue, applyPair, multiline = true, opts = {}) {
         card._remaining = (card._remaining || 0) + 1;
-        const labelDel = document.createElement("div");
-        labelDel.className = "diff-edit-label del";
-        labelDel.textContent = `${currentLabel} (current)`;
-        const delBox = document.createElement("div");
-        delBox.className = "diff-edit-area del";
-        delBox.textContent = String(currentValue ?? "(empty)");
+        const curText = String(currentValue ?? "");
+        const newText = String(newValue ?? "");
+        const hasCur = curText.trim() !== "";
+        const startMode = opts.fixedMode || opts.mode || (!hasCur ? "add" : (newText.trim() === "" ? "remove" : "change"));
+        const VERB = { add: "Add", change: "Change", remove: "Remove" };
+        const sec = document.createElement("div");
+        sec.className = "edit-sec";
+        sec.dataset.mode = startMode;
+
+        const head = document.createElement("div");
+        head.className = "edit-sec-head";
+        const badge = document.createElement("span");
+        badge.className = "edit-badge";
+        const headTitle = document.createElement("span");
+        headTitle.className = "edit-sec-title";
+        const headState = document.createElement("span");
+        headState.className = "edit-sec-state";
+        head.appendChild(badge);
+        head.appendChild(headTitle);
+        head.appendChild(headState);
+        sec.appendChild(head);
+        const setHead = (mode) => {
+            sec.dataset.mode = mode;
+            badge.textContent = VERB[mode] || "Change";
+            headTitle.textContent = opts.title || (hasCur ? currentLabel : newLabel);
+        };
+        setHead(startMode);
+
+        const body = document.createElement("div");
+        body.className = "edit-sec-body";
+        sec.appendChild(body);
+
+        // --- removed text (red, read-only, folded when long) ---
+        let delBox = null;
+        if (hasCur) {
+            const wrapDel = document.createElement("div");
+            wrapDel.className = "edit-block del";
+            const labelDel = document.createElement("div");
+            labelDel.className = "diff-edit-label del";
+            labelDel.textContent = startMode === "remove" ? "Will be removed" : "Currently says";
+            delBox = document.createElement("div");
+            delBox.className = "diff-edit-area del edit-text";
+            delBox.textContent = curText;
+            wrapDel.appendChild(labelDel);
+            wrapDel.appendChild(delBox);
+            const nLines = curText.split("\n").length;
+            if (nLines > 6 || curText.length > 480) {
+                delBox.classList.add("folded");
+                const more = document.createElement("button");
+                more.type = "button";
+                more.className = "edit-fold-toggle";
+                more.textContent = `Show all (${nLines > 6 ? nLines + " lines" : curText.length + " characters"})`;
+                more.addEventListener("click", () => {
+                    const open = delBox.classList.toggle("folded") === false;
+                    more.textContent = open ? "Show less" : `Show all (${nLines > 6 ? nLines + " lines" : curText.length + " characters"})`;
+                });
+                wrapDel.appendChild(more);
+            }
+            body.appendChild(wrapDel);
+        }
+
+        // --- new text (green, editable in place) ---
+        const wrapAdd = document.createElement("div");
+        wrapAdd.className = "edit-block add";
         const labelAdd = document.createElement("div");
         labelAdd.className = "diff-edit-label add";
-        labelAdd.textContent = `${newLabel} (editable)`;
         const addArea = document.createElement("textarea");
         addArea.className = "diff-edit-area add";
-        addArea.value = String(newValue ?? "");
+        addArea.value = newText;
         if (!multiline) addArea.rows = 1;
-        card.appendChild(labelDel);
-        card.appendChild(delBox);
-        card.appendChild(labelAdd);
-        card.appendChild(addArea);
-        // AUTO-GROW (user request 2026-09-27): the green box fits its text,
-        // up to 10 lines. Deferred one frame so the card is in the DOM and
-        // scrollHeight is measurable.
-        if (multiline) {
-            requestAnimationFrame(() => autoGrowDiffArea(addArea));
-            addArea.addEventListener("input", () => autoGrowDiffArea(addArea));
-        }
+        wrapAdd.appendChild(labelAdd);
+        wrapAdd.appendChild(addArea);
+        body.appendChild(wrapAdd);
+        const removeNote = document.createElement("div");
+        removeNote.className = "edit-remove-note";
+        removeNote.textContent = opts.fixedMode === "remove"
+            ? "Approving removes this entry. Press Edit only if the text above needs correcting so it matches exactly."
+            : "Nothing replaces it: approving deletes this text. Press Edit to type replacement text instead.";
+        body.appendChild(removeNote);
+        const syncAddVisibility = () => {
+            const emptyNew = addArea.value.trim() === "";
+            const removing = hasCur && (emptyNew || opts.fixedMode === "remove") && !sec._editing;
+            wrapAdd.hidden = removing;
+            removeNote.hidden = !removing;
+            labelAdd.textContent = opts.fixedMode === "remove" ? "Exact text to remove (you can edit it)" : ((hasCur ? "Will say instead" : "New text") + " (you can edit it)");
+            if (!opts.fixedMode) setHead(!hasCur ? "add" : (emptyNew ? "remove" : "change"));
+            if (!wrapAdd.hidden && multiline) requestAnimationFrame(() => autoGrowDiffArea(addArea));
+        };
+        syncAddVisibility();
+        addArea.addEventListener("input", () => {
+            if (multiline) autoGrowDiffArea(addArea);
+            syncAddVisibility();
+        });
+        // AUTO-GROW (user request 2026-09-27): the green box fits its text, up to 10 lines.
+        if (multiline) requestAnimationFrame(() => autoGrowDiffArea(addArea));
         edits[key] = () => addArea.value;
 
+        // --- buttons: Approve / Edit / Reject ---
         const btns = document.createElement("div");
-        btns.className = "action-buttons";
+        btns.className = "action-buttons edit-buttons";
         const approve = document.createElement("button");
         approve.className = "btn btn-primary btn-small";
         approve.textContent = "Approve";
+        const editBtn = document.createElement("button");
+        editBtn.className = "btn btn-small edit-edit-btn";
+        editBtn.textContent = "Edit";
         const deny = document.createElement("button");
         deny.className = "btn btn-ghost btn-small";
-        deny.textContent = "Deny";
+        deny.textContent = "Reject";
         btns.appendChild(approve);
+        btns.appendChild(editBtn);
         btns.appendChild(deny);
-        card.appendChild(btns);
+        body.appendChild(btns);
+        card.appendChild(sec);
+        editBtn.addEventListener("click", () => {
+            sec._editing = true;
+            syncAddVisibility();
+            addArea.focus();
+        });
 
-        /* Cards are NEVER removed — they keep a permanent status line so the
-           decision survives into the copied transcript (user request). */
-        const markStatus = (kind, text) => {
-            const status = document.createElement("div");
-            status.className = `action-status ${kind}`;
-            status.textContent = text;
-            card.appendChild(status);
-            // Force reflow to ensure the status is rendered
-            status.offsetHeight;
-            console.log(`[Dashboard] markStatus called: ${kind} - ${text}`);
+        /* The decision stays visible as a permanent status chip (it also feeds the copied
+           transcript and the plan sheet's "denied" check, which looks for .action-status). */
+        let statusEl = null;
+        const setStatus = (kind, text) => {
+            if (!statusEl) {
+                statusEl = document.createElement("span");
+                headState.appendChild(statusEl);
+            }
+            statusEl.className = `action-status ${kind}`;
+            statusEl.textContent = text;
+        };
+        const collapseTo = (kind, text) => {
+            sec.classList.add("resolved");
+            sec.dataset.decision = kind;
+            setStatus(kind, text);
+            addArea.disabled = true;
+            btns.style.display = "none";
+            head.tabIndex = 0;
+            head.setAttribute("role", "button");
+            head.title = "Click to show or hide the details";
+            head.onclick = () => sec.classList.toggle("open");
+            head.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); sec.classList.toggle("open"); } };
+        };
+        // Used by the card's Approve All: draw the approved state without re-applying anything.
+        sec._markDecided = (kind) => {
+            if (sec.classList.contains("resolved")) return;
+            collapseTo(kind, kind === "ok" ? "✓ Approved and applied" : "✕ Rejected");
         };
 
         const resolve = (approved) => {
             approve.disabled = true;
             deny.disabled = true;
-            delBox.style.opacity = "0.5";
-            addArea.disabled = true;
-            markStatus(approved ? "ok" : "no", approved ? "✓ Approved and applied" : "✕ Denied by you");
-            // Mods_to_make.md line 9 (2026-09-27): the buttons DISAPPEAR and a
-            // toast confirms the outcome, so an approved edit never looks like
-            // "the button just dimmed and nothing happened".
-            btns.style.display = "none";
-            if (approved) { toast("✓ Edit approved and saved.", "success"); } else { toast("Edit denied."); }
-            // APPROVED STATE (user request 2026-09-27): a green border + glow
-            // makes it obvious the individual edit landed.
+            collapseTo(approved ? "ok" : "no", approved ? "✓ Approved and applied" : "✕ Rejected");
+            if (approved) { toast("✓ Edit approved and saved.", "success"); } else { toast("Edit rejected."); }
             if (approved) card.classList.add("approved");
             transcriptLines.push(`   [${approved ? "APPROVED" : "DENIED"}: ${card._summary || describeAction(action)}]`);
             card._remaining -= 1;
             if (card._remaining <= 0) {
                 pendingCards.delete(card);
                 updateActionBar();
+                if (card.classList.contains("edit-card")) card.classList.add("edit-done");
             }
             // Hide the reply's Approve All / Deny All once every card is resolved.
             updateGroupBar(card._group);
@@ -11597,16 +11693,24 @@ async function init() {
         approve.addEventListener("click", async () => {
             approve.disabled = true;
             deny.disabled = true;
+            editBtn.disabled = true;
             try {
                 const msg = await applyPair(addArea.value);
                 log(`Assistant edit approved: ${action.type}/${key} — ${msg || "done"}`, "ok");
             } catch (err) {
                 const m = err?.message || String(err);
                 log(`Assistant edit FAILED: ${action.type}/${key} — ${m}`, "err");
-                markStatus("fail", `⚠ Apply failed: ${m} — you can retry or deny.`);
+                let fail = body.querySelector(".edit-fail");
+                if (!fail) {
+                    fail = document.createElement("div");
+                    fail.className = "edit-fail action-status fail";
+                    body.insertBefore(fail, btns);
+                }
+                fail.textContent = `⚠ Could not apply: ${m} — you can retry, edit or reject.`;
                 toast(`Apply failed: ${m}`, "error");
                 approve.disabled = false;
                 deny.disabled = false;
+                editBtn.disabled = false;
                 return;
             }
             resolve(true);
@@ -11632,6 +11736,37 @@ async function init() {
             case "request_visual_log": return "👁";
             default: return "•";
         }
+    }
+
+    /* Plain-English description of an `edit` proposal: what it does (Add / Change / Remove),
+       which file it touches, and why. Used for the card heading and the file label. */
+    function editCardMeta(action) {
+        const target = String(action.target || "");
+        const op = String(action.op || "").toLowerCase();
+        const fileLabel = target === "guidelines" ? "Your preferences"
+            : target === "knowledge" ? "Knowledge"
+            : target === "taste_profile" ? "Visual taste profile"
+            : target === "open_questions" ? "Experiment ideas"
+            : target === "prompt_template" ? "Prompt template"
+            : target === "system_rules" ? "System rules"
+            : target.startsWith("model:") ? `Model notes: ${target.slice(6)}`
+            : target || "Unknown file";
+        let verb;
+        if (target === "open_questions") verb = op === "remove" ? "Remove" : (op === "replace" ? "Change" : "Add");
+        else if (op === "supersede") verb = String(action.replace || "").trim() ? "Change" : "Remove";
+        else if (String(action.append || "").trim()) verb = "Add";
+        else if (!String(action.find || "").trim()) verb = "Add";
+        else if (!String(action.replace || "").trim()) verb = "Remove";
+        else verb = "Change";
+        const thing = target === "open_questions" ? "an experiment idea" : "a note";
+        const prep = verb === "Add" ? "to" : (verb === "Remove" ? "from" : "in");
+        return {
+            verb,
+            fileLabel,
+            heading: `${verb} ${thing} ${prep} ${fileLabel}`,
+            icon: verb === "Add" ? "＋" : (verb === "Remove" ? "−" : "✎"),
+            why: String(action.reason || action.why || action.rationale || "").trim(),
+        };
     }
 
     function renderActionCard(action) {
@@ -11681,13 +11816,24 @@ async function init() {
         const titleText = document.createElement("span");
         titleText.textContent = `Proposed: ${action.type}`;
         title.appendChild(titleText);
+        // EDIT CARDS (redesign 2026-12-21): the heading says in plain words what the edit does and
+        // where; the file label sits beside it as a pill.
+        const _editMeta = action.type === "edit" ? editCardMeta(action) : null;
+        if (_editMeta) {
+            card.classList.add("edit-card");
+            card.dataset.editVerb = _editMeta.verb.toLowerCase();
+            titleIcon.textContent = _editMeta.icon;
+            titleText.textContent = _editMeta.heading;
+            titleText.className = "edit-heading";
+        }
         card.appendChild(title);
         // TARGET LABEL (UI refinement 2026-09-26): for an `edit` action, show
         // which file/section it targets so the card is self-describing.
         if (action.type === "edit" && action.target) {
             const tgt = document.createElement("div");
-            tgt.className = "edit-target";
-            tgt.textContent = `Target: ${action.target}`;
+            tgt.className = "edit-target edit-file-pill";
+            tgt.textContent = `File: ${_editMeta ? _editMeta.fileLabel : action.target}`;
+            tgt.title = `Edit target: ${action.target}`;
             card.appendChild(tgt);
         }
 
@@ -11706,16 +11852,23 @@ async function init() {
             pendingCards.add(card);
             card._applyAll = async () => {
                 const actionToApply = { ...action };
-                for (const key of ["value", "url", "model_type", "find", "replace", "text", "append", "op", "section", "kind", "title", "description", "category", "name", "source"]) {
+                for (const key of ["value", "url", "model_type", "find", "replace", "text", "new_text", "append", "op", "section", "kind", "title", "description", "category", "name", "source"]) {
                     if (edits[key]) actionToApply[key] = edits[key]();
                 }
                 const result = await applyAction(actionToApply);
                 pendingCards.delete(card);
-                const status = document.createElement("div");
-                status.className = "action-status ok";
-                status.textContent = "✓ Approved and applied";
-                card.appendChild(status);
-                status.offsetHeight;
+                const _secs = Array.from(card.querySelectorAll(".edit-sec"));
+                if (_secs.length) {
+                    // redesigned edit cards: collapse each block to its "Approved" line
+                    _secs.forEach((sc) => { if (sc._markDecided) sc._markDecided("ok"); });
+                    card.classList.add("approved", "edit-done");
+                } else {
+                    const status = document.createElement("div");
+                    status.className = "action-status ok";
+                    status.textContent = "✓ Approved and applied";
+                    card.appendChild(status);
+                    status.offsetHeight;
+                }
                 for (const b of card.querySelectorAll("button")) b.disabled = true;
                 for (const row of card.querySelectorAll(".action-buttons")) row.style.display = "none";
                 transcriptLines.push(`   [APPROVED: ${card._summary || describeAction(action)}]`);
@@ -11726,8 +11879,8 @@ async function init() {
 
         if (action.reason) {
             const reason = document.createElement("div");
-            reason.className = "action-note";
-            reason.textContent = `Reason: ${action.reason}`;
+            reason.className = _editMeta ? "action-note edit-why" : "action-note";
+            reason.textContent = _editMeta ? `Why: ${action.reason}` : `Reason: ${action.reason}`;
             card.appendChild(reason);
         }
 
@@ -11896,7 +12049,8 @@ async function init() {
                     addEditableDiff(card, edits, "text",
                         `Remove from '${section}'`, text,
                         "Question text (must match exactly)", text,
-                        (v) => applyAction({ ...action, text: v }));
+                        (v) => applyAction({ ...action, text: v }), true,
+                        { fixedMode: "remove", title: `Experiment idea to remove from '${section}'` });
                 } else if (op === "replace") {
                     // UPDATE IN PLACE (user mandate 2026-11-28): one card that
                     // swaps a queued question's text — `text` is the question
@@ -11904,20 +12058,19 @@ async function init() {
                     // is its replacement.
                     const newText = String(action.new_text || "");
                     card._summary = `update an open question in '${section}'`;
-                    addEditableDiff(card, edits, "text",
-                        `Question to replace in '${section}' (must match exactly)`, text,
-                        "Old question text", text,
-                        (v) => applyAction({ ...action, text: v }));
                     addEditableDiff(card, edits, "new_text",
-                        `Replacement question in '${section}'`, "",
+                        `Experiment idea to change in '${section}'`, text,
                         "New question text", newText,
-                        (v) => applyAction({ ...action, new_text: v }));
+                        (v) => applyAction({ ...action, new_text: v }), true,
+                        { fixedMode: "change", title: `Experiment idea to change in '${section}'` });
+                    edits.text = () => text;   // the old question must match exactly; only the new text is editable
                 } else {
                     card._summary = `add an open question to '${section}'${kind ? ` [${kind}]` : ""}`;
                     addEditableDiff(card, edits, "text",
                         `Add to '${section}'${kind ? ` [${kind}]` : ""}`, "",
                         "Question text", text,
-                        (v) => applyAction({ ...action, text: v }));
+                        (v) => applyAction({ ...action, text: v }), true,
+                        { title: `New experiment idea for '${section}'${kind ? ` (${kind})` : ""}` });
                 }
                 log(`[Dashboard] Edit card rendered (open question): op=${op}, section=${section}, kind=${kind}, text=${text.length} chars.`);
                 attachBatchApply();
@@ -11929,14 +12082,12 @@ async function init() {
                 // removes it) — so the field never stacks two contradictions.
                 const fieldName = String(action.field || "").trim() || "comparisons";
                 card._summary = `supersede text in the ${targetLabel} field '${fieldName}'`;
-                addEditableDiff(card, edits, "find",
-                    `Segment to retire in the '${fieldName}' field (must match exactly)`, action.find || "",
-                    "Retired segment", action.find || "",
-                    (v) => applyAction({ ...action, find: v }));
                 addEditableDiff(card, edits, "replace",
-                    `Replacement text for the '${fieldName}' field (empty removes it)`, "",
+                    `Text to retire in the '${fieldName}' field`, action.find || "",
                     "Replacement text", action.replace || "",
-                    (v) => applyAction({ ...action, replace: v }));
+                    (v) => applyAction({ ...action, replace: v }), true,
+                    { title: `Retire or replace text in the '${fieldName}' notes` });
+                edits.find = () => String(action.find || "");   // the retired segment must match exactly
                 log(`[Dashboard] Edit card rendered (supersede): target=${target}, field=${fieldName}, find=${String(action.find || "").length} chars, replace=${String(action.replace || "").length} chars.`);
                 if (Array.isArray(action.episodes) && action.episodes.length) {
                     const ep = document.createElement("div");
@@ -11957,7 +12108,8 @@ async function init() {
                 addEditableDiff(card, edits, "append",
                     `Append to the '${fieldName}' field of the ${targetLabel}`, "",
                     "Text to append", action.append,
-                    (v) => applyAction({ ...action, append: v }));
+                    (v) => applyAction({ ...action, append: v }), true,
+                    { title: `Add to the '${fieldName}' notes` });
                 log(`[Dashboard] Edit card rendered (structured append): target=${target}, field=${fieldName}, append=${String(action.append || "").length} chars, diff areas=${card.querySelectorAll(".diff-edit-area").length}, buttons=${card.querySelectorAll("button").length}.`);
                 if (Array.isArray(action.episodes) && action.episodes.length) {
                     const ep = document.createElement("div");
@@ -11968,21 +12120,28 @@ async function init() {
                 attachBatchApply();
                 return card;
             }
-            if (!String(action.replace || "").trim() && !action.round) {
+            // EMPTY REPLACEMENT = DELETE (2026-12-21): the old guard rejected it as "malformed". An empty
+            // replacement with text to find is a valid removal; only a proposal with NOTHING to find or
+            // add (and no calibration round) is malformed.
+            if (!String(action.replace || "").trim() && !String(action.find || "").trim() && !action.round) {
                 const info = document.createElement("div");
                 info.className = "diff-box";
                 info.style.borderColor = "rgba(248, 113, 113, 0.55)";
-                info.textContent = "⚠ Malformed edit proposal — the replacement text was empty. Skipped.";
+                info.textContent = "⚠ Malformed edit proposal — it names no text to change and gives no new text. Skipped.";
                 card.appendChild(info);
-                card._summary = "malformed edit proposal — skipped (empty replacement)";
+                card._summary = "malformed edit proposal — skipped (nothing to find and nothing to add)";
                 return card;
             }
-            card._summary = `edit ${targetLabel}: replace "${String(action.find || "").slice(0, 400)}" with "${String(action.replace || "").slice(0, 400)}"`;
-            if (String(action.replace || "").trim()) {
+            const _isDelete = !String(action.replace || "").trim() && !!String(action.find || "").trim();
+            card._summary = _isDelete
+                ? `edit ${targetLabel}: remove "${String(action.find || "").slice(0, 400)}"`
+                : `edit ${targetLabel}: replace "${String(action.find || "").slice(0, 400)}" with "${String(action.replace || "").slice(0, 400)}"`;
+            if (String(action.replace || "").trim() || _isDelete) {
                 addEditableDiff(card, edits, "replace",
                     `Text to replace in the ${targetLabel}`, action.find || "",
-                    "New text", action.replace,
-                    (v) => applyAction({ ...action, replace: v }));
+                    "New text", action.replace || "",
+                    (v) => applyAction({ ...action, replace: v }), true,
+                    { title: _isDelete ? `Remove this from ${_editMeta ? _editMeta.fileLabel : targetLabel}` : (String(action.find || "").trim() ? `Change this in ${_editMeta ? _editMeta.fileLabel : targetLabel}` : `Add this to ${_editMeta ? _editMeta.fileLabel : targetLabel}`) });
             }
             // DIAGNOSTIC (2026-09-27): confirm the red/green diff actually
             // rendered on the card (the user reported the edit card showed only
@@ -12193,7 +12352,7 @@ async function init() {
                     // Approve must apply the user's EDITED values, not the raw
                     // proposal (the save-reference card is editable).
                     const actionToApply = { ...action };
-                    for (const key of ["value", "url", "model_type", "find", "replace", "text", "append", "op", "section", "kind", "title", "description", "category", "name", "source"]) {
+                    for (const key of ["value", "url", "model_type", "find", "replace", "text", "new_text", "append", "op", "section", "kind", "title", "description", "category", "name", "source"]) {
                         if (edits[key]) actionToApply[key] = edits[key]();
                     }
                     const result = await applyAction(actionToApply);

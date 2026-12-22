@@ -1255,6 +1255,74 @@ async def start_pod_early(video: bool | None = None, draft: bool = False) -> str
             f"The GPU race runs while you design; do not wait for it and do not call {'start_pod_video' if video else 'start_pod'} again.")
 
 
+_EARLY_PARK_WINDOW_S = 180.0  # user-set (2026-12-21): an unused early pod gets 3 min to be ready, then it is parked, else terminated
+
+
+async def _early_pod_release(reason: str) -> None:
+    """Release an early-started pod that no plan uses. Parking ON: let it finish booting in the
+    background and park it if ComfyUI is ready within 3 minutes, else terminate it. Parking OFF (or the
+    pod cannot be parked): terminate now. Never raises and never blocks the chat."""
+    from backend.runpod_manager import runpod_manager
+    st = runpod_manager.state
+    pid = str(st.pod_id or "")
+    if not (bool(getattr(runpod_manager, "park_enabled", False)) and pid and st.parkable
+            and st.provider == "runpod_pod" and not getattr(runpod_manager, "_is_training_pod", False)):
+        logger.warning("[PodManager] Terminating the early-started pod %s: %s (park_enabled=%s, parkable=%s, provider=%s).",
+                       pid or "(none)", reason, getattr(runpod_manager, "park_enabled", False), st.parkable, st.provider)
+        try:
+            await runpod_manager.terminate_pod(reason="early-started pod: the AI's turn ended without a generation plan")
+        except Exception as exc:
+            logger.error("[PodManager] Could not terminate the early-started pod %s: %s - terminate it from the Pod panel.", pid, exc)
+        return
+
+    async def _bg() -> None:
+        t0 = time.monotonic()
+        logger.info("[PodManager] Early-started pod %s is unused (%s) and parking is ON - letting it finish booting; it is parked if ComfyUI is ready within %.0f s, else terminated.",
+                    pid, reason, _EARLY_PARK_WINDOW_S)
+        try:
+            ready = False
+            while time.monotonic() - t0 < _EARLY_PARK_WINDOW_S:
+                cur = runpod_manager.state
+                if str(cur.pod_id or "") != pid or cur.status in ("offline", "idle", "terminating", "error"):
+                    logger.info("[PodManager] Early-started pod %s is gone or ended (status=%s, current pod=%s) - nothing to park.", pid, cur.status, cur.pod_id or "(none)")
+                    return
+                try:
+                    from backend.generation_queue import generation_queue
+                    if generation_queue.has_pending():
+                        logger.info("[PodManager] Early-started pod %s: a job was queued meanwhile - keeping it for that job (no park/terminate).", pid)
+                        return
+                except Exception:
+                    pass
+                if cur.status == "running" and cur.proxy_base_url:
+                    try:
+                        async with httpx.AsyncClient(timeout=5.0, headers=cur.auth_headers or None) as hc:
+                            r = await hc.get(f"{cur.proxy_base_url}/api/system_stats")
+                        if r.status_code == 200:
+                            ready = True
+                            break
+                    except Exception:
+                        pass
+                await asyncio.sleep(3.0)
+            if str(runpod_manager.state.pod_id or "") != pid:
+                return
+            if ready:
+                logger.info("[PodManager] Early-started pod %s: ComfyUI ready after %.0f s (limit %.0f s) - parking it.", pid, time.monotonic() - t0, _EARLY_PARK_WINDOW_S)
+                await runpod_manager.stop_pod_to_pool(reason="early-started pod unused (ready within 3 min)")
+            else:
+                logger.warning("[PodManager] Early-started pod %s: ComfyUI NOT ready after %.0f s (limit %.0f s) - terminating it.", pid, time.monotonic() - t0, _EARLY_PARK_WINDOW_S)
+                await runpod_manager.terminate_pod(reason="early-started pod: not ready within 3 minutes and unused")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.error("[PodManager] Early-started pod %s park task failed (%s) - terminating it to guarantee $0 idle cost.", pid, exc)
+            try:
+                await runpod_manager.terminate_pod(reason="early-started pod: park task failed")
+            except Exception as exc2:
+                logger.error("[PodManager] Could not terminate early-started pod %s: %s - terminate it from the Pod panel.", pid, exc2)
+
+    asyncio.create_task(_bg())
+
+
 async def _early_launch_task(models: list[dict[str, Any]]) -> None:
     """The background early launch (see start_pod_early). Never raises."""
     from backend.runpod_manager import runpod_manager
@@ -1289,11 +1357,7 @@ async def _early_launch_task(models: list[dict[str, Any]]) -> None:
     # start "doomed" is either seen here or arrives after the task is done.
     if _EARLY_POD.get("doomed"):
         _EARLY_POD["active"] = False
-        logger.warning("[PodManager] Terminating the early-started pod %s: %s", st.pod_id, _EARLY_POD.get("doom_reason") or "the AI's turn ended without a generation plan")
-        try:
-            await runpod_manager.terminate_pod(reason="early-started pod: the AI's turn ended without a generation plan")
-        except Exception as exc:
-            logger.error("[PodManager] Could not terminate the early-started pod %s: %s — terminate it from the Pod panel.", st.pod_id, exc)
+        await _early_pod_release(str(_EARLY_POD.get("doom_reason") or "the AI's turn ended without a generation plan"))
         return
     # Track boot readiness like the manual Launch button does (boot lights, ready toast).
     try:
@@ -1356,17 +1420,19 @@ async def early_pod_turn_end(turn_started_ts: float, plan: Any, reason: str) -> 
         return
     _EARLY_POD["active"] = False
     from backend.runpod_manager import runpod_manager
-    logger.warning("[PodManager] Terminating the early-started pod: the AI's turn ended without a generation plan (%s).", reason)
+    logger.warning("[PodManager] The early-started pod is unused: the AI's turn ended without a generation plan (%s).", reason)
     try:
-        try:
-            import backend.main as _main
-            if _main._readiness_task and not _main._readiness_task.done():
-                _main._readiness_task.cancel()
-        except Exception:
-            pass
-        await runpod_manager.terminate_pod(reason="early-started pod: the AI's turn ended without a generation plan")
+        if not bool(getattr(runpod_manager, "park_enabled", False)):
+            # Parking OFF: terminate now, exactly as before (stop the readiness waiter first).
+            try:
+                import backend.main as _main
+                if _main._readiness_task and not _main._readiness_task.done():
+                    _main._readiness_task.cancel()
+            except Exception:
+                pass
+        await _early_pod_release(f"the AI's turn ended without a generation plan ({reason})")
     except Exception as exc:
-        logger.error("[PodManager] Could not terminate the early-started pod (%s): %s — terminate it from the Pod panel.", reason, exc)
+        logger.error("[PodManager] Could not release the early-started pod (%s): %s - terminate it from the Pod panel.", reason, exc)
 
 
 async def _execute_backend_action(action: dict[str, Any]) -> str:
@@ -1848,6 +1914,11 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         return f"Pod launch started ({state.gpu_label or state.gpu_id}) — waiting for it to boot."
 
     if action_type == "terminate_pod":
+        # PARK INSTEAD OF DELETE (user decision 2026-12-21): only when the park setting is ON.
+        if bool(getattr(runpod_manager, "park_enabled", False)) and runpod_manager.state.pod_id and runpod_manager.state.parkable:
+            logger.info("[AgentLoop] terminate_pod step: parking is ON — parking pod %s instead of deleting it.", runpod_manager.state.pod_id)
+            await runpod_manager.stop_pod_to_pool(reason="agent plan")
+            return "Pod parked (stopped, kept for fast reuse). Compute billing stopped."
         await runpod_manager.terminate_pod(reason="agent plan")
         return "Pod terminated. Billing stopped."
 

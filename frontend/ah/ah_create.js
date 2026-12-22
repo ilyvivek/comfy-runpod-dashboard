@@ -4345,8 +4345,9 @@
             if (it.pc.classList.contains("plan-card")) b = bindings.find((x) => x.pc === it.pc);
             if (!b) {
                 const rid = it.pc.dataset.runId || "";
-                b = bindings.find((x) => !claimed.has(x) && x.pc._runId && rid && x.pc._runId === rid)
-                    || bindings.slice().reverse().find((x) => !claimed.has(x) && !x.pc._runId && !x.approval);
+                // a binding made for an approval card alone has pc = null (the 2026-12-21 "reading '_runId'" crash)
+                b = bindings.find((x) => !claimed.has(x) && x.pc && x.pc._runId && rid && x.pc._runId === rid)
+                    || bindings.slice().reverse().find((x) => !claimed.has(x) && x.pc && !x.pc._runId && !x.approval);
             }
             if (b) { b.approval = it; claimed.add(b); }
             else {

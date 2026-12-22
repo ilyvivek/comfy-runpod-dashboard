@@ -2638,6 +2638,21 @@ def _apply_md_edit(path: Path, find: str, replace: str, label: str) -> dict[str,
         }
 
     if count == 1:
+        if not replace.strip() and find.strip():
+            # DELETE (2026-12-21): an empty replacement removes the text; also swallow the line break
+            # after it (and one surplus blank line) so no empty gap is left behind.
+            _i = content.index(find)
+            _e = _i + len(find)
+            if content[_e:_e + 2] == "\r\n":
+                _e += 2
+            elif content[_e:_e + 1] == "\n":
+                _e += 1
+            if (_i == 0 or content[max(0, _i - 2):_i] == "\n\n") and content[_e:_e + 1] == "\n":
+                _e += 1
+            new_content = content[:_i] + content[_e:]
+            path.write_text(new_content, encoding="utf-8")
+            logger.info("[Assistant] %s edit APPLIED (user-approved DELETE, exact match): removed %d chars.", label, len(find))
+            return {"ok": True, "message": f"{label} file updated (text removed)."}
         new_content = content.replace(find, replace, 1)
         path.write_text(new_content, encoding="utf-8")
         logger.info("[Assistant] %s edit APPLIED (user-approved, exact match): replaced %d chars with %d chars.", label, len(find), len(replace))
@@ -2686,7 +2701,7 @@ def _apply_md_edit(path: Path, find: str, replace: str, label: str) -> dict[str,
             k, m = matches2[0]
             start = nonblank[k][0]
             end = nonblank[m][0]
-            replace_lines = _norm_lines(replace)
+            replace_lines = _norm_lines(replace) if replace.strip() else []
             new_lines = content_lines[:start] + replace_lines + content_lines[end + 1:]
             path.write_text("\n".join(new_lines), encoding="utf-8")
             logger.info("[Assistant] %s edit APPLIED (user-approved, whitespace-collapsed match at line %d): %d lines -> %d lines.", label, start + 1, len(find_lines), len(replace_lines))

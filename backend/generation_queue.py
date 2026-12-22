@@ -1516,7 +1516,7 @@ class GenerationQueue:
                     if _sz <= 0:
                         _sz = self._model_size_mb(_mm["filename"])
                     _needed_mb += _sz
-                await self._ensure_disk_room(_needed_mb, job.job_id)
+                await self._ensure_disk_room(_needed_mb, job.job_id, strict=True)
                 dl_models = [{"type": m["type"], "url": m["url"], "filename": m["filename"]} for m in missing]
                 res = await runpod_manager.download_models_live(dl_models)
                 if not res.get("ok"):
@@ -1624,6 +1624,26 @@ class GenerationQueue:
                         + ". The downloads may have failed or not finished."
                     )
                 logger.info("[GenQueue] Job %s model check passed: %d model(s) visible on the pod.", job.job_id, len(job.models))
+            # INCOMPLETE-FILE GUARD (2026-12-21, seen live 20:02: "4 model(s) visible" counted partial files
+            # of failed downloads). ComfyUI lists a file the moment aria2c creates it, so visibility alone is
+            # not proof. A file the pod reports as FAILED (this includes a leftover .aria2 control file) or as
+            # still actively downloading is NOT present: stop this job with a clear message.
+            _bad_failed = await self._failed_downloads_for(all_needed_lower)
+            if _bad_failed:
+                logger.error("[GenQueue] Job %s: %d model file(s) are INCOMPLETE on the pod (failed download / leftover .aria2): %s — stopping the job.",
+                             job.job_id, len(_bad_failed), ", ".join(f"{f['name']} ({f['reason']})" for f in _bad_failed))
+                raise RuntimeError(
+                    "These model file(s) did not finish downloading, so the job was stopped: "
+                    + ", ".join(f"{f['name']} ({f['reason']})" for f in _bad_failed)
+                )
+            _bad_active = await self._active_downloads_for(all_needed_lower)
+            if _bad_active:
+                logger.error("[GenQueue] Job %s: %d model file(s) are still only PARTIALLY downloaded: %s — stopping the job.",
+                             job.job_id, len(_bad_active), ", ".join(f"{a['name']} ({int(a.get('pct') or 0)}%)" for a in _bad_active))
+                raise RuntimeError(
+                    "These model file(s) are still only partly downloaded, so the job was stopped: "
+                    + ", ".join(f"{a['name']} ({int(a.get('pct') or 0)}%)" for a in _bad_active)
+                )
             # WARM-POD MODEL CACHE (speed fix 2026-11-24; COMPLETENESS FIX 2026-11-26):
             # the visibility check just confirmed every needed model visible on THIS
             # pod — record the set so the next job with the same models takes the
@@ -1764,7 +1784,7 @@ class GenerationQueue:
             logger.debug("[GenQueue] Pod disk check failed: %s", exc)
             return None
 
-    async def _ensure_disk_room(self, needed_mb: float, job_id: str) -> None:
+    async def _ensure_disk_room(self, needed_mb: float, job_id: str, strict: bool = False) -> None:
         """ON-DEMAND POD DISK RECLAIM (user decision 2026-10-01).
 
         Called right BEFORE a live download. If the pod's free disk is too small
@@ -1806,6 +1826,15 @@ class GenerationQueue:
                 "proceeding; if the download fails, the pod's own reason will be reported.",
                 job_id, free_after, needed_mb,
             )
+            if strict and free_after < needed_mb:
+                # STOP BEFORE RENDERING (2026-12-21, seen live 20:02: a job ran with 9 GB free for a ~40 GB
+                # download and the model files were missing). The pod stays up; only this job stops.
+                logger.error("[GenQueue] Job %s: STOPPING before the download — expected %.0f MB of free pod disk, found %.0f MB free.", job_id, needed_mb, free_after)
+                raise RuntimeError(
+                    "The pod's disk is too small for this job's models: needs %.0f MB, found %.0f MB free. "
+                    "The pod is still running; start a new pod (the disk is now sized for the whole plan) or free space, then retry."
+                    % (needed_mb, free_after)
+                )
 
     async def _reclaim_unneeded_models(self, reason: str) -> None:
         """Delete pod-side model files that NO queued job needs (ON-DEMAND).

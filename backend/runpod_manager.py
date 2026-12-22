@@ -825,6 +825,7 @@ class RunPodManager:
         self.keep_warm_minutes: int = int(_ps["keep_warm_minutes"])
         self.parked_idle_terminate_minutes: int = int(_ps["parked_idle_terminate_minutes"])
         self._parked_pods: list[dict[str, Any]] = []
+        self._runner_up_tasks: dict[str, Any] = {}   # race runner-ups booting in the background (pod_id -> task)
         self._keep_warm_task: Optional[asyncio.Task] = None
         self._keep_warm_deadline: float = 0.0
         self._last_park_activity_ts: float = 0.0
@@ -1127,6 +1128,10 @@ class RunPodManager:
                 "gpu": str(gpu_id or p.get("gpuTypeDisplayName") or p.get("gpuType") or "?"),
                 "cost_per_hr": p.get("cost") if isinstance(p.get("cost"), (int, float)) else p.get("costPerHr"),
                 "is_mine": str(p.get("id")) in _SESSION_POD_IDS,
+                # Extra read-only facts, used only to adopt leftover parked pods at startup.
+                "disk_gb": p.get("containerDiskInGb") if isinstance(p.get("containerDiskInGb"), (int, float)) else None,
+                "template_id": p.get("templateId") or None,
+                "cloud_type": ("SECURE" if p.get("secureCloud") else "COMMUNITY") if "secureCloud" in p else (p.get("cloudType") or None),
             })
         running = [p for p in pods if p["desired_status"] == "RUNNING"]
         logger.info(
@@ -1201,6 +1206,16 @@ class RunPodManager:
             except Exception as exc:
                 logger.error("[PodManager] terminate_all_pods: session pod %s failed: %s", self.state.pod_id, exc)
                 failed.append(self.state.pod_id)
+        # 1aa) Race runner-ups still booting in the background: cancel (the task deletes its pod).
+        for _ru_pid, _ru_task in list(self._runner_up_tasks.items()):
+            try:
+                if _ru_task is not None and not _ru_task.done():
+                    _ru_task.cancel()
+                logger.warning("[PodManager] terminate_all_pods: cancelled the background race runner-up %s.", _ru_pid)
+                if await self._delete_one_pod(_ru_pid):
+                    terminated.append(_ru_pid)
+            except Exception as exc:
+                logger.error("[PodManager] terminate_all_pods: runner-up %s failed: %s", _ru_pid, exc)
         # 1a) Any parked pods in the pool — parallel termination.
         if self._parked_pods:
             try:
@@ -3106,12 +3121,30 @@ class RunPodManager:
         # for the boot budget — ~24 s of pre-launch work in the 10:27 run. The
         # size cache makes the second pass free; gather() makes this pass cost
         # the slowest single HEAD instead of the sum.
+        # WHOLE-PLAN DISK SIZING (2026-12-21, seen live 19:58: a 32 GB disk was sized for the image
+        # models while the queued video job needed ~40 GB more): count EVERY distinct model of the
+        # boot set, every per-job set (the whole plan/queue) and any already-queued models.
+        _disk_models: list[dict[str, Any]] = []
+        _disk_seen: set[str] = set()
+        _disk_sources = [list(models or [])] + [list(_s or []) for _s in (per_job_sets or [])] + [
+            [dict(_q) for _q in (self.state.queued_models or []) if isinstance(_q, dict)]]
+        for _src in _disk_sources:
+            for _m in _src:
+                if not isinstance(_m, dict):
+                    continue
+                _k = str(_m.get("filename") or _m.get("url") or "").strip().lower()
+                if not _k or _k in _disk_seen:
+                    continue
+                _disk_seen.add(_k)
+                _disk_models.append(_m)
         _sized = await asyncio.gather(
-            *(self._model_download_size_mb(_m) for _m in (models or [])),
+            *(self._model_download_size_mb(_m) for _m in _disk_models),
             return_exceptions=True,
         )
         total_model_mb = 0.0
-        for _m, _mb in zip(models or [], _sized):
+        logger.info("[PodManager] Disk sizing: counting %d distinct model(s) across the boot set (%d), %d per-job set(s) and the queued models.",
+                    len(_disk_models), len(models or []), len(per_job_sets or []))
+        for _m, _mb in zip(_disk_models, _sized):
             if isinstance(_mb, BaseException):
                 logger.warning("[PodManager] Disk sizing: size lookup failed for %s: %s",
                                _m.get("filename") or _m.get("url"), _mb)
@@ -3175,6 +3208,7 @@ class RunPodManager:
         # mid-download again; real stored sizes (recorded at download
         # completion) are exact and barely affected.
         total_model_mb = total_model_mb * 1.15
+        logger.info("[PodManager] Disk sizing: expected total of all planned models (+15%% margin) = %.0f MB across %d model(s).", total_model_mb, len(_disk_models))
         min_disk_gb = int((image_budget_gb * 1024.0 + total_model_mb) / 1024.0) + 1
         disk_gb = max(container_disk_gb, min_disk_gb)
         if disk_gb != container_disk_gb:
@@ -3363,6 +3397,20 @@ class RunPodManager:
                     _now = time.time()
                     _waste = 0.0
                     _longest = 0.0
+                    # RUNNER-UP KEPT (user decision 2026-12-21): with parking ON, the next-highest scoring
+                    # accepted pod is not deleted; it keeps booting in the background and is parked if
+                    # ComfyUI is ready within 90 s. Every other loser is deleted as before.
+                    _keep_up = None
+                    if (self.park_enabled and not self._is_training_pod and not self._fast_boot_volume
+                            and not self._shutting_down and not self._race_cancel_reason):
+                        _keep_up = _losers[0]
+                        logger.info("[PodManager] RACE: parking is ON — keeping runner-up %s @%s (pod %s) to boot in the background; it is parked if ComfyUI is ready within %.0f s, else terminated.",
+                                    _keep_up[0]["label"], _keep_up[1], _keep_up[2], self._RUNNER_UP_WINDOW_S)
+                        self._runner_up_tasks[_keep_up[2]] = asyncio.create_task(self._runner_up_boot_and_park(
+                            _keep_up, disk_gb=disk_gb, models_list=[
+                                str(m.get("filename") or (m.get("url") or "").rsplit("/", 1)[-1]).strip() for m in (models or [])],
+                            template_id=template_id))
+                    _losers = [l for l in _losers if l is not _keep_up]
                     for _l in _losers:
                         _secs = max(0.0, _now - float(_l[5] if len(_l) > 5 else _now))
                         _longest = max(_longest, _secs)
@@ -4293,6 +4341,14 @@ class RunPodManager:
                 # training — no training check belongs here (it would wrongly
                 # keep an idle GENERATION pod alive while a training runs).
                 logger.warning("[PodManager] IDLE LIMIT REACHED: no activity for %.1f minutes (limit %d minutes) — auto-terminating pod %s to stop billing.", idle_for / 60, IDLE_TERMINATE_MINUTES, self.state.pod_id)
+                if self.park_enabled and self.state.parkable and not self._is_training_pod and self.state.provider == "runpod_pod":
+                    # PARK INSTEAD OF DELETE (user decision 2026-12-21): parking is ON, so the idle pod is
+                    # stopped and kept in the pool. Run it as its own task: parking cancels this watchdog task.
+                    logger.info("[PodManager] Idle limit reached and parking is ON — parking pod %s instead of deleting it.", self.state.pod_id)
+                    asyncio.create_task(self.stop_pod_to_pool(reason="idle watchdog"))
+                    return
+                logger.info("[PodManager] Idle limit reached; park_enabled=%s, parkable=%s, training=%s, provider=%s — terminating pod %s.",
+                            self.park_enabled, self.state.parkable, self._is_training_pod, self.state.provider, self.state.pod_id)
                 await self.terminate_pod(reason="idle watchdog")
                 return
             await asyncio.sleep(check_interval)
@@ -5040,6 +5096,94 @@ class RunPodManager:
 
         return await self.stop_pod_to_pool(reason=reason)
 
+    _RUNNER_UP_WINDOW_S = 90.0  # user-set (2026-12-21): a race runner-up must be ready within 1.5 min or it is deleted
+
+    async def _runner_up_boot_and_park(self, loser: tuple, *, disk_gb: int, models_list: list[str], template_id: Any) -> None:
+        """Background: let a race runner-up boot (it carries the same queued models as the winner in its
+        bootstrap); park it if ComfyUI answers within _RUNNER_UP_WINDOW_S, otherwise delete it. Never raises."""
+        gpu, cloud_type, pid, cost, proxy = loser[0], loser[1], loser[2], float(loser[3] or 0.0), loser[4]
+        label = str(gpu.get("label") or gpu.get("id") or "?")
+        t0 = time.monotonic()
+        # Not part of the session pod set: the winner's terminate must not touch it. It stays in
+        # _SESSION_POD_IDS (exit failsafe) and app close deletes it (task cancel + account sweep).
+        self._all_pod_ids.discard(pid)
+        _SESSION_POD_IDS.add(pid)
+        _park_seq_start = int(getattr(self, "_terminate_all_parked_seq", 0))
+        ready = False
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as hc:
+                while time.monotonic() - t0 < self._RUNNER_UP_WINDOW_S:
+                    if self._shutting_down:
+                        break
+                    try:
+                        r = await hc.get(f"{proxy}/api/system_stats")
+                        if r.status_code == 200:
+                            ready = True
+                            break
+                    except Exception:
+                        pass
+                    await asyncio.sleep(3.0)
+            _el = time.monotonic() - t0
+            if not ready:
+                logger.info("[PodManager] RACE RUNNER-UP %s (%s): ComfyUI not ready after %.0f s (limit %.0f s) — terminating it.", pid, label, _el, self._RUNNER_UP_WINDOW_S)
+                await self._delete_one_pod(pid)
+                _SESSION_POD_IDS.discard(pid)
+                return
+            logger.info("[PodManager] RACE RUNNER-UP %s (%s): ComfyUI ready after %.0f s (limit %.0f s) — parking it.", pid, label, _el, self._RUNNER_UP_WINDOW_S)
+            # Let the first-boot /workspace sync finish (same wait as stop_pod_to_pool, max 45 s).
+            try:
+                async with httpx.AsyncClient(timeout=8.0) as sc:
+                    _dl = time.monotonic() + 45.0
+                    while time.monotonic() < _dl and not self._shutting_down:
+                        lr = await sc.get(f"https://{pid}-{STATUS_PORT}.proxy.runpod.net/bootstraplog")
+                        if lr.status_code != 200:
+                            break
+                        txt = lr.text or ""
+                        if ("PERSIST: background sync to /workspace complete" in txt or "PERSIST MODE: /workspace cache ready" in txt
+                                or "WARNING: background sync to /workspace failed" in txt or "PERSIST: starting background sync" not in txt):
+                            break
+                        await asyncio.sleep(3.0)
+            except Exception:
+                pass
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                resp = await client.post(f"{REST_URL}/pods/{pid}/action", json={"action": "stop"},
+                                         headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
+            if resp.status_code >= 400:
+                raise RuntimeError(f"HTTP {resp.status_code}: {_redact(resp.text[:300])}")
+            if self._shutting_down or int(getattr(self, "_terminate_all_parked_seq", 0)) != _park_seq_start:
+                logger.info("[PodManager] RACE RUNNER-UP %s: terminate-all ran while it was parking — deleting it.", pid)
+                await self._delete_one_pod(pid)
+                _SESSION_POD_IDS.discard(pid)
+                return
+            self._parked_pods = [e for e in self._parked_pods if e.get("pod_id") != pid]
+            self._parked_pods.append({
+                "pod_id": pid, "gpu_id": gpu.get("id"), "gpu_label": label,
+                "vram_gb": self._infer_vram_gb(str(gpu.get("id") or ""), label),
+                "disk_gb": int(disk_gb), "models": list(models_list), "parked_at": time.time(),
+                "cloud_type": cloud_type, "cost_per_hr": cost,
+                "hourly_storage_usd": round(max(0, int(disk_gb)) * 0.20 / 730.0, 4), "template_id": template_id,
+            })
+            self._last_park_activity_ts = time.time()
+            logger.info("[PodManager] RACE RUNNER-UP %s (%s) parked in the pool (%d parked total).", pid, label, len(self._parked_pods))
+            await self._broadcast_parked_updated()
+        except asyncio.CancelledError:
+            logger.warning("[PodManager] RACE RUNNER-UP %s: task cancelled — deleting the pod.", pid)
+            try:
+                await asyncio.shield(self._delete_one_pod(pid))
+            except BaseException:
+                pass
+            _SESSION_POD_IDS.discard(pid)
+            raise
+        except Exception as exc:
+            logger.error("[PodManager] RACE RUNNER-UP %s could not be parked (%s) — terminating it to guarantee $0 idle cost.", pid, exc)
+            try:
+                await self._delete_one_pod(pid)
+                _SESSION_POD_IDS.discard(pid)
+            except Exception as exc2:
+                logger.error("[PodManager] RACE RUNNER-UP %s delete failed (%s) — terminate it from the Pod panel.", pid, exc2)
+        finally:
+            self._runner_up_tasks.pop(pid, None)
+
     async def stop_pod_to_pool(self, reason: str = "parked") -> PodState:
         """Stop the active RunPod pod (preserving /workspace) and record it in _parked_pods."""
         self.cancel_keep_warm(f"parking ({reason})")
@@ -5584,7 +5728,40 @@ class RunPodManager:
         if not targets:
             logger.info("[PodManager] Startup sweep: no leftover parked pods found.")
             return []
-        logger.warning("[PodManager] Startup sweep: terminating %d leftover parked pod(s) from a previous session: %s", len(targets), targets)
+        if self.park_enabled:
+            # ADOPT INSTEAD OF DELETE (user decision 2026-12-21): the stopped pods were already paid for
+            # when the app closed, so with parking ON they join the parked pool (resume + parked-idle timer apply).
+            _info = {str(p.get("id") or ""): p for p in (listing.get("pods") or [])}
+            adopted: list[str] = []
+            for pid in targets:
+                _p = _info.get(pid) or {}
+                _gpu = str(_p.get("gpu") or "")
+                _disk = int(_p.get("disk_gb") or 20)
+                self._parked_pods = [e for e in self._parked_pods if e.get("pod_id") != pid]
+                self._parked_pods.append({
+                    "pod_id": pid,
+                    "gpu_id": _gpu,
+                    "gpu_label": _gpu,
+                    "vram_gb": self._infer_vram_gb(_gpu, _gpu),
+                    "disk_gb": _disk,
+                    "models": [],
+                    "parked_at": time.time(),
+                    "cloud_type": _p.get("cloud_type") or "SECURE",
+                    "cost_per_hr": float(_p.get("cost_per_hr") or 0.0),
+                    "hourly_storage_usd": round(max(0, _disk) * 0.20 / 730.0, 4),
+                    "template_id": _p.get("template_id"),
+                })
+                _SESSION_POD_IDS.add(pid)
+                adopted.append(pid)
+            self._last_park_activity_ts = time.time()
+            logger.warning("[PodManager] Startup sweep: parking is ON — ADOPTED %d leftover parked pod(s) into the pool instead of deleting them: %s (parked-idle timer: %s min).",
+                           len(adopted), adopted, self.parked_idle_terminate_minutes)
+            try:
+                await self._broadcast_parked_updated()
+            except Exception as _bx:
+                logger.info("[PodManager] Startup sweep: parked-pool broadcast failed (%s) — adoption still done.", _bx)
+            return []
+        logger.warning("[PodManager] Startup sweep: parking is OFF — terminating %d leftover parked pod(s) from a previous session: %s", len(targets), targets)
         results = await asyncio.gather(*[self._delete_one_pod(pid) for pid in targets], return_exceptions=True)
         terminated = [pid for pid, ok in zip(targets, results) if ok is True]
         logger.info("[PodManager] Startup sweep: terminated %d of %d leftover parked pod(s).", len(terminated), len(targets))

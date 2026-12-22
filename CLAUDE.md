@@ -96,8 +96,12 @@ user-visible behaviour is only added after the user approved it in a plan.
 
 ## 3. Safety rules (non-negotiable)
 
-- **$0 idle cost.** Pods are temporary and must be terminated when a session ends (window
-  close, crash, shutdown). Anything that could leave a pod running unattended is a bug.
+- **$0 idle cost.** Pods never bill unattended once the app is closed: every pod (parked
+  ones included) is terminated when a session ends (window close, crash, shutdown). During a
+  session, when the park setting is on, the app parks pods instead of deleting them; with it
+  off it terminates as before. Pods that failed to boot, can't be parked, or are LoRA training
+  pods are terminated (user decision 2026-12-21). Anything that could leave a pod running
+  unattended is a bug.
 - **Money is read-only.** No code that adds funds, changes billing or touches payment on
   any service. Balance is display-only.
 - **Stall thresholds belong to the user.** Never change, add or remove a stall/boot

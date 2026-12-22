@@ -455,7 +455,7 @@ async def _relay_live_download(data: dict[str, Any]) -> None:
         except Exception as _sz_exc:
             logger.info("[Server] Could not persist live-download sizes (%s) — sizing only, launch continues.", _sz_exc)
     if failed:
-        logger.error("[Server] Live download FAILED: %s — these files will be MISSING on the pod.", ", ".join(f.get("name") for f in failed))
+        logger.error("[Server] Live download FAILED: %s — these files will be MISSING on the pod; the job that needs them is stopped with a clear message instead of running.", ", ".join(f.get("name") for f in failed))
         # AUTO-URL-REPAIR (2026-09-21, user mandate): same as boot failures —
         # search for a working replacement URL, save it to the recipe library,
         # and re-download it onto the running pod.
