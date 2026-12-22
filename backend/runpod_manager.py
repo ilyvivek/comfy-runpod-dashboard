@@ -2502,9 +2502,23 @@ class RunPodManager:
         try:
             from backend.recipe_library import _SVI_PACK_URL
             _svi_sets = [list(models or [])] + [list(_s or []) for _s in (per_job_sets or [])]
-            if any(isinstance(_m, dict) and _m.get("svi_extra") and not _m.get("no_svi_pack") for _set in _svi_sets for _m in _set) and _SVI_PACK_URL not in custom_nodes:
+            _svi_has_extra = any(isinstance(_m, dict) and _m.get("svi_extra") and not _m.get("no_svi_pack") for _set in _svi_sets for _m in _set)
+            # An EARLY start (pod launched before the plan, so the clip length is not known yet) carries no SVI extras; a Wan 2.2 A14B
+            # set may still become a multi-piece video, so install the small KJNodes clone anyway (the SVI node then exists when needed).
+            _svi_wan = False
+            if not _svi_has_extra:
+                from backend.recipe_library import _detect_video_family, wan_a14b_is_14b
+                for _set in _svi_sets:
+                    _core = [str(_m.get("filename") or "") for _m in _set if isinstance(_m, dict)
+                             and str(_m.get("type") or _m.get("model_type") or "").lower() in ("diffusion_models", "checkpoints", "models") and not _m.get("svi_extra")]
+                    if _core and _detect_video_family(_core) == "wan22" and wan_a14b_is_14b(_core):
+                        _svi_wan = True
+                        break
+            if (_svi_has_extra or _svi_wan) and _SVI_PACK_URL not in custom_nodes:
                 custom_nodes = [*custom_nodes, _SVI_PACK_URL]
-                logger.info("[PodManager] ComfyUI-KJNodes appended to the launch custom-nodes list (Wan 2.2 long video: Stable Video Infinity continuation).")
+                logger.info("[PodManager] ComfyUI-KJNodes appended to the launch custom-nodes list (%s).",
+                            "Wan 2.2 long video: Stable Video Infinity continuation" if _svi_has_extra
+                            else "a Wan 2.2 A14B set is queued; the clip length may need Stable Video Infinity pieces: no SVI extras found in the sets, installed the pack anyway")
         except Exception as _svi_exc:
             logger.info("[PodManager] Stable Video Infinity pack check skipped (%s).", _svi_exc)
         self._creating = True

@@ -2066,7 +2066,14 @@ async def _pod_node_schema(class_type: str) -> tuple[set[str], dict[str, dict[st
         if resp.status_code != 200:
             logger.warning("[Server] Node schema probe for %s returned HTTP %d — using the graph as built.", class_type, resp.status_code)
             return None
-        schema = (resp.json() or {}).get(class_type) or {}
+        _body = resp.json() or {}
+        if class_type not in _body:
+            # ComfyUI answers 200 with an empty object for a node class it does not have (seen live 2026-12-22: WanImageToVideoSVIPro
+            # without ComfyUI-KJNodes). That means "node missing", NOT "could not ask" - callers rewrite to their fallback graph.
+            logger.warning("[Server] Node schema probe for %s: HTTP 200 but the pod's answer does not list that node (keys: %s) - treating the node as MISSING.",
+                           class_type, sorted(_body.keys())[:5] or "none")
+            return set(), {}
+        schema = _body.get(class_type) or {}
         inputs = schema.get("input") or {}
         names: set[str] = set()
         groups: dict[str, dict[str, Any]] = {}
