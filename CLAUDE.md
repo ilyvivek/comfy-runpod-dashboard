@@ -216,6 +216,10 @@ Short and plain:
   they should see. As many steps as the change really needs, no more. Do every step you
   can do yourself (closing processes, putting text on the clipboard, preparing files) —
   hand over only what needs a human (looking, judging, clicking in the app, logging in).
+  **Test the finished app (user mandate 2026-12-22):** every test suggested after a fix or
+  change — to the user or in the harness — covers ALL the features and changes in as few tests
+  as possible, all working together the way the finished app uses them; never one test per
+  feature for features that run together in real use.
   **Test prompts (user mandate 2026-12-21):** use the FEWEST prompts possible (one prompt may
   test several features) and make each as short and minimal as possible — no extra detail.
   Give each prompt word-for-word in its own code block (easy to copy), then list everything

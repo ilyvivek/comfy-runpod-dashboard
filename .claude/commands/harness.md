@@ -86,6 +86,11 @@ checks. Loop until completely clean. Opus never polls the run itself.
    repeated or redundant, and how the run could go faster and waste less time while still
    running every needed test and collecting all the evidence. Put that analysis in the report
    and apply the harness-side speed-ups before the next run.
+5d. **Test the finished app, never feature by feature (user mandate 2026-12-22):** cover every
+   feature and change in the FEWEST cases possible, all switched on together as the finished
+   app will use them (e.g. lower fps + interpolation + lower canvas + upscale + pieces + sound
+   in ONE generation). Never split features that run together in real use into separate
+   cases. A separate case only for features that cannot coexist in one run.
 5c. **Prompts sent to the app's AI follow the same rules as the user's test prompts (CLAUDE.md
    §8, user mandate 2026-12-22):** the FEWEST prompts possible (one prompt may test several
    features), each as short and minimal as possible with no extra detail; when the test
