@@ -3111,6 +3111,9 @@ def build_workflow_from_models(
                                 "image": _prev_img_ref, "frame_idx": 0,
                             },
                         }
+                        if _i > 0:
+                            # Read by the app only: if the pod's guide node cannot take the picture, the piece falls back to a first-frame anchor.
+                            graph[_n_guide]["_meta"] = {"title": "carried frames", "crd_carry_guide": True, "crd_save": str(900 + _i)}
                         _seg_pos, _seg_latent = [_n_guide, 0], [_n_src, 1]
                     else:
                         graph[_n_src] = {

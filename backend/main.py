@@ -2382,7 +2382,7 @@ def _repair_carry_guides_sync(workflow: dict[str, Any], guide_names: set[str]) -
         img = inputs.get("image")
         src = workflow.get(str(pos[0])) if isinstance(pos, list) and pos else None
         carry = workflow.get(str(img[0])) if isinstance(img, list) and img else None
-        if not (isinstance(src, dict) and src.get("class_type") == "MiniMaxH3ImageToVideo"
+        if not (isinstance(src, dict) and src.get("class_type") in ("MiniMaxH3ImageToVideo", "MiniMaxH3ReferenceToVideo")
                 and isinstance(carry, dict) and carry.get("class_type") == "ImageFromBatch"):
             logger.warning("[Server] Carry guide %s cannot be replaced by a first frame (its piece is not a plain MiniMaxH3ImageToVideo) - left to the generic guide handling.", gid)
             continue
@@ -2390,6 +2390,15 @@ def _repair_carry_guides_sync(workflow: dict[str, Any], guide_names: set[str]) -
         last_id = f"{img[0]}f"
         workflow[last_id] = {"class_type": "ImageFromBatch", "inputs": {
             "image": c_in.get("image"), "batch_index": int(c_in.get("batch_index") or 0) + max(1, int(c_in.get("length") or 1)) - 1, "length": 1}}
+        if src.get("class_type") == "MiniMaxH3ReferenceToVideo":
+            # The reference node has no first-frame input (ComfyUI comfy_extras/nodes_minimax_h3.py), so this piece becomes a plain
+            # image-to-video piece (same prompt, size and length) anchored on the previous piece's last frame.
+            r_in = src.get("inputs") or {}
+            src["class_type"] = "MiniMaxH3ImageToVideo"
+            src["inputs"] = {k: r_in.get(k) for k in ("clip", "vae", "prompt", "width", "height", "length") if k in r_in}
+            logger.warning(
+                "[Server] Piece node %s: the identity reference picture is NOT used for this piece (MiniMaxH3ReferenceToVideo has no first-frame input) - "
+                "it was switched to MiniMaxH3ImageToVideo anchored on the previous piece's last frame; same prompt, size and length.", pos[0])
         src.setdefault("inputs", {})["first_frame"] = [last_id, 0]
         _repoint_links(workflow, gid, str(pos[0]))
         workflow.pop(gid, None)

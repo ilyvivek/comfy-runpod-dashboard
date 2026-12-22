@@ -1905,6 +1905,23 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         if _control_wanted:
             from backend.control_net import augment_launch_for_control
             models, _launch_custom_nodes = augment_launch_for_control(models, _launch_custom_nodes)
+        # STABLE VIDEO INFINITY FILES AT BOOT (Long-form 14 follow-up): the per-job extras added by add_svi_models_for_job live only
+        # in the per-job copies (used for sizing); put them in the BOOT download set too so they download with the pod.
+        try:
+            _have = {str(_m.get("filename") or "").strip().lower() for _m in models if isinstance(_m, dict)}
+            _svi_boot = []
+            for _set in (per_job_sets or []):
+                for _m in _set:
+                    _fk = str(_m.get("filename") or "").strip().lower() if isinstance(_m, dict) else ""
+                    if isinstance(_m, dict) and _m.get("svi_extra") and _fk and _fk not in _have:
+                        _have.add(_fk)
+                        _svi_boot.append(dict(_m))
+            if _svi_boot:
+                models = [*models, *_svi_boot]
+            logger.info("[VideoSeg] boot set includes %d Stable Video Infinity file(s) from the plan's jobs: expected the extras of %d job set(s), found %s.",
+                        len(_svi_boot), len(per_job_sets or []), [_m.get("filename") for _m in _svi_boot] or "none")
+        except Exception as _svi_boot_exc:
+            logger.info("[VideoSeg] Could not merge the Stable Video Infinity files into the boot set (%s) - they download when the job runs.", _svi_boot_exc)
         _launch_qsize = max(
             1,
             len(per_job_sets or []),
