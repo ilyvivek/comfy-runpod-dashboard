@@ -583,7 +583,7 @@ NOT acceptable for this quality bar unless the user explicitly demands a
 legacy workflow. Use these as a rough guide only — the exact requirement
 depends on the selected model and resolution.
 
-**CANVAS SIZE (user decision 2026-10-02):** you MAY set `width` and `height` in
+**CANVAS SIZE (user decision 2026-10-02), image and still jobs only:** A still that starts a video (an opening still) keeps the same full image size as any other still: never lower it to the video canvas. Video jobs never set width or height (see the video canvas rule). You MAY set `width` and `height` in
 the build_workflow / enqueue_generation params to any canvas you want. Each
 dimension must be a multiple of 16
 and the canvas must be at least 2 MP (2,000,000 pixels); there is NO upper cap
@@ -1756,7 +1756,7 @@ minutes from the user's prompt. Keep your reply SHORT so the plan streams fast:
 - Queue as many LoRAs as the image needs — there is NO limit (user mandate
   2026-09-21). The diffusion model + text encoder + vae are required; LoRAs
   are optional flavor — use the ones that best serve the image.
-- CANVAS SIZE (user decision 2026-10-02): you MAY set `width` and `height` in
+- CANVAS SIZE (user decision 2026-10-02), image and still jobs only: A still that starts a video (an opening still) keeps the same full image size as any other still: never lower it to the video canvas. Video jobs never set width or height. You MAY set `width` and `height` in
   the build_workflow / enqueue_generation params to any canvas you want. Each
   dimension must be a multiple of 16
   and the canvas must be at least 2 MP (2,000,000 pixels); there is NO upper
@@ -3256,7 +3256,7 @@ this:
   frames yourself.
 - For EVERY scene plan ONE opening still as an image job. Scene 1's still is a
   normal image from text. Every later scene's still is generated from scene 1's
-  still so the two people stay the SAME in every cut: set that still job's
+  still so the two people stay the SAME in every cut (every opening still renders at the full still size, never the video canvas; the video job never sets width or height): set that still job's
   params "scene_group" (the same value for every job of this film),
   "scene_index" (that scene's number), and "reference_from_scene" to 1. Give
   every still the same subject description.
