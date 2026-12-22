@@ -895,6 +895,50 @@ def build_designed_grade_filter(grade: object) -> str:
     return ",".join(parts)
 
 
+def _audio_levels(exe: str, path: Path) -> tuple[float | None, float | None]:
+    """(mean dB, max dB) of a file's audio from ffmpeg's volumedetect, or (None, None)."""
+    try:
+        proc = subprocess.run([exe, "-hide_banner", "-i", str(path), "-vn", "-af", "volumedetect", "-f", "null", "-"],
+                              capture_output=True, timeout=_STITCH_TIMEOUT_S, creationflags=_NO_WINDOW)
+        txt = (proc.stderr or b"").decode("utf-8", "replace")
+        mean = re.search(r"mean_volume:\s*(-?[\d.]+) dB", txt)
+        peak = re.search(r"max_volume:\s*(-?[\d.]+) dB", txt)
+        return (float(mean.group(1)) if mean else None, float(peak.group(1)) if peak else None)
+    except Exception:
+        return None, None
+
+
+def normalize_video_loudness(video_path: Path, target_lufs: float = -16.0) -> bool:
+    """Bring a finished video's sound up to a normal listening level (about -16 LUFS), in place.
+
+    The video models write very quiet sound (measured 2026-12-22: mean -47 to -61 dB). The picture is copied
+    untouched; only the audio is re-encoded. A failure is logged and the original is kept - never fails a job."""
+    src = Path(video_path)
+    try:
+        exe = ffmpeg_exe()
+        if not exe or not src.is_file() or not _has_audio(exe, src):
+            return False
+        before = _audio_levels(exe, src)
+        tmp = src.with_name(src.stem + "_loud.mp4")
+        ok, detail = _run_ffmpeg([
+            exe, "-y", "-hide_banner", "-i", str(src), "-map", "0:v", "-map", "0:a:0", "-c:v", "copy",
+            "-af", f"loudnorm=I={target_lufs}:TP=-1.5:LRA=11", "-ar", "48000", "-c:a", "aac", "-b:a", "192k",
+            "-movflags", "+faststart", str(tmp),
+        ])
+        if not ok or not tmp.is_file() or tmp.stat().st_size == 0:
+            logger.warning("[VideoStitch] Loudness fix expected to write %s, found a failure (%s) - %s keeps its original sound level.", tmp.name, detail or "empty output", src.name)
+            tmp.unlink(missing_ok=True)
+            return False
+        after = _audio_levels(exe, tmp)
+        tmp.replace(src)
+        logger.info("[VideoStitch] Loudness normalised to %.0f LUFS for %s: mean %s dB -> %s dB, peak %s dB -> %s dB.",
+                    target_lufs, src.name, before[0], after[0], before[1], after[1])
+        return True
+    except Exception as exc:
+        logger.warning("[VideoStitch] Loudness fix skipped for %s (%s) - original sound kept.", src.name, exc)
+        return False
+
+
 def apply_designed_grade(video_path: Path, grade: object) -> bool:
     """Apply the AI's color_grade to a finished video, in place.
 

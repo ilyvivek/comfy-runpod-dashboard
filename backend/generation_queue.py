@@ -1093,6 +1093,15 @@ class GenerationQueue:
         # (numbers only). It is applied locally to the finished mp4 (after segments are joined); the
         # graded video keeps the file name and the original is kept as <stem>_ungraded.mp4. A failure
         # here is logged and the ungraded video is delivered - it never fails the job.
+        # Video models write very quiet sound (measured mean -47..-61 dB): bring every video's audio to a normal level first.
+        if int((job.params or {}).get("frames") or 0) > 0:
+            try:
+                from backend.video_stitch import normalize_video_loudness
+                for _lf in list(job.output_files):
+                    if str(_lf).lower().endswith(".mp4"):
+                        await asyncio.to_thread(normalize_video_loudness, Path(_lf))
+            except Exception as _ln_exc:
+                logger.warning("[VideoStitch] Loudness step failed (%s) - videos keep their original sound level.", _ln_exc)
         _grade_spec = (job.params or {}).get("color_grade")
         # LONG-FORM 12: a scene-film shot is NOT graded alone - the plan's grade is applied ONCE to the joined film.
         if _grade_spec and int((job.params or {}).get("frames") or 0) > 0 and str((job.params or {}).get("scene_group") or "").strip():
@@ -1121,6 +1130,16 @@ class GenerationQueue:
                 if _res_m:
                     _w_raw = _w_raw or int(_res_m.group(1))
                     _h_raw = _h_raw or int(_res_m.group(2))
+            if (not _w_raw or not _h_raw) and _frames_n > 0:
+                # The canvas the job really rendered at (logged as "[VideoSpeed] ... render canvas WxH" by the graph builder).
+                try:
+                    from backend.recipe_library import last_video_render_canvas
+                    _rc = last_video_render_canvas()
+                    if _rc:
+                        _w_raw = _w_raw or _rc[0]
+                        _h_raw = _h_raw or _rc[1]
+                except Exception:
+                    pass
             _w_n = int(_w_raw or (1344 if _frames_n > 0 else 2048))
             _h_n = int(_h_raw or (768 if _frames_n > 0 else 1152))
             record_generation_timing(

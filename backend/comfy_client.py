@@ -252,6 +252,8 @@ class ComfyClient:
                         hits += 1
             if hits:
                 injected.append(f"{param}={value} -> {hits} node(s) (primary sampler {primary_sampler_id})")
+            elif any(str(n.get("class_type", "")) in ("SamplerCustomAdvanced", "RandomNoise", "BasicScheduler") for n in wf.values() if isinstance(n, dict)):
+                logger.info("[ComfyClient] Parameter %s=%s: this graph uses advanced sampler nodes (RandomNoise/BasicScheduler/guiders); the graph builder already wrote it into them, nothing to inject here.", param, value)
             else:
                 logger.warning("[ComfyClient] Parameter %s=%s had no matching node input (expected one of %s) — workflow left unchanged for it.", param, value, list(candidate_inputs))
 

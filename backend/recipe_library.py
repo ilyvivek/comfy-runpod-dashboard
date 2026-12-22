@@ -1899,7 +1899,7 @@ def _build_wanh3_video_graph(
     reference_image: str, last_frame_image: str, refine: float, interpolate: int, interpolate_model: str,
     upscale: float, upscaler: str, upscaler_preset: str, upscaler_model: str, canvas_defaulted: bool,
     piece_beats: Any = None, pseudo_refine_denoise: float = 0.12, pseudo_refine_mode: str = "core",
-    pseudo_sound: bool = False,
+    pseudo_sound: bool = False, cfg: float = 0.0,
 ) -> dict[str, Any]:
     """The WanH3 Hybrid video graph: Wan 2.2 T2V A14B drafts the shot, MiniMax H3 makes the final video + audio.
 
@@ -2083,8 +2083,11 @@ def _build_wanh3_video_graph(
     _p1_text = _piece_prompt(prompt, piece_beats, 0.0, _piece / float(_fps), "1") if _fps else prompt
     graph["w6"] = {"class_type": "CLIPTextEncode", "inputs": {"text": _p1_text, "clip": ["w10", 0]}}
     graph["w7"] = {"class_type": "CLIPTextEncode", "inputs": {"text": _neg_text, "clip": ["w10", 0]}}
-    graph["w20"] = {"class_type": "CFGGuider", "inputs": {"model": ["w5h", 0], "positive": ["w6", 0], "negative": ["w7", 0], "cfg": _WANH3_CFG}}
-    graph["w21"] = {"class_type": "CFGGuider", "inputs": {"model": ["w5l", 0], "positive": ["w6", 0], "negative": ["w7", 0], "cfg": _WANH3_CFG}}
+    # The job's cfg reaches the Wan draft guiders when it is a real Wan-range value (0-7 exclusive of the generic 7.0 default).
+    _draft_cfg = float(cfg) if cfg and 0 < float(cfg) < 7 else _WANH3_CFG
+    logger.info("[RecipeLib] WanH3 Hybrid: seed %s, %d H3 step(s), scheduler %s, Wan draft cfg %s (job cfg %s) are written into the graph's own nodes.", seed, _steps, _sched, _draft_cfg, cfg)
+    graph["w20"] = {"class_type": "CFGGuider", "inputs": {"model": ["w5h", 0], "positive": ["w6", 0], "negative": ["w7", 0], "cfg": _draft_cfg}}
+    graph["w21"] = {"class_type": "CFGGuider", "inputs": {"model": ["w5l", 0], "positive": ["w6", 0], "negative": ["w7", 0], "cfg": _draft_cfg}}
     graph["w22"] = {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}}
     graph["w23"] = {"class_type": "ManualSigmas", "inputs": {"sigmas": _WANH3_SIGMAS}}
     graph["w24"] = {"class_type": "SplitSigmas", "inputs": {"sigmas": ["w23", 0], "step": _WANH3_SPLIT_STEP}}
@@ -2935,6 +2938,14 @@ def _build_wani2vh3_video_graph(
     return graph
 
 
+_LAST_VIDEO_CANVAS: tuple[int, int] | None = None
+
+
+def last_video_render_canvas() -> tuple[int, int] | None:
+    """The (width, height) the most recently built video graph renders at, or None."""
+    return _LAST_VIDEO_CANVAS
+
+
 def build_workflow_from_models(
     *,
     models: list[dict[str, Any]],
@@ -3053,6 +3064,10 @@ def build_workflow_from_models(
             "names a supported family (Wan 2.1/2.2, MiniMax H3, LTX-Video). The queued model "
             f"files were: {', '.join(m.get('filename') or '?' for m in (diffusion or checkpoints)) or '(none)'}."
         )
+    if frames and frames > 0 and int(seed or 0) <= 0:
+        import random as _random
+        seed = _random.randint(1, 2**31 - 1)
+        logger.info("[RecipeLib] Video seed 0 means 'pick a random seed': using seed %d for this video (recorded here so it can be repeated).", seed)
     if frames and frames > 0:
         if face_swap_reference or control_reference:
             raise ValueError(
@@ -3121,6 +3136,8 @@ def build_workflow_from_models(
             "[RecipeLib] Video %s generation canvas: %dx%d at %.1f fps (family default fps; override via the fps param).",
             _video_family, width, height, float(_vd.get("fps") or 16),
         )
+        global _LAST_VIDEO_CANVAS
+        _LAST_VIDEO_CANVAS = (int(width), int(height))
         logger.info(
             "[VideoSpeed] Video %s: render canvas %dx%d (%s), default canvas used: %s, render fps %.1f (no lower-fps rendering: the model has no fps input), "
             "interpolation as set by the job (x%s), automatic upscale target 1080 lines tall when the default canvas is used (upscale param %s).%s",
@@ -3161,7 +3178,7 @@ def build_workflow_from_models(
             interpolate_model=interpolate_model, upscale=upscale, upscaler=upscaler,
             upscaler_preset=upscaler_preset, upscaler_model=upscaler_model, canvas_defaulted=_canvas_defaulted,
             piece_beats=piece_beats, pseudo_refine_denoise=pseudo_refine_denoise,
-            pseudo_refine_mode=pseudo_refine_mode, pseudo_sound=pseudo_sound,
+            pseudo_refine_mode=pseudo_refine_mode, pseudo_sound=pseudo_sound, cfg=cfg,
         )
 
     model_ref: list[Any] | None = None
