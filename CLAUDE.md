@@ -171,6 +171,10 @@ user-visible behaviour is only added after the user approved it in a plan.
 - Feature-specific rules, verified facts and known traps load AUTOMATICALLY from
   `.claude/rules/` when you open that feature's files. Follow them. Deeper history is in
   `LESSONS.md` (read-only reference for Claude; KNOWN PROJECT FACTS and POST-MORTEMS).
+- **NO EXAMPLES anywhere in the app AI's instructions** (user mandate 2026-12-21): no sample
+  palettes, prompts, settings, lighting, scenes, values or format samples in Tier-0, fetchers,
+  knowledge, guidelines, the prompt template or prompt text in code. They cause anchoring bias.
+  State every requirement as a plain rule. Technical facts (model filenames) are not examples.
 - AI-behaviour problems (the app's built-in assistant) are fixed through its instructions
   FIRST, never with new app-side guards that second-guess the AI (see the ai-instructions
   rule file).
