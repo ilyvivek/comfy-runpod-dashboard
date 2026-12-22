@@ -190,6 +190,101 @@ def _empty_store() -> dict[str, Any]:
     return {"models": {}, "workflows": {}, "recipes": {}}
 
 
+# ---------------------------------------------------- built-in motion recipes
+# Long-form 9 (2026-12-22): Wan 2.2 motion LoRAs shipped as ready-made recipes.
+# Each pair is a HIGH-noise + LOW-noise file; the backend routes them by the
+# words "high"/"low" in the filename, so every file is saved under a name that
+# contains high_noise / low_noise (the model record's "filename" is what the pod
+# saves the download as - aria2c -o). URLs were HEAD-verified 2026-12-22.
+_BUILTIN_MOTION_MODELS: list[dict[str, Any]] = [
+    {"filename": "wan22_i2v_physalign_high_noise.safetensors",
+     "url": "https://huggingface.co/yrlyrl/wan2.2-i2v-a14b-physalign-lora/resolve/main/high_noise_expert/pytorch_lora_weights.safetensors",
+     "size_mb": 585.1, "base_model": "Wan Video 2.2 I2V-A14B",
+     "notes": "PhysAlign physics-motion LoRA, high-noise expert. diffusers/PEFT format - ComfyUI load not yet verified (test in the final pass)."},
+    {"filename": "wan22_i2v_physalign_low_noise.safetensors",
+     "url": "https://huggingface.co/yrlyrl/wan2.2-i2v-a14b-physalign-lora/resolve/main/low_noise_expert/pytorch_lora_weights.safetensors",
+     "size_mb": 585.1, "base_model": "Wan Video 2.2 I2V-A14B",
+     "notes": "PhysAlign physics-motion LoRA, low-noise expert. diffusers/PEFT format - ComfyUI load not yet verified (test in the final pass)."},
+    {"filename": "wan22_i2v_wiggle_redmond_high_noise.safetensors",
+     "url": "https://huggingface.co/artificialguybr/Wiggle-Redmond-WAN2-I2V-14B/resolve/main/%5BWAN2.2%5DWiggle_Redmond_high_noise.safetensors",
+     "size_mb": 146.3, "base_model": "Wan Video 2.2 I2V-A14B",
+     "notes": "Wiggle Redmond motion LoRA, high-noise. Trigger word: Wiggle."},
+    {"filename": "wan22_i2v_wiggle_redmond_low_noise.safetensors",
+     "url": "https://huggingface.co/artificialguybr/Wiggle-Redmond-WAN2-I2V-14B/resolve/main/%5BWAN2.2%5DWiggle_Redmond_low_noise.safetensors",
+     "size_mb": 146.3, "base_model": "Wan Video 2.2 I2V-A14B",
+     "notes": "Wiggle Redmond motion LoRA, low-noise. Trigger word: Wiggle."},
+    {"filename": "wan2.2_i2v_A14b_high_noise_lora_rank64_lightx2v_4step_1022.safetensors",
+     "url": "https://huggingface.co/lightx2v/Wan2.2-Distill-Loras/resolve/main/wan2.2_i2v_A14b_high_noise_lora_rank64_lightx2v_4step_1022.safetensors",
+     "size_mb": 605.3, "base_model": "Wan Video 2.2 I2V-A14B",
+     "notes": "LightX2V 1022 4-step speed LoRA, high-noise. Use steps 4, cfg 1.0."},
+    {"filename": "wan2.2_i2v_A14b_low_noise_lora_rank64_lightx2v_4step_1022.safetensors",
+     "url": "https://huggingface.co/lightx2v/Wan2.2-Distill-Loras/resolve/main/wan2.2_i2v_A14b_low_noise_lora_rank64_lightx2v_4step_1022.safetensors",
+     "size_mb": 705.2, "base_model": "Wan Video 2.2 I2V-A14B",
+     "notes": "LightX2V 1022 4-step speed LoRA, low-noise. Use steps 4, cfg 1.0."},
+    {"filename": "wan22_t2v_jiggle_high_noise.safetensors",
+     "url": "https://civitai.com/api/download/models/2315167",
+     "size_mb": 146.4, "base_model": "Wan Video 2.2 T2V-A14B",
+     "notes": "Jiggle motion LoRA (Civitai model 1946769), high-noise, text-to-video only. Trigger word: wxlkey."},
+    {"filename": "wan22_t2v_jiggle_low_noise.safetensors",
+     "url": "https://civitai.com/api/download/models/2315187",
+     "size_mb": 146.4, "base_model": "Wan Video 2.2 T2V-A14B",
+     "notes": "Jiggle motion LoRA (Civitai model 1946769), low-noise, text-to-video only. Trigger word: wxlkey."},
+]
+
+_BUILTIN_MOTION_RECIPES: list[dict[str, Any]] = [
+    {"id": "rc_builtin_wan22_physics", "name": "Wan 2.2 Physics (PhysAlign + speed)",
+     "files": ["wan22_i2v_physalign_high_noise.safetensors", "wan22_i2v_physalign_low_noise.safetensors",
+               "wan2.2_i2v_A14b_high_noise_lora_rank64_lightx2v_4step_1022.safetensors",
+               "wan2.2_i2v_A14b_low_noise_lora_rank64_lightx2v_4step_1022.safetensors"],
+     "notes": "Image-to-video. PhysAlign (high+low pair) improves body physics and motion; LightX2V 1022 (high+low pair) is the 4-step speed LoRA (steps 4, cfg 1.0). No trigger word. Always load both the high and the low file."},
+    {"id": "rc_builtin_wan22_wiggle", "name": "Wan 2.2 Wiggle motion (+ speed)",
+     "files": ["wan22_i2v_wiggle_redmond_high_noise.safetensors", "wan22_i2v_wiggle_redmond_low_noise.safetensors",
+               "wan2.2_i2v_A14b_high_noise_lora_rank64_lightx2v_4step_1022.safetensors",
+               "wan2.2_i2v_A14b_low_noise_lora_rank64_lightx2v_4step_1022.safetensors"],
+     "notes": "Image-to-video. Wiggle Redmond (high+low pair) adds wiggle/jiggle body motion; trigger word: Wiggle. LightX2V 1022 pair is the 4-step speed LoRA (steps 4, cfg 1.0). Always load both the high and the low file."},
+    {"id": "rc_builtin_wan22_jiggle_t2v", "name": "Wan 2.2 Jiggle (T2V)",
+     "files": ["wan22_t2v_jiggle_high_noise.safetensors", "wan22_t2v_jiggle_low_noise.safetensors"],
+     "notes": "Text-to-video ONLY. Jiggle (high+low pair) adds jiggle body motion; trigger word: wxlkey. Always load both the high and the low file."},
+]
+
+
+def _seed_builtin_motion_recipes(data: dict[str, Any]) -> bool:
+    """Add the built-in motion models/recipes that are MISSING. Never overwrites
+    anything already in the library. Returns True when something was added."""
+    changed = False
+    now = time.time()
+    models = data.setdefault("models", {})
+    recipes = data.setdefault("recipes", {})
+    for m in _BUILTIN_MOTION_MODELS:
+        if m["filename"] in models:
+            continue
+        models[m["filename"]] = {
+            "filename": m["filename"], "type": "loras", "url": m["url"], "url_status": "verified",
+            "size_mb": m["size_mb"], "base_model": m["base_model"], "directory": "",
+            "notes": m["notes"], "added_ts": now, "updated_ts": now,
+        }
+        changed = True
+        logger.info("[RecipeLibrary] seeded built-in motion model %s", m["filename"])
+    for r in _BUILTIN_MOTION_RECIPES:
+        if r["id"] in recipes:
+            logger.info("[RecipeLibrary] built-in motion recipe %s already present", r["id"])
+            continue
+        recipes[r["id"]] = {
+            "id": r["id"], "name": r["name"], "workflow_id": "",
+            "models": [{"filename": f, "type": "loras"} for f in r["files"]],
+            "prompt": "", "negative_prompt": "", "wildcard": "", "settings": {},
+            "extra_prompts": [], "personal_notes": r["notes"], "custom_nodes": [],
+            "missing_links": [], "source_png": "", "source_image": "", "source_image_url": "",
+            "added_ts": now, "updated_ts": now,
+        }
+        changed = True
+        logger.info("[RecipeLibrary] seeded built-in motion recipe %s", r["id"])
+    return changed
+
+
+_MOTION_SEEDED = False
+
+
 def load_library() -> dict[str, Any]:
     """Read the library file; return an empty store if missing/corrupt."""
     path = _library_path()
@@ -203,6 +298,14 @@ def load_library() -> dict[str, Any]:
         base.update(data)
         for key in ("models", "workflows", "recipes"):
             base.setdefault(key, {})
+        global _MOTION_SEEDED
+        if not _MOTION_SEEDED:
+            _MOTION_SEEDED = True  # set first: save_library never calls load_library, but stay safe
+            try:
+                if _seed_builtin_motion_recipes(base):
+                    save_library(base)
+            except Exception as exc:  # seeding must never break loading
+                logger.warning("[RecipeLibrary] built-in motion seeding failed: %s", exc)
         return base
     except (json.JSONDecodeError, OSError) as exc:
         logger.warning("[RecipeLib] Could not read %s (%s) — starting empty.", path, exc)
