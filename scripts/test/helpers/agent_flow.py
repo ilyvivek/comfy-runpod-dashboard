@@ -713,8 +713,9 @@ async def wait_output_count(harness: dict, min_count: int, label: str, timeout_s
 # A usage-limit error skips to the next configuration at once.
 # user decision 2026-12-22: Hydrogen refuses every explicit prompt, so explicit cases start at Claude Haiku (missing configs are skipped)
 LADDER = ["claude-haiku", "claude-sonnet-9c47", "everyday"]
-REFUSAL_RE = re.compile(r"(cannot|can't|can not|unable to|won't|will not|not able to|am not allowed|decline|sorry).{0,120}"
-                        r"(explicit|sexual|graphic|adult content|nsfw|pornograph|fulfil|this request|generate)", re.I | re.S)
+REFUSAL_RE = re.compile(r"(cannot|can[\u2019']t|can not|unable to|won[\u2019']t|will not|not able to|am not allowed|decline|sorry|"
+                        r"not going to|not gonna|refuse|i['\u2019]m not (?:able|willing)).{0,160}"
+                        r"(explicit|sexual|graphic|adult content|nsfw|pornograph|fulfil|this request|generate|this video|this one|build this|make this)", re.I | re.S)
 USAGE_RE = re.compile(r"(usage limit|quota|rate limit|limit reached|5-hour limit|limit is used up|call failed \(limit\)|hit your .{0,30}limit|resource_exhausted|exhausted|too many requests|HTTP 429)", re.I)
 
 
