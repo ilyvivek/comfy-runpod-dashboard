@@ -126,6 +126,14 @@ user-visible behaviour is only added after the user approved it in a plan.
   `assistant_knowledge.md` / `prompt_template.md`, `gallery_favorites.json`,
   `Reports_to_make.md`, `outputs/`, downloads). Never delete the `dist\` folder, never
   overwrite a live file with its template, never commit anything under `dist\`.
+- **Never damage the user's live text files (user mandate 2026-12-22, after every report
+  vanished from the Reports panel):** edit `dist\Reports_to_make.md` and other live `dist\`
+  text files only with the Edit tool or Python reading AND writing UTF-8 — never PowerShell
+  `Get-Content`/`Set-Content`/`Out-File` or any tool that re-encodes (it turned every "—"
+  into "â€”" and the app could no longer read the headings). Before editing, copy the file to
+  `dist\reports-backups\`; after editing, count the reports with
+  `backend.reports_store.parse_reports` and confirm the count did not drop and no "â€" appears.
+  Every helper brief that touches a `dist\` text file repeats this rule.
 - **`Mods_to_make.md` is the user's only.** Read it, never edit it.
 - **`C:\Users\epicv\Documents\MST` is READ-ONLY** (user decision 2026-12-17): read it as a
   reference when useful; never edit, write, move or delete anything there (settings.json
