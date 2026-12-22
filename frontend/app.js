@@ -4194,6 +4194,9 @@ function handleProgressEvent(event) {
         }
     } else if (type === "agent_approval_needed") {
         handleAgentApproval(data || {});
+    } else if (type === "agent_approval_resolved") {
+        const fin = window.__agentApprovalFinish && window.__agentApprovalFinish[(data || {}).approval_id];
+        if (fin) fin("ok", (data || {}).auto ? "✓ Auto-approved after 30 s — continuing." : "✓ Approved — continuing.");
     } else if (type === "agent_model_queue") {
         // Mirror the agent's SERVER-SIDE model queue into the Pod Control panel.
         // The agent runs add_model / use_recipe / clear_models backend-side, so
@@ -4405,10 +4408,74 @@ function handleAgentApproval(data) {
 
     const title = document.createElement("div");
     title.className = "action-title";
-    title.textContent = kind === "plan" ? "Agent plan — approval needed" : `Approval needed: ${action.type || "action"}`;
+    title.textContent = kind === "plan" ? "Agent plan — approval needed"
+        : kind === "longform" ? "Long-form plan — review before any GPU is rented"
+        : `Approval needed: ${action.type || "action"}`;
     card.appendChild(title);
 
-    if (kind === "plan" && Array.isArray(data.plan)) {
+    let lfCountdownEl = null;
+    if (kind === "longform") {
+        // Long-form 10: script + shot table + rough estimate. Every field is optional.
+        const lf = (data.longform && typeof data.longform === "object") ? data.longform : {};
+        if (typeof lf.script === "string" && lf.script.trim()) {
+            const sc = document.createElement("div");
+            sc.className = "action-note";
+            sc.style.whiteSpace = "pre-wrap";
+            sc.style.maxHeight = "160px";
+            sc.style.overflowY = "auto";
+            sc.textContent = "Script:\n" + lf.script;
+            card.appendChild(sc);
+        }
+        const shots = Array.isArray(lf.shots) ? lf.shots : [];
+        if (shots.length) {
+            const wrap = document.createElement("div");
+            wrap.style.maxHeight = "240px";
+            wrap.style.overflow = "auto";
+            const tbl = document.createElement("table");
+            tbl.className = "action-note";
+            tbl.style.borderCollapse = "collapse";
+            tbl.style.width = "100%";
+            const cols = [["shot", "Shot"], ["scene", "Scene"], ["seconds", "Sec"], ["model", "Model"],
+                          ["framing", "Framing"], ["lens", "Lens"], ["camera_move", "Camera move"],
+                          ["purpose", "Purpose"], ["grade", "Grade"]];
+            const head = document.createElement("tr");
+            cols.forEach(([, label]) => {
+                const th = document.createElement("th");
+                th.textContent = label;
+                th.style.textAlign = "left";
+                th.style.padding = "2px 6px";
+                head.appendChild(th);
+            });
+            tbl.appendChild(head);
+            shots.forEach((s) => {
+                const tr = document.createElement("tr");
+                cols.forEach(([key]) => {
+                    const td = document.createElement("td");
+                    const v = s && s[key];
+                    td.textContent = (v === undefined || v === null) ? "" : String(v);
+                    td.style.padding = "2px 6px";
+                    td.style.verticalAlign = "top";
+                    tr.appendChild(td);
+                });
+                tbl.appendChild(tr);
+            });
+            wrap.appendChild(tbl);
+            card.appendChild(wrap);
+        }
+        const est = (lf.estimate && typeof lf.estimate === "object") ? lf.estimate : null;
+        if (est) {
+            const e = document.createElement("div");
+            e.className = "action-note";
+            const mins = Number(est.est_minutes);
+            const cost = Number(est.est_cost_usd);
+            e.textContent = `Estimate (rough): ~${Number.isFinite(mins) ? mins : "?"} min, ~$${Number.isFinite(cost) ? cost.toFixed(2) : "?"} on ${est.gpu || "GPU"}`
+                + (Number(est.total_seconds_video) ? ` for ${est.total_seconds_video} s of video` : "");
+            card.appendChild(e);
+        }
+        lfCountdownEl = document.createElement("div");
+        lfCountdownEl.className = "action-note";
+        card.appendChild(lfCountdownEl);
+    } else if (kind === "plan" && Array.isArray(data.plan)) {
         const list = document.createElement("ol");
         list.className = "plan-list";
         data.plan.forEach((step, i) => {
@@ -4434,10 +4501,10 @@ function handleAgentApproval(data) {
     buttons.className = "action-buttons";
     const approve = document.createElement("button");
     approve.className = "btn btn-primary btn-small";
-    approve.textContent = kind === "plan" ? "Approve Plan" : "Approve Step";
+    approve.textContent = kind === "plan" ? "Approve Plan" : (kind === "longform" ? "Approve" : "Approve Step");
     const deny = document.createElement("button");
     deny.className = "btn btn-ghost btn-small";
-    deny.textContent = "Deny";
+    deny.textContent = kind === "longform" ? "Cancel" : "Deny";
     buttons.appendChild(approve);
     buttons.appendChild(deny);
     card.appendChild(buttons);
@@ -4446,12 +4513,28 @@ function handleAgentApproval(data) {
     status.className = "action-status";
     card.appendChild(status);
 
+    let lfTimer = null;
     const finish = (kind2, text) => {
         status.className = `action-status ${kind2}`;
         status.textContent = text;
         approve.disabled = true;
         deny.disabled = true;
+        if (lfTimer) { clearInterval(lfTimer); lfTimer = null; }
+        if (lfCountdownEl) lfCountdownEl.textContent = "";
     };
+    if (kind === "longform") {
+        // Visible countdown; the SERVER auto-approves at 0 and sends agent_approval_resolved.
+        let left = Number(data.auto_approve_s) > 0 ? Math.round(Number(data.auto_approve_s)) : 30;
+        const tick = () => {
+            if (lfCountdownEl) lfCountdownEl.textContent = left > 0
+                ? `Auto-approves in ${left} s unless you press Approve or Cancel.`
+                : "Auto-approving…";
+        };
+        tick();
+        lfTimer = setInterval(() => { if (left > 0) left -= 1; tick(); }, 1000);
+        window.__agentApprovalFinish = window.__agentApprovalFinish || {};
+        window.__agentApprovalFinish[approvalId] = finish;
+    }
 
     approve.addEventListener("click", async () => {
         approve.disabled = true;

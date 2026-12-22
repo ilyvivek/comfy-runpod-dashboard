@@ -4432,6 +4432,11 @@ def _diagnose_plan_block(raw: str) -> str:
     )
 
 
+# Long-form 10: the newest plan's optional top-level "script" / "shot_list" (raw, unvalidated);
+# agent_loop.start_agent_run reads it to build the approval card. Mutated in place only.
+_LAST_PLAN_EXTRAS: dict[str, Any] = {}
+
+
 def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, list[dict[str, Any]], str]:
     """Split proposed ```app-actions and ```app-plan blocks out of the reply.
 
@@ -4532,6 +4537,8 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
     error_text = ""
     raw_plan = ""
     _plan_repaired = False
+    if plan_blocks:
+        _LAST_PLAN_EXTRAS.clear()  # Long-form 10: script/shot_list belong to the newest plan only
     for json_text, _span_s, _span_e in plan_blocks:
         raw_plan = json_text
         parsed_plan: Any = None
@@ -4557,6 +4564,11 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
         if isinstance(parsed_plan, dict) and isinstance(parsed_plan.get("plan"), list):
             _steps = parsed_plan.get("plan") or []
             plan.extend(_steps)
+            # Long-form 10: optional top-level "script" + "shot_list" ride along for the
+            # approval card (agent_loop reads them via _LAST_PLAN_EXTRAS; never required).
+            for _xk in ("script", "shot_list"):
+                if _xk in parsed_plan:
+                    _LAST_PLAN_EXTRAS[_xk] = parsed_plan.get(_xk)
             logger.info("[Assistant] Reply proposes an agent PLAN with %d step(s).", len(_steps))
         elif isinstance(parsed_plan, list) and parsed_plan and all(isinstance(item, dict) for item in parsed_plan):
             # SHAPE-TOLERANT (2026-09-22): a bare JSON array of step objects

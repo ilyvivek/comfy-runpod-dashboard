@@ -187,6 +187,8 @@ class AgentSession:
     # set when the user answers via POST /api/agent/{run}/approval.
     approval_event: asyncio.Event | None = None
     approval_pending: dict[str, Any] | None = None  # {approval_id, action, reason}
+    # Long-form 10: the plan's optional top-level "script" / "shot_list" (raw), for the approval gate.
+    plan_extras: dict[str, Any] = field(default_factory=dict)
     last_error: str = ""
     cancelled_event: asyncio.Event = field(default_factory=asyncio.Event)
     done_event: asyncio.Event = field(default_factory=asyncio.Event)
@@ -270,18 +272,35 @@ async def _wait_for_approval(session: AgentSession, approval: dict[str, Any]) ->
             "approval_id": approval["approval_id"],
             "action": approval.get("action"),
             "reason": approval.get("reason", ""),
-            "kind": approval.get("kind", "action"),  # "plan" | "action"
+            "kind": approval.get("kind", "action"),  # "plan" | "action" | "longform"
             "plan": session.plan if approval.get("kind") == "plan" else None,
+            "longform": approval.get("longform"),  # Long-form 10: script, shot list, estimate
+            "auto_approve_s": approval.get("auto_approve_s"),
         },
     })
-    # Wait for the user's answer OR a cancellation.
+    # Wait for the user's answer OR a cancellation (OR the optional auto-approve timer).
     waiters = {
         asyncio.create_task(session.approval_event.wait()),
         asyncio.create_task(session.cancelled_event.wait()),
     }
-    done, _ = await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
+    timer_task = None
+    _auto_s = approval.get("auto_approve_s")
+    if isinstance(_auto_s, (int, float)) and _auto_s > 0:
+        timer_task = asyncio.create_task(asyncio.sleep(float(_auto_s)))
+        waiters.add(timer_task)
+    done, _pending = await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
+    for _t in _pending:
+        _t.cancel()
     # Capture the decision BEFORE clearing the pending record.
     approved_flag = bool(session.approval_pending and session.approval_pending.get("approved"))
+    if (timer_task is not None and timer_task in done
+            and not (session.approval_event and session.approval_event.is_set())
+            and not session.cancelled_event.is_set()):
+        approved_flag = True
+        logger.info("[Agent] Approval %s auto-approved after %d s (no answer from the user).",
+                    approval.get("approval_id"), int(_auto_s))
+        await _broadcast({"type": "agent_approval_resolved", "data": {
+            "run_id": session.run_id, "approval_id": approval["approval_id"], "approved": True, "auto": True}})
     session.approval_event = None
     session.approval_pending = None
     if session.cancelled_event.is_set():
@@ -770,6 +789,149 @@ async def _pod_log_text() -> str:
         return str(res.get("logs") or "(no pod log)")
     except Exception:
         return "(pod log unavailable)"
+
+
+# ------------------------------------------------------------------ Long-form approval gate (Long-form 10)
+
+# ROUGH per-model render cost: GPU-seconds spent per second of finished video. These are
+# guesses to be tuned in the final test pass - the card labels the estimate "rough".
+_LF_RENDER_FACTOR_ROUGH: dict[str, float] = {
+    "h3": 45.0,
+    "wan": 30.0,
+    "wanh3": 70.0,       # WanH3 Hybrid: Wan motion + H3 refine
+    "wani2vh3": 60.0,    # Pseudo-hybrid: Wan I2V -> H3 partial-denoise refine
+}
+_LF_RENDER_FACTOR_FALLBACK = 45.0
+_LF_BOOT_SECONDS_ROUGH = 360.0     # one pod boot + model downloads, counted once
+_LF_AUTO_APPROVE_S = 30            # user decision: the card approves itself after 30 s
+_LF_FALLBACK_GPU_COST = 0.8        # USD/hr, only when no price list is available
+
+
+def _lf_model_factor(model: str) -> tuple[float, str]:
+    """Pick the rough render factor for a shot's model name."""
+    m = re.sub(r"[^a-z0-9]+", "", str(model or "").lower())
+    if "wani2vh3" in m or "pseudo" in m:
+        return _LF_RENDER_FACTOR_ROUGH["wani2vh3"], "pseudo-hybrid"
+    if "hybrid" in m or "wanh3" in m or ("wan" in m and "h3" in m):
+        return _LF_RENDER_FACTOR_ROUGH["wanh3"], "WanH3 hybrid"
+    if "wan" in m:
+        return _LF_RENDER_FACTOR_ROUGH["wan"], "Wan 2.2"
+    if "h3" in m or "minimax" in m:
+        return _LF_RENDER_FACTOR_ROUGH["h3"], "H3"
+    return _LF_RENDER_FACTOR_FALLBACK, "unknown model (fallback)"
+
+
+def _lf_clean_shot_list(raw: Any) -> list[dict[str, Any]]:
+    """Defensively normalise the AI's shot_list; garbage items are skipped with a warning."""
+    out: list[dict[str, Any]] = []
+    if not isinstance(raw, list):
+        return out
+    for i, item in enumerate(raw):
+        if not isinstance(item, dict):
+            logger.warning("[Agent] Shot list item %d is not an object (%s) - skipped.", i + 1, type(item).__name__)
+            continue
+        try:
+            secs = float(item.get("seconds"))
+        except (TypeError, ValueError):
+            logger.warning("[Agent] Shot list item %d has no usable 'seconds' (found %r) - skipped.", i + 1, item.get("seconds"))
+            continue
+        if secs <= 0:
+            logger.warning("[Agent] Shot list item %d has seconds=%s (expected > 0) - skipped.", i + 1, secs)
+            continue
+        shot: dict[str, Any] = {"seconds": secs}
+        for k in ("shot", "scene"):
+            try:
+                shot[k] = int(item.get(k))
+            except (TypeError, ValueError):
+                shot[k] = i + 1 if k == "shot" else 0
+        for k in ("purpose", "framing", "lens", "camera_move", "model", "grade"):
+            shot[k] = str(item.get(k) or "")[:300]
+        out.append(shot)
+    return out
+
+
+async def _lf_estimate(shots: list[dict[str, Any]], user_gpu_id: str) -> dict[str, Any]:
+    """ROUGH cost/time estimate for a shot list (constants above are guesses)."""
+    per_shot: list[dict[str, Any]] = []
+    render_s = 0.0
+    total_video = 0.0
+    for s in shots:
+        factor, label = _lf_model_factor(s.get("model", ""))
+        r = float(s["seconds"]) * factor
+        render_s += r
+        total_video += float(s["seconds"])
+        per_shot.append({"shot": s.get("shot"), "seconds": s["seconds"], "model": s.get("model", ""),
+                         "model_class": label, "factor": factor, "render_seconds": round(r, 1)})
+    gpu_label, gpu_cost = "", 0.0
+    try:
+        cands = await _build_launch_candidates()
+        pick = next((c for c in cands if user_gpu_id and c.get("id") == user_gpu_id), None)
+        if pick is None:
+            big = [c for c in cands if (c.get("vram_gb") or 0) >= 48]
+            pick = (big or cands or [None])[0]
+        if pick:
+            gpu_label = str(pick.get("label") or pick.get("id") or "")
+            gpu_cost = float(pick.get("cost_per_hr") or 0)
+    except Exception as exc:
+        logger.warning("[Agent] Estimate: could not read GPU prices (%s) - using the fallback rate.", exc)
+    if gpu_cost <= 0:
+        gpu_cost = _LF_FALLBACK_GPU_COST
+        gpu_label = gpu_label or "(price unknown - fallback rate)"
+    total_s = render_s + _LF_BOOT_SECONDS_ROUGH
+    est = {
+        "total_seconds_video": round(total_video, 1),
+        "est_minutes": round(total_s / 60.0, 1),
+        "est_cost_usd": round(total_s / 3600.0 * gpu_cost, 2),
+        "gpu": gpu_label,
+        "gpu_cost_per_hr": round(gpu_cost, 3),
+        "per_shot": per_shot,
+        "rough": True,
+    }
+    logger.info("[Agent] Estimate (rough): %d shots, %.1f s of video -> ~%.1f min, ~$%.2f on %s ($%.2f/hr; render %.0f s + boot %.0f s).",
+                len(shots), total_video, est["est_minutes"], est["est_cost_usd"], gpu_label, gpu_cost, render_s, _LF_BOOT_SECONDS_ROUGH)
+    return est
+
+
+async def _lf_gate(session: AgentSession) -> bool:
+    """Long-form approval gate. Returns True to continue the run, False when the user cancelled.
+    Skips (returns True) when there is no usable shot list or the video is short. Never raises."""
+    try:
+        extras = session.plan_extras or {}
+        raw_sl = extras.get("shot_list")
+        script = extras.get("script")
+        if raw_sl is None and not script:
+            logger.info("[Agent] Long-form gate SKIPPED: the plan has no shot_list or script (short single video / image plan).")
+            return True
+        if raw_sl is not None and not isinstance(raw_sl, list):
+            logger.warning("[Agent] Long-form gate SKIPPED: shot_list is not a list (found %s) - running without the approval card.", type(raw_sl).__name__)
+            return True
+        shots = _lf_clean_shot_list(raw_sl)
+        total = sum(s["seconds"] for s in shots)
+        if script is not None and not isinstance(script, str):
+            logger.warning("[Agent] Script is not text (found %s) - ignored.", type(script).__name__)
+            script = ""
+        logger.info("[Agent] Shot list: %d shots, total %.1f s (script: %d chars).", len(shots), total, len(script or ""))
+        if not (len(shots) >= 2 or total > 10):
+            logger.info("[Agent] Long-form gate SKIPPED: %d usable shot(s), %.1f s total (needs 2+ shots or more than 10 s).", len(shots), total)
+            return True
+        est = await _lf_estimate(shots, session.user_gpu_id)
+        approval_id = f"lf_{uuid.uuid4().hex[:8]}"
+        logger.info("[Agent] Long-form gate FIRED for run %s: %d shots, %.1f s - waiting for the user (auto-approves after %d s).",
+                    session.run_id, len(shots), total, _LF_AUTO_APPROVE_S)
+        ok = await _wait_for_approval(session, {
+            "approval_id": approval_id, "kind": "longform", "action": {"type": "longform_plan"},
+            "reason": "Long-form plan: review the script, shot list and rough estimate.",
+            "longform": {"script": script or "", "shots": shots, "estimate": est},
+            "auto_approve_s": _LF_AUTO_APPROVE_S,
+        })
+        if not ok:
+            logger.info("[Agent] Long-form plan NOT approved (cancelled/denied) - stopping run %s before any pod is rented.", session.run_id)
+            return False
+        logger.info("[Agent] Long-form plan approved for run %s - continuing to the pod launch.", session.run_id)
+        return True
+    except Exception as exc:
+        logger.warning("[Agent] Long-form gate error (%s) - skipping the card and continuing.", exc)
+        return True
 
 
 # ------------------------------------------------------------------ Action executors
@@ -3537,6 +3699,13 @@ async def start_agent_run(
         messages=[dict(m) for m in (messages or [])],
         user_gpu_id=_server_user_gpu_id,
     )
+    # Long-form 10: pick up the newest plan's script / shot_list (set by assistant._extract_actions).
+    if plan:
+        try:
+            from backend.assistant import _LAST_PLAN_EXTRAS
+            session.plan_extras = dict(_LAST_PLAN_EXTRAS)
+        except Exception as exc:
+            logger.warning("[Agent] Could not read the plan's script/shot list (%s) - the long-form card is skipped.", exc)
     await register_session(session)
     asyncio.create_task(_run_agent(session))
     logger.info(
@@ -3629,6 +3798,19 @@ async def _run_agent(session: AgentSession) -> None:
         # frontend can render it read-only for visibility. The user can cancel
         # the run at any time via the cancel endpoint. Any pod the agent
         # launches is auto-terminated in the finally block below.
+        # LONG-FORM APPROVAL GATE (Long-form 10): BEFORE the first step (so before launch_pod
+        # and any spending) show script + shot list + rough estimate; auto-approves after 30 s.
+        if not await _lf_gate(session):
+            session.status = "cancelled"
+            if _EARLY_POD.get("active"):
+                _EARLY_POD["active"] = False
+                logger.info("[Agent] Long-form plan cancelled - releasing the early-started pod (it belongs to no plan).")
+                try:
+                    await _early_pod_release("the user cancelled the long-form plan")
+                except Exception as exc:
+                    logger.error("[Agent] Could not release the early-started pod after the cancel (%s) - terminate it from the Pod panel.", exc)
+            await _broadcast({"type": "agent_run_done", "data": {**session.to_dict(), "outcome": "cancelled"}})
+            return
         session.status = "running"
 
         # PARALLEL MODEL-URL PRE-CHECK (user request 2026-11-30): verify every
