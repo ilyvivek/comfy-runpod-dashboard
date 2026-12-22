@@ -306,3 +306,10 @@ Next time: verify node inputs before proposing a speed technique; split case-wri
 ## 2026-12-22 — Claude Code — Long-form paid loop T1/T2
 
 Long-form paid test loop (T1/T2) chat. 53 main turns ~100k avg. Misses: test prompts never named a model so T1 tested WanH3 not H3 (user had to catch it) - verify each test case actually exercises its target before a paid run; harness runners exceeded 40 turns and polled (7-12 sleep/check calls); main did one-at-a-time look-ups. Good: parallel implementers while harness ran, one build per batch. Next: check prompt -> expected model/path offline before any paid run.
+
+## 2026-12-22 — Claude Code — Long-form loop: T1 fixes, H3 1344x768, job_name
+
+Task: long-form test loop - T1 H3 diagnosis, VRAM floor fix, canvas rules, T1 run, H3 1344x768, job_name, build-then-test.
+Numbers: main 32 steps, 87k avg. Helpers 8; implementer a87b84 28 turns 103k avg (continued past cap for build); harness-runner 41 turns, 20 sleep/wait calls (polling again despite brief).
+Misses: harness-runner still polls; continued an implementer for the build instead of fresh; runner forgot case timeouts (now in cases).
+Strategy: use the new CRD_BUILD_THEN_TEST so one helper builds+tests; runner brief must name stall_watch.js explicitly.
