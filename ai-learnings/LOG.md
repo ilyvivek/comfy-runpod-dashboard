@@ -219,3 +219,7 @@ Strategy: split code work by area into parallel helpers when a brief has 3+ unre
 
 Task: parked-pod purpose labels, one size rule, parked-pods panel, edit confirmation cards, park-only-when-set-up + replace woken pods missing nodes.
 Misses: an implementer invented a new 300 s cap that terminates pods (a user-owned kill threshold) without asking; briefs must forbid inventing any new time limit that can kill a pod. Frontend/backend parallel helpers guessed different endpoint paths - fix the API contract in both briefs up front.
+
+## 2026-12-22 — Claude Code — Park quick-check, all race losers, gallery pieces, session/card fixes
+
+Task: park check/race losers/gallery pieces/session fixes + New Chat suggested-task rule. Main 35 steps, 99k avg; 6 helpers (screen implementer 49 steps / 98k avg - too big, 8 items + mid-run add-on). Misses: main avg context at the 100k line because the chat absorbed 4 user mid-turn additions instead of handing to a new chat sooner; screen helper overloaded (5 items + 3 add-ons via SendMessage); early log reads were noisy (no uvicorn/PodGPU filter on the first grep); I misread a 34-byte file as "empty" (Get-Item rounding to KB). Went well: parallel pod/screen helpers, build waited safely for pod stop, every helper briefed one-shot. Next time: filter noise (uvicorn|PodGPU|TimeLock|NodeReg) on the first log grep; split screen briefs at 4 items; check exact byte sizes before calling a file empty.
