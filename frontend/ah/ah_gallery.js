@@ -1109,6 +1109,19 @@
         if (!item || !item.name) return;
         const key = K(item);
         if (state.pendingDeletes.has(key)) return;
+        // A pending long-video tile stands for several piece files: delete every piece together (one undo).
+        if (Array.isArray(item.pieces) && item.pieces.length > 1) {
+            const gid = opts.group || ("g" + Date.now().toString(36) + "p");
+            glog(`Deleting a long-video tile: ${item.pieces.length} piece file(s) scheduled together.`);
+            const first = Object.assign({}, item, { pieces: null });
+            scheduleDelete(first, { silent: true, group: gid, onUndo: opts.onUndo || null });
+            item.pieces.forEach((p) => { if (p && p.name && K(p) !== key) scheduleDelete(p, { silent: true, group: gid }); });
+            if (!opts.silent && !opts.group) {
+                showUndoToast("group:" + gid, `Deleted ${item.pieces.length} video pieces`);
+                renderGallery();
+            }
+            return;
+        }
         const timer = setTimeout(() => commitDelete(key), 8000);
         state.pendingDeletes.set(key, { item, timer, onUndo: opts.onUndo || null, group: opts.group || "" });
         state.undoLastName = key;

@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger("NodeReg")
+_LAST_LOGGED_CLASS_SETS: dict[str, tuple] = {}  # last set logged per message, so repeats stay quiet
 
 REGISTRY_FILENAME = "custom_node_registry.json"
 
@@ -419,9 +420,12 @@ def resolve_class_nodes(class_types: list[str]) -> dict[str, Any]:
             resolved_map[cls] = url
         else:
             missing.append(cls)
-    if skipped:
+    # Log only when the set changes (repeated tracking calls used to spam this twice a second).
+    if skipped and _LAST_LOGGED_CLASS_SETS.get("skipped") != tuple(skipped):
+        _LAST_LOGGED_CLASS_SETS["skipped"] = tuple(skipped)
         logger.info("[NodeRegistry] Skipped %d built-in ComfyUI class type(s) (not custom nodes): %s", len(skipped), skipped)
-    if missing:
+    if missing and _LAST_LOGGED_CLASS_SETS.get("missing") != tuple(missing):
+        _LAST_LOGGED_CLASS_SETS["missing"] = tuple(missing)
         logger.info("[NodeRegistry] %d class type(s) could not be mapped to a pack (not in ComfyUI Manager's nodename_pattern): %s", len(missing), missing)
     # Persist the resolved class→URL mappings so they survive restarts (user
     # request 2026-08-27) — a pack resolved once is remembered next run.

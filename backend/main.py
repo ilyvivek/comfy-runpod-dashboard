@@ -6641,6 +6641,9 @@ def _scan_outputs() -> list[dict[str, Any]]:
                     # The original of a colour-graded video is kept beside it but the gallery shows only the graded one.
                     if f.stem.endswith("_ungraded") or "_ungraded_" in f.stem:
                         continue
+                    # A half-written colour-grade temp file must never show up.
+                    if "_gradetmp" in f.stem:
+                        continue
                     results.append(_output_entry(f))
                     index.setdefault(f.name, f)
                     seen.add(str(f))
