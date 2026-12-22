@@ -286,3 +286,11 @@ Long-form 12 (timeline, film record, transitions, film-wide grade). Main 29 step
 ## 2026-12-22 — Claude Code — Long-form pre-test audit + video default sets
 
 Long-form pre-test audit + video default model sets (2026-12-22). Main ~35 steps; 6 helpers (2 investigators audit, 1 investigator early-pod research, backend/frontend implementers in parallel, then text implementer). Audit found no missing LF feature; gaps fixed: approval-card film id, tracking report tidy, examples sweep, seeds verified. New: per-model video default sets, approval for default-set changes (image+video), early pod sized from length (8 s fallback), settings view + approval card. Misses: backend implementer reached 29 turns at 115k avg (over 100k) - brief combined 6 items incl. film-id + seeds investigation; main chat did a few small single lookups (handoff delete history, default_models) in sequence. Strategy: split backend briefs over ~4 items; batch main lookups.
+
+## 2026-12-22 — Claude Code — LF final rebuild + harness pass (handed off)
+
+Task: LF final rebuild + paid harness pass (not finished; handed off).
+Numbers: main 56 turns / ~100k avg; helpers: 3 harness-runners (48/117k, 12, 41/95k), 5 implementers (largest 31/132k).
+Went well: one question round up front; builds and harness all in helpers; parallel implementers (cards / WanH3); found+fixed proposal routing, card placement, WanH3 pseudo-hybrid, harness live control + timing.
+Misses: first harness brief did not demand extensive screenshots or real-user prompts (user had to ask); I first claimed "card never appears" without checking that cards rendered are not logged; harness-runners still used sleep/wait checks (26 calls total) despite the stall-watcher rule; WanH3 helper ran 132k avg; main chat passed 50 turns.
+Next time: harness brief template always includes screenshots+frames, priority order, real-user minimal prompts from past history, Haiku start for explicit cases; hand off main chat at ~40 turns.
