@@ -230,7 +230,8 @@ No token ledger, no cost report, no opening confirmation sentence.
 - `/build` — rebuild and verify the exe.
 - `/harness` — test exactly this conversation's changes with the harness (creates the
   cases needed; runs at once, paid cases included).
-- `/newchat` — write the paste-ready paragraph for a fresh chat and stop work.
+- `/newchat` — write the paste-ready paragraph for a fresh chat, ALSO offer it as a
+  Suggested task (same paragraph verbatim, one-click "Start session"), and stop work.
 - `/retro` — review how well this chat followed the speed and safety rules.
 - `/switchcoders` — stop work and write the paste-ready paragraph that hands the task to
   Antigravity (it follows only its own rules; this chat's specific behaviours travel in
