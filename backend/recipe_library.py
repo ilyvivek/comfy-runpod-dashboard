@@ -1889,7 +1889,8 @@ def _build_wanh3_video_graph(
     seed: int, frames: int, fps: float, segment_frames: int, models: list[dict[str, Any]],
     reference_image: str, last_frame_image: str, refine: float, interpolate: int, interpolate_model: str,
     upscale: float, upscaler: str, upscaler_preset: str, upscaler_model: str, canvas_defaulted: bool,
-    piece_beats: Any = None,
+    piece_beats: Any = None, pseudo_refine_denoise: float = 0.12, pseudo_refine_mode: str = "core",
+    pseudo_sound: bool = False,
 ) -> dict[str, Any]:
     """The WanH3 Hybrid video graph: Wan 2.2 T2V A14B drafts the shot, MiniMax H3 makes the final video + audio.
 
@@ -1903,9 +1904,11 @@ def _build_wanh3_video_graph(
     Wiring = the sample: Wan high sampler -> handoff, its decode -> draft; H3 BasicGuider(positive) +
     SamplerCustomAdvanced(av_latent, sampler) -> VAEDecode + VAEDecodeAudio.
 
-    LONG CLIPS: piece 1 is the full hybrid. The pack has no image input (Wan is text-to-video), so pieces 2+ are plain
-    H3 pieces started from the previous piece's LAST frame (MiniMaxH3ImageToVideo first_frame), exactly like the
-    H3 chain. Each piece is interpolated (if asked), upscaled (if asked) and written as its own mp4 on the pod.
+    LONG CLIPS: piece 1 is the full hybrid (Wan T2V draft -> H3). Pieces 2+ use the PSEUDO-HYBRID route (user decision 2026-12-22):
+    Wan 2.2 I2V animates the previous piece's LAST frame, then MiniMax H3 refines it with a partial denoise - the same stage
+    as the pseudo-hybrid family ("wani2vh3", see _pseudo_h3_refine_stage). Each piece is interpolated (if asked), upscaled (if
+    asked) and written as its own mp4 on the pod. The first frame of a later piece repeats the previous last frame and is
+    dropped at the join (carry 1). Later pieces are at most _PSEUDO_PIECE_CAP frames (one 81-frame Wan I2V clip).
     LoRAs: those named for Wan go on the Wan draft models (high/low by filename); every other LoRA goes on the H3 model.
     Motion: "Phase" (Wan sets timing) when its requirements hold, else "H3 pace" (logged).
     A picture attached to the job is refused (the hybrid is text-to-video)."""
@@ -1965,13 +1968,30 @@ def _build_wanh3_video_graph(
         except Exception as _plan_exc:
             logger.info("[RecipeLib] Long-video planning skipped (%s) - the clip generates in one shot.", _plan_exc)
     _seg = max(5, _seg + ((5 - _seg) % 17)) if _seg > 0 else 0
-    _carry = _chain_carry(_seg) if _seg > 0 else 1
+    if 0 < _seg < _frames and _seg > _PSEUDO_PIECE_CAP:
+        logger.info("[RecipeLib] WanH3 Hybrid: the planned %d-frame pieces are cut to %d frames - pieces 2+ are one Wan I2V clip (81 frames at 16 fps).", _seg, _PSEUDO_PIECE_CAP)
+        _seg = _PSEUDO_PIECE_CAP
+    # Pieces 2+ start from ONE picture (the previous last frame), so a single frame repeats at each join.
+    _carry = 1
     _n = _chain_piece_count(_frames, _seg, _carry) if 0 < _seg < _frames else 1
     _piece = _seg if _n > 1 else _frames
     logger.info(
         "[Recipe] expected %d piece(s) from the plan (%d requested frame(s), %d-frame pieces, %d carried frame(s) per join); timed beats %s.",
         _n, _frames, _piece, _carry if _n > 1 else 0, "given" if _clean_piece_beats(piece_beats) else "not given",
     )
+    _i2v_high = _i2v_low = ""
+    if _n > 1:
+        _i2v_high = _pick(list(models or []), "wan", "i2v", "high")
+        _i2v_low = _pick(list(models or []), "wan", "i2v", "low")
+        _need = [lbl for lbl, v in (("Wan 2.2 I2V HIGH-noise expert (%s)" % _WAN_I2V_HIGH, _i2v_high),
+                                    ("Wan 2.2 I2V LOW-noise expert (%s)" % _WAN_I2V_LOW, _i2v_low),
+                                    ("a frame-interpolation model (type frame_interpolation)", str(interpolate_model or "").strip())) if not v]
+        if _need:
+            raise ValueError(
+                "This WanH3 video has %d pieces. Pieces 2 and later are made by Wan 2.2 image-to-video from the previous last frame and then "
+                "refined by H3, which needs files that are not queued: %s. They are added automatically when the job is queued with its frame count; "
+                "queue them (model_type diffusion_models / frame_interpolation) and retry." % (_n, "; ".join(_need))
+            )
     _wan_w = max(16, int(round(width * _WANH3_DRAFT_SCALE / 16.0)) * 16)
     _wan_h = max(16, int(round(height * _WANH3_DRAFT_SCALE / 16.0)) * 16)
     _wan_secs = max(1, min(_WANH3_DRAFT_MAX_SECONDS, int(_m.ceil(_piece / 24.0))))
@@ -2014,6 +2034,7 @@ def _build_wanh3_video_graph(
     wan_hm: list[Any] = ["w4h", 0]
     wan_lm: list[Any] = ["w4l", 0]
     h3_loras: list[tuple[str, float]] = []
+    wan_lora_dicts: list[dict[str, Any]] = []     # the same Wan LoRAs, reused on the Wan I2V experts of pieces 2+
     _next_id = 9001
     for lora in loras:
         _lf = _fn(lora).strip()
@@ -2025,6 +2046,7 @@ def _build_wanh3_video_graph(
             _st = 0.8
         _ln = _lf.lower()
         if "wan" in _ln and "minimax" not in _ln and "h3" not in _ln:
+            wan_lora_dicts.append({"filename": _lf, "strength": _st})
             _hi, _lo = "high" in _ln, "low" in _ln
             _to_h = _hi or not _lo
             _to_l = _lo or not _hi
@@ -2091,11 +2113,60 @@ def _build_wanh3_video_graph(
     graph["h21"] = {"class_type": "BasicScheduler", "inputs": {"model": h3_model, "scheduler": _sched, "steps": _steps, "denoise": 1.0}}
     graph["h22"] = {"class_type": "KSamplerSelect", "inputs": {"sampler_name": _sampler}}
 
+    # ---- shared nodes for pieces 2+ (pseudo-hybrid: Wan I2V from the previous last frame, then the H3 partial-denoise refine) ----
+    _ps_den = _PSEUDO_REFINE_DENOISE
+    _ps_mode = "core"
+    _ps_sound = False
+    _ps_f = int(interpolate) if int(interpolate) > 1 else 1
+    if _n > 1:
+        try:
+            _ps_den = float(pseudo_refine_denoise)
+        except (TypeError, ValueError):
+            _ps_den = _PSEUDO_REFINE_DENOISE
+        _ps_den_c = min(0.99, max(0.01, _ps_den))
+        if _ps_den_c != _ps_den:
+            logger.warning("[RecipeLib] WanH3 Hybrid: refine strength %s is outside 0.01-0.99 - using %.2f.", pseudo_refine_denoise, _ps_den_c)
+        _ps_den = _ps_den_c
+        _ps_mode = str(pseudo_refine_mode or "core").strip().lower()
+        if _ps_mode not in ("core", "pack"):
+            logger.warning("[RecipeLib] WanH3 Hybrid: refine mode '%s' is not 'core' or 'pack' - using 'core'.", pseudo_refine_mode)
+            _ps_mode = "core"
+        # Piece 1 comes with H3 sound, so later pieces always get the sound pass too (a film must not change from sound to silence).
+        _ps_sound = True
+        _ps_vd = _VIDEO_FAMILY_DEFAULTS["wani2vh3"]
+        _ps_sampler = str(_ps_vd.get("sampler") or "res_multistep")
+        _ps_sched = str(_ps_vd.get("scheduler") or "simple")
+        _ps_wsteps = max(2, int(steps))
+        _ps_wsplit = max(1, _ps_wsteps // 2)
+        _ps_ww = max(16, int(round(width * _PSEUDO_WAN_SCALE / 16.0)) * 16)
+        _ps_wh = max(16, int(round(height * _PSEUDO_WAN_SCALE / 16.0)) * 16)
+        _ps_wlen = _pseudo_wan_len(_piece)
+        graph["pw4h"] = {"class_type": "UNETLoader", "inputs": {"unet_name": _i2v_high, "weight_dtype": "default"}}
+        graph["pw4l"] = {"class_type": "UNETLoader", "inputs": {"unet_name": _i2v_low, "weight_dtype": "default"}}
+        _ps_hi, _ps_lo = _wan_user_lora_chain(graph, wan_lora_dicts, ["pw4h", 0], ["pw4l", 0], 7000)
+        graph["pw5h"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": _ps_hi, "shift": _PSEUDO_WAN_SHIFT}}
+        graph["pw5l"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": _ps_lo, "shift": _PSEUDO_WAN_SHIFT}}
+        graph["ph20"] = {"class_type": "MiniMaxH3SigmaShift", "inputs": {"model": h3_model, "shift_video": 12.0, "shift_audio": 3.0}}
+        graph["ph21"] = {"class_type": "BasicScheduler", "inputs": {"model": ["ph20", 0], "scheduler": _ps_sched, "steps": _PSEUDO_REFINE_STEPS, "denoise": _ps_den}}
+        graph["ph22"] = {"class_type": "KSamplerSelect", "inputs": {"sampler_name": _ps_sampler}}
+        graph["ph23"] = {"class_type": "BasicScheduler", "inputs": {"model": ["ph20", 0], "scheduler": _ps_sched, "steps": _PSEUDO_REFINE_STEPS, "denoise": 1.0}}
+        logger.info(
+            "[RecipeLib] WanH3 Hybrid: pieces 2-%d use the PSEUDO-HYBRID route - Wan I2V %dx%d, %d frames (16 fps) from the previous last frame, "
+            "x3 interpolation + every 2nd frame (24 fps), H3 refine %dx%d, mode '%s', strength %.2f, %d step(s), %s/%s, sound pass ON; "
+            "Wan files %s + %s; %d Wan LoRA(s) on the I2V experts.",
+            _n, _ps_ww, _ps_wh, _ps_wlen, width, height, _ps_mode, _ps_den, _PSEUDO_REFINE_STEPS, _ps_sampler, _ps_sched, _i2v_high, _i2v_low,
+            len(wan_lora_dicts),
+        )
+        if any("i2v" not in str(l.get("filename") or "").lower() for l in wan_lora_dicts):
+            logger.warning("[RecipeLib] WanH3 Hybrid: Wan LoRAs named for text-to-video are also applied to the I2V experts of pieces 2+ - their effect there is unverified.")
+
     _prev_last: list[Any] | None = None
+    _dec_ref: list[Any] = []
+    _aud_ref: list[Any] = []
     for _i in range(_n):
         _p = f"h{40 + _i * 10}"                  # piece base id (h40, h50, ...)
-        graph[_p + "n"] = {"class_type": "RandomNoise", "inputs": {"noise_seed": int(seed) + 1 + _i}}
         if _i == 0:
+            graph[_p + "n"] = {"class_type": "RandomNoise", "inputs": {"noise_seed": int(seed) + 1 + _i}}
             graph[_p + "g"] = {
                 "class_type": "YAWH3WanGuidanceV20",
                 "inputs": {
@@ -2106,36 +2177,55 @@ def _build_wanh3_video_graph(
                 },
             }
             _positive, _latent, _smp = [_p + "g", 0], [_p + "g", 1], [_p + "g", 2]
+            graph[_p + "b"] = {"class_type": "BasicGuider", "inputs": {"model": h3_model, "conditioning": _positive}}
+            graph[_p + "s"] = {
+                "class_type": "SamplerCustomAdvanced",
+                "inputs": {"noise": [_p + "n", 0], "guider": [_p + "b", 0], "sampler": _smp, "sigmas": ["h21", 0], "latent_image": _latent},
+            }
+            graph[_p + "d"] = {"class_type": "VAEDecode", "inputs": {"samples": [_p + "s", 0], "vae": ["h11", 0]}}
+            graph[_p + "a"] = {"class_type": "VAEDecodeAudio", "inputs": {"samples": [_p + "s", 0], "vae": ["h12", 0]}}
+            _dec_ref, _aud_ref = [_p + "d", 0], [_p + "a", 0]
         else:
+            # PIECES 2+ (pseudo-hybrid): Wan I2V animates the previous piece's last frame, then H3 refines it (shared stage).
             _p_start_f = _i * (_piece - _carry)
             _later_text = _piece_prompt(prompt, piece_beats, _p_start_f / float(_fps), (_p_start_f + _piece) / float(_fps), "%d" % (_i + 1))
-            graph[_p + "g"] = {
-                "class_type": "MiniMaxH3ImageToVideo",
-                "inputs": {
-                    "clip": ["h10", 0], "vae": ["h11", 0], "prompt": _later_text, "width": width, "height": height,
-                    "length": _piece,
-                },
+            pb = f"pp{_i}"
+            logger.info(
+                "[RecipeLib] WanH3 piece %d: pseudo-hybrid from previous last frame (Wan I2V start = last frame of piece %d, seeds Wan %d / refine %d / sound %d).",
+                _i + 1, _i, int(seed) + _i, int(seed) + 1 + _i, int(seed) + 101 + _i,
+            )
+            graph[pb + "x"] = {
+                "class_type": "ImageScale",
+                "inputs": {"image": _prev_last, "upscale_method": "lanczos", "width": _ps_ww, "height": _ps_wh, "crop": "center"},
             }
-            _positive, _latent, _smp = [_p + "g", 0], [_p + "g", 1], ["h22", 0]
-            if _carry > 1:
-                # Carried clip anchored at frame 0 so the motion continues (MiniMaxH3AddGuide).
-                graph[_p + "k"] = {
-                    "class_type": "MiniMaxH3AddGuide",
-                    "inputs": {"positive": [_p + "g", 0], "vae": ["h11", 0], "latent": [_p + "g", 1], "image": _prev_last, "frame_idx": 0},
-                    # Read by the app only: if the pod's guide node cannot take the picture, the piece is anchored with first_frame instead.
-                    "_meta": {"title": "carried frames", "crd_carry_guide": True, "crd_save": str(900 + _i)},
-                }
-                _positive = [_p + "k", 0]
-            else:
-                graph[_p + "g"]["inputs"]["first_frame"] = _prev_last
-        graph[_p + "b"] = {"class_type": "BasicGuider", "inputs": {"model": h3_model, "conditioning": _positive}}
-        graph[_p + "s"] = {
-            "class_type": "SamplerCustomAdvanced",
-            "inputs": {"noise": [_p + "n", 0], "guider": [_p + "b", 0], "sampler": _smp, "sigmas": ["h21", 0], "latent_image": _latent},
-        }
-        graph[_p + "d"] = {"class_type": "VAEDecode", "inputs": {"samples": [_p + "s", 0], "vae": ["h11", 0]}}
-        graph[_p + "a"] = {"class_type": "VAEDecodeAudio", "inputs": {"samples": [_p + "s", 0], "vae": ["h12", 0]}}
-        _img: list[Any] = [_p + "d", 0]
+            graph[pb + "t"] = {"class_type": "CLIPTextEncode", "inputs": {"text": _later_text, "clip": ["w10", 0]}}
+            graph[pb + "i"] = {
+                "class_type": "WanImageToVideo",
+                "inputs": {"positive": [pb + "t", 0], "negative": ["w7", 0], "vae": ["w11", 0], "width": _ps_ww, "height": _ps_wh,
+                           "length": _ps_wlen, "batch_size": 1, "start_image": [pb + "x", 0]},
+            }
+            _wc = float(_PSEUDO_WAN_CFG)
+            graph[pb + "a"] = {
+                "class_type": "KSamplerAdvanced",
+                "inputs": {"add_noise": "enable", "noise_seed": int(seed) + _i, "steps": _ps_wsteps, "cfg": _wc, "sampler_name": "euler",
+                           "scheduler": "simple", "start_at_step": 0, "end_at_step": _ps_wsplit, "return_with_leftover_noise": "enable",
+                           "model": ["pw5h", 0], "positive": [pb + "i", 0], "negative": [pb + "i", 1], "latent_image": [pb + "i", 2]},
+            }
+            graph[pb + "b"] = {
+                "class_type": "KSamplerAdvanced",
+                "inputs": {"add_noise": "disable", "noise_seed": int(seed) + _i, "steps": _ps_wsteps, "cfg": _wc, "sampler_name": "euler",
+                           "scheduler": "simple", "start_at_step": _ps_wsplit, "end_at_step": 10000, "return_with_leftover_noise": "disable",
+                           "model": ["pw5l", 0], "positive": [pb + "i", 0], "negative": [pb + "i", 1], "latent_image": [pb + "a", 0]},
+            }
+            graph[pb + "d"] = {"class_type": "VAEDecode", "inputs": {"samples": [pb + "b", 0], "vae": ["w11", 0]}}
+            _dec_ref, _ps_audio = _pseudo_h3_refine_stage(
+                graph, pb, [pb + "d", 0], interpolate_model=interpolate_model, text=_later_text, piece=_piece, width=width, height=height,
+                mode=_ps_mode, sound=_ps_sound, clip_ref=["h10", 0], vae_ref=["h11", 0], avae_ref=["h12", 0], model_ref=["ph20", 0],
+                sampler_ref=["ph22", 0], sigmas_ref=["ph21", 0], sigmas_full_ref=["ph23", 0],
+                refine_seed=int(seed) + 1 + _i, sound_seed=int(seed) + 101 + _i,
+            )
+            _aud_ref = _ps_audio or []
+        _img: list[Any] = _dec_ref
         _out_fps = _fps
         _out_frames = _piece
         if int(interpolate) > 1:
@@ -2150,7 +2240,7 @@ def _build_wanh3_video_graph(
             "inputs": {
                 "images": _img, "frame_rate": _out_fps, "loop_count": 0,
                 "filename_prefix": "ComfyRunPod" if _n == 1 else f"ComfyRunPod_seg{_i + 1:02d}",
-                "format": "video/h264-mp4", "pingpong": False, "save_output": True, "audio": [_p + "a", 0],
+                "format": "video/h264-mp4", "pingpong": False, "save_output": True, "audio": _aud_ref,
             },
             "_meta": {
                 "title": "ComfyRunPod piece %d" % (_i + 1),
@@ -2160,12 +2250,12 @@ def _build_wanh3_video_graph(
             },
         }
         if _i < _n - 1:
-            _prev_last = _chain_carry_frames(graph, [_p + "d", 0], _p + "l", _piece, _carry)
+            _prev_last = _chain_carry_frames(graph, _dec_ref, _p + "l", _piece, 1)
     if refine and float(refine) > 0:
         logger.warning("[RecipeLib] WanH3 Hybrid: the detail pass is not applied to hybrid clips (generated without it).")
     logger.info(
         "[RecipeLib] WanH3 Hybrid graph ready: %d node(s), %d piece(s); interpolation x%d, upscale %s. Piece 1 = Wan draft -> H3; "
-        "later pieces (if any) = H3 continued from the previous last frame.",
+        "later pieces (if any) = pseudo-hybrid (Wan I2V from the previous last frame, then H3 refine).",
         len(graph), _n, int(interpolate) if int(interpolate) > 1 else 1, "on" if _uw else "off",
     )
     return graph
@@ -2245,6 +2335,35 @@ def svi_extra_models(main_models: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if fn.lower() in have:
             continue
         out.append({"type": mtype, "filename": fn, "url": url, "size_mb": size_mb, "svi_extra": True})
+    return out
+
+
+def wanh3_pseudo_extra_models(main_models: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The extra files a WanH3 Hybrid job with MORE THAN ONE piece needs on the pod (pieces 2+ are pseudo-hybrid): the Wan 2.2 I2V
+    high/low pair and a frame-interpolation model. Flagged svi_extra (+ no_svi_pack: no KJNodes pack is needed) so the VRAM floor and the
+    main-model picks ignore them while the boot set and the job's downloads include them. Idempotent; an interpolation model is taken from
+    the model library (the queued rife_v4.26 file, else any library model of type frame_interpolation); none found = a loud warning."""
+    have = {str(m.get("filename") or "").lower() for m in (main_models or []) if isinstance(m, dict)}
+    out: list[dict[str, Any]] = []
+    for fn, size_mb in ((_WAN_I2V_HIGH, 13632.0), (_WAN_I2V_LOW, 13632.0)):
+        if fn.lower() not in have:
+            out.append({"type": "diffusion_models", "filename": fn, "url": _WAN_I2V_BASE_URL + fn, "size_mb": size_mb, "svi_extra": True, "no_svi_pack": True})
+    if not any(isinstance(m, dict) and str(m.get("type") or "").lower() == "frame_interpolation" for m in (main_models or [])):
+        try:
+            lib = (load_library().get("models") or {})
+            pick = None
+            for name, rec in lib.items():
+                if isinstance(rec, dict) and str(rec.get("type") or "").lower() == "frame_interpolation" and str(rec.get("url") or "").startswith(("http://", "https://")):
+                    if str(name).lower() == "rife_v4.26.safetensors" or pick is None:
+                        pick = (str(name), rec)
+            if pick:
+                out.append({"type": "frame_interpolation", "filename": pick[0], "url": str(pick[1].get("url")),
+                            "size_mb": float(pick[1].get("size_mb") or 0), "svi_extra": True, "no_svi_pack": True})
+            else:
+                logger.warning("[RecipeLib] WanH3 Hybrid long video: expected a frame-interpolation model with a download link in the model library, found none - "
+                               "pieces 2+ cannot convert the Wan clip to 24 fps. Add one (rife / film) to the library.")
+        except Exception as exc:
+            logger.warning("[RecipeLib] WanH3 Hybrid long video: could not look up a frame-interpolation model (%s).", exc)
     return out
 
 
@@ -2468,6 +2587,64 @@ def pseudo_core_refine_nodes(
     graph[pb + "q"] = {"class_type": "LTXVSeparateAVLatent", "inputs": {"av_latent": [pb + "g", 1]}}
     graph[pb + "j"] = {"class_type": "LTXVConcatAVLatent", "inputs": {"video_latent": [pb + "v", 0], "audio_latent": [pb + "q", 1]}}
     return [pb + "g", 0], [pb + "j", 0]
+
+
+def _pseudo_h3_refine_stage(
+    graph: dict[str, Any], pb: str, wan_frames_ref: list, *, interpolate_model: str, text: str, piece: int, width: int, height: int,
+    mode: str, sound: bool, clip_ref: list, vae_ref: list, avae_ref: list, model_ref: list, sampler_ref: list, sigmas_ref: list,
+    sigmas_full_ref: list, refine_seed: int, sound_seed: int,
+) -> tuple[list, list | None]:
+    """The H3 half of one pseudo-hybrid piece, shared by the pseudo-hybrid family and by pieces 2+ of a WanH3 long video.
+    Input: the decoded Wan clip (16 fps) of this piece. Steps: FrameInterpolate x3 -> every 2nd frame (24 fps) -> trim to the 17k+5 piece
+    length -> scale to the H3 canvas -> H3 partial-denoise refine (mode core or pack) -> VAEDecode -> optional sound-only H3 pass.
+    All node ids start with `pb`. Returns (refined frames reference, audio reference or None)."""
+    graph[pb + "c"] = {"class_type": "FrameInterpolate", "inputs": {"interp_model": ["45", 0], "images": wan_frames_ref, "multiplier": 3}}
+    if "45" not in graph:
+        graph["45"] = {"class_type": "FrameInterpolationModelLoader", "inputs": {"model_name": str(interpolate_model)}}
+    graph[pb + "e"] = {"class_type": "VHS_SelectEveryNthImage", "inputs": {"images": [pb + "c", 0], "select_every_nth": 2, "skip_first_images": 0}}
+    graph[pb + "m"] = {"class_type": "ImageFromBatch", "inputs": {"image": [pb + "e", 0], "batch_index": 0, "length": int(piece)}}
+    graph[pb + "z"] = {
+        "class_type": "ImageScale",
+        "inputs": {"image": [pb + "m", 0], "upscale_method": "lanczos", "width": int(width), "height": int(height), "crop": "disabled"},
+    }
+    # ---------- H3 refine (partial denoise) ----------
+    if mode == "pack":
+        graph[pb + "r"] = {
+            "class_type": "MiniMaxH3RefineFL2VA",
+            "inputs": {"clip": clip_ref, "vae": vae_ref, "audio_vae": avae_ref, "prompt": text, "images": [pb + "z", 0],
+                       "source_fps": 24, "width": int(width), "height": int(height)},
+            "_meta": {"title": "refine pack", "crd_pseudo_pack": True, "crd_length": int(piece)},
+        }
+        pos0, lat0 = [pb + "r", 0], [pb + "r", 1]
+    else:
+        pos0, lat0 = pseudo_core_refine_nodes(graph, pb, clip_ref, vae_ref, text, [pb + "z", 0], width, height, piece)
+    graph[pb + "n"] = {"class_type": "RandomNoise", "inputs": {"noise_seed": int(refine_seed)}}
+    graph[pb + "o"] = {"class_type": "BasicGuider", "inputs": {"model": model_ref, "conditioning": pos0}}
+    graph[pb + "s"] = {
+        "class_type": "SamplerCustomAdvanced",
+        "inputs": {"noise": [pb + "n", 0], "guider": [pb + "o", 0], "sampler": sampler_ref, "sigmas": sigmas_ref, "latent_image": lat0},
+    }
+    graph[pb + "w"] = {"class_type": "LTXVSeparateAVLatent", "inputs": {"av_latent": [pb + "s", 0]}}
+    graph[pb + "y"] = {"class_type": "VAEDecode", "inputs": {"samples": [pb + "w", 0], "vae": vae_ref}}
+    audio: list[Any] | None = None
+    if sound:
+        # SOUND PASS (UNVERIFIED): H3 makes only the sound for the finished picture - the refined frames are anchored at frame 0 so the
+        # video stays locked, a full-denoise run produces the AV latent, and only its audio half is decoded.
+        graph[pb + "E"] = {"class_type": "EmptyMiniMaxH3LatentAV", "inputs": {"width": int(width), "height": int(height), "length": int(piece)}}
+        graph[pb + "K"] = {
+            "class_type": "MiniMaxH3AddGuide",
+            "inputs": {"positive": pos0, "vae": vae_ref, "latent": [pb + "E", 0], "image": [pb + "y", 0], "frame_idx": 0},
+        }
+        graph[pb + "N"] = {"class_type": "RandomNoise", "inputs": {"noise_seed": int(sound_seed)}}
+        graph[pb + "O"] = {"class_type": "BasicGuider", "inputs": {"model": model_ref, "conditioning": [pb + "K", 0]}}
+        graph[pb + "S"] = {
+            "class_type": "SamplerCustomAdvanced",
+            "inputs": {"noise": [pb + "N", 0], "guider": [pb + "O", 0], "sampler": sampler_ref, "sigmas": sigmas_full_ref, "latent_image": [pb + "E", 0]},
+        }
+        graph[pb + "W"] = {"class_type": "LTXVSeparateAVLatent", "inputs": {"av_latent": [pb + "S", 0]}}
+        graph[pb + "A"] = {"class_type": "VAEDecodeAudio", "inputs": {"samples": [pb + "W", 1], "vae": avae_ref}}
+        audio = [pb + "A", 0]
+    return [pb + "y", 0], audio
 
 
 def _build_wani2vh3_video_graph(
@@ -2703,55 +2880,15 @@ def _build_wani2vh3_video_graph(
             # SVI anchor = the clip's first picture (decoded frame 0 of piece 1), encoded with the Wan VAE.
             graph["pwanc0"] = {"class_type": "ImageFromBatch", "inputs": {"image": [pb + "d", 0], "batch_index": 0, "length": 1}}
             graph["pwanc"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["pwanc0", 0], "vae": ["pw11", 0]}}
-        # ---------- 16 -> 24 fps, grid trim, scale to the H3 canvas ----------
-        graph[pb + "c"] = {"class_type": "FrameInterpolate", "inputs": {"interp_model": ["45", 0], "images": [pb + "d", 0], "multiplier": 3}}
-        if "45" not in graph:
-            graph["45"] = {"class_type": "FrameInterpolationModelLoader", "inputs": {"model_name": str(interpolate_model)}}
-        graph[pb + "e"] = {"class_type": "VHS_SelectEveryNthImage", "inputs": {"images": [pb + "c", 0], "select_every_nth": 2, "skip_first_images": 0}}
-        graph[pb + "m"] = {"class_type": "ImageFromBatch", "inputs": {"image": [pb + "e", 0], "batch_index": 0, "length": int(_piece)}}
-        graph[pb + "z"] = {
-            "class_type": "ImageScale",
-            "inputs": {"image": [pb + "m", 0], "upscale_method": "lanczos", "width": int(width), "height": int(height), "crop": "disabled"},
-        }
-        # ---------- H3 refine (partial denoise) ----------
-        if _mode == "pack":
-            graph[pb + "r"] = {
-                "class_type": "MiniMaxH3RefineFL2VA",
-                "inputs": {"clip": ["ph10", 0], "vae": ["ph11", 0], "audio_vae": ["ph12", 0], "prompt": _text, "images": [pb + "z", 0],
-                           "source_fps": 24, "width": int(width), "height": int(height)},
-                "_meta": {"title": "refine pack", "crd_pseudo_pack": True, "crd_length": int(_piece)},
-            }
-            _pos0, _lat0 = [pb + "r", 0], [pb + "r", 1]
-        else:
-            _pos0, _lat0 = pseudo_core_refine_nodes(graph, pb, ["ph10", 0], ["ph11", 0], _text, [pb + "z", 0], width, height, _piece)
-        graph[pb + "n"] = {"class_type": "RandomNoise", "inputs": {"noise_seed": int(seed) + 1 + i}}
-        graph[pb + "o"] = {"class_type": "BasicGuider", "inputs": {"model": ["ph20", 0], "conditioning": _pos0}}
-        graph[pb + "s"] = {
-            "class_type": "SamplerCustomAdvanced",
-            "inputs": {"noise": [pb + "n", 0], "guider": [pb + "o", 0], "sampler": ["ph22", 0], "sigmas": ["ph21", 0], "latent_image": _lat0},
-        }
-        graph[pb + "w"] = {"class_type": "LTXVSeparateAVLatent", "inputs": {"av_latent": [pb + "s", 0]}}
-        graph[pb + "y"] = {"class_type": "VAEDecode", "inputs": {"samples": [pb + "w", 0], "vae": ["ph11", 0]}}
-        _audio: list[Any] | None = None
-        if _sound:
-            # SOUND PASS (UNVERIFIED): H3 makes only the sound for the finished picture - the refined frames are anchored at frame 0 so the
-            # video stays locked, a full-denoise run produces the AV latent, and only its audio half is decoded.
-            graph[pb + "E"] = {"class_type": "EmptyMiniMaxH3LatentAV", "inputs": {"width": int(width), "height": int(height), "length": int(_piece)}}
-            graph[pb + "K"] = {
-                "class_type": "MiniMaxH3AddGuide",
-                "inputs": {"positive": _pos0, "vae": ["ph11", 0], "latent": [pb + "E", 0], "image": [pb + "y", 0], "frame_idx": 0},
-            }
-            graph[pb + "N"] = {"class_type": "RandomNoise", "inputs": {"noise_seed": int(seed) + 101 + i}}
-            graph[pb + "O"] = {"class_type": "BasicGuider", "inputs": {"model": ["ph20", 0], "conditioning": [pb + "K", 0]}}
-            graph[pb + "S"] = {
-                "class_type": "SamplerCustomAdvanced",
-                "inputs": {"noise": [pb + "N", 0], "guider": [pb + "O", 0], "sampler": ["ph22", 0], "sigmas": ["ph23", 0], "latent_image": [pb + "E", 0]},
-            }
-            graph[pb + "W"] = {"class_type": "LTXVSeparateAVLatent", "inputs": {"av_latent": [pb + "S", 0]}}
-            graph[pb + "A"] = {"class_type": "VAEDecodeAudio", "inputs": {"samples": [pb + "W", 1], "vae": ["ph12", 0]}}
-            _audio = [pb + "A", 0]
+        # ---------- 16 -> 24 fps, grid trim, scale, H3 refine, optional sound pass (shared with WanH3 pieces 2+) ----------
+        _y_ref, _audio = _pseudo_h3_refine_stage(
+            graph, pb, [pb + "d", 0], interpolate_model=interpolate_model, text=_text, piece=_piece, width=width, height=height,
+            mode=_mode, sound=_sound, clip_ref=["ph10", 0], vae_ref=["ph11", 0], avae_ref=["ph12", 0], model_ref=["ph20", 0],
+            sampler_ref=["ph22", 0], sigmas_ref=["ph21", 0], sigmas_full_ref=["ph23", 0],
+            refine_seed=int(seed) + 1 + i, sound_seed=int(seed) + 101 + i,
+        )
         # ---------- per-piece interpolation / upscale / save ----------
-        _img: list[Any] = [pb + "y", 0]
+        _img: list[Any] = _y_ref
         _out_fps = _fps
         _out_frames = _piece
         if _f > 1:
@@ -2996,7 +3133,8 @@ def build_workflow_from_models(
             last_frame_image=last_frame_image, refine=refine, interpolate=interpolate,
             interpolate_model=interpolate_model, upscale=upscale, upscaler=upscaler,
             upscaler_preset=upscaler_preset, upscaler_model=upscaler_model, canvas_defaulted=_canvas_defaulted,
-            piece_beats=piece_beats,
+            piece_beats=piece_beats, pseudo_refine_denoise=pseudo_refine_denoise,
+            pseudo_refine_mode=pseudo_refine_mode, pseudo_sound=pseudo_sound,
         )
 
     model_ref: list[Any] | None = None

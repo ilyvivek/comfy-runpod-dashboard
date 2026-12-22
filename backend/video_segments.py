@@ -177,6 +177,21 @@ def add_svi_models_for_job(models: list[dict[str, Any]], total_frames: int, seg:
             # PSEUDO-HYBRID (Long-form 15): pieces are H3-grid sized; more than one piece needs the SVI LoRAs for the Wan stage.
             if seg >= grid_snap_up(total):
                 return []
+        elif _fam == "wanh3":
+            # WANH3 HYBRID (2026-12-22): pieces 2+ are pseudo-hybrid (Wan I2V from the previous last frame, then the H3 refine), so a film of
+            # more than one piece needs the Wan I2V pair + a frame-interpolation model on the pod. A single piece pulls nothing.
+            _eff = min(seg, 107)
+            if seg >= grid_snap_up(total) or _eff >= grid_snap_up(total):
+                return []
+            from backend.recipe_library import wanh3_pseudo_extra_models
+            _wh_added = wanh3_pseudo_extra_models(models)
+            for m in _wh_added:
+                models.append(m)
+            logger.info(
+                "[VideoSeg] WanH3 Hybrid %s needs more than one piece (%d requested frame(s), %d-frame pieces): added %d file(s) to the downloads for the "
+                "pseudo-hybrid pieces 2+: %s.", where, total, seg, len(_wh_added), [m["filename"] for m in _wh_added] or "none (already queued)",
+            )
+            return _wh_added
         elif not core or _fam != "wan22" or not wan_a14b_is_14b(core):
             return []
         elif seg >= wan_snap_up(total):

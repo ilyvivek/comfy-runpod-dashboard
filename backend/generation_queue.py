@@ -828,8 +828,8 @@ class GenerationQueue:
                             _n_old = len(wan_chain_lengths(_snap, _planned, _ov)) if (_planned and _planned < _snap) else 1
                         else:
                             _snap = grid_snap_up(_job_frames)
-                            if _core_fn and _detect_video_family(_core_fn) == "wani2vh3" and _actual != _planned:
-                                # PSEUDO-HYBRID (Long-form 15): its Wan stage needs the SVI files when the film has more than one piece.
+                            if _core_fn and _detect_video_family(_core_fn) in ("wani2vh3", "wanh3") and _actual != _planned:
+                                # PSEUDO-HYBRID (Long-form 15) and WanH3 pieces 2+: the extra Wan files (SVI / I2V pair + interpolation) are needed when the film has more than one piece.
                                 from backend.video_segments import add_svi_models_for_job
                                 add_svi_models_for_job(job.models, _job_frames, int(_actual), where="job " + job.job_id)
                             # Pieces overlap by the carried frames (Long-form 14), so each later piece adds seg - carry new frames.

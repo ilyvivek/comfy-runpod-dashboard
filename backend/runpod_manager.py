@@ -2502,7 +2502,7 @@ class RunPodManager:
         try:
             from backend.recipe_library import _SVI_PACK_URL
             _svi_sets = [list(models or [])] + [list(_s or []) for _s in (per_job_sets or [])]
-            if any(isinstance(_m, dict) and _m.get("svi_extra") for _set in _svi_sets for _m in _set) and _SVI_PACK_URL not in custom_nodes:
+            if any(isinstance(_m, dict) and _m.get("svi_extra") and not _m.get("no_svi_pack") for _set in _svi_sets for _m in _set) and _SVI_PACK_URL not in custom_nodes:
                 custom_nodes = [*custom_nodes, _SVI_PACK_URL]
                 logger.info("[PodManager] ComfyUI-KJNodes appended to the launch custom-nodes list (Wan 2.2 long video: Stable Video Infinity continuation).")
         except Exception as _svi_exc:
