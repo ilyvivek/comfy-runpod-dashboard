@@ -202,3 +202,8 @@ Numbers: main 18 steps / 84k avg; investigator 7 / 53k; web research 8 / 65k; im
 Went well: research and app audit ran in parallel in the background; plan gated; main model did no build or polling; review by diff.
 Misses: one five-item implementer brief made a 60-step, 119k-average helper; the 3 s example had slipped past the existing no-examples rule because that rule only loaded with the instruction files.
 Next time: split large instruction-plus-code briefs into two parallel helpers (text edits / code+build) so each stays under 40 steps.
+
+## 2026-12-21 — Claude Code — Long-form stage 1 test review
+
+Task: long-form stage 1 test review + hand-off. Test video failed (pod disk sized only for first job's models; model check counted a partial file); image AI asked a question instead of planning; amber/blue palette attractor seen. Diagnosis by investigator (12 steps), main model reviewed only. Test-prompt rules added to CLAUDE.md on user request. Hand-off to new chat for fixes + open long-form reports + no-auto-terminate change.
+Miss: chat passed ~30 main steps across two tasks; handed off at the right time.
