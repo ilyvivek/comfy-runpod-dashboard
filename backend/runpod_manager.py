@@ -1953,7 +1953,7 @@ class RunPodManager:
             'kill "$COMFY_HB_PID" 2>/dev/null || true',
             'NODE_FAIL=0',
             'for _np in "${NODE_PIDS[@]:-}"; do wait "$_np" 2>/dev/null || NODE_FAIL=$((NODE_FAIL+1)); done',
-            'if [ "$NODE_FAIL" != "0" ]; then echo "[bootstrap] WARNING: $NODE_FAIL custom-node install(s) failed (see above)."; fi',
+            'if [ "$NODE_FAIL" != "0" ]; then echo "[bootstrap] WARNING: $NODE_FAIL custom-node install(s) failed (see above). Failed pack(s): $(sort -u /tmp/node_failed.txt 2>/dev/null | tr \'\\n\' \',\' | sed \'s/,$//\')"; [ -s /tmp/node_failed.txt ] || echo "[bootstrap] NOTE: no pack reported a clone/pip failure - the install subprocess itself exited non-zero (pack name not recorded)."; fi',
             "# __CUSTOM_NODES_PIP_PLACEHOLDER__",
             'if [ "$PERSIST_MODE" = "1" ] && [ "$NODE_FAIL" = "0" ]; then touch /workspace/ComfyUI/custom_nodes.installed 2>/dev/null || true; fi',
             'echo "[bootstrap] TIMING: custom nodes installed at $(( $(date +%s) - BOOT_T0 )) s"',
@@ -2006,6 +2006,7 @@ class RunPodManager:
         # the ComfyUI launch (so a node can never hold up a ready launch).
         node_bg_lines: list[str] = [
             "NODE_PIDS=()",
+            ": > /tmp/node_failed.txt",
         ]
         node_pip_lines: list[str] = []
         for node_url in custom_nodes:
@@ -2021,7 +2022,7 @@ class RunPodManager:
             node_bg_lines.append("( ")
             node_bg_lines.append(f'echo "[bootstrap] Installing custom node {name}..."')
             node_bg_lines.append(f'if [ -d {_cdir}/custom_nodes/{shlex.quote(name)} ]; then rm -rf {_cdir}/custom_nodes/{shlex.quote(name)}; fi')
-            node_bg_lines.append(f"timeout 180 git clone --depth 1 {shlex.quote(node_url)} {_cdir}/custom_nodes/{shlex.quote(name)} || echo \"[bootstrap] WARNING: clone FAILED for {name} — its nodes will be missing\"")
+            node_bg_lines.append(f"timeout 180 git clone --depth 1 {shlex.quote(node_url)} {_cdir}/custom_nodes/{shlex.quote(name)} || {{ echo \"[bootstrap] WARNING: clone FAILED for {name} — its nodes will be missing\"; echo \"{name} (git clone)\" >> /tmp/node_failed.txt; }}")
             # Custom-node pip installs run AFTER both PIP_PID (ComfyUI deps) and
             # NODE_PIDS (git clones) finish so two pip processes never race on
             # the same Python environment or pip cache.
@@ -2031,7 +2032,7 @@ class RunPodManager:
             node_pip_lines.append(
                 f'  timeout 300 "$PIP_BIN" install --prefer-binary --no-input -q -r {_cdir}/custom_nodes/{shlex.quote(name)}/requirements.txt '
                 f'|| timeout 300 "$PIP_BIN" install --prefer-binary --no-input -r {_cdir}/custom_nodes/{shlex.quote(name)}/requirements.txt '
-                f'|| echo "[bootstrap] WARNING: pip install FAILED for {name} — the node may not load"'
+                f'|| {{ echo "[bootstrap] WARNING: pip install FAILED for {name} — the node may not load"; echo "{name} (pip install)" >> /tmp/node_failed.txt; }}'
             )
             node_pip_lines.append("fi")
             # REACTOR RUNTIME DEP (fix 2026-11-26, verified live): the ReActor pack's
