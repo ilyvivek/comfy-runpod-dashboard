@@ -787,8 +787,28 @@ async def send_with_refusal_ladder(harness: dict, label: str, prompt: str, tag: 
             raise
         if attempts > 0 and new_session:
             page = harness["driver"].page
+            click_idx = len(harness["log_watcher"].raw_lines)
             await page.evaluate("""() => { const b = document.getElementById('ah-ses-new-btn') || document.getElementById('ah-ses-slim-new-btn'); if (b) b.click(); }""")
-            await asyncio.sleep(2.0)
+            # Race fix (2026-12-22): the new-session reset (session created, pod reset, assistant context cleared) finishes
+            # several seconds after the click; a prompt sent before that gets cancelled by the late clear. Wait for
+            # "Started new session", then until no reset line has appeared for 5 s (max 40 s).
+            settle_re = ("Started new session", "context cleared", "Chat cleared", "Pod terminated", "Restored chat sealed")
+            t_s = time.time()
+            seen_new = False
+            last_reset = time.time()
+            n_seen = click_idx
+            while time.time() - t_s < 40.0:
+                lines_now = harness["log_watcher"].raw_lines
+                for ln in lines_now[n_seen:]:
+                    if any(k in ln for k in settle_re):
+                        last_reset = time.time()
+                        if "Started new session" in ln:
+                            seen_new = True
+                n_seen = len(lines_now)
+                if seen_new and time.time() - last_reset >= 5.0:
+                    break
+                await asyncio.sleep(0.5)
+            print(f"[harness {label}] new session settled after {time.time() - t_s:.1f}s (started line seen: {seen_new}).", flush=True)
         attempts += 1
         start_idx = len(harness["log_watcher"].raw_lines)
         harness["_ladder_attempt_log_start"] = start_idx
