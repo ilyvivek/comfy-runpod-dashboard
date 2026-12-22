@@ -223,3 +223,7 @@ Misses: an implementer invented a new 300 s cap that terminates pods (a user-own
 ## 2026-12-22 — Claude Code — Park quick-check, all race losers, gallery pieces, session/card fixes
 
 Task: park check/race losers/gallery pieces/session fixes + New Chat suggested-task rule. Main 35 steps, 99k avg; 6 helpers (screen implementer 49 steps / 98k avg - too big, 8 items + mid-run add-on). Misses: main avg context at the 100k line because the chat absorbed 4 user mid-turn additions instead of handing to a new chat sooner; screen helper overloaded (5 items + 3 add-ons via SendMessage); early log reads were noisy (no uvicorn/PodGPU filter on the first grep); I misread a 34-byte file as "empty" (Get-Item rounding to KB). Went well: parallel pod/screen helpers, build waited safely for pod stop, every helper briefed one-shot. Next time: filter noise (uvicorn|PodGPU|TimeLock|NodeReg) on the first log grep; split screen briefs at 4 items; check exact byte sizes before calling a file empty.
+
+## 2026-12-22 — Claude Code — Long-form stage 2: 768p+upscale, piece card
+
+Long-form stage 2 start (768p+upscale, piece card). Main 18 steps / 68k avg; helpers 27/90k, 25/71k, 4/48k. Plan-before-edit OK, parallel helpers, one build by helper. Misses: brief assumed lower-fps rendering saves time without checking the H3/Wan nodes have no fps input (helper caught it); FlashVSR named in plan before verifying a ComfyUI pack exists; build helper ran a 1m41s foreground wait. Next time: verify a speed idea's mechanism (node inputs) before putting it in a plan.
