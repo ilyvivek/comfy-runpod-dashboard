@@ -648,7 +648,8 @@ def _vram_floor_for_set(
                 # frees each model after use); the user allows a bigger, dearer card for the hybrid, so nothing caps it.
                 try:
                     from backend.recipe_library import _detect_video_family as _dvf
-                    if _dvf([str(m.get("filename") or "") for m in _dit_models]) == "wanh3":
+                    _hy_family = _dvf([str(m.get("filename") or "") for m in _dit_models])
+                    if _hy_family in ("wanh3", "wani2vh3"):
                         _fl = lambda m: str(m.get("filename") or "").lower()
                         _wan_set_gb = (max((_model_vram_gb(m) for m in _dit_models if "wan" in _fl(m)), default=0.0)
                                        + sum(_model_vram_gb(m) for m in model_set if (m.get("type") or "").lower() in ("text_encoders", "vae") and ("umt5" in _fl(m) or "wan" in _fl(m))))
@@ -658,8 +659,9 @@ def _vram_floor_for_set(
                         if _key not in _HYBRID_FLOOR_LOGGED:
                             _HYBRID_FLOOR_LOGGED.add(_key)
                             logger.info(
-                                "[PodManager] WanH3 Hybrid needs %.1f GB of video memory: Wan set %.1f GB (one expert + UMT5 + VAE) + H3 set %.1f GB (model + Qwen3-VL + VAEs) "
+                                "[PodManager] %s needs %.1f GB of video memory: Wan set %.1f GB (one expert + UMT5 + VAE) + H3 set %.1f GB (model + Qwen3-VL + VAEs) "
                                 "- sized by the biggest single stage plus the %d-frame working set (%.1f GB); no cap on the card size for the hybrid.",
+                                "Pseudo-hybrid (Wan I2V -> H3 refine)" if _hy_family == "wani2vh3" else "WanH3 Hybrid",
                                 min_vram, _wan_set_gb, _h3_set_gb, _frames, _video_extra,
                             )
                 except Exception as _hy_exc:

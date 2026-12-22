@@ -1886,6 +1886,21 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # the two face-swap model files AT BOOT (the bootstrap downloads them;
         # a post-boot live-download would work but wastes pod minutes).
         _launch_custom_nodes = _server_custom_nodes()
+        # PSEUDO-HYBRID REFINE PACK (Long-form 15): the community refine node is installed only when a job asks for refine mode 'pack'
+        # (untested option). If it is missing on the pod anyway, the server switches that job to the core mode (see main.py).
+        try:
+            _pk_session = get_session(_active_run_id) if _active_run_id else None
+            _pk_modes = [str(((_st.get("action") or {}).get("params") or {}).get("pseudo_refine_mode") or "").strip().lower()
+                         for _st in ((_pk_session.plan if _pk_session and _pk_session.plan else []) or [])
+                         if str((_st.get("action") or {}).get("type") or "") == "enqueue_generation"
+                         and isinstance((_st.get("action") or {}).get("params"), dict)]
+            if "pack" in _pk_modes:
+                from backend.recipe_library import _PSEUDO_PACK_URL
+                if _PSEUDO_PACK_URL not in _launch_custom_nodes:
+                    _launch_custom_nodes = [*_launch_custom_nodes, _PSEUDO_PACK_URL]
+                    logger.info("[AgentLoop] launch_pod: ComfyUI-MiniMaxH3-Refine added to the boot packs (a pseudo-hybrid job asks for refine mode 'pack').")
+        except Exception as _pk_exc:
+            logger.info("[AgentLoop] Pseudo-hybrid refine-pack check skipped (%s).", _pk_exc)
         # FACE IDENTITIES ("images with other people", user request 2026-10-02):
         # a run (or pending job) that places real people's faces needs the same
         # ReActor node pack + face files at boot as a single face swap — an
@@ -2383,7 +2398,8 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         for _k in ("prompt", "negative_prompt", "auto_first_frame", "frames", "fps",
                    "width", "height", "scene_group", "scene_index",
                    "hold_identity", "refine", "interpolate", "upscale", "upscaler",
-                   "upscaler_preset", "upscaler_model", "color_grade", "piece_beats"):
+                   "upscaler_preset", "upscaler_model", "color_grade", "piece_beats",
+                   "pseudo_refine_denoise", "pseudo_refine_mode", "pseudo_sound"):
             if params.get(_k) in (None, "") and action.get(_k) not in (None, ""):
                 params[_k] = action.get(_k)
                 _moved_fields.append(_k)

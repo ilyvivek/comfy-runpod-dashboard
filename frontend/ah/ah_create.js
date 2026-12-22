@@ -3246,7 +3246,7 @@
         if (/^ae\./i.test(fn) || /_vae_|vae\./i.test(fn)) return null;
         // The hybrid is NOT a file family: it is added in ctrlLoadLibrary when both Wan 2.2 and H3 exist.
         // Guard so a file or pack name containing "WanH3" never turns into the plain H3 or Wan chip.
-        if (/wanh3/i.test(hay)) return null;
+        if (/wanh3|pseudo.?hybrid/i.test(hay)) return null;
         if (/minimax|\bh3\b/i.test(hay)) return { family: "MiniMax H3", kind: "video" };
         if (/wan.*2\.?2|wan2\.?2/i.test(hay)) return { family: "Wan 2.2", kind: "video" };
         if (/hunyuan/i.test(hay)) return { family: "Hunyuan Video", kind: "video" };
@@ -3267,7 +3267,7 @@
         if (!familyName) return "";
         const hit = ctrlLib.families.find((f) => f.family === familyName);
         if (hit) return hit.kind;
-        if (/wanh3/i.test(familyName)) return "video";
+        if (/wanh3|pseudo.?hybrid/i.test(familyName)) return "video";
         if (/minimax|h3|wan|hunyuan|video/i.test(familyName)) return "video";
         return "image";
     }
@@ -3370,6 +3370,11 @@
             // Its family name is sent to the AI exactly as written ("Base model family: WanH3 Hybrid").
             if (byName.has("Wan 2.2") && byName.has("MiniMax H3") && !byName.has("WanH3 Hybrid")) {
                 byName.set("WanH3 Hybrid", { family: "WanH3 Hybrid", kind: "video" });
+            }
+            // "Pseudo-hybrid" (Long-form 15): Wan 2.2 image-to-video animates the opening still, MiniMax H3 refines it. Same condition as the
+            // hybrid chip. Its name is sent to the AI exactly as written ("Base model family: Pseudo-hybrid").
+            if (byName.has("Wan 2.2") && byName.has("MiniMax H3") && !byName.has("Pseudo-hybrid")) {
+                byName.set("Pseudo-hybrid", { family: "Pseudo-hybrid", kind: "video" });
             }
             const list = Array.from(byName.values());
             list.sort((a, b) => (a.kind === b.kind ? a.family.localeCompare(b.family) : (a.kind === "image" ? -1 : 1)));

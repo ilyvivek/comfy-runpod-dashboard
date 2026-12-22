@@ -2484,6 +2484,46 @@ async def _adapt_wan_svi_graph(workflow: dict[str, Any]) -> dict[str, Any]:
     return workflow
 
 
+def _pseudo_pack_fallback_sync(workflow: dict[str, Any], node_present: bool) -> int:
+    """A pseudo-hybrid job in 'pack' mode uses the community node MiniMaxH3RefineFL2VA. When the pod does NOT have it, replace each such
+    node with the 'core' refine front end (VAEEncode + the audio half of an empty H3 latent) so the film still renders. Returns the
+    number of nodes replaced."""
+    if node_present:
+        return 0
+    from backend.recipe_library import pseudo_core_refine_nodes
+    ids = [nid for nid, n in workflow.items() if isinstance(n, dict) and n.get("class_type") == "MiniMaxH3RefineFL2VA"]
+    for nid in ids:
+        node = workflow[nid]
+        old = node.get("inputs") or {}
+        length = int((node.get("_meta") or {}).get("crd_length") or 0)
+        pos, lat = pseudo_core_refine_nodes(workflow, f"{nid}c", old.get("clip"), old.get("vae"), old.get("prompt"), old.get("images"),
+                                            int(old.get("width") or 0), int(old.get("height") or 0), length)
+        for other in workflow.values():
+            if not isinstance(other, dict):
+                continue
+            for k, v in list((other.get("inputs") or {}).items()):
+                if isinstance(v, list) and len(v) == 2 and str(v[0]) == str(nid):
+                    other["inputs"][k] = pos if v[1] == 0 else lat
+        workflow.pop(nid, None)
+    if ids:
+        logger.warning(
+            "[Server] The pod does NOT have the community node MiniMaxH3RefineFL2VA (ComfyUI-MiniMaxH3-Refine): %d pseudo-hybrid piece(s) switched "
+            "from 'pack' mode to 'core' mode (the converted Wan frames are encoded with the H3 video VAE instead). The clip still generates.", len(ids),
+        )
+    return len(ids)
+
+
+async def _adapt_pseudo_refine_pack(workflow: dict[str, Any]) -> dict[str, Any]:
+    """Probe the pod for MiniMaxH3RefineFL2VA; fall back to the core refine front end when it is missing."""
+    if not any(isinstance(n, dict) and n.get("class_type") == "MiniMaxH3RefineFL2VA" for n in workflow.values()):
+        return workflow
+    probed = await _pod_node_schema("MiniMaxH3RefineFL2VA")
+    if probed is None:
+        return workflow
+    _pseudo_pack_fallback_sync(workflow, bool(probed[0]))
+    return workflow
+
+
 @app.post("/api/generate")
 async def generate(req: GenerateRequest) -> dict[str, Any]:
     """Submit a workflow to the pod's ComfyUI and stream progress over /api/ws/progress."""
@@ -2816,6 +2856,10 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 upscaler_model=str(_p.get("upscaler_model") or ""),
                 # TIMED BEATS PER PIECE (Long-form 14): optional list of {start_s, text}; validated in the builder.
                 piece_beats=_p.get("piece_beats"),
+                # PSEUDO-HYBRID (Long-form 15): refine strength / mode / sound pass (only the pseudo-hybrid family reads them).
+                pseudo_refine_denoise=(float(_p.get("pseudo_refine_denoise")) if _p.get("pseudo_refine_denoise") not in (None, "") else 0.12),
+                pseudo_refine_mode=str(_p.get("pseudo_refine_mode") or "core"),
+                pseudo_sound=(str(_p.get("pseudo_sound")).strip().lower() in ("1", "true", "yes", "on")),
             )
             logger.info("[Server] Generation from FRESH WORKFLOW built from the %d queued model(s) (no pre-existing workflow selected).", len(queued))
         else:
@@ -2861,6 +2905,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
     try:
         workflow = await _adapt_carry_guides(workflow)
         workflow = await _adapt_wan_svi_graph(workflow)
+        workflow = await _adapt_pseudo_refine_pack(workflow)
     except Exception as _carry_exc:
         logger.error("[Server] Carry-guide / SVI node adaptation failed (%s) — submitting the graph as built.", _carry_exc)
     try:

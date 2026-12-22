@@ -167,12 +167,19 @@ def add_svi_models_for_job(models: list[dict[str, Any]], total_frames: int, seg:
     Anything else (short clips, other families, the 5B) adds nothing."""
     try:
         total, seg = int(total_frames or 0), int(seg or 0)
-        if total <= 0 or seg <= 0 or seg >= wan_snap_up(total):
+        if total <= 0 or seg <= 0:
             return []
         from backend.recipe_library import _detect_video_family, wan_a14b_is_14b, svi_extra_models
         core = [str(m.get("filename") or "") for m in models
                 if (m.get("type") or "").lower() in ("diffusion_models", "checkpoints", "models") and not m.get("svi_extra")]
-        if not core or _detect_video_family(core) != "wan22" or not wan_a14b_is_14b(core):
+        _fam = _detect_video_family(core) if core else ""
+        if _fam == "wani2vh3":
+            # PSEUDO-HYBRID (Long-form 15): pieces are H3-grid sized; more than one piece needs the SVI LoRAs for the Wan stage.
+            if seg >= grid_snap_up(total):
+                return []
+        elif not core or _fam != "wan22" or not wan_a14b_is_14b(core):
+            return []
+        elif seg >= wan_snap_up(total):
             return []
         added = svi_extra_models(models)
         for m in added:
@@ -223,6 +230,14 @@ def plan_segment_frames(
                        if (m.get("type") or "").lower() in ("diffusion_models", "checkpoints", "models") and not m.get("svi_extra")]
         if _core_names and _detect_video_family(_core_names) == "wan22":
             return _plan_wan_segment_frames(models, width, height, total, card_vram_gb)
+        if _core_names and _detect_video_family(_core_names) == "wani2vh3":
+            # PSEUDO-HYBRID (Long-form 15): one piece = one 81-frame Wan clip converted to 24 fps = at most 107 H3 frames.
+            from backend.recipe_library import _PSEUDO_PIECE_CAP
+            _snapped = grid_snap_up(total)
+            _p15 = min(_snapped, _PSEUDO_PIECE_CAP)
+            logger.info("[VideoSeg] Pseudo-hybrid: %d frame(s) requested (grid-snapped %d) -> %d-frame pieces (an 81-frame Wan clip converts to at most %d).",
+                        total, _snapped, _p15, _PSEUDO_PIECE_CAP)
+            return _p15
     except Exception as _fam_exc:
         logger.info("[VideoSeg] Video family check skipped (%s) - using the H3 grid.", _fam_exc)
     snapped_total = grid_snap_up(total)

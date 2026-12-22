@@ -45,6 +45,8 @@ DEFAULT_REGISTRY: dict[str, str] = {
     # WAN 2.2 LONG VIDEO (Long-form 14): KJNodes provides WanImageToVideoSVIPro (Stable Video Infinity continuation), read from the
     # pack's own nodes/nodes.py 2026-12-22.
     "ComfyUI-KJNodes": "https://github.com/kijai/ComfyUI-KJNodes",
+    # PSEUDO-HYBRID (Long-form 15, UNTESTED optional refine mode): community node MiniMaxH3RefineFL2VA.
+    "ComfyUI-MiniMaxH3-Refine": "https://github.com/JCKPIIIX/ComfyUI-MiniMaxH3-Refine",
     "ComfyUI-Manager": "https://github.com/ltdrdata/ComfyUI-Manager",
     "ComfyUI-Impact-Pack": "https://github.com/ltdrdata/ComfyUI-Impact-Pack",
     "ComfyUI_Comfyroll_CustomNodes": "https://github.com/Suzie1/ComfyUI_Comfyroll_CustomNodes",
@@ -490,6 +492,7 @@ def _match_class(class_cache: list[tuple[Any, str]], cls: str) -> str:
         ("^SeedVR2", "https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler"),
         ("^YAW(WanReferencePreparation|H3WanGuidance)V20$", "https://github.com/boobkake22/ComfyUI-WanH3"),
         ("^WanImageToVideoSVIPro$", "https://github.com/kijai/ComfyUI-KJNodes"),
+        ("^MiniMaxH3RefineFL2VA$", "https://github.com/JCKPIIIX/ComfyUI-MiniMaxH3-Refine"),
     ]
     for pat, url in local_verified:
         try:
