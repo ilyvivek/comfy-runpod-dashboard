@@ -332,6 +332,44 @@
         return groups;
     }
 
+    // ------------------------------------------------------------- long-video pieces
+    // A long video is rendered in pieces ("..._seg01_00001-audio.mp4") that the app joins when the last one is done.
+    // Until then the gallery shows ONE entry per job: the first piece stands in for the finished video and carries the
+    // list of every piece in `pieces` (the viewer shows them as its filmstrip). Defensive: any odd item is left as is.
+    const SEG_RE = /_seg(\d+)_(\d+)(-audio)?\.(mp4|webm)$/i;
+    function collapseSegmentPieces(list) {
+        try {
+            const groups = new Map();
+            const out = [];
+            for (const it of list) {
+                const m = it && typeof it.name === "string" ? SEG_RE.exec(it.name) : null;
+                if (!m) { out.push(it); continue; }
+                const gk = `${it.date || ""}|${m[2]}`;
+                let g = groups.get(gk);
+                if (!g) { g = { slot: out.length, byIdx: new Map() }; groups.set(gk, g); out.push(null); }
+                const idx = parseInt(m[1], 10);
+                const cur = g.byIdx.get(idx);
+                if (!cur || (m[3] && !cur.audio)) g.byIdx.set(idx, { it, audio: !!m[3] });
+            }
+            let made = 0;
+            for (const g of groups.values()) {
+                const pieces = Array.from(g.byIdx.entries()).sort((a, b) => a[0] - b[0]).map((e) => e[1].it);
+                const first = Object.assign({}, pieces[0]);
+                first.mtime = Math.max(...pieces.map((p) => p.mtime || 0));
+                first.pieces = pieces;
+                const fresh = (Date.now() / 1000 - first.mtime) < 3 * 3600;
+                first.piece_label = fresh ? `Rendering — ${pieces.length} piece${pieces.length === 1 ? "" : "s"} ready` : `Long video pieces — ${pieces.length} saved, not joined`;
+                out[g.slot] = first;
+                made += 1;
+            }
+            if (made) glog(`Long-video pieces folded into ${made} gallery entr${made === 1 ? "y" : "ies"} (${list.length} files -> ${out.filter(Boolean).length} entries).`);
+            return out.filter(Boolean);
+        } catch (e) {
+            glog(`Could not group long-video pieces (${e && e.message || e}) — showing the files as they are.`, "warn");
+            return list;
+        }
+    }
+
     // ------------------------------------------------------------- data loading
     let _refreshPromise = null;
     async function refreshData(force) {
@@ -355,7 +393,7 @@
                 ]);
 
                 if (outputs.status === "fulfilled" && Array.isArray(outputs.value)) {
-                    state.items = outputs.value;
+                    state.items = collapseSegmentPieces(outputs.value);
                     const counts = new Map();
                     for (const it of state.items) counts.set(it.name, (counts.get(it.name) || 0) + 1);
                     state.nameCounts = counts;
@@ -872,6 +910,12 @@
                     tile.appendChild(img);
                 }
 
+                if (it.pieces && it.pieces.length) {
+                    const pb = document.createElement("span");
+                    pb.className = "ah-tile-pieces";
+                    pb.textContent = it.piece_label || "Long video pieces";
+                    tile.appendChild(pb);
+                }
                 if (state.favorites.has(it.name)) {
                     const fav = document.createElement("span");
                     fav.className = "ah-tile-fav";
@@ -2533,6 +2577,7 @@
     function gotoViewerIndex(i, dir) {
         if (!state.vList.length) return;
         const before = state.vIndex;
+        state.vPieceIdx = 0;
         state.vIndex = (i + state.vList.length) % state.vList.length;
         state.vMoreOpen = false;
         state.vSubpanel = "";
@@ -2631,6 +2676,22 @@
         strip.hidden = state.vStripHidden;
         strip.replaceChildren();
         if (state.vStripHidden) return;
+        const cur = currentViewerItem();
+        if (cur && Array.isArray(cur.pieces) && cur.pieces.length > 1) {
+            // a long video that is still being joined: the strip shows its pieces, each one playable
+            const pi = Math.min(state.vPieceIdx || 0, cur.pieces.length - 1);
+            cur.pieces.forEach((pc, n) => {
+                const th = document.createElement("img");
+                th.loading = "lazy";
+                th.src = pc.thumb ? `${pc.thumb}&v=${pc.mtime || 0}` : `${pc.url}?v=${pc.mtime || 0}`;
+                th.alt = pc.name;
+                th.title = `Piece ${n + 1} of ${cur.pieces.length} so far`;
+                th.className = "ah-v-thumb" + (n === pi ? " active" : "");
+                th.addEventListener("click", () => { state.vPieceIdx = n; loadCurrentViewerMedia(); });
+                strip.appendChild(th);
+            });
+            return;
+        }
         const total = state.vList.length;
         const start = Math.max(0, state.vIndex - STRIP_WINDOW);
         const end = Math.min(total, state.vIndex + STRIP_WINDOW + 1);
@@ -2656,8 +2717,10 @@
     }
 
     function loadCurrentViewerMedia() {
-        const it = currentViewerItem();
+        let it = currentViewerItem();
         if (!it) return;
+        // a not-yet-joined long video plays the piece picked in the filmstrip
+        if (Array.isArray(it.pieces) && it.pieces.length) it = it.pieces[Math.min(state.vPieceIdx || 0, it.pieces.length - 1)] || it;
         const img = $("ah-v-img");
         const vid = $("ah-v-video");
         const bustUrl = `${it.url}?v=${it.mtime || 0}`;

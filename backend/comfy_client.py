@@ -110,6 +110,20 @@ def get_latest_preview(prompt_id: str) -> Optional[dict[str, Any]]:
     return _LATEST_PREVIEWS.get(str(prompt_id or ""))
 
 
+def _silent_twin_of(bare_name: str, all_names) -> str:
+    """The name of the copy WITH sound when `bare_name` is the silent copy of the same clip, else "".
+
+    The save node writes both <name>.mp4 (no sound) and <name>-audio.mp4 (same picture, with sound).
+    Only the -audio copy is ever used (the joiner and the gallery), so the silent twin is skipped
+    ONLY when its -audio twin exists in the same set of names.
+    """
+    low = str(bare_name or "")
+    if not low.lower().endswith(".mp4") or low.lower().endswith("-audio.mp4"):
+        return ""
+    twin = low[:-4] + "-audio.mp4"
+    return twin if twin in set(all_names or ()) else ""
+
+
 class ComfyClient:
     """One client instance per generation session, bound to the pod's proxy URL."""
 
@@ -1449,9 +1463,16 @@ class ComfyClient:
             return 0
         newest_ts = self._submitted_at - 5.0
         saved_count = 0
+        _listed = {str((e or {}).get("name") or "").replace("\\", "/").rsplit("/", 1)[-1] for e in files}
         for entry in files:
             name = str((entry or {}).get("name") or "")
             if not name.lower().endswith((".mp4", ".webm")):
+                continue
+            _twin = _silent_twin_of(name.replace("\\", "/").rsplit("/", 1)[-1], _listed)
+            if _twin:
+                if name not in self._segment_sizes:
+                    logger.info("[ComfyClient] Skipped silent copy %s — the copy with sound %s has the same picture.", name, _twin)
+                    self._segment_sizes[name] = -1
                 continue
             try:
                 size = int((entry or {}).get("size") or 0)
@@ -1544,6 +1565,12 @@ class ComfyClient:
             )
             return []
         newest = max(groups)
+        _group_names = set(groups[newest])
+        for _n in list(groups[newest]):
+            _t = _silent_twin_of(_n, _group_names)
+            if _t:
+                logger.info("[ComfyClient] Skipped silent copy %s — the copy with sound %s has the same picture.", _n, _t)
+                groups[newest].remove(_n)
         names = sorted(
             groups[newest],
             key=lambda name: int(re.search(r"_seg(\d+)_", name).group(1)),
@@ -1680,6 +1707,11 @@ class ComfyClient:
         # LONG-CLIP SEGMENTS: a per-segment file carries its segment number in
         # its name; the numbers are collected in pod order and joined at the end.
         segments: list[tuple[int, Path]] = []
+        _all_out_names = {
+            str(it.get("filename", "")).replace("\\", "/").rsplit("/", 1)[-1]
+            for no in outputs.values() if isinstance(no, dict)
+            for k in ("images", "gifs", "videos") for it in (no.get(k) or []) if isinstance(it, dict)
+        }
         for node_id, node_output in outputs.items():
             for kind in ("images", "gifs", "videos"):
                 for item in node_output.get(kind, []):
@@ -1688,6 +1720,10 @@ class ComfyClient:
                     folder_type = item.get("type", "output")
                     if not filename:
                         logger.warning("[ComfyClient] Node %s had a %s entry with no filename: %s", node_id, kind, item)
+                        continue
+                    _silent_of = _silent_twin_of(filename.replace("\\", "/").rsplit("/", 1)[-1], _all_out_names)
+                    if _silent_of:
+                        logger.info("[ComfyClient] Skipped silent copy %s — the copy with sound %s has the same picture.", filename, _silent_of)
                         continue
                     # RELIABLE LOCAL SAVE (fix 2026-08-27, seen live): the recipe's
                     # SaveImage node can set a filename_prefix like "Krea2/...", so

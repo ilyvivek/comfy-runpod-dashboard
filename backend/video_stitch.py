@@ -187,7 +187,10 @@ def stitch_segments(paths: list[Path]) -> Path | None:
         )
         return None
 
-    day_dir = segments[0].parent
+    # The joined video goes into the folder of the LAST piece: the last piece is saved the moment the clip ends, so
+    # that folder is today's. Using the first piece's folder put an after-midnight join into the previous day, where
+    # its time stamp (000103) sorted as that day's oldest item and the user never saw it (seen 2026-12-22).
+    day_dir = segments[-1].parent
     stamp = datetime.now().strftime("%H%M%S")
     dest = _unique_output(day_dir, stamp)
     plain_join = day_dir / f"_stitch_{stamp}_plain.mp4"

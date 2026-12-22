@@ -640,8 +640,13 @@
             const covered = Array.from(byKey.values()).some((r) => r.name === name);
             if (!covered) {
                 const t = ((card.querySelector(".msg-image-caption span") || {}).textContent || "").trim();
-                byKey.set(key, recordFromImage(name, t, ""));
+                const rec = recordFromImage(name, t, "");
+                // An image shown in this chat that no job of this session made was carried in from elsewhere
+                // (for example "animate this image" from another session). It is kept, but marked, not passed off as new work.
+                rec.carried = true;
+                byKey.set(key, rec);
                 changed = true;
+                clog(`Image ${name} appears in this session's chat but was not made by this session's jobs — kept as a carried-in image (own outputs are counted without it).`);
             }
         });
         const merged = dedupeOutputs(Array.from(byKey.values()));
@@ -671,7 +676,7 @@
 
     function doneImages() {
         const seen = new Set();
-        return S.outputs.filter((r) => r.status === "done" && r.name && !S.deleted.has(r.name) && !seen.has(r.name) && seen.add(r.name));
+        return S.outputs.filter((r) => r.status === "done" && r.name && !r.carried && !S.deleted.has(r.name) && !seen.has(r.name) && seen.add(r.name));
     }
 
     function sessionThumbs() {
@@ -945,7 +950,7 @@
             applySessionLocal(ses);
             await loadSessions();
             renderOutputsPanel();
-            clog(`Switched to session "${ses.title || id}" — ${(ses.history || []).length} AI-memory entries and ${S.outputs.length} outputs restored.`);
+            clog(`Switched to session "${ses.title || id}" — ${(ses.history || []).length} AI-memory entries and ${S.outputs.length} outputs restored (${(ses.outputs || []).length} records saved, ${S.outputs.filter((r) => r.carried).length} carried-in).`);
         } catch (err) {
             AH.toast("Could not switch session: " + (err && err.message || err), "error");
         } finally {
@@ -2152,6 +2157,7 @@
             _fullUrl: r.name ? u.fullUrl : "",
             _stored: true,
             _expId: r.exp_id || "",
+            _carried: !!r.carried,
         };
     }
 
@@ -2570,6 +2576,7 @@
                     `<div class="ah-out-body">` +
                     `<div class="ah-out-title-row"><span class="ah-out-title">${esc(title)}</span><span class="ah-out-badge${stateCls}">${esc(t.badge)}</span></div>` +
                     `<span class="ah-out-state${stateCls}">${esc(t.stateText)}</span>` +
+                    (j._carried ? `<span class="ah-out-detail-txt">Carried in from another chat — not made in this session</span>` : "") +
                     ((isRunning || isLoading) ? `<div class="ah-bar live"><i style="width:${live.pct}%"></i></div><span class="ah-out-detail-txt">${esc(live.text)}</span><span class="ah-out-rate">${esc(live.rate)}</span>` : "") +
                     pipsHtml +
                     `<div class="ah-out-actions">${actHtml}</div>` +
@@ -3834,7 +3841,7 @@
         if (m < 60) return `${m} min`;
         return `${Math.floor(m / 60)} h ${m % 60} min`;
     }
-    function fmtClock(sec) {
+    function fmtSecsLeft(sec) {
         sec = Math.max(0, Math.round(Number(sec) || 0));
         return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
     }
@@ -3859,7 +3866,7 @@
         const lim = Number(b.limit_s) || 0, st = Number(b.started_at) || 0;
         if (done) tail = `<span class="ah-pp-result ok">Parked \u2713</span>`;
         else if (dead) tail = `<span class="ah-pp-result bad">${esc(b.result_text || "Deleted \u2014 not ready in time")}</span>`;
-        else if (lim > 0 && st > 0) tail = `<span class="ah-pp-count">${esc(fmtClock(lim - (now - st)))} left of ${esc(fmtClock(lim))}</span>`;
+        else if (lim > 0 && st > 0) tail = `<span class="ah-pp-count">${esc(fmtSecsLeft(lim - (now - st)))} left of ${esc(fmtSecsLeft(lim))}</span>`;
         const resText = (done || dead) && b.result_text && !dead ? `<div class="ah-pp-sub">${esc(b.result_text)}</div>` : "";
         return `<div class="ah-pp-row ${done ? "ok" : (dead ? "bad" : "")}">` +
             `<div class="ah-pp-main"><span class="ah-pp-gpu">${esc(b.gpu || "GPU pod")}</span>${purposePill(b.purpose)}` +
@@ -4139,6 +4146,8 @@
         box.querySelectorAll(".plan-status.sending").forEach((el) => { el.classList.remove("sending"); el.classList.add("finished"); });
         // a saved plan sheet is only a snapshot: the next pass re-derives its state from live data
         box.querySelectorAll(".ah-plan-sheet").forEach((el) => { el.dataset.restored = "1"; });
+        const nConf = box.querySelectorAll(".edit-confirm").length;
+        if (nConf) clog(`Restored chat holds ${nConf} edit confirmation note(s) (${box.querySelectorAll(".edit-confirm.no").length} rejected).`);
         if (n) clog(`Restored chat sealed: ${n} saved block(s), spinners cleared; plan sheets will take their state from live data.`);
         scheduleChatSkin();
     }

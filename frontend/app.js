@@ -11714,6 +11714,7 @@ async function init() {
             col.appendChild(acts);
             conf.appendChild(ico);
             conf.appendChild(col);
+            log(`[EditCard] Confirmation note drawn (${kind}): "${confHeadline(kind)}" for ${fileLbl}.`);
         };
         const collapseTo = (kind, text) => {
             sec.classList.remove("failed");
@@ -14556,8 +14557,20 @@ const summary = document.createElement("summary");
                     for (const card of actionGroup._cards) {
                         if (!pendingCards.has(card)) continue;
                         pendingCards.delete(card);
-                        card.remove();
+                        const _secs = Array.from(card.querySelectorAll(".edit-sec"));
+                        if (_secs.length) {
+                            // edit cards keep a "Rejected — nothing changed" note instead of vanishing
+                            _secs.forEach((sc) => { if (sc._markDecided) sc._markDecided("no"); });
+                            card._remaining = 0;
+                            card.classList.add("edit-done");
+                            for (const b of card.querySelectorAll("button")) b.disabled = true;
+                            for (const row of card.querySelectorAll(".action-buttons")) row.style.display = "none";
+                            transcriptLines.push(`   [DENIED: ${card._summary || "edit"}]`);
+                        } else {
+                            card.remove();
+                        }
                     }
+                    updateActionBar();
                     groupBar.remove();
                     log("All proposals in this reply denied by user.");
                 });
