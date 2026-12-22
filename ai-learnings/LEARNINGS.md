@@ -155,3 +155,4 @@ helper** — the user never has to switch the main chat's model or thinking leve
 - A fix-until-clean harness loop hands off to a new chat at ~40 main turns (after the current runner reports); the loop continues there, never in a 50+ turn chat (repeat miss 7x). (Claude Code, 2026-12-22)
 30. - Every helper brief and every main-model shell call uses the Bash tool, never PowerShell (user mandate 2026-12-22). (Claude Code, 2026-12-22)
 31. - Before briefing a speed change (fps, steps, canvas), confirm the model's nodes expose that input with one grep; if not, ask the user before briefing (repeat miss: rule 20). (Claude Code, 2026-12-22)
+32. - Before any paid harness run, confirm offline that each case's prompt drives the intended model/path (named model, expected plan type); a case that doesn't name its target model is a bug. (Claude Code, 2026-12-22) (Claude Code, 2026-12-22)

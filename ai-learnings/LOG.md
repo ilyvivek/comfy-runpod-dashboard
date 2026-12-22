@@ -302,3 +302,7 @@ Numbers: main 33 steps / 88k avg; helpers 7 (largest harness-runner 52 steps/91k
 Misses: used PowerShell after the user had said Bash only (now memory + briefs). Brief asked for low-fps+RIFE for all videos without first checking H3/Wan have an fps input (rule 20 repeat; helper caught it). Harness-runner polled 15x despite the no-loop line. Case writer passed 125k avg. Case writer asserted H3 fps<24 against the approved plan.
 Good: plan gate kept, parallel helpers, root cause from pod log in 3 steps, rules for whole-app testing added.
 Next time: verify node inputs before proposing a speed technique; split case-writing briefs (T1 film steps vs T2-T4).
+
+## 2026-12-22 — Claude Code — Long-form paid loop T1/T2
+
+Long-form paid test loop (T1/T2) chat. 53 main turns ~100k avg. Misses: test prompts never named a model so T1 tested WanH3 not H3 (user had to catch it) - verify each test case actually exercises its target before a paid run; harness runners exceeded 40 turns and polled (7-12 sleep/check calls); main did one-at-a-time look-ups. Good: parallel implementers while harness ran, one build per batch. Next: check prompt -> expected model/path offline before any paid run.
