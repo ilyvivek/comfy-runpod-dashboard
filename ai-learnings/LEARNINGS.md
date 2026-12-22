@@ -147,3 +147,4 @@ helper** — the user never has to switch the main chat's model or thinking leve
 24. Before launching an implementer, count its items x files touched; if it looks like more than ~25 turns, split the brief before launch, never after it bloats (repeat miss 6x: long helper / high context). (Claude Code, 2026-12-22)
 25. - A text helper writing AI rules for a new model runs AFTER (or is given the output of) the code helper, so the rule lists every file/param the code requires. (Claude Code, 2026-12-22) (Claude Code, 2026-12-22)
 26. A code brief that touches video graph builders AND adds a UI setting goes to two helpers (graph / setting+UI) so neither nears ~100k average context. (Claude Code, 2026-12-22)
+27. - After any edit to dist\Reports_to_make.md (by you or a helper), parse it with backend.reports_store and confirm the report count did not drop and no "â€" appears; helpers edit dist text only with UTF-8-safe tools. (Claude Code, 2026-12-22)

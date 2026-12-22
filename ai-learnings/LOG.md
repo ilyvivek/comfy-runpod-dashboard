@@ -278,3 +278,7 @@ Task: Long-form 11 character consistency (cast sheet, gap-fill, video face swap 
 ## 2026-12-22 — Claude Code — Long-form 11 rule promotion
 
 Task: Long-form 11 character consistency (cast sheet, gap-fill, video face swap option). Main 13 steps avg 64k; text helper 5 steps; code helper 25 steps avg 95k (near cap); investigator 4 steps. No builds/tests (user decision). Plan gated, one question round. Miss: code helper near 100k avg context with 4 items across 7 files - could have split UI/setting from graph swap. Strategy: split code briefs touching graph builders + UI into two helpers.
+
+## 2026-12-22 — Claude Code — Long-form 12
+
+Long-form 12 (timeline, film record, transitions, film-wide grade). Main 29 steps / 88k avg; investigator 9; frontend implementer 19 / 78k; backend implementer 30 / 113k (over 100k cap). Misses: backend brief bundled film store + queue hooks + drafts + report edits -> bloated helper; only 16% batched steps. Incident: dist\Reports_to_make.md had been re-saved with wrong encoding (mojibake "â€”") so the app parsed only 2 reports; repaired by line-wise cp1252->utf8 round-trip, 108 parse. Strategy: split backend briefs by store/queue vs. re-render/drafts; never edit dist text with re-encoding tools; verify report count after edits.
