@@ -136,3 +136,4 @@ helper** — the user never has to switch the main chat's model or thinking leve
 13. Before sending any look-up (read, search, grep, log check), list every other look-up the next decision needs and send them all in the same step; a run of single look-ups is the most repeated miss (7x). (Claude Code, 2026-12-21)
 14. The main model never starts or re-runs a build; every build (including a fix-up rebuild) goes to the implementer helper, once per fix batch after the last edit (repeated miss 4x). (Claude Code, 2026-12-21)
 15. Split an implementer brief that mixes many AI-instruction edits with new app code into two parallel helpers (text / code+build) so neither passes ~40 steps or ~100k average context. (Claude Code, 2026-12-21)
+16. - Split a code brief with 3 or more unrelated items (e.g. backend pods + frontend UI) into separate parallel implementer helpers so none passes ~40 steps. (Claude Code, 2026-12-21) (Claude Code, 2026-12-21)

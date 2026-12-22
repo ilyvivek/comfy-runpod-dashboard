@@ -207,3 +207,10 @@ Next time: split large instruction-plus-code briefs into two parallel helpers (t
 
 Task: long-form stage 1 test review + hand-off. Test video failed (pod disk sized only for first job's models; model check counted a partial file); image AI asked a question instead of planning; amber/blue palette attractor seen. Diagnosis by investigator (12 steps), main model reviewed only. Test-prompt rules added to CLAUDE.md on user request. Hand-off to new chat for fixes + open long-form reports + no-auto-terminate change.
 Miss: chat passed ~30 main steps across two tasks; handed off at the right time.
+
+## 2026-12-21 — Claude Code — Park pods, disk sizing, edit-card redesign
+
+Task: park-instead-of-terminate, disk sizing for whole plan, short-disk/missing-model stop, edit-card redesign, AI plan-now/fresh-palette/model-reason rules.
+Numbers: main 16 steps 72k avg; code implementer 57 steps 136k avg (over cap); others small.
+Misses: the code brief mixed three unrelated items (pods, disk, edit-card UI) in one helper -> bloated past 40 steps.
+Strategy: split code work by area into parallel helpers when a brief has 3+ unrelated items.
