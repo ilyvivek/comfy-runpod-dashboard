@@ -91,7 +91,7 @@ helper** — the user never has to switch the main chat's model or thinking leve
 5. **App AI during a harness run (user mandates 2026-12-20):** chat cases use the cheapest config
    of the OTHER subscription than the coder (Claude Code → "Gemini 4 Hydrogen"; Antigravity →
    "Claude Haiku"); the coder's own cheapest only if that one hit its limit. A refusal over sexual
-   content → retry the same config in a NEW session; 5 refusals in a row → next higher model
+   content → retry the same config in a NEW session; 3 refusals in a row (first try + 2 retries, user decision 2026-12-22) → next higher model
    (other subscription first, then the coder's: Hydrogen → Carbon → Haiku → Sonnet), same rule;
    OpenRouter only after all refuse. Test prompts are ALWAYS explicit. Teardown restores the config.
    **Exception (user decision 2026-12-22):** Hydrogen refuses every explicit prompt, so explicit

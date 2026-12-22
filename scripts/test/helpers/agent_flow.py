@@ -708,7 +708,7 @@ async def wait_output_count(harness: dict, min_count: int, label: str, timeout_s
 
 # ---------------------------------------------------------------------------------------------------------------
 # REFUSAL LADDER (user decision 2026-12-20): the test prompts are always explicit. When the app's AI refuses for
-# sexual content, send the SAME prompt again with the SAME configuration in a NEW chat session; after 5 refusals in
+# sexual content, send the SAME prompt again with the SAME configuration in a NEW chat session; after 3 refusals (first try + 2 retries) in
 # a row go to the next configuration. OpenRouter ("everyday") only after every Gemini/Claude configuration refused 5x.
 # A usage-limit error skips to the next configuration at once.
 # user decision 2026-12-22: Hydrogen refuses every explicit prompt, so explicit cases start at Claude Haiku (missing configs are skipped)
@@ -759,6 +759,10 @@ async def _ladder_activate(harness: dict, label: str, cfg: str) -> None:
     if d.get("active") != cfg:
         await asyncio.to_thread(_cfg_http, "POST", f"/api/ai/configs/{cfg}/activate")
     print(f"[harness {label}] AI configuration now '{cfg}'.", flush=True)
+
+
+# user decision 2026-12-22: first try + 2 retries per configuration, then the next one
+REFUSALS_PER_CONFIG = 3
 
 
 async def send_with_refusal_ladder(harness: dict, label: str, prompt: str, tag: str, ready, new_session: bool, wait_s: float = 150.0) -> None:
@@ -851,13 +855,13 @@ async def send_with_refusal_ladder(harness: dict, label: str, prompt: str, tag: 
             continue
         st["consec"] += 1
         st["tally"].append(f"{cfg}: refusal {st['consec']}")
-        _attn(f"[{label}] refusal {st['consec']}/5 on '{cfg}'")
-        print(f"[harness {label}] REFUSAL {st['consec']}/5 on '{cfg}' ({time.strftime('%H:%M:%S')}): {text[:140]!r} - sending the same prompt again{' in a new session' if new_session else ''}.", flush=True)
-        if st["consec"] >= 5:
+        _attn(f"[{label}] refusal {st['consec']}/{REFUSALS_PER_CONFIG} on '{cfg}'")
+        print(f"[harness {label}] REFUSAL {st['consec']}/{REFUSALS_PER_CONFIG} on '{cfg}' ({time.strftime('%H:%M:%S')}): {text[:140]!r} - sending the same prompt again{' in a new session' if new_session else ''}.", flush=True)
+        if st["consec"] >= REFUSALS_PER_CONFIG:
             st["idx"] += 1
             st["consec"] = 0
-            print(f"[harness {label}] '{cfg}' refused 5 times in a row - moving to the next configuration.", flush=True)
-            _attn(f"[{label}] '{cfg}' refused 5 times in a row - moving to the next configuration")
+            print(f"[harness {label}] '{cfg}' refused {REFUSALS_PER_CONFIG} times in a row - moving to the next configuration.", flush=True)
+            _attn(f"[{label}] '{cfg}' refused {REFUSALS_PER_CONFIG} times in a row - moving to the next configuration")
 
 
 # live timing: wrap every public helper action (scripts/test/live.py)
