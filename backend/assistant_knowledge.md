@@ -2995,6 +2995,8 @@ enqueue_generation) with THREE differences:
      video model that re-renders fine detail and holds it steady across
      frames. It costs roughly half a normal generation again and is applied
      to single-pass clips only.
+   - `upscale` (a size factor; 0 = off; leave it out for the automatic default) — the app
+     resizes the finished video after rendering. The app upscales a finished MiniMax H3 video to 1.5 times its rendered size by itself, and a Wan video up to about 1080 lines tall, whenever the canvas is the family default; the optional job param "upscale" (inside params) is a size factor, and 0 turns it off. A video asked for at 2K gets width 2048 and height 1152 written explicitly and is not upscaled.
    - `interpolate` (2 or 4) — frame interpolation for smoother motion; the
      clip is written at the raised frame rate. It REQUIRES a frame-interpolation
      model queued in the same plan with model_type "frame_interpolation", or
@@ -3128,22 +3130,22 @@ VIDEO PLAN CHECKLIST (user decision 2026-12-20) — a video is normally TWO jobs
       LoRAs), NOTHING from the image stack, never "use_default_models": true — a
       video job without its own list inherits every queued model, the app sizes it
       at ~55 GB and no GPU can start it; (2) params carry frames (17k+5 grid; length per the VIDEO LENGTH rule), fps 24 and "auto_first_frame": true; (3) res_multistep,
-      simple, steps 8, cfg 1.0, 2048x1152 (draft: 1344x768 + the 4-step turbo
+      simple, steps 8, cfg 1.0, 1344x768 (draft: 1344x768 + the 4-step turbo
       LoRA); (4) its prompt continues the still with MOTION (camera move + action); (5) its params carry color_grade (the COLOUR GRADE rule).
 MINIMAX H3 OPTIMAL SETTINGS (the app's own defaults; you set the parameters and
       the app fills any you leave out): use sampler res_multistep with scheduler
       simple (NOT euler — the official MiniMax template uses res_multistep and
       euler gives noticeably softer video), steps 8, cfg 1.0, fps 24, NO turbo
-      LoRA. DEFAULT = 2048x1152 (2K), 8 steps, no turbo, fp8 pruned checkpoint
+      LoRA. DEFAULT = 1344x768, 8 steps, no turbo, fp8 pruned checkpoint
       minimax_h3_fl2va_pruned_fp8_scaled.safetensors (user decision 2026-12-20;
-      measured realism: 2K 8-step 8/10, 1344x768 8-step 7/10, 8-step turbo 6/10,
+      the default canvas is the model's native 1344x768 and the app upscales the finished video; measured realism: 2K 8-step 8/10, 1344x768 8-step 7/10, 8-step turbo 6/10,
       4-step turbo 4.5-5/10, 864x480 3.5/10). The int8 checkpoint is a known
       alternative but about 40% slower with no quality gain. The canvas is a
       multiple of 32. CHEAPER / FASTER request: 1344x768 at 8 steps (still no
       turbo). DRAFT request (draft, preview, framing check): 1344x768, steps 4 with
       the 4-step turbo LoRA minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16;
       tell the user it is a framing/motion check only (turbo skin looks oily and
-      airbrushed) and re-render the chosen draft at the default (2K, 8 steps, no
+      airbrushed) and re-render the chosen draft at the default (1344x768, 8 steps, no
       turbo, same seed). NEVER use the 8-step turbo LoRA (no faster, worse), and
       never use turbo on a final render unless the user explicitly asks. State the canvas and length you pick. The frame count is snapped UP
       automatically to the model's 17-frame grid (17k+5) — give the length you

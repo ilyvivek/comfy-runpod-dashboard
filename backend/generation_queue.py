@@ -1094,8 +1094,8 @@ class GenerationQueue:
                 if _res_m:
                     _w_raw = _w_raw or int(_res_m.group(1))
                     _h_raw = _h_raw or int(_res_m.group(2))
-            _w_n = int(_w_raw or 2048)
-            _h_n = int(_h_raw or 1152)
+            _w_n = int(_w_raw or (1344 if _frames_n > 0 else 2048))
+            _h_n = int(_h_raw or (768 if _frames_n > 0 else 1152))
             record_generation_timing(
                 runpod_manager.state.gpu_id,
                 runpod_manager.state.cloud_type,

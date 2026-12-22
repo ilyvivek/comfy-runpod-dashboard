@@ -1502,18 +1502,47 @@ _VIDEO_FAMILY_DEFAULTS: dict[str, dict[str, Any]] = {
     # res_multistep sampler with the simple scheduler (the template's own
     # KSamplerSelect + BasicScheduler defaults — euler gives noticeably softer
     # video), and a 17-frame temporal block (lengths snap to 17k+5, min 5).
-    # Default canvas is 2048x1152 (2K), 8 steps, no turbo LoRA (user decision
-    # 2026-12-20, after the harness realism comparison: 2K/8-step 8/10,
-    # 1344x768/8-step 7/10, 8-step turbo 6/10, 4-step turbo 4.5-5/10, 864x480
-    # 3.5/10). 1344x768 is the cheaper/faster option; 1344x768 + 4-step turbo
-    # LoRA is DRAFT mode only (AI instruction text, not enforced here).
+    # Default canvas is 1344x768 (the model's native local target), 8 steps, no
+    # turbo LoRA, and the finished video is upscaled by the app (user decision
+    # 2026-12-22, replacing the 2K default of 2026-12-20: harness realism
+    # comparison then was 2K/8-step 8/10, 1344x768/8-step 7/10, 8-step turbo
+    # 6/10, 4-step turbo 4.5-5/10, 864x480 3.5/10). 2K stays available when the
+    # job names width 2048 and height 1152; 1344x768 + 4-step turbo LoRA is
+    # DRAFT mode only (AI instruction text, not enforced here).
     "minimax": {
-        "width": 2048, "height": 1152, "fps": 24, "step": 32, "clip_type": "minimax",
+        "width": 1344, "height": 768, "fps": 24, "step": 32, "clip_type": "minimax",
         "sampler": "res_multistep", "scheduler": "simple",
         "frame_block": 17, "frame_offset": 5, "frame_min": 5,
     },
     "ltx": {"width": 768, "height": 512, "fps": 24, "step": 32, "clip_type": "ltxv"},
 }
+
+
+def _video_upscale_size(family: str, width: int, height: int, upscale: float, canvas_defaulted: bool) -> tuple[int, int]:
+    """(width, height) to upscale the finished video to, or (0, 0) for no upscale.
+
+    User decision 2026-12-22 (reports Long-form 7): video renders at the family's own default canvas and the
+    app upscales the finished frames. `upscale` is a size factor: 0 = off, a number above 1 = that factor,
+    negative/unset = automatic. Automatic applies ONLY when the canvas was the family default (an explicit
+    canvas, such as a requested 2K, is never upscaled): MiniMax H3 x1.5, Wan families up to 1080 lines tall.
+    Method: ComfyUI's built-in ImageScale (lanczos) - a plain resize; no AI upscaler node pack could be
+    verified (FlashVSR has several unofficial packs and no canonical one), so none is installed."""
+    try:
+        factor = float(upscale)
+    except (TypeError, ValueError):
+        factor = -1.0
+    if factor == 0:
+        return 0, 0
+    if factor < 0:
+        if not canvas_defaulted or not family or width <= 0 or height <= 0:
+            return 0, 0
+        factor = 1.5 if family == "minimax" else (1080.0 / float(height))
+    if factor <= 1.0 or width <= 0 or height <= 0:
+        return 0, 0
+    up_w = int(round(width * factor / 2.0)) * 2
+    up_h = int(round(height * factor / 2.0)) * 2
+    logger.info("[RecipeLib] Video upscale on: %dx%d -> %dx%d (x%.2f, lanczos resize on the pod after render).", width, height, up_w, up_h, factor)
+    return up_w, up_h
 
 
 def build_workflow_from_models(
@@ -1543,6 +1572,7 @@ def build_workflow_from_models(
     refine: float = 0.0,
     interpolate: int = 0,
     interpolate_model: str = "",
+    upscale: float = -1.0,
 ) -> dict[str, Any]:
     """Build a FRESH text2img (or text2video when frames>0) API-format graph
     from the EXACT queued model files.
@@ -1652,6 +1682,7 @@ def build_workflow_from_models(
     # dimensions are stepped UP to the family grid with a loud warning when
     # off-grid, otherwise the family's native canvas is used.
     _base_model = (diffusion or checkpoints or [{}])[0]
+    _canvas_defaulted = False
     if _video_family:
         _vd = _VIDEO_FAMILY_DEFAULTS.get(_video_family, {})
         _vstep = int(_vd.get("step") or 16)
@@ -1667,6 +1698,7 @@ def build_workflow_from_models(
         else:
             width = int(_vd.get("width") or 832)
             height = int(_vd.get("height") or 480)
+            _canvas_defaulted = True
         logger.info(
             "[RecipeLib] Video %s generation canvas: %dx%d at %.1f fps (family default fps; override via the fps param).",
             _video_family, width, height, float(_vd.get("fps") or 16),
@@ -2169,10 +2201,22 @@ def build_workflow_from_models(
                     # The app downloads each finished segment and joins them into
                     # ONE file ON THE USER'S OWN COMPUTER, so a crash can only
                     # ever cost the segment that was rendering.
+                    _seg_img = [_n_dec, 0]
+                    _up_w, _up_h = _video_upscale_size(_video_family, width, height, upscale, _canvas_defaulted)
+                    if _up_w:
+                        # Upscale only what is WRITTEN; the chain to the next piece (_n_last)
+                        # still reads the original decode, so pieces stay at render size.
+                        _n_up = str(_b + 7)
+                        graph[_n_up] = {
+                            "class_type": "ImageScale",
+                            "inputs": {"image": _seg_img, "upscale_method": "lanczos",
+                                       "width": _up_w, "height": _up_h, "crop": "disabled"},
+                        }
+                        _seg_img = [_n_up, 0]
                     graph[str(900 + _i)] = {
                         "class_type": "VHS_VideoCombine",
                         "inputs": {
-                            "images": [_n_dec, 0],
+                            "images": _seg_img,
                             "frame_rate": _fps,
                             "loop_count": 0,
                             "filename_prefix": f"ComfyRunPod_seg{_i + 1:02d}",
@@ -2374,6 +2418,14 @@ def build_workflow_from_models(
                 "[RecipeLib] Frame interpolation on (x%d) - the clip is written at %.0f fps.",
                 int(interpolate), _out_fps,
             )
+        _up_w, _up_h = _video_upscale_size(_video_family, width, height, upscale, _canvas_defaulted)
+        if _up_w:
+            graph["47"] = {
+                "class_type": "ImageScale",
+                "inputs": {"image": _frames_out, "upscale_method": "lanczos",
+                           "width": _up_w, "height": _up_h, "crop": "disabled"},
+            }
+            _frames_out = ["47", 0]
         graph["9"] = {
             "class_type": "VHS_VideoCombine",
             "inputs": {

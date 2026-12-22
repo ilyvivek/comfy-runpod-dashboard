@@ -1247,7 +1247,7 @@ async def start_pod_early(video: bool | None = None, draft: bool = False) -> str
             return f"REFUSED: the model library has no download link for {', '.join(_h3_missing)}. No pod was started."
         from backend.recipe_library import _VIDEO_FAMILY_DEFAULTS
         _vd = _VIDEO_FAMILY_DEFAULTS.get("minimax", {})
-        _w, _h = (1344, 768) if draft else (int(_vd.get("width") or 2048), int(_vd.get("height") or 1152))
+        _w, _h = (1344, 768) if draft else (int(_vd.get("width") or 1344), int(_vd.get("height") or 768))
         from backend.runpod_manager import _vram_floor_for_set, _merge_model_sets
         _floor = _vram_floor_for_set([dict(m) for m in _h3], (_w, _h), _EARLY_VIDEO_FRAMES, _legacy_sum=True)[0]
         per_job = {"sets": [[dict(m) for m in models], [dict(m) for m in _h3]],
@@ -2362,7 +2362,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         _moved_fields: list[str] = []
         for _k in ("prompt", "negative_prompt", "auto_first_frame", "frames", "fps",
                    "width", "height", "scene_group", "scene_index",
-                   "hold_identity", "refine", "interpolate", "color_grade"):
+                   "hold_identity", "refine", "interpolate", "upscale", "color_grade"):
             if params.get(_k) in (None, "") and action.get(_k) not in (None, ""):
                 params[_k] = action.get(_k)
                 _moved_fields.append(_k)
