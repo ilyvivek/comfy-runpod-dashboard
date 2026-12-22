@@ -2647,6 +2647,7 @@
                     ((isRunning || isLoading) ? `<div class="ah-bar live"><i style="width:${live.pct}%"></i></div><span class="ah-out-detail-txt">${esc(live.text)}</span><span class="ah-out-rate">${esc(live.rate)}</span>` : "") +
                     pipsHtml +
                     piecesHtml(j, isRunning || isLoading) +
+                    (window.AHTimeline ? window.AHTimeline.cardHtml(j, firstOut) : "") +
                     `<div class="ah-out-actions">${actHtml}</div>` +
                     `</div></div>` +
                     detailsHtml +
@@ -5870,6 +5871,8 @@
         });
         // The same live events app.js receives (status, progress, downloads, queue) feed the pod card directly.
         window.addEventListener("ah-progress-event", (e) => onProgressEvent(e.detail));
+        // Long-form 12: a film's shot progress changed -> redraw the Outputs cards (they show "Shot N of M rendering").
+        window.addEventListener("ah-films-changed", () => scheduleLiveRender());
         window.addEventListener("ah-chat-turn", () => setTimeout(() => saveSessionNow("a reply finished"), 900));
         window.addEventListener("pagehide", saveOnUnload);
         window.addEventListener("beforeunload", saveOnUnload);

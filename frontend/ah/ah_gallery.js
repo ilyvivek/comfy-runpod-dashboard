@@ -393,7 +393,11 @@
                 ]);
 
                 if (outputs.status === "fulfilled" && Array.isArray(outputs.value)) {
-                    state.items = collapseSegmentPieces(outputs.value);
+                    // Long-form 12: shot clips and stills live under films/ and never show in the gallery; only the final film does.
+                    const noFilmParts = outputs.value.filter((it) => !(it && (/(^|\/)films\//i.test(String(it.url || "")) || /^films(\/|$)/i.test(String(it.date || "")))));
+                    if (noFilmParts.length !== outputs.value.length) glog(`[Timeline] ${outputs.value.length - noFilmParts.length} shot clip/still file(s) hidden from the gallery.`);
+                    state.items = collapseSegmentPieces(noFilmParts);
+                    try { if (window.AHTimeline) window.AHTimeline.refresh(); } catch (e) { /* ignore */ }
                     const counts = new Map();
                     for (const it of state.items) counts.set(it.name, (counts.get(it.name) || 0) + 1);
                     state.nameCounts = counts;
@@ -1716,6 +1720,10 @@
             `<button type="button" class="ah-pop-row-btn" data-m="rate" role="menuitem"><span class="ah-pop-check">${SVG.star}</span><span class="ah-pop-lbl">Rate…</span></button>` +
             `<button type="button" class="ah-pop-row-btn" data-m="animate" role="menuitem"><span class="ah-pop-check">${SVG.video}</span><span class="ah-pop-lbl">Animate into a video</span></button>` +
             `<button type="button" class="ah-pop-row-btn" data-m="copy" role="menuitem"><span class="ah-pop-check">${SVG.copy}</span><span class="ah-pop-lbl">Copy prompt</span></button>` +
+            (window.AHTimeline && window.AHTimeline.isFilm(it)
+                ? `<button type="button" class="ah-pop-row-btn" data-m="timeline" role="menuitem"><span class="ah-pop-check">${SVG.layers}</span><span class="ah-pop-lbl">Open timeline</span></button>` +
+                  `<button type="button" class="ah-pop-row-btn" data-m="shotclips" role="menuitem"><span class="ah-pop-check">${SVG.video}</span><span class="ah-pop-lbl">Shot clips</span></button>`
+                : "") +
             `<button type="button" class="ah-pop-row-btn" data-m="save" role="menuitem"><span class="ah-pop-check">${SVG.download}</span><span class="ah-pop-lbl">Save a copy…</span></button>` +
             `<button type="button" class="ah-pop-row-btn" data-m="folder" role="menuitem"><span class="ah-pop-check">${SVG.folder}</span><span class="ah-pop-lbl">Show in folder</span></button>` +
             `<button type="button" class="ah-pop-row-btn danger" data-m="delete" role="menuitem"><span class="ah-pop-check">${SVG.trash}</span><span class="ah-pop-lbl">Delete</span></button>`,
@@ -1731,6 +1739,11 @@
             try {
                 if (m === "fav") await toggleFavorite(it.name);
                 else if (m === "select") { setSelecting(true); toggleSelectKey(K(it)); state.lastClickedKey = K(it); syncSelectionUi(); }
+                else if (m === "timeline" && window.AHTimeline) await window.AHTimeline.openForItem(it);
+                else if (m === "shotclips" && window.AHTimeline) {
+                    const r = await apiJson(`/api/films/by-file?path=${encodeURIComponent(String(it.url || "").replace(/^\/outputs\//, ""))}`);
+                    if (r && r.group) await window.AHTimeline.showClips(r.group);
+                }
                 else if (m === "animate") await animateItems([it]);
                 else if (m === "copy") await copyPrompts([it]);
                 else if (m === "save") {
@@ -1902,6 +1915,8 @@
         { id: "rotate", icon: "rotate", label: "Rotate 90°", key: "R" },
         { id: "strip", icon: "rows", label: "Show / hide the filmstrip", key: "" },
         { id: "fullscreen", icon: "layers", label: "Full screen window", key: "F11" },
+        { id: "timeline", icon: "layers", label: "Open timeline", key: "", when: (it) => !!(window.AHTimeline && window.AHTimeline.isFilm(it)) },
+        { id: "shot_clips", icon: "video", label: "Shot clips", key: "", when: (it) => !!(window.AHTimeline && window.AHTimeline.isFilm(it)) },
     ];
     const MORE_DEFAULT_ORDER = MORE_ITEMS.map((a) => a.id);
 
@@ -2943,6 +2958,14 @@
             closeAhViewer();
             if (AH() && typeof AH().openExperiment === "function") AH().openExperiment(info && info.group_id, it.name);
             else if (AH() && AH().openPage) AH().openPage("experiments");
+        } else if (id === "timeline" || id === "shot_clips") {
+            if (window.AHTimeline) {
+                if (id === "timeline") await window.AHTimeline.openForItem(it);
+                else {
+                    const tg = (await (async () => { try { const r = await apiJson(`/api/films/by-file?path=${encodeURIComponent(String(it.url || "").replace(/^\/outputs\//, ""))}`); return r && r.group; } catch (e) { return ""; } })());
+                    if (tg) await window.AHTimeline.showClips(tg); else gtoast("This file is not part of a long film.", "error");
+                }
+            }
         } else if (id === "strip") {
             toggleViewerStrip();
         } else if (id === "fullscreen") {
