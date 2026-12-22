@@ -809,8 +809,10 @@ class GenerationQueue:
                     _actual = _plan_for_card(job.models, _job_w, _job_h, _job_frames, card_vram_gb=_card_gb)
                     if _actual:
                         _snap = grid_snap_up(_job_frames)
-                        _n_new = max(1, (_snap + _actual - 1) // _actual)
-                        _n_old = max(1, (_snap + _planned - 1) // _planned) if _planned else _n_new
+                        # Pieces overlap by the carried frames (Long-form 14), so each later piece adds seg - carry new frames.
+                        from backend.recipe_library import _chain_carry, _chain_piece_count
+                        _n_new = _chain_piece_count(_snap, _actual, _chain_carry(_actual))
+                        _n_old = _chain_piece_count(_snap, _planned, _chain_carry(_planned)) if _planned else _n_new
                         if _actual != _planned:
                             job.params["_video_segment_frames"] = int(_actual)
                             logger.info(

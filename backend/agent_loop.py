@@ -2363,7 +2363,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         for _k in ("prompt", "negative_prompt", "auto_first_frame", "frames", "fps",
                    "width", "height", "scene_group", "scene_index",
                    "hold_identity", "refine", "interpolate", "upscale", "upscaler",
-                   "upscaler_preset", "upscaler_model", "color_grade"):
+                   "upscaler_preset", "upscaler_model", "color_grade", "piece_beats"):
             if params.get(_k) in (None, "") and action.get(_k) not in (None, ""):
                 params[_k] = action.get(_k)
                 _moved_fields.append(_k)

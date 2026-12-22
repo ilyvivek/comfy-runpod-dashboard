@@ -1437,7 +1437,30 @@ class ComfyClient:
                 "[ComfyClient] The clip is MISSING segment(s) %s — joining the %d finished segment(s) so the work is not lost.",
                 ", ".join(str(n) for n in missing), len(segments),
             )
-        return await asyncio.to_thread(stitch_segments, [path for _, path in segments])
+        # OVERLAP TO DROP (Long-form 14): each later piece was started from the previous piece's last frame(s), so its
+        # first frame(s) repeat the previous piece's end. The graph tells us how many saved frames to drop per piece
+        # (VHS_VideoCombine _meta.crd_overlap_drop, written by the builder).
+        drops: dict[int, int] = {}
+        carries: dict[int, int] = {}
+        expected_frames: dict[int, int] = {}
+        try:
+            for node in (self._last_workflow or {}).values():
+                if not isinstance(node, dict) or node.get("class_type") != "VHS_VideoCombine":
+                    continue
+                prefix = str((node.get("inputs") or {}).get("filename_prefix") or "")
+                m = re.search(r"_seg(\d+)$", prefix)
+                meta = node.get("_meta") or {}
+                if m and isinstance(meta, dict):
+                    idx = int(m.group(1))
+                    drops[idx] = int(meta.get("crd_overlap_drop") or 0)
+                    carries[idx] = int(meta.get("crd_carry") or 0)
+                    expected_frames[idx] = int(meta.get("crd_piece_frames") or 0)
+        except Exception as exc:
+            logger.warning("[ComfyClient] Could not read the overlap counts from the graph (%s) - the pieces are joined without trimming.", exc)
+            drops, carries, expected_frames = {}, {}, {}
+        trims = [drops.get(index, 0) for index, _ in segments]
+        info = [(carries.get(index, 0), expected_frames.get(index, 0)) for index, _ in segments]
+        return await asyncio.to_thread(stitch_segments, [path for _, path in segments], trims, info)
 
     def _announce_new_pieces(self, prompt_id: str, on_event, events: list) -> None:
         """Tell the screen about each long-video piece that has just been saved on this PC.

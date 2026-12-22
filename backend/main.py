@@ -2693,6 +2693,8 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 upscaler=str(_p.get("upscaler") or ""),
                 upscaler_preset=str(_p.get("upscaler_preset") or ""),
                 upscaler_model=str(_p.get("upscaler_model") or ""),
+                # TIMED BEATS PER PIECE (Long-form 14): optional list of {start_s, text}; validated in the builder.
+                piece_beats=_p.get("piece_beats"),
             )
             logger.info("[Server] Generation from FRESH WORKFLOW built from the %d queued model(s) (no pre-existing workflow selected).", len(queued))
         else:

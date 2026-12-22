@@ -1754,6 +1754,101 @@ def _add_piece_interpolation(
     return [node_id, 0]
 
 
+# LONG-FORM 14 - MOTION CARRIED ACROSS PIECE JOINS. Instead of starting piece N+1 from ONE picture (which restarts the motion:
+# the clip reads as a new shot), the last _CHAIN_CARRY_FRAMES decoded frames of piece N are anchored at frame 0 of piece N+1
+# with MiniMaxH3AddGuide (ComfyUI core, comfy_extras/nodes_minimax_h3.py: a multi-frame image batch is anchored as a clip and
+# cropped to a valid 17k+5 frame count - 5 is the smallest valid count). The model then sees the motion's direction and speed.
+# The first K frames of the new piece overlap the previous piece's last K frames; the app drops that overlap at the join.
+_CHAIN_CARRY_FRAMES = 5
+
+
+def _chain_carry(seg: int) -> int:
+    """How many frames are carried across a join for pieces of `seg` frames. 1 = the old single-picture chain (only used
+    when a piece is too short to hold the carried clip plus new frames)."""
+    return _CHAIN_CARRY_FRAMES if int(seg) >= _CHAIN_CARRY_FRAMES + 17 else 1
+
+
+def _chain_piece_count(frames: int, seg: int, carry: int) -> int:
+    """Pieces needed to deliver `frames` frames: piece 1 gives `seg`, every later piece adds `seg - carry` new frames."""
+    import math as _pm
+    frames, seg, carry = int(frames), int(seg), int(carry)
+    if seg <= 0 or frames <= seg:
+        return 1
+    return 1 + int(_pm.ceil((frames - seg) / float(max(1, seg - carry))))
+
+
+def _chain_overlap_drop(carry: int, interp: int) -> int:
+    """Frames to drop from the START of a later piece AS SAVED so no frame repeats. The carried frames are the new
+    piece's frames 0..carry-1 and its frame carry-1 equals the previous piece's last frame. With interpolation x f the
+    saved piece holds original frame j at index j*f, so indexes 0..(carry-1)*f are duplicates: (carry-1)*f + 1 frames.
+    (carry 1, any f -> 1: the old single-picture chain.)"""
+    return (int(carry) - 1) * max(1, int(interp)) + 1
+
+
+def _chain_carry_frames(graph: dict[str, Any], prev_decode: list, node_id: str, decoded_len: int, carry: int) -> list:
+    """The previous piece's last `carry` decoded frames (ImageFromBatch from batch_index decoded_len-carry)."""
+    graph[node_id] = {
+        "class_type": "ImageFromBatch",
+        "inputs": {"image": prev_decode, "batch_index": max(0, int(decoded_len) - int(carry)), "length": int(carry)},
+    }
+    return [node_id, 0]
+
+
+def _clean_piece_beats(piece_beats: Any) -> list[dict[str, Any]]:
+    """Valid timed beats only, sorted by start. Bad entries are skipped with a log line (never an error)."""
+    out: list[dict[str, Any]] = []
+    if piece_beats in (None, "", [], {}):
+        return out
+    if isinstance(piece_beats, str):
+        try:
+            import json as _pj
+            piece_beats = _pj.loads(piece_beats)
+        except Exception as exc:
+            logger.warning("[Recipe] piece_beats was text that is not valid JSON (%s) - ignored.", exc)
+            return out
+    if not isinstance(piece_beats, (list, tuple)):
+        logger.warning("[Recipe] piece_beats must be a list of {start_s, text}; found %s - ignored.", type(piece_beats).__name__)
+        return out
+    for idx, beat in enumerate(piece_beats):
+        try:
+            start = float(beat.get("start_s"))
+            text = str(beat.get("text") or "").strip()
+        except Exception:
+            logger.warning("[Recipe] piece_beats entry %d is not {start_s: number, text: string} (found %r) - skipped.", idx, beat)
+            continue
+        if start != start or start < 0 or not text:
+            logger.warning("[Recipe] piece_beats entry %d has start_s=%r and %d character(s) of text - skipped.", idx, beat.get("start_s"), len(text))
+            continue
+        out.append({"start_s": start, "text": text})
+    out.sort(key=lambda b: b["start_s"])
+    return out
+
+
+def _piece_prompt(prompt: str, piece_beats: Any, piece_start_s: float, piece_end_s: float, label: str = "") -> str:
+    """The text for ONE piece: the shared whole-video prompt plus the timed beats whose window overlaps the piece.
+
+    A beat runs from its start_s to the next beat's start_s (the last beat runs to the end of the video). Beats are listed
+    in order with times relative to the piece start. No beats (or none overlapping) -> the prompt unchanged.
+    Reusable by every chained video family."""
+    beats = _clean_piece_beats(piece_beats)
+    if not beats:
+        return prompt
+    used: list[str] = []
+    lines: list[str] = []
+    for i, b in enumerate(beats):
+        b_start = b["start_s"]
+        b_end = beats[i + 1]["start_s"] if i + 1 < len(beats) else float("inf")
+        if b_start < piece_end_s and b_end > piece_start_s:
+            rel_a = max(0.0, b_start - piece_start_s)
+            rel_b = min(piece_end_s, b_end) - piece_start_s
+            lines.append("- %.1f s to %.1f s: %s" % (rel_a, rel_b, b["text"]))
+            used.append("%.1f:%s" % (b_start, b["text"][:40]))
+    logger.info("[Recipe] piece %s (%.1f-%.1f s): beats used %s", label or "?", piece_start_s, piece_end_s, used)
+    if not lines:
+        return prompt
+    return str(prompt).rstrip() + "\n\nWhat happens during this piece, in order (times from the start of this piece):\n" + "\n".join(lines)
+
+
 # WanH3 Hybrid settings (Long-form 8). Values follow the pack's own base example workflow
 # (ComfyUI-WanH3 examples/WanH3_Sample_Base.json, read 2026-12-22): the base Wan schedule (31 sigmas, split after
 # the 20th = 20 high + 11 low steps, shift 12, CFG 3.5, euler), the opening end finished, the closing end one low
@@ -1783,6 +1878,7 @@ def _build_wanh3_video_graph(
     seed: int, frames: int, fps: float, segment_frames: int, models: list[dict[str, Any]],
     reference_image: str, last_frame_image: str, refine: float, interpolate: int, interpolate_model: str,
     upscale: float, upscaler: str, upscaler_preset: str, upscaler_model: str, canvas_defaulted: bool,
+    piece_beats: Any = None,
 ) -> dict[str, Any]:
     """The WanH3 Hybrid video graph: Wan 2.2 T2V A14B drafts the shot, MiniMax H3 makes the final video + audio.
 
@@ -1858,8 +1954,13 @@ def _build_wanh3_video_graph(
         except Exception as _plan_exc:
             logger.info("[RecipeLib] Long-video planning skipped (%s) - the clip generates in one shot.", _plan_exc)
     _seg = max(5, _seg + ((5 - _seg) % 17)) if _seg > 0 else 0
-    _n = max(1, int(_m.ceil(_frames / _seg))) if 0 < _seg < _frames else 1
+    _carry = _chain_carry(_seg) if _seg > 0 else 1
+    _n = _chain_piece_count(_frames, _seg, _carry) if 0 < _seg < _frames else 1
     _piece = _seg if _n > 1 else _frames
+    logger.info(
+        "[Recipe] expected %d piece(s) from the plan (%d requested frame(s), %d-frame pieces, %d carried frame(s) per join); timed beats %s.",
+        _n, _frames, _piece, _carry if _n > 1 else 0, "given" if _clean_piece_beats(piece_beats) else "not given",
+    )
     _wan_w = max(16, int(round(width * _WANH3_DRAFT_SCALE / 16.0)) * 16)
     _wan_h = max(16, int(round(height * _WANH3_DRAFT_SCALE / 16.0)) * 16)
     _wan_secs = max(1, min(_WANH3_DRAFT_MAX_SECONDS, int(_m.ceil(_piece / 24.0))))
@@ -1937,7 +2038,8 @@ def _build_wanh3_video_graph(
     graph["w5l"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": wan_lm, "shift": _WANH3_SHIFT}}
     graph["w10"] = {"class_type": "CLIPLoader", "inputs": {"clip_name": wan_enc, "type": "wan"}}
     graph["w11"] = {"class_type": "VAELoader", "inputs": {"vae_name": wan_vae}}
-    graph["w6"] = {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["w10", 0]}}
+    _p1_text = _piece_prompt(prompt, piece_beats, 0.0, _piece / float(_fps), "1") if _fps else prompt
+    graph["w6"] = {"class_type": "CLIPTextEncode", "inputs": {"text": _p1_text, "clip": ["w10", 0]}}
     graph["w7"] = {"class_type": "CLIPTextEncode", "inputs": {"text": _neg_text, "clip": ["w10", 0]}}
     graph["w20"] = {"class_type": "CFGGuider", "inputs": {"model": ["w5h", 0], "positive": ["w6", 0], "negative": ["w7", 0], "cfg": _WANH3_CFG}}
     graph["w21"] = {"class_type": "CFGGuider", "inputs": {"model": ["w5l", 0], "positive": ["w6", 0], "negative": ["w7", 0], "cfg": _WANH3_CFG}}
@@ -1986,7 +2088,7 @@ def _build_wanh3_video_graph(
             graph[_p + "g"] = {
                 "class_type": "YAWH3WanGuidanceV20",
                 "inputs": {
-                    "references": ["w30", 0], "clip": ["h10", 0], "vae": ["h11", 0], "prompt": prompt,
+                    "references": ["w30", 0], "clip": ["h10", 0], "vae": ["h11", 0], "prompt": _p1_text,
                     "width": width, "height": height, "length": _piece, "sigmas": ["h21", 0], "sampler": ["h22", 0],
                     "opening_adherence": "Semantic only", "closing_adherence": "Semantic only",
                     "motion": _motion, "auto_prompt_header": True,
@@ -1994,14 +2096,25 @@ def _build_wanh3_video_graph(
             }
             _positive, _latent, _smp = [_p + "g", 0], [_p + "g", 1], [_p + "g", 2]
         else:
+            _p_start_f = _i * (_piece - _carry)
+            _later_text = _piece_prompt(prompt, piece_beats, _p_start_f / float(_fps), (_p_start_f + _piece) / float(_fps), "%d" % (_i + 1))
             graph[_p + "g"] = {
                 "class_type": "MiniMaxH3ImageToVideo",
                 "inputs": {
-                    "clip": ["h10", 0], "vae": ["h11", 0], "prompt": prompt, "width": width, "height": height,
-                    "length": _piece, "first_frame": _prev_last,
+                    "clip": ["h10", 0], "vae": ["h11", 0], "prompt": _later_text, "width": width, "height": height,
+                    "length": _piece,
                 },
             }
             _positive, _latent, _smp = [_p + "g", 0], [_p + "g", 1], ["h22", 0]
+            if _carry > 1:
+                # Carried clip anchored at frame 0 so the motion continues (MiniMaxH3AddGuide).
+                graph[_p + "k"] = {
+                    "class_type": "MiniMaxH3AddGuide",
+                    "inputs": {"positive": [_p + "g", 0], "vae": ["h11", 0], "latent": [_p + "g", 1], "image": _prev_last, "frame_idx": 0},
+                }
+                _positive = [_p + "k", 0]
+            else:
+                graph[_p + "g"]["inputs"]["first_frame"] = _prev_last
         graph[_p + "b"] = {"class_type": "BasicGuider", "inputs": {"model": h3_model, "conditioning": _positive}}
         graph[_p + "s"] = {
             "class_type": "SamplerCustomAdvanced",
@@ -2026,10 +2139,15 @@ def _build_wanh3_video_graph(
                 "filename_prefix": "ComfyRunPod" if _n == 1 else f"ComfyRunPod_seg{_i + 1:02d}",
                 "format": "video/h264-mp4", "pingpong": False, "save_output": True, "audio": [_p + "a", 0],
             },
+            "_meta": {
+                "title": "ComfyRunPod piece %d" % (_i + 1),
+                "crd_overlap_drop": _chain_overlap_drop(_carry, int(interpolate) if int(interpolate) > 1 else 1) if _i > 0 else 0,
+                "crd_carry": _carry if _i > 0 else 0,
+                "crd_piece_frames": int(_out_frames),
+            },
         }
         if _i < _n - 1:
-            graph[_p + "l"] = {"class_type": "ImageFromBatch", "inputs": {"image": [_p + "d", 0], "batch_index": -1, "length": 1}}
-            _prev_last = [_p + "l", 0]
+            _prev_last = _chain_carry_frames(graph, [_p + "d", 0], _p + "l", _piece, _carry)
     if refine and float(refine) > 0:
         logger.warning("[RecipeLib] WanH3 Hybrid: the detail pass is not applied to hybrid clips (generated without it).")
     logger.info(
@@ -2071,6 +2189,7 @@ def build_workflow_from_models(
     upscaler: str = "",
     upscaler_preset: str = "",
     upscaler_model: str = "",
+    piece_beats: Any = None,
 ) -> dict[str, Any]:
     """Build a FRESH text2img (or text2video when frames>0) API-format graph
     from the EXACT queued model files.
@@ -2225,6 +2344,7 @@ def build_workflow_from_models(
             last_frame_image=last_frame_image, refine=refine, interpolate=interpolate,
             interpolate_model=interpolate_model, upscale=upscale, upscaler=upscaler,
             upscaler_preset=upscaler_preset, upscaler_model=upscaler_model, canvas_defaulted=_canvas_defaulted,
+            piece_beats=piece_beats,
         )
 
     model_ref: list[Any] | None = None
@@ -2654,15 +2774,29 @@ def build_workflow_from_models(
                     logger.info("[RecipeLib] Long-video planning skipped (%s) — the clip generates in one shot.", _plan_exc)
             if 0 < _seg < _frames:
                 import math as _seg_math
-                _n = max(1, int(_seg_math.ceil(_frames / _seg)))
-                _total = _n * _seg
+                _carry = _chain_carry(_seg)
+                _n = _chain_piece_count(_frames, _seg, _carry)
+                _total = _seg + (_n - 1) * (_seg - _carry)
                 _prev_img_ref = ["20", 0] if reference_image else None
+                _beats_total_s = (_total / float(_fps)) if _fps else 0.0
+                logger.info(
+                    "[Recipe] expected %d piece(s) from the plan (%d requested frame(s), %d-frame pieces, %d carried frame(s) per join, "
+                    "%d delivered); timed beats %s.",
+                    _n, _frames, _seg, _carry, _total,
+                    ("cover %.1f s of a %.1f s video" % (max([b["start_s"] for b in _clean_piece_beats(piece_beats)] or [0.0]), _beats_total_s))
+                    if _clean_piece_beats(piece_beats) else "not given",
+                )
                 for _i in range(_n):
                     _b = 200 + _i * 10
                     _n_src, _n_guide, _n_zero, _n_smp, _n_dec, _n_aud, _n_last = (
                         str(_b), str(_b + 1), str(_b + 2), str(_b + 3), str(_b + 4),
                         str(_b + 5), str(_b + 6),
                     )
+                    _p_start_f = _i * (_seg - _carry)
+                    _piece_text = _piece_prompt(
+                        prompt, piece_beats, _p_start_f / float(_fps), (_p_start_f + _seg) / float(_fps), "%d" % (_i + 1),
+                    )
+                    _carry_multi = _i > 0 and _carry > 1
                     if _mm_i2v:
                         # Each segment keeps the identity reference (<Picture 1>)
                         # AND is anchored on the previous segment's last frame, so
@@ -2670,7 +2804,7 @@ def build_workflow_from_models(
                         graph[_n_src] = {
                             "class_type": "MiniMaxH3ReferenceToVideo",
                             "inputs": {
-                                "clip": clip_ref, "vae": vae_ref, "prompt": prompt,
+                                "clip": clip_ref, "vae": vae_ref, "prompt": _piece_text,
                                 "width": width, "height": height, "length": _seg,
                                 "ref_image_size": "match", "ref_images": {"ref_image_1": ["20", 0]},
                             },
@@ -2687,13 +2821,23 @@ def build_workflow_from_models(
                         graph[_n_src] = {
                             "class_type": "MiniMaxH3ImageToVideo",
                             "inputs": {
-                                "clip": clip_ref, "vae": vae_ref, "prompt": prompt,
+                                "clip": clip_ref, "vae": vae_ref, "prompt": _piece_text,
                                 "width": width, "height": height, "length": _seg,
                             },
                         }
-                        if _prev_img_ref is not None:
-                            graph[_n_src]["inputs"]["first_frame"] = _prev_img_ref
                         _seg_pos, _seg_latent = [_n_src, 0], [_n_src, 1]
+                        if _carry_multi:
+                            # Carried clip anchored at frame 0 (MiniMaxH3AddGuide: positive, vae, latent, image, frame_idx).
+                            graph[_n_guide] = {
+                                "class_type": "MiniMaxH3AddGuide",
+                                "inputs": {
+                                    "positive": [_n_src, 0], "vae": vae_ref, "latent": [_n_src, 1],
+                                    "image": _prev_img_ref, "frame_idx": 0,
+                                },
+                            }
+                            _seg_pos = [_n_guide, 0]
+                        elif _prev_img_ref is not None:
+                            graph[_n_src]["inputs"]["first_frame"] = _prev_img_ref
                     graph[_n_zero] = {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": _seg_pos}}
                     graph[_n_smp] = {
                         "class_type": "KSampler",
@@ -2746,16 +2890,20 @@ def build_workflow_from_models(
                             "save_output": True,
                             "audio": [_n_aud, 0],
                         },
+                        # Read by the app's joiner (ComfyUI ignores _meta): how many saved frames at the START of this
+                        # piece repeat the previous piece's end and must be dropped when the pieces are joined.
+                        "_meta": {
+                            "title": f"ComfyRunPod piece {_i + 1}",
+                            "crd_overlap_drop": _chain_overlap_drop(_carry, int(interpolate) if int(interpolate) > 1 else 1) if _i > 0 else 0,
+                            "crd_carry": _carry if _i > 0 else 0,
+                            "crd_piece_frames": int(_piece_frames),
+                        },
                     }
                     if _i < _n - 1:
-                        graph[_n_last] = {
-                            "class_type": "ImageFromBatch",
-                            "inputs": {"image": [_n_dec, 0], "batch_index": -1, "length": 1},
-                        }
-                        _prev_img_ref = [_n_last, 0]
+                        _prev_img_ref = _chain_carry_frames(graph, [_n_dec, 0], _n_last, _seg, _carry)
                 logger.info(
                     "[RecipeLib] Built a LONG-VIDEO workflow: %d H3 segment(s) of %d frame(s) "
-                    "(requested %d, delivered %d) chained last-frame->first-frame; EACH segment is "
+                    "(requested %d, delivered %d) chained by carrying the last frame(s) of each piece into the next; EACH segment is "
                     "written as its own mp4 on the pod and the app joins them into ONE file on this "
                     "computer, so a crash can only cost the segment that was rendering.",
                     _n, _seg, _frames, _total,

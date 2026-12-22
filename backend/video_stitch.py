@@ -151,8 +151,53 @@ def _build_faded_audio(exe: str, segments: list[Path], out_path: Path) -> tuple[
     ])
 
 
-def stitch_segments(paths: list[Path]) -> Path | None:
+def _probe_video(exe: str, path: Path) -> tuple[float, int, bool]:
+    """(frames per second, number of picture frames, has_audio) of a video, from ffmpeg itself (no ffprobe needed).
+    fps / frames are 0 when they cannot be read."""
+    fps, frames, has_audio = 0.0, 0, False
+    try:
+        info = subprocess.run([exe, "-hide_banner", "-i", str(path)], capture_output=True, timeout=90, creationflags=_NO_WINDOW)
+        text = (info.stderr or b"").decode("utf-8", "replace")
+        m = re.search(r"Video:.*?,\s*(\d+(?:\.\d+)?)\s*fps", text)
+        if m:
+            fps = float(m.group(1))
+        has_audio = "Audio:" in text
+        cnt = subprocess.run(
+            [exe, "-hide_banner", "-i", str(path), "-map", "0:v:0", "-c", "copy", "-f", "null", "-"],
+            capture_output=True, timeout=300, creationflags=_NO_WINDOW,
+        )
+        counts = re.findall(r"frame=\s*(\d+)", (cnt.stderr or b"").decode("utf-8", "replace"))
+        if counts:
+            frames = int(counts[-1])
+    except Exception:
+        pass
+    return fps, frames, has_audio
+
+
+def _trim_leading_frames(exe: str, src: Path, dest: Path, drop: int) -> tuple[bool, str, int, int]:
+    """Re-encode `src` into `dest` without its first `drop` picture frames and the matching sound.
+    Returns (ok, detail, frames_before, frames_after)."""
+    fps, frames, has_audio = _probe_video(exe, src)
+    if fps <= 0 or frames <= drop:
+        return False, f"cannot trim {drop} frame(s) (fps {fps}, {frames} frame(s) found)", frames, frames
+    args = [exe, "-y", "-hide_banner", "-loglevel", "error", "-i", str(src),
+            "-vf", f"trim=start_frame={drop},setpts=PTS-STARTPTS"]
+    if has_audio:
+        args += ["-af", f"atrim=start={drop / fps:.6f},asetpts=PTS-STARTPTS", "-c:a", "aac", "-b:a", "192k"]
+    else:
+        args += ["-an"]
+    args += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", "-r", f"{fps:g}",
+             "-movflags", "+faststart", str(dest)]
+    ok, detail = _run_ffmpeg(args)
+    return ok, detail, frames, max(0, frames - drop)
+
+
+def stitch_segments(paths: list[Path], trim_frames: list[int] | None = None, piece_info: list[tuple[int, int]] | None = None) -> Path | None:
     """Join consecutive segment videos into ONE mp4 beside them.
+
+    `trim_frames` (Long-form 14): per piece, how many frames at its START repeat the previous piece's end and are
+    dropped first (that piece is re-encoded; the others are untouched). `piece_info` (optional): per piece
+    (carried frames, frames the graph said it saves) - used only for the log line.
 
     The picture is stream-copied (never re-encoded). A rebuilt audio track with a
     short fade at every join is then muxed underneath it; if any audio step
@@ -192,6 +237,30 @@ def stitch_segments(paths: list[Path]) -> Path | None:
     # its time stamp (000103) sorted as that day's oldest item and the user never saw it (seen 2026-12-22).
     day_dir = segments[-1].parent
     stamp = datetime.now().strftime("%H%M%S")
+    trims = [max(0, int(t or 0)) for t in (trim_frames or [])]
+    trims += [0] * (len(segments) - len(trims))
+    infos = list(piece_info or []) + [(0, 0)] * (len(segments) - len(piece_info or []))
+    originals = list(segments)
+    trimmed_temps: list[Path] = []
+    if any(trims):
+        for k, (path, drop) in enumerate(zip(originals, trims)):
+            if drop <= 0 or k == 0:
+                continue
+            tmp = day_dir / f"_stitch_{stamp}_trim{k}.mp4"
+            ok_t, det_t, before, after = _trim_leading_frames(exe, path, tmp, drop)
+            carried, expected = infos[k]
+            if ok_t:
+                segments[k] = tmp
+                trimmed_temps.append(tmp)
+                logger.info(
+                    "[VideoStitch] join %d: carried %d frame(s), dropped %d overlap frame(s), expected %s frame(s) in the piece, found %d (%d left after the drop).",
+                    k, carried, drop, expected if expected else "?", before, after,
+                )
+            else:
+                logger.warning(
+                    "[VideoStitch] join %d: could not drop the %d overlap frame(s) (%s) - this piece is joined untrimmed, so one moment may repeat.",
+                    k, drop, det_t,
+                )
     dest = _unique_output(day_dir, stamp)
     plain_join = day_dir / f"_stitch_{stamp}_plain.mp4"
     audio_path = day_dir / f"_stitch_{stamp}_audio.m4a"
@@ -230,7 +299,7 @@ def stitch_segments(paths: list[Path]) -> Path | None:
             "[VideoStitch] Joining FAILED (%s) — the %d finished segment file(s) are kept in %s.",
             detail, len(segments), day_dir,
         )
-        for temp in (list_file, plain_join, audio_path):
+        for temp in (list_file, plain_join, audio_path, *trimmed_temps):
             try:
                 temp.unlink(missing_ok=True)
             except OSError:
@@ -272,14 +341,14 @@ def stitch_segments(paths: list[Path]) -> Path | None:
             shutil.move(str(plain_join), str(dest))
         except OSError as exc:
             logger.error("[VideoStitch] Could not place the joined video at %s (%s) — the segments are kept.", dest, exc)
-            for temp in (list_file, plain_join, audio_path):
+            for temp in (list_file, plain_join, audio_path, *trimmed_temps):
                 try:
                     temp.unlink(missing_ok=True)
                 except OSError:
                     pass
             return None
 
-    for temp in (list_file, plain_join, audio_path):
+    for temp in (list_file, plain_join, audio_path, *trimmed_temps):
         try:
             temp.unlink(missing_ok=True)
         except OSError:
@@ -297,7 +366,7 @@ def stitch_segments(paths: list[Path]) -> Path | None:
             pass
         return None
 
-    for path in segments:
+    for path in originals:
         try:
             path.unlink(missing_ok=True)
         except OSError as exc:
@@ -306,6 +375,16 @@ def stitch_segments(paths: list[Path]) -> Path | None:
                 path.name, exc,
             )
     logger.info("[VideoStitch] Joined %d segment(s) into ONE video: %s (%.1f MB).", len(segments), dest.name, size_mb)
+    if any(trims):
+        try:
+            exp_total = sum(int(i[1] or 0) for i in infos) - sum(trims)
+            _fps_j, found_total, _a = _probe_video(exe, dest)
+            logger.info(
+                "[VideoStitch] Overlap trim result: expected %s frame(s) in total (pieces %d minus %d dropped), found %d in the joined video.",
+                exp_total if all(int(i[1] or 0) for i in infos) else "?", sum(int(i[1] or 0) for i in infos), sum(trims), found_total,
+            )
+        except Exception as exc:
+            logger.info("[VideoStitch] Could not count the joined video's frames (%s) - harmless.", exc)
     return dest
 
 
