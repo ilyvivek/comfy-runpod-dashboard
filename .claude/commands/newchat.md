@@ -1,6 +1,5 @@
 ---
 description: Stop work and write a paste-ready paragraph to continue in a fresh chat
-disable-model-invocation: true
 ---
 
 # /newchat — hand off to a fresh chat
@@ -56,8 +55,9 @@ or an unmistakable equivalent, at any point in the conversation.
    is getting large. Finish and commit the current item first, then say in one line why a new
    chat is recommended now. In this self-started case step 6 does not apply: the user may
    simply keep going in this chat (a "continue" carries on normally), or press the Suggested
-   task to switch; nothing is lost either way. The paragraph is optional here (the file and
-   Suggested task are required).
+   task to switch; nothing is lost either way. ALWAYS output all three: the paragraph (step
+   3), the file (3a) and the Suggested task (3b). Using them is optional for the USER, never
+   optional for Claude to write.
 4. **Never lose uncommitted work silently.** Name every modified, uncommitted file in the
    paragraph (yours and the user's) and say plainly that it is uncommitted.
 5. **Start no new work** after the paragraph — nothing else follows it.
