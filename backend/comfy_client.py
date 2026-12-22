@@ -154,6 +154,7 @@ class ComfyClient:
         # clip can no longer lose the pieces that already rendered.
         self._prefetched_segments: dict[str, Path] = {}
         self._segment_sizes: dict[str, int] = {}
+        self._announced_pieces: set[str] = set()
         self._submitted_at: float = 0.0
         self._last_prefetch_ts: float = 0.0
         self._has_video_output: bool = False
@@ -979,6 +980,7 @@ class ComfyClient:
         # pieces and start the "finished segment" clock from now.
         self._prefetched_segments.clear()
         self._segment_sizes.clear()
+        self._announced_pieces.clear()
         self._submitted_at = time.time()
         self._last_prefetch_ts = 0.0
         self._has_video_output = any(
@@ -1285,6 +1287,7 @@ class ComfyClient:
                                 self._last_prefetch_ts = time.time()
                                 try:
                                     await self._prefetch_finished_segments()
+                                    self._announce_new_pieces(prompt_id, on_event, events)
                                 except Exception as _pf_exc:
                                     logger.info(
                                         "[ComfyClient] Interim segment download skipped (%s) — the end-of-run download still fetches every piece.",
@@ -1435,6 +1438,35 @@ class ComfyClient:
                 ", ".join(str(n) for n in missing), len(segments),
             )
         return await asyncio.to_thread(stitch_segments, [path for _, path in segments])
+
+    def _announce_new_pieces(self, prompt_id: str, on_event, events: list) -> None:
+        """Tell the screen about each long-video piece that has just been saved on this PC.
+
+        The Outputs card shows "Piece N of M" and a playable chip per saved piece from these events
+        (type "segment_ready"). Sent once per piece; any problem here is only logged, never raised.
+        """
+        try:
+            total = sum(
+                1 for node in (self._last_workflow or {}).values()
+                if isinstance(node, dict) and node.get("class_type") == "VHS_VideoCombine"
+                and str((node.get("inputs") or {}).get("filename_prefix") or "").startswith("ComfyRunPod_seg")
+            )
+            for bare, dest in sorted(self._prefetched_segments.items()):
+                if bare in self._announced_pieces:
+                    continue
+                self._announced_pieces.add(bare)
+                m = re.search(r"_seg(\d+)_", bare)
+                event = {"type": "segment_ready", "data": {
+                    "prompt_id": prompt_id, "index": int(m.group(1)) if m else 0, "total": total,
+                    "name": dest.name, "date": dest.parent.name, "saved_count": len(self._announced_pieces),
+                }}
+                logger.info("[ComfyClient] Piece %s of %s is saved on this computer (%s) - telling the Outputs card.",
+                            event["data"]["index"] or "?", total or "?", dest.name)
+                events.append(event)
+                if on_event:
+                    on_event(event)
+        except Exception as exc:
+            logger.info("[ComfyClient] Could not announce a finished piece to the screen (%s) - the download itself is fine.", exc)
 
     async def _prefetch_finished_segments(self) -> int:
         """Download every segment this run has finished, right now.

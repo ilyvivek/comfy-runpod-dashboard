@@ -124,6 +124,10 @@
         podRunning: false,
         steps: {},            // setup timeline: step key -> {start, end (ms), msg, failed}
     };
+    // Long-video pieces saved on this PC while the video is still rendering, by prompt id (from "segment_ready" events).
+    const PIECES = {};
+    function piecesFor(promptId) { return (promptId && PIECES[promptId]) || null; }
+
     function newJobFeed(promptId) {
         return { promptId: promptId || "", submittedAt: Date.now(), accepted: false, node: "", nodeClass: "",
             step: 0, max: 0, stepAt: 0, stepSecs: [], lastStepTs: 0, firstStepTs: 0, decode: false, saved: false, downloading: false, done: false, ok: null };
@@ -1350,6 +1354,18 @@
             } else if (type === "parked_pods_updated") {
                 applyParkedState(d);
                 render = false;
+            } else if (type === "segment_ready") {
+                const pid = String(d.prompt_id || "");
+                const nm = String(d.name || "");
+                if (pid && nm) {
+                    const rec = PIECES[pid] || (PIECES[pid] = { total: 0, items: [] });
+                    if (Number(d.total) > 0) rec.total = Number(d.total);
+                    if (!rec.items.some((x) => x.name === nm)) {
+                        rec.items.push({ name: nm, index: Number(d.index) || rec.items.length + 1, date: String(d.date || "") });
+                        rec.items.sort((a, b) => a.index - b.index);
+                        clog(`Long video: piece ${Number(d.index) || "?"} of ${rec.total || "?"} is saved (${nm}).`);
+                    }
+                }
             }
             if (render) scheduleLiveRender();
         } catch (e) {
@@ -2242,6 +2258,27 @@
         return f ? baseName(f) : "";
     }
 
+    // A long video that is still rendering: "Piece N of M rendering" plus one playable chip per piece already saved.
+    // Defensive: no piece info (a short clip, an image, an old event) shows nothing at all.
+    function piecesHtml(j, live) {
+        try {
+            const rec = piecesFor(j && j.prompt_id);
+            if (!rec || !Array.isArray(rec.items) || !rec.items.length) return "";
+            const done = rec.items.length;
+            const total = Number(rec.total) || 0;
+            const status = live
+                ? (total && done >= total ? `All ${total} pieces rendered - joining` : `Piece ${done + 1} of ${total || "?"} rendering`)
+                : `${done} piece${done === 1 ? "" : "s"} saved`;
+            const chips = rec.items.map((it) => {
+                const nm = String(it.name || "");
+                return `<button type="button" class="ah-b" data-ah-open-output="${esc(nm)}" title="Play piece ${esc(it.index)} (${esc(nm)})">&#9654; Piece ${esc(it.index)}</button>`;
+            }).join("");
+            return `<span class="ah-out-detail-txt">${esc(status)}</span><div class="ah-out-actions" style="flex-wrap:wrap">${chips}</div>`;
+        } catch (e) {
+            return "";
+        }
+    }
+
     function jobTexts(j) {
         const st = String(j.status || "pending").toLowerCase();
         const isRunning = st === "generating";
@@ -2579,6 +2616,7 @@
                     (j._carried ? `<span class="ah-out-detail-txt">Carried in from another chat — not made in this session</span>` : "") +
                     ((isRunning || isLoading) ? `<div class="ah-bar live"><i style="width:${live.pct}%"></i></div><span class="ah-out-detail-txt">${esc(live.text)}</span><span class="ah-out-rate">${esc(live.rate)}</span>` : "") +
                     pipsHtml +
+                    piecesHtml(j, isRunning || isLoading) +
                     `<div class="ah-out-actions">${actHtml}</div>` +
                     `</div></div>` +
                     detailsHtml +
