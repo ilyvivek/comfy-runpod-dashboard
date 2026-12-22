@@ -260,3 +260,9 @@ Strategy: briefs state the feature's must-keep goal explicitly; split research-t
 ## 2026-12-22 — Claude Code — Long-form 14 continuity
 
 Task: Long-form 14 continuity across chained pieces (H3/hybrid 5-frame carry, overlap trim, timed beats, Wan 2.2 long videos via SVI). Main 22 steps / 84k avg; 8 helpers. Good: plan gated twice, measured real joins before fixing (dropped colour-match/blend), parallel text+code helpers, no builds by main. Misses: Wan implementer ran 45 turns at 137k avg and H3 implementer 102k avg (briefs too big: Wan chaining + planner + boot set + fallback + edge fix in one); a helper ran a 2-minute foreground repo grep. Strategy: split chaining work into planner/boot-set helper and graph helper; helpers run long greps in background or scoped to backend/.
+
+## 2026-12-22 — Claude Code — Long-form 15 pseudo-hybrid
+
+Long-form 15 pseudo-hybrid. Main 13 steps, 74k avg; research + investigator helpers in parallel (7 steps each); two parallel implementers (text 7 steps; code 27 steps at 127k avg - over the 100k cap).
+Misses: code brief combined graph builder + plumbing + frontend + fallbacks in one helper -> high context. The text helper's brief did not list every file the code would require (interpolation model, umt5, Wan VAE), so the main model had to patch the AI rule afterwards.
+Next time: split graph-builder and plumbing/frontend into two helpers; once code finishes, pass its "requirements" list to the text helper (or run text after code).
