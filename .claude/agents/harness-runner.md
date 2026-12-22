@@ -75,3 +75,15 @@ label, edge, spacing, cut-off text, wording, stale value — not just the measur
 - anything uncertain.
 Commit only the case/harness files you changed (explicit paths), with the Co-Authored-By line
 the brief gives, then push.
+
+## Live control (user decision 2026-12-22)
+- Every run writes `scripts/test/results/live/<run-id>/events.jsonl` (pointer: `scripts/test/results/live/current.json`).
+  Read its tail (not the whole file) when the watcher wakes you; `attention` events and console lines starting
+  `ATTENTION:` mean something failed, is slow or has made no progress for 90 s (soft warnings, nothing is killed).
+- The stall watcher must read the run's CONSOLE output file (`--file`), which carries the `ATTENTION:` lines.
+- Steer a running harness by writing `control.json` in the run folder: `pause`, `resume`, `skip_check` + `name`,
+  `retry_check` + `name`, `reload`, `abort_after_current` (details: `.claude/rules/harness.md`, "Live events").
+  A pod stays up during a pause. A bug in a case or helper: fix the file, send `reload`, then `retry_check` - do NOT
+  restart the run while a paid pod is up. Edits to `harness.py`/`live.py` need a restart.
+- After the run read `timing.txt` for the speed review.
+

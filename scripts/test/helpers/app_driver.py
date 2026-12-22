@@ -751,3 +751,10 @@ class AppDriver:
         self.browser = None
         self.page = None
         self._pw = None
+
+# live timing: wrap every public helper action (scripts/test/live.py)
+try:
+    import live as _live
+    _live.instrument(__name__)
+except Exception:  # noqa: BLE001
+    pass

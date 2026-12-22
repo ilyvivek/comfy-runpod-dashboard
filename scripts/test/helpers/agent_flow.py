@@ -810,3 +810,11 @@ async def send_with_refusal_ladder(harness: dict, label: str, prompt: str, tag: 
             st["idx"] += 1
             st["consec"] = 0
             print(f"[harness {label}] '{cfg}' refused 5 times in a row - moving to the next configuration.", flush=True)
+
+
+# live timing: wrap every public helper action (scripts/test/live.py)
+try:
+    import live as _live
+    _live.instrument(__name__)
+except Exception:  # noqa: BLE001
+    pass

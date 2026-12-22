@@ -125,3 +125,11 @@ def count_lines(path: Path) -> int:
         return len(path.read_text(encoding="utf-8", errors="replace").splitlines())
     except OSError:
         return 0
+
+
+# live timing: wrap every public helper action (scripts/test/live.py)
+try:
+    import live as _live
+    _live.instrument(__name__)
+except Exception:  # noqa: BLE001
+    pass

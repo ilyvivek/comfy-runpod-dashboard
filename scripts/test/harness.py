@@ -42,6 +42,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import live  # live events / control file / timing (scripts/test/live.py)
+
 # APP-CLOSE ABORT FLAG (fix 2026-09-22, user mandate "FIX IT PERMANENTLY"):
 # a case's check can BLOCK the asyncio event loop with a synchronous
 # LogWatcher.wait_for(...) call — the loop-starvation is exactly why the
@@ -312,6 +314,7 @@ class LogWatcher:
             if not line:
                 continue
             self.raw_lines.append(line)
+            live.on_log_line(line)
             m = LOG_LINE_RE.match(line)
             if m:
                 self.events.append({
@@ -340,6 +343,14 @@ class LogWatcher:
 
     # -- public API ----------------------------------------------------------
     def wait_for(self, substring: str, timeout_ms: int = 30000) -> dict:
+        with live.timed(f"wait_for {substring[:70]!r}", kind="wait"):
+            return self._wait_for_raw(substring, timeout_ms)
+
+    def wait_for_any(self, substrings: list[str], timeout_ms: int = 30000) -> tuple[str, dict]:
+        with live.timed(f"wait_for_any {[x[:40] for x in substrings][:3]!r}", kind="wait"):
+            return self._wait_for_any_raw(substrings, timeout_ms)
+
+    def _wait_for_raw(self, substring: str, timeout_ms: int = 30000) -> dict:
         """Resolve when a log line containing `substring` appears, or raise on timeout.
 
         APP-CLOSE ABORT (fix 2026-09-22, user mandate "FIX IT PERMANENTLY"):
@@ -348,9 +359,13 @@ class LogWatcher:
         loop is starving the asyncio event loop. Raises immediately.
         """
         deadline = time.time() + timeout_ms / 1000.0
+        _next_tick = 0.0
         while time.time() < deadline:
             if APP_CLOSED_EVENT.is_set():
                 raise TimeoutError("The app was closed during this wait — aborting immediately.")
+            if time.time() >= _next_tick:   # control.json (pause/skip/...) inside long waits; a pause extends the deadline
+                _next_tick = time.time() + 5.0
+                deadline += live.tick()
             for e in self.events:
                 if substring in e["message"]:
                     return e
@@ -360,13 +375,17 @@ class LogWatcher:
             f"Last 20 log lines from {self.label}:\n" + "\n".join(self.dump_last(20))
         )
 
-    def wait_for_any(self, substrings: list[str], timeout_ms: int = 30000) -> tuple[str, dict]:
+    def _wait_for_any_raw(self, substrings: list[str], timeout_ms: int = 30000) -> tuple[str, dict]:
         """Resolve when ANY of the substrings appears. Returns (matched, event).
         Also aborts the moment APP_CLOSED_EVENT is set (see wait_for)."""
         deadline = time.time() + timeout_ms / 1000.0
+        _next_tick = 0.0
         while time.time() < deadline:
             if APP_CLOSED_EVENT.is_set():
                 raise TimeoutError("The app was closed during this wait — aborting immediately.")
+            if time.time() >= _next_tick:   # control.json (pause/skip/...) inside long waits; a pause extends the deadline
+                _next_tick = time.time() + 5.0
+                deadline += live.tick()
             for e in self.events:
                 for s in substrings:
                     if s in e["message"]:
@@ -449,6 +468,7 @@ def log_file_for(mode: str) -> Path:
     return REPO_ROOT / "dashboard.log"
 
 
+@live.timed("spawn_app (app restart)", kind="step", milestone="app_started")
 def spawn_app(env: dict | None = None) -> dict:
     """Launch the real app and wait for the backend + frontend to be ready.
 
@@ -525,6 +545,7 @@ def spawn_app(env: dict | None = None) -> dict:
     return {"child": child, "log_watcher": watcher, "mode": mode, "cdp_port": CDP_PORT}
 
 
+@live.timed("shutdown_app", kind="step", milestone="app_stopped")
 def shutdown_app(child: subprocess.Popen | None, image_name: str = "ComfyRunPodDashboard.exe") -> None:
     """Kill the app by image name (belt-and-suspenders: also the child PID)."""
     if child and child.poll() is None:
@@ -562,6 +583,18 @@ def load_cases(only_names: list[str] | None = None) -> list[dict]:
     return out
 
 
+async def _wait_tasks_pause_aware(tasks: set, timeout_s: float):
+    """asyncio.wait(FIRST_COMPLETED) with the strict timeout, but a pause (control.json) does not eat the budget."""
+    start, pause0 = time.time(), live.pause_total()
+    while True:
+        left = timeout_s + (live.pause_total() - pause0) - (time.time() - start)
+        if left <= 0:
+            return set(), set(tasks)
+        done, pending = await asyncio.wait(tasks, timeout=min(1.0, left), return_when=asyncio.FIRST_COMPLETED)
+        if done:
+            return done, pending
+
+
 async def _run_check_with_app_watch(harness: dict, check: dict, timeout_s: float = CHECK_TIMEOUT_S) -> dict:
     """Run ONE check, but abort it the moment the app process exits.
 
@@ -575,10 +608,13 @@ async def _run_check_with_app_watch(harness: dict, check: dict, timeout_s: float
     if harness.get("no_app"):
         # needs_app = False case: there is no app to watch, so run the check
         # directly with the same strict timeout.
-        try:
-            return await asyncio.wait_for(check["fn"](harness), timeout=timeout_s)
-        except asyncio.TimeoutError:
+        _t = asyncio.create_task(check["fn"](harness))
+        _done, _pend = await _wait_tasks_pause_aware({_t}, timeout_s)
+        if not _done:
+            _t.cancel()
             return {"ok": False, "evidence": f"STRICT TIMEOUT: '{check['name']}' exceeded the harness cap of {timeout_s:.0f}s - aborted."}
+        try:
+            return _t.result()
         except Exception as e:
             return {"ok": False, "evidence": str(e)}
     app = harness.get("app_process")
@@ -672,9 +708,7 @@ async def _run_check_with_app_watch(harness: dict, check: dict, timeout_s: float
     # never fires) can NEVER hang the run. The cap is min(CHECK cap, remaining
     # per-case budget — see run_case). On timeout the check is cancelled and
     # failed with a clear STRICT TIMEOUT message.
-    done, pending = await asyncio.wait(
-        {check_task, watch_task}, timeout=timeout_s, return_when=asyncio.FIRST_COMPLETED
-    )
+    done, pending = await _wait_tasks_pause_aware({check_task, watch_task}, timeout_s)
     if not done:
         # Neither the check nor the abort-watcher completed — the check stalled.
         for t in (check_task, watch_task):
@@ -721,6 +755,26 @@ async def _run_check_with_app_watch(harness: dict, check: dict, timeout_s: float
 
 
 async def run_case(case_mod, harness: dict) -> dict:
+    """Run one case with live events around it (case_start / case_end with duration + status)."""
+    _cn = getattr(case_mod, "name", "?")
+    live.emit("case_start", name=_cn)
+    _t0 = time.perf_counter()
+    _ep = time.time()
+    r = None
+    try:
+        with live.timed(f"case {_cn}", kind="case"):
+            r = await _run_case_core(case_mod, harness)
+        return r
+    finally:
+        live.emit("case_end", name=_cn, dur=round(time.perf_counter() - _t0, 3), start_epoch=round(_ep, 3),
+                  status=(r or {}).get("status", "ABORTED"))
+        if r and r.get("status") not in ("PASS",):
+            bad = [x for x in r["results"] if not x["ok"]]
+            live.attention("fail", f"case {_cn} finished {r['status']}: {len(bad)} failing check(s)",
+                           "; ".join(f"{x['name']}: {(x['evidence'] or '')[:160]}" for x in bad[:3]))
+
+
+async def _run_case_core(case_mod, harness: dict) -> dict:
     results = []
     setup_failed = None
     # STRICT PER-CASE CAP (user mandate 2026-09-25): the whole case (setup + all
@@ -734,7 +788,8 @@ async def run_case(case_mod, harness: dict) -> dict:
             # STRICT TIMEOUT (user mandate 2026-09-25): bound setup() too, so a
             # stuck driver.connect() can never hang the run.
             try:
-                await asyncio.wait_for(case_mod.setup(harness), timeout=SETUP_TIMEOUT_S)
+                with live.timed(f"setup {getattr(case_mod, 'name', '?')}", kind="step"):
+                    await asyncio.wait_for(case_mod.setup(harness), timeout=SETUP_TIMEOUT_S)
             except asyncio.TimeoutError:
                 setup_failed = True
                 results.append({
@@ -763,51 +818,110 @@ async def run_case(case_mod, harness: dict) -> dict:
             if _want:
                 print(f"[harness] --checks filter: running {len(_checks)} of {len(case_mod.checks)} check(s) in {getattr(case_mod, 'name', '?')}: "
                       f"{[c['name'] for c in _checks]}", flush=True)
-            for check in _checks:
-                remaining = case_deadline - time.time()
+            _names = [c["name"] for c in _checks]
+            _pause0 = live.pause_total()
+            _stop_all = False   # app closed / boot failure / 5-minute cap: stop without further control handling
+
+            def _fresh(nm: str):
+                # after a control.json "reload" the case module holds NEW check functions: always look them up by name
+                return next((c for c in case_mod.checks if c["name"] == nm), None) or next(c for c in _checks if c["name"] == nm)
+
+            async def _exec_check(check: dict) -> dict:
+                remaining = case_deadline + (live.pause_total() - _pause0) - time.time()
                 if remaining <= 0:
-                    results.append({
-                        "name": check["name"], "ok": False,
-                        "evidence": f"STRICT TIMEOUT: the case exceeded its {CASE_TIMEOUT_S:.0f}s cap — remaining check(s) skipped (user mandate 2026-09-25).",
-                    })
-                    break
-                r = await _run_check_with_app_watch(harness, check, timeout_s=min(CHECK_TIMEOUT_S, remaining))
-                results.append({
+                    return {"name": check["name"], "ok": False, "_r": {},
+                            "evidence": f"STRICT TIMEOUT: the case exceeded its {CASE_TIMEOUT_S:.0f}s cap — remaining check(s) skipped (user mandate 2026-09-25).",
+                            "inconclusive": False, "_cap": True}
+                live.emit("check_start", case=getattr(case_mod, "name", "?"), name=check["name"])
+                _ct0, _cep = time.perf_counter(), time.time()
+                with live.timed(check["name"], kind="check", expected_s=check.get("expected_s")):
+                    r = await _run_check_with_app_watch(harness, check, timeout_s=min(CHECK_TIMEOUT_S, remaining))
+                res = {
                     "name": check["name"],
                     "ok": bool(r and r.get("ok")),
                     "evidence": (r and r.get("evidence")) or "",
                     "inconclusive": bool(r and r.get("inconclusive")),
-                })
-                # USER MANDATE (2026-09-21, widened 2026-09-22): the app was
-                # closed — stop running further checks instead of wasting
-                # minutes on dead timeouts. The browser can report "Target
-                # page, context or browser has been closed" BEFORE the process
-                # check fires (seen live 2026-09-22 14:40).
-                # PRECISION FIX (2026-09-26, seen live): matching ANY "closed"
-                # FALSE-POSITIVED on a passing check whose evidence merely used
-                # the word (the prompt_viewer case's "Collapse all closed all"
-                # aborted the run before its final check). Match ONLY the two
-                # genuine app-close signals: our own evidence line ("THE USER
-                # CLOSED THE APP WINDOW") and the browser's "has been closed".
+                    "_r": r or {},
+                }
+                live.emit("check_end", case=getattr(case_mod, "name", "?"), name=check["name"], ok=res["ok"],
+                          dur=round(time.perf_counter() - _ct0, 3), start_epoch=round(_cep, 3),
+                          inconclusive=res["inconclusive"], evidence=res["evidence"][:300])
+                if not res["ok"]:
+                    live.attention("fail", f"check failed: {check['name']} (case {getattr(case_mod, 'name', '?')})", res["evidence"][:500])
+                return res
+
+            def _is_stop(res: dict) -> bool:
+                r = res.get("_r") or {}
                 _ev = (r.get("evidence") or "").lower()
-                if r and (
+                # app-close / boot-failure / 5-minute-cap stops (rules below are unchanged from before the live-control work)
+                if (
                     "app closed -" in _ev
                     or "the user closed the app window" in _ev
                     or "has been closed" in _ev
                 ):
-                    break
-                # USER MANDATE (2026-12-14): harness-only boot-failure abort —
-                # once the pod reaches the user's boot-failure threshold, stop
-                # immediately (pod is already being terminated).
+                    return True
                 if BOOT_FAILURE_EVENT.is_set():
-                    break
-                # USER MANDATE (2026-09-24): the 5-minute cap is a HARD
-                # pass/fail bar — once the cap is exceeded the test must END
-                # immediately as a failure (no further checks, straight to
-                # teardown).
-                if r and (not r.get("ok")) and "5-MINUTE CAP" in ((r.get("evidence") or "").upper()):
+                    return True
+                if (not r.get("ok")) and "5-MINUTE CAP" in _ev.upper():
                     print(f"[harness] 5-MINUTE CAP EXCEEDED — ending the test as a failure (user mandate 2026-09-24).", flush=True)
+                    return True
+                return False
+
+            def _clean(res: dict) -> dict:
+                return {k: v for k, v in res.items() if k not in ("_r", "_cap")}
+
+            async def _do_retries() -> None:
+                for pat in live.pending_retries():
+                    hits = [n for n in _names if pat in n.lower()]
+                    if not hits:
+                        continue            # belongs to a later case - stays queued
+                    live.consume_retry(pat)
+                    for nm in hits:
+                        live.emit("control_ack", cmd="retry_check", arg=nm, result="re-running now")
+                        res = await _exec_check(_fresh(nm))
+                        for k, old in enumerate(results):
+                            if old["name"] == nm:
+                                results[k] = _clean(res)
+                                break
+                        else:
+                            results.append(_clean(res))
+                        if _is_stop(res):
+                            return
+
+            idx = 0
+            while idx < len(_names):
+                live.tick(boundary=True)                     # reads control.json; blocks while paused
+                if live.take_reload():
+                    print(f"[harness] RELOAD requested: {live.reload_modules(case_mod)}", flush=True)
+                if live.abort_requested():
+                    print("[harness] abort_after_current requested via control.json - stopping before the next check; teardown follows.", flush=True)
+                    live.emit("control_ack", cmd="abort_after_current", result="stopping before the next check; teardown runs")
+                    _stop_all = True
                     break
+                await _do_retries()
+                nm = _names[idx]
+                check = _fresh(nm)
+                pat = live.take_skip(nm)
+                if pat:
+                    live.emit("control_ack", cmd="skip_check", arg=nm, result=f"skipped (matched {pat!r})")
+                    live.emit("check_end", case=getattr(case_mod, "name", "?"), name=nm, ok=True, dur=0.0, skipped=True,
+                              evidence="SKIPPED via control.json")
+                    results.append({"name": nm, "ok": True, "evidence": "SKIPPED via control.json", "inconclusive": False, "skipped": True})
+                    idx += 1
+                    continue
+                res = await _exec_check(check)
+                results.append(_clean(res))
+                if res.get("_cap"):
+                    break
+                idx += 1
+                # USER MANDATE (2026-09-21, widened 2026-09-22; precision fix 2026-09-26): app closed / boot-failure
+                # threshold / 5-minute cap -> stop running further checks and go straight to teardown.
+                if _is_stop(res):
+                    _stop_all = True
+                    break
+            if not _stop_all and not live.abort_requested():
+                live.tick(boundary=True)
+                await _do_retries()
     finally:
         harness["allow_boot_rerace"] = False
         # Teardown ALWAYS runs (moved out of the setup-only guard, user mandate
@@ -820,7 +934,8 @@ async def run_case(case_mod, harness: dict) -> dict:
                 # BOUNDED TEARDOWN (2026-09-22): after an app-close abort the
                 # backend may be dying — an unbounded teardown (HTTP POST +
                 # Playwright close) once added ~26 s to the abort. Cap it.
-                await asyncio.wait_for(case_mod.teardown(harness), timeout=45.0)
+                with live.timed(f"teardown {getattr(case_mod, 'name', '?')}", kind="step"):
+                    await asyncio.wait_for(case_mod.teardown(harness), timeout=45.0)
             except Exception as e:
                 results.append({"name": "teardown", "ok": False, "evidence": str(e)})
             print(f"[harness] Teardown finished at {time.strftime('%H:%M:%S')} (took {time.time() - _t0:.0f} s).", flush=True)
@@ -910,6 +1025,21 @@ def write_report(all_results: list[dict]) -> str:
 # ------------------------------------------------------------------ Main
 
 def main() -> int:
+    """Entry point: live events/control/timing around the real run (_main_impl)."""
+    live.init("offline" if "--offline-only" in sys.argv[1:] else "main")
+    live.ABORT_PROBE = lambda: APP_CLOSED_EVENT.is_set() or BOOT_FAILURE_EVENT.is_set()
+    rc = 1
+    try:
+        rc = _main_impl()
+        return rc
+    except BaseException as exc:  # noqa: BLE001
+        live.attention("fail", f"the harness itself crashed: {type(exc).__name__}", str(exc)[:500])
+        raise
+    finally:
+        live.finish(rc)
+
+
+def _main_impl() -> int:
     import asyncio
 
     # The Windows console (cp1252) cannot print some Unicode — never crash on a
@@ -991,6 +1121,9 @@ def main() -> int:
                 "results_dir": RESULTS_DIR,
             }
             for c in offline_cases:
+                if live.abort_requested():
+                    print("[harness] abort_after_current: skipping the remaining offline cases.", flush=True)
+                    break
                 r = asyncio.run(run_case(c, offline_harness))
                 all_results.append(r)
                 if offline_only:
@@ -1032,6 +1165,9 @@ def main() -> int:
         BOOT_FAILURE_LINE = ""
         try:
             for c in app_cases:
+                if live.abort_requested():
+                    print("[harness] abort_after_current: skipping the remaining app cases (teardown of the finished one already ran).", flush=True)
+                    break
                 r = run_case_with_retry(c, harness)
                 all_results.append(r)
                 _report()  # keep the report current after EACH case

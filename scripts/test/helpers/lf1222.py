@@ -244,3 +244,11 @@ def build_checks(harness_key: str, label: str, prompt_key: str, cfg: dict) -> li
 
     return [{"name": f"{label} paid run: {cfg.get('what', prompt_key)}", "fn": check_run},
             {"name": f"{label} UI review screenshots", "fn": check_ui}]
+
+
+# live timing: wrap every public helper action (scripts/test/live.py)
+try:
+    import live as _live
+    _live.instrument(__name__)
+except Exception:  # noqa: BLE001
+    pass

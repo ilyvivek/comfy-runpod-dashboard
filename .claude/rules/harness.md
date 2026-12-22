@@ -118,3 +118,30 @@ List every related OR unrelated issue found; each one is then fixed (rule above)
 - No size assertion on the Tier-0 prompt, ever.
 - Every new user-visible state gets a screenshot, and every screenshot is opened and
   judged on function, clarity, readability, wording and layout.
+
+## Live events, wake-ups and control file (user decision 2026-12-22)
+Test tooling only (`scripts/test/live.py`); works for any coder because it is all plain files.
+- **Events:** every run writes `scripts/test/results/live/<run-id>/events.jsonl` (one JSON line per event:
+  ISO `ts`, `t` seconds since start, `type`) and a pointer `scripts/test/results/live/current.json`
+  (run id, pid, file paths, status). Event types: run_start/end, case_start/end, check_start/end (duration, ok),
+  `step` (every public helper action in agent_flow / app_driver / lf1222 / b1213 is timed automatically; `kind`
+  = wait/ui/screenshot/step), app restart, ai_send / ai_reply_received, pod_launch/pod_ready, download_progress,
+  gen_queued/gen_started/gen_progress/gen_finished/piece_saved (from dashboard.log lines), pause/heartbeat,
+  control_ack. Add timing to new code with `live.timed("label")` (with / async with / decorator).
+- **Attention:** `{"type":"attention","level":"fail|stuck|needs_input"}` on any failed check/case, harness
+  crash, a check slower than 300 s (or its own `expected_s`), or no progress for 90 s. The same text is printed
+  as a console line starting `ATTENTION:`; `.claude/tools/stall_watch.js` treats that as an ALERT, so the
+  watcher MUST point `--file` at the run's console output. All soft: nothing here kills a pod or changes a stall/boot limit.
+- **Control:** write `scripts/test/results/live/<run-id>/control.json` (read every ~5 s, also inside waits; each
+  command is acknowledged as a `control_ack` event and the file is consumed):
+  `{"commands":[{"cmd":"pause"}]}` / `resume`; `{"cmd":"skip_check","name":"part"}`; `{"cmd":"retry_check","name":"part"}`
+  (re-runs the check(s) of the CURRENT case at the next boundary); `{"cmd":"reload"}`; `{"cmd":"abort_after_current"}`
+  (finish the current check, clean teardown, pods terminated, skip the remaining cases). A pause keeps the app and pod alive,
+  logs a heartbeat every 60 s and does not use up the check/case time caps.
+- **Fix the harness without restarting:** edit the case/helper file, then send `reload`. It re-imports every module under
+  `scripts/test/` (except harness.py, live.py, run.py) and re-runs the case file in place; the NEXT check uses the new code.
+  Module-level variables of reloaded files reset; edits to `harness.py`/`live.py` still need a restart. A fix that needs the
+  current check re-run: reload, then `retry_check`.
+- **Timing:** at the end `timing.txt` (next to events.jsonl) lists total, per case, per check, the 15 slowest steps,
+  merged wait time and pause time - use it for the speed review (`.claude/commands/harness.md` 5b).
+- Offline demo of all of this: `run.py live_control_demo_offline` (set `CRD_DEMO_FAIL=1` to see an ATTENTION line).
