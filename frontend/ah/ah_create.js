@@ -2271,11 +2271,41 @@
                 : `${done} piece${done === 1 ? "" : "s"} saved`;
             const chips = rec.items.map((it) => {
                 const nm = String(it.name || "");
-                return `<button type="button" class="ah-b" data-ah-open-output="${esc(nm)}" title="Play piece ${esc(it.index)} (${esc(nm)})">&#9654; Piece ${esc(it.index)}</button>`;
+                const u = buildOutputUrls(nm, it.date, Date.now()).fullUrl;
+                if (!u) return "";
+                return `<button type="button" class="ah-b" data-ah-play-piece="${esc(u)}" data-piece-name="${esc(nm)}" title="Play piece ${esc(it.index)} (${esc(nm)})">&#9654; Piece ${esc(it.index)}</button>`;
             }).join("");
             return `<span class="ah-out-detail-txt">${esc(status)}</span><div class="ah-out-actions" style="flex-wrap:wrap">${chips}</div>`;
         } catch (e) {
             return "";
+        }
+    }
+
+    // Plays one saved long-video piece straight from its file in a simple overlay (the gallery folds pieces into one entry,
+    // so the gallery viewer cannot be asked for a single piece).
+    function playPieceOverlay(url, name) {
+        try {
+            if (!url) return;
+            const old = document.getElementById("ah-piece-overlay");
+            if (old) old.remove();
+            const ov = document.createElement("div");
+            ov.id = "ah-piece-overlay";
+            ov.style.cssText = "position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.82);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px";
+            const v = document.createElement("video");
+            v.src = url; v.controls = true; v.autoplay = true; v.playsInline = true;
+            v.style.cssText = "max-width:90vw;max-height:82vh;border-radius:12px";
+            const cap = document.createElement("div");
+            cap.textContent = name + "  (click outside the video or press Esc to close)";
+            cap.style.cssText = "color:#ddd;font-size:12px";
+            ov.appendChild(v); ov.appendChild(cap);
+            const close = () => { try { v.pause(); } catch (e) { /* ignore */ } ov.remove(); document.removeEventListener("keydown", onKey, true); };
+            const onKey = (ev) => { if (ev.key === "Escape") close(); };
+            ov.addEventListener("click", (ev) => { if (ev.target !== v) close(); });
+            document.addEventListener("keydown", onKey, true);
+            document.body.appendChild(ov);
+            clog(`Playing long-video piece ${name} from ${url}.`);
+        } catch (e) {
+            clog("Could not play the piece: " + (e && e.message || e), "warn");
         }
     }
 
@@ -5620,6 +5650,8 @@
                 }
                 return;
             }
+            const playPiece = e.target.closest("[data-ah-play-piece]");
+            if (playPiece) { playPieceOverlay(playPiece.dataset.ahPlayPiece, playPiece.dataset.pieceName || ""); return; }
             const openThumb = e.target.closest("[data-ah-open-output]");
             if (openThumb) {
                 if (HV.swallowOpen) { HV.swallowOpen = false; clog("Touch: first tap on an output shows its action bar; tap again to open the viewer."); return; }
