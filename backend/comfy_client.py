@@ -124,6 +124,87 @@ def _silent_twin_of(bare_name: str, all_names) -> str:
     return twin if twin in set(all_names or ()) else ""
 
 
+# STALL EVIDENCE (user decision 2026-12-22): silence of ComfyUI progress events alone must
+# never cancel a generation (seen live 15:55: H3 "Model Initializing" sent no events for
+# 125 s while the GPU was 100% busy and VRAM was rising). A generation is declared stalled
+# only when the POD shows no sign of work for this many continuous seconds.
+DEAD_EVIDENCE_SECONDS = 60.0
+_GPU_BUSY_PCT = 5.0
+
+
+class _PodEvidence:
+    """Samples the pod's own gpu.log and ComfyUI log to tell 'working' from 'stuck'.
+
+    Working = latest GPU util > 5%, OR VRAM changed since the previous sample, OR the
+    ComfyUI log grew. check() returns (state, detail) where state is "alive", "dead"
+    (nothing for DEAD_EVIDENCE_SECONDS) or "unreadable" (gpu.log could not be read)."""
+
+    def __init__(self) -> None:
+        self.last_alive_ts: Optional[float] = None
+        self.prev_mem: Optional[float] = None
+        self.first_mem: Optional[float] = None
+        self.prev_log_sig: Optional[tuple] = None
+        self.log_idle_since: Optional[float] = None
+        self.log_new_lines = 0
+        self.last_state: Optional[str] = None
+        self.util: float = 0.0
+        self.mem_mb: float = 0.0
+
+    async def check(self) -> tuple[str, str]:
+        from backend.gpu_live_api import parse_gpu_log
+        from backend.runpod_manager import runpod_manager as _rm
+        now = time.time()
+        try:
+            res = await _rm.fetch_pod_logs(which="gpu")
+        except Exception as exc:
+            return "unreadable", f"{exc.__class__.__name__}: {exc}"
+        if not res.get("ok"):
+            return "unreadable", str(res.get("error") or "gpu.log fetch failed")
+        sample = parse_gpu_log(str(res.get("logs") or ""))
+        if sample is None:
+            return "unreadable", "gpu.log has no GPU numbers yet"
+        util = float(sample["util_pct"])
+        mem = float(sample["vram_used_mb"])
+        self.util, self.mem_mb = util, mem
+        log_grew = False
+        try:
+            cres = await _rm.fetch_pod_logs(which="comfyui")
+            if cres.get("ok"):
+                text = str(cres.get("logs") or "")
+                nl = text.count("\n")
+                sig = (len(text), hash(text[-2000:]), nl)
+                if self.prev_log_sig is not None and sig[:2] != self.prev_log_sig[:2]:
+                    log_grew = True
+                    self.log_new_lines += max(1, nl - self.prev_log_sig[2])
+                self.prev_log_sig = sig
+        except Exception:
+            pass  # the ComfyUI log is only a second witness; gpu.log decides readability
+        mem_changed = self.prev_mem is not None and abs(mem - self.prev_mem) >= 1.0
+        if self.first_mem is None:
+            self.first_mem = mem
+        working = util > _GPU_BUSY_PCT or mem_changed or log_grew
+        self.prev_mem = mem
+        if working or self.last_alive_ts is None:
+            self.last_alive_ts = now
+        if log_grew:
+            self.log_idle_since = None
+        elif self.log_idle_since is None:
+            self.log_idle_since = now
+        why = (
+            f"GPU {util:.0f}% busy, VRAM {self.first_mem / 1024:.1f}->{mem / 1024:.1f} GB, "
+            f"ComfyUI log {'+' + str(self.log_new_lines) + ' lines' if self.log_new_lines else 'no new lines'}"
+        )
+        if now - self.last_alive_ts >= DEAD_EVIDENCE_SECONDS:
+            return "dead", why
+        return ("alive" if working else "quiet"), why
+
+    def dead_text(self) -> str:
+        idle = (time.time() - self.log_idle_since) if self.log_idle_since else 0.0
+        return (
+            f"GPU {self.util:.0f}% busy, VRAM flat at {self.mem_mb / 1024:.1f} GB, ComfyUI log idle {idle:.0f} s"
+        )
+
+
 class ComfyClient:
     """One client instance per generation session, bound to the pod's proxy URL."""
 
@@ -1161,6 +1242,40 @@ class ComfyClient:
         completed = False
         reconnect_attempts = 0
         _max_reconnects = 20
+        _ev_box: dict[str, Any] = {"ev": None, "alive_logged": False, "dead_logged": False, "unread_logged": False}
+
+        async def _evidence_says_stuck(silent_s: float) -> tuple[bool, str]:
+            """STALL EVIDENCE (user decision 2026-12-22): True only when the pod showed NO sign
+            of work (GPU idle, VRAM flat, ComfyUI log silent) for DEAD_EVIDENCE_SECONDS in a row,
+            or when the evidence cannot be read at all (then the old silence rule applies).
+            Returns (stuck, dead-evidence text for the error message)."""
+            ev = _ev_box["ev"]
+            if ev is None:
+                ev = _ev_box["ev"] = _PodEvidence()
+            state, why = await ev.check()
+            if state == "unreadable":
+                if not _ev_box["unread_logged"]:
+                    _ev_box["unread_logged"] = True
+                    logger.warning(
+                        "[ComfyClient] Prompt %s: no progress events for %.0f s and could not check pod evidence: %s - falling back to the silence rule.",
+                        prompt_id, silent_s, why,
+                    )
+                return True, ""
+            if state == "dead":
+                if not _ev_box["dead_logged"]:
+                    _ev_box["dead_logged"] = True
+                    logger.error(
+                        "[ComfyClient] Prompt %s: all signs dead since %s (%s).",
+                        prompt_id, time.strftime("%H:%M:%S", time.localtime(ev.last_alive_ts or time.time())), ev.dead_text(),
+                    )
+                return True, ev.dead_text()
+            _ev_box["dead_logged"] = False
+            if not _ev_box["alive_logged"]:
+                _ev_box["alive_logged"] = True
+                logger.info(
+                    "[ComfyClient] No progress events for %.0f s, but %s - still working.", silent_s, why,
+                )
+            return False, ""
 
         try:
             while True:
@@ -1184,6 +1299,11 @@ class ComfyClient:
                                 # (no progress/executing/execution_* event), fail loudly
                                 # instead of hanging silently for the whole timeout.
                                 if not saw_any_event and asyncio.get_event_loop().time() > first_event_deadline:
+                                    # STALL EVIDENCE (user decision 2026-12-22): only give up when the
+                                    # pod itself shows 60 s of no work (or its evidence is unreadable).
+                                    _stuck, _dead_txt = await _evidence_says_stuck(first_event_timeout)
+                                    if not _stuck:
+                                        continue
                                     diag = await self._diag_pod_progress_state()
                                     logger.error(
                                         "[ComfyClient] ComfyUI accepted the workflow (prompt %s) but NO progress event arrived within %.0f s — "
@@ -1195,6 +1315,8 @@ class ComfyClient:
                                         "ComfyUI accepted the workflow but never started executing it (no progress for "
                                         f"{first_event_timeout:.0f} s). The graph is stuck before execution \u2014 " + diag + ". "
                                         "Terminate the pod and retry with a fresh workflow built from the queued models."
+                                        if not _dead_txt else
+                                        f"ComfyUI accepted the workflow but never started executing it: the pod showed no GPU activity, no memory change and no new log lines for {DEAD_EVIDENCE_SECONDS:.0f} s ({_dead_txt}) - the generation is stuck."
                                     )
                                 # LONG-WINDOW WATCHDOG (2026-09-01): if ComfyUI
                                 # DID start (saw_any_event) but has now been silent
@@ -1230,11 +1352,22 @@ class ComfyClient:
                                         raise RuntimeError(
                                             f"ComfyUI execution error (from /history): {fail_err}"
                                         )
+                                    # STALL EVIDENCE (user decision 2026-12-22): 120 s of silence only
+                                    # starts the pod checks; cancel only after 60 s of no GPU / VRAM / log activity.
+                                    _stuck, _dead_txt = await _evidence_says_stuck(time.time() - last_event_ts)
+                                    if not _stuck:
+                                        continue
                                     diag = await self._diag_pod_progress_state()
                                     logger.error(
-                                        "[ComfyClient] Progress STALLED for prompt %s (no event for %.0f s, threshold %.0f s). Diag: %s. Generation cancelled.",
-                                        prompt_id, time.time() - last_event_ts, progress_stall_seconds, diag,
+                                        "[ComfyClient] Progress STALLED for prompt %s (no event for %.0f s, threshold %.0f s). Pod evidence: %s. Diag: %s. Generation cancelled.",
+                                        prompt_id, time.time() - last_event_ts, progress_stall_seconds, _dead_txt or "unreadable", diag,
                                     )
+                                    if _dead_txt:
+                                        raise RuntimeError(
+                                            f"Progress stalled for prompt {prompt_id} (no event for {(time.time() - last_event_ts):.0f} s): "
+                                            f"the pod showed no GPU activity, no memory change and no new log lines for {DEAD_EVIDENCE_SECONDS:.0f} s "
+                                            f"({_dead_txt}) - the generation is stuck."
+                                        )
                                     raise RuntimeError(
                                         f"Progress stalled for prompt {prompt_id} (no event for {(time.time() - last_event_ts):.0f} s). "
                                         + diag + ". The pod did not report completion for this prompt — terminate the pod and retry."
@@ -1282,6 +1415,8 @@ class ComfyClient:
                             # and reset the long-window watchdog's clock.
                             saw_any_event = True
                             last_event_ts = time.time()
+                            if _ev_box["ev"] is not None:  # a real event: forget the pod-evidence episode
+                                _ev_box.update(ev=None, alive_logged=False, dead_logged=False)
                             # PER-PIECE DOWNLOAD (user mandate 2026-11-24): every ~15 s
                             # while a video graph runs, fetch any segment the pod has
                             # already finished so the completed work is safe on this PC.
