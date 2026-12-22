@@ -206,8 +206,10 @@ Short and plain:
   hand over only what needs a human (looking, judging, clicking in the app, logging in).
   **Test prompts (user mandate 2026-12-21):** use the FEWEST prompts possible (one prompt may
   test several features) and make each as short and minimal as possible — no extra detail.
-  Give each prompt word-for-word, say which features it tests and what to look for; list any
-  check that needs no prompt separately and say so;
+  Give each prompt word-for-word in its own code block (easy to copy), then list everything
+  that prompt tests, INCLUDING every check on what it produces (files, gallery, logs, sound) —
+  a prompt and all its results are ONE test. List separately only checks that cannot come
+  from any test prompt or its results;
 - an offer to run the harness on this conversation's changes (never run it unasked; when
   the user says yes, run it immediately per `/harness`).
 - **"How this chat went"** — when the task changed any file, a short self-review (5–8 plain
