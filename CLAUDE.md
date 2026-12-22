@@ -212,7 +212,9 @@ Short and plain:
   test several features) and make each as short and minimal as possible — no extra detail.
   Give each prompt word-for-word in its own code block (easy to copy), then list everything
   that prompt tests, INCLUDING every check on what it produces (files, gallery, logs, sound) —
-  a prompt and all its results are ONE test. List separately only checks that cannot come
+  a prompt and all its results are ONE test. **When the test sends prompts to the app's AI and
+  the change touches generation, the prompts are explicit adult prompts that test adult
+  generation — never generic, non-sexual ones** (user mandate 2026-12-22; only when relevant). List separately only checks that cannot come
   from any test prompt or its results;
 - an offer to run the harness on this conversation's changes (never run it unasked; when
   the user says yes, run it immediately per `/harness`).
