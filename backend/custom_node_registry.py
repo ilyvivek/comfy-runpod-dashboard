@@ -35,6 +35,10 @@ REGISTRY_FILENAME = "custom_node_registry.json"
 DEFAULT_REGISTRY: dict[str, str] = {
     "rgthree-comfy": "https://github.com/rgthree/rgthree-comfy",
     "ComfyUI-VideoHelperSuite": "https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite",
+    # AI VIDEO UPSCALERS (Long-form 7, 2026-12-22): FlashVSR is the default (AILab_FlashVSR node), SeedVR2 the
+    # quality option (SeedVR2VideoUpscaler node). Both read from each pack's own GitHub repo.
+    "ComfyUI-FlashVSR": "https://github.com/1038lab/ComfyUI-FlashVSR",
+    "ComfyUI-SeedVR2_VideoUpscaler": "https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler",
     "ComfyUI-Manager": "https://github.com/ltdrdata/ComfyUI-Manager",
     "ComfyUI-Impact-Pack": "https://github.com/ltdrdata/ComfyUI-Impact-Pack",
     "ComfyUI_Comfyroll_CustomNodes": "https://github.com/Suzie1/ComfyUI_Comfyroll_CustomNodes",
@@ -476,6 +480,8 @@ def _match_class(class_cache: list[tuple[Any, str]], cls: str) -> str:
     #     every text-to-video workflow ends in).
     local_verified = [
         ("^VHS_", "https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite"),
+        ("^AILab_FlashVSR", "https://github.com/1038lab/ComfyUI-FlashVSR"),
+        ("^SeedVR2", "https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler"),
     ]
     for pat, url in local_verified:
         try:

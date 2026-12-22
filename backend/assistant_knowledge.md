@@ -2995,8 +2995,9 @@ enqueue_generation) with THREE differences:
      video model that re-renders fine detail and holds it steady across
      frames. It costs roughly half a normal generation again and is applied
      to single-pass clips only.
-   - `upscale` (a size factor above 1; leave it out for no resize) — the app
-     resizes the finished video after rendering with a plain resize that adds no detail. The app does NOT upscale on its own; set "upscale" (inside params) only when the user asks for a bigger video file. A video asked for at 2K gets width 2048 and height 1152 written explicitly and is not upscaled.
+   - `upscale` (a size factor above 1; 0 = off; leave it out for the automatic default) — the app
+     upscales the finished video after rendering with an AI video upscaler (FlashVSR by default). Automatically it targets about 1080 lines tall for MiniMax H3 and Wan videos whenever the canvas is the family default; "upscale" (inside params) overrides the size factor and 0 turns it off. A video asked for at 2K gets width 2048 and height 1152 written explicitly and is not upscaled.
+   - `upscaler` (inside params; "flashvsr" is the default, "seedvr2", "lanczos", "off") — which upscaler to use. Leave it out for the default. Set "seedvr2" only when the user asks for maximum upscale quality (it is slower and its pack must be in the pod's custom nodes: queue an add_custom_node for https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler before the launch). Set "off" when the user asks for no upscaling. "lanczos" is a plain resize that adds no detail and is only for comparison. Never write upscaler_preset or upscaler_model unless the user names one.
    - `interpolate` (2 or 4) — frame interpolation for smoother motion; the
      clip is written at the raised frame rate. It REQUIRES a frame-interpolation
      model queued in the same plan with model_type "frame_interpolation", or

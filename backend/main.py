@@ -2689,6 +2689,10 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 interpolate_model=interp_model_name,
                 # VIDEO UPSCALE (2026-12-22): unset = automatic (-1), 0 = off, else a size factor.
                 upscale=(float(_p.get("upscale")) if _p.get("upscale") not in (None, "") else -1.0),
+                # VIDEO UPSCALER CHOICE (2026-12-22): flashvsr (default) / seedvr2 / lanczos / off, plus optional test sub-options.
+                upscaler=str(_p.get("upscaler") or ""),
+                upscaler_preset=str(_p.get("upscaler_preset") or ""),
+                upscaler_model=str(_p.get("upscaler_model") or ""),
             )
             logger.info("[Server] Generation from FRESH WORKFLOW built from the %d queued model(s) (no pre-existing workflow selected).", len(queued))
         else:

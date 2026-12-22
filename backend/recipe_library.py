@@ -1518,15 +1518,34 @@ _VIDEO_FAMILY_DEFAULTS: dict[str, dict[str, Any]] = {
 }
 
 
-def _video_upscale_size(family: str, width: int, height: int, upscale: float, canvas_defaulted: bool) -> tuple[int, int]:
+_VIDEO_UPSCALERS = ("flashvsr", "seedvr2", "lanczos", "off")
+_FLASHVSR_PRESETS = ("Fast (2x Speed)", "Balanced (2x Quality)", "Long Video (Low VRAM)", "High Quality (Best)")
+_SEEDVR2_DEFAULT_DIT = "seedvr2_ema_3b_fp8_e4m3fn.safetensors"
+_SEEDVR2_DEFAULT_VAE = "ema_vae_fp16.safetensors"
+
+
+def _norm_upscaler(upscaler: str) -> str:
+    """One of flashvsr / seedvr2 / lanczos / off. Unset or unknown = flashvsr (the default AI upscaler)."""
+    v = str(upscaler or "").strip().lower()
+    if v in _VIDEO_UPSCALERS:
+        return v
+    if v:
+        logger.warning("[RecipeLib] Unknown video upscaler '%s' (expected one of %s) - using flashvsr.", v, ", ".join(_VIDEO_UPSCALERS))
+    return "flashvsr"
+
+
+def _video_upscale_size(family: str, width: int, height: int, upscale: float, canvas_defaulted: bool, upscaler: str = "") -> tuple[int, int]:
     """(width, height) to upscale the finished video to, or (0, 0) for no upscale.
 
     User decision 2026-12-22 (reports Long-form 7): video renders at the family's own default canvas and the
     app upscales the finished frames. `upscale` is a size factor: 0 = off, a number above 1 = that factor,
     negative/unset = automatic. Automatic applies ONLY when the canvas was the family default (an explicit
-    canvas, such as a requested 2K, is never upscaled): MiniMax H3 x1.5, Wan families up to 1080 lines tall.
-    Method: ComfyUI's built-in ImageScale (lanczos) - a plain resize; no AI upscaler node pack could be
-    verified (FlashVSR has several unofficial packs and no canonical one), so none is installed."""
+    canvas, such as a requested 2K, is never upscaled) and targets 1080 lines tall for MiniMax H3 and the
+    Wan families. `upscaler` = "off" also disables it. The method (FlashVSR, SeedVR2 or a plain lanczos
+    resize) is built by _build_video_upscale()."""
+    if _norm_upscaler(upscaler) == "off":
+        logger.info("[RecipeLib] Video upscale off: the job asked for no upscaler.")
+        return 0, 0
     try:
         factor = float(upscale)
     except (TypeError, ValueError):
@@ -1534,18 +1553,69 @@ def _video_upscale_size(family: str, width: int, height: int, upscale: float, ca
     if factor == 0:
         return 0, 0
     if factor < 0:
-        # User decision 2026-12-22: automatic plain resize is OFF until a real AI upscaler is added (Long-form 7).
-        logger.info("[RecipeLib] Video upscale off: automatic upscale is disabled until a real AI upscaler is added (canvas %dx%d).", width, height)
-        return 0, 0
         if not canvas_defaulted or not family or width <= 0 or height <= 0:
+            logger.info("[RecipeLib] Video upscale off: automatic upscale needs the family's default canvas (canvas %dx%d, default canvas used: %s).", width, height, canvas_defaulted)
             return 0, 0
-        factor = 1.5 if family == "minimax" else (1080.0 / float(height))
+        factor = 1080.0 / float(height)
     if factor <= 1.0 or width <= 0 or height <= 0:
         return 0, 0
     up_w = int(round(width * factor / 2.0)) * 2
     up_h = int(round(height * factor / 2.0)) * 2
-    logger.info("[RecipeLib] Video upscale on: %dx%d -> %dx%d (x%.2f, lanczos resize on the pod after render).", width, height, up_w, up_h, factor)
+    logger.info("[RecipeLib] Video upscale target: %dx%d -> %dx%d (x%.2f).", width, height, up_w, up_h, factor)
     return up_w, up_h
+
+
+def _build_video_upscale(
+    graph: dict[str, Any], frames_ref: list, node_id: str, width: int, height: int,
+    up_w: int, up_h: int, frame_count: int, upscaler: str = "", preset: str = "", model: str = "",
+) -> list:
+    """Add the chosen upscaler chain to `graph` and return the new frames reference.
+
+    flashvsr (default): AILab_FlashVSR (scale 2, or 4 when the target is over 2x) then an ImageScale lanczos
+      to the exact target size. Needs at least 21 frames, otherwise falls back to lanczos with a warning.
+    seedvr2: SeedVR2 DiT + VAE loaders and SeedVR2VideoUpscaler (resolution = target short edge), then an
+      exact-size ImageScale. lanczos: the plain resize. Node ids are `node_id` + a letter suffix."""
+    kind = _norm_upscaler(upscaler)
+    if kind == "flashvsr" and int(frame_count or 0) < 21:
+        logger.warning(
+            "[RecipeLib] FlashVSR needs at least 21 frames but this clip/piece has %d - using the plain lanczos resize instead.",
+            int(frame_count or 0),
+        )
+        kind = "lanczos"
+    ref = frames_ref
+    if kind == "flashvsr":
+        _preset = str(preset or "").strip() or _FLASHVSR_PRESETS[0]
+        if _preset not in _FLASHVSR_PRESETS:
+            logger.warning("[RecipeLib] FlashVSR preset '%s' is not one of %s - using '%s'.", _preset, list(_FLASHVSR_PRESETS), _FLASHVSR_PRESETS[0])
+            _preset = _FLASHVSR_PRESETS[0]
+        _scale = 4 if (width > 0 and up_w > 2 * width) or (height > 0 and up_h > 2 * height) else 2
+        graph[node_id + "a"] = {
+            "class_type": "AILab_FlashVSR",
+            "inputs": {"frames": ref, "preset": _preset, "scale": _scale, "unload_model": True, "seed": 1},
+        }
+        ref = [node_id + "a", 0]
+        logger.info("[RecipeLib] Video upscaler: FlashVSR (preset '%s', x%d) then an exact resize to %dx%d.", _preset, _scale, up_w, up_h)
+    elif kind == "seedvr2":
+        _dit = str(model or "").strip() or _SEEDVR2_DEFAULT_DIT
+        graph[node_id + "a"] = {"class_type": "SeedVR2LoadDiTModel", "inputs": {"model": _dit, "device": "cuda:0"}}
+        graph[node_id + "b"] = {"class_type": "SeedVR2LoadVAEModel", "inputs": {"model": _SEEDVR2_DEFAULT_VAE, "device": "cuda:0"}}
+        graph[node_id + "c"] = {
+            "class_type": "SeedVR2VideoUpscaler",
+            "inputs": {
+                "image": ref, "dit": [node_id + "a", 0], "vae": [node_id + "b", 0], "seed": 42,
+                "resolution": int(min(up_w, up_h)), "max_resolution": 0, "batch_size": 5,
+                "uniform_batch_size": False, "color_correction": "lab",
+            },
+        }
+        ref = [node_id + "c", 0]
+        logger.info("[RecipeLib] Video upscaler: SeedVR2 (%s, short edge %d) then an exact resize to %dx%d.", _dit, min(up_w, up_h), up_w, up_h)
+    else:
+        logger.info("[RecipeLib] Video upscaler: plain lanczos resize to %dx%d.", up_w, up_h)
+    graph[node_id] = {
+        "class_type": "ImageScale",
+        "inputs": {"image": ref, "upscale_method": "lanczos", "width": up_w, "height": up_h, "crop": "disabled"},
+    }
+    return [node_id, 0]
 
 
 def build_workflow_from_models(
@@ -1576,6 +1646,9 @@ def build_workflow_from_models(
     interpolate: int = 0,
     interpolate_model: str = "",
     upscale: float = -1.0,
+    upscaler: str = "",
+    upscaler_preset: str = "",
+    upscaler_model: str = "",
 ) -> dict[str, Any]:
     """Build a FRESH text2img (or text2video when frames>0) API-format graph
     from the EXACT queued model files.
@@ -2205,17 +2278,14 @@ def build_workflow_from_models(
                     # ONE file ON THE USER'S OWN COMPUTER, so a crash can only
                     # ever cost the segment that was rendering.
                     _seg_img = [_n_dec, 0]
-                    _up_w, _up_h = _video_upscale_size(_video_family, width, height, upscale, _canvas_defaulted)
+                    _up_w, _up_h = _video_upscale_size(_video_family, width, height, upscale, _canvas_defaulted, upscaler)
                     if _up_w:
                         # Upscale only what is WRITTEN; the chain to the next piece (_n_last)
                         # still reads the original decode, so pieces stay at render size.
-                        _n_up = str(_b + 7)
-                        graph[_n_up] = {
-                            "class_type": "ImageScale",
-                            "inputs": {"image": _seg_img, "upscale_method": "lanczos",
-                                       "width": _up_w, "height": _up_h, "crop": "disabled"},
-                        }
-                        _seg_img = [_n_up, 0]
+                        _seg_img = _build_video_upscale(
+                            graph, _seg_img, str(_b + 7), width, height, _up_w, _up_h, _seg,
+                            upscaler, upscaler_preset, upscaler_model,
+                        )
                     graph[str(900 + _i)] = {
                         "class_type": "VHS_VideoCombine",
                         "inputs": {
@@ -2421,14 +2491,13 @@ def build_workflow_from_models(
                 "[RecipeLib] Frame interpolation on (x%d) - the clip is written at %.0f fps.",
                 int(interpolate), _out_fps,
             )
-        _up_w, _up_h = _video_upscale_size(_video_family, width, height, upscale, _canvas_defaulted)
+        _up_w, _up_h = _video_upscale_size(_video_family, width, height, upscale, _canvas_defaulted, upscaler)
         if _up_w:
-            graph["47"] = {
-                "class_type": "ImageScale",
-                "inputs": {"image": _frames_out, "upscale_method": "lanczos",
-                           "width": _up_w, "height": _up_h, "crop": "disabled"},
-            }
-            _frames_out = ["47", 0]
+            _frames_out = _build_video_upscale(
+                graph, _frames_out, "47", width, height, _up_w, _up_h,
+                int(_frames) * max(1, int(interpolate)),
+                upscaler, upscaler_preset, upscaler_model,
+            )
         graph["9"] = {
             "class_type": "VHS_VideoCombine",
             "inputs": {

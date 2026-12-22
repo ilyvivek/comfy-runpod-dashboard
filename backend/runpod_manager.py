@@ -465,6 +465,9 @@ def _normalise_model_types(model_set: Any) -> int:
     return len(fixed)
 
 
+_UPSCALER_STAGE_GB = 14.0  # conservative VRAM for the AI video upscale stage (FlashVSR / SeedVR2 3B fp8)
+
+
 def _vram_floor_for_set(
     model_set: list[dict[str, Any]],
     resolution: tuple[int, int] | None = None,
@@ -626,7 +629,14 @@ def _vram_floor_for_set(
                     _lora_gb = sum(_model_vram_gb(m) for m in _lora_models)
                 _text_stage = (_te_gb + 2.0) if _te_gb > 0 else 0.0
                 _sampling_stage = _dit_gb + _vae_gb + _lora_gb + _video_extra + 2.0
-                min_vram = max(_text_stage, _sampling_stage)
+                # UPSCALE STAGE (Long-form 7, 2026-12-22): the finished frames are upscaled by an AI model
+                # (FlashVSR by default; SeedVR2 3B fp8 is similar) AFTER sampling, when the sampler's weights are
+                # freed (--disable-smart-memory), so it is another peak stage, never added on top. Conservative
+                # working set; it can only raise the floor, never lower it.
+                _upscale_stage = _UPSCALER_STAGE_GB
+                min_vram = max(_text_stage, _sampling_stage, _upscale_stage)
+                if _upscale_stage > max(_text_stage, _sampling_stage):
+                    logger.info("[PodManager] Video VRAM floor raised by the upscaler stage: expected %.1f GB (text/sampling), upscale stage needs %.1f GB.", max(_text_stage, _sampling_stage), _upscale_stage)
                 bump = _video_extra
                 logger.info(
                     "[PodManager] Video VRAM floor (peak stage): text-encode %.1f GB, sampling %.1f GB (checkpoint %.1f + VAEs %.1f + LoRAs %.1f + working set %.1f for %d frames at %dx%d) -> floor %.1f GB.",
@@ -1815,7 +1825,7 @@ class RunPodManager:
             # CLIPLoader (models/text_encoders). Without these dirs the files
             # were downloaded to models/checkpoints/ and ComfyUI rejected the
             # graph with "unet_name/clip_name not in []".
-            f"mkdir -p {_cdir}/models/{{checkpoints,diffusion_models,text_encoders,vae,loras,upscale_models,controlnet,clip,clip_vision,embeddings,insightface,reswapper,facerestore_models}}",
+            f"mkdir -p {_cdir}/models/{{checkpoints,diffusion_models,text_encoders,vae,loras,upscale_models,controlnet,clip,clip_vision,embeddings,insightface,reswapper,facerestore_models,FlashVSR,SEEDVR2}}",
             "",
             "# ---- Download models at datacenter speed (aria2c, 16 connections) ----",
             'echo "$(date +%s)|Downloading models" > "$COMFY_PHASE_FILE"',
@@ -2170,12 +2180,61 @@ class RunPodManager:
             '    echo "[bootstrap] WARNING: PERSIST FILL incomplete — models/code missing on /workspace; the next pod redoes setup."',
             "  fi",
             "fi",
+            *self._upscaler_download_lines(custom_nodes, _cdir),
             'wait "$COMFY_PID"',
         ]
 
         script = "\n".join(lines)
         logger.info("[PodManager] Bootstrap script generated (%d lines, %d downloads, %d nodes).", len(lines), len(resolved_models), len(custom_nodes))
         return script
+
+    def _upscaler_download_lines(self, custom_nodes: list[str], _cdir: str) -> list[str]:
+        """Bash lines that fetch the AI video upscaler's model files IN THE BACKGROUND (Long-form 7).
+
+        Runs only when the launch installs the FlashVSR and/or SeedVR2 pack. It starts AFTER the main models
+        finished (so it never slows the boot download), is fully detached (never blocks readiness, never fails
+        the pod; any error is a logged warning) and downloads into a staging folder, then moves each finished
+        file into place so the pack's own auto-download finds complete files and never a half-written one.
+        Files are the verified HuggingFace repo files: 1038lab/FlashVSR (5 files, ~6.7 GB) and
+        numz/SeedVR2_comfyUI (default DiT 3B fp8 + VAE, ~3.9 GB). The HF token comes from the pod env var."""
+        _urls = " ".join(custom_nodes or [])
+        want_flash = "ComfyUI-FlashVSR" in _urls
+        want_seed = "ComfyUI-SeedVR2_VideoUpscaler" in _urls
+        if not (want_flash or want_seed):
+            return []
+        jobs: list[tuple[str, str, str]] = []  # (folder, repo, file)
+        if want_flash:
+            for f in ("FlashVSR1_1.safetensors", "Wan2.1_VAE.safetensors", "LQ_proj_in.safetensors", "TCDecoder.safetensors", "Prompt.safetensors"):
+                jobs.append(("FlashVSR", "1038lab/FlashVSR", f))
+        if want_seed:
+            for f in ("seedvr2_ema_3b_fp8_e4m3fn.safetensors", "ema_vae_fp16.safetensors"):
+                jobs.append(("SEEDVR2", "numz/SeedVR2_comfyUI", f))
+        out = [
+            "",
+            "# ---- AI video upscaler models: background download, detached, never blocks boot (Long-form 7) ----",
+            "(",
+            '  echo "[bootstrap] UPSCALER: background download of the AI upscaler model files started at $(( $(date +%s) - BOOT_T0 )) s (does not block ComfyUI)."',
+            '  UP_AUTH=""; if [ -n "${HF_TOKEN:-}" ]; then UP_AUTH="--header=Authorization: Bearer ${HF_TOKEN}"; fi',
+            '  UP_FAIL=0',
+        ]
+        for folder, repo, fname in jobs:
+            dest_dir = f"{_cdir}/models/{folder}"
+            url = f"https://huggingface.co/{repo}/resolve/main/{fname}"
+            out.append(
+                f'  mkdir -p {shlex.quote(dest_dir)} {_cdir}/models/.upscaler_stage\n'
+                f'  if [ -f {shlex.quote(dest_dir + "/" + fname)} ]; then echo "[bootstrap] UPSCALER: {fname} already present."; else\n'
+                f'    if aria2c -c -x8 -s8 -k2M --max-tries=5 --retry-wait=3 --file-allocation=none ${{UP_AUTH:+"$UP_AUTH"}} -d {_cdir}/models/.upscaler_stage -o {shlex.quote(fname)} {shlex.quote(url)} > /tmp/upscaler_dl.log 2>&1 '
+                f'&& mv {_cdir}/models/.upscaler_stage/{shlex.quote(fname)} {shlex.quote(dest_dir + "/" + fname)}; then\n'
+                f'      echo "[bootstrap] UPSCALER: {fname} ready ($(du -h {shlex.quote(dest_dir + "/" + fname)} 2>/dev/null | cut -f1)) at $(( $(date +%s) - BOOT_T0 )) s."\n'
+                f'    else UP_FAIL=1; echo "[bootstrap] WARNING: UPSCALER download of {fname} failed - the upscale node will download it itself when it runs."; tail -n 5 /tmp/upscaler_dl.log 2>/dev/null || true; fi\n'
+                f'  fi'
+            )
+        out += [
+            '  echo "[bootstrap] UPSCALER: background download finished (failures: $UP_FAIL) at $(( $(date +%s) - BOOT_T0 )) s."',
+            ") &",
+            "disown 2>/dev/null || true",
+        ]
+        return out
 
     async def _create_ephemeral_template(self, bootstrap: str, container_disk_gb: int, image_name: Optional[str] = None) -> str:
         """Create a ONE-OFF template carrying THIS launch's bootstrap script.
@@ -2388,6 +2447,13 @@ class RunPodManager:
         if _VIDEO_PACK_URL not in custom_nodes:
             custom_nodes = [*custom_nodes, _VIDEO_PACK_URL]
             logger.info("[PodManager] ComfyUI-VideoHelperSuite appended to the launch custom-nodes list (video pack always installed).")
+        # AI VIDEO UPSCALER PACK (Long-form 7, 2026-12-22): a launch that renders video gets the FlashVSR
+        # pack (the default upscaler). Small pure-python clone; image-only launches do not install it.
+        # SeedVR2 is installed only when it is in the custom-nodes list (the AI/user adds it on request).
+        _FLASHVSR_PACK_URL = "https://github.com/1038lab/ComfyUI-FlashVSR"
+        if any((_f or 0) > 0 for _f in (per_job_frames or [])) and _FLASHVSR_PACK_URL not in custom_nodes:
+            custom_nodes = [*custom_nodes, _FLASHVSR_PACK_URL]
+            logger.info("[PodManager] ComfyUI-FlashVSR appended to the launch custom-nodes list (video launch: AI upscaler pack).")
         self._creating = True
         self._race_cancel_reason = ""   # a new launch starts with the cancel flag cleared
         self._race_batches_run = 0
