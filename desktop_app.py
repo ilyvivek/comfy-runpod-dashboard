@@ -1091,8 +1091,80 @@ def _install_alt_space_hook() -> bool:
         return False
 
 
+_single_instance_handle = None  # keeps the named mutex alive for the whole life of this process
+
+
+def _try_take_instance_mutex() -> bool:
+    """True if this process now owns the app-wide mutex; False if another copy holds it.
+
+    A failed attempt closes its handle at once, otherwise it would keep the mutex alive
+    after the other copy exits and block every later attempt."""
+    global _single_instance_handle
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateMutexW.restype = wintypes.HANDLE
+    k32.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = k32.CreateMutexW(None, False, "Local\\ComfyRunPodDashboard_SingleInstance")
+    err = ctypes.get_last_error()
+    if not handle:
+        logger.warning("[DesktopApp] Single-instance mutex could not be created (error %s) - continuing without the guard.", err)
+        return True
+    if err == 183:  # ERROR_ALREADY_EXISTS
+        k32.CloseHandle(handle)
+        return False
+    _single_instance_handle = handle
+    return True
+
+
+def _single_instance_guard() -> bool:
+    """SINGLE-COPY GUARD (2026-12-22): returns True when this copy may start.
+
+    If another copy is already running, focus its window and return False so the caller exits
+    BEFORE the backend, any pod scan or the exit failsafe exists - a second copy must never
+    terminate the first copy's pods. A copy that is still CLOSING (its window is already gone)
+    is waited for up to 40 s, so a quick restart still works."""
+    try:
+        if _try_take_instance_mutex():
+            return True
+        deadline = time.time() + 40.0
+        logged_wait = False
+        while True:
+            hwnd = _find_main_hwnd()
+            if hwnd:
+                logger.warning(
+                    "[DesktopApp] Another copy of the app is already running - bringing its window to the front "
+                    "and exiting without touching pods."
+                )
+                try:
+                    user32 = ctypes.windll.user32
+                    user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                    user32.SetForegroundWindow(hwnd)
+                except Exception as exc:
+                    logger.warning("[DesktopApp] Could not focus the running copy's window: %s", exc)
+                return False
+            if time.time() >= deadline:
+                logger.warning(
+                    "[DesktopApp] Another copy of the app holds the app lock and has no window after 40 s - "
+                    "exiting without touching pods."
+                )
+                return False
+            if not logged_wait:
+                logger.info("[DesktopApp] Another copy holds the app lock but shows no window (starting or closing) - waiting up to 40 s for it to finish.")
+                logged_wait = True
+            time.sleep(0.5)
+            if _try_take_instance_mutex():
+                logger.info("[DesktopApp] The previous copy has finished closing - this copy takes over.")
+                return True
+    except Exception as exc:
+        logger.warning("[DesktopApp] Single-instance guard failed (%s) - continuing without it.", exc)
+        return True
+
+
 def main() -> None:
     logger.info("[DesktopApp] Launching Comfy RunPod Dashboard...")
+    if not _single_instance_guard():
+        return
     _set_app_user_model_id()   # explicit taskbar identity so Windows groups the button with our icon
 
     # TIME-LOCK STARTUP GATE (user mandate 2026-10-02, Mods_to_make.md line 9):

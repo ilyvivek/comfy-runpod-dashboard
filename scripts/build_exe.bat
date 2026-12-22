@@ -250,8 +250,12 @@ if errorlevel 1 (
 echo.
 echo [OK] Build complete: dist\ComfyRunPodDashboard.exe (session-66 patch VERIFIED in the bundle)
 echo      Run scripts\create_shortcuts.ps1 to create Desktop / Start Menu shortcuts.
-echo [INFO] Launching the dashboard ...
-start "" "dist\ComfyRunPodDashboard.exe"
+if defined CRD_BUILD_THEN_TEST (
+    echo [INFO] Not opening the app: the harness will open it.
+) else (
+    echo [INFO] Launching the dashboard ...
+    start "" "dist\ComfyRunPodDashboard.exe"
+)
 REM BUILD-THEN-TEST (user decision 2026-12-22): when CRD_BUILD_THEN_TEST names harness cases (space-separated), run them
 REM now - only reached after the bundle check passed. The harness restarts the app by design. Output goes to
 REM scripts\test\results\build-then-test-console.txt. Not set = nothing happens.
