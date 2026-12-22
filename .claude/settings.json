@@ -4,7 +4,8 @@
     "allow": [
       "Bash(rm *crd_handoff*)",
       "Bash(rm -f *crd_handoff*)",
-      "Bash(rmdir *crd_handoff*)"
+      "Bash(rmdir *crd_handoff*)",
+      "PowerShell(Remove-Item *crd_handoff*)"
     ],
     "deny": [
       "Edit(/Mods_to_make.md)",
