@@ -1790,7 +1790,8 @@ set_prompt → set_negative_prompt → use_default_models (plus add_model ONLY f
 - THE DEFAULT MODEL STACK IS THE NORMAL SET (HARD RULE): for a normal image
   emit ONE `use_default_models` step and name only what differs; the app
   resolves the complete standing set. Use a full explicit `models` list only
-  for a video, a base-model change, or an experiment.
+  for a base-model change or an experiment; a video job names its model choice
+  instead (`use_video_default_models` + `model_choice`).
 - ORDER IS MANDATORY: `use_default_models` (and `add_model`) MUST come before
   `launch_pod` (models are queued WITHOUT a pod; launch_pod boots the pod WITH
   the queued models — a pod launched while the queue is empty is REFUSED). The
@@ -2196,15 +2197,17 @@ workflow `tmp471k_f21`, which needed a DIFFERENT diffusion model
 
 ### Default model stack
 
-The app has a USER-EDITABLE **Default Model Stack** (the standing base + text
+The app has a saved **Default Model Stack** (the standing base + text
 encoder + VAE + the standing LoRAs with strengths). For a normal image the AI
 emits ONE `use_default_models` step instead of re-deriving and re-typing the
 set; the app resolves it to the complete set, fills the LoRA strengths, and
 puts the resolved list on every job. The AI names only what DIFFERS with
 `add_model` (or the action's `add_models`), and `remove_models` only when the
 scene genuinely skips a default. A full explicit `models` list is still used
-for a video, a base-model change, or an experiment. The set is edited in the
-assistant menu ("Default model stack") and stored in `default_models.json`.
+for a base-model change or an experiment. The saved set is stored in
+`default_models.json` and changes only when the user approves a proposal from
+the AI (a card in the chat). Each video model choice has its own saved default
+video set that works the same way.
 
 ### Preference guidelines system
 
@@ -3126,11 +3129,12 @@ VIDEO PLAN CHECKLIST (user decision 2026-12-20) — a video is normally TWO jobs
       JOB 1 = the OPENING STILL: a normal high-quality IMAGE designed exactly like an
       image request (default image stack via "use_default_models": true on ITS
       enqueue, a photographic still prompt, image settings, no frames). JOB 2 = the
-      H3 VIDEO starting from that still: (1) its OWN full explicit "models" list =
-      H3 fp8 pruned checkpoint + H3 text encoder + video VAE + audio VAE (+ video
-      LoRAs), NOTHING from the image stack, never "use_default_models": true — a
-      video job without its own list inherits every queued model, the app sizes it
-      at ~55 GB and no GPU can start it; (2) params carry frames (17k+5 grid; length per the VIDEO LENGTH rule), fps 24 and "auto_first_frame": true; (3) res_multistep,
+      H3 VIDEO starting from that still: (1) it carries "use_video_default_models": true
+      and "model_choice" (the saved default video set of that model choice:
+      checkpoint + text encoder + video VAE + audio VAE + the standing video LoRAs),
+      NOTHING from the image stack, never "use_default_models": true; extras for
+      this plan only go in "add_models" / "remove_models" and never change the
+      saved set; (2) params carry frames (17k+5 grid; length per the VIDEO LENGTH rule), fps 24 and "auto_first_frame": true; (3) res_multistep,
       simple, steps 8, cfg 1.0, 1344x768 (draft: 1344x768 + the 4-step turbo
       LoRA); (4) its prompt continues the still with MOTION (camera move + action); (5) its params carry color_grade (the COLOUR GRADE rule).
 MINIMAX H3 OPTIMAL SETTINGS (the app's own defaults; you set the parameters and
@@ -4686,14 +4690,18 @@ change it on the card).
   never dropped; a duplicate filename keeps the added strength. Removals:
   `remove_models` is used only when the scene genuinely skips a default (for
   example the chest is hidden) or a body type must not carry it.
-- A FULL explicit `models` list is required for a video, a base-model change,
-  or an experiment; it must be complete (diffusion model/checkpoint + text
-  encoder + VAE + every LoRA).
-- The set is SET BY THE AGENT, never edited by the user. On a fresh install
-  (the stack is not set yet) or when the user's standing choices change, emit
-  `set_default_models` with the complete standing set (exactly one base + its
-  text encoder + VAE + the standing LoRAs with strengths), then use
-  `use_default_models`. The app attaches live pod/queue state at the start of
+- A FULL explicit `models` list is required for a base-model change or an
+  experiment; it must be complete (diffusion model/checkpoint + text encoder +
+  VAE + every LoRA). A video job uses `use_video_default_models` + `model_choice`
+  (minimax, wan22, wan22_i2v, wanh3 or wani2vh3) instead.
+- Default sets change only with the user's approval. When experiments or the
+  user's stated preferences justify a change, PROPOSE it: `set_default_models`
+  for the image stack, `set_video_default_models` (with `model_choice`, the
+  complete set and a short plain reason) for a video set. The user approves or
+  rejects on a card; until then the current set stays in use, and the AI never
+  assumes approval. A newer proposal for the same set replaces the older one.
+  A one-off extra for one plan goes in that job's `add_models` and never
+  changes the saved set. The app attaches live pod/queue state at the start of
   every turn, so do not fetch pod_state or queue_state.
 
 ## 26. Where to generate — compute providers (2026-12-15)

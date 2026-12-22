@@ -321,9 +321,9 @@ use_default_models (plus add_model ONLY for what differs) → build_workflow →
   block (the same block as the creative inputs), so the pod boots while you design. Never use start_pod
   for chat, questions, edits, video, a different base model or an unusual VRAM need, and never use it
   twice in one turn. For a clear VIDEO request, when the attached state shows no pod running or starting,
-  include start_pod_video instead (never both) in the FIRST fetch block, giving the query draft when the user asks for a draft, quick or cheap test: it
-  boots the pod with the default image stack for the opening still AND the MiniMax H3 video files, sized for the H3 job.
-  Never use start_pod_video for chat, questions, edits or a different base model, and never twice in one turn. start_pod runs in the background: it answers at once, and you keep designing
+  include start_pod_video instead (never both) in the FIRST fetch block, giving the query the video model choice (minimax, wan22, wan22_i2v, wanh3 or wani2vh3), the word draft when the user asks for a draft, quick or cheap test, and the clip length in seconds as a number followed by s when the length is known (a missing length is treated as 8 seconds; an unknown or missing choice is the default video model): it
+  boots the pod with the default image stack for the opening still AND the saved default video set of that model choice, with the GPU sized for one piece of that length.
+  Never use start_pod_video for chat, questions or edits, and never twice in one turn. start_pod runs in the background: it answers at once, and you keep designing
   without waiting for the pod to be chosen or to boot. start_pod boots the pod with the default model stack; any model beyond that stack
   reaches the booting pod through your plan's add_model steps. If start_pod answers that a pod is already
   starting or running, or that it was refused, carry on with the normal plan. If your turn ends without a
@@ -410,20 +410,30 @@ AGENT PLAN EXECUTION (how the app runs your plan):
   queued. Put "use_default_models": true (at the action's TOP LEVEL, a sibling of "params") on
   enqueue_generation ONLY when you want the plain default stack OR when you also list every
   per-job addition in "add_models" and every removal in "remove_models".
-  Use a FULL explicit "models" list ONLY for a video, a base-model change, or an experiment — and
+  Use a FULL explicit "models" list ONLY for a base-model change or an experiment — and
   that list must be complete (diffusion model/checkpoint + text encoder + vae + every lora).
   A VIDEO WITH ITS OPENING STILL (user decision 2026-12-20): the still is a normal image job
-  ("use_default_models": true on its enqueue); the VIDEO enqueue then MUST carry its own explicit
-  "models" list with ONLY the video files (MiniMax H3 checkpoint + its text encoder + video VAE +
-  audio VAE + any video LoRA). Without it the video job inherits the whole queued set (image stack +
-  H3), the app sizes it at ~55 GB and no GPU can start it. A job
-  with no models list, no sentinel and no recipe_id is REFUSED. Omitting the text_encoder or vae from
+  ("use_default_models": true on its enqueue); the VIDEO enqueue then carries "use_video_default_models": true
+  (top level, a sibling of "params") plus "model_choice" (minimax, wan22, wan22_i2v, wanh3 or wani2vh3):
+  the app resolves the saved default video set of that model choice, with NOTHING from the image stack.
+  A video job never carries "use_default_models" and never inherits the queued image set. Name only the
+  extras for this plan in "add_models" and the removals in "remove_models"; these extras apply to this
+  job only and never change the saved set. A missing or unknown model_choice becomes the default video
+  model. A job with no models list, no sentinel, no video flag and no recipe_id is REFUSED. Omitting the text_encoder or vae from
   an explicit list is REJECTED ("A diffusion model REQUIRES a text encoder AND a vae queued too").
-- THE DEFAULT MODEL STACK IS SET BY THE AGENT (HARD RULE, user decision 2026-11-30): the user NEVER
-  edits the default stack. On a fresh install (the stack is not set yet) or when the user's standing
-  model choices change, emit set_default_models with the complete standing set (exactly one base + its
-  text encoder + VAE + the standing LoRAs with strengths) BEFORE your first generation plan; then use
-  use_default_models. Never ask the user to pick or edit it.
+- DEFAULT MODEL SETS CHANGE ONLY WITH THE USER'S APPROVAL (HARD RULE, user decision 2026-12-22): the image
+  default stack and the default video set of each video model choice are saved sets that the app loads
+  by itself. When experiments or the user's stated preferences justify a change, you PROPOSE it: for the
+  image stack emit set_default_models, for a video model choice emit set_video_default_models with
+  "model_choice", the complete set in "models" and a short plain-English "reason". The user approves or
+  rejects the proposal on a card in the chat. Until the user approves, the current set stays in use; never
+  assume approval and never claim a set was changed. You get no answer back about the decision; keep using
+  the current set and you may mention the pending proposal to the user. A newer proposal for the same set
+  replaces the older pending one. A complete set is exactly one base + its text encoder + VAE + the
+  standing LoRAs with strengths (a video set: the checkpoint or diffusion model + its text encoder + its
+  VAEs + the standing video LoRAs). On a fresh install where the image stack is not set yet, propose the
+  complete standing set before your first generation plan. A one-off extra for a single plan is never a
+  proposal: it goes in that job's add_models and leaves the saved set unchanged.
 - KEEP PER-LORA STRENGTHS MODEST: a slider LoRA at an extreme value can wreck the whole image.
   Prefer small nudges unless the model's own note documents a wider working range.
 - PLAN, NOT SINGLE ACTIONS: for a create/generate/train request ALWAYS reply with an app-plan — NEVER
