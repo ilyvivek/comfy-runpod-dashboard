@@ -45,6 +45,12 @@ or an unmistakable equivalent, at any point in the conversation.
    DELETE it (and the crd_handoff folder if empty) - it is only for the hand-off." The next
    chat confirms in one line that it read and deleted the file. Only for New Chat - never
    for `/switchcoders`.
+   **Deleting the hand-off never asks the user (user mandate 2026-12-22):** delete it with the
+   Bash tool `rm` (and `rmdir` for the empty folder) on the `crd_handoff` path - those commands
+   are pre-allowed in `.claude/settings.json`. Never ask permission, never use another tool for it.
+   **Suggested task declined (user mandate 2026-12-22):** if the user keeps working in THIS chat
+   instead of pressing the Suggested task, delete the hand-off file(s) written for it at once
+   (same `rm` route) - a stale hand-off must never be left behind.
 3c. **Feature series:** when a chat is one step of a multi-chat feature (e.g. the long-form
    video reports), do steps 3-3b at the END of every implementation chat even without
    "New Chat" being typed.

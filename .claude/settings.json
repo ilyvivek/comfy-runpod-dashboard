@@ -1,6 +1,11 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "permissions": {
+    "allow": [
+      "Bash(rm *crd_handoff*)",
+      "Bash(rm -f *crd_handoff*)",
+      "Bash(rmdir *crd_handoff*)"
+    ],
     "deny": [
       "Edit(/Mods_to_make.md)",
       "Edit(/.env)",
