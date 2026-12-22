@@ -146,3 +146,4 @@ helper** — the user never has to switch the main chat's model or thinking leve
 23. - A brief that adds a new model's graph AND its boot-set/install plumbing goes to two helpers (graph / plumbing) so neither passes ~40 turns or ~100k avg context. (Claude Code, 2026-12-22) (Claude Code, 2026-12-22)
 24. Before launching an implementer, count its items x files touched; if it looks like more than ~25 turns, split the brief before launch, never after it bloats (repeat miss 6x: long helper / high context). (Claude Code, 2026-12-22)
 25. - A text helper writing AI rules for a new model runs AFTER (or is given the output of) the code helper, so the rule lists every file/param the code requires. (Claude Code, 2026-12-22) (Claude Code, 2026-12-22)
+26. A code brief that touches video graph builders AND adds a UI setting goes to two helpers (graph / setting+UI) so neither nears ~100k average context. (Claude Code, 2026-12-22)
