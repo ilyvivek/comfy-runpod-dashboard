@@ -194,3 +194,11 @@ Next time: After any background build_exe.bat finishes, always verify with Get-P
 - Findings: 7-day helper polling counts: harness-runner 73 / 44 / 36 calls - the main cause of 150-240 step helpers.
 - Misses: first pass of the usage fix missed Antigravity's polling ban; a side-by-side diff of the other tool's overhaul commit should have come first.
 - Next time: when mirroring another tool's rule change, diff its whole commit before planning.
+
+## 2026-12-21 — Claude Code — Long-form video stage 1
+
+Task: long-form video stage 1 (8-10 s default, remove anchor examples, director-level originality, physics prompting, AI-designed colour grade) plus 14 tracking reports.
+Numbers: main 18 steps / 84k avg; investigator 7 / 53k; web research 8 / 65k; implementer 60 / 119k (over the 40/100k cap).
+Went well: research and app audit ran in parallel in the background; plan gated; main model did no build or polling; review by diff.
+Misses: one five-item implementer brief made a 60-step, 119k-average helper; the 3 s example had slipped past the existing no-examples rule because that rule only loaded with the instruction files.
+Next time: split large instruction-plus-code briefs into two parallel helpers (text edits / code+build) so each stays under 40 steps.
