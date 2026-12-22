@@ -71,7 +71,9 @@
     function renderProposal(p) {
         if (!p || typeof p !== "object" || !p.id || cards[p.id]) return;
         if (p.status && p.status !== "pending") return;
-        const dest = (typeof genDestination === "function") ? genDestination() : document.getElementById("assistant-messages");
+        // An approval card belongs in the chat beside the AI's "approve the card below" reply, like every
+        // other action card (fix 2026-12-22: it went to the generation side panel and was not on screen).
+        const dest = document.getElementById("assistant-messages");
         if (!dest) return;
         const card = el("div", "action-card dm-card");
         card.dataset.proposalId = p.id;
@@ -117,8 +119,7 @@
         dest.appendChild(card);
         uiLog(`[DefaultModels] Default-set approval card shown on screen: ${p.label || p.kind} (${full.length} model(s) in the proposed set, proposal ${p.id}).`);
         try {
-            if (dest.id === "chat-gen-list" && typeof openGenPanel === "function") openGenPanel();
-            else dest.scrollTop = dest.scrollHeight;
+            dest.scrollTop = dest.scrollHeight;
         } catch (e) { /* cosmetic */ }
     }
 
