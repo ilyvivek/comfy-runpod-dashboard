@@ -1,6 +1,7 @@
 """Long-form 12: HTTP endpoints for the film record / shot timeline (see backend/film_store.py)."""
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -82,6 +83,14 @@ async def films_clip(group: str, shot: int) -> FileResponse:
 
 @router.get("/api/films/{group}/shots/{shot}/still")
 async def films_still(group: str, shot: int) -> FileResponse:
+    rec = _need(group)
+    s = next((x for x in rec.get("shots") or [] if int(x.get("shot") or 0) == int(shot)), None)
+    p = film_store.to_abs((s or {}).get("still_file") or "")
+    if s and (not p or not p.is_file()):
+        # text-to-video film: no still image exists, so show the clip's first frame instead
+        frame = await asyncio.to_thread(film_store.ensure_shot_frame, group, shot)
+        if frame:
+            return FileResponse(frame)
     return _file_response(group, shot, "still_file")
 
 

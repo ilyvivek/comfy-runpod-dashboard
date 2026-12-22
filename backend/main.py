@@ -21,6 +21,7 @@ from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, StreamingResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -847,7 +848,24 @@ class _OutputsStaticFiles(StaticFiles):
     cached copy can never be stale). URLs without the stamp keep the default."""
 
     async def get_response(self, path: str, scope):  # type: ignore[override]
-        response = await super().get_response(path, scope)
+        try:
+            response = await super().get_response(path, scope)
+            _missing = response.status_code == 404
+        except StarletteHTTPException as _exc:
+            if _exc.status_code != 404:
+                raise
+            response, _missing = None, True
+        if _missing:
+            # a shot clip that the film code moved into films/<group>/shots/ is still reachable by its old name
+            try:
+                from backend.film_store import find_moved_file
+                _moved = find_moved_file(path)
+                if _moved:
+                    return FileResponse(_moved)
+            except Exception:
+                pass
+            if response is None:
+                raise StarletteHTTPException(status_code=404)
         try:
             from urllib.parse import parse_qs
             v = (parse_qs((scope.get("query_string") or b"").decode("latin-1")).get("v") or [""])[0]
@@ -7139,6 +7157,13 @@ def _resolve_output_in(date: str, name: str) -> Path:
             raise HTTPException(status_code=400, detail="Invalid output path.")
     path = OUTPUT_DIR / date / name
     if not path.is_file():
+        try:
+            from backend.film_store import find_moved_file
+            _moved = find_moved_file(f"{date}/{name}")
+        except Exception:
+            _moved = None
+        if _moved:
+            return _moved
         raise HTTPException(status_code=404, detail=f"No output file {date}/{name} was found.")
     return path
 

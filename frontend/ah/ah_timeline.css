@@ -16,6 +16,7 @@
 .tl-tile.tl-failed { border-color: var(--danger, #f87171); }
 .tl-tile.tl-rendering { border-color: var(--accent, #34d399); }
 .tl-thumb { position: relative; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; background: rgba(0, 0, 0, .35); }
+.tl-thumb video.tl-hover { position: absolute; inset: 0; pointer-events: none; }
 .tl-thumb img, .tl-thumb video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .tl-play { position: absolute; right: 8px; bottom: 8px; }
 .tl-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; }

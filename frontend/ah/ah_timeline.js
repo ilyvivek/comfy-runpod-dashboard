@@ -40,6 +40,8 @@
         deleted: {},         // group -> true once its shot clips were deleted
         confirmDel: false,
         busy: false,
+        pointerDown: false,   // a mouse press is in progress inside the panel: do not rebuild the buttons under it
+        renderLater: false,
     };
 
     function notifyChanged() {
@@ -132,6 +134,13 @@
         ov.addEventListener("mousedown", (e) => { if (e.target === ov) close(); });
         ov.addEventListener("click", onPanelClick);
         ov.addEventListener("change", onPanelChange);
+        ov.addEventListener("mousedown", () => { T.pointerDown = true; }, true);
+        document.addEventListener("mouseup", () => {
+            if (!T.pointerDown) return;
+            setTimeout(() => { T.pointerDown = false; if (T.renderLater) render(); }, 0);
+        }, true);
+        ov.addEventListener("mouseover", onThumbOver);
+        ov.addEventListener("mouseout", onThumbOut);
         document.body.appendChild(ov);
         document.addEventListener("keydown", (e) => { if (e.key === "Escape" && T.open) { e.stopPropagation(); close(); } }, true);
         return ov;
@@ -186,7 +195,7 @@
             `<div class="tl-row"><b>Shot ${n}</b><span class="tl-badge ${st[1]}">${esc(st[0])}</span><span class="tl-badge ${q[1]}">${esc(q[0])}</span><span style="flex:1"></span>` +
             `<button type="button" class="tl-b" data-tl="left" data-shot="${n}" title="Move earlier"${idx === 0 || gone ? " disabled" : ""}>&#9664;</button>` +
             `<button type="button" class="tl-b" data-tl="right" data-shot="${n}" title="Move later"${idx === count - 1 || gone ? " disabled" : ""}>&#9654;</button></div>` +
-            `<div class="tl-thumb" data-thumb="${n}"><img loading="lazy" alt="Still for shot ${n}" src="${esc(stillUrl(rec.group, n))}" onerror="this.style.visibility='hidden'">` +
+            `<div class="tl-thumb" data-thumb="${n}"><img loading="lazy" alt="Still for shot ${n}" src="${esc(stillUrl(rec.group, n) + "?v=" + encodeURIComponent(String(s.clip_file || "") + "|" + String(s.status || "") + "|" + String(rec.updated || "")))}" onerror="this.style.visibility='hidden'">` +
             (hasClip ? `<button type="button" class="tl-b tl-play" data-tl="play" data-shot="${n}">&#9654; Play clip</button>` : "") + `</div>` +
             (s.status === "failed" ? `<div class="tl-note">Shot ${n} failed - re-render it.${s.error ? " " + esc(s.error) : ""}</div>` : "") +
             `<div class="tl-row"><span>${esc(Number(s.seconds) || 0)} sec</span><span>&middot; ${esc(s.model || "model not set")}</span></div>` +
@@ -205,6 +214,10 @@
         if (!ov || !T.open) return;
         const rec = T.detail[T.open];
         if (!rec || !T.work) return;
+        // A live update must not rebuild the panel between a button press and release (the click would be lost),
+        // nor while a hover preview is playing: do it right after.
+        if (T.pointerDown || ov.querySelector("video.tl-hover")) { T.renderLater = true; return; }
+        T.renderLater = false;
         // keep scroll position across live re-renders
         const bodyOld = ov.querySelector(".tl-body");
         const scroll = bodyOld ? bodyOld.scrollTop : 0;
@@ -252,6 +265,33 @@
             else w[f] = Math.max(0, Number(el.value) || 0);
         });
     }
+    // Hover preview: the clip plays muted and looping inside the shot tile while the pointer is on it.
+    function onThumbOver(e) {
+        const th = e.target.closest && e.target.closest(".tl-thumb");
+        if (!th || (e.relatedTarget && th.contains(e.relatedTarget))) return;
+        if (th.querySelector("video")) return;                       // already playing (hover or the Play button)
+        const rec = T.detail[T.open];
+        const n = Number(th.dataset.thumb);
+        const s = rec && shotOf(rec, n);
+        if (!rec || !s || !s.clip_file || clipsGone(rec)) return;
+        const v = document.createElement("video");
+        v.className = "tl-hover";
+        v.muted = true; v.loop = true; v.autoplay = true; v.playsInline = true;
+        v.src = clipUrl(rec.group, n);
+        const img = th.querySelector("img");
+        th.insertBefore(v, img ? img.nextSibling : th.firstChild);
+        const pr = v.play(); if (pr && pr.catch) pr.catch(() => {});
+        tlog(`Hover preview of shot ${n}.`);
+    }
+    function onThumbOut(e) {
+        const th = e.target.closest && e.target.closest(".tl-thumb");
+        if (!th || (e.relatedTarget && th.contains(e.relatedTarget))) return;
+        const v = th.querySelector("video.tl-hover");
+        if (!v) return;
+        try { v.pause(); } catch (x) { /* ignore */ }
+        v.remove();
+        if (T.renderLater) render();
+    }
     function onPanelChange(e) {
         const el = e.target.closest && e.target.closest("[data-tl-f]");
         if (!el || !T.work) return;
@@ -284,7 +324,7 @@
     }
 
     async function act(label, fn) {
-        if (T.busy) return;
+        if (T.busy) { tlog(`${label} ignored: another timeline action is still running (expected idle, found busy).`, "warn"); return; }
         T.busy = true;
         try { await fn(); } catch (e) {
             ttoast(`${label} did not work: ${e.message || e}`, "error");
@@ -294,12 +334,14 @@
 
     function onPanelClick(e) {
         const b = e.target.closest && e.target.closest("[data-tl]");
-        if (!b || b.disabled) return;
+        if (!b) return;
+        if (b.disabled) { tlog(`Click on "${b.dataset.tl}" ignored: that button is disabled (expected enabled).`, "warn"); return; }
         const what = b.dataset.tl;
+        if (what !== "play") tlog(`Button "${what}"${b.dataset.shot ? " shot " + b.dataset.shot : ""} clicked.`);
         const n = Number(b.dataset.shot);
         const rec = T.detail[T.open];
         if (what === "close") return close();
-        if (!rec || !T.work) return;
+        if (!rec || !T.work) { tlog(`Click on "${what}" ignored: no film is loaded in the panel (found record ${rec ? "yes" : "no"}, working copy ${T.work ? "yes" : "no"}).`, "warn"); return; }
         const g = rec.group;
         if (what === "left" || what === "right") {
             readWorkFromDom();
@@ -328,7 +370,7 @@
         }
         if (what === "rejoin") {
             return act("Joining the film", async () => {
-                if (!(await save())) return;
+                if (!(await save())) { tlog("Re-join stopped: the timeline changes could not be saved first.", "warn"); return; }
                 await post(`/api/films/${encodeURIComponent(g)}/rejoin`, {});
                 tlog("Re-join requested.");
                 ttoast("Joining the film again...");
@@ -343,9 +385,9 @@
         }
         if (what === "finals") {
             return act("Final render", async () => {
-                if (!(await save())) return;
+                if (!(await save())) { tlog("Final render stopped: the timeline changes could not be saved first.", "warn"); return; }
                 const shots = T.work.order.filter((x) => T.work.shots[x] && T.work.shots[x].approved);
-                if (!shots.length) { ttoast("Tick 'Approved' on at least one shot first.", "error"); return; }
+                if (!shots.length) { tlog("Final render stopped: no shot is ticked 'Approved' (expected at least one).", "warn"); ttoast("Tick 'Approved' on at least one shot first.", "error"); return; }
                 await post(`/api/films/${encodeURIComponent(g)}/render-finals`, { shots });
                 tlog(`Final render requested for shots ${shots.join(", ")}.`);
                 ttoast(`Rendering ${shots.length} approved shot${shots.length === 1 ? "" : "s"} at final quality.`);
@@ -468,6 +510,23 @@
     }, true);
 
     window.addEventListener("ah-progress-event", (e) => onEvent(e.detail));
-    window.AHTimeline = { refresh, isFilm, openForItem, openGroup, showClips, cardHtml, attachOpenButton };
+        // Plain-English description of what the film's shots are doing now, for the plan card ("" when idle).
+    function activityText(groups) {
+        try {
+            const parts = [];
+            (groups || []).forEach((g) => {
+                const rec = T.detail[g];
+                if (!rec) return;
+                const live = (rec.shots || []).filter((s) => s.status === "queued" || s.status === "rendering");
+                if (!live.length) return;
+                const drafts = live.filter((s) => s.quality === "draft").map((s) => s.shot);
+                const finals = live.filter((s) => s.quality !== "draft").map((s) => s.shot);
+                if (drafts.length) parts.push(`Drafting shot${drafts.length > 1 ? "s" : ""} ${drafts.join(", ")}`);
+                if (finals.length) parts.push(`Rendering final${finals.length > 1 ? "s" : ""} for shot${finals.length > 1 ? "s" : ""} ${finals.join(", ")}`);
+            });
+            return parts.join("; ");
+        } catch (e) { return ""; }
+    }
+    window.AHTimeline = { activityText, refresh, isFilm, openForItem, openGroup, showClips, cardHtml, attachOpenButton };
     setTimeout(refresh, 2500);
 })();

@@ -4657,13 +4657,22 @@
         const rawRun = (pc && pc._runId) || (b.approval && b.approval.pc.dataset.runId) || (snap && snap.runId) || sh.dataset.run || "";
         const runId = aliasRun(rawRun);
         if (runId) sh.dataset.run = runId;
-        const jobs = runId ? jobsAll.filter((j) => String(aliasRun(j.run_id)) === String(runId)) : [];
+        let jobs = runId ? jobsAll.filter((j) => String(aliasRun(j.run_id)) === String(runId)) : [];
+        // Film re-renders (quick previews, finals, single-shot re-renders) are new jobs of the SAME film: count them
+        // with this plan even if their run id was lost, and say in plain words what the film is doing.
+        const filmGroups = Array.from(new Set(jobs.map((j) => String((j.params && j.params.scene_group) || "")).filter(Boolean)));
+        if (filmGroups.length) {
+            const have = new Set(jobs);
+            jobsAll.forEach((j) => { if (!have.has(j) && filmGroups.includes(String((j.params && j.params.scene_group) || ""))) jobs.push(j); });
+        }
+        let filmTxt = "";
+        try { filmTxt = (filmGroups.length && window.AHTimeline && window.AHTimeline.activityText) ? window.AHTimeline.activityText(filmGroups) : ""; } catch (e) { filmTxt = ""; }
         const liveJobs = jobs.some((j) => JOB_LIVE.includes(String(j.status || "").toLowerCase()));
         const runActive = !!(pc && window.__agentPlanCards && window.__agentPlanCards.has(pc));
         const approving = !!b.approval;
         sh._approvalCard = b.approval ? b.approval.pc : null;
         const denied = !approving && !!(pc && pc._runId && Array.from(document.querySelectorAll(".action-card[data-run-id]")).some((c) => c.dataset.runId === pc._runId && c.querySelector(".action-status.no")));
-        const alive = liveJobs || runActive;
+        const alive = liveJobs || runActive || !!filmTxt;
         const assigned = assignJobs(items, jobs);
         let rows = items.map((it, i) => rowModel(it, assigned[i], alive));
         if (!pc && snap && Array.isArray(snap.rows) && !jobs.length) {
@@ -4714,6 +4723,7 @@
         } else {
             top += `<div class="ah-ps-head"><span class="ah-ps-title">Plan</span><span class="ah-ps-meta">${esc(meta)}</span>${chip}</div>`;
             if (state === "running") top += `<div class="ah-ps-bar" role="progressbar" aria-valuenow="${pctAll}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pctAll}%"></i></div>`;
+            if (state === "running" && filmTxt) top += `<p class="ah-ps-note">${esc(filmTxt)}…</p>`;
             if (total) top += `<ul class="ah-ps-rows">${sheetRowsHtml(rows, approving ? "approval" : "run")}</ul>`;
             if (approving) {
                 const seen = new Set(), union = [];

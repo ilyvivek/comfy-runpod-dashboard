@@ -170,6 +170,56 @@ def find_group_by_file(path: str) -> str:
     return ""
 
 
+def find_moved_file(rel: str) -> Path | None:
+    """Where a clip that the film code MOVED out of its day folder lives now (None when it is not a moved clip).
+    Lets the Outputs card / gallery keep showing a shot clip by its old name."""
+    want = str(rel or "").strip().replace("\\", "/").lstrip("/")
+    if not want:
+        return None
+    root = films_root()
+    if not root.is_dir():
+        return None
+    for d in root.iterdir():
+        rec = _read_json(d / "film.json") if d.is_dir() else None
+        if not isinstance(rec, dict):
+            continue
+        for s in rec.get("shots") or []:
+            if str(s.get("orig_clip") or "").replace("\\", "/").lstrip("/") == want and s.get("clip_file"):
+                p = to_abs(s.get("clip_file"))
+                if p and p.is_file():
+                    return p
+    return None
+
+
+def ensure_shot_frame(group: str, shot_no: int) -> Path | None:
+    """A picture for a shot tile when the shot has no still image (text-to-video films): the clip's first frame,
+    extracted once with ffmpeg and cached beside the clip (re-extracted when the clip is newer). None when impossible."""
+    rec = load_film(group)
+    if not rec:
+        return None
+    shot = next((s for s in rec.get("shots") or [] if int(s.get("shot") or 0) == int(shot_no)), None)
+    if not shot:
+        return None
+    clip = to_abs(shot.get("clip_file") or "")
+    if not clip or not clip.is_file():
+        return None
+    out = clip.with_name(f"shot_{int(shot_no):02d}_frame.png")
+    try:
+        if out.is_file() and out.stat().st_mtime >= clip.stat().st_mtime:
+            return out
+        from backend.video_stitch import extract_video_frame
+        data = extract_video_frame(clip, 0.0)
+        if not data:
+            logger.warning("[Film] Could not read a first frame from %s for the shot %s tile (ffmpeg gave nothing).", clip.name, shot_no)
+            return None
+        out.write_bytes(data)
+        logger.info("[Film] Shot %s of '%s' has no still image; saved the clip's first frame as %s for its tile.", shot_no, group, to_rel(out))
+        return out
+    except Exception as exc:
+        logger.warning("[Film] Could not make the first-frame picture for shot %s of '%s' (%s).", shot_no, group, exc)
+        return None
+
+
 # ------------------------------------------------------------------ broadcasting
 
 async def _emit(rec: dict[str, Any], rendering_shot: int = 0) -> None:
@@ -229,9 +279,10 @@ def register_job(job: Any) -> str:
             rec["script"] = str(meta.get("script"))
         if isinstance(p.get("color_grade"), dict) and p["color_grade"] and not rec.get("grade"):
             rec["grade"] = dict(p["color_grade"])
-        if p.get("seed") in (None, "", -1, "-1"):
-            p["seed"] = random.randint(0, 2 ** 32 - 1)
-            logger.info("[Film] Shot %d had no seed; fixed seed %s so a re-render can repeat it.", idx, p["seed"])
+        if p.get("seed") in (None, "", -1, "-1", 0, "0"):
+            seed_before = p.get("seed")
+            p["seed"] = random.randint(1, 2 ** 32 - 1)
+            logger.info("[Film] Shot %d had seed %r (unset or 0); gave it its own random seed %s so a re-render can repeat it.", idx, seed_before, p["seed"])
         try:
             secs = float(sh.get("seconds"))
         except (TypeError, ValueError):
@@ -395,15 +446,46 @@ async def _single_shot_grade(rec: dict[str, Any], job: Any) -> None:
 
 # ------------------------------------------------------------------ joining
 
-def _join_blocking(rec: dict[str, Any]) -> dict[str, Any]:
+def _move_clip_safely(src: Path, dst: Path, what: str) -> tuple[Path, bool]:
+    """Move a file, tolerating a player that still holds it open (Windows 'file in use').
+    Tries a rename a few times with short waits, then a copy (the original is removed if it can be, else left).
+    Returns (the path that now holds the file, True when it is at dst). Never raises; on total failure the file stays at src."""
+    last = ""
+    for attempt in range(1, 6):
+        try:
+            os.replace(src, dst)
+            if attempt > 1:
+                logger.info("[Film] Moved %s on attempt %d: %s -> %s.", what, attempt, src.name, to_rel(dst))
+            return dst, True
+        except OSError as exc:
+            last = str(exc)
+            logger.warning("[Film] Could not move %s (%s) - attempt %d of 5, waiting 1 s.", what, exc, attempt)
+            time.sleep(1.0)
+    try:
+        shutil.copy2(src, dst)
+        logger.warning("[Film] Moving %s kept failing (%s); COPIED it to %s instead (expected a move, the original is still in use).", what, last, to_rel(dst))
+        try:
+            src.unlink()
+        except OSError as exc:
+            logger.warning("[Film] Copied %s but the original %s could not be removed yet (%s) - it stays where it is; nothing is lost.", what, src.name, exc)
+        return dst, True
+    except OSError as exc:
+        logger.error("[Film] Could not move or copy %s (expected the file at %s, found error %s) - it stays at %s and the record keeps that path.",
+                     what, to_rel(dst), exc, to_rel(src))
+        return src, False
+
+
+def _join_blocking(rec: dict[str, Any], new_shots: dict[int, dict[str, str]] | None = None) -> dict[str, Any]:
     """Move the clips and stills into films/<group>/shots/, join them in order with trims and transitions,
-    grade the joined film once. Runs in a worker thread; returns the new facts (the caller updates the record)."""
+    grade the joined film once. Runs in a worker thread; returns the new facts (the caller updates the record).
+    new_shots is filled IN PLACE as each file moves, so the caller can save the real paths even if a later step raises."""
     from backend.video_stitch import apply_designed_grade, join_shots
     group = str(rec["group"])
     sd = shots_dir(group)
     sd.mkdir(parents=True, exist_ok=True)
     moved_names: list[str] = []
-    new_shots: dict[int, dict[str, str]] = {}
+    if new_shots is None:
+        new_shots = {}
     clips: list[Path] = []
     for s in rec["shots"]:
         n = int(s.get("shot") or 0)
@@ -411,23 +493,26 @@ def _join_blocking(rec: dict[str, Any]) -> dict[str, Any]:
         if not src or not src.is_file():
             return {"ok": False, "error": f"shot {n}'s clip file is missing (expected {s.get('clip_file')!r})"}
         dst = sd / f"shot_{n:02d}.mp4"
+        entry = {"clip_file": to_rel(src)}
         if src.resolve() != dst.resolve():
-            os.replace(src, dst)
-            moved_names.append(src.name)
-            logger.info("[Film] Moved shot %d clip %s -> %s (kept, hidden from the gallery).", n, src.name, to_rel(dst))
-        entry = {"clip_file": to_rel(dst)}
+            where, moved = _move_clip_safely(src, dst, f"shot {n} clip {src.name}")
+            if moved:
+                moved_names.append(src.name)
+                entry = {"clip_file": to_rel(dst), "orig_clip": to_rel(src)}
+                logger.info("[Film] Moved shot %d clip %s -> %s (kept, hidden from the gallery).", n, src.name, to_rel(dst))
+            dst = where
+        else:
+            entry = {"clip_file": to_rel(dst)}
+        new_shots[n] = dict(entry)
         still = to_abs(s.get("still_file") or "")
         if still and still.is_file():
             sdst = sd / f"shot_{n:02d}_still{still.suffix.lower()}"
             if still.resolve() != sdst.resolve():
-                try:
-                    os.replace(still, sdst)
+                sdst, _ok = _move_clip_safely(still, sdst, f"shot {n} still {still.name}")
+                if _ok:
                     moved_names.append(still.name)
-                except OSError as exc:
-                    logger.warning("[Film] Could not move the still %s (%s) - left where it is.", still.name, exc)
-                    sdst = still
             entry["still_file"] = to_rel(sdst)
-        new_shots[n] = entry
+        new_shots[n] = dict(entry)
         clips.append(dst)
     trims = [(float(s.get("trim_in") or 0.0), float(s.get("trim_out") or 0.0)) for s in rec["shots"]]
     transitions = [str(s.get("transition") or "cut") for s in rec["shots"]]
@@ -486,10 +571,15 @@ async def join_film(group: str, reason: str = "") -> dict[str, Any]:
             return {"ok": False, "error": "some shots are not finished: " + ", ".join(str(s.get("shot")) for s in bad)}
         logger.info("[Film] Joining film '%s' (%s): %d shots, order %s, transitions %s.", group, reason, len(rec["shots"]),
                     [s.get("shot") for s in rec["shots"]], [s.get("transition") for s in rec["shots"]])
-        res = await asyncio.to_thread(_join_blocking, copy.deepcopy(rec))
+        partial: dict[int, dict[str, str]] = {}
+        try:
+            res = await asyncio.to_thread(_join_blocking, copy.deepcopy(rec), partial)
+        except Exception as exc:
+            logger.error("[Film] Joining film '%s' raised %s - saving the paths that really exist and keeping every clip.", group, exc)
+            res = {"ok": False, "error": f"the join step crashed ({exc})", "new_shots": partial}
         rec = load_film(group) or rec
         for s in rec["shots"]:
-            upd = (res.get("new_shots") or {}).get(int(s.get("shot") or 0))
+            upd = (res.get("new_shots") or partial).get(int(s.get("shot") or 0))
             if upd:
                 s.update(upd)
         if not res.get("ok"):
