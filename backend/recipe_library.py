@@ -1534,6 +1534,9 @@ def _video_upscale_size(family: str, width: int, height: int, upscale: float, ca
     if factor == 0:
         return 0, 0
     if factor < 0:
+        # User decision 2026-12-22: automatic plain resize is OFF until a real AI upscaler is added (Long-form 7).
+        logger.info("[RecipeLib] Video upscale off: automatic upscale is disabled until a real AI upscaler is added (canvas %dx%d).", width, height)
+        return 0, 0
         if not canvas_defaulted or not family or width <= 0 or height <= 0:
             return 0, 0
         factor = 1.5 if family == "minimax" else (1080.0 / float(height))

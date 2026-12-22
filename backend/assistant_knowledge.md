@@ -2995,8 +2995,8 @@ enqueue_generation) with THREE differences:
      video model that re-renders fine detail and holds it steady across
      frames. It costs roughly half a normal generation again and is applied
      to single-pass clips only.
-   - `upscale` (a size factor; 0 = off; leave it out for the automatic default) — the app
-     resizes the finished video after rendering. The app upscales a finished MiniMax H3 video to 1.5 times its rendered size by itself, and a Wan video up to about 1080 lines tall, whenever the canvas is the family default; the optional job param "upscale" (inside params) is a size factor, and 0 turns it off. A video asked for at 2K gets width 2048 and height 1152 written explicitly and is not upscaled.
+   - `upscale` (a size factor above 1; leave it out for no resize) — the app
+     resizes the finished video after rendering with a plain resize that adds no detail. The app does NOT upscale on its own; set "upscale" (inside params) only when the user asks for a bigger video file. A video asked for at 2K gets width 2048 and height 1152 written explicitly and is not upscaled.
    - `interpolate` (2 or 4) — frame interpolation for smoother motion; the
      clip is written at the raised frame rate. It REQUIRES a frame-interpolation
      model queued in the same plan with model_type "frame_interpolation", or
@@ -3138,7 +3138,7 @@ MINIMAX H3 OPTIMAL SETTINGS (the app's own defaults; you set the parameters and
       euler gives noticeably softer video), steps 8, cfg 1.0, fps 24, NO turbo
       LoRA. DEFAULT = 1344x768, 8 steps, no turbo, fp8 pruned checkpoint
       minimax_h3_fl2va_pruned_fp8_scaled.safetensors (user decision 2026-12-20;
-      the default canvas is the model's native 1344x768 and the app upscales the finished video; measured realism: 2K 8-step 8/10, 1344x768 8-step 7/10, 8-step turbo 6/10,
+      the default canvas is the model's native 1344x768; measured realism: 2K 8-step 8/10, 1344x768 8-step 7/10, 8-step turbo 6/10,
       4-step turbo 4.5-5/10, 864x480 3.5/10). The int8 checkpoint is a known
       alternative but about 40% slower with no quality gain. The canvas is a
       multiple of 32. CHEAPER / FASTER request: 1344x768 at 8 steps (still no

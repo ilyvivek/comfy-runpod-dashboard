@@ -230,8 +230,10 @@ No token ledger, no cost report, no opening confirmation sentence.
 - `/build` — rebuild and verify the exe.
 - `/harness` — test exactly this conversation's changes with the harness (creates the
   cases needed; runs at once, paid cases included).
-- `/newchat` — write the paste-ready paragraph for a fresh chat, ALSO offer it as a
-  Suggested task (same paragraph verbatim, one-click "Start session"), and stop work.
+- `/newchat` — write the paste-ready paragraph, ALWAYS a full hand-off file in
+  `%TEMP%\crd_handoff\` (any task size; the next chat reads then deletes it), and a
+  Suggested task pointing to that file; then stop work. Multi-chat features do this at the
+  end of every implementation chat.
 - `/retro` — review how well this chat followed the speed and safety rules.
 - `/switchcoders` — stop work and write the paste-ready paragraph that hands the task to
   Antigravity (it follows only its own rules; this chat's specific behaviours travel in

@@ -28,17 +28,27 @@ or an unmistakable equivalent, at any point in the conversation.
    - the exact first action for the next chat;
    - any user approval or constraint that still applies;
    - whether the working tree has uncommitted changes, and which files.
-3a. **Also create a Suggested task (user mandate 2026-12-21)** with the
-   `mcp__claude-vscode__suggestSession` tool, right after the code block: a short `title`
-   naming the task, and as `prompt` the SAME paragraph, VERBATIM — not a summary — so the
-   user can just press "Start session" and the new chat continues exactly as if they had
-   pasted it. The tool caps the prompt at 1500 characters, so write the paragraph to fit
-   (dense, no filler); if it truly cannot fit, save the full paragraph to
-   `%TEMP%\crd_handoff\handoff_<yyyymmdd_hhmm>.md` (outside the repo), keep the code block
-   complete, and make the task prompt the paragraph's first part plus "Read the rest of the
-   hand-off at <absolute path>, then DELETE that file (and the crd_handoff folder if it is
-   empty) as your first action — it is only for the hand-off." Only for New Chat — never
+3a. **ALWAYS write a hand-off FILE, whatever the task size (user mandate 2026-12-22).**
+   Save `%TEMP%\crd_handoff\handoff_<yyyymmdd_hhmm>.md` (outside the repo; mkdir first).
+   Structure, in this order, plain headings:
+   `Goal and scope` · `User decisions and constraints still in force` (with dates) ·
+   `Done` (commit ids, files, functions, how verified) · `Verified facts` (file:line, node
+   names, identifiers checked against source) · `UNVERIFIED assumptions` (say plainly what
+   was NOT checked, so the next chat checks it before planning on it) · `Not to do / do not
+   raise` (things the user already dismissed) · `Next steps, in order` · `Open questions for
+   the user` · `Uncommitted files` · `First action`.
+   Only include items you have checked are true and still matter; never pass on a concern the
+   user has not seen or has already dismissed as if it were an open issue.
+3b. **Also create a Suggested task (user mandate 2026-12-21)** with the
+   `mcp__claude-vscode__suggestSession` tool, right after the code block: a short `title`,
+   and as `prompt` the paragraph from step 3 condensed to fit 1500 characters, ENDING with:
+   "FIRST read the full hand-off at <absolute path of the file>; after you have read it,
+   DELETE it (and the crd_handoff folder if empty) - it is only for the hand-off." The next
+   chat confirms in one line that it read and deleted the file. Only for New Chat - never
    for `/switchcoders`.
+3c. **Feature series:** when a chat is one step of a multi-chat feature (e.g. the long-form
+   video reports), do steps 3-3b at the END of every implementation chat even without
+   "New Chat" being typed.
 4. **Never lose uncommitted work silently.** Name every modified, uncommitted file in the
    paragraph (yours and the user's) and say plainly that it is uncommitted.
 5. **Start no new work** after the paragraph — nothing else follows it.
