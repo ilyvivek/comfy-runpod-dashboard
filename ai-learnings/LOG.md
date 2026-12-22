@@ -313,3 +313,7 @@ Task: long-form test loop - T1 H3 diagnosis, VRAM floor fix, canvas rules, T1 ru
 Numbers: main 32 steps, 87k avg. Helpers 8; implementer a87b84 28 turns 103k avg (continued past cap for build); harness-runner 41 turns, 20 sleep/wait calls (polling again despite brief).
 Misses: harness-runner still polls; continued an implementer for the build instead of fresh; runner forgot case timeouts (now in cases).
 Strategy: use the new CRD_BUILD_THEN_TEST so one helper builds+tests; runner brief must name stall_watch.js explicitly.
+
+## 2026-12-22 — Claude Code — Long-form T1 H3: evidence stall check, shot-list rule, single-instance guard
+
+Main chat stayed short; all edits, builds and paid runs went to helpers. Misses: two build-then-test harness runners ran 45-49 turns (~85k avg) because build + 45-min paid run + analysis sat in one helper; one runner did 7 wait/check calls. Round 2 was wasted by a self-made bug (build script and harness each opened an app). "build 3" main-chat count is greps of build_exe.bat, not builds. Next time: split build (implementer) from the long paid run (runner) so neither passes 40 turns.

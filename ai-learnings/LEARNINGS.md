@@ -158,3 +158,4 @@ helper** — the user never has to switch the main chat's model or thinking leve
 31. - Before briefing a speed change (fps, steps, canvas), confirm the model's nodes expose that input with one grep; if not, ask the user before briefing (repeat miss: rule 20). (Claude Code, 2026-12-22)
 32. - Before any paid harness run, confirm offline that each case's prompt drives the intended model/path (named model, expected plan type); a case that doesn't name its target model is a bug. (Claude Code, 2026-12-22) (Claude Code, 2026-12-22)
 33. - Every harness-runner brief names .claude/tools/stall_watch.js as the ONLY way to wait, and forbids grep/sleep checks on the console file (repeat miss: runner polling 20x). (Claude Code, 2026-12-22)
+34. - Build-then-test of a paid run longer than ~20 min is split: implementer builds, a fresh harness-runner only runs+analyses, so neither passes 40 turns. (Claude Code, 2026-12-22) (Claude Code, 2026-12-22)
