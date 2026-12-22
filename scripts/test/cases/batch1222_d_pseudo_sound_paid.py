@@ -30,4 +30,4 @@ async def teardown(harness: dict) -> None:
     await lf.paid_teardown(harness, LABEL, KEY)
 
 
-checks = lf.build_checks(KEY, LABEL, "pseudo", {'min_pieces': 2, 'expect_card': True, 'auto_approve_test': True, 'timeout_s': 1700.0, 'what': 'Pseudo-hybrid long film with sound', 'must_log': [('Pseudo-hybrid', 'pseudo-hybrid graph built')]})
+checks = lf.build_checks(KEY, LABEL, "pseudo", {'min_pieces': 2, 'pseudo_per_piece': True, 'expect_card': True, 'auto_approve_test': True, 'timeout_s': 1700.0, 'what': 'Pseudo-hybrid long film with sound', 'must_log': [('Pseudo-hybrid', 'pseudo-hybrid graph built')]})

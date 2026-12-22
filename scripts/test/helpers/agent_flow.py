@@ -762,7 +762,15 @@ async def send_with_refusal_ladder(harness: dict, label: str, prompt: str, tag: 
         if st["idx"] >= len(LADDER):
             raise RuntimeError(f"every configuration refused: tally {st['tally']}")
         cfg = LADDER[st["idx"]]
-        await _ladder_activate(harness, label, cfg)
+        try:
+            await _ladder_activate(harness, label, cfg)
+        except RuntimeError as exc:
+            if "not found" in str(exc):
+                print(f"[harness {label}] ladder: {exc}; skipping to the next configuration", flush=True)
+                st["idx"] += 1
+                st["consec"] = 0
+                continue
+            raise
         if attempts > 0 and new_session:
             page = harness["driver"].page
             await page.evaluate("""() => { const b = document.getElementById('ah-ses-new-btn') || document.getElementById('ah-ses-slim-new-btn'); if (b) b.click(); }""")

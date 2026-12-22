@@ -1,9 +1,9 @@
-"""CASES: batch1222_b_film_h3_paid
+"""CASES: batch1222_c_film_h3_paid
 
 PAID (own run, ONE pod session). Long-form FINAL test 2026-12-22: H3 multi-shot film from chat: script + shot list card (cast, estimate), real cuts, film record, timeline.
 Prompt: scripts/test/results/b1222_prompts.json key "film" (explicit, not committed).
 Needs: CRD_TEST_CASE_TIMEOUT_S=3000 CRD_TEST_CHECK_TIMEOUT_S=1800
-Run:  .\\venv\\Scripts\\python.exe -u scripts\\test\\run.py batch1222_b_film_h3_paid
+Run:  .\\venv\\Scripts\\python.exe -u scripts\\test\\run.py batch1222_c_film_h3_paid
 """
 from __future__ import annotations
 
@@ -13,9 +13,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from helpers import lf1222 as lf  # noqa: E402
 
-name = "batch1222_b_film_h3_paid"
+name = "batch1222_c_film_h3_paid"
 LABEL = "batch1222_"
-KEY = "b1222b"
+KEY = "b1222c"
 needs_app = True
 retry_once_on_inconclusive = False
 allow_boot_rerace = True

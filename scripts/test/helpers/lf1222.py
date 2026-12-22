@@ -107,17 +107,32 @@ async def drive_run(harness: dict, label: str, key: str, prompt: str, tag: str, 
     """Send the prompt, handle the long-form card + the plan card, wait for the run to finish. Never fails on AI choices; returns the evidence."""
     s = st(harness, key)
     page = harness["driver"].page
-    start = len(log_lines(harness))
+    start = s.get("sent_idx")
+    if start is None and harness.get("_ladder_attempt_log_start") is not None and aflow.queue_jobs(harness):
+        start = harness["_ladder_attempt_log_start"]   # a job of this run is already queued: do not send again
+        s["sent_idx"] = start
+    resumed = start is not None
+    if not resumed:
+        start = len(log_lines(harness))
     ev = {"start_idx": start, "card_text": "", "card_seen_at": None, "card_status_after": "", "approved_by": "", "run_status": None}
-    await aflow.send_with_refusal_ladder(
-        harness, label, prompt, tag,
-        lambda: bool(lines_since(harness, start, "STEP ")) or any(True for _ in aflow.queue_jobs(harness)),
-        new_session=True,
-    )
+    if not resumed:
+        await aflow.send_with_refusal_ladder(
+            harness, label, prompt, tag,
+            lambda: bool(lines_since(harness, start, "STEP ")) or any(True for _ in aflow.queue_jobs(harness)),
+            new_session=True,
+        )
+        # only log lines of the LAST attempt count (refused attempts also print "Run ... finished")
+        start = harness.get("_ladder_attempt_log_start", start)
+        s["sent_idx"] = start
+        ev["start_idx"] = start
+    else:
+        blog(label, f"{tag}: resuming the wait for the already-sent prompt (log index {start})")
     t0 = time.time()
     nudged = False
     lf_done = False
     plan_clicks = 0
+    seen_jobs = False
+    idle_since = None
     while time.time() - t0 < timeout_s:
         info = await _card_info(page)
         if info["lf"] and not lf_done:
@@ -147,7 +162,19 @@ async def drive_run(harness: dict, label: str, key: str, prompt: str, tag: str, 
             if m:
                 ev["run_status"] = m.group(2)
                 break
-        if ev["run_status"]:
+        # "Run finished" only means the AI's plan is done; the generation runs on in the queue.
+        # Finish when the AI run is done AND the queue has been seen with jobs AND is empty again.
+        try:
+            jobs = aflow.queue_jobs(harness)
+        except Exception:  # noqa: BLE001
+            jobs = ["?"]
+        if jobs:
+            seen_jobs = True
+            idle_since = None
+        elif ev["run_status"]:
+            idle_since = idle_since or time.time()
+        if ev["run_status"] and ((seen_jobs and idle_since and time.time() - idle_since > 20)
+                                 or (not seen_jobs and time.time() - t0 > 240 and not info["lf"])):
             break
         if not nudged and time.time() - t0 > 200 and not aflow.queue_jobs(harness) and not info["lf"]:
             blog(label, f"{tag}: nothing after 200 s; answering once with 'go ahead'")
@@ -166,6 +193,41 @@ def grep(ev: dict, *needles: str, tail: int = 8, width: int = 230) -> list[str]:
 
 def bad_lines(ev: dict) -> list[str]:
     return [ln.strip()[-230:] for ln in ev.get("lines", []) if re.search(r"\b(ERROR|FAILED|Traceback)\b", ln) and "uvicorn" not in ln][:12]
+
+
+def media_review(harness: dict, label: str, key: str) -> list[str]:
+    """Find videos made since the run started, report duration/audio (ffmpeg -i), extract frames:
+    opening, middle, last and a pair around every guessed join (n pieces from the plan), plus a contact sheet."""
+    import subprocess
+    s = st(harness, key)
+    t0 = s.get("t0", 0) - 5
+    out_dir = ROOT / "scripts" / "test" / "results" / "frames" / f"{label}{key}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    ff = "ffmpeg"
+    vids = sorted([p for p in (ROOT / "dist" / "outputs").rglob("*.mp4") if p.stat().st_mtime >= t0], key=lambda p: p.stat().st_mtime)
+    res = []
+    for v in vids:
+        r = subprocess.run([ff, "-hide_banner", "-i", str(v)], capture_output=True, text=True)
+        txt = r.stderr
+        m = re.search(r"Duration: (\d+):(\d+):([\d.]+)", txt)
+        dur = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)) if m else 0.0
+        audio = "Audio:" in txt
+        fps = re.search(r"(\d+(?:\.\d+)?) fps", txt)
+        res.append(f"{v.name}: {dur:.2f}s audio={audio} fps={fps.group(1) if fps else '?'}")
+        if dur <= 0:
+            continue
+        pcs = max([int(x) for x in re.findall(r"expected (\d+) piece", " ".join((s.get('ev') or {}).get('lines', [])))] or [1])
+        pts = {"first": 0.05, "mid": dur / 2, "last": max(dur - 0.1, 0)}
+        for i in range(1, pcs):
+            j = dur * i / pcs
+            pts[f"join{i}a"] = max(j - 0.25, 0)
+            pts[f"join{i}b"] = j + 0.25
+        for tag, t in pts.items():
+            subprocess.run([ff, "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{t:.2f}", "-i", str(v), "-frames:v", "1", str(out_dir / f"{v.stem}_{tag}.png")])
+        subprocess.run([ff, "-hide_banner", "-loglevel", "error", "-y", "-i", str(v), "-vf", f"fps=8/{max(dur,1):.2f},scale=320:-1,tile=4x2", "-frames:v", "1", str(out_dir / f"{v.stem}_sheet.png")])
+    res.append(f"frames in {out_dir}")
+    blog(label, "media review: " + " | ".join(res))
+    return res
 
 
 def build_checks(harness_key: str, label: str, prompt_key: str, cfg: dict) -> list[dict]:
@@ -197,6 +259,19 @@ def build_checks(harness_key: str, label: str, prompt_key: str, cfg: dict) -> li
             notes.append(f"{why}: {hits[:1] or 'NOT SEEN'}")
             if not hits:
                 probs.append(f"missing log evidence: {why} ('{needle}')")
+        if cfg.get("pseudo_per_piece"):
+            ph = grep(ev, "pseudo-hybrid from previous last frame", tail=0)
+            notes.append(f"pseudo-hybrid piece lines: {len(ph)} {ph[:4]}")
+            if n_pieces > 1 and len(ph) < n_pieces - 1:
+                probs.append(f"{n_pieces} pieces but only {len(ph)} pseudo-hybrid piece lines (need >= {n_pieces-1})")
+            seeds = re.findall(r"seeds Wan (\d+) / refine (\d+) / sound (\d+)", " ".join(ph))
+            notes.append(f"seeds per piece: {seeds}")
+            if len(set(x[0] for x in seeds)) < len(seeds):
+                probs.append("Wan seeds not distinct per piece")
+            rife = grep(ev, "rife_v4.26", tail=2)
+            notes.append(f"rife queued: {rife[:1] or 'NOT SEEN'}")
+            if n_pieces > 1 and not rife:
+                probs.append("rife_v4.26 not seen though >1 piece")
         notes.append("early/floor: " + " | ".join(grep(ev, "Early VIDEO pod start", "Per-job VRAM floor", tail=3, width=200)))
         notes.append("boot: " + " | ".join(grep(ev, "boot limit", "Boot limit", "became ready", "Pod is ready", tail=3, width=200)))
         notes.append("timing: " + " | ".join(grep(ev, "Video render timing", tail=3, width=200)))
@@ -239,6 +314,8 @@ def build_checks(harness_key: str, label: str, prompt_key: str, cfg: dict) -> li
         await asyncio.sleep(2.5)
         if opened:
             files += await shots(harness, label, "timeline")
+        media = await asyncio.to_thread(media_review, harness, label, harness_key)
+        files += [f"MEDIA {m}" for m in media]
         films = harness["http_get"]("/api/films") or {}
         return {"ok": True, "evidence": f"timeline button present={opened}; /api/films -> {json.dumps(films)[:300]}; screenshots: {files}"}
 
