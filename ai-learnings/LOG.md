@@ -235,3 +235,11 @@ Numbers: main 15 steps / 71k avg; investigator 6/43k; web research 7/54k; implem
 Went well: parallel investigator + web research, one question round, implementer did all edits, review by diff, no rebuild per mandate.
 Misses: implementer near 100k avg context (brief covered 7 items incl. AI text) - should have split text vs code per rule 15; web helper got interrupted by user (resumed fine).
 Next time: split AI-instruction edits into a second parallel helper when a brief has 5+ items.
+
+## 2026-12-22 — Claude Code — Long-form 7 rule promotion
+
+Task: Long-form 7 real AI video upscaler (FlashVSR default, SeedVR2/lanczos options, early background model download). Commit c1e0e7c.
+Numbers: main 15 steps / 71k avg; investigator 6/43k; web research 7/54k; implementer 30/95k (near cap).
+Went well: parallel investigator + web research, one question round, implementer did all edits, review by diff, no rebuild per mandate.
+Misses: implementer near 100k avg context (brief covered 7 items incl. AI text) - should have split text vs code per rule 15; web helper got interrupted by user (resumed fine).
+Next time: split AI-instruction edits into a second parallel helper when a brief has 5+ items.

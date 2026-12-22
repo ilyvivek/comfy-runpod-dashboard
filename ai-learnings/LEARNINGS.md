@@ -141,3 +141,4 @@ helper** — the user never has to switch the main chat's model or thinking leve
 18. - Filter known log noise (uvicorn, PodGPU, TimeLock, NodeReg) in the FIRST dashboard.log search, never a second pass. (Claude Code, 2026-12-22) (Claude Code, 2026-12-22)
 19. - When the user adds new asks mid-chat after the main avg context nears ~90k, finish the current batch and move the new asks into the New Chat hand-off instead of absorbing them (repeat miss 4x). (Claude Code, 2026-12-22) (Claude Code, 2026-12-22)
 20. - Before proposing a speed/quality technique in a plan, verify the model's nodes actually support it (e.g. an fps input) and that the named tool has a verified ComfyUI pack. (Claude Code, 2026-12-22) (Claude Code, 2026-12-22)
+21. Any implementer brief with 5+ items or AI-instruction text plus code is split into two parallel helpers up front, so neither nears ~100k average context. (Claude Code, 2026-12-22)
