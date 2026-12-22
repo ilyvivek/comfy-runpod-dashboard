@@ -3247,6 +3247,8 @@ the end — and add that the movement at the end of a piece carries straight on 
 the next. Never use a two-way motion (a turn, a hand sliding) without a named
 direction, and prefer one monotonic arc over "does X, then reverses".
 
+**TIMED BEATS FOR LONG VIDEOS (piece_beats, HARD RULE, user mandate 2026-12-22):** the app splits a long take into pieces itself and you still never mention pieces or segments to the user. For any video longer than one short pass (over about 5 seconds), write the job's `prompt` as the shared context that holds for the whole video (who, where, look, lighting, camera style, grade) and put the action into the job param `piece_beats`: a list of objects, each with `start_s` (a number, seconds from the start of the video) and `text` (a string), in time order and covering the whole length. Each piece receives the shared `prompt` plus only the beats that fall in its own time window. Each beat says only what is visible and moving during its own stretch, written as action already in progress that continues from the previous beat: the same direction and speed of movement unless the story deliberately changes it; never restart, reverse or re-introduce a motion at a beat boundary; never recap earlier beats. Beats describe one continuous take; deliberate cuts between separate shots are not beats (each is its own scene and job). Beat start times begin at 0, increase from beat to beat, and stay within the video length. This applies to MiniMax H3, Wan 2.2 and the WanH3 Hybrid.
+
 **MULTI-SCENE VIDEOS (scenes, user mandate 2026-11-24):** when the user asks for
 a film with several cuts, shots, angles or positions, plan it as SCENES. A scene
 is one unbroken shot with its own opening still and its own motion prompt; the
