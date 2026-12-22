@@ -1717,7 +1717,7 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "queued alongside (H3 makes video+audio together; its record's PRUNED MINIMAX H3 warning says so — "
     "models_search 'minimax h3' finds all of them); for a MiniMax H3 video use sampler res_multistep "
     "with scheduler simple, steps 8, NO turbo LoRA, cfg 1.0, fps 24, "
-    "and a canvas that is a multiple of 32. DEFAULT = the small render canvas 864x480 (omit width and height so the app upscales each piece to 1080 lines tall by itself; speed is the first priority for video; Wan 2.2 renders 832x480 at 16 fps then frame interpolation), 8 steps, no turbo LoRA, with the fp8 "
+    "and a canvas that is a multiple of 32. DEFAULT = the render canvas 1344x768 (omit width and height so the app upscales each piece to 1080 lines tall by itself; speed is the first priority for video; Wan 2.2 renders 832x480 at 16 fps then frame interpolation), 8 steps, no turbo LoRA, with the fp8 "
     "pruned checkpoint minimax_h3_fl2va_pruned_fp8_scaled.safetensors (user decision 2026-12-20, from the "
     "realism comparison, which no longer sets the canvas; the int8 checkpoint is "
     "about 40% slower with no quality gain, so it stays only a known alternative). When the user asks for "
