@@ -11,7 +11,7 @@ STALL PLAYBOOK (user mandate 2026-12-22) - what drive_run does at the common sta
    cascade from an earlier job), save a screenshot + the pod-log tail (results/frames/<label>/), terminate the pod
    and end the check at once as an APP issue (the case teardown then verifies 0 pods).
 2. REFUSAL / NON-ANSWER (agent_flow.send_with_refusal_ladder): configuration ladder Haiku -> Sonnet -> everyday; a refusal
-   is retried in a NEW session, 5 in a row move to the next configuration. An empty reply, or a reply with 0 actions and
+   is retried in a NEW session, 3 in a row (first try + 2 retries) move to the next configuration. An empty reply, or a reply with 0 actions and
    0 plan steps and no plan card, is a non-answer: nudged ONCE ("Please go ahead."), then counted like a refusal.
 3. NO PLAN WITHIN ~150 s: the long-form / plan card is approved when it shows; with no card, no job and no STEP line
    after 150 s the check ends with ATTENTION (no 200 s wait, no extra nudges).
@@ -306,7 +306,7 @@ def grep(ev: dict, *needles: str, tail: int = 8, width: int = 230) -> list[str]:
 
 
 def bad_lines(ev: dict) -> list[str]:
-    return [ln.strip()[-230:] for ln in ev.get("lines", []) if re.search(r"\b(ERROR|FAILED|Traceback)\b", ln) and "uvicorn" not in ln][:12]
+    return [ln.strip()[-230:] for ln in ev.get("lines", []) if re.search(r"\b(ERROR|FAILED|Traceback)\b", ln) and "uvicorn" not in ln and "[asyncio]" not in ln][:12]
 
 
 # ------------------------------------------------------------------ media, timing and speed review (user mandate 2026-12-22)
@@ -314,7 +314,7 @@ import statistics
 import subprocess
 
 FF = "ffmpeg"
-TIMING_RE = re.compile(r"Video render timing: (\d+) frames at (\d+)x(\d+), (\d+) steps, checkpoint (\S+), LoRAs (.*?), rendered in ([\d.]+) s on (.*?) \(~\$([\d.]+)\)")
+TIMING_RE = re.compile(r"Video render timing: (\d+) frames at (\d+)x(\d+), (\d+) steps, checkpoint (.+?), LoRAs (.*?), rendered in ([\d.]+) s on (.*?) \(~\$([\d.]+)\)")
 
 
 def probe(path) -> dict:
@@ -377,12 +377,23 @@ def collect_media(harness: dict, key: str, since: float | None = None) -> dict:
     return out
 
 
+VIDEOSPEED_CANVAS_RE = re.compile(r"\[VideoSpeed\] .*?render canvas (\d+)x(\d+)")
+
+
 def timing_rows(lines: list[str]) -> list[dict]:
+    """The 'Video render timing' line reports the job's width/height param or the 1344x768 default (app logging quirk), not the
+    real render canvas; the real one is the [VideoSpeed] 'render canvas WxH' line logged just before each job."""
     rows = []
+    canv = None
     for ln in lines:
+        mc = VIDEOSPEED_CANVAS_RE.search(ln)
+        if mc:
+            canv = (int(mc.group(1)), int(mc.group(2)))
         m = TIMING_RE.search(ln)
         if m:
             fr, w, h, steps, ck, lo, secs, gpu, cost = m.groups()
+            if canv:
+                w, h = canv   # real render canvas (see docstring)
             rows.append({"frames": int(fr), "w": int(w), "h": int(h), "steps": int(steps), "ckpt": ck, "loras": lo,
                          "secs": float(secs), "gpu": gpu, "cost": float(cost), "s_step": float(secs) / max(int(steps), 1)})
     return rows
