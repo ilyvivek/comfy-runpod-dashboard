@@ -153,3 +153,5 @@ helper** — the user never has to switch the main chat's model or thinking leve
 28. - A backend implementer brief that bundles a new data store + API + action changes with unrelated small fixes (UI id field, investigations) is split: small fixes go to a separate helper. (Claude Code, 2026-12-22) (Claude Code, 2026-12-22)
 29. - Every harness-runner brief says "no sleep/wait/check loops: watch events.jsonl ATTENTION via ONE stall watcher" and starts from a template with priority order, screenshots+frames, and real-user prompts copied from past history (repeat miss: runner polling 3x). (Claude Code, 2026-12-22)
 - A fix-until-clean harness loop hands off to a new chat at ~40 main turns (after the current runner reports); the loop continues there, never in a 50+ turn chat (repeat miss 7x). (Claude Code, 2026-12-22)
+30. - Every helper brief and every main-model shell call uses the Bash tool, never PowerShell (user mandate 2026-12-22). (Claude Code, 2026-12-22)
+31. - Before briefing a speed change (fps, steps, canvas), confirm the model's nodes expose that input with one grep; if not, ask the user before briefing (repeat miss: rule 20). (Claude Code, 2026-12-22)

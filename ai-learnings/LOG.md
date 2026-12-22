@@ -294,3 +294,11 @@ Numbers: main 56 turns / ~100k avg; helpers: 3 harness-runners (48/117k, 12, 41/
 Went well: one question round up front; builds and harness all in helpers; parallel implementers (cards / WanH3); found+fixed proposal routing, card placement, WanH3 pseudo-hybrid, harness live control + timing.
 Misses: first harness brief did not demand extensive screenshots or real-user prompts (user had to ask); I first claimed "card never appears" without checking that cards rendered are not logged; harness-runners still used sleep/wait checks (26 calls total) despite the stall-watcher rule; WanH3 helper ran 132k avg; main chat passed 50 turns.
 Next time: harness brief template always includes screenshots+frames, priority order, real-user minimal prompts from past history, Haiku start for explicit cases; hand off main chat at ~40 turns.
+
+## 2026-12-22 — Claude Code — LF stall diagnosis + speed defaults + consolidated tests
+
+Task: LF final harness pass - stall diagnosis, speed defaults (small canvas + upscale), AI text, consolidated T1-T4 cases.
+Numbers: main 33 steps / 88k avg; helpers 7 (largest harness-runner 52 steps/91k with 15 wait calls; case writer 35/125k).
+Misses: used PowerShell after the user had said Bash only (now memory + briefs). Brief asked for low-fps+RIFE for all videos without first checking H3/Wan have an fps input (rule 20 repeat; helper caught it). Harness-runner polled 15x despite the no-loop line. Case writer passed 125k avg. Case writer asserted H3 fps<24 against the approved plan.
+Good: plan gate kept, parallel helpers, root cause from pod log in 3 steps, rules for whole-app testing added.
+Next time: verify node inputs before proposing a speed technique; split case-writing briefs (T1 film steps vs T2-T4).
