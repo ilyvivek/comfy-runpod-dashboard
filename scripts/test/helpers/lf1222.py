@@ -112,8 +112,12 @@ async def drive_run(harness: dict, label: str, key: str, prompt: str, tag: str, 
         start = harness["_ladder_attempt_log_start"]   # a job of this run is already queued: do not send again
         s["sent_idx"] = start
     resumed = start is not None
+    if resumed and harness.get("_ladder_attempt_log_start") is not None:
+        start = max(start, harness["_ladder_attempt_log_start"])   # the last attempt's own start
+        s["sent_idx"] = start
     if not resumed:
         start = len(log_lines(harness))
+        s["sent_idx"] = start   # set BEFORE sending: a retry_check (even mid-send) must never send the prompt again
     ev = {"start_idx": start, "card_text": "", "card_seen_at": None, "card_status_after": "", "approved_by": "", "run_status": None}
     if not resumed:
         await aflow.send_with_refusal_ladder(
