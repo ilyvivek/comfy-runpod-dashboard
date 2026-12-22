@@ -96,6 +96,9 @@ app.include_router(_ah_gallery_router)
 # Long-form 12: film record / shot timeline endpoints (backend/films_api.py).
 from backend.films_api import router as _films_router  # noqa: E402
 app.include_router(_films_router)
+# Default-model-set approvals + video default sets (backend/default_models_api.py).
+from backend.default_models_api import router as _default_models_router  # noqa: E402
+app.include_router(_default_models_router)
 
 # CORS: allow the civitai.red / civitai.com browser pages (where the
 # TamperMonkey bridge runs) to POST extracted image metadata to this app.

@@ -107,6 +107,8 @@ BACKEND_EXECUTABLE = {
     "use_recipe",
     "set_default_models",
     "use_default_models",
+    "set_video_default_models",
+    "use_video_default_models",
     "save_workflow",
     "build_workflow",
     "edit_workflow",
@@ -275,6 +277,10 @@ async def _wait_for_approval(session: AgentSession, approval: dict[str, Any]) ->
             "kind": approval.get("kind", "action"),  # "plan" | "action" | "longform"
             "plan": session.plan if approval.get("kind") == "plan" else None,
             "longform": approval.get("longform"),  # Long-form 10: script, shot list, estimate
+            # Long-form card -> film link (2026-12-22): the scene_group the film's shots use (= the film record's "group"
+            # and its folder name in film_store) and the run id (plan id). None/"" for non-longform approvals.
+            "film_group": approval.get("film_group"),
+            "plan_id": session.run_id,
             "auto_approve_s": approval.get("auto_approve_s"),
         },
     })
@@ -1040,6 +1046,17 @@ async def _lf_gate(session: AgentSession) -> bool:
             return True
         est = await _lf_estimate(shots, session.user_gpu_id)
         approval_id = f"lf_{uuid.uuid4().hex[:8]}"
+        # The film's id = the scene_group its video jobs carry (film_store.register_job keys the film record on it).
+        film_group = ""
+        for _st in (session.plan or []):
+            _fa = (_st or {}).get("action") or {}
+            if str(_fa.get("type") or "") != "enqueue_generation":
+                continue
+            _fp = _fa.get("params") if isinstance(_fa.get("params"), dict) else {}
+            film_group = str(_fa.get("scene_group") or _fp.get("scene_group") or "").strip()
+            if film_group:
+                break
+        logger.info("[Agent] Long-form card: film group '%s' (plan %s).", film_group or "(not named in the plan yet)", session.run_id)
         logger.info("[Agent] Long-form gate FIRED for run %s: %d shots, %.1f s - waiting for the user (auto-approves after %d s).",
                     session.run_id, len(shots), total, _LF_AUTO_APPROVE_S)
         ok = await _wait_for_approval(session, {
@@ -1047,6 +1064,7 @@ async def _lf_gate(session: AgentSession) -> bool:
             "reason": "Long-form plan: review the script, shot list and rough estimate.",
             "longform": {"script": script or "", "shots": shots, "estimate": est, "cast": _lf_clean_cast(extras.get("cast"))},
             "auto_approve_s": _LF_AUTO_APPROVE_S,
+            "film_group": film_group,
         })
         if not ok:
             logger.info("[Agent] Long-form plan NOT approved (cancelled/denied) - stopping run %s before any pod is rented.", session.run_id)
@@ -1338,7 +1356,9 @@ _EARLY_POD: dict[str, Any] = {
     "last_kind": None, "per_job": None,
 }
 
-_EARLY_VIDEO_FRAMES = 73   # about 3 s at 24 fps on the 17k+5 grid
+# No length given for an early video pod start -> size the GPU for this many seconds (user decision 2026-12-22,
+# adjust after testing). The frame count follows the model family's fps and frame grid.
+_EARLY_VIDEO_DEFAULT_SECONDS = 8
 _H3_EARLY_FILES = (
     "minimax_h3_fl2va_pruned_fp8_scaled.safetensors",
     # Same text encoder the AI's video route queues (context_fetchers.py video route:
@@ -1369,6 +1389,24 @@ def _h3_early_model_set(draft: bool) -> tuple[list[dict[str, Any]], list[str]]:
     return out, missing
 
 
+def _video_default_job_set(action: dict[str, Any]) -> list[dict[str, Any]]:
+    """The resolved VIDEO default set for a job step that says use_video_default_models (saved set for its model choice
+    + add_models - remove_models), or [] when the step does not use it or the set cannot be resolved. Read-only, used
+    for GPU sizing only; the real resolution (with logging) happens in enqueue_generation."""
+    try:
+        _p = action.get("params") if isinstance(action.get("params"), dict) else {}
+        if not (action.get("use_video_default_models") or _p.get("use_video_default_models")):
+            return []
+        from backend.video_default_models import normalise_choice, resolve, DEFAULT_VIDEO_CHOICE
+        choice = normalise_choice(str(action.get("model_choice") or _p.get("model_choice") or "")) or DEFAULT_VIDEO_CHOICE
+        models, _n = resolve(choice, add_models=[dict(m) for m in (action.get("add_models") or []) if isinstance(m, dict)],
+                             remove_models=[str(x) for x in (action.get("remove_models") or []) if str(x).strip()])
+        return [dict(m) for m in models]
+    except Exception as exc:
+        logger.warning("[AgentLoop] Could not resolve the video default set for sizing (%s) - sizing from the other model sources.", exc)
+        return []
+
+
 async def _plan_largest_floor_gb() -> tuple[float, str]:
     """Read-only: the VRAM floor (GB) of the LARGEST single enqueue job in the active run's
     plan, with a short description of which job. (0.0, "") when there is no plan."""
@@ -1388,6 +1426,8 @@ async def _plan_largest_floor_gb() -> tuple[float, str]:
         )
         _s = [dict(m) for m in _raw if isinstance(m, dict)] if isinstance(_raw, (list, tuple)) else []
         _normalise_model_types(_s)
+        if not _s and _video_default_job_set(_a):
+            _s = _video_default_job_set(_a)
         if not _s and _uses_default:
             _s = [dict(m) for m in (runpod_manager.state.queued_models or []) if isinstance(m, dict)]
         if not _s:
@@ -1492,7 +1532,7 @@ def _early_pod_claimed_by_run(run_id: str) -> None:
         _EARLY_POD["run_id"] = run_id
 
 
-async def start_pod_early(video: bool | None = None, draft: bool = False) -> str:
+async def start_pod_early(video: bool | None = None, draft: bool = False, model_choice: str = "", seconds: float = 0.0) -> str:
     """Begin the GPU race with the user's DEFAULT MODEL STACK IN THE BACKGROUND.
 
     Used by the start_pod fetcher and the Retry button. Returns IMMEDIATELY with a
@@ -1524,31 +1564,64 @@ async def start_pod_early(video: bool | None = None, draft: bool = False) -> str
     # A Retry (video=None) repeats the kind of the last early start (video/draft or plain image).
     if video is None:
         _lk = _EARLY_POD.get("last_kind")
-        video, draft = (bool(_lk[0]), bool(_lk[1])) if _lk else (False, False)
+        if _lk:
+            video, draft = bool(_lk[0]), bool(_lk[1])
+            if len(_lk) > 3:
+                model_choice, seconds = str(_lk[2] or ""), float(_lk[3] or 0.0)
+        else:
+            video, draft = False, False
     per_job: dict[str, Any] | None = None
+    _vchoice = ""
+    _vsecs = 0.0
     if video:
-        _h3, _h3_missing = _h3_early_model_set(bool(draft))
-        if _h3_missing:
-            logger.warning("[AgentLoop] Early VIDEO pod start REFUSED: the model library has no download link for %s.", ", ".join(_h3_missing))
-            return f"REFUSED: the model library has no download link for {', '.join(_h3_missing)}. No pod was started."
-        from backend.recipe_library import _VIDEO_FAMILY_DEFAULTS
-        _vd = _VIDEO_FAMILY_DEFAULTS.get("minimax", {})
-        _w, _h = (1344, 768) if draft else (int(_vd.get("width") or 1344), int(_vd.get("height") or 768))
+        # VIDEO DEFAULT SET (user decision 2026-12-22): the AI names only the model choice (+ draft, + length); the app
+        # downloads that choice's saved set. Unknown or missing choice -> the default video model.
+        from backend.video_default_models import (normalise_choice, DEFAULT_VIDEO_CHOICE, resolve as _resolve_video,
+                                                  frames_for_seconds, canvas_for)
+        _vchoice = normalise_choice(model_choice) or DEFAULT_VIDEO_CHOICE
+        if model_choice and not normalise_choice(model_choice):
+            logger.warning("[AgentLoop] Early VIDEO pod start: model choice '%s' is not known - using the default video model '%s'.", model_choice, DEFAULT_VIDEO_CHOICE)
+        _vsecs = float(seconds or 0.0)
+        if _vsecs <= 0:
+            _vsecs = float(_EARLY_VIDEO_DEFAULT_SECONDS)
+            logger.info("[AgentLoop] Early VIDEO pod start: no length given - sizing for the default %.0f seconds.", _vsecs)
+        _draft_on = bool(draft) and _vchoice == "minimax"
+        if draft and not _draft_on:
+            logger.info("[AgentLoop] Early VIDEO pod start: draft mode only applies to MiniMax H3 - ignored for '%s'.", _vchoice)
+        try:
+            _h3, _vnotes = _resolve_video(_vchoice, add_models=([{"filename": _H3_DRAFT_LORA}] if _draft_on else []))
+        except ValueError as exc:
+            logger.warning("[AgentLoop] Early VIDEO pod start REFUSED: %s", exc)
+            return f"REFUSED: {exc} No pod was started."
+        for _n in _vnotes:
+            logger.warning("[AgentLoop] Early VIDEO pod start (%s): %s", _vchoice, _n)
+        _w, _h = canvas_for(_vchoice, _draft_on)
+        _frames = frames_for_seconds(_vchoice, _vsecs)
+        _frames_eff = _frames
+        try:
+            from backend.video_segments import plan_segment_frames as _plan_seg_early
+            _seg_e = int(_plan_seg_early([dict(m) for m in _h3], _w, _h, _frames) or 0)
+            if 0 < _seg_e < _frames:
+                logger.info("[AgentLoop] Early VIDEO pod start: %d frames will run in %d-frame pieces - sizing the GPU for ONE piece.", _frames, _seg_e)
+                _frames_eff = _seg_e
+        except Exception as _seg_exc:
+            logger.info("[AgentLoop] Early VIDEO pod start: piece planning skipped (%s) - sizing the whole %d-frame clip.", _seg_exc, _frames)
         from backend.runpod_manager import _vram_floor_for_set, _merge_model_sets
-        _floor = _vram_floor_for_set([dict(m) for m in _h3], (_w, _h), _EARLY_VIDEO_FRAMES, _legacy_sum=True)[0]
+        _floor = _vram_floor_for_set([dict(m) for m in _h3], (_w, _h), _frames_eff, _legacy_sum=True)[0]
         per_job = {"sets": [[dict(m) for m in models], [dict(m) for m in _h3]],
-                   "res": [None, (_w, _h)], "frames": [None, _EARLY_VIDEO_FRAMES]}
+                   "res": [None, (_w, _h)], "frames": [None, _frames_eff]}
         models = _merge_model_sets(models, _h3)
-        logger.info("[AgentLoop] Early VIDEO pod start: still + H3%s at %dx%d, %d frames -> floor %.1f GB (video price cap, video boot limit); boot set = image stack + H3 files (%d model(s)).",
-                    " (draft, 4-step turbo LoRA)" if draft else "", _w, _h, _EARLY_VIDEO_FRAMES, _floor, len(models))
+        logger.info("[AgentLoop] Early VIDEO pod start: model choice '%s'%s, %.1f s -> %d frames (sized for %d) at %dx%d -> VRAM floor %.1f GB; video files (%d): %s; boot set = image stack + video set (%d model(s)).",
+                    _vchoice, " (draft, 4-step turbo LoRA)" if _draft_on else "", _vsecs, _frames, _frames_eff, _w, _h, _floor,
+                    len(_h3), ", ".join(str(m.get("filename") or "") for m in _h3), len(models))
     runpod_manager.state.queued_models = [dict(m) for m in models]
     _EARLY_POD.update({"active": True, "started_ts": time.time(), "pod_id": "", "run_id": "",
                        "doomed": False, "doom_reason": "", "failed": "",
-                       "last_kind": (bool(video), bool(draft)), "per_job": per_job})
+                       "last_kind": (bool(video), bool(draft), _vchoice, _vsecs), "per_job": per_job})
     logger.info("[AgentLoop] start_pod: AI-requested early pod start with the %s stack (%d model(s)): %s — handing the launch to a BACKGROUND task, the AI does not wait for it.",
-                "default + H3 video" if video else "default", len(models), ", ".join(str(m.get("filename") or "") for m in models))
+                f"default + {_vchoice} video" if video else "default", len(models), ", ".join(str(m.get("filename") or "") for m in models))
     _EARLY_POD["task"] = asyncio.create_task(_early_launch_task(models))
-    return (f"STARTED IN THE BACKGROUND: the pod start was begun with the {'default image stack plus the MiniMax H3 video files' if video else 'default model stack'} ({len(models)} model(s)). "
+    return (f"STARTED IN THE BACKGROUND: the pod start was begun with the {('default image stack plus the ' + _vchoice + ' video default set') if video else 'default model stack'} ({len(models)} model(s)). "
             f"The GPU race runs while you design; do not wait for it and do not call {'start_pod_video' if video else 'start_pod'} again.")
 
 
@@ -1926,6 +1999,8 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                         _normalise_model_types(_s)
                     else:
                         _s = []
+                    if not _s and _video_default_job_set(_a):
+                        _s = _video_default_job_set(_a)
                     if not _s and _uses_default_job:
                         _s = [dict(m) for m in (runpod_manager.state.queued_models or []) if isinstance(m, dict)]
                     if not _s:
@@ -2523,28 +2598,63 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         return await _execute_generate(action)
 
     if action_type == "set_default_models":
-        # THE DEFAULT MODEL STACK IS SET BY THE AGENT (user decision 2026-11-30).
-        # The user NEVER edits it. On a fresh install (the stack is empty) or
-        # when the user's standing model choices change, the agent saves the
-        # complete standing set here; every normal generation then uses
-        # use_default_models and the app pulls the saved set.
-        from backend.default_models import save, save_from_queue
+        # USER DECISION (2026-12-22): the agent can no longer change the default image stack on its own. This creates
+        # a PENDING PROPOSAL the user approves or rejects (backend/default_models_api.py); the current stack stays in
+        # use until approved. Even a fresh install proposes.
+        from backend.default_models_api import create_proposal, announce
         _models = action.get("models")
-        if isinstance(_models, list) and _models:
-            data = save(_models)
-        else:
+        if not (isinstance(_models, list) and _models):
             _queue = [dict(m) for m in (runpod_manager.state.queued_models or []) if isinstance(m, dict)]
             if not _queue:
                 raise RuntimeError(
                     "set_default_models needs a models list (or a non-empty model queue) — the default stack cannot be empty."
                 )
-            data = save_from_queue(_queue)
-        _names = ", ".join(str(m.get("filename") or "") for m in (data.get("models") or []))
-        logger.info(
-            "[AgentLoop] The default model stack was saved by the agent: %d model(s): %s",
-            len(data.get("models") or []), _names,
-        )
-        return f"Default model stack saved by the agent ({len(data.get('models') or [])} model(s)): {_names}."
+            _models = _queue
+        _prop = create_proposal("image", _models, reason=str(action.get("reason") or ""))
+        await announce(_prop)
+        return (f"Proposal sent to the user for approval ({len(_prop['proposed'])} model(s): {len(_prop['added'])} added, "
+                f"{len(_prop['removed'])} removed, {len(_prop['changed'])} strength change(s)). The current default image stack stays in use "
+                "until the user approves it; do not assume the change is saved.")
+
+    if action_type == "set_video_default_models":
+        # Same approval rule for a VIDEO model choice's default set (backend/video_default_models.py).
+        from backend.default_models_api import create_proposal, announce
+        from backend.video_default_models import normalise_choice, VIDEO_CHOICES
+        _choice = normalise_choice(str(action.get("model_choice") or ""))
+        if not _choice:
+            raise RuntimeError("set_video_default_models needs a valid model_choice: one of " + ", ".join(VIDEO_CHOICES) + ".")
+        _models = action.get("models")
+        if not (isinstance(_models, list) and _models):
+            raise RuntimeError("set_video_default_models needs a non-empty models list (the complete set for that model choice).")
+        _prop = create_proposal("video", _models, reason=str(action.get("reason") or ""), model_choice=_choice)
+        await announce(_prop)
+        return (f"Proposal sent to the user for approval ({_prop['label']}: {len(_prop['proposed'])} model(s)). "
+                "The current set stays in use until the user approves it; do not assume the change is saved.")
+
+    if action_type == "use_video_default_models":
+        # Seed the pod queue with a video model choice's saved set (+ add_models - remove_models for this plan only).
+        from backend.video_default_models import resolve as _resolve_video_defaults, normalise_choice, DEFAULT_VIDEO_CHOICE
+        _choice = normalise_choice(str(action.get("model_choice") or "")) or DEFAULT_VIDEO_CHOICE
+        _add = [dict(m) for m in (action.get("add_models") or []) if isinstance(m, dict)]
+        _remove = [str(x) for x in (action.get("remove_models") or []) if str(x).strip()]
+        models, _notes = _resolve_video_defaults(_choice, add_models=_add, remove_models=_remove, strengths=dict(action.get("lora_strengths") or {}))
+        runpod_manager.state.queued_models = [dict(m) for m in models]
+        logger.info("[AgentLoop] use_video_default_models: queue seeded with the '%s' video set + %d added - %d removed = %d model(s): %s",
+                    _choice, len(_add), len(_remove), len(models), ", ".join(str(m.get("filename") or "") for m in models))
+        for _note in _notes:
+            logger.warning("[AgentLoop] use_video_default_models: %s", _note)
+        if runpod_manager.state.status in ("running", "starting", "creating") and runpod_manager.state.pod_id:
+            try:
+                _dl = await runpod_manager.download_models_live(models)
+                if _dl.get("started"):
+                    logger.info("[AgentLoop] use_video_default_models: live download started on the pod: %s", ", ".join(_dl["started"]))
+            except Exception as _exc:
+                logger.warning("[AgentLoop] use_video_default_models: live download failed (non-fatal, surfaces at generate): %s", _exc)
+        await _broadcast_model_queue()
+        _msg = f"Video default set '{_choice}' applied ({len(models)} model(s)): " + ", ".join(str(m.get("filename") or "") for m in models) + "."
+        if _notes:
+            _msg += " Notes: " + " ".join(_notes)
+        return _msg
 
     if action_type == "use_default_models":
         # DEFAULT MODEL STACK (user decision 2026-11-30): seed the pod queue with
@@ -2614,7 +2724,18 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             or bool(_action_params.get("use_default_models"))
             or (isinstance(_raw_models, str) and _raw_models.strip().lower() in ("__default__", "default", "@default"))
         )
-        if isinstance(_raw_models, str) and not _uses_default:
+        # VIDEO DEFAULT SET (user decision 2026-12-22): the job names only its model choice; the app resolves the saved
+        # video set for that choice (+ add_models - remove_models for THIS job only; the saved set is never changed).
+        _uses_video_default = bool(action.get("use_video_default_models")) or bool(_action_params.get("use_video_default_models"))
+        _video_choice = ""
+        if _uses_video_default:
+            from backend.video_default_models import normalise_choice as _vd_choice, DEFAULT_VIDEO_CHOICE as _vd_dflt
+            _raw_choice = action.get("model_choice") or _action_params.get("model_choice") or ""
+            _video_choice = _vd_choice(str(_raw_choice)) or _vd_dflt
+            if not _vd_choice(str(_raw_choice)):
+                logger.warning("[AgentLoop] enqueue_generation use_video_default_models: model_choice '%s' is missing or unknown - using the default video model '%s'.", _raw_choice, _vd_dflt)
+            _uses_default = False
+        if isinstance(_raw_models, str) and not _uses_default and not _uses_video_default:
             raise RuntimeError(
                 f"enqueue_generation 'models' was the string '{_raw_models[:40]}' — use the sentinel "
                 "'__DEFAULT__' / use_default_models for the standing stack, or a real list of model objects."
@@ -2627,6 +2748,9 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             models = []
         params = dict(action.get("params") or {})
         params.pop("use_default_models", None)
+        params.pop("use_video_default_models", None)
+        if _uses_video_default:
+            params.pop("model_choice", None)
         if isinstance(params.get("models"), str):
             params.pop("models", None)
         # DEFAULT MODEL STACK (user decision 2026-11-30): resolve the sentinel
@@ -2656,6 +2780,26 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             if _resolved_strengths:
                 _ls = dict(params.get("lora_strengths") or {})
                 for _fn, _st in _resolved_strengths.items():
+                    _ls.setdefault(_fn, _st)
+                params["lora_strengths"] = _ls
+        if _uses_video_default:
+            from backend.video_default_models import resolve as _resolve_video_defaults
+            _add = [dict(m) for m in (action.get("add_models") or []) if isinstance(m, dict)]
+            _remove = [str(x) for x in (action.get("remove_models") or []) if str(x).strip()]
+            models, _vnotes = _resolve_video_defaults(
+                _video_choice, add_models=_add, remove_models=_remove, strengths=dict(action.get("lora_strengths") or {}),
+            )
+            logger.info(
+                "[AgentLoop] enqueue_generation used the VIDEO DEFAULT SET '%s' + %d added - %d removed = %d model(s): %s",
+                _video_choice, len(_add), len(_remove), len(models), ", ".join(str(m.get("filename") or "") for m in models),
+            )
+            for _note in _vnotes:
+                logger.warning("[AgentLoop] enqueue_generation video default set: %s", _note)
+            _vstr = {str(m.get("filename")): m.get("strength") for m in models
+                     if str(m.get("type") or "") == "loras" and m.get("strength") is not None}
+            if _vstr:
+                _ls = dict(params.get("lora_strengths") or {})
+                for _fn, _st in _vstr.items():
                     _ls.setdefault(_fn, _st)
                 params["lora_strengths"] = _ls
         if not models and not action.get("recipe_id"):

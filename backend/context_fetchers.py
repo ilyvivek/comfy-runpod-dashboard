@@ -603,15 +603,36 @@ async def _f_start_pod(query: str, seen: set[str]) -> FetcherResult:
 
 
 async def _f_start_pod_video(query: str, seen: set[str]) -> FetcherResult:
-    """SIDE-EFFECTING fetcher (user decision 2026-12-20): start the GPU pod now for a VIDEO request.
+    """SIDE-EFFECTING fetcher (user decision 2026-12-20, extended 2026-12-22): start the GPU pod now for a VIDEO request.
 
-    The pod boots with the default image stack (for the opening still) PLUS the MiniMax H3
-    video files, sized for the H3 job. The query "draft" selects the draft canvas (1344x768 with
-    the 4-step turbo LoRA). Background start, same launch path as start_pod."""
+    The query is "<model_choice> [draft] [<seconds>s]" (any order): the model choice is one of minimax, wan22,
+    wan22_i2v, wanh3, wani2vh3 (unknown or missing = the default video model); "draft" selects the draft canvas
+    (MiniMax H3 only); a number followed by s (or "seconds") is the clip length, used to size the GPU (none = 8 s).
+    The pod boots with the default image stack (for the opening still) PLUS that model choice's saved video set.
+    Background start, same launch path as start_pod."""
+    import re as _re
     from backend.agent_loop import start_pod_early
-    draft = "draft" in (query or "").strip().lower()
-    result = await start_pod_early(video=True, draft=draft)
-    logger.info("[ContextFetch] start_pod_video%s (requested by the AI) -> %s", " draft" if draft else "", result[:160])
+    q = (query or "").strip().lower()
+    draft = bool(_re.search(r"\bdraft\b", q))
+    seconds = 0.0
+    _m = _re.search(r"(\d+(?:\.\d+)?)\s*(?:s|sec|secs|second|seconds)\b", q)
+    if _m:
+        try:
+            seconds = float(_m.group(1))
+        except ValueError:
+            seconds = 0.0
+    rest = _re.sub(r"\bdraft\b", " ", q)
+    rest = _re.sub(r"\d+(?:\.\d+)?\s*(?:s|sec|secs|second|seconds)\b", " ", rest).strip()
+    choice = ""
+    for tok in [rest] + rest.split():
+        if tok:
+            from backend.video_default_models import normalise_choice
+            choice = normalise_choice(tok)
+            if choice:
+                break
+    result = await start_pod_early(video=True, draft=draft, model_choice=choice, seconds=seconds)
+    logger.info("[ContextFetch] start_pod_video (query '%s': model choice '%s', draft %s, %s s) (requested by the AI) -> %s",
+                q, choice or "(default)", draft, seconds or "default", result[:160])
     return result, 1, []
 
 
@@ -1601,7 +1622,7 @@ CATALOG_LINES: list[str] = [
     "model_get — one model's full record by filename [repeat: yes — new filename]",
     "default_models — the standing DEFAULT MODEL STACK the app injects for a normal image (base + text encoder + VAE + the standing LoRAs with strengths) [repeat: no — complete set]",
     "start_pod — STARTS the GPU pod right now with the default model stack, IN THE BACKGROUND (it answers at once; do not wait for it), so it boots while you design; use it ONLY as the rule in the request-type map says (a normal image request on the default base family when the live app state shows no pod running or starting); it returns started, no action needed, or refused with the reason [repeat: no — never call it twice]",
-    "start_pod_video — STARTS the GPU pod right now for a VIDEO request, IN THE BACKGROUND (it answers at once; do not wait for it): the pod boots with the default image stack (for the opening still) AND the MiniMax H3 video files, sized for the H3 job; give the query draft when the user asks for a draft, quick or cheap test; use it ONLY as the video rule in the request-type map says [repeat: no — never call it twice]",
+    "start_pod_video — STARTS the GPU pod right now for a VIDEO request, IN THE BACKGROUND (it answers at once; do not wait for it): the pod boots with the default image stack (for the opening still) AND the saved default video set of the model choice you name; the query is the model choice (minimax, wan22, wan22_i2v, wanh3 or wani2vh3; none = MiniMax H3), plus the word draft for a draft, quick or cheap test, plus the clip length as a number followed by s (none = 8 seconds), which sizes the GPU; use it ONLY as the video rule in the request-type map says [repeat: no — never call it twice]",
     "settings_library — the settings building blocks [repeat: yes — new query]",
     "guidelines_toc — section list of the guidelines file [repeat: no — complete set]",
     "guidelines_section — one full verbatim guidelines section by name [repeat: yes — new section]",

@@ -4707,7 +4707,7 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
                 for s in plan if isinstance(s, dict)
             }
             _gen_intents = _types & {"build_workflow", "generate", "enqueue_generation"}
-            _model_sources = _types & {"add_model", "use_recipe", "use_default_models", "enqueue_generation"}
+            _model_sources = _types & {"add_model", "use_recipe", "use_default_models", "use_video_default_models", "enqueue_generation"}
             if (
                 _gen_intents
                 and _pod_status not in ("running", "creating", "starting")
