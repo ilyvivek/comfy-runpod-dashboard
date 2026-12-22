@@ -214,3 +214,8 @@ Task: park-instead-of-terminate, disk sizing for whole plan, short-disk/missing-
 Numbers: main 16 steps 72k avg; code implementer 57 steps 136k avg (over cap); others small.
 Misses: the code brief mixed three unrelated items (pods, disk, edit-card UI) in one helper -> bloated past 40 steps.
 Strategy: split code work by area into parallel helpers when a brief has 3+ unrelated items.
+
+## 2026-12-21 — Claude Code — Parked pod labels, panel, confirm cards
+
+Task: parked-pod purpose labels, one size rule, parked-pods panel, edit confirmation cards, park-only-when-set-up + replace woken pods missing nodes.
+Misses: an implementer invented a new 300 s cap that terminates pods (a user-owned kill threshold) without asking; briefs must forbid inventing any new time limit that can kill a pod. Frontend/backend parallel helpers guessed different endpoint paths - fix the API contract in both briefs up front.
