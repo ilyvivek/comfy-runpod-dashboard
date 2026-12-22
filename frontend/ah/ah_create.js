@@ -101,6 +101,7 @@
             keep_warm_at: 0,
             settings: {
                 park_enabled: true,
+                park_race_losers: true,
                 keep_warm_enabled: true,
                 keep_warm_minutes: 5,
                 parked_idle_terminate_minutes: 60,
@@ -4014,6 +4015,8 @@
         const warmMins = $("ah-keep-warm-mins");
         const idleMins = $("ah-parked-idle-mins");
         if (parkBtn) parkBtn.setAttribute("aria-pressed", st.park_enabled ? "true" : "false");
+        const raceBtn = $("ah-park-race-losers");
+        if (raceBtn) raceBtn.setAttribute("aria-pressed", st.park_race_losers !== false ? "true" : "false");
         if (warmBtn) warmBtn.setAttribute("aria-pressed", st.keep_warm_enabled ? "true" : "false");
         if (warmMins) {
             const v = st.keep_warm_minutes != null ? Number(st.keep_warm_minutes) : 5;
@@ -4045,6 +4048,10 @@
                 `<button type="button" class="ah-switch" id="ah-park-enabled" aria-pressed="true" aria-label="Park pods instead of terminating"><span></span></button>` +
                 `</div>` +
                 `<div class="ah-parked-row">` +
+                `<span class="ah-parked-row-lbl" title="Off: keep only the winning GPU and delete the other race finalists (old behaviour).">Boot and park race losers<br><small>Off: keep only the winning GPU and delete the other race finalists (old behaviour).</small></span>` +
+                `<button type="button" class="ah-switch" id="ah-park-race-losers" aria-pressed="true" aria-label="Boot and park race losers"><span></span></button>` +
+                `</div>` +
+                `<div class="ah-parked-row">` +
                 `<span class="ah-parked-row-lbl">Keep pod warm before parking</span>` +
                 `<span class="ah-parked-row-ctl">` +
                 `<label class="ah-parked-num-wrap" for="ah-keep-warm-mins"><input type="number" class="ah-parked-num" id="ah-keep-warm-mins" min="0" max="120" step="1" value="5" aria-label="Keep pod warm minutes">min</label>` +
@@ -4064,6 +4071,10 @@
             $("ah-park-enabled")?.addEventListener("click", () => {
                 const next = !(S.parked.settings && S.parked.settings.park_enabled);
                 saveParkedSettings({ park_enabled: next });
+            });
+            $("ah-park-race-losers")?.addEventListener("click", () => {
+                const next = !(S.parked.settings && S.parked.settings.park_race_losers !== false);
+                saveParkedSettings({ park_race_losers: next });
             });
             $("ah-keep-warm-enabled")?.addEventListener("click", () => {
                 const next = !(S.parked.settings && S.parked.settings.keep_warm_enabled);

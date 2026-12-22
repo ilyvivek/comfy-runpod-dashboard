@@ -683,6 +683,7 @@ def _load_parked_pod_settings() -> dict[str, Any]:
     """Load persisted parked-pod + keep-warm settings from data_file('parked_pod_settings.json')."""
     defaults: dict[str, Any] = {
         "park_enabled": True,
+        "park_race_losers": True,
         "keep_warm_enabled": True,
         "keep_warm_minutes": 5,
         "parked_idle_terminate_minutes": 60,
@@ -697,6 +698,7 @@ def _load_parked_pod_settings() -> dict[str, Any]:
                 idle_min = int(raw.get("parked_idle_terminate_minutes", defaults["parked_idle_terminate_minutes"]))
                 return {
                     "park_enabled": bool(raw.get("park_enabled", defaults["park_enabled"])),
+                    "park_race_losers": bool(raw.get("park_race_losers", defaults["park_race_losers"])),
                     "keep_warm_enabled": bool(raw.get("keep_warm_enabled", defaults["keep_warm_enabled"])),
                     "keep_warm_minutes": max(1, min(120, kw_min)),
                     "parked_idle_terminate_minutes": max(5, min(1440, idle_min)),
@@ -821,6 +823,7 @@ class RunPodManager:
         # idle / shutdown termination.
         _ps = _load_parked_pod_settings()
         self.park_enabled: bool = bool(_ps["park_enabled"])
+        self.park_race_losers: bool = bool(_ps.get("park_race_losers", True))
         self.keep_warm_enabled: bool = bool(_ps["keep_warm_enabled"])
         self.keep_warm_minutes: int = int(_ps["keep_warm_minutes"])
         self.parked_idle_terminate_minutes: int = int(_ps["parked_idle_terminate_minutes"])
@@ -3406,20 +3409,24 @@ class RunPodManager:
                     _now = time.time()
                     _waste = 0.0
                     _longest = 0.0
-                    # RUNNER-UP KEPT (user decision 2026-12-21): with parking ON, the next-highest scoring
-                    # accepted pod is not deleted; it keeps booting in the background and is parked if
-                    # ComfyUI is ready within the runner-up window (120 s). Every other loser is deleted as before.
-                    _keep_up = None
-                    if (self.park_enabled and not self._is_training_pod and not self._fast_boot_volume
-                            and not self._shutting_down and not self._race_cancel_reason):
-                        _keep_up = _losers[0]
-                        logger.info("[PodManager] RACE: parking is ON — keeping runner-up %s @%s (pod %s) to boot in the background; it is parked if ComfyUI is ready within %.0f s, else terminated.",
-                                    _keep_up[0]["label"], _keep_up[1], _keep_up[2], self._RUNNER_UP_WINDOW_S)
-                        self._runner_up_tasks[_keep_up[2]] = asyncio.create_task(self._runner_up_boot_and_park(
-                            _keep_up, disk_gb=disk_gb, models_list=[
-                                str(m.get("filename") or (m.get("url") or "").rsplit("/", 1)[-1]).strip() for m in (models or [])],
-                            template_id=template_id, purpose=_req_purpose))
-                    _losers = [l for l in _losers if l is not _keep_up]
+                    # LOSERS KEPT (user decisions 2026-12-21/22): with parking ON and the setting "park_race_losers"
+                    # ON, EVERY accepted loser keeps booting in the background and is parked if ComfyUI is ready
+                    # within the window (120 s), else deleted. With the setting OFF all losers are deleted (old behaviour).
+                    _keep_ups: list = []
+                    _can_keep = (self.park_enabled and not self._is_training_pod and not self._fast_boot_volume
+                                 and not self._shutting_down and not self._race_cancel_reason)
+                    logger.info("[PodManager] RACE: decided - %d loser(s); park_enabled=%s, park_race_losers=%s, can_keep=%s.",
+                                len(_losers), self.park_enabled, self.park_race_losers, _can_keep)
+                    if _can_keep and self.park_race_losers:
+                        for _keep_up in _losers:
+                            _keep_ups.append(_keep_up)
+                            logger.info("[PodManager] RACE: parking is ON - keeping loser %s @%s (pod %s) to boot in the background; it is parked if ComfyUI is ready within %.0f s, else terminated.",
+                                        _keep_up[0]["label"], _keep_up[1], _keep_up[2], self._RUNNER_UP_WINDOW_S)
+                            self._runner_up_tasks[_keep_up[2]] = asyncio.create_task(self._runner_up_boot_and_park(
+                                _keep_up, disk_gb=disk_gb, models_list=[
+                                    str(m.get("filename") or (m.get("url") or "").rsplit("/", 1)[-1]).strip() for m in (models or [])],
+                                template_id=template_id, purpose=_req_purpose))
+                    _losers = [l for l in _losers if not any(l is k for k in _keep_ups)]
                     for _l in _losers:
                         _secs = max(0.0, _now - float(_l[5] if len(_l) > 5 else _now))
                         _longest = max(_longest, _secs)
@@ -5022,6 +5029,7 @@ class RunPodManager:
             "keep_warm_remaining_s": kw_rem,
             "settings": {
                 "park_enabled": bool(self.park_enabled),
+                "park_race_losers": bool(self.park_race_losers),
                 "keep_warm_enabled": bool(self.keep_warm_enabled),
                 "keep_warm_minutes": int(self.keep_warm_minutes),
                 "parked_idle_terminate_minutes": int(self.parked_idle_terminate_minutes),
@@ -5032,12 +5040,15 @@ class RunPodManager:
         self,
         *,
         park_enabled: Optional[bool] = None,
+        park_race_losers: Optional[bool] = None,
         keep_warm_enabled: Optional[bool] = None,
         keep_warm_minutes: Optional[int] = None,
         parked_idle_terminate_minutes: Optional[int] = None,
     ) -> dict[str, Any]:
         if park_enabled is not None:
             self.park_enabled = bool(park_enabled)
+        if park_race_losers is not None:
+            self.park_race_losers = bool(park_race_losers)
         if keep_warm_enabled is not None:
             self.keep_warm_enabled = bool(keep_warm_enabled)
         if keep_warm_minutes is not None:
@@ -5046,14 +5057,15 @@ class RunPodManager:
             self.parked_idle_terminate_minutes = max(5, min(1440, int(parked_idle_terminate_minutes)))
         settings = {
             "park_enabled": bool(self.park_enabled),
+            "park_race_losers": bool(self.park_race_losers),
             "keep_warm_enabled": bool(self.keep_warm_enabled),
             "keep_warm_minutes": int(self.keep_warm_minutes),
             "parked_idle_terminate_minutes": int(self.parked_idle_terminate_minutes),
         }
         _save_parked_pod_settings(settings)
         logger.info(
-            "[PodManager] Parked-pod settings updated: park=%s, keep_warm=%s (%d min), parked_idle_terminate=%d min.",
-            self.park_enabled, self.keep_warm_enabled, self.keep_warm_minutes, self.parked_idle_terminate_minutes,
+            "[PodManager] Parked-pod settings updated: park=%s, park_race_losers=%s, keep_warm=%s (%d min), parked_idle_terminate=%d min.",
+            self.park_enabled, self.park_race_losers, self.keep_warm_enabled, self.keep_warm_minutes, self.parked_idle_terminate_minutes,
         )
         return self.get_parked_status()
 
@@ -5184,12 +5196,11 @@ class RunPodManager:
             logger.info("[PodManager] RACE RUNNER-UP %s (%s): ComfyUI ready after %.0f s (limit %.0f s) — parking it.", pid, label, _el, self._RUNNER_UP_WINDOW_S)
             # PRE-PARK GUARD: custom-node installation must be complete; the runner-up window still applies.
             _setup = await self._wait_setup_complete_before_park(pid, deadline_mono=t0 + self._RUNNER_UP_WINDOW_S)
-            if _setup == "timeout":
-                _el2 = time.monotonic() - t0
-                logger.info("[PodManager] RACE RUNNER-UP %s (%s): custom-node setup not complete within the %.0f s window (%.0f s elapsed) — terminating it.", pid, label, self._RUNNER_UP_WINDOW_S, _el2)
+            if _setup == "aborted":
+                logger.info("[PodManager] RACE RUNNER-UP %s (%s): app closing or parked pods cleared during the setup check - deleting it.", pid, label)
                 await self._delete_one_pod(pid)
                 _SESSION_POD_IDS.discard(pid)
-                self._bg_boot_set(pid, stage="deleted", result_text=f"Setup not finished within {self._RUNNER_UP_WINDOW_S:.0f} s - deleted")
+                self._bg_boot_set(pid, stage="deleted", result_text="Deleted while parking (app closing or parked pods cleared)")
                 return
             # Let the first-boot /workspace sync finish (same wait as stop_pod_to_pool, max 45 s).
             try:
@@ -5250,42 +5261,39 @@ class RunPodManager:
         finally:
             self._runner_up_tasks.pop(pid, None)
 
-    _PARK_SETUP_WAIT_CAP_S = 300.0   # safety cap for the pre-park setup wait when the caller gives no deadline
-
     async def _wait_setup_complete_before_park(self, pid: str, *, deadline_mono: float | None = None,
                                                abort_cb: Any = None) -> str:
-        """PRE-PARK GUARD (2026-12-21): a pod may only be parked once the bootstrap log says the custom-node
-        installation is complete ("custom nodes installed at"). Returns "installed", "unknown" (log not readable ->
-        cannot judge, caller proceeds as before), "timeout" (deadline passed first) or "aborted"."""
-        cap = deadline_mono if deadline_mono is not None else time.monotonic() + self._PARK_SETUP_WAIT_CAP_S
+        """PRE-PARK CHECK (2026-12-22): a QUICK look (a few tries over ~10 s, only to ride out network hiccups)
+        at the pod's full bootstrap log for "custom nodes installed at". Returns "installed", "unconfirmed"
+        (marker not found / log unreadable - the caller parks anyway, with a warning logged here) or "aborted".
+        It never waits for the install and never causes a termination. deadline_mono only shortens the check."""
         t_start = time.monotonic()
-        errors = 0
-        logged_wait = False
-        async with httpx.AsyncClient(timeout=8.0) as sc:
-            while True:
-                if self._shutting_down or (abort_cb is not None and abort_cb()):
-                    return "aborted"
-                try:
-                    lr = await sc.get(f"https://{pid}-{STATUS_PORT}.proxy.runpod.net/bootstraplog")
-                    if lr.status_code != 200:
-                        logger.info("[PodManager] Pre-park setup check for %s: bootstrap log not readable (HTTP %s) - cannot confirm custom-node setup, proceeding to park.", pid, lr.status_code)
-                        return "unknown"
+        found = "nothing read"
+        for attempt in range(1, 5):
+            if self._shutting_down or (abort_cb is not None and abort_cb()):
+                return "aborted"
+            try:
+                async with httpx.AsyncClient(timeout=6.0) as sc:
+                    # ?offset=0 returns the log from its FIRST byte (up to 512 KB); the plain URL returns only the
+                    # last 8000 characters, which hid the marker once later setup output pushed it out (2026-12-21).
+                    lr = await sc.get(f"https://{pid}-{STATUS_PORT}.proxy.runpod.net/bootstraplog?offset=0")
+                if lr.status_code == 200:
                     txt = lr.text or ""
                     if "custom nodes installed at" in txt:
-                        logger.info("[PodManager] Pre-park setup check for %s: custom-node installation complete after %.0f s of waiting - safe to park.", pid, time.monotonic() - t_start)
+                        logger.info("[PodManager] Pre-park setup check for %s: found marker 'custom nodes installed at' in the bootstrap log (%d chars read, try %d) - safe to park.", pid, len(txt), attempt)
                         return "installed"
-                    if not logged_wait:
-                        logged_wait = True
-                        logger.info("[PodManager] Pre-park setup check for %s: expected 'custom nodes installed' in the bootstrap log, not there yet - waiting before parking.", pid)
-                except Exception as exc:
-                    errors += 1
-                    if errors >= 5:
-                        logger.info("[PodManager] Pre-park setup check for %s: bootstrap log unreachable (%s) - cannot confirm, proceeding to park.", pid, exc)
-                        return "unknown"
-                if time.monotonic() >= cap:
-                    logger.warning("[PodManager] Pre-park setup check for %s: custom-node installation still not complete after %.0f s (limit reached) - pod must NOT be parked.", pid, time.monotonic() - t_start)
-                    return "timeout"
+                    found = f"HTTP 200, {len(txt)} chars read, marker absent"
+                else:
+                    found = f"HTTP {lr.status_code}"
+            except Exception as exc:
+                found = f"unreachable ({exc})"
+            if deadline_mono is not None and time.monotonic() >= deadline_mono:
+                break
+            if attempt < 4:
                 await asyncio.sleep(3.0)
+        logger.warning("[PodManager] could not confirm custom nodes finished installing on %s (expected marker 'custom nodes installed at', found %s after %.0f s) - parking anyway; if it wakes missing nodes it is replaced.",
+                       pid, found, time.monotonic() - t_start)
+        return "unconfirmed"
 
     async def stop_pod_to_pool(self, reason: str = "parked", setup_deadline: float | None = None) -> PodState:
         """Stop the active RunPod pod (preserving /workspace) and record it in _parked_pods."""
@@ -5321,10 +5329,6 @@ class RunPodManager:
         _setup = await self._wait_setup_complete_before_park(
             pid, deadline_mono=setup_deadline,
             abort_cb=lambda: int(getattr(self, "_terminate_all_parked_seq", 0)) != _park_seq_start)
-        if _setup == "timeout":
-            logger.warning("[PodManager] Pod %s custom-node setup never completed within its limit - terminating it instead of parking (a half-set-up pod is not usable).", pid)
-            self._parking_pod_id = None
-            return await self.terminate_pod(reason=f"not fully set up, cannot park ({reason})")
         # Wait briefly if the first-boot background sync to /workspace is still running
         # so stopping the pod never cuts off an in-progress /ComfyUI -> /workspace copy.
         _sync_wait_deadline = time.time() + 45.0
