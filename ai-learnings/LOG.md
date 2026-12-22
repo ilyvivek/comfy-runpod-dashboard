@@ -243,3 +243,10 @@ Numbers: main 15 steps / 71k avg; investigator 6/43k; web research 7/54k; implem
 Went well: parallel investigator + web research, one question round, implementer did all edits, review by diff, no rebuild per mandate.
 Misses: implementer near 100k avg context (brief covered 7 items incl. AI text) - should have split text vs code per rule 15; web helper got interrupted by user (resumed fine).
 Next time: split AI-instruction edits into a second parallel helper when a brief has 5+ items.
+
+## 2026-12-22 — Claude Code — Long-form 9 motion recipes
+
+Task: Long-form 9 built-in Wan 2.2 motion LoRA recipes (c56378a) + new report Long-form 14.
+Numbers: main 13 steps avg 66k; investigator 10 steps avg 45k; implementer 9 steps avg 66k; no waits.
+Misses: two single look-ups early (report heading grep twice) could have been one; otherwise clean plan gate, helpers did research and code.
+Next time: grep report headings with a broad pattern once.
