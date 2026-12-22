@@ -450,7 +450,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("launch_pod reuses a running pod (2026-12-13)", "REUSING it, no second launch", "string"),
         # 2026-11-30 (user decision): the default model stack is SET BY THE AGENT;
         # the app only stores and resolves it (no user editor).
-        ("default stack agent save (2026-11-30)", "default model stack was saved by the agent", "string"),
+        ("default stack agent save (2026-11-30)", "Proposal sent to the user for approval (", "string"),
         # 2026-11-30 (user request): the plan's add_model links are checked in
         # PARALLEL once at plan start; the steps reuse the stored result.
         ("parallel model URL check (2026-11-30)", "Parallel model check:", "string"),
