@@ -42,6 +42,9 @@ DEFAULT_REGISTRY: dict[str, str] = {
     # WANH3 HYBRID (Long-form 8, 2026-12-22): Wan 2.2 drafts, MiniMax H3 finishes. Node classes verified from the pack's
     # own __init__.py NODE_CLASS_MAPPINGS: YAWWanReferencePreparationV20, YAWH3WanGuidanceV20 (AGPL-3.0).
     "ComfyUI-WanH3": "https://github.com/boobkake22/ComfyUI-WanH3",
+    # WAN 2.2 LONG VIDEO (Long-form 14): KJNodes provides WanImageToVideoSVIPro (Stable Video Infinity continuation), read from the
+    # pack's own nodes/nodes.py 2026-12-22.
+    "ComfyUI-KJNodes": "https://github.com/kijai/ComfyUI-KJNodes",
     "ComfyUI-Manager": "https://github.com/ltdrdata/ComfyUI-Manager",
     "ComfyUI-Impact-Pack": "https://github.com/ltdrdata/ComfyUI-Impact-Pack",
     "ComfyUI_Comfyroll_CustomNodes": "https://github.com/Suzie1/ComfyUI_Comfyroll_CustomNodes",
@@ -486,6 +489,7 @@ def _match_class(class_cache: list[tuple[Any, str]], cls: str) -> str:
         ("^AILab_FlashVSR", "https://github.com/1038lab/ComfyUI-FlashVSR"),
         ("^SeedVR2", "https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler"),
         ("^YAW(WanReferencePreparation|H3WanGuidance)V20$", "https://github.com/boobkake22/ComfyUI-WanH3"),
+        ("^WanImageToVideoSVIPro$", "https://github.com/kijai/ComfyUI-KJNodes"),
     ]
     for pat, url in local_verified:
         try:

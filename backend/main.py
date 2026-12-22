@@ -2363,6 +2363,118 @@ async def _adapt_minimax_reference_graph(workflow: dict[str, Any]) -> dict[str, 
     return workflow
 
 
+def _repair_carry_guides_sync(workflow: dict[str, Any], guide_names: set[str]) -> int:
+    """Carry pieces of a long H3 / hybrid clip are anchored by a MiniMaxH3AddGuide that holds the previous piece's last frames.
+    If the pod's guide node cannot take a picture (none of the known picture inputs), dropping it would leave the piece with NO
+    anchor. Instead: the piece's MiniMaxH3ImageToVideo gets first_frame = the previous piece's LAST frame, the guide is removed,
+    and the piece's save node is told to drop 1 overlap frame (the single-frame value). Returns how many pieces were repaired."""
+    if any(k in guide_names for k in _MM_GUIDE_IMAGE_KEYS):
+        return 0
+    fixed = 0
+    for gid, node in list(workflow.items()):
+        if not isinstance(node, dict) or node.get("class_type") != "MiniMaxH3AddGuide":
+            continue
+        meta = node.get("_meta") or {}
+        if not meta.get("crd_carry_guide"):
+            continue
+        inputs = node.get("inputs") or {}
+        pos = inputs.get("positive")
+        img = inputs.get("image")
+        src = workflow.get(str(pos[0])) if isinstance(pos, list) and pos else None
+        carry = workflow.get(str(img[0])) if isinstance(img, list) and img else None
+        if not (isinstance(src, dict) and src.get("class_type") == "MiniMaxH3ImageToVideo"
+                and isinstance(carry, dict) and carry.get("class_type") == "ImageFromBatch"):
+            logger.warning("[Server] Carry guide %s cannot be replaced by a first frame (its piece is not a plain MiniMaxH3ImageToVideo) - left to the generic guide handling.", gid)
+            continue
+        c_in = carry.get("inputs") or {}
+        last_id = f"{img[0]}f"
+        workflow[last_id] = {"class_type": "ImageFromBatch", "inputs": {
+            "image": c_in.get("image"), "batch_index": int(c_in.get("batch_index") or 0) + max(1, int(c_in.get("length") or 1)) - 1, "length": 1}}
+        src.setdefault("inputs", {})["first_frame"] = [last_id, 0]
+        _repoint_links(workflow, gid, str(pos[0]))
+        workflow.pop(gid, None)
+        save = workflow.get(str(meta.get("crd_save") or ""))
+        if isinstance(save, dict):
+            sm = save.setdefault("_meta", {})
+            before = sm.get("crd_overlap_drop")
+            sm["crd_overlap_drop"] = 1
+            sm["crd_carry"] = 1
+        else:
+            before = "?"
+        fixed += 1
+        logger.warning(
+            "[Server] The pod's MiniMaxH3AddGuide cannot take the carried frames (it accepts: %s) - piece node %s is anchored on the previous piece's last frame "
+            "instead (first_frame = frame %s of the previous piece); its save node %s now drops 1 overlap frame (was %s).",
+            ", ".join(sorted(guide_names)) or "(none)", pos[0], workflow[last_id]["inputs"]["batch_index"], meta.get("crd_save"), before,
+        )
+    return fixed
+
+
+async def _adapt_carry_guides(workflow: dict[str, Any]) -> dict[str, Any]:
+    """Ask the pod what its MiniMaxH3AddGuide accepts and repair carry pieces whose guide cannot take the picture."""
+    if not any(isinstance(n, dict) and n.get("class_type") == "MiniMaxH3AddGuide" and (n.get("_meta") or {}).get("crd_carry_guide")
+               for n in workflow.values()):
+        return workflow
+    names = await _pod_node_input_names("MiniMaxH3AddGuide")
+    if names is None:
+        return workflow
+    _repair_carry_guides_sync(workflow, names)
+    return workflow
+
+
+def _svi_fallback_sync(workflow: dict[str, Any], node_present: bool) -> int:
+    """A Wan 2.2 long video continued with the Stable Video Infinity node. When the pod does NOT have that node, rewrite each SVI piece
+    as a plain last-frame I2V piece: WanImageToVideo(start_image = previous piece's last frame), the SVI LoRAs bypassed, and the
+    piece's save node told to drop 1 overlap frame instead of the SVI overlap. Returns how many pieces were rewritten."""
+    if node_present:
+        return 0
+    svi_ids = [nid for nid, n in workflow.items() if isinstance(n, dict) and n.get("class_type") == "WanImageToVideoSVIPro"]
+    if not svi_ids:
+        return 0
+    vae = None
+    for n in workflow.values():
+        if isinstance(n, dict) and n.get("class_type") == "VAEDecode":
+            vae = (n.get("inputs") or {}).get("vae")
+            break
+    for nid in svi_ids:
+        node = workflow[nid]
+        meta = node.get("_meta") or {}
+        old = node.get("inputs") or {}
+        node["class_type"] = "WanImageToVideo"
+        node["inputs"] = {"positive": old.get("positive"), "negative": old.get("negative"), "vae": vae,
+                          "width": int(meta.get("crd_width") or 0), "height": int(meta.get("crd_height") or 0),
+                          "length": old.get("length"), "batch_size": 1, "start_image": meta.get("crd_fallback_start")}
+        save = workflow.get(str(meta.get("crd_save") or ""))
+        before = None
+        if isinstance(save, dict):
+            sm = save.setdefault("_meta", {})
+            before = sm.get("crd_overlap_drop")
+            sm["crd_overlap_drop"] = 1
+            sm["crd_carry"] = 1
+    for lid in [nid for nid, n in list(workflow.items()) if isinstance(n, dict) and (n.get("_meta") or {}).get("crd_svi_lora")]:
+        src = (workflow[lid].get("inputs") or {}).get("model")
+        if isinstance(src, list) and len(src) == 2:
+            _repoint_links(workflow, lid, str(src[0]))
+            workflow.pop(lid, None)
+    logger.warning(
+        "[Server] The pod does NOT have the Stable Video Infinity node (WanImageToVideoSVIPro, ComfyUI-KJNodes): %d piece(s) rewritten to a plain "
+        "last-frame I2V continuation (SVI LoRAs bypassed, each join drops 1 repeated frame instead of the SVI overlap). The clip still generates, "
+        "but the motion speed carries across joins less well.", len(svi_ids),
+    )
+    return len(svi_ids)
+
+
+async def _adapt_wan_svi_graph(workflow: dict[str, Any]) -> dict[str, Any]:
+    """Probe the pod for the SVI node; rewrite to the plain last-frame chain when it is missing (see _svi_fallback_sync)."""
+    if not any(isinstance(n, dict) and n.get("class_type") == "WanImageToVideoSVIPro" for n in workflow.values()):
+        return workflow
+    probed = await _pod_node_schema("WanImageToVideoSVIPro")
+    if probed is None:
+        return workflow
+    _svi_fallback_sync(workflow, bool(probed[0]))
+    return workflow
+
+
 @app.post("/api/generate")
 async def generate(req: GenerateRequest) -> dict[str, Any]:
     """Submit a workflow to the pod's ComfyUI and stream progress over /api/ws/progress."""
@@ -2716,7 +2828,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 _rc_video_nodes = {
                     "MiniMaxH3ImageToVideo", "MiniMaxH3ReferenceToVideo", "MiniMaxH3ImageConditioning",
                     "MiniMaxH3Director", "WanImageToVideo", "Wan22ImageToVideoLatent", "WanVaceToVideo",
-                    "WanAnimateToVideo", "WanAnimate2ToVideo", "WanFirstLastFrameToVideo",
+                    "WanAnimateToVideo", "WanAnimate2ToVideo", "WanFirstLastFrameToVideo", "WanImageToVideoSVIPro",
                 }
                 _rc_classes = {str(_n.get("class_type") or "") for _n in _rc_graph.values() if isinstance(_n, dict)}
                 if _rc_graph and (_rc_classes & _rc_video_nodes):
@@ -2738,6 +2850,11 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
     # inputs its MiniMax H3 reference nodes accept, rename if needed, and fall
     # back to the always-supported first_frame graph rather than failing the job.
     try:
+        workflow = await _adapt_carry_guides(workflow)
+        workflow = await _adapt_wan_svi_graph(workflow)
+    except Exception as _carry_exc:
+        logger.error("[Server] Carry-guide / SVI node adaptation failed (%s) — submitting the graph as built.", _carry_exc)
+    try:
         workflow = await _adapt_minimax_reference_graph(workflow)
     except Exception as _adapt_exc:
         logger.error("[Server] Node-schema adaptation failed (%s) — submitting the graph as built.", _adapt_exc)
@@ -2752,7 +2869,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
     _PF_VIDEO_CLASSES = {
         "MiniMaxH3ImageToVideo", "MiniMaxH3ReferenceToVideo", "MiniMaxH3ImageConditioning",
         "MiniMaxH3Director", "WanImageToVideo", "Wan22ImageToVideoLatent", "WanVaceToVideo",
-        "WanAnimateToVideo", "WanAnimate2ToVideo", "WanFirstLastFrameToVideo",
+        "WanAnimateToVideo", "WanAnimate2ToVideo", "WanFirstLastFrameToVideo", "WanImageToVideoSVIPro",
     }
     _pf_classes = {str(_n.get("class_type") or "") for _n in workflow.values() if isinstance(_n, dict)}
     _pf_is_video = bool(_pf_classes & _PF_VIDEO_CLASSES) or bool(_p.get("frames"))

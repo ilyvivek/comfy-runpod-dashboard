@@ -2111,6 +2111,8 @@ def _build_wanh3_video_graph(
                 graph[_p + "k"] = {
                     "class_type": "MiniMaxH3AddGuide",
                     "inputs": {"positive": [_p + "g", 0], "vae": ["h11", 0], "latent": [_p + "g", 1], "image": _prev_last, "frame_idx": 0},
+                    # Read by the app only: if the pod's guide node cannot take the picture, the piece is anchored with first_frame instead.
+                    "_meta": {"title": "carried frames", "crd_carry_guide": True, "crd_save": str(900 + _i)},
                 }
                 _positive = [_p + "k", 0]
             else:
@@ -2154,6 +2156,260 @@ def _build_wanh3_video_graph(
         "[RecipeLib] WanH3 Hybrid graph ready: %d node(s), %d piece(s); interpolation x%d, upscale %s. Piece 1 = Wan draft -> H3; "
         "later pieces (if any) = H3 continued from the previous last frame.",
         len(graph), _n, int(interpolate) if int(interpolate) > 1 else 1, "on" if _uw else "off",
+    )
+    return graph
+
+
+# LONG-FORM 14 - WAN 2.2 LONG VIDEOS. A Wan clip longer than one 81-frame pass is made of chained pieces.
+# Wan 2.2 A14B continues with Stable Video Infinity 2.0 Pro (SVI): KJNodes' WanImageToVideoSVIPro node (source read
+# 2026-12-22, github.com/kijai/ComfyUI-KJNodes nodes/nodes.py) takes positive, negative, length, anchor_samples (a latent of
+# the clip's first frame) and optional prev_samples + motion_latent_count (the LAST latents of the previous piece), and
+# returns positive, negative and an EMPTY latent of `length` frames. Inside, the conditioning latent is laid out as
+# [anchor (1 latent) | motion latents | padding] with only the first latent masked, so the new piece's output frame 0 is
+# the anchor picture and its next 4 x motion_latent_count frames re-draw the previous piece's last frames; the new
+# content starts right after them. The join therefore drops 1 + 4 x motion_latent_count frames of the new piece.
+# Wan 2.2 5B (and a 14B pod without the SVI node) continues from the previous piece's LAST FRAME: drop 1.
+# The SVI LoRAs come from Kijai/WanVideo_comfy (LoRAs/Stable-Video-Infinity/v2.0); they are I2V LoRAs, so pieces 2+ run on
+# the Wan 2.2 I2V A14B pair (Comfy-Org/Wan_2.2_ComfyUI_Repackaged). URLs HEAD-checked 200 on 2026-12-22.
+_SVI_PACK_URL = "https://github.com/kijai/ComfyUI-KJNodes"
+_SVI_MOTION_LATENTS = 2                              # 1-3 recommended by the SVI authors/community; 2 latents = 8 frames (> the 5 asked for)
+_SVI_OVERLAP = 4 * _SVI_MOTION_LATENTS + 1           # frames at the start of a piece that repeat the previous piece's end
+_WAN_PIECE_CAP = 81                                  # Wan 2.2 A14B native length (5 s at 16 fps)
+_WAN_I2V_HIGH = "wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors"
+_WAN_I2V_LOW = "wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors"
+_SVI_LORA_HIGH = "SVI_v2_PRO_Wan2.2-I2V-A14B_HIGH_lora_rank_128_fp16.safetensors"
+_SVI_LORA_LOW = "SVI_v2_PRO_Wan2.2-I2V-A14B_LOW_lora_rank_128_fp16.safetensors"
+_WAN_I2V_BASE_URL = "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/diffusion_models/"
+_SVI_LORA_BASE_URL = "https://huggingface.co/Kijai/WanVideo_comfy/resolve/main/LoRAs/Stable-Video-Infinity/v2.0/"
+
+
+def _snap_wan_grid_up(n: int) -> int:
+    """Smallest Wan frame count (4k+1) that is >= n."""
+    n = max(5, int(n))
+    return n + ((1 - n) % 4)
+
+
+def wan_chain_overlap(is_14b: bool, svi: bool) -> int:
+    """Frames at the start of a later Wan piece that repeat the previous piece's end."""
+    return _SVI_OVERLAP if (is_14b and svi) else 1
+
+
+def wan_chain_lengths(frames: int, seg: int, overlap: int) -> list[int]:
+    """Frame count of every Wan piece. Piece 1 has `seg` frames; each later piece adds (its length - overlap) new frames and
+    the last piece is shortened (on the 4k+1 grid) to what is still missing, so the clip is not delivered much longer than asked."""
+    frames, seg, overlap = int(frames), int(seg), int(overlap)
+    lens = [seg]
+    delivered = seg
+    while delivered < frames and len(lens) < 200:
+        need = frames - delivered
+        piece = min(seg, _snap_wan_grid_up(need + overlap))
+        lens.append(piece)
+        delivered += piece - overlap
+    return lens
+
+
+def wan_a14b_is_14b(filenames: list[str]) -> bool:
+    """True for a Wan 2.2 A14B (dual-expert) file set; False for the 5B."""
+    names = [str(f or "").lower() for f in filenames]
+    if any("5b" in n or "ti2v" in n for n in names):
+        return False
+    return any("high" in n for n in names) and any("low" in n for n in names)
+
+
+def svi_extra_models(main_models: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The extra files a multi-piece Wan 2.2 A14B job needs on the pod, as model entries (flagged svi_extra so the VRAM floor and
+    the graph's main pair ignore them): the two SVI LoRAs, plus the I2V high/low pair when the job's own pair is not already I2V.
+    Idempotent: files already in main_models are not added twice."""
+    have = {str(m.get("filename") or "").lower() for m in (main_models or []) if isinstance(m, dict)}
+    own_i2v = any("i2v" in str(m.get("filename") or "").lower() and (m.get("type") or "").lower() in ("diffusion_models", "checkpoints", "models")
+                  and not m.get("svi_extra") for m in (main_models or []) if isinstance(m, dict))
+    wanted: list[tuple[str, str, str, float]] = []
+    if not own_i2v:
+        wanted += [("diffusion_models", _WAN_I2V_HIGH, _WAN_I2V_BASE_URL + _WAN_I2V_HIGH, 13632.0),
+                   ("diffusion_models", _WAN_I2V_LOW, _WAN_I2V_BASE_URL + _WAN_I2V_LOW, 13632.0)]
+    wanted += [("loras", _SVI_LORA_HIGH, _SVI_LORA_BASE_URL + _SVI_LORA_HIGH, 1170.0),
+               ("loras", _SVI_LORA_LOW, _SVI_LORA_BASE_URL + _SVI_LORA_LOW, 1170.0)]
+    out = []
+    for mtype, fn, url, size_mb in wanted:
+        if fn.lower() in have:
+            continue
+        out.append({"type": mtype, "filename": fn, "url": url, "size_mb": size_mb, "svi_extra": True})
+    return out
+
+
+def _wan_user_lora_chain(graph: dict[str, Any], loras: list[dict[str, Any]], high_ref: list, low_ref: list, id_base: int) -> tuple[list, list]:
+    """The user's Wan LoRAs on top of a high/low expert pair for a later piece. Same routing as the main LoRA chain:
+    a file with 'high' in its name goes to the high expert, 'low' to the low expert, neither -> both. Strengths verbatim."""
+    nid = int(id_base)
+    for lora in loras or []:
+        filename = str(lora.get("filename") or "").strip()
+        if not filename:
+            continue
+        try:
+            strength = float(lora.get("strength")) if lora.get("strength") is not None else 0.8
+        except (TypeError, ValueError):
+            strength = 0.8
+        fl = filename.lower()
+        to_high = ("high" in fl) or ("low" not in fl)
+        to_low = ("low" in fl) or ("high" not in fl)
+        if to_high:
+            graph[str(nid)] = {"class_type": "LoraLoaderModelOnly", "inputs": {"lora_name": filename, "strength_model": strength, "model": high_ref}}
+            high_ref = [str(nid), 0]
+            nid += 1
+        if to_low:
+            graph[str(nid)] = {"class_type": "LoraLoaderModelOnly", "inputs": {"lora_name": filename, "strength_model": strength, "model": low_ref}}
+            low_ref = [str(nid), 0]
+            nid += 1
+    return high_ref, low_ref
+
+
+def _build_wan_chain(
+    graph: dict[str, Any], *, is_14b: bool, svi: bool, lens: list[int], overlap: int, prompt: str, piece_beats: Any,
+    fps: float, seed: int, steps: int, cfg: float, sampler: str, scheduler: str, width: int, height: int,
+    vae_ref: list, clip_ref: list, high_ref: Any, low_ref: Any, model_ref: Any, loras: list[dict[str, Any]],
+    diffusion_all: list[dict[str, Any]], interpolate: int, interpolate_model: str, upscale: float, upscaler: str,
+    upscaler_preset: str, upscaler_model: str, canvas_defaulted: bool, refine: float, shift: float,
+) -> dict[str, Any]:
+    """Pieces 2+ of a Wan 2.2 long video, plus the per-piece interpolate -> upscale -> save of EVERY piece (piece 1's nodes
+    - ids 3/3b/4/6/7/8/25 - were built by the caller exactly as a single pass, with piece 1's length). Returns the graph."""
+    n = len(lens)
+    f = int(interpolate) if int(interpolate) > 1 else 1
+    split = max(1, int(steps) // 2)
+    # Piece windows in the delivered timeline (frames): piece i starts overlap frames before its first new frame.
+    starts: list[int] = [0]
+    delivered = lens[0]
+    for i in range(1, n):
+        starts.append(delivered - overlap)
+        delivered += lens[i] - overlap
+    graph["6"]["inputs"]["text"] = _piece_prompt(prompt, piece_beats, 0.0, lens[0] / float(fps), "1")
+    shared: dict[str, Any] = {}
+    if is_14b:
+        def _find(*must: str) -> str:
+            for m in diffusion_all:
+                fn = str(m.get("filename") or "").lower()
+                if all(t in fn for t in must):
+                    return str(m.get("filename"))
+            return ""
+        i2v_hi, i2v_lo = _find("i2v", "high"), _find("i2v", "low")
+        if not i2v_hi or not i2v_lo:
+            raise ValueError(
+                "A Wan 2.2 14B video longer than one 5-second pass needs the Wan 2.2 I2V high-noise and low-noise files for the later pieces "
+                "(%s and %s) queued too; they were not found in this job's model set." % (_WAN_I2V_HIGH, _WAN_I2V_LOW)
+            )
+        # Reuse the job's loaders when its own pair already IS the I2V pair; otherwise load the I2V pair once for all later pieces.
+        main_hi = str((graph.get("4") or {}).get("inputs", {}).get("unet_name") or "")
+        if main_hi.lower() == i2v_hi.lower():
+            base_hi, base_lo = ["4", 0], ["4b", 0]
+        else:
+            graph["680"] = {"class_type": "UNETLoader", "inputs": {"unet_name": i2v_hi, "weight_dtype": "default"}}
+            graph["681"] = {"class_type": "UNETLoader", "inputs": {"unet_name": i2v_lo, "weight_dtype": "default"}}
+            base_hi, base_lo = ["680", 0], ["681", 0]
+        hi, lo = base_hi, base_lo
+        if svi:
+            graph["682"] = {"class_type": "LoraLoaderModelOnly", "inputs": {"lora_name": _SVI_LORA_HIGH, "strength_model": 1.0, "model": hi},
+                            "_meta": {"title": "SVI high LoRA", "crd_svi_lora": True}}
+            graph["683"] = {"class_type": "LoraLoaderModelOnly", "inputs": {"lora_name": _SVI_LORA_LOW, "strength_model": 1.0, "model": lo},
+                            "_meta": {"title": "SVI low LoRA", "crd_svi_lora": True}}
+            hi, lo = ["682", 0], ["683", 0]
+        hi, lo = _wan_user_lora_chain(graph, loras, hi, lo, 7000)
+        graph["684"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": hi, "shift": shift}}
+        graph["685"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": lo, "shift": shift}}
+        shared["hi"], shared["lo"] = ["684", 0], ["685", 0]
+        if svi:
+            # The anchor = the clip's first picture (decoded frame 0 of piece 1, already at the render size), encoded to a latent.
+            graph["686"] = {"class_type": "ImageFromBatch", "inputs": {"image": ["8", 0], "batch_index": 0, "length": 1}}
+            graph["687"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["686", 0], "vae": vae_ref}}
+        logger.info(
+            "[RecipeLib] Wan 2.2 14B long video: pieces 2+ run on the I2V pair (%s / %s)%s, with %d user LoRA(s) on top, ModelSamplingSD3 shift %.1f.",
+            i2v_hi, i2v_lo, " + the SVI 2.0 Pro LoRAs (high/low)" if svi else " (plain last-frame continuation)", len(loras or []), shift,
+        )
+    prev_latent: list = ["3b", 0] if is_14b else ["3", 0]
+    prev_decode: list = ["8", 0]
+    prev_len = lens[0]
+    for i in range(n):
+        b = 300 + i * 20
+        piece_len = lens[i]
+        if i == 0:
+            decode = ["8", 0]
+        else:
+            text = _piece_prompt(prompt, piece_beats, starts[i] / float(fps), (starts[i] + piece_len) / float(fps), "%d" % (i + 1))
+            graph[str(b)] = {"class_type": "CLIPTextEncode", "inputs": {"text": text, "clip": clip_ref}}
+            last = _chain_carry_frames(graph, prev_decode, str(b + 9), prev_len, 1)
+            if is_14b and svi:
+                graph[str(b + 1)] = {
+                    "class_type": "WanImageToVideoSVIPro",
+                    "inputs": {"positive": [str(b), 0], "negative": ["7", 0], "length": piece_len, "anchor_samples": ["687", 0],
+                              "prev_samples": prev_latent, "motion_latent_count": _SVI_MOTION_LATENTS},
+                    # Read by the app only: lets it fall back to a plain last-frame piece when the pod has no such node.
+                    "_meta": {"title": "SVI continuation", "crd_svi": True, "crd_fallback_start": last,
+                              "crd_save": str(900 + i), "crd_interp": f, "crd_width": width, "crd_height": height},
+                }
+                pos, neg, lat = [str(b + 1), 0], [str(b + 1), 1], [str(b + 1), 2]
+            elif is_14b:
+                graph[str(b + 1)] = {
+                    "class_type": "WanImageToVideo",
+                    "inputs": {"positive": [str(b), 0], "negative": ["7", 0], "vae": vae_ref, "width": width, "height": height,
+                              "length": piece_len, "batch_size": 1, "start_image": last},
+                }
+                pos, neg, lat = [str(b + 1), 0], [str(b + 1), 1], [str(b + 1), 2]
+            else:
+                graph[str(b + 1)] = {
+                    "class_type": "Wan22ImageToVideoLatent",
+                    "inputs": {"vae": vae_ref, "width": width, "height": height, "length": piece_len, "batch_size": 1, "start_image": last},
+                }
+                pos, neg, lat = [str(b), 0], ["7", 0], [str(b + 1), 0]
+            if is_14b:
+                graph[str(b + 2)] = {
+                    "class_type": "KSamplerAdvanced",
+                    "inputs": {"add_noise": "enable", "noise_seed": int(seed) + i, "steps": steps, "cfg": cfg, "sampler_name": sampler,
+                              "scheduler": scheduler, "start_at_step": 0, "end_at_step": split, "return_with_leftover_noise": "enable",
+                              "model": shared["hi"], "positive": pos, "negative": neg, "latent_image": lat},
+                }
+                graph[str(b + 3)] = {
+                    "class_type": "KSamplerAdvanced",
+                    "inputs": {"add_noise": "disable", "noise_seed": int(seed) + i, "steps": steps, "cfg": cfg, "sampler_name": sampler,
+                              "scheduler": scheduler, "start_at_step": split, "end_at_step": 10000, "return_with_leftover_noise": "disable",
+                              "model": shared["lo"], "positive": pos, "negative": neg, "latent_image": [str(b + 2), 0]},
+                }
+                out_latent = [str(b + 3), 0]
+            else:
+                graph[str(b + 3)] = {
+                    "class_type": "KSampler",
+                    "inputs": {"seed": int(seed) + i, "steps": steps, "cfg": cfg, "sampler_name": sampler, "scheduler": scheduler,
+                              "denoise": 1.0, "model": model_ref, "positive": pos, "negative": neg, "latent_image": lat},
+                }
+                out_latent = [str(b + 3), 0]
+            graph[str(b + 4)] = {"class_type": "VAEDecode", "inputs": {"samples": out_latent, "vae": vae_ref}}
+            decode = [str(b + 4), 0]
+            prev_latent = out_latent
+        # Per piece: interpolate -> upscale -> save (same order as H3 pieces); the next piece continues from the ORIGINAL decode.
+        img = decode
+        piece_fps = fps
+        piece_frames = piece_len
+        if f > 1:
+            img = _add_piece_interpolation(graph, img, str(b + 8), f, interpolate_model)
+            piece_fps = fps * f
+            piece_frames = piece_len * f
+        up_w, up_h = _video_upscale_size("wan22", width, height, upscale, canvas_defaulted, upscaler)
+        if up_w:
+            img = _build_video_upscale(graph, img, str(b + 7), width, height, up_w, up_h, piece_frames, upscaler, upscaler_preset, upscaler_model)
+        graph[str(900 + i)] = {
+            "class_type": "VHS_VideoCombine",
+            "inputs": {"images": img, "frame_rate": piece_fps, "loop_count": 0, "filename_prefix": f"ComfyRunPod_seg{i + 1:02d}",
+                       "format": "video/h264-mp4", "pingpong": False, "save_output": True},
+            "_meta": {"title": f"ComfyRunPod piece {i + 1}",
+                      "crd_overlap_drop": _chain_overlap_drop(overlap, f) if i > 0 else 0,
+                      "crd_carry": overlap if i > 0 else 0, "crd_piece_frames": int(piece_frames)},
+        }
+        prev_decode = decode
+        prev_len = piece_len
+    if refine and float(refine) > 0:
+        logger.warning("[RecipeLib] A detail pass was requested on a long Wan clip - it is applied only to single-pass clips, so this clip is generated without it.")
+    logger.info(
+        "[RecipeLib] Built a LONG Wan 2.2 %s workflow: %d piece(s) of %s frame(s), %d frame(s) repeated at each join and dropped by the joiner "
+        "(%s), delivered %d frame(s); seeds %d..%d; interpolation x%d.",
+        "A14B" if is_14b else "5B", n, "/".join(str(x) for x in lens), overlap,
+        "SVI motion carry" if (is_14b and svi) else "last-frame continuation", delivered, int(seed), int(seed) + n - 1, f,
     )
     return graph
 
@@ -2220,7 +2476,11 @@ def build_workflow_from_models(
     """
     graph: dict[str, Any] = {}
     by_type: dict[str, list[dict[str, Any]]] = {}
+    _svi_extra_files: list[dict[str, Any]] = []   # Wan long-video extras (I2V pair + SVI LoRAs): never part of the main model set
     for m in models or []:
+        if isinstance(m, dict) and m.get("svi_extra"):
+            _svi_extra_files.append(m)
+            continue
         mtype = str(m.get("type") or "").lower()
         if mtype == "models":
             mtype = "checkpoints"
@@ -2639,6 +2899,41 @@ def build_workflow_from_models(
             if _snapped != _frames:
                 logger.info("[RecipeLib] Video %s length %d snapped UP to the %d-frame grid: %d.", _video_family, _frames, _fblock, _snapped)
                 _frames = _snapped
+        # WAN 2.2 LONG VIDEO (Long-form 14): a clip longer than one planned piece is a chain of pieces (see _build_wan_chain).
+        # Piece 1 is built below exactly like a single pass, only with piece 1's length. A clip that fits one piece is untouched.
+        _wan_lens: list[int] = []
+        _wan_svi = False
+        _wan_is_14b = False
+        _wan_total = _frames
+        if _video_family == "wan22" and _frames > 0 and (_is_wan22_dual or _wan22_is_5b):
+            _wseg = int(segment_frames or 0)
+            if _wseg <= 0:
+                try:
+                    from backend.video_segments import plan_segment_frames as _plan_seg_w
+                    _wseg = int(_plan_seg_w(models, width, height, _frames) or 0)
+                except Exception as _wplan_exc:
+                    logger.info("[RecipeLib] Wan long-video planning skipped (%s) - the clip generates in one pass.", _wplan_exc)
+            _wseg = ((_wseg - 1) // 4) * 4 + 1 if _wseg > 0 else 0
+            if 0 < _wseg < _frames and last_frame_image:
+                logger.warning(
+                    "[RecipeLib] Wan 2.2 long video: a last-frame picture was given with a clip longer than one %d-frame piece - chaining is not "
+                    "supported together with a last frame, so the clip is generated in ONE pass.", _wseg,
+                )
+            elif 0 < _wseg < _frames:
+                _wan_is_14b = bool(_is_wan22_dual)
+                _wan_svi = _wan_is_14b and any(str(x.get("filename") or "") == _SVI_LORA_HIGH for x in _svi_extra_files) \
+                    and any(str(x.get("filename") or "") == _SVI_LORA_LOW for x in _svi_extra_files)
+                _wan_overlap = wan_chain_overlap(_wan_is_14b, _wan_svi)
+                _wan_lens = wan_chain_lengths(_frames, _wseg, _wan_overlap)
+                _wan_total = _frames
+                logger.info(
+                    "[Recipe] Wan 2.2 %s long video: expected %d piece(s) (%d requested frame(s), planned piece %d frame(s), %d repeated frame(s) per join, "
+                    "SVI %s); found piece lengths %s; timed beats %s.",
+                    "A14B" if _wan_is_14b else "5B", len(_wan_lens), _frames, _wseg, _wan_overlap,
+                    "ON" if _wan_svi else "OFF (plain last-frame continuation%s)" % ("" if not _wan_is_14b else ": the SVI LoRAs are not in this job's model set"),
+                    _wan_lens, "given" if _clean_piece_beats(piece_beats) else "not given",
+                )
+                _frames = _wan_lens[0]
         # The family CLIPLoader type must win over the image-path default.
         if _clip_type and clip_ref and clip_ref == ["10", 0] and "10" in graph:
             graph["10"]["inputs"]["type"] = _clip_type
@@ -2834,6 +3129,8 @@ def build_workflow_from_models(
                                     "positive": [_n_src, 0], "vae": vae_ref, "latent": [_n_src, 1],
                                     "image": _prev_img_ref, "frame_idx": 0,
                                 },
+                                # Read by the app only: if the pod's guide node cannot take the picture, the piece is anchored with first_frame instead.
+                                "_meta": {"title": "carried frames", "crd_carry_guide": True, "crd_save": str(900 + _i)},
                             }
                             _seg_pos = [_n_guide, 0]
                         elif _prev_img_ref is not None:
@@ -3052,6 +3349,16 @@ def build_workflow_from_models(
                 },
             }
             graph["8"] = {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": vae_ref}}
+        if _wan_lens:
+            return _build_wan_chain(
+                graph, is_14b=_wan_is_14b, svi=_wan_svi, lens=_wan_lens, overlap=wan_chain_overlap(_wan_is_14b, _wan_svi),
+                prompt=prompt, piece_beats=piece_beats, fps=_fps, seed=int(seed), steps=_steps, cfg=_cfg, sampler=sampler,
+                scheduler=scheduler, width=width, height=height, vae_ref=vae_ref, clip_ref=clip_ref, high_ref=high_ref,
+                low_ref=low_ref, model_ref=model_ref, loras=loras, diffusion_all=list(diffusion) + list(_svi_extra_files),
+                interpolate=int(interpolate), interpolate_model=interpolate_model, upscale=upscale, upscaler=upscaler,
+                upscaler_preset=upscaler_preset, upscaler_model=upscaler_model, canvas_defaulted=_canvas_defaulted,
+                refine=refine, shift=_wan22_shift,
+            )
         _frames_out = ["8", 0]
         _out_fps = _fps
         # DETAIL PASS (opt-in, 2026-11-27): re-encode the decoded frames and run

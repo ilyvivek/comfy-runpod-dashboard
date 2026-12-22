@@ -319,6 +319,9 @@ class GenerationQueue:
                 _seg = plan_segment_frames(job_models, _seg_w, _seg_h, _seg_frames)
                 if _seg:
                     job.params["_video_segment_frames"] = int(_seg)
+                    # WAN 2.2 long video: the Stable Video Infinity files join this job's downloads (only when it has > 1 piece).
+                    from backend.video_segments import add_svi_models_for_job
+                    add_svi_models_for_job(job.models, _seg_frames, int(_seg), where="job " + job.job_id)
             except Exception as _seg_exc:
                 logger.info(
                     "[GenQueue] Video segmentation planning skipped for %s (%s) — the clip generates in one shot.",
@@ -808,11 +811,24 @@ class GenerationQueue:
                     _planned = int(job.params.get("_video_segment_frames") or 0)
                     _actual = _plan_for_card(job.models, _job_w, _job_h, _job_frames, card_vram_gb=_card_gb)
                     if _actual:
-                        _snap = grid_snap_up(_job_frames)
-                        # Pieces overlap by the carried frames (Long-form 14), so each later piece adds seg - carry new frames.
-                        from backend.recipe_library import _chain_carry, _chain_piece_count
-                        _n_new = _chain_piece_count(_snap, _actual, _chain_carry(_actual))
-                        _n_old = _chain_piece_count(_snap, _planned, _chain_carry(_planned)) if _planned else _n_new
+                        from backend.recipe_library import _chain_carry, _chain_piece_count, _detect_video_family, wan_a14b_is_14b, wan_chain_overlap, wan_chain_lengths
+                        _core_fn = [str(m.get("filename") or "") for m in job.models
+                                    if (m.get("type") or "").lower() in ("diffusion_models", "checkpoints", "models") and not m.get("svi_extra")]
+                        if _core_fn and _detect_video_family(_core_fn) == "wan22":
+                            # Wan 2.2: 4k+1 grid, overlap 9 (SVI, 14B) or 1 (plain last frame).
+                            from backend.video_segments import wan_snap_up, add_svi_models_for_job
+                            _snap = wan_snap_up(_job_frames)
+                            _is14 = wan_a14b_is_14b(_core_fn)
+                            if _actual != _planned:
+                                add_svi_models_for_job(job.models, _job_frames, int(_actual), where="job " + job.job_id)
+                            _ov = wan_chain_overlap(_is14, any(m.get("svi_extra") for m in job.models))
+                            _n_new = len(wan_chain_lengths(_snap, _actual, _ov)) if _actual < _snap else 1
+                            _n_old = len(wan_chain_lengths(_snap, _planned, _ov)) if (_planned and _planned < _snap) else 1
+                        else:
+                            _snap = grid_snap_up(_job_frames)
+                            # Pieces overlap by the carried frames (Long-form 14), so each later piece adds seg - carry new frames.
+                            _n_new = _chain_piece_count(_snap, _actual, _chain_carry(_actual))
+                            _n_old = _chain_piece_count(_snap, _planned, _chain_carry(_planned)) if _planned else _n_new
                         if _actual != _planned:
                             job.params["_video_segment_frames"] = int(_actual)
                             logger.info(

@@ -118,6 +118,77 @@ def target_card_vram_gb(models: list[dict[str, Any]], width: int, height: int) -
     return VIDEO_VRAM_TIERS_GB[-1]
 
 
+WAN_FRAME_BLOCK = 4
+WAN_FRAME_OFFSET = 1
+WAN_PIECE_CAP = 81        # Wan 2.2 A14B native length: 81 frames = 5 s at 16 fps
+WAN_PIECE_MIN = 25
+
+
+def wan_snap_up(n: int) -> int:
+    """Snap a frame count UP to the Wan 4k+1 grid (min 5) - the same math the graph builder uses."""
+    n = max(int(n), 5)
+    return n + ((WAN_FRAME_OFFSET - n) % WAN_FRAME_BLOCK)
+
+
+def _plan_wan_segment_frames(models: list[dict[str, Any]], width: int, height: int, total: int, card_vram_gb: float = 0.0) -> int:
+    """Per-piece frame count for a Wan 2.2 video, on the 4k+1 grid.
+
+    A clip that fits ONE piece (<= 81 frames) is returned unchanged (snapped to the grid), so short videos stay a single pass.
+    A longer clip is cut into 81-frame pieces, or shorter ones only when the card's free room cannot hold 81 frames."""
+    snapped_total = wan_snap_up(total)
+    if snapped_total <= WAN_PIECE_CAP:
+        logger.info("[VideoSeg] Wan clip of %d frame(s) fits one %d-frame piece - no segmentation.", snapped_total, WAN_PIECE_CAP)
+        return snapped_total
+    seg = WAN_PIECE_CAP
+    note = "native piece length"
+    try:
+        _resident_models = [m for m in models if (m.get("type") or "").lower() != "text_encoders" and not m.get("svi_extra")]
+        resident = _floor_gb(_resident_models, width, height, None) if _resident_models else 0.0
+        _asked = float(card_vram_gb or 0.0)
+        target = _asked if _asked > 0 else target_card_vram_gb([m for m in models if not m.get("svi_extra")], width, height)
+        if resident > 0 and target > 0:
+            budget = target * USABLE_VRAM_FRACTION - resident - VIDEO_HEADROOM_GB
+            if budget > 0:
+                while seg > WAN_PIECE_MIN and _video_extra_gb(width, height, seg) > budget:
+                    seg -= WAN_FRAME_BLOCK
+                if seg < WAN_PIECE_CAP:
+                    note = "shortened to fit the %.0f GB card's %.1f GB free room" % (target, budget)
+            else:
+                note = "no free room figure (weights %.0f GB on %.0f GB) - native piece length kept" % (resident, target)
+    except Exception as exc:
+        logger.info("[VideoSeg] Wan piece sizing from the card skipped (%s) - native %d-frame pieces.", exc, WAN_PIECE_CAP)
+    logger.info("[VideoSeg] Wan long video: %d frame(s) requested (grid-snapped %d) -> %d-frame pieces (%s).", total, snapped_total, seg, note)
+    return seg
+
+
+def add_svi_models_for_job(models: list[dict[str, Any]], total_frames: int, seg: int, where: str = "job") -> list[dict[str, Any]]:
+    """Wan 2.2 A14B jobs that need MORE THAN ONE piece also need the Stable Video Infinity LoRAs (and the I2V high/low pair when the
+    job's own pair is not I2V) on the pod. Append them to `models` IN PLACE (flagged svi_extra) and return what was added.
+    Anything else (short clips, other families, the 5B) adds nothing."""
+    try:
+        total, seg = int(total_frames or 0), int(seg or 0)
+        if total <= 0 or seg <= 0 or seg >= wan_snap_up(total):
+            return []
+        from backend.recipe_library import _detect_video_family, wan_a14b_is_14b, svi_extra_models
+        core = [str(m.get("filename") or "") for m in models
+                if (m.get("type") or "").lower() in ("diffusion_models", "checkpoints", "models") and not m.get("svi_extra")]
+        if not core or _detect_video_family(core) != "wan22" or not wan_a14b_is_14b(core):
+            return []
+        added = svi_extra_models(models)
+        for m in added:
+            models.append(m)
+        if added:
+            logger.info(
+                "[VideoSeg] Wan 2.2 A14B %s needs %d piece(s) of %d frame(s) for %d requested frame(s): added %d file(s) to the pod's downloads "
+                "for the Stable Video Infinity continuation: %s.",
+                where, 1 + -(-(wan_snap_up(total) - seg) // max(1, seg - 9)), seg, total, len(added), [m["filename"] for m in added],
+            )
+        return added
+    except Exception as exc:
+        logger.warning("[VideoSeg] Could not add the Stable Video Infinity files for this Wan job (%s) - the clip may fall back to a plain last-frame chain.", exc)
+        return []
+
+
 def plan_segment_frames(
     models: list[dict[str, Any]],
     width: int,
@@ -145,6 +216,15 @@ def plan_segment_frames(
     total = int(total_frames or 0)
     if total <= 0:
         return 0
+    # WAN 2.2 (Long-form 14): a different frame grid (4k+1) and a native piece of 81 frames (5 s), see _plan_wan_segment_frames.
+    try:
+        from backend.recipe_library import _detect_video_family
+        _core_names = [str(m.get("filename") or "") for m in models
+                       if (m.get("type") or "").lower() in ("diffusion_models", "checkpoints", "models") and not m.get("svi_extra")]
+        if _core_names and _detect_video_family(_core_names) == "wan22":
+            return _plan_wan_segment_frames(models, width, height, total, card_vram_gb)
+    except Exception as _fam_exc:
+        logger.info("[VideoSeg] Video family check skipped (%s) - using the H3 grid.", _fam_exc)
     snapped_total = grid_snap_up(total)
     # TEXT-ENCODER OFFLOAD (user mandate 2026-11-28): the pod launches ComfyUI
     # with --disable-smart-memory, so the (large) text encoder is freed from VRAM

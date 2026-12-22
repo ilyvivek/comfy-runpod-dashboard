@@ -1191,7 +1191,7 @@ async def _f_video_workflows(query: str, seen: set[str]) -> FetcherResult:
     video_nodes = {
         "MiniMaxH3ImageToVideo", "MiniMaxH3ReferenceToVideo", "MiniMaxH3ImageConditioning",
         "MiniMaxH3Director", "WanImageToVideo", "Wan22ImageToVideoLatent", "WanVaceToVideo",
-        "WanAnimateToVideo", "WanAnimate2ToVideo", "WanFirstLastFrameToVideo", "VHS_VideoCombine",
+        "WanAnimateToVideo", "WanAnimate2ToVideo", "WanFirstLastFrameToVideo", "WanImageToVideoSVIPro", "VHS_VideoCombine",
     }
     q = (query or "").strip().lower()
     items: list[tuple[str, list[str]]] = []

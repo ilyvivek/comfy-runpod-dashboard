@@ -1666,6 +1666,9 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                             if _seg:
                                 _p["_video_segment_frames"] = int(_seg)
                                 _fr_eff = int(_seg)
+                                # WAN 2.2 long video: the Stable Video Infinity files join this launch's downloads (only when > 1 piece).
+                                from backend.video_segments import add_svi_models_for_job as _add_svi
+                                _add_svi(_s, _fr, int(_seg), where="plan job")
                         except Exception as _seg_exc:
                             logger.info("[AgentLoop] Video segmentation planning skipped (%s) — the clip generates in one shot.", _seg_exc)
                     elif _fr > 0:

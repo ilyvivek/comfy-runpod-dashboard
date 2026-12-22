@@ -524,6 +524,10 @@ def _vram_floor_for_set(
 
     if not model_set:
         return 0.0, 0.0, 0.0
+    # Wan long-video extras (Stable Video Infinity LoRAs + the I2V pair) are loaded one pair at a time; they never raise the floor.
+    model_set = [m for m in model_set if not (isinstance(m, dict) and m.get("svi_extra"))]
+    if not model_set:
+        return 0.0, 0.0, 0.0
     _normalise_model_types(model_set)
     # MIXED QUEUE (2026-12-20, seen live 02:17): a plan that makes an opening still AND a video queues
     # BOTH model stacks, and a job with no explicit models copies the whole queue. Sizing the still for
@@ -2491,6 +2495,16 @@ class RunPodManager:
                 logger.info("[PodManager] ComfyUI-WanH3 appended to the launch custom-nodes list (WanH3 Hybrid video: Wan 2.2 + H3 sets queued).")
         except Exception as _hy_exc:
             logger.info("[PodManager] WanH3 Hybrid pack check skipped (%s).", _hy_exc)
+        # STABLE VIDEO INFINITY PACK (Long-form 14, 2026-12-22): a launch whose model sets carry the SVI continuation files (a Wan 2.2 A14B
+        # video longer than one piece) needs ComfyUI-KJNodes (node WanImageToVideoSVIPro). Small git clone.
+        try:
+            from backend.recipe_library import _SVI_PACK_URL
+            _svi_sets = [list(models or [])] + [list(_s or []) for _s in (per_job_sets or [])]
+            if any(isinstance(_m, dict) and _m.get("svi_extra") for _set in _svi_sets for _m in _set) and _SVI_PACK_URL not in custom_nodes:
+                custom_nodes = [*custom_nodes, _SVI_PACK_URL]
+                logger.info("[PodManager] ComfyUI-KJNodes appended to the launch custom-nodes list (Wan 2.2 long video: Stable Video Infinity continuation).")
+        except Exception as _svi_exc:
+            logger.info("[PodManager] Stable Video Infinity pack check skipped (%s).", _svi_exc)
         self._creating = True
         self._race_cancel_reason = ""   # a new launch starts with the cancel flag cleared
         self._race_batches_run = 0
