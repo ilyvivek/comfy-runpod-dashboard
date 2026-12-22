@@ -266,3 +266,7 @@ Task: Long-form 14 continuity across chained pieces (H3/hybrid 5-frame carry, ov
 Long-form 15 pseudo-hybrid. Main 13 steps, 74k avg; research + investigator helpers in parallel (7 steps each); two parallel implementers (text 7 steps; code 27 steps at 127k avg - over the 100k cap).
 Misses: code brief combined graph builder + plumbing + frontend + fallbacks in one helper -> high context. The text helper's brief did not list every file the code would require (interpolation model, umt5, Wan VAE), so the main model had to patch the AI rule afterwards.
 Next time: split graph-builder and plumbing/frontend into two helpers; once code finishes, pass its "requirements" list to the text helper (or run text after code).
+
+## 2026-12-22 — Claude Code — Long-form 10 script and shot list
+
+Task: Long-form 10 (script + shot list approval card, rough estimate, 30 s auto-approve). Main 13 steps, avg 68k; investigator 5 steps; two parallel implementers (text 9 steps, code 16 steps, 82k avg). Plan gated, user approved once. Misses: the hand-off delete and the report-heading listing ran as one foreground PowerShell call (71 s wait); two single look-ups in a row after the investigator report. Strategy: keep the text/code split with a fixed field contract up front; it kept both helpers small.
