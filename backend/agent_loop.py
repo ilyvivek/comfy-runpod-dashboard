@@ -849,6 +849,12 @@ def _lf_clean_shot_list(raw: Any) -> list[dict[str, Any]]:
         # Long-form 11: the cast names appearing in this shot (a list of text; anything else is dropped).
         _sc = item.get("cast")
         shot["cast"] = [str(n).strip()[:120] for n in _sc if str(n or "").strip()] if isinstance(_sc, list) else []
+        # Long-form 12: how this shot is entered from the previous one (the AI picks it per shot).
+        _tr = str(item.get("transition") or "cut").strip().lower()
+        if _tr not in ("cut", "crossfade", "jcut"):
+            logger.warning("[Agent] Shot list item %d transition expected cut, crossfade or jcut, found %r - using cut.", i + 1, item.get("transition"))
+            _tr = "cut"
+        shot["transition"] = _tr
         out.append(shot)
     return out
 
@@ -2783,6 +2789,22 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                 logger.info("[LongForm] This job carries the plan's video_face_swap=%s (the plan overrides the app setting).", _vfs)
         except Exception as _lf_exc:
             logger.warning("[LongForm] Cast fill step failed (%s) - the job is queued as the AI wrote it.", _lf_exc)
+        # LONG-FORM 12: a scene video job carries its shot (seconds, transition, model) + the script/title to the
+        # film record. add_job reads and removes this helper key; it never reaches the render.
+        try:
+            if str(params.get("scene_group") or "").strip() and int(params.get("frames") or 0) > 0:
+                _fx_sess = get_session(_active_run_id) if _active_run_id else None
+                _fx = (_fx_sess.plan_extras if _fx_sess else {}) or {}
+                _fx_shots = _lf_clean_shot_list(_fx.get("shot_list"))
+                try:
+                    _fx_idx = int(params.get("scene_index") or 0)
+                except (TypeError, ValueError):
+                    _fx_idx = 0
+                _fx_shot = next((s for s in _fx_shots if s.get("shot") == _fx_idx), None)
+                params["_film"] = {"shot": _fx_shot or {}, "script": str(_fx.get("script") or ""),
+                                   "title": str(params.get("post_title") or "")}
+        except Exception as _fx_exc:
+            logger.warning("[Film] Could not attach the shot list entry to the job (%s) - the film record uses defaults.", _fx_exc)
         job = await generation_queue.add_job(
             source="ai",
             models=models,

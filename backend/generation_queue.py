@@ -345,6 +345,13 @@ class GenerationQueue:
         # own "NO DUPLICATE WORK" instruction rules stay; the resource dedupe
         # that avoids downloading the same FILE twice also stays — neither is
         # this guard.)
+        # LONG-FORM 12: a scene-film video job is recorded in its film record (and "_film" is removed from params).
+        _film_group = ""
+        try:
+            from backend.film_store import register_job as _film_register
+            _film_group = _film_register(job)
+        except Exception as _film_exc:
+            logger.warning("[Film] Film registration failed for job %s (%s) - it runs anyway.", job.job_id, _film_exc)
         async with self._lock:
             # AUTO-CLEAR FINISHED JOBS (user request 2026-10-01): finished
             # (done/failed/cancelled) jobs used to sit in the queue forever, so
@@ -367,6 +374,14 @@ class GenerationQueue:
             job.job_id, source, len(job.models), str(job.params.get("prompt") or ""),
             len(self._jobs),
         )
+        if _film_group:
+            try:
+                from backend.film_store import load_film, _emit as _film_emit
+                _frec = load_film(_film_group)
+                if _frec:
+                    await _film_emit(_frec)
+            except Exception as _film_exc:
+                logger.warning("[Film] Could not announce the film record for %s: %s", _film_group, _film_exc)
         self._wake.set()
         self._ensure_worker()
         # KEEP-WARM CANCEL (2026-12-19): a new generation request arrived —
@@ -575,48 +590,16 @@ class GenerationQueue:
             return "auto"
 
     async def _maybe_join_scene_group(self, job: GenerationJob) -> None:
-        """After a scene video job finishes, if every scene of its group is done,
-        join the scene files into ONE film with hard cuts and announce it."""
+        """After a scene video job finishes, record it in its film and, when every shot of the film is done,
+        join the shot clips (kept, never deleted) into ONE film with the AI's transitions and the plan's grade
+        applied once (Long-form 12, backend/film_store.py)."""
         group = str((job.params or {}).get("scene_group") or "").strip()
-        if not group:
+        if not group or int((job.params or {}).get("frames") or 0) <= 0:
             return
-        # Only video jobs belong to the film (image jobs are the stills).
-        video_jobs = [
-            j for j in self._jobs
-            if str((j.params or {}).get("scene_group") or "").strip() == group
-            and int((j.params or {}).get("frames") or 0) > 0
-        ]
-        if len(video_jobs) < 2:
-            return
-        if not all(j.status == "done" for j in video_jobs):
-            return
-        ordered = sorted(video_jobs, key=lambda j: int((j.params or {}).get("scene_index") or 0))
-        mp4s: list[Path] = []
-        for j in ordered:
-            for f in (j.output_files or []):
-                if str(f).lower().endswith(".mp4"):
-                    mp4s.append(Path(f))
-        mp4s = [p for p in mp4s if p.is_file()]
-        if len(mp4s) < 2:
-            return
-        from backend.video_stitch import stitch_scenes
-        film = await asyncio.to_thread(stitch_scenes, mp4s)
-        if film:
-            logger.info(
-                "[GenQueue] Scene group '%s': joined %d scene(s) into ONE film with hard cuts: %s",
-                group, len(mp4s), film,
-            )
-            await self._broadcast({
-                "type": "scene_film",
-                "data": {
-                    "group": group,
-                    "file": str(film),
-                    # The scene clips were deleted by stitch_scenes; name them so
-                    # the panel drops their inline cards at once (user mandate
-                    # 2026-11-28) and only the film remains.
-                    "removed": [p.name for p in mp4s],
-                },
-            })
+        from backend.film_store import on_job_done as _film_done
+        handled = await _film_done(job, list(self._jobs))
+        if not handled:
+            logger.warning("[Film] Scene group '%s' job %s finished but no film record was found for it - the clip is left as it is (not joined).", group, job.job_id)
 
     # ------------------------------------------------------------------ Worker
 
@@ -638,6 +621,9 @@ class GenerationQueue:
                     pass
                 continue
             try:
+                if str((job.params or {}).get("scene_group") or "").strip():
+                    from backend.film_store import on_job_start as _film_start
+                    await _film_start(job)
                 await self._process_job(job)
                 try:
                     await self._maybe_join_scene_group(job)
@@ -660,6 +646,9 @@ class GenerationQueue:
                         "[GenQueue] Job %s stopped because the pod was terminated on purpose — marked cancelled; the AI self-correct was skipped.",
                         job.job_id,
                     )
+                    if str((job.params or {}).get("scene_group") or "").strip():
+                        from backend.film_store import on_job_failed as _film_failed
+                        await _film_failed(job, job.error)
                     await self._broadcast_queue()
                     continue
                 job.status = "failed"
@@ -721,6 +710,9 @@ class GenerationQueue:
                         }})
                     except Exception as sce:
                         logger.warning("[GenQueue] Job %s AI self-correct crashed: %s", job.job_id, sce)
+                if str((job.params or {}).get("scene_group") or "").strip():
+                    from backend.film_store import on_job_failed as _film_failed
+                    await _film_failed(job, job.error)
                 await self._broadcast_queue()
             # After each job, if the queue is now empty, announce it and let the
             # pod-lifecycle logic decide (AI-started pod auto-terminates).
@@ -1102,7 +1094,10 @@ class GenerationQueue:
         # graded video keeps the file name and the original is kept as <stem>_ungraded.mp4. A failure
         # here is logged and the ungraded video is delivered - it never fails the job.
         _grade_spec = (job.params or {}).get("color_grade")
-        if _grade_spec and int((job.params or {}).get("frames") or 0) > 0:
+        # LONG-FORM 12: a scene-film shot is NOT graded alone - the plan's grade is applied ONCE to the joined film.
+        if _grade_spec and int((job.params or {}).get("frames") or 0) > 0 and str((job.params or {}).get("scene_group") or "").strip():
+            logger.info("[Film] Job %s is a film shot: its own grade is skipped; the plan's colour grade is applied once to the joined film.", job.job_id)
+        elif _grade_spec and int((job.params or {}).get("frames") or 0) > 0:
             try:
                 from backend.video_stitch import apply_designed_grade
                 for _gf in list(job.output_files):

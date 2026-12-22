@@ -1,0 +1,711 @@
+"""Long-form 12: the FILM RECORD - one folder per scene_group film.
+
+<outputs>/films/<group>/film.json   the record the shot timeline reads (see _new_record)
+<outputs>/films/<group>/_jobs.json  the saved job recipe per shot (params, models, first frame ...)
+                                    so a shot can be re-rendered later, even after the queue forgot it
+<outputs>/films/<group>/shots/      the shot clips (KEPT after joining, hidden from the gallery) and stills
+
+The finished film itself stays in the day folder (<outputs>/YYYY-MM-DD/...) as before; the plan's
+colour grade is applied ONCE to the joined film (the ungraded film is kept beside it).
+Every log line here starts with [Film]. Nothing in this module can start, stop or time out a pod.
+"""
+from __future__ import annotations
+
+import asyncio
+import copy
+import json
+import logging
+import os
+import random
+import re
+import shutil
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from backend.config import OUTPUT_DIR
+
+logger = logging.getLogger(__name__)
+
+TRANSITIONS = ("cut", "crossfade", "jcut")
+_io_lock = threading.RLock()
+_group_locks: dict[str, asyncio.Lock] = {}
+_H3_DRAFT_LORA = "minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors"
+_H3_DRAFT_STEPS = 4
+_H3_FINAL_STEPS = 8
+_DRAFT_W, _DRAFT_H = 1344, 768
+
+
+# ------------------------------------------------------------------ paths and files
+
+def films_root() -> Path:
+    return Path(OUTPUT_DIR) / "films"
+
+
+def _safe_name(group: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", str(group or "").strip())[:80] or "film"
+
+
+def film_dir(group: str) -> Path:
+    return films_root() / _safe_name(group)
+
+
+def shots_dir(group: str) -> Path:
+    return film_dir(group) / "shots"
+
+
+def to_rel(path: Path | str) -> str:
+    """A path relative to the outputs folder with forward slashes (the way the gallery names files)."""
+    p = Path(path)
+    try:
+        return p.resolve().relative_to(Path(OUTPUT_DIR).resolve()).as_posix()
+    except (ValueError, OSError):
+        return p.as_posix()
+
+
+def to_abs(rel: str) -> Path | None:
+    """The real file for a relative outputs path; None when empty or when it would leave the outputs folder."""
+    raw = str(rel or "").strip().replace("\\", "/").lstrip("/")
+    if not raw or ".." in Path(raw).parts:
+        return None
+    base = Path(OUTPUT_DIR).resolve()
+    cand = (base / raw).resolve()
+    try:
+        cand.relative_to(base)
+    except ValueError:
+        return None
+    return cand
+
+
+def _now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def _write_json_atomic(path: Path, data: Any) -> None:
+    with _io_lock:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+        os.replace(tmp, path)
+
+
+def _read_json(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        logger.warning("[Film] Could not read %s (%s) - treating it as missing.", path, exc)
+        return None
+
+
+def load_film(group: str) -> dict[str, Any] | None:
+    rec = _read_json(film_dir(group) / "film.json")
+    return rec if isinstance(rec, dict) else None
+
+
+def save_film(rec: dict[str, Any]) -> None:
+    rec["updated"] = _now()
+    rec["status"] = film_status(rec)
+    _write_json_atomic(film_dir(str(rec.get("group") or "")) / "film.json", rec)
+
+
+def _load_jobs(group: str) -> dict[str, Any]:
+    d = _read_json(film_dir(group) / "_jobs.json")
+    return d if isinstance(d, dict) else {}
+
+
+def _save_jobs(group: str, data: dict[str, Any]) -> None:
+    _write_json_atomic(film_dir(group) / "_jobs.json", data)
+
+
+def film_status(rec: dict[str, Any]) -> str:
+    shots = rec.get("shots") or []
+    sts = [str(s.get("status") or "") for s in shots]
+    if any(s == "failed" for s in sts):
+        return "failed"
+    if any(s in ("queued", "rendering") for s in sts):
+        return "rendering"
+    if sts and all(s == "done" for s in sts):
+        return "done" if rec.get("final_file") else "ready"
+    return "queued"
+
+
+def list_films() -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    root = films_root()
+    if not root.is_dir():
+        return out
+    for d in root.iterdir():
+        rec = _read_json(d / "film.json") if d.is_dir() else None
+        if not isinstance(rec, dict):
+            continue
+        out.append({
+            "group": rec.get("group") or d.name, "title": rec.get("title") or rec.get("group") or d.name,
+            "final_file": rec.get("final_file") or "", "updated": rec.get("updated") or "",
+            "shot_count": len(rec.get("shots") or []), "status": film_status(rec),
+        })
+    out.sort(key=lambda r: str(r.get("updated") or ""), reverse=True)
+    return out
+
+
+def find_group_by_file(path: str) -> str:
+    """The film group that owns this relative output path (the final film, its ungraded copy, a clip or a still)."""
+    want = str(path or "").strip().replace("\\", "/").lstrip("/")
+    if not want:
+        return ""
+    root = films_root()
+    if not root.is_dir():
+        return ""
+    for d in root.iterdir():
+        rec = _read_json(d / "film.json") if d.is_dir() else None
+        if not isinstance(rec, dict):
+            continue
+        names = [rec.get("final_file"), rec.get("ungraded_file")]
+        for s in rec.get("shots") or []:
+            names.extend([s.get("clip_file"), s.get("still_file")])
+        if any(str(n or "").replace("\\", "/").lstrip("/") == want for n in names if n):
+            return str(rec.get("group") or d.name)
+    return ""
+
+
+# ------------------------------------------------------------------ broadcasting
+
+async def _emit(rec: dict[str, Any], rendering_shot: int = 0) -> None:
+    try:
+        from backend.main import broadcast
+        shots = rec.get("shots") or []
+        if not rendering_shot:
+            cur = next((s for s in shots if s.get("status") == "rendering"), None)
+            rendering_shot = int(cur.get("shot") or 0) if cur else 0
+        await broadcast({"type": "film_update", "data": rec})
+        await broadcast({"type": "film_progress", "data": {
+            "group": rec.get("group"), "done": sum(1 for s in shots if s.get("status") == "done"),
+            "total": len(shots), "rendering_shot": rendering_shot}})
+    except Exception as exc:
+        logger.warning("[Film] Could not broadcast the film update for %s: %s", rec.get("group"), exc)
+
+
+def _lock_for(group: str) -> asyncio.Lock:
+    lk = _group_locks.get(group)
+    if lk is None:
+        lk = _group_locks[group] = asyncio.Lock()
+    return lk
+
+
+# ------------------------------------------------------------------ registering jobs
+
+def _has_turbo(models: list[dict[str, Any]]) -> bool:
+    return any(str(m.get("filename") or "") == _H3_DRAFT_LORA for m in (models or []))
+
+
+def register_job(job: Any) -> str:
+    """Called by the queue for EVERY new job. For a scene-film VIDEO job: create or update the film record
+    and save the job's recipe. Always removes the helper key "_film" from the job's params. Never raises.
+    Returns the group ('' when this job is not part of a film)."""
+    try:
+        p = job.params
+        meta = p.pop("_film", None)
+        group = str(p.get("scene_group") or "").strip()
+        if not group or int(p.get("frames") or 0) <= 0:
+            return ""
+        meta = meta if isinstance(meta, dict) else {}
+        sh = meta.get("shot") if isinstance(meta.get("shot"), dict) else {}
+        try:
+            idx = int(p.get("scene_index") or 0)
+        except (TypeError, ValueError):
+            idx = 0
+        rec = load_film(group)
+        if rec is None:
+            rec = {"group": group, "created": _now(), "updated": _now(),
+                   "title": str(meta.get("title") or p.get("post_title") or group)[:200],
+                   "script": str(meta.get("script") or ""), "grade": {}, "final_file": "", "ungraded_file": "",
+                   "day_dir": "", "shots": []}
+            logger.info("[Film] New film record '%s' created (title '%s').", group, rec["title"])
+        if idx <= 0:
+            idx = max([int(s.get("shot") or 0) for s in rec["shots"]] + [0]) + 1
+        if meta.get("script") and not rec.get("script"):
+            rec["script"] = str(meta.get("script"))
+        if isinstance(p.get("color_grade"), dict) and p["color_grade"] and not rec.get("grade"):
+            rec["grade"] = dict(p["color_grade"])
+        if p.get("seed") in (None, "", -1, "-1"):
+            p["seed"] = random.randint(0, 2 ** 32 - 1)
+            logger.info("[Film] Shot %d had no seed; fixed seed %s so a re-render can repeat it.", idx, p["seed"])
+        try:
+            secs = float(sh.get("seconds"))
+        except (TypeError, ValueError):
+            secs = 0.0
+        if secs <= 0:
+            try:
+                secs = round(int(p.get("frames") or 0) / float(p.get("fps") or 24), 2)
+            except (TypeError, ValueError, ZeroDivisionError):
+                secs = 0.0
+        trans = str(sh.get("transition") or "cut").strip().lower()
+        if trans not in TRANSITIONS:
+            logger.warning("[Film] Shot %d transition expected one of %s, found %r - using cut.", idx, TRANSITIONS, trans)
+            trans = "cut"
+        if idx == 1:
+            trans = "cut"
+        entry = {
+            "shot": idx, "scene_index": idx, "prompt": str(p.get("prompt") or ""), "seed": p.get("seed"),
+            "seconds": secs, "model": str(sh.get("model") or ""), "transition": trans, "trim_in": 0.0, "trim_out": 0.0,
+            "still_file": "", "clip_file": "", "status": "queued",
+            "quality": "draft" if _has_turbo(job.models) else "final", "approved": False,
+            "job_id": job.job_id, "error": "",
+        }
+        old = next((s for s in rec["shots"] if int(s.get("shot") or 0) == idx), None)
+        if old is not None:
+            old.update({k: entry[k] for k in ("prompt", "seed", "seconds", "model", "status", "quality", "job_id", "error")})
+            old["transition"] = entry["transition"] if not old.get("transition") else old["transition"]
+        else:
+            rec["shots"].append(entry)
+            if not rec.get("final_file"):
+                rec["shots"].sort(key=lambda s: int(s.get("shot") or 0))
+        jobs = _load_jobs(group)
+        jobs[str(idx)] = {
+            "params": copy.deepcopy(p), "models": copy.deepcopy(job.models), "reference_image": job.reference_image,
+            "face_reference": job.face_reference, "face_identities": list(job.face_identities or []),
+            "control_reference": job.control_reference, "workflow": job.workflow, "recipe_id": job.recipe_id,
+            "source": job.source, "run_id": job.run_id,
+        }
+        _save_jobs(group, jobs)
+        save_film(rec)
+        logger.info("[Film] Shot %d of '%s' registered: %.1f s, transition %s, seed %s, model '%s' (film now has %d shot(s)).",
+                    idx, group, secs, trans, p.get("seed"), entry["model"], len(rec["shots"]))
+        return group
+    except Exception as exc:
+        logger.warning("[Film] Could not register a job in a film record (%s) - the job still runs.", exc)
+        try:
+            job.params.pop("_film", None)
+        except Exception:
+            pass
+        return ""
+
+
+def _find_shot(job: Any) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    p = job.params or {}
+    group = str(p.get("scene_group") or "").strip()
+    if not group or int(p.get("frames") or 0) <= 0:
+        return None, None
+    rec = load_film(group)
+    if not rec:
+        return None, None
+    try:
+        idx = int(p.get("scene_index") or 0)
+    except (TypeError, ValueError):
+        idx = 0
+    shot = next((s for s in rec.get("shots") or [] if int(s.get("shot") or 0) == idx), None)
+    return rec, shot
+
+
+async def on_job_start(job: Any) -> None:
+    try:
+        rec, shot = _find_shot(job)
+        if not shot:
+            return
+        shot["status"] = "rendering"
+        shot["job_id"] = job.job_id
+        shot["error"] = ""
+        save_film(rec)
+        logger.info("[Film] Shot %s of '%s' is rendering (job %s).", shot.get("shot"), rec.get("group"), job.job_id)
+        await _emit(rec, int(shot.get("shot") or 0))
+    except Exception as exc:
+        logger.warning("[Film] on_job_start failed: %s", exc)
+
+
+async def on_job_failed(job: Any, reason: str = "") -> None:
+    try:
+        rec, shot = _find_shot(job)
+        if not shot:
+            return
+        shot["status"] = "failed"
+        shot["error"] = str(reason or job.error or "failed")[:500]
+        save_film(rec)
+        logger.error("[Film] Shot %s failed - film not joined; re-render it (film '%s', reason: %s).",
+                     shot.get("shot"), rec.get("group"), shot["error"])
+        await _emit(rec)
+    except Exception as exc:
+        logger.warning("[Film] on_job_failed failed: %s", exc)
+
+
+async def on_job_done(job: Any, queue_jobs: list[Any]) -> bool:
+    """A scene video job finished. Record the clip and its still; when every shot is done, join the film.
+    Returns True when the film code handled it (so the old join must not run)."""
+    try:
+        rec, shot = _find_shot(job)
+        if not shot:
+            return False
+        group = str(rec["group"])
+        clip = next((str(f) for f in (job.output_files or []) if str(f).lower().endswith(".mp4")), "")
+        if not clip or not Path(clip).is_file():
+            logger.error("[Film] Shot %s of '%s' finished but its clip file is missing (expected an .mp4 in %s, found %s).",
+                         shot.get("shot"), group, job.output_files, "nothing" if not clip else clip)
+            await on_job_failed(job, "the finished clip file could not be found")
+            return True
+        shot["clip_file"] = to_rel(clip)
+        shot["status"] = "done"
+        shot["error"] = ""
+        shot["seed"] = (job.params or {}).get("seed", shot.get("seed"))
+        if not rec.get("day_dir"):
+            rec["day_dir"] = to_rel(Path(clip).parent)
+        if not shot.get("still_file"):
+            for j in queue_jobs:
+                if j is job or j.status != "done":
+                    continue
+                jp = j.params or {}
+                if str(jp.get("scene_group") or "").strip() != group or int(jp.get("scene_index") or 0) != int(shot.get("shot") or 0):
+                    continue
+                img = next((str(f) for f in (j.output_files or []) if str(f).lower().endswith((".png", ".jpg", ".jpeg", ".webp"))), "")
+                if img and Path(img).is_file():
+                    shot["still_file"] = to_rel(img)
+                    break
+        save_film(rec)
+        logger.info("[Film] Shot %s of '%s' done: clip %s (%d of %d shots done).", shot.get("shot"), group, shot["clip_file"],
+                    sum(1 for s in rec["shots"] if s.get("status") == "done"), len(rec["shots"]))
+        await _emit(rec)
+        shots = rec["shots"]
+        if not all(s.get("status") == "done" for s in shots):
+            return True
+        if len(shots) < 2:
+            await _single_shot_grade(rec, job)
+            return True
+        await join_film(group, "all shots done")
+        return True
+    except Exception as exc:
+        logger.error("[Film] on_job_done failed: %s", exc)
+        return False
+
+
+async def _single_shot_grade(rec: dict[str, Any], job: Any) -> None:
+    """A film with only one shot is never joined; the plan's grade is applied to that one clip (the old per-job behaviour)."""
+    try:
+        shot = rec["shots"][0]
+        clip = to_abs(shot.get("clip_file") or "")
+        if clip and rec.get("grade") and clip.is_file():
+            from backend.video_stitch import apply_designed_grade
+            ok = await asyncio.to_thread(apply_designed_grade, clip, rec["grade"])
+            logger.info("[Film] Film '%s' has one shot; the grade was %s.", rec.get("group"), "applied to the clip" if ok else "not applied")
+        rec["final_file"] = shot.get("clip_file") or ""
+        save_film(rec)
+        await _emit(rec)
+    except Exception as exc:
+        logger.warning("[Film] Single-shot grade step failed (%s) - the clip is delivered as it is.", exc)
+
+
+# ------------------------------------------------------------------ joining
+
+def _join_blocking(rec: dict[str, Any]) -> dict[str, Any]:
+    """Move the clips and stills into films/<group>/shots/, join them in order with trims and transitions,
+    grade the joined film once. Runs in a worker thread; returns the new facts (the caller updates the record)."""
+    from backend.video_stitch import apply_designed_grade, join_shots
+    group = str(rec["group"])
+    sd = shots_dir(group)
+    sd.mkdir(parents=True, exist_ok=True)
+    moved_names: list[str] = []
+    new_shots: dict[int, dict[str, str]] = {}
+    clips: list[Path] = []
+    for s in rec["shots"]:
+        n = int(s.get("shot") or 0)
+        src = to_abs(s.get("clip_file") or "")
+        if not src or not src.is_file():
+            return {"ok": False, "error": f"shot {n}'s clip file is missing (expected {s.get('clip_file')!r})"}
+        dst = sd / f"shot_{n:02d}.mp4"
+        if src.resolve() != dst.resolve():
+            os.replace(src, dst)
+            moved_names.append(src.name)
+            logger.info("[Film] Moved shot %d clip %s -> %s (kept, hidden from the gallery).", n, src.name, to_rel(dst))
+        entry = {"clip_file": to_rel(dst)}
+        still = to_abs(s.get("still_file") or "")
+        if still and still.is_file():
+            sdst = sd / f"shot_{n:02d}_still{still.suffix.lower()}"
+            if still.resolve() != sdst.resolve():
+                try:
+                    os.replace(still, sdst)
+                    moved_names.append(still.name)
+                except OSError as exc:
+                    logger.warning("[Film] Could not move the still %s (%s) - left where it is.", still.name, exc)
+                    sdst = still
+            entry["still_file"] = to_rel(sdst)
+        new_shots[n] = entry
+        clips.append(dst)
+    trims = [(float(s.get("trim_in") or 0.0), float(s.get("trim_out") or 0.0)) for s in rec["shots"]]
+    transitions = [str(s.get("transition") or "cut") for s in rec["shots"]]
+    tmp = film_dir(group) / "_join_tmp.mp4"
+    tmp.unlink(missing_ok=True)
+    ok, detail = join_shots(clips, trims, transitions, tmp)
+    if not ok and any(t != "cut" for t in transitions[1:]):
+        logger.warning("[Film] Join with transitions %s failed (%s) - trying again with hard cuts only.", transitions, detail)
+        tmp.unlink(missing_ok=True)
+        ok, detail = join_shots(clips, trims, ["cut"] * len(clips), tmp)
+    if not ok or not tmp.is_file():
+        tmp.unlink(missing_ok=True)
+        return {"ok": False, "error": f"the join failed ({detail})", "new_shots": new_shots, "removed": moved_names}
+    if rec.get("final_file"):
+        final = to_abs(rec["final_file"]) or (Path(OUTPUT_DIR) / rec["final_file"])
+    else:
+        day = to_abs(rec.get("day_dir") or "") or (Path(OUTPUT_DIR) / time.strftime("%Y-%m-%d"))
+        day.mkdir(parents=True, exist_ok=True)
+        final = day / f"{time.strftime('%H%M%S')}_ComfyRunPod_scenes.mp4"
+        while final.exists():
+            final = final.with_name(f"{final.stem}_x{final.suffix}")
+    old_ungraded = to_abs(rec.get("ungraded_file") or "")
+    if old_ungraded and old_ungraded.is_file():
+        old_ungraded.unlink(missing_ok=True)
+    final.parent.mkdir(parents=True, exist_ok=True)
+    os.replace(tmp, final)
+    ungraded_rel = ""
+    if rec.get("grade"):
+        graded = apply_designed_grade(final, rec["grade"])
+        if graded:
+            ung = final.with_name(f"{final.stem}_ungraded.mp4")
+            if ung.is_file():
+                ungraded_rel = to_rel(ung)
+        logger.info("[Film] The plan's colour grade was %s on the joined film %s (applied once to the whole film).",
+                    "applied" if graded else "NOT applied (kept ungraded)", final.name)
+    else:
+        logger.info("[Film] The plan has no colour grade; the joined film %s is delivered as joined.", final.name)
+    return {"ok": True, "final_file": to_rel(final), "ungraded_file": ungraded_rel, "new_shots": new_shots,
+            "removed": moved_names, "day_dir": to_rel(final.parent), "abs_final": str(final)}
+
+
+async def join_film(group: str, reason: str = "") -> dict[str, Any]:
+    """Join (or re-join) the film from its saved shots. Returns {"ok": bool, "error"?: str}."""
+    async with _lock_for(group):
+        rec = load_film(group)
+        if not rec:
+            return {"ok": False, "error": f"no film '{group}'"}
+        if rec.get("clips_deleted"):
+            logger.warning("[Film] Film '%s' cannot be re-joined: its shot clips were deleted (the timeline is read-only).", group)
+            return {"ok": False, "error": "the shot clips were deleted, so this film cannot be re-joined"}
+        bad = [s for s in rec["shots"] if s.get("status") != "done"]
+        if bad:
+            for s in bad:
+                logger.warning("[Film] Film '%s' not joined (%s): shot %s is '%s' (expected done)%s.", group, reason, s.get("shot"),
+                               s.get("status"), (" - " + str(s.get("error"))) if s.get("error") else "")
+            return {"ok": False, "error": "some shots are not finished: " + ", ".join(str(s.get("shot")) for s in bad)}
+        logger.info("[Film] Joining film '%s' (%s): %d shots, order %s, transitions %s.", group, reason, len(rec["shots"]),
+                    [s.get("shot") for s in rec["shots"]], [s.get("transition") for s in rec["shots"]])
+        res = await asyncio.to_thread(_join_blocking, copy.deepcopy(rec))
+        rec = load_film(group) or rec
+        for s in rec["shots"]:
+            upd = (res.get("new_shots") or {}).get(int(s.get("shot") or 0))
+            if upd:
+                s.update(upd)
+        if not res.get("ok"):
+            logger.error("[Film] Film '%s' was NOT joined: %s. The shot clips are kept.", group, res.get("error"))
+            save_film(rec)
+            await _emit(rec)
+            return {"ok": False, "error": res.get("error")}
+        rec["final_file"] = res["final_file"]
+        rec["ungraded_file"] = res.get("ungraded_file") or ""
+        rec["day_dir"] = res.get("day_dir") or rec.get("day_dir") or ""
+        save_film(rec)
+        logger.info("[Film] Film '%s' joined: %s (ungraded copy: %s). All %d shot clip(s) kept in %s.", group, rec["final_file"],
+                    rec["ungraded_file"] or "none", len(rec["shots"]), to_rel(shots_dir(group)))
+        await _emit(rec)
+        try:
+            from backend.main import broadcast
+            await broadcast({"type": "scene_film", "data": {"group": group, "file": res.get("abs_final") or "",
+                                                            "removed": list(res.get("removed") or [])}})
+        except Exception as exc:
+            logger.warning("[Film] Could not broadcast scene_film: %s", exc)
+        return {"ok": True}
+
+
+# ------------------------------------------------------------------ editing the record
+
+def update_film(group: str, order: list[Any] | None, shots: dict[str, Any] | None) -> dict[str, Any]:
+    rec = load_film(group)
+    if not rec:
+        raise LookupError(f"no film '{group}'")
+    if rec.get("clips_deleted"):
+        raise PermissionError("the shot clips were deleted, so the timeline is read-only")
+    if order:
+        try:
+            want = [int(x) for x in order]
+        except (TypeError, ValueError):
+            raise ValueError(f"order expected a list of shot numbers, found {order!r}")
+        have = [int(s.get("shot") or 0) for s in rec["shots"]]
+        if sorted(want) != sorted(have):
+            raise ValueError(f"order expected exactly the shots {sorted(have)}, found {sorted(want)}")
+        by = {int(s.get("shot") or 0): s for s in rec["shots"]}
+        rec["shots"] = [by[n] for n in want]
+        logger.info("[Film] Film '%s' shot order is now %s.", group, want)
+    for key, ch in (shots or {}).items():
+        try:
+            n = int(key)
+        except (TypeError, ValueError):
+            raise ValueError(f"shot key expected a number, found {key!r}")
+        s = next((x for x in rec["shots"] if int(x.get("shot") or 0) == n), None)
+        if s is None or not isinstance(ch, dict):
+            raise ValueError(f"shot {n} not found in film '{group}' (shots: {[x.get('shot') for x in rec['shots']]})")
+        for f in ("trim_in", "trim_out"):
+            if f in ch:
+                try:
+                    v = float(ch[f])
+                except (TypeError, ValueError):
+                    raise ValueError(f"{f} expected a number of seconds, found {ch[f]!r}")
+                s[f] = max(0.0, round(v, 3))
+        if "transition" in ch:
+            t = str(ch["transition"]).strip().lower()
+            if t not in TRANSITIONS:
+                raise ValueError(f"transition expected one of {list(TRANSITIONS)}, found {ch['transition']!r}")
+            s["transition"] = t
+        if "approved" in ch:
+            s["approved"] = bool(ch["approved"])
+        logger.info("[Film] Film '%s' shot %d edited: trim_in %s, trim_out %s, transition %s, approved %s.", group, n,
+                    s.get("trim_in"), s.get("trim_out"), s.get("transition"), s.get("approved"))
+    save_film(rec)
+    return rec
+
+
+def delete_clips(group: str) -> dict[str, Any]:
+    rec = load_film(group)
+    if not rec:
+        raise LookupError(f"no film '{group}'")
+    removed = 0
+    sd = shots_dir(group)
+    for s in rec["shots"]:
+        p = to_abs(s.get("clip_file") or "")
+        if p and p.is_file() and sd.resolve() in p.resolve().parents:
+            try:
+                p.unlink()
+                removed += 1
+            except OSError as exc:
+                logger.warning("[Film] Could not delete clip %s (%s).", p.name, exc)
+        s["clip_file"] = ""
+    rec["clips_deleted"] = True
+    save_film(rec)
+    logger.info("[Film] Film '%s': deleted %d shot clip(s) on request; the film and its record are kept (timeline read-only).", group, removed)
+    return rec
+
+
+# ------------------------------------------------------------------ re-rendering
+
+def _core_names(models: list[dict[str, Any]]) -> list[str]:
+    return [str(m.get("filename") or "") for m in models
+            if (m.get("type") or "").lower() in ("diffusion_models", "checkpoints", "models") and not m.get("svi_extra")]
+
+
+def _to_final(params: dict[str, Any], models: list[dict[str, Any]], group: str, shot: int) -> None:
+    """Take a job recipe that was an H3 draft back to a full-quality one (same seed)."""
+    if _has_turbo(models):
+        models[:] = [m for m in models if str(m.get("filename") or "") != _H3_DRAFT_LORA]
+        try:
+            old = int(params.get("steps") or 0)
+        except (TypeError, ValueError):
+            old = 0
+        if old and old <= _H3_DRAFT_STEPS:
+            params["steps"] = _H3_FINAL_STEPS
+        logger.info("[Film] Shot %d of '%s': the saved recipe was a draft - turned back to full quality (turbo LoRA removed, steps %s -> %s).",
+                    shot, group, old, params.get("steps"))
+
+
+def _to_draft(params: dict[str, Any], models: list[dict[str, Any]], group: str, shot: int) -> None:
+    from backend.recipe_library import _detect_video_family
+    family = _detect_video_family(_core_names(models))
+    try:
+        steps = int(params.get("steps") or 0)
+    except (TypeError, ValueError):
+        steps = 0
+    if family == "minimax":
+        if not _has_turbo(models):
+            try:
+                from backend.agent_loop import _h3_early_model_set
+                found, _missing = _h3_early_model_set(True)
+                lora = next((m for m in found if str(m.get("filename")) == _H3_DRAFT_LORA), None)
+            except Exception as exc:
+                logger.warning("[Film] Could not look up the turbo draft LoRA (%s).", exc)
+                lora = None
+            if lora:
+                lora = dict(lora)
+                lora["type"] = "loras"
+                lora["strength"] = 1.0
+                models.append(lora)
+            else:
+                logger.warning("[Film] Shot %d of '%s': the turbo draft LoRA is not in the model library - the draft uses fewer steps without it.", shot, group)
+        params["steps"] = _H3_DRAFT_STEPS
+        try:
+            w, h = int(params.get("width") or 0), int(params.get("height") or 0)
+        except (TypeError, ValueError):
+            w, h = 0, 0
+        if w > _DRAFT_W:
+            params["width"], params["height"] = _DRAFT_W, _DRAFT_H
+            if params.get("resolution"):
+                params["resolution"] = f"{_DRAFT_W}x{_DRAFT_H}"
+        logger.info("[Film] Shot %d of '%s' DRAFT (MiniMax H3): steps %s -> %d, turbo LoRA %s, picture %sx%s -> %sx%s.", shot, group, steps,
+                    _H3_DRAFT_STEPS, "on" if _has_turbo(models) else "unavailable", w, h, params.get("width"), params.get("height"))
+    else:
+        new_steps = max(4, int(round(steps / 2.0))) if steps else 0
+        if new_steps:
+            params["steps"] = new_steps
+        logger.info("[Film] Shot %d of '%s' DRAFT (%s model): steps %s -> %s (about half, never below 4); same seed, same picture size.",
+                    shot, group, family or "other", steps, params.get("steps"))
+
+
+async def queue_shot(group: str, shot_no: int, new_seed: bool, quality: str) -> str:
+    """Put one shot back in the queue (same seed unless new_seed). Returns the new job id."""
+    from backend.generation_queue import generation_queue
+    quality = "draft" if str(quality).strip().lower() == "draft" else "final"
+    rec = load_film(group)
+    if not rec:
+        raise LookupError(f"no film '{group}'")
+    if rec.get("clips_deleted"):
+        raise PermissionError("the shot clips were deleted, so shots cannot be re-rendered")
+    shot = next((s for s in rec["shots"] if int(s.get("shot") or 0) == int(shot_no)), None)
+    if shot is None:
+        raise LookupError(f"shot {shot_no} not found in film '{group}'")
+    if shot.get("status") in ("queued", "rendering"):
+        raise ValueError(f"shot {shot_no} is already {shot.get('status')}")
+    jobs = _load_jobs(group)
+    entry = jobs.get(str(int(shot_no)))
+    if not entry:
+        raise ValueError(f"shot {shot_no} has no saved render recipe (this film was made before re-rendering existed)")
+    if new_seed:
+        entry["params"]["seed"] = random.randint(0, 2 ** 32 - 1)
+        _save_jobs(group, jobs)
+    params = copy.deepcopy(entry["params"])
+    models = copy.deepcopy(entry["models"])
+    _to_final(params, models, group, int(shot_no))
+    if quality == "draft":
+        _to_draft(params, models, group, int(shot_no))
+    logger.info("[Film] Re-rendering shot %s of '%s' as %s with seed %s (%s).", shot_no, group, quality, params.get("seed"),
+                "a NEW seed" if new_seed else "the same seed")
+    job = await generation_queue.add_job(
+        source=str(entry.get("source") or "ai"), models=models, params=params, recipe_id=str(entry.get("recipe_id") or ""),
+        workflow=str(entry.get("workflow") or ""), run_id=str(entry.get("run_id") or ""),
+        reference_image=str(entry.get("reference_image") or ""), face_reference=str(entry.get("face_reference") or ""),
+        control_reference=str(entry.get("control_reference") or ""), face_identities=list(entry.get("face_identities") or []))
+    rec = load_film(group) or rec
+    shot = next((s for s in rec["shots"] if int(s.get("shot") or 0) == int(shot_no)), None)
+    if shot is not None:
+        shot.update({"status": "queued", "quality": quality, "job_id": job.job_id, "error": "", "seed": params.get("seed")})
+        save_film(rec)
+        await _emit(rec)
+    return job.job_id
+
+
+async def draft_all(group: str) -> list[str]:
+    rec = load_film(group)
+    if not rec:
+        raise LookupError(f"no film '{group}'")
+    logger.info("[Film] Draft-all requested for '%s': re-queueing %d shot(s) as drafts (same seeds).", group, len(rec["shots"]))
+    return [await queue_shot(group, int(s.get("shot") or 0), False, "draft") for s in list(rec["shots"])]
+
+
+async def render_finals(group: str, shots: list[Any] | None) -> list[str]:
+    rec = load_film(group)
+    if not rec:
+        raise LookupError(f"no film '{group}'")
+    if shots:
+        try:
+            want = [int(x) for x in shots]
+        except (TypeError, ValueError):
+            raise ValueError(f"shots expected a list of shot numbers, found {shots!r}")
+    else:
+        want = [int(s.get("shot") or 0) for s in rec["shots"] if s.get("approved")]
+    if not want:
+        raise ValueError("no shots to render: none were listed and none are approved")
+    logger.info("[Film] Render-finals requested for '%s': shots %s at full quality (same seeds).", group, want)
+    return [await queue_shot(group, n, False, "final") for n in want]

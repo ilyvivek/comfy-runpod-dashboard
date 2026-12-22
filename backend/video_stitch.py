@@ -388,15 +388,15 @@ def stitch_segments(paths: list[Path], trim_frames: list[int] | None = None, pie
     return dest
 
 
-def stitch_scenes(paths: list[Path | str], transition: str = "cut") -> Path | None:
+def stitch_scenes(paths: list[Path | str], transition: str = "cut", keep_clips: bool = True) -> Path | None:
     """Join finished SCENE videos into ONE film.
 
     transition="cut" (default): hard cuts via stream copy (re-encodes only on
     refusal). transition="crossfade": 0.35s video xfade + audio acrossfade.
     transition="jcut": 0.4s audio overlap across hard video cuts when audio exists.
-    After a successful join the individual scene files are REMOVED (user mandate
-    2026-11-28): they are parts of the film, so only the film should remain.
-    Returns the combined film.
+    Long-form 12: the individual scene files are KEPT by default (keep_clips=True) so the film's
+    shots can be trimmed, re-rendered and re-joined; only keep_clips=False removes them (the old
+    2026-11-28 behaviour). Returns the combined film.
     """
     scenes = [Path(p) for p in paths]
     if len(scenes) < 2:
@@ -458,6 +458,9 @@ def stitch_scenes(paths: list[Path | str], transition: str = "cut") -> Path | No
     # exists the individual scene clips are redundant parts of it, so the panel
     # should show only the film. Best effort — a locked file is harmless and
     # simply stays (the app already told the panel which names to drop).
+    if keep_clips:
+        logger.info("[VideoStitch] Kept the %d scene clip(s) (keep_clips=True) so the film can be re-joined later.", len(scenes))
+        return dest
     for path in scenes:
         try:
             path.unlink(missing_ok=True)
@@ -467,6 +470,126 @@ def stitch_scenes(paths: list[Path | str], transition: str = "cut") -> Path | No
                 path.name, exc,
             )
     return dest
+
+
+def _probe_size(exe: str, path: Path) -> tuple[int, int]:
+    """(width, height) of a video from ffmpeg's own info text; (0, 0) when unreadable."""
+    try:
+        info = subprocess.run([exe, "-hide_banner", "-i", str(path)], capture_output=True, timeout=90, creationflags=_NO_WINDOW)
+        text = (info.stderr or b"").decode("utf-8", "replace")
+        m = re.search(r"Video:.*?,\s*(\d{2,5})x(\d{2,5})", text)
+        if m:
+            return int(m.group(1)), int(m.group(2))
+    except Exception:
+        pass
+    return 0, 0
+
+
+def join_shots(clips: list[Path], trims: list[tuple[float, float]], transitions: list[str], dest: Path) -> tuple[bool, str]:
+    """Long-form 12: join shot clips in the given order into ONE film in a single ffmpeg pass.
+
+    trims[i] = (seconds cut from the start, seconds cut from the end) of clip i.
+    transitions[i] = how clip i is ENTERED from clip i-1: "cut", "crossfade" (0.35 s picture + sound
+    cross-fade) or "jcut" (hard picture cut, the sound of clip i starts 0.4 s early and fades in);
+    transitions[0] is ignored. Every join has short sound fades so a cut never clicks. Clips with no
+    sound get silence. Sound is placed on one timeline so a transition never shifts later shots.
+    Returns (ok, detail); the clips are never touched.
+    """
+    exe = ffmpeg_exe()
+    if not exe:
+        return False, "ffmpeg was not found"
+    n = len(clips)
+    if n < 1:
+        return False, "no clips to join"
+    durs = [_duration_s(exe, p) for p in clips]
+    if any(d <= 0.0 for d in durs):
+        return False, "a clip's length could not be read (lengths: %s)" % [round(d, 2) for d in durs]
+    w, h = _probe_size(exe, clips[0])
+    try:
+        info = subprocess.run([exe, "-hide_banner", "-i", str(clips[0])], capture_output=True, timeout=90, creationflags=_NO_WINDOW)
+        mfps = re.search(r"Video:.*?,\s*(\d+(?:\.\d+)?)\s*fps", (info.stderr or b"").decode("utf-8", "replace"))
+        fps0 = float(mfps.group(1)) if mfps else 0.0
+    except Exception:
+        fps0 = 0.0
+    fps0 = fps0 if fps0 > 0 else 24.0
+    if w <= 0 or h <= 0:
+        return False, "the first clip's picture size could not be read (found %dx%d)" % (w, h)
+    w -= w % 2
+    h -= h % 2
+    has_aud = [_has_audio(exe, p) for p in clips]
+    lens: list[float] = []
+    for i, d in enumerate(durs):
+        ti = max(0.0, float(trims[i][0])) if i < len(trims) else 0.0
+        to = max(0.0, float(trims[i][1])) if i < len(trims) else 0.0
+        ln = d - ti - to
+        if ln < 0.3:
+            return False, "clip %d would be %.2f s long after trimming (clip %.2f s, cut %.2f s from the start and %.2f s from the end; the shortest allowed is 0.30 s)" % (i + 1, ln, d, ti, to)
+        lens.append(ln)
+    modes = [(str(transitions[i]).strip().lower() if i < len(transitions) else "cut") if i > 0 else "cut" for i in range(n)]
+    modes = [m if m in ("cut", "crossfade", "jcut") else "cut" for m in modes]
+    inputs: list[str] = []
+    for p in clips:
+        inputs.extend(["-i", str(p)])
+    filt: list[str] = []
+    # picture: normalise every clip, then chain the joins
+    for i in range(n):
+        ti = max(0.0, float(trims[i][0])) if i < len(trims) else 0.0
+        filt.append(
+            f"[{i}:v]trim=start={ti:.3f}:duration={lens[i]:.3f},setpts=PTS-STARTPTS,"
+            f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps0:.3f},format=yuv420p[nv{i}]"
+        )
+    cur = "[nv0]"
+    total = lens[0]
+    starts = [0.0]   # where each clip's PICTURE starts on the film timeline
+    fades = [0.03] * n        # sound fade-in per clip
+    fades_out = [0.03] * n    # sound fade-out per clip
+    for i in range(1, n):
+        out = f"[vj{i}]"
+        if modes[i] == "crossfade":
+            f = max(0.05, min(0.35, lens[i] / 2.0, total / 2.0))
+            filt.append(f"{cur}[nv{i}]xfade=transition=fade:duration={f:.3f}:offset={max(0.0, total - f):.3f}{out}")
+            starts.append(max(0.0, total - f))
+            total = total + lens[i] - f
+            fades[i] = f
+            fades_out[i - 1] = f
+        else:
+            filt.append(f"{cur}[nv{i}]concat=n=2:v=1:a=0{out}")
+            starts.append(total)
+            total += lens[i]
+            if modes[i] == "jcut":
+                fades[i] = min(0.4, lens[i] / 2.0)
+        cur = out
+    # sound: every clip placed on one timeline, then mixed
+    a_labels: list[str] = []
+    for i in range(n):
+        ti = max(0.0, float(trims[i][0])) if i < len(trims) else 0.0
+        begin = max(0.0, starts[i] - (0.4 if modes[i] == "jcut" else 0.0))
+        fo = min(fades_out[i], lens[i] / 2.0)
+        fi = min(fades[i], lens[i] / 2.0)
+        if has_aud[i]:
+            src = f"[{i}:a]atrim=start={ti:.3f}:duration={lens[i]:.3f},asetpts=PTS-STARTPTS,"
+        else:
+            src = f"anullsrc=r=48000:cl=stereo,atrim=duration={lens[i]:.3f},asetpts=PTS-STARTPTS,"
+        filt.append(
+            f"{src}aformat=sample_rates=48000:channel_layouts=stereo,afade=t=in:st=0:d={fi:.3f},"
+            f"afade=t=out:st={max(0.0, lens[i] - fo):.3f}:d={fo:.3f},adelay={int(begin * 1000)}|{int(begin * 1000)}[na{i}]"
+        )
+        a_labels.append(f"[na{i}]")
+    if n == 1:
+        filt.append("[na0]anull[aout]")
+    else:
+        filt.append("".join(a_labels) + f"amix=inputs={n}:duration=longest:dropout_transition=0:normalize=0[aout]")
+    if n == 1:
+        filt.append(f"{cur}null[vout]")
+        final_v = "[vout]"
+    else:
+        final_v = cur
+    cmd = [exe, "-y", "-hide_banner", "-loglevel", "error", *inputs, "-filter_complex", ";".join(filt),
+           "-map", final_v, "-map", "[aout]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+           "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(dest)]
+    logger.info("[VideoStitch] Joining %d shot clip(s) in one pass (picture %dx%d at %.3f fps; transitions %s; clip lengths after trimming %s s; expected film length about %.2f s).",
+                n, w, h, fps0, modes, [round(x, 2) for x in lens], total)
+    return _run_ffmpeg(cmd)
 
 
 def _has_audio(ffmpeg: str, path: Path) -> bool:
