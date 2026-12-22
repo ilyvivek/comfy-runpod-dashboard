@@ -1757,8 +1757,7 @@ def _add_piece_interpolation(
 # WanH3 Hybrid settings (Long-form 8). Values follow the pack's own base example workflow
 # (ComfyUI-WanH3 examples/WanH3_Sample_Base.json, read 2026-12-22): the base Wan schedule (31 sigmas, split after
 # the 20th = 20 high + 11 low steps, shift 12, CFG 3.5, euler), the opening end finished, the closing end one low
-# step, both ends "Semantic only", motion "H3 pace" (Phase needs an exact 16*seconds+1 draft and plain euler, so
-# it is not used).
+# step, both ends "Semantic only", motion "Phase" when its requirements are met (else "H3 pace").
 _WANH3_PACK_URL = "https://github.com/boobkake22/ComfyUI-WanH3"
 _WANH3_SIGMAS = (
     "1, 0.9971642, 0.9941458, 0.99082565, 0.98737776, 0.9836839, 0.97959185, 0.97530997, 0.9706855, 0.9655172, "
@@ -1800,7 +1799,8 @@ def _build_wanh3_video_graph(
     LONG CLIPS: piece 1 is the full hybrid. The pack has no image input (Wan is text-to-video), so pieces 2+ are plain
     H3 pieces started from the previous piece's LAST frame (MiniMaxH3ImageToVideo first_frame), exactly like the
     H3 chain. Each piece is interpolated (if asked), upscaled (if asked) and written as its own mp4 on the pod.
-    LoRAs: those named for Wan are skipped (the base Wan schedule is used); every other LoRA goes on the H3 model.
+    LoRAs: those named for Wan go on the Wan draft models (high/low by filename); every other LoRA goes on the H3 model.
+    Motion: "Phase" (Wan sets timing) when its requirements hold, else "H3 pace" (logged).
     A picture attached to the job is refused (the hybrid is text-to-video)."""
     import math as _m
     if reference_image or last_frame_image:
@@ -1864,9 +1864,29 @@ def _build_wanh3_video_graph(
     _wan_h = max(16, int(round(height * _WANH3_DRAFT_SCALE / 16.0)) * 16)
     _wan_secs = max(1, min(_WANH3_DRAFT_MAX_SECONDS, int(_m.ceil(_piece / 24.0))))
     _wan_len = 16 * _wan_secs + 1
-    _steps = max(1, int(steps))
     _sampler = sampler if sampler and sampler != "dpmpp_2m" else str(_vd.get("sampler") or "euler")
     _sched = scheduler if scheduler and scheduler != "karras" else str(_vd.get("scheduler") or "simple")
+    # Phase ("Wan drives timing") needs: a draft of exactly 16*s+1 frames whose H3 length is 5+17*((24*s-5+16)//17)
+    # (pack conditioning.check_draft), plain euler on H3, and Wan/H3 aspect within 6% (nodes._check_phase_aspect).
+    # Otherwise fall back to "H3 pace" (never fail the job).
+    _motion = "H3 pace"
+    _phase_secs = next((s2 for s2 in range(1, 601) if 5 + 17 * ((24 * s2 - 5 + 16) // 17) == _piece), 0)
+    _sm_, _lg_ = sorted((_wan_w * height, width * _wan_h))
+    _why = ""
+    if not _phase_secs:
+        _why = "the H3 piece length of %d frames does not match any whole-second Wan draft (needs 5+17k frames for 16*s+1 draft frames)" % _piece
+    elif _sampler != "euler":
+        _why = "Phase needs plain euler on H3 but the sampler is '%s'" % _sampler
+    elif _sm_ <= 0 or 100 * (_lg_ - _sm_) > 6 * _sm_:
+        _why = "the Wan draft %dx%d and the H3 canvas %dx%d differ in shape by more than 6%%" % (_wan_w, _wan_h, width, height)
+    if _why:
+        logger.info("[RecipeLib] WanH3 Hybrid: using 'H3 pace' (H3 sets its own timing) instead of 'Phase' (Wan sets timing) because %s.", _why)
+    else:
+        _motion = "Phase"
+        _wan_secs = _phase_secs
+        _wan_len = 16 * _wan_secs + 1
+        logger.info("[RecipeLib] WanH3 Hybrid: motion = Phase - H3 follows Wan's timing; Wan draft %d s (%d frames) matches the %d-frame H3 piece.", _wan_secs, _wan_len, _piece)
+    _steps = max(1, int(steps))
     _neg_text = str(negative_prompt or "").strip() or _WANH3_DEFAULT_NEGATIVE
     logger.info(
         "[RecipeLib] Building a WANH3 HYBRID video: Wan draft %dx%d, %d frames (%d s, 16 fps) -> H3 final %dx%d at %.0f fps, "
@@ -1878,8 +1898,43 @@ def _build_wanh3_video_graph(
     # ---- Wan side (the draft) ----
     graph["w4h"] = {"class_type": "UNETLoader", "inputs": {"unet_name": wan_high, "weight_dtype": "default"}}
     graph["w4l"] = {"class_type": "UNETLoader", "inputs": {"unet_name": wan_low, "weight_dtype": "default"}}
-    graph["w5h"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": ["w4h", 0], "shift": _WANH3_SHIFT}}
-    graph["w5l"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": ["w4l", 0], "shift": _WANH3_SHIFT}}
+    # LoRAs: Wan LoRAs go on the Wan draft models (high/low by filename, neither = both); the rest on H3.
+    wan_hm: list[Any] = ["w4h", 0]
+    wan_lm: list[Any] = ["w4l", 0]
+    h3_loras: list[tuple[str, float]] = []
+    _next_id = 9001
+    for lora in loras:
+        _lf = _fn(lora).strip()
+        if not _lf:
+            continue
+        try:
+            _st = float(lora.get("strength")) if lora.get("strength") is not None else 0.8
+        except (TypeError, ValueError):
+            _st = 0.8
+        _ln = _lf.lower()
+        if "wan" in _ln and "minimax" not in _ln and "h3" not in _ln:
+            _hi, _lo = "high" in _ln, "low" in _ln
+            _to_h = _hi or not _lo
+            _to_l = _lo or not _hi
+            if "i2v" in _ln:
+                logger.warning(
+                    "[RecipeLib] WanH3 Hybrid: LoRA '%s' looks like a picture-to-video (I2V) Wan LoRA, but the hybrid drafts with "
+                    "text-to-video - it is applied anyway, its effect is unverified.", _lf,
+                )
+            if _to_h:
+                graph[str(_next_id)] = {"class_type": "LoraLoaderModelOnly", "inputs": {"lora_name": _lf, "strength_model": _st, "model": wan_hm}}
+                wan_hm = [str(_next_id), 0]
+                _next_id += 1
+            if _to_l:
+                graph[str(_next_id)] = {"class_type": "LoraLoaderModelOnly", "inputs": {"lora_name": _lf, "strength_model": _st, "model": wan_lm}}
+                wan_lm = [str(_next_id), 0]
+                _next_id += 1
+            logger.info("[RecipeLib] WanH3 Hybrid: LoRA '%s' strength %s -> Wan draft (%s).", _lf, _st,
+                        "high+low experts" if _to_h and _to_l else ("high-noise expert" if _to_h else "low-noise expert"))
+        else:
+            h3_loras.append((_lf, _st))
+    graph["w5h"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": wan_hm, "shift": _WANH3_SHIFT}}
+    graph["w5l"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": wan_lm, "shift": _WANH3_SHIFT}}
     graph["w10"] = {"class_type": "CLIPLoader", "inputs": {"clip_name": wan_enc, "type": "wan"}}
     graph["w11"] = {"class_type": "VAELoader", "inputs": {"vae_name": wan_vae}}
     graph["w6"] = {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["w10", 0]}}
@@ -1911,25 +1966,12 @@ def _build_wanh3_video_graph(
     else:
         graph["h4"] = {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": h3_dit}}
     h3_model: list[Any] = ["h4", 0]
-    _next_id = 9001
-    for lora in loras:
-        _lf = _fn(lora).strip()
-        if not _lf:
-            continue
-        if "wan" in _lf.lower():
-            logger.warning(
-                "[RecipeLib] WanH3 Hybrid: LoRA '%s' is named for Wan and is SKIPPED - the hybrid drafts with the base "
-                "Wan schedule (no Wan LoRA). Only H3 LoRAs are applied.", _lf,
-            )
-            continue
-        try:
-            _st = float(lora.get("strength")) if lora.get("strength") is not None else 0.8
-        except (TypeError, ValueError):
-            _st = 0.8
+    for _lf, _st in h3_loras:
         _nid = str(_next_id)
         _next_id += 1
         graph[_nid] = {"class_type": "LoraLoaderModelOnly", "inputs": {"lora_name": _lf, "strength_model": _st, "model": h3_model}}
         h3_model = [_nid, 0]
+        logger.info("[RecipeLib] WanH3 Hybrid: LoRA '%s' strength %s -> H3 model.", _lf, _st)
     graph["h10"] = {"class_type": "CLIPLoader", "inputs": {"clip_name": h3_enc, "type": "minimax"}}
     graph["h11"] = {"class_type": "VAELoader", "inputs": {"vae_name": h3_vae}}
     graph["h12"] = {"class_type": "VAELoader", "inputs": {"vae_name": h3_avae}}
@@ -1947,7 +1989,7 @@ def _build_wanh3_video_graph(
                     "references": ["w30", 0], "clip": ["h10", 0], "vae": ["h11", 0], "prompt": prompt,
                     "width": width, "height": height, "length": _piece, "sigmas": ["h21", 0], "sampler": ["h22", 0],
                     "opening_adherence": "Semantic only", "closing_adherence": "Semantic only",
-                    "motion": "H3 pace", "auto_prompt_header": True,
+                    "motion": _motion, "auto_prompt_header": True,
                 },
             }
             _positive, _latent, _smp = [_p + "g", 0], [_p + "g", 1], [_p + "g", 2]
