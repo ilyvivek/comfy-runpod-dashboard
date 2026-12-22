@@ -73,5 +73,18 @@ checks. Loop until completely clean. Opus never polls the run itself.
    still-unverified checks, and repeat until clean. Then report per change — PASS/FAIL with
    evidence, every anomaly and what was done about it, what the screenshots showed — and
    commit (new case files included).
+5a. **Most important first (user mandate 2026-12-22):** order every run by priority, not by
+   cost or name. The core result of the feature (for video: the actual generations, their
+   frames, joins and sound) runs FIRST; UI cards, settings views and edge cases after. Name
+   cases so the harness's name order matches that priority. Free checks that only prove a
+   small detail never delay the core paid generation.
+5b. **Timing and speed review — every run (user mandate 2026-12-22):** the harness records a
+   timestamp for every action and the duration of every step at the finest level it can
+   (setup, app restart, each UI action, each AI turn, pod launch → boot → ready, each
+   download, each generation/piece, each check, teardown), into the run's results file. After
+   EVERY run, analyse it: total time, the slowest steps, idle/waiting time, anything
+   repeated or redundant, and how the run could go faster and waste less time while still
+   running every needed test and collecting all the evidence. Put that analysis in the report
+   and apply the harness-side speed-ups before the next run.
 6. If the user closed the app mid-run: say so plainly, read the log for what went wrong
    before the close, and report it.

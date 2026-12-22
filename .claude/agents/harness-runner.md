@@ -55,7 +55,17 @@ label, edge, spacing, cut-off text, wording, stale value — not just the measur
   changed), or the Kilo files listed in CLAUDE.md. Never close the app while a pod is up
   (the harness restarts it by design).
 
+## Priority and timing (user mandate 2026-12-22)
+- Run the most important checks first (for a video feature: the real generations, then their
+  frames/joins/sound, then UI and edge cases) — see `.claude/commands/harness.md` 5a.
+- The harness must timestamp every action and time every step as finely as possible (see
+  5b). If it does not yet, add that to the harness before running — it is a harness fix.
+- For visual features take extensive screenshots of every step and state, and extract and
+  look at frames (opening, middle, last, every piece join) from every generated video.
+
 ## Report (at most ~40 lines)
+- **speed review:** total time, slowest steps with their durations, idle/wait time, waste,
+  and the concrete speed-ups (applied or proposed);
 - each check: PASS / FAIL, one evidence line;
 - every anomaly (log, confusion, screenshot), related or unrelated, one line each with the
   evidence (log line or screenshot file name + what is wrong);
