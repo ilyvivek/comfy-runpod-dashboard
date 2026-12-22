@@ -94,6 +94,7 @@
         lastLaunchSid: "",    // the session that was active when the last pod launch started
         parked: {
             parked_pods: [],
+            background_boots: [],
             count: 0,
             hourly_storage_usd: 0,
             keep_warm_remaining_s: 0,
@@ -2103,6 +2104,9 @@
         const pending = [];
         candidates.forEach((pc) => {
             if (pc.classList.contains("agent-readonly")) return;
+            // notes-file edit cards and other non-plan proposals are not plans: no plan sheet for them
+            if (pc.classList.contains("edit-card")) return;
+            if (!pc.dataset.runId && !pc.dataset.approvalId && !pc.querySelector(".plan-list")) return;
             if (pc.classList.contains("approved") || pc.classList.contains("plan-dropped-card")) return;
             if (pc.querySelector(".action-status.ok, .action-status.no, .action-status.fail")) return;
             if (pc.querySelector(".plan-status.sending, .plan-status.started, .plan-status.finished, .plan-status.failed")) return;
@@ -3730,6 +3734,7 @@
         const idsKey = (arr) => (arr || []).map((x) => x && x.pod_id).filter(Boolean).sort().join(",");
         const idsBefore = idsKey(p.parked_pods);
         if (Array.isArray(data.parked_pods)) p.parked_pods = data.parked_pods;
+        if (Array.isArray(data.background_boots)) p.background_boots = data.background_boots;
         if (data.count != null) p.count = Math.max(0, Number(data.count) || 0);
         if (data.hourly_storage_usd != null) p.hourly_storage_usd = Math.max(0, Number(data.hourly_storage_usd) || 0);
         if (data.keep_warm_remaining_s != null) {
@@ -3741,6 +3746,7 @@
         }
         renderParkedPill();
         syncParkedSettingsUi();
+        if (parkedPanelOpen()) renderParkedPanel();
         // the Outputs pod card says "Pod parked" only while its pod is in the pool: redraw when the pool changes
         if (idsKey(p.parked_pods) !== idsBefore) { try { renderOutputsPanel(); } catch (_) { /* panel not built yet */ } }
     }
@@ -3804,23 +3810,191 @@
             e.stopPropagation();
             terminateAllParkedPods();
         });
+        pill.setAttribute("role", "button");
+        pill.tabIndex = 0;
+        pill.title = "Click to see parked pods and background boots";
+        pill.addEventListener("click", (e) => { if (e.target.closest("#ah-parked-term-btn")) return; toggleParkedPanel(); });
+        pill.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleParkedPanel(); } });
     }
+
+    /* ---------- Parked pods panel (popover under the pill) ---------- */
+    // ONE place for the per-pod delete endpoint (backend: DELETE /api/parked_pods/{pod_id}).
+    const PARKED_POD_DELETE_URL = (id) => `/api/pods/parked/${encodeURIComponent(id)}`;
+    const PP = { open: false, el: null, timer: null, armed: {}, busy: {}, tick: 0 };
+
+    function activeBootsList() {
+        return (S.parked.background_boots || []).filter((b) => b && !b.ended_at && b.stage !== "parked" && b.stage !== "deleted");
+    }
+    function parkedPanelOpen() { return !!PP.open; }
+    function fmtMin(sec) {
+        sec = Math.max(0, Math.round(Number(sec) || 0));
+        if (sec < 60) return `${sec}s`;
+        const m = Math.floor(sec / 60);
+        if (m < 60) return `${m} min`;
+        return `${Math.floor(m / 60)} h ${m % 60} min`;
+    }
+    function fmtClock(sec) {
+        sec = Math.max(0, Math.round(Number(sec) || 0));
+        return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+    }
+    function purposePill(purpose) {
+        const p = String(purpose || "").toLowerCase();
+        if (p !== "image" && p !== "video") return "";
+        return `<span class="ah-pp-pill ${p}">${p === "image" ? "Image" : "Video"}</span>`;
+    }
+    function bootRowHtml(b) {
+        const now = Date.now() / 1000;
+        const stage = String(b.stage || "booting");
+        const kind = b.kind === "early" ? "Early pod" : (b.kind === "runner_up" ? "Race runner-up" : "");
+        const steps = [["booting", "Booting"], ["downloading", "Downloading models"], ["parking", "Parking"]];
+        const done = stage === "parked";
+        const dead = stage === "deleted";
+        const curIdx = Math.max(0, steps.findIndex((x) => x[0] === stage));
+        const stepper = steps.map((x, i) => {
+            const cls = done || i < curIdx ? "done" : (i === curIdx && !dead ? "now" : (dead && i === curIdx ? "bad" : ""));
+            return `<span class="ah-pp-step ${cls}">${esc(x[1])}</span>`;
+        }).join('<span class="ah-pp-arrow">\u203a</span>');
+        let tail = "";
+        const lim = Number(b.limit_s) || 0, st = Number(b.started_at) || 0;
+        if (done) tail = `<span class="ah-pp-result ok">Parked \u2713</span>`;
+        else if (dead) tail = `<span class="ah-pp-result bad">${esc(b.result_text || "Deleted \u2014 not ready in time")}</span>`;
+        else if (lim > 0 && st > 0) tail = `<span class="ah-pp-count">${esc(fmtClock(lim - (now - st)))} left of ${esc(fmtClock(lim))}</span>`;
+        const resText = (done || dead) && b.result_text && !dead ? `<div class="ah-pp-sub">${esc(b.result_text)}</div>` : "";
+        return `<div class="ah-pp-row ${done ? "ok" : (dead ? "bad" : "")}">` +
+            `<div class="ah-pp-main"><span class="ah-pp-gpu">${esc(b.gpu || "GPU pod")}</span>${purposePill(b.purpose)}` +
+            (kind ? `<span class="ah-pp-kind">${esc(kind)}</span>` : "") + `</div>` +
+            `<div class="ah-pp-steps">${stepper}</div>${tail ? `<div class="ah-pp-tail">${tail}</div>` : ""}${resText}</div>`;
+    }
+    function parkedRowHtml(p) {
+        const now = Date.now() / 1000;
+        const bits = [];
+        if (p.vram_gb != null && Number(p.vram_gb) > 0) bits.push(`${Number(p.vram_gb)} GB`);
+        const since = Number(p.parked_since) || 0;
+        const sub = [];
+        if (since > 0) sub.push(`parked for ${fmtMin(now - since)}`);
+        const del = Number(p.idle_delete_at) || 0;
+        if (del > 0) sub.push(`auto-delete in ${fmtMin(del - now)}`);
+        const id = String(p.pod_id || "");
+        const armed = PP.armed[id] && PP.armed[id] > Date.now();
+        const busy = !!PP.busy[id];
+        return `<div class="ah-pp-row"><div class="ah-pp-main"><span class="ah-pp-gpu">${esc(p.gpu || "GPU pod")}${bits.length ? " \u00b7 " + esc(bits.join(" \u00b7 ")) : ""}</span>${purposePill(p.purpose)}` +
+            `<button type="button" class="ah-pp-del${armed ? " armed" : ""}" data-pp-del="${esc(id)}"${busy ? " disabled" : ""}>${busy ? "Deleting\u2026" : (armed ? "Sure? Delete" : "Delete")}</button></div>` +
+            (sub.length ? `<div class="ah-pp-sub">${esc(sub.join(" \u00b7 "))}</div>` : "") + `</div>`;
+    }
+    function renderParkedPanel() {
+        const el = PP.el;
+        if (!el) return;
+        const boots = (S.parked.background_boots || []).filter((b) => b && typeof b === "object");
+        const pods = (S.parked.parked_pods || []).filter((x) => x && typeof x === "object");
+        let h = `<div class="ah-pp-title">Parked pods</div>`;
+        if (boots.length) {
+            h += `<div class="ah-pp-sec">Background boots</div>` + boots.map(bootRowHtml).join("");
+        }
+        h += `<div class="ah-pp-sec">Parked pods${pods.length ? ` (${pods.length})` : ""}</div>`;
+        h += pods.length ? pods.map(parkedRowHtml).join("") : `<div class="ah-pp-empty">No pods are parked right now.</div>`;
+        if (pods.length) h += `<div class="ah-pp-foot"><button type="button" class="ah-pp-delall${PP.allArmed && PP.allArmed > Date.now() ? " armed" : ""}" data-pp-delall="1">${PP.allArmed && PP.allArmed > Date.now() ? "Sure? Delete all" : "Delete all"}</button></div>`;
+        if (el._sig === h) return;
+        el._sig = h;
+        el.innerHTML = h;
+    }
+    function positionParkedPanel() {
+        const pill = $("ah-parked-pill"), el = PP.el;
+        if (!pill || !el) return;
+        const r = pill.getBoundingClientRect();
+        const w = Math.min(420, window.innerWidth - 24);
+        el.style.width = w + "px";
+        el.style.top = Math.round(r.bottom + 8) + "px";
+        el.style.left = Math.max(12, Math.min(window.innerWidth - w - 12, Math.round(r.right - w))) + "px";
+    }
+    async function deleteParkedPod(id) {
+        PP.busy[id] = true; delete PP.armed[id];
+        renderParkedPanel();
+        try {
+            await apiJson(PARKED_POD_DELETE_URL(id), { method: "DELETE" });
+            AH.toast("Parked pod deleted");
+        } catch (err) {
+            AH.toast("Could not delete the pod: " + (err && err.message || err), "error");
+        } finally {
+            delete PP.busy[id];
+            await refreshParkedPods();
+            renderParkedPanel();
+        }
+    }
+    function onParkedPanelClick(e) {
+        const d = e.target.closest("[data-pp-del]");
+        if (d) {
+            const id = d.getAttribute("data-pp-del");
+            if (PP.armed[id] && PP.armed[id] > Date.now()) deleteParkedPod(id);
+            else { PP.armed[id] = Date.now() + 3500; renderParkedPanel(); setTimeout(renderParkedPanel, 3600); }
+            return;
+        }
+        const all = e.target.closest("[data-pp-delall]");
+        if (all) {
+            if (PP.allArmed && PP.allArmed > Date.now()) { PP.allArmed = 0; terminateAllParkedPods().then(renderParkedPanel); return; }
+            PP.allArmed = Date.now() + 3500;
+            renderParkedPanel();
+            setTimeout(renderParkedPanel, 3600);
+        }
+    }
+    function onParkedOutside(e) {
+        if (!PP.open) return;
+        if (PP.el && PP.el.contains(e.target)) return;
+        if (e.target.closest && e.target.closest("#ah-parked-pill")) return;
+        closeParkedPanel();
+    }
+    function onParkedKey(e) { if (e.key === "Escape" && PP.open) closeParkedPanel(); }
+    function openParkedPanel() {
+        if (PP.open) return;
+        const el = document.createElement("div");
+        el.id = "ah-parked-panel";
+        el.setAttribute("role", "dialog");
+        el.setAttribute("aria-label", "Parked pods and background boots");
+        el.addEventListener("click", onParkedPanelClick);
+        document.body.appendChild(el);
+        PP.el = el; PP.open = true;
+        positionParkedPanel();
+        renderParkedPanel();
+        document.addEventListener("mousedown", onParkedOutside, true);
+        document.addEventListener("keydown", onParkedKey, true);
+        window.addEventListener("resize", positionParkedPanel);
+        refreshParkedPods();
+        PP.timer = setInterval(() => {
+            if (!PP.open) return;
+            PP.tick++;
+            if (PP.tick % 3 === 0) refreshParkedPods();
+            renderParkedPanel();
+        }, 1000);
+    }
+    function closeParkedPanel() {
+        if (!PP.open) return;
+        PP.open = false;
+        clearInterval(PP.timer); PP.timer = null;
+        document.removeEventListener("mousedown", onParkedOutside, true);
+        document.removeEventListener("keydown", onParkedKey, true);
+        window.removeEventListener("resize", positionParkedPanel);
+        if (PP.el) PP.el.remove();
+        PP.el = null;
+    }
+    function toggleParkedPanel() { if (PP.open) closeParkedPanel(); else openParkedPanel(); }
 
     function renderParkedPill() {
         const pill = $("ah-parked-pill");
         if (!pill) return;
         const warmSecs = currentKeepWarmSecs();
         const count = Number(S.parked.count || 0);
-        const show = count > 0 || warmSecs > 0;
+        const booting = activeBootsList().length;
+        const show = count > 0 || warmSecs > 0 || booting > 0;
         const parts = [];
         if (warmSecs > 0) parts.push(fmtWarmRemaining(warmSecs));
         if (count > 0) parts.push(`${count} parked (${fmtParkedRate(S.parked.hourly_storage_usd)})`);
+        if (booting > 0) parts.push(`${booting} booting`);
         const text = parts.join(" · ");
-        const sig = `${show ? 1 : 0}|${warmSecs > 0 ? 1 : 0}|${count}|${text}`;
+        const sig = `${show ? 1 : 0}|${warmSecs > 0 ? 1 : 0}|${count}|${booting}|${text}`;
         if (pill._lastSig === sig) return;
         pill._lastSig = sig;
         pill.hidden = !show;
         pill.style.display = show ? "inline-flex" : "none";
+        if (!show) closeParkedPanel();
         pill.classList.toggle("warm", warmSecs > 0);
         const txtEl = $("ah-parked-text");
         if (txtEl) txtEl.textContent = text;
@@ -5678,7 +5852,9 @@
         let lastPoll = Date.now();
         setInterval(() => {
             if (!AH.isOn()) return;
-            if (currentKeepWarmSecs() > 0 || S.parked.count > 0) renderParkedPill();
+            if (currentKeepWarmSecs() > 0 || S.parked.count > 0 || activeBootsList().length > 0) renderParkedPill();
+            // background boots change without a push: re-read the pool every ~6 s while any are running
+            if (activeBootsList().length > 0 && !PP.open && (Date.now() - (PP.lastPoll || 0)) > 6000) { PP.lastPoll = Date.now(); refreshParkedPods(); }
             if (!createVisible()) return;
             const st = S.podStatus || window.__lastPodStatus || {};
             const busy = (!["offline", "idle"].includes(String(st.status || "offline").toLowerCase())) || (S.queueJobs || []).some((j) => JOB_LIVE.includes(String(j.status || "").toLowerCase()));

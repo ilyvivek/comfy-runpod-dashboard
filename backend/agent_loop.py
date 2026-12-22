@@ -1110,6 +1110,17 @@ async def _plan_largest_floor_gb() -> tuple[float, str]:
         _p = _a.get("params") if isinstance(_a.get("params"), dict) else {}
         _fr_eff = int(_p.get("_video_segment_frames") or 0) or _fr
         await runpod_manager._resolve_floor_sizes([_s])
+        if _fr > 0 and not int(_p.get("_video_segment_frames") or 0):
+            # SAME PIECE SIZE AS THE LAUNCH FLOOR AND THE SEGMENTER (user decision 2026-12-21): a pod that can run
+            # the clip in pieces is big enough; sizing the whole clip in one shot flagged a 48 GB pod as too small.
+            try:
+                from backend.video_segments import plan_segment_frames as _plan_seg_chk
+                _seg_chk = int(_plan_seg_chk(_s, _w, _h, _fr) or 0)
+                if _seg_chk > 0:
+                    logger.info("[AgentLoop] Reuse size check: step %d video has %d frames; the segmenter will use %d-frame pieces, so the floor is sized for one piece.", idx + 1, _fr, _seg_chk)
+                    _fr_eff = _seg_chk
+            except Exception as _seg_chk_exc:
+                logger.info("[AgentLoop] Reuse size check: piece planning skipped (%s) — sizing the whole %d-frame clip.", _seg_chk_exc, _fr)
         floor = _vram_floor_for_set(_s, (_w, _h) if _w > 0 and _h > 0 else None, _fr_eff if _fr_eff > 0 else None, _legacy_sum=True)[0]
         if floor > best:
             best = floor
@@ -1275,8 +1286,13 @@ async def _early_pod_release(reason: str) -> None:
             logger.error("[PodManager] Could not terminate the early-started pod %s: %s - terminate it from the Pod panel.", pid, exc)
         return
 
+    _purpose = str(getattr(runpod_manager, "_pod_purpose", "image") or "image")
+    _gpu_lbl = str(st.gpu_label or st.gpu_id or "?")
+
     async def _bg() -> None:
         t0 = time.monotonic()
+        runpod_manager._bg_boot_set(pid, gpu=_gpu_lbl, purpose=_purpose, kind="early", stage="booting", started_at=time.time(),
+                                    limit_s=float(_EARLY_PARK_WINDOW_S), ended_at=None, result_text="Unused early pod finishing its boot")
         logger.info("[PodManager] Early-started pod %s is unused (%s) and parking is ON - letting it finish booting; it is parked if ComfyUI is ready within %.0f s, else terminated.",
                     pid, reason, _EARLY_PARK_WINDOW_S)
         try:
@@ -1285,11 +1301,13 @@ async def _early_pod_release(reason: str) -> None:
                 cur = runpod_manager.state
                 if str(cur.pod_id or "") != pid or cur.status in ("offline", "idle", "terminating", "error"):
                     logger.info("[PodManager] Early-started pod %s is gone or ended (status=%s, current pod=%s) - nothing to park.", pid, cur.status, cur.pod_id or "(none)")
+                    runpod_manager._bg_boot_set(pid, stage="deleted", result_text="Pod ended before it could be parked")
                     return
                 try:
                     from backend.generation_queue import generation_queue
                     if generation_queue.has_pending():
                         logger.info("[PodManager] Early-started pod %s: a job was queued meanwhile - keeping it for that job (no park/terminate).", pid)
+                        runpod_manager._bg_boot_set(pid, stage="parked", result_text="Kept: a job was queued and is using it")
                         return
                 except Exception:
                     pass
@@ -1307,14 +1325,18 @@ async def _early_pod_release(reason: str) -> None:
                 return
             if ready:
                 logger.info("[PodManager] Early-started pod %s: ComfyUI ready after %.0f s (limit %.0f s) - parking it.", pid, time.monotonic() - t0, _EARLY_PARK_WINDOW_S)
-                await runpod_manager.stop_pod_to_pool(reason="early-started pod unused (ready within 3 min)")
+                runpod_manager._bg_boot_set(pid, stage="parking", result_text=f"Ready after {time.monotonic() - t0:.0f} s - parking it")
+                await runpod_manager.stop_pod_to_pool(reason="early-started pod unused (ready within 3 min)", setup_deadline=t0 + _EARLY_PARK_WINDOW_S)
+                runpod_manager._bg_boot_set(pid, stage="parked", result_text=f"Parked and ready for {_purpose} jobs")
             else:
                 logger.warning("[PodManager] Early-started pod %s: ComfyUI NOT ready after %.0f s (limit %.0f s) - terminating it.", pid, time.monotonic() - t0, _EARLY_PARK_WINDOW_S)
                 await runpod_manager.terminate_pod(reason="early-started pod: not ready within 3 minutes and unused")
+                runpod_manager._bg_boot_set(pid, stage="deleted", result_text=f"Not ready after {_EARLY_PARK_WINDOW_S:.0f} s - deleted")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             logger.error("[PodManager] Early-started pod %s park task failed (%s) - terminating it to guarantee $0 idle cost.", pid, exc)
+            runpod_manager._bg_boot_set(pid, stage="deleted", result_text=f"Park failed ({str(exc)[:80]}) - deleted")
             try:
                 await runpod_manager.terminate_pod(reason="early-started pod: park task failed")
             except Exception as exc2:

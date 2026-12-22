@@ -2274,6 +2274,78 @@ html.ah .ah-parked-term-btn:disabled { opacity: .55; cursor: wait; }
 html.ah .ah-parked-term-btn[hidden] { display: none; }
 html.ah .ah-parked-term-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
+/* ---------- Parked pods panel (popover under the pill, 2026-12-21) ---------- */
+html.ah #ah-parked-pill { cursor: pointer; }
+html.ah #ah-parked-pill:hover { border-color: var(--border-bright, var(--line)); }
+html.ah #ah-parked-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+html.ah #ah-parked-panel {
+    position: fixed;
+    z-index: 9000;
+    box-sizing: border-box;
+    max-height: min(70vh, 560px);
+    overflow-y: auto;
+    padding: 14px 14px 12px;
+    border-radius: 16px;
+    background: var(--glass2, #1b1b22);
+    border: 1px solid var(--line);
+    box-shadow: 0 18px 48px rgba(0, 0, 0, .45);
+    backdrop-filter: blur(14px);
+    color: var(--text);
+    font: 500 12.5px/1.4 Jost, system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+}
+html.ah .ah-pp-title { font-size: 15px; font-weight: 700; margin-bottom: 4px; }
+html.ah .ah-pp-sec {
+    margin: 12px 0 6px;
+    font-size: 10.5px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase;
+    color: var(--dim);
+}
+html.ah .ah-pp-row {
+    padding: 9px 11px;
+    margin-bottom: 6px;
+    border-radius: 12px;
+    background: var(--field);
+    border: 1px solid var(--line);
+    display: flex; flex-direction: column; gap: 6px;
+}
+html.ah .ah-pp-row.ok { border-color: rgba(94, 224, 160, .4); }
+html.ah .ah-pp-row.bad { border-color: rgba(255, 138, 154, .4); }
+html.ah .ah-pp-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
+html.ah .ah-pp-gpu { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.ah .ah-pp-kind { margin-left: auto; font-size: 11px; color: var(--dim); white-space: nowrap; }
+html.ah .ah-pp-pill {
+    flex: none; padding: 1px 8px; border-radius: 999px;
+    font-size: 10.5px; font-weight: 700; letter-spacing: .3px;
+    background: var(--accent-dim); color: var(--accent);
+}
+html.ah .ah-pp-pill.video { background: rgba(167, 139, 250, .18); color: #a78bfa; }
+html.ah .ah-pp-steps { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; font-size: 11.5px; }
+html.ah .ah-pp-step { color: var(--dim); opacity: .7; }
+html.ah .ah-pp-step.done { color: var(--ah-ok); opacity: 1; }
+html.ah .ah-pp-step.now { color: var(--text); opacity: 1; font-weight: 700; }
+html.ah .ah-pp-step.bad { color: var(--danger); opacity: 1; font-weight: 700; }
+html.ah .ah-pp-arrow { color: var(--dim); opacity: .5; }
+html.ah .ah-pp-tail { font-size: 12px; }
+html.ah .ah-pp-count { color: var(--dim); }
+html.ah .ah-pp-result.ok { color: var(--ah-ok); font-weight: 700; }
+html.ah .ah-pp-result.bad { color: var(--danger); font-weight: 600; }
+html.ah .ah-pp-sub { font-size: 11.5px; color: var(--dim); }
+html.ah .ah-pp-empty { padding: 12px 4px; color: var(--dim); text-align: center; }
+html.ah .ah-pp-del, html.ah .ah-pp-delall {
+    all: unset; box-sizing: border-box; cursor: pointer; flex: none;
+    margin-left: auto;
+    padding: 4px 11px; border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--danger) 42%, var(--line));
+    background: color-mix(in srgb, var(--danger) 12%, transparent);
+    color: var(--text); font: 500 11.5px/1.1 Jost, system-ui, sans-serif; white-space: nowrap;
+}
+html.ah .ah-pp-del:hover:not(:disabled), html.ah .ah-pp-delall:hover { background: color-mix(in srgb, var(--danger) 26%, transparent); border-color: var(--danger); }
+html.ah .ah-pp-del.armed, html.ah .ah-pp-delall.armed { background: var(--danger); color: #fff; border-color: var(--danger); }
+html.ah .ah-pp-del:disabled { opacity: .55; cursor: wait; }
+html.ah .ah-pp-del:focus-visible, html.ah .ah-pp-delall:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+html.ah .ah-pp-foot { display: flex; justify-content: flex-end; margin-top: 8px; }
+html.ah .ah-pp-foot .ah-pp-delall { margin-left: 0; }
+
 /* ---------- conversation stream ---------- */
 html.ah #assistant-messages {
     box-sizing: border-box;
@@ -3182,3 +3254,34 @@ html.ah .edit-sec.resolved .edit-sec-head:hover { background: var(--hover); }
 html.ah .edit-sec.resolved:not(.open) .edit-sec-body { display: none; }
 html.ah .edit-sec.resolved.open .edit-sec-head { border-bottom: 1px solid var(--line); }
 html.ah .edit-sec.resolved[data-decision="no"] { opacity: .78; }
+
+/* Confirmation card: what happened with the edit; details toggle shows the diff. */
+html.ah .edit-sec.resolved > .edit-sec-head { display: none; }
+html.ah .edit-sec.resolved .edit-remove-note { display: none; }
+html.ah .edit-sec.resolved[data-decision="no"] { opacity: 1; }
+html.ah .edit-confirm {
+    display: flex; align-items: flex-start; gap: 11px;
+    padding: 11px 13px;
+    border-left: 3px solid var(--ah-ok);
+    background: rgba(94, 224, 160, .08);
+}
+html.ah .edit-confirm.no { border-left-color: var(--dim); background: var(--field); }
+html.ah .edit-confirm.fail { border-left-color: var(--danger); background: var(--danger-dim); }
+html.ah .edit-sec.open > .edit-confirm, html.ah .edit-sec.failed > .edit-confirm { border-bottom: 1px solid var(--line); }
+html.ah .edit-confirm-ico {
+    flex: none; width: 22px; height: 22px; border-radius: 50%;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 13px; font-weight: 800;
+    background: var(--ah-ok); color: #0b1a12;
+}
+html.ah .edit-confirm.no .edit-confirm-ico { background: var(--dim); color: var(--bg, #111); }
+html.ah .edit-confirm.fail .edit-confirm-ico { background: var(--danger); color: #fff; }
+html.ah .edit-confirm-col { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 3px; }
+html.ah .edit-confirm-head { font-size: 13.5px; font-weight: 700; color: var(--text); }
+html.ah .edit-confirm-sub {
+    font-size: 12.5px; color: var(--dim); line-height: 1.45;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+html.ah .edit-confirm.fail .edit-confirm-sub { white-space: normal; color: var(--text); }
+html.ah .edit-confirm-acts { display: flex; align-items: center; gap: 12px; margin-top: 3px; }
+html.ah .edit-confirm-acts .btn { padding: 5px 16px; font-size: 12px; border-radius: 999px; }

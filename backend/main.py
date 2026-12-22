@@ -2779,6 +2779,24 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
         if _missing_classes:
             _detail = _describe_nodes(_missing_classes)
             logger.error("[Server] GRAPH PRE-FLIGHT: the pod's ComfyUI has NO node class(es) the workflow uses: %s", _detail)
+            # AFTER-WAKE GUARD (2026-12-21): a pod woken from the parked pool that lacks a node pack is
+            # deleted and a fresh pod is launched for this job. Fresh pods keep the plain 409 below.
+            _woken_id = str(getattr(_rpm.state, "pod_id", "") or "")
+            if _woken_id and _woken_id in getattr(_rpm, "_woken_pod_ids", set()):
+                logger.warning("[Server] Woken parked pod %s is missing node pack(s) %s — deleting it and launching a fresh pod for this job.", _woken_id, _detail)
+                try:
+                    _saved_q = [dict(m) for m in (_rpm.state.queued_models or []) if isinstance(m, dict)] or [dict(m) for m in queued_source]
+                    await _rpm.terminate_pod(reason="woken parked pod is missing node pack(s)")
+                    _rpm._woken_pod_ids.discard(_woken_id)
+                    _rpm.state.queued_models = _saved_q
+                    from backend.agent_loop import _execute_backend_action as _exec_backend
+                    await _exec_backend({"type": "launch_pod"})
+                    return await generate(req)
+                except HTTPException:
+                    raise
+                except Exception as _rep_exc:
+                    logger.error("[Server] Replacing the woken pod %s failed (%s: %s).", _woken_id, type(_rep_exc).__name__, _rep_exc)
+                    raise HTTPException(status_code=409, detail=f"The woken parked pod was missing node pack(s) ({_detail}) and could not be replaced automatically: {_rep_exc}")
             raise HTTPException(
                 status_code=409,
                 detail=(
@@ -4721,6 +4739,12 @@ async def pods_parked_settings_set(req: ParkedPodSettingsRequest) -> dict[str, A
         asyncio.create_task(runpod_manager.stop_pod_to_pool(reason="keep-warm turned off"))
     await broadcast({"type": "parked_pods_updated", "data": status})
     return status
+
+
+@app.delete("/api/pods/parked/{pod_id}")
+async def pods_parked_delete_one(pod_id: str) -> dict[str, Any]:
+    """Terminate ONE parked pod (manual user action from the parked-pods panel)."""
+    return await runpod_manager.terminate_one_parked_pod(pod_id, reason="manual delete of one parked pod")
 
 
 @app.post("/api/pods/parked/terminate-all")

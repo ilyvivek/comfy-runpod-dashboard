@@ -11519,7 +11519,7 @@ async function init() {
     /* EDIT-CARD SECTION (redesign 2026-12-21). One proposed text change, drawn as a plain-English
        block: a heading that says what happens (Add / Change / Remove), the removed text in red
        (folded when long), the new text in green (editable in place), and Approve / Edit / Reject.
-       After a decision the block collapses to one tidy line (click it to look again).
+       After a decision the block becomes a compact confirmation card (Show details reveals the diff).
        `opts` (all optional): { mode, title, keepGetter }. mode is worked out from the values when
        not given: no current text = add, empty new text = remove, otherwise change. */
     function addEditableDiff(card, edits, key, currentLabel, currentValue, newLabel, newValue, applyPair, multiline = true, opts = {}) {
@@ -11655,17 +11655,74 @@ async function init() {
             statusEl.className = `action-status ${kind}`;
             statusEl.textContent = text;
         };
+        /* CONFIRMATION CARD (2026-12-21): after a decision the block turns into a compact card that
+           stays in the chat: what happened, the first line of the text, and a "Show details" toggle
+           that reveals the full diff. A failed apply gets a red card with the reason and Retry. */
+        let conf = null;
+        const firstLine = (t) => {
+            const l = String(t || "").split("\n").map((x) => x.trim()).find(Boolean) || "";
+            return l.length > 150 ? l.slice(0, 147) + "…" : l;
+        };
+        const fileLbl = (card._editMeta && card._editMeta.fileLabel) || opts.title || newLabel || currentLabel || "your notes";
+        const confHeadline = (kind) => {
+            const mode = sec.dataset.mode;
+            if (kind === "no") return "Rejected — nothing changed";
+            if (kind === "fail") return "Could not apply this change";
+            if (!card._editMeta) return `Applied: ${fileLbl}`;
+            return mode === "remove" ? `Removed from ${fileLbl}` : (mode === "add" ? `Added to ${fileLbl}` : `Changed in ${fileLbl}`);
+        };
+        const drawConfirm = (kind, reason) => {
+            if (!conf) {
+                conf = document.createElement("div");
+                sec.insertBefore(conf, body);
+            }
+            conf.className = `edit-confirm ${kind}`;
+            conf.textContent = "";
+            const ico = document.createElement("span");
+            ico.className = "edit-confirm-ico";
+            ico.textContent = kind === "ok" ? "✓" : (kind === "fail" ? "!" : "–");
+            const col = document.createElement("div");
+            col.className = "edit-confirm-col";
+            const hl = document.createElement("div");
+            hl.className = "edit-confirm-head";
+            hl.textContent = confHeadline(kind);
+            col.appendChild(hl);
+            const sub = kind === "fail" ? (reason || "") : firstLine(sec.dataset.mode === "remove" ? curText : (addArea.value || curText));
+            if (sub) {
+                const pv = document.createElement("div");
+                pv.className = "edit-confirm-sub";
+                pv.textContent = sub;
+                col.appendChild(pv);
+            }
+            const acts = document.createElement("div");
+            acts.className = "edit-confirm-acts";
+            if (kind === "fail") {
+                const retry = document.createElement("button");
+                retry.type = "button";
+                retry.className = "btn btn-primary btn-small";
+                retry.textContent = "Retry";
+                retry.addEventListener("click", () => approve.click());
+                acts.appendChild(retry);
+            }
+            const tog = document.createElement("button");
+            tog.type = "button";
+            tog.className = "edit-fold-toggle";
+            const syncTog = () => { tog.textContent = sec.classList.contains("open") ? "Hide details" : "Show details"; };
+            syncTog();
+            tog.addEventListener("click", () => { sec.classList.toggle("open"); syncTog(); });
+            acts.appendChild(tog);
+            col.appendChild(acts);
+            conf.appendChild(ico);
+            conf.appendChild(col);
+        };
         const collapseTo = (kind, text) => {
+            sec.classList.remove("failed");
             sec.classList.add("resolved");
             sec.dataset.decision = kind;
             setStatus(kind, text);
             addArea.disabled = true;
             btns.style.display = "none";
-            head.tabIndex = 0;
-            head.setAttribute("role", "button");
-            head.title = "Click to show or hide the details";
-            head.onclick = () => sec.classList.toggle("open");
-            head.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); sec.classList.toggle("open"); } };
+            drawConfirm(kind);
         };
         // Used by the card's Approve All: draw the approved state without re-applying anything.
         sec._markDecided = (kind) => {
@@ -11700,13 +11757,9 @@ async function init() {
             } catch (err) {
                 const m = err?.message || String(err);
                 log(`Assistant edit FAILED: ${action.type}/${key} — ${m}`, "err");
-                let fail = body.querySelector(".edit-fail");
-                if (!fail) {
-                    fail = document.createElement("div");
-                    fail.className = "edit-fail action-status fail";
-                    body.insertBefore(fail, btns);
-                }
-                fail.textContent = `⚠ Could not apply: ${m} — you can retry, edit or reject.`;
+                sec.classList.add("failed");
+                sec.dataset.decision = "fail";
+                drawConfirm("fail", m);
                 toast(`Apply failed: ${m}`, "error");
                 approve.disabled = false;
                 deny.disabled = false;
@@ -11827,6 +11880,7 @@ async function init() {
             titleText.className = "edit-heading";
         }
         card.appendChild(title);
+        card._editMeta = _editMeta;
         // TARGET LABEL (UI refinement 2026-09-26): for an `edit` action, show
         // which file/section it targets so the card is self-describing.
         if (action.type === "edit" && action.target) {
