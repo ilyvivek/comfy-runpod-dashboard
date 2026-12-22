@@ -203,7 +203,11 @@ Short and plain:
 - **a simple test the user does in the app** to see the change works: what to do and what
   they should see. As many steps as the change really needs, no more. Do every step you
   can do yourself (closing processes, putting text on the clipboard, preparing files) —
-  hand over only what needs a human (looking, judging, clicking in the app, logging in);
+  hand over only what needs a human (looking, judging, clicking in the app, logging in).
+  **Test prompts (user mandate 2026-12-21):** use the FEWEST prompts possible (one prompt may
+  test several features) and make each as short and minimal as possible — no extra detail.
+  Give each prompt word-for-word, say which features it tests and what to look for; list any
+  check that needs no prompt separately and say so;
 - an offer to run the harness on this conversation's changes (never run it unasked; when
   the user says yes, run it immediately per `/harness`).
 - **"How this chat went"** — when the task changed any file, a short self-review (5–8 plain
