@@ -34,7 +34,7 @@ _group_locks: dict[str, asyncio.Lock] = {}
 _H3_DRAFT_LORA = "minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors"
 _H3_DRAFT_STEPS = 4
 _H3_FINAL_STEPS = 8
-_DRAFT_W, _DRAFT_H = 1344, 768
+_DRAFT_W, _DRAFT_H = 864, 480
 
 
 # ------------------------------------------------------------------ paths and files

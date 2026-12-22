@@ -295,9 +295,8 @@ def frames_for_seconds(choice: str, seconds: float) -> int:
 
 def canvas_for(choice: str, draft: bool = False) -> tuple[int, int]:
     vd = _VIDEO_FAMILY_DEFAULTS.get(family_of(choice), {})
-    if draft and choice == "minimax":
-        return 1344, 768
-    return int(vd.get("width") or 1344), int(vd.get("height") or 768)
+    # Draft uses the same low render canvas as every video (user decision 2026-12-22).
+    return int(vd.get("width") or 864), int(vd.get("height") or 480)
 
 
 # --- self-check against the graph builders ---

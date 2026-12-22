@@ -1594,12 +1594,20 @@ def _detect_video_family(filenames: list[str]) -> str:
     return ""
 
 
+# RENDER CANVAS DEFAULTS (user decision 2026-12-22): MiniMax H3, WanH3 and pseudo-hybrid render at 864x480 (the H3's
+# small canvas, on the 32-pixel grid: 27 x 15), Wan 2.2 at 832x480; the finished pieces are upscaled to 1080 lines tall.
+# Frame rate is NOT lowered: H3 and Wan nodes have no fps input (the model's motion timing and the H3 audio length
+# follow the frame count), so a lower render fps would change the clip's speed and break sound sync.
 # Video-family canvas defaults + step grids (verified from each node's own
 # INPUT_TYPES defaults; the canvas follows the FAMILY, never the image model).
 _VIDEO_FAMILY_DEFAULTS: dict[str, dict[str, Any]] = {
     "wan": {"width": 832, "height": 480, "fps": 16, "step": 16, "clip_type": "wan",
             "frame_block": 4, "frame_offset": 1, "frame_min": 5},
-    "wan22": {"width": 1280, "height": 704, "fps": 16, "step": 32, "clip_type": "wan",
+    # RENDER CANVAS (user decision 2026-12-22): every video renders at the family's LOWER canvas and the app then upscales
+    # each piece to the target (_video_upscale_size, FlashVSR by default). Wan 2.2 832x480 is the Wan 2.1 family default
+    # (the "wan" entry above, verified from the node defaults) - it is NOT separately verified for the 2.2 14B pair.
+    # The older 1280x704 stays available when a job names it (explicit size = no automatic upscale).
+    "wan22": {"width": 832, "height": 480, "fps": 16, "step": 32, "clip_type": "wan",
               "frame_block": 4, "frame_offset": 1, "frame_min": 5},
     # VACE / Wan Animate are Wan-family checkpoints: same text encoder (umt5),
     # same VAE, same 4k+1 frame grid (verified 2026-11-27 against ComfyUI master
@@ -1623,7 +1631,7 @@ _VIDEO_FAMILY_DEFAULTS: dict[str, dict[str, Any]] = {
     # job names width 2048 and height 1152; 1344x768 + 4-step turbo LoRA is
     # DRAFT mode only (AI instruction text, not enforced here).
     "minimax": {
-        "width": 1344, "height": 768, "fps": 24, "step": 32, "clip_type": "minimax",
+        "width": 864, "height": 480, "fps": 24, "step": 32, "clip_type": "minimax",
         "sampler": "res_multistep", "scheduler": "simple",
         "frame_block": 17, "frame_offset": 5, "frame_min": 5,
     },
@@ -1631,14 +1639,14 @@ _VIDEO_FAMILY_DEFAULTS: dict[str, dict[str, Any]] = {
     # WANH3 HYBRID (Long-form 8, 2026-12-22): Wan 2.2 T2V A14B drafts the shot at half the H3 canvas, MiniMax H3
     # makes the final video + audio (ComfyUI-WanH3 pack). Output is H3's: 24 fps, 32-pixel grid, 17k+5 frames.
     "wanh3": {
-        "width": 1344, "height": 768, "fps": 24, "step": 32, "clip_type": "minimax",
+        "width": 864, "height": 480, "fps": 24, "step": 32, "clip_type": "minimax",
         "sampler": "euler", "scheduler": "simple",
         "frame_block": 17, "frame_offset": 5, "frame_min": 5,
     },
     # PSEUDO-HYBRID (Long-form 15): Wan 2.2 I2V animates the opening still, H3 refines it with a partial denoise. Output is H3's:
     # 24 fps, 1344x768 canvas on a 32-pixel grid, 17k+5 frames; the refine sampler follows the H3 template (res_multistep / simple).
     "wani2vh3": {
-        "width": 1344, "height": 768, "fps": 24, "step": 32, "clip_type": "minimax",
+        "width": 864, "height": 480, "fps": 24, "step": 32, "clip_type": "minimax",
         "sampler": "res_multistep", "scheduler": "simple",
         "frame_block": 17, "frame_offset": 5, "frame_min": 5,
     },
@@ -1667,7 +1675,7 @@ def _video_upscale_size(family: str, width: int, height: int, upscale: float, ca
     User decision 2026-12-22 (reports Long-form 7): video renders at the family's own default canvas and the
     app upscales the finished frames. `upscale` is a size factor: 0 = off, a number above 1 = that factor,
     negative/unset = automatic. Automatic applies ONLY when the canvas was the family default (an explicit
-    canvas, such as a requested 2K, is never upscaled) and targets 1080 lines tall for MiniMax H3 and the
+    canvas, such as a requested 2K, is never upscaled; an explicit canvas equal to the family default counts as the default) and targets 1080 lines tall for MiniMax H3 and the
     Wan families. `upscaler` = "off" also disables it. The method (FlashVSR, SeedVR2 or a plain lanczos
     resize) is built by _build_video_upscale()."""
     if _norm_upscaler(upscaler) == "off":
@@ -1715,7 +1723,8 @@ def _build_video_upscale(
         if _preset not in _FLASHVSR_PRESETS:
             logger.warning("[RecipeLib] FlashVSR preset '%s' is not one of %s - using '%s'.", _preset, list(_FLASHVSR_PRESETS), _FLASHVSR_PRESETS[0])
             _preset = _FLASHVSR_PRESETS[0]
-        _scale = 4 if (width > 0 and up_w > 2 * width) or (height > 0 and up_h > 2 * height) else 2
+        # x2 covers up to 2.5x (a 480-line render going to 1080 lines is 2.25x: x2 then an exact resize - x4 on every piece costs far more time).
+        _scale = 4 if (width > 0 and up_w > 2.5 * width) or (height > 0 and up_h > 2.5 * height) else 2
         graph[node_id + "a"] = {
             "class_type": "AILab_FlashVSR",
             "inputs": {"frames": ref, "preset": _preset, "scale": _scale, "unload_model": True, "seed": 1},
@@ -3090,8 +3099,19 @@ def build_workflow_from_models(
             height = int(math.ceil(height / _vstep) * _vstep)
             if (width, height) != (_ow, _oh):
                 logger.warning(
-                    "[RecipeLib] Video %s canvas %dx%d stepped UP to the %s pixel grid: %dx%d.",
+                    "[VideoSpeed] Video %s canvas %dx%d stepped UP to the %s pixel grid: %dx%d.",
                     _video_family, _ow, _oh, _vstep, width, height,
+                )
+            if (width, height) == (int(_vd.get("width") or 0), int(_vd.get("height") or 0)):
+                _canvas_defaulted = True
+                logger.info(
+                    "[VideoSpeed] Video %s: the job's explicit canvas %dx%d equals the family's render canvas, so it counts as the default canvas "
+                    "(automatic upscale stays on).", _video_family, width, height,
+                )
+            else:
+                logger.info(
+                    "[VideoSpeed] Video %s: the job asked for its own canvas %dx%d (the family render canvas is %sx%s) - rendered as asked, no automatic upscale.",
+                    _video_family, width, height, _vd.get("width"), _vd.get("height"),
                 )
         else:
             width = int(_vd.get("width") or 832)
@@ -3100,6 +3120,13 @@ def build_workflow_from_models(
         logger.info(
             "[RecipeLib] Video %s generation canvas: %dx%d at %.1f fps (family default fps; override via the fps param).",
             _video_family, width, height, float(_vd.get("fps") or 16),
+        )
+        logger.info(
+            "[VideoSpeed] Video %s: render canvas %dx%d (%s), default canvas used: %s, render fps %.1f (no lower-fps rendering: the model has no fps input), "
+            "interpolation as set by the job (x%s), automatic upscale target 1080 lines tall when the default canvas is used (upscale param %s).%s",
+            _video_family, width, height, "the family render canvas" if _canvas_defaulted else "the job's own canvas", _canvas_defaulted,
+            float(fps) if fps and fps > 0 else float(_vd.get("fps") or 16), int(interpolate) if int(interpolate) > 1 else 1, upscale,
+            " The Wan 2.2 render canvas 832x480 comes from the Wan 2.1 default (not separately verified for 2.2)." if _video_family == "wan22" else "",
         )
     elif width and height:
         # validate_resolution=False is for INTERNAL callers only (the tiny
