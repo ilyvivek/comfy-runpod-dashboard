@@ -120,6 +120,21 @@ async def _card_info(page) -> dict:
     }""")
 
 
+# Fail-fast model check (user mandate 2026-12-22): the prompts name the model, and the plan must pick it. Expected
+# model_choice per case label; the first enqueue_generation STEP that names another family stops the run and the pod.
+FAMILY_BY_LABEL = {"batch1222_b_": "minimax", "batch1222_c_": "wan22", "batch1222_d_": "wani2vh3", "batch1222_e_": "wanh3", "batch1222_g_": "minimax"}
+CHOICE_RE = re.compile(r'"model_choice": "([A-Za-z0-9_\-]+)"')
+
+
+def chosen_family(lines: list[str]) -> str:
+    for ln in lines:
+        if "STEP " in ln and "enqueue_generation" in ln:
+            m = CHOICE_RE.search(ln)
+            if m:
+                return m.group(1)
+    return ""
+
+
 FAIL_RE = re.compile(r"(\[GenQueue\] Job \S+ FAILED|\[Server\] Generation failed for prompt|Progress STALLED|Plan sheet state is now \"failed\")")
 
 
@@ -249,6 +264,21 @@ async def drive_run(harness: dict, label: str, key: str, prompt: str, tag: str, 
             plan_clicks += 1
             blog(label, "clicked Approve Plan")
         cur_lines = log_lines(harness)[start:]
+        want = FAMILY_BY_LABEL.get(label, "")
+        got = chosen_family(cur_lines) if want else ""
+        if want and got and got != want:
+            msg = f"WRONG MODEL: this case needs '{want}' but the plan chose '{got}' - stopping the run and terminating the pod"
+            try:
+                import live as _l  # noqa: PLC0415
+                _l.attention("fail", msg)
+            except Exception:  # noqa: BLE001
+                print("ATTENTION: [fail] " + msg, flush=True)
+            ev["wrong_model"] = msg
+            try:
+                await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=30.0)
+            except Exception as exc:  # noqa: BLE001
+                blog(label, f"wrong-model terminate note: {exc}")
+            break
         hit = next((ln for ln in cur_lines if FAIL_RE.search(ln)), None)
         if hit:
             ev["fast_fail"] = await fast_fail(harness, label, key, tag, hit, cur_lines)
@@ -700,6 +730,8 @@ def build_checks(harness_key: str, label: str, prompt_key: str, cfg: dict) -> li
         if ff:
             return {"ok": False, "evidence": f"APP ISSUE - generation failed, case ended at once: {ff['cause']} | log: {ff['line']} | "
                     f"screens {ff['screens']} | pod-log tail {ff['pod_log']} | elapsed {ev.get('elapsed_s')} s", "ev": ev}
+        if ev.get("wrong_model"):
+            return {"ok": False, "evidence": "APP/PROMPT ISSUE - " + ev["wrong_model"], "ev": ev}
         if ev.get("no_plan"):
             return {"ok": False, "evidence": f"AI did not produce a plan/card/job within 150 s (screens {ev.get('screens_noplan')}); elapsed {ev.get('elapsed_s')} s", "ev": ev}
         probs, notes = basic_problems(ev, cfg_)
