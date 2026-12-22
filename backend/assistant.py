@@ -4566,7 +4566,7 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
             plan.extend(_steps)
             # Long-form 10: optional top-level "script" + "shot_list" ride along for the
             # approval card (agent_loop reads them via _LAST_PLAN_EXTRAS; never required).
-            for _xk in ("script", "shot_list"):
+            for _xk in ("script", "shot_list", "cast", "video_face_swap"):
                 if _xk in parsed_plan:
                     _LAST_PLAN_EXTRAS[_xk] = parsed_plan.get(_xk)
             logger.info("[Assistant] Reply proposes an agent PLAN with %d step(s).", len(_steps))

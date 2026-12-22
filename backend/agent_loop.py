@@ -846,8 +846,126 @@ def _lf_clean_shot_list(raw: Any) -> list[dict[str, Any]]:
                 shot[k] = i + 1 if k == "shot" else 0
         for k in ("purpose", "framing", "lens", "camera_move", "model", "grade"):
             shot[k] = str(item.get(k) or "")[:300]
+        # Long-form 11: the cast names appearing in this shot (a list of text; anything else is dropped).
+        _sc = item.get("cast")
+        shot["cast"] = [str(n).strip()[:120] for n in _sc if str(n or "").strip()] if isinstance(_sc, list) else []
         out.append(shot)
     return out
+
+
+def _lf_clean_cast(raw: Any) -> list[dict[str, Any]]:
+    """Defensively normalise the plan's top-level "cast" (Long-form 11). Garbage entries are skipped with a warning.
+    Every kept entry has the six keys; a missing/empty value is None."""
+    out: list[dict[str, Any]] = []
+    if raw is None:
+        return out
+    if not isinstance(raw, list):
+        logger.warning("[LongForm] The plan's cast is not a list (found %s) - ignored.", type(raw).__name__)
+        return out
+    seen: set[str] = set()
+    for i, item in enumerate(raw):
+        if not isinstance(item, dict):
+            logger.warning("[LongForm] Cast entry %d is not an object (%s) - skipped.", i + 1, type(item).__name__)
+            continue
+        name = str(item.get("name") or "").strip()
+        if not name:
+            logger.warning("[LongForm] Cast entry %d has no name (found %r) - skipped.", i + 1, item.get("name"))
+            continue
+        if name.lower() in seen:
+            logger.warning("[LongForm] Cast name '%s' appears twice - the second entry is skipped.", name)
+            continue
+        seen.add(name.lower())
+        entry: dict[str, Any] = {"name": name[:120]}
+        for k in ("character", "face_reference", "lora", "trigger_word"):
+            v = str(item.get(k) or "").strip()
+            entry[k] = v or None
+        d = str(item.get("description") or "").strip()
+        entry["description"] = d[:2000] or None
+        out.append(entry)
+    return out
+
+
+def _lf_cast_fill_job(extras: dict[str, Any], params: dict[str, Any], models: list[dict[str, Any]],
+                      action_face_ref: str, run_face_ref: str) -> str:
+    """Long-form 11 GAP-FILL. When this job belongs to a shot (params.scene_index == the shot's number) and the shot
+    names cast members, add ONLY what the AI left out: the cast member's LoRA (to `models`), the trigger word (to the
+    start of params["prompt"]) and the face picture (returned; "" when nothing to add). Never overrides anything the
+    AI set. Mutates `params` and `models` in place. Never raises. Every fill is logged."""
+    try:
+        cast = _lf_clean_cast((extras or {}).get("cast"))
+        if not cast:
+            return ""
+        shots = _lf_clean_shot_list((extras or {}).get("shot_list"))
+        try:
+            idx = int(params.get("scene_index") or 0)
+        except (TypeError, ValueError):
+            idx = 0
+        if idx <= 0:
+            logger.info("[LongForm] Cast gap-fill skipped for this job: it has no scene_index, so it cannot be matched to a shot (expected a number > 0, found %r).", params.get("scene_index"))
+            return ""
+        shot = next((s for s in shots if s.get("shot") == idx), None)
+        if shot is None:
+            same_scene = [s for s in shots if s.get("scene") == idx]
+            shot = same_scene[0] if len(same_scene) == 1 else None
+        if shot is None:
+            logger.info("[LongForm] Cast gap-fill skipped: no shot matches scene_index %d (shots numbered %s).", idx, [s.get("shot") for s in shots])
+            return ""
+        names = [n.lower() for n in (shot.get("cast") or [])]
+        members = [c for c in cast if c["name"].lower() in names]
+        for n in names:
+            if n not in {c["name"].lower() for c in cast}:
+                logger.warning("[LongForm] Shot %d names cast member '%s' but the cast sheet has no such name (cast sheet: %s).", idx, n, [c["name"] for c in cast])
+        if not members:
+            logger.info("[LongForm] Shot %d names no cast members - nothing to fill.", idx)
+            return ""
+        face_out = ""
+        for c in members:
+            nm = c["name"]
+            # LoRA
+            lora = c.get("lora")
+            if lora:
+                have = {str(m.get("filename") or "").strip().lower() for m in models if isinstance(m, dict)}
+                if lora.lower() in have:
+                    logger.info("[LongForm] Shot %d, '%s': LoRA %s already on the job - kept as the AI set it.", idx, nm, lora)
+                else:
+                    url, size_mb = "", 0.0
+                    try:
+                        from backend.recipe_library import load_library
+                        lm = (load_library().get("models") or {}).get(lora) or {}
+                        url = str(lm.get("url") or "").strip()
+                        size_mb = float(lm.get("size_mb") or 0)
+                    except Exception as exc:
+                        logger.warning("[LongForm] Could not look up LoRA %s in the library (%s).", lora, exc)
+                    if url:
+                        models.append({"type": "loras", "url": url, "filename": lora, "size_mb": size_mb, "strength": 1.0})
+                        logger.info("[LongForm] Shot %d, '%s': ADDED missing LoRA %s at strength 1.0 (expected it on the job, found only %d other model(s)). The model's own LoRA routing (Wan high/low by file name) applies.", idx, nm, lora, len(models) - 1)
+                    else:
+                        logger.warning("[LongForm] Shot %d, '%s': LoRA %s is missing on the job and has no known download link in the library - NOT added.", idx, nm, lora)
+            # Trigger word
+            tw = c.get("trigger_word")
+            prompt = str(params.get("prompt") or "")
+            if tw and prompt:
+                if tw.lower() in prompt.lower():
+                    logger.info("[LongForm] Shot %d, '%s': trigger word '%s' already in the prompt - kept.", idx, nm, tw)
+                else:
+                    params["prompt"] = f"{tw}, {prompt}"
+                    logger.info("[LongForm] Shot %d, '%s': PREPENDED missing trigger word '%s' to the prompt (expected it in the prompt, it was absent).", idx, nm, tw)
+            elif tw and not prompt:
+                logger.info("[LongForm] Shot %d, '%s': trigger word '%s' not added - this job has no prompt text.", idx, nm, tw)
+            # Face picture
+            fr = c.get("face_reference")
+            if fr and not face_out:
+                if action_face_ref or run_face_ref:
+                    logger.info("[LongForm] Shot %d, '%s': face picture %s not used - the job/run already has face reference '%s' (kept as set).", idx, nm, fr, action_face_ref or run_face_ref)
+                else:
+                    face_out = fr
+                    logger.info("[LongForm] Shot %d, '%s': SET missing face reference to %s.", idx, nm, fr)
+            elif fr and face_out:
+                logger.warning("[LongForm] Shot %d: more than one cast member has a face picture; a job carries one, so '%s' (%s) is not applied (using %s).", idx, nm, fr, face_out)
+        return face_out
+    except Exception as exc:
+        logger.warning("[LongForm] Cast gap-fill failed (%s) - the job is left exactly as the AI wrote it.", exc)
+        return ""
 
 
 async def _lf_estimate(shots: list[dict[str, Any]], user_gpu_id: str) -> dict[str, Any]:
@@ -921,7 +1039,7 @@ async def _lf_gate(session: AgentSession) -> bool:
         ok = await _wait_for_approval(session, {
             "approval_id": approval_id, "kind": "longform", "action": {"type": "longform_plan"},
             "reason": "Long-form plan: review the script, shot list and rough estimate.",
-            "longform": {"script": script or "", "shots": shots, "estimate": est},
+            "longform": {"script": script or "", "shots": shots, "estimate": est, "cast": _lf_clean_cast(extras.get("cast"))},
             "auto_approve_s": _LF_AUTO_APPROVE_S,
         })
         if not ok:
@@ -2649,6 +2767,22 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             )
         if not models and not action.get("recipe_id"):
             raise RuntimeError("enqueue_generation needs a models list (or a recipe_id) — a job with no models cannot generate.")
+        # LONG-FORM 11: per-film cast gap-fill (LoRA / trigger word / face picture the AI left out of this shot's job)
+        # and the per-plan video face swap override. Only fills gaps, never overrides.
+        _cast_face = ""
+        try:
+            _lf_sess = get_session(_active_run_id) if _active_run_id else None
+            _lf_extras = (_lf_sess.plan_extras if _lf_sess else {}) or {}
+            if _lf_extras.get("cast"):
+                _cast_face = _lf_cast_fill_job(
+                    _lf_extras, params, models,
+                    str(action.get("face_reference") or "").strip(), str(_server_face_reference or "").strip())
+            _vfs = _lf_extras.get("video_face_swap")
+            if isinstance(_vfs, bool) and params.get("video_face_swap") is None:
+                params["video_face_swap"] = _vfs
+                logger.info("[LongForm] This job carries the plan's video_face_swap=%s (the plan overrides the app setting).", _vfs)
+        except Exception as _lf_exc:
+            logger.warning("[LongForm] Cast fill step failed (%s) - the job is queued as the AI wrote it.", _lf_exc)
         job = await generation_queue.add_job(
             source="ai",
             models=models,
@@ -2657,7 +2791,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             workflow=str(action.get("workflow") or ""),
             run_id=_active_run_id,
             reference_image=str(action.get("reference_image") or ""),
-            face_reference=str(action.get("face_reference") or _server_face_reference or ""),
+            face_reference=str(action.get("face_reference") or _server_face_reference or _cast_face or ""),
             control_reference=str(action.get("control_reference") or _server_control_reference or ""),
             # FACE IDENTITIES ("images with other people", user request 2026-10-02):
             # an action may name its own people; otherwise the run's attached
@@ -3704,6 +3838,10 @@ async def start_agent_run(
         try:
             from backend.assistant import _LAST_PLAN_EXTRAS
             session.plan_extras = dict(_LAST_PLAN_EXTRAS)
+            # Long-form 11: a cast member with a face picture means the pod needs the ReActor pack + face files at boot.
+            if any(c.get("face_reference") for c in _lf_clean_cast(session.plan_extras.get("cast"))):
+                _server_plan_needs_face = True
+                logger.info("[LongForm] The cast sheet names a face picture - the pod will get the face-swap files and ReActor pack at boot.")
         except Exception as exc:
             logger.warning("[Agent] Could not read the plan's script/shot list (%s) - the long-form card is skipped.", exc)
     await register_session(session)

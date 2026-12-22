@@ -4426,6 +4426,24 @@ function handleAgentApproval(data) {
             sc.textContent = "Script:\n" + lf.script;
             card.appendChild(sc);
         }
+        // Long-form 11: the cast sheet (name + short description; a saved character is marked). Defensive: optional.
+        const castList = Array.isArray(lf.cast) ? lf.cast.filter((c) => c && typeof c === "object") : [];
+        if (castList.length) {
+            const cb = document.createElement("div");
+            cb.className = "action-note";
+            cb.style.whiteSpace = "pre-wrap";
+            cb.style.maxHeight = "140px";
+            cb.style.overflowY = "auto";
+            const lines = castList.map((c) => {
+                const nm = String(c.name || "?");
+                const saved = c.character ? ` [saved character: ${c.character}]` : "";
+                let d = String(c.description || "").trim();
+                if (d.length > 140) d = d.slice(0, 140) + "...";
+                return `- ${nm}${saved}${d ? ": " + d : ""}`;
+            });
+            cb.textContent = "Cast:\n" + lines.join("\n");
+            card.appendChild(cb);
+        }
         const shots = Array.isArray(lf.shots) ? lf.shots : [];
         if (shots.length) {
             const wrap = document.createElement("div");
@@ -4437,7 +4455,7 @@ function handleAgentApproval(data) {
             tbl.style.width = "100%";
             const cols = [["shot", "Shot"], ["scene", "Scene"], ["seconds", "Sec"], ["model", "Model"],
                           ["framing", "Framing"], ["lens", "Lens"], ["camera_move", "Camera move"],
-                          ["purpose", "Purpose"], ["grade", "Grade"]];
+                          ["purpose", "Purpose"], ["grade", "Grade"], ["cast", "Cast"]];
             const head = document.createElement("tr");
             cols.forEach(([, label]) => {
                 const th = document.createElement("th");
@@ -4452,7 +4470,7 @@ function handleAgentApproval(data) {
                 cols.forEach(([key]) => {
                     const td = document.createElement("td");
                     const v = s && s[key];
-                    td.textContent = (v === undefined || v === null) ? "" : String(v);
+                    td.textContent = (v === undefined || v === null) ? "" : (Array.isArray(v) ? v.join(", ") : String(v));
                     td.style.padding = "2px 6px";
                     td.style.verticalAlign = "top";
                     tr.appendChild(td);
@@ -14907,6 +14925,22 @@ const summary = document.createElement("summary");
         }
         if (vscodeSettingsBtn) {
             vscodeSettingsBtn.addEventListener("click", () => switchView("system"));
+        }
+        // Long-form 11: "Face swap on video frames" (default OFF; a plan can override it per film).
+        const vfsChk = $("toggle-video-face-swap");
+        if (vfsChk) {
+            api("/api/settings/video-face-swap").then((r) => { vfsChk.checked = !!(r && r.enabled); }).catch(() => { /* keep OFF */ });
+            vfsChk.addEventListener("change", async (e) => {
+                const on = !!e.target.checked;
+                try {
+                    await api("/api/settings/video-face-swap", { method: "POST", body: JSON.stringify({ enabled: on }) });
+                    log(`[Dashboard] Face swap on video frames ${on ? "ON" : "OFF"}.`, "ok");
+                    toast(`Face swap on video frames ${on ? "enabled" : "disabled"}.`, "success");
+                } catch (err) {
+                    log(`[Dashboard] Could not set face swap on video frames: ${err?.message || err}`, "err");
+                    e.target.checked = !on;
+                }
+            });
         }
     }
 

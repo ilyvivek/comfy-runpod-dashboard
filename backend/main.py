@@ -2862,6 +2862,21 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 pseudo_sound=(str(_p.get("pseudo_sound")).strip().lower() in ("1", "true", "yes", "on")),
             )
             logger.info("[Server] Generation from FRESH WORKFLOW built from the %d queued model(s) (no pre-existing workflow selected).", len(queued))
+            # VIDEO FACE SWAP (Long-form 11): optional ReActor swap on the decoded frames of each video piece (before
+            # interpolation/upscale). The plan's video_face_swap (carried in the job params) beats the app setting.
+            if int(_p.get("frames") or 0) > 0 and face_pod_name:
+                from backend.generation_queue import load_video_face_swap_setting as _vfs_setting
+                _vfs_plan = _p.get("video_face_swap")
+                if isinstance(_vfs_plan, bool):
+                    _vfs_on, _vfs_src = _vfs_plan, "the plan"
+                else:
+                    _vfs_on, _vfs_src = bool(_vfs_setting()), "the app setting"
+                if _vfs_on:
+                    from backend.face_swap import add_video_face_swap as _add_vfs
+                    _vfs_n = _add_vfs(workflow, face_pod_name)
+                    logger.info("[Server] Video face swap is ON (from %s): %d swap node(s) added; face picture on the pod = '%s'.", _vfs_src, _vfs_n, face_pod_name)
+                else:
+                    logger.info("[Server] Video face swap is OFF (from %s): the video has a face reference '%s' but its frames are not swapped.", _vfs_src, req.face_reference)
         else:
             from backend.recipe_library import get_workflow_full
             lib_workflow = get_workflow_full(req.workflow)
@@ -4954,6 +4969,25 @@ async def agent_mode_set(req: AgentModeToggleRequest) -> dict[str, Any]:
     logger.info("[Server] Use VS Code for Agent set to %s.", enabled)
     await broadcast({"type": "agent_mode_changed", "data": {"use_vscode_agent": enabled}})
     return {"ok": True, "use_vscode_agent": enabled}
+
+
+class VideoFaceSwapRequest(BaseModel):
+    enabled: bool = False
+
+
+@app.get("/api/settings/video-face-swap")
+async def video_face_swap_get() -> dict[str, Any]:
+    """'Face swap on video frames' (Long-form 11): default OFF. A plan's video_face_swap overrides it per film."""
+    from backend.generation_queue import load_video_face_swap_setting
+    return {"ok": True, "enabled": load_video_face_swap_setting()}
+
+
+@app.post("/api/settings/video-face-swap")
+async def video_face_swap_set(req: VideoFaceSwapRequest) -> dict[str, Any]:
+    from backend.generation_queue import save_video_face_swap_setting
+    save_video_face_swap_setting(bool(req.enabled))
+    logger.info("[Server] Face swap on video frames set to %s.", bool(req.enabled))
+    return {"ok": True, "enabled": bool(req.enabled)}
 
 
 class ComputeProviderRequest(BaseModel):

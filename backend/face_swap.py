@@ -153,3 +153,83 @@ def augment_launch_for_face_swap(
         custom_nodes.append(REACTOR_PACK_URL)
         logger.info("[FaceSwap] Added the ReActor node pack to the launch custom nodes.")
     return models, custom_nodes
+
+# ------------------------------------------------------------------ Video face swap (Long-form 11)
+
+# For each post-process node a video piece passes through before it is saved: the name of its picture input.
+# The swap is inserted BEFORE the first of these (so it runs on the original-size frames, before in-between
+# frames and the upscale); anything not listed here is treated as the frame source.
+_VIDEO_POST_HOPS: dict[str, str] = {
+    "FrameInterpolate": "images",
+    "ImageScale": "image",
+    "AILab_FlashVSR": "frames",
+    "SeedVR2VideoUpscaler": "image",
+}
+
+
+def add_video_face_swap(graph: dict[str, Any], face_pod_name: str) -> int:
+    """Put a ReActor face swap on the decoded frames of every video piece in `graph` (in place).
+
+    For each VHS_VideoCombine, follow its `images` link back through the interpolation / upscale nodes to the
+    decoded frames and insert ONE swap there, so the swap runs per piece BEFORE interpolation and upscale (the
+    chain that carries frames to the next piece still reads the original decode, so swapped faces never
+    accumulate). If a link cannot be followed the swap sits right before the save node instead. Returns the
+    number of swap nodes added (0 = nothing done). Never raises."""
+    added = 0
+    try:
+        if not str(face_pod_name or "").strip() or not isinstance(graph, dict):
+            return 0
+        saves = [nid for nid, n in graph.items() if isinstance(n, dict) and n.get("class_type") == "VHS_VideoCombine"]
+        if not saves:
+            logger.warning("[FaceSwap] Video face swap requested but the graph has no VHS_VideoCombine save node (found %d node(s)) - no swap added.", len(graph))
+            return 0
+        load_id = "vfs_load"
+        graph[load_id] = {"class_type": "LoadImage", "inputs": {"image": face_pod_name}}
+        by_source: dict[str, str] = {}
+        for sid in saves:
+            holder, key = graph[sid]["inputs"], "images"
+            src = holder.get(key)
+            hops = 0
+            # Follow back through interpolation / upscale nodes (at most 12 hops, never loops forever).
+            while (isinstance(src, list) and len(src) == 2 and hops < 12
+                   and isinstance(graph.get(str(src[0])), dict)
+                   and graph[str(src[0])].get("class_type") in _VIDEO_POST_HOPS):
+                node = graph[str(src[0])]
+                key = _VIDEO_POST_HOPS[node["class_type"]]
+                holder = node["inputs"]
+                src = holder.get(key)
+                hops += 1
+            if not (isinstance(src, list) and len(src) == 2):
+                logger.warning("[FaceSwap] Save node %s: could not find its frame source (found %r) - no swap added for it.", sid, src)
+                continue
+            ref_key = f"{src[0]}:{src[1]}"
+            swap_id = by_source.get(ref_key)
+            if swap_id is None:
+                swap_id = f"vfs_{len(by_source)}"
+                by_source[ref_key] = swap_id
+                graph[swap_id] = {
+                    "class_type": FACE_SWAP_CLASS,
+                    "inputs": {
+                        "enabled": True,
+                        "input_image": list(src),
+                        "source_image": [load_id, 0],
+                        "swap_model": SWAP_MODEL_NAME,
+                        "facedetection": "retinaface_resnet50",
+                        "face_restore_model": RESTORE_MODEL_NAME,
+                        "face_restore_visibility": 1,
+                        "codeformer_weight": 0.6,
+                        "detect_gender_input": "no",
+                        "detect_gender_source": "no",
+                        "input_faces_index": "0",
+                        "source_faces_index": "0",
+                        "console_log_level": 1,
+                    },
+                }
+                added += 1
+            holder[key] = [swap_id, 0]
+            logger.info("[FaceSwap] Video face swap %s placed on the frames from node %s before save node %s (%d post step(s) after it: interpolation/upscale).", swap_id, src[0], sid, hops)
+        if added == 0:
+            graph.pop(load_id, None)
+    except Exception as exc:
+        logger.warning("[FaceSwap] Video face swap could not be added (%s) - the video graph is left as built.", exc)
+    return added

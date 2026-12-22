@@ -127,6 +127,16 @@ def save_use_vscode_agent_setting(enabled: bool) -> None:
     """Persist the 'Use VS Code for Agent' toggle (best effort)."""
     _save_app_settings({"use_vscode_agent": bool(enabled)})
 
+def load_video_face_swap_setting() -> bool:
+    """Read the persisted 'Face swap on video frames' toggle (default OFF). Long-form 11."""
+    return bool(_load_app_settings().get("video_face_swap", False))
+
+
+def save_video_face_swap_setting(enabled: bool) -> None:
+    """Persist the 'Face swap on video frames' toggle (best effort)."""
+    _save_app_settings({"video_face_swap": bool(enabled)})
+
+
 # PHANTOM-DOWNLOAD REPORT (fix 2026-09-28, seen live 14:08 run): the settle
 # guard must never block a job on a stale "active" entry that shows no real
 # progress. Each such filename is reported ONCE (not on every 5 s poll) so the
