@@ -719,6 +719,14 @@ REFUSAL_RE = re.compile(r"(cannot|can[\u2019']t|can not|unable to|won[\u2019']t|
 USAGE_RE = re.compile(r"(usage limit|quota|rate limit|limit reached|5-hour limit|limit is used up|call failed \(limit\)|hit your .{0,30}limit|resource_exhausted|exhausted|too many requests|HTTP 429)", re.I)
 
 
+def _attn(msg: str) -> None:
+    try:
+        import live as _lv
+        _lv.attention("needs_input", msg)
+    except Exception:  # noqa: BLE001
+        print("ATTENTION: " + msg, flush=True)
+
+
 def ladder_state(harness: dict) -> dict:
     if "_ladder" not in harness:
         want = os.getenv("CRD_TEST_AI_CONFIG", LADDER[0])
@@ -801,8 +809,36 @@ async def send_with_refusal_ladder(harness: dict, label: str, prompt: str, tag: 
                     verdict = "refused"
                 else:
                     verdict = "other"
+                    stat = next((l for l in reversed(harness["log_watcher"].raw_lines[start_idx:]) if "Streamed reply received" in l), "")
+                    zero = "0 proposed action(s), 0 plan step(s)" in stat
+                    has_card = False
+                    try:
+                        has_card = bool(await harness["driver"].page.evaluate("() => document.querySelectorAll('.action-card').length > 0"))
+                    except Exception:  # noqa: BLE001
+                        pass
+                    if (len(text.strip()) < 5 or zero) and not has_card and "enqueue_generation" not in recent:
+                        verdict = "nonanswer"
                 break
             await asyncio.sleep(2.0)
+        if verdict == "nonanswer":
+            # empty reply / 0 actions and no plan: nudge ONCE in the same chat, then count it like a refusal
+            _attn(f"[{label}] non-answer from '{cfg}' (0 actions, no plan card): nudging once")
+            nudge_start = len(harness["log_watcher"].raw_lines)
+            await harness["driver"].send_prompt("Please go ahead.", timeout_s=20.0)
+            t1 = time.time()
+            while time.time() - t1 < 90.0:
+                if ready():
+                    return
+                got2, text2 = _reply_text_since(harness, nudge_start)
+                if got2:
+                    stat2 = next((l for l in reversed(harness["log_watcher"].raw_lines[nudge_start:]) if "Streamed reply received" in l), "")
+                    if "0 proposed action(s), 0 plan step(s)" not in stat2 and not REFUSAL_RE.search(text2):
+                        return
+                    break
+                await asyncio.sleep(2.0)
+            verdict = "refused"
+            text = "(non-answer after one nudge) " + (text or "")
+            _attn(f"[{label}] still no plan after the nudge on '{cfg}': counted as a refusal")
         if verdict in ("ok", "other"):
             return
         if verdict == "wait":
@@ -815,11 +851,13 @@ async def send_with_refusal_ladder(harness: dict, label: str, prompt: str, tag: 
             continue
         st["consec"] += 1
         st["tally"].append(f"{cfg}: refusal {st['consec']}")
+        _attn(f"[{label}] refusal {st['consec']}/5 on '{cfg}'")
         print(f"[harness {label}] REFUSAL {st['consec']}/5 on '{cfg}' ({time.strftime('%H:%M:%S')}): {text[:140]!r} - sending the same prompt again{' in a new session' if new_session else ''}.", flush=True)
         if st["consec"] >= 5:
             st["idx"] += 1
             st["consec"] = 0
             print(f"[harness {label}] '{cfg}' refused 5 times in a row - moving to the next configuration.", flush=True)
+            _attn(f"[{label}] '{cfg}' refused 5 times in a row - moving to the next configuration")
 
 
 # live timing: wrap every public helper action (scripts/test/live.py)

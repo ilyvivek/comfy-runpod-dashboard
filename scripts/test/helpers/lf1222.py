@@ -2,6 +2,22 @@
 
 Everything here READS evidence (logs, queue, files, screenshots); the checks decide PASS/FAIL from it.
 Prompts live in scripts/test/results/b1222_prompts.json (explicit, NOT committed).
+
+STALL PLAYBOOK (user mandate 2026-12-22) - what drive_run does at the common stall points; every step prints an
+"ATTENTION:" line (wakes the stall watcher) and nothing waits out the case timer:
+1. GENERATION FAILURE = FAST FAIL. Every 3 s the log since the prompt is scanned for "[GenQueue] Job ... FAILED",
+   "Generation failed for prompt", "Progress STALLED" and 'Plan sheet state is now "failed"'. On the first hit:
+   ATTENTION, classify (watchdog stall with the s/it from the pod's comfyui.log | out of memory | missing model/node |
+   cascade from an earlier job), save a screenshot + the pod-log tail (results/frames/<label>/), terminate the pod
+   and end the check at once as an APP issue (the case teardown then verifies 0 pods).
+2. REFUSAL / NON-ANSWER (agent_flow.send_with_refusal_ladder): configuration ladder Haiku -> Sonnet -> everyday; a refusal
+   is retried in a NEW session, 5 in a row move to the next configuration. An empty reply, or a reply with 0 actions and
+   0 plan steps and no plan card, is a non-answer: nudged ONCE ("Please go ahead."), then counted like a refusal.
+3. NO PLAN WITHIN ~150 s: the long-form / plan card is approved when it shows; with no card, no job and no STEP line
+   after 150 s the check ends with ATTENTION (no 200 s wait, no extra nudges).
+4. BOOT: a pod that has not booted when the app's own 180 s limit fires is the app's normal re-race: keep going, fail
+   only when the app gives up ("BOOT FAILURE" / no pod after re-race).
+5. EVERY exit goes through paid_teardown: pod terminated, REST kill of leftovers, 0 pods verified in the log.
 """
 from __future__ import annotations
 
@@ -103,6 +119,70 @@ async def _card_info(page) -> dict:
     }""")
 
 
+FAIL_RE = re.compile(r"(\[GenQueue\] Job \S+ FAILED|\[Server\] Generation failed for prompt|Progress STALLED|Plan sheet state is now \"failed\")")
+
+
+def pod_log_tail(n: int = 40) -> tuple[str, str]:
+    """(comfyui.log path, last n lines) of the newest pod archive, '' when none."""
+    base = ROOT / "dist" / "pod_logs"
+    files = sorted(base.glob("*/*/comfyui.log"), key=lambda p: p.stat().st_mtime) if base.exists() else []
+    if not files:
+        return "", ""
+    f = files[-1]
+    txt = f.read_text(encoding="utf-8", errors="replace")
+    txt = re.sub(r"\x1b\[[0-9;]*m", "", txt).replace("\r", "\n")
+    return str(f), "\n".join(txt.splitlines()[-n:])
+
+
+def classify_failure(line: str, all_lines: list[str]) -> str:
+    """Plain-English cause of a generation failure, from the failing log line + the pod's comfyui.log tail."""
+    _, tail = pod_log_tail(120)
+    blob = line + "\n" + "\n".join(l for l in all_lines[-40:] if "FAILED" in l or "failed" in l)
+    spi = re.findall(r"(\d+(?:\.\d+)?)s/it", tail)
+    if re.search(r"needs scene \d+'s still|no completed image job|depends on", blob):
+        return "CASCADE from an earlier failed job (this video/step needed a still that never finished)"
+    if "Progress STALLED" in blob or "Progress stalled" in blob:
+        return (f"WATCHDOG STALL: the app cancelled a render with no event for 120 s; the pod's last step speeds were {spi[-3:] or 'unknown'} s/it "
+                f"(a step slower than the watchdog means the render was still working)")
+    if re.search(r"out of memory|OutOfMemory|CUDA error|OOM", blob + tail, re.I):
+        return "POD CRASH / OUT OF MEMORY (see the pod-log tail)"
+    if re.search(r"missing|not found|No such file|ModuleNotFound|Value not in list|Cannot find|IMPORT FAILED", blob + tail, re.I):
+        return "MISSING MODEL OR NODE (see the pod-log tail)"
+    return "UNCLASSIFIED generation failure (see the log line and the pod-log tail)"
+
+
+async def fast_fail(harness: dict, label: str, key: str, tag: str, line: str, all_lines: list[str]) -> dict:
+    """First generation-failure line: ATTENTION + classification + screenshot + pod-log tail + pod terminated."""
+    cause = classify_failure(line, all_lines)
+    live_attention = None
+    try:
+        import live as live_attention  # noqa: PLC0415
+    except Exception:  # noqa: BLE001
+        pass
+    msg = f"GENERATION FAILED (APP issue): {cause} | {line.strip()[-200:]}"
+    if live_attention is not None:
+        live_attention.attention("fail", msg)
+    else:
+        print("ATTENTION: [fail] " + msg, flush=True)
+    out = {"cause": cause, "line": line.strip()[-300:], "screens": [], "pod_log": ""}
+    try:
+        out["screens"] = await shots(harness, label, f"{tag}_FAILED")
+    except Exception as exc:  # noqa: BLE001
+        blog(label, f"fast-fail screenshot failed: {exc}")
+    path, tail = pod_log_tail(40)
+    if tail:
+        d = ROOT / "scripts" / "test" / "results" / "frames" / f"{label}{key}"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"{tag}_pod_log_tail.txt").write_text(f"{path}\n{tail}\n", encoding="utf-8")
+        out["pod_log"] = str(d / f"{tag}_pod_log_tail.txt")
+    try:
+        await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=30.0)
+        blog(label, "fast fail: pod terminate requested")
+    except Exception as exc:  # noqa: BLE001
+        blog(label, f"fast fail: terminate note: {exc}")
+    return out
+
+
 async def drive_run(harness: dict, label: str, key: str, prompt: str, tag: str, timeout_s: float, auto_approve_test: bool = False) -> dict:
     """Send the prompt, handle the long-form card + the plan card, wait for the run to finish. Never fails on AI choices; returns the evidence."""
     s = st(harness, key)
@@ -161,7 +241,12 @@ async def drive_run(harness: dict, label: str, key: str, prompt: str, tag: str, 
             await harness["driver"].click_approve_plan(timeout_s=10.0)
             plan_clicks += 1
             blog(label, "clicked Approve Plan")
-        for ln in log_lines(harness)[start:]:
+        cur_lines = log_lines(harness)[start:]
+        hit = next((ln for ln in cur_lines if FAIL_RE.search(ln)), None)
+        if hit:
+            ev["fast_fail"] = await fast_fail(harness, label, key, tag, hit, cur_lines)
+            break
+        for ln in cur_lines:
             m = FINISHED.search(ln)
             if m:
                 ev["run_status"] = m.group(2)
@@ -180,10 +265,20 @@ async def drive_run(harness: dict, label: str, key: str, prompt: str, tag: str, 
         if ev["run_status"] and ((seen_jobs and idle_since and time.time() - idle_since > 20)
                                  or (not seen_jobs and time.time() - t0 > 240 and not info["lf"])):
             break
-        if not nudged and time.time() - t0 > 200 and not aflow.queue_jobs(harness) and not info["lf"]:
-            blog(label, f"{tag}: nothing after 200 s; answering once with 'go ahead'")
-            await harness["driver"].send_prompt("Yes, go ahead with your best choices.", timeout_s=20.0)
-            nudged = True
+        if (time.time() - t0 > 150 and not seen_jobs and not info["lf"] and not info["plan"]
+                and not lines_since(harness, start, "STEP ") and not aflow.queue_jobs(harness)):
+            msg = f"{tag}: no plan, no card, no job and no STEP line {round(time.time() - t0)} s after the prompt - ending the case"
+            try:
+                import live  # noqa: PLC0415
+                live.attention("stuck", msg)
+            except Exception:  # noqa: BLE001
+                print("ATTENTION: [stuck] " + msg, flush=True)
+            ev["no_plan"] = True
+            try:
+                ev["screens_noplan"] = await shots(harness, label, f"{tag}_NO_PLAN")
+            except Exception:  # noqa: BLE001
+                pass
+            break
         await asyncio.sleep(3.0)
     ev["elapsed_s"] = round(time.time() - t0)
     ev["lines"] = log_lines(harness)[start:]
@@ -243,6 +338,12 @@ def build_checks(harness_key: str, label: str, prompt_key: str, cfg: dict) -> li
                              auto_approve_test=bool(cfg.get("auto_approve_test")))
         s["ev"] = ev
         probs, notes = [], []
+        ff = ev.get("fast_fail")
+        if ff:
+            return {"ok": False, "evidence": f"APP ISSUE - generation failed, case ended at once: {ff['cause']} | log: {ff['line']} | "
+                    f"screens {ff['screens']} | pod-log tail {ff['pod_log']} | elapsed {ev.get('elapsed_s')} s"}
+        if ev.get("no_plan"):
+            return {"ok": False, "evidence": f"AI did not produce a plan/card/job within 150 s (screens {ev.get('screens_noplan')}); elapsed {ev.get('elapsed_s')} s"}
         notes.append(f"run status={ev['run_status']} after {ev.get('elapsed_s')} s")
         if ev["run_status"] != "done":
             probs.append(f"run did not finish 'done' (status {ev['run_status']})")
