@@ -431,8 +431,13 @@
                 `<div class="ah-out-actions" style="flex-wrap:wrap">${chips}<button type="button" class="ah-b ah-outline" data-tl-open="${esc(g)}">Open timeline</button></div>`;
         } catch (e) { return ""; }
     }
-    function attachOpenButton(container) {
+    function attachOpenButton(container, payload) {
         try {
+            // Match THIS film by id (film_group, else plan_id); only if the payload has neither, guess the first new film.
+            const pl = (payload && typeof payload === "object") ? payload : {};
+            const lfp = (pl.longform && typeof pl.longform === "object") ? pl.longform : {};
+            const wantGroup = String(pl.film_group || lfp.film_group || "");
+            const wantPlan = String(pl.plan_id || lfp.plan_id || "");
             const btn = document.createElement("button");
             btn.className = "btn btn-ghost btn-small";
             btn.textContent = "Open film timeline";
@@ -443,7 +448,10 @@
             refresh().then(() => { known = new Set(T.list.map((f) => f.group)); });
             const onChg = () => {
                 if (target) return;
-                const f = T.list.find((x) => !known.has(x.group));
+                let f = null;
+                if (wantGroup) f = T.list.find((x) => x.group === wantGroup);
+                if (!f && wantPlan) f = T.list.find((x) => String(x.plan_id || "") === wantPlan);
+                if (!f && !wantGroup && !wantPlan) f = T.list.find((x) => !known.has(x.group));
                 if (f) { target = f.group; btn.disabled = false; btn.title = "Open the shot timeline of this film"; }
             };
             window.addEventListener("ah-films-changed", onChg);

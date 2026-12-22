@@ -4933,3 +4933,27 @@ body.resizing .topbar { transition: none; }
     color: var(--text, #f4f4f6);
     font: 500 12.5px/1 Jost, system-ui, sans-serif;
 }
+
+/* ---------- Default model sets: approval card + settings list (reuses .action-card shell) ---------- */
+.dm-card .dm-reason { color: var(--text-1); font-size: 12.5px; line-height: 1.55; margin-bottom: 8px; }
+.dm-diff { display: flex; flex-direction: column; gap: 3px; margin: 6px 0; }
+.dm-row { display: flex; align-items: baseline; gap: 8px; font-size: 12px; min-width: 0; }
+.dm-row .dm-mark { width: 12px; text-align: center; font-weight: 700; flex: none; color: var(--text-2); }
+.dm-row .dm-name { color: var(--text-0); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.dm-row .dm-meta { color: var(--text-2); font-size: 11px; white-space: nowrap; flex: none; }
+.dm-add .dm-mark { color: var(--accent); }
+.dm-del .dm-mark { color: var(--danger); }
+.dm-del .dm-name { color: var(--text-1); text-decoration: line-through; text-decoration-color: var(--danger); }
+.dm-chg .dm-mark { color: var(--warn); }
+.dm-full, .dm-group { margin-top: 6px; font-size: 12px; }
+.dm-full summary, .dm-group summary { cursor: pointer; color: var(--text-1); font-size: 11.5px; padding: 3px 0; user-select: none; }
+.dm-full summary:hover, .dm-group summary:hover { color: var(--text-0); }
+.dm-full[open] > .dm-row, .dm-group[open] > .dm-row { padding-left: 10px; }
+.dm-group { border-bottom: 1px solid var(--border); padding-bottom: 4px; }
+.dm-group[open] > .dm-row, .dm-group[open] > .action-note { margin-top: 2px; }
+.dm-oneline { font-size: 12px; font-weight: 600; letter-spacing: 0.2px; }
+.dm-oneline.ok { color: var(--accent); }
+.dm-oneline.no { color: var(--text-1); }
+.dm-card.dm-resolved { padding-top: 9px; padding-bottom: 9px; }
+#default-sets-section { margin-top: 14px; }
+#default-sets-section[hidden] { display: none; }

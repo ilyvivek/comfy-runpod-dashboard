@@ -4564,7 +4564,7 @@ function handleAgentApproval(data) {
             if (!res.ok) throw new Error(res.error || "Approval failed");
             finish("ok", "✓ Approved — continuing.");
             // Long-form 12: once the film's group exists this button opens its shot timeline.
-            if (kind === "longform" && window.AHTimeline) window.AHTimeline.attachOpenButton(buttons);
+            if (kind === "longform" && window.AHTimeline) window.AHTimeline.attachOpenButton(buttons, data);
             // Bind the runId to the plan card (if not already) so its status
             // stays in sync.
             if (window.__agentPlanCards) {
