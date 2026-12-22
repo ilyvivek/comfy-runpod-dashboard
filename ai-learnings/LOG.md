@@ -256,3 +256,7 @@ Next time: grep report headings with a broad pattern once.
 Long-form 8 WanH3 Hybrid chat (2026-12-22). Main 25 steps / 85k avg. Helpers: investigator 8, web-fetch 3, implementer ac2ade 38 steps at 124k avg (too big), two follow-up implementers 5 and 8 steps (good, run in parallel, text vs code split).
 Misses: first implementer brief bundled pack research + 4 code items + frontend -> 124k avg; first brief also let the helper decide to skip Wan LoRAs, the core of the feature (brief should have said "Wan LoRAs must apply"). Low batching (18%).
 Strategy: briefs state the feature's must-keep goal explicitly; split research-then-code briefs into a short research helper first.
+
+## 2026-12-22 — Claude Code — Long-form 14 continuity
+
+Task: Long-form 14 continuity across chained pieces (H3/hybrid 5-frame carry, overlap trim, timed beats, Wan 2.2 long videos via SVI). Main 22 steps / 84k avg; 8 helpers. Good: plan gated twice, measured real joins before fixing (dropped colour-match/blend), parallel text+code helpers, no builds by main. Misses: Wan implementer ran 45 turns at 137k avg and H3 implementer 102k avg (briefs too big: Wan chaining + planner + boot set + fallback + edge fix in one); a helper ran a 2-minute foreground repo grep. Strategy: split chaining work into planner/boot-set helper and graph helper; helpers run long greps in background or scoped to backend/.
