@@ -135,7 +135,7 @@ def chosen_family(lines: list[str]) -> str:
     return ""
 
 
-FAIL_RE = re.compile(r"(\[GenQueue\] Job \S+ FAILED|\[Server\] Generation failed for prompt|Progress STALLED|Plan sheet state is now \"failed\")")
+FAIL_RE = re.compile(r"(\[GenQueue\] Job \S+ FAILED|\[Server\] Generation failed for prompt|Progress STALLED|Plan sheet state is now \"failed\"|launch REFUSED|STEP \d+/\d+ FAILED)")
 
 
 def pod_log_tail(n: int = 40) -> tuple[str, str]:
@@ -157,6 +157,10 @@ def classify_failure(line: str, all_lines: list[str]) -> str:
     spi = re.findall(r"(\d+(?:\.\d+)?)s/it", tail)
     if re.search(r"needs scene \d+'s still|no completed image job|depends on", blob):
         return "CASCADE from an earlier failed job (this video/step needed a still that never finished)"
+    if "launch REFUSED" in line:
+        return "APP ISSUE: the app refused to launch/reuse a pod (VRAM floor or launch rule) - see the log line"
+    if re.search(r"STEP \d+/\d+ FAILED", line):
+        return "APP ISSUE: a plan step failed inside the app (not a pod crash) - see the log line"
     if "Progress STALLED" in blob or "Progress stalled" in blob:
         return (f"WATCHDOG STALL: the app cancelled a render with no event for 120 s; the pod's last step speeds were {spi[-3:] or 'unknown'} s/it "
                 f"(a step slower than the watchdog means the render was still working)")

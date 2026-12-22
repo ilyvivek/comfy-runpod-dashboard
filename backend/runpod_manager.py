@@ -592,6 +592,27 @@ def _vram_floor_for_set(
                 )
             else:
                 _mw, _mh = model_max_resolution(_base)
+                # VIDEO CANVAS (2026-12-22, seen live in T1 H3 run 2): a VIDEO job with no canvas of its own ("0x0")
+                # fell back to the base model's IMAGE max (2048x1152) and sized a 51.7 GB floor that refused a booted
+                # 48 GB pod, while the early start sized the same job at 864x480 (31 GB). A video renders at its
+                # family's render canvas (the same table the graph builder and the early start use), never the image max.
+                if int(frames or 0) > 0:
+                    try:
+                        from backend.recipe_library import _detect_video_family as _dvf_c, _VIDEO_FAMILY_DEFAULTS as _vfd_c
+                        _fam_c = _dvf_c([str(m.get("filename") or "") for m in model_set
+                                         if (m.get("type") or "").lower() in ("diffusion_models", "checkpoints")])
+                        _fd_c = _vfd_c.get(_fam_c) or {}
+                        _fw_c, _fh_c = int(_fd_c.get("width") or 0), int(_fd_c.get("height") or 0)
+                        if _fw_c > 0 and _fh_c > 0:
+                            logger.info(
+                                "[PodManager] Video VRAM floor canvas: expected a video canvas, found none on the job (image model max would be %dx%d) -> using the %s video render canvas %dx%d.",
+                                _mw, _mh, _fam_c, _fw_c, _fh_c,
+                            )
+                            _mw, _mh = _fw_c, _fh_c
+                        else:
+                            logger.info("[PodManager] Video VRAM floor canvas: no video family found for the job's models (family '%s') - keeping the model max %dx%d.", _fam_c, _mw, _mh)
+                    except Exception as _vc_exc:
+                        logger.info("[PodManager] Video VRAM floor canvas lookup skipped (%s) - keeping %dx%d.", _vc_exc, _mw, _mh)
             _ratio = ((_mw / 8.0) * (_mh / 8.0)) / (128.0 * 128.0)
             _frames = int(frames or 0)
             if _frames > 0:
