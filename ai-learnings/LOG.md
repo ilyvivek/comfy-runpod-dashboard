@@ -270,3 +270,7 @@ Next time: split graph-builder and plumbing/frontend into two helpers; once code
 ## 2026-12-22 — Claude Code — Long-form 10 script and shot list
 
 Task: Long-form 10 (script + shot list approval card, rough estimate, 30 s auto-approve). Main 13 steps, avg 68k; investigator 5 steps; two parallel implementers (text 9 steps, code 16 steps, 82k avg). Plan gated, user approved once. Misses: the hand-off delete and the report-heading listing ran as one foreground PowerShell call (71 s wait); two single look-ups in a row after the investigator report. Strategy: keep the text/code split with a fixed field contract up front; it kept both helpers small.
+
+## 2026-12-22 — Claude Code — Long-form 11 cast sheet
+
+Task: Long-form 11 character consistency (cast sheet, gap-fill, video face swap option). Main 13 steps avg 64k; text helper 5 steps; code helper 25 steps avg 95k (near cap); investigator 4 steps. No builds/tests (user decision). Plan gated, one question round. Miss: code helper near 100k avg context with 4 items across 7 files - could have split UI/setting from graph swap. Strategy: split code briefs touching graph builders + UI into two helpers.
