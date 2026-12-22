@@ -94,6 +94,8 @@ helper** — the user never has to switch the main chat's model or thinking leve
    content → retry the same config in a NEW session; 5 refusals in a row → next higher model
    (other subscription first, then the coder's: Hydrogen → Carbon → Haiku → Sonnet), same rule;
    OpenRouter only after all refuse. Test prompts are ALWAYS explicit. Teardown restores the config.
+   **Exception (user decision 2026-12-22):** Hydrogen refuses every explicit prompt, so explicit
+   generation cases start at "Claude Haiku" (skip configs that do not exist).
 
 ## 6. End-of-task retrospective — AUTOMATIC (every task that changed a file)
 

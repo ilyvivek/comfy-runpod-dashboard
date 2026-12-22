@@ -94,5 +94,9 @@ checks. Loop until completely clean. Opus never polls the run itself.
    copy real use:** the user only says WHAT they want (e.g. the subject and length), never
    how — no model names, settings, step lists or file names — and expects the AI to handle
    everything else. A test that only passes with a detailed prompt is a FAIL of the AI.
+   **Before writing prompts, read the user's real past prompts** (the chat history in
+   `dist\sessions.json` and `[Assistant] Streaming chat ... user message:` lines in
+   `dist\dashboard.log`) and copy that style and length. Where past use does not reach a
+   changed feature, add only the minimum wording needed to reach it.
 6. If the user closed the app mid-run: say so plainly, read the log for what went wrong
    before the close, and report it.
