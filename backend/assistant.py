@@ -545,7 +545,7 @@ Available action types:
                                                     default only when the scene skips it. Use a full
                                                     explicit models list for a video, a base change, or an
                                                     experiment.
-- {"type": "enqueue_generation", "models": [{"type": "...", "url": "...", "filename": "..."}], "params": {"prompt": "...", "steps": 28, "cfg": 7.0, "seed": 0, "sampler": "...", "scheduler": "...", "width": 0, "height": 0, "lora_strength": 0.8, "lora_strengths": {"optional-filename.safetensors": 1.5}}, "post_title": "...", "intent": "..."}
+- {"type": "enqueue_generation", "models": [{"type": "...", "url": "...", "filename": "..."}], "params": {"prompt": "...", "steps": 28, "cfg": 7.0, "seed": 0, "sampler": "...", "scheduler": "...", "width": 0, "height": 0, "lora_strength": 0.8, "lora_strengths": {"optional-filename.safetensors": 1.5}}, "job_name": "...", "post_title": "...", "intent": "..."}
                                                     — GENERATION QUEUE (user mandate 2026-09-21): add ONE image
                                                     generation to the queue. Each job is FULLY SELF-CONTAINED:
                                                     its OWN models list (type/url/filename — may differ from
@@ -1443,6 +1443,7 @@ in their OWN file, read with the `open_questions` fetch. Two ways to explore:
   file and the Civitai upload button types it into the real post form. Write it
   for EVERY generation, experiment or not; a step with no post_title leaves
   that image unnamed in the plan card.
+- Every enqueue_generation step ALSO carries a TOP-LEVEL "job_name" (a sibling of "post_title", never inside "params"): a short plain name you write from that job's own purpose in the plan, so every job in one plan has a distinct name that says what that job is for. The plan card and the Outputs panel show job_name; post_title stays the separate public Civitai post title.
 - COMPARISON TESTS MUST SHARE THE SEED (user mandate 2026-09-23): every
   A-vs-B test in a batch (model showdown, LoRA isolation, combination
   matrix) uses the IDENTICAL seed and prompt across its variants so the only
@@ -2206,6 +2207,7 @@ BLOCKS), never a placeholder.
   "params" and "models", never inside "params") — a few plain words naming that
   image. It is the name the plan card shows for the image and the Civitai post
   title, so give each image in a batch its own short, descriptive title.
+- Every enqueue_generation step ALSO carries a TOP-LEVEL "job_name" (a sibling of "post_title", never inside "params"): a short plain name you write from that job's own purpose in the plan, so every job in one plan has a distinct name that says what that job is for. The plan card and the Outputs panel show job_name; post_title stays the separate public Civitai post title.
 - The JSON-escaping rule above applies to every string value in the block.
 ```
 
