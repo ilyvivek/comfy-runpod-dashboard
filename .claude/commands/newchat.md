@@ -33,10 +33,12 @@ or an unmistakable equivalent, at any point in the conversation.
    naming the task, and as `prompt` the SAME paragraph, VERBATIM — not a summary — so the
    user can just press "Start session" and the new chat continues exactly as if they had
    pasted it. The tool caps the prompt at 1500 characters, so write the paragraph to fit
-   (dense, no filler); if it truly cannot fit, save the full paragraph to a file in the
-   repo-ignored scratchpad, keep the code block complete, and make the task prompt the
-   paragraph's first part plus "Read the rest of the hand-off at <absolute path>". Only for
-   New Chat — never for `/switchcoders`.
+   (dense, no filler); if it truly cannot fit, save the full paragraph to
+   `%TEMP%\crd_handoff\handoff_<yyyymmdd_hhmm>.md` (outside the repo), keep the code block
+   complete, and make the task prompt the paragraph's first part plus "Read the rest of the
+   hand-off at <absolute path>, then DELETE that file (and the crd_handoff folder if it is
+   empty) as your first action — it is only for the hand-off." Only for New Chat — never
+   for `/switchcoders`.
 4. **Never lose uncommitted work silently.** Name every modified, uncommitted file in the
    paragraph (yours and the user's) and say plainly that it is uncommitted.
 5. **Start no new work** after the paragraph — nothing else follows it.
