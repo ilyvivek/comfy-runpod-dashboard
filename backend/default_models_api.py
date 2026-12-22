@@ -109,15 +109,18 @@ def create_proposal(kind: str, models: list[dict[str, Any]], reason: str = "", m
     current = _current_for(kind, model_choice)
     added, removed, changed = _diff(current, proposed)
     rows = _read()
+    replaced: list[str] = []
     for r in rows:  # a newer proposal for the same set replaces the older pending one
         if r.get("status") == "pending" and r.get("kind") == kind and r.get("model_choice") == model_choice:
             r["status"] = "rejected"
             r["resolved_note"] = "replaced by a newer proposal"
+            replaced.append(str(r.get("id")))
     p = {
         "id": "dm_" + uuid.uuid4().hex[:10], "kind": kind, "model_choice": model_choice,
         "label": _label(kind, model_choice), "reason": str(reason or "").strip(),
         "created_at": datetime.now(timezone.utc).isoformat(), "status": "pending",
         "current": current, "proposed": proposed, "added": added, "removed": removed, "changed": changed,
+        "replaces": replaced,
     }
     rows.append(p)
     _write(rows)
@@ -128,6 +131,9 @@ def create_proposal(kind: str, models: list[dict[str, Any]], reason: str = "", m
 
 
 async def announce(p: dict[str, Any]) -> None:
+    for old_id in p.get("replaces") or []:  # close the older card on screen so it cannot be approved
+        logger.info("[DefaultModels] Proposal %s was replaced by %s; closing its card.", old_id, p.get("id"))
+        await _resolved(old_id, "rejected")
     try:
         from backend.main import broadcast
         await broadcast({"type": "default_models_proposal", "proposal": p})
