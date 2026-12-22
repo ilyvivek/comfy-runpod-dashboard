@@ -780,6 +780,9 @@ async def _run_case_core(case_mod, harness: dict) -> dict:
     # STRICT PER-CASE CAP (user mandate 2026-09-25): the whole case (setup + all
     # checks) can never drift past CASE_TIMEOUT_S. Each check is additionally
     # bounded by min(CHECK_TIMEOUT_S, remaining case budget).
+    # A case may set its OWN longer caps (case_timeout_s / check_timeout_s) so a paid long run needs no manual env vars.
+    CASE_TIMEOUT_S = float(getattr(case_mod, "case_timeout_s", 0) or 0) or globals()["CASE_TIMEOUT_S"]
+    _check_cap_s = float(getattr(case_mod, "check_timeout_s", 0) or 0) or CHECK_TIMEOUT_S
     case_deadline = time.time() + CASE_TIMEOUT_S
     harness["allow_boot_rerace"] = bool(getattr(case_mod, "allow_boot_rerace", False))
     harness["boot_failure_lines"] = []
@@ -835,7 +838,7 @@ async def _run_case_core(case_mod, harness: dict) -> dict:
                 live.emit("check_start", case=getattr(case_mod, "name", "?"), name=check["name"])
                 _ct0, _cep = time.perf_counter(), time.time()
                 with live.timed(check["name"], kind="check", expected_s=check.get("expected_s")):
-                    r = await _run_check_with_app_watch(harness, check, timeout_s=min(CHECK_TIMEOUT_S, remaining))
+                    r = await _run_check_with_app_watch(harness, check, timeout_s=min(_check_cap_s, remaining))
                 res = {
                     "name": check["name"],
                     "ok": bool(r and r.get("ok")),

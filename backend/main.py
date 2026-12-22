@@ -3674,7 +3674,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             # IMAGE NAME (user report 2026-11-30, "Image display name"): carry
             # the job's post_title so the result card can show the agent's name
             # instead of the raw filename.
-            await broadcast({"type": "generation_done", "data": {"prompt_id": prompt_id, "files": [str(p) for p in saved], "experiment_image_ids": _exp_image_ids, "post_title": str(params.get("post_title") or "").strip()}})
+            await broadcast({"type": "generation_done", "data": {"prompt_id": prompt_id, "files": [str(p) for p in saved], "experiment_image_ids": _exp_image_ids, "post_title": str(params.get("post_title") or "").strip(), "job_name": str(params.get("job_name") or "").strip()}})
             runpod_manager.touch_activity()
             # AI WORKFLOW CLEANUP (user mandate 2026-09-22): AI-composed
             # workflows are ONE-SHOT — once the image is generated the workflow

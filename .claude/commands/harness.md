@@ -20,6 +20,12 @@ issue from the runner's report, sends the fixes to the `implementer` (edit + one
 commit), then CONTINUES the same harness-runner (SendMessage) to re-run only the unverified
 checks. Loop until completely clean. Opus never polls the run itself.
 
+**One helper can build AND test:** when the changes also need a rebuild, the harness-runner (or
+implementer) can start the build with `CRD_BUILD_THEN_TEST="<case names>"` (see `.claude/commands/build.md`
+step 5a): the build script runs the cases itself after `ALL MARKERS IN BUNDLE`, writing
+`scripts\test\results\build-then-test-console.txt`, so no second request is needed to start the run.
+A long paid case sets its own time caps (`case_timeout_s` / `check_timeout_s` in the case file).
+
 1. **List what changed in THIS conversation** — every fix, feature or behaviour change that
    was made (from the approved plan(s) and the commits of this conversation).
 2. **Match every change to a test, and nothing else:**

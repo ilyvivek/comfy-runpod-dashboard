@@ -2884,6 +2884,13 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         post_title = str(action.get("post_title") or "").strip()
         if post_title:
             params["post_title"] = post_title
+        # JOB NAME (user decision 2026-12-22): a separate, specific name for the plan row and Outputs card; never sent to Civitai.
+        job_name = str(action.get("job_name") or "").strip()
+        if job_name:
+            params["job_name"] = job_name
+            logger.info("[Agent] Job name '%s' (Civitai post title '%s').", job_name, post_title)
+        else:
+            logger.info("[Agent] This generation step carries no job_name; the plan row and Outputs card fall back to the post title '%s'.", post_title)
         # EXPERIMENT COMPARISON FIELDS (user request 2026-09-24, Mods_to_make.md
         # "Now"): a comparison test tags its jobs with a shared group id, a
         # baseline/variant role, and the one-line tested variable. BLINDING
@@ -3746,6 +3753,8 @@ async def _execute_generate(action: dict[str, Any]) -> str:
     # carries the same top-level field so the title is saved either way.
     if action.get("post_title"):
         _params["post_title"] = str(action.get("post_title"))
+    if action.get("job_name"):
+        _params["job_name"] = str(action.get("job_name"))
     # EXPERIMENT COMPARISON FIELDS (user request 2026-09-24): the legacy
     # generate path carries the same comparison tags as enqueue_generation
     # (group / role / variable) so a comparison run through either path

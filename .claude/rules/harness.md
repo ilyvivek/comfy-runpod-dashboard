@@ -12,7 +12,8 @@ is the approval (paid cases included) — run at once.
 **App AI configuration during a run (user mandates 2026-12-20):** a case that chats with the
 app's AI selects "Gemini 4 Hydrogen" (the cheapest Google configuration — Claude Code started
 the run, so the OTHER subscription is used), never OpenRouter/"Everyday". Only if Google has hit
-its usage limit, start with "Claude Haiku". If the AI REFUSES because of sexual content, run the
+its usage limit, start with "Claude Haiku". EXPLICIT-prompt cases (user decision 2026-12-22) start at
+"Claude Sonnet" (skip Haiku and Hydrogen; `LADDER` in `scripts/test/helpers/agent_flow.py`). If the AI REFUSES because of sexual content, run the
 same request again with the same configuration in a NEW chat session; after 3 refusals in a row (first try + 2 retries, user decision 2026-12-22),
 move to the next higher model and repeat the same rule, in this order: Gemini 4 Hydrogen →
 Gemini 4 Carbon → Claude Haiku → Claude Sonnet. Use OpenRouter ("Everyday") only after every

@@ -1594,7 +1594,7 @@ def _detect_video_family(filenames: list[str]) -> str:
     return ""
 
 
-# RENDER CANVAS DEFAULTS (user decision 2026-12-22): MiniMax H3, WanH3 and pseudo-hybrid render at 864x480 (the H3's
+# RENDER CANVAS DEFAULTS (user decision 2026-12-22): MiniMax H3 renders at 1344x768 (user decision, T1 H3 run 3); WanH3 and pseudo-hybrid render at 864x480 (the H3's
 # small canvas, on the 32-pixel grid: 27 x 15), Wan 2.2 at 832x480; the finished pieces are upscaled to 1080 lines tall.
 # Frame rate is NOT lowered: H3 and Wan nodes have no fps input (the model's motion timing and the H3 audio length
 # follow the frame count), so a lower render fps would change the clip's speed and break sound sync.
@@ -1631,7 +1631,7 @@ _VIDEO_FAMILY_DEFAULTS: dict[str, dict[str, Any]] = {
     # job names width 2048 and height 1152; 1344x768 + 4-step turbo LoRA is
     # DRAFT mode only (AI instruction text, not enforced here).
     "minimax": {
-        "width": 864, "height": 480, "fps": 24, "step": 32, "clip_type": "minimax",
+        "width": 1344, "height": 768, "fps": 24, "step": 32, "clip_type": "minimax",
         "sampler": "res_multistep", "scheduler": "simple",
         "frame_block": 17, "frame_offset": 5, "frame_min": 5,
     },

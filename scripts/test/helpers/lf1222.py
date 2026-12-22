@@ -659,10 +659,17 @@ def wait_failed_text(w: dict) -> str:
     return ""
 
 
-def film_group(harness: dict) -> tuple[str, dict]:
+def film_group(harness: dict, since_ts: float = 0.0) -> tuple[str, dict]:
+    """The newest film. With `since_ts` only a film CREATED at or after that moment (this run) counts; an old film is never returned."""
     data = harness["http_get"]("/api/films") or {}
     rows = data if isinstance(data, list) else (data.get("films") or data.get("list") or [])
     rows = [r for r in rows if isinstance(r, dict) and r.get("group")]
+    if since_ts:
+        _since = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(since_ts - 2))
+        _old = [r for r in rows if str(r.get("created") or r.get("updated") or "") < _since]
+        if _old:
+            print(f"[lf1222] film check: ignoring {len(_old)} film(s) created before this run started ({_since}).", flush=True)
+        rows = [r for r in rows if str(r.get("created") or r.get("updated") or "") >= _since]
     if not rows:
         return "", {}
     g = sorted(rows, key=lambda r: str(r.get("updated") or ""))[-1]["group"]
@@ -806,9 +813,9 @@ def build_checks(harness_key: str, label: str, prompt_key: str, cfg: dict) -> li
             return {"ok": False, "evidence": "skipped: the film run failed or did not happen"}
         await page.evaluate("() => window.AH.openPage('create')")
         await asyncio.sleep(2.0)
-        group, rec = film_group(harness)
+        group, rec = film_group(harness, float(s.get("t0") or 0))
         if not group:
-            return {"ok": False, "evidence": "no film record in /api/films after the run"}
+            return {"ok": False, "evidence": "no film this run (no film record created since the run started; an older film is NOT checked)"}
         film_shots = rec.get("shots") or []
         seeds0 = {int(x["shot"]): x.get("seed") for x in film_shots}
         notes.append(f"film '{group}': {len(film_shots)} shot(s), seeds {seeds0}, qualities {[x.get('quality') for x in film_shots]}")
@@ -839,7 +846,7 @@ def build_checks(harness_key: str, label: str, prompt_key: str, cfg: dict) -> li
             if wait_failed_text(w):
                 probs.append("draft all: " + wait_failed_text(w))
             else:
-                _g, rec2 = film_group(harness)
+                _g, rec2 = film_group(harness, float(s.get("t0") or 0))
                 drafts = rec2.get("shots") or []
                 notes.append(f"draft-all took {time.time()-t0:.0f} s; qualities {[x.get('quality') for x in drafts]}; seeds {[x.get('seed') for x in drafts]}")
                 notes += speed_notes(label, "draft", timing_rows(w.get("lines", [])), t0, time.time() - t0)
@@ -859,7 +866,7 @@ def build_checks(harness_key: str, label: str, prompt_key: str, cfg: dict) -> li
             if wait_failed_text(w):
                 probs.append("final render: " + wait_failed_text(w))
             else:
-                _g, rec3 = film_group(harness)
+                _g, rec3 = film_group(harness, float(s.get("t0") or 0))
                 fin = rec3.get("shots") or []
                 seeds1 = {int(x["shot"]): x.get("seed") for x in fin}
                 notes.append(f"finals took {time.time()-t0:.0f} s; qualities {[x.get('quality') for x in fin]}; seeds {seeds1}")
@@ -891,7 +898,7 @@ def build_checks(harness_key: str, label: str, prompt_key: str, cfg: dict) -> li
             if wait_failed_text(w):
                 probs.append("re-render: " + wait_failed_text(w))
             else:
-                _g, rec4 = film_group(harness)
+                _g, rec4 = film_group(harness, float(s.get("t0") or 0))
                 s1 = next((x for x in rec4.get("shots") or [] if int(x.get("shot") or 0) == 1), {})
                 notes.append(f"re-render took {time.time()-t0:.0f} s; shot 1 seed {s1.get('seed')} (was {seeds0.get(1)}), quality {s1.get('quality')}")
                 notes += speed_notes(label, "rerender", timing_rows(w.get("lines", [])), t0, time.time() - t0)
@@ -899,7 +906,7 @@ def build_checks(harness_key: str, label: str, prompt_key: str, cfg: dict) -> li
                     probs.append(f"re-render changed the seed ({seeds0.get(1)} -> {s1.get('seed')}) though 'Re-render' means the same seed")
             notes.append("screens after re-render: " + str(await shots(harness, label, "studio_after_rerender")))
         # delete the shot clips (the joined film stays)
-        _g, rec5 = film_group(harness)
+        _g, rec5 = film_group(harness, float(s.get("t0") or 0))
         await tl_click(page, '#tl-overlay [data-tl="delete"]')
         await asyncio.sleep(1.0)
         notes.append("screens delete confirm: " + str(await shots(harness, label, "studio_delete_confirm")))

@@ -252,4 +252,15 @@ echo [OK] Build complete: dist\ComfyRunPodDashboard.exe (session-66 patch VERIFI
 echo      Run scripts\create_shortcuts.ps1 to create Desktop / Start Menu shortcuts.
 echo [INFO] Launching the dashboard ...
 start "" "dist\ComfyRunPodDashboard.exe"
+REM BUILD-THEN-TEST (user decision 2026-12-22): when CRD_BUILD_THEN_TEST names harness cases (space-separated), run them
+REM now - only reached after the bundle check passed. The harness restarts the app by design. Output goes to
+REM scripts\test\results\build-then-test-console.txt. Not set = nothing happens.
+if defined CRD_BUILD_THEN_TEST (
+    echo [INFO] CRD_BUILD_THEN_TEST is set: running harness case^(s^): %CRD_BUILD_THEN_TEST%
+    .\venv\Scripts\python.exe -u scripts\test\run.py %CRD_BUILD_THEN_TEST% > scripts\test\results\build-then-test-console.txt 2>&1
+    if errorlevel 1 ( echo [WARN] Harness run ended with a failure exit code. ) else ( echo [INFO] Harness run finished OK. )
+    echo [INFO] Harness output: scripts\test\results\build-then-test-console.txt
+) else (
+    echo [INFO] CRD_BUILD_THEN_TEST not set: no harness run after the build.
+)
 endlocal

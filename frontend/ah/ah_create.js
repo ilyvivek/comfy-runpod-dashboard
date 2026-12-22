@@ -560,7 +560,7 @@
             exp_id: S.expIds[u.name] || "",
             is_video: isVideoJob(j),
             p: {
-                post_title: p.post_title || "", plan_title: p.plan_title || "", seed: p.seed, width: p.width, height: p.height,
+                post_title: p.post_title || "", job_name: p.job_name || "", plan_title: p.plan_title || "", seed: p.seed, width: p.width, height: p.height,
                 steps: p.steps, cfg: p.cfg, sampler: p.sampler,
                 prompt: String(p.prompt || "").slice(0, 600), negative_prompt: String(p.negative_prompt || "").slice(0, 300),
             },
@@ -2035,6 +2035,8 @@
         const res = String(job.resolution || "");
         const m = res.match(/(\d+)\s*[x×]\s*(\d+)/i);
         if (m) return Number(m[1]) > Number(m[2]);
+        // A video with no size of its own renders on the family's landscape render canvas (never portrait).
+        if (typeof isVideoJob === "function" && isVideoJob(job)) return true;
         return false;
     }
 
@@ -2571,7 +2573,7 @@
                 const { isRunning, isLoading, isFailed, isDone, live, p } = t;
                 const isWaiting = t.st === "pending";
                 const land = jobAspect(j);
-                const title = p.post_title || (p.prompt ? String(p.prompt).slice(0, 42) : `Image ${ji + 1}`);
+                const title = p.job_name || p.post_title || (p.prompt ? String(p.prompt).slice(0, 42) : `Image ${ji + 1}`);
                 const rawOut = (j.output_files && j.output_files[0]) ? String(j.output_files[0]) : "";
                 const outUrls = buildOutputUrls(rawOut, j.date, j.finished_at || j.created_at);
                 const firstOut = outUrls.name;
@@ -4486,7 +4488,7 @@
             const label = det ? String((det.querySelector(".plan-image-label") || {}).textContent || "").trim() : "";
             const w = Number(p.width || act.width) || 0, h = Number(p.height || act.height) || 0;
             return {
-                name: (act.post_title && String(act.post_title).trim()) || label || `Image ${i + 1}`,
+                name: (act.job_name && String(act.job_name).trim()) || (act.post_title && String(act.post_title).trim()) || label || `Image ${i + 1}`,
                 size: w && h ? `${w} × ${h}` : (p.resolution ? String(p.resolution).replace(/x/i, " × ") : ""),
                 landscape: w && h ? w > h : false,
                 prompt: rows["Prompt"] || "", avoid: rows["Negative prompt"] || "", settings: rows["Settings"] || "",
@@ -4506,7 +4508,7 @@
         const used = new Set();
         const res = items.map(() => null);
         items.forEach((it, i) => {
-            const j = jobs.find((x) => !used.has(x) && x.params && x.params.post_title && String(x.params.post_title).trim() === it.name);
+            const j = jobs.find((x) => !used.has(x) && x.params && ((x.params.job_name && String(x.params.job_name).trim() === it.name) || (x.params.post_title && String(x.params.post_title).trim() === it.name)));
             if (j) { used.add(j); res[i] = j; }
         });
         const rest = jobs.filter((j) => !used.has(j)).sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
@@ -5103,7 +5105,7 @@
         const act = btn.dataset.hv;
         const card = HV.card;
         const { name, date, job, p } = recordForCard(card);
-        const title = p.post_title || (p.prompt ? String(p.prompt).slice(0, 40) : name);
+        const title = p.job_name || p.post_title || (p.prompt ? String(p.prompt).slice(0, 40) : name);
         const closeMore = () => { if (HV.more) HV.more.hidden = true; };
         try {
             if (act === "more") {

@@ -17,6 +17,11 @@ never has to look at raw output.
 2. Write or update the cases the brief names (`scripts/test/cases/`), in one pass.
 
 ## Running and watching (you are the watcher)
+- BUILD-THEN-TEST: when the brief says the app needs a rebuild first, you may build and run in one go:
+  `CRD_BUILD_THEN_TEST="<case names>" cmd /c scripts\build_exe.bat > build_report.log 2>&1` (background; see
+  `.claude/commands/build.md` step 5a). The cases then run only after `ALL MARKERS IN BUNDLE`, output in
+  `scripts\test\results\build-then-test-console.txt` - point the stall watcher at that file. Follow the
+  build rules (pre-flight, one build).
 - Run `.\venv\Scripts\python.exe -u scripts\test\run.py <cases> [--checks "..."]` with output
   sent straight to a file, unbuffered (never through a filter that holds lines back), in the
   background. Offline + free live cases in one run; a paid case in its OWN run afterwards.

@@ -29,5 +29,12 @@ Run this ONCE, after the LAST edit of the task. Never edit a bundled file while 
      marker is truly in the source and still missing, delete `build\` and rebuild once.
    - A flatten / "Access is denied" error → the previous app still works; make sure the app
      is fully closed and re-run the script (see the build rule file for the STEP-3/STEP-4 repair).
+5a. **Build-then-test (optional, user decision 2026-12-22):** to run harness cases right after
+   a successful build in the SAME command, set `CRD_BUILD_THEN_TEST="case1 case2"` (space-separated
+   case names) in the build command's environment, for example
+   `CRD_BUILD_THEN_TEST="batch1222_b_t1_h3_film_paid" cmd /c scripts\build_exe.bat > build_report.log 2>&1`.
+   Only after the bundle check passes does the script run `scripts\test\run.py` with those cases;
+   the console output goes to `scripts\test\results\build-then-test-console.txt`. Not set = no change.
+   The harness restarts the app by design. Paid cases follow the harness rule (the user's request is the approval).
 6. Report the result in plain words ("exe rebuilt OK: dist\ComfyRunPodDashboard.exe, all
    markers present").
