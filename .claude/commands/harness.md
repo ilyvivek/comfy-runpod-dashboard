@@ -90,6 +90,9 @@ checks. Loop until completely clean. Opus never polls the run itself.
    §8, user mandate 2026-12-22):** the FEWEST prompts possible (one prompt may test several
    features), each as short and minimal as possible with no extra detail; when the test
    touches generation the prompts are explicit adult prompts, never generic ones. Steering a
-   reply that went wrong is a new minimal prompt, not a longer first one.
+   reply that went wrong is a new minimal prompt, not a longer first one. **The goal is to
+   copy real use:** the user only says WHAT they want (e.g. the subject and length), never
+   how — no model names, settings, step lists or file names — and expects the AI to handle
+   everything else. A test that only passes with a detailed prompt is a FAIL of the AI.
 6. If the user closed the app mid-run: say so plainly, read the log for what went wrong
    before the close, and report it.
