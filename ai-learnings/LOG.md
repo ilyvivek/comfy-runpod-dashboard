@@ -250,3 +250,9 @@ Task: Long-form 9 built-in Wan 2.2 motion LoRA recipes (c56378a) + new report Lo
 Numbers: main 13 steps avg 66k; investigator 10 steps avg 45k; implementer 9 steps avg 66k; no waits.
 Misses: two single look-ups early (report heading grep twice) could have been one; otherwise clean plan gate, helpers did research and code.
 Next time: grep report headings with a broad pattern once.
+
+## 2026-12-22 — Claude Code — Long-form 8 WanH3 Hybrid
+
+Long-form 8 WanH3 Hybrid chat (2026-12-22). Main 25 steps / 85k avg. Helpers: investigator 8, web-fetch 3, implementer ac2ade 38 steps at 124k avg (too big), two follow-up implementers 5 and 8 steps (good, run in parallel, text vs code split).
+Misses: first implementer brief bundled pack research + 4 code items + frontend -> 124k avg; first brief also let the helper decide to skip Wan LoRAs, the core of the feature (brief should have said "Wan LoRAs must apply"). Low batching (18%).
+Strategy: briefs state the feature's must-keep goal explicitly; split research-then-code briefs into a short research helper first.
