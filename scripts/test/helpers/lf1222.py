@@ -23,7 +23,7 @@ def st(h: dict, key: str) -> dict:
     return h.setdefault(key, {})
 
 
-async def shots(harness: dict, label: str, tag: str) -> list[str]:
+async def shots(harness: dict, label: str, tag: str, scroll_sel: str = "") -> list[str]:
     """One screenshot per screen size (the real window is never resized; AppDriver routes it)."""
     out = []
     page = harness["driver"].page
@@ -31,6 +31,9 @@ async def shots(harness: dict, label: str, tag: str) -> list[str]:
         try:
             await page.set_viewport_size({"width": w, "height": hh})
             await asyncio.sleep(1.5)
+            if scroll_sel:
+                await page.evaluate("(sel) => { const l=[...document.querySelectorAll(sel)]; const e=l[l.length-1]; if(e) e.scrollIntoView({block:'center'}); }", scroll_sel)
+                await asyncio.sleep(0.8)
             out.append(await harness["driver"].screenshot(f"{label}_{tag}_{w}"))
         except Exception as exc:  # noqa: BLE001
             blog(label, f"screenshot {tag} {w} failed: {exc}")

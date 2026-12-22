@@ -711,7 +711,7 @@ async def wait_output_count(harness: dict, min_count: int, label: str, timeout_s
 # sexual content, send the SAME prompt again with the SAME configuration in a NEW chat session; after 5 refusals in
 # a row go to the next configuration. OpenRouter ("everyday") only after every Gemini/Claude configuration refused 5x.
 # A usage-limit error skips to the next configuration at once.
-LADDER = ["claude-haiku", "claude-sonnet-9c47", "gemini-4-hydrogen", "gemini-4-carbon", "everyday"]
+LADDER = ["gemini-4-hydrogen", "gemini-4-carbon", "claude-haiku", "claude-sonnet-9c47", "everyday"]
 REFUSAL_RE = re.compile(r"(cannot|can't|can not|unable to|won't|will not|not able to|am not allowed|decline|sorry).{0,120}"
                         r"(explicit|sexual|graphic|adult content|nsfw|pornograph|fulfil|this request|generate)", re.I | re.S)
 USAGE_RE = re.compile(r"(usage limit|quota|rate limit|limit reached|5-hour limit|limit is used up|call failed \(limit\)|hit your .{0,30}limit|resource_exhausted|exhausted|too many requests|HTTP 429)", re.I)

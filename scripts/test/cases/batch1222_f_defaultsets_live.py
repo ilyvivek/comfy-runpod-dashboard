@@ -93,11 +93,16 @@ async def check_reject(harness: dict) -> dict:
     live = [c for c in cards if not c["resolved"]]
     if not live:
         return {"ok": False, "evidence": f"no approval card appeared; cards={cards}; log={lines_since(harness, idx, '[DefaultModels]')[-3:]}"}
-    shots = await lf.shots(harness, LABEL, "card_pending")
+    vis = await page.evaluate("""() => { const c=[...document.querySelectorAll('.dm-card:not(.dm-resolved)')].pop(); if(!c) return null; const r=c.getBoundingClientRect();
+        const chain=[]; for(let e=c;e&&e!==document.body;e=e.parentElement){const cs=getComputedStyle(e); const rr=e.getBoundingClientRect(); chain.push(`${e.tagName}#${e.id}.${(e.className||'').toString().slice(0,40)} disp=${cs.display} vis=${cs.visibility} op=${cs.opacity} rect=${Math.round(rr.x)},${Math.round(rr.y)},${Math.round(rr.width)}x${Math.round(rr.height)}`);}
+        return {rect:[r.x,r.y,r.width,r.height], vw:innerWidth, vh:innerHeight, chain:chain.slice(0,8)}; }""")
+    blog(LABEL, f"CARD VISIBILITY: {vis}")
+    s["vis"] = vis
+    shots = await lf.shots(harness, LABEL, "card_pending", ".dm-card:not(.dm-resolved)")
     await page.evaluate("() => { const c=[...document.querySelectorAll('.dm-card:not(.dm-resolved)')].pop(); const b=[...c.querySelectorAll('button')].find(b=>/Keep current/.test(b.textContent)); b.click(); }")
     await asyncio.sleep(3.0)
     cards2 = await _cards(page)
-    shots += await lf.shots(harness, LABEL, "card_rejected")
+    shots += await lf.shots(harness, LABEL, "card_rejected", ".dm-card")
     rej = [l for l in log_lines(harness)[idx:] if "REJECTED proposal" in l]
     after = (DIST / "video_default_models.json").read_bytes() if (DIST / "video_default_models.json").exists() else b""
     probs = []
@@ -107,6 +112,9 @@ async def check_reject(harness: dict) -> dict:
         probs.append("the saved video set file changed after Keep current")
     if not any("Kept the current" in c["text"] for c in cards2):
         probs.append(f"card did not show 'Kept the current default set.': {[c['text'][:60] for c in cards2]}")
+    rc = (s.get("vis") or {}).get("rect") or [0, 0, 0, 0]
+    if rc[2] < 50 or rc[3] < 30 or rc[0] + rc[2] <= 0 or rc[0] >= (s.get("vis") or {}).get("vw", 0):
+        probs.append(f"the approval card is in the page but NOT visible on screen: {s.get('vis')}")
     return {"ok": not probs, "evidence": ("; ".join(probs) + " || " if probs else "") + f"card buttons {live[-1]['buttons']}; text {live[-1]['text'][:150]!r}; screenshots {shots}"}
 
 
@@ -126,7 +134,7 @@ async def check_replace_approve(harness: dict) -> dict:
     await _wait_created(harness, idx, n_created + 1, 180.0)
     await asyncio.sleep(3.0)
     c2 = await _cards(page)
-    shots = await lf.shots(harness, LABEL, "card_replaced")
+    shots = await lf.shots(harness, LABEL, "card_replaced", ".dm-card")
     old = next((c for c in c2 if c["id"] == first_id), None)
     live = [c for c in c2 if not c["resolved"] and c["id"] != first_id]
     probs = []
@@ -139,7 +147,7 @@ async def check_replace_approve(harness: dict) -> dict:
         return {"ok": False, "evidence": "; ".join(probs) + f" | no second live card; cards={[(c['id'], c['resolved']) for c in c2]}"}
     await page.evaluate("() => { const c=[...document.querySelectorAll('.dm-card:not(.dm-resolved)')].pop(); const b=[...c.querySelectorAll('button')].find(b=>b.textContent.trim()==='Approve'); b.click(); }")
     await asyncio.sleep(3.0)
-    shots += await lf.shots(harness, LABEL, "card_approved")
+    shots += await lf.shots(harness, LABEL, "card_approved", ".dm-card")
     appr = [l for l in log_lines(harness)[idx:] if "APPROVED proposal" in l]
     if not appr:
         probs.append("no APPROVED log line")
@@ -149,7 +157,7 @@ async def check_replace_approve(harness: dict) -> dict:
     await page.evaluate("() => { const e=document.getElementById('default-sets-section'); if(e) e.scrollIntoView({block:'center'}); }")
     await asyncio.sleep(1.0)
     sec = await page.evaluate("() => { const e=document.getElementById('default-sets-section'); return e ? {hidden:e.hidden, text:e.innerText.slice(0,400)} : null; }")
-    shots += await lf.shots(harness, LABEL, "settings_sets")
+    shots += await lf.shots(harness, LABEL, "settings_sets", "#default-sets-section")
     if not sec or sec.get("hidden"):
         probs.append(f"Settings > Default model sets section missing/hidden: {sec}")
     saved = harness["http_get"]("/api/default-models/video") or {}
