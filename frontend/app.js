@@ -11305,6 +11305,7 @@ async function init() {
             box.appendChild(card);
             paneCards.push(card);
             transcriptLines.push(`   [Proposed: ${card._summary || describeAction(action)}]`);
+            log(`[Frontend] Action card shown in chat: ${action.type} - ${card._summary || describeAction(action)}`);
         }
         // APPROVE ALL IN THE VISION PANE (user request 2026-09-25, Mods line 17):
         // the pane must have the SAME interface as the AI panel — a local
@@ -11841,6 +11842,7 @@ async function init() {
             if (approved) { toast("✓ Edit approved and saved.", "success"); } else { toast("Edit rejected."); }
             if (approved) card.classList.add("approved");
             transcriptLines.push(`   [${approved ? "APPROVED" : "DENIED"}: ${card._summary || describeAction(action)}]`);
+            log(`[Frontend] Action card ${approved ? "APPROVED" : "DENIED"} by the user: ${action.type} - ${card._summary || describeAction(action)}`);
             card._remaining -= 1;
             if (card._remaining <= 0) {
                 pendingCards.delete(card);
@@ -11926,6 +11928,31 @@ async function init() {
         };
     }
 
+    const _proposedDefaultSets = new Set();
+    function _proposeDefaultSet(action) {
+        const key = JSON.stringify(action);
+        if (_proposedDefaultSets.has(key)) return;  // the same reply re-rendered: do not propose twice
+        _proposedDefaultSets.add(key);
+        const isVideo = action.type === "set_video_default_models";
+        const n = Array.isArray(action.models) ? action.models.length : 0;
+        log(`[DefaultModels] The AI proposed a ${isVideo ? "video" : "image"} default set change (${n} model(s)${isVideo ? ", " + (action.model_choice || "no model choice") : ""}); sending it to the approval card instead of a normal action card.`);
+        api("/api/default-models/propose", {
+            method: "POST",
+            body: JSON.stringify({
+                kind: isVideo ? "video" : "image",
+                models: Array.isArray(action.models) ? action.models : [],
+                model_choice: action.model_choice || null,
+                reason: action.reason || "",
+            }),
+        }).then((res) => {
+            if (!res || !res.ok) throw new Error((res && (res.error || res.detail)) || "the proposal was refused");
+            log(`[DefaultModels] Approval card requested: ${res.proposal && res.proposal.label || "default set"} (proposal ${res.proposal && res.proposal.id}).`);
+        }).catch((err) => {
+            log(`[DefaultModels] Could not create the default-set approval card: ${err?.message || err}`, "warn");
+            toast(`Could not create the default-set approval card: ${err?.message || err}`, "error");
+        });
+    }
+
     function renderActionCard(action) {
         // TYPELESS-ACTION GUARD (fix 2026-09-25, seen live 11:51): the AI split
         // one update_visual_taste into {updates} + a typeless {reason, round};
@@ -11942,6 +11969,14 @@ async function init() {
             bad.appendChild(info);
             bad._summary = "malformed proposal — skipped (no action type)";
             return bad;
+        }
+        // DEFAULT-SET APPROVAL (user decision 2026-12-22): a chat-level set_default_models / set_video_default_models
+        // never gets the generic card (whose Approve used to save directly). It is sent to the backend as a PROPOSAL and
+        // the real default-set approval card (default_models.js) appears through the websocket event. Nothing is saved
+        // until the user presses Approve on that card.
+        if (action.type === "set_default_models" || action.type === "set_video_default_models") {
+            _proposeDefaultSet(action);
+            return null;
         }
         // DUPLICATE-CARD GUARD (fix 2026-09-25, seen live 06:45): the SAME
         // action arrived twice and rendered TWO identical cards — the user
@@ -12030,6 +12065,7 @@ async function init() {
                 for (const b of card.querySelectorAll("button")) b.disabled = true;
                 for (const row of card.querySelectorAll(".action-buttons")) row.style.display = "none";
                 transcriptLines.push(`   [APPROVED: ${card._summary || describeAction(action)}]`);
+                log(`[Frontend] Action card APPROVED by the user: ${action.type} - ${card._summary || describeAction(action)}`);
                 updateActionBar();
                 return result;
             };
@@ -12497,6 +12533,7 @@ async function init() {
                 // APPROVED STATE (user request 2026-09-27): green border + glow.
                 if (approved) card.classList.add("approved");
                 transcriptLines.push(`   [${approved ? "APPROVED" : "DENIED"}: ${card._summary || describeAction(action)}]`);
+                log(`[Frontend] Action card ${approved ? "APPROVED" : "DENIED"} by the user: ${action.type} - ${card._summary || describeAction(action)}`);
                 pendingCards.delete(card);
                 updateActionBar();
                 // Hide the reply's Approve All / Deny All once every card is resolved.
@@ -13176,15 +13213,15 @@ async function init() {
                 // set_default_models card failed with "Unknown action type" because
                 // applyAction had no case and there was no save endpoint. Route it
                 // to the same POST the GET /api/default-models reader mirrors.
+                // 2026-12-22: no longer saves — it only creates the approval proposal.
                 const models = Array.isArray(action.models) ? action.models : [];
                 if (!models.length) throw new Error("set_default_models needs a models list.");
-                const res = await api("/api/default-models", {
-                    method: "POST",
-                    body: JSON.stringify({ models }),
-                });
-                if (!res || !res.ok) throw new Error((res && res.error) || "Could not save the default model stack");
-                const names = (res.models || []).map((m) => m.filename).join(", ");
-                return `Default model stack updated (${(res.models || []).length} model(s)): ${names}.`;
+                _proposeDefaultSet(action);
+                return "Default model stack change sent to the approval card; nothing is saved until you approve it there.";
+            }
+            case "set_video_default_models": {
+                _proposeDefaultSet(action);
+                return "Video default set change sent to the approval card; nothing is saved until you approve it there.";
             }
             default: throw new Error(`Unknown action type: ${action.type}`);
         }
@@ -14585,6 +14622,7 @@ const summary = document.createElement("summary");
                 actionGroup._cards.push(card);
                 card._group = actionGroup;
                 transcriptLines.push(`   [Proposed: ${card._summary || describeAction(action)}]`);
+                log(`[Frontend] Action card shown in chat: ${action.type} - ${card._summary || describeAction(action)}`);
                 // Model URLs are verified automatically so a dead link can
                 // never waste a pod launch.
                 if (action.type === "add_model" && action.url) {
@@ -14669,6 +14707,7 @@ const summary = document.createElement("summary");
                             for (const b of card.querySelectorAll("button")) b.disabled = true;
                             for (const row of card.querySelectorAll(".action-buttons")) row.style.display = "none";
                             transcriptLines.push(`   [DENIED: ${card._summary || "edit"}]`);
+                            log(`[Frontend] Action card DENIED by the user: ${card._summary || "edit"}`);
                         } else {
                             card.remove();
                         }

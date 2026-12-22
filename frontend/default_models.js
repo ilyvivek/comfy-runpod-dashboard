@@ -61,6 +61,13 @@
         card.replaceChildren(el("div", "dm-oneline " + (ok ? "ok" : "no"), text));
     }
 
+    function uiLog(message) {
+        try {
+            fetch("/api/log/frontend", { method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ message: String(message).slice(0, 2000), level: "info" }) }).catch(() => {});
+        } catch (e) { /* logging must never break the UI */ }
+    }
+
     function renderProposal(p) {
         if (!p || typeof p !== "object" || !p.id || cards[p.id]) return;
         if (p.status && p.status !== "pending") return;
@@ -90,6 +97,7 @@
         card.appendChild(status);
 
         const act = async (which) => {
+            uiLog(`[DefaultModels] The user clicked ${which === "approve" ? "Approve" : "Keep current"} on the default-set card ${p.id} (${p.label || p.kind}).`);
             approve.disabled = keep.disabled = true;
             try {
                 const res = await apiCall(`/api/default-models/proposals/${encodeURIComponent(p.id)}/${which}`, { method: "POST" });
@@ -107,6 +115,7 @@
 
         cards[p.id] = card;
         dest.appendChild(card);
+        uiLog(`[DefaultModels] Default-set approval card shown on screen: ${p.label || p.kind} (${full.length} model(s) in the proposed set, proposal ${p.id}).`);
         try {
             if (dest.id === "chat-gen-list" && typeof openGenPanel === "function") openGenPanel();
             else dest.scrollTop = dest.scrollHeight;

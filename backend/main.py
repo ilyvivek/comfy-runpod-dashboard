@@ -6321,18 +6321,22 @@ async def set_default_models(req: dict[str, Any]) -> dict[str, Any]:
     carry `type` or `model_type` and LoRAs carry `strength`. Mirrors the GET
     endpoint's response shape so the UI can re-render the stack.
     """
-    from backend.default_models import public, save
+    # USER DECISION (2026-12-22): this no longer saves. It creates a PENDING proposal; the set is saved only when the
+    # user presses Approve on the default-set approval card (default_models_api approve route).
+    from backend.default_models import public
+    from backend.default_models_api import create_proposal, announce
     models = (req or {}).get("models")
     if not isinstance(models, list) or not models:
         raise HTTPException(status_code=422, detail="The default model stack cannot be empty.")
     try:
-        save(models)
+        prop = create_proposal("image", models, reason=str((req or {}).get("reason") or ""))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+    await announce(prop)
     data = public()
-    _names = ", ".join(str(m.get("filename") or "") for m in data.get("models") or [])
-    logger.info("[Server] Default model stack saved (%d model(s)): %s", len(data.get("models") or []), _names)
-    return {"ok": True, **data}
+    logger.info("[Server] Default model stack NOT saved directly: proposal %s sent to the user for approval (%d model(s)).",
+                prop["id"], len(prop["proposed"]))
+    return {"ok": True, "pending": True, "proposal": prop, **data}
 
 
 class DefaultModelsResolveRequest(BaseModel):

@@ -159,6 +159,28 @@ def _pending(pid: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     return rows, p
 
 
+@router.post("/api/default-models/propose")
+async def propose(req: dict[str, Any]) -> dict[str, Any]:
+    """A chat-level set_default_models / set_video_default_models lands here: it only creates a PENDING proposal
+    (the approval card appears through the websocket); nothing is saved until /proposals/{id}/approve."""
+    kind = str((req or {}).get("kind") or "").strip().lower()
+    models = (req or {}).get("models")
+    if not (isinstance(models, list) and models):
+        raise HTTPException(status_code=422, detail="The proposed default set cannot be empty.")
+    choice = None
+    if kind == "video":
+        from backend.video_default_models import normalise_choice, VIDEO_CHOICES
+        choice = normalise_choice(str((req or {}).get("model_choice") or ""))
+        if not choice:
+            raise HTTPException(status_code=422, detail="A video default set needs a valid model_choice: one of " + ", ".join(VIDEO_CHOICES) + ".")
+    try:
+        p = create_proposal(kind, models, reason=str((req or {}).get("reason") or ""), model_choice=choice)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    await announce(p)
+    return {"ok": True, "pending": True, "proposal": p}
+
+
 @router.get("/api/default-models/proposals")
 async def proposals_list() -> dict[str, Any]:
     return {"proposals": [r for r in _read() if r.get("status") == "pending"]}
