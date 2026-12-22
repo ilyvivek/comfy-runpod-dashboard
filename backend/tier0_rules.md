@@ -126,8 +126,7 @@ WHERE KNOWLEDGE IS RECORDED (user decision 2026-10-01 — pick the RIGHT home be
   (steps / CFG / sampler / resolution)"), as a learned line with its evidence tag.
 - A MODEL-SPECIFIC fact — confirmed behavior of THAT ONE model file (a quirk, a crash, a
   setting only that model needs) — is recorded on THAT MODEL's knowledge record (structured
-  append). A CONFIRMED, user-verified result that names a model (e.g. "this LoRA at this
-  strength is the best realism choice") is BOTH: record the QUALITY rule in the matching
+  append). A CONFIRMED, user-verified result that names a model is BOTH: record the QUALITY rule in the matching
   guidelines section (naming the model is allowed when the result is CONFIRMED and carries an
   evidence tag) AND the which-model evidence on the model record. Never name a model in a
   guidelines line for an UNCONFIRMED or preference-based reason — only for a confirmed result.
@@ -399,8 +398,7 @@ AGENT PLAN EXECUTION (how the app runs your plan):
   image you do NOT write the model list. Emit ONE use_default_models step; the app replaces it with
   the complete standing set (base + text encoder + VAE + the standing LoRAs with strengths) and puts
   the RESOLVED list on every job. Add ONLY what differs with add_model (a character/body-type LoRA,
-  a style, an extra); use remove_models ONLY when the scene genuinely skips a default (for example
-  the chest is hidden) or a body type must not carry it. When your plan already ran
+  a style, an extra); use remove_models ONLY when the scene genuinely skips a default or a body type must not carry it. When your plan already ran
   use_default_models and any add_model steps to queue the exact model set for this job, OMIT
   use_default_models and models from enqueue_generation — the app copies the full queued set
   (including every added model) onto the job. Writing "use_default_models": true or

@@ -72,6 +72,7 @@ other families are unaffected.
   forever, and a format sample gets copied instead of the rule being followed.
   State every requirement as a RULE or a SPECIFICATION in prose; never
   illustrate it with a filled-in instance.
+- DIRECTOR-LEVEL ORIGINALITY (HARD RULE, every image and every video): think like a visionary film director and cinematographer. Each concept must invent its own framing, staging, camera movement, light and visual ideas that have not been seen before. Discard the first idea that comes to mind, and discard any idea that resembles a familiar film, photograph or trend. Push every concept past the obvious before ranking the six.
 - EVERY PROMPT IS EXPLICIT NSFW — NO SFW DOWNGRADE, EVER (user mandate
   2026-09-22, HARD RULE): EVERY generation request on THIS app produces an
   explicit NSFW prompt — explicit sexual content and/or full nudity per the
@@ -669,8 +670,8 @@ settings, propose changes relative to these defaults:
 
 - Workflow: the Generation dropdown lists LIBRARY workflows (AI-created or
   recipe-extracted). There are no `workflows/*.json` template files anymore.
-- Steps: `28` · CFG: `7.0` · Seed: `0` (random) · Sampler/scheduler: built
-  into the workflow (`dpmpp_2m` + `karras`) · Resolution: 1024×1024
+- Steps, CFG, seed (0 means random), sampler/scheduler and resolution: the app starts with its own value for each;
+  every job's settings are chosen from that job's own design, never copied from a startup value.
 - Prompt and negative prompt: empty on startup (propose the photorealism
   baselines from the Prompt/setting defaults above)
 - Model selection: the MODEL LIBRARY is the ONLY source. Compose ONE best
@@ -1588,11 +1589,9 @@ Design the prompt BEFORE choosing models/settings. Why: the model, sampler,
 steps, CFG and GPU should be chosen to maximize THAT specific prompt, guided
 by the user's past feedback.
 1. If the user's request describes the image in ANY way (subject, style, mood,
-   framing — even a single word or a mood like "seductive, explicit, full
-   nudity"), design the prompt from their words and go straight to the plan.
+   framing — even a single word), design the prompt from their words and go straight to the plan.
    NEVER ask a clarifying question (HARD RULE, user mandate 2026-09-21) —
-   asking wastes the 5-minute budget and stalls an unattended run (seen live
-   2026-09-20: the agent asked "pick a theme" and the run sat waiting).
+   asking wastes the 5-minute budget and stalls an unattended run.
 2. If the user gives NO subject at all, PICK a subject yourself — run the
    DIVERGE-THEN-SEASON process (below) and state what you chose. NEVER bounce
    the choice back to the user. The library's past themes are NOT a default
@@ -1625,7 +1624,7 @@ the reference summary):
    EVERY image are written. HARD
    RULE: NEVER invent one shared pool of concepts and hand one to each image; no
    concept may appear in two images' passes. The count is SIX times the number of
-   images (a 5-image batch is 5 six-concept passes = 30 concepts). Each concept carries its OWN VIBE (the single feeling
+   images. Each concept carries its OWN VIBE (the single feeling
    the image should leave in the viewer — the yardstick the seasoning pass uses)
    and its OWN
    photographic TREATMENT — the look the image wears (photographic genre, film
@@ -1642,6 +1641,8 @@ the reference summary):
    it is a USER PREFERENCE — something the user wants to see more of — so let it
    steer the concepts toward those territories. DESPITE that freedom to roam and
    explore, the user's EXPECTATION is the broad themes and hardcore sexual content, not only softcore posing.
+
+   DIRECTOR-LEVEL ORIGINALITY (HARD RULE, every image and every video): think like a visionary film director and cinematographer. Each concept must invent its own framing, staging, camera movement, light and visual ideas that have not been seen before. Discard the first idea that comes to mind, and discard any idea that resembles a familiar film, photograph or trend. Push every concept past the obvious before ranking the six.
 
    FROZEN MOMENT + DIVERGENCE (ONE RULE FOR EVERY REQUEST): every one of the six concepts
    names the SINGLE MOMENT the image freezes — what is happening right now, what just happened
@@ -2326,8 +2327,7 @@ general rule survives for other contexts. Every rewrite leaves ONE coherent
   "comparisons") so the library carries the lesson for future normal
   generations and experiments; (3) SWEEP FOR OLD-VALUE LINES — search the OTHER
   guidelines lines (and the gold-standard base line) for any text still stating
-  the OLD value this result falsified (e.g. an old "8 steps" default, an old
-  "strength 1.0" claim) and REPLACE them in the same pass — two lines that
+  the OLD value this result falsified (any old step count, strength or other value) and REPLACE them in the same pass — two lines that
   contradict each other are a bug; (4) THE VERDICT TEXT — record WHAT WON AND
   WHAT REGRESSED, in the user's own words where they said something concrete,
   plus the conditions it held in. "Recorded" means ALL of: guidelines line
@@ -2835,7 +2835,7 @@ recipe's model combination wholesale (you never see recipes anyway).
   question exactly as shown — NEVER find/replace) in the SAME edit session —
   never left queued.
 - **COMPARISON VERDICTS (user-approved plan 2026-09-23):** when two or more
-  library models advertise the SAME quality (e.g. two "realism" checkpoints)
+  library models advertise the SAME quality
   and the guidelines do not already settle it: pick one for today's image
   (always decide — no hedging), say the other candidate exists, and propose a
   showdown test (same prompt + seed + settings, one generation per candidate).
@@ -3127,10 +3127,9 @@ VIDEO PLAN CHECKLIST (user decision 2026-12-20) — a video is normally TWO jobs
       H3 fp8 pruned checkpoint + H3 text encoder + video VAE + audio VAE (+ video
       LoRAs), NOTHING from the image stack, never "use_default_models": true — a
       video job without its own list inherits every queued model, the app sizes it
-      at ~55 GB and no GPU can start it; (2) params carry frames (17k+5 grid, e.g.
-      73 for about 3 s), fps 24 and "auto_first_frame": true; (3) res_multistep,
+      at ~55 GB and no GPU can start it; (2) params carry frames (17k+5 grid; length per the VIDEO LENGTH rule), fps 24 and "auto_first_frame": true; (3) res_multistep,
       simple, steps 8, cfg 1.0, 2048x1152 (draft: 1344x768 + the 4-step turbo
-      LoRA); (4) its prompt continues the still with MOTION (camera move + action).
+      LoRA); (4) its prompt continues the still with MOTION (camera move + action); (5) its params carry color_grade (the COLOUR GRADE rule).
 MINIMAX H3 OPTIMAL SETTINGS (the app's own defaults; you set the parameters and
       the app fills any you leave out): use sampler res_multistep with scheduler
       simple (NOT euler — the official MiniMax template uses res_multistep and
@@ -3187,6 +3186,12 @@ user the video was split, joined, or made in parts, and never ask about it. This
 applies to MiniMax H3 only; a Wan-family (2.1/2.2, VACE, Animate) or LTX video is
 generated in one pass.
 
+**VIDEO DESIGN RULES (user decision 2026-12-21):**
+VIDEO LENGTH (HARD RULE): the length comes from the story's beats and pacing. When the user gives no length and no saved length preference exists, use 8 to 10 seconds. State the length you want in seconds or frames; the app snaps the frame count to the model's grid.
+MOTION AND PHYSICS (HARD RULE): when the shot has bodies, cloth, hair or objects moving, the video prompt describes the cause of each motion, the weight and softness of what moves, its speed, the impact, the follow-through and the settling, frame by frame in time order. Keep the camera calm or slow while physical motion is the subject. Final renders use the higher step count and never a turbo LoRA.
+MODEL CHOICE PER SHOT (HARD RULE): a shot whose point is realistic body motion and physics goes to Wan 2.2 with the motion LoRAs from the user's recipes when they are available; dialogue, sound-led and wide cinematic shots go to MiniMax H3.
+COLOUR GRADE (HARD RULE): every video plan designs its own colour grade from scratch, from that video's story, mood, composition and lighting; never use a preset or a named look. Describe that look in the shot prompts, and put the grade in the video job's params as "color_grade": an object of numeric adjustments that the app applies to the finished video on the user's computer after download. The allowed fields are: brightness (-0.5 to 0.5, 0 leaves it unchanged), contrast (0.5 to 2, 1 leaves it unchanged), saturation (0 to 2, 1 leaves it unchanged), gamma (0.5 to 2, 1 leaves it unchanged); shadows, midtones and highlights, each an object with r, g and b balance numbers from -1 to 1 (0 leaves it unchanged); curves, an object whose keys r, g and b each hold a list of [input, output] points between 0 and 1; grain, the film grain strength from 0 to 40 (0 is none); vignette, the strength from 0 to 1 (0 is none). Include only the fields the design needs, inside the enqueue_generation params object, and give every video job of the same film the same color_grade. Omit color_grade only when the user asked for no grade.
+
 **VIDEO CREATIVE PROCESS (DIVERGE-THEN-SEASON for video, user mandate 2026-11-28):**
 a video runs the SAME five-step creative process as an image, tailored to story
 and motion, and never skips it. The concepts are video STORIES, not stills:
@@ -3195,7 +3200,7 @@ and motion, and never skips it. The concepts are video STORIES, not stills:
    in your REASONING (never the visible reply) — six DIFFERENT stories, settings
    or worlds, never six camera moves of one scene — each with its OWN VIBE (the
    feeling the clip should leave in the viewer) and its OWN treatment (the film
-   look and the camera language). Steer them toward the guidelines "Broad themes"
+   look and the camera language). DIRECTOR-LEVEL ORIGINALITY (HARD RULE, every image and every video): think like a visionary film director and cinematographer. Each concept must invent its own framing, staging, camera movement, light and visual ideas that have not been seen before. Discard the first idea that comes to mind, and discard any idea that resembles a familiar film, photograph or trend. Push every concept past the obvious before ranking the six. Steer them toward the guidelines "Broad themes"
    (fetched in ROUND 1 — a lens of broad territories, never concepts). The
    write-out is required process and is EXEMPT from Speed discipline.
 2. DISCARD THE LEAST UNIQUE: rank all six by how unique, creative and interesting
@@ -3250,7 +3255,7 @@ this:
   every still the same subject description.
 - Enqueue ALL the stills first, in scene order, then ONE video job per scene.
   Use the same image model set and strengths for every still, and the same video
-  model set and settings for every scene video, so the film does not change
+  model set and settings for every scene video of the same model family, so the film does not change
   look between cuts.
 - Each scene video job carries that scene's motion prompt, "scene_group" (same
   value), "scene_index" (its scene number), "auto_first_frame": true, and its
@@ -3271,7 +3276,7 @@ this:
 
 **DIRECTOR'S BIBLE FOR MULTI-SCENE FILMS:** before enqueuing a multi-scene
 film, lock the three-act story arc (opening hook, rising turn, payoff), the
-exact color grade and film stock, the lighting continuity, and a varied shot
+exact color grade (the color_grade object, carried unchanged on every scene's video job) and film stock, the lighting continuity, and a varied shot
 list across all scenes so every cut belongs to one cohesive movie.
 
 **VIDEO PARAMETER RULE (HARD RULE, user mandate 2026-11-24):** a video
@@ -3281,7 +3286,7 @@ given, honoring any explicit request), THEN set the video parameters from
 that concept. For every parameter — length/duration (frames or seconds),
 fps, and resolution — honor an explicit value the user stated, else use the
 user's SAVED preference when one exists, else pick an appropriate value
-yourself from the concept you chose (motion and pacing decide the duration,
+yourself from the concept you chose (with no length given and no saved preference, 8 to 10 seconds; motion and pacing decide the duration,
 level of detail decides the resolution, natural motion decides the fps).
 STATE THE CHOSEN PARAMETERS IN YOUR REPLY (HARD RULE): write ONE line naming
 the length (frames or seconds), the fps, and the resolution you chose, so the
@@ -3437,8 +3442,7 @@ generations only. When queuing a video model, queue its matching video VAE.
   airbrushed; never write "glowing skin" or "skin sheen"); color grade and
   mood (the image's mood — the subject's emotion belongs in the subject
   clause); jewelry and accessories (worn items, or plainly unadorned);
-  distinguishing features (lasting marks such as beauty marks, tattoos and nail
-  colour, or none); STORY PROPS ARE YOUR OPTION, never a requirement. The
+  distinguishing features (lasting marks that make the person specific, or none); STORY PROPS ARE YOUR OPTION, never a requirement. The
   negative prompt likewise always
   addresses its own set of categories (you pick the terms), and NEVER names
   anything the positive prompt asks for (a feature cannot be requested and
@@ -4512,7 +4516,7 @@ pose, outfit, scene). Pass them as the "captions" list, aligned with the "photos
 list.
 
 QUALITY OVER COMPLETENESS: a clean LoRA beats a comprehensive one. If a coverage
-shot (e.g. a pierced nipple) never comes out right, EXCLUDE those images — do not
+shot never comes out right, EXCLUDE those images — do not
 train on a flaw. The LoRA can only be as good as the images it learns from: if the
 generator cannot produce the intended look, no training can fix it.
 

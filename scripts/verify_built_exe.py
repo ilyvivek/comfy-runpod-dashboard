@@ -30,6 +30,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
     "backend.generation_queue": [
         # 2026-10-02 (reference-image feature): a job carries a reference image.
         ("reference-image job field (2026-10-02)", "reference_image", "string"),
+        ("AI-designed colour grade step (2026-12-21)", "[VideoGrade] Job %s: %s -> %s", "string"),
         # 2026-11-24 (opening-image rule): a MiniMax H3 video whose opening image
         # failed or is missing does NOT fall back to text-to-video - the job fails.
         ("video opening-image hard fail (2026-11-24)", "no completed image job for that scene", "string"),
@@ -1220,6 +1221,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("start_pod rule in the request-type map (2026-12-13)", "EARLY POD START: in this FIRST fetch round, also include start_pod", "string"),
         # 2026-11-27 (video memory + reuse): three video fetchers.
         ("video fetchers (2026-11-27)", "video_workflows", "string"),
+        ("video route colour grade pointer (2026-12-21)", "its params carry color_grade, the colour grade you design from scratch", "string"),
         ("video LoRA fetcher (2026-11-27)", "video_loras", "string"),
         # 2026-11-27 (video memory): the per-family defaults fetcher.
         ("video settings fetcher (2026-11-27)", "VIDEO SETTINGS", "string"),
@@ -1568,6 +1570,8 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
     "backend.video_stitch": [
         ("video frame extractor sseof fallback (2026-12-21)", "-sseof", "string"),
         ("film color grade helper (2026-12-21)", "apply_color_grade", "name"),
+        ("AI-designed colour grade applier (2026-12-21)", "apply_designed_grade", "name"),
+        ("AI-designed colour grade log (2026-12-21)", "[VideoGrade] Applying the designed colour grade to", "string"),
         ("video frame extractor (2026-12-21)", "extract_video_frame", "name"),
         # 2026-11-24 (user decision): the finished per-segment clips of a long
         # video are joined into ONE file on the user's OWN computer with ffmpeg.
@@ -2087,6 +2091,23 @@ def main() -> int:
         ('dist/tier0_rules.md', 'FETCH THE QUEUE FRESH BEFORE YOU EDIT IT'),
         ('backend/tier0_creative_process.md', 'If the opening image fails, the video is NOT generated.'),
         ('dist/tier0_creative_process.md', 'If the opening image fails, the video is NOT generated.'),
+        # 2026-12-21 long-form stage 1: director-level originality, video length, physics, model choice, designed colour grade.
+        ('backend/tier0_creative_process.md', 'DIRECTOR-LEVEL ORIGINALITY (HARD RULE, every image and every video)'),
+        ('dist/tier0_creative_process.md', 'DIRECTOR-LEVEL ORIGINALITY (HARD RULE, every image and every video)'),
+        ('backend/tier0_creative_process.md', 'VIDEO LENGTH (HARD RULE): the length comes from the story'),
+        ('dist/tier0_creative_process.md', 'VIDEO LENGTH (HARD RULE): the length comes from the story'),
+        ('backend/tier0_creative_process.md', 'MOTION AND PHYSICS (HARD RULE)'),
+        ('dist/tier0_creative_process.md', 'MOTION AND PHYSICS (HARD RULE)'),
+        ('backend/tier0_creative_process.md', 'MODEL CHOICE PER SHOT (HARD RULE)'),
+        ('dist/tier0_creative_process.md', 'MODEL CHOICE PER SHOT (HARD RULE)'),
+        ('backend/tier0_creative_process.md', 'COLOUR GRADE (HARD RULE): every video plan designs its own colour grade from scratch'),
+        ('dist/tier0_creative_process.md', 'COLOUR GRADE (HARD RULE): every video plan designs its own colour grade from scratch'),
+        ('backend/assistant_knowledge.md', 'COLOUR GRADE (HARD RULE): every video plan designs its own colour grade from scratch'),
+        ('dist/assistant_knowledge.md', 'COLOUR GRADE (HARD RULE): every video plan designs its own colour grade from scratch'),
+        ('backend/assistant_knowledge.md', 'DIRECTOR-LEVEL ORIGINALITY (HARD RULE, every image and every video)'),
+        ('dist/assistant_knowledge.md', 'DIRECTOR-LEVEL ORIGINALITY (HARD RULE, every image and every video)'),
+        ('backend/assistant_guidelines.md', 'DIRECTOR-LEVEL ORIGINALITY (HARD RULE, every image and every video)'),
+        ('dist/assistant_guidelines.md', 'DIRECTOR-LEVEL ORIGINALITY (HARD RULE, every image and every video)'),
         ('backend/tier0_rules.md', 'THE PASS-OR-FAIL TEST FOR ANY PICTURE OF PEOPLE'),
         ('dist/tier0_rules.md', 'THE PASS-OR-FAIL TEST FOR ANY PICTURE OF PEOPLE'),
         ('backend/tier0_rules.md', 'AN ATTACHED PICTURE PLACES THE FACE, NOT THE BODY'),

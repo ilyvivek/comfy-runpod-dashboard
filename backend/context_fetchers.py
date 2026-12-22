@@ -52,7 +52,7 @@ Fetcher = Callable[[str, set[str]], Awaitable[FetcherResult]]
 # sets the compact cinematic floor and short body/breast/beauty anchors. These
 # categories govern coverage so every prompt stays tight, visual, and complete.
 PROMPT_SKELETON_CATEGORIES: list[tuple[str, str]] = [
-    ("Photo kind", "the kind of photograph this is — the treatment chosen in the concept pass (photographic genre, film or print character, era, lighting philosophy); always a real photograph, never a render or illustration; name the lens when it fits; never write 'no glow no sheen no airbrush'"),
+    ("Photo kind", "the kind of photograph this is — the treatment chosen in the concept pass (photographic genre, film or print character, era, lighting philosophy); always a real photograph, never a render or illustration; name the lens when it fits; never write a phrase that denies glow, sheen or airbrushing"),
     ("Environment", "where and when it happens, the space around the subject"),
     ("Lighting", "its character, direction, and shadow depth — concrete physical light sources, never flat even brightness unless the concept demands it"),
     ("Subject", "the person described concisely and vividly — age, race/ethnicity, hair colour, length, texture, style and how it interacts with the scene; genuine natural girl-next-door beauty with freshly varied bone structure, face shape, expression, and gaze tailored to the scene (never a canned catchlights block; when the head turns away, describe hair and head direction without forcing eyes/catchlights); in multi-person scenes distinguish each person cleanly"),
@@ -60,10 +60,10 @@ PROMPT_SKELETON_CATEGORIES: list[tuple[str, str]] = [
     ("Anatomy", "place the full verbatim body sentence early (right after 1 to 2 short sentences of photo, setting, and lighting, before pose, action, or any male partner): 'a curvy muscular {ETHNICITY} gym woman with a soft hourglass figure, wide hips, slim waist, large natural supple breasts with small pale areolae, thick muscular glutes thighs and calves with toned fullness not vascularity, natural pore-textured skin' — PLUS a second crisp clause alongside the pose for 'her large, heavy, full supple pendulous breasts hanging heavily with a soft jiggly gravity drape, pierced nipples with prominent thick-gauge barbell or hoop ring'; in multi-woman scenes give each woman her own verbatim body sentence and second breast/piercing clause individually"),
     ("Explicit detail", "visible genital detail when the scene is explicit"),
     ("Camera and composition", "shot distance, angle, framing, headroom, depth of field"),
-    ("Skin, texture and surface realism", "pores, subsurface scattering, droplets, natural surface texture, plus the micro-detail the scene allows (goosebumps, breath vapour, tears, wet strands, skin compression)"),
+    ("Skin, texture and surface realism", "pores, subsurface scattering, droplets, natural surface texture, plus whatever micro-detail the scene physically allows"),
     ("Color grade and mood", "the palette and the feeling of the image (the subject's own emotion belongs in Subject)"),
-    ("Jewelry and accessories", "worn items (jewelry, glasses, and the like), or plainly unadorned"),
-    ("Distinguishing features", "lasting marks that make the person specific (beauty marks, tattoos, nail colour, and similar), or none"),
+    ("Jewelry and accessories", "every worn item, or plainly unadorned"),
+    ("Distinguishing features", "lasting marks that make the person specific, or none"),
 ]
 
 
@@ -763,7 +763,7 @@ async def _f_recipes_search(query: str, seen: set[str]) -> FetcherResult:
     from backend.recipe_library import load_library, get_recipe_full
     q = (query or "").strip().lower()
     if not q:
-        return ("(recipes_search needs a query — a recipe name fragment, e.g. a physique or body-type word)", 0, [])
+        return ("(recipes_search needs a query — a recipe name fragment, or a physique or body-type word)", 0, [])
     # Match the query against the recipe NAME, its ID, and its personal_notes
     # (the user's own stated model purposes live there — e.g. a physique word).
     matches: list[str] = []
@@ -1672,13 +1672,13 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "Do NOT fetch open_questions for a normal generation — it is the experiment queue and is fetched ONLY when the user asks for an experiment. "
     "If a needed guidelines "
     "section is not listed, fetch "
-    "guidelines_toc first to see the full list. THE MODEL SET IS THE DEFAULT STACK (HARD RULE) — for every IMAGE job, INCLUDING a video's opening still; the VIDEO job itself never inherits it (see the video route): for an image emit ONE use_default_models step; add only what DIFFERS with add_model (a character/body-type LoRA, a style, an extra); use remove_models ONLY when the scene genuinely skips a default (for example the chest is hidden) or a body type must not carry it. Use a full explicit models list ONLY for a video, a base-model change, or an experiment. COMPANION FETCH (HARD RULE, only when you DEVIATE from the default base): a diffusion-model "
+    "guidelines_toc first to see the full list. THE MODEL SET IS THE DEFAULT STACK (HARD RULE) — for every IMAGE job, INCLUDING a video's opening still; the VIDEO job itself never inherits it (see the video route): for an image emit ONE use_default_models step; add only what DIFFERS with add_model (a character/body-type LoRA, a style, an extra); use remove_models ONLY when the scene genuinely skips a default or a body type must not carry it. Use a full explicit models list ONLY for a video, a base-model change, or an experiment. COMPANION FETCH (HARD RULE, only when you DEVIATE from the default base): a diffusion-model "
     "(raw UNET) route REQUIRES a text encoder + a VAE queued alongside it — when a diffusion-model route "
     "is a candidate, fetch the companion text encoder + VAE (models_library, model_get, or a targeted "
     "models_search) BEFORE concluding the route is unavailable; never abandon a diffusion route for lack "
     "of companion URLs without first checking the library, and never choose a self-contained checkpoint "
     "route MERELY to avoid the companion fetch.",
-    "- create video(s) — VIDEO GENERATION (user mandate 2026-11-23): VIDEO PLAN CHECKLIST (user decision 2026-12-20) — a video is normally TWO jobs: JOB 1 = the OPENING STILL, a normal high-quality IMAGE designed exactly like an image request (the default image stack via \"use_default_models\": true on ITS enqueue_generation, a photographic still prompt, image settings, no frames); JOB 2 = the MiniMax H3 VIDEO that starts from that still. The VIDEO job: (1) carries its OWN full explicit \"models\" list = the H3 fp8 pruned checkpoint + the H3 text encoder + the H3 video VAE + the H3 audio VAE (+ any video LoRA) and NOTHING from the image stack, and never \"use_default_models\": true — a video job with no models list inherits every queued model (image stack + H3), the app then sizes it at ~55 GB and NO GPU can start it; (2) its params carry frames (17k+5 grid, e.g. 73 for about 3 s), fps 24 and \"auto_first_frame\": true; (3) sampler res_multistep, scheduler simple, steps 8, cfg 1.0, 2048x1152 (draft: 1344x768 + the 4-step turbo LoRA); (4) its prompt continues the still with MOTION over time (camera move + action). EARLY VIDEO POD START: in the FIRST fetch round of a clear video request, when the live app state shows no pod running or starting, also include start_pod_video (give the query draft when the user asks for a draft, quick or cheap test) so the pod boots with the image stack and the H3 files while you design; never for chat, questions, edits or a different base model, and never twice in one turn; do NOT also call start_pod. Queue the H3 files with add_model too, so the pod downloads them. The image-creation route applies "
+    "- create video(s) — VIDEO GENERATION (user mandate 2026-11-23): VIDEO PLAN CHECKLIST (user decision 2026-12-20) — a video is normally TWO jobs: JOB 1 = the OPENING STILL, a normal high-quality IMAGE designed exactly like an image request (the default image stack via \"use_default_models\": true on ITS enqueue_generation, a photographic still prompt, image settings, no frames); JOB 2 = the MiniMax H3 VIDEO that starts from that still. The VIDEO job: (1) carries its OWN full explicit \"models\" list = the H3 fp8 pruned checkpoint + the H3 text encoder + the H3 video VAE + the H3 audio VAE (+ any video LoRA) and NOTHING from the image stack, and never \"use_default_models\": true — a video job with no models list inherits every queued model (image stack + H3), the app then sizes it at ~55 GB and NO GPU can start it; (2) its params carry frames (17k+5 grid; with no length given and no saved preference the video is 8 to 10 seconds), fps 24 and \"auto_first_frame\": true; (3) sampler res_multistep, scheduler simple, steps 8, cfg 1.0, 2048x1152 (draft: 1344x768 + the 4-step turbo LoRA); (4) its prompt continues the still with MOTION over time (camera move + action); (5) its params carry color_grade, the colour grade you design from scratch for this video (COLOUR GRADE rule in the Tier-0 video section and knowledge 13.1a). EARLY VIDEO POD START: in the FIRST fetch round of a clear video request, when the live app state shows no pod running or starting, also include start_pod_video (give the query draft when the user asks for a draft, quick or cheap test) so the pod boots with the image stack and the H3 files while you design; never for chat, questions, edits or a different base model, and never twice in one turn; do NOT also call start_pod. Queue the H3 files with add_model too, so the pod downloads them. The image-creation route applies "
     "verbatim (two rounds; the app already attached pod_state + queue_state, and a video uses an EXPLICIT models list rather than the image default stack) — fetch "
     "knowledge_section \"13.1a VIDEO GENERATION\" in ROUND 1 (the full video creative process, the "
     "one-job-one-shot rule, the multi-scene rule, the segment-continuity rule, and the H3 settings) — with the video "
@@ -1724,7 +1724,7 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "VIDEO parameter preferences live there); "
     "and models_search for video-capable LoRAs. VIDEO PARAMETER RULE (HARD RULE): honor an explicit value "
     "the user stated; else use the user's SAVED preference when one exists; else decide the value yourself "
-    "from the concept you chose, exactly like an image generation's settings. NEVER ask the user about a "
+    "from the concept you chose, exactly like an image generation's settings (with no length given and no saved preference, use 8 to 10 seconds). NEVER ask the user about a "
     "video parameter and never block a generation to ask; the user may choose any length freely — there is "
     "NO length limit. STATE the chosen length, fps and resolution in your reply. NEVER save a video parameter "
     "preference unless the user explicitly says to. The video job must carry \"frames\" and \"fps\" in its params. "

@@ -551,3 +551,205 @@ def extract_video_frame(video_path: Path, time_s: float) -> bytes | None:
             logger.warning("[VideoStitch] Frame extraction (%s) error for %s: %s", label, src.name, exc)
     logger.warning("[VideoStitch] Frame extraction failed after all fallbacks (%s).", last_err)
     return None
+
+
+# ------------------------------------------------------------------ AI-designed colour grade
+# The AI designs a colour grade per video and sends it as the job param
+# "color_grade" (an object of numbers). The numbers are validated against this
+# whitelist, turned into an ffmpeg -vf chain and applied to the finished video on
+# this computer. Nothing outside the whitelist ever reaches ffmpeg.
+
+# field -> (lowest allowed, highest allowed, neutral value that needs no filter)
+_GRADE_EQ_FIELDS: dict[str, tuple[float, float, float]] = {
+    "brightness": (-0.5, 0.5, 0.0),
+    "contrast": (0.5, 2.0, 1.0),
+    "saturation": (0.0, 2.0, 1.0),
+    "gamma": (0.5, 2.0, 1.0),
+}
+_GRADE_BALANCE_KEYS = ("shadows", "midtones", "highlights")
+_GRADE_BALANCE_CODE = {"shadows": "s", "midtones": "m", "highlights": "h"}
+_GRADE_CURVE_CHANNELS = ("r", "g", "b")
+_GRADE_ALLOWED_KEYS = (
+    "brightness", "contrast", "saturation", "gamma",
+    "shadows", "midtones", "highlights", "curves", "grain", "vignette",
+)
+_GRADE_MAX_CURVE_POINTS = 12
+
+
+def _grade_number(value: object, low: float, high: float, label: str) -> float | None:
+    """A finite number clamped into [low, high], or None when it is not a number."""
+    if isinstance(value, bool):
+        logger.warning("[VideoGrade] Field '%s' expected a number between %g and %g, found %r - dropped.", label, low, high, value)
+        return None
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        logger.warning("[VideoGrade] Field '%s' expected a number between %g and %g, found %r - dropped.", label, low, high, value)
+        return None
+    if number != number or number in (float("inf"), float("-inf")):
+        logger.warning("[VideoGrade] Field '%s' expected a finite number between %g and %g, found %r - dropped.", label, low, high, value)
+        return None
+    clamped = min(high, max(low, number))
+    if clamped != number:
+        logger.warning("[VideoGrade] Field '%s' expected %g to %g, found %g - clamped to %g.", label, low, high, number, clamped)
+    return clamped
+
+
+def build_designed_grade_filter(grade: object) -> str:
+    """Turn the AI's color_grade object into an ffmpeg -vf chain ('' when nothing usable).
+
+    Only the whitelisted fields are read, every number is clamped to its range,
+    and unknown keys are dropped with a log line.
+    """
+    if not isinstance(grade, dict) or not grade:
+        logger.warning("[VideoGrade] color_grade expected a non-empty object of numbers, found %r - no grade applied.", grade)
+        return ""
+    for key in grade:
+        if key not in _GRADE_ALLOWED_KEYS:
+            logger.warning("[VideoGrade] Unknown color_grade key: expected one of %s, found %r - dropped.", ", ".join(_GRADE_ALLOWED_KEYS), key)
+    parts: list[str] = []
+
+    eq_terms: list[str] = []
+    for name, (low, high, neutral) in _GRADE_EQ_FIELDS.items():
+        if name not in grade:
+            continue
+        number = _grade_number(grade[name], low, high, name)
+        if number is None or abs(number - neutral) < 1e-6:
+            continue
+        eq_terms.append(f"{name}={number:.4f}")
+    if eq_terms:
+        parts.append("eq=" + ":".join(eq_terms))
+
+    balance_terms: list[str] = []
+    for band in _GRADE_BALANCE_KEYS:
+        if band not in grade:
+            continue
+        spec = grade[band]
+        if not isinstance(spec, dict):
+            logger.warning("[VideoGrade] Field '%s' expected an object with r, g and b numbers, found %r - dropped.", band, spec)
+            continue
+        for key in spec:
+            if key not in ("r", "g", "b"):
+                logger.warning("[VideoGrade] Field '%s' key expected one of r, g, b, found %r - dropped.", band, key)
+        for channel in ("r", "g", "b"):
+            if channel not in spec:
+                continue
+            number = _grade_number(spec[channel], -1.0, 1.0, f"{band}.{channel}")
+            if number is None or abs(number) < 1e-6:
+                continue
+            balance_terms.append(f"{channel}{_GRADE_BALANCE_CODE[band]}={number:.4f}")
+    if balance_terms:
+        parts.append("colorbalance=" + ":".join(balance_terms))
+
+    if "curves" in grade:
+        spec = grade["curves"]
+        curve_terms: list[str] = []
+        if not isinstance(spec, dict):
+            logger.warning("[VideoGrade] Field 'curves' expected an object keyed by r, g, b, found %r - dropped.", spec)
+        else:
+            for key in spec:
+                if key not in _GRADE_CURVE_CHANNELS:
+                    logger.warning("[VideoGrade] Field 'curves' key expected one of r, g, b, found %r - dropped.", key)
+            for channel in _GRADE_CURVE_CHANNELS:
+                points_raw = spec.get(channel)
+                if points_raw is None:
+                    continue
+                points: dict[float, float] = {}
+                if isinstance(points_raw, (list, tuple)):
+                    for pair in list(points_raw)[:_GRADE_MAX_CURVE_POINTS]:
+                        if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+                            logger.warning("[VideoGrade] Curve '%s' point expected [input, output], found %r - dropped.", channel, pair)
+                            continue
+                        x = _grade_number(pair[0], 0.0, 1.0, f"curves.{channel}.input")
+                        y = _grade_number(pair[1], 0.0, 1.0, f"curves.{channel}.output")
+                        if x is None or y is None:
+                            continue
+                        points[round(x, 4)] = round(y, 4)
+                else:
+                    logger.warning("[VideoGrade] Curve '%s' expected a list of [input, output] points, found %r - dropped.", channel, points_raw)
+                if len(points) < 2:
+                    if points_raw not in (None, [], ()):
+                        logger.warning("[VideoGrade] Curve '%s' expected at least 2 usable points, found %d - dropped.", channel, len(points))
+                    continue
+                joined = " ".join(f"{x:g}/{y:g}" for x, y in sorted(points.items()))
+                curve_terms.append(f"{channel}='{joined}'")
+        if curve_terms:
+            parts.append("curves=" + ":".join(curve_terms))
+
+    if "grain" in grade:
+        grain = _grade_number(grade["grain"], 0.0, 40.0, "grain")
+        if grain is not None and grain >= 0.5:
+            parts.append(f"noise=alls={grain:.1f}:allf=t+u")
+
+    if "vignette" in grade:
+        vig = _grade_number(grade["vignette"], 0.0, 1.0, "vignette")
+        if vig is not None and vig > 0.01:
+            angle = 1.5708 - vig * (1.5708 - 0.2)
+            parts.append(f"vignette=angle={angle:.4f}")
+
+    return ",".join(parts)
+
+
+def apply_designed_grade(video_path: Path, grade: object) -> bool:
+    """Apply the AI's color_grade to a finished video, in place.
+
+    On success the graded video keeps the original file name (so the gallery,
+    title sidecar and scene joining all see the graded video) and the original
+    is kept beside it as '<stem>_ungraded.mp4'. On ANY failure the ungraded
+    video stays as it was and False is returned - a grade never fails a job.
+    """
+    src = Path(video_path)
+    try:
+        chain = build_designed_grade_filter(grade)
+        if not chain:
+            logger.info("[VideoGrade] color_grade held no usable adjustment for %s - the video is delivered ungraded.", src.name)
+            return False
+        if not src.is_file():
+            logger.warning("[VideoGrade] Grade source expected an existing file, found none at %s - delivered ungraded.", src)
+            return False
+        exe = ffmpeg_exe()
+        if not exe:
+            logger.warning("[VideoGrade] ffmpeg expected on this computer, found none - %s is delivered ungraded.", src.name)
+            return False
+        tmp = src.with_name(f"{src.stem}_gradetmp.mp4")
+        cmd = [
+            exe, "-y", "-hide_banner", "-loglevel", "error",
+            "-i", str(src),
+            "-vf", chain,
+            "-c:v", "libx264", "-preset", "fast", "-crf", "17",
+            "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart",
+            str(tmp),
+        ]
+        logger.info("[VideoGrade] Applying the designed colour grade to %s with filter chain: %s", src.name, chain)
+        ok, detail = _run_ffmpeg(cmd)
+        if not ok or not tmp.is_file() or tmp.stat().st_size <= 0:
+            logger.error("[VideoGrade] ffmpeg expected to write the graded video, found a failure (%s) - %s is delivered ungraded.", detail or "empty output", src.name)
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return False
+        kept = src.with_name(f"{src.stem}_ungraded.mp4")
+        idx = 2
+        while kept.exists():
+            kept = src.with_name(f"{src.stem}_ungraded_{idx}.mp4")
+            idx += 1
+        try:
+            os.replace(src, kept)
+            try:
+                os.replace(tmp, src)
+            except OSError:
+                os.replace(kept, src)
+                raise
+        except OSError as exc:
+            logger.error("[VideoGrade] Could not swap in the graded video for %s (%s) - delivered ungraded.", src.name, exc)
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return False
+        logger.info("[VideoGrade] Graded video delivered as %s; the original is kept as %s.", src.name, kept.name)
+        return True
+    except Exception as exc:
+        logger.error("[VideoGrade] Unexpected grade failure for %s (%s) - delivered ungraded.", src.name, exc)
+        return False

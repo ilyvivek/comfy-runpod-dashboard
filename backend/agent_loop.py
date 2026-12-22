@@ -905,8 +905,23 @@ def _plan_job_video_fields(
             _fam = ""
         _aff = pick("auto_first_frame")
         if _fam and (_aff or pick("fps")):
-            fr = 73
-            how = f"a {_fam} video checkpoint with fps/auto_first_frame but no frame count (assumed 73 = 3 s at 24 fps)"
+            # No length given: assume the app's default of about 9 s, using this family's own fps
+            # and frame grid from _VIDEO_FAMILY_DEFAULTS (H3 17k+5 -> 209 frames, Wan 4k+1 -> 145).
+            try:
+                from backend.recipe_library import _VIDEO_FAMILY_DEFAULTS as _VFD
+                _fd = _VFD.get(_fam) or {}
+            except Exception:
+                _fd = {}
+            _ffps = int(_fd.get("fps") or fps or 24)
+            _blk = int(_fd.get("frame_block") or 0)
+            _off = int(_fd.get("frame_offset") or 0)
+            _target = int(round(9.0 * _ffps))
+            if _blk > 0:
+                fr = max(1, int(round((_target - _off) / _blk))) * _blk + _off
+            else:
+                fr = _target
+            how = (f"a {_fam} video checkpoint with fps/auto_first_frame but no frame count "
+                   f"(assumed {fr} frames = {fr / _ffps:.1f} s at {_ffps} fps, the app's default of about 9 s)")
     if fr <= 0:
         how = ""
     return w, h, fr, how
@@ -2254,7 +2269,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         _moved_fields: list[str] = []
         for _k in ("prompt", "negative_prompt", "auto_first_frame", "frames", "fps",
                    "width", "height", "scene_group", "scene_index",
-                   "hold_identity", "refine", "interpolate"):
+                   "hold_identity", "refine", "interpolate", "color_grade"):
             if params.get(_k) in (None, "") and action.get(_k) not in (None, ""):
                 params[_k] = action.get(_k)
                 _moved_fields.append(_k)

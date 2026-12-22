@@ -6612,6 +6612,9 @@ def _scan_outputs() -> list[dict[str, Any]]:
                 continue
             for f in sorted(day_dir.iterdir(), reverse=True):
                 if f.suffix.lower() in _OUTPUT_EXTENSIONS:
+                    # The original of a colour-graded video is kept beside it but the gallery shows only the graded one.
+                    if f.stem.endswith("_ungraded") or "_ungraded_" in f.stem:
+                        continue
                     results.append(_output_entry(f))
                     index.setdefault(f.name, f)
                     seen.add(str(f))

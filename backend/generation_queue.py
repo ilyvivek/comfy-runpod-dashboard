@@ -1065,6 +1065,20 @@ class GenerationQueue:
                 job.job_id,
             )
             raise RuntimeError("ComfyUI finished the render but reported no output file — nothing could be downloaded.")
+        # AI-DESIGNED COLOUR GRADE (user decision 2026-12-21): a video job may carry params.color_grade
+        # (numbers only). It is applied locally to the finished mp4 (after segments are joined); the
+        # graded video keeps the file name and the original is kept as <stem>_ungraded.mp4. A failure
+        # here is logged and the ungraded video is delivered - it never fails the job.
+        _grade_spec = (job.params or {}).get("color_grade")
+        if _grade_spec and int((job.params or {}).get("frames") or 0) > 0:
+            try:
+                from backend.video_stitch import apply_designed_grade
+                for _gf in list(job.output_files):
+                    if str(_gf).lower().endswith(".mp4"):
+                        _graded = await asyncio.to_thread(apply_designed_grade, Path(_gf), _grade_spec)
+                        logger.info("[VideoGrade] Job %s: %s -> %s", job.job_id, Path(_gf).name, "graded" if _graded else "left ungraded")
+            except Exception as _grade_exc:
+                logger.error("[VideoGrade] Job %s: grade step failed (%s) - the ungraded video is delivered.", job.job_id, _grade_exc)
         job.status = "done"
         job.finished_at = time.time()
         try:
