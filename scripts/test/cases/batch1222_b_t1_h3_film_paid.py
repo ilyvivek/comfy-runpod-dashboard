@@ -33,4 +33,4 @@ async def teardown(harness: dict) -> None:
     await lf.paid_teardown(harness, LABEL, KEY)
 
 
-checks = lf.build_checks(KEY, LABEL, "film", {'expect_card': True, 'expect_cast': True, 'auto_approve_test': True, 'studio': True, 'sound': True, 'min_pieces': 1, 'timeout_s': 1700.0, 'render_canvas': (864, 480), 'final_fps': 24, 'what': 'T1 H3 film (card auto-approve, cast, small render + upscale + RIFE, sound, joins)', 'must_log': [('[LongForm]', 'long-form plan processing'), ('[VideoStitch]', 'film join')]})
+checks = lf.build_checks(KEY, LABEL, "film", {'expect_card': True, 'expect_cast': True, 'auto_approve_test': True, 'studio': True, 'sound': True, 'min_pieces': 1, 'timeout_s': 1700.0, 'render_canvas': (864, 480), 'final_fps': 24, 'what': 'T1 H3 film (card auto-approve, cast, small render + upscale, 24 fps, sound, joins)', 'must_log': [('[LongForm]', 'long-form plan processing'), ('[VideoStitch]', 'film join')]})

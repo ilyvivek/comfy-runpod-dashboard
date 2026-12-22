@@ -520,13 +520,14 @@ def assert_media(harness: dict, label: str, key: str, cfg: dict, ev: dict, tag: 
             tot_d = sum(p["dur"] for p in parts)
             imp = [round(sum(r["frames"] for r in rows) / tot_d, 1)] if tot_d else []
         notes.append(f"render fps implied by frames/length: {imp} -> final {final['fps']:g} fps")
-        if imp and max(imp) >= ffps - 1:
-            probs.append(f"render fps {max(imp)} is not below the final {ffps} - frames were not rendered at a lower fps and interpolated")
-        if cfg.get("render_fps") and imp and any(abs(x - cfg["render_fps"]) > 3 for x in imp):
-            probs.append(f"render fps {imp}, expected about {cfg['render_fps']}")
+        # Only Wan renders below the final fps (then RIFE); H3/MiniMax stay at the final fps (no fps input).
+        rfps = cfg.get("render_fps") or ffps
+        if imp and any(abs(x - rfps) > 3 for x in imp):
+            probs.append(f"render fps {imp}, expected about {rfps}")
+    low = (cfg.get("render_fps") or ffps) < ffps - 1
     rife = grep(ev, "rife", "FrameInterpolat", "interpolation x", tail=2, width=200)
     notes.append("interpolation log: " + " | ".join(rife))
-    if not rife:
+    if low and not rife:
         probs.append("no interpolation (RIFE/FrameInterpolate) log line")
     # sound + sync
     if cfg.get("sound"):
