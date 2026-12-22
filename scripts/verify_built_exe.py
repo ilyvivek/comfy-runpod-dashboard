@@ -1859,7 +1859,7 @@ def main() -> int:
         ("backend/runpod_manager.py", "user %s threshold %.0f s"),
         ("backend/runpod_manager.py", "(source: ranged GET)"),
         ("backend/agent_loop.py", "_plan_job_video_fields"),
-        ("backend/assistant_knowledge.md", "DEFAULT = 1344x768, 8 steps, no turbo, fp8 pruned checkpoint"),
+        ("backend/assistant_knowledge.md", "DEFAULT = the small render canvas 864x480, 8 steps, no turbo, fp8 pruned checkpoint"),
         ("dist/assistant_knowledge.md", "A request to make a video from the attached picture"),
         # 2026-11-24 (long-video loss fix): each finished segment is saved on the
         # pod as its own file and the segments are joined on the user's OWN

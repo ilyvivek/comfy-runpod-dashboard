@@ -375,8 +375,7 @@ a wording fix) does not need this flow.
 A video request uses the same plan as an image, plus the video params: the video
 job's params carry "frames" (total frame count) and "fps", and a MiniMax H3 video
 also queues its text encoder, its video VAE and its audio VAE. The app snaps the
-frame count to the model's 17-frame grid and uses the 1344x768 canvas at 8 steps with no turbo LoRA and upscales the finished video itself with an AI upscaler (2K only when the user asks: write width 2048 and height 1152 in params) unless the user asked for another
-size (1344x768 8-step when they ask for cheaper or faster; 1344x768 with the 4-step turbo LoRA as a DRAFT/framing check only, which you must say is a draft and re-render at the default).
+frame count to the model's 17-frame grid and renders at the family's small canvas (omit width and height; H3 864x480, Wan 2.2 832x480) at 8 steps with no turbo LoRA and upscales each piece to 1080 lines tall with an AI upscaler by itself (2K only when the user asks: write width 2048 and height 1152 in params, which turns the upscale off). A DRAFT is a rough first draft on the same small canvas with the 4-step turbo LoRA; the final builds on it with the same seeds. Speed is the first priority for video.
 
 VIDEO LENGTH (HARD RULE): the length comes from the story's beats and pacing. When the user gives no length and no saved length preference exists, use 8 to 10 seconds. State the length you want in seconds or frames; the app snaps the frame count to the model's grid.
 
