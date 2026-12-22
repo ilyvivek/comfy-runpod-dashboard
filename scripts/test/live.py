@@ -223,9 +223,9 @@ _MILESTONES = [
     (re.compile(r"Progress stream connected|Executing node"), "gen_started"),
     (re.compile(r"Prompt \S+ ended|Progress stream ended"), "gen_finished"),
     (re.compile(r"Saved .*_seg\d+|Downloaded finished segment"), "piece_saved"),
-    (re.compile(r"Created client for https"), "pod_ready"),
-    (re.compile(r"(?i)(deploy|launch|creat)\w*[^\n]{0,40}\bpod\b"), "pod_launch"),
-    (re.compile(r"(?i)(pod|comfy\w*) (is )?ready|boot(strap)? (complete|finished)"), "pod_boot_ready"),
+    # exact lines only (the old loose patterns fired 12 launch events for one pod); each once per pod id
+    (re.compile(r"RACE WINNER is now the session pod: .*?id=(\w+)"), "pod_launch"),
+    (re.compile(r"\[Create\] Pod ready \d+ s after the GPU race started"), "pod_ready"),
     (re.compile(r"Parking pod|Terminating \d+ pod|terminated successfully"), "pod_end"),
     (re.compile(r"Download complete"), "download_complete"),
     (re.compile(r"BOOT FAILURE"), "boot_failure"),
@@ -253,7 +253,19 @@ def on_log_line(line: str) -> None:
                 emit("gen_started", line=line[-160:])
             return
         for rx, name in _MILESTONES:
-            if rx.search(line):
+            mm = rx.search(line)
+            if mm:
+                if name in ("pod_launch", "pod_ready"):
+                    key = f"{name}:{mm.group(1) if mm.groups() else _S.get('last_pod', '')}"
+                    if name == "pod_launch":
+                        _S["last_pod"] = mm.group(1)
+                        _S["pod_ready_n"] = 0
+                    else:
+                        key = f"pod_ready:{_S.get('last_pod', '')}"
+                    seen = _S.setdefault("pod_seen", set())
+                    if key in seen:
+                        return
+                    seen.add(key)
                 if name == "gen_queued":
                     _S["gen_state"], _S["last_pct_bucket"] = "queued", -1
                 elif name == "gen_started":
@@ -276,6 +288,15 @@ def on_log_line(line: str) -> None:
 
 
 # ------------------------------------------------------------------ control file
+
+def add_note(text: str) -> None:
+    """A case adds a line to the 'speed review notes' block of timing.txt (also kept as an event)."""
+    try:
+        _S.setdefault("notes", []).append(str(text))
+        emit("speed_note", text=str(text)[:600])
+    except Exception:
+        pass
+
 
 def pause_total() -> float:
     return _S["pause_total"]
@@ -561,6 +582,9 @@ def write_timing() -> Path:
         L += ["", "GENERATION / POD MILESTONES (seconds since run start)"]
         for e in ms[:60]:
             L.append(f"  {e['epoch'] - (start['epoch'] if start else e['epoch']):8.1f} s  {e['type']}")
+    if _S.get("notes"):
+        L += ["", "SPEED REVIEW NOTES FROM THE CASES (render timing, canvas, fps, joins)"]
+        L += [f"  {n}" for n in _S["notes"]]
     out = Path(_S["dir"]) / "timing.txt"
     out.write_text("\n".join(L) + "\n", encoding="utf-8")
     print(f"[harness] Timing summary written: {out}", flush=True)

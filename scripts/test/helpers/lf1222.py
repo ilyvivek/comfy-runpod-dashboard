@@ -114,7 +114,8 @@ async def _card_info(page) -> dict:
       const lf = cards.find(c => (c.querySelector('.action-title')||{}).textContent && c.querySelector('.action-title').textContent.includes('Long-form plan'));
       const plan = cards.find(c => !c.classList.contains('agent-readonly') && [...c.querySelectorAll('button')].some(b => /Approve Plan/.test(b.textContent) && !b.disabled));
       const lfBtn = lf ? [...lf.querySelectorAll('button')].find(b => b.textContent.trim() === 'Approve') : null;
-      return {lf: !!lf, lfText: lf ? lf.innerText.slice(0, 3500) : '', lfApproveEnabled: !!(lfBtn && !lfBtn.disabled),
+      return {titles: cards.map(c => ((c.querySelector('.action-title')||{}).textContent||'').trim()).filter(Boolean),
+              lf: !!lf, lfText: lf ? lf.innerText.slice(0, 3500) : '', lfApproveEnabled: !!(lfBtn && !lfBtn.disabled),
               lfStatus: lf ? ((lf.querySelector('.action-status')||{}).textContent||'') : '', plan: !!plan};
     }""")
 
@@ -219,6 +220,12 @@ async def drive_run(harness: dict, label: str, key: str, prompt: str, tag: str, 
     idle_since = None
     while time.time() - t0 < timeout_s:
         info = await _card_info(page)
+        for _t in info.get("titles") or []:
+            if _t not in ev.setdefault("card_titles", []):
+                ev["card_titles"].append(_t)
+                if re.search(r"default", _t, re.I):
+                    ev["default_set_screens"] = await shots(harness, label, f"{tag}_default_set_card")
+                    blog(label, f"a default-set style card appeared: '{_t}'")
         if info["lf"] and not lf_done:
             if ev["card_seen_at"] is None:
                 ev["card_seen_at"] = time.time()
@@ -254,7 +261,7 @@ async def drive_run(harness: dict, label: str, key: str, prompt: str, tag: str, 
         # "Run finished" only means the AI's plan is done; the generation runs on in the queue.
         # Finish when the AI run is done AND the queue has been seen with jobs AND is empty again.
         try:
-            jobs = aflow.queue_jobs(harness)
+            jobs = active_jobs(harness)
         except Exception:  # noqa: BLE001
             jobs = ["?"]
         if jobs:
@@ -285,6 +292,14 @@ async def drive_run(harness: dict, label: str, key: str, prompt: str, tag: str, 
     return ev
 
 
+ACTIVE = ("pending", "preparing", "generating", "queued", "running", "")
+
+
+def active_jobs(harness: dict) -> list[dict]:
+    """Queue jobs that are still waiting/running (finished and failed jobs stay in the list)."""
+    return [j for j in aflow.queue_jobs(harness) if str((j or {}).get("status") or "").lower() in ACTIVE]
+
+
 def grep(ev: dict, *needles: str, tail: int = 8, width: int = 230) -> list[str]:
     out = [ln.strip()[-width:] for ln in ev.get("lines", []) if any(n in ln for n in needles)]
     return out[-tail:] if tail else out
@@ -294,127 +309,593 @@ def bad_lines(ev: dict) -> list[str]:
     return [ln.strip()[-230:] for ln in ev.get("lines", []) if re.search(r"\b(ERROR|FAILED|Traceback)\b", ln) and "uvicorn" not in ln][:12]
 
 
-def media_review(harness: dict, label: str, key: str) -> list[str]:
-    """Find videos made since the run started, report duration/audio (ffmpeg -i), extract frames:
-    opening, middle, last and a pair around every guessed join (n pieces from the plan), plus a contact sheet."""
-    import subprocess
+# ------------------------------------------------------------------ media, timing and speed review (user mandate 2026-12-22)
+import statistics
+import subprocess
+
+FF = "ffmpeg"
+TIMING_RE = re.compile(r"Video render timing: (\d+) frames at (\d+)x(\d+), (\d+) steps, checkpoint (\S+), LoRAs (.*?), rendered in ([\d.]+) s on (.*?) \(~\$([\d.]+)\)")
+
+
+def probe(path) -> dict:
+    """ffmpeg -i parse (no ffprobe on this machine): canvas, fps, duration, audio, audio/video stream lengths, loudness."""
+    path = Path(path)
+    t = subprocess.run([FF, "-hide_banner", "-i", str(path)], capture_output=True, text=True).stderr
+    d: dict = {"file": path.name, "path": str(path), "mtime": path.stat().st_mtime if path.exists() else 0}
+    m = re.search(r"Duration: (\d+):(\d+):([\d.]+)", t)
+    d["dur"] = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)) if m else 0.0
+    vm = re.search(r"Video:[^\n]*?[ ,](\d{3,5})x(\d{3,5})[ ,\[]", t)
+    d["w"], d["h"] = (int(vm.group(1)), int(vm.group(2))) if vm else (0, 0)
+    fm = re.search(r"([\d.]+) fps", t)
+    d["fps"] = float(fm.group(1)) if fm else 0.0
+    d["audio"] = "Audio:" in t
+
+    def _len(sel: str) -> float:
+        r = subprocess.run([FF, "-hide_banner", "-i", str(path), "-map", sel, "-f", "null", "-"], capture_output=True, text=True).stderr
+        ts = re.findall(r"time=(\d+):(\d+):([\d.]+)", r)
+        return int(ts[-1][0]) * 3600 + int(ts[-1][1]) * 60 + float(ts[-1][2]) if ts else 0.0
+
+    d["v_len"] = _len("0:v:0") if d["w"] else 0.0
+    if d["audio"]:
+        d["a_len"] = _len("0:a:0")
+        r = subprocess.run([FF, "-hide_banner", "-i", str(path), "-map", "0:a:0", "-af", "volumedetect", "-f", "null", "-"], capture_output=True, text=True).stderr
+        mv = re.search(r"mean_volume: (-?[\d.]+) dB", r)
+        d["mean_db"] = float(mv.group(1)) if mv else None
+    return d
+
+
+def fmt(d: dict) -> str:
+    s = f"{d['file']}: {d['w']}x{d['h']} {d['fps']:g}fps {d['dur']:.2f}s"
+    if d.get("audio"):
+        s += f" audio(len {d.get('a_len', 0):.2f}s vs video {d.get('v_len', 0):.2f}s, mean {d.get('mean_db')} dB)"
+    else:
+        s += " no-audio"
+    return s
+
+
+def collect_media(harness: dict, key: str, since: float | None = None) -> dict:
+    """Videos made since the case started: pieces (_segNN), film shot clips, finals (joined film / single video)."""
     s = st(harness, key)
-    t0 = s.get("t0", 0) - 5
+    t0 = (since if since is not None else s.get("t0", 0)) - 5
+    root = ROOT / "dist" / "outputs"
+    out = {"pieces": [], "clips": [], "finals": []}
+    seg: dict[str, Path] = {}
+    for p in sorted(root.rglob("*.mp4"), key=lambda q: q.stat().st_mtime):
+        if p.stat().st_mtime < t0 or "ungraded" in p.name:
+            continue
+        low = str(p).replace("\\", "/").lower()
+        m = re.search(r"_seg(\d+)_", p.name)
+        if "/shots/" in low:
+            out["clips"].append(p)
+        elif m:
+            k = m.group(1)
+            if k not in seg or p.name.endswith("-audio.mp4"):   # prefer the sound version of a piece
+                seg[k] = p
+        else:
+            out["finals"].append(p)
+    out["pieces"] = [seg[k] for k in sorted(seg)]
+    return out
+
+
+def timing_rows(lines: list[str]) -> list[dict]:
+    rows = []
+    for ln in lines:
+        m = TIMING_RE.search(ln)
+        if m:
+            fr, w, h, steps, ck, lo, secs, gpu, cost = m.groups()
+            rows.append({"frames": int(fr), "w": int(w), "h": int(h), "steps": int(steps), "ckpt": ck, "loras": lo,
+                         "secs": float(secs), "gpu": gpu, "cost": float(cost), "s_step": float(secs) / max(int(steps), 1)})
+    return rows
+
+
+def pod_speed(since: float) -> dict:
+    """s/it values from the newest pod comfyui.log written since `since` (sampling speed measured by the pod itself)."""
+    base = ROOT / "dist" / "pod_logs"
+    files = [p for p in base.glob("*/*/comfyui.log") if p.stat().st_mtime >= since - 60] if base.exists() else []
+    if not files:
+        return {"file": "", "vals": []}
+    f = sorted(files, key=lambda p: p.stat().st_mtime)[-1]
+    txt = re.sub(r"\x1b\[[0-9;]*m", "", f.read_text(encoding="utf-8", errors="replace")).replace("\r", "\n")
+    vals = [float(x) for x in re.findall(r"(\d+(?:\.\d+)?)s/it", txt)]
+    vals += [1.0 / float(x) for x in re.findall(r"(\d+(?:\.\d+)?)it/s", txt) if float(x) > 0]
+    return {"file": str(f), "vals": vals}
+
+
+def speed_notes(label: str, tag: str, rows: list[dict], since: float, wall_s: float) -> list[str]:
+    notes = []
+    for i, r in enumerate(rows, 1):
+        notes.append(f"{tag} job {i}: {r['frames']} frames {r['w']}x{r['h']} {r['steps']} steps -> {r['secs']:.1f} s = {r['s_step']:.1f} s/step "
+                     f"(whole job incl. load/upscale/interp) on {r['gpu']} ~${r['cost']:.3f}")
+    ps = pod_speed(since)
+    if ps["vals"]:
+        v = ps["vals"]
+        notes.append(f"{tag} pod comfyui.log sampling: {len(v)} readings, median {statistics.median(v):.1f} s/it, min {min(v):.1f}, max {max(v):.1f}")
+    else:
+        notes.append(f"{tag} pod comfyui.log: no s/it readings found (file '{ps['file'] or 'none archived yet'}')")
+    tot = sum(r["secs"] for r in rows)
+    notes.append(f"{tag} TOTAL render time {tot:.0f} s over {len(rows)} job(s); step wall time {wall_s:.0f} s")
+    try:
+        import live  # noqa: PLC0415
+        for n in notes:
+            live.add_note(f"[{label}] {n}")
+    except Exception:  # noqa: BLE001
+        pass
+    return notes
+
+
+def join_frames(label: str, key: str, v: dict, join_times: list[float]) -> list[str]:
+    """Frames: first, middle, last and a pair around every join; plus a contact sheet. Returns the saved file names."""
     out_dir = ROOT / "scripts" / "test" / "results" / "frames" / f"{label}{key}"
     out_dir.mkdir(parents=True, exist_ok=True)
-    ff = "ffmpeg"
-    vids = sorted([p for p in (ROOT / "dist" / "outputs").rglob("*.mp4") if p.stat().st_mtime >= t0], key=lambda p: p.stat().st_mtime)
+    p = Path(v["path"])
+    dur = v["dur"]
+    pts = {"first": 0.05, "mid": dur / 2, "last": max(dur - 0.1, 0)}
+    for i, j in enumerate(join_times, 1):
+        pts[f"join{i}a"] = max(j - 0.25, 0)
+        pts[f"join{i}b"] = min(j + 0.25, max(dur - 0.05, 0))
+    saved = []
+    for tag, t in pts.items():
+        f = out_dir / f"{p.stem}_{tag}.png"
+        subprocess.run([FF, "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{t:.2f}", "-i", str(p), "-frames:v", "1", str(f)])
+        saved.append(f.name)
+    subprocess.run([FF, "-hide_banner", "-loglevel", "error", "-y", "-i", str(p), "-vf", f"fps=8/{max(dur, 1):.2f},scale=320:-1,tile=4x2",
+                    "-frames:v", "1", str(out_dir / f"{p.stem}_sheet.png")])
+    return saved
+
+
+def media_review(harness: dict, label: str, key: str) -> list[str]:
+    """Probe every video of the case and extract frames of the finals (joins from the piece/shot lengths)."""
+    s = st(harness, key)
+    media = collect_media(harness, key)
     res = []
-    for v in vids:
-        r = subprocess.run([ff, "-hide_banner", "-i", str(v)], capture_output=True, text=True)
-        txt = r.stderr
-        m = re.search(r"Duration: (\d+):(\d+):([\d.]+)", txt)
-        dur = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)) if m else 0.0
-        audio = "Audio:" in txt
-        fps = re.search(r"(\d+(?:\.\d+)?) fps", txt)
-        res.append(f"{v.name}: {dur:.2f}s audio={audio} fps={fps.group(1) if fps else '?'}")
-        if dur <= 0:
+    for kind in ("pieces", "clips", "finals"):
+        for p in media[kind]:
+            res.append(f"{kind[:-1]} {fmt(probe(p))}")
+    pieces = [probe(p) for p in media["pieces"]] or [probe(p) for p in media["clips"]]
+    for v in [probe(p) for p in media["finals"]]:
+        if v["dur"] <= 0:
             continue
-        pcs = max([int(x) for x in re.findall(r"expected (\d+) piece", " ".join((s.get('ev') or {}).get('lines', [])))] or [1])
-        pts = {"first": 0.05, "mid": dur / 2, "last": max(dur - 0.1, 0)}
-        for i in range(1, pcs):
-            j = dur * i / pcs
-            pts[f"join{i}a"] = max(j - 0.25, 0)
-            pts[f"join{i}b"] = j + 0.25
-        for tag, t in pts.items():
-            subprocess.run([ff, "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{t:.2f}", "-i", str(v), "-frames:v", "1", str(out_dir / f"{v.stem}_{tag}.png")])
-        subprocess.run([ff, "-hide_banner", "-loglevel", "error", "-y", "-i", str(v), "-vf", f"fps=8/{max(dur,1):.2f},scale=320:-1,tile=4x2", "-frames:v", "1", str(out_dir / f"{v.stem}_sheet.png")])
-    res.append(f"frames in {out_dir}")
+        cum, joins = 0.0, []
+        for pc in pieces[:-1]:
+            cum += pc["dur"]
+            if cum < v["dur"]:
+                joins.append(cum)
+        if not joins:
+            n = max([int(x) for x in re.findall(r"expected (\d+) piece", " ".join((s.get("ev") or {}).get("lines", [])))] or [1])
+            joins = [v["dur"] * i / n for i in range(1, n)]
+        res.append(f"frames of {v['file']}: {join_frames(label, key, v, joins)}")
     blog(label, "media review: " + " | ".join(res))
     return res
 
 
-def build_checks(harness_key: str, label: str, prompt_key: str, cfg: dict) -> list[dict]:
-    """Two checks: the paid run (evidence per feature) and the UI review screenshots of the finished work."""
+def assert_media(harness: dict, label: str, key: str, cfg: dict, ev: dict, tag: str) -> tuple[list[str], list[str]]:
+    """Render canvas vs final canvas, render fps vs final fps, sound + sync, joins, seeds, speed. Returns (problems, notes)."""
+    probs, notes = [], []
+    s = st(harness, key)
+    rows = timing_rows(ev.get("lines", []))
+    media = collect_media(harness, key, since=ev.get("t_start") or s.get("t0"))
+    pieces = [probe(p) for p in media["pieces"]]
+    clips = [probe(p) for p in media["clips"]]
+    finals = [probe(p) for p in media["finals"]]
+    parts = pieces or clips
+    for d in parts:
+        notes.append("piece " + fmt(d))
+    for d in finals:
+        notes.append("FINAL " + fmt(d))
+    if cfg.get("expect_timing", True):
+        notes += speed_notes(label, tag, rows, ev.get("t_start") or s.get("t0", 0), ev.get("elapsed_s") or 0)
+        if not rows:
+            probs.append("no 'Video render timing' line in the log (cannot compute s/step)")
+    final = max(finals, key=lambda d: d["w"] * d["h"]) if finals else (parts[-1] if parts else None)
+    if final is None:
+        probs.append("no video file found in outputs for this run")
+        return probs, notes
+    # canvas: render small, final upscaled (NEW default). Fail when not upscaled.
+    rc = cfg.get("render_canvas")
+    for r in rows:
+        if rc and r["w"] * r["h"] > rc[0] * rc[1]:
+            probs.append(f"render canvas {r['w']}x{r['h']} is bigger than the expected small render canvas {rc[0]}x{rc[1]} (not rendered small)")
+            break
+    if rows:
+        rmax = max(rows, key=lambda r: r["w"] * r["h"])
+        notes.append(f"canvas: render {rmax['w']}x{rmax['h']} -> final {final['w']}x{final['h']}")
+        if final["w"] * final["h"] <= rmax["w"] * rmax["h"]:
+            probs.append(f"final canvas {final['w']}x{final['h']} is NOT larger than the render canvas {rmax['w']}x{rmax['h']} - the upscale did not happen")
+    up = grep(ev, "Video upscale target", "Video upscaler:", tail=3, width=200)
+    notes.append("upscale log: " + " | ".join(up))
+    if not up:
+        probs.append("no 'Video upscale target' / 'Video upscaler' log line - the final was not upscaled")
+    else:
+        m = re.search(r"-> (\d+)x(\d+)", " ".join(up))
+        if m and (abs(final["w"] - int(m.group(1))) > 8 or abs(final["h"] - int(m.group(2))) > 8):
+            probs.append(f"final canvas {final['w']}x{final['h']} differs from the logged upscale target {m.group(1)}x{m.group(2)}")
+    # fps: render fps (implied by frames / piece length) vs final fps
+    ffps = cfg.get("final_fps", 24)
+    if abs(final["fps"] - ffps) > 0.6:
+        probs.append(f"final fps {final['fps']:g}, expected {ffps}")
+    if rows and parts:
+        if len(rows) == len(parts):
+            imp = [round(r["frames"] / p["dur"], 1) for r, p in zip(rows, parts) if p["dur"] > 0]
+        else:
+            tot_d = sum(p["dur"] for p in parts)
+            imp = [round(sum(r["frames"] for r in rows) / tot_d, 1)] if tot_d else []
+        notes.append(f"render fps implied by frames/length: {imp} -> final {final['fps']:g} fps")
+        if imp and max(imp) >= ffps - 1:
+            probs.append(f"render fps {max(imp)} is not below the final {ffps} - frames were not rendered at a lower fps and interpolated")
+        if cfg.get("render_fps") and imp and any(abs(x - cfg["render_fps"]) > 3 for x in imp):
+            probs.append(f"render fps {imp}, expected about {cfg['render_fps']}")
+    rife = grep(ev, "rife", "FrameInterpolat", "interpolation x", tail=2, width=200)
+    notes.append("interpolation log: " + " | ".join(rife))
+    if not rife:
+        probs.append("no interpolation (RIFE/FrameInterpolate) log line")
+    # sound + sync
+    if cfg.get("sound"):
+        if not final.get("audio"):
+            probs.append("the final film has no audio stream")
+        else:
+            gap = abs(final.get("a_len", 0) - final.get("v_len", 0))
+            if gap > 0.5:
+                probs.append(f"audio/video length differ by {gap:.2f} s (audio {final.get('a_len'):.2f}, video {final.get('v_len'):.2f}) - out of sync")
+            if final.get("mean_db") is None or final["mean_db"] < -60:
+                probs.append(f"the audio is silent (mean {final.get('mean_db')} dB)")
+    n_pieces = max([int(x) for x in re.findall(r"expected (\d+) piece", " ".join(grep(ev, "[Recipe] expected", tail=0)))] or [1])
+    notes.append(f"pieces planned {n_pieces}, piece/clip files {len(parts)}, finals {len(finals)}")
+    if cfg.get("min_pieces", 1) > 1 and len(parts) < cfg["min_pieces"] and len(finals) < 1:
+        probs.append(f"expected >= {cfg['min_pieces']} piece files, found {len(parts)}")
+    seeds = re.findall(r"registered: .*?seed (\d+)", " ".join(grep(ev, "[Film] Shot", tail=0, width=400)))
+    seeds += [x[0] for x in re.findall(r"seeds Wan (\d+) / refine (\d+) / sound (\d+)", " ".join(grep(ev, "seeds Wan", tail=0, width=400)))]
+    notes.append(f"seeds seen: {seeds}")
+    if len(seeds) > 1 and len(set(seeds)) < len(seeds):
+        probs.append(f"seeds are not distinct per shot/piece: {seeds}")
+    s.setdefault("media", {})[tag] = {"final": final, "parts": parts}
+    return probs, notes
 
-    async def check_run(harness: dict) -> dict:
+
+def cast_names(card_text: str) -> list[str]:
+    names, on = [], False
+    for ln in (card_text or "").splitlines():
+        t = ln.strip()
+        if not t:
+            if names:
+                on = False
+            continue
+        low = t.lower()
+        if low.startswith("cast"):
+            on = True
+            rest = t.split(":", 1)[1].strip() if ":" in t else ""
+            if rest:
+                names += [re.split(r"[\(:\-]", x)[0].strip() for x in rest.split(",") if x.strip()]
+            continue
+        if on and low.startswith(("script", "shot", "estimate", "total", "scene")):
+            on = False
+            continue
+        if on:
+            nm = re.split(r"[\(:\-]", t)[0].strip()
+            if nm and len(nm) < 40:
+                names.append(nm)
+    return [n for n in names if n][:6]
+
+
+async def wait_jobs(harness: dict, label: str, key: str, tag: str, start_idx: int, timeout_s: float, appear_s: float = 90.0) -> dict:
+    """After a UI action queued work: wait for a job to appear and the queue to drain; fast-fail on a generation failure."""
+    t0 = time.time()
+    seen, idle = False, None
+    while time.time() - t0 < timeout_s:
+        cur = log_lines(harness)[start_idx:]
+        hit = next((ln for ln in cur if FAIL_RE.search(ln)), None)
+        if hit:
+            return {"fast_fail": await fast_fail(harness, label, key, tag, hit, cur), "elapsed": round(time.time() - t0)}
+        if active_jobs(harness):
+            seen, idle = True, None
+        elif seen:
+            idle = idle or time.time()
+            if time.time() - idle > 15:
+                return {"ok": True, "elapsed": round(time.time() - t0), "lines": cur}
+        elif time.time() - t0 > appear_s:
+            msg = f"{tag}: no job appeared {appear_s:.0f} s after the click"
+            try:
+                import live  # noqa: PLC0415
+                live.attention("stuck", msg)
+            except Exception:  # noqa: BLE001
+                print("ATTENTION: [stuck] " + msg, flush=True)
+            return {"no_job": True, "elapsed": round(time.time() - t0), "lines": cur}
+        await asyncio.sleep(3.0)
+    return {"timeout": True, "elapsed": round(time.time() - t0), "lines": log_lines(harness)[start_idx:]}
+
+
+def wait_failed_text(w: dict) -> str:
+    if w.get("fast_fail"):
+        return f"generation failed (APP issue): {w['fast_fail']['cause']} | {w['fast_fail']['line']}"
+    if w.get("no_job"):
+        return "no job was queued after the click"
+    if w.get("timeout"):
+        return f"queue did not drain within the time limit ({w['elapsed']} s)"
+    return ""
+
+
+def film_group(harness: dict) -> tuple[str, dict]:
+    data = harness["http_get"]("/api/films") or {}
+    rows = data if isinstance(data, list) else (data.get("films") or data.get("list") or [])
+    rows = [r for r in rows if isinstance(r, dict) and r.get("group")]
+    if not rows:
+        return "", {}
+    g = sorted(rows, key=lambda r: str(r.get("updated") or ""))[-1]["group"]
+    rec = harness["http_get"](f"/api/films/{g}") or {}
+    return g, (rec.get("film") if isinstance(rec.get("film"), dict) else rec)
+
+
+async def tl_click(page, sel: str) -> bool:
+    return bool(await page.evaluate("(s) => { const e = document.querySelector(s); if (!e || e.disabled) return false; e.click(); return true; }", sel))
+
+
+def basic_problems(ev: dict, cfg_: dict) -> tuple[list[str], list[str]]:
+    probs, notes = [], []
+    notes.append(f"run status={ev['run_status']} after {ev.get('elapsed_s')} s")
+    if ev["run_status"] != "done":
+        probs.append(f"run did not finish 'done' (status {ev['run_status']})")
+    exp = grep(ev, "[Recipe] expected", tail=4)
+    notes.append("pieces: " + " | ".join(exp))
+    m = re.findall(r"expected (\d+) piece", " ".join(exp))
+    n_pieces = max([int(x) for x in m] or [1])
+    if cfg_.get("min_pieces", 1) > n_pieces:
+        probs.append(f"expected >= {cfg_['min_pieces']} pieces, plan has {n_pieces}")
+    joins = grep(ev, "[VideoStitch] join", tail=0)
+    notes.append(f"joins: {len(joins)} {joins[:3]}")
+    if n_pieces > 1 and len(joins) < n_pieces - 1:
+        probs.append(f"{n_pieces} pieces but only {len(joins)} '[VideoStitch] join' lines")
+    if any("could not drop" in j for j in joins):
+        probs.append("a join could not drop the overlap frames")
+    for needle, why in cfg_.get("must_log", []):
+        hits = grep(ev, needle, tail=2)
+        notes.append(f"{why}: {hits[:1] or 'NOT SEEN'}")
+        if not hits:
+            probs.append(f"missing log evidence: {why} ('{needle}')")
+    if cfg_.get("pseudo_per_piece"):
+        ph = grep(ev, "pseudo-hybrid from previous last frame", tail=0)
+        notes.append(f"pseudo-hybrid piece lines: {len(ph)} {ph[:4]}")
+        if n_pieces > 1 and len(ph) < n_pieces - 1:
+            probs.append(f"{n_pieces} pieces but only {len(ph)} pseudo-hybrid piece lines (need >= {n_pieces-1})")
+        seeds = re.findall(r"seeds Wan (\d+) / refine (\d+) / sound (\d+)", " ".join(ph))
+        notes.append(f"seeds per piece: {seeds}")
+        if len(set(x[0] for x in seeds)) < len(seeds):
+            probs.append("Wan seeds not distinct per piece")
+    notes.append("early/floor: " + " | ".join(grep(ev, "Early VIDEO pod start", "Per-job VRAM floor", tail=3, width=200)))
+    notes.append("boot: " + " | ".join(grep(ev, "boot limit", "Boot limit", "became ready", "Pod is ready", "Pod ready", tail=3, width=200)))
+    notes.append("film: " + " | ".join(grep(ev, "[Films]", "[FilmStore]", "[Film]", tail=4, width=180)))
+    notes.append("sound/refine: " + " | ".join(grep(ev, "pseudo_sound", "sound pass", "Pseudo-hybrid", tail=4, width=180)))
+    bl = bad_lines(ev)
+    if bl:
+        notes.append("ERROR/FAILED lines: " + " || ".join(bl))
+        probs.append(f"{len(bl)} ERROR/FAILED log line(s)")
+    return probs, notes
+
+
+def build_checks(harness_key: str, label: str, prompt_key: str, cfg: dict) -> list[dict]:
+    """Paid run (all features together), optional follow-up prompt, optional film-studio steps, UI review."""
+
+    async def run_one(harness: dict, key_: str, pkey: str, tag: str, cfg_: dict, follow: bool = False) -> dict:
         s = st(harness, harness_key)
-        ev = await drive_run(harness, label, harness_key, s["prompts"][prompt_key], prompt_key, cfg.get("timeout_s", 1500.0),
-                             auto_approve_test=bool(cfg.get("auto_approve_test")))
-        s["ev"] = ev
-        probs, notes = [], []
+        t_start = time.time()
+        if follow:
+            harness["_ladder_attempt_log_start"] = None   # a follow-up prompt is a NEW send in the same chat session
+        ev = await drive_run(harness, label, key_, s["prompts"][pkey], tag, cfg_.get("timeout_s", 1500.0),
+                             auto_approve_test=bool(cfg_.get("auto_approve_test")))
+        ev["t_start"] = t_start
+        s["ev_" + tag] = ev
+        if not follow:
+            s["ev"] = ev
         ff = ev.get("fast_fail")
         if ff:
             return {"ok": False, "evidence": f"APP ISSUE - generation failed, case ended at once: {ff['cause']} | log: {ff['line']} | "
-                    f"screens {ff['screens']} | pod-log tail {ff['pod_log']} | elapsed {ev.get('elapsed_s')} s"}
+                    f"screens {ff['screens']} | pod-log tail {ff['pod_log']} | elapsed {ev.get('elapsed_s')} s", "ev": ev}
         if ev.get("no_plan"):
-            return {"ok": False, "evidence": f"AI did not produce a plan/card/job within 150 s (screens {ev.get('screens_noplan')}); elapsed {ev.get('elapsed_s')} s"}
-        notes.append(f"run status={ev['run_status']} after {ev.get('elapsed_s')} s")
-        if ev["run_status"] != "done":
-            probs.append(f"run did not finish 'done' (status {ev['run_status']})")
-        exp = grep(ev, "[Recipe] expected", tail=4)
-        notes.append("pieces: " + " | ".join(exp))
-        m = re.findall(r"expected (\d+) piece", " ".join(exp))
-        n_pieces = max([int(x) for x in m] or [1])
-        if cfg.get("min_pieces", 1) > n_pieces:
-            probs.append(f"expected >= {cfg['min_pieces']} pieces, plan has {n_pieces}")
-        joins = grep(ev, "[VideoStitch] join", tail=0)
-        notes.append(f"joins: {len(joins)} {joins[:3]}")
-        if n_pieces > 1 and len(joins) < n_pieces - 1:
-            probs.append(f"{n_pieces} pieces but only {len(joins)} '[VideoStitch] join' lines")
-        if any("could not drop" in j for j in joins):
-            probs.append("a join could not drop the overlap frames")
-        for needle, why in cfg.get("must_log", []):
-            hits = grep(ev, needle, tail=2)
-            notes.append(f"{why}: {hits[:1] or 'NOT SEEN'}")
-            if not hits:
-                probs.append(f"missing log evidence: {why} ('{needle}')")
-        if cfg.get("pseudo_per_piece"):
-            ph = grep(ev, "pseudo-hybrid from previous last frame", tail=0)
-            notes.append(f"pseudo-hybrid piece lines: {len(ph)} {ph[:4]}")
-            if n_pieces > 1 and len(ph) < n_pieces - 1:
-                probs.append(f"{n_pieces} pieces but only {len(ph)} pseudo-hybrid piece lines (need >= {n_pieces-1})")
-            seeds = re.findall(r"seeds Wan (\d+) / refine (\d+) / sound (\d+)", " ".join(ph))
-            notes.append(f"seeds per piece: {seeds}")
-            if len(set(x[0] for x in seeds)) < len(seeds):
-                probs.append("Wan seeds not distinct per piece")
-            rife = grep(ev, "rife_v4.26", tail=2)
-            notes.append(f"rife queued: {rife[:1] or 'NOT SEEN'}")
-            if n_pieces > 1 and not rife:
-                probs.append("rife_v4.26 not seen though >1 piece")
-        notes.append("early/floor: " + " | ".join(grep(ev, "Early VIDEO pod start", "Per-job VRAM floor", tail=3, width=200)))
-        notes.append("boot: " + " | ".join(grep(ev, "boot limit", "Boot limit", "became ready", "Pod is ready", tail=3, width=200)))
-        notes.append("timing: " + " | ".join(grep(ev, "Video render timing", tail=3, width=200)))
-        notes.append("seeds: " + " | ".join(grep(ev, "noise_seed", "per-piece seed", tail=2, width=160)))
-        notes.append("film: " + " | ".join(grep(ev, "[Films]", "[FilmStore]", tail=4, width=180)))
-        notes.append("sound/refine: " + " | ".join(grep(ev, "pseudo_sound", "sound pass", "Pseudo-hybrid", tail=4, width=180)))
-        bl = bad_lines(ev)
-        if bl:
-            notes.append("ERROR/FAILED lines: " + " || ".join(bl))
-            probs.append(f"{len(bl)} ERROR/FAILED log line(s)")
+            return {"ok": False, "evidence": f"AI did not produce a plan/card/job within 150 s (screens {ev.get('screens_noplan')}); elapsed {ev.get('elapsed_s')} s", "ev": ev}
+        probs, notes = basic_problems(ev, cfg_)
+        mp, mn = await asyncio.to_thread(assert_media, harness, label, harness_key, cfg_, ev, tag)
+        probs += mp
+        notes += mn
         card = ev.get("card_text") or ""
-        if cfg.get("expect_card"):
+        if cfg_.get("expect_card"):
             if not card:
                 probs.append("the long-form approval card never appeared")
             else:
-                notes.append("card: " + card.replace("\n", " / ")[:600])
-        if cfg.get("auto_approve_test"):
+                notes.append("card: " + card.replace("\n", " / ")[:700])
+        if cfg_.get("expect_cast"):
+            names = cast_names(card)
+            s["cast"] = names
+            notes.append(f"cast on the card: {names}")
+            if "cast" not in card.lower():
+                probs.append("the plan card shows no cast (the AI must invent one - the user has no saved characters)")
+            bad = grep(ev, "ADDED missing LoRA", "SET missing face reference", "PREPENDED missing trigger", tail=3, width=200)
+            if bad:
+                probs.append(f"a saved/library character was applied (the user has none): {bad}")
+            notes.append("cast/face lines: " + " | ".join(grep(ev, "cast sheet", "[FaceSwap]", "video_face_swap", tail=4, width=200)))
+        if cfg_.get("auto_approve_test"):
             starts = grep(ev, "auto-approv", "Auto-approv", tail=2)
             notes.append(f"auto-approve lines: {starts or 'NOT SEEN'}")
             if not starts:
                 probs.append("no auto-approve log line after the 30 s wait")
+        if ev.get("card_titles"):
+            notes.append(f"cards seen: {ev['card_titles']}; default-set card screens: {ev.get('default_set_screens') or 'none appeared'}")
+        return {"ok": not probs, "evidence": ("PROBLEMS: " + "; ".join(probs) + " || " if probs else "") + " || ".join(notes), "ev": ev}
+
+    async def check_run(harness: dict) -> dict:
+        r = await run_one(harness, harness_key, prompt_key, prompt_key, cfg)
+        r.pop("ev", None)
+        return r
+
+    async def check_follow(harness: dict) -> dict:
+        f = cfg["follow_up"]
+        s = st(harness, harness_key)
+        first = s.get("ev") or {}
+        if not first:
+            return {"ok": False, "evidence": "the first run did not happen (nothing to make longer)"}
+        if first.get("fast_fail") or first.get("no_plan"):
+            return {"ok": False, "evidence": "skipped: the first run failed already"}
+        r = await run_one(harness, harness_key + "2", f["prompt_key"], f["prompt_key"], {**cfg, **f.get("cfg", {})}, follow=True)
+        ev2 = r.pop("ev")
+        probs = []
+        a = sum(x["frames"] for x in timing_rows(first.get("lines", [])))
+        b = sum(x["frames"] for x in timing_rows(ev2.get("lines", [])))
+        pa = max([int(x) for x in re.findall(r"expected (\d+) piece", " ".join(grep(first, "[Recipe] expected", tail=0)))] or [1])
+        pb = max([int(x) for x in re.findall(r"expected (\d+) piece", " ".join(grep(ev2, "[Recipe] expected", tail=0)))] or [1])
+        e1 = grep(first, "Early VIDEO pod start", "Per-job VRAM floor", tail=4, width=220)
+        e2 = grep(ev2, "Early VIDEO pod start", "Per-job VRAM floor", "pod is already running", tail=4, width=220)
+        extra = f" || LONGER: frames run1 {a} -> run2 {b}; pieces {pa} -> {pb}; early/floor run1 {e1} | run2 {e2}"
+        if b <= a and pb <= pa:
+            probs.append(f"'make it longer' did not make it longer (frames {a} -> {b}, pieces {pa} -> {pb})")
+        if not e2:
+            probs.append("no early-pod sizing / floor / reuse line for the longer request")
+        return {"ok": r["ok"] and not probs, "evidence": ("PROBLEMS: " + "; ".join(probs) + " || " if probs else "") + r["evidence"] + extra}
+
+    async def check_studio(harness: dict) -> dict:
+        """Film timeline: open from the card, quick-preview all, final render with the same seeds, re-render one, delete clips."""
+        s = st(harness, harness_key)
+        page = harness["driver"].page
+        probs, notes = [], []
+        ev = s.get("ev") or {}
+        if ev.get("fast_fail") or ev.get("no_plan") or not ev:
+            return {"ok": False, "evidence": "skipped: the film run failed or did not happen"}
+        await page.evaluate("() => window.AH.openPage('create')")
+        await asyncio.sleep(2.0)
+        group, rec = film_group(harness)
+        if not group:
+            return {"ok": False, "evidence": "no film record in /api/films after the run"}
+        film_shots = rec.get("shots") or []
+        seeds0 = {int(x["shot"]): x.get("seed") for x in film_shots}
+        notes.append(f"film '{group}': {len(film_shots)} shot(s), seeds {seeds0}, qualities {[x.get('quality') for x in film_shots]}")
+        if len(film_shots) < 2:
+            probs.append(f"expected 2 shots (two scenes), the film has {len(film_shots)}")
+        if len(set(seeds0.values())) < len(seeds0):
+            probs.append(f"shot seeds are not distinct: {seeds0}")
+        names = s.get("cast") or []
+        if names:
+            hit = {n: sum(1 for x in film_shots if n.lower() in str(x.get("prompt") or "").lower()) for n in names}
+            notes.append(f"cast names in shot prompts: {hit}")
+            if all(v < 2 for v in hit.values()) and len(film_shots) >= 2:
+                probs.append(f"no cast name appears in 2+ shot prompts ({hit}) - the cast is not kept consistent across shots")
+        opened = await page.evaluate("() => { const b = document.querySelector('[data-tl-open]'); if (b) { b.click(); return true; } return false; }")
+        await asyncio.sleep(2.5)
+        notes.append(f"timeline opened from the outputs card: {opened}")
+        if not opened:
+            probs.append("no 'Open timeline' button on the Outputs card")
+            return {"ok": False, "evidence": "PROBLEMS: " + "; ".join(probs) + " || " + " || ".join(notes)}
+        notes.append("screens opened: " + str(await shots(harness, label, "studio_opened")))
+        # draft all shots
+        i0 = len(log_lines(harness))
+        t0 = time.time()
+        if not await tl_click(page, '#tl-overlay [data-tl="draft-all"]'):
+            probs.append("the 'Quick-preview all shots' button is missing or disabled")
+        else:
+            w = await wait_jobs(harness, label, harness_key + "d", "draft_all", i0, 1500.0)
+            if wait_failed_text(w):
+                probs.append("draft all: " + wait_failed_text(w))
+            else:
+                _g, rec2 = film_group(harness)
+                drafts = rec2.get("shots") or []
+                notes.append(f"draft-all took {time.time()-t0:.0f} s; qualities {[x.get('quality') for x in drafts]}; seeds {[x.get('seed') for x in drafts]}")
+                notes += speed_notes(label, "draft", timing_rows(w.get("lines", [])), t0, time.time() - t0)
+                if any(x.get("quality") != "draft" for x in drafts):
+                    probs.append(f"after Draft all some shots are not 'draft': {[x.get('quality') for x in drafts]}")
+                notes += ["draft clip " + fmt(probe(ROOT / "dist" / "outputs" / x["clip_file"])) for x in drafts if x.get("clip_file")]
+            notes.append("screens after draft: " + str(await shots(harness, label, "studio_after_draft")))
+        # approve all + final render with the same seeds
+        await page.evaluate("() => document.querySelectorAll('#tl-overlay [data-tl-f=\"approved\"]').forEach(e => { if (!e.checked) e.click(); })")
+        await asyncio.sleep(1.0)
+        i0 = len(log_lines(harness))
+        t0 = time.time()
+        if not await tl_click(page, '#tl-overlay [data-tl="finals"]'):
+            probs.append("the 'Render approved shots at final quality' button is missing or disabled")
+        else:
+            w = await wait_jobs(harness, label, harness_key + "f", "finals", i0, 1700.0)
+            if wait_failed_text(w):
+                probs.append("final render: " + wait_failed_text(w))
+            else:
+                _g, rec3 = film_group(harness)
+                fin = rec3.get("shots") or []
+                seeds1 = {int(x["shot"]): x.get("seed") for x in fin}
+                notes.append(f"finals took {time.time()-t0:.0f} s; qualities {[x.get('quality') for x in fin]}; seeds {seeds1}")
+                rows = timing_rows(w.get("lines", []))
+                notes += speed_notes(label, "finals", rows, t0, time.time() - t0)
+                if seeds1 != seeds0:
+                    probs.append(f"the final render did not keep the same seeds: before {seeds0}, after {seeds1}")
+                if any(x.get("quality") != "final" for x in fin):
+                    probs.append(f"after the final render some shots are not 'final': {[x.get('quality') for x in fin]}")
+                notes.append("re-join lines: " + str([ln.strip()[-160:] for ln in w.get("lines", []) if "[VideoStitch]" in ln][:3]))
+                fv = [probe(p) for p in collect_media(harness, harness_key, since=t0 - 5)["finals"]]
+                notes += ["after finals " + fmt(d) for d in fv]
+                if fv:
+                    big = max(fv, key=lambda d: d["mtime"])
+                    jt = [sum(float(x.get("seconds") or 0) for x in fin[:k]) for k in range(1, len(fin))]
+                    notes.append(f"join frames of the re-joined film: {join_frames(label, harness_key + 'f', big, jt)}")
+                    if rows and big["w"] * big["h"] <= max(r["w"] * r["h"] for r in rows):
+                        probs.append(f"the re-joined final film {big['w']}x{big['h']} is not larger than the render canvas - no upscale")
+                else:
+                    probs.append("no re-joined film file appeared after the final render")
+            notes.append("screens after finals: " + str(await shots(harness, label, "studio_after_finals")))
+        # re-render one shot (same seed)
+        i0 = len(log_lines(harness))
+        t0 = time.time()
+        if not await tl_click(page, '#tl-overlay [data-tl="rerender"][data-shot="1"]'):
+            probs.append("the shot 1 'Re-render' button is missing or disabled")
+        else:
+            w = await wait_jobs(harness, label, harness_key + "r", "rerender", i0, 1200.0)
+            if wait_failed_text(w):
+                probs.append("re-render: " + wait_failed_text(w))
+            else:
+                _g, rec4 = film_group(harness)
+                s1 = next((x for x in rec4.get("shots") or [] if int(x.get("shot") or 0) == 1), {})
+                notes.append(f"re-render took {time.time()-t0:.0f} s; shot 1 seed {s1.get('seed')} (was {seeds0.get(1)}), quality {s1.get('quality')}")
+                notes += speed_notes(label, "rerender", timing_rows(w.get("lines", [])), t0, time.time() - t0)
+                if s1.get("seed") != seeds0.get(1):
+                    probs.append(f"re-render changed the seed ({seeds0.get(1)} -> {s1.get('seed')}) though 'Re-render' means the same seed")
+            notes.append("screens after re-render: " + str(await shots(harness, label, "studio_after_rerender")))
+        # delete the shot clips (the joined film stays)
+        _g, rec5 = film_group(harness)
+        await tl_click(page, '#tl-overlay [data-tl="delete"]')
+        await asyncio.sleep(1.0)
+        notes.append("screens delete confirm: " + str(await shots(harness, label, "studio_delete_confirm")))
+        await tl_click(page, '#tl-overlay [data-tl="delete-yes"]')
+        await asyncio.sleep(4.0)
+        sd = ROOT / "dist" / "outputs" / "films" / group / "shots"
+        left = [p.name for p in sd.glob("*.mp4")] if sd.exists() else []
+        fin_file = ROOT / "dist" / "outputs" / str(rec5.get("final_file") or "x")
+        notes.append(f"after delete: {len(left)} shot clip(s) left {left}; final film exists: {fin_file.exists()}")
+        if left:
+            probs.append(f"shot clips still on disk after 'Delete shot clips': {left}")
+        if not fin_file.exists():
+            probs.append("the joined film is gone after deleting the shot clips (it must stay)")
+        notes.append("screens after delete: " + str(await shots(harness, label, "studio_after_delete")))
+        await tl_click(page, '#tl-overlay [data-tl="close"]')
         return {"ok": not probs, "evidence": ("PROBLEMS: " + "; ".join(probs) + " || " if probs else "") + " || ".join(notes)}
 
     async def check_ui(harness: dict) -> dict:
         s = st(harness, harness_key)
         page = harness["driver"].page
-        files = []
+        files, probs = [], []
         await page.evaluate("() => window.AH.openPage('create')")
         await asyncio.sleep(2.0)
         files += await shots(harness, label, "outputs_panel")
+        card = await page.evaluate("() => ({video: document.querySelectorAll('video').length, open: document.querySelectorAll('[data-tl-open]').length, outs: document.querySelectorAll('[class*=\"ah-out\"]').length})")
+        if not (card["video"] or card["open"] or card["outs"]):
+            probs.append(f"no outputs card with the finished video on the Create page ({card})")
+        stem = ""
+        try:
+            fin = (s.get("media") or {}).get(prompt_key, {}).get("final")
+            stem = Path(fin["file"]).stem if fin else ""
+        except Exception:  # noqa: BLE001
+            pass
+        html = ""
         try:
             await page.evaluate("() => window.AH.openPage('gallery')")
             await asyncio.sleep(3.0)
             files += await shots(harness, label, "gallery")
+            html = await page.evaluate("() => document.body.innerHTML")
             await page.evaluate("() => window.AH.openPage('create')")
             await asyncio.sleep(1.5)
         except Exception as exc:  # noqa: BLE001
             blog(label, f"gallery shot failed: {exc}")
+        in_gallery = bool(stem) and stem in html
         opened = await page.evaluate("""() => { const b=document.querySelector('[data-tl-open]'); if(b){ b.click(); return true;} return false; }""")
         await asyncio.sleep(2.5)
         if opened:
@@ -422,10 +903,16 @@ def build_checks(harness_key: str, label: str, prompt_key: str, cfg: dict) -> li
         media = await asyncio.to_thread(media_review, harness, label, harness_key)
         files += [f"MEDIA {m}" for m in media]
         films = harness["http_get"]("/api/films") or {}
-        return {"ok": True, "evidence": f"timeline button present={opened}; /api/films -> {json.dumps(films)[:300]}; screenshots: {files}"}
+        return {"ok": not probs, "evidence": ("PROBLEMS: " + "; ".join(probs) + " || " if probs else "") +
+                f"outputs card {card}; final '{stem}' in gallery html: {in_gallery}; timeline button present={opened}; /api/films -> {json.dumps(films)[:300]}; screenshots: {files}"}
 
-    return [{"name": f"{label} paid run: {cfg.get('what', prompt_key)}", "fn": check_run},
-            {"name": f"{label} UI review screenshots", "fn": check_ui}]
+    out = [{"name": f"{label} paid run: {cfg.get('what', prompt_key)}", "fn": check_run}]
+    if cfg.get("follow_up"):
+        out.append({"name": f"{label} follow-up: {cfg['follow_up'].get('what', 'make it longer')}", "fn": check_follow})
+    if cfg.get("studio"):
+        out.append({"name": f"{label} film studio: timeline, draft all, finals same seeds, re-render, delete clips", "fn": check_studio})
+    out.append({"name": f"{label} UI review screenshots", "fn": check_ui})
+    return out
 
 
 # live timing: wrap every public helper action (scripts/test/live.py)
