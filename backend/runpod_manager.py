@@ -465,6 +465,7 @@ def _normalise_model_types(model_set: Any) -> int:
     return len(fixed)
 
 
+_HYBRID_FLOOR_LOGGED: set[tuple] = set()  # WanH3 Hybrid floor lines already logged (log only on change)
 _UPSCALER_STAGE_GB = 14.0  # conservative VRAM for the AI video upscale stage (FlashVSR / SeedVR2 3B fp8)
 
 
@@ -638,6 +639,27 @@ def _vram_floor_for_set(
                 if _upscale_stage > max(_text_stage, _sampling_stage):
                     logger.info("[PodManager] Video VRAM floor raised by the upscaler stage: expected %.1f GB (text/sampling), upscale stage needs %.1f GB.", max(_text_stage, _sampling_stage), _upscale_stage)
                 bump = _video_extra
+                # WANH3 HYBRID (Long-form 8): say in plain words what the combined Wan + H3 set needs. The floor above
+                # already sizes the biggest single stage (the experts and H3 never sit in VRAM together because ComfyUI
+                # frees each model after use); the user allows a bigger, dearer card for the hybrid, so nothing caps it.
+                try:
+                    from backend.recipe_library import _detect_video_family as _dvf
+                    if _dvf([str(m.get("filename") or "") for m in _dit_models]) == "wanh3":
+                        _fl = lambda m: str(m.get("filename") or "").lower()
+                        _wan_set_gb = (max((_model_vram_gb(m) for m in _dit_models if "wan" in _fl(m)), default=0.0)
+                                       + sum(_model_vram_gb(m) for m in model_set if (m.get("type") or "").lower() in ("text_encoders", "vae") and ("umt5" in _fl(m) or "wan" in _fl(m))))
+                        _h3_set_gb = (sum(_model_vram_gb(m) for m in _dit_models if "minimax" in _fl(m))
+                                      + sum(_model_vram_gb(m) for m in model_set if (m.get("type") or "").lower() in ("text_encoders", "vae") and "minimax" in _fl(m)))
+                        _key = (round(min_vram, 1), round(_wan_set_gb, 1), round(_h3_set_gb, 1))
+                        if _key not in _HYBRID_FLOOR_LOGGED:
+                            _HYBRID_FLOOR_LOGGED.add(_key)
+                            logger.info(
+                                "[PodManager] WanH3 Hybrid needs %.1f GB of video memory: Wan set %.1f GB (one expert + UMT5 + VAE) + H3 set %.1f GB (model + Qwen3-VL + VAEs) "
+                                "- sized by the biggest single stage plus the %d-frame working set (%.1f GB); no cap on the card size for the hybrid.",
+                                min_vram, _wan_set_gb, _h3_set_gb, _frames, _video_extra,
+                            )
+                except Exception as _hy_exc:
+                    logger.info("[PodManager] WanH3 Hybrid floor note skipped (%s).", _hy_exc)
                 logger.info(
                     "[PodManager] Video VRAM floor (peak stage): text-encode %.1f GB, sampling %.1f GB (checkpoint %.1f + VAEs %.1f + LoRAs %.1f + working set %.1f for %d frames at %dx%d) -> floor %.1f GB.",
                     _text_stage, _sampling_stage, _dit_gb, _vae_gb, _lora_gb, _video_extra, _frames, _mw, _mh, min_vram,
@@ -2454,6 +2476,21 @@ class RunPodManager:
         if any((_f or 0) > 0 for _f in (per_job_frames or [])) and _FLASHVSR_PACK_URL not in custom_nodes:
             custom_nodes = [*custom_nodes, _FLASHVSR_PACK_URL]
             logger.info("[PodManager] ComfyUI-FlashVSR appended to the launch custom-nodes list (video launch: AI upscaler pack).")
+        # WANH3 HYBRID PACK (Long-form 8, 2026-12-22): a launch whose model sets hold BOTH the Wan 2.2 T2V A14B pair
+        # and an H3 file needs the ComfyUI-WanH3 pack (the two bridge nodes). It is a small git clone (torch only).
+        try:
+            from backend.recipe_library import _detect_video_family, _WANH3_PACK_URL
+            _hy_sets = [list(models or [])] + [list(_s or []) for _s in (per_job_sets or [])]
+            _hy = any(
+                _detect_video_family([str(_m.get("filename") or "") for _m in _set
+                                      if str(_m.get("type") or _m.get("model_type") or "").lower() in ("diffusion_models", "checkpoints")]) == "wanh3"
+                for _set in _hy_sets
+            )
+            if _hy and _WANH3_PACK_URL not in custom_nodes:
+                custom_nodes = [*custom_nodes, _WANH3_PACK_URL]
+                logger.info("[PodManager] ComfyUI-WanH3 appended to the launch custom-nodes list (WanH3 Hybrid video: Wan 2.2 + H3 sets queued).")
+        except Exception as _hy_exc:
+            logger.info("[PodManager] WanH3 Hybrid pack check skipped (%s).", _hy_exc)
         self._creating = True
         self._race_cancel_reason = ""   # a new launch starts with the cancel flag cleared
         self._race_batches_run = 0

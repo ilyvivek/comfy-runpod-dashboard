@@ -1569,6 +1569,12 @@ def _detect_video_family(filenames: list[str]) -> str:
     model instead of guessing wiring (AGENTS.md 13 — never invent identifiers).
     """
     blob = " ".join(str(f or "").lower() for f in filenames)
+    # WANH3 HYBRID (Long-form 8, 2026-12-22): a queue that holds BOTH the Wan 2.2 T2V A14B high+low pair AND an
+    # H3 file is the hybrid (Wan drafts, H3 finishes). Checked BEFORE the plain minimax / wan rules.
+    _names = [str(f or "").lower() for f in filenames]
+    _wan_t2v = [n for n in _names if "wan" in n and "t2v" in n]
+    if ("minimax" in blob and any("high" in n for n in _wan_t2v) and any("low" in n for n in _wan_t2v)):
+        return "wanh3"
     if "minimax" in blob:
         return "minimax"
     if "ltxv" in blob or "ltx" in blob:
@@ -1618,6 +1624,13 @@ _VIDEO_FAMILY_DEFAULTS: dict[str, dict[str, Any]] = {
         "frame_block": 17, "frame_offset": 5, "frame_min": 5,
     },
     "ltx": {"width": 768, "height": 512, "fps": 24, "step": 32, "clip_type": "ltxv"},
+    # WANH3 HYBRID (Long-form 8, 2026-12-22): Wan 2.2 T2V A14B drafts the shot at half the H3 canvas, MiniMax H3
+    # makes the final video + audio (ComfyUI-WanH3 pack). Output is H3's: 24 fps, 32-pixel grid, 17k+5 frames.
+    "wanh3": {
+        "width": 1344, "height": 768, "fps": 24, "step": 32, "clip_type": "minimax",
+        "sampler": "euler", "scheduler": "simple",
+        "frame_block": 17, "frame_offset": 5, "frame_min": 5,
+    },
 }
 
 
@@ -1721,6 +1734,270 @@ def _build_video_upscale(
     return [node_id, 0]
 
 
+def _add_piece_interpolation(
+    graph: dict[str, Any], frames_ref: list, node_id: str, multiplier: int, interpolate_model: str,
+) -> list:
+    """Add ComfyUI's own frame-interpolation step (FrameInterpolate) for ONE piece and return the new frames
+    reference. The model loader is shared: it is created once under id "45" and reused by every piece.
+    Raises the same plain error as a single-pass clip when no interpolation model was queued."""
+    if not str(interpolate_model or "").strip():
+        raise ValueError(
+            "Frame interpolation was requested but no frame-interpolation model is queued. "
+            "Queue one (models_search 'rife' or 'film') with model_type 'frame_interpolation'."
+        )
+    if "45" not in graph:
+        graph["45"] = {"class_type": "FrameInterpolationModelLoader", "inputs": {"model_name": str(interpolate_model)}}
+    graph[node_id] = {
+        "class_type": "FrameInterpolate",
+        "inputs": {"interp_model": ["45", 0], "images": frames_ref, "multiplier": int(multiplier)},
+    }
+    return [node_id, 0]
+
+
+# WanH3 Hybrid settings (Long-form 8). Values follow the pack's own base example workflow
+# (ComfyUI-WanH3 examples/WanH3_Sample_Base.json, read 2026-12-22): the base Wan schedule (31 sigmas, split after
+# the 20th = 20 high + 11 low steps, shift 12, CFG 3.5, euler), the opening end finished, the closing end one low
+# step, both ends "Semantic only", motion "H3 pace" (Phase needs an exact 16*seconds+1 draft and plain euler, so
+# it is not used).
+_WANH3_PACK_URL = "https://github.com/boobkake22/ComfyUI-WanH3"
+_WANH3_SIGMAS = (
+    "1, 0.9971642, 0.9941458, 0.99082565, 0.98737776, 0.9836839, 0.97959185, 0.97530997, 0.9706855, 0.9655172, "
+    "0.96005756, 0.9541008, 0.9473684, 0.9401686, 0.93220836, 0.9230769, 0.9131498, 0.9019744, 0.8888889, 0.876, "
+    "0.87433, 0.8575097, 0.8372093, 0.8138177, 0.7856744, 0.75, 0.70638, 0.6499596, 0.5714286, 0.46286702, "
+    "0.29694322, 0"
+)
+_WANH3_SPLIT_STEP = 20
+_WANH3_SHIFT = 12.0
+_WANH3_CFG = 3.5
+_WANH3_DRAFT_SCALE = 0.5        # the Wan draft is rendered at half the H3 canvas (the pack's sample: 672x384 -> 896x512)
+_WANH3_DRAFT_MAX_SECONDS = 5    # Wan 2.2 A14B drafts are 16 fps; 81 frames (5 s) is its native length
+_WANH3_DEFAULT_NEGATIVE = (
+    "overexposure, static image, subtitles, text, watermark, muddy colors, blurry outlines, compression artifacts, "
+    "flickering, unstable shapes, distorted geometry, temporal jumps"
+)
+
+
+def _build_wanh3_video_graph(
+    *, graph: dict[str, Any], diffusion: list[dict[str, Any]], checkpoints: list[dict[str, Any]],
+    text_encoders: list[dict[str, Any]], vaes: list[dict[str, Any]], loras: list[dict[str, Any]],
+    prompt: str, negative_prompt: str, steps: int, sampler: str, scheduler: str, width: int, height: int,
+    seed: int, frames: int, fps: float, segment_frames: int, models: list[dict[str, Any]],
+    reference_image: str, last_frame_image: str, refine: float, interpolate: int, interpolate_model: str,
+    upscale: float, upscaler: str, upscaler_preset: str, upscaler_model: str, canvas_defaulted: bool,
+) -> dict[str, Any]:
+    """The WanH3 Hybrid video graph: Wan 2.2 T2V A14B drafts the shot, MiniMax H3 makes the final video + audio.
+
+    Verified 2026-12-22 against the pack's own source (github.com/boobkake22/ComfyUI-WanH3: __init__.py
+    NODE_CLASS_MAPPINGS, wanh3/nodes.py INPUT_TYPES/RETURN_TYPES, examples/WanH3_Sample_Base.json):
+      YAWWanReferencePreparationV20  (handoff, draft, vae, low_guider, low_sampler, low_sigmas, opening_finish,
+                                      closing_finish) -> references, prepared_pair, finish_report
+      YAWH3WanGuidanceV20            (references, clip, vae, prompt, width, height, length, sigmas, sampler,
+                                      opening_adherence, closing_adherence, motion, auto_prompt_header)
+                                      -> positive, av_latent, sampler, effective_settings
+    Wiring = the sample: Wan high sampler -> handoff, its decode -> draft; H3 BasicGuider(positive) +
+    SamplerCustomAdvanced(av_latent, sampler) -> VAEDecode + VAEDecodeAudio.
+
+    LONG CLIPS: piece 1 is the full hybrid. The pack has no image input (Wan is text-to-video), so pieces 2+ are plain
+    H3 pieces started from the previous piece's LAST frame (MiniMaxH3ImageToVideo first_frame), exactly like the
+    H3 chain. Each piece is interpolated (if asked), upscaled (if asked) and written as its own mp4 on the pod.
+    LoRAs: those named for Wan are skipped (the base Wan schedule is used); every other LoRA goes on the H3 model.
+    A picture attached to the job is refused (the hybrid is text-to-video)."""
+    import math as _m
+    if reference_image or last_frame_image:
+        raise ValueError(
+            "WanH3 Hybrid is text-to-video: Wan drafts the shot from the prompt, so a reference or last-frame picture "
+            "cannot be attached. Remove the picture, or use MiniMax H3 alone for a picture-started video."
+        )
+    _vd = _VIDEO_FAMILY_DEFAULTS["wanh3"]
+    _dit = list(diffusion) + list(checkpoints)
+
+    def _fn(m: dict[str, Any]) -> str:
+        return str(m.get("filename") or "")
+
+    def _pick(items: list[dict[str, Any]], *must: str, none_of: tuple[str, ...] = ()) -> str:
+        for m in items:
+            n = _fn(m).lower()
+            if all(t in n for t in must) and not any(t in n for t in none_of):
+                return _fn(m)
+        return ""
+
+    wan_high = _pick(_dit, "wan", "t2v", "high")
+    wan_low = _pick(_dit, "wan", "t2v", "low")
+    h3_dit_item = next((m for m in _dit if "minimax" in _fn(m).lower()), None)
+    wan_enc = _pick(text_encoders, "umt5")
+    h3_enc = _pick(text_encoders, "minimax") or _pick(text_encoders, "qwen3vl")
+    wan_vae = _pick(vaes, "wan", none_of=("minimax",))
+    h3_vae = _pick(vaes, "minimax", "video", none_of=("audio",))
+    h3_avae = _pick(vaes, "minimax", "audio")
+    _missing = [label for label, v in (
+        ("Wan 2.2 T2V HIGH-noise expert (wan2.2_t2v_high_noise_14B_fp8_scaled.safetensors)", wan_high),
+        ("Wan 2.2 T2V LOW-noise expert (wan2.2_t2v_low_noise_14B_fp8_scaled.safetensors)", wan_low),
+        ("MiniMax H3 diffusion model / checkpoint", _fn(h3_dit_item) if h3_dit_item else ""),
+        ("Wan text encoder (umt5_xxl_fp8_e4m3fn_scaled.safetensors)", wan_enc),
+        ("H3 text encoder (qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors)", h3_enc),
+        ("Wan VAE (wan_2.1_vae.safetensors)", wan_vae),
+        ("H3 video VAE (minimax_h3_video_vae_fp16.safetensors)", h3_vae),
+        ("H3 audio VAE (minimax_h3_audio_vae_fp32.safetensors)", h3_avae),
+    ) if not v]
+    if _missing:
+        raise ValueError(
+            "WanH3 Hybrid needs BOTH the Wan 2.2 and the MiniMax H3 file sets queued. Missing: " + "; ".join(_missing) + "."
+        )
+    h3_dit = _fn(h3_dit_item)
+    h3_is_unet = any(m is h3_dit_item for m in diffusion)
+
+    # ---- sizes, frames and fps ----
+    _fps = float(fps) if fps and fps > 0 else float(_vd.get("fps") or 24)
+    _frames = max(5, int(frames))
+    _frames += (5 - _frames) % 17
+    _seg = int(segment_frames or 0)
+    if _seg <= 0 and _frames > 0:
+        try:
+            from backend.video_segments import plan_segment_frames as _plan_seg
+            _seg = int(_plan_seg(models, width, height, _frames) or 0)
+        except Exception as _plan_exc:
+            logger.info("[RecipeLib] Long-video planning skipped (%s) - the clip generates in one shot.", _plan_exc)
+    _seg = max(5, _seg + ((5 - _seg) % 17)) if _seg > 0 else 0
+    _n = max(1, int(_m.ceil(_frames / _seg))) if 0 < _seg < _frames else 1
+    _piece = _seg if _n > 1 else _frames
+    _wan_w = max(16, int(round(width * _WANH3_DRAFT_SCALE / 16.0)) * 16)
+    _wan_h = max(16, int(round(height * _WANH3_DRAFT_SCALE / 16.0)) * 16)
+    _wan_secs = max(1, min(_WANH3_DRAFT_MAX_SECONDS, int(_m.ceil(_piece / 24.0))))
+    _wan_len = 16 * _wan_secs + 1
+    _steps = max(1, int(steps))
+    _sampler = sampler if sampler and sampler != "dpmpp_2m" else str(_vd.get("sampler") or "euler")
+    _sched = scheduler if scheduler and scheduler != "karras" else str(_vd.get("scheduler") or "simple")
+    _neg_text = str(negative_prompt or "").strip() or _WANH3_DEFAULT_NEGATIVE
+    logger.info(
+        "[RecipeLib] Building a WANH3 HYBRID video: Wan draft %dx%d, %d frames (%d s, 16 fps) -> H3 final %dx%d at %.0f fps, "
+        "%d H3 frame(s) in %d piece(s) of %d; H3 %d step(s) %s/%s; Wan files %s + %s; H3 file %s.",
+        _wan_w, _wan_h, _wan_len, _wan_secs, width, height, _fps, _frames, _n, _piece, _steps, _sampler, _sched,
+        wan_high, wan_low, h3_dit,
+    )
+
+    # ---- Wan side (the draft) ----
+    graph["w4h"] = {"class_type": "UNETLoader", "inputs": {"unet_name": wan_high, "weight_dtype": "default"}}
+    graph["w4l"] = {"class_type": "UNETLoader", "inputs": {"unet_name": wan_low, "weight_dtype": "default"}}
+    graph["w5h"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": ["w4h", 0], "shift": _WANH3_SHIFT}}
+    graph["w5l"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": ["w4l", 0], "shift": _WANH3_SHIFT}}
+    graph["w10"] = {"class_type": "CLIPLoader", "inputs": {"clip_name": wan_enc, "type": "wan"}}
+    graph["w11"] = {"class_type": "VAELoader", "inputs": {"vae_name": wan_vae}}
+    graph["w6"] = {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["w10", 0]}}
+    graph["w7"] = {"class_type": "CLIPTextEncode", "inputs": {"text": _neg_text, "clip": ["w10", 0]}}
+    graph["w20"] = {"class_type": "CFGGuider", "inputs": {"model": ["w5h", 0], "positive": ["w6", 0], "negative": ["w7", 0], "cfg": _WANH3_CFG}}
+    graph["w21"] = {"class_type": "CFGGuider", "inputs": {"model": ["w5l", 0], "positive": ["w6", 0], "negative": ["w7", 0], "cfg": _WANH3_CFG}}
+    graph["w22"] = {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}}
+    graph["w23"] = {"class_type": "ManualSigmas", "inputs": {"sigmas": _WANH3_SIGMAS}}
+    graph["w24"] = {"class_type": "SplitSigmas", "inputs": {"sigmas": ["w23", 0], "step": _WANH3_SPLIT_STEP}}
+    graph["w25"] = {"class_type": "EmptyHunyuanLatentVideo", "inputs": {"width": _wan_w, "height": _wan_h, "length": _wan_len, "batch_size": 1}}
+    graph["w26"] = {"class_type": "RandomNoise", "inputs": {"noise_seed": int(seed)}}
+    graph["w27"] = {
+        "class_type": "SamplerCustomAdvanced",
+        "inputs": {"noise": ["w26", 0], "guider": ["w20", 0], "sampler": ["w22", 0], "sigmas": ["w24", 0], "latent_image": ["w25", 0]},
+    }
+    graph["w28"] = {"class_type": "VAEDecode", "inputs": {"samples": ["w27", 1], "vae": ["w11", 0]}}
+    graph["w30"] = {
+        "class_type": "YAWWanReferencePreparationV20",
+        "inputs": {
+            "handoff": ["w27", 0], "draft": ["w28", 0], "vae": ["w11", 0], "low_guider": ["w21", 0],
+            "low_sampler": ["w22", 0], "low_sigmas": ["w24", 1],
+            "opening_finish": "Finished window", "closing_finish": "One low step",
+        },
+    }
+
+    # ---- H3 side (the final video + audio) ----
+    if h3_is_unet:
+        graph["h4"] = {"class_type": "UNETLoader", "inputs": {"unet_name": h3_dit, "weight_dtype": "default"}}
+    else:
+        graph["h4"] = {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": h3_dit}}
+    h3_model: list[Any] = ["h4", 0]
+    _next_id = 9001
+    for lora in loras:
+        _lf = _fn(lora).strip()
+        if not _lf:
+            continue
+        if "wan" in _lf.lower():
+            logger.warning(
+                "[RecipeLib] WanH3 Hybrid: LoRA '%s' is named for Wan and is SKIPPED - the hybrid drafts with the base "
+                "Wan schedule (no Wan LoRA). Only H3 LoRAs are applied.", _lf,
+            )
+            continue
+        try:
+            _st = float(lora.get("strength")) if lora.get("strength") is not None else 0.8
+        except (TypeError, ValueError):
+            _st = 0.8
+        _nid = str(_next_id)
+        _next_id += 1
+        graph[_nid] = {"class_type": "LoraLoaderModelOnly", "inputs": {"lora_name": _lf, "strength_model": _st, "model": h3_model}}
+        h3_model = [_nid, 0]
+    graph["h10"] = {"class_type": "CLIPLoader", "inputs": {"clip_name": h3_enc, "type": "minimax"}}
+    graph["h11"] = {"class_type": "VAELoader", "inputs": {"vae_name": h3_vae}}
+    graph["h12"] = {"class_type": "VAELoader", "inputs": {"vae_name": h3_avae}}
+    graph["h21"] = {"class_type": "BasicScheduler", "inputs": {"model": h3_model, "scheduler": _sched, "steps": _steps, "denoise": 1.0}}
+    graph["h22"] = {"class_type": "KSamplerSelect", "inputs": {"sampler_name": _sampler}}
+
+    _prev_last: list[Any] | None = None
+    for _i in range(_n):
+        _p = f"h{40 + _i * 10}"                  # piece base id (h40, h50, ...)
+        graph[_p + "n"] = {"class_type": "RandomNoise", "inputs": {"noise_seed": int(seed) + 1 + _i}}
+        if _i == 0:
+            graph[_p + "g"] = {
+                "class_type": "YAWH3WanGuidanceV20",
+                "inputs": {
+                    "references": ["w30", 0], "clip": ["h10", 0], "vae": ["h11", 0], "prompt": prompt,
+                    "width": width, "height": height, "length": _piece, "sigmas": ["h21", 0], "sampler": ["h22", 0],
+                    "opening_adherence": "Semantic only", "closing_adherence": "Semantic only",
+                    "motion": "H3 pace", "auto_prompt_header": True,
+                },
+            }
+            _positive, _latent, _smp = [_p + "g", 0], [_p + "g", 1], [_p + "g", 2]
+        else:
+            graph[_p + "g"] = {
+                "class_type": "MiniMaxH3ImageToVideo",
+                "inputs": {
+                    "clip": ["h10", 0], "vae": ["h11", 0], "prompt": prompt, "width": width, "height": height,
+                    "length": _piece, "first_frame": _prev_last,
+                },
+            }
+            _positive, _latent, _smp = [_p + "g", 0], [_p + "g", 1], ["h22", 0]
+        graph[_p + "b"] = {"class_type": "BasicGuider", "inputs": {"model": h3_model, "conditioning": _positive}}
+        graph[_p + "s"] = {
+            "class_type": "SamplerCustomAdvanced",
+            "inputs": {"noise": [_p + "n", 0], "guider": [_p + "b", 0], "sampler": _smp, "sigmas": ["h21", 0], "latent_image": _latent},
+        }
+        graph[_p + "d"] = {"class_type": "VAEDecode", "inputs": {"samples": [_p + "s", 0], "vae": ["h11", 0]}}
+        graph[_p + "a"] = {"class_type": "VAEDecodeAudio", "inputs": {"samples": [_p + "s", 0], "vae": ["h12", 0]}}
+        _img: list[Any] = [_p + "d", 0]
+        _out_fps = _fps
+        _out_frames = _piece
+        if int(interpolate) > 1:
+            _img = _add_piece_interpolation(graph, _img, _p + "i", int(interpolate), interpolate_model)
+            _out_fps = _fps * int(interpolate)
+            _out_frames = _piece * int(interpolate)
+        _uw, _uh = _video_upscale_size("wanh3", width, height, upscale, canvas_defaulted, upscaler)
+        if _uw:
+            _img = _build_video_upscale(graph, _img, _p + "u", width, height, _uw, _uh, _out_frames, upscaler, upscaler_preset, upscaler_model)
+        graph["9" if _n == 1 else str(900 + _i)] = {
+            "class_type": "VHS_VideoCombine",
+            "inputs": {
+                "images": _img, "frame_rate": _out_fps, "loop_count": 0,
+                "filename_prefix": "ComfyRunPod" if _n == 1 else f"ComfyRunPod_seg{_i + 1:02d}",
+                "format": "video/h264-mp4", "pingpong": False, "save_output": True, "audio": [_p + "a", 0],
+            },
+        }
+        if _i < _n - 1:
+            graph[_p + "l"] = {"class_type": "ImageFromBatch", "inputs": {"image": [_p + "d", 0], "batch_index": -1, "length": 1}}
+            _prev_last = [_p + "l", 0]
+    if refine and float(refine) > 0:
+        logger.warning("[RecipeLib] WanH3 Hybrid: the detail pass is not applied to hybrid clips (generated without it).")
+    logger.info(
+        "[RecipeLib] WanH3 Hybrid graph ready: %d node(s), %d piece(s); interpolation x%d, upscale %s. Piece 1 = Wan draft -> H3; "
+        "later pieces (if any) = H3 continued from the previous last frame.",
+        len(graph), _n, int(interpolate) if int(interpolate) > 1 else 1, "on" if _uw else "off",
+    )
+    return graph
+
+
 def build_workflow_from_models(
     *,
     models: list[dict[str, Any]],
@@ -1819,6 +2096,11 @@ def build_workflow_from_models(
     _video_family = _detect_video_family(
         [(m.get("filename") or "") for m in (diffusion or checkpoints)]
     ) if frames and frames > 0 else ""
+    if frames and frames > 0 and _video_family != "wanh3":
+        # The H3 file may be queued as a "checkpoint" while the Wan pair is "diffusion_models" (or the reverse),
+        # so the hybrid check looks at BOTH lists together.
+        if _detect_video_family([(m.get("filename") or "") for m in (diffusion + checkpoints)]) == "wanh3":
+            _video_family = "wanh3"
     if frames and frames > 0 and not _video_family:
         raise ValueError(
             "VIDEO GENERATION needs a video-capable diffusion model or checkpoint whose FILENAME "
@@ -1891,6 +2173,17 @@ def build_workflow_from_models(
         _mw, _mh = model_max_resolution(_base_model)
         width = _mw
         height = _mh
+
+    if _video_family == "wanh3":
+        return _build_wanh3_video_graph(
+            graph=graph, diffusion=diffusion, checkpoints=checkpoints, text_encoders=text_encoders, vaes=vaes,
+            loras=loras, prompt=prompt, negative_prompt=negative_prompt, steps=steps, sampler=sampler,
+            scheduler=scheduler, width=width, height=height, seed=seed, frames=frames, fps=fps,
+            segment_frames=segment_frames, models=models, reference_image=reference_image,
+            last_frame_image=last_frame_image, refine=refine, interpolate=interpolate,
+            interpolate_model=interpolate_model, upscale=upscale, upscaler=upscaler,
+            upscaler_preset=upscaler_preset, upscaler_model=upscaler_model, canvas_defaulted=_canvas_defaulted,
+        )
 
     model_ref: list[Any] | None = None
     high_ref: list[Any] | None = None
@@ -2307,7 +2600,9 @@ def build_workflow_from_models(
             # video; they see one job and one file. Each segment's sampler
             # working set stays small, so a long clip stays on a CHEAPER card
             # instead of being forced onto an 80 GB one. H3 only (the app's only
-            # step up below.
+            # image-to-video family, which last-frame -> first-frame chaining needs).
+            # The WanH3 Hybrid family chains the same way (see _build_wanh3_video_graph).
+            # The planned length is stepped up below to the 17k+5 grid.
             _seg = int(segment_frames or 0)
             if _seg <= 0 and _frames > 0:
                 try:
@@ -2381,19 +2676,27 @@ def build_workflow_from_models(
                     # ONE file ON THE USER'S OWN COMPUTER, so a crash can only
                     # ever cost the segment that was rendering.
                     _seg_img = [_n_dec, 0]
+                    # PER-PIECE IN-BETWEEN FRAMES (Long-form 8): interpolate THIS piece before it is saved, then
+                    # upscale it (same order as a single-pass clip). The chain to the next piece (_n_last) still reads
+                    # the original decode, so pieces stay at render size.
+                    _piece_fps = _fps
+                    _piece_frames = _seg
+                    if int(interpolate) > 1:
+                        _seg_img = _add_piece_interpolation(graph, _seg_img, str(_b + 8), int(interpolate), interpolate_model)
+                        _piece_fps = _fps * int(interpolate)
+                        _piece_frames = _seg * int(interpolate)
                     _up_w, _up_h = _video_upscale_size(_video_family, width, height, upscale, _canvas_defaulted, upscaler)
                     if _up_w:
-                        # Upscale only what is WRITTEN; the chain to the next piece (_n_last)
-                        # still reads the original decode, so pieces stay at render size.
+                        # Upscale only what is WRITTEN (see above).
                         _seg_img = _build_video_upscale(
-                            graph, _seg_img, str(_b + 7), width, height, _up_w, _up_h, _seg,
+                            graph, _seg_img, str(_b + 7), width, height, _up_w, _up_h, _piece_frames,
                             upscaler, upscaler_preset, upscaler_model,
                         )
                     graph[str(900 + _i)] = {
                         "class_type": "VHS_VideoCombine",
                         "inputs": {
                             "images": _seg_img,
-                            "frame_rate": _fps,
+                            "frame_rate": _piece_fps,
                             "loop_count": 0,
                             "filename_prefix": f"ComfyRunPod_seg{_i + 1:02d}",
                             "format": "video/h264-mp4",
@@ -2415,10 +2718,15 @@ def build_workflow_from_models(
                     "computer, so a crash can only cost the segment that was rendering.",
                     _n, _seg, _frames, _total,
                 )
-                if refine or int(interpolate) > 1:
+                if int(interpolate) > 1:
+                    logger.info(
+                        "[RecipeLib] Frame interpolation x%d is applied to EACH piece on the pod before it is saved "
+                        "(each piece is written at %.0f fps).", int(interpolate), _fps * int(interpolate),
+                    )
+                if refine:
                     logger.warning(
-                        "[RecipeLib] A detail pass / frame interpolation was requested on a SEGMENTED clip - "
-                        "both are applied only to single-pass clips; this long clip is generated without them.",
+                        "[RecipeLib] A detail pass was requested on a SEGMENTED clip - the detail pass is applied only "
+                        "to single-pass clips, so this long clip is generated without it (interpolation still applies).",
                     )
                 return graph
         else:

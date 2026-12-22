@@ -39,6 +39,9 @@ DEFAULT_REGISTRY: dict[str, str] = {
     # quality option (SeedVR2VideoUpscaler node). Both read from each pack's own GitHub repo.
     "ComfyUI-FlashVSR": "https://github.com/1038lab/ComfyUI-FlashVSR",
     "ComfyUI-SeedVR2_VideoUpscaler": "https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler",
+    # WANH3 HYBRID (Long-form 8, 2026-12-22): Wan 2.2 drafts, MiniMax H3 finishes. Node classes verified from the pack's
+    # own __init__.py NODE_CLASS_MAPPINGS: YAWWanReferencePreparationV20, YAWH3WanGuidanceV20 (AGPL-3.0).
+    "ComfyUI-WanH3": "https://github.com/boobkake22/ComfyUI-WanH3",
     "ComfyUI-Manager": "https://github.com/ltdrdata/ComfyUI-Manager",
     "ComfyUI-Impact-Pack": "https://github.com/ltdrdata/ComfyUI-Impact-Pack",
     "ComfyUI_Comfyroll_CustomNodes": "https://github.com/Suzie1/ComfyUI_Comfyroll_CustomNodes",
@@ -482,6 +485,7 @@ def _match_class(class_cache: list[tuple[Any, str]], cls: str) -> str:
         ("^VHS_", "https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite"),
         ("^AILab_FlashVSR", "https://github.com/1038lab/ComfyUI-FlashVSR"),
         ("^SeedVR2", "https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler"),
+        ("^YAW(WanReferencePreparation|H3WanGuidance)V20$", "https://github.com/boobkake22/ComfyUI-WanH3"),
     ]
     for pat, url in local_verified:
         try:

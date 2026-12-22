@@ -49,6 +49,15 @@ or an unmistakable equivalent, at any point in the conversation.
 3c. **Feature series:** when a chat is one step of a multi-chat feature (e.g. the long-form
    video reports), do steps 3-3b at the END of every implementation chat even without
    "New Chat" being typed.
+3d. **Claude decides on its own (user mandate 2026-12-22):** Claude may run this hand-off
+   (file, Suggested task, and optionally the paragraph) WITHOUT being asked, whenever it
+   judges a fresh chat would save usage limits: at a natural junction (an item committed and
+   pushed, before an unrelated next item), when the chat-size warning fires, or when context
+   is getting large. Finish and commit the current item first, then say in one line why a new
+   chat is recommended now. In this self-started case step 6 does not apply: the user may
+   simply keep going in this chat (a "continue" carries on normally), or press the Suggested
+   task to switch; nothing is lost either way. The paragraph is optional here (the file and
+   Suggested task are required).
 4. **Never lose uncommitted work silently.** Name every modified, uncommitted file in the
    paragraph (yours and the user's) and say plainly that it is uncommitted.
 5. **Start no new work** after the paragraph — nothing else follows it.

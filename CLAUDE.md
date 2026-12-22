@@ -242,6 +242,10 @@ No token ledger, no cost report, no opening confirmation sentence.
 If the user uses the matching words without the slash ("check the mods file", "check my
 reports"), follow the same command file. **"New Chat"** typed without the slash (or "new
 chat", "start a new chat", or an unmistakable equivalent) always runs `/newchat` at once.
+**Claude may start the hand-off itself** (user mandate 2026-12-22): at a natural junction
+(item committed and pushed), on the size warning, or when context grows large, write the
+hand-off file + Suggested task (paragraph optional) unprompted — see `/newchat` step 3d. The
+user can still keep going in this chat.
 **Chat size warning:** a hook warns (to you and the user) once this chat passes 50 AI steps,
 ~150k context on one step or ~100k average. Say so in one line, finish the current task, and
 recommend New Chat — never start another task in the same chat.
