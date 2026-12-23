@@ -40,18 +40,7 @@ _state: dict = {}
 
 async def setup(harness: dict) -> None:
     await lf.paid_setup(harness, LABEL, KEY)
-    page = harness["driver"].page
-    # GPU pin (CRD_TEST_GPU, whole-token match so "L40" never picks "L40S"); unavailable -> stop, never auto-pick.
-    want = os.getenv("CRD_TEST_GPU", "").strip()
-    if want:
-        pat = r"(?<![A-Za-z0-9])" + re.escape(want) + r"(?![A-Za-z0-9])"
-        labels = await page.evaluate("() => [...document.querySelectorAll('#gpu-select option')].map(o => o.textContent)")
-        hit = next((x for x in labels if re.search(pat, x, re.I)), None)
-        print(f"[harness {LABEL}] GPU options: {labels}", flush=True)
-        if not hit:
-            raise RuntimeError(f"GPU '{want}' is not in the dropdown - stopping (no other GPU is picked)")
-        await harness["driver"].set_gpu(hit)
-        _state["gpu"] = hit
+    await lf.setup_gpu(harness, LABEL, _state)   # CRD_TEST_GPU pin, CRD_TEST_GPU_FALLBACK when not offered
     _state["orig_text"] = _DEFAULTS_FILE.read_text(encoding="utf-8") if _DEFAULTS_FILE.exists() else None
     cur = (harness["http_get"]("/api/default-models/video") or {}).get("sets", {}).get("wani2vh3", {}).get("models", [])
     base = [m for m in cur if m.get("type") != "loras"]

@@ -175,7 +175,88 @@ def classify_failure(line: str, all_lines: list[str]) -> str:
     return "UNCLASSIFIED generation failure (see the log line and the pod-log tail)"
 
 
-async def fast_fail(harness: dict, label: str, key: str, tag: str, line: str, all_lines: list[str]) -> dict:
+# ---- GPU pin + sold-out fallback (user mandate 2026-12-23) ----
+SOLD_OUT_RE = re.compile(r"(Selected GPU '[^']*' is sold out|Pod error:.*sold out right now|sold out right now)", re.I)
+MAX_PRICE_PER_H = 1.25
+
+
+def _gpu_pat(name: str) -> str:
+    return r"(?<![A-Za-z0-9])" + re.escape(name) + r"(?![A-Za-z0-9])"
+
+
+def _gpu_fallbacks() -> list[str]:
+    return [x.strip() for x in os.getenv("CRD_TEST_GPU_FALLBACK", "").split(",") if x.strip()]
+
+
+def _pick_gpu_option(labels: list[str], name: str) -> str | None:
+    """Option label matching `name` (whole token, so L40 never picks L40S); never above the price cap when the label shows one."""
+    for x in labels:
+        if not re.search(_gpu_pat(name), x, re.I):
+            continue
+        m = re.search(r"\$\s*(\d+(?:\.\d+)?)\s*/\s*h", x, re.I)
+        if m and float(m.group(1)) > MAX_PRICE_PER_H:
+            continue
+        return x
+    return None
+
+
+async def setup_gpu(harness: dict, label: str, state: dict) -> None:
+    """Pin CRD_TEST_GPU (or the first available CRD_TEST_GPU_FALLBACK when the pin is not offered). Never auto-picks."""
+    want = os.getenv("CRD_TEST_GPU", "").strip()
+    if not want:
+        return
+    page = harness["driver"].page
+    labels = await page.evaluate("() => [...document.querySelectorAll('#gpu-select option')].map(o => o.textContent)")
+    print(f"[harness {label}] GPU options: {labels}", flush=True)
+    hit = _pick_gpu_option(labels, want)
+    if not hit:
+        for fb in _gpu_fallbacks():
+            hit = _pick_gpu_option(labels, fb)
+            if hit:
+                print(f"[harness {label}] GPU '{want}' not offered -> pinned fallback '{fb}'", flush=True)
+                break
+    if not hit:
+        raise RuntimeError(f"GPU '{want}' (and fallbacks {_gpu_fallbacks()}) is not in the dropdown - stopping (no other GPU is picked)")
+    await harness["driver"].set_gpu(hit)
+    state["gpu"] = hit
+    harness["_gpu_current"] = hit
+
+
+async def maybe_gpu_fallback(harness: dict, label: str, lines: list[str]) -> None:
+    """A sold-out line for the pinned GPU appeared: switch the dropdown to the next unused fallback so the plan's own launch uses it."""
+    fbs = _gpu_fallbacks()
+    cur = harness.get("_gpu_current")
+    if not fbs or not cur:
+        return
+    done = harness.setdefault("_gpu_sold_seen", set())
+    new = [ln for ln in lines if SOLD_OUT_RE.search(ln) and ln not in done]
+    if not new:
+        return
+    done.update(new)
+    tried = harness.setdefault("_gpu_tried", {cur})
+    page = harness["driver"].page
+    labels = await page.evaluate("() => [...document.querySelectorAll('#gpu-select option')].map(o => o.textContent)")
+    for fb in fbs:
+        opt = _pick_gpu_option(labels, fb)
+        if opt and opt not in tried:
+            await harness["driver"].set_gpu(opt)
+            tried.add(opt)
+            harness["_gpu_current"] = opt
+            msg = f"[harness] GPU '{cur}' sold out -> switched to '{opt}'"
+            blog(label, msg)
+            print(msg, flush=True)
+            return
+    msg = f"[harness] GPU '{cur}' sold out and no unused fallback exists in the dropdown (fallbacks {fbs})"
+    blog(label, msg)
+    try:
+        import live as _l  # noqa: PLC0415
+        _l.attention("stuck", msg)
+    except Exception:  # noqa: BLE001
+        print("ATTENTION: [stuck] " + msg, flush=True)
+
+
+
+async def fast_fail(harness: dict, label: str, key: str, tag: str, line: str, all_lines: list[str], terminate: bool = True) -> dict:
     """First generation-failure line: ATTENTION + classification + screenshot + pod-log tail + pod terminated."""
     cause = classify_failure(line, all_lines)
     live_attention = None
@@ -199,6 +280,9 @@ async def fast_fail(harness: dict, label: str, key: str, tag: str, line: str, al
         d.mkdir(parents=True, exist_ok=True)
         (d / f"{tag}_pod_log_tail.txt").write_text(f"{path}\n{tail}\n", encoding="utf-8")
         out["pod_log"] = str(d / f"{tag}_pod_log_tail.txt")
+    if not terminate:
+        blog(label, "a job failed: run continues, pod kept alive (waiting for the app/AI retry)")
+        return out
     try:
         await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=90.0)
         blog(label, "fast fail: pod terminate requested")
@@ -239,6 +323,7 @@ async def drive_run(harness: dict, label: str, key: str, prompt: str, tag: str, 
     nudged = False
     lf_done = False
     plan_clicks = 0
+    _seen_fail: set = set()
     seen_jobs = False
     idle_since = None
     last_periodic = t0
@@ -322,10 +407,13 @@ async def drive_run(harness: dict, label: str, key: str, prompt: str, tag: str, 
             except Exception as exc:  # noqa: BLE001
                 blog(label, f"wrong-model terminate note: {exc}")
             break
-        hit = next((ln for ln in cur_lines if FAIL_RE.search(ln)), None)
-        if hit:
-            ev["fast_fail"] = await fast_fail(harness, label, key, tag, hit, cur_lines)
-            break
+        await maybe_gpu_fallback(harness, label, cur_lines)
+        seen_fail = _seen_fail
+        for hit in [ln for ln in cur_lines if FAIL_RE.search(ln) and ln not in seen_fail][:1]:
+            # user rule 2026-12-23: a failed job does NOT end the case; log it, keep the pod, wait for the retry / the film
+            seen_fail.add(hit)
+            ev.setdefault("soft_fails", []).append(await fast_fail(harness, label, key, tag + f"_job{len(seen_fail)}", hit, cur_lines, terminate=False))
+            idle_since = None
         for ln in cur_lines:
             m = FINISHED.search(ln)
             if m:
@@ -342,7 +430,8 @@ async def drive_run(harness: dict, label: str, key: str, prompt: str, tag: str, 
             idle_since = None
         elif ev["run_status"]:
             idle_since = idle_since or time.time()
-        if ev["run_status"] and ((seen_jobs and idle_since and time.time() - idle_since > 20)
+        _idle_need = 120 if ev.get("soft_fails") else 20   # after a failed job give the AI time to start its retry
+        if ev["run_status"] and ((seen_jobs and idle_since and time.time() - idle_since > _idle_need)
                                  or (not seen_jobs and time.time() - t0 > 240 and not info["lf"])):
             break
         if (time.time() - t0 > 150 and not seen_jobs and not info["lf"] and not info["plan"]
@@ -803,6 +892,7 @@ def build_checks(harness_key: str, label: str, prompt_key: str, cfg: dict) -> li
         if not follow:
             s["ev"] = ev
         ff = ev.get("fast_fail")
+        soft_notes = [f"job failure (soft, run continued): {x['cause']} | {x['line']}" for x in ev.get("soft_fails", [])]
         if ff:
             return {"ok": False, "evidence": f"APP ISSUE - generation failed, case ended at once: {ff['cause']} | log: {ff['line']} | "
                     f"screens {ff['screens']} | pod-log tail {ff['pod_log']} | elapsed {ev.get('elapsed_s')} s", "ev": ev}
@@ -811,6 +901,7 @@ def build_checks(harness_key: str, label: str, prompt_key: str, cfg: dict) -> li
         if ev.get("no_plan"):
             return {"ok": False, "evidence": f"AI did not produce a plan/card/job within 150 s (screens {ev.get('screens_noplan')}); elapsed {ev.get('elapsed_s')} s", "ev": ev}
         probs, notes = basic_problems(ev, cfg_)
+        notes += soft_notes
         mp, mn = await asyncio.to_thread(assert_media, harness, label, harness_key, cfg_, ev, tag)
         probs += mp
         notes += mn
