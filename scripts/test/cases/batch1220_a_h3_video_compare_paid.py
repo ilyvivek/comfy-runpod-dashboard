@@ -129,7 +129,7 @@ async def teardown(harness: dict) -> None:
     s = _s(harness)
     try:
         await _ensure_offline(harness, "teardown")
-        for path in ("/api/pods/parked/terminate-all", "/api/pods/terminate-all"):
+        for path in (("/api/pods/parked/terminate-all", "/api/pods/terminate-all") if os.environ.get("CRD_HARNESS_END_OF_RUN") == "1" else ()):
             try:
                 harness["http_post"](path, {}, timeout=60.0)
             except Exception:

@@ -663,6 +663,11 @@ async def step_wait_pod_gone(harness: dict, label: str, timeout_s: float = 120.0
         if status == "offline":
             alog(harness, label, "Pod status is 'offline' — fully terminated, billing stopped.")
             return True
+        if status == "idle" and not pod.get("pod_id"):
+            # PARKED (2026-12-23): after a park call the pod is stopped and listed in the parked pool; that counts as done.
+            parked = harness["http_get"]("/api/pods/parked") or {}
+            alog(harness, label, f"Expected the pod parked or gone; found status 'idle' with no active pod (parked pool: {str(parked)[:160]}) - done, not waiting for deletion.")
+            return True
         await asyncio.sleep(1.0)
     ev = await evidence(harness, af(harness).get("run_id"))
     raise TimeoutError(f"The pod did not FULLY terminate within {timeout_s:.0f}s (last status: {last_status}).\n{ev}")

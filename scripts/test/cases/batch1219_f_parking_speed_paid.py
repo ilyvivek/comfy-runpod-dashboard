@@ -107,7 +107,7 @@ async def setup(harness: dict) -> None:
 
 async def teardown(harness: dict) -> None:
     base = app_base(harness)
-    for path in ("/api/pods/parked/terminate-all", "/api/pods/terminate-all"):
+    for path in (("/api/pods/parked/terminate-all", "/api/pods/terminate-all") if os.environ.get("CRD_HARNESS_END_OF_RUN") == "1" else ()):
         try:
             await asyncio.to_thread(_req, base, path, "POST", {}, 60.0)
         except Exception:

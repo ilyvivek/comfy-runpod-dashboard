@@ -78,14 +78,14 @@ async def setup(harness: dict) -> None:
 
 async def teardown(harness: dict) -> None:
     base = app_base(harness)
-    try:
-        await asyncio.to_thread(_req, base, "/api/pods/parked/terminate-all", "POST", {}, 60.0)
-    except Exception:
-        pass
-    try:
-        await asyncio.to_thread(_req, base, "/api/pods/terminate-all", "POST", {}, 60.0)
-    except Exception:
-        pass
+    if os.environ.get("CRD_HARNESS_END_OF_RUN") != "1":
+        print("[Harness] Skipping terminate-all in the case teardown - pod parked; terminate-all runs at end of run", flush=True)
+    else:
+        for _p in ("/api/pods/parked/terminate-all", "/api/pods/terminate-all"):
+            try:
+                await asyncio.to_thread(_req, base, _p, "POST", {}, 60.0)
+            except Exception:
+                pass
     try:
         orig_ps = (harness.get("_orig_parked") or {}).get("settings") or {}
         if orig_ps:

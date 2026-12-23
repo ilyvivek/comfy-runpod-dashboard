@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -94,10 +95,13 @@ async def paid_teardown(harness: dict, label: str, key: str) -> None:
             blog(label, "rest_kill: " + await asyncio.wait_for(asyncio.to_thread(aflow.rest_kill_all_pods), timeout=60.0))
         except Exception as exc:  # noqa: BLE001
             blog(label, f"rest_kill note: {exc}")
-        try:
-            harness["http_post"]("/api/pods/parked/terminate-all", {}, timeout=60.0)
-        except Exception:  # noqa: BLE001
-            pass
+        if os.environ.get("CRD_HARNESS_END_OF_RUN") != "1":
+            blog(label, "[Harness] Skipping parked-pod terminate-all in the case teardown - pod parked; terminate-all runs at end of run")
+        else:
+            try:
+                harness["http_post"]("/api/pods/parked/terminate-all", {}, timeout=60.0)
+            except Exception:  # noqa: BLE001
+                pass
         orig = (s.get("orig_parked") or {}).get("settings") or {}
         if orig:
             harness["http_post"]("/api/pods/parked/settings", orig)
