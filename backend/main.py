@@ -5014,6 +5014,27 @@ class ParkedPodSettingsRequest(BaseModel):
     parked_idle_terminate_minutes: int | None = None
 
 
+class SpeedSwitchesRequest(BaseModel):
+    fp8_fast: bool | None = None
+    diffusion_graphs: bool | None = None
+    autotune: bool | None = None
+    fast_disk: bool | None = None
+
+
+@app.get("/api/speed-switches")
+async def speed_switches_get() -> dict[str, Any]:
+    """ComfyUI speed switches (fp8 fast maths, diffusion graphs, autotune, fast disk); all default on."""
+    from backend.speed_switches import load_speed_switches
+    return load_speed_switches()
+
+
+@app.post("/api/speed-switches")
+async def speed_switches_set(req: SpeedSwitchesRequest) -> dict[str, Any]:
+    """Save the speed switches; they apply to the NEXT ComfyUI launch on a pod."""
+    from backend.speed_switches import save_speed_switches
+    return save_speed_switches(req.model_dump())
+
+
 @app.get("/api/pods/parked")
 async def pods_parked_get() -> dict[str, Any]:
     """Return the parked-pod pool, storage cost, keep-warm countdown, and settings."""

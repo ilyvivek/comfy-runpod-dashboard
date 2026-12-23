@@ -1627,6 +1627,65 @@ class ComfyClient:
                     on_event(event)
         except Exception as exc:
             logger.info("[ComfyClient] Could not announce a finished piece to the screen (%s) - the download itself is fine.", exc)
+        # STAGE TIMINGS (2026-12-23): logging only - read the pod's ComfyUI log and say how long each stage took.
+        try:
+            if self._announced_pieces and len(self._announced_pieces) != getattr(self, "_stage_log_for_count", 0):
+                self._stage_log_for_count = len(self._announced_pieces)
+                asyncio.ensure_future(self._log_piece_stage_timings(len(self._announced_pieces)))
+        except Exception as exc:
+            logger.info("[ComfyClient] Could not start the stage-timing log (%s) - nothing else is affected.", exc)
+
+    async def _log_piece_stage_timings(self, pieces_done: int) -> None:
+        """Log, in plain English, how long each stage of the finished pieces took (read from the pod's ComfyUI log).
+
+        Stages: model init ("Model Initializing"), each sampling run (steps and seconds per step), VAE decode, save.
+        ComfyUI prints no timing for VAE decode or save, so those say "not found". Logging only; never raises.
+        """
+        try:
+            m = re.match(r"(https?://[^/]*?)-8188(\.proxy\.runpod\.net)", self.base_url or "")
+            if not m:
+                logger.info("[ComfyClient] STAGE TIMING (%s piece(s) done): not found - base URL %r is not a RunPod proxy URL.", pieces_done, self.base_url)
+                return
+            url = f"{m.group(1)}-8189{m.group(2)}/comfylog"
+            async with httpx.AsyncClient(timeout=15.0) as hc:
+                r = await hc.get(url + "?offset=0")
+                size = int(r.headers.get("X-Log-Size") or 0)
+                if size > 512 * 1024:
+                    r = await hc.get(f"{url}?offset={size - 512 * 1024}")
+            if r.status_code != 200:
+                logger.info("[ComfyClient] STAGE TIMING (%s piece(s) done): not found - the pod log answered HTTP %s.", pieces_done, r.status_code)
+                return
+            text = r.content.decode("utf-8", errors="replace")
+            parts = re.split(r"[\r\n]+", text)
+            init_s: list[str] = []
+            samp: list[str] = []
+            execs: list[str] = []
+            bar = re.compile(r"(\d+)/(\d+) \[(\d+:\d+(?::\d+)?)<[^,\]]*,\s*([\d.]+)(s/it|it/s)")
+            for seg in re.split(r"(?=\d+%\|)", text.replace("\r", "\n")):
+                mm = bar.search(seg)
+                if not mm:
+                    continue
+                done, total = int(mm.group(1)), int(mm.group(2))
+                if done != total:
+                    continue
+                if "Model Initialization complete" in seg:
+                    init_s.append(f"{mm.group(3)}")
+                elif total > 1:
+                    rate = float(mm.group(4))
+                    spi = rate if mm.group(5) == "s/it" else (1.0 / rate if rate else 0.0)
+                    samp.append(f"{total} steps in {mm.group(3)} ({spi:.1f} s/step)")
+            for p in parts:
+                pm = re.search(r"Prompt executed in ([\d.]+) seconds", p)
+                if pm:
+                    execs.append(pm.group(1) + " s")
+            logger.info(
+                "[ComfyClient] STAGE TIMING after %s piece(s) saved (from the pod's ComfyUI log, oldest first): "
+                "model init (Model Initializing) = %s; sampling runs = %s; VAE decode = not found (ComfyUI prints no time for it); "
+                "save = not found (ComfyUI prints no time for it); whole prompts = %s.",
+                pieces_done, ", ".join(init_s[-6:]) or "not found", "; ".join(samp[-6:]) or "not found", ", ".join(execs[-3:]) or "not found yet",
+            )
+        except Exception as exc:
+            logger.info("[ComfyClient] STAGE TIMING (%s piece(s) done): not found - could not read the pod log (%s: %s).", pieces_done, exc.__class__.__name__, exc)
 
     async def _prefetch_finished_segments(self) -> int:
         """Download every segment this run has finished, right now.

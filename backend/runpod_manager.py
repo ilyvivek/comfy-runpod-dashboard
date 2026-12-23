@@ -2243,11 +2243,35 @@ class RunPodManager:
         else:
             _sage_lines.append('echo "[bootstrap] SAGE: not a video launch - sageattention skipped"')
         lines += _sage_lines
+        # COMFYUI SPEED SWITCHES (2026-12-23): user-settable --fast values + --fast-disk, all default on, VIDEO launches only.
+        # Each is checked on the pod against ComfyUI's own comfy/cli_args.py and dropped with a warning if this ComfyUI does not know it.
+        _spd_lines: list[str] = ['SPEED_FLAGS=""']
+        if getattr(self, "_boot_is_video", False):
+            try:
+                from backend.speed_switches import load_speed_switches, FAST_VALUES
+                _sw = load_speed_switches()
+            except Exception as _sw_exc:
+                logger.warning("[PodManager] Could not read the speed switches (%s) - launching ComfyUI without them.", _sw_exc)
+                _sw, FAST_VALUES = {}, {}
+            _fast_vals = [FAST_VALUES[k] for k in FAST_VALUES if _sw.get(k)]
+            _want_disk = bool(_sw.get("fast_disk"))
+            logger.info("[PodManager] ComfyUI speed switches: --fast %s%s (switches=%s; each is verified against the pod's ComfyUI before use).",
+                        " ".join(_fast_vals) or "(none)", " --fast-disk" if _want_disk else "", _sw)
+            _spd_lines.append(f'CLI_ARGS="{_cdir}/comfy/cli_args.py"; FAST_VALS=""')
+            if _fast_vals:
+                _spd_lines += [
+                    f'for v in {" ".join(_fast_vals)}; do if grep -q -- "$v" "$CLI_ARGS" 2>/dev/null; then FAST_VALS="$FAST_VALS $v"; else echo "[bootstrap] SPEED: this ComfyUI does not know --fast $v - skipped"; fi; done',
+                    'if [ -n "$FAST_VALS" ]; then SPEED_FLAGS="--fast$FAST_VALS"; fi',
+                ]
+            if _want_disk:
+                _spd_lines.append('if grep -q -- "--fast-disk" "$CLI_ARGS" 2>/dev/null; then SPEED_FLAGS="$SPEED_FLAGS --fast-disk"; else echo "[bootstrap] SPEED: this ComfyUI does not know --fast-disk - skipped"; fi')
+            _spd_lines.append('echo "[bootstrap] SPEED: ComfyUI speed switches in use: ${SPEED_FLAGS:-(none)}"')
+        lines += _spd_lines
         lines += [
             'python3 /tmp/pod_status.py stage "Launching ComfyUI" 2>/dev/null || true',
             'python3 /tmp/pod_status.py detail "Starting ComfyUI (overlapped with model downloads)" 2>/dev/null || true',
             f'echo "[bootstrap] Launching ComfyUI on port {COMFYUI_PORT}"',
-            f'( cd {_cdir} && mkdir -p /tmp/comfy-output && "$PY_BIN" main.py --listen 0.0.0.0 --port {COMFYUI_PORT} --disable-smart-memory $SAGE_FLAG --preview-method auto --output-directory /tmp/comfy-output 2>&1 | tee /tmp/comfyui.log ) &',
+            f'( cd {_cdir} && mkdir -p /tmp/comfy-output && "$PY_BIN" main.py --listen 0.0.0.0 --port {COMFYUI_PORT} --disable-smart-memory $SAGE_FLAG $SPEED_FLAGS --preview-method auto --output-directory /tmp/comfy-output 2>&1 | tee /tmp/comfyui.log ) &',
             'COMFY_PID=$!',
             'echo "[bootstrap] TIMING: ComfyUI launched in background (overlapped with model downloads) at $(( $(date +%s) - BOOT_T0 )) s"',
             "",

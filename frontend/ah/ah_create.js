@@ -4374,8 +4374,54 @@
                 e.target.value = String(val);
                 saveParkedSettings({ parked_idle_terminate_minutes: val });
             });
+            mountSpeedSwitches(sec);
         }
         syncParkedSettingsUi();
+    }
+
+    // COMFYUI SPEED SWITCHES (2026-12-23): four on/off switches for video pods, all on by default (GET/POST /api/speed-switches).
+    function mountSpeedSwitches(afterEl) {
+        if ($("ah-speed-switches") || !afterEl || !afterEl.parentElement) return;
+        const rows = [
+            ["fp8_fast", "FP8 fast maths", "Lets the graphics card do video maths in a smaller, faster number format."],
+            ["diffusion_graphs", "Diffusion graphs", "Records the repeated sampling work once so every step runs with less overhead."],
+            ["autotune", "Autotune", "Lets the card test and pick its fastest maths routines (a little slower the first time only)."],
+            ["fast_disk", "Fast disk", "Loads model files from disk the quicker way."],
+        ];
+        const sec = document.createElement("section");
+        sec.id = "ah-speed-switches";
+        sec.setAttribute("aria-label", "ComfyUI speed switches");
+        sec.innerHTML =
+            `<div class="ah-parked-settings-head">` +
+            `<div class="ah-settings-row-title">ComfyUI speed switches</div>` +
+            `<div class="ah-settings-row-sub">Make video pods faster. Applies the next time a video pod starts. A switch the pod's ComfyUI does not know is skipped safely.</div>` +
+            `</div><div class="ah-parked-rows">` +
+            rows.map(([k, t, d]) =>
+                `<div class="ah-parked-row"><span class="ah-parked-row-lbl">${t}<br><small>${d}</small></span>` +
+                `<button type="button" class="ah-switch" id="ah-speed-${k}" aria-pressed="true" aria-label="${t}"><span></span></button></div>`
+            ).join("") + `</div>`;
+        afterEl.parentElement.insertBefore(sec, afterEl.nextSibling);
+        const apply = (st) => rows.forEach(([k]) => {
+            const b = $("ah-speed-" + k);
+            if (b) b.setAttribute("aria-pressed", st && st[k] === false ? "false" : "true");
+        });
+        apiJson("/api/speed-switches").then(apply).catch(() => { /* keep the all-on look until the app answers */ });
+        rows.forEach(([k]) => $("ah-speed-" + k)?.addEventListener("click", async () => {
+            const b = $("ah-speed-" + k);
+            const next = b.getAttribute("aria-pressed") !== "true";
+            try {
+                const res = await apiJson("/api/speed-switches", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ [k]: next }),
+                });
+                apply(res);
+                clog("Saved speed switch " + k + " = " + next);
+                AH.toast("Saved speed switch");
+            } catch (err) {
+                AH.toast("Could not save speed switch: " + (err && err.message || err), "error");
+            }
+        }));
     }
 
     // ------------------------------------------------------------------ Direction A: the conversation skin
