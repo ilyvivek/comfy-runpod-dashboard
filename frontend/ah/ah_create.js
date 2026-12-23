@@ -4103,8 +4103,19 @@
         if (!b || b.kind !== "early") return false;
         const st = S.podStatus || window.__lastPodStatus || {};
         const cur = String(st.pod_id || "");
-        return !cur || cur === String(b.pod_id || "");
+        // A new session resets the pod status (no pod id), so an empty id no longer means "current": only the
+        // exact pod id (or a pod that is still being created) counts. Anything else is a background pod.
+        const isCur = cur ? cur === String(b.pod_id || "") : String(st.status || "") === "creating";
+        if (!isCur) {
+            const id = String(b.pod_id || "");
+            if (id && !_relabeledEarly[id]) {
+                _relabeledEarly[id] = true;
+                clog(`Early pod ${id} now shown as a background pod (session changed)`);
+            }
+        }
+        return isCur;
     }
+    const _relabeledEarly = {};
     function activeBootsList() {
         return (S.parked.background_boots || []).filter((b) => b && !b.ended_at && b.stage !== "parked" && b.stage !== "deleted" && !isCurrentEarlyBoot(b));
     }
@@ -4128,7 +4139,7 @@
     function bootRowHtml(b) {
         const now = Date.now() / 1000;
         const stage = String(b.stage || "booting");
-        const kind = b.kind === "early" ? "Early pod" : (b.kind === "runner_up" ? "Race runner-up" : "");
+        const kind = b.kind === "early" ? "Background pod - booting to be parked" : (b.kind === "runner_up" ? "Race runner-up" : "");
         const steps = [["booting", "Booting"], ["downloading", "Downloading models"], ["parking", "Parking"]];
         const done = stage === "parked";
         const dead = stage === "deleted";

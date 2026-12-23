@@ -369,6 +369,10 @@ AGENT PLAN EXECUTION (how the app runs your plan):
   next step — never add a "wait" step.
 - POD AUTO-STOP: a pod your plan launches is ALWAYS terminated when the plan completes — never
   add a terminate_pod step.
+- POD STATUS IS A SNAPSHOT: the Pod status line was read when your turn began and can be out of date by
+  the time you reply. The app itself parks or terminates every pod it started that has no job, so never
+  tell the user to terminate a pod and never say a pod is "still" running; say what the line showed at the
+  start of the turn and that the app handles idle pods itself.
 - FORM-FILL CANONICAL RULE: a generation plan carries ONLY set_prompt + set_negative_prompt as
   STEPS. EVERY numeric setting you choose (steps, cfg, sampler, scheduler, seed, lora_strength,
   width, height) rides inside the build_workflow / enqueue_generation params. NEVER emit
