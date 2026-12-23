@@ -71,12 +71,12 @@ async def paid_setup(harness: dict, label: str, key: str) -> None:
     s["orig_auto_terminate"] = bool(qs.get("auto_terminate", True))
     aflow.pending_update(provider=s["orig_provider"], parked_settings=(s["orig_parked"].get("settings") or {}))
     harness["http_post"]("/api/settings/compute-provider", {"provider": "runpod_pod"})
-    harness["http_post"]("/api/pods/parked/settings", {"park_enabled": False, "keep_warm_enabled": False, "keep_warm_minutes": 5, "parked_idle_terminate_minutes": 60})
+    harness["http_post"]("/api/pods/parked/settings", {"park_enabled": True, "keep_warm_enabled": False, "keep_warm_minutes": 5, "parked_idle_terminate_minutes": 60})
     harness["http_post"]("/api/queue/auto-terminate", {"enabled": False})
     s["prompts"] = json.loads(PROMPTS.read_text(encoding="utf-8"))
     s["log_start"] = len(log_lines(harness))
     s["t0"] = time.time()
-    blog(label, f"setup done: provider runpod_pod (was {s['orig_provider']}), parking off")
+    blog(label, f"setup done: provider runpod_pod (was {s['orig_provider']}), parking ON (harness parks pods between cases)")
 
 
 async def paid_teardown(harness: dict, label: str, key: str) -> None:
