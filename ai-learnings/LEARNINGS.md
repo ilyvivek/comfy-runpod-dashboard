@@ -161,3 +161,4 @@ helper** — the user never has to switch the main chat's model or thinking leve
 34. - Build-then-test of a paid run longer than ~20 min is split: implementer builds, a fresh harness-runner only runs+analyses, so neither passes 40 turns. (Claude Code, 2026-12-22) (Claude Code, 2026-12-22)
 35. - Before diagnosing a quality regression between old and new outputs, check both files' resolution/fps/frames and the git log of render-default changes between their dates, in the first lookup step. (Claude Code, 2026-12-22) (Claude Code, 2026-12-22)
 36. - A paid harness run that also needs data repair or case edits gets a separate short setup helper first; the run+analyse runner only runs and reports. (Claude Code, 2026-12-22) (Claude Code, 2026-12-22)
+37. - A paid harness run expected to exceed ~45 min is split into two runners: one launches and stops at film done, a fresh one analyses; the brief caps each at 35 turns. (Claude Code, 2026-12-23) (Claude Code, 2026-12-23)

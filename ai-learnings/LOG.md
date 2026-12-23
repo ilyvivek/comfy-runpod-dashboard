@@ -324,3 +324,10 @@ Task: H3 smoothness diagnosis, film/queue/thumbnail fixes, T1 on L40 with 5 H3 L
 Numbers: main 50 steps / 88k avg; harness-runner a6f170 69 turns / 119k avg (over cap); runners polled 5x and 4x.
 Misses: the paid T1 runner did setup (LoRA data repair, case changes) + run + analysis in one helper and bloated; runners still used sleep/check calls; the main model took a wrong hypothesis (LoRAs) to the user before checking native render size vs upscale history (git log showed the upscale-by-default commit in one grep).
 Next time: before diagnosing a quality regression, compare the good and bad outputs' resolution/fps/frames AND git log of render-default changes between their dates first; split paid runs into setup helper + run/analyse helper.
+
+## 2026-12-23 — Claude Code — Full-size video + T1 PRO 5000
+
+Task: full-size video default, Wan RIFE fps, 5 s clips, frontend fixes, paid T1 on RTX PRO 5000.
+Numbers: main 20 steps 82k avg; 5 implementers 9-24 steps fine; harness-runner 78 steps 112k avg, 40 sleep/wait calls (polling again despite brief naming stall_watch.js).
+Misses: harness-runner bloated and polled; frontend/backend parallel helpers had no agreed settings endpoint (fixed by SendMessage mid-run).
+Strategy: split paid run into a setup/launch runner and a short analyse runner; fix the exact endpoint path in parallel briefs before launch.
