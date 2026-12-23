@@ -114,6 +114,14 @@ user-visible behaviour is only added after the user approved it in a plan.
   unless the user asks. **When the user asks to run the harness — in any wording, including
   inside a plan approval — that IS the approval, paid cases included: run it right away
   (`/harness` procedure), no extra question.**
+- **Keep a harness run going; never restart it for a recoverable problem (user mandate
+  2026-12-23).** When a run stalls or fails in a way that a live instruction or command can fix
+  (an AI refusal or no plan → new AI session on the ladder; a sold-out GPU → allow the fallback
+  card; a slow step → keep watching), steer the SAME run and reuse its running or parked pod. Stop the
+  whole run ONLY when it is truly unrecoverable (the app crashed and can't come back, a pod is
+  billing with no way to control it, a money/safety rule is at risk). Every harness-runner
+  brief says "recover in the same run; stop only if unrecoverable", never "stop at the first
+  sign of trouble".
 - **Leave the app alone.** The build script opens the app on purpose for the user — never
   close or kill it to commit, verify or tidy up. Only the harness restarts it (by design).
 - **Never close or kill the running app while a pod is up** — its exit failsafe
