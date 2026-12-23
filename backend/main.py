@@ -6964,6 +6964,8 @@ def _output_entry(f: Path) -> dict[str, Any]:
     return entry
 
 
+import re as _seg_re_mod
+_SEG_PIECE_RE = _seg_re_mod.compile(r"(?:^|[_-])seg\d+(?:[_-]|$)", _seg_re_mod.IGNORECASE)
 import threading as _scan_threading
 _SCAN_LOCK = _scan_threading.Lock()
 
@@ -6980,8 +6982,20 @@ def _scan_outputs() -> list[dict[str, Any]]:
         for day_dir in sorted(OUTPUT_DIR.iterdir(), reverse=True):
             if not day_dir.is_dir():
                 continue
-            for f in sorted(day_dir.iterdir(), reverse=True):
+            _day_files = sorted(day_dir.iterdir(), reverse=True)
+            # LONG-FORM SEGMENT PIECES (user decision 2026-12-23): a piece like
+            # "233632_ComfyRunPod_seg01_00001.mp4" is hidden once a joined video
+            # (a non-piece video with the same or a later time stamp) exists in the
+            # same day folder; with no such video the pieces stay visible.
+            _final_stamps = [x.name[:6] for x in _day_files
+                             if x.suffix.lower() in (".mp4", ".webm") and not _SEG_PIECE_RE.search(x.name)
+                             and not x.name.endswith("_ungraded.mp4") and x.name[:6].isdigit()]
+            _last_final = max(_final_stamps) if _final_stamps else ""
+            for f in _day_files:
                 if f.suffix.lower() in _OUTPUT_EXTENSIONS:
+                    if (f.suffix.lower() in (".mp4", ".webm") and _SEG_PIECE_RE.search(f.name)
+                            and _last_final and f.name[:6].isdigit() and f.name[:6] <= _last_final):
+                        continue
                     # The original of a colour-graded video is kept beside it but the gallery shows only the graded one.
                     if f.stem.endswith("_ungraded") or "_ungraded_" in f.stem:
                         continue
