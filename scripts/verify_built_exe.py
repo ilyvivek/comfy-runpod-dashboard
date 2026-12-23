@@ -198,7 +198,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # app NEVER locks. Putting the two constants back to 18/21 restores 6-9pm.
         ("time-lock 24-hour window (2026-10-02)", "WINDOW CHANGED TO 24 HOURS", "string"),
     ],
+    "backend.speed_switches": [
+        ("speed switches loader (2026-12-23)", "load_speed_switches", "name"),
+    ],
     "backend.runpod_manager": [
+        ("SageAttention launch flag (2026-12-23)", "SAGE: sageattention installed and imports fine", "string"),
         ("overlapped ComfyUI launch during downloads (2026-12-21)", "overlapped with model downloads", "string"),
         ("Wan 2.2 MoE sequential VRAM sizing (2026-12-21)", "Wan 2.2 MoE sequential experts", "string"),
         ("HF relative redirect urljoin (2026-12-21)", "urljoin", "name"),
@@ -556,6 +560,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("stall history success resets chain (2026-09-26)", "consecutive-stall chain is reset", "string"),
     ],
     "backend.main": [
+        ("gallery hides long-form segment pieces (2026-12-23)", "_SEG_PIECE_RE", "name"),
         ("video color grade endpoint (2026-12-21)", "/api/video/grade", "string"),
         ("video extend-frame endpoint (2026-12-21)", "/api/video/extend-frame", "string"),
         # 2026-12-13 (faster gallery/viewer): one-picture details, output index, warm cache, thumbnail cleanup.
