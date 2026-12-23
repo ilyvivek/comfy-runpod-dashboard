@@ -1,7 +1,7 @@
 /* Film clips strip for the gallery video viewer.
    When the viewer shows a film's FINAL video, a row "Clips in this film" appears with one button per shot.
    Clicking a shot plays that clip in the same viewer and shows a "Back to final film" button.
-   Called from ah_gallery.js (loadCurrentViewerMedia) via window.AHFilmClips.onMedia(item, api). Never throws into the viewer. */
+   Styles live in ah_gallery.css (.ah-v-clips). Called from ah_gallery.js (loadCurrentViewerMedia) via window.AHFilmClips.onMedia(item, api). Never throws into the viewer. */
 (function () {
     "use strict";
     const LOG = "[FilmClips]";
@@ -9,39 +9,23 @@
     let token = 0;
     let rowEl = null;
 
-    function ensureStyle() {
-        if (document.getElementById("ah-film-clips-style")) return;
-        const st = document.createElement("style");
-        st.id = "ah-film-clips-style";
-        st.textContent =
-            "#ah-v-clips{position:absolute;left:50%;transform:translateX(-50%);bottom:92px;z-index:30;max-width:92vw;display:flex;flex-direction:column;gap:6px;" +
-            "padding:8px 10px;border-radius:12px;background:rgba(14,14,18,.78);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);color:#eee;font-size:12px}" +
-            "#ah-v-clips[hidden]{display:none}" +
-            "#ah-v-clips .afc-head{display:flex;align-items:center;gap:10px;justify-content:space-between}" +
-            "#ah-v-clips .afc-row{display:flex;gap:8px;overflow-x:auto}" +
-            "#ah-v-clips .afc-tile{flex:0 0 auto;width:92px;border:2px solid transparent;border-radius:8px;background:#222;color:#eee;padding:0;cursor:pointer;overflow:hidden;text-align:center}" +
-            "#ah-v-clips .afc-tile.on{border-color:#7aa7ff}" +
-            "#ah-v-clips .afc-tile img{display:block;width:100%;height:52px;object-fit:cover;background:#111}" +
-            "#ah-v-clips .afc-tile span{display:block;padding:2px 0;font-size:11px}" +
-            "#ah-v-clips .afc-tile.missing{cursor:default;opacity:.6}" +
-            "#ah-v-clips .afc-tile.missing .afc-miss{display:flex;align-items:center;justify-content:center;height:52px;font-size:10px;padding:0 4px}" +
-            "#ah-v-clips .afc-back{border:1px solid #7aa7ff;background:transparent;color:#cfe0ff;border-radius:8px;padding:3px 10px;cursor:pointer;font-size:12px}";
-        document.head.appendChild(st);
-    }
-
     function ensureRow() {
         if (rowEl && rowEl.isConnected) return rowEl;
         const host = document.getElementById("ah-viewer");
         if (!host) return null;
-        ensureStyle();
         rowEl = document.createElement("div");
         rowEl.id = "ah-v-clips";
         rowEl.hidden = true;
+        rowEl.setAttribute("aria-label", "Clips in this film");
         host.appendChild(rowEl);
         return rowEl;
     }
 
-    function hide() { if (rowEl) { rowEl.hidden = true; rowEl.innerHTML = ""; } }
+    function hide() {
+        if (rowEl) { rowEl.hidden = true; rowEl.innerHTML = ""; }
+        const host = document.getElementById("ah-viewer");
+        if (host) host.classList.remove("has-clips");
+    }
 
     async function loadFilm(rel) {
         if (cache.has(rel)) return cache.get(rel);
@@ -73,7 +57,7 @@
         if (playingShot) {
             const back = document.createElement("button");
             back.type = "button";
-            back.className = "afc-back";
+            back.className = "ah-gal-btn afc-back";
             back.textContent = "Back to final film";
             back.addEventListener("click", () => { try { api.reload(); } catch (e) { console.warn(LOG, e); } });
             head.appendChild(back);
@@ -116,6 +100,8 @@
         }
         row.appendChild(tiles);
         row.hidden = false;
+        const host = document.getElementById("ah-viewer");
+        if (host) host.classList.add("has-clips");
     }
 
     async function onMedia(it, api) {

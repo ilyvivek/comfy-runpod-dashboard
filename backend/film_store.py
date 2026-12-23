@@ -201,7 +201,14 @@ def is_film_part_clip(rel: str) -> bool:
     want = str(rel or "").strip().replace("\\", "/").lstrip("/")
     if not want:
         return False
-    return want in _film_part_names()
+    names = _film_part_names()
+    if want in names:
+        return True
+    # A leftover "<clip>_loud.mp4" (loudness copy that could not replace the clip) is a copy of a shot clip too.
+    base, dot, ext = want.rpartition(".")
+    if dot and base.endswith("_loud") and f"{base[:-5]}.{ext}" in names:
+        return True
+    return False
 
 
 _PART_CACHE: dict[str, Any] = {"stamp": None, "names": set()}
