@@ -2582,7 +2582,10 @@
                 const liveUrl = (isRunning && j.prompt_id && providerProfile((S.podStatus || {}).provider).preview)
                     ? `/api/preview/latest?prompt_id=${encodeURIComponent(j.prompt_id)}&t=${Math.floor(Date.now() / 2000)}`
                     : "";
-                const imgSrc = thumbUrl || liveUrl;
+                // A finished video has no still of its own: ask the backend for its first-frame JPEG (/api/outputs/thumb) instead of
+                // trusting _thumbUrl (which may be the mp4 itself, so an <img> could never decode it and showed "File missing").
+                const vidFileOut = !!firstOut && /\.(mp4|webm)$/i.test(firstOut) && !isRunning && !isLoading;
+                const imgSrc = (vidFileOut ? outUrls.thumbUrl : thumbUrl) || liveUrl;
                 const isLiveImg = !thumbUrl && !!liveUrl;
                 const stateCls = isFailed ? " fail" : (isRunning || isLoading) ? " active" : "";
                 const exp = !!S.expandedCards[key];
@@ -2611,7 +2614,7 @@
                 // VIDEO OUTPUTS (2026-12-20): the backend has no thumbnail for .mp4/.webm, so an <img> always showed
                 // "File missing". Render the clip itself as a muted first-frame <video> with a play badge + duration;
                 // hovering the tile plays a muted preview.
-                const isVidOut = !!firstOut && /\.(mp4|webm)$/i.test(firstOut) && !isRunning && !isLoading && !!fallbackUrl;
+                const isVidOut = vidFileOut && !!fallbackUrl;
                 const vidOnErr = "(function(v){v.classList.remove('loaded');var ph=v.previousElementSibling;if(ph){ph.textContent='File missing';ph.classList.remove('shimmer');ph.classList.add('missing');}})(this)";
                 const vidOnMeta = "(function(v){var b=v.parentNode.querySelector('.ah-out-vid-dur');if(b&&isFinite(v.duration)){var s=Math.round(v.duration),m=Math.floor(s/60);b.textContent=m+':'+('0'+(s%60)).slice(-2);}})(this)";
                 const vidInner = isVidOut
@@ -2619,7 +2622,7 @@
                       `<span class="ah-out-vid-badge" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" stroke="none"><path d="M8 5.5v13l11-6.5z"/></svg><span class="ah-out-vid-dur"></span></span>`
                     : "";
                 const thumbInner = isVidOut ? vidInner : imgSrc
-                    ? placeholder + `<img class="ah-hid-img" style="position:relative;z-index:1" src="${esc(imgSrc)}" data-ah-src="${esc(imgSrc)}"${isLiveImg ? ` data-live="1"` : ""}${fallbackUrl ? ` data-fallback-src="${esc(fallbackUrl)}"` : ""} alt="${esc(title)}" onload="this.dataset.loaded='1';this.classList.add('loaded')" onerror="${esc(onErr)}">`
+                    ? placeholder + `<img class="ah-hid-img" style="position:relative;z-index:1" src="${esc(imgSrc)}" data-ah-src="${esc(imgSrc)}"${isLiveImg ? ` data-live="1"` : ""}${fallbackUrl && !vidFileOut ? ` data-fallback-src="${esc(fallbackUrl)}"` : ""} alt="${esc(title)}" onload="this.dataset.loaded='1';this.classList.add('loaded')" onerror="${esc(onErr)}">`
                     : placeholder;
 
                 const detailsHtml =
@@ -2643,7 +2646,7 @@
                     (liveUrl ? `<span class="ah-out-live-badge" style="z-index:2">Live preview</span>` : "") +
                     `</button>` +
                     `<div class="ah-out-body">` +
-                    `<div class="ah-out-title-row"><span class="ah-out-title">${esc(title)}</span><span class="ah-out-badge${stateCls}">${esc(t.badge)}</span></div>` +
+                    `<div class="ah-out-title-row"><span class="ah-out-title" title="${esc(title)}">${esc(title)}</span><span class="ah-out-badge${stateCls}">${esc(t.badge)}</span></div>` +
                     `<span class="ah-out-state${stateCls}">${esc(t.stateText)}</span>` +
                     (j._carried ? `<span class="ah-out-detail-txt">Carried in from another chat — not made in this session</span>` : "") +
                     ((isRunning || isLoading) ? `<div class="ah-bar live"><i style="width:${live.pct}%"></i></div><span class="ah-out-detail-txt">${esc(live.text)}</span><span class="ah-out-rate">${esc(live.rate)}</span>` : "") +

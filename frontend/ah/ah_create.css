@@ -1261,8 +1261,10 @@ html.ah .ah-out-title {
     font-size: 14px;
     font-weight: 500;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow-wrap: anywhere;
 }
 html.ah .ah-out-badge { font-size: 11.5px; color: var(--dim); white-space: nowrap; }
 html.ah .ah-out-badge.active, html.ah .ah-out-state.active { color: var(--accent); }

@@ -17,6 +17,10 @@ EXE = "dist/ComfyRunPodDashboard.exe"
 # module -> list of (label, marker, kind) where kind is "string" (a substring
 # of any string constant) or "name" (a co_names entry anywhere in the module).
 CHECKS: dict[str, list[tuple[str, str, str]]] = {
+    # 2026-12-22 (commit 7306468): single-instance mutex in the entry script (stored outside the PYZ).
+    "desktop_app": [
+        ("single-instance mutex (2026-12-22)", "Single-instance mutex could not be created", "string"),
+    ],
     "backend.comfy_mirror": [
         ("HF ComfyUI source mirror (2026-12-18)", "HuggingFace copy updated:", "string"),
     ],
@@ -142,6 +146,8 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("body type reference image (2026-10-02)", "reference_image", "string"),
     ],
     "backend.comfy_client": [
+        # 2026-12-22 (commit 80c548b): stall checks use pod evidence (GPU busy / VRAM / log growth), not a silence timer.
+        ("evidence-based stall check (2026-12-22)", "DEAD_EVIDENCE_SECONDS", "name"),
         ("ws reconnect while pod running (2026-12-21)", "still running on the pod", "string"),
         # 2026-11-27 (graph pre-flight): the full /object_info read used to
         # confirm a graph's node classes exist on the pod before a paid run.
@@ -1712,9 +1718,14 @@ def main() -> int:
         try:
             code = pyz.extract(module)
         except KeyError:
-            print(f"FAIL: module {module} is NOT in the bundle", flush=True)
-            failures += 1
-            continue
+            # The entry script (desktop_app) is stored in the outer archive, not in the PYZ.
+            try:
+                import marshal
+                code = marshal.loads(outer.extract(module))
+            except Exception:
+                print(f"FAIL: module {module} is NOT in the bundle", flush=True)
+                failures += 1
+                continue
         print(f"\nmodule: {module} (co_filename={code.co_filename})", flush=True)
         strings, names, varnames = _collect(code)
         for label, marker, kind in checks:
@@ -2092,6 +2103,8 @@ def main() -> int:
         ('backend/tier0_rules.md', 'FETCH THE QUEUE FRESH BEFORE YOU EDIT IT'),
         ('dist/tier0_rules.md', 'FETCH THE QUEUE FRESH BEFORE YOU EDIT IT'),
         ('backend/tier0_creative_process.md', 'If the opening image fails, the video is NOT generated.'),
+        # 2026-12-22 (commit 7f05cb0): a video over 10 s is always split into at least two shots.
+        ('backend/assistant_knowledge.md', 'A video longer than 10 seconds is NEVER planned as one continuous take or one single job'),
         ('dist/tier0_creative_process.md', 'If the opening image fails, the video is NOT generated.'),
         # 2026-12-21 long-form stage 1: director-level originality, video length, physics, model choice, designed colour grade.
         ('backend/tier0_creative_process.md', 'DIRECTOR-LEVEL ORIGINALITY (HARD RULE, every image and every video)'),

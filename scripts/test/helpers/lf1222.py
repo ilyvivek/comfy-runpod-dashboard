@@ -816,6 +816,15 @@ def build_checks(harness_key: str, label: str, prompt_key: str, cfg: dict) -> li
         group, rec = film_group(harness, float(s.get("t0") or 0))
         if not group:
             return {"ok": False, "evidence": "no film this run (no film record created since the run started; an older film is NOT checked)"}
+        # Never click Draft all / Finals while the film is still rendering or joining: wait until its status is done (joined) or failed.
+        _w0 = time.time()
+        while time.time() - _w0 < 1500.0:
+            _st = str((rec or {}).get("status") or "")
+            if _st in ("done", "failed"):
+                break
+            await asyncio.sleep(15.0)
+            group, rec = film_group(harness, float(s.get("t0") or 0))
+        notes.append(f"film status before the studio clicks: {(rec or {}).get('status')} (waited {time.time()-_w0:.0f} s)")
         film_shots = rec.get("shots") or []
         seeds0 = {int(x["shot"]): x.get("seed") for x in film_shots}
         notes.append(f"film '{group}': {len(film_shots)} shot(s), seeds {seeds0}, qualities {[x.get('quality') for x in film_shots]}")
