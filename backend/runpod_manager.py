@@ -2770,6 +2770,12 @@ class RunPodManager:
             except Exception as _res_exc:
                 logger.warning("[PodManager] Parked-pod resume flow failed (%s) — launching a fresh pod.", _res_exc)
 
+        # Set the video flag BEFORE the bootstrap is generated: the bootstrap reads it to
+        # decide whether to install SageAttention (it was previously set only later, so the
+        # script saw a stale value from the previous launch).
+        self._boot_is_video = any((_f or 0) > 0 for _f in (per_job_frames or []))
+        logger.info("[PodManager] Video launch for this pod: %s (SageAttention %s).", self._boot_is_video, "will be installed" if self._boot_is_video else "skipped")
+
         try:
             if bootstrap_override:
                 # LORA TRAINING (Stage 3, 2026-10-02): a training pod runs a
