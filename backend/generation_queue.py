@@ -507,6 +507,29 @@ class GenerationQueue:
             return {"ok": True}
         return {"ok": False, "error": f"Job {job_id} is {job.status} — cannot cancel."}
 
+    async def cancel_group_pending(self, group: str, reason: str, except_job_id: str = "") -> list[int]:
+        """Cancel every still-PENDING job of one film (scene group) so it is not run or kept for the
+        next pod. Returns the shot numbers (scene_index) that were cancelled."""
+        stopped: list[int] = []
+        async with self._lock:
+            for j in self._jobs:
+                if j.job_id == except_job_id or j.status != "pending":
+                    continue
+                if str((j.params or {}).get("scene_group") or "").strip() != group:
+                    continue
+                j.status = "cancelled"
+                j.error = reason
+                j.finished_at = time.time()
+                try:
+                    stopped.append(int((j.params or {}).get("scene_index") or 0))
+                except (TypeError, ValueError):
+                    pass
+                logger.info("[GenQueue] Job %s (film '%s' shot %s) cancelled, not run and not kept for the next pod: %s",
+                            j.job_id, group, (j.params or {}).get("scene_index"), reason)
+        if stopped:
+            await self._broadcast_queue()
+        return stopped
+
     async def cancel_all_pending(self, reason: str = "") -> int:
         """Cancel EVERY pending/preparing/generating job (user mandate 2026-09-21).
 
@@ -697,7 +720,7 @@ class GenerationQueue:
                 from backend.runpod_manager import runpod_manager as _rpm
                 if getattr(_rpm, "_last_terminate_ts", 0.0) >= (job.started_at or 0.0):
                     job.status = "cancelled"
-                    job.error = "Stopped on purpose (pod terminated) — not a failure."
+                    job.error = "Cancelled - the pod was shut down on purpose, so this render was stopped (not a failure)."
                     job.finished_at = time.time()
                     logger.info(
                         "[GenQueue] Job %s stopped because the pod was terminated on purpose — marked cancelled; the AI self-correct was skipped.",

@@ -429,6 +429,26 @@ async def on_job_failed(job: Any, reason: str = "") -> None:
         save_film(rec)
         logger.error("[Film] Shot %s failed - film not joined; re-render it (film '%s', reason: %s).",
                      shot.get("shot"), rec.get("group"), shot["error"])
+        # A failed (or cancelled) shot stops the rest of the film: shots not started yet are cancelled
+        # (not run, not kept for the next pod) and marked "stopped" so the user can re-render them.
+        try:
+            from backend.generation_queue import generation_queue
+            group = str(rec.get("group") or "")
+            why = f"stopped because shot {shot.get('shot')} failed: {shot['error']}"
+            if str(getattr(job, "status", "")) == "cancelled":
+                why = f"stopped because shot {shot.get('shot')} was cancelled: {shot['error']}"
+            stopped = await generation_queue.cancel_group_pending(group, why, except_job_id=str(job.job_id))
+            if stopped:
+                rec2 = load_film(group) or rec
+                for s2 in rec2.get("shots") or []:
+                    if int(s2.get("shot") or 0) in stopped and s2.get("status") in ("queued", "rendering"):
+                        s2["status"] = "stopped"
+                        s2["error"] = why[:500]
+                save_film(rec2)
+                rec = rec2
+                logger.warning("[Film] Film '%s' stopped: shot(s) %s were not run (%s). Re-render them to retry.", group, sorted(stopped), why)
+        except Exception as stop_exc:
+            logger.warning("[Film] Could not stop the remaining shots of '%s': %s", rec.get("group"), stop_exc)
         await _emit(rec)
     except Exception as exc:
         logger.warning("[Film] on_job_failed failed: %s", exc)
