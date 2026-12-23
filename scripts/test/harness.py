@@ -479,8 +479,9 @@ def spawn_app(env: dict | None = None) -> dict:
     if port_in_use(APP_HOST, APP_PORT):
         # The dashboard is already running. The harness needs its OWN instance
         # (with the WebView2 CDP hook), so kill the running app and wait for
-        # the port to free up. The app's own exit failsafe fires pod
-        # termination on close — that is the $0.00 idle guarantee, not a leak.
+        # the port to free up. A forced kill (/F) does NOT run the app's own exit
+        # failsafe, so shutdown_app() asks the app to terminate every pod first
+        # (and the pod guard process sweeps the account after the kill as well).
         print(f"[harness] Port {APP_PORT} is in use — killing the running dashboard instance "
               f"({EXE_PATH.name}) so the harness can spawn a clean test instance...", flush=True)
         shutdown_app(None)
@@ -542,12 +543,36 @@ def spawn_app(env: dict | None = None) -> dict:
         # Not fatal — the UI may still be usable; the driver will confirm.
         pass
 
+    global APP_SPAWNED
+    APP_SPAWNED = True
     return {"child": child, "log_watcher": watcher, "mode": mode, "cdp_port": CDP_PORT}
+
+
+APP_SPAWNED = False  # True while the harness has an app instance running (used by the run.py exit guard)
+
+
+def terminate_all_before_kill() -> None:
+    """If the app is reachable, ask it to terminate every pod on the account and print the result."""
+    try:
+        if not port_in_use(APP_HOST, APP_PORT):
+            print("[harness] Pod guard: the app is not reachable, so no terminate-all was sent (its own pod guard process sweeps the account).", flush=True)
+            return
+        res = http_post("/api/pods/terminate-all", timeout=30)
+        print(f"[harness] Pod guard: terminate-all before killing the app returned: {str(res)[:300]}", flush=True)
+    except Exception as exc:
+        print(f"[harness] Pod guard: terminate-all before killing the app FAILED ({exc}).", flush=True)
 
 
 @live.timed("shutdown_app", kind="step", milestone="app_stopped")
 def shutdown_app(child: subprocess.Popen | None, image_name: str = "ComfyRunPodDashboard.exe") -> None:
-    """Kill the app by image name (belt-and-suspenders: also the child PID)."""
+    """Terminate every pod through the app, THEN kill the app by image name (also the child PID).
+
+    POD-LEAK GUARD (2026-12-23): the kill below is forced (/F), so the app's own exit failsafe never
+    runs; a crashed/killed test used to leave a pod billing for hours. So the pods are ended first,
+    while the app can still answer."""
+    global APP_SPAWNED
+    APP_SPAWNED = False
+    terminate_all_before_kill()
     if child and child.poll() is None:
         try:
             child.kill()

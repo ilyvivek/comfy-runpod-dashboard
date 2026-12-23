@@ -713,6 +713,23 @@ async def on_startup() -> None:
         await runpod_manager.fast_boot_startup_sweep()
     except Exception as exc:
         logger.warning("[Server] Fast-boot startup sweep failed (%s).", exc)
+    # SESSION-OPEN MARKER (2026-12-23): a marker file left over from the previous session means that
+    # session never closed cleanly (hard kill / crash) and its exit failsafe never ran - end every
+    # leftover pod now, in the background (startup never waits). Then mark this session as open.
+    try:
+        from backend import pod_watchdog
+        if pod_watchdog.previous_session_unclean():
+            logger.warning(
+                "[Server] The previous session did NOT close cleanly (marker file %s was still there) - "
+                "its exit failsafe never ran. Terminating every leftover RunPod pod now so nothing keeps billing.",
+                pod_watchdog.marker_path(),
+            )
+            asyncio.create_task(runpod_manager.terminate_all_pods(reason="terminate-all: previous session did not close cleanly"))
+        else:
+            logger.info("[Server] Previous session closed cleanly (no session marker found).")
+        pod_watchdog.write_marker()
+    except Exception as exc:
+        logger.warning("[Server] Session marker check failed (%s).", exc)
     try:
         await runpod_manager.sweep_leftover_parked_pods()
     except Exception as exc:
@@ -775,6 +792,9 @@ async def on_shutdown() -> None:
     try:
         result = await asyncio.wait_for(runpod_manager.terminate_all_pods(reason="server shutdown"), timeout=25.0)
         logger.info("[Server] Shutdown terminate-all result: %s", result)
+        if isinstance(result, dict) and result.get("ok"):
+            from backend import pod_watchdog
+            pod_watchdog.clear_marker()
     except Exception as exc:
         logger.error("[Server] Shutdown failsafe terminate FAILED: %s — check the RunPod console manually!", exc)
     try:

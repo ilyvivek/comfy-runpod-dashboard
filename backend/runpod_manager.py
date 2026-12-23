@@ -1173,6 +1173,17 @@ class RunPodManager:
                         break
                     page_raw = resp.json()
                 raw = collected
+        except httpx.TransportError as exc:
+            # ADDRESS FALLBACK (2026-12-23): the REST address could not be reached at all (DNS /
+            # connection failure). The GraphQL address is a separate RunPod address that may still work.
+            logger.warning("[PodManager] Pod list: the REST address %s could not be reached (%s: %s) - trying the GraphQL address %s instead.", REST_URL, type(exc).__name__, exc, GRAPHQL_URL)
+            try:
+                _gq = await self._graphql("query { myself { pods { id name desiredStatus costPerHr } } }")
+                raw = ((_gq.get("myself") or {}).get("pods")) or []
+                logger.warning("[PodManager] Pod list: the GraphQL fallback worked - %d pod(s) listed.", len(raw))
+            except Exception as exc2:
+                logger.warning("[PodManager] Pod list: GraphQL fallback ALSO failed (%s) after the REST failure (%s).", exc2, exc)
+                return {"ok": False, "pods": [], "error": f"REST: {exc}; GraphQL: {exc2}"}
         except Exception as exc:
             logger.warning("[PodManager] Pod list network error: %s", exc)
             return {"ok": False, "pods": [], "error": str(exc)}
@@ -4977,6 +4988,15 @@ class RunPodManager:
                 raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:300]}")
             except Exception as exc:
                 logger.error("[PodManager] Terminate attempt %d/2 FAILED for pod %s: %s", attempt, pod_id, exc)
+                if isinstance(exc, httpx.TransportError):
+                    # ADDRESS FALLBACK (2026-12-23): REST address unreachable - try the GraphQL address.
+                    try:
+                        await self._graphql('mutation { podTerminate(input: {podId: "%s"}) }' % pod_id)
+                        logger.warning("[PodManager] Pod %s terminated through the GraphQL fallback address (the REST address %s was unreachable). Billing stopped for this pod.", pod_id, REST_URL)
+                        _SESSION_POD_IDS.discard(pod_id)
+                        return True
+                    except Exception as exc2:
+                        logger.error("[PodManager] GraphQL fallback terminate ALSO failed for pod %s: %s", pod_id, exc2)
         logger.error("[PodManager] BOTH terminate attempts failed for pod %s — MANUAL CHECK REQUIRED at runpod.io/console!", pod_id)
         return False
 

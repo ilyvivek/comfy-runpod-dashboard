@@ -20,6 +20,14 @@ import threading
 import time
 from pathlib import Path
 
+# POD GUARD MODES (2026-12-23): when started with --pod-watchdog / --pod-guard-launch this process is
+# only the tiny pod guard (see backend/pod_watchdog.py): it must NOT start the server, a window or the
+# normal logging set-up, so this check runs before everything else.
+if "--pod-watchdog" in sys.argv or "--pod-guard-launch" in sys.argv:
+    from backend import pod_watchdog as _pod_watchdog
+    _pod_watchdog.run_cli(sys.argv)
+    sys.exit(0)
+
 import uvicorn
 import webview
 
@@ -163,7 +171,7 @@ def _kill_lingering_instance() -> None:
         logger.warning("[DesktopApp] Could not force-kill the lingering instance: %s", exc)
 
 
-def _terminate_pod_on_exit() -> None:
+def _terminate_pod_on_exit() -> bool:
     """Best-effort safety net: kill EVERY pod on the account when the app closes.
 
     USER MANDATE 2026-10-02 (Mods_to_make.md line 17): no pod may be left
@@ -179,9 +187,14 @@ def _terminate_pod_on_exit() -> None:
             timeout=30.0,
         )
         logger.info("[DesktopApp] Exit failsafe fired: terminate-all returned HTTP %d.", resp.status_code)
+        try:
+            return resp.status_code == 200 and bool(resp.json().get("ok", False))
+        except Exception:
+            return False
     except Exception as exc:
         # Never crash on exit because of this; the endpoint itself is idempotent.
         logger.warning("[DesktopApp] Exit failsafe could not reach the server (%s) — if a pod was running, verify at runpod.io/console.", exc)
+    return False
 
 
 import ctypes  # noqa: E402  (used by _OPENFILENAME at module level and the dialogs)
@@ -989,7 +1002,18 @@ def _startup_shell_work() -> None:
 
 def _shutdown_cleanup() -> None:
     """Window closed / Quit chosen - enforce $0.00 idle cost, then back up the data files."""
-    _terminate_pod_on_exit()
+    _closed_clean = _terminate_pod_on_exit()
+    # SESSION MARKER (2026-12-23): remove the "session open" marker only when the failsafe really ended
+    # every pod; otherwise it stays and the next start sweeps the account.
+    try:
+        from backend import pod_watchdog
+        if _closed_clean:
+            pod_watchdog.clear_marker()
+            logger.info("[DesktopApp] Clean close: session marker removed.")
+        else:
+            logger.warning("[DesktopApp] The exit failsafe did not confirm every pod ended - the session marker stays so the next start sweeps the account.")
+    except Exception as exc:
+        logger.warning("[DesktopApp] Could not update the session marker on close: %s", exc)
 
     # Back up the user's live data files (recipes, tracking, registry) so a
     # lost/corrupt file never costs them their library. Best-effort only.
@@ -1185,6 +1209,16 @@ def main() -> None:
             return
     except Exception as exc:
         logger.warning("[DesktopApp] Time-lock check failed (continuing unlocked): %s", exc)
+
+    # POD GUARD (2026-12-23): a separate process that ends every RunPod pod if THIS app is killed
+    # (hard kill, process-tree kill, crash) - the in-app exit failsafe cannot run in those cases.
+    # Only here (real app mode): the time-locked window above returned already.
+    try:
+        from backend import pod_watchdog
+        pod_watchdog.launch_from_app()
+        logger.info("[DesktopApp] Pod guard launcher started for app PID %d (details are logged as [PodWatchdog]).", os.getpid())
+    except Exception as exc:
+        logger.warning("[DesktopApp] Could not start the pod guard: %s", exc)
 
     # SINGLE-INSTANCE PORT GUARD (user mandate 2026-09-27): a previous copy of
     # the app can still be shutting down (its exit failsafe fires pod
