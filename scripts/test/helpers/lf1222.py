@@ -237,8 +237,17 @@ async def drive_run(harness: dict, label: str, key: str, prompt: str, tag: str, 
     plan_clicks = 0
     seen_jobs = False
     idle_since = None
+    last_periodic = t0
     while time.time() - t0 < timeout_s:
         info = await _card_info(page)
+        if time.time() - last_periodic > 300:   # extensive screenshots (user mandate 2026-12-23): Outputs/pod card every 5 min
+            last_periodic = time.time()
+            try:
+                await page.evaluate("() => window.AH.openPage('create')")
+                await asyncio.sleep(1.0)
+                ev.setdefault("periodic_screens", []).extend(await shots(harness, label, f"{tag}_run_t{int(time.time() - t0):05d}s"))
+            except Exception as exc:  # noqa: BLE001
+                blog(label, f"periodic screenshot failed: {exc}")
         for _t in info.get("titles") or []:
             if _t not in ev.setdefault("card_titles", []):
                 ev["card_titles"].append(_t)
@@ -1016,6 +1025,33 @@ def build_checks(harness_key: str, label: str, prompt_key: str, cfg: dict) -> li
         await asyncio.sleep(2.5)
         if opened:
             files += await shots(harness, label, "timeline")
+        # viewer on the final film: "Clips in this film" band, play a shot, "Back to final film"
+        try:
+            await page.keyboard.press("Escape")
+            await page.evaluate("() => window.AH.openPage('gallery')")
+            await asyncio.sleep(3.0)
+            tile_ok = await page.evaluate("(stem) => { const t=[...document.querySelectorAll('.ah-tile')].find(x=>(x.dataset.k||'').includes(stem)); if(!t) return false; t.scrollIntoView({block:'center'}); t.click(); return true; }", stem)
+            await asyncio.sleep(3.0)
+            if tile_ok:
+                files += await shots(harness, label, "viewer_final_film")
+                band = await page.evaluate("() => { const r=document.getElementById('ah-v-clips'); return r && !r.hidden ? r.querySelectorAll('.afc-tile').length : -1; }")
+                files.append(f"clips band tiles={band}")
+                if band > 0:
+                    await page.evaluate("() => document.querySelector('#ah-v-clips .afc-tile:not(.missing)')?.click()")
+                    await asyncio.sleep(3.0)
+                    files += await shots(harness, label, "viewer_shot_playing")
+                    await page.evaluate("() => document.querySelector('#ah-v-clips .afc-back')?.click()")
+                    await asyncio.sleep(2.5)
+                    files += await shots(harness, label, "viewer_back_to_final")
+                else:
+                    probs.append("viewer on the final film shows no 'Clips in this film' band")
+            else:
+                probs.append(f"final film tile '{stem}' not found in the gallery to open the viewer")
+            await page.keyboard.press("Escape")
+            await page.evaluate("() => window.AH.openPage('create')")
+            await asyncio.sleep(1.5)
+        except Exception as exc:  # noqa: BLE001
+            blog(label, f"viewer shots failed: {exc}")
         media = await asyncio.to_thread(media_review, harness, label, harness_key)
         files += [f"MEDIA {m}" for m in media]
         films = harness["http_get"]("/api/films") or {}
