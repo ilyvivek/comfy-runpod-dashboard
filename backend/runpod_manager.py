@@ -1557,15 +1557,21 @@ class RunPodManager:
             'TORCH_NOTE=""',
             'TORCH_INDEX="https://download.pytorch.org/whl/cu130"',
             'TORCH_PKGS="torch==2.9.0 torchvision==0.24.0"',
+            'T13_T0="0"',
             'if [ "$TORCH_VARIANT" != "cu13" ]; then',
             '  DRV_CUDA="$(nvidia-smi 2>/dev/null | grep -o "CUDA Version: [0-9][0-9]*\\.[0-9]*" | head -n 1 | sed "s/CUDA Version: //" || true)"',
             '  DRV_MAJ="${DRV_CUDA%%.*}"',
-            '  if [ -n "$DRV_MAJ" ] && [ "$DRV_MAJ" -ge 13 ] 2>/dev/null; then TORCH_VARIANT="cu13"; TORCH_AUTO13="1"; TORCH_NOTE="driver CUDA $DRV_CUDA >= 13.0, switching to cu130 torch (expected torch 2.9.0+cu130)";',
+            '  if [ -n "$DRV_MAJ" ] && [ "$DRV_MAJ" -ge 13 ] 2>/dev/null; then TORCH_VARIANT="cu13"; TORCH_AUTO13="1"; TORCH_PKGS="torch==2.9.0 torchvision==0.24.0 torchaudio==2.9.0"; TORCH_NOTE="driver CUDA $DRV_CUDA >= 13.0, switching to cu130 torch (expected torch 2.9.0+cu130)";',
             '  else TORCH_NOTE="driver CUDA ${DRV_CUDA:-unknown} < 13.0 (or unreadable), staying on cu128"; fi',
             'fi',
             'if [ "$PERSIST_MODE" = "1" ]; then',
             '  case "$TORCH_VARIANT" in',
-            '    cu13) TORCH_INDEX="https://download.pytorch.org/whl/cu130"; TORCH_PKGS="torch==2.9.0 torchvision==0.24.0"; USE_VENV="1" ;;',
+            # 2026-12-23: the driver-chosen cu13 (TORCH_AUTO13=1, Ada/Ampere/Hopper) must NOT build a fresh full venv (it
+            # re-downloaded torch + every ComfyUI requirement and ComfyUI was not ready in time). It installs cu130 torch
+            # over the base python instead: into the --system-site-packages venv when parking, else the system python.
+            # torchaudio is upgraded together with torch (the base image's torchaudio 2.8 will not import against torch 2.9;
+            # torchaudio 2.9.0+cu130 exists on the cu130 index and ComfyUI imports torchaudio).
+            '    cu13) TORCH_INDEX="https://download.pytorch.org/whl/cu130"; TORCH_PKGS="torch==2.9.0 torchvision==0.24.0"; USE_VENV="1"; if [ "$TORCH_AUTO13" = "1" ]; then TORCH_PKGS="torch==2.9.0 torchvision==0.24.0 torchaudio==2.9.0"; if [ "$PARK_PERSIST" = "1" ]; then VENV_SYS_PKGS="1"; else USE_VENV="0"; fi; fi ;;',
             '    *)    TORCH_VARIANT=cu128; TORCH_INDEX="https://download.pytorch.org/whl/cu128"; TORCH_PKGS="torch==2.8.0 torchvision==0.23.0"; if [ "$PARK_PERSIST" = "1" ]; then USE_VENV="1"; VENV_SYS_PKGS="1"; fi ;;',
             '  esac',
             '  if [ "$PARK_PERSIST" = "1" ] && [ "$VENV_SYS_PKGS" = "1" ]; then',
@@ -1861,7 +1867,13 @@ class RunPodManager:
             f"    if [ \"$VENV_SYS_PKGS\" = \"1\" ]; then "
             f"      python -m venv --system-site-packages \"$VENV_DIR\" 2>/dev/null || echo \"[bootstrap] WARNING: venv creation FAILED - the system python will be used\"; "
             f"      if [ -x \"$VENV_PIP\" ]; then PIP_BIN=\"$VENV_PIP\"; "
-            f"        ( timeout 600 \"$VENV_PIP\" install --no-compile -q -r {_cdir}/requirements.txt "
+            f"        ( {{ if [ \"$TORCH_AUTO13\" = \"1\" ]; then "
+            f"            T13_T0=$(date +%s); echo \"[bootstrap] TORCH: cu130 over the base python - started\"; "
+            f"            if timeout 900 \"$VENV_PIP\" install $TORCH_PKGS --index-url \"$TORCH_INDEX\" > /tmp/pip_torch13.log 2>&1; then "
+            f"              echo \"[bootstrap] TORCH: cu130 over the base python - finished in $(( $(date +%s) - T13_T0 )) s, torch=$(\"$VENV_PY\" -c 'import torch;print(torch.__version__)' 2>&1 | tail -n 1)\"; "
+            f"            else echo \"[bootstrap] WARNING: cu130 torch install FAILED (expected torch 2.9.0+cu130) - FALLING BACK to the image's cu128 torch. Last lines:\"; tail -n 15 /tmp/pip_torch13.log; "
+            f"              timeout 900 \"$VENV_PIP\" install torch==2.8.0 torchvision==0.23.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cu128 > /tmp/pip_torch128.log 2>&1 || tail -n 10 /tmp/pip_torch128.log; fi; fi; "
+            f"          timeout 600 \"$VENV_PIP\" install --no-compile -q -r {_cdir}/requirements.txt; }} "
             f"        && {{ mkdir -p \"$(dirname \"$VENV_MARKER\")\" 2>/dev/null; touch \"$VENV_MARKER\" 2>/dev/null || true; }} ) & "
             f"        PIP_PID=$!; fi; "
             f"    else "
@@ -1877,11 +1889,11 @@ class RunPodManager:
             f"  else PIP_BIN=\"$VENV_PIP\"; fi; "
             f"elif [ ! -f {_cdir}/requirements.txt.installed ]; then "
             f"  ( {{ if [ \"$TORCH_VARIANT\" = \"cu13\" ]; then "
-            f"      echo \"[bootstrap] TORCH: installing cu130 torch (expected torch 2.9.0+cu130) into the system python...\"; "
+            f"      T13_T0=$(date +%s); echo \"[bootstrap] TORCH: cu130 over the base python - started (expected torch 2.9.0+cu130)\"; "
             f"      if timeout 900 pip install $TORCH_PKGS --index-url \"$TORCH_INDEX\" > /tmp/pip_torch13.log 2>&1; then "
-            f"        echo \"[bootstrap] TORCH: cu130 torch installed: $(python -c 'import torch;print(torch.__version__)' 2>&1 | tail -n 1)\"; "
+            f"        echo \"[bootstrap] TORCH: cu130 over the base python - finished in $(( $(date +%s) - T13_T0 )) s, torch=$(python -c 'import torch;print(torch.__version__)' 2>&1 | tail -n 1)\"; "
             f"      else echo \"[bootstrap] WARNING: cu130 torch install FAILED (expected torch 2.9.0+cu130) - FALLING BACK to the image's cu128 torch. Last lines:\"; tail -n 15 /tmp/pip_torch13.log; "
-            f"        timeout 900 pip install torch==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cu128 > /tmp/pip_torch128.log 2>&1 || tail -n 10 /tmp/pip_torch128.log; fi; fi; "
+            f"        timeout 900 pip install torch==2.8.0 torchvision==0.23.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cu128 > /tmp/pip_torch128.log 2>&1 || tail -n 10 /tmp/pip_torch128.log; fi; fi; "
             f"    timeout 600 pip install -r {_cdir}/requirements.txt > /tmp/pip_requirements.log 2>&1 "
             f"  || {{ echo \"[bootstrap] WARNING: ComfyUI pip install FAILED - last 30 lines of /tmp/pip_requirements.log:\"; tail -n 30 /tmp/pip_requirements.log; false; }}; }} "
             f"  && touch {_cdir}/requirements.txt.installed ) & "
