@@ -3127,12 +3127,12 @@ def build_workflow_from_models(
                 _canvas_defaulted = True
                 logger.info(
                     "[VideoSpeed] Video %s: the job's explicit canvas %dx%d equals the family's render canvas, so it counts as the default canvas "
-                    "(automatic upscale stays on).", _video_family, width, height,
+                    "(it is rendered at that full-size canvas; upscaler param %s, default is off).", _video_family, width, height, upscale,
                 )
             else:
                 logger.info(
-                    "[VideoSpeed] Video %s: the job asked for its own canvas %dx%d (the family render canvas is %sx%s) - rendered as asked, no automatic upscale.",
-                    _video_family, width, height, _vd.get("width"), _vd.get("height"),
+                    "[VideoSpeed] Video %s: the job asked for its own canvas %dx%d (the family render canvas is %sx%s) - rendered as asked at that canvas (upscaler param %s, default is off).",
+                    _video_family, width, height, _vd.get("width"), _vd.get("height"), upscale,
                 )
         else:
             width = int(_vd.get("width") or 832)
@@ -3146,7 +3146,7 @@ def build_workflow_from_models(
         _LAST_VIDEO_CANVAS = (int(width), int(height))
         logger.info(
             "[VideoSpeed] Video %s: render canvas %dx%d (%s), default canvas used: %s, render fps %.1f (no lower-fps rendering: the model has no fps input), "
-            "interpolation as set by the job (x%s), automatic upscale target 1080 lines tall when the default canvas is used (upscale param %s).%s",
+            "interpolation as set by the job (x%s), upscaler: only when the job asks for one (upscale param %s; 0 or empty = off, video delivered at the render canvas).%s",
             _video_family, width, height, "the family render canvas" if _canvas_defaulted else "the job's own canvas", _canvas_defaulted,
             float(fps) if fps and fps > 0 else float(_vd.get("fps") or 16), int(interpolate) if int(interpolate) > 1 else 1, upscale,
             " The Wan 2.2 render canvas 832x480 comes from the Wan 2.1 default (not separately verified for 2.2)." if _video_family == "wan22" else "",
