@@ -599,6 +599,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("identity upload loop (2026-10-02)", "Identity picture %d of %d", "string"),
         # 2026-10-02 (Mods_to_make.md line 17): terminate-all endpoint.
         ("terminate-all endpoint (2026-10-02)", "/api/pods/terminate-all", "string"),
+        ("park endpoint (2026-12-23)", "/api/pod/park", "string"),
         # 2026-10-02 (reference-image feature): the reference-image endpoints.
         ("reference-image endpoints (2026-10-02)", "Reference images listed", "string"),
         # 2026-11-24 (image-to-video from a generated image): the Animate button
@@ -1862,6 +1863,7 @@ def main() -> int:
         ("frontend/app.js", "Make a video from this image"),
         # 2026-12-20: custom video player, video tile previews, video boot limit, H3 2K default.
         ("frontend/ah/ah_player.js", "[AHPlayer]"),
+        ("frontend/ah/ah_shell.js", "ah-btn-park"),
         ("frontend/ah/ah_player.css", ".ahp-bar"),
         ("frontend/ah/ah_gallery.js", "attachViewerPlayer"),
         ("frontend/ah/ah_create.js", "ah-out-vid-badge"),

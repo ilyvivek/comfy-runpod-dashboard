@@ -45,6 +45,12 @@ WINDOW_START_HOUR = 0    # 12:00am (was 18 = 6:00pm)
 WINDOW_END_HOUR = 24     # 12:00am next day (was 21 = 9:00pm)
 TZ_NAME = "America/Chicago"
 
+# MASTER SWITCH (user decision 2026-12-23): the time-lock is OFF. Set True to re-enable the 6-9pm lock
+# (also put WINDOW_START_HOUR / WINDOW_END_HOUR back to 18 / 21). While False, status() and
+# cached_status() report "unlocked" at once with no network call, and the startup check, the
+# middleware and the watchdog do nothing.
+LOCK_ENABLED = False
+
 # Internet time sources (tried in order). Each returns the Chicago wall-clock.
 # 2026-12-20: worldtimeapi.org now answers HTTP 410 (gone) and the old timeapi.io
 # path failed in the app, so the list is: timeapi.io v1 (verified live, returns an
@@ -162,8 +168,20 @@ def _window_label() -> str:
     return f"{WINDOW_START_HOUR:02d}:00-{WINDOW_END_HOUR:02d}:00 {TZ_NAME}"
 
 
+def _disabled_status() -> dict[str, Any]:
+    return {
+        "locked": False,
+        "source": "disabled",
+        "now": None,
+        "window": _window_label(),
+        "reason": "time-lock disabled (LOCK_ENABLED=False)",
+    }
+
+
 async def status(force: bool = False) -> dict[str, Any]:
     """Return the current lock state as a plain dict (safe to send to the UI)."""
+    if not LOCK_ENABLED:
+        return _disabled_status()
     dt, source = await current_time(force=force)
     if dt is None:
         # FAIL OPEN — the user's explicit choice.
@@ -196,6 +214,8 @@ def cached_status() -> dict[str, Any]:
     lookup. The watchdog keeps the cache fresh; before the first lookup the app
     is treated as unlocked (fail-open).
     """
+    if not LOCK_ENABLED:
+        return _disabled_status()
     dt = _cache.get("now")
     source = _cache.get("source", "unknown")
     if dt is None:

@@ -773,12 +773,15 @@ async def on_startup() -> None:
     # locks the app AND terminates every pod on the account.
     try:
         from backend import time_lock
-        st = await time_lock.status(force=True)
-        logger.info(
-            "[Server] Time-lock: %s (source=%s, window=%s).",
-            "LOCKED" if st.get("locked") else "unlocked", st.get("source"), st.get("window"),
-        )
-        asyncio.create_task(time_lock.watchdog(runpod_manager.terminate_all_pods))
+        if not time_lock.LOCK_ENABLED:
+            logger.info("[Server] Time-lock disabled (LOCK_ENABLED=False) - watchdog not started.")
+        else:
+            st = await time_lock.status(force=True)
+            logger.info(
+                "[Server] Time-lock: %s (source=%s, window=%s).",
+                "LOCKED" if st.get("locked") else "unlocked", st.get("source"), st.get("window"),
+            )
+            asyncio.create_task(time_lock.watchdog(runpod_manager.terminate_all_pods))
     except Exception as exc:
         logger.warning("[Server] Time-lock watchdog could not start: %s", exc)
 
@@ -1893,6 +1896,43 @@ async def pod_terminate() -> dict[str, Any]:
     # AUTO-REBUILD REMOVED (user mandate 2026-09-21): the base image is NEVER
     # rebuilt automatically — the user builds it manually via the Baked Image
     # card's Rebuild button (POST /api/image/rebuild) or scripts/build_image.bat.
+    return state.to_dict()
+
+
+@app.post("/api/pod/park")
+async def pod_park() -> dict[str, Any]:
+    """Park the pod (stop it, keep its files) instead of deleting it. If the pod cannot be
+    parked (park setting off, fast-boot volume, training pod, non-RunPod provider, not parkable,
+    or still launching) it is terminated instead, exactly like the Stop button."""
+    logger.info("[Server] Park requested from the dashboard.")
+    global _readiness_task
+    if _readiness_task and not _readiness_task.done():
+        _readiness_task.cancel()
+        logger.info("[Server] Cancelled the pod-readiness waiter (pod parked).")
+        _readiness_task = None
+    rm = runpod_manager
+    deploying = rm._provider_deploy_task is not None and not rm._provider_deploy_task.done()
+    if not rm._all_pod_ids and not rm.state.pod_id and not deploying:
+        logger.info("[Server] No pod exists, so there is nothing to park (cost is $0.00).")
+        return rm.state.to_dict()
+    blockers = []
+    if not rm.park_enabled:
+        blockers.append("the park setting is off")
+    if rm._fast_boot_volume:
+        blockers.append("a fast-boot volume is in use")
+    if rm._is_training_pod:
+        blockers.append("it is a LoRA training pod")
+    if rm.state.provider != "runpod_pod":
+        blockers.append(f"the provider is {rm.state.provider!r}, not 'runpod_pod'")
+    if not rm.state.parkable:
+        blockers.append("the pod is not parkable yet")
+    if not rm.state.pod_id:
+        blockers.append("the pod has no id yet (still launching)")
+    if blockers:
+        logger.info("[Server] Pod cannot be parked (%s), so it is terminated instead.", "; ".join(blockers))
+        state = await rm.terminate_pod(reason="dashboard park request (not parkable)")
+    else:
+        state = await rm.stop_pod_to_pool(reason="dashboard park request")
     return state.to_dict()
 
 

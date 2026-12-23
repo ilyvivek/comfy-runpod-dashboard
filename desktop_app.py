@@ -1198,15 +1198,18 @@ def main() -> None:
     try:
         import asyncio as _asyncio
         from backend import time_lock
-        st = _asyncio.run(time_lock.status(force=True))
-        logger.info(
-            "[DesktopApp] Time-lock check: %s (source=%s, window=%s).",
-            "LOCKED" if st.get("locked") else "unlocked", st.get("source"), st.get("window"),
-        )
-        if st.get("locked"):
-            logger.warning("[DesktopApp] App is time-locked — showing the locked window and exiting.")
-            _show_locked_window(st)
-            return
+        if not time_lock.LOCK_ENABLED:
+            logger.info("[DesktopApp] Time-lock disabled (LOCK_ENABLED=False).")
+        else:
+            st = _asyncio.run(time_lock.status(force=True))
+            logger.info(
+                "[DesktopApp] Time-lock check: %s (source=%s, window=%s).",
+                "LOCKED" if st.get("locked") else "unlocked", st.get("source"), st.get("window"),
+            )
+            if st.get("locked"):
+                logger.warning("[DesktopApp] App is time-locked — showing the locked window and exiting.")
+                _show_locked_window(st)
+                return
     except Exception as exc:
         logger.warning("[DesktopApp] Time-lock check failed (continuing unlocked): %s", exc)
 

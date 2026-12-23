@@ -114,7 +114,7 @@ async def _generate_one(round_no: int) -> str | None:
                 break
     finally:
         try:
-            harness.http_post("/api/pod/terminate", timeout=20)
+            harness.http_post("/api/pod/park", timeout=60)
         except Exception:
             pass
         try:

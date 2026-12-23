@@ -311,6 +311,7 @@ html.ah #ah-header > * { pointer-events: auto; }
 .ah-b.ah-icon.on { background: var(--glass2); color: var(--accent); }
 .ah-b svg { width: 18px; height: 18px; display: block; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .ah-b.ah-stop { background: #c43a4e; color: #fff; padding: 0 16px; }
+.ah-b.ah-park { background: var(--glass2); color: var(--text); padding: 0 16px; }
 .ah-b[hidden] { display: none !important; }
 #ah-header #ah-search.ah-g {
     background: var(--glass);

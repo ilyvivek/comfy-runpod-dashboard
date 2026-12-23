@@ -1147,7 +1147,9 @@ def _main_impl() -> int:
                 "app_url": APP_URL,
                 "http_get": http_get,
                 "http_post": http_post,
-                "terminate_pod": lambda: http_post("/api/pod/terminate", timeout=20),
+                "park_pod": lambda: http_post("/api/pod/park", timeout=60),
+                "terminate_pod": lambda: http_post("/api/pod/park", timeout=60),
+                "terminate_pod_now": lambda: http_post("/api/pod/terminate", timeout=20),
                 "results_dir": RESULTS_DIR,
             }
             for c in offline_cases:
@@ -1186,7 +1188,9 @@ def _main_impl() -> int:
             "app_url": APP_URL,
             "http_get": http_get,
             "http_post": http_post,
-            "terminate_pod": lambda: http_post("/api/pod/terminate", timeout=20),
+            "park_pod": lambda: http_post("/api/pod/park", timeout=60),
+            "terminate_pod": lambda: http_post("/api/pod/park", timeout=60),
+            "terminate_pod_now": lambda: http_post("/api/pod/terminate", timeout=20),
             "results_dir": RESULTS_DIR,
         }
 

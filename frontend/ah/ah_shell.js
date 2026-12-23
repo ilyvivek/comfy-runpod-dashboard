@@ -68,6 +68,7 @@
             '<div class="ah-g ah-pillbar" id="ah-right">' +
             '<div class="ah-podinfo"><span class="ah-dot" id="ah-pod-dot"></span><span id="ah-pod-text">No pod</span></div>' +
             '<button type="button" class="ah-b ah-stop" id="ah-btn-stop" aria-label="Stop the pod" data-tip="Stop the pod now so nothing keeps billing" hidden>Stop</button>' +
+            '<button type="button" class="ah-b ah-park" id="ah-btn-park" aria-label="Park the pod" data-tip="Stop the pod but keep its files so it can be woken faster later (small storage cost); parked pods are deleted after 60 min idle and when the app closes" hidden>Park</button>' +
             `<button type="button" class="ah-b ah-icon" id="ah-btn-reports" aria-label="Reports" data-tip="File or review reports">${ICON.flag}</button>` +
             `<button type="button" class="ah-b ah-icon" id="ah-btn-reveal" aria-label="Reveal the background" data-tip="Fade the app out to see the background · \`">${ICON.moon}</button>` +
             `<button type="button" class="ah-b ah-icon" id="ah-btn-hide" aria-label="Hide all images" data-tip="Hide every picture and the background · H">${ICON.eye}</button>` +
@@ -85,6 +86,21 @@
         $("ah-btn-hide").addEventListener("click", () => setHide(!html.classList.contains("ah-hide-img"), "the header button"));
         $("ah-btn-settings").addEventListener("click", () => openAppearance());
         $("ah-btn-stop").addEventListener("click", () => { AH.log("Stop pod pressed in the header: pressing the app's Terminate button."); clickId("btn-terminate"); });
+        $("ah-btn-park").addEventListener("click", async () => {
+            AH.log("Park pod pressed in the header: asking the app to park the pod (it is deleted instead if it cannot be parked).");
+            const b = $("ah-btn-park");
+            b.disabled = true;
+            try {
+                const r = await fetch("/api/pod/park", { method: "POST" });
+                if (!r.ok) throw new Error("HTTP " + r.status);
+                AH.log("Park request accepted.", "ok");
+                AH.toast("Pod parked (or deleted if it could not be parked) - billing stopped.", "success");
+            } catch (err) {
+                AH.log("Park failed: " + (err && err.message || err) + " - CHECK THE RUNPOD CONSOLE to make sure the pod is stopped!", "error");
+                AH.toast("Park failed: " + (err && err.message || err), "error");
+            }
+            b.disabled = false;
+        });
         $("ah-btn-reports").addEventListener("click", () => { AH.log("Reports pressed in the header."); openReports("the header button"); });
 
         // layers that only exist for Reveal mode
@@ -229,6 +245,7 @@
             const term = $("btn-terminate");
             const active = !!term && !term.disabled;
             $("ah-btn-stop").hidden = !active;
+            $("ah-btn-park").hidden = !active;
         } catch (e) { /* ignore */ }
     }
 
