@@ -347,3 +347,14 @@ Numbers: main ~30 steps; implementer 23 turns/100k avg; harness-runner 41 turns/
 Misses: harness-runner exceeded 40 turns and polled 13x despite stall_watch rule; implementer brief bundled guard+startup marker+fallback+harness (5 items) in one helper (rule 21/24); T3a launched without checking the case wait cap vs expected film length (~25 min/shot) -> paid run wasted.
 Good: pod check first, evidence-based diagnosis, guard live-verified, parking audit found park setting OFF before any code change.
 Next time: before a paid long-form run, compute expected render time vs case timeout offline.
+
+## 2026-12-23 — Claude Code — Time-lock off, Park button, speed research
+
+Task: time-lock off switch, Park button + harness parking, speed research for long-form video.
+Numbers: main 37 steps / 86k avg; implementer 31 steps / 91k avg; harness-runner 39 steps, 16 sleep/check calls.
+Misses: launched a paid H3 run before sweeping every speed option although speed was the stated goal of the long-form reports (user lost money on a useless run). Runner polled 16x despite stall_watch rule. Stop order to runner was not delivered in time; main had to delete pods via GraphQL. Raised the negative-prompt issue after the user said to ignore it. Implementer brief missed teardown kill-all paths, needed 2 follow-ups.
+Strategy next time: before any paid test, read the feature's stated goal and exhaust every fix for it first; to stop a paid run, TaskStop the runner and terminate pods directly.
+
+## 2026-12-23 — Claude Code — Repeat-miss promotion: batching
+
+Promotion of repeat miss: unbatched steps.

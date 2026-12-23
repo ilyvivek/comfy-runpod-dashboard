@@ -165,3 +165,7 @@ helper** — the user never has to switch the main chat's model or thinking leve
 38. - Any brief that edits AI instruction wording also greps scripts/verify_built_exe.py for the old text and updates those markers in the same commit. (Claude Code, 2026-12-23) (Claude Code, 2026-12-23)
 39. - On resuming after any crash, idle gap or "I'm back", the FIRST action is a live RunPod pod check (account API), before any other reply; terminate own test pods if no run is live. (Claude Code, 2026-12-23) (Claude Code, 2026-12-23)
 40. - Before any paid long-form harness run, estimate total render time (shots x per-shot time) against the case's wait cap offline; if it does not fit, ask the user before launching. (Claude Code, 2026-12-23) (Claude Code, 2026-12-23)
+41. Before any paid test of a feature, re-read the feature's stated goal (e.g. long-form = speed/cost) and confirm every fix serving that goal is implemented first; never spend money testing a path that will be changed. (Claude Code, 2026-12-23)
+42. To stop a paid harness run: TaskStop the runner and delete its pods directly (GraphQL) at once; never rely on a queued SendMessage. (Claude Code, 2026-12-23)
+43. When the user says to ignore an item, drop it from every later plan and message. (Claude Code, 2026-12-23)
+44. Every helper brief says: batch all independent reads/greps in one step; never more than 2 look-only single steps in a row (repeat miss 8x). (Claude Code, 2026-12-23)
