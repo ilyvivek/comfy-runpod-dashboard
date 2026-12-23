@@ -317,3 +317,10 @@ Strategy: use the new CRD_BUILD_THEN_TEST so one helper builds+tests; runner bri
 ## 2026-12-22 — Claude Code — Long-form T1 H3: evidence stall check, shot-list rule, single-instance guard
 
 Main chat stayed short; all edits, builds and paid runs went to helpers. Misses: two build-then-test harness runners ran 45-49 turns (~85k avg) because build + 45-min paid run + analysis sat in one helper; one runner did 7 wait/check calls. Round 2 was wasted by a self-made bug (build script and harness each opened an app). "build 3" main-chat count is greps of build_exe.bat, not builds. Next time: split build (implementer) from the long paid run (runner) so neither passes 40 turns.
+
+## 2026-12-22 — Claude Code — H3 smoothness, film fixes, T1 on L40, GPU ladder
+
+Task: H3 smoothness diagnosis, film/queue/thumbnail fixes, T1 on L40 with 5 H3 LoRAs, GPU ladder.
+Numbers: main 50 steps / 88k avg; harness-runner a6f170 69 turns / 119k avg (over cap); runners polled 5x and 4x.
+Misses: the paid T1 runner did setup (LoRA data repair, case changes) + run + analysis in one helper and bloated; runners still used sleep/check calls; the main model took a wrong hypothesis (LoRAs) to the user before checking native render size vs upscale history (git log showed the upscale-by-default commit in one grep).
+Next time: before diagnosing a quality regression, compare the good and bad outputs' resolution/fps/frames AND git log of render-default changes between their dates first; split paid runs into setup helper + run/analyse helper.
