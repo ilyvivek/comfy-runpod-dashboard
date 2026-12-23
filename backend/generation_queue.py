@@ -363,10 +363,12 @@ class GenerationQueue:
             # cleared plan 1's finished opening still while its video was still waiting, and the video
             # then failed with "no completed image job"). Automatic clears keep every finished still a
             # pending video needs as its first frame; an explicit "Clear finished" can still drop it.
+            # The job being enqueued right now counts too (bug seen 2026-12-22: the still a re-queued
+            # film shot needed was cleared just before that shot was added).
+            self._jobs.append(job)
             _kept_ids = self._stills_needed_by_pending_videos()
             self._jobs = [j for j in self._jobs if j.status in ("pending", "preparing", "generating") or j.job_id in _kept_ids]
-            cleared = before - len(self._jobs)
-            self._jobs.append(job)
+            cleared = before + 1 - len(self._jobs)
         if cleared:
             logger.info("[GenQueue] Auto-cleared %d finished job(s) before enqueuing %s.", cleared, job.job_id)
         logger.info(

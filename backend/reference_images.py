@@ -345,4 +345,11 @@ def canvas_for_reference(dims: tuple[int, int], target_mp: float = 2.0) -> tuple
     scale = math.sqrt((target_mp * 1_000_000.0) / float(w * h))
     nw = max(16, int(round(w * scale / 16.0)) * 16)
     nh = max(16, int(round(h * scale / 16.0)) * 16)
+    # Rounding to the nearest 16 could land just UNDER the minimum (seen 2026-12-22: 1888x1056 = 1,993,728
+    # pixels, refused by the size check). Round the smaller error up until the canvas reaches the minimum.
+    while nw * nh < int(target_mp * 1_000_000.0):
+        if (nw / float(w)) <= (nh / float(h)):
+            nw += 16
+        else:
+            nh += 16
     return (nw, nh)

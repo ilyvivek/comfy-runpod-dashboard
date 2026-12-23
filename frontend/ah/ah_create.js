@@ -5130,8 +5130,14 @@
                 AH.toast(res && res.favorited ? `Added ${name} to favourites` : `Removed ${name} from favourites`);
                 showHoverBar(card);
             } else if (act === "attach") {
-                await attachOutputAsReference(name, date);
-                AH.toast("Attached to the chat as a reference");
+                if (/\.(mp4|webm|mov|mkv|gif)$/i.test(String(name || ""))) {
+                    // A video cannot be a reference picture: skip quietly (no failed upload, no red toast).
+                    clog(`Attach skipped: ${name} is a video, only pictures can be attached as references.`);
+                    AH.toast("Only pictures can be attached to the chat - this one is a video");
+                } else {
+                    await attachOutputAsReference(name, date);
+                    AH.toast("Attached to the chat as a reference");
+                }
             } else if (act === "similar") {
                 const seedNote = p.seed != null ? ` (keeping light & vibe near seed ${p.seed})` : "";
                 prefillChat(`2 more images like "${title}"${seedNote}: `);

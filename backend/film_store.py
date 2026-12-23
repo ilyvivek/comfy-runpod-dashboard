@@ -307,7 +307,11 @@ def register_job(job: Any) -> str:
         }
         old = next((s for s in rec["shots"] if int(s.get("shot") or 0) == idx), None)
         if old is not None:
-            old.update({k: entry[k] for k in ("prompt", "seed", "seconds", "model", "status", "quality", "job_id", "error")})
+            old.update({k: entry[k] for k in ("prompt", "seed", "seconds", "status", "quality", "job_id", "error")})
+            if entry["model"]:
+                old["model"] = entry["model"]
+            else:
+                logger.info("[Film] Shot %d of '%s' re-queued without model info - keeping the shot's earlier model '%s'.", idx, group, old.get("model") or "")
             old["transition"] = entry["transition"] if not old.get("transition") else old["transition"]
         else:
             rec["shots"].append(entry)
@@ -724,8 +728,10 @@ def _to_draft(params: dict[str, Any], models: list[dict[str, Any]], group: str, 
             params["width"], params["height"] = _DRAFT_W, _DRAFT_H
             if params.get("resolution"):
                 params["resolution"] = f"{_DRAFT_W}x{_DRAFT_H}"
-        logger.info("[Film] Shot %d of '%s' DRAFT (MiniMax H3): steps %s -> %d, turbo LoRA %s, picture %sx%s -> %sx%s.", shot, group, steps,
-                    _H3_DRAFT_STEPS, "on" if _has_turbo(models) else "unavailable", w, h, params.get("width"), params.get("height"))
+        _size_txt = (f"picture {w}x{h} -> {params.get('width')}x{params.get('height')}" if w > 0 and h > 0
+                     else "picture size not stored in the recipe (the video model's own canvas is used at render time)")
+        logger.info("[Film] Shot %d of '%s' DRAFT (MiniMax H3): steps %s -> %d, turbo LoRA %s, %s.", shot, group, steps,
+                    _H3_DRAFT_STEPS, "on" if _has_turbo(models) else "unavailable", _size_txt)
     else:
         new_steps = max(4, int(round(steps / 2.0))) if steps else 0
         if new_steps:
@@ -758,6 +764,15 @@ async def queue_shot(group: str, shot_no: int, new_seed: bool, quality: str) -> 
     params = copy.deepcopy(entry["params"])
     models = copy.deepcopy(entry["models"])
     _to_final(params, models, group, int(shot_no))
+    # Carry the shot's own opening picture so the re-render never depends on the (auto-cleared) old queue entry.
+    if params.get("auto_first_frame") and not entry.get("reference_image"):
+        _still = to_abs(shot.get("still_file") or "")
+        if _still and _still.is_file():
+            params["_first_frame_still"] = str(_still)
+            logger.info("[Film] Shot %s of '%s' carries its own opening picture %s for the re-render.", shot_no, group, _still)
+        else:
+            logger.warning("[Film] Shot %s of '%s': expected a saved opening picture (still_file '%s'), found none on disk - the re-render needs the picture still in the queue.",
+                           shot_no, group, shot.get("still_file") or "")
     if quality == "draft":
         _to_draft(params, models, group, int(shot_no))
     logger.info("[Film] Re-rendering shot %s of '%s' as %s with seed %s (%s).", shot_no, group, quality, params.get("seed"),
@@ -776,10 +791,20 @@ async def queue_shot(group: str, shot_no: int, new_seed: bool, quality: str) -> 
     return job.job_id
 
 
+def _refuse_if_busy(rec: dict[str, Any], group: str, action: str) -> None:
+    """All-or-nothing: a whole-film action is refused (nothing queued) while any shot is queued or rendering."""
+    busy = [s for s in rec["shots"] if s.get("status") in ("queued", "rendering")]
+    if busy:
+        nums = ", ".join(f"{int(s.get('shot') or 0)} ({s.get('status')})" for s in busy)
+        logger.warning("[Film] %s refused for '%s': shot(s) %s still busy, nothing was queued.", action, group, nums)
+        raise ValueError(f"{action} was not started: shot(s) {nums} are still queued or rendering. Wait until every shot has finished, then try again.")
+
+
 async def draft_all(group: str) -> list[str]:
     rec = load_film(group)
     if not rec:
         raise LookupError(f"no film '{group}'")
+    _refuse_if_busy(rec, group, "Draft all")
     logger.info("[Film] Draft-all requested for '%s': re-queueing %d shot(s) as drafts (same seeds).", group, len(rec["shots"]))
     return [await queue_shot(group, int(s.get("shot") or 0), False, "draft") for s in list(rec["shots"])]
 
@@ -797,5 +822,6 @@ async def render_finals(group: str, shots: list[Any] | None) -> list[str]:
         want = [int(s.get("shot") or 0) for s in rec["shots"] if s.get("approved")]
     if not want:
         raise ValueError("no shots to render: none were listed and none are approved")
+    _refuse_if_busy(rec, group, "Render finals")
     logger.info("[Film] Render-finals requested for '%s': shots %s at full quality (same seeds).", group, want)
     return [await queue_shot(group, n, False, "final") for n in want]
