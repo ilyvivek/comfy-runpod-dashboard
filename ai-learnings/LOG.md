@@ -335,3 +335,7 @@ Strategy: split paid run into a setup/launch runner and a short analyse runner; 
 ## 2026-12-23 — Claude Code — Outputs redesign + stills/gallery/grade fixes
 
 Task: Outputs panel chronological redesign, moved-stills 404 fix, gallery hides film clips + viewer clips strip, colour grade off by default, T1 fixes a-e. Main 14 steps / 73k avg; 1 investigator + 5 implementers (7-25 steps each, 54-82k avg), all under caps. Plan gated; 4 parallel helpers split by file ownership worked with no conflicts. Miss: AI-text helper changed wording that build markers quote, causing a first stale-bundle result; next time any brief that edits AI rule text also updates scripts/verify_built_exe.py markers.
+
+## 2026-12-23 — Claude Code — Long-form test loop + crash pod leak
+
+Task: outputs redesign + autonomous long-form test loop. Main ~55 steps, ~115k avg (over cap; user asked to stay in chat). Helpers all under 35 steps. Misses: (1) a paid pod billed ~7 h after VS Code crash killed the app hard - the main model did not check pod state on resume until the user asked; (2) chat ran past the 50-step cap.

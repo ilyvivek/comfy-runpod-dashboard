@@ -163,3 +163,4 @@ helper** — the user never has to switch the main chat's model or thinking leve
 36. - A paid harness run that also needs data repair or case edits gets a separate short setup helper first; the run+analyse runner only runs and reports. (Claude Code, 2026-12-22) (Claude Code, 2026-12-22)
 37. - A paid harness run expected to exceed ~45 min is split into two runners: one launches and stops at film done, a fresh one analyses; the brief caps each at 35 turns. (Claude Code, 2026-12-23) (Claude Code, 2026-12-23)
 38. - Any brief that edits AI instruction wording also greps scripts/verify_built_exe.py for the old text and updates those markers in the same commit. (Claude Code, 2026-12-23) (Claude Code, 2026-12-23)
+39. - On resuming after any crash, idle gap or "I'm back", the FIRST action is a live RunPod pod check (account API), before any other reply; terminate own test pods if no run is live. (Claude Code, 2026-12-23) (Claude Code, 2026-12-23)
