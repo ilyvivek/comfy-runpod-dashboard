@@ -288,37 +288,54 @@ def plan_segment_frames(
     if target <= 0:
         return snapped_total
     basis = "the RUNNING" if _asked > 0 else "the cheapest"
-    usable = target * USABLE_VRAM_FRACTION
-    budget = usable - resident - VIDEO_HEADROOM_GB
-    if budget <= 0:
+    # SAME ESTIMATE AS THE LAUNCH FLOOR (2026-12-23): a length fits when the launch floor for that many frames
+    # (runpod_manager._vram_floor_for_set, with every queued model incl. LoRAs and its own 2 GB headroom) is at most the
+    # card's size - exactly the test the launch uses to accept a card. The old budget (92% of the card minus weights minus a
+    # second 2 GB headroom, no LoRAs) split a 124-frame H3 clip the floor said fits a 48 GB card (45.8 GB).
+    def _fits(n_frames: int) -> bool:
+        return _floor_gb(models, width, height, int(n_frames)) <= target
+    _full_floor = _floor_gb(models, width, height, snapped_total)
+    if _full_floor <= target:
         logger.info(
-            "[VideoSeg] The model weights (%.0f GB) leave no free room on %s %.0f GB card "
-            "— keeping one shot; the GPU floor sizes the card for the whole clip.",
-            resident, basis, target,
+            "[VideoSeg] %d-frame clip (launch floor %.1f GB) fits %s %.0f GB card (%.0f GB weights) "
+            "- no segmentation needed.",
+            snapped_total, _full_floor, basis, target, resident,
         )
         return snapped_total
-    _full = _video_extra_gb(width, height, snapped_total)
-    if _full <= budget:
+    if not _fits(H3_FRAME_MIN):
         logger.info(
-            "[VideoSeg] %d-frame clip (%.1f GB working set) fits %s %.0f GB card's %.1f GB free room "
-            "— no segmentation needed.",
-            snapped_total, _full, basis, target, budget,
+            "[VideoSeg] Even the shortest piece (launch floor %.1f GB) does not fit %s %.0f GB card (%.0f GB weights) "
+            "- keeping one shot; the GPU floor sizes the card for the whole clip.",
+            _floor_gb(models, width, height, H3_FRAME_MIN), basis, target, resident,
         )
         return snapped_total
-    # Walk DOWN the grid from the full length to the longest one that fits.
+    # Walk DOWN the grid from the full length to the longest one whose launch floor fits.
     length = snapped_total
     best = H3_FRAME_MIN
     while length >= H3_FRAME_MIN:
-        if _video_extra_gb(width, height, length) <= budget:
+        if _fits(length):
             best = length
             break
         length -= H3_FRAME_BLOCK
     seg = max(best, H3_FRAME_MIN)
-    n = max(1, int(math.ceil(snapped_total / seg)))
+    # NO OVERSHOOT: keep the piece count the longest fitting length needs, but use the SHORTEST grid length that still
+    # needs no more pieces (equal pieces), so a split delivers about the requested frames, not n x the longest piece.
+    try:
+        from backend.recipe_library import _chain_carry, _chain_piece_count
+        n = _chain_piece_count(snapped_total, seg, _chain_carry(seg))
+        s2 = seg - H3_FRAME_BLOCK
+        while s2 >= H3_FRAME_MIN and _chain_piece_count(snapped_total, s2, _chain_carry(s2)) <= n:
+            seg = s2
+            s2 -= H3_FRAME_BLOCK
+        delivered = seg + (n - 1) * (seg - _chain_carry(seg))
+    except Exception as _ov_exc:
+        logger.info("[VideoSeg] Equal-piece sizing skipped (%s) - keeping the longest fitting length.", _ov_exc)
+        n = max(1, int(math.ceil(snapped_total / seg)))
+        delivered = n * seg
     logger.info(
-        "[VideoSeg] Long video: targeting the %s %.0f GB card (%.0f GB weights + %.1f GB free room); split %d frame(s) "
-        "into %d segment(s) of %d frame(s) each (delivered %d frames, %d join(s)) so each sampler working set fits the card.",
-        basis, target, resident, budget, snapped_total, n, seg, n * seg, max(0, n - 1),
+        "[VideoSeg] Long video: targeting the %s %.0f GB card (%.0f GB weights; launch floor %.1f GB for the whole clip); split %d frame(s) "
+        "into %d piece(s) of %d frame(s) each (delivered %d frames, %d join(s)) so each piece's launch floor (%.1f GB) fits the card.",
+        basis, target, resident, _full_floor, snapped_total, n, seg, delivered, max(0, n - 1), _floor_gb(models, width, height, seg),
     )
     return seg
 
