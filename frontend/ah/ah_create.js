@@ -2450,9 +2450,9 @@
                 const outName0 = buildOutputUrls(j.output_files && j.output_files[0] ? String(j.output_files[0]) : "", j.date, j.finished_at || j.created_at).name;
                 const hasLive = (st === "generating" && j.prompt_id && hasPreviewCap) ? 1 : 0;
                 const land = jobAspect(j) ? 1 : 0;
-                return `${key}:${st}:${outName0}:${hasLive}:${land}`;   // (Details open/closed is animated in place, not rebuilt)
+                return `${key}:${st}:${outName0}:${(j.output_files || []).length}:${hasLive}:${land}`;   // (Details open/closed is animated in place, not rebuilt)
             }).join(",")).join(";")
-        ) + "::PODS::" + S.pods.map((pp) => `${pp.k}:${pp.open ? 1 : 0}:${pp.t_end || 0}`).join("|") + "::" + (sections || []).map((sec) => (sec.pod ? sec.pod.k : "-") + ">" + sec.jobs.length).join(",");
+        ) + "::FILMS::" + filmIndex().sig + "::PODS::" + S.pods.map((pp) => `${pp.k}:${pp.open ? 1 : 0}:${pp.t_end || 0}`).join("|") + "::" + (sections || []).map((sec) => (sec.pod ? sec.pod.k : "-") + ">" + sec.jobs.length).join(",");
 
         if (container.dataset.structSig === stdSig) {
             if (!allJobs.length || patchStandardTimelineInPlace(container, groups)) return;
@@ -2528,6 +2528,11 @@
         if (st.first_s != null) cell("Request to first image", fmtStatDur(st.first_s));
         if (st.avg_s != null) cell("Average per image", fmtStatDur(st.avg_s));
         if (st.ai_cost != null) cell("AI chat cost", `$${Number(st.ai_cost).toFixed(4)}`);
+        try {
+            const names = { tools: "Tools", source: "ComfyUI download", models: "Models", pip: "Python packages", nodes: "Custom nodes", launch: "Launch" };
+            const parts = Object.keys(names).map((k) => { const t = (rec.setup || {})[k]; return t && t.start && t.end && t.end >= t.start ? `${names[k]} ${fmtStatDur(Math.round((t.end - t.start) / 1000))}` : ""; }).filter(Boolean);
+            if (parts.length) cell("Start-up steps", parts.join(" · "), "wrap");
+        } catch (_) { /* older pod records have no step times */ }
         const gpu = st.gpu ? String(st.gpu).split(" · ")[0] : "";
         const tag = st.cloud ? String(st.cloud).toLowerCase() : "";
         const sub = [st.rate != null ? `$${Number(st.rate).toFixed(2)}/hr` : "", rec.t_end ? new Date(rec.t_end * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : ""].filter(Boolean).join(" · ");
@@ -2539,6 +2544,104 @@
             `<div class="ah-pod-titles"><span class="ah-pod-title">${esc(gpu || "Pod")}${tag ? `<span class="ah-pod-tag" style="margin-left:8px">${esc(tag)}</span>` : ""}</span>` +
             `<span class="ah-pod-sub">${esc(rec.failed_boot ? "The pod never became ready" : (parkedNow ? "Pod parked · wakes for your next request" : "Pod finished"))}${sub ? " · " + esc(sub) : ""}</span></div></div>` +
             (cells.length ? `<div class="ah-pod-stats">${cells.join("")}</div>` : "") + `</section>`;
+    }
+
+    // ------------------------------------------------------------------ Outputs panel sections (2026-12-23)
+    // Each pod's work is shown in the order it happens on the pod: pod summary, then Stills (plan order), then the individual
+    // clips (before joining), then the Final output. Films come from /api/films (film.json), so moved files still resolve.
+    function filmIndex() {
+        const idx = { byJob: {}, films: [], sig: "" };
+        try {
+            const snap = (window.AHTimeline && typeof window.AHTimeline.filmsSnapshot === "function") ? window.AHTimeline.filmsSnapshot() : [];
+            const sigs = [];
+            snap.forEach((f) => {
+                idx.films.push(f);
+                const shots = (f.rec && Array.isArray(f.rec.shots)) ? f.rec.shots : [];
+                shots.forEach((s) => { if (s && s.job_id) idx.byJob[s.job_id] = { group: f.group, shot: Number(s.shot) || 0 }; });
+                sigs.push(`${f.group}:${baseName(f.final_file || "")}:${f.rec ? shots.map((s) => `${s.shot}${s.status || ""}${s.clip_file ? "c" : ""}${s.still_file ? "s" : ""}`).join("") : "?"}`);
+            });
+            idx.sig = sigs.join("|");
+        } catch (_) { /* films are optional */ }
+        return idx;
+    }
+
+    function extraFilesHtml(j) {
+        try {
+            const files = (j.output_files || []).slice(1);
+            if (!files.length) return "";
+            const minis = files.map((f) => {
+                const u = buildOutputUrls(String(f), j.date, j.finished_at || j.created_at);
+                if (!u.name) return "";
+                return `<button type="button" class="ah-tile ah-out-mini" data-ah-open-output="${esc(u.name)}" title="${esc(u.name)}" aria-label="${esc(u.name)}">` +
+                    `<img src="${esc(u.thumbUrl)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">${isVideoName(u.name) ? '<span class="ah-out-mini-play">&#9654;</span>' : ""}</button>`;
+            }).join("");
+            return minis ? `<span class="ah-out-detail-txt">${files.length} more file${files.length === 1 ? "" : "s"} from this job</span><div class="ah-out-minis">${minis}</div>` : "";
+        } catch (_) { return ""; }
+    }
+
+    // A small tile for something that only film.json knows about (job gone from the queue, or the file was moved).
+    function filmTileHtml(label, title, imgUrl, attrs, statusText) {
+        return `<article class="ah-gs ah-out-card ah-out-film-tile"><div class="ah-out-card-main">` +
+            `<button type="button" class="ah-tile ah-out-thumb" ${attrs} aria-label="${esc(title)}"><div class="ah-out-thumb-placeholder">&hellip;</div>` +
+            `<img class="ah-hid-img" style="position:relative;z-index:1" src="${esc(imgUrl)}" alt="${esc(title)}" onload="this.classList.add('loaded')" onerror="var p=this.previousElementSibling;if(p){p.textContent='File missing';p.classList.add('missing');}this.style.display='none'"></button>` +
+            `<div class="ah-out-body"><div class="ah-out-title-row"><span class="ah-out-title" title="${esc(title)}">${esc(title)}</span><span class="ah-out-badge">${esc(label)}</span></div>` +
+            (statusText ? `<span class="ah-out-state">${esc(statusText)}</span>` : "") + `</div></div></article>`;
+    }
+
+    // Splits one plan's jobs into the three chronological buckets. Items are {order, j} (a queue job) or {order, html, name, date, kind} (film.json only).
+    function bucketGroupJobs(jobs, fidx, shown) {
+        const bk = { stills: [], clips: [], finals: [], filmNote: "" };
+        const have = new Set();
+        jobs.forEach((j) => (j.output_files || []).forEach((f) => have.add(baseName(f))));
+        const finalNames = new Set(fidx.films.map((f) => baseName(f.final_file || "")).filter(Boolean));
+        jobs.forEach((j, ji) => {
+            const info = j.job_id ? fidx.byJob[j.job_id] : null;
+            const first = (j.output_files && j.output_files[0]) ? baseName(j.output_files[0]) : "";
+            if (info) bk.clips.push({ order: info.shot, j });
+            else if (isVideoJob(j) && first && finalNames.has(first)) bk.finals.push({ order: 1e6 + ji, j });
+            else if (isVideoJob(j)) {
+                let shot = 0;
+                fidx.films.forEach((f) => ((f.rec && f.rec.shots) || []).forEach((s) => { if (s && s.clip_file && baseName(s.clip_file) === first && first) shot = Number(s.shot) || 0; }));
+                if (shot) bk.clips.push({ order: shot, j }); else bk.finals.push({ order: 1e6 + ji, j });
+            } else {
+                let shot = 0;
+                fidx.films.forEach((f) => ((f.rec && f.rec.shots) || []).forEach((s) => { if (s && s.still_file && first && baseName(s.still_file) === first) shot = Number(s.shot) || 0; }));
+                bk.stills.push({ order: shot || (1e6 + ji), j });
+            }
+        });
+        // films linked to this plan (one of its jobs is a shot of the film, or one of its files is in the film)
+        fidx.films.forEach((f) => {
+            const shots = (f.rec && Array.isArray(f.rec.shots)) ? f.rec.shots : [];
+            const linked = jobs.some((j) => j.job_id && fidx.byJob[j.job_id] && fidx.byJob[j.job_id].group === f.group) ||
+                shots.some((s) => (s.still_file && have.has(baseName(s.still_file))) || (s.clip_file && have.has(baseName(s.clip_file))));
+            if (!linked || shown.has(f.group)) return;
+            shown.add(f.group);
+            shots.forEach((s) => {
+                const n = Number(s.shot) || 0;
+                if (!n) return;
+                if (s.still_file && !have.has(baseName(s.still_file))) {
+                    const u = buildOutputUrls(String(s.still_file), "", Date.now());
+                    bk.stills.push({ order: n, kind: "still", name: u.name, date: u.date,
+                        html: filmTileHtml(`Shot ${n}`, `Still for shot ${n}`, `/api/films/${encodeURIComponent(f.group)}/shots/${n}/still`, `data-ah-open-output="${esc(u.name)}"`, "Saved") });
+                }
+                if (s.clip_file && !have.has(baseName(s.clip_file)) && !(s.job_id && jobs.some((j) => j.job_id === s.job_id))) {
+                    bk.clips.push({ order: n, kind: "clip",
+                        html: filmTileHtml(`Shot ${n}`, `Clip for shot ${n}`, `/api/films/${encodeURIComponent(f.group)}/shots/${n}/still`, `data-tl-clip="${n}" data-tl-group="${esc(f.group)}"`, "Clip saved - click to play") });
+                }
+            });
+            const fin = baseName(f.final_file || "");
+            if (fin && !have.has(fin)) {
+                const u = buildOutputUrls(String(f.final_file), "", Date.now());
+                bk.finals.push({ order: 2e6, kind: "final", name: u.name, date: u.date,
+                    html: filmTileHtml("Final film", f.title || "Final film", u.thumbUrl, `data-ah-open-output="${esc(u.name)}"`, "Joined film") });
+            } else if (!fin) {
+                const pr = f.progress;
+                bk.filmNote = pr && pr.total ? `Film "${f.title}": ${pr.done} of ${pr.total} shots done - the joined film appears here when all shots are finished.`
+                    : `Film "${f.title}": the joined film appears here when all shots are finished.`;
+            }
+        });
+        ["stills", "clips", "finals"].forEach((k) => bk[k].sort((a, b) => a.order - b.order));
+        return bk;
     }
 
     function renderStandardTimelineHtml(allJobs, groups, sections) {
@@ -2555,6 +2658,8 @@
 
         const out = [];
         if (noPods) out.push(`<div id="ah-pod-slot"></div>`);
+        const fidx = filmIndex();
+        const shownFilms = new Set();
         let gi = -1;
         (sections || [{ pod: null, groups }]).forEach((sec) => {
             if (sec.pod) out.push(sec.pod.open ? `<div id="ah-pod-slot"></div>` : podSummaryHtml(sec.pod));
@@ -2565,9 +2670,7 @@
             const nVidG = g.jobs.filter(isVideoJob).length;
             const meta = `${mediaCountText(g.jobs.length - nVidG, nVidG)}${doneN ? ` · ${doneN} saved` : ""}`;
             out.push(`<div class="ah-out-plan-head"><span class="ah-serif ah-out-plan-title">${esc(planTitle)}</span><span class="ah-out-plan-meta">${esc(meta)}</span></div>`);
-            out.push(`<div class="ah-out-grid">`);
-
-            g.jobs.forEach((j, ji) => {
+            const renderCard = (j, ji) => {
                 const key = j.job_id || `${gi}_${ji}`;
                 const t = jobTexts(j);
                 const { isRunning, isLoading, isFailed, isDone, live, p } = t;
@@ -2659,14 +2762,27 @@
                     ((isRunning || isLoading) ? `<div class="ah-bar live"><i style="width:${live.pct}%"></i></div><span class="ah-out-detail-txt">${esc(live.text)}</span><span class="ah-out-rate">${esc(live.rate)}</span>` : "") +
                     pipsHtml +
                     piecesHtml(j, isRunning || isLoading) +
+                    extraFilesHtml(j) +
                     (window.AHTimeline ? window.AHTimeline.cardHtml(j, firstOut) : "") +
                     `<div class="ah-out-actions">${actHtml}</div>` +
                     `</div></div>` +
                     detailsHtml +
                     `</article>`
                 );
-            });
-            out.push(`</div>`);
+            };
+            // Chronological sections of what the pod does: stills, then the separate clips, then the final output.
+            const bk = bucketGroupJobs(g.jobs, fidx, shownFilms);
+            const emit = (title, note, items, extra) => {
+                if (!items.length && !extra) return;
+                out.push(`<div class="ah-out-sec-head"><span class="ah-out-sec-title">${esc(title)}</span><span class="ah-out-sec-note">${esc(note)}</span></div>`);
+                out.push(`<div class="ah-out-grid">`);
+                items.forEach((it) => { if (it.j) renderCard(it.j, g.jobs.indexOf(it.j)); else out.push(it.html); });
+                out.push(`</div>`);
+                if (extra) out.push(`<div class="ah-out-sec-empty">${esc(extra)}</div>`);
+            };
+            emit("Stills", `${bk.stills.length} in plan order`, bk.stills);
+            emit("Individual clips (before joining)", `${bk.clips.length} in shot order`, bk.clips);
+            emit("Final output", bk.finals.length ? `${bk.finals.length}` : "waiting", bk.finals, bk.finals.length ? "" : bk.filmNote);
             });
         });
         return out.join("");
@@ -5010,14 +5126,25 @@
         const { sections } = collectTimelineGroups();
         const list = [];
         const seen = new Set();
-        for (const sec of sections) for (const g of sec.groups) for (const j of g.jobs) {
-            const st = String(j.status || "").toLowerCase();
-            if (st !== "done" || !j.output_files || !j.output_files.length) continue;
-            const u = buildOutputUrls(String(j.output_files[0]), j.date, j.finished_at || j.created_at);
-            if (!u.name || seen.has(u.name) || S.pendingDelete[u.name]) continue;
+        const fidx = filmIndex();
+        const shown = new Set();
+        const addName = (u, j) => {
+            if (!u.name || seen.has(u.name) || S.pendingDelete[u.name]) return;
             seen.add(u.name);
-            const pt = String((j.params && j.params.post_title) || "").trim();
+            const pt = String((j && j.params && j.params.post_title) || "").trim();
             list.push(pt ? { name: u.name, date: u.date, post_title: pt } : { name: u.name, date: u.date });
+        };
+        // same order as the panel: stills, then clips, then final output; every finished file of a job, not only the first
+        for (const sec of sections) for (const g of sec.groups) {
+            const bk = bucketGroupJobs(g.jobs, fidx, shown);
+            for (const it of bk.stills.concat(bk.clips, bk.finals)) {
+                if (it.j) {
+                    const j = it.j;
+                    const st = String(j.status || "").toLowerCase();
+                    if (st !== "done" || !j.output_files || !j.output_files.length) continue;
+                    j.output_files.forEach((f) => addName(buildOutputUrls(String(f), j.date, j.finished_at || j.created_at), j));
+                } else if (it.kind !== "clip" && it.name) addName({ name: it.name, date: it.date }, null);
+            }
         }
         return list;
     }

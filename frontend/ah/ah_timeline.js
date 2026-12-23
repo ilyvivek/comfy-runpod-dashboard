@@ -533,6 +533,23 @@
             return parts.join("; ");
         } catch (e) { return ""; }
     }
-    window.AHTimeline = { activityText, refresh, isFilm, openForItem, openGroup, showClips, cardHtml, attachOpenButton };
+    // Read-only view for the Outputs panel: every known film with its saved detail (shots, still/clip files, final file).
+    // Films whose detail is not loaded yet are fetched once in the background; "ah-films-changed" then redraws the panel.
+    const _detailAsked = {};
+    function filmsSnapshot() {
+        const out = [];
+        try {
+            T.list.forEach((f) => {
+                const rec = T.detail[f.group];
+                if (!rec && !_detailAsked[f.group]) {
+                    _detailAsked[f.group] = true;
+                    loadDetail(f.group).then(() => notifyChanged()).catch(() => { _detailAsked[f.group] = false; });
+                }
+                out.push({ group: f.group, title: f.title || f.group, final_file: f.final_file || (rec && rec.final_file) || "", rec: rec || null, progress: T.progress[f.group] || null });
+            });
+        } catch (e) { /* ignore */ }
+        return out;
+    }
+    window.AHTimeline = { activityText, refresh, isFilm, openForItem, openGroup, showClips, cardHtml, attachOpenButton, filmsSnapshot };
     setTimeout(refresh, 2500);
 })();
