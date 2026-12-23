@@ -1001,6 +1001,29 @@ def build_checks(harness_key: str, label: str, prompt_key: str, cfg: dict) -> li
             probs.append("no 'Open timeline' button on the Outputs card")
             return {"ok": False, "evidence": "PROBLEMS: " + "; ".join(probs) + " || " + " || ".join(notes)}
         notes.append("screens opened: " + str(await shots(harness, label, "studio_opened")))
+
+        async def ensure_open(why: str) -> bool:
+            """The timeline closes itself (and empties the panel) after some actions: reopen it from the card, same as at the start."""
+            have = await page.evaluate("() => { const o = document.getElementById('tl-overlay'); return !!(o && o.offsetParent !== null && o.querySelector('[data-tl]')); }")
+            if have:
+                return True
+            await page.evaluate("() => window.AH.openPage('create')")
+            await asyncio.sleep(1.5)
+            re_ok = await page.evaluate("() => { const b = document.querySelector('[data-tl-open]'); if (b) { b.click(); return true; } return false; }")
+            await asyncio.sleep(2.5)
+            notes.append(f"NOTE: the film timeline was closed before '{why}'; reopened from the card: {re_ok}")
+            if not re_ok:
+                probs.append(f"the film timeline was closed before '{why}' and could not be reopened")
+            return bool(re_ok)
+
+        sd0 = ROOT / "dist" / "outputs" / "films" / group / "shots"
+        fin0 = ROOT / "dist" / "outputs" / str(rec.get("final_file") or "x")
+        snap0 = {}
+        for _p in list(sd0.glob("shot_??.mp4")) + [fin0]:
+            if _p.is_file():
+                _stt = _p.stat()
+                snap0[str(_p)] = (_stt.st_mtime, _stt.st_size)
+        notes.append(f"finals before Draft all: {[Path(k).name for k in snap0]}")
         # draft all shots
         i0 = len(log_lines(harness))
         t0 = time.time()
@@ -1019,7 +1042,26 @@ def build_checks(harness_key: str, label: str, prompt_key: str, cfg: dict) -> li
                     probs.append(f"after Draft all some shots are not 'draft': {[x.get('quality') for x in drafts]}")
                 notes += ["draft clip " + fmt(probe(ROOT / "dist" / "outputs" / x["clip_file"])) for x in drafts if x.get("clip_file")]
             notes.append("screens after draft: " + str(await shots(harness, label, "studio_after_draft")))
+        # drafts must never overwrite the final clips or the joined film
+        for _k, (_mt, _sz) in snap0.items():
+            _pp = Path(_k)
+            if not _pp.is_file():
+                probs.append(f"the Draft all pass removed/overwrote the final file {_pp.name}")
+            else:
+                _n = _pp.stat()
+                if (_n.st_mtime, _n.st_size) != (_mt, _sz):
+                    probs.append(f"the Draft all pass changed the final file {_pp.name} (mtime/size {_mt}/{_sz} -> {_n.st_mtime}/{_n.st_size})")
+        _dr = sorted(p.name for p in sd0.glob("shot_??_draft.mp4")) if sd0.exists() else []
+        _dfilm = (ROOT / "dist" / "outputs" / "films" / group / "draft_film.mp4").is_file()
+        notes.append(f"draft files on disk: {_dr}; draft_film.mp4 exists: {_dfilm}")
+        if not _dr:
+            probs.append("no shot_NN_draft.mp4 files after Draft all (drafts should be kept under their own names)")
+        if not _dfilm:
+            probs.append("no films/<group>/draft_film.mp4 after Draft all")
         # approve all + final render with the same seeds
+        await page.evaluate("() => document.querySelectorAll('#tl-overlay [data-tl-f=\"approved\"]').forEach(e => { if (!e.checked) e.click(); })")
+        await asyncio.sleep(1.0)
+        await ensure_open("finals")
         await page.evaluate("() => document.querySelectorAll('#tl-overlay [data-tl-f=\"approved\"]').forEach(e => { if (!e.checked) e.click(); })")
         await asyncio.sleep(1.0)
         i0 = len(log_lines(harness))
@@ -1054,6 +1096,7 @@ def build_checks(harness_key: str, label: str, prompt_key: str, cfg: dict) -> li
                     probs.append("no re-joined film file appeared after the final render")
             notes.append("screens after finals: " + str(await shots(harness, label, "studio_after_finals")))
         # re-render one shot (same seed)
+        await ensure_open("re-render shot 1")
         i0 = len(log_lines(harness))
         t0 = time.time()
         if not await tl_click(page, '#tl-overlay [data-tl="rerender"][data-shot="1"]'):
@@ -1072,6 +1115,7 @@ def build_checks(harness_key: str, label: str, prompt_key: str, cfg: dict) -> li
             notes.append("screens after re-render: " + str(await shots(harness, label, "studio_after_rerender")))
         # delete the shot clips (the joined film stays)
         _g, rec5 = film_group(harness, float(s.get("t0") or 0))
+        await ensure_open("delete shot clips")
         await tl_click(page, '#tl-overlay [data-tl="delete"]')
         await asyncio.sleep(1.0)
         notes.append("screens delete confirm: " + str(await shots(harness, label, "studio_delete_confirm")))
