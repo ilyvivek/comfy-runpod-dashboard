@@ -677,7 +677,9 @@ async def _run_check_with_app_watch(harness: dict, check: dict, timeout_s: float
                     if cur_count != last_count:
                         last_count = cur_count
                         last_change = time.time()
-                    elif time.time() - last_change > 20.0:
+                    elif time.time() - last_change > 20.0 and not (probe_cdp and cdp_failures == 0):
+                        # 2026-12-22: with a live CDP probe the debug port decides; a quiet log alone (54 s seen live
+                        # while the studio check ran) is NOT a closed window - it falsely aborted a paid run.
                         _mark_app_closed("the app stopped writing to dashboard.log for 20 s (the window was closed)")
                         APP_CLOSED_EVENT.set()
                         return  # the app stopped logging — the window was closed

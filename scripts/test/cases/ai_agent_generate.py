@@ -456,23 +456,26 @@ def _rest_kill_all_pods() -> str:
     headers = {"Authorization": f"Bearer {config.RUNPOD_API_KEY}"}
     with httpx.Client(timeout=30.0) as client:
         # Pass 1: terminate everything still running.
-        resp = client.get("https://rest.runpod.io/v1/pods", headers=headers)
+        resp = client.get("https://api.runpod.io/v2/pods", headers=headers)
         if resp.status_code != 200:
             return f"verify FAILED: GET /v1/pods -> HTTP {resp.status_code}"
-        pods = resp.json() if isinstance(resp.json(), list) else []
+        _j = resp.json()
+        pods = _j.get('pods', []) if isinstance(_j, dict) else (_j if isinstance(_j, list) else [])
         killed = []
         for p in pods:
             pid = p.get("id")
             if not pid:
                 continue
-            r = client.delete(f"https://rest.runpod.io/v1/pods/{pid}", headers=headers)
+            r = client.delete(f"https://api.runpod.io/v2/pods/{pid}", headers=headers)
             killed.append(f"{pid}->HTTP {r.status_code}")
         # Pass 2: verify nothing is left.
         time.sleep(2.0)
-        resp2 = client.get("https://rest.runpod.io/v1/pods", headers=headers)
+        resp2 = client.get("https://api.runpod.io/v2/pods", headers=headers)
         if resp2.status_code != 200:
             return f"verify FAILED: re-list -> HTTP {resp2.status_code} (killed: {killed})"
         body2 = resp2.json()
+        if isinstance(body2, dict):
+            body2 = body2.get('pods', [])
         if not isinstance(body2, list):
             return f"verify FAILED: unexpected re-list shape: {str(body2)[:200]}"
         remaining = [p.get("id") for p in body2]

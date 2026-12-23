@@ -340,7 +340,18 @@ def grep(ev: dict, *needles: str, tail: int = 8, width: int = 230) -> list[str]:
 
 
 def bad_lines(ev: dict) -> list[str]:
-    return [ln.strip()[-230:] for ln in ev.get("lines", []) if re.search(r"\b(ERROR|FAILED|Traceback)\b", ln) and "uvicorn" not in ln and "[asyncio]" not in ln][:12]
+    out, in_asyncio = [], False
+    for ln in ev.get("lines", []):
+        if "[asyncio]" in ln:
+            in_asyncio = True   # known Windows noise (ConnectionResetError on a closed socket); its Traceback lines follow
+            continue
+        if re.match(r"\s*\d{4}-\d\d-\d\d ", ln):
+            in_asyncio = False
+        if in_asyncio:
+            continue
+        if re.search(r"\b(ERROR|FAILED|Traceback)\b", ln) and "uvicorn" not in ln:
+            out.append(ln.strip()[-230:])
+    return out[:12]
 
 
 # ------------------------------------------------------------------ media, timing and speed review (user mandate 2026-12-22)
