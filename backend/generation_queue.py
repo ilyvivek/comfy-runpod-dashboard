@@ -1169,6 +1169,27 @@ class GenerationQueue:
         except (TypeError, ValueError):
             pass
         outcome = await wait_for_generation(job.prompt_id, timeout=_wait_s)
+        # TRUNCATED-FILE RETRY (2026-12-23, seen live pod v47afz8204uhcw): ComfyUI read a model file
+        # that was still being written ("extends past the end of the file"). Wait until every needed
+        # download is finished, then submit the SAME job once more on the same pod (no new pod).
+        _err_txt = str(outcome.get("error") or "")
+        if not outcome.get("ok") and re.search(r"extends past the end of the file|header is too large|incomplete or corrupt", _err_txt, re.I):
+            _m_file = re.search(r"File path:\s*(\S+)", _err_txt)
+            logger.error(
+                "[GenQueue] Job %s: TRUNCATED MODEL FILE - ComfyUI read %s before its download finished (%s). "
+                "Waiting for the downloads to finish, then retrying the job ONCE on the same pod.",
+                job.job_id, _m_file.group(1) if _m_file else "a model file", _err_txt[:160].replace("\n", " "),
+            )
+            self._pod_confirmed_visible.pop(str(runpod_manager.state.pod_id or ""), None)
+            await self._wait_downloads_settle(
+                {((m.get("filename") or "").strip() or (m.get("url") or "").rsplit("/", 1)[-1]).lower() for m in job.models} - {""},
+                job.job_id,
+            )
+            result = await generate_endpoint(GenerateRequest(**payload))
+            job.prompt_id = str(result.get("prompt_id") or "")
+            if not job.prompt_id:
+                raise RuntimeError("ComfyUI did not return a prompt_id for the retried job.")
+            outcome = await wait_for_generation(job.prompt_id, timeout=_wait_s)
         if not outcome.get("ok"):
             raise RuntimeError(str(outcome.get("error") or "Generation failed."))
 
@@ -1420,21 +1441,32 @@ class GenerationQueue:
                 "speed_mbs": float(speed) if isinstance(speed, (int, float)) else 0.0,
             })
 
+        _live_none = False
+        _boot_none = False
         try:
             live = await runpod_manager._poll_live_downloads()
+            _live_none = live is None
             if live:
                 for f in live.get("active") or []:
                     _consider(f.get("name"), f.get("status") or "active", f.get("downloaded_mb"), f.get("total_mb"), f.get("speed_mbs"))
         except Exception as exc:
+            _live_none = True
             logger.debug("[GenQueue] Live-download poll failed while waiting for models: %s", exc)
 
         try:
             boot = await runpod_manager._poll_boot_progress()
+            _boot_none = boot is None
             if boot:
                 for f in boot.get("files") or []:
                     _consider(f.get("name"), f.get("status"), f.get("downloaded_mb"), f.get("total_mb"), f.get("speed_mbs"))
         except Exception as exc:
+            _boot_none = True
             logger.debug("[GenQueue] Boot-progress poll failed while waiting for models: %s", exc)
+        # DOWNLOAD STATUS UNKNOWN (fix 2026-12-23, seen live pod v47afz8204uhcw): when the pod's
+        # status server does not answer (it was busy with big downloads), an empty "active" list
+        # used to mean "nothing is downloading" and the job was submitted on a half-written
+        # model file. Remember that BOTH stores were unreadable so the settle wait keeps waiting.
+        self._dl_status_unknown = bool(_live_none and _boot_none)
 
         # Dedupe by name (a file can appear in both stores).
         seen: set[str] = set()
@@ -1497,7 +1529,9 @@ class GenerationQueue:
         """
         dl_deadline = time.time() + timeout_s
         last_pct: dict[str, int] = {}
+        last_mb: dict[str, float] = {}
         waited = False
+        _unknown_logged = False
         while time.time() < dl_deadline:
             failed_needed = await self._failed_downloads_for(needed_lower)
             if failed_needed:
@@ -1507,10 +1541,31 @@ class GenerationQueue:
                 )
             active_needed = await self._active_downloads_for(needed_lower)
             if not active_needed:
+                if getattr(self, "_dl_status_unknown", False):
+                    # The pod could not tell us what is downloading - that is NOT "settled".
+                    waited = True
+                    if not _unknown_logged:
+                        _unknown_logged = True
+                        logger.warning(
+                            "[GenQueue] Job %s: the pod did not answer the download-status request (expected a reply, got none) - "
+                            "waiting for it instead of assuming the model files are complete.",
+                            job_id,
+                        )
+                    await asyncio.sleep(5)
+                    continue
                 if waited:
                     logger.info("[GenQueue] Job %s: model download(s) settled — no needed file is still downloading.", job_id)
+                logger.info("[GenQueue] Job %s: all %d model file(s) complete - submitting.", job_id, len(needed_lower))
                 return
+            _unknown_logged = False
             waited = True
+            # Still making progress (more bytes than last look) -> keep waiting; the wait only
+            # ends early when a download has stopped growing for the whole window.
+            for a in active_needed:
+                _mb = float(a.get("downloaded_mb") or 0)
+                if _mb > last_mb.get(a["name"], -1.0):
+                    last_mb[a["name"]] = _mb
+                    dl_deadline = time.time() + timeout_s
             await asyncio.sleep(5)
             now = int(time.time())
             if now % 30 < 6:  # log progress ~every 30 s, not every poll
@@ -1519,15 +1574,15 @@ class GenerationQueue:
                     if last_pct.get(a["name"]) != pct:
                         last_pct[a["name"]] = pct
                         logger.info(
-                            "[GenQueue] Job %s waiting for %s to finish downloading: %d%% (%.0f/%.0f MB at %.0f MB/s).",
-                            job_id, a["name"], pct,
-                            a.get("downloaded_mb") or 0, a.get("total_mb") or 0, a.get("speed_mbs") or 0,
+                            "[GenQueue] Job %s waiting for %s to finish downloading (have %.0f MB of %.0f MB, %d%%, %.0f MB/s).",
+                            job_id, a["name"],
+                            a.get("downloaded_mb") or 0, a.get("total_mb") or 0, pct, a.get("speed_mbs") or 0,
                         )
         active_needed = await self._active_downloads_for(needed_lower)
-        if active_needed:
+        if active_needed or getattr(self, "_dl_status_unknown", False):
             logger.warning(
-                "[GenQueue] Job %s: %d model download(s) STILL ACTIVE after %.0f s — proceeding anyway (the boot budget rule owns early kills, NOT the queue): %s",
-                job_id, len(active_needed), timeout_s, ", ".join(a["name"] for a in active_needed),
+                "[GenQueue] Job %s: model download(s) STILL ACTIVE or unreadable after %.0f s without progress — proceeding anyway (the boot budget rule owns early kills, NOT the queue): %s",
+                job_id, timeout_s, ", ".join(a["name"] for a in active_needed) or "(status unreadable)",
             )
 
     async def _ensure_models(self, job: GenerationJob) -> None:
