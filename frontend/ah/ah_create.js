@@ -4096,8 +4096,17 @@
     const PARKED_POD_DELETE_URL = (id) => `/api/pods/parked/${encodeURIComponent(id)}`;
     const PP = { open: false, el: null, timer: null, armed: {}, busy: {}, tick: 0 };
 
+    // EARLY-BOOT-IN-OUTPUTS (2026-12-23): an "early" boot that is still the CURRENT pod is the pod the next
+    // generation uses - the Outputs panel pod status (+ Stop/Park) shows it, so the chat panel must not list it.
+    // Only background boots (race runner-ups, pool/parked fills, or an early pod that stopped being the current pod) show here.
+    function isCurrentEarlyBoot(b) {
+        if (!b || b.kind !== "early") return false;
+        const st = S.podStatus || window.__lastPodStatus || {};
+        const cur = String(st.pod_id || "");
+        return !cur || cur === String(b.pod_id || "");
+    }
     function activeBootsList() {
-        return (S.parked.background_boots || []).filter((b) => b && !b.ended_at && b.stage !== "parked" && b.stage !== "deleted");
+        return (S.parked.background_boots || []).filter((b) => b && !b.ended_at && b.stage !== "parked" && b.stage !== "deleted" && !isCurrentEarlyBoot(b));
     }
     function parkedPanelOpen() { return !!PP.open; }
     function fmtMin(sec) {
@@ -4158,7 +4167,7 @@
     function renderParkedPanel() {
         const el = PP.el;
         if (!el) return;
-        const boots = (S.parked.background_boots || []).filter((b) => b && typeof b === "object");
+        const boots = (S.parked.background_boots || []).filter((b) => b && typeof b === "object" && !isCurrentEarlyBoot(b));
         const pods = (S.parked.parked_pods || []).filter((x) => x && typeof x === "object");
         let h = `<div class="ah-pp-title">Parked pods</div>`;
         if (boots.length) {

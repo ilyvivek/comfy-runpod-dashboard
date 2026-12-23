@@ -1867,6 +1867,7 @@ def main() -> int:
         ("frontend/ah/ah_player.css", ".ahp-bar"),
         ("frontend/ah/ah_gallery.js", "attachViewerPlayer"),
         ("frontend/ah/ah_create.js", "ah-out-vid-badge"),
+        ("frontend/ah/ah_create.js", "isCurrentEarlyBoot"),
         ("frontend/ah/ah_create.js", "vidHoverOn"),
         ("frontend/ah/ah_create.js", "data-vid-src"),
         ("frontend/ah/ah_timeline.js", "shots done"),
