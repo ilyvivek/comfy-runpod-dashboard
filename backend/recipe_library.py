@@ -2042,14 +2042,16 @@ def _build_wanh3_video_graph(
     )
 
     # ---- Wan side (the draft) ----
-    graph["w4h"] = {"class_type": "UNETLoader", "inputs": {"unet_name": wan_high, "weight_dtype": "default"}}
+    # crd_own_loras: every LoRA is wired by this builder (Wan LoRAs on the Wan experts, the rest on H3); the server must not insert its generic chain.
+    graph["w4h"] = {"class_type": "UNETLoader", "inputs": {"unet_name": wan_high, "weight_dtype": "default"},
+                    "_meta": {"title": "Wan high expert", "crd_own_loras": True}}
     graph["w4l"] = {"class_type": "UNETLoader", "inputs": {"unet_name": wan_low, "weight_dtype": "default"}}
     # LoRAs: Wan LoRAs go on the Wan draft models (high/low by filename, neither = both); the rest on H3.
     wan_hm: list[Any] = ["w4h", 0]
     wan_lm: list[Any] = ["w4l", 0]
     h3_loras: list[tuple[str, float]] = []
     wan_lora_dicts: list[dict[str, Any]] = []     # the same Wan LoRAs, reused on the Wan I2V experts of pieces 2+
-    _next_id = 9001
+    _next_id = 1
     for lora in loras:
         _lf = _fn(lora).strip()
         if not _lf:
@@ -2070,12 +2072,12 @@ def _build_wanh3_video_graph(
                     "text-to-video - it is applied anyway, its effect is unverified.", _lf,
                 )
             if _to_h:
-                graph[str(_next_id)] = {"class_type": "LoraLoaderModelOnly", "inputs": {"lora_name": _lf, "strength_model": _st, "model": wan_hm}}
-                wan_hm = [str(_next_id), 0]
+                graph["wlh%d" % _next_id] = {"class_type": "LoraLoaderModelOnly", "inputs": {"lora_name": _lf, "strength_model": _st, "model": wan_hm}}
+                wan_hm = ["wlh%d" % _next_id, 0]
                 _next_id += 1
             if _to_l:
-                graph[str(_next_id)] = {"class_type": "LoraLoaderModelOnly", "inputs": {"lora_name": _lf, "strength_model": _st, "model": wan_lm}}
-                wan_lm = [str(_next_id), 0]
+                graph["wll%d" % _next_id] = {"class_type": "LoraLoaderModelOnly", "inputs": {"lora_name": _lf, "strength_model": _st, "model": wan_lm}}
+                wan_lm = ["wll%d" % _next_id, 0]
                 _next_id += 1
             logger.info("[RecipeLib] WanH3 Hybrid: LoRA '%s' strength %s -> Wan draft (%s).", _lf, _st,
                         "high+low experts" if _to_h and _to_l else ("high-noise expert" if _to_h else "low-noise expert"))
@@ -2119,7 +2121,7 @@ def _build_wanh3_video_graph(
         graph["h4"] = {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": h3_dit}}
     h3_model: list[Any] = ["h4", 0]
     for _lf, _st in h3_loras:
-        _nid = str(_next_id)
+        _nid = "hl%d" % _next_id
         _next_id += 1
         graph[_nid] = {"class_type": "LoraLoaderModelOnly", "inputs": {"lora_name": _lf, "strength_model": _st, "model": h3_model}}
         h3_model = [_nid, 0]
@@ -3408,6 +3410,9 @@ def build_workflow_from_models(
             model_ref = [nid, 0]
             clip_ref = [nid, 1]
 
+    if _video_family in ("minimax", "wan22") and loras and "4" in graph:
+        # This builder already wired every LoRA (Wan dual-expert high/low routing included); the server must not insert its generic chain.
+        graph["4"].setdefault("_meta", {})["crd_own_loras"] = True
     # Wan 2.2 ModelSamplingSD3 (shift=5.0) applied AFTER LoRA chains, matching Comfy-Org's graph.
     if _video_family == "wan22":
         if _is_wan22_dual and high_ref is not None and low_ref is not None:
