@@ -90,6 +90,8 @@ async def check_probe(harness: dict) -> dict:
     pa = copy.deepcopy(ja["params"])
     models = copy.deepcopy(ja["models"])
     notes.append(f"A job params: frames {pa.get('frames')} fps {pa.get('fps')} {pa.get('width')}x{pa.get('height')} seed {pa.get('seed')} interpolate {pa.get('interpolate')} upscale {pa.get('upscale')}")
+    if (int(pa.get('width') or 0), int(pa.get('height') or 0)) != (2048, 1152):
+        probs.append(f"A job canvas {pa.get('width')}x{pa.get('height')}, expected the FULL H3 canvas 2048x1152 (app default since 055a162)")
     notes.append("A clips: " + str([lf.fmt(lf.probe(p)) for p in lf.collect_media(harness, KEY)["finals"] + lf.collect_media(harness, KEY)["pieces"]]))
     if pa.get("seed") in (None, "", -1, "-1"):
         pa["seed"] = 123456789

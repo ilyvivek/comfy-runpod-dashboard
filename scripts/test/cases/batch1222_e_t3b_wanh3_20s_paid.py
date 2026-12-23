@@ -1,9 +1,9 @@
 """CASES: batch1222_e_t3b_wanh3_20s_paid
 
-PAID (own run, ONE pod session). T3b WanH3 HYBRID 20 s (explicit): pieces 2+ pseudo-hybrid, small render + upscale + RIFE, H3 sound.
+PAID (own run, ONE pod session). T3b WanH3 HYBRID 20 s (explicit): pieces 2+ pseudo-hybrid, FULL-size render (2048x1152), no upscaler, H3 sound.
 Prompt(s): scripts/test/results/b1222_prompts.json keys wanh3 (explicit, not committed).
 Every case asserts from the pod/app log + ffmpeg on every piece and the final: s/step and total render time (-> timing.txt speed notes),
-render canvas vs final canvas (render small, upscale: FAIL if not upscaled), render fps vs final fps (interpolated), joins (frames at every join),
+render canvas vs final canvas (full size, no upscaler: FAIL if an upscaler stage appears), render fps vs final fps (interpolated), joins (frames at every join),
 distinct seeds, sound present + in sync, Outputs card + gallery, screenshots at every step.
 Needs: CRD_TEST_CASE_TIMEOUT_S=3600 CRD_TEST_CHECK_TIMEOUT_S=2400
 Run:  .\\venv\\Scripts\\python.exe -u scripts\\test\\run.py batch1222_e_t3b_wanh3_20s_paid
@@ -35,4 +35,4 @@ async def teardown(harness: dict) -> None:
     await lf.paid_teardown(harness, LABEL, KEY)
 
 
-checks = lf.build_checks(KEY, LABEL, "wanh3", {'min_pieces': 2, 'pseudo_per_piece': True, 'sound': True, 'timeout_s': 1700.0, 'render_canvas': (864, 480), 'final_fps': 24, 'what': 'T3b WanH3 Hybrid 20 s', 'must_log': [('WanH3 Hybrid graph ready', 'WanH3 graph built'), ('[VideoStitch]', 'piece join')]})
+checks = lf.build_checks(KEY, LABEL, "wanh3", {'min_pieces': 2, 'pseudo_per_piece': True, 'sound': True, 'timeout_s': 1700.0, 'render_canvas': (2048, 1152), 'full_size': True, 'final_fps': 24, 'what': 'T3b WanH3 Hybrid 20 s', 'must_log': [('WanH3 Hybrid graph ready', 'WanH3 graph built'), ('[VideoStitch]', 'piece join')]})
