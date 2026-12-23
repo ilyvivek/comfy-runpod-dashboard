@@ -1846,7 +1846,12 @@ async def pod_terminate() -> dict[str, Any]:
         _readiness_task.cancel()
         logger.info("[Server] Cancelled the pod-readiness waiter (pod terminated).")
         _readiness_task = None
-    state = await runpod_manager.terminate_pod(reason="dashboard request")
+    if (not runpod_manager._all_pod_ids and not runpod_manager.state.pod_id
+            and not (runpod_manager._provider_deploy_task is not None and not runpod_manager._provider_deploy_task.done())):
+        logger.info("[Server] No pod exists, so there is nothing to terminate (cost is $0.00).")
+        state = runpod_manager.state
+    else:
+        state = await runpod_manager.terminate_pod(reason="dashboard request")
     # QUEUE PERSISTS ACROSS TERMINATION (user mandate 2026-09-23, SUPERSEDES the
     # 2026-09-21 "cancel on manual termination" mandate): terminating the pod
     # must NOT cancel the queued jobs — the queue persists and picks up where

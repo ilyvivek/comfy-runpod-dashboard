@@ -1407,6 +1407,22 @@ def _video_default_job_set(action: dict[str, Any]) -> list[dict[str, Any]]:
         return []
 
 
+def _image_default_job_set(action: dict) -> list[dict[str, Any]]:
+    """The standing IMAGE default stack for an enqueue step that says use_default_models, resolved EXACTLY like
+    enqueue_generation resolves it (default stack + add_models - remove_models). Sizing must not read the pod queue
+    for this: a plan that also applies a video default set REPLACES the queue with the video files, which sized the
+    opening stills for the video models (T3a 2026-12-23: a 78 GB floor). [] when it cannot be resolved."""
+    try:
+        from backend.default_models import resolve as _resolve_defaults
+        _add = [dict(m) for m in (action.get("add_models") or []) if isinstance(m, dict)]
+        _remove = [str(x) for x in (action.get("remove_models") or []) if str(x).strip()]
+        models, _n = _resolve_defaults(add_models=_add, remove_models=_remove, strengths=dict(action.get("lora_strengths") or {}))
+        return [dict(m) for m in models]
+    except Exception as exc:
+        logger.warning("[AgentLoop] Could not resolve the image default stack for sizing (%s) - sizing from the queue instead.", exc)
+        return []
+
+
 async def _plan_largest_floor_gb() -> tuple[float, str]:
     """Read-only: the VRAM floor (GB) of the LARGEST single enqueue job in the active run's
     plan, with a short description of which job. (0.0, "") when there is no plan."""
@@ -1429,7 +1445,7 @@ async def _plan_largest_floor_gb() -> tuple[float, str]:
         if not _s and _video_default_job_set(_a):
             _s = _video_default_job_set(_a)
         if not _s and _uses_default:
-            _s = [dict(m) for m in (runpod_manager.state.queued_models or []) if isinstance(m, dict)]
+            _s = _image_default_job_set(_a) or [dict(m) for m in (runpod_manager.state.queued_models or []) if isinstance(m, dict)]
         if not _s:
             continue
         _w, _h, _fr, _how = _plan_job_video_fields(_a, steps, _s)
@@ -2002,7 +2018,9 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                     if not _s and _video_default_job_set(_a):
                         _s = _video_default_job_set(_a)
                     if not _s and _uses_default_job:
-                        _s = [dict(m) for m in (runpod_manager.state.queued_models or []) if isinstance(m, dict)]
+                        # Resolve the image default stack exactly as enqueue_generation does: the pod queue may now hold
+                        # ONLY the video set (use_video_default_models replaces it), which sized the stills for video files.
+                        _s = _image_default_job_set(_a) or [dict(m) for m in (runpod_manager.state.queued_models or []) if isinstance(m, dict)]
                     if not _s:
                         continue
                     _p = _a.get("params")
@@ -4184,7 +4202,7 @@ async def _run_agent(session: AgentSession) -> None:
                         "[AgentLoop] Run %s: the pod was terminated on purpose — stopping the run without a self-correct round.",
                         session.run_id,
                     )
-                    await _broadcast({"type": "agent_run_done", "data": {**session.to_dict(), "outcome": "stopped"}})
+                    await _broadcast({"type": "agent_run_done", "data": {**session.to_dict(), "outcome": "stopped", "error": err}})
                     return
                 # AUTOFIX TOGGLE (user report 2026-11-28, "Disable autofix"): when
                 # the user has switched the self-correct loop OFF (the default), a

@@ -3186,6 +3186,19 @@ class RunPodManager:
                     )
                     for i, s in enumerate(_live_sets)
                 ]
+                try:
+                    for _ji, _js in enumerate(_live_sets):
+                        _jf = _fr_list[_ji] if _ji < len(_fr_list) else None
+                        _core_j = [m for m in _js if isinstance(m, dict) and (m.get("type") or "").lower() in ("diffusion_models", "checkpoints", "text_encoders", "vae")]
+                        logger.info(
+                            "[PodManager] VRAM floor job %d/%d (%s, floor %.1f GB): the set holds %d core model(s): %s",
+                            _ji + 1, len(_live_sets), ("video, %d frames" % int(_jf)) if int(_jf or 0) > 0 else "image",
+                            floors[_ji][0], len(_core_j),
+                            "; ".join("%s (%s, %.1f GB)" % (m.get("filename") or m.get("name") or "?", (m.get("type") or "?"),
+                                                           float(m.get("size_mb") or 0.0) / 1024.0) for m in _core_j) or "none",
+                        )
+                except Exception as _jl_exc:
+                    logger.info("[PodManager] Per-job floor model listing skipped (%s).", _jl_exc)
                 floors = [f for f in floors if f[0] > 0]
                 if floors:
                     min_vram, concurrent, _bump = max(floors, key=lambda f: f[0])
@@ -3265,10 +3278,9 @@ class RunPodManager:
                 self.state.status = "error"
                 logger.error("[PodManager] VRAM floor: launch REFUSED - no option has >= %.0f GB VRAM (largest left: %.0f GB).", min_vram, _max_avail)
                 raise RuntimeError(
-                    "No GPU in your account can run the queued job: it needs >= %.0f GB of VRAM "
-                    "(video jobs count frames, so a long/high-res clip can need far more than an image) "
-                    "but the largest available GPU has %.0f GB. Shorten the clip, lower the resolution, "
-                    "or use a bigger GPU." % (min_vram, _max_avail)
+                    "Launch refused: the largest job needs %.0f GB of GPU memory; the chosen GPU has %.0f GB "
+                    "(video jobs count frames, so a long/high-res clip can need far more than an image). "
+                    "Shorten the clip, lower the resolution, or use a bigger GPU." % (min_vram, _max_avail)
                 )
             if dropped:
                 logger.warning(
@@ -5018,10 +5030,13 @@ class RunPodManager:
         # generation queue and the agent loop can tell a user stop (or the
         # boot-failure Retry button, the exit failsafe, the idle watchdog) apart
         # from a real generation failure, and skip the AI self-correct.
-        self._last_terminate_ts = time.time()
-
         pod_ids = list(self._all_pod_ids)
         _dtask = self._provider_deploy_task
+        # Only a REAL stop counts as deliberate: a terminate call when no pod exists (for example after a launch
+        # refusal) must not be mistaken for a user stop, or the agent loop reports the failed run as "stopped"
+        # with no reason.
+        if pod_ids or (_dtask is not None and not _dtask.done()):
+            self._last_terminate_ts = time.time()
         if not pod_ids and _dtask is not None and not _dtask.done():
             # $0-idle (2026-12-15): a provider start is still in flight (no handle yet).
             # Cancel it and stop everything this app started on that provider.
@@ -5261,6 +5276,11 @@ class RunPodManager:
             or not self.state.parkable
             or not self.state.pod_id
         ):
+            if not self._all_pod_ids and not self.state.pod_id and not (
+                self._provider_deploy_task is not None and not self._provider_deploy_task.done()
+            ):
+                logger.info("[PodManager] %s: no pod exists, so there is nothing to stop or park (cost is $0.00).", reason)
+                return self.state
             return await self.terminate_pod(reason=reason)
 
         if self.keep_warm_enabled and self.keep_warm_minutes > 0:
