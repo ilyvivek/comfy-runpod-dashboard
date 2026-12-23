@@ -366,3 +366,13 @@ Numbers: main 55 turns / 103k avg; harness-runner af33aa 48 turns / 96k avg, 8 s
 Misses: (1) I stopped the first paid run and briefed the runner "stop at the first sign of trouble", so the run restarted 4 times (refusal, sold-out GPU) instead of recovering in-run; user corrected this. (2) cu130 first built a whole new venv (184 s boot) - should have reused base python from the start. (3) I continued the same runner past 35 turns via SendMessage. (4) Main read the app log 8 times instead of an investigator.
 Good: parallel helpers for code; caught the video-flag ordering bug before any paid run.
 Next time: runner briefs say "recover in the same run"; fresh runner after ~35 turns; one investigator for log digging.
+
+## 2026-12-23 — Claude Code — H3 speed paid runs + harness/app fixes
+
+Task: long-form H3 speed paid runs (5 runs, none rendered). Main 59 turns / 105k avg (over limit). Misses: claimed a GPU fallback existed without wiring it; first harness restart without root-causing (first-send race found only on run 3); runner briefs did not pre-check VRAM floor vs clip length (8 s H3 clip = 53 GB > 48 GB); runners still did 6 sleep/check calls each. Good: harness bugs found from log evidence and fixed; app download-wait bug fixed; cleanup verified each run. Next time: offline pre-check of a paid case (prompt -> plan VRAM floor vs card) before spending; hand off at ~40 turns.
+
+## 2026-12-23 — Claude Code — H3 5s clip rule + segmenter canvas fix + L40S run
+
+Task: H3 5 s clip rule + segmenter missing-canvas fix + paid H3 run on L40S. Main 31 steps / 86k avg; implementer 11 steps / 62k; harness-runner 54 steps / 108k (over cap), 4 wait checks.
+Misses: (1) the segmenter canvas fix was not checked offline against its own free-room budget, so it began cutting every 5 s H3 clip into 2x90 pieces (45% wasted frames, seams, 7.3 s clips) - found only in a paid run. (2) Runner passed 40 turns / 100k. (3) Several single look-ups in the main chat.
+Strategy: after any change to video sizing, run plan_segment_frames offline for the common case (124 frames H3 on 48 GB) and compare with the VRAM floor before paying for a run.
