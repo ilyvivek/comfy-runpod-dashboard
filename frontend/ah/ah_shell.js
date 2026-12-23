@@ -553,7 +553,7 @@
     // Small glass cards that slide down under the search pill. They stack, pause while the
     // mouse is over them, close by themselves after ~4 s with an accent line running along
     // the bottom; errors stay until dismissed and can carry one action button.
-    const TOAST_MS = 4000, TOAST_MAX = 5;
+    const TOAST_MS = 4000, TOAST_MAX = 3;
     function toastKind(k) {
         k = String(k || "").toLowerCase();
         if (/err|fail|bad|warn/.test(k)) return "error";
@@ -563,10 +563,8 @@
     function placeToasts() {
         const box = $("ah-toasts");
         if (!box) return;
-        const s = $("ah-search");
-        const r = s && s.getBoundingClientRect();
-        if (r && r.width > 0) { box.style.left = Math.round(r.left + r.width / 2) + "px"; box.style.top = Math.round(r.bottom + 12) + "px"; }
-        else { box.style.left = "50%"; box.style.top = "92px"; }
+        // bottom-right corner (CSS): clear any position an older version set from the search pill
+        box.style.left = ""; box.style.top = "";
     }
     function dismissToast(el, why) {
         if (!el || el.dataset.gone) return;
@@ -585,7 +583,13 @@
             const kd = toastKind(kind);
             const msg = String(message == null ? "" : message);
             const same = Array.from(box.children).find((c) => c.dataset.msg === msg && !c.dataset.gone);
-            if (same) { same.classList.remove("bump"); void same.offsetWidth; same.classList.add("bump"); if (kd !== "error") { restartToast(same); } return same; }
+            if (same) {
+                // identical message again: one card with a count, not a second card
+                same._n = (same._n || 1) + 1;
+                let cb = same.querySelector(".ah-toast-count");
+                if (!cb) { cb = document.createElement("span"); cb.className = "ah-toast-count"; same.querySelector(".ah-toast-msg").after(cb); }
+                cb.textContent = "\u00d7" + same._n;
+                same.classList.remove("bump"); void same.offsetWidth; same.classList.add("bump"); if (kd !== "error") { restartToast(same); } return same; }
             const el = document.createElement("div");
             el.className = "ah-toast " + kd;
             el.dataset.msg = msg;
@@ -598,7 +602,7 @@
             el.addEventListener("mouseenter", () => { el.classList.add("hold"); clearTimeout(el._t); el._left = Math.max(600, (el._left || TOAST_MS) - (Date.now() - (el._t0 || Date.now()))); });
             el.addEventListener("mouseleave", () => { el.classList.remove("hold"); armToast(el, el._left); });
             box.appendChild(el);
-            while (box.children.length > TOAST_MAX) { const old = box.firstElementChild; if (old.classList.contains("error") && box.children.length <= TOAST_MAX + 3) break; dismissToast(old, "stack full"); box.removeChild(old); }
+            while (box.children.length > TOAST_MAX) { const old = box.firstElementChild; dismissToast(old, "stack full"); box.removeChild(old); }
             if (kd !== "error") { armToast(el, TOAST_MS); const bar = el.querySelector(".ah-toast-bar"); if (bar) bar.style.animationDuration = TOAST_MS + "ms"; }
             AH.log(`Notification shown (${kd}${act ? ", with button " + act.label : ""}): "${clean(msg, 90)}".`);
             return el;

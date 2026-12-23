@@ -13724,10 +13724,17 @@ const summary = document.createElement("summary");
        stopping. Called from the generation_error websocket handler. */
     window.__assistantError = (msg) => {
         const box = $("assistant-messages");
-        const errMsg = document.createElement("div");
-        errMsg.className = "msg msg-err";
-        errMsg.textContent = `⚠ Generation failed: ${msg}. Ask the assistant to fix it (e.g. add a model) and retry.`;
-        box.appendChild(errMsg);
+        const errText = `⚠ Generation failed: ${msg}. Ask the assistant to fix it (e.g. add a model) and retry.`;
+        // the same failure can be reported twice (job event + run event): show one red line, not two
+        const normErr = (t) => String(t || "").replace(/\s+/g, " ").replace(/[\s.]+$/, "").trim().toLowerCase();
+        const recentErr = Array.from(box.querySelectorAll(".msg-err")).slice(-3);
+        const dupErr = recentErr.some((e) => normErr(e.textContent) === normErr(errText));
+        if (!dupErr) {
+            const errMsg = document.createElement("div");
+            errMsg.className = "msg msg-err";
+            errMsg.textContent = errText;
+            box.appendChild(errMsg);
+        }
         box.scrollTop = box.scrollHeight;
         log(`[Dashboard] Generation error surfaced to assistant: ${msg}`, "err");
         // AUTO-OPEN the assistant panel (user request 2026-08-27): the user

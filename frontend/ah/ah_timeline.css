@@ -9,6 +9,7 @@
 .tl-sub { font-size: 12px; color: var(--text-1, #9aa5b5); line-height: 1.45; }
 .tl-sub b { color: var(--text-0, #eef2f8); font-weight: 600; }
 .tl-script { font-size: 12px; color: var(--text-1, #9aa5b5); white-space: pre-wrap; max-height: 110px; overflow: auto; padding: 8px 10px; border-radius: 10px; background: rgba(255, 255, 255, .04); }
+.tl-note.tl-neutral { background: var(--hover, rgba(255,255,255,.06)); color: var(--dim, inherit); }
 .tl-note { font-size: 12px; padding: 7px 10px; border-radius: 10px; background: rgba(251, 191, 36, .12); color: var(--warn, #fbbf24); }
 .tl-body { overflow: auto; min-height: 0; flex: 1; }
 .tl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; padding: 2px; }

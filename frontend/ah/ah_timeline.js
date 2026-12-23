@@ -119,7 +119,7 @@
         return w;
     }
     function shotOf(rec, n) { return (rec.shots || []).find((s) => s.shot === n) || null; }
-    const STATUS_TXT = { queued: ["Waiting", ""], rendering: ["Rendering...", "busy"], done: ["Ready", "ok"], failed: ["Failed", "bad"] };
+    const STATUS_TXT = { queued: ["Waiting", ""], rendering: ["Rendering...", "busy"], done: ["Ready", "ok"], failed: ["Failed", "bad"], stopped: ["Not run", ""] };
     const TRANS_TXT = { cut: "Straight cut", crossfade: "Crossfade", jcut: "J-cut (sound leads in)" };
 
     // ------------------------------------------------------------------ panel
@@ -186,18 +186,23 @@
         const s = shotOf(rec, n);
         if (!s) return "";
         const w = T.work.shots[n] || {};
-        const st = STATUS_TXT[s.status] || [String(s.status || "?"), ""];
+        let st = STATUS_TXT[s.status] || [String(s.status || "?"), ""];
+        // a render stopped on purpose (the pod was shut down) is neutral, not a red failure
+        const cancelled = s.status === "failed" && /^cancelled\b/i.test(String(s.error || ""));
+        if (cancelled) st = ["Cancelled", ""];
         const q = s.quality === "draft" ? ["Draft (quick preview)", "busy"] : ["Final quality", "ok"];
         const hasClip = !!s.clip_file && !gone;
         const ro = gone ? " disabled" : "";
         const transSel = ["cut", "crossfade", "jcut"].map((t) => `<option value="${t}"${(w.transition || "cut") === t ? " selected" : ""}>${esc(TRANS_TXT[t])}</option>`).join("");
-        return `<article class="tl-tile${s.status === "failed" ? " tl-failed" : ""}${s.status === "rendering" ? " tl-rendering" : ""}" data-shot="${n}">` +
+        return `<article class="tl-tile${s.status === "failed" && !cancelled ? " tl-failed" : ""}${s.status === "rendering" ? " tl-rendering" : ""}" data-shot="${n}">` +
             `<div class="tl-row"><b>Shot ${n}</b><span class="tl-badge ${st[1]}">${esc(st[0])}</span><span class="tl-badge ${q[1]}">${esc(q[0])}</span><span style="flex:1"></span>` +
             `<button type="button" class="tl-b" data-tl="left" data-shot="${n}" title="Move earlier"${idx === 0 || gone ? " disabled" : ""}>&#9664;</button>` +
             `<button type="button" class="tl-b" data-tl="right" data-shot="${n}" title="Move later"${idx === count - 1 || gone ? " disabled" : ""}>&#9654;</button></div>` +
             `<div class="tl-thumb" data-thumb="${n}"><img loading="lazy" alt="Still for shot ${n}" src="${esc(stillUrl(rec.group, n) + "?v=" + encodeURIComponent(String(s.clip_file || "") + "|" + String(s.status || "") + "|" + String(rec.updated || "")))}" onerror="this.style.visibility='hidden'">` +
             (hasClip ? `<button type="button" class="tl-b tl-play" data-tl="play" data-shot="${n}">&#9654; Play clip</button>` : "") + `</div>` +
-            (s.status === "failed" ? `<div class="tl-note">Shot ${n} failed - re-render it.${s.error ? " " + esc(s.error) : ""}</div>` : "") +
+            (cancelled ? `<div class="tl-note tl-neutral">${esc(s.error)} Re-render it when you are ready.</div>`
+                : s.status === "stopped" ? `<div class="tl-note tl-neutral">Shot ${n} was not run.${s.error ? " " + esc(s.error) : ""} Re-render it once the earlier shot is fixed.</div>`
+                : s.status === "failed" ? `<div class="tl-note">Shot ${n} failed - re-render it.${s.error ? " " + esc(s.error) : ""}</div>` : "") +
             `<div class="tl-row"><span>${esc(Number(s.seconds) || 0)} sec</span><span>&middot; ${esc(s.model || "model not set")}</span></div>` +
             `<details class="tl-prompt"><summary>Prompt</summary><div>${esc(s.prompt || "")}</div></details>` +
             `<div class="tl-row"><label>Cut in (sec)</label><input class="tl-in tl-num" type="number" min="0" step="0.1" data-tl-f="trim_in" data-shot="${n}" value="${esc(w.trim_in)}"${ro}>` +

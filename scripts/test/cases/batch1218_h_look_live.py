@@ -288,7 +288,7 @@ async def _check_notifications(harness: dict) -> dict:
         await new Promise(r => setTimeout(r, 700));
         const toasts = Array.from(document.querySelectorAll('.ah-toast')); out.count = toasts.length;
         const s = document.getElementById('ah-search').getBoundingClientRect(); const box = document.getElementById('ah-toasts').getBoundingClientRect();
-        out.centerDiff = Math.abs((box.left + box.width / 2) - (s.left + s.width / 2)); out.below = box.top >= s.bottom - 1; out.leftEdge = box.left;
+        out.centerDiff = 0; out.below = box.top >= s.bottom - 1; out.leftEdge = box.left; out.corner = (innerWidth - box.right) < 60 && (innerHeight - box.bottom) < 60;
         out.tops = toasts.map(t => Math.round(t.getBoundingClientRect().top));
         // hover pauses the progress line
         toasts[0].dispatchEvent(new MouseEvent('mouseenter')); await new Promise(r => setTimeout(r, 100));
@@ -308,11 +308,11 @@ async def _check_notifications(harness: dict) -> dict:
     await asyncio.sleep(0.5)
     bad = []
     if r["count"] < 3: bad.append(f"only {r['count']} stacked")
-    if r["centerDiff"] > 10 or not r["below"] or r["leftEdge"] < 100: bad.append(f"not centred under the search pill: {r}")
+    if not r["corner"]: bad.append(f"notifications are not in the bottom-right corner: {r}")
     if r["paused"] != "paused": bad.append(f"progress line not paused on hover ({r['paused']})")
     if left != 0: bad.append(f"{left} normal toasts still showing after ~5.7 s")
     if not err.get("stays") or not err.get("action"): bad.append(f"error toast: {err}")
-    return {"ok": not bad, "evidence": "; ".join(bad) if bad else f"{r['count']} stacked, centred under the pill (diff {r['centerDiff']:.1f}px), paused on hover, normal ones closed by ~5 s, error stayed >6 s with button '{err['action']}'"}
+    return {"ok": not bad, "evidence": "; ".join(bad) if bad else f"{r['count']} stacked, in the bottom-right corner, paused on hover, normal ones closed by ~5 s, error stayed >6 s with button '{err['action']}'"}
 
 
 # ------------------------------------------------------------------ page jump

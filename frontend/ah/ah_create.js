@@ -1649,6 +1649,8 @@
             run_s: rec.run_s ? Math.round(rec.run_s) : null,
             cost: rec.cost != null ? rec.cost : null,
             done_n: done.length, fail_n: failed.length,
+            img_done: done.filter((r) => !r.is_video).length, vid_done: done.filter((r) => r.is_video).length,
+            img_fail: failed.filter((r) => !r.is_video).length, vid_fail: failed.filter((r) => r.is_video).length,
             first_s: fins.length && isFinite(reqTs) ? Math.max(0, Math.round(Math.min(...fins) - reqTs)) : null,
             avg_s: durs.length ? Math.round(durs.reduce((a, b) => a + b, 0) / durs.length) : null,
             ai_cost: aiCost && aiCost > 0 ? aiCost : null,
@@ -1849,8 +1851,10 @@
         const P = providerProfile(provKey);
         const provBadge = st.provider_label || P.label;
         const jobsAll = S.queueJobs || [];
-        const activeJobs = jobsAll.filter((j) => j.status === "preparing" || j.status === "generating");
-        const pendingJobs = jobsAll.filter((j) => j.status === "pending");
+        // a job whose agent run already ended with an error is not "generating" any more (stale job record)
+        const runDead = (j) => runEndedEarly(aliasRun(j.run_id));
+        const activeJobs = jobsAll.filter((j) => (j.status === "preparing" || j.status === "generating") && !runDead(j));
+        const pendingJobs = jobsAll.filter((j) => j.status === "pending" && !runDead(j));
         const queueBusy = activeJobs.length + pendingJobs.length > 0;
         if (st.estimated_cost != null && Number(st.estimated_cost) > 0) G.lastCost = Number(st.estimated_cost);
 
@@ -2556,14 +2560,25 @@
         if (st.dl_mbs != null) cell("Model downloads", `${st.dl_mb ? (st.dl_mb / 1024).toFixed(1) + " GB · " : ""}${Math.round(st.dl_mbs)} MB/s`, "wrap");   // the time is part of Start-up
         if (st.run_s != null) cell("Billed run time", fmtStatDur(st.run_s));
         if (st.cost != null) cell("Pod cost", `$${Number(st.cost).toFixed(2)}`, "accent");
-        if (st.done_n != null) cell("Images", `${st.done_n} finished${st.fail_n ? ` · ${st.fail_n} failed` : ""}`, "wrap");
+        if (st.img_done != null) {
+            // images and videos are counted apart, each with its own label (a failed video is not a failed image)
+            const kindCell = (label, ok, bad) => { if (ok || bad) cell(label, `${ok} finished${bad ? ` · ${bad} failed` : ""}`, "wrap"); };
+            kindCell("Images", st.img_done, st.img_fail || 0);
+            kindCell("Videos", st.vid_done || 0, st.vid_fail || 0);
+            if (!st.img_done && !st.img_fail && !st.vid_done && !st.vid_fail) cell("Images", "0 finished", "wrap");
+        } else if (st.done_n != null) cell("Images", `${st.done_n} finished${st.fail_n ? ` · ${st.fail_n} failed` : ""}`, "wrap");
         if (st.first_s != null) cell("Request to first image", fmtStatDur(st.first_s));
         if (st.avg_s != null) cell("Average per image", fmtStatDur(st.avg_s));
         if (st.ai_cost != null) cell("AI chat cost", `$${Number(st.ai_cost).toFixed(4)}`);
         try {
             const names = { tools: "Tools", source: "ComfyUI download", models: "Models", pip: "Python packages", nodes: "Custom nodes", launch: "Launch" };
-            const parts = Object.keys(names).map((k) => { const t = (rec.setup || {})[k]; return t && t.start && t.end && t.end >= t.start ? `${names[k]} ${fmtStatDur(Math.round((t.end - t.start) / 1000))}` : ""; }).filter(Boolean);
-            if (parts.length) cell("Start-up steps", parts.join(" · "), "wrap");
+            // The pod records when each step ENDED, so a step's own time is its end minus the end of the step before it
+            // (the old text showed the running total: "Custom nodes 8 min 57 s" meant 8 min 57 s since the start).
+            const stp = Object.keys(names).map((k) => ({ k, t: (rec.setup || {})[k] })).filter((x) => x.t && x.t.start && x.t.end && x.t.end >= x.t.start);
+            stp.sort((a, b) => a.t.end - b.t.end);
+            let prevEnd = stp.length ? Math.min(...stp.map((x) => x.t.start)) : 0;
+            const parts = stp.map((x) => { const took = Math.max(0, Math.round((x.t.end - Math.max(prevEnd, 0)) / 1000)); prevEnd = x.t.end; return `${names[x.k]} took ${fmtStatDur(took)}`; });
+            if (parts.length) cell("Start-up steps (each step's own time)", parts.join(" · "), "wrap");
         } catch (_) { /* older pod records have no step times */ }
         const gpu = st.gpu ? String(st.gpu).split(" · ")[0] : "";
         const tag = st.cloud ? String(st.cloud).toLowerCase() : "";
@@ -4682,6 +4697,8 @@
         return res;
     }
 
+    function runEndedEarly(runId) { return !!(runId && S.runErr && S.runErr[runId]); }
+
     function rowModel(it, job, alive) {
         const r = { name: it.name, size: it.size, landscape: it.landscape, st: "none", text: "", pct: 0, thumb: "", file: "", date: "", dur: 0, error: "" };
         if (!job) { r.st = alive ? "queued" : "none"; r.text = alive ? "Queued" : "Not run"; return r; }
@@ -4697,7 +4714,11 @@
             r.st = "live"; r.pct = d.pct;
             r.text = d.stage === "Sampling" ? d.text.replace(/^Step\s+(\d+)\s+of\s+(\d+)/i, "Step $1/$2") : (d.stage || "Working");
         } else if (st === "preparing") { r.st = "live"; r.pct = 14; r.text = "Loading the model"; }
-        else if (st === "failed" || st === "error" || st === "cancelled") { r.st = "failed"; r.text = st === "cancelled" ? "Cancelled" : "Failed"; r.error = String(job.error || ""); }
+        else if (st === "failed" || st === "error" || st === "cancelled") {
+            // stopped on purpose (the pod was shut down) is neutral, not a red failure
+            const calm = st === "cancelled" || /^cancelled\b/i.test(String(job.error || ""));
+            r.st = calm ? "none" : "failed"; r.text = calm ? "Cancelled" : "Failed"; r.error = String(job.error || "");
+        }
         else { r.st = "queued"; r.text = "Queued"; }
         return r;
     }
@@ -4834,15 +4855,23 @@
             jobsAll.forEach((j) => { if (!have.has(j) && filmGroups.includes(String((j.params && j.params.scene_group) || ""))) jobs.push(j); });
         }
         let filmTxt = "";
-        try { filmTxt = (filmGroups.length && window.AHTimeline && window.AHTimeline.activityText) ? window.AHTimeline.activityText(filmGroups) : ""; } catch (e) { filmTxt = ""; }
-        const liveJobs = jobs.some((j) => JOB_LIVE.includes(String(j.status || "").toLowerCase()));
-        const runActive = !!(pc && window.__agentPlanCards && window.__agentPlanCards.has(pc));
+        try { filmTxt = (!runEndedEarly(runId) && filmGroups.length && window.AHTimeline && window.AHTimeline.activityText) ? window.AHTimeline.activityText(filmGroups) : ""; } catch (e) { filmTxt = ""; }
+        // The agent run itself ended with an error (agent_run_done): nothing of this plan is still going to run, whatever a
+        // stale job or the film timeline still says. Unfinished rows say Failed / Not run instead of "Rendering…".
+        const runEnded = !!(runId && S.runErr && S.runErr[runId]);
+        const liveJobs = !runEnded && jobs.some((j) => JOB_LIVE.includes(String(j.status || "").toLowerCase()));
+        const runActive = !runEnded && !!(pc && window.__agentPlanCards && window.__agentPlanCards.has(pc));
         const approving = !!b.approval;
         sh._approvalCard = b.approval ? b.approval.pc : null;
         const denied = !approving && !!(pc && pc._runId && Array.from(document.querySelectorAll(".action-card[data-run-id]")).some((c) => c.dataset.runId === pc._runId && c.querySelector(".action-status.no")));
         const alive = liveJobs || runActive || !!filmTxt;
         const assigned = assignJobs(items, jobs);
         let rows = items.map((it, i) => rowModel(it, assigned[i], alive));
+        if (runEnded) {
+            const why = String(S.runErr[runId] || "");
+            rows = rows.map((r) => (r.st === "live" ? Object.assign({}, r, { st: "failed", text: "Stopped", pct: 0, error: why })
+                : r.st === "queued" || r.st === "none" ? Object.assign({}, r, { st: "none", text: "Not run", pct: 0, error: why }) : r));
+        }
         if (!pc && snap && Array.isArray(snap.rows) && !jobs.length) {
             // nothing live is known about this run: keep what was finished, call the rest "Not finished"
             rows = snap.rows.map((r) => (r.st === "done" ? Object.assign({}, r) : Object.assign({}, r, { st: r.st === "failed" ? "failed" : "none", text: r.st === "failed" ? "Failed" : "Not finished", pct: 0 })));

@@ -515,8 +515,9 @@ html.ah .plan-image-status-fail { color: var(--danger); }
    #ah-toasts is placed by ah_shell.js from the pill's real position.
    ============================================================ */
 #ah-toasts {
-    position: fixed; z-index: 100000; left: 50%; top: 92px; transform: translateX(-50%);
-    width: min(440px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 10px;
+    /* bottom-right corner: never over the top bar, the chat header or the composer controls (harness 2026-12-23) */
+    position: fixed; z-index: 100000; right: 24px; bottom: 24px; left: auto; top: auto;
+    width: min(400px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 10px;
     pointer-events: none;
 }
 .ah-toast {
@@ -549,8 +550,9 @@ html.ah .plan-image-status-fail { color: var(--danger); }
     transform-origin: left center; animation: ahToastBar 4s linear both; opacity: .85;
 }
 .ah-toast.hold .ah-toast-bar { animation-play-state: paused; }
-@keyframes ahToastIn { from { transform: translateY(-22px) scale(.97); } to { transform: none; } }
-@keyframes ahToastOut { to { transform: translateY(-26px) scale(.97); } }
+@keyframes ahToastIn { from { transform: translateY(22px) scale(.97); } to { transform: none; } }
+@keyframes ahToastOut { to { transform: translateY(26px) scale(.97); } }
+.ah-toast-count { flex: none; min-width: 22px; padding: 0 7px; border-radius: 999px; background: var(--hover); color: var(--dim); font-size: 12px; line-height: 22px; text-align: center; }
 @keyframes ahToastBump { 50% { transform: scale(1.025); } }
 @keyframes ahToastBar { from { transform: scaleX(1); } to { transform: scaleX(0); } }
 @media (prefers-reduced-motion: reduce) { .ah-toast, .ah-toast.out, .ah-toast.bump { animation: none !important; } .ah-toast-bar { display: none; } }
