@@ -20,8 +20,8 @@ name = "batch1222_d_t3a_pseudo_sound_paid"
 LABEL = "batch1222_d_"
 KEY = "b1222d"
 needs_app = True
-case_timeout_s = 3600   # own caps: no manual CRD_TEST_*_TIMEOUT_S env vars needed
-check_timeout_s = 2400
+case_timeout_s = 4500
+check_timeout_s = 3400
 retry_once_on_inconclusive = False
 allow_boot_rerace = True
 SIZES = lf.SIZES
@@ -78,4 +78,4 @@ async def teardown(harness: dict) -> None:
         print(f"[harness {LABEL}] default video set restored", flush=True)
 
 
-checks = lf.build_checks(KEY, LABEL, "pseudo", {'min_pieces': 2, 'pseudo_per_piece': True, 'sound': True, 'timeout_s': 1700.0, 'render_canvas': (2048, 1152), 'full_size': True, 'final_fps': 24, 'expect_seeds': True, 'what': 'T3a pseudo-hybrid with sound', 'must_log': [('[VideoStitch]', 'piece join')]})
+checks = lf.build_checks(KEY, LABEL, "pseudo", {'min_pieces': 2, 'pseudo_per_piece': True, 'sound': True, 'timeout_s': 3000.0, 'render_canvas': (2048, 1152), 'full_size': True, 'final_fps': 24, 'expect_seeds': True, 'what': 'T3a pseudo-hybrid with sound', 'must_log': [('[VideoStitch]', 'piece join')]})

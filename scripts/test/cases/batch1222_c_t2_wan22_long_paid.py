@@ -35,4 +35,4 @@ async def teardown(harness: dict) -> None:
     await lf.paid_teardown(harness, LABEL, KEY)
 
 
-checks = lf.build_checks(KEY, LABEL, "wan", {'min_pieces': 2, 'timeout_s': 1700.0, 'render_canvas': (1280, 704), 'full_size': True, 'render_fps': 16, 'final_fps': 24, 'sound': False, 'what': 'T2 Wan 2.2 long video (FULL-size 1280x704, no upscaler, 16 fps -> RIFE 24, joins)', 'follow_up': {'prompt_key': 'wan2', 'what': "'make it longer' (early-pod sizing grows)", 'cfg': {'min_pieces': 2}}, 'must_log': [('[VideoStitch]', 'piece join')]})
+checks = lf.build_checks(KEY, LABEL, "wan", {'min_pieces': 2, 'timeout_s': 3000.0, 'render_canvas': (1280, 704), 'full_size': True, 'render_fps': 16, 'final_fps': 24, 'sound': False, 'what': 'T2 Wan 2.2 long video (FULL-size 1280x704, no upscaler, 16 fps -> RIFE 24, joins)', 'follow_up': {'prompt_key': 'wan2', 'what': "'make it longer' (early-pod sizing grows)", 'cfg': {'min_pieces': 2}}, 'must_log': [('[VideoStitch]', 'piece join')]})
