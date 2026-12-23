@@ -203,6 +203,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
     ],
     "backend.runpod_manager": [
         ("SageAttention launch flag (2026-12-23)", "SAGE: sageattention installed and imports fine", "string"),
+        ("cu130 over the base python (2026-12-23)", "TORCH: cu130 over the base python - started", "string"),
         ("overlapped ComfyUI launch during downloads (2026-12-21)", "overlapped with model downloads", "string"),
         ("Wan 2.2 MoE sequential VRAM sizing (2026-12-21)", "Wan 2.2 MoE sequential experts", "string"),
         ("HF relative redirect urljoin (2026-12-21)", "urljoin", "name"),
@@ -1873,6 +1874,7 @@ def main() -> int:
         ("frontend/ah/ah_gallery.js", "attachViewerPlayer"),
         ("frontend/ah/ah_create.js", "ah-out-vid-badge"),
         ("frontend/ah/ah_create.js", "isCurrentEarlyBoot"),
+        ("frontend/ah/ah_create.js", "Background pod - booting to be parked"),
         ("frontend/ah/ah_create.js", "vidHoverOn"),
         ("frontend/ah/ah_create.js", "data-vid-src"),
         ("frontend/ah/ah_timeline.js", "shots done"),
