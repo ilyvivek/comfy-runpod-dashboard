@@ -1358,7 +1358,7 @@ _EARLY_POD: dict[str, Any] = {
 
 # No length given for an early video pod start -> size the GPU for this many seconds (user decision 2026-12-22,
 # adjust after testing). The frame count follows the model family's fps and frame grid.
-_EARLY_VIDEO_DEFAULT_SECONDS = 8
+_EARLY_VIDEO_DEFAULT_SECONDS = 5
 _H3_EARLY_FILES = (
     "minimax_h3_fl2va_pruned_fp8_scaled.safetensors",
     # Same text encoder the AI's video route queues (context_fetchers.py video route:

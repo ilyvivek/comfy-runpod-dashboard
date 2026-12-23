@@ -545,7 +545,7 @@ class AppDriver:
 
     async def open_reference_picker(self, timeout_s: float = 10.0) -> bool:
         """Open the 🖼 reference picker the way a user does."""
-        ok = await self._js_click("open_reference_picker", "#assistant-reference-btn", timeout_s)
+        ok = await self._js_click("open_reference_picker", "#attach-add-image", timeout_s)
         await asyncio.sleep(0.6)
         shown = await self.has_selector("#reference-overlay:not([hidden])", 5.0)
         self.log(f"AppDriver: reference picker click={ok} visible={shown}.")

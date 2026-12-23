@@ -62,6 +62,8 @@ const dynamic = new Set([
     // button. Their JS wiring is guarded (if (el)) and harmless.
     "notification-count", "btn-notifications", "rail-launch",
     "launch-drawer-close", "btn-manual-drawer",
+    // Created by JS when a LoRA training run exists (_renderChatTrainingCard), never in the static HTML.
+    "chat-training-card", "chat-training-list",
 ]);
 
 const missing = [...jsIds].filter((id) => !htmlIds.has(id) && !dynamic.has(id));

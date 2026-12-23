@@ -403,8 +403,7 @@ async function deleteReferenceImage(filename) {
 }
 
 function initReferenceImage() {
-    const btn = $("assistant-reference-btn");
-    if (btn) btn.addEventListener("click", openReferencePicker);
+    // The old toolbar reference button was replaced by the + menu (attach-add-image, wired in initAttachMenu).
     const close = $("reference-close");
     if (close) close.addEventListener("click", closeReferencePicker);
     const ov = $("reference-overlay");

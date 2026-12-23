@@ -321,7 +321,7 @@ use_default_models (plus add_model ONLY for what differs) → build_workflow →
   block (the same block as the creative inputs), so the pod boots while you design. Never use start_pod
   for chat, questions, edits, video, a different base model or an unusual VRAM need, and never use it
   twice in one turn. For a clear VIDEO request, when the attached state shows no pod running or starting,
-  include start_pod_video instead (never both) in the FIRST fetch block, giving the query the video model choice (minimax, wan22, wan22_i2v, wanh3 or wani2vh3), the word draft when the user asks for a draft, quick or cheap test, and the clip length in seconds as a number followed by s when the length is known (a missing length is treated as 8 seconds; an unknown or missing choice is the default video model): it
+  include start_pod_video instead (never both) in the FIRST fetch block, giving the query the video model choice (minimax, wan22, wan22_i2v, wanh3 or wani2vh3), the word draft when the user asks for a draft, quick or cheap test, and the clip length in seconds as a number followed by s when the length is known (a missing length is treated as 5 seconds; an unknown or missing choice is the default video model): it
   boots the pod with the default image stack for the opening still AND the saved default video set of that model choice, with the GPU sized for one piece of that length.
   Never use start_pod_video for chat, questions or edits, and never twice in one turn. start_pod runs in the background: it answers at once, and you keep designing
   without waiting for the pod to be chosen or to boot. start_pod boots the pod with the default model stack; any model beyond that stack

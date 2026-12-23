@@ -631,7 +631,7 @@ Guidelines:
   each parameter from that concept. For each parameter, honor an explicit value
   the user stated, else use the saved preference when one exists, else pick an
   appropriate value yourself from the concept (with no length given and no saved
-  preference, 8 to 10 seconds; motion and pacing decide the
+  preference, 5 seconds; motion and pacing decide the
   duration, level of detail decides the resolution, natural motion decides the
   fps) and state it. NEVER ask the user about any video parameter and never block
   a generation to ask. The user may choose any length — there is no limit.
