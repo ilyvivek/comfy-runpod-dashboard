@@ -574,20 +574,35 @@ def assert_media(harness: dict, label: str, key: str, cfg: dict, ev: dict, tag: 
         return probs, notes
     # canvas: render small, final upscaled (NEW default). Fail when not upscaled.
     rc = cfg.get("render_canvas")
-    for r in rows:
+    fs = bool(cfg.get("full_size"))
+    if fs:
+        # FULL-SIZE mode (user decision 2026-12-22): every shot renders at the full canvas, NO upscaler stage at all.
+        for r in rows:
+            if rc and (r["w"], r["h"]) != tuple(rc):
+                probs.append(f"render canvas {r['w']}x{r['h']}, expected the FULL canvas {rc[0]}x{rc[1]}")
+        notes.append("canvas (full size): renders " + str(sorted({(r['w'], r['h']) for r in rows})) + f" -> final {final['w']}x{final['h']}")
+        if rc and (abs(final["w"] - rc[0]) > 8 or abs(final["h"] - rc[1]) > 8):
+            probs.append(f"final canvas {final['w']}x{final['h']} is not the full canvas {rc[0]}x{rc[1]}")
+        fv = grep(ev, "FlashVSR", "SeedVR2", "Video upscale target", tail=4, width=200)
+        notes.append("VideoSpeed lines: " + " | ".join(grep(ev, "[VideoSpeed]", tail=8, width=260)))
+        bad_up = [x for x in fv if "off" not in x.lower() and "none" not in x.lower()]
+        if bad_up:
+            probs.append("an upscaler stage appears in the log (must be none): " + " | ".join(bad_up))
+        rc = None
+    for r in ([] if fs else rows):
         if rc and r["w"] * r["h"] > rc[0] * rc[1]:
             probs.append(f"render canvas {r['w']}x{r['h']} is bigger than the expected small render canvas {rc[0]}x{rc[1]} (not rendered small)")
             break
-    if rows:
+    if rows and not fs:
         rmax = max(rows, key=lambda r: r["w"] * r["h"])
         notes.append(f"canvas: render {rmax['w']}x{rmax['h']} -> final {final['w']}x{final['h']}")
         if final["w"] * final["h"] <= rmax["w"] * rmax["h"]:
             probs.append(f"final canvas {final['w']}x{final['h']} is NOT larger than the render canvas {rmax['w']}x{rmax['h']} - the upscale did not happen")
     up = grep(ev, "Video upscale target", "Video upscaler:", tail=3, width=200)
     notes.append("upscale log: " + " | ".join(up))
-    if not up:
+    if not up and not fs:
         probs.append("no 'Video upscale target' / 'Video upscaler' log line - the final was not upscaled")
-    else:
+    elif not fs:
         m = re.search(r"-> (\d+)x(\d+)", " ".join(up))
         if m and (abs(final["w"] - int(m.group(1))) > 8 or abs(final["h"] - int(m.group(2))) > 8):
             probs.append(f"final canvas {final['w']}x{final['h']} differs from the logged upscale target {m.group(1)}x{m.group(2)}")
@@ -929,7 +944,7 @@ def build_checks(harness_key: str, label: str, prompt_key: str, cfg: dict) -> li
                     big = max(fv, key=lambda d: d["mtime"])
                     jt = [sum(float(x.get("seconds") or 0) for x in fin[:k]) for k in range(1, len(fin))]
                     notes.append(f"join frames of the re-joined film: {join_frames(label, harness_key + 'f', big, jt)}")
-                    if rows and big["w"] * big["h"] <= max(r["w"] * r["h"] for r in rows):
+                    if rows and not cfg.get("full_size") and big["w"] * big["h"] <= max(r["w"] * r["h"] for r in rows):
                         probs.append(f"the re-joined final film {big['w']}x{big['h']} is not larger than the render canvas - no upscale")
                 else:
                     probs.append("no re-joined film file appeared after the final render")

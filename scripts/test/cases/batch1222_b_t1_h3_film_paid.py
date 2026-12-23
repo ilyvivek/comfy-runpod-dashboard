@@ -74,7 +74,7 @@ async def teardown(harness: dict) -> None:
             print(f"[harness {LABEL}] removed {_DEFAULTS_FILE} (did not exist before)", flush=True)
 
 
-checks = lf.build_checks(KEY, LABEL, "film", {'expect_card': True, 'expect_cast': True, 'auto_approve_test': True, 'studio': True, 'sound': True, 'min_pieces': 1, 'timeout_s': 3000.0, 'render_canvas': (1344, 768), 'final_fps': 24, 'what': 'T1 H3 film (card auto-approve, cast, small render + upscale, 24 fps, sound, joins)', 'must_log': [('Long-form gate FIRED', 'long-form card gate'), ('[VideoStitch]', 'film join')]})
+checks = lf.build_checks(KEY, LABEL, "film", {'expect_card': True, 'expect_cast': True, 'auto_approve_test': True, 'studio': True, 'sound': True, 'min_pieces': 1, 'timeout_s': 3000.0, 'render_canvas': (2048, 1152), 'full_size': True, 'final_fps': 24, 'what': 'T1 H3 film (card auto-approve, cast, FULL-size render, no upscaler, 24 fps, sound, joins)', 'must_log': [('Long-form gate FIRED', 'long-form card gate'), ('[VideoStitch]', 'film join')]})
 
 
 async def _loras_on_every_shot(harness: dict) -> dict:
