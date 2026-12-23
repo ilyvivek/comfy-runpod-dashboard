@@ -2615,10 +2615,17 @@
                 // "File missing". Render the clip itself as a muted first-frame <video> with a play badge + duration;
                 // hovering the tile plays a muted preview.
                 const isVidOut = vidFileOut && !!fallbackUrl;
-                const vidOnErr = "(function(v){v.classList.remove('loaded');var ph=v.previousElementSibling;if(ph){ph.textContent='File missing';ph.classList.remove('shimmer');ph.classList.add('missing');}})(this)";
-                const vidOnMeta = "(function(v){var b=v.parentNode.querySelector('.ah-out-vid-dur');if(b&&isFinite(v.duration)){var s=Math.round(v.duration),m=Math.floor(s/60);b.textContent=m+':'+('0'+(s%60)).slice(-2);}})(this)";
+                // Finished video cards ALWAYS show the first-frame JPEG (/api/outputs/thumb). The <video> is only created while the
+                // mouse is over the card and removed again on leave; a video error just falls back to the picture.
+                // The graded file replaces the original ~53 s after the render finishes, so a failed thumb is retried once after 3 s.
+                const vidImgErr = "(function(i){var ph=i.previousElementSibling;if(i.dataset.retried!=='1'){i.dataset.retried='1';var u=i.dataset.ahSrc;setTimeout(function(){i.src=u+(u.indexOf('?')<0?'?':'&')+'r='+Date.now();},3000);return;}" +
+                    "i.classList.remove('loaded');if(ph){ph.textContent='File missing';ph.classList.remove('shimmer');ph.classList.add('missing');}})(this)";
+                const vidHoverOn = "(function(b){if(b.querySelector('video'))return;var u=b.dataset.vidSrc;if(!u)return;var v=document.createElement('video');v.className='ah-out-vid loaded';v.muted=true;v.loop=true;v.playsInline=true;v.setAttribute('playsinline','');" +
+                    "v.style.cssText='position:absolute;left:0;top:0;z-index:2;';v.onerror=function(){if(v.parentNode)v.parentNode.removeChild(v);};" +
+                    "v.onloadedmetadata=function(){var d=b.querySelector('.ah-out-vid-dur');if(d&&isFinite(v.duration)){var s=Math.round(v.duration),m=Math.floor(s/60);d.textContent=m+':'+('0'+(s%60)).slice(-2);}};v.src=u;b.insertBefore(v,b.firstChild);var pr=v.play();if(pr&&pr.catch)pr.catch(function(){});})(this)";
+                const vidHoverOff = "(function(b){var v=b.querySelector('video');if(v){v.pause();if(v.parentNode)v.parentNode.removeChild(v);}})(this)";
                 const vidInner = isVidOut
-                    ? placeholder + `<video class="ah-out-vid" style="position:relative;z-index:1" muted playsinline loop preload="metadata" src="${esc(fallbackUrl)}#t=0.1" onloadeddata="this.classList.add('loaded')" onloadedmetadata="${esc(vidOnMeta)}" onerror="${esc(vidOnErr)}"></video>` +
+                    ? placeholder + `<img class="ah-hid-img" style="position:relative;z-index:1" src="${esc(outUrls.thumbUrl)}" data-ah-src="${esc(outUrls.thumbUrl)}" alt="${esc(title)}" onload="this.dataset.loaded='1';this.classList.add('loaded')" onerror="${esc(vidImgErr)}">` +
                       `<span class="ah-out-vid-badge" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" stroke="none"><path d="M8 5.5v13l11-6.5z"/></svg><span class="ah-out-vid-dur"></span></span>`
                     : "";
                 const thumbInner = isVidOut ? vidInner : imgSrc
@@ -2639,7 +2646,7 @@
                 out.push(
                     `<article class="ah-gs ah-out-card${land ? " land" : ""}" data-job-key="${esc(key)}" data-out-name="${esc(firstOut)}" data-out-date="${esc(outUrls.date)}">` +
                     `<div class="ah-out-card-main">` +
-                    `<button type="button" class="ah-tile ah-out-thumb" data-ah-open-output="${esc(firstOut)}" aria-label="${esc(title)}"${isVidOut ? ` onmouseenter="var v=this.querySelector('video');if(v){var pr=v.play();if(pr&&pr.catch)pr.catch(function(){});}" onmouseleave="var v=this.querySelector('video');if(v){v.pause();try{v.currentTime=0.1;}catch(e){}}"` : ""}>` +
+                    `<button type="button" class="ah-tile ah-out-thumb" data-ah-open-output="${esc(firstOut)}" aria-label="${esc(title)}"${isVidOut ? ` data-vid-src="${esc(fallbackUrl)}" onmouseenter="${esc(vidHoverOn)}" onmouseleave="${esc(vidHoverOff)}"` : ""}>` +
                     thumbInner +
                     (isWaiting ? `<div class="ah-out-thumb-overlay"></div>` : "") +
                     (isFailed ? `<div class="ah-out-thumb-overlay fail"></div>` : "") +

@@ -229,7 +229,11 @@
         if (grade && typeof grade === "object") gradeTxt = [grade.name, grade.summary || grade.description].filter(Boolean).join(" - ");
         else if (grade) gradeTxt = String(grade);
         const finalName = baseName(rec.final_file);
-        const progTxt = prog && prog.total ? ` &middot; Shot ${esc(prog.rendering_shot || "?")} of ${esc(prog.total)} rendering (${esc(prog.done)} done)` : "";
+        const progTxt = prog && prog.total
+            ? (prog.done >= prog.total ? ` &middot; All ${esc(prog.total)} shots done`
+                : (!prog.rendering_shot || prog.rendering_shot === "?") ? ` &middot; Rendering (${esc(prog.done)} of ${esc(prog.total)} done)`
+                : ` &middot; Shot ${esc(prog.rendering_shot)} of ${esc(prog.total)} rendering (${esc(prog.done)} done)`)
+            : "";
         ov.firstChild.innerHTML =
             `<div class="tl-head"><div class="tl-title">${esc(rec.title || rec.group)}</div>` +
             `<button type="button" class="tl-b" data-tl="close">Close</button></div>` +
@@ -466,7 +470,9 @@
             const doneShots = rec ? (rec.shots || []).filter((s) => s.status === "done" && s.clip_file && !clipsGone(rec)) : [];
             const total = (prog && prog.total) || (rec && (rec.shots || []).length) || 0;
             let status = "";
-            if (prog && prog.total && prog.done < prog.total) status = `Shot ${prog.rendering_shot || prog.done + 1} of ${prog.total} rendering`;
+            if (prog && prog.total && prog.done >= prog.total) status = `All ${prog.total} shots done`;
+            else if (prog && prog.total && (!prog.rendering_shot || prog.rendering_shot === "?")) status = `Rendering (${prog.done} of ${prog.total} done)`;
+            else if (prog && prog.total) status = `Shot ${prog.rendering_shot} of ${prog.total} rendering`;
             else if (total) status = `${doneShots.length} of ${total} shots ready`;
             const chips = doneShots.map((s) => `<button type="button" class="ah-b" data-tl-clip="${s.shot}" data-tl-group="${esc(g)}" title="Play shot ${s.shot}">&#9654; Shot ${s.shot}</button>`).join("");
             return (status ? `<span class="ah-out-detail-txt">${esc(status)}</span>` : "") +

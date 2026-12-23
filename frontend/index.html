@@ -539,6 +539,16 @@
                     </label>
                     <p class="hint">When ON, a video shot that has a face picture gets that face swapped onto every frame (before the extra frames and the upscale). Default OFF. A film plan can turn it on or off for itself.</p>
                 </div>
+                <div class="glass card" id="wan-output-fps-card">
+                    <h2 class="card-title"><span class="title-accent"></span>Wan output frame rate (RIFE interpolation)</h2>
+                    <select id="select-wan-output-fps" class="input input-inline" title="Wan output frame rate">
+                        <option value="16">16 (off)</option>
+                        <option value="24" selected>24 (default)</option>
+                        <option value="32">32</option>
+                        <option value="48">48</option>
+                    </select>
+                    <p class="hint">Wan renders at 16 frames per second; higher values add smoothing frames (RIFE) and speed the render up. 16 turns it off. Default 24.</p>
+                </div>
                 <!-- GPU RELIABILITY (user request 2026-09-24; score 2026-09-27): per
                      GPU+cloud numbers (score, launches, successful boots, boot
                      failures, avg boot, stalls, generations, errors).

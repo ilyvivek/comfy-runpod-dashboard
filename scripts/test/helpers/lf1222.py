@@ -267,6 +267,32 @@ async def drive_run(harness: dict, label: str, key: str, prompt: str, tag: str, 
             await harness["driver"].click_approve_plan(timeout_s=10.0)
             plan_clicks += 1
             blog(label, "clicked Approve Plan")
+        # Click the "Approve & Render Video" NOTIFICATION (still-gate banner) once, then check the render starts exactly once.
+        if not ev.get("gate_clicked"):
+            try:
+                _gate = await page.evaluate("""() => { const b=document.getElementById('still-gate-banner'); if(!b||b.hidden||b.style.display==='none') return false;
+                    const a=b.querySelector('.still-gate-approve'); if(!a) return false; a.click(); return true; }""")
+            except Exception:  # noqa: BLE001
+                _gate = False
+            if _gate:
+                ev["gate_clicked"] = True
+                ev["gate_clicked_at_line"] = len(log_lines(harness))
+                blog(label, "clicked the 'Approve & Render Video' notification")
+        if ev.get("gate_clicked") and not ev.get("gate_checked") and time.time() - t0 > 0:
+            _ap = [ln for ln in log_lines(harness)[ev["gate_clicked_at_line"]:] if "Scene stills approved" in ln]
+            if _ap:
+                ev["gate_checked"] = True
+                ev["gate_approve_lines"] = len(_ap)
+                if len(_ap) != 1:
+                    msg = f"the Approve & Render Video notification produced {len(_ap)} 'Scene stills approved' log lines (expected exactly 1)"
+                    try:
+                        import live as _l  # noqa: PLC0415
+                        _l.attention("fail", msg)
+                    except Exception:  # noqa: BLE001
+                        print("ATTENTION: [fail] " + msg, flush=True)
+                    ev["gate_error"] = msg
+                else:
+                    blog(label, "notification click started the render exactly once")
         cur_lines = log_lines(harness)[start:]
         want = FAMILY_BY_LABEL.get(label, "")
         got = chosen_family(cur_lines) if want else ""

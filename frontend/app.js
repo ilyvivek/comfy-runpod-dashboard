@@ -4409,7 +4409,7 @@ function handleAgentApproval(data) {
     const title = document.createElement("div");
     title.className = "action-title";
     title.textContent = kind === "plan" ? "Agent plan — approval needed"
-        : kind === "longform" ? "Long-form plan — review before any GPU is rented"
+        : kind === "longform" ? (((state.podStatus && state.podStatus.status) === "running") ? "Long-form plan — review before rendering starts" : "Long-form plan — review before any GPU is rented")
         : `Approval needed: ${action.type || "action"}`;
     card.appendChild(title);
 
@@ -14967,6 +14967,7 @@ const summary = document.createElement("summary");
         if (vscodeSettingsBtn) {
             vscodeSettingsBtn.addEventListener("click", () => switchView("system"));
         }
+        initWanOutputFps();
         // Long-form 11: "Face swap on video frames" (default OFF; a plan can override it per film).
         const vfsChk = $("toggle-video-face-swap");
         if (vfsChk) {
@@ -14983,6 +14984,23 @@ const summary = document.createElement("summary");
                 }
             });
         }
+    }
+
+    // Wan output frame rate (RIFE interpolation): 16 = off. Backend field is wan_output_fps.
+    function initWanOutputFps() {
+        const sel = $("select-wan-output-fps");
+        if (!sel) return;
+        api("/api/settings/wan-output-fps").then((r) => { if (r && r.fps != null) sel.value = String(r.fps); }).catch(() => { /* keep default 24 */ });
+        sel.addEventListener("change", async () => {
+            const fps = Number(sel.value) || 24;
+            try {
+                await api("/api/settings/wan-output-fps", { method: "POST", body: JSON.stringify({ wan_output_fps: fps, fps }) });
+                log(`[Dashboard] Wan output frame rate set to ${fps} fps.`, "ok");
+                toast(`Wan output frame rate: ${fps} fps${fps === 16 ? " (off)" : ""}.`, "success");
+            } catch (err) {
+                log(`[Dashboard] Could not set the Wan output frame rate: ${err?.message || err}`, "err");
+            }
+        });
     }
 
     async function loadAssistantModels() {
