@@ -331,3 +331,7 @@ Task: full-size video default, Wan RIFE fps, 5 s clips, frontend fixes, paid T1 
 Numbers: main 20 steps 82k avg; 5 implementers 9-24 steps fine; harness-runner 78 steps 112k avg, 40 sleep/wait calls (polling again despite brief naming stall_watch.js).
 Misses: harness-runner bloated and polled; frontend/backend parallel helpers had no agreed settings endpoint (fixed by SendMessage mid-run).
 Strategy: split paid run into a setup/launch runner and a short analyse runner; fix the exact endpoint path in parallel briefs before launch.
+
+## 2026-12-23 — Claude Code — Outputs redesign + stills/gallery/grade fixes
+
+Task: Outputs panel chronological redesign, moved-stills 404 fix, gallery hides film clips + viewer clips strip, colour grade off by default, T1 fixes a-e. Main 14 steps / 73k avg; 1 investigator + 5 implementers (7-25 steps each, 54-82k avg), all under caps. Plan gated; 4 parallel helpers split by file ownership worked with no conflicts. Miss: AI-text helper changed wording that build markers quote, causing a first stale-bundle result; next time any brief that edits AI rule text also updates scripts/verify_built_exe.py markers.
