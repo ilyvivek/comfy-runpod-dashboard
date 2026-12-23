@@ -147,7 +147,7 @@
     }
     function close() {
         const ov = document.getElementById("tl-overlay");
-        if (ov) { ov.hidden = true; ov.style.display = "none"; }
+        if (ov) { ov.hidden = true; ov.style.display = "none"; if (ov.firstChild) ov.firstChild.innerHTML = ""; }   // emptied so no stale button can be clicked while the panel is closed
         T.open = ""; T.work = null; T.confirmDel = false;
         tlog("Timeline closed.");
     }
@@ -350,7 +350,11 @@
         const n = Number(b.dataset.shot);
         const rec = T.detail[T.open];
         if (what === "close") return close();
-        if (!rec || !T.work) { tlog(`Click on "${what}" ignored: no film is loaded in the panel (found record ${rec ? "yes" : "no"}, working copy ${T.work ? "yes" : "no"}).`, "warn"); return; }
+        if (!rec || !T.work) {
+            tlog(`Click on "${what}" ignored: no film is loaded in the panel (found record ${rec ? "yes" : "no"}, working copy ${T.work ? "yes" : "no"}).`, "warn");
+            ttoast("Nothing was done: the film timeline is not open. Open the film's timeline first, then press the button again.", "error");
+            return;
+        }
         const g = rec.group;
         if (what === "left" || what === "right") {
             readWorkFromDom();

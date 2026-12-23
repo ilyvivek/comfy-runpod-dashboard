@@ -128,7 +128,7 @@ def film_status(rec: dict[str, Any]) -> str:
     if any(s in ("queued", "rendering") for s in sts):
         return "rendering"
     if sts and all(s == "done" for s in sts):
-        return "done" if rec.get("final_file") else "ready"
+        return "done" if (rec.get("final_file") or rec.get("draft_file")) else "ready"
     return "queued"
 
 
@@ -162,9 +162,9 @@ def find_group_by_file(path: str) -> str:
         rec = _read_json(d / "film.json") if d.is_dir() else None
         if not isinstance(rec, dict):
             continue
-        names = [rec.get("final_file"), rec.get("ungraded_file")]
+        names = [rec.get("final_file"), rec.get("ungraded_file"), rec.get("draft_file")]
         for s in rec.get("shots") or []:
-            names.extend([s.get("clip_file"), s.get("still_file")])
+            names.extend([s.get("clip_file"), s.get("final_clip_file"), s.get("still_file")])
         if any(str(n or "").replace("\\", "/").lstrip("/") == want for n in names if n):
             return str(rec.get("group") or d.name)
     return ""
@@ -230,7 +230,8 @@ def _film_part_names() -> set[str]:
         rec = _read_json(d / "film.json")
         if not isinstance(rec, dict):
             continue
-        keep = {str(rec.get("final_file") or "").replace("\\", "/").lstrip("/"), str(rec.get("ungraded_file") or "").replace("\\", "/").lstrip("/")}
+        keep = {str(rec.get("final_file") or "").replace("\\", "/").lstrip("/"), str(rec.get("ungraded_file") or "").replace("\\", "/").lstrip("/"),
+                str(rec.get("draft_file") or "").replace("\\", "/").lstrip("/")}
         for s in rec.get("shots") or []:
             for k in ("clip_file", "orig_clip"):
                 n = str(s.get(k) or "").replace("\\", "/").lstrip("/")
@@ -561,12 +562,17 @@ def _join_blocking(rec: dict[str, Any], new_shots: dict[int, dict[str, str]] | N
     if new_shots is None:
         new_shots = {}
     clips: list[Path] = []
+    any_draft = False
     for s in rec["shots"]:
         n = int(s.get("shot") or 0)
         src = to_abs(s.get("clip_file") or "")
         if not src or not src.is_file():
             return {"ok": False, "error": f"shot {n}'s clip file is missing (expected {s.get('clip_file')!r})"}
-        dst = sd / f"shot_{n:02d}.mp4"
+        is_draft_shot = str(s.get("quality") or "final") == "draft"
+        if is_draft_shot:
+            any_draft = True
+        # A draft clip gets its own name so it can never overwrite the full-quality clip of the same shot.
+        dst = sd / (f"shot_{n:02d}_draft.mp4" if is_draft_shot else f"shot_{n:02d}.mp4")
         entry = {"clip_file": to_rel(src)}
         if src.resolve() != dst.resolve():
             where, moved = _move_clip_safely(src, dst, f"shot {n} clip {src.name}")
@@ -577,6 +583,9 @@ def _join_blocking(rec: dict[str, Any], new_shots: dict[int, dict[str, str]] | N
             dst = where
         else:
             entry = {"clip_file": to_rel(dst)}
+        if not is_draft_shot:
+            entry["final_clip_file"] = entry["clip_file"]
+        logger.info("[Film] Shot %d of '%s' is a %s clip; kept as %s.", n, group, "DRAFT" if is_draft_shot else "final-quality", entry["clip_file"])
         new_shots[n] = dict(entry)
         still = to_abs(s.get("still_file") or "")
         if still and still.is_file():
@@ -603,7 +612,15 @@ def _join_blocking(rec: dict[str, Any], new_shots: dict[int, dict[str, str]] | N
     if not ok or not tmp.is_file():
         tmp.unlink(missing_ok=True)
         return {"ok": False, "error": f"the join failed ({detail})", "new_shots": new_shots, "removed": moved_names}
-    if rec.get("final_file"):
+    # A join that contains ANY draft shot is a draft film: it goes to films/<group>/draft_film.mp4 and never replaces a
+    # real final film. It takes the final slot only when there is no final film yet, or the film in that slot is itself a draft.
+    use_final_slot = (not any_draft) or (not rec.get("final_file")) or bool(rec.get("final_is_draft"))
+    logger.info("[Film] Join of '%s': %s; the film goes to the %s slot (existing final film %r, final slot holds a draft: %s).",
+                group, "contains draft shots" if any_draft else "all shots are full quality", "final" if use_final_slot else "separate draft",
+                rec.get("final_file") or "", bool(rec.get("final_is_draft")))
+    if not use_final_slot:
+        final = film_dir(group) / "draft_film.mp4"
+    elif rec.get("final_file"):
         final = to_abs(rec["final_file"]) or (Path(OUTPUT_DIR) / rec["final_file"])
     else:
         day = to_abs(rec.get("day_dir") or "") or (Path(OUTPUT_DIR) / time.strftime("%Y-%m-%d"))
@@ -611,7 +628,7 @@ def _join_blocking(rec: dict[str, Any], new_shots: dict[int, dict[str, str]] | N
         final = day / f"{time.strftime('%H%M%S')}_ComfyRunPod_scenes.mp4"
         while final.exists():
             final = final.with_name(f"{final.stem}_x{final.suffix}")
-    old_ungraded = to_abs(rec.get("ungraded_file") or "")
+    old_ungraded = to_abs(rec.get("ungraded_file") or "") if use_final_slot else None
     if old_ungraded and old_ungraded.is_file():
         old_ungraded.unlink(missing_ok=True)
     final.parent.mkdir(parents=True, exist_ok=True)
@@ -628,7 +645,8 @@ def _join_blocking(rec: dict[str, Any], new_shots: dict[int, dict[str, str]] | N
     else:
         logger.info("[Film] The plan has no colour grade; the joined film %s is delivered as joined.", final.name)
     return {"ok": True, "final_file": to_rel(final), "ungraded_file": ungraded_rel, "new_shots": new_shots,
-            "removed": moved_names, "day_dir": to_rel(final.parent), "abs_final": str(final)}
+            "removed": moved_names, "day_dir": to_rel(final.parent), "abs_final": str(final),
+            "draft_slot": not use_final_slot, "is_draft_film": any_draft}
 
 
 async def join_film(group: str, reason: str = "") -> dict[str, Any]:
@@ -664,12 +682,18 @@ async def join_film(group: str, reason: str = "") -> dict[str, Any]:
             save_film(rec)
             await _emit(rec)
             return {"ok": False, "error": res.get("error")}
-        rec["final_file"] = res["final_file"]
-        rec["ungraded_file"] = res.get("ungraded_file") or ""
-        rec["day_dir"] = res.get("day_dir") or rec.get("day_dir") or ""
+        if res.get("draft_slot"):
+            rec["draft_file"] = res["final_file"]
+            logger.info("[Film] Film '%s': the joined DRAFT film is %s; the full-quality film %s was left untouched.", group, rec["draft_file"], rec.get("final_file") or "(none)")
+            res["abs_final"] = res.get("abs_final") or ""
+        else:
+            rec["final_file"] = res["final_file"]
+            rec["final_is_draft"] = bool(res.get("is_draft_film"))
+            rec["ungraded_file"] = res.get("ungraded_file") or ""
+            rec["day_dir"] = res.get("day_dir") or rec.get("day_dir") or ""
         save_film(rec)
-        logger.info("[Film] Film '%s' joined: %s (ungraded copy: %s). All %d shot clip(s) kept in %s.", group, rec["final_file"],
-                    rec["ungraded_file"] or "none", len(rec["shots"]), to_rel(shots_dir(group)))
+        logger.info("[Film] Film '%s' joined: %s (ungraded copy: %s). All %d shot clip(s) kept in %s.", group,
+                    res["final_file"], res.get("ungraded_file") or "none", len(rec["shots"]), to_rel(shots_dir(group)))
         await _emit(rec)
         try:
             from backend.main import broadcast
@@ -728,23 +752,48 @@ def update_film(group: str, order: list[Any] | None, shots: dict[str, Any] | Non
 
 
 def delete_clips(group: str) -> dict[str, Any]:
+    """Delete this film's SHOT clip files (final-quality and draft) from disk. Never touches stills, the joined films,
+    other films or anything outside this film's recorded clip paths and its own shots folder."""
     rec = load_film(group)
     if not rec:
         raise LookupError(f"no film '{group}'")
     removed = 0
-    sd = shots_dir(group)
+    sd = shots_dir(group).resolve()
+    protect = set()
+    for k in ("final_file", "ungraded_file", "draft_file"):
+        pp = to_abs(rec.get(k) or "")
+        if pp:
+            protect.add(str(pp.resolve()))
+    targets: dict[str, Path] = {}
     for s in rec["shots"]:
-        p = to_abs(s.get("clip_file") or "")
-        if p and p.is_file() and sd.resolve() in p.resolve().parents:
-            try:
-                p.unlink()
-                removed += 1
-            except OSError as exc:
-                logger.warning("[Film] Could not delete clip %s (%s).", p.name, exc)
+        n = int(s.get("shot") or 0)
+        for k in ("clip_file", "final_clip_file"):
+            p = to_abs(s.get(k) or "")
+            if p:
+                targets[str(p.resolve())] = p
+        for suffix in (f"shot_{n:02d}.mp4", f"shot_{n:02d}_draft.mp4"):
+            p = sd / suffix
+            targets[str(p.resolve())] = p
+    for key, p in targets.items():
+        if key in protect:
+            logger.info("[Film] Delete shot clips of '%s': kept %s (it is the joined film, not a shot clip).", group, p)
+            continue
+        if not p.is_file():
+            continue
+        if p.suffix.lower() != ".mp4":
+            continue
+        try:
+            p.unlink()
+            removed += 1
+            logger.info("[Film] Delete shot clips of '%s': deleted %s.", group, p)
+        except OSError as exc:
+            logger.warning("[Film] Could not delete clip %s (%s) - it is still on disk.", p, exc)
+    for s in rec["shots"]:
         s["clip_file"] = ""
+        s["final_clip_file"] = ""
     rec["clips_deleted"] = True
     save_film(rec)
-    logger.info("[Film] Film '%s': deleted %d shot clip(s) on request; the film and its record are kept (timeline read-only).", group, removed)
+    logger.info("[Film] Film '%s': deleted %d shot clip file(s) on request; the film and its record are kept (timeline read-only).", group, removed)
     return rec
 
 

@@ -2264,7 +2264,22 @@
         }
         stored.sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
 
-        const allJobs = stored.concat(jobs, domImages);
+        // One entry per finished output file: the same still / clip must never be listed twice (seen on a re-render).
+        const claimedFiles = new Map();
+        const dedupedJobs = [];
+        for (const j of jobs) {
+            const files = (j.output_files || []).map((f) => baseName(f)).filter(Boolean);
+            const st = String(j.status || "").toLowerCase();
+            if (st === "done" && files.length && files.every((f) => claimedFiles.has(f))) {
+                const dupKey = j.job_id + "|" + files.join(",");
+                S._dupLogged = S._dupLogged || new Set();
+                if (!S._dupLogged.has(dupKey)) { S._dupLogged.add(dupKey); clog(`Output ${files.join(", ")} was already listed by job ${claimedFiles.get(files[0])}; job ${j.job_id} is not listed a second time.`); }
+                continue;
+            }
+            if (st === "done") for (const f of files) if (!claimedFiles.has(f)) claimedFiles.set(f, j.job_id);
+            dedupedJobs.push(j);
+        }
+        const allJobs = stored.concat(dedupedJobs, domImages);
         // TIMELINE: images without a pod first (older work), then each pod card (oldest first) with ITS images beneath it.
         const podOrder = S.pods.slice().sort((a, b) => (a.ts || 0) - (b.ts || 0));
         const known = new Set(podOrder.map((p) => p.k));
