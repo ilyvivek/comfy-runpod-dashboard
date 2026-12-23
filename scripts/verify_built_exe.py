@@ -1227,7 +1227,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("start_pod rule in the request-type map (2026-12-13)", "EARLY POD START: in this FIRST fetch round, also include start_pod", "string"),
         # 2026-11-27 (video memory + reuse): three video fetchers.
         ("video fetchers (2026-11-27)", "video_workflows", "string"),
-        ("video route colour grade pointer (2026-12-21)", "its params carry color_grade, the colour grade you design from scratch", "string"),
+        ("video route colour grade pointer (2026-12-21)", "its params carry NO color_grade unless the user explicitly asked for a colour grade or look", "string"),
         ("video LoRA fetcher (2026-11-27)", "video_loras", "string"),
         # 2026-11-27 (video memory): the per-family defaults fetcher.
         ("video settings fetcher (2026-11-27)", "VIDEO SETTINGS", "string"),
@@ -2120,10 +2120,10 @@ def main() -> int:
         ('dist/tier0_creative_process.md', 'MOTION AND PHYSICS (HARD RULE)'),
         ('backend/tier0_creative_process.md', 'MODEL CHOICE PER SHOT (HARD RULE)'),
         ('dist/tier0_creative_process.md', 'MODEL CHOICE PER SHOT (HARD RULE)'),
-        ('backend/tier0_creative_process.md', 'COLOUR GRADE (HARD RULE): every video plan designs its own colour grade from scratch'),
-        ('dist/tier0_creative_process.md', 'COLOUR GRADE (HARD RULE): every video plan designs its own colour grade from scratch'),
-        ('backend/assistant_knowledge.md', 'COLOUR GRADE (HARD RULE): every video plan designs its own colour grade from scratch'),
-        ('dist/assistant_knowledge.md', 'COLOUR GRADE (HARD RULE): every video plan designs its own colour grade from scratch'),
+        ('backend/tier0_creative_process.md', 'COLOUR GRADE (HARD RULE): never add a color_grade to any plan unless the user explicitly asks'),
+        ('dist/tier0_creative_process.md', 'COLOUR GRADE (HARD RULE): never add a color_grade to any plan unless the user explicitly asks'),
+        ('backend/assistant_knowledge.md', 'COLOUR GRADE (HARD RULE): never add a color_grade to any plan unless the user explicitly asks'),
+        ('dist/assistant_knowledge.md', 'COLOUR GRADE (HARD RULE): never add a color_grade to any plan unless the user explicitly asks'),
         ('backend/assistant_knowledge.md', 'DIRECTOR-LEVEL ORIGINALITY (HARD RULE, every image and every video)'),
         ('dist/assistant_knowledge.md', 'DIRECTOR-LEVEL ORIGINALITY (HARD RULE, every image and every video)'),
         ('backend/assistant_guidelines.md', 'DIRECTOR-LEVEL ORIGINALITY (HARD RULE, every image and every video)'),
