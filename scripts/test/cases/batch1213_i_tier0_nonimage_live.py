@@ -52,7 +52,7 @@ async def _ask(harness: dict, msg: str) -> dict:
         return await asyncio.wait_for(asyncio.to_thread(stream_chat, app_base(harness), msg, [], harness["i"]["conv"], 280.0), timeout=300.0)
     finally:
         try:
-            await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=15.0)
+            await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=90.0)
         except Exception:  # noqa: BLE001
             pass
 

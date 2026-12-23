@@ -131,9 +131,13 @@ async def evidence(harness: dict, run_id: str | None) -> str:
     return "\n".join(parts)
 
 
-def rest_kill_all_pods() -> str:
+def rest_kill_all_pods(force: bool = False) -> str:
     """Terminate-and-VERIFY via the RunPod REST API directly (user mandate
     2026-09-23): works even if the app is gone. Returns a human-readable line."""
+    if not force and os.environ.get("CRD_HARNESS_END_OF_RUN") != "1":
+        msg = "[Harness] Skipping account kill-all between cases - pod parked; terminate-all runs at end of run"
+        print(msg, flush=True)
+        return msg
     import httpx
 
     from backend import config
@@ -411,7 +415,7 @@ async def standard_setup(harness: dict, label: str) -> None:
 async def standard_teardown(harness: dict, label: str) -> None:
     """$0.00 idle guarantee: terminate the pod, then VERIFY via the REST API."""
     try:
-        await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=12.0)
+        await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=90.0)
         print(f"[harness {label}] Pod termination requested (teardown).", flush=True)
     except Exception as e:  # noqa: BLE001
         msg = str(e) or repr(e) or "(empty error)"

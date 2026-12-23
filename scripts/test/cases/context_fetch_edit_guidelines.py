@@ -100,7 +100,7 @@ async def _setup(harness: dict) -> None:
 
 async def _teardown(harness: dict) -> None:
     try:
-        await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=12.0)
+        await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=90.0)
     except Exception:
         pass
     if harness.get("driver"):

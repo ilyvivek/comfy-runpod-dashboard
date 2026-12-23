@@ -49,7 +49,7 @@ async def _wait_line(h: dict, needle: str, timeout_s: float) -> str | None:
 
 async def _kill_now(h: dict) -> None:
     try:
-        await asyncio.wait_for(asyncio.to_thread(h["terminate_pod"]), timeout=20.0)
+        await asyncio.wait_for(asyncio.to_thread(h["terminate_pod"]), timeout=90.0)
     except Exception:
         pass
     try:
@@ -247,7 +247,7 @@ async def _check_two_images_done(harness: dict) -> dict:
 
 async def _check_terminate_modal(harness: dict) -> dict:
     try:
-        await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=25.0)
+        await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=90.0)
     except Exception as exc:
         blog(LABEL, f"terminate_pod error: {exc}")
     gone = await aflow.step_wait_pod_gone(harness, LABEL, timeout_s=180.0)

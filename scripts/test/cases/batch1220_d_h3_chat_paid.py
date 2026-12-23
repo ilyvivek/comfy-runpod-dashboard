@@ -90,7 +90,7 @@ async def teardown(harness: dict) -> None:
     s = _s(harness)
     try:
         try:
-            await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=30.0)
+            await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=90.0)
         except Exception as exc:  # noqa: BLE001
             blog(LABEL, f"terminate_pod note: {exc}")
         try:
@@ -170,7 +170,7 @@ async def _abort_paid(harness: dict, why: str) -> None:
     _s(harness)["abort"] = why
     blog(LABEL, f"ABORTING the paid part: {why}")
     try:
-        await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=30.0)
+        await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=90.0)
     except Exception as exc:  # noqa: BLE001
         blog(LABEL, f"abort: terminate_pod note: {exc}")
     try:
@@ -509,7 +509,7 @@ async def check_all_jobs_finish(harness: dict) -> dict:
     if not ok:
         blog(LABEL, "a tracked job did not finish (" + sig + ") - stopping the pod now, never idle with a billing pod")
         try:
-            await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=30.0)
+            await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=90.0)
         except Exception as exc:  # noqa: BLE001
             blog(LABEL, f"terminate_pod note: {exc}")
     # order: the opening still must finish before its video starts

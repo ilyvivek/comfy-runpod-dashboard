@@ -113,7 +113,7 @@ def make_case(
         # $0.00 idle guarantee: always request pod termination (harmless when no
         # pod exists — these cases never launch one).
         try:
-            await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=12.0)
+            await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=90.0)
         except Exception:
             pass
         if harness.get("driver"):

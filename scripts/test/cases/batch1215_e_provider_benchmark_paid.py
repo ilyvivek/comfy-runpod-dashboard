@@ -61,7 +61,7 @@ def _s(h: dict) -> dict:
 
 async def _ensure_offline(h: dict, reason: str) -> bool:
     try:
-        await asyncio.wait_for(asyncio.to_thread(h["terminate_pod"]), timeout=30.0)
+        await asyncio.wait_for(asyncio.to_thread(h["terminate_pod"]), timeout=90.0)
     except Exception as exc:
         blog(LABEL, f"terminate_pod ({reason}) note: {exc}")
     gone = await aflow.step_wait_pod_gone(h, LABEL, timeout_s=180.0)

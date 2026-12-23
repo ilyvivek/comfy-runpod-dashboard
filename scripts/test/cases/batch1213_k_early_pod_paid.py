@@ -119,7 +119,7 @@ def _slow_pod_evidence(h: dict) -> str | None:
 async def _kill_now(h: dict) -> None:
     """Terminate the pod immediately (app endpoint, then the REST kill) - no queue-drain wait."""
     try:
-        await asyncio.wait_for(asyncio.to_thread(h["terminate_pod"]), timeout=12.0)
+        await asyncio.wait_for(asyncio.to_thread(h["terminate_pod"]), timeout=90.0)
     except Exception:  # noqa: BLE001
         pass
     try:

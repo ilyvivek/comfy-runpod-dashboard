@@ -65,7 +65,7 @@ async def teardown(harness: dict) -> None:
     s = _s(harness)
     try:
         try:
-            await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=30.0)
+            await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=90.0)
         except Exception as exc:  # noqa: BLE001
             blog(LABEL, f"terminate_pod note: {exc}")
         try:

@@ -134,7 +134,7 @@ async def setup(harness: dict) -> None:
 async def teardown(harness: dict) -> None:
     # $0.00 idle guarantee — harmless here, this case never launches a pod.
     try:
-        await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=12.0)
+        await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=90.0)
     except Exception:
         pass
     # LEAVE NO JUNK: delete the copies this run uploaded so repeated runs cannot

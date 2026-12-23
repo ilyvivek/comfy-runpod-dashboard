@@ -84,7 +84,7 @@ def _probe_duration_s(mp4_path: Path) -> float:
 
 async def _ensure_offline(h: dict, reason: str) -> None:
     try:
-        await asyncio.wait_for(asyncio.to_thread(h["terminate_pod"]), timeout=30.0)
+        await asyncio.wait_for(asyncio.to_thread(h["terminate_pod"]), timeout=90.0)
     except Exception as exc:
         blog(LABEL, f"terminate_pod ({reason}) note: {exc}")
     try:

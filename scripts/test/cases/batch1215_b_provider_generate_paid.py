@@ -65,7 +65,7 @@ async def _wait_line(h: dict, needle: str, timeout_s: float) -> str | None:
 
 async def _kill_now(h: dict) -> None:
     try:
-        await asyncio.wait_for(asyncio.to_thread(h["terminate_pod"]), timeout=20.0)
+        await asyncio.wait_for(asyncio.to_thread(h["terminate_pod"]), timeout=90.0)
     except Exception:  # noqa: BLE001
         pass
     try:
@@ -297,7 +297,7 @@ async def _card_watch(harness: dict) -> dict:
 async def _check_terminate(harness: dict) -> dict:
     await aflow.step_wait_run_done(harness, LABEL, extra_wait_s=120.0)
     try:
-        await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=20.0)
+        await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=90.0)
     except Exception as exc:  # noqa: BLE001
         blog(LABEL, f"explicit terminate call failed (the queue drain may already have done it): {exc}")
     gone = await aflow.step_wait_pod_gone(harness, LABEL, timeout_s=240.0)

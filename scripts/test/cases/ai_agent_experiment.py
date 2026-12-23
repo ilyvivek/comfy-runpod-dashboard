@@ -151,9 +151,13 @@ async def _setup(harness: dict) -> None:
         print(f"[harness ai_agent_experiment] Could not set the baked-image toggle: {e}", flush=True)
 
 
-def _rest_kill_all_pods() -> str:
+def _rest_kill_all_pods(force: bool = False) -> str:
     """Terminate-and-VERIFY via the RunPod REST API directly (same as
     ai_agent_generate.py — the app window may already be gone)."""
+    if os.environ.get("CRD_HARNESS_END_OF_RUN") != "1":
+        msg = "[Harness] Skipping account kill-all between cases - pod parked; terminate-all runs at end of run"
+        print(msg, flush=True)
+        return msg
     # IMPORT-PATH FIX (2026-09-23, seen live: "No module named 'backend'"):
     # the harness process runs from scripts/test and NEVER puts the repo root
     # on sys.path, so `from backend import config` failed and the orphan-pod
@@ -198,7 +202,7 @@ def _rest_kill_all_pods() -> str:
 async def _teardown(harness: dict) -> None:
     # $0.00 idle guarantee: always terminate the pod, even on failure/timeout.
     try:
-        await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=12.0)
+        await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=90.0)
         print("[harness ai_agent_experiment] Pod termination requested (teardown).", flush=True)
     except Exception as e:  # noqa: BLE001
         msg = str(e) or repr(e) or "(empty error)"

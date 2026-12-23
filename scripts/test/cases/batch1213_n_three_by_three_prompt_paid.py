@@ -99,7 +99,7 @@ def _clear_queue(h: dict) -> None:
 async def _kill_now(h: dict) -> None:
     _clear_queue(h)
     try:
-        await asyncio.wait_for(asyncio.to_thread(h["terminate_pod"]), timeout=12.0)
+        await asyncio.wait_for(asyncio.to_thread(h["terminate_pod"]), timeout=90.0)
     except Exception:  # noqa: BLE001
         pass
     try:

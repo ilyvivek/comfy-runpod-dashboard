@@ -432,13 +432,17 @@ async def _setup(harness: dict) -> None:
     _apply_gpu_preferences(harness)
 
 
-def _rest_kill_all_pods() -> str:
+def _rest_kill_all_pods(force: bool = False) -> str:
     """Terminate-and-VERIFY via the RunPod REST API directly (user mandate
     2026-09-23, seen live twice: the app-window exited ~3 s after the teardown
     terminate request, the request never completed, and ORPHAN PODS kept
     billing). This path does not depend on the app being alive: it lists ALL
     account pods and DELETEs every one, then re-lists to verify. Returns a
     human-readable result line."""
+    if os.environ.get("CRD_HARNESS_END_OF_RUN") != "1":
+        msg = "[Harness] Skipping account kill-all between cases - pod parked; terminate-all runs at end of run"
+        print(msg, flush=True)
+        return msg
     # IMPORT-PATH FIX (2026-09-23, seen live in the ai_agent_experiment run:
     # "No module named 'backend'"): the harness process runs from scripts/test
     # and NEVER puts the repo root on sys.path, so this import failed and the
@@ -495,7 +499,7 @@ async def _teardown(harness: dict) -> None:
     # pod). Now the teardown ALSO verifies via the RunPod REST API directly and
     # kills anything left, independent of the app.
     try:
-        await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=12.0)
+        await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=90.0)
         print("[harness ai_agent_generate] Pod termination requested (teardown).", flush=True)
     except Exception as e:
         msg = str(e) or repr(e) or "(empty error)"

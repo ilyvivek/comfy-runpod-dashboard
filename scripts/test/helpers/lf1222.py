@@ -81,7 +81,7 @@ async def paid_setup(harness: dict, label: str, key: str) -> None:
 async def paid_teardown(harness: dict, label: str, key: str) -> None:
     s = st(harness, key)
     try:
-        for fn, tmo in ((harness["terminate_pod"], 30.0),):
+        for fn, tmo in ((harness["terminate_pod"], 90.0),):
             try:
                 await asyncio.wait_for(asyncio.to_thread(fn), timeout=tmo)
             except Exception as exc:  # noqa: BLE001
@@ -196,7 +196,7 @@ async def fast_fail(harness: dict, label: str, key: str, tag: str, line: str, al
         (d / f"{tag}_pod_log_tail.txt").write_text(f"{path}\n{tail}\n", encoding="utf-8")
         out["pod_log"] = str(d / f"{tag}_pod_log_tail.txt")
     try:
-        await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=30.0)
+        await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=90.0)
         blog(label, "fast fail: pod terminate requested")
     except Exception as exc:  # noqa: BLE001
         blog(label, f"fast fail: terminate note: {exc}")
@@ -314,7 +314,7 @@ async def drive_run(harness: dict, label: str, key: str, prompt: str, tag: str, 
                 print("ATTENTION: [fail] " + msg, flush=True)
             ev["wrong_model"] = msg
             try:
-                await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=30.0)
+                await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=90.0)
             except Exception as exc:  # noqa: BLE001
                 blog(label, f"wrong-model terminate note: {exc}")
             break

@@ -96,7 +96,7 @@ async def terminate_pod(harness: dict) -> None:
     shout if anything is still up.
     """
     try:
-        await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=25.0)
+        await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=90.0)
     except Exception as exc:  # noqa: BLE001
         print(f"[harness] terminate call raised: {exc}", flush=True)
 
