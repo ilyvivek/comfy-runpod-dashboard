@@ -238,6 +238,21 @@ def plan_segment_frames(
     total = int(total_frames or 0)
     if total <= 0:
         return 0
+    # NO-SIZE FIX (2026-12-23): the AI correctly omits width/height, so they arrive as 0 and the working set was
+    # sized at 0 GB ("no segmentation needed") while the launch VRAM floor used the family's video render canvas.
+    # Use that SAME canvas table here (backend.recipe_library._VIDEO_FAMILY_DEFAULTS), so the two always agree.
+    try:
+        if int(width or 0) <= 0 or int(height or 0) <= 0:
+            from backend.recipe_library import _detect_video_family as _dvf_s, _VIDEO_FAMILY_DEFAULTS as _vfd_s
+            _fam_s = _dvf_s([str(m.get("filename") or "") for m in models
+                             if (m.get("type") or "").lower() in ("diffusion_models", "checkpoints", "models") and not m.get("svi_extra")])
+            _fd_s = _vfd_s.get(_fam_s) or {}
+            _fw_s, _fh_s = int(_fd_s.get("width") or 0), int(_fd_s.get("height") or 0)
+            if _fw_s > 0 and _fh_s > 0:
+                logger.info("[GenQueue] Segment planning canvas: job has no width/height -> using the %s video render canvas %dx%d (same as the VRAM floor)", _fam_s, _fw_s, _fh_s)
+                width, height = _fw_s, _fh_s
+    except Exception as _cv_exc:
+        logger.info("[GenQueue] Segment planning canvas lookup skipped (%s) - keeping the given size %sx%s.", _cv_exc, width, height)
     # WAN 2.2 (Long-form 14): a different frame grid (4k+1) and a native piece of 81 frames (5 s), see _plan_wan_segment_frames.
     try:
         from backend.recipe_library import _detect_video_family

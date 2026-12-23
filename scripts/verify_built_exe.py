@@ -1581,6 +1581,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-11-24 (long-video segmentation, user mandate): the planner that
         # sizes a long clip to the cheapest card that holds the models.
         ("long-video segment planner (2026-11-24)", "Long video: targeting the", "string"),
+        ("segmenter uses the real video canvas when the job omits size (2026-12-23)", "Segment planning canvas: job has no width/height", "string"),
     ],
     "backend.video_stitch": [
         ("video frame extractor sseof fallback (2026-12-21)", "-sseof", "string"),
@@ -1764,6 +1765,8 @@ def main() -> int:
         # knowledge mirror carries the canvas-size rule (no framing connection)
         # + the where-knowledge-is-recorded rule; the framing learnings are gone
         # from both guidelines files and the old text must be ABSENT.
+        ("dist/assistant_knowledge.md", "MINIMAX H3 CLIP LENGTH (HARD RULE"),
+        ("backend/assistant_knowledge.md", "MINIMAX H3 CLIP LENGTH (HARD RULE"),
         ("dist/assistant_knowledge.md", "CANVAS SIZE (user decision 2026-10-02)"),
         ("dist/assistant_knowledge.md", "WHERE KNOWLEDGE IS RECORDED (user decision 2026-10-01"),
         # 2026-11-07 (Krea-2 VAE crash, seen live Nov 7): the knowledge mirror

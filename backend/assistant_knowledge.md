@@ -3170,6 +3170,13 @@ A video model whose filename matches none of these is REJECTED at
    account, the app REFUSES to launch with a clear message — it never silently
    shrinks the user's request and never deploys a pod that is guaranteed to run
    out of memory. Plan the length you want; the app handles the card.
+   **MINIMAX H3 CLIP LENGTH (HARD RULE, user decision 2026-12-23):** every
+   MiniMax H3 clip you plan is at most 5 seconds long, so it fits a 48 GB card
+   in one pass with no cut. A longer H3 scene is planned as several clips of
+   5 seconds or less. The
+   app's automatic splitting is only a safety net for a mistake: a cut inside
+   your clip can leave a visible seam in look and motion. This rule is for
+   MiniMax H3 only.
 
 **LONG VIDEOS ARE SPLIT AUTOMATICALLY (MiniMax H3, Wan 2.2 and WanH3 Hybrid, user mandate 2026-11-24):**
 a long clip needs NO special action from you and NO different plan shape —
