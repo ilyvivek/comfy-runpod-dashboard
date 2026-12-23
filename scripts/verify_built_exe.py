@@ -1767,6 +1767,10 @@ def main() -> int:
         # from both guidelines files and the old text must be ABSENT.
         ("dist/assistant_knowledge.md", "MINIMAX H3 CLIP LENGTH (HARD RULE"),
         ("backend/assistant_knowledge.md", "MINIMAX H3 CLIP LENGTH (HARD RULE"),
+        ("dist/assistant_knowledge.md", "MOTION LORAS PER SHOT (HARD RULE"),
+        ("backend/assistant_knowledge.md", "MOTION LORAS PER SHOT (HARD RULE"),
+        ("dist/assistant_knowledge.md", "FILM PLAN COMPLETENESS (HARD RULE"),
+        ("backend/assistant_knowledge.md", "FILM PLAN COMPLETENESS (HARD RULE"),
         ("dist/assistant_knowledge.md", "CANVAS SIZE (user decision 2026-10-02)"),
         ("dist/assistant_knowledge.md", "WHERE KNOWLEDGE IS RECORDED (user decision 2026-10-01"),
         # 2026-11-07 (Krea-2 VAE crash, seen live Nov 7): the knowledge mirror
