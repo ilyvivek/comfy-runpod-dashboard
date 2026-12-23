@@ -3187,7 +3187,10 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
         for m in queued_source
         if m.get("type") == "loras"
     ]
-    if queued_loras and not is_recipe:
+    _own_loras = any(isinstance(_n, dict) and (_n.get("_meta") or {}).get("crd_own_loras") for _n in workflow.values())
+    if _own_loras and queued_loras:
+        logger.info("[Server] This graph wires its own LoRAs (Wan LoRAs on the Wan experts, the rest on the H3 model) - skipping the generic LoRA chain for %d queued LoRA(s).", len(queued_loras))
+    if queued_loras and not is_recipe and not _own_loras:
         available_loras = await _active_client.list_loras()
         usable = [n for n in queued_loras if n in available_loras]
         missing = [n for n in queued_loras if n not in available_loras]

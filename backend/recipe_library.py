@@ -2807,7 +2807,10 @@ def _build_wani2vh3_video_graph(
             logger.info("[RecipeLib] Pseudo-hybrid: LoRA '%s' strength %s -> Wan I2V experts.", _lf, _st)
         else:
             h3_loras.append((_lf, _st))
-    graph["pw4h"] = {"class_type": "UNETLoader", "inputs": {"unet_name": wan_high, "weight_dtype": "default"}}
+    # crd_own_loras: this graph wires every LoRA itself (Wan LoRAs on the Wan experts, the rest on H3), so the server must NOT insert its
+    # generic chain (it would pile every LoRA onto the Wan HIGH expert and, via the shared 9001+ ids, replace the H3 LoRA nodes).
+    graph["pw4h"] = {"class_type": "UNETLoader", "inputs": {"unet_name": wan_high, "weight_dtype": "default"},
+                     "_meta": {"title": "Wan high expert", "crd_own_loras": True}}
     graph["pw4l"] = {"class_type": "UNETLoader", "inputs": {"unet_name": wan_low, "weight_dtype": "default"}}
     graph["pw10"] = {"class_type": "CLIPLoader", "inputs": {"clip_name": wan_enc, "type": "wan"}}
     graph["pw11"] = {"class_type": "VAELoader", "inputs": {"vae_name": wan_vae}}
@@ -2830,9 +2833,9 @@ def _build_wani2vh3_video_graph(
     else:
         graph["ph4"] = {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": h3_dit}}
     h3_model: list[Any] = ["ph4", 0]
-    _next_id = 9001
+    _next_id = 1
     for _lf, _st in h3_loras:
-        _nid = str(_next_id)
+        _nid = "phl%d" % _next_id
         _next_id += 1
         graph[_nid] = {"class_type": "LoraLoaderModelOnly", "inputs": {"lora_name": _lf, "strength_model": _st, "model": h3_model}}
         h3_model = [_nid, 0]
