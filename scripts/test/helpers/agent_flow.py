@@ -819,6 +819,22 @@ async def send_with_refusal_ladder(harness: dict, label: str, prompt: str, tag: 
                     break
                 await asyncio.sleep(0.5)
             print(f"[harness {label}] new session settled after {time.time() - t_s:.1f}s (started line seen: {seen_new}).", flush=True)
+        elif attempts == 0:
+            # Race fix (2026-12-23): setup opened a fresh session just before the FIRST send; its late reset cancelled
+            # the first prompt ("Early-pod turn-end check ... Cancelled"). Wait until no reset line for 5 s (max 40 s).
+            settle_re = ("Started new session", "context cleared", "Chat cleared", "Pod terminated", "Restored chat sealed")
+            t_s = time.time()
+            last_reset = time.time()
+            n_seen = max(0, len(harness["log_watcher"].raw_lines) - 50)
+            while time.time() - t_s < 40.0:
+                lines_now = harness["log_watcher"].raw_lines
+                if any(any(k in ln for k in settle_re) for ln in lines_now[n_seen:]):
+                    last_reset = time.time()
+                n_seen = len(lines_now)
+                if time.time() - last_reset >= 5.0:
+                    break
+                await asyncio.sleep(0.5)
+            print(f"[harness {label}] first send: session settled after {time.time() - t_s:.1f}s.", flush=True)
         attempts += 1
         start_idx = len(harness["log_watcher"].raw_lines)
         harness["_ladder_attempt_log_start"] = start_idx
@@ -885,7 +901,14 @@ async def send_with_refusal_ladder(harness: dict, label: str, prompt: str, tag: 
         if verdict in ("ok", "other"):
             return
         if verdict == "wait":
-            return   # nothing arrived in wait_s: the caller's own wait/nudge decides
+            recent = "\n".join(harness["log_watcher"].raw_lines[start_idx:])
+            if "Streamed reply received" not in recent and "enqueue_generation" not in recent and new_session and st.get("stalls", 0) < 2:
+                # 2026-12-23: the AI produced NO reply at all in wait_s (lost/hung request): resend in a new session
+                st["stalls"] = st.get("stalls", 0) + 1
+                st["tally"].append(f"{cfg}: no reply (stall {st['stalls']})")
+                _attn(f"[{label}] no reply at all from '{cfg}' in {wait_s:.0f} s - resending in a new session (stall {st['stalls']}/2)")
+                continue
+            return   # the AI is still working: the caller's own wait/nudge decides
         if verdict == "usage":
             st["tally"].append(f"{cfg}: usage limit -> next")
             print(f"[harness {label}] AI usage limit on '{cfg}' - switching to the next configuration.", flush=True)
