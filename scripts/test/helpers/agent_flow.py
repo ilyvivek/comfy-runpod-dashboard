@@ -758,7 +758,7 @@ def _reply_text_since(harness: dict, start_idx: int) -> tuple[bool, str]:
             break
         if grab:
             text.append(ln)
-    return (has_stream and ended), "\n".join(text)[:900]
+    return (has_stream and ended), "\n".join(text)[:8000]   # 2026-12-23: was 900 - a refusal after a long plan text was never seen
 
 
 async def _ladder_activate(harness: dict, label: str, cfg: str) -> None:
@@ -834,6 +834,11 @@ async def send_with_refusal_ladder(harness: dict, label: str, prompt: str, tag: 
             if USAGE_RE.search(err_lines):
                 verdict = "usage"
                 break
+            # 2026-12-23: the app itself says the turn ended with no plan (a refusal mid-reply): ladder at once, no timer
+            if "without a generation plan" in recent and "enqueue_generation" not in recent and not ready():
+                verdict = "refused"
+                text = "(app log: the AI's turn ended without a generation plan) " + (text if got else _reply_text_since(harness, start_idx)[1])
+                break
             if got:
                 if "enqueue_generation" in recent:
                     verdict = "ok"
@@ -852,6 +857,10 @@ async def send_with_refusal_ladder(harness: dict, label: str, prompt: str, tag: 
                         pass
                     if (len(text.strip()) < 5 or zero) and not has_card and "enqueue_generation" not in recent:
                         verdict = "nonanswer"
+                    elif not has_card:
+                        verdict = "wait"   # 2026-12-23: a first partial reply is not the end of the turn; keep polling for the plan or the no-plan line
+                        await asyncio.sleep(2.0)
+                        continue
                 break
             await asyncio.sleep(2.0)
         if verdict == "nonanswer":
