@@ -169,3 +169,5 @@ helper** — the user never has to switch the main chat's model or thinking leve
 42. To stop a paid harness run: TaskStop the runner and delete its pods directly (GraphQL) at once; never rely on a queued SendMessage. (Claude Code, 2026-12-23)
 43. When the user says to ignore an item, drop it from every later plan and message. (Claude Code, 2026-12-23)
 44. Every helper brief says: batch all independent reads/greps in one step; never more than 2 look-only single steps in a row (repeat miss 8x). (Claude Code, 2026-12-23)
+45. - Every harness-runner brief says "recover in the same run (new AI session, reuse the pod, allow GPU fallback); stop only if unrecoverable" - never "stop at the first sign of trouble". (Claude Code, 2026-12-23) (Claude Code, 2026-12-23)
+46. - A pod-side install change (torch, venv) is briefed to reuse the base image's packages and to log its time, so it fits the 3-minute early-pod limit before any paid run. (Claude Code, 2026-12-23) (Claude Code, 2026-12-23)

@@ -358,3 +358,11 @@ Strategy next time: before any paid test, read the feature's stated goal and exh
 ## 2026-12-23 — Claude Code — Repeat-miss promotion: batching
 
 Promotion of repeat miss: unbatched steps.
+
+## 2026-12-23 — Claude Code — Long-form speed fixes + H3 run attempts
+
+Task: long-form video speed fixes (sage, cu130 on Ada, speed switches, stage timing, gallery hides segments) + paid H3 run attempts.
+Numbers: main 55 turns / 103k avg; harness-runner af33aa 48 turns / 96k avg, 8 sleep/check calls.
+Misses: (1) I stopped the first paid run and briefed the runner "stop at the first sign of trouble", so the run restarted 4 times (refusal, sold-out GPU) instead of recovering in-run; user corrected this. (2) cu130 first built a whole new venv (184 s boot) - should have reused base python from the start. (3) I continued the same runner past 35 turns via SendMessage. (4) Main read the app log 8 times instead of an investigator.
+Good: parallel helpers for code; caught the video-flag ordering bug before any paid run.
+Next time: runner briefs say "recover in the same run"; fresh runner after ~35 turns; one investigator for log digging.
