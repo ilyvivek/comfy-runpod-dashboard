@@ -466,6 +466,7 @@ def _normalise_model_types(model_set: Any) -> int:
 
 
 _HYBRID_FLOOR_LOGGED: set[tuple] = set()  # WanH3 Hybrid floor lines already logged (log only on change)
+_UPSCALER_STAGE_ON = False  # no upscaler by default (user decision 2026-12-22): the upscale stage is not part of the floor
 _UPSCALER_STAGE_GB = 14.0  # conservative VRAM for the AI video upscale stage (FlashVSR / SeedVR2 3B fp8)
 
 
@@ -659,7 +660,9 @@ def _vram_floor_for_set(
                 # (FlashVSR by default; SeedVR2 3B fp8 is similar) AFTER sampling, when the sampler's weights are
                 # freed (--disable-smart-memory), so it is another peak stage, never added on top. Conservative
                 # working set; it can only raise the floor, never lower it.
-                _upscale_stage = _UPSCALER_STAGE_GB
+                # User decision 2026-12-22: NO upscaler by default, so the stage counts only when an upscaler is on
+                # (_UPSCALER_STAGE_ON, False by default: the launch has no per-job upscaler choice to read).
+                _upscale_stage = _UPSCALER_STAGE_GB if _UPSCALER_STAGE_ON else 0.0
                 min_vram = max(_text_stage, _sampling_stage, _upscale_stage)
                 if _upscale_stage > max(_text_stage, _sampling_stage):
                     logger.info("[PodManager] Video VRAM floor raised by the upscaler stage: expected %.1f GB (text/sampling), upscale stage needs %.1f GB.", max(_text_stage, _sampling_stage), _upscale_stage)
@@ -2500,9 +2503,12 @@ class RunPodManager:
         # pack (the default upscaler). Small pure-python clone; image-only launches do not install it.
         # SeedVR2 is installed only when it is in the custom-nodes list (the AI/user adds it on request).
         _FLASHVSR_PACK_URL = "https://github.com/1038lab/ComfyUI-FlashVSR"
-        if any((_f or 0) > 0 for _f in (per_job_frames or [])) and _FLASHVSR_PACK_URL not in custom_nodes:
-            custom_nodes = [*custom_nodes, _FLASHVSR_PACK_URL]
-            logger.info("[PodManager] ComfyUI-FlashVSR appended to the launch custom-nodes list (video launch: AI upscaler pack).")
+        # User decision 2026-12-22: NO upscaler by default - the FlashVSR pack and its ~6.7 GB of files are installed ONLY when the
+        # launch's custom-nodes list already names it (a job that picks FlashVSR / SeedVR2 adds the pack, like SeedVR2).
+        if _FLASHVSR_PACK_URL in custom_nodes:
+            logger.info("[VideoSpeed] ComfyUI-FlashVSR is in the launch custom-nodes list (upscaler: on).")
+        elif any((_f or 0) > 0 for _f in (per_job_frames or [])):
+            logger.info("[VideoSpeed] Video launch: upscaler off - ComfyUI-FlashVSR and its ~6.7 GB of files are NOT installed.")
         # WANH3 HYBRID PACK (Long-form 8, 2026-12-22): a launch whose model sets hold BOTH the Wan 2.2 T2V A14B pair
         # and an H3 file needs the ComfyUI-WanH3 pack (the two bridge nodes). It is a small git clone (torch only).
         try:

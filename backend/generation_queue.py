@@ -127,6 +127,36 @@ def save_use_vscode_agent_setting(enabled: bool) -> None:
     """Persist the 'Use VS Code for Agent' toggle (best effort)."""
     _save_app_settings({"use_vscode_agent": bool(enabled)})
 
+_WAN_OUTPUT_FPS_ALLOWED = (16, 24, 32, 48)
+
+
+def load_wan_output_fps_setting() -> int:
+    """Read the persisted Wan output frame rate (user decision 2026-12-22): 16 = no interpolation, 24 (default), 32, 48.
+    Wan renders 16 fps natively; RIFE raises it. An unknown stored value logs a warning and returns 24."""
+    raw = _load_app_settings().get("wan_output_fps", 24)
+    try:
+        v = int(raw)
+    except (TypeError, ValueError):
+        v = -1
+    if v not in _WAN_OUTPUT_FPS_ALLOWED:
+        logger.warning("[VideoSpeed] Stored Wan output fps '%s' is not one of %s - using 24.", raw, list(_WAN_OUTPUT_FPS_ALLOWED))
+        return 24
+    return v
+
+
+def save_wan_output_fps_setting(fps: int) -> int:
+    """Persist the Wan output fps; unknown values become 24 with a warning. Returns the value stored."""
+    try:
+        v = int(fps)
+    except (TypeError, ValueError):
+        v = -1
+    if v not in _WAN_OUTPUT_FPS_ALLOWED:
+        logger.warning("[VideoSpeed] Wan output fps '%s' is not one of %s - storing 24.", fps, list(_WAN_OUTPUT_FPS_ALLOWED))
+        v = 24
+    _save_app_settings({"wan_output_fps": v})
+    return v
+
+
 def load_video_face_swap_setting() -> bool:
     """Read the persisted 'Face swap on video frames' toggle (default OFF). Long-form 11."""
     return bool(_load_app_settings().get("video_face_swap", False))

@@ -1594,20 +1594,19 @@ def _detect_video_family(filenames: list[str]) -> str:
     return ""
 
 
-# RENDER CANVAS DEFAULTS (user decision 2026-12-22): MiniMax H3 renders at 1344x768 (user decision, T1 H3 run 3); WanH3 and pseudo-hybrid render at 864x480 (the H3's
-# small canvas, on the 32-pixel grid: 27 x 15), Wan 2.2 at 832x480; the finished pieces are upscaled to 1080 lines tall.
-# Frame rate is NOT lowered: H3 and Wan nodes have no fps input (the model's motion timing and the H3 audio length
-# follow the frame count), so a lower render fps would change the clip's speed and break sound sync.
+# RENDER CANVAS DEFAULTS (user decision 2026-12-22, replacing the same-day render-small-then-upscale default): every video
+# model renders at FULL size and the app does NOT upscale by default. Render-small-then-upscale was tried and gave skin
+# smoothing, degraded hands and quivering; the excellent 12/21 clips were native 2048x1152 at 24 fps. MiniMax H3, WanH3 and
+# the pseudo-hybrid render at 2048x1152, Wan 2.2 at 1280x704. FlashVSR / SeedVR2 / lanczos stay selectable (upscaler param).
+# H3 and Wan nodes have no fps input (motion timing and H3 audio length follow the frame count): H3 stays 24 fps native;
+# Wan renders 16 fps and is interpolated to the wan_output_fps setting (see _wan_fps_plan).
 # Video-family canvas defaults + step grids (verified from each node's own
 # INPUT_TYPES defaults; the canvas follows the FAMILY, never the image model).
 _VIDEO_FAMILY_DEFAULTS: dict[str, dict[str, Any]] = {
     "wan": {"width": 832, "height": 480, "fps": 16, "step": 16, "clip_type": "wan",
             "frame_block": 4, "frame_offset": 1, "frame_min": 5},
-    # RENDER CANVAS (user decision 2026-12-22): every video renders at the family's LOWER canvas and the app then upscales
-    # each piece to the target (_video_upscale_size, FlashVSR by default). Wan 2.2 832x480 is the Wan 2.1 family default
-    # (the "wan" entry above, verified from the node defaults) - it is NOT separately verified for the 2.2 14B pair.
-    # The older 1280x704 stays available when a job names it (explicit size = no automatic upscale).
-    "wan22": {"width": 832, "height": 480, "fps": 16, "step": 32, "clip_type": "wan",
+    # FULL-SIZE RENDER (user decision 2026-12-22): Wan 2.2 renders at its own 1280x704 canvas, no automatic upscale.
+    "wan22": {"width": 1280, "height": 704, "fps": 16, "step": 32, "clip_type": "wan",
               "frame_block": 4, "frame_offset": 1, "frame_min": 5},
     # VACE / Wan Animate are Wan-family checkpoints: same text encoder (umt5),
     # same VAE, same 4k+1 frame grid (verified 2026-11-27 against ComfyUI master
@@ -1623,15 +1622,15 @@ _VIDEO_FAMILY_DEFAULTS: dict[str, dict[str, Any]] = {
     # res_multistep sampler with the simple scheduler (the template's own
     # KSamplerSelect + BasicScheduler defaults — euler gives noticeably softer
     # video), and a 17-frame temporal block (lengths snap to 17k+5, min 5).
-    # Default canvas is 1344x768 (the model's native local target), 8 steps, no
-    # turbo LoRA, and the finished video is upscaled by the app (user decision
-    # 2026-12-22, replacing the 2K default of 2026-12-20: harness realism
+    # Default canvas is 2048x1152 (full size, user decision 2026-12-22: the native 2K
+    # clips were the excellent ones; render-small-then-upscale was worse), 8 steps,
+    # no turbo LoRA, no automatic upscale (harness realism
     # comparison then was 2K/8-step 8/10, 1344x768/8-step 7/10, 8-step turbo
     # 6/10, 4-step turbo 4.5-5/10, 864x480 3.5/10). 2K stays available when the
     # job names width 2048 and height 1152; 1344x768 + 4-step turbo LoRA is
     # DRAFT mode only (AI instruction text, not enforced here).
     "minimax": {
-        "width": 1344, "height": 768, "fps": 24, "step": 32, "clip_type": "minimax",
+        "width": 2048, "height": 1152, "fps": 24, "step": 32, "clip_type": "minimax",
         "sampler": "res_multistep", "scheduler": "simple",
         "frame_block": 17, "frame_offset": 5, "frame_min": 5,
     },
@@ -1639,14 +1638,14 @@ _VIDEO_FAMILY_DEFAULTS: dict[str, dict[str, Any]] = {
     # WANH3 HYBRID (Long-form 8, 2026-12-22): Wan 2.2 T2V A14B drafts the shot at half the H3 canvas, MiniMax H3
     # makes the final video + audio (ComfyUI-WanH3 pack). Output is H3's: 24 fps, 32-pixel grid, 17k+5 frames.
     "wanh3": {
-        "width": 864, "height": 480, "fps": 24, "step": 32, "clip_type": "minimax",
+        "width": 2048, "height": 1152, "fps": 24, "step": 32, "clip_type": "minimax",
         "sampler": "euler", "scheduler": "simple",
         "frame_block": 17, "frame_offset": 5, "frame_min": 5,
     },
     # PSEUDO-HYBRID (Long-form 15): Wan 2.2 I2V animates the opening still, H3 refines it with a partial denoise. Output is H3's:
-    # 24 fps, 1344x768 canvas on a 32-pixel grid, 17k+5 frames; the refine sampler follows the H3 template (res_multistep / simple).
+    # 24 fps, 2048x1152 canvas on a 32-pixel grid, 17k+5 frames; the refine sampler follows the H3 template (res_multistep / simple).
     "wani2vh3": {
-        "width": 864, "height": 480, "fps": 24, "step": 32, "clip_type": "minimax",
+        "width": 2048, "height": 1152, "fps": 24, "step": 32, "clip_type": "minimax",
         "sampler": "res_multistep", "scheduler": "simple",
         "frame_block": 17, "frame_offset": 5, "frame_min": 5,
     },
@@ -1660,13 +1659,13 @@ _SEEDVR2_DEFAULT_VAE = "ema_vae_fp16.safetensors"
 
 
 def _norm_upscaler(upscaler: str) -> str:
-    """One of flashvsr / seedvr2 / lanczos / off. Unset or unknown = flashvsr (the default AI upscaler)."""
+    """One of flashvsr / seedvr2 / lanczos / off. Unset = off (user decision 2026-12-22: no upscaler by default); unknown = off + warning."""
     v = str(upscaler or "").strip().lower()
     if v in _VIDEO_UPSCALERS:
         return v
     if v:
-        logger.warning("[RecipeLib] Unknown video upscaler '%s' (expected one of %s) - using flashvsr.", v, ", ".join(_VIDEO_UPSCALERS))
-    return "flashvsr"
+        logger.warning("[RecipeLib] Unknown video upscaler '%s' (expected one of %s) - using off (no upscale).", v, ", ".join(_VIDEO_UPSCALERS))
+    return "off"
 
 
 def _video_upscale_size(family: str, width: int, height: int, upscale: float, canvas_defaulted: bool, upscaler: str = "") -> tuple[int, int]:
@@ -1679,7 +1678,7 @@ def _video_upscale_size(family: str, width: int, height: int, upscale: float, ca
     Wan families. `upscaler` = "off" also disables it. The method (FlashVSR, SeedVR2 or a plain lanczos
     resize) is built by _build_video_upscale()."""
     if _norm_upscaler(upscaler) == "off":
-        logger.info("[RecipeLib] Video upscale off: the job asked for no upscaler.")
+        logger.info("[VideoSpeed] Video upscaler: off (none chosen) - the video is delivered at its render canvas %dx%d.", width, height)
         return 0, 0
     try:
         factor = float(upscale)
@@ -1752,6 +1751,12 @@ def _build_video_upscale(
         "inputs": {"image": ref, "upscale_method": "lanczos", "width": up_w, "height": up_h, "crop": "disabled"},
     }
     return [node_id, 0]
+
+
+def _wan_fps_plan(out_fps: int) -> tuple[int, int]:
+    """(RIFE multiplier, keep-every-Nth) that turns Wan's native 16 fps into `out_fps`: 24 = x3 then every 2nd frame,
+    32 = x2, 48 = x3; anything else (16 or unknown) = (1, 1) = no interpolation. Used by the wan_output_fps setting."""
+    return {24: (3, 2), 32: (2, 1), 48: (3, 1)}.get(int(out_fps or 0), (1, 1))
 
 
 def _add_piece_interpolation(
@@ -2977,6 +2982,7 @@ def build_workflow_from_models(
     upscaler: str = "",
     upscaler_preset: str = "",
     upscaler_model: str = "",
+    wan_output_fps: int = 16,
     piece_beats: Any = None,
     pseudo_refine_denoise: float = 0.12,
     pseudo_refine_mode: str = "core",
@@ -3926,13 +3932,31 @@ def build_workflow_from_models(
                 },
             }
             graph["8"] = {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": vae_ref}}
+        # WAN OUTPUT FPS (user decision 2026-12-22): Wan renders 16 fps natively; RIFE raises it to the wan_output_fps setting.
+        # A job's own explicit interpolation (interpolate > 1) wins. H3 / hybrids are never touched (24 fps native).
+        _wan_mult, _wan_nth = 1, 1
+        if _video_family in ("wan", "wan22") and int(interpolate) <= 1 and int(wan_output_fps or 0) > 16:
+            _wm, _wn = _wan_fps_plan(int(wan_output_fps))
+            if _wm <= 1:
+                logger.warning("[VideoSpeed] Wan output fps %s is not one of 16/24/32/48 - keeping 16 fps.", wan_output_fps)
+            elif not str(interpolate_model or "").strip():
+                logger.warning("[VideoSpeed] Wan output fps %s needs a RIFE frame-interpolation model but none is queued - keeping 16 fps.", wan_output_fps)
+            elif _wan_lens and _wn > 1:
+                logger.warning("[VideoSpeed] Wan output fps %s is not supported on a long joined Wan clip (pieces are joined at whole multiples of 16 fps) - keeping 16 fps for this clip.", wan_output_fps)
+            else:
+                _wan_mult, _wan_nth = _wm, _wn
+        logger.info(
+            "[VideoSpeed] %s render canvas %dx%d, upscaler %s, render fps %.0f -> output fps %.1f (RIFE x%d, keep every %d).",
+            _video_family, width, height, _norm_upscaler(upscaler), _fps,
+            _fps * (int(interpolate) if int(interpolate) > 1 else _wan_mult) / _wan_nth, (int(interpolate) if int(interpolate) > 1 else _wan_mult), _wan_nth,
+        )
         if _wan_lens:
             return _build_wan_chain(
                 graph, is_14b=_wan_is_14b, svi=_wan_svi, lens=_wan_lens, overlap=wan_chain_overlap(_wan_is_14b, _wan_svi),
                 prompt=prompt, piece_beats=piece_beats, fps=_fps, seed=int(seed), steps=_steps, cfg=_cfg, sampler=sampler,
                 scheduler=scheduler, width=width, height=height, vae_ref=vae_ref, clip_ref=clip_ref, high_ref=high_ref,
                 low_ref=low_ref, model_ref=model_ref, loras=loras, diffusion_all=list(diffusion) + list(_svi_extra_files),
-                interpolate=int(interpolate), interpolate_model=interpolate_model, upscale=upscale, upscaler=upscaler,
+                interpolate=(int(interpolate) if int(interpolate) > 1 else _wan_mult), interpolate_model=interpolate_model, upscale=upscale, upscaler=upscaler,
                 upscaler_preset=upscaler_preset, upscaler_model=upscaler_model, canvas_defaulted=_canvas_defaulted,
                 refine=refine, shift=_wan22_shift,
             )
@@ -3962,25 +3986,30 @@ def build_workflow_from_models(
         # FRAME INTERPOLATION (opt-in, 2026-11-27): ComfyUI's own RIFE/FILM node
         # raises the frame count for smoother motion; the clip is written at the
         # raised fps. Needs a frame-interpolation model queued.
-        if int(interpolate) > 1:
+        _ie = int(interpolate) if int(interpolate) > 1 else _wan_mult
+        _in = 1 if int(interpolate) > 1 else _wan_nth
+        if _ie > 1:
             if not str(interpolate_model or "").strip():
                 raise ValueError(
                     "Frame interpolation was requested but no frame-interpolation model is queued. "
                     "Queue one (models_search 'rife' or 'film') with model_type 'frame_interpolation'."
                 )
             graph["45"] = {"class_type": "FrameInterpolationModelLoader", "inputs": {"model_name": str(interpolate_model)}}
-            graph["46"] = {"class_type": "FrameInterpolate", "inputs": {"interp_model": ["45", 0], "images": _frames_out, "multiplier": int(interpolate)}}
+            graph["46"] = {"class_type": "FrameInterpolate", "inputs": {"interp_model": ["45", 0], "images": _frames_out, "multiplier": _ie}}
             _frames_out = ["46", 0]
-            _out_fps = _fps * int(interpolate)
+            if _in > 1:
+                graph["48"] = {"class_type": "VHS_SelectEveryNthImage", "inputs": {"images": _frames_out, "select_every_nth": _in, "skip_first_images": 0}}
+                _frames_out = ["48", 0]
+            _out_fps = _fps * _ie / _in
             logger.info(
-                "[RecipeLib] Frame interpolation on (x%d) - the clip is written at %.0f fps.",
-                int(interpolate), _out_fps,
+                "[RecipeLib] Frame interpolation on (x%d, keep every %d) - the clip is written at %.0f fps.",
+                _ie, _in, _out_fps,
             )
         _up_w, _up_h = _video_upscale_size(_video_family, width, height, upscale, _canvas_defaulted, upscaler)
         if _up_w:
             _frames_out = _build_video_upscale(
                 graph, _frames_out, "47", width, height, _up_w, _up_h,
-                int(_frames) * max(1, int(interpolate)),
+                int(_frames) * max(1, _ie) // max(1, _in),
                 upscaler, upscaler_preset, upscaler_model,
             )
         graph["9"] = {

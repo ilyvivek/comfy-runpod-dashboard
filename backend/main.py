@@ -2845,6 +2845,10 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                  if str(m.get("type") or "").lower() == "frame_interpolation"),
                 "",
             )
+            from backend.generation_queue import load_wan_output_fps_setting as _wofs
+            _wan_out_fps = int(_p.get("wan_output_fps") or 0) or _wofs()
+            logger.info("[VideoSpeed] Wan output fps for this job: %s (job value or the app setting; RIFE model queued: %s).",
+                        _wan_out_fps, interp_model_name or "none")
             workflow = build_workflow_from_models(
                 models=queued,
                 prompt=str(_p.get("prompt") or ""),
@@ -2885,6 +2889,8 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 upscaler=str(_p.get("upscaler") or ""),
                 upscaler_preset=str(_p.get("upscaler_preset") or ""),
                 upscaler_model=str(_p.get("upscaler_model") or ""),
+                # WAN OUTPUT FPS (2026-12-22): app setting (default 24); a job's own value wins. Wan only; H3 stays 24 fps native.
+                wan_output_fps=_wan_out_fps,
                 # TIMED BEATS PER PIECE (Long-form 14): optional list of {start_s, text}; validated in the builder.
                 piece_beats=_p.get("piece_beats"),
                 # PSEUDO-HYBRID (Long-form 15): refine strength / mode / sound pass (only the pseudo-hybrid family reads them).
@@ -5000,6 +5006,28 @@ async def agent_mode_set(req: AgentModeToggleRequest) -> dict[str, Any]:
     logger.info("[Server] Use VS Code for Agent set to %s.", enabled)
     await broadcast({"type": "agent_mode_changed", "data": {"use_vscode_agent": enabled}})
     return {"ok": True, "use_vscode_agent": enabled}
+
+
+class WanOutputFpsRequest(BaseModel):
+    wan_output_fps: int | None = None
+    fps: int | None = None
+
+
+@app.get("/api/settings/wan-output-fps")
+async def wan_output_fps_get() -> dict[str, Any]:
+    """Wan output frame rate (user decision 2026-12-22): 16 = off, 24 (default), 32, 48. Wan renders 16 fps; RIFE raises it."""
+    from backend.generation_queue import load_wan_output_fps_setting
+    v = load_wan_output_fps_setting()
+    return {"ok": True, "fps": v, "wan_output_fps": v, "allowed": [16, 24, 32, 48]}
+
+
+@app.post("/api/settings/wan-output-fps")
+async def wan_output_fps_set(req: WanOutputFpsRequest) -> dict[str, Any]:
+    from backend.generation_queue import save_wan_output_fps_setting
+    raw = req.wan_output_fps if req.wan_output_fps is not None else req.fps
+    v = save_wan_output_fps_setting(raw if raw is not None else 24)
+    logger.info("[VideoSpeed] Wan output fps set to %s (asked for %s).", v, raw)
+    return {"ok": True, "fps": v, "wan_output_fps": v}
 
 
 class VideoFaceSwapRequest(BaseModel):

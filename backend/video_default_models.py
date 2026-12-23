@@ -269,6 +269,22 @@ def resolve(
         resolved.append(model)
     if not any(m["type"] in ("checkpoints", "diffusion_models") for m in resolved):
         raise ValueError(f"The {label_for(choice)} has no base model left with a download link, so there is nothing to start with.")
+    # WAN OUTPUT FPS (2026-12-22): Wan sets are rendered at 16 fps and raised by RIFE, so queue the RIFE file when the setting is above 16.
+    if choice in ("wan22", "wan22_i2v") and not any(m["type"] == "frame_interpolation" for m in resolved):
+        try:
+            from backend.generation_queue import load_wan_output_fps_setting
+            _wf = load_wan_output_fps_setting()
+        except Exception:
+            _wf = 16
+        if _wf > 16:
+            _rn = _INTERP[0][1]
+            _re = library.get(_rn) if isinstance(library, dict) else None
+            _ru = str((_re or {}).get("url") or "").strip() if isinstance(_re, dict) else ""
+            if _ru.startswith(("http://", "https://")):
+                resolved.append({"filename": _rn, "type": "frame_interpolation", "url": _ru, "size_mb": float((_re or {}).get("size_mb", 0) or 0)})
+                logger.info("[VideoSpeed] Wan output fps %d: %s added to the %s so RIFE can raise 16 fps to %d.", _wf, _rn, label_for(choice), _wf)
+            else:
+                logger.warning("[VideoSpeed] Wan output fps %d needs %s but the model library has no download link for it - Wan will stay at 16 fps.", _wf, _rn)
     rank = {"diffusion_models": 0, "checkpoints": 0, "text_encoders": 1, "vae": 2, "frame_interpolation": 3, "loras": 4}
     resolved.sort(key=lambda m: rank.get(str(m.get("type") or ""), 9))
     return resolved, notes
@@ -295,8 +311,10 @@ def frames_for_seconds(choice: str, seconds: float) -> int:
 
 def canvas_for(choice: str, draft: bool = False) -> tuple[int, int]:
     vd = _VIDEO_FAMILY_DEFAULTS.get(family_of(choice), {})
-    # Draft uses the same low render canvas as every video (user decision 2026-12-22).
-    return int(vd.get("width") or 864), int(vd.get("height") or 480)
+    # Full-size rendering for every video (user decision 2026-12-22); a draft is the smaller H3 canvas.
+    if draft and choice == "minimax":
+        return 1344, 768
+    return int(vd.get("width") or 1344), int(vd.get("height") or 768)
 
 
 # --- self-check against the graph builders ---
