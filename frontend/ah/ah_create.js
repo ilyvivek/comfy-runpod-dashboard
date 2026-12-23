@@ -806,8 +806,18 @@
         box.scrollTop = box.scrollHeight;
     }
 
+    // A new launch or another session must never inherit the last pod's numbers (harness 2026-12-22: a refused launch showed the old pod's cost).
+    function resetPodGlobals(why) {
+        G.boot = null; G.steps = {}; G.lastCost = 0; G.liveDl = { active: [], done: [], failed: [] };
+        S.podStatus = null; S.liveDownloads = { active: [], done: [], failed: [] };
+        try { window.__lastPodStatus = null; } catch (e) { /* ignore */ }
+        clog(`Pod card data cleared (${why}): the next pod card only shows numbers from the pod of its own launch.`);
+    }
+
     function applySessionLocal(ses) {
         ses = ses || {};
+        try { resetPodGlobals("session switched"); } catch (e) { /* ignore */ }
+        G.lastRunErr = ""; S.sessErr = String(ses.last_error || "");
         const cs = window.__chatState;
         const hasFull = !!(ses.chat_html || (ses.history && ses.history.length));
         if (cs && hasFull) {
@@ -1263,8 +1273,18 @@
             const type = ev && ev.type;
             const d = (ev && ev.data) || {};
             let render = true;
-            if (type === "pod_launch_started") {
+            if (type === "agent_run_done") {
+                const oc = String(d.outcome || "done");
+                if (d.error && oc !== "done") {
+                    G.lastRunErr = String(d.error);
+                    if (d.run_id) { (S.runErr || (S.runErr = {}))[d.run_id] = String(d.error); }
+                }
+                const op0 = openPod();
+                if (op0 && !op0.pod_id && oc !== "done") closePodRecord(op0, "the run ended (" + oc + ") before any pod started");
+            } else if (type === "pod_launch_started") {
                 resetFeedForLaunch();
+                resetPodGlobals("a new launch started");
+                G.lastRunErr = "";
                 G.job = null;
                 G.lastDone = null;
                 S.lastLaunchSid = S.activeId;
@@ -1619,6 +1639,10 @@
         const durs = done.map((r) => Number(r.dur) || 0).filter(Boolean);
         const c1 = chatCostNow();
         const aiCost = (rec.chat0 != null && c1 != null) ? Math.max(0, c1 - rec.chat0) : null;
+        // no pod id was ever reported for this launch: nothing was created, so nothing is billed and no old pod numbers may appear
+        const refused = !rec.pod_id;
+        if (refused) { rec.gpu = null; rec.cloud = null; rec.rate = null; rec.cost = null; rec.run_s = 0; rec.t_ready = 0; }
+        const gb = refused ? null : G.boot;
         const st = {
             gpu: rec.gpu || null, cloud: rec.cloud || null, rate: rec.rate != null ? rec.rate : null,
             start_s: rec.t_ready ? Math.max(0, Math.round(rec.t_ready - rec.t_launch)) : null,
@@ -1629,13 +1653,15 @@
             avg_s: durs.length ? Math.round(durs.reduce((a, b) => a + b, 0) / durs.length) : null,
             ai_cost: aiCost && aiCost > 0 ? aiCost : null,
             // model downloads, measured on the pod's own clock (2026-12-19)
-            dl_mbs: (G.boot && G.boot.download_avg_mbs != null) ? Number(G.boot.download_avg_mbs) : null,
-            dl_s: (G.boot && G.boot.download_secs != null) ? Number(G.boot.download_secs) : null,
-            dl_mb: (G.boot && G.boot.total_mb) ? Number(G.boot.total_mb) : null,
+            dl_mbs: (gb && gb.download_avg_mbs != null) ? Number(gb.download_avg_mbs) : null,
+            dl_s: (gb && gb.download_secs != null) ? Number(gb.download_secs) : null,
+            dl_mb: (gb && gb.total_mb) ? Number(gb.total_mb) : null,
         };
-        rec.failed_boot = !rec.t_ready;
+        rec.refused = refused;
+        if (refused) { rec.reason = G.lastRunErr || S.sessErr || rec.reason || ""; clog(`Pod card closed as a refused launch (${why}); no pod id was reported. Reason: ${rec.reason || "none given"}.`); }
+        rec.failed_boot = !refused && !rec.t_ready;
         rec.stats = st;
-        rec.setup = Object.assign({}, G.steps || {});
+        rec.setup = refused ? {} : Object.assign({}, G.steps || {});
         S.flipPod = rec.k;
         const missing = Object.keys(st).filter((k) => st[k] == null);
         clog(`Pod card turned into a summary (${why}): ${done.length} image(s) finished, ${failed.length} failed.${missing.length ? " Not available, so left out: " + missing.join(", ") + "." : ""}`);
@@ -1657,14 +1683,17 @@
         }
         if (!op) return;
         if (live) {
-            op.seen_live = true;
-            if (st.pod_id) op.pod_id = st.pod_id;
-            if (st.gpu_label) op.gpu = st.gpu_label;
-            if (st.cloud_type) op.cloud = st.cloud_type;
-            if (Number(st.cost_per_hr) > 0) op.rate = Number(st.cost_per_hr);
-            const c = Number(st.estimated_cost || 0); if (c > (op.cost || 0)) op.cost = c;
-            const rs = Number(st.runtime_seconds || 0); if (rs > (op.run_s || 0)) op.run_s = rs;
-            if (status === "running" && st.comfy_ready && !op.t_ready) { op.t_ready = now; clog(`Pod ready ${Math.round(now - op.t_launch)} s after the GPU race started.`); scheduleSave("the pod became ready"); }
+            // only a pod id the backend reported counts as THIS launch's pod; without one, copy nothing
+            if (st.pod_id) {
+                op.seen_live = true;
+                op.pod_id = st.pod_id;
+                if (st.gpu_label) op.gpu = st.gpu_label;
+                if (st.cloud_type) op.cloud = st.cloud_type;
+                if (Number(st.cost_per_hr) > 0) op.rate = Number(st.cost_per_hr);
+                const c = Number(st.estimated_cost || 0); if (c > (op.cost || 0)) op.cost = c;
+                const rs = Number(st.runtime_seconds || 0); if (rs > (op.run_s || 0)) op.run_s = rs;
+            }
+            if (st.pod_id && status === "running" && st.comfy_ready && !op.t_ready) { op.t_ready = now; clog(`Pod ready ${Math.round(now - op.t_launch)} s after the GPU race started.`); scheduleSave("the pod became ready"); }
         } else if (op.seen_live || now - op.t_launch > 90) {
             closePodRecord(op, "the pod is " + status);
         }
@@ -1811,8 +1840,11 @@
     function renderPodCard() {
         const host = $("ah-pod-card");
         if (!host) return;
-        const st = S.podStatus || window.__lastPodStatus || { status: "offline" };
-        const status = String(st.status || "offline").toLowerCase();
+        let st = S.podStatus || window.__lastPodStatus || { status: "offline" };
+        let status = String(st.status || "offline").toLowerCase();
+        // "Starting the pod" is only for a session that has a running launch (harness 2026-12-22: it showed in a fresh session before Approve)
+        const launchHere = S.lastLaunchSid === S.activeId || (S.queueJobs || []).some((j) => jobOwner(j) === S.activeId && JOB_LIVE.includes(String(j.status || "").toLowerCase()));
+        if (!launchHere && (status === "creating" || status === "starting" || (status === "running" && !st.comfy_ready))) { st = { status: "offline" }; status = "offline"; }
         const provKey = st.provider || "runpod_pod";
         const P = providerProfile(provKey);
         const provBadge = st.provider_label || P.label;
@@ -2537,6 +2569,14 @@
         const tag = st.cloud ? String(st.cloud).toLowerCase() : "";
         const sub = [st.rate != null ? `$${Number(st.rate).toFixed(2)}/hr` : "", rec.t_end ? new Date(rec.t_end * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : ""].filter(Boolean).join(" · ");
         const flip = S.flipPod === rec.k ? " flip" : "";
+        if (rec.refused) {
+            const why = rec.reason || G.lastRunErr || S.sessErr || "";
+            return `<section class="ah-gs ah-pod-sum${flip}" data-pod-key="${esc(rec.k)}">` +
+                `<div class="ah-pod-top"><span class="ah-pod-dot err"></span>` +
+                `<div class="ah-pod-titles"><span class="ah-pod-title">${esc(why ? "Launch refused" : "Launch stopped before a pod started")}</span>` +
+                `<span class="ah-pod-sub">${esc(why || "No reason was reported")}</span></div></div>` +
+                `<div class="ah-pod-stats"><div class="ah-pod-stat accent"><span class="ah-pod-stat-k">Pod cost</span><span class="ah-pod-stat-v">$0.00 · no pod was created</span></div></div></section>`;
+        }
         // A parked pod is not "finished" (harness 2026-12-19): say so while it sits in the parked pool.
         const parkedNow = !!rec.pod_id && ((S.parked && S.parked.parked_pods) || []).some((p) => p && p.pod_id === rec.pod_id);
         return `<section class="ah-gs ah-pod-sum${flip}" data-pod-key="${esc(rec.k)}">` +
@@ -4853,6 +4893,10 @@
             if (state === "running") top += `<div class="ah-ps-bar" role="progressbar" aria-valuenow="${pctAll}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pctAll}%"></i></div>`;
             if (state === "running" && filmTxt) top += `<p class="ah-ps-note">${esc(filmTxt)}…</p>`;
             if (total) top += `<ul class="ah-ps-rows">${sheetRowsHtml(rows, approving ? "approval" : "run")}</ul>`;
+            if (!approving && (state === "failed" || state === "ended" || state === "mixed")) {
+                const why = (runId && S.runErr && S.runErr[runId]) || (!runId ? G.lastRunErr : "") || (state !== "mixed" ? S.sessErr : "") || "";
+                if (why) top += `<p class="ah-ps-note">Why it stopped: ${esc(why)}</p>`;
+            }
             if (approving) {
                 const seen = new Set(), union = [];
                 items.forEach((it) => it.models.forEach((m) => { const k = m.file + "|" + m.strength; if (!seen.has(k)) { seen.add(k); union.push(m); } }));
