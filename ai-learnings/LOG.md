@@ -339,3 +339,11 @@ Task: Outputs panel chronological redesign, moved-stills 404 fix, gallery hides 
 ## 2026-12-23 — Claude Code — Long-form test loop + crash pod leak
 
 Task: outputs redesign + autonomous long-form test loop. Main ~55 steps, ~115k avg (over cap; user asked to stay in chat). Helpers all under 35 steps. Misses: (1) a paid pod billed ~7 h after VS Code crash killed the app hard - the main model did not check pod state on resume until the user asked; (2) chat ran past the 50-step cap.
+
+## 2026-12-23 — Claude Code — Pod watchdog + T3a + parking audit
+
+Task: pod watchdog after hard app kill; T3a pseudo-hybrid paid run; parking audit.
+Numbers: main ~30 steps; implementer 23 turns/100k avg; harness-runner 41 turns/90k avg, 13 wait checks.
+Misses: harness-runner exceeded 40 turns and polled 13x despite stall_watch rule; implementer brief bundled guard+startup marker+fallback+harness (5 items) in one helper (rule 21/24); T3a launched without checking the case wait cap vs expected film length (~25 min/shot) -> paid run wasted.
+Good: pod check first, evidence-based diagnosis, guard live-verified, parking audit found park setting OFF before any code change.
+Next time: before a paid long-form run, compute expected render time vs case timeout offline.
