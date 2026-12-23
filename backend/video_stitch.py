@@ -908,6 +908,32 @@ def _audio_levels(exe: str, path: Path) -> tuple[float | None, float | None]:
         return None, None
 
 
+def _replace_with_retry(tmp: Path, src: Path) -> bool:
+    """Swap tmp over src, tolerating a player/scanner that holds src open (Windows 'Access denied').
+    Rename up to 8 times with 1 s waits, then copy tmp over src; if that fails too the original stays untouched. tmp never survives."""
+    import os as _os, shutil as _sh, time as _t
+    last = ""
+    for attempt in range(1, 9):
+        try:
+            _os.replace(tmp, src)
+            if attempt > 1:
+                logger.info("[VideoStitch] Loudness swap for %s worked on attempt %d.", src.name, attempt)
+            return True
+        except OSError as exc:
+            last = str(exc)
+            logger.warning("[VideoStitch] Loudness swap for %s failed (%s) - attempt %d of 8, waiting 1 s.", src.name, exc, attempt)
+            _t.sleep(1.0)
+    try:
+        _sh.copyfile(tmp, src)
+        logger.warning("[VideoStitch] Loudness swap for %s kept failing (%s); COPIED the louder file over it instead.", src.name, last)
+        tmp.unlink(missing_ok=True)
+        return True
+    except OSError as exc:
+        logger.error("[VideoStitch] Loudness fix could not replace %s (rename failed: %s; copy failed: %s) - the original sound is kept, temp file removed.", src.name, last, exc)
+        tmp.unlink(missing_ok=True)
+        return False
+
+
 def normalize_video_loudness(video_path: Path, target_lufs: float = -16.0) -> bool:
     """Bring a finished video's sound up to a normal listening level (about -16 LUFS), in place.
 
@@ -930,7 +956,8 @@ def normalize_video_loudness(video_path: Path, target_lufs: float = -16.0) -> bo
             tmp.unlink(missing_ok=True)
             return False
         after = _audio_levels(exe, tmp)
-        tmp.replace(src)
+        if not _replace_with_retry(tmp, src):
+            return False
         logger.info("[VideoStitch] Loudness normalised to %.0f LUFS for %s: mean %s dB -> %s dB, peak %s dB -> %s dB.",
                     target_lufs, src.name, before[0], after[0], before[1], after[1])
         return True

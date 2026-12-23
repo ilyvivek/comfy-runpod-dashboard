@@ -1843,13 +1843,15 @@ class RunPodManager:
             f"      python3 -m venv \"$VENV_DIR\" 2>/dev/null || echo \"[bootstrap] WARNING: venv creation FAILED - the system python will be used\"; "
             f"      if [ -x \"$VENV_PIP\" ]; then PIP_BIN=\"$VENV_PIP\"; "
             f"        ( timeout 900 \"$VENV_PIP\" install $TORCH_PKGS --index-url \"$TORCH_INDEX\" "
-            f"        && timeout 600 \"$VENV_PIP\" install -q -r {_cdir}/requirements.txt "
+            f"        && {{ timeout 600 \"$VENV_PIP\" install -r {_cdir}/requirements.txt > /tmp/pip_requirements.log 2>&1 "
+            f"        || {{ echo \"[bootstrap] WARNING: ComfyUI pip install FAILED - last 30 lines of /tmp/pip_requirements.log:\"; tail -n 30 /tmp/pip_requirements.log; false; }}; }} "
             f"        && {{ mkdir -p \"$(dirname \"$VENV_MARKER\")\" 2>/dev/null; touch \"$VENV_MARKER\" 2>/dev/null || true; }} ) & "
             f"        PIP_PID=$!; fi; "
             f"    fi; "
             f"  else PIP_BIN=\"$VENV_PIP\"; fi; "
             f"elif [ ! -f {_cdir}/requirements.txt.installed ]; then "
-            f"  ( timeout 600 pip install -q -r {_cdir}/requirements.txt "
+            f"  ( {{ timeout 600 pip install -r {_cdir}/requirements.txt > /tmp/pip_requirements.log 2>&1 "
+            f"  || {{ echo \"[bootstrap] WARNING: ComfyUI pip install FAILED - last 30 lines of /tmp/pip_requirements.log:\"; tail -n 30 /tmp/pip_requirements.log; false; }}; }} "
             f"  && touch {_cdir}/requirements.txt.installed ) & "
             f"  PIP_PID=$!; fi",
             'echo "[bootstrap] TIMING: ComfyUI deps install STARTED in the background at $(( $(date +%s) - BOOT_T0 )) s (overlapped with the model downloads)"',

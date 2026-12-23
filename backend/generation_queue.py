@@ -238,6 +238,27 @@ class GenerationJob:
         }
 
 
+def _resolve_still_path(path: str) -> str:
+    """The real file for a still path: the path itself when it exists, else where the film code moved it
+    (films/<group>/shots/...), else "" (nothing found). Logs which one was used."""
+    p = str(path or "")
+    if not p:
+        return ""
+    try:
+        if Path(p).is_file():
+            return p
+        from backend.film_store import find_moved_file, to_rel
+        rel = to_rel(p)
+        moved = find_moved_file(rel) if rel else None
+        if moved and moved.is_file():
+            logger.info("[GenQueue] Still %s no longer exists at its old path; found it where the film code moved it: %s.", p, moved)
+            return str(moved)
+        logger.warning("[GenQueue] Still %s does not exist and the film code has no moved copy of it (looked up %r).", p, rel)
+    except Exception as exc:
+        logger.warning("[GenQueue] Could not look up a moved copy of still %s (%s).", p, exc)
+    return ""
+
+
 class GenerationQueue:
     """The job list + the single worker that drains it."""
 
@@ -535,6 +556,10 @@ class GenerationQueue:
                     if _ts >= best_ts:
                         best_job, best_path, best_ts = _other, str(_f), _ts
                     break
+        if best_path and not Path(best_path).is_file():
+            _real = _resolve_still_path(best_path)
+            if _real:
+                best_path = _real
         return best_job, best_path
 
     def _stills_needed_by_pending_videos(self) -> set[str]:
@@ -1038,11 +1063,24 @@ class GenerationQueue:
                             _candidate_ts = _ts
                             _candidate_path = str(_f)
                         break
-            if not _candidate_path:
-                _remembered = str(job.params.get("_first_frame_still") or "")
-                if _remembered and _Path(_remembered).is_file():
-                    _candidate_path = _remembered
-                    logger.info("[GenQueue] Job %s: the still's job record is gone — using the remembered still file %s.", job.job_id, _remembered)
+            _remembered = str(job.params.get("_first_frame_still") or "")
+            if _remembered and _Path(_remembered).is_file():
+                if _candidate_path != _remembered:
+                    logger.info("[GenQueue] Job %s: using the remembered still file %s (queue record said %r).", job.job_id, _remembered, _candidate_path)
+                _candidate_path = _remembered
+            elif _candidate_path:
+                _real = _resolve_still_path(_candidate_path)
+                if _real:
+                    if _real != _candidate_path:
+                        logger.info("[GenQueue] Job %s: the queue's still %s is gone; using the moved copy %s.", job.job_id, _candidate_path, _real)
+                    _candidate_path = _real
+                else:
+                    logger.warning("[GenQueue] Job %s: the queue's still %s is missing on disk and nothing else was found.", job.job_id, _candidate_path)
+            elif _remembered:
+                _real = _resolve_still_path(_remembered)
+                if _real:
+                    _candidate_path = _real
+                    logger.info("[GenQueue] Job %s: the still's job record is gone — using the moved still file %s.", job.job_id, _real)
             if not _candidate_path:
                 raise RuntimeError(
                     ("This video needs scene %d's still as its first frame, but no completed image job for that scene "

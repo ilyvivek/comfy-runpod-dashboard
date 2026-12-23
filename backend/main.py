@@ -6920,7 +6920,15 @@ def _scan_outputs() -> list[dict[str, Any]]:
                     # A half-written colour-grade temp file must never show up.
                     if "_gradetmp" in f.stem:
                         continue
-                    results.append(_output_entry(f))
+                    _entry = _output_entry(f)
+                    if f.suffix.lower() in (".mp4", ".webm", ".mov", ".mkv"):
+                        try:
+                            from backend.film_store import is_film_part_clip
+                            if is_film_part_clip(f"{day_dir.name}/{f.name}"):
+                                _entry["film_part"] = True
+                        except Exception as _exc:
+                            logger.warning("[Gallery] Could not check whether %s is a film shot clip (%s) - it stays visible.", f.name, _exc)
+                    results.append(_entry)
                     index.setdefault(f.name, f)
                     seen.add(str(f))
         _OUTPUT_INDEX.clear()

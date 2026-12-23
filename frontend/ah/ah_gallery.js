@@ -394,7 +394,7 @@
 
                 if (outputs.status === "fulfilled" && Array.isArray(outputs.value)) {
                     // Long-form 12: shot clips and stills live under films/ and never show in the gallery; only the final film does.
-                    const noFilmParts = outputs.value.filter((it) => !(it && (/(^|\/)films\//i.test(String(it.url || "")) || /^films(\/|$)/i.test(String(it.date || "")))));
+                    const noFilmParts = outputs.value.filter((it) => !(it && (/(^|\/)films\//i.test(String(it.url || "")) || /^films(\/|$)/i.test(String(it.date || "")) || it.film_part === true)));
                     if (noFilmParts.length !== outputs.value.length) glog(`[Timeline] ${outputs.value.length - noFilmParts.length} shot clip/still file(s) hidden from the gallery.`);
                     state.items = collapseSegmentPieces(noFilmParts);
                     try { if (window.AHTimeline) window.AHTimeline.refresh(); } catch (e) { /* ignore */ }
@@ -2794,6 +2794,12 @@
         applyViewerTransform();
         renderViewerStrip();
         syncViewerChrome();
+        try {
+            if (window.AHFilmClips) window.AHFilmClips.onMedia(vidMode ? it : null, {
+                play: (url, name) => { if (state.vPlayer) state.vPlayer.open(url, { name }); else { vid.controls = true; vid.src = url; } },
+                reload: () => loadCurrentViewerMedia(),
+            });
+        } catch (e) { /* the clips strip must never break the viewer */ }
         fetchDetailsFor(it).then(() => {
             if (currentViewerItem() === it && state.vOpen) { syncViewerChrome(); if (state.vPlayer) state.vPlayer.refreshInfo(); }
         });

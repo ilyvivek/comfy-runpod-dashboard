@@ -188,7 +188,50 @@ def find_moved_file(rel: str) -> Path | None:
                 p = to_abs(s.get("clip_file"))
                 if p and p.is_file():
                     return p
+            if str(s.get("orig_still") or "").replace("\\", "/").lstrip("/") == want and s.get("still_file"):
+                p = to_abs(s.get("still_file"))
+                if p and p.is_file():
+                    return p
     return None
+
+
+def is_film_part_clip(rel: str) -> bool:
+    """True when this output file (day-folder path like '2026-12-22/x.mp4') is a SHOT clip of a film, not its final video.
+    Matches the moved clip's old name (orig_clip) and the clip's current name (clip_file). Used to hide shot clips from the gallery."""
+    want = str(rel or "").strip().replace("\\", "/").lstrip("/")
+    if not want:
+        return False
+    return want in _film_part_names()
+
+
+_PART_CACHE: dict[str, Any] = {"stamp": None, "names": set()}
+
+
+def _film_part_names() -> set[str]:
+    root = films_root()
+    if not root.is_dir():
+        return set()
+    try:
+        dirs = [d for d in root.iterdir() if d.is_dir()]
+        stamp = tuple(sorted((d.name, (d / "film.json").stat().st_mtime_ns if (d / "film.json").is_file() else 0) for d in dirs))
+    except OSError:
+        return set()
+    if _PART_CACHE["stamp"] == stamp:
+        return _PART_CACHE["names"]
+    names: set[str] = set()
+    for d in dirs:
+        rec = _read_json(d / "film.json")
+        if not isinstance(rec, dict):
+            continue
+        keep = {str(rec.get("final_file") or "").replace("\\", "/").lstrip("/"), str(rec.get("ungraded_file") or "").replace("\\", "/").lstrip("/")}
+        for s in rec.get("shots") or []:
+            for k in ("clip_file", "orig_clip"):
+                n = str(s.get(k) or "").replace("\\", "/").lstrip("/")
+                if n and n not in keep:
+                    names.add(n)
+    _PART_CACHE["stamp"] = stamp
+    _PART_CACHE["names"] = names
+    return names
 
 
 def ensure_shot_frame(group: str, shot_no: int) -> Path | None:
@@ -515,6 +558,9 @@ def _join_blocking(rec: dict[str, Any], new_shots: dict[int, dict[str, str]] | N
                 sdst, _ok = _move_clip_safely(still, sdst, f"shot {n} still {still.name}")
                 if _ok:
                     moved_names.append(still.name)
+                    if sdst.resolve() != still.resolve():
+                        entry["orig_still"] = to_rel(still)
+                        logger.info("[Film] Moved shot %d still %s -> %s (the old link still works).", n, still.name, to_rel(sdst))
             entry["still_file"] = to_rel(sdst)
         new_shots[n] = dict(entry)
         clips.append(dst)
