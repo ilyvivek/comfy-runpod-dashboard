@@ -1550,6 +1550,19 @@ class RunPodManager:
             # without re-downloading torch.
             'USE_VENV="0"',
             'VENV_SYS_PKGS="0"',
+            # SPEED (2026-12-23): the log warns that cu128 torch performs terribly on newer GPUs. Non-Blackwell
+            # pods switch to cu130 torch when the pod's driver supports CUDA >= 13.0 (read from the nvidia-smi
+            # header). TORCH_AUTO13=1 marks this runtime switch so a failed install can fall back to cu128.
+            'TORCH_AUTO13="0"',
+            'TORCH_NOTE=""',
+            'TORCH_INDEX="https://download.pytorch.org/whl/cu130"',
+            'TORCH_PKGS="torch==2.9.0 torchvision==0.24.0"',
+            'if [ "$TORCH_VARIANT" != "cu13" ]; then',
+            '  DRV_CUDA="$(nvidia-smi 2>/dev/null | grep -o "CUDA Version: [0-9][0-9]*\\.[0-9]*" | head -n 1 | sed "s/CUDA Version: //" || true)"',
+            '  DRV_MAJ="${DRV_CUDA%%.*}"',
+            '  if [ -n "$DRV_MAJ" ] && [ "$DRV_MAJ" -ge 13 ] 2>/dev/null; then TORCH_VARIANT="cu13"; TORCH_AUTO13="1"; TORCH_NOTE="driver CUDA $DRV_CUDA >= 13.0, switching to cu130 torch (expected torch 2.9.0+cu130)";',
+            '  else TORCH_NOTE="driver CUDA ${DRV_CUDA:-unknown} < 13.0 (or unreadable), staying on cu128"; fi',
+            'fi',
             'if [ "$PERSIST_MODE" = "1" ]; then',
             '  case "$TORCH_VARIANT" in',
             '    cu13) TORCH_INDEX="https://download.pytorch.org/whl/cu130"; TORCH_PKGS="torch==2.9.0 torchvision==0.24.0"; USE_VENV="1" ;;',
@@ -1572,6 +1585,7 @@ class RunPodManager:
             # on /bootstraplog. No more blind failures.
             "exec > >(tee /tmp/bootstrap.log) 2>&1",
             'echo "[bootstrap] Starting ComfyUI pod setup at $(date -u)"',
+            'echo "[bootstrap] TORCH: variant $TORCH_VARIANT - ${TORCH_NOTE:-Blackwell GPU, cu130 torch required}"',
             "",
             "# ---- LIVE SETUP-PROGRESS REPORTER (dashboard polls port 8189) ----",
         ]
@@ -1853,7 +1867,8 @@ class RunPodManager:
             f"    else "
             f"      python3 -m venv \"$VENV_DIR\" 2>/dev/null || echo \"[bootstrap] WARNING: venv creation FAILED - the system python will be used\"; "
             f"      if [ -x \"$VENV_PIP\" ]; then PIP_BIN=\"$VENV_PIP\"; "
-            f"        ( timeout 900 \"$VENV_PIP\" install $TORCH_PKGS --index-url \"$TORCH_INDEX\" "
+            f"        ( {{ timeout 900 \"$VENV_PIP\" install $TORCH_PKGS --index-url \"$TORCH_INDEX\" "
+            f"        || {{ if [ \"$TORCH_AUTO13\" = \"1\" ]; then echo \"[bootstrap] WARNING: cu130 torch install FAILED (expected torch 2.9.0+cu130) - FALLING BACK to cu128 torch 2.8.0\"; timeout 900 \"$VENV_PIP\" install torch==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cu128; else false; fi; }}; }} "
             f"        && {{ timeout 600 \"$VENV_PIP\" install -r {_cdir}/requirements.txt > /tmp/pip_requirements.log 2>&1 "
             f"        || {{ echo \"[bootstrap] WARNING: ComfyUI pip install FAILED - last 30 lines of /tmp/pip_requirements.log:\"; tail -n 30 /tmp/pip_requirements.log; false; }}; }} "
             f"        && {{ mkdir -p \"$(dirname \"$VENV_MARKER\")\" 2>/dev/null; touch \"$VENV_MARKER\" 2>/dev/null || true; }} ) & "
@@ -1861,7 +1876,13 @@ class RunPodManager:
             f"    fi; "
             f"  else PIP_BIN=\"$VENV_PIP\"; fi; "
             f"elif [ ! -f {_cdir}/requirements.txt.installed ]; then "
-            f"  ( {{ timeout 600 pip install -r {_cdir}/requirements.txt > /tmp/pip_requirements.log 2>&1 "
+            f"  ( {{ if [ \"$TORCH_VARIANT\" = \"cu13\" ]; then "
+            f"      echo \"[bootstrap] TORCH: installing cu130 torch (expected torch 2.9.0+cu130) into the system python...\"; "
+            f"      if timeout 900 pip install $TORCH_PKGS --index-url \"$TORCH_INDEX\" > /tmp/pip_torch13.log 2>&1; then "
+            f"        echo \"[bootstrap] TORCH: cu130 torch installed: $(python -c 'import torch;print(torch.__version__)' 2>&1 | tail -n 1)\"; "
+            f"      else echo \"[bootstrap] WARNING: cu130 torch install FAILED (expected torch 2.9.0+cu130) - FALLING BACK to the image's cu128 torch. Last lines:\"; tail -n 15 /tmp/pip_torch13.log; "
+            f"        timeout 900 pip install torch==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cu128 > /tmp/pip_torch128.log 2>&1 || tail -n 10 /tmp/pip_torch128.log; fi; fi; "
+            f"    timeout 600 pip install -r {_cdir}/requirements.txt > /tmp/pip_requirements.log 2>&1 "
             f"  || {{ echo \"[bootstrap] WARNING: ComfyUI pip install FAILED - last 30 lines of /tmp/pip_requirements.log:\"; tail -n 30 /tmp/pip_requirements.log; false; }}; }} "
             f"  && touch {_cdir}/requirements.txt.installed ) & "
             f"  PIP_PID=$!; fi",
@@ -2203,10 +2224,30 @@ class RunPodManager:
             "# ---- Launch ComfyUI in background (overlapped with model downloads) ----",
             'COMFY_PID=""',
             'if [ "$PERSIST_MODE" = "1" ] && [ "$USE_VENV" = "1" ] && [ -x "$VENV_PY" ]; then PY_BIN="$VENV_PY"; echo "[bootstrap] TORCH: launching ComfyUI with the $TORCH_VARIANT environment ($VENV_DIR)"; fi',
+        ]
+        # SAGEATTENTION (2026-12-23, long-form video speed): faster attention for video DiTs. Installed on VIDEO launches only
+        # (self._boot_is_video), after torch is final and after the custom-node pips, with --no-deps so it can never replace torch
+        # (PyPI sageattention 1.0.6 is a pure-Python wheel; triton ships with torch). If it will not import, ComfyUI launches without the flag.
+        _sage_lines: list[str] = ['SAGE_FLAG=""']
+        if getattr(self, "_boot_is_video", False):
+            _sage_lines += [
+                'echo "[bootstrap] SAGE: installing sageattention (video pod, --no-deps so torch stays untouched)..."',
+                'if timeout 300 "$PIP_BIN" install --no-deps --no-input sageattention > /tmp/pip_sage.log 2>&1; then',
+                '  if "$PY_BIN" -c "import sageattention; print(\'sageattention imported OK\')" > /tmp/sage_import.log 2>&1; then',
+                '    SAGE_FLAG="--use-sage-attention"; echo "[bootstrap] SAGE: sageattention installed and imports fine - launching ComfyUI with --use-sage-attention"',
+                '  else echo "[bootstrap] WARNING: sageattention installed but will NOT import - launching ComfyUI WITHOUT --use-sage-attention. Error tail:"; tail -n 8 /tmp/sage_import.log',
+                '  fi',
+                'else echo "[bootstrap] WARNING: sageattention pip install FAILED - launching ComfyUI WITHOUT --use-sage-attention. pip error tail:"; tail -n 8 /tmp/pip_sage.log',
+                'fi',
+            ]
+        else:
+            _sage_lines.append('echo "[bootstrap] SAGE: not a video launch - sageattention skipped"')
+        lines += _sage_lines
+        lines += [
             'python3 /tmp/pod_status.py stage "Launching ComfyUI" 2>/dev/null || true',
             'python3 /tmp/pod_status.py detail "Starting ComfyUI (overlapped with model downloads)" 2>/dev/null || true',
             f'echo "[bootstrap] Launching ComfyUI on port {COMFYUI_PORT}"',
-            f'( cd {_cdir} && mkdir -p /tmp/comfy-output && "$PY_BIN" main.py --listen 0.0.0.0 --port {COMFYUI_PORT} --disable-smart-memory --preview-method auto --output-directory /tmp/comfy-output 2>&1 | tee /tmp/comfyui.log ) &',
+            f'( cd {_cdir} && mkdir -p /tmp/comfy-output && "$PY_BIN" main.py --listen 0.0.0.0 --port {COMFYUI_PORT} --disable-smart-memory $SAGE_FLAG --preview-method auto --output-directory /tmp/comfy-output 2>&1 | tee /tmp/comfyui.log ) &',
             'COMFY_PID=$!',
             'echo "[bootstrap] TIMING: ComfyUI launched in background (overlapped with model downloads) at $(( $(date +%s) - BOOT_T0 )) s"',
             "",
