@@ -293,7 +293,8 @@ read the matching skill file before acting:
   keeps working in this chat, delete the unused hand-off file right away.
 - **Chat-size & lifecycle hooks:** `.agents/hooks/chat_size_warn.js` (`PreInvocation`)
   warns both user and AI past 50 steps / ~150k single / ~100k avg context (helpers: 35 steps)
-  or >1h idle; type `Fresh Chat` for a zero-cost instant jump.
+  or >1h idle — finish the current task and never start another task in the same chat; type
+  `Fresh Chat` for a zero-cost instant jump.
   `usage_guards.js` (`PreToolUse`) enforces Hydrogen Low helpers, 35-step helper caps,
   no main-chat builds/harness, no polling loops, and no 3rd identical `read_file`.
   `session_learnings_digest.js` (`SessionStart`) injects the `LEARNINGS.md` digest.

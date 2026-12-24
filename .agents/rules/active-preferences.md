@@ -47,5 +47,12 @@ the user changes a preference.
 - **Drop ignored/shelved items immediately (2026-12-23):** once the user says to ignore or
   shelve an item (e.g. pseudo-hybrid), drop it from every later plan, message, and harness
   run.
+- **WanH3 Hybrid from an opening still (2026-12-24):** Option A is approved — keep the
+  half-scale Wan 2.2 draft, render the final clip at full native resolution (2048×1152)
+  with the opening still as the exact first frame, and verify `start_pod_video` boots the
+  Wan I2V pair (not T2V) when starting from a still.
+- **Harness AI refusal ladder (2026-12-24):** explicit generation harness cases follow the
+  full configured AI ladder (Gemini Neon ↔ Claude Sonnet before OpenRouter `everyday`),
+  never skipping Gemini Neon straight to OpenRouter after Sonnet refusals.
 - **Plain-English generation explanations:** when explaining ComfyUI/generation internals,
   use everyday words and explain what each step actually does instead of unexplained jargon.
