@@ -1558,6 +1558,21 @@ class RunPodManager:
             'TORCH_INDEX="https://download.pytorch.org/whl/cu130"',
             'TORCH_PKGS="torch==2.9.0 torchvision==0.24.0"',
             'T13_T0="0"',
+            # SPEED (2026-12-23): torch_install = uv (parallel downloads) first, the old single-connection pip as the
+            # fallback. $1 = python, $2 = pip, $3 = log file. Sets TORCH_INSTALLER. Only torch/torchvision/torchaudio are
+            # installed; every other package of the base image is reused. uv flags: `uv pip install --python <interpreter>
+            # --index-url <url> <pkgs>` (documented uv pip interface).
+            'TORCH_INSTALLER="pip"',
+            'torch_install() {',
+            '  U_T0=$(date +%s)',
+            '  if timeout 900 "$1" -m pip install -q uv > /tmp/pip_uv.log 2>&1; then',
+            '    echo "[bootstrap] TORCH: uv installer ready in $(( $(date +%s) - U_T0 )) s"',
+            '    if timeout 900 "$1" -m uv pip install --python "$1" --index-url "$TORCH_INDEX" $TORCH_PKGS > "$3" 2>&1; then TORCH_INSTALLER="uv"; return 0; fi',
+            '    echo "[bootstrap] WARNING: uv torch install FAILED - falling back to pip. Last lines:"; tail -n 8 "$3"',
+            '  else echo "[bootstrap] WARNING: uv could not be installed - using pip for torch. Last lines:"; tail -n 5 /tmp/pip_uv.log; fi',
+            '  TORCH_INSTALLER="pip fallback"',
+            '  timeout 900 "$2" install $TORCH_PKGS --index-url "$TORCH_INDEX" > "$3" 2>&1',
+            '}',
             'if [ "$TORCH_VARIANT" != "cu13" ]; then',
             '  DRV_CUDA="$(nvidia-smi 2>/dev/null | grep -o "CUDA Version: [0-9][0-9]*\\.[0-9]*" | head -n 1 | sed "s/CUDA Version: //" || true)"',
             '  DRV_MAJ="${DRV_CUDA%%.*}"',
@@ -1869,8 +1884,8 @@ class RunPodManager:
             f"      if [ -x \"$VENV_PIP\" ]; then PIP_BIN=\"$VENV_PIP\"; "
             f"        ( {{ if [ \"$TORCH_AUTO13\" = \"1\" ]; then "
             f"            T13_T0=$(date +%s); echo \"[bootstrap] TORCH: cu130 over the base python - started\"; "
-            f"            if timeout 900 \"$VENV_PIP\" install $TORCH_PKGS --index-url \"$TORCH_INDEX\" > /tmp/pip_torch13.log 2>&1; then "
-            f"              echo \"[bootstrap] TORCH: cu130 over the base python - finished in $(( $(date +%s) - T13_T0 )) s, torch=$(\"$VENV_PY\" -c 'import torch;print(torch.__version__)' 2>&1 | tail -n 1)\"; "
+            f"            if torch_install \"$VENV_PY\" \"$VENV_PIP\" /tmp/pip_torch13.log; then "
+            f"              echo \"[bootstrap] TORCH: cu130 over the base python - finished in $(( $(date +%s) - T13_T0 )) s via $TORCH_INSTALLER, torch=$(\"$VENV_PY\" -c 'import torch;print(torch.__version__)' 2>&1 | tail -n 1)\"; "
             f"            else echo \"[bootstrap] WARNING: cu130 torch install FAILED (expected torch 2.9.0+cu130) - FALLING BACK to the image's cu128 torch. Last lines:\"; tail -n 15 /tmp/pip_torch13.log; "
             f"              timeout 900 \"$VENV_PIP\" install torch==2.8.0 torchvision==0.23.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cu128 > /tmp/pip_torch128.log 2>&1 || tail -n 10 /tmp/pip_torch128.log; fi; fi; "
             f"          timeout 600 \"$VENV_PIP\" install --no-compile -q -r {_cdir}/requirements.txt; }} "
@@ -1879,7 +1894,7 @@ class RunPodManager:
             f"    else "
             f"      python3 -m venv \"$VENV_DIR\" 2>/dev/null || echo \"[bootstrap] WARNING: venv creation FAILED - the system python will be used\"; "
             f"      if [ -x \"$VENV_PIP\" ]; then PIP_BIN=\"$VENV_PIP\"; "
-            f"        ( {{ timeout 900 \"$VENV_PIP\" install $TORCH_PKGS --index-url \"$TORCH_INDEX\" "
+            f"        ( {{ torch_install \"$VENV_PY\" \"$VENV_PIP\" /tmp/pip_torch13.log "
             f"        || {{ if [ \"$TORCH_AUTO13\" = \"1\" ]; then echo \"[bootstrap] WARNING: cu130 torch install FAILED (expected torch 2.9.0+cu130) - FALLING BACK to cu128 torch 2.8.0\"; timeout 900 \"$VENV_PIP\" install torch==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cu128; else false; fi; }}; }} "
             f"        && {{ timeout 600 \"$VENV_PIP\" install -r {_cdir}/requirements.txt > /tmp/pip_requirements.log 2>&1 "
             f"        || {{ echo \"[bootstrap] WARNING: ComfyUI pip install FAILED - last 30 lines of /tmp/pip_requirements.log:\"; tail -n 30 /tmp/pip_requirements.log; false; }}; }} "
@@ -1890,8 +1905,8 @@ class RunPodManager:
             f"elif [ ! -f {_cdir}/requirements.txt.installed ]; then "
             f"  ( {{ if [ \"$TORCH_VARIANT\" = \"cu13\" ]; then "
             f"      T13_T0=$(date +%s); echo \"[bootstrap] TORCH: cu130 over the base python - started (expected torch 2.9.0+cu130)\"; "
-            f"      if timeout 900 pip install $TORCH_PKGS --index-url \"$TORCH_INDEX\" > /tmp/pip_torch13.log 2>&1; then "
-            f"        echo \"[bootstrap] TORCH: cu130 over the base python - finished in $(( $(date +%s) - T13_T0 )) s, torch=$(python -c 'import torch;print(torch.__version__)' 2>&1 | tail -n 1)\"; "
+            f"      if torch_install python pip /tmp/pip_torch13.log; then "
+            f"        echo \"[bootstrap] TORCH: cu130 over the base python - finished in $(( $(date +%s) - T13_T0 )) s via $TORCH_INSTALLER, torch=$(python -c 'import torch;print(torch.__version__)' 2>&1 | tail -n 1)\"; "
             f"      else echo \"[bootstrap] WARNING: cu130 torch install FAILED (expected torch 2.9.0+cu130) - FALLING BACK to the image's cu128 torch. Last lines:\"; tail -n 15 /tmp/pip_torch13.log; "
             f"        timeout 900 pip install torch==2.8.0 torchvision==0.23.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cu128 > /tmp/pip_torch128.log 2>&1 || tail -n 10 /tmp/pip_torch128.log; fi; fi; "
             f"    timeout 600 pip install -r {_cdir}/requirements.txt > /tmp/pip_requirements.log 2>&1 "

@@ -31,8 +31,6 @@ import json  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
 
-LORAS = ["riding_pose_H3_i2v_v1.0.safetensors", "H3_slop_bounce.safetensors", "H3_Motion_BoosterV2.safetensors",
-         "Better NSFW Motion_V1-MMH3.safetensors", "H3\u7535\u5f71\u611fV2.0.safetensors"]
 _DEFAULTS_FILE = Path(__file__).resolve().parents[3] / "dist" / "video_default_models.json"
 _state: dict = {}
 
@@ -40,18 +38,8 @@ _state: dict = {}
 async def setup(harness: dict) -> None:
     await lf.paid_setup(harness, LABEL, KEY)
     await lf.setup_gpu(harness, LABEL, _state)   # CRD_TEST_GPU pin, CRD_TEST_GPU_FALLBACK when not offered
-    # H3 default LoRA set: current minimax set + 5 LoRAs at 0.7 (propose then approve, like the AI action does)
+    # No LoRAs are offered or forced: the AI finds and picks them itself (user decision 2026-12-23).
     _state["had_file"] = _DEFAULTS_FILE.exists()
-    cur = (harness["http_get"]("/api/default-models/video") or {}).get("sets", {}).get("minimax", {}).get("models", [])
-    base = [m for m in cur if m.get("type") != "loras"]
-    models = base + [{"filename": f, "type": "loras", "strength": 0.7} for f in LORAS]
-    r = harness["http_post"]("/api/default-models/propose", {"kind": "video", "model_choice": "minimax", "models": models, "reason": "T1 lora stack"})
-    pid = (r.get("proposal") or {}).get("id")
-    harness["http_post"](f"/api/default-models/proposals/{pid}/approve", {})
-    saved = (harness["http_get"]("/api/default-models/video") or {}).get("sets", {}).get("minimax", {}).get("models", [])
-    print(f"[harness {LABEL}] H3 default set saved: {[(m['filename'], m.get('strength')) for m in saved]}", flush=True)
-    if sum(1 for m in saved if m.get("type") == "loras") != 5:
-        raise RuntimeError("LoRA default set was not saved with 5 LoRAs")
 
 
 async def teardown(harness: dict) -> None:
@@ -72,14 +60,13 @@ async def _loras_on_every_shot(harness: dict) -> dict:
     rows = lf.timing_rows(lines)
     if not rows:
         return {"ok": False, "evidence": "no 'Video render timing' lines found, cannot verify LoRAs"}
-    probs = []
-    for i, r in enumerate(rows, 1):
-        missing = [f for f in LORAS if f.rsplit(".", 1)[0] not in r["loras"]]
-        if missing:
-            probs.append(f"shot {i}: missing {missing} in '{r['loras'][:300]}'")
+    chosen = [(i, (r["loras"] or "").strip()) for i, r in enumerate(rows, 1)]
+    none_shots = [i for i, lo in chosen if not lo or lo.lower() in ("none", "[]", "-", "(none)")]
+    print(f"[harness {KEY}] LoRAs chosen per shot: {[(i, lo[:200]) for i, lo in chosen]}", flush=True)
+    # Report (not fail) when a shot has no LoRA: the AI may find nothing that matches the shot.
     warn = [ln.strip()[-200:] for ln in lines if re.search(r"(missing LoRA|LoRA.*(skipp|not found|missing)|skipp.*LoRA)", ln, re.I)][:6]
-    ok = not probs and not warn
-    return {"ok": ok, "evidence": f"{len(rows)} H3 job(s); all 5 LoRAs on each: {not probs}; problems={probs}; warnings={warn}; rows={[ (r['frames'],r['w'],r['h'],r['steps'],r['secs'],r['gpu'],r['cost']) for r in rows]}"}
+    ok = not warn
+    return {"ok": ok, "evidence": f"{len(rows)} H3 job(s); LoRAs per shot={[(i, lo[:200]) for i, lo in chosen]}; shots with NO LoRA (reported only)={none_shots}; warnings={warn}"}
 
 
-checks.append({"name": "batch1222_b_ all 5 LoRAs applied on every H3 shot", "fn": _loras_on_every_shot})
+checks.append({"name": "batch1222_b_ AI-chosen LoRAs per H3 shot (reported)", "fn": _loras_on_every_shot})
