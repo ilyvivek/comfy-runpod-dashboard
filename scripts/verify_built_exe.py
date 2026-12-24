@@ -206,6 +206,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("H3 speed: BlockSparseAttention node (2026-12-24)", "BlockSparseAttention", "string"),
     ],
     "backend.runpod_manager": [
+        ("restored venv repair check (2026-12-24)", "checked the restored Python environment against ComfyUI", "string"),
         ("SageAttention launch flag (2026-12-23)", "SAGE: sageattention installed and imports fine", "string"),
         ("pod version log (2026-12-24)", "[bootstrap] VERSIONS:", "string"),
         ("cu130 over the base python (2026-12-23)", "TORCH: cu130 over the base python - started", "string"),

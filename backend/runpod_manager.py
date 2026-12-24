@@ -1876,7 +1876,17 @@ class RunPodManager:
             f"PIP_PID=\"\"; if [ \"$PERSIST_MODE\" = \"1\" ] && [ \"$USE_VENV\" = \"1\" ]; then "
             f"  if [ -n \"$VENV_TAR\" ] && [ -f \"$VENV_TAR\" ]; then "
             f"    echo \"[bootstrap] PERSIST: restoring $TORCH_VARIANT Python environment from $VENV_TAR...\"; "
-            f"    tar -xf \"$VENV_TAR\" -C /tmp && PIP_BIN=\"$VENV_PIP\" && echo \"[bootstrap] PERSIST: Python environment restored in $(( $(date +%s) - BOOT_T0 )) s\"; "
+            f"    if tar -xf \"$VENV_TAR\" -C /tmp; then PIP_BIN=\"$VENV_PIP\"; echo \"[bootstrap] PERSIST: Python environment restored in $(( $(date +%s) - BOOT_T0 )) s\"; "
+            # REPAIR CHECK (2026-12-24): a restored tar was once missing packages (tqdm) and ComfyUI crashed at start.
+            # Re-run the requirements install in the background (a no-op when complete); awaited via PIP_PID, never fatal.
+            f"      ( R_T0=$(date +%s); if timeout 600 \"$VENV_PIP\" install --no-compile -r {_cdir}/requirements.txt > /tmp/pip_restore_repair.log 2>&1; then "
+            f"          R_NAMES=$(grep -h '^Successfully installed' /tmp/pip_restore_repair.log | sed 's/^Successfully installed //'); "
+            f"          echo \"[bootstrap] PERSIST: checked the restored Python environment against ComfyUI's requirements in $(( $(date +%s) - R_T0 )) s\"; "
+            f"          touch /tmp/venv_reqs_ok; "
+            f"          if [ -n \"$R_NAMES\" ]; then echo \"[bootstrap] PERSIST: the restored Python environment was MISSING packages (installed: $R_NAMES) - re-saving the environment\"; "
+            f"            tar -cf \"${{VENV_TAR}}.tmp\" -C /tmp comfy_venv 2>/dev/null && mv \"${{VENV_TAR}}.tmp\" \"$VENV_TAR\" && echo \"[bootstrap] PERSIST: re-saved the repaired Python environment to $VENV_TAR\"; fi; "
+            f"        else echo \"[bootstrap] WARNING: the check of the restored Python environment FAILED - last 15 lines of /tmp/pip_restore_repair.log:\"; tail -n 15 /tmp/pip_restore_repair.log; false; fi ) & "
+            f"      PIP_PID=$!; fi; "
             f"  elif [ ! -f \"$VENV_MARKER\" ] || [ ! -x \"$VENV_PY\" ]; then "
             f"    echo \"[bootstrap] TORCH: building the $TORCH_VARIANT Python environment ($VENV_DIR)...\"; "
             f"    if [ \"$VENV_SYS_PKGS\" = \"1\" ]; then "
@@ -1889,7 +1899,7 @@ class RunPodManager:
             f"            else echo \"[bootstrap] WARNING: cu130 torch install FAILED (expected torch 2.9.0+cu130) - FALLING BACK to the image's cu128 torch. Last lines:\"; tail -n 15 /tmp/pip_torch13.log; "
             f"              timeout 900 \"$VENV_PIP\" install torch==2.8.0 torchvision==0.23.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cu128 > /tmp/pip_torch128.log 2>&1 || tail -n 10 /tmp/pip_torch128.log; fi; fi; "
             f"          timeout 600 \"$VENV_PIP\" install --no-compile -q -r {_cdir}/requirements.txt; }} "
-            f"        && {{ mkdir -p \"$(dirname \"$VENV_MARKER\")\" 2>/dev/null; touch \"$VENV_MARKER\" 2>/dev/null || true; }} ) & "
+            f"        && {{ mkdir -p \"$(dirname \"$VENV_MARKER\")\" 2>/dev/null; touch \"$VENV_MARKER\" 2>/dev/null || true; }} && touch /tmp/venv_reqs_ok ) & "
             f"        PIP_PID=$!; fi; "
             f"    else "
             f"      python3 -m venv \"$VENV_DIR\" 2>/dev/null || echo \"[bootstrap] WARNING: venv creation FAILED - the system python will be used\"; "
@@ -2331,7 +2341,7 @@ class RunPodManager:
             f'fi',
             'if [ "$PARK_PERSIST" = "1" ] && [ ! -f "$FAST_BOOT_MARKER" ]; then',
             '  ( echo "[bootstrap] PERSIST: starting background sync of /ComfyUI + venv to /workspace (in parallel with generation)..."',
-            '    if [ -n "$VENV_TAR" ] && [ -d "$VENV_DIR" ]; then tar -cf "${VENV_TAR}.tmp" -C /tmp comfy_venv 2>/dev/null && mv "${VENV_TAR}.tmp" "$VENV_TAR" && echo "[bootstrap] PERSIST: saved Python environment tarball to $VENV_TAR"; fi',
+            '    if [ -n "$VENV_TAR" ] && [ -d "$VENV_DIR" ] && [ ! -f /tmp/venv_reqs_ok ]; then echo "[bootstrap] PERSIST: NOT saving the Python environment tarball - the ComfyUI requirements install did not finish OK"; elif [ -n "$VENV_TAR" ] && [ -d "$VENV_DIR" ]; then tar -cf "${VENV_TAR}.tmp" -C /tmp comfy_venv 2>/dev/null && mv "${VENV_TAR}.tmp" "$VENV_TAR" && echo "[bootstrap] PERSIST: saved Python environment tarball to $VENV_TAR"; fi',
             '    rm -rf /workspace/ComfyUI.tmp 2>/dev/null || true',
             '    if cp -a /ComfyUI /workspace/ComfyUI.tmp 2>/dev/null; then rm -rf /workspace/ComfyUI && mv /workspace/ComfyUI.tmp /workspace/ComfyUI && touch /workspace/ComfyUI/custom_nodes.installed "$FAST_BOOT_MARKER" && echo "[bootstrap] PERSIST: background sync to /workspace complete at $(( $(date +%s) - BOOT_T0 )) s"; else echo "[bootstrap] WARNING: background sync to /workspace failed"; fi',
             '  ) &',
