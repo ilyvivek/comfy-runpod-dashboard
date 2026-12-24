@@ -433,3 +433,9 @@ What went well:
 Strategy for next time:
 - Avoid inline `node -e` with quotes in PowerShell 5.1; use a scratch `.js` file or native PowerShell cmdlets directly.
 - After finishing a major task when chat_size_warn fires, move follow-up work into the newly created chat.
+
+## 2026-12-24 — Claude Code — WanH3 hybrid paid reruns 6-9
+
+WanH3 hybrid rerun cycle (runs 6-9). Run 6 died: restored pod venv missing tqdm (fixed ba10f3f); harness waited 10 min on a crashed ComfyUI (fixed 414320e: 150 s no-recovery stop). Run 7: harness pressed Retry (= terminate pod) on single rejected race legs, killing won pods; runner then restarted the run (run 8) against the rule (fixed 35e0447). Run 9 succeeded: L40S, 516 s/clip, film made.
+Misses: all 3 runners ran 43-48 turns and polled 6-21 times despite stall_watch rule; main model read app logs 8 times itself instead of an investigator.
+Next time: runner briefs must cap at 35 turns hard and hand back; main uses investigator for multi-log digging.
