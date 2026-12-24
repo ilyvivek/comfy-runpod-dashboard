@@ -2851,6 +2851,16 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             if params.get(_k) in (None, "") and action.get(_k) not in (None, ""):
                 params[_k] = action.get(_k)
                 _moved_fields.append(_k)
+        # SECONDS-ONLY VIDEO JOB (2026-12-23): the plan check accepts "seconds" as a video length, but the graph
+        # builder reads only params.frames - convert here so a seconds-only job never builds a still graph.
+        if not _lenient_int(params.get("frames")):
+            try:
+                _sec_w, _sec_h, _sec_fr, _sec_how = _plan_job_video_fields(action, [], [])
+            except Exception as _sec_exc:
+                _sec_fr, _sec_how = 0, f"skipped ({_sec_exc})"
+            if _sec_fr > 0 and "seconds" in _sec_how:
+                params["frames"] = _sec_fr
+                logger.info("[AgentLoop] enqueue_generation: no frames given - using %d frames from %s.", _sec_fr, _sec_how)
         if _moved_fields:
             logger.warning(
                 "[AgentLoop] enqueue_generation: %s was written on the ACTION instead of inside 'params' — "
