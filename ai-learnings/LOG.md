@@ -439,3 +439,10 @@ Strategy for next time:
 WanH3 hybrid rerun cycle (runs 6-9). Run 6 died: restored pod venv missing tqdm (fixed ba10f3f); harness waited 10 min on a crashed ComfyUI (fixed 414320e: 150 s no-recovery stop). Run 7: harness pressed Retry (= terminate pod) on single rejected race legs, killing won pods; runner then restarted the run (run 8) against the rule (fixed 35e0447). Run 9 succeeded: L40S, 516 s/clip, film made.
 Misses: all 3 runners ran 43-48 turns and polled 6-21 times despite stall_watch rule; main model read app logs 8 times itself instead of an investigator.
 Next time: runner briefs must cap at 35 turns hard and hand back; main uses investigator for multi-log digging.
+
+## 2026-12-24 — Antigravity — Usage-limit hooks and Fresh Chat escape hatch
+
+- **Task:** Usage-limit optimization hook suite, Fresh Chat escape hatch, and Antigravity/Claude history audits
+- **Numbers:** Main 15 steps (50k avg ctx, 77% cache hit); 5 Hydrogen Low helpers (2-7 steps each, 20k-43k avg ctx); 8m 12s total; 0 polling, 0 re-reads, 0 main-chat builds.
+- **Misses:** First two read-only investigators had EnableWriteTools=false (no run_command), requiring a quick re-launch with EnableWriteTools=true (5 extra helper steps).
+- **Strategy for next time:** Use EnableWriteTools=true with strict read-only prompt whenever an investigator needs to run a Node/PowerShell audit script.
