@@ -384,3 +384,11 @@ Task: LoRA explainer + 8 approved H3 long-form fixes + paid H3 run 9. Main 20 st
 ## 2026-12-23 — Claude Code — uv torch install + H3 run 10/11
 
 Task: pod boot variance fix (uv torch install) + H3 film run 10/11. Main 14 steps/73k avg; investigator 4; implementer 8; harness-runner 65 turns/86k avg (over 35-turn cap; it ran two runs incl. AI ladder). Boot fix proven: torch 16 s via uv vs 135/308 s. Miss: runner cap not enforced when the run needed an AI-ladder restart. Next: split runs - one runner per run attempt.
+
+## 2026-12-23 — Claude Code — Video job send-back + H3 run 12
+
+Task: video job send-back to AI (0a4699a, aaa1539), DeepSeek report filed, paid H3 film run 12 + analysis.
+Numbers: main 46 steps @111k avg; harness-runner 51 steps @86k with 8 wait/check calls; investigators 6-21 steps.
+Misses: harness try-2 dead end (0-plan reply) idled 25 min with a pod billing ~$0.40 - runner relied only on ATTENTION and nobody noticed; runner passed its 35-turn cap; reports-file insert first landed in the intro text (index of '### Report' matched the header prose) - caught by the count check and restored; main chat absorbed several new asks after 100k avg instead of handing off earlier.
+Went well: parallel investigators, split code helper, rebuild/harness via helpers, run stopped and pods verified at once.
+Next time: hand off at ~40 main turns; harness briefs must treat "slower than expected" soft warnings with no AI progress as a stall; insert report blocks with an anchor that includes the heading date pattern.
