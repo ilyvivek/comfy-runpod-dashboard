@@ -264,6 +264,10 @@ No token ledger, no cost report, no opening confirmation sentence.
 If the user uses the matching words without the slash ("check the mods file", "check my
 reports"), follow the same command file. **"New Chat"** typed without the slash (or "new
 chat", "start a new chat", or an unmistakable equivalent) always runs `/newchat` at once.
+**Starting from a hand-off (user mandate 2026-12-24):** the FIRST message after reading a
+hand-off restates its whole Decisions checklist as a numbered list (one line each, with its
+owner) before any work, so the user can catch anything missing; the closing message marks
+every item done / running / handed on (with its Suggested task). Nothing is dropped silently.
 **Claude may start the hand-off itself** (user mandate 2026-12-22): at a natural junction
 (item committed and pushed), on the size warning, or when context grows large, write the
 hand-off paragraph + file + Suggested task (always all three; using them is the user's choice) unprompted — see `/newchat` step 3d. The

@@ -36,6 +36,10 @@ or an unmistakable equivalent, at any point in the conversation.
    was NOT checked, so the next chat checks it before planning on it) · `Not to do / do not
    raise` (things the user already dismissed) · `Next steps, in order` · `Open questions for
    the user` · `Uncommitted files` · `First action`.
+   **Every decision gets a home (user mandate 2026-12-24):** the file starts with a numbered
+   `Decisions checklist` — every plan item and decision the user made this chat, close to their
+   words — and each line names its owner: "next chat does it" or "Suggested task <title>
+   starts it" (write that extra Suggested task too). "A later chat" with no owner is forbidden.
    Only include items you have checked are true and still matter; never pass on a concern the
    user has not seen or has already dismissed as if it were an open issue.
 3b. **Also create a Suggested task (user mandate 2026-12-21)** with the
