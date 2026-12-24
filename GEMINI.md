@@ -292,7 +292,11 @@ read the matching skill file before acting:
   optional for the user, never optional for Antigravity to output both parts. If the user
   keeps working in this chat, delete the unused hand-off file right away.
 - **Chat-size & lifecycle hooks:** `.agents/hooks/chat_size_warn.js` (`PreInvocation`)
-  warns both user and AI past 50 steps / ~150k single / ~100k avg context.
+  warns both user and AI past 50 steps / ~150k single / ~100k avg context (helpers: 35 steps)
+  or >1h idle; type `Fresh Chat` for a zero-cost instant jump.
+  `usage_guards.js` (`PreToolUse`) enforces Hydrogen Low helpers, 35-step helper caps,
+  no main-chat builds/harness, no polling loops, and no 3rd identical `read_file`.
+  `session_learnings_digest.js` (`SessionStart`) injects the `LEARNINGS.md` digest.
   `pod_billing_banner.js` (`SessionStart`) shows active RunPod pods (info only — never
   auto-terminate). `stop_guard.js` (`Stop`) keeps the app open when idle and catches
   forgotten rebuilds or commits.

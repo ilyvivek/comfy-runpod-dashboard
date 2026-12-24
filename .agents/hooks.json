@@ -13,6 +13,20 @@
       }
     ]
   },
+  "usage-guards": {
+    "PreToolUse": [
+      {
+        "matcher": "invoke_subagent|send_message|run_command|schedule|manage_task|read_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node hooks/usage_guards.js",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
   "syntax-checker": {
     "PostToolUse": [
       {
@@ -41,6 +55,15 @@
       {
         "type": "command",
         "command": "node hooks/pod_billing_banner.js",
+        "timeout": 10
+      }
+    ]
+  },
+  "session-learnings-digest": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node hooks/session_learnings_digest.js",
         "timeout": 10
       }
     ]
