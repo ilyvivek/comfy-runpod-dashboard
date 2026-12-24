@@ -63,7 +63,7 @@ def swap_h3_vae_in_models(models: list[dict[str, Any]], where: str = "") -> list
     for m in models or []:
         if on and isinstance(m, dict) and str(m.get("filename") or "").lower() == H3_FP16_VAE_FILE:
             nm = dict(m)
-            nm.update({"filename": H3_INT8_VAE_FILE, "url": H3_INT8_VAE_URL, "type": m.get("type") or "vae"})
+            nm.update({"filename": H3_INT8_VAE_FILE, "url": H3_INT8_VAE_URL, "type": m.get("type") or "vae", "size_mb": 2680.9})
             out.append(nm)
             swapped = True
         else:

@@ -5060,6 +5060,11 @@ class SpeedSwitchesRequest(BaseModel):
     diffusion_graphs: bool | None = None
     autotune: bool | None = None
     fast_disk: bool | None = None
+    int8_vae: bool | None = None
+    fp16_accumulation: bool | None = None
+    sparse_attention: bool | None = None
+    easycache: bool | None = None
+    cuda_graphs: bool | None = None
 
 
 @app.get("/api/speed-switches")

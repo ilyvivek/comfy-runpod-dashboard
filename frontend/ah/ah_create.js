@@ -4419,6 +4419,11 @@
             ["diffusion_graphs", "Diffusion graphs", "Records the repeated sampling work once so every step runs with less overhead."],
             ["autotune", "Autotune", "Lets the card test and pick its fastest maths routines (a little slower the first time only)."],
             ["fast_disk", "Fast disk", "Loads model files from disk the quicker way."],
+            ["int8_vae", "Smaller H3 video decoder", "H3 uses a smaller, faster video decoder file (int8)."],
+            ["fp16_accumulation", "FP16 accumulation", "Faster half-precision maths; the smaller H3 decoder needs it."],
+            ["sparse_attention", "Sparse attention", "H3 skips the parts of each frame that matter least, so steps run faster."],
+            ["easycache", "EasyCache", "H3 reuses earlier step results when little changes, skipping some work."],
+            ["cuda_graphs", "CUDA graphs", "Turns off autotune so graph recording really works on the card."],
         ];
         const sec = document.createElement("section");
         sec.id = "ah-speed-switches";
