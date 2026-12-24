@@ -1,0 +1,51 @@
+---
+trigger: always_on
+description: "Active user preferences and project decisions synced from Claude Code memory (parking, GPU ladder, LoRA testing, test cycle order, tracking sync, ignored items)."
+---
+
+# Active user preferences (always on)
+
+These reflect standing user decisions synced from Claude Code (Dec 2026). Update only when
+the user changes a preference.
+
+- **Long-form tracking sync (2026-12-22):** whenever information is added to any long-form
+  video/film report (new report, "Added" note, decision, or status update), also update the
+  `"Long-form video and films: overall tracking"` report's `ALL ASPECTS` / `STATUS` section
+  in the same edit pass.
+- **Multi-test harness cycle order (2026-12-22):** when running a set of harness tests
+  (e.g. long-form T1–T4), run each test ONCE, analyze it, make the fixes, then move to the
+  next test without re-running the same one. Loop back to the first test only after every
+  test has had one cycle. Code fixes for test N while test N+1 runs; rebuild only between
+  runs (a build kills the app).
+- **No unsolicited A/B or baseline tests (2026-12-22 / 2026-12-23):** turn all approved
+  optimizations ON together and run ONE combined clip/run. The user judges quality directly;
+  never add baseline/control comparison runs unless the user asks.
+- **Paid GPU price ladder & stats table (2026-12-22):** paid harness tests also try faster,
+  more expensive GPUs — climb to the next more expensive qualifying GPU per test starting
+  above A40 `$0.59/h` (H100 is too expensive for now). After EVERY paid run, give the user
+  a detailed table of ALL GPUs used so far: GPU/VRAM, provider, `$/h`, boot time, download
+  time, generation time per shot (frames/res/steps), total pod time, total cost, cost per
+  finished video second, result, and notes. Keep this updated in `dist\Reports_to_make.md`
+  under `"Explore faster, more expensive GPUs"`.
+- **Paid video LoRA exploration (2026-12-22):** every paid video test combines as many of
+  the model's LoRAs as possible (motion, realism, cinematic, pose) in ONE clip per test (no
+  A/B, no baseline; restore at teardown) and records the LoRAs used + verdict in
+  `dist\Reports_to_make.md` (`"Long-form 9"` and the overall tracking report).
+- **Never flag extreme LoRA strengths (2026-12-22):** out-of-usual-range LoRA strengths set
+  by the user or AI (such as `-10` on `areola_size`) are intentional and have worked for
+  months. Never raise them as a problem or propose clamping.
+- **Pod parking rules (2026-12-23):** parking respects the user's park setting (never force
+  it always-on). When ON:
+  - AI gives no plan, or queue finishes → pod finishes setting up fully, then parks
+    immediately (never delete).
+  - Pod fails the 3-min boot threshold → counts as a failure, deleted, NOT parked.
+  - Other app cases (too-small pod, park failed, woken pod broken, LoRA training pod) still
+    delete.
+  - 60-min parked inactivity timer stays. App close terminates all pods (parked included).
+  - Only small refinements to parking logic — no big redesigns. Ask before touching the
+    9pm time-lock.
+- **Drop ignored/shelved items immediately (2026-12-23):** once the user says to ignore or
+  shelve an item (e.g. pseudo-hybrid), drop it from every later plan, message, and harness
+  run.
+- **Plain-English generation explanations:** when explaining ComfyUI/generation internals,
+  use everyday words and explain what each step actually does instead of unexplained jargon.

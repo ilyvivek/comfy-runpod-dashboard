@@ -65,7 +65,7 @@ const ASK_EXACT = new Set([
 
 function checkWritePath(rawPath) {
   if (isMstPath(rawPath)) {
-    return { decision: 'deny', reason: 'C:\\Users\\epicv\\Documents\\MST is off-limits unless the user explicitly asks (GEMINI.md §3).' };
+    return { decision: 'deny', reason: 'C:\\Users\\epicv\\Documents\\MST is read-only (GEMINI.md §3). Never edit, write, move, or delete anything there.' };
   }
   const rel = toRepoRel(rawPath);
   if (!rel) return null;
@@ -85,22 +85,31 @@ function checkWritePath(rawPath) {
 }
 
 const PROTECTED_CMD_RE = /(?:^|[\s"'\/\\])(AGENTS\.md|LESSONS\.md|CLAUDE\.md|Mods_to_make\.md|kilo\.json|\.kilo[\/\\]|\.claude[\/\\]|reference[\/\\]rules[\/\\]|scripts[\/\\](?:token-tracker\.js|finish-retrospective\.js|_verify_rules_size\.js|model-probe\.js|token-usage\.jsonl)|dist[\/\\]\.env|\.env)(?:$|[\s"'\/\\;)|&])/i;
-const SHELL_WRITE_RE = /(?:^|[\s;|&(])(Set-Content|Add-Content|Out-File|Remove-Item|Move-Item|Copy-Item|Rename-Item|Clear-Content|del|erase|rd|rmdir|rm|mv|cp|tee|sed\s+-i|git\s+(?:checkout|restore)\b)|(?:^|[^0-9&])>>?\s*(?!&[0-9]|nul\b|\$null\b)/i;
+const SHELL_WRITE_KW_RE = /(?:^|[\s;|&(])(Set-Content|Add-Content|Out-File|Remove-Item|Move-Item|Copy-Item|Rename-Item|Clear-Content|del|erase|rd|rmdir|rm|mv|cp|tee|sed\s+-i|git\s+(?:checkout|restore)\b)/i;
+const REDIRECT_RE = /(?:^|[^0-9&])>>?\s*(?!&[0-9]|nul\b|\$null\b)/i;
+
+function hasShellWrite(stripped) {
+  if (SHELL_WRITE_KW_RE.test(stripped)) return true;
+  // Strip single- and double-quoted strings before checking > redirects so
+  // comparisons inside inline scripts (e.g. python -c "print(10 > 5)") do not false-positive.
+  const unquoted = stripped.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, '""');
+  return REDIRECT_RE.test(unquoted);
+}
 
 function checkCommand(rawCmd) {
   const cmd = String(rawCmd || '');
   if (!cmd.trim()) return null;
 
-  // Hard-block any MST directory access via shell
-  if (/documents[\/\\]mst(?:[\/\\"'`\s;)|&]|$)/i.test(cmd)) {
-    return { decision: 'deny', reason: 'C:\\Users\\epicv\\Documents\\MST is off-limits unless the user explicitly asks (GEMINI.md §3).' };
-  }
-
   // Strip benign stream merges (2>&1, 1>&2) before checking write redirects
   const stripped = cmd.replace(/[12]>&[12]/g, ' ');
 
+  // MST is read-only: allow reads, block any shell write/delete targeting it
+  if (/documents[\/\\]mst(?:[\/\\"'`\s;)|&]|$)/i.test(cmd) && hasShellWrite(stripped)) {
+    return { decision: 'deny', reason: 'C:\\Users\\epicv\\Documents\\MST is read-only (GEMINI.md §3). Never edit, write, move, or delete anything there.' };
+  }
+
   // Block shell writes/deletes targeting protected Kilo/Claude/Mods/.env files
-  if (SHELL_WRITE_RE.test(stripped) && PROTECTED_CMD_RE.test(stripped)) {
+  if (hasShellWrite(stripped) && PROTECTED_CMD_RE.test(stripped)) {
     return {
       decision: 'deny',
       reason: 'Blocked shell write targeting a protected Claude, Kilo, Mods_to_make.md, or .env file (GEMINI.md).'
@@ -136,10 +145,7 @@ process.stdin.on('end', () => {
   const args = tc.args || {};
 
   if (name === 'read_file') {
-    const fp = args.Path || args.file_path || args.path || '';
-    if (isMstPath(fp)) {
-      emit({ decision: 'deny', reason: 'C:\\Users\\epicv\\Documents\\MST is off-limits unless the user explicitly asks (GEMINI.md §3).' });
-    }
+    // MST is read-only (user decision 2026-12-24): reading is allowed.
     emit({});
   }
 

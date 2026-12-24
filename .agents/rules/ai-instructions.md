@@ -28,18 +28,23 @@ description: "Rules for the built-in AI assistant, Tier-0 instructions, fetchers
 - A gate requiring a live-state fetch must accept it anywhere in the turn, not only last.
 
 ## Wording rules for AI-facing text (Tier-0, fetchers, knowledge, guidelines, template)
-- **NO EXAMPLES of anything** — no sample scenes, values, model choices, and no JSON/format
-  samples. State every requirement as a rule in prose. (The user's own taste seeds in the
-  guidelines are user data and stay, minus illustrative parentheticals.)
+- **NO EXAMPLES anywhere in the app AI's instructions (user mandate 2026-12-21)** — no
+  sample palettes, prompts, settings, lighting, scenes, job-name options, values, model
+  choices, or JSON/format samples in Tier-0, fetchers, knowledge, guidelines, the prompt
+  template, or prompt text in code. They cause anchoring bias. State every requirement as
+  a plain rule in prose. (Technical facts like model filenames are not examples; the user's
+  own taste seeds in the guidelines are user data and stay, minus illustrative
+  parentheticals.)
 - **NO invented abstract terms.** Name the actual things in plain concrete words and give
   a direct action line. Abstract coinages cause word-salad. Never "fix" a degeneration by
   shortening — reword concretely. There is NO size cap on the Tier-0 prompt.
 - When asked for a generalizable rule, state the process principle — never a list of
   content options and never a quota.
 - No version history or changelog in these files; delete rules that no longer apply.
-- When you reword a line, check `scripts/verify_built_exe.py` for a marker quoting it and
-  update the marker in the same pass (markers sit in their OWN module's block, must be one
-  contiguous source-line substring).
+- When you edit or reword an AI-instruction line, update BOTH the backend template and the
+  live `dist\` copy, AND grep `scripts/verify_built_exe.py` for any marker quoting the old
+  text and update it in the same commit (markers sit in their OWN module's block, must be
+  one contiguous source-line substring).
 
 ## Live data
 - `backend/assistant_guidelines.md` is only the TEMPLATE; `dist/assistant_guidelines.md`

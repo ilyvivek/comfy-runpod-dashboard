@@ -26,5 +26,14 @@
         ]
       }
     ]
+  },
+  "chat-size-warn": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node hooks/chat_size_warn.js",
+        "timeout": 10
+      }
+    ]
   }
 }

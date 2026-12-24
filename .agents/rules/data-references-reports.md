@@ -28,5 +28,16 @@ description: "Live user data, FastAPI worker threads, gallery favorites mirror, 
   `dist\reports\`). It is user data — never commit or reformat it. A block's generated
   heading must stay identical on every rewrite and the stamp must be unique (seconds plus
   a numeric suffix on a tie). The procedure for working reports is `.agents/skills/reports-panel/SKILL.md`.
+  - **UTF-8 safe edits only (user mandate 2026-12-22):** edit `dist\Reports_to_make.md` and
+    other live `dist\` text files ONLY with `edit_file` or Python reading AND writing
+    explicit UTF-8 — never PowerShell `Get-Content`/`Set-Content`/`Out-File` (re-encoding
+    turned `"—"` into `"â€”"` and hid every report). Before editing, copy the file to
+    `dist\reports-backups\`. When inserting a new report, anchor on `"\n### Report — "`
+    (heading with dash), never bare `"### Report"`. After editing, parse with
+    `backend.reports_store.parse_reports` to confirm the report count did not drop and no
+    `"â€"` appears.
+  - **Long-form tracking sync (2026-12-22):** any addition, decision, or status change on
+    a long-form video/film report also updates `"Long-form video and films: overall tracking"`
+    (`ALL ASPECTS` / `STATUS`) in the same edit pass.
 - A persisted selection (model, endpoint, settings) must be stored server-side and loaded
   at startup, never only in memory.

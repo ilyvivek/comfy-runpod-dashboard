@@ -256,7 +256,7 @@ function runWindow(spec) {
     const tf = path.join(BRAIN_DIR, d, '.system_generated', 'logs', 'transcript.jsonl');
     if (!fs.existsSync(tf)) continue;
     try { if (fs.statSync(tf).mtimeMs < cutoff) continue; } catch { continue; }
-    let steps = 0, prompt = 0, out = 0, timers = 0;
+    let steps = 0, prompt = 0, out = 0, timers = 0, polling = 0;
     const models = new Set();
     for (const e of readJsonl(tf)) {
       if (e.type !== 'PLANNER_RESPONSE') continue;
@@ -270,12 +270,18 @@ function runWindow(spec) {
       steps++; prompt += p; out += o;
       if (e.model) models.add(e.model);
       for (const c of (Array.isArray(e.tool_calls) ? e.tool_calls : [])) {
-        if (String(c.name || '').toLowerCase() === 'schedule') timers++;
+        const cnm = String(c.name || '').toLowerCase();
+        if (cnm === 'schedule') { timers++; polling++; }
+        else if (cnm === 'run_command') {
+          const inp = parseArgs(c.args);
+          if (/\bsleep\b|start-sleep|until /i.test(String(inp.CommandLine || ''))) polling++;
+        }
       }
     }
-    if (steps > 0) consumers.push({ id: d.slice(0, 8), models: Array.from(models).join(', ') || '?', steps, avgCtx: Math.round(prompt / steps), prompt, timers });
+    if (steps > 0) consumers.push({ id: d.slice(0, 8), models: Array.from(models).join(', ') || '?', steps, avgCtx: Math.round(prompt / steps), prompt, timers, polling, isHelper: /hydrogen|helium|flash/i.test(Array.from(models).join(',')) });
   }
   consumers.sort((a, b) => b.prompt - a.prompt);
+  const pollers = consumers.filter(c => c.isHelper && c.polling > 3).sort((a, b) => b.polling - a.polling);
   const totSteps = main.steps + helper.steps, totPrompt = main.prompt + helper.prompt, totOut = main.out + helper.out;
   const fM = n => (n / 1e6).toFixed(2) + 'M', fK = n => Math.round(n / 1e3) + 'k';
   console.log('WINDOW SUMMARY (last ' + spec + ')');
@@ -284,7 +290,12 @@ function runWindow(spec) {
   console.log('Helpers (hydrogen/helium/flash): ' + helper.steps + ' steps, ' + fM(helper.prompt) + ' prompt, ' + fK(helper.out) + ' out');
   console.log('Top 5 token consumers:');
   for (const c of consumers.slice(0, 5)) {
-    console.log('  - ' + c.id + ' (' + c.models + '): ' + c.steps + ' steps, avg ' + fmtNum(c.avgCtx) + '/step, ' + fM(c.prompt) + ' prompt, ' + c.timers + ' schedule');
+    console.log('  - ' + c.id + ' (' + c.models + '): ' + c.steps + ' steps, avg ' + fmtNum(c.avgCtx) + '/step, ' + fM(c.prompt) + ' prompt, ' + c.timers + ' schedule, ' + c.polling + ' poll');
+  }
+  console.log('HELPERS WITH TOO MUCH POLLING (>3 sleep/wait/schedule calls; use .agents/tools/stall_watch.js):');
+  if (!pollers.length) console.log('  OK: none');
+  for (const c of pollers) {
+    console.log('  - ' + c.id + ' (' + c.models + '): ' + c.polling + ' polling calls (' + c.timers + ' schedule)');
   }
   process.exit(0);
 }
@@ -468,7 +479,10 @@ for (const h of highTierHelpers) {
   L.push('   CHECK: ' + h.label + ' used Medium/High thinking (' + h.models.join(', ') + '); default helpers to Gemini Hydrogen (Low) unless tricky multi-file logic.');
 }
 for (const r of timerPolling) {
-  L.push('   CHECK: ' + r.label + ' timer-polling loop: ' + r.jobs.timers + ' schedule calls; wait for background completion notification instead.');
+  L.push('   CHECK: ' + r.label + ' timer-polling loop: ' + r.jobs.timers + ' schedule calls; use .agents/tools/stall_watch.js or wait for background completion notification instead.');
+}
+for (const h of helpers.filter((x) => x.jobs.polling > 3)) {
+  L.push('   CHECK: ' + h.label + ' ran ' + h.jobs.polling + ' sleep/wait/check calls; use .agents/tools/stall_watch.js instead.');
 }
 
 L.push('');

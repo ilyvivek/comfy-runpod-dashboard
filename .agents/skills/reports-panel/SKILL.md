@@ -32,3 +32,13 @@ Load-bearing points, in case of doubt:
    otherwise it stays `PENDING VERIFICATION`.
 3. Only reports present at your FIRST read and included in the approved plan are in scope;
    the file can change while you work — never touch a block whose status changed meanwhile.
+4. **UTF-8 safe edits only (user mandate 2026-12-22):** edit `dist\Reports_to_make.md` ONLY
+   with `edit_file` or Python reading AND writing explicit UTF-8 — never PowerShell
+   `Get-Content`/`Set-Content`/`Out-File` (re-encoding turned `"—"` into `"â€”"` and hid
+   every report). Back up the file to `dist\reports-backups\` before editing. Anchor new
+   inserts on `"\n### Report — "` (heading with dash), never bare `"### Report"`. After
+   editing, run `backend.reports_store.parse_reports` to confirm the report count did not
+   drop and no `"â€"` appears.
+5. **Long-form tracking sync (2026-12-22):** any addition, decision, or status update to a
+   long-form video/film report also updates `"Long-form video and films: overall tracking"`
+   (`ALL ASPECTS` / `STATUS`) in the same edit pass.

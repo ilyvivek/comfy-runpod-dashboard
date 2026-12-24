@@ -43,3 +43,6 @@ Workflow templates live in `workflows/` in ComfyUI **API format**. Outputs go to
   "missing" branch.
 - URL repair only replaces a URL proven dead (404/410); "file never appeared" is not
   evidence. Never add a model to a blacklist on your own.
+- **Extreme LoRA strengths are intentional (2026-12-22):** do not flag out-of-usual-range
+  LoRA strengths set by the user or AI (such as `-10` on `areola_size`) as a problem or
+  propose clamping.

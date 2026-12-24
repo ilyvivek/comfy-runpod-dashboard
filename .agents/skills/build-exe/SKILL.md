@@ -25,8 +25,7 @@ Run this ONCE, after the LAST edit of the task. Never edit a bundled file while 
 2. **Delete only `dist\ComfyRunPodDashboard.exe`** — NEVER delete the `dist\` folder (it
    holds live user data).
 3. **Start the build in the background** from the project root using `run_command` with
-   `WaitMsBeforeAsync: 500` and `NotificationTimeoutSeconds: 600` (use `BypassSandbox: true`
-   if the sandbox denies `F:\` access):
+   `WaitMsBeforeAsync: 500` and `NotificationTimeoutSeconds: 600`:
    ```powershell
    Set-Location 'f:\Stash\comfy-runpod-dashboard'; Remove-Item -Force -ErrorAction SilentlyContinue 'dist\ComfyRunPodDashboard.exe'; cmd /c "scripts\build_exe.bat > build_report.log 2>&1"
    ```
@@ -35,6 +34,8 @@ Run this ONCE, after the LAST edit of the task. Never edit a bundled file while 
    tools until notified.
 4. **Read the end of `build_report.log`** once the build finishes. Success = `[OK]` build
    lines and `RESULT: ALL MARKERS IN BUNDLE`.
+   - Builds are fast now (custom hook in `scripts/pyinstaller_hooks/` bundles only the S3
+     part of botocore, and Windows Defender skips build folders).
    - The script launches the app at the end **for the user — leave it running (user mandate
      2026-12-21). Never close or kill it** to commit, verify, or clean up; committing does
      not require the app to be closed. If for any reason the app is not running when the
@@ -48,5 +49,15 @@ Run this ONCE, after the LAST edit of the task. Never edit a bundled file while 
    - A flatten / "Access is denied" error → the previous app still works; make sure the app
      is fully closed and re-run the script (see `.agents/rules/build.md` for the STEP-3/STEP-4
      repair).
+5a. **Build-then-test (optional, user decision 2026-12-22):** to run harness cases right
+    after a successful build in the SAME command, set `$env:CRD_BUILD_THEN_TEST`:
+    ```powershell
+    Set-Location 'f:\Stash\comfy-runpod-dashboard'; Remove-Item -Force -ErrorAction SilentlyContinue 'dist\ComfyRunPodDashboard.exe'; $env:CRD_BUILD_THEN_TEST="case1 case2"; cmd /c "scripts\build_exe.bat > build_report.log 2>&1"
+    ```
+    Only after `ALL MARKERS IN BUNDLE` does the script run `scripts\test\run.py` with
+    those cases; console output goes to `scripts\test\results\build-then-test-console.txt`
+    (point `.agents/tools/stall_watch.js --file` there). In this mode the build does NOT
+    open the app itself (the harness opens its own copy). Paid cases still follow the
+    harness rules (the user's request is the approval).
 6. Report the result in plain words ("exe rebuilt OK: `dist\ComfyRunPodDashboard.exe`, all
    markers present").

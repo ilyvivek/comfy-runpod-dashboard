@@ -2,36 +2,21 @@
 
 This is Antigravity's rulebook for this repository.
 
-**OVERRIDE FOR ANTIGRAVITY (READ FIRST):** Antigravity loads `AGENTS.md` and `GEMINI.md`
-together (cumulatively). In every Antigravity session, **`GEMINI.md` and `.agents/`
-completely supersede `AGENTS.md`.** Ignore every Kilo-specific requirement in `AGENTS.md`:
-no start-of-conversation cost-confirmation sentence, no OpenRouter cheapest-model check, no
-manual token/price paste, no cost ledger (`scripts/token-usage.jsonl`), no
-`finish-retrospective.js`, no writes to `LESSONS.md`, no `background_process`, and no
-Roo/Kilo tool names. Follow `GEMINI.md` and `.agents/` instead — they already carry every
-project safety rule, workflow, and feature trap adapted natively for Antigravity.
+**OVERRIDE FOR ANTIGRAVITY:** `GEMINI.md` and `.agents/` completely supersede `AGENTS.md`.
+Ignore Kilo-only rules in `AGENTS.md` (no cost-confirmation opener, OpenRouter model check,
+manual token/price paste, `token-usage.jsonl`, `finish-retrospective.js`, `LESSONS.md`
+writes, `background_process`, or Roo/Kilo tool names).
 
-**CLAUDE AND KILO RULES ARE OFF-LIMITS — ALWAYS, NO EXCEPTIONS (user mandate 2026-12-13):**
-Antigravity NEVER edits, moves, renames, or deletes ANY Kilo file OR ANY Claude file:
-- **Kilo files (off-limits):** `AGENTS.md`, `LESSONS.md`, `reference/rules/`, `.kilo/`,
-  `kilo.json`, `scripts/token-tracker.js`, `scripts/finish-retrospective.js`,
-  `scripts/_verify_rules_size.js`, `scripts/model-probe.js`, `scripts/token-usage.jsonl`.
-- **Claude files (off-limits):** `CLAUDE.md`, `.claude/` (including `.claude/rules/`,
-  `.claude/commands/`, `.claude/agents/`, `.claude/hooks/`, `.claude/tools/`,
-  `.claude/settings.json`).
+**CLAUDE & KILO FILES ARE OFF-LIMITS (2026-12-13):** NEVER edit, move, rename, or delete
+Kilo files (`AGENTS.md`, `LESSONS.md`, `reference/rules/`, `.kilo/`, `kilo.json`,
+`scripts/token-tracker.js`, `scripts/finish-retrospective.js`,
+`scripts/_verify_rules_size.js`, `scripts/model-probe.js`, `scripts/token-usage.jsonl`) or
+Claude files (`CLAUDE.md`, `.claude/`). Put all rule changes in `GEMINI.md` or `.agents/`
+(`.agents/hooks/protect_files.js` blocks protected edits). Only `ai-learnings/` is shared.
 
-Claude Code and Kilo Code must keep working completely unchanged. **Every future change to
-the rules MUST be applied ONLY to Antigravity's own files:** `GEMINI.md`, `.agents/rules/`,
-`.agents/skills/`, `.agents/hooks.json`, `.agents/hooks/`, and `.agents/tools/`.
-`.agents/hooks.json` (`protect_files.js`) blocks edits to Claude and Kilo files at runtime;
-never work around that block (no shell writes, scripts, or helpers). The one shared place is
-`ai-learnings/` (shared with Claude Code, user decision 2026-12-19).
-
-**USAGE-LIMIT RULES (shared with Claude Code) — read `ai-learnings/LEARNINGS.md` in the FIRST
-batch of reads of EVERY chat and follow it.** Gemini Neon is the main model (plans,
-diagnoses, reviews, talks to the user); Gemini Hydrogen helpers do the legwork. The user
-never switches this chat's model or thinking level: any job a cheaper model or lower thinking
-level does just as well goes to a helper.
+**USAGE-LIMIT RULES:** read `ai-learnings/LEARNINGS.md` in the first read batch of every
+chat and follow it. Gemini Neon plans/diagnoses/reviews/talks; Gemini Hydrogen helpers do
+legwork. Never ask the user to switch the chat model or thinking level.
 
 ## 1. Who the user is
 
@@ -60,22 +45,27 @@ no jargon without a one-line explanation. Cite files as clickable links only whe
    a plan file inside the repo; the full plan must always be in the chat.
    Not gated: answering a question, a read-only investigation, or a step the user explicitly
    told you to just do in the same message.
-4. **Do** — implement the approved plan in one pass, then rebuild (§6), then commit and
-   push (§7).
-   **Hand-off to the Hydrogen implementer:** when the approved work is more than a couple of
-   small edits in one file, delegate it to an implementer subagent on Gemini Hydrogen to
-   save quota on the main model. Follow `.agents/skills/implement/SKILL.md`: define the
-   implementer with `define_subagent` (`EnableWriteTools: true`) and launch it via
-   `invoke_subagent` with the Gemini Hydrogen model. Harness runs go to the harness-runner
-   helper (`.agents/skills/harness/SKILL.md`). The main model never babysits a build,
-   harness or log. Give it a complete brief: the approved plan item by item, exact
-   files and functions, relevant facts (`file:line`), what must NOT change, whether a
-   rebuild is needed, and the commit message. When it returns, review its work yourself —
-   read `git diff` of its commit and the build RESULT line — fix or re-delegate anything
-   wrong, then write the closing message. If it stopped on something unexpected, bring that
-   question to the user. Small fixes (a couple of edits in one file) you do yourself.
-   Always tell the user which route you took.
+4. **Do** — implement the approved plan in one pass, rebuild (§6), commit and push (§7).
+   Delegate work larger than ~2 small edits in one file to a Gemini Hydrogen `implementer`
+   (`.agents/skills/implement/SKILL.md`); harness runs go to `harness-runner`
+   (`.agents/skills/harness/SKILL.md`). Give complete briefs (plan items, files/functions,
+   `file:line` facts, do-not-change, rebuild yes/no, commit message). Review returned work
+   by `git diff` + build `RESULT:` line; tell the user which route you took.
+   **Helper cap & splitting:** reuse a helper (`send_message`) ONLY while under ~35 steps
+   and ~100k avg context; past that (or on `SIZE LIMIT`), start a fresh helper. Split
+   briefs >~25 expected turns, 3+ unrelated items, or AI text + code into parallel helpers.
+   The main model never runs builds, harness runs, or polling loops.
 5. **Done** — the closing message (§8).
+
+**Fix what you find — always (user mandate 2026-12-20):** any issue you notice during ANY
+task — a bug, a stale or out-of-sync file, a wrong label, a broken thumbnail, a misleading
+log line — is fixed in the SAME conversation, whether or not it belongs to the task (the
+same rule as the harness's "fix what it finds"). No separate plan gate for these: fold them
+into the current work (or a follow-up helper run), and list each one in the closing message
+(what, why, fix). Still ask first ONLY for: user-owned thresholds (stall/boot timeouts,
+VRAM or price limits), money/billing, hiding or blacklisting a model, and unsettled
+product choices — name the issue and your recommendation in the same question round. Never:
+Claude or Kilo files, `Mods_to_make.md`, or anything else §3 forbids.
 
 ## 2a. Speed: background and parallel (user mandate 2026-12-13)
 
@@ -91,22 +81,22 @@ no jargon without a one-line explanation. Cite files as clickable links only whe
 - **Stay sequential only where order matters:** an edit that depends on a read, two edits
   to the same file (combine them in one `edit_file` `Edits` array instead!), git commits
   (one at a time), and anything after a build that needs its result.
-- **Windows shell notes (PowerShell 5.1 + `F:\` drive):**
-  - Never chain commands with `&&` or `||` — use `;` and check `$LASTEXITCODE`.
-  - Prefer `read_file`, `edit_file`, and `write_file` over shell commands whenever possible.
-  - On this machine, Antigravity's default Windows terminal sandbox can return
-    `Access is denied` on `F:\Stash\comfy-runpod-dashboard`. If a sandboxed `run_command`
-    hits `Access is denied` on `F:\`, re-run that command with `BypassSandbox: true`
-    (keeping `toolSummary` identical) and start it with
-    `Set-Location 'f:\Stash\comfy-runpod-dashboard';`.
+- **Windows shell (PowerShell 5.1):** never chain with `&&`/`||` (use `;` and check
+  `$LASTEXITCODE`). Prefer `read_file`, `edit_file`, and `write_file` over shell commands.
 
 A user's correction of something you SAID is not a request to change behaviour. A new
 user-visible behaviour is added only after the user approves it in a plan.
 
 ## 3. Safety rules (non-negotiable)
 
-- **$0 idle cost.** Pods are temporary and must be terminated when a session ends (window
-  close, crash, shutdown). Anything that could leave a pod running unattended is a bug.
+- **$0 idle cost.** Pods never bill unattended once the app is closed: every pod (parked
+  ones included) is terminated when a session ends (window close, crash, shutdown). During a
+  session, when the user's park setting is ON, the pod finishes setting up fully and parks
+  on no-plan or queue-drain (never delete). Pods that fail the 3-min boot threshold, are
+  too small, fail to park, fail to wake, or are LoRA training pods are terminated (user
+  decisions 2026-12-21 / 2026-12-23). The 60-min parked inactivity timer stays; only small
+  refinements to parking logic; ask before touching the 9pm time-lock. Anything that could
+  leave a pod running unattended is a bug.
 - **Money is read-only.** No code that adds funds, changes billing, or touches payment on
   any service. Balance is display-only.
 - **Stall thresholds belong to the user.** Never change, add, or remove a stall/boot
@@ -119,28 +109,34 @@ user-visible behaviour is added only after the user approves it in a plan.
   unless the user asks. **When the user asks to run the harness — in any wording, including
   inside a plan approval — that IS the approval, paid cases included: run it right away
   (`.agents/skills/harness/SKILL.md`), no extra question.**
-- **If the user closes the app window during a harness run**, ALWAYS assume it was closed
-  due to a freeze or error — immediately investigate the specific close cause and logs, fix
-  the issue (rebuild if needed), and re-run the harness.
+- **Keep a harness run going; never restart it for a recoverable problem (user mandate
+  2026-12-23).** When a run stalls or fails in a way that a live instruction or command can
+  fix (an AI refusal or no plan → new AI session on the ladder; a sold-out GPU → allow the
+  fallback card; a slow step → keep watching), steer the SAME run and reuse its running or
+  parked pod. Stop the whole run ONLY when truly unrecoverable (the app crashed and cannot
+  come back, a pod is billing with no way to control it, or a money/safety rule is at risk).
+  Every harness-runner brief says `"recover in the same run; stop only if unrecoverable"`,
+  never `"stop at the first sign of trouble"`.
+- **Live pod check on resume (2026-12-23):** on resuming after any crash, idle gap, or
+  "I'm back", check live RunPod pods via the account API first (try the backup endpoint if
+  primary DNS fails) before any other reply; terminate own test pods if no run is live.
+- **Stopping a paid harness run (2026-12-23):** kill the runner/background task AND delete
+  its RunPod pods directly at once; never rely on a queued `send_message`.
+- **Drop ignored/shelved items immediately (2026-12-23):** once the user says to ignore or
+  shelve an item (e.g. pseudo-hybrid), drop it from every later plan, message, and harness
+  run.
 - **Continuous harness fix loop:** when running the harness at the user's request, keep
   investigating, fixing every issue that arises, rebuilding as needed, and re-running until
   you achieve a completely clean passing run with zero errors or anomalies (stop only if a
   fix requires altering a user-owned threshold or an unsettled product choice).
-- **Reuse one pod for multi-generation harness runs:** whenever a single harness session
-  runs multiple generations, turn OFF "Automatically terminate pod once queue is drained"
-  (`POST /api/queue/auto-terminate` `{"enabled": false}`) so the same pod stays up across
-  generations instead of wasting time and money launching fresh pods. The pod terminates
-  when the app closes at the end of the harness run, and you MUST verify via the RunPod
-  REST v2 API that 0 pods remain running afterward (and re-enable the toggle when done if
-  needed, or only disable it for the run unless testing auto-terminate itself).
-- **Keep the app open at all times (user mandate 2026-12-21).** Whenever we are coding
-  and working on the app, always make sure the packaged app (`dist\ComfyRunPodDashboard.exe`)
-  is left open for the user whenever possible — after every rebuild, code change, or harness
-  run. Never close or kill it to commit, verify, or tidy up. If a harness run or anything
-  else closes the app, re-launch `dist\ComfyRunPodDashboard.exe` before finishing so the
-  user never has to browse File Explorer to open it.
-- **Never close or kill the running app while a pod is up** — its exit failsafe
-  terminates the paid session. `scripts\build_exe.bat` kills the app, so check first.
+- **Reuse one pod for multi-gen runs:** disable `POST /api/queue/auto-terminate`
+  `{"enabled": false}` unless testing auto-terminate; restore in teardown, and verify 0
+  pods remain on RunPod REST v2 API afterward.
+- **Keep the app open (2026-12-21):** leave `dist\ComfyRunPodDashboard.exe` open after
+  every rebuild, edit, or harness run. Never close/kill it to commit or tidy up; re-launch
+  it if closed by a harness run.
+- **Never kill the app while a pod is up** — its exit failsafe terminates the paid session.
+  `scripts\build_exe.bat` kills the app, so check first.
 - **Secrets never get committed or logged.** Never commit `.env`; only `.env.example`. Pass
   secrets via env vars; redact logged API errors. If a secret reaches a log, clear the log
   and tell the user to rotate the key.
@@ -149,9 +145,18 @@ user-visible behaviour is added only after the user approves it in a plan.
   `assistant_knowledge.md` / `prompt_template.md`, `gallery_favorites.json`,
   `Reports_to_make.md`, `outputs/`, downloads). Never delete the `dist\` folder, never
   overwrite a live file with its template, and never commit anything under `dist\`.
+- **Never damage live `dist\` text files (user mandate 2026-12-22):** edit
+  `dist\Reports_to_make.md` and other live `dist\` text files ONLY with `edit_file` or
+  Python reading AND writing explicit UTF-8 — never PowerShell
+  `Get-Content`/`Set-Content`/`Out-File` or any tool that re-encodes (it corrupted `"—"`
+  into `"â€”"`). Before editing `dist\Reports_to_make.md`, copy it to
+  `dist\reports-backups\`, anchor new reports on `\n### Report — `, and after editing run
+  `backend.reports_store.parse_reports` to confirm the report count did not drop and no
+  `"â€"` appears. Every helper brief touching a `dist\` text file repeats this rule.
 - **`Mods_to_make.md` is the user's only.** Read it, never edit it.
-- **`C:\Users\epicv\Documents\MST` is off-limits** — never read, list, or change anything
-  there unless the user explicitly asks.
+- **`C:\Users\epicv\Documents\MST` is READ-ONLY (user decisions 2026-12-17 / 2026-12-24):**
+  read it as a reference when useful; never edit, write, move, or delete anything there
+  (`.agents/hooks/protect_files.js` blocks writes and deletes).
 - **Commit only your own files** — stage explicit paths, never `git add -A` or `git add .`;
   other sessions or the user may have uncommitted work in the same files. If a file you
   must commit holds someone else's uncommitted change, ask before committing it.
@@ -201,6 +206,17 @@ user-visible behaviour is added only after the user approves it in a plan.
 - Feature-specific rules, verified facts, and known traps load AUTOMATICALLY from
   `.agents/rules/` when you interact with matching files. Follow them. Deeper history is in
   `LESSONS.md` (read-only historical reference — never edit it).
+- **NO EXAMPLES anywhere in the app AI's instructions (user mandate 2026-12-21):** no
+  sample palettes, prompts, settings, lighting, scenes, job-name options, values, or format
+  samples in Tier-0, fetchers, knowledge, guidelines, the prompt template, or prompt text
+  in code — they cause anchoring bias. State every requirement as a plain rule (technical
+  facts like model filenames are not examples). When editing AI instructions, update BOTH
+  the backend template and the live `dist\` copy, plus any matching markers in
+  `scripts/verify_built_exe.py` in the same commit.
+- **Verify claims & never invent mechanisms (2026-12-23):** never tell the user a fallback
+  or safety mechanism exists until it is wired in code or config (an instruction in a
+  helper brief is not a mechanism). Verify hand-off claims against code/logs before briefing
+  a fix; answer "info first" requests as their own verified message.
 - AI-behaviour problems (the app's built-in assistant) are fixed through its instructions
   FIRST, never with new app-side guards that second-guess the AI (see `.agents/rules/ai-instructions.md`).
 
@@ -228,7 +244,18 @@ Short and plain:
 - **a simple test the user does in the app** to see the change works: what to do and what
   they should see. As many steps as the change really needs, no more. Do every step you can
   do yourself (closing processes, putting text on the clipboard, preparing files) — hand
-  over only what needs a human (looking, judging, clicking in the app, logging in);
+  over only what needs a human (looking, judging, clicking in the app, logging in).
+  - **Test the finished app (user mandate 2026-12-22):** cover ALL changes in as few tests
+    as possible, all working together as the finished app runs them — never
+    feature-by-feature or unsolicited A/B baselines.
+  - **Test prompts (user mandates 2026-12-21 / 2026-12-22):** use the FEWEST prompts
+    possible, each as short and minimal as possible with no extra detail. Give each prompt
+    word-for-word in its own fenced code block (easy to copy), then list everything that
+    prompt tests, INCLUDING every check on what it produces (files, gallery, logs, sound) —
+    a prompt and all its results are ONE test. When the test sends prompts to the app's AI
+    and the change touches generation, the prompts are **explicit adult prompts** — never
+    generic, non-sexual ones (only when relevant). List separately only checks that cannot
+    come from any prompt or its results.
 - an offer to run the harness on this conversation's changes (never run it unasked; when
   the user says yes, run it immediately per `.agents/skills/harness/SKILL.md`);
 - **"How this chat went"** — whenever the task changed any file, a short self-review (5–8
@@ -249,10 +276,25 @@ read the matching skill file before acting:
 - **Reports panel** (`/reports`, "check my reports", "pending verification") → `.agents/skills/reports-panel/SKILL.md`
 - **Rebuild exe** (`/build`, "rebuild the exe") → `.agents/skills/build-exe/SKILL.md`
 - **Test harness** (`/harness`, "run the harness") → `.agents/skills/harness/SKILL.md`
-- **Fresh chat hand-off** (`/newchat`, "New Chat", "new chat", "start a new chat") → `.agents/skills/newchat/SKILL.md` (always runs immediately!)
+- **Fresh chat hand-off** (`/newchat`, "New Chat", "new chat", "start a new chat") → `.agents/skills/newchat/SKILL.md` (always runs immediately: writes the full hand-off file in `%TEMP%\crd_handoff\` + copyable prompt block; when the user explicitly types `New Chat`, also launches a new interactive top-level chat with a one-click `Open new chat` link!)
 - **Chat self-review** (`/retro`, "how did this chat go") → `.agents/skills/retro/SKILL.md`
 - **Switch coders** (`/switchcoders`, "Switch coders", "switch to Claude") → `.agents/skills/switchcoders/SKILL.md` (always runs immediately! Claude Code follows only its own rules; this chat's specific behaviours travel in the paragraph)
 - **Hydrogen implementer hand-off** (internal, after plan approval) → `.agents/skills/implement/SKILL.md`
+
+**Hand-off and chat-size rules:**
+- **Starting from a hand-off (2026-12-24):** read and delete the hand-off file (and empty
+  `crd_handoff` folder), confirm in one line, and in the FIRST message restate its whole
+  `Decisions checklist` numbered (one line each, with owner) before any work; the closing
+  message marks every item done / running / handed on. Nothing is dropped silently.
+- **Proactive self-started hand-offs (2026-12-22):** Antigravity may write a full hand-off
+  (file + copyable box — never auto-launching a new chat without the user asking) unprompted
+  at a natural junction, on the chat-size warning, or when context grows large. Using it is
+  optional for the user, never optional for Antigravity to output both parts. If the user
+  keeps working in this chat, delete the unused hand-off file right away.
+- **Chat-size warning hook:** `.agents/hooks/chat_size_warn.js` (`PreInvocation`) warns
+  both you and Antigravity once the chat passes 50 AI steps, ~150k single-step context, or
+  ~100k average. Say so in one line, finish the current task, and recommend New Chat — never
+  start another unrelated task in the same chat.
 
 ## 10. Experiment analysis
 

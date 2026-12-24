@@ -28,6 +28,8 @@ request. Write it for a NON-CODER: plain words, short lines, no jargon.
    - Did I hand the user only what truly needed a human?
    - Was the closing test simple and right for the change?
    - Did the harness test exactly this chat's changes — nothing untested, nothing unrelated?
+   - Did any helper exceed 40 steps / 100k avg context, or poll (>3 sleep/wait/schedule
+     calls instead of `.agents/tools/stall_watch.js`)?
    - Did anything need redoing? Why?
    - What was the slowest step — could it have started earlier or run alongside other work?
    A flagged number is not automatically a mistake (some steps genuinely must go one after
@@ -44,9 +46,10 @@ request. Write it for a NON-CODER: plain words, short lines, no jargon.
    trigger + action) to another, then run:
    `Set-Location 'f:\Stash\comfy-runpod-dashboard'; node ai-learnings/record.js --tool antigravity --title "<task>" --entry <file> [--rules <file>]`.
    **Repeat-miss rule:** if `record.js` flags any recurring miss (2+ times in recent retros),
-   you MUST add a 1-line rule for it to `ai-learnings/LEARNINGS.md` §8 in the same step. If it
-   says OVER CAP (>300 lines), merge or drop the weakest rules in `ai-learnings/LEARNINGS.md`
-   now. Antigravity-only mechanics may also be tightened in Antigravity's own files in the same
+   you MUST add a 1-line rule for it to `ai-learnings/LEARNINGS.md` §8 in the same step.
+   Glance at `record.js`'s 24h/7d budget lines and mention in the review if Antigravity's
+   usage is running hot. If it says OVER CAP (>300 lines), merge or drop the weakest rules
+   in `ai-learnings/LEARNINGS.md` now. Antigravity-only mechanics may also be tightened in Antigravity's own files in the same
    step. **NEVER edit a Claude or Kilo file**, no cost ledger, no `LESSONS.md`. Say in one line
    which rules were added, then commit `ai-learnings/` (only your own LOG entry — `git diff`
    first).

@@ -30,3 +30,7 @@ The full rebuild procedure is `.agents/skills/build-exe/SKILL.md`. Facts behind 
   (`sys._MEIPASS` when frozen).
 - Python venv is `venv\` (Python 3.14); backend port 8777 (`http://127.0.0.1:8777/`).
 - A Pylance warning that contradicts a clean `py_compile`/run is a false positive.
+- A fix that changes startup behaviour (caches, warm-ups, first-launch work) is proven only
+  by a harness run that RESTARTS the app; the build's own launch is the cold first start.
+- Optional `CRD_BUILD_THEN_TEST="case1 case2"` runs those harness cases right after a
+  successful bundle check (see `.agents/skills/build-exe/SKILL.md` step 5a).

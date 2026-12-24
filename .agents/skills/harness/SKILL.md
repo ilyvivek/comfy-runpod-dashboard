@@ -2,9 +2,9 @@
 name: harness
 description: >-
   Run targeted Playwright UI / backend test harness checks covering exactly this
-  conversation's changes (creates needed cases, runs in background, reviews full logs and
-  screenshots). Use ONLY when the user asks to run the harness (or types /harness) — never
-  run unasked.
+  conversation's changes (creates needed cases, watches live via stall_watch.js, reviews
+  full logs, frames, and screenshots). Use ONLY when the user asks to run the harness (or
+  types /harness) — never run unasked.
 ---
 
 # Test this conversation's changes with the harness
@@ -12,17 +12,20 @@ description: >-
 **The user asking for the harness IS the approval — paid cases included. Do not stop to ask
 which cases to run.** Go straight through these steps.
 
-**Who does what (user mandate 2026-12-19, `ai-learnings/LEARNINGS.md` §5) — ALWAYS:** the
-main model (Gemini Neon) does steps 1–2 (the change → check table) and decides app fixes.
-Everything else — writing the cases, running, watching live, reading results/logs/screenshots
-(steps 3–4), and harness/test-code fixes — goes to a **harness-runner** helper on **`Gemini
-Hydrogen (Low)`** (`define_subagent` with the system prompt below, `EnableWriteTools: true`;
-`invoke_subagent` with `Model: "Gemini Hydrogen (Low)"`) with a complete brief: the table,
-`--checks` filters, which runs are paid. For step 5, the main model diagnoses each app issue
-from the runner's report, sends the fixes to the Hydrogen implementer (edit + one rebuild +
-commit), then sends the harness-runner back (re-use it ONLY while under ~35 steps / ~100k avg
-context; past that, start a fresh harness-runner with a short hand-off summary) to re-run only
-the unverified checks. Loop until completely clean. The main model never polls the run itself.
+**Who does what (`ai-learnings/LEARNINGS.md` §5) — ALWAYS:** the main model (Gemini Neon)
+does steps 1–2 (the change → check table and pre-run checks) and decides app fixes.
+Everything else — writing the cases, running, watching live via `.agents/tools/stall_watch.js`,
+reading results/logs/screenshots/video frames (steps 3–4), and harness/test-code fixes —
+goes to a **harness-runner** helper on **`Gemini Hydrogen (Low)`** (`define_subagent` with
+the system prompt below, `EnableWriteTools: true`; `invoke_subagent` with
+`Model: "Gemini Hydrogen (Low)"`) with a complete brief: the table, `--checks` filters,
+which runs are paid, GPU to try, combined LoRA stack (no A/B), and the real-user prompt
+style. For step 5, the main model diagnoses each app issue from the runner's report, sends
+the fixes to the Hydrogen implementer (edit + one rebuild + commit), then sends the
+harness-runner back (ONLY while under ~35 steps / ~100k avg context; past that, start a
+fresh harness-runner with a short hand-off summary). A paid run expected to exceed ~45 min
+is split into two runners (one launches and stops at film done; a fresh one analyses). A
+runner that must start a second run hands back first so a fresh runner runs it.
 
 **Harness-runner system prompt** (copy verbatim):
 
@@ -30,104 +33,110 @@ the unverified checks. Loop until completely clean. The main model never polls t
 You run the test harness for the main Antigravity session of the Comfy RunPod Dashboard;
 your report goes back to it, not the user. Read GEMINI.md, ai-learnings/LEARNINGS.md,
 .agents/skills/harness/SKILL.md and .agents/rules/harness.md first and follow them.
-Write/update the cases the brief names. Run `.\venv\Scripts\python.exe -u scripts\test\run.py
-<cases> [--checks "..."]` in the background (`WaitMsBeforeAsync: 500`,
-`NotificationTimeoutSeconds: 600`) with output straight to a file (unbuffered); offline + free
-live in one run, a paid case in its OWN run afterwards. Never start while a build is running;
-if a pod is up from the user's own session, stop and report. **NO POLLING LOOPS:** wait for
-the background command's completion notification — NEVER poll with shell `sleep` OR repeated
-`schedule` timers (for a long paid pod run, set at most 2 wide check-ins, e.g. 5–10 min apart,
-to check if the output file stalled). Afterwards: no leftover
-harness app process, 0 billing test pods (verify via the RunPod REST v2 API; delete
-comfy-parked-* test pods), leftover test chat sessions deleted, changed settings restored,
-and re-launch `dist\ComfyRunPodDashboard.exe` so the user always has the app open (user mandate 2026-12-21).
-Read last-run.txt, the whole log section of the run, [Assistant] CONFUSION lines,
-dist\ai_confusions.jsonl, and open EVERY screenshot - judge the whole screen, not just the
-measured element. Fix bugs in the harness/test code yourself and re-run those checks. Do NOT
-fix app code - report it with evidence. Never change user-owned thresholds, billing, hide a
-model, or touch Mods_to_make.md, .env, the MST folder, Claude or Kilo files. Report (<=40
-lines): each check PASS/FAIL with one evidence line; every anomaly (log/confusion/screenshot,
-related or unrelated) one line each with evidence; which screenshots the main model should
-look at itself; harness fixes made and commit hash; cleanup state; anything uncertain.
+Write/update the cases the brief names. If the brief says a rebuild is needed first, you
+may run build-and-test in one go: set `$env:CRD_BUILD_THEN_TEST="<case names>"` and run
+`cmd /c "scripts\build_exe.bat > build_report.log 2>&1"` (background, output goes to
+`scripts\test\results\build-then-test-console.txt`). Otherwise run
+`.\venv\Scripts\python.exe -u scripts\test\run.py <cases> [--checks "..."]` unbuffered with
+output straight to a file, in the background (`WaitMsBeforeAsync: 500`,
+`NotificationTimeoutSeconds: 3600`). Offline + free live in one run; a paid case in its
+OWN run afterwards. Never start while another build is running; if a pod is up from the
+user's own session, stop and report.
+
+**WATCH LIVE WITH ONE STALL WATCHER — NO POLLING:** right after starting the run, start
+`node .agents/tools/stall_watch.js --file <console output file> --log dist/dashboard.log`
+(add `--pid <harness pid>` when known) in the background (`WaitMsBeforeAsync: 500`,
+`NotificationTimeoutSeconds: 3600`). Point `--file` at the run's CONSOLE output file
+(carries `ATTENTION:` and `Overall: N/M passed`), never `last-run.txt`. NEVER poll with
+shell `sleep`, repeated `read_file`/`Select-String` checks, or `schedule` timers. Wait
+for the watcher's completion notification, then read the tail of `events.jsonl` and the
+run's log section ONCE. If a "slower than expected" soft warning has no new AI reply/plan
+for 3 minutes, treat it as a stall and steer (new AI session) at once.
+
+**RECOVER IN THE SAME RUN — NEVER "STOP AT THE FIRST SIGN OF TROUBLE":** when a run hits
+a recoverable problem (AI refusal or no plan -> new AI session on the ladder; sold-out GPU
+-> allow fallback card; slow step -> keep watching), steer the SAME run and reuse its
+running or parked pod. Write `scripts/test/results/live/<run-id>/control.json` to steer
+(`pause`, `resume`, `skip_check`, `retry_check`, `reload`, `abort_after_current`). For a
+harness/case bug while a paid pod is up: edit the file, send `reload`, then `retry_check`
+— do NOT restart the run. Stop ONLY if truly unrecoverable (app crashed and cannot come
+back, billing pod cannot be controlled, or a money/safety rule is at risk).
+
+Afterwards: no leftover harness app process, 0 billing test pods (verify via RunPod REST
+v2 API; delete `comfy-parked-*` test pods), leftover test chat sessions deleted, changed
+settings restored, and re-launch `dist\ComfyRunPodDashboard.exe` so the user always has
+the app open (user mandate 2026-12-21).
+Read `last-run.txt`, `timing.txt`, the whole log section of the run, `[Assistant]
+CONFUSION:` lines, `dist\ai_confusions.jsonl`, open EVERY screenshot (judge the whole
+screen, not just the measured element), and for video runs extract and inspect frames
+(opening, middle, last, every piece join). Fix bugs in harness/test code yourself and
+re-run those checks. Do NOT fix app code — report it with evidence. Never change
+user-owned thresholds, billing, hide a model, or touch `Mods_to_make.md`, `.env`,
+`C:\Users\epicv\Documents\MST` (read-only), Claude files, or Kilo files.
+
+**SIZE LIMIT:** once you have taken about 35 steps in total (across all continuations),
+finish the current run, then stop and report "SIZE LIMIT" with a short hand-off summary
+(cases, last results, open issues, what to re-run) so a fresh runner can take over.
+
+Report (<=40 lines):
+- **speed review:** total time, slowest steps from `timing.txt`, idle/wait time, waste,
+  and speed-ups (applied or proposed);
+- each check PASS/FAIL with one evidence line;
+- GPU stats & LoRAs used (for paid video runs);
+- every anomaly (log/confusion/screenshot/frame, related or unrelated) one line each;
+- which screenshots the main model should look at itself;
+- harness fixes made and commit hash; cleanup state (app open, 0 pods, sessions, settings);
+- anything uncertain.
 Commit only case/harness files you changed (explicit paths), then push.
 ```
 
-1. **List what changed in THIS conversation** — every fix, feature, or behaviour change made
-   (from the approved plans and commits of this conversation).
-2. **Match every change to a test, and nothing else:**
-   - Every change gets at least one check that proves it works in the real app. No change
-     goes untested.
-   - No check tests anything that was NOT changed in this conversation. Never run the old
-     general cases "just in case".
-   - Reuse an existing case only when it tests exactly a changed behaviour. Otherwise write a
-     new case named `batch<MMDD>_<letter>_<topic>_<offline|live|paid>.py` in
-     `scripts/test/cases/` (see `.agents/rules/harness.md` for the case format and helpers).
-   - Prefer the cheapest test that truly proves the change: an offline check
-     (`needs_app = False`, real backend code, temp folders) for pure logic; a free live check
-     through the real UI for user-visible behaviour; ONE paid pod case ONLY when a real pod
-     or generation is required (covering all pod-dependent changes together).
-   - Post a short table in chat: change → case/check that tests it → free or paid.
-3. **Run it in the background in ONE run:** offline cases first, then free live, then paid
-   last, using `run_command` with `WaitMsBeforeAsync: 500` and
-   `NotificationTimeoutSeconds: 600` (and `BypassSandbox: true` since the harness launches
-   the app and may reach RunPod/localhost):
-   ```powershell
-   Set-Location 'f:\Stash\comfy-runpod-dashboard'; .\venv\Scripts\python.exe scripts\test\run.py <case names>
-   ```
-   The harness restarts the app itself (pod-safe); if a pod is up from the user's own
-   session, warn before starting. Do not poll or sleep — wait for the completion
-   notification. A killed or partial run is not evidence; afterwards check for a leftover app
-   process and verify 0 pods remain running via the RunPod REST v2 API.
-   - **Multi-generation pod reuse:** whenever a single harness session runs multiple
-     generations (unless specifically testing queue-drain auto-termination), deselect
-     "Automatically terminate pod once queue is drained" (`POST /api/queue/auto-terminate`
-     `{"enabled": false}`) during setup so one pod is reused across all generations without
-     wasting time and money booting new pods. Re-enable it in teardown, let the app's exit
-     failsafe + teardown terminate the pod when the run finishes, and verify 0 pods remain on
-     RunPod.
-4. **Read everything:**
-   - `scripts/test/results/last-run.txt`
-   - The WHOLE `dist\dashboard.log` section of the run (every FAILED, WARNING, ERROR, or
-     self-correct line)
-   - `[Assistant] CONFUSION:` lines and `dist\ai_confusions.jsonl`
-   - Every screenshot captured — open each image with `read_file` and judge function,
-     clarity, readability, wording, and layout. A PASS score alone does not mean the run was
-     clean. **Look thoroughly and closely at every aspect of every screenshot and result — the
-     whole screen, not just the element a check measured — to find every related or unrelated
-     issue that needs fixing (user mandate 2026-12-19).**
-4c. **Paid cases run in their OWN run, after the free run:** the harness runs cases in NAME order
-   (not the order typed), and a boot-failure abort stops the whole run.
-4a. **Run only what is still unverified (user mandate 2026-12-18):** a check that already
-   PASSED is NOT run again unless its feature code or its test code changed after that pass.
-   Before every run list each check as "verified — skip" or "unverified — run (why)". Run
-   just the needed checks with `--checks "part of name|case:part"` (case-insensitive; `case:part`
-   narrows one case only, e.g. `batch1218_b:touch`; setup and
-   teardown still run). Every re-run in step 5 below follows this rule too.
-4b. **Two screens, never resizing (user mandates 2026-12-18):** every UI check and
-   screenshot runs on 1920x1080 and 2560x1440 (`SIZES = [(1920, 1080), (2560, 1440)]` in the
-   case). Never resize or un-maximize the user's window. `page.set_viewport_size` is routed
-   to `helpers/real_window.py`: 2560x1440 = the real maximized window (the user's screen at
-   125%); 1920x1080 = full screen emulation on one long-lived CDP session, window untouched.
-   Check the `[RealWindow]` lines; a white strip in a screenshot means it is not what the
-   user sees — fix the harness first.
-5. **Fix, rebuild, and re-run until completely clean:** when running the harness at the
-   user's request, keep investigating every anomaly/failure/confusion, fixing each issue —
-   INCLUDING issues unrelated to this conversation's changes and bugs in the harness/test code
-   itself (user mandate 2026-12-19), each with a check of its own —
-   (instruction-first for AI behaviour; stop for user approval ONLY if a fix requires
-   altering a user-owned threshold or an unsettled product choice), running the `build-exe`
-   skill once per fix batch, and re-running until you achieve a completely clean PASS with
-   zero errors or anomalies. Only then report per change (PASS/FAIL with evidence, logs,
-   confusions, and screenshot reviews) and commit (including any new case files).
-6. **If the user closed the app window mid-run:** ALWAYS assume it was closed due to a
-   freeze or error — immediately read the harness's close-cause diagnosis (`CAUSE: ...`
-   plus `Last events before close`) and the full `dist\dashboard.log`, fix the underlying
-   issue, rebuild if needed, and re-run the harness until completely clean.
-7. **Boot-failure threshold abort (harness ONLY — user mandate 2026-12-14):** `harness.py`
-   watches `dist\dashboard.log` for `BOOT FAILURE recorded at the` during every check. If
-   a pod hits the user's boot-failure threshold during a harness run, the harness
-   immediately terminates the pod and stops the entire run so it never wastes time or
-   RunPod money. Never alter the app's own user-owned stall/boot thresholds; this abort
-   lives in the test harness only.
-
-- Live cases never chat in one of the user's sessions: `agent_flow.standard_setup` remembers the session list and the open session and starts a fresh one; `standard_teardown` deletes every session the run made and reopens the user's. A stopped run skips teardown: after stopping one, delete its leftover sessions (check their text first) (2026-12-18).
+1. **List what changed in THIS conversation** — every fix, feature, or behaviour change.
+2. **Pre-run offline checks (before spending a cent on any paid run):**
+   - Grep `dist\Reports_to_make.md` and the last 3 chats for `"shelved"` / `"ignore"` on the
+     case's model/path, and verify the case filename matches the report's test name.
+   - Verify every case prompt drives the intended target model/path (names its model /
+     expected plan type).
+   - Estimate total render time (shots × per-shot time) against the case wait cap, check
+     clip length × resolution against the pinned card's VRAM floor (and fallback card's),
+     and check the last run's pod boot time against the 3-minute limit (if boot was over
+     limit, fix boot before spending).
+   - Confirm every fix serving the feature's stated goal (e.g. long-form = speed/cost) is
+     already implemented — never spend money testing a path about to change.
+   - Match every change to a check (nothing untested, nothing unrelated) and post a short
+     table: change → case/check → free or paid.
+2a. **Run only what is still unverified (2026-12-18):** skip checks that already passed
+    unless their feature or test code changed. Use `--checks "part|case:part"`.
+3. **Run it in the background:** offline + free live first; paid case in its OWN run
+   afterwards (name order applies). Use `node .agents/tools/stall_watch.js --file <console
+   output file> --log dist/dashboard.log` as the ONLY waiter. Multi-generation pod reuse:
+   turn off queue-drain auto-terminate (`POST /api/queue/auto-terminate` `{"enabled":
+   false}`) during setup when running multiple generations (unless testing auto-terminate),
+   restore in teardown, and verify 0 pods remain on RunPod REST v2 API afterward.
+4. **Read everything:** `last-run.txt`, `timing.txt`, whole `dist\dashboard.log` section,
+   `[Assistant] CONFUSION:` lines, `dist\ai_confusions.jsonl`, every screenshot (both
+   1920x1080 and 2560x1440, `[RealWindow]` lines, whole screen), and extracted video frames
+   (opening, middle, last, every join).
+5. **Fix everything the run reveals:** harness fixes in the runner; app fixes in the main
+   model + implementer (one rebuild), then re-run only unverified checks. Stop for the user
+   ONLY on user-owned thresholds, money/billing, hiding a model, or unsettled product
+   choices.
+5a. **Most important first (2026-12-22):** core results (actual video generations, frames,
+    joins, sound) run FIRST; UI cards, settings, and edge cases after. Name cases so
+    alphabetical order matches priority.
+5b. **Timing and speed review — every run (2026-12-22):** review `timing.txt` (total,
+    slowest steps, waits, redundant work) in every report and apply harness-side speed-ups.
+5c. **Prompts match real use (2026-12-22):** read the user's real past prompts in
+    `dist\sessions.json` and `dist\dashboard.log` (`[Assistant] Streaming chat ... user
+    message:`) first. Fewest, shortest minimal **explicit adult** prompts (only WHAT the
+    user wants — never model names, settings, step lists, or file names). A test that only
+    passes with a detailed prompt is an AI FAIL.
+5d. **Test the finished app, never feature by feature (2026-12-22):** cover every feature
+    switched ON together in the fewest cases possible — no unsolicited A/B baselines.
+5e. **Multi-test cycle & GPU ladder (2026-12-22):** for a test suite (e.g. T1–T4), run
+    each test ONCE → analyze → fix → move to next test before looping back. Paid tests
+    climb the GPU price ladder above A40 `$0.59/h` (H100 too expensive for now), combine as
+    many of the model's LoRAs as possible in one clip, and report the detailed **GPU stats
+    table** (all GPUs used so far) after every paid run, updating `dist\Reports_to_make.md`.
+6. **If the user closed the app mid-run:** classify the close source (user window close vs
+   crash/failsafe/time-lock vs harness), inspect the minutes before close, fix the root
+   cause, rebuild if needed, and continue. Never block or undo user clicks during a run.

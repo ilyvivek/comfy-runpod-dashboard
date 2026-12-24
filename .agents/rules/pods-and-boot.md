@@ -60,3 +60,14 @@ change to it needs a rebuild.
 - A spawned subprocess's exit always logs its last lines.
 - On "ComfyUI did not become ready", read `dist\pod_logs\<pod>\...\comfyui.log` /
   `bootstrap.log` first — it names the cause.
+
+## Pod parking rules (user decisions 2026-12-21 / 2026-12-23)
+- Respect the user's park setting (never force it always-on). When ON:
+  - AI gives no plan, or queue finishes → pod finishes setting up fully, then parks
+    immediately (never delete).
+  - Pod fails the 3-min boot threshold → counts as a failure in the score, deleted, NOT
+    parked.
+  - Too-small pod, park failure, broken woken pod, and LoRA training pods still delete.
+  - 60-min parked inactivity timer stays. App close terminates every pod (parked included).
+- Only small refinements to parking logic — no big redesigns. Ask before touching the 9pm
+  time-lock.
