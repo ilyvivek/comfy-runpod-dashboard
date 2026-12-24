@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // chat_size_warn.js - Antigravity PreInvocation hook.
 // 1. Zero-cost "Fresh Chat" escape hatch (invocationNum === 0).
-// 2. Fast-path status digest for short status queries (invocationNum === 0).
-// 3. Single-read streak nudge (invocationNum > 0).
-// 4. Chat/helper size warning + >1h idle cache-expiry warning (invocationNum === 0).
+// 2. Zero-cost expensive-model seatbelt: warns/blocks models above Neon Low once,
+//    allowing an intentional override on the next reply for the rest of the chat.
+// 3. Fast-path status digest for short status queries (invocationNum === 0).
+// 4. Single-read streak nudge (invocationNum > 0).
+// 5. Chat/helper size warning + >1h idle cache-expiry warning (invocationNum === 0).
 // Never fails the prompt: any error -> emits {} and exits 0.
 'use strict';
 const fs = require('fs');
@@ -113,6 +115,71 @@ function handleFreshChat(input) {
   req.end();
 }
 
+function isAllowedCheapModel(modelName) {
+  const m = String(modelName || '').trim().toLowerCase();
+  if (!m || m === 'auto') return true;
+  if (m.includes('hydrogen') || m.includes('flash')) return true;
+  if (m === 'gemini-4-neon-low' || m === 'gemini neon (low)' || m === 'orchestrator (neon)') return true;
+  return false;
+}
+
+function checkExpensiveModel(input) {
+  const modelName = String(input.modelName || '').trim();
+  if (isAllowedCheapModel(modelName)) return false;
+
+  const modelLower = modelName.toLowerCase();
+  const convId = String(input.conversationId || 'default');
+  const artDir = input.artifactDirectoryPath;
+  const scratchDir = artDir ? path.join(artDir, 'scratch') : path.join(require('os').tmpdir(), 'crd_model_guard');
+  const stateFile = path.join(scratchDir, '.model_guard_state.json');
+
+  let state = {};
+  try {
+    if (fs.existsSync(stateFile)) {
+      state = JSON.parse(fs.readFileSync(stateFile, 'utf8')) || {};
+    }
+  } catch (e) { state = {}; }
+
+  const entry = state[convId] || { warnedModel: '', approvedModels: [] };
+  if (!Array.isArray(entry.approvedModels)) entry.approvedModels = [];
+
+  if (entry.approvedModels.includes(modelLower)) {
+    return false;
+  }
+
+  if (entry.warnedModel === modelLower) {
+    entry.approvedModels.push(modelLower);
+    entry.warnedModel = '';
+    state[convId] = entry;
+    try {
+      fs.mkdirSync(scratchDir, { recursive: true });
+      fs.writeFileSync(stateFile, JSON.stringify(state), 'utf8');
+    } catch (e) { /* allow through even if state write fails */ }
+    return false;
+  }
+
+  entry.warnedModel = modelLower;
+  state[convId] = entry;
+  try {
+    fs.mkdirSync(scratchDir, { recursive: true });
+    fs.writeFileSync(stateFile, JSON.stringify(state), 'utf8');
+  } catch (e) { /* still warn */ }
+
+  emit({
+    terminationBehavior: 'terminate',
+    injectSteps: [{
+      systemMessage: {
+        systemMessage: 'Model guard blocked expensive model ' + modelName + '.',
+        metadata: {
+          user_markdown: '**Model check (zero tokens billed):** this chat is set to **' + modelName +
+            '** (above Gemini Neon Low). Switch the model picker to **Gemini Neon (Low)** before replying, OR send any reply (like `go ahead`) to intentionally override and run both messages on **' + modelName + '** for the rest of this chat.'
+        }
+      }
+    }]
+  });
+  return true;
+}
+
 function checkSingleReadStreak(tp) {
   if (!tp || !fs.existsSync(tp)) return null;
   const lines = fs.readFileSync(tp, 'utf8').split('\n');
@@ -159,6 +226,8 @@ try {
     handleFreshChat(input);
     return;
   }
+
+  if (checkExpensiveModel(input)) return;
 
   const injectSteps = [];
 
