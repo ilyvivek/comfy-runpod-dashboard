@@ -144,7 +144,9 @@ async def _actor_log_middleware(request, call_next):
         if request.method in ("POST", "PUT", "PATCH", "DELETE") and request.url.path.startswith("/api/") \
                 and request.url.path != "/api/log/frontend":
             actor = (request.headers.get("x-crd-actor") or "").strip().lower()
-            if actor not in ("user", "harness"):
+            if actor == "app":
+                actor = "app (automatic)"
+            elif actor not in ("user", "harness"):
                 actor = "unknown"
             trusted = request.headers.get("x-crd-trusted")
             extra = "" if trusted is None else (" (real mouse/keyboard input in last 3 s: %s)" % ("yes" if trusted == "1" else "no"))

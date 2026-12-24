@@ -17,11 +17,13 @@ const $ = (id) => document.getElementById(id);
     ["pointerdown", "click", "keydown"].forEach((ev) => window.addEventListener(ev, (e) => {
         if (e.isTrusted) lastTrusted = Date.now();
     }, true));
+    window.__crdRecentInput = () => (Date.now() - lastTrusted) < 3000;
     const orig = window.fetch.bind(window);
     window.fetch = function (input, init) {
         try {
-            const actor = window.__crdActor === "harness" ? "harness" : "user";
             const trusted = (Date.now() - lastTrusted) < 3000 ? "1" : "0";
+            // harness flag set -> harness; real input in last 3 s -> user; else the app itself (timers).
+            const actor = window.__crdActor === "harness" ? "harness" : (trusted === "1" ? "user" : "app");
             const h = new Headers((init && init.headers) || (input instanceof Request ? input.headers : undefined));
             if (!h.has("X-CRD-Actor")) h.set("X-CRD-Actor", actor);
             h.set("X-CRD-Trusted", trusted);
