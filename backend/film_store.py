@@ -847,8 +847,8 @@ def _to_final(params: dict[str, Any], models: list[dict[str, Any]], group: str, 
 
 
 def _to_draft(params: dict[str, Any], models: list[dict[str, Any]], group: str, shot: int, still_path: str = "") -> None:
-    from backend.recipe_library import _detect_video_family
-    family = _detect_video_family(_core_names(models))
+    from backend.recipe_library import _detect_video_family, models_have_wanh3_still
+    family = _detect_video_family(_core_names(models), wanh3_still=models_have_wanh3_still(models))
     try:
         steps = int(params.get("steps") or 0)
     except (TypeError, ValueError):

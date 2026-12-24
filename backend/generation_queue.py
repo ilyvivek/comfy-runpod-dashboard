@@ -345,6 +345,17 @@ class GenerationQueue:
         if str(control_reference or "").strip():
             from backend.control_net import augment_launch_for_control
             job_models, _ = augment_launch_for_control(job_models, [])
+        # WANH3 HYBRID WITH A STILL (2026-12-24): a WanH3 job that starts from a still (a given reference picture or auto-first-frame)
+        # swaps its Wan T2V pair for the Wan I2V pair and marks the I2V pair "wanh3_still" - the explicit family marker that keeps the
+        # job a WanH3 Hybrid everywhere (builder, VRAM floor, pack install, segments) instead of the pseudo-hybrid. The I2V files
+        # download live on the pod when the job runs. No still = nothing changes.
+        if str(reference_image or "").strip() or (params or {}).get("auto_first_frame"):
+            try:
+                from backend.recipe_library import wanh3_still_swap_models
+                if wanh3_still_swap_models(job_models):
+                    logger.info("[GenQueue] WanH3 Hybrid job starts from a still: the Wan T2V pair was swapped for the Wan I2V pair (%d model(s) now) and the job is marked as a WanH3-with-still job.", len(job_models))
+            except Exception as _wh_exc:
+                logger.warning("[GenQueue] WanH3 still check failed (%s) - the job keeps its model set.", _wh_exc)
         job = GenerationJob(
             job_id=f"qj_{uuid.uuid4().hex[:12]}",
             source=source,
@@ -902,10 +913,11 @@ class GenerationQueue:
                     _planned = int(job.params.get("_video_segment_frames") or 0)
                     _actual = _plan_for_card(job.models, _job_w, _job_h, _job_frames, card_vram_gb=_card_gb)
                     if _actual:
-                        from backend.recipe_library import _chain_carry, _chain_piece_count, _detect_video_family, wan_a14b_is_14b, wan_chain_overlap, wan_chain_lengths
+                        from backend.recipe_library import _chain_carry, _chain_piece_count, _detect_video_family, wan_a14b_is_14b, wan_chain_overlap, wan_chain_lengths, models_have_wanh3_still
                         _core_fn = [str(m.get("filename") or "") for m in job.models
                                     if (m.get("type") or "").lower() in ("diffusion_models", "checkpoints", "models") and not m.get("svi_extra")]
-                        if _core_fn and _detect_video_family(_core_fn) == "wan22":
+                        _wh_still = models_have_wanh3_still(job.models)
+                        if _core_fn and _detect_video_family(_core_fn, wanh3_still=_wh_still) == "wan22":
                             # Wan 2.2: 4k+1 grid, overlap 9 (SVI, 14B) or 1 (plain last frame).
                             from backend.video_segments import wan_snap_up, add_svi_models_for_job
                             _snap = wan_snap_up(_job_frames)
@@ -917,7 +929,7 @@ class GenerationQueue:
                             _n_old = len(wan_chain_lengths(_snap, _planned, _ov)) if (_planned and _planned < _snap) else 1
                         else:
                             _snap = grid_snap_up(_job_frames)
-                            if _core_fn and _detect_video_family(_core_fn) in ("wani2vh3", "wanh3") and _actual != _planned:
+                            if _core_fn and _detect_video_family(_core_fn, wanh3_still=_wh_still) in ("wani2vh3", "wanh3") and _actual != _planned:
                                 # PSEUDO-HYBRID (Long-form 15) and WanH3 pieces 2+: the extra Wan files (SVI / I2V pair + interpolation) are needed when the film has more than one piece.
                                 from backend.video_segments import add_svi_models_for_job
                                 add_svi_models_for_job(job.models, _job_frames, int(_actual), where="job " + job.job_id)

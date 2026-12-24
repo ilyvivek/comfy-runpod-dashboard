@@ -1586,6 +1586,8 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("minimax audio mux log (2026-11-24)", "generated audio decoded and muxed", "string"),
         # 2026-12-22: WanH3 long videos - pieces 2+ are pseudo-hybrid from the previous last frame.
         ("wanh3 pieces 2+ pseudo-hybrid log (2026-12-22)", "pseudo-hybrid from previous last frame", "string"),
+        # 2026-12-24: WanH3 Hybrid can start from a still (Wan I2V draft, H3 opening Native).
+        ("wanh3 start-still log (2026-12-24)", "WanH3 Hybrid: starting from still", "string"),
     ],
     "backend.video_segments": [
         # 2026-11-24 (long-video segmentation, user mandate): the planner that

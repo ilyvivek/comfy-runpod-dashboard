@@ -1557,7 +1557,16 @@ def validate_ai_resolution(
     return (_mw, _mh)
 
 
-def _detect_video_family(filenames: list[str]) -> str:
+def models_have_wanh3_still(models: Any) -> bool:
+    """True when any model entry (dict) carries the explicit "WanH3 Hybrid with a starting still" marker (set at enqueue, see
+    wanh3_still_swap_models). The marker is what tells a WanH3 job that uses the Wan I2V pair apart from the pseudo-hybrid."""
+    try:
+        return any(isinstance(m, dict) and m.get("wanh3_still") for m in (models or []))
+    except TypeError:
+        return False
+
+
+def _detect_video_family(filenames: list[str], wanh3_still: bool = False) -> str:
     """Detect the video-model family from the queued diffusion/checkpoint
     FILENAMES (same mechanism as the Krea-2 reclassification, fix 2026-09-01).
 
@@ -1577,6 +1586,10 @@ def _detect_video_family(filenames: list[str]) -> str:
         return "wanh3"
     # PSEUDO-HYBRID (Long-form 15): H3 plus the Wan 2.2 I2V high+low pair (no T2V pair) = Wan animates the still, H3 refines it.
     _wan_i2v = [n for n in _names if "wan" in n and "i2v" in n]
+    # WANH3 HYBRID WITH A STILL (2026-12-24): the job carries the explicit marker, so its Wan I2V pair is the WanH3 draft (Wan I2V from the
+    # exact first-frame still, H3 finishes at full resolution) - NOT the pseudo-hybrid. Checked BEFORE the filename rule below.
+    if (wanh3_still and "minimax" in blob and any("high" in n for n in _wan_i2v) and any("low" in n for n in _wan_i2v)):
+        return "wanh3"
     if ("minimax" in blob and any("high" in n for n in _wan_i2v) and any("low" in n for n in _wan_i2v)):
         return "wani2vh3"
     if "minimax" in blob:
@@ -1925,13 +1938,16 @@ def _build_wanh3_video_graph(
     dropped at the join (carry 1). Later pieces are at most _PSEUDO_PIECE_CAP frames (one 81-frame Wan I2V clip).
     LoRAs: those named for Wan go on the Wan draft models (high/low by filename); every other LoRA goes on the H3 model.
     Motion: "Phase" (Wan sets timing) when its requirements hold, else "H3 pace" (logged).
-    A picture attached to the job is refused (the hybrid is text-to-video)."""
+    A START STILL (2026-12-24): a job given a reference picture starts piece 1 from it - Wan 2.2 I2V drafts from the still (half-scale
+    internal draft) and H3 renders the final clip at full resolution with its opening adherence set to "Native" (the still is the exact
+    first frame). Without a still the hybrid is text-to-video, exactly as before. A last-frame picture is still refused."""
     import math as _m
-    if reference_image or last_frame_image:
+    if last_frame_image:
         raise ValueError(
-            "WanH3 Hybrid is text-to-video: Wan drafts the shot from the prompt, so a reference or last-frame picture "
-            "cannot be attached. Remove the picture, or use MiniMax H3 alone for a picture-started video."
+            "WanH3 Hybrid cannot take a last-frame picture (only a starting still, or none). Remove the last-frame picture, "
+            "or use MiniMax H3 alone for a clip with a picture at each end."
         )
+    _has_still = bool(reference_image)
     _vd = _VIDEO_FAMILY_DEFAULTS["wanh3"]
     _dit = list(diffusion) + list(checkpoints)
 
@@ -1945,8 +1961,9 @@ def _build_wanh3_video_graph(
                 return _fn(m)
         return ""
 
-    wan_high = _pick(_dit, "wan", "t2v", "high")
-    wan_low = _pick(_dit, "wan", "t2v", "low")
+    _wan_kind = "i2v" if _has_still else "t2v"
+    wan_high = _pick(_dit, "wan", _wan_kind, "high")
+    wan_low = _pick(_dit, "wan", _wan_kind, "low")
     h3_dit_item = next((m for m in _dit if "minimax" in _fn(m).lower()), None)
     wan_enc = _pick(text_encoders, "umt5")
     h3_enc = _pick(text_encoders, "minimax") or _pick(text_encoders, "qwen3vl")
@@ -1955,8 +1972,8 @@ def _build_wanh3_video_graph(
     h3_vae = _prefer_h3_vae([_fn(m) for m in vaes if "minimax" in _fn(m).lower() and "video" in _fn(m).lower() and "audio" not in _fn(m).lower()])
     h3_avae = _pick(vaes, "minimax", "audio")
     _missing = [label for label, v in (
-        ("Wan 2.2 T2V HIGH-noise expert (wan2.2_t2v_high_noise_14B_fp8_scaled.safetensors)", wan_high),
-        ("Wan 2.2 T2V LOW-noise expert (wan2.2_t2v_low_noise_14B_fp8_scaled.safetensors)", wan_low),
+        ("Wan 2.2 %s HIGH-noise expert (%s)" % (_wan_kind.upper(), _WAN_I2V_HIGH if _has_still else "wan2.2_t2v_high_noise_14B_fp8_scaled.safetensors"), wan_high),
+        ("Wan 2.2 %s LOW-noise expert (%s)" % (_wan_kind.upper(), _WAN_I2V_LOW if _has_still else "wan2.2_t2v_low_noise_14B_fp8_scaled.safetensors"), wan_low),
         ("MiniMax H3 diffusion model / checkpoint", _fn(h3_dit_item) if h3_dit_item else ""),
         ("Wan text encoder (umt5_xxl_fp8_e4m3fn_scaled.safetensors)", wan_enc),
         ("H3 text encoder (qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors)", h3_enc),
@@ -2067,7 +2084,12 @@ def _build_wanh3_video_graph(
             _hi, _lo = "high" in _ln, "low" in _ln
             _to_h = _hi or not _lo
             _to_l = _lo or not _hi
-            if "i2v" in _ln:
+            if _has_still and "t2v" in _ln:
+                logger.warning(
+                    "[RecipeLib] WanH3 Hybrid: LoRA '%s' looks like a text-to-video (T2V) Wan LoRA, but this clip starts from a still so the draft "
+                    "uses the picture-to-video experts - it is applied anyway, its effect is unverified.", _lf,
+                )
+            elif (not _has_still) and "i2v" in _ln:
                 logger.warning(
                     "[RecipeLib] WanH3 Hybrid: LoRA '%s' looks like a picture-to-video (I2V) Wan LoRA, but the hybrid drafts with "
                     "text-to-video - it is applied anyway, its effect is unverified.", _lf,
@@ -2094,16 +2116,30 @@ def _build_wanh3_video_graph(
     # The job's cfg reaches the Wan draft guiders when it is a real Wan-range value (0-7 exclusive of the generic 7.0 default).
     _draft_cfg = float(cfg) if cfg and 0 < float(cfg) < 7 else _WANH3_CFG
     logger.info("[RecipeLib] WanH3 Hybrid: seed %s, %d H3 step(s), scheduler %s, Wan draft cfg %s (job cfg %s) are written into the graph's own nodes.", seed, _steps, _sched, _draft_cfg, cfg)
-    graph["w20"] = {"class_type": "CFGGuider", "inputs": {"model": ["w5h", 0], "positive": ["w6", 0], "negative": ["w7", 0], "cfg": _draft_cfg}}
-    graph["w21"] = {"class_type": "CFGGuider", "inputs": {"model": ["w5l", 0], "positive": ["w6", 0], "negative": ["w7", 0], "cfg": _draft_cfg}}
+    if _has_still:
+        # START STILL: the still, scaled to the half-scale Wan draft canvas, is Wan I2V's first frame; its conditioning feeds both guiders.
+        graph["w24a"] = {"class_type": "LoadImage", "inputs": {"image": reference_image}}
+        graph["w24b"] = {"class_type": "ImageScale",
+                         "inputs": {"image": ["w24a", 0], "upscale_method": "lanczos", "width": _wan_w, "height": _wan_h, "crop": "center"}}
+        graph["w25"] = {"class_type": "WanImageToVideo",
+                        "inputs": {"positive": ["w6", 0], "negative": ["w7", 0], "vae": ["w11", 0], "width": _wan_w, "height": _wan_h,
+                                   "length": _wan_len, "batch_size": 1, "start_image": ["w24b", 0]}}
+        _dpos, _dneg, _dlat = ["w25", 0], ["w25", 1], ["w25", 2]
+        logger.info("[RecipeLib] WanH3 Hybrid: starting from still %s -> Wan I2V draft %dx%d, H3 opening Native (the still is the exact first frame).",
+                    reference_image, _wan_w, _wan_h)
+    else:
+        graph["w25"] = {"class_type": "EmptyHunyuanLatentVideo", "inputs": {"width": _wan_w, "height": _wan_h, "length": _wan_len, "batch_size": 1}}
+        _dpos, _dneg, _dlat = ["w6", 0], ["w7", 0], ["w25", 0]
+        logger.info("[RecipeLib] WanH3 Hybrid: no starting still -> text-to-video Wan draft, H3 opening Semantic only.")
+    graph["w20"] = {"class_type": "CFGGuider", "inputs": {"model": ["w5h", 0], "positive": _dpos, "negative": _dneg, "cfg": _draft_cfg}}
+    graph["w21"] = {"class_type": "CFGGuider", "inputs": {"model": ["w5l", 0], "positive": _dpos, "negative": _dneg, "cfg": _draft_cfg}}
     graph["w22"] = {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}}
     graph["w23"] = {"class_type": "ManualSigmas", "inputs": {"sigmas": _WANH3_SIGMAS}}
     graph["w24"] = {"class_type": "SplitSigmas", "inputs": {"sigmas": ["w23", 0], "step": _WANH3_SPLIT_STEP}}
-    graph["w25"] = {"class_type": "EmptyHunyuanLatentVideo", "inputs": {"width": _wan_w, "height": _wan_h, "length": _wan_len, "batch_size": 1}}
     graph["w26"] = {"class_type": "RandomNoise", "inputs": {"noise_seed": int(seed)}}
     graph["w27"] = {
         "class_type": "SamplerCustomAdvanced",
-        "inputs": {"noise": ["w26", 0], "guider": ["w20", 0], "sampler": ["w22", 0], "sigmas": ["w24", 0], "latent_image": ["w25", 0]},
+        "inputs": {"noise": ["w26", 0], "guider": ["w20", 0], "sampler": ["w22", 0], "sigmas": ["w24", 0], "latent_image": _dlat},
     }
     graph["w28"] = {"class_type": "VAEDecode", "inputs": {"samples": ["w27", 1], "vae": ["w11", 0]}}
     graph["w30"] = {
@@ -2193,7 +2229,7 @@ def _build_wanh3_video_graph(
                 "inputs": {
                     "references": ["w30", 0], "clip": ["h10", 0], "vae": ["h11", 0], "prompt": _p1_text,
                     "width": width, "height": height, "length": _piece, "sigmas": ["h21", 0], "sampler": ["h22", 0],
-                    "opening_adherence": "Semantic only", "closing_adherence": "Semantic only",
+                    "opening_adherence": "Native" if _has_still else "Semantic only", "closing_adherence": "Semantic only",
                     "motion": _motion, "auto_prompt_header": True,
                 },
             }
@@ -2357,6 +2393,33 @@ def svi_extra_models(main_models: list[dict[str, Any]]) -> list[dict[str, Any]]:
             continue
         out.append({"type": mtype, "filename": fn, "url": url, "size_mb": size_mb, "svi_extra": True})
     return out
+
+
+def wanh3_still_swap_models(models: list[dict[str, Any]]) -> bool:
+    """WANH3 HYBRID WITH A STILL (2026-12-24): swap the Wan 2.2 T2V high/low pair in `models` (IN PLACE) for the Wan 2.2 I2V pair, never
+    both, and flag the I2V pair `wanh3_still` (the explicit family marker). Does nothing unless the set is a WanH3 Hybrid set (H3 +
+    Wan T2V pair, or H3 + an already-queued I2V pair that is not marked yet is left to the pseudo-hybrid). Returns True when swapped."""
+    names = [str(m.get("filename") or "") for m in models if isinstance(m, dict)
+             and str(m.get("type") or "").lower() in ("diffusion_models", "checkpoints", "models") and not m.get("svi_extra")]
+    if _detect_video_family(names) != "wanh3":
+        return False
+
+    def _is_t2v(m: Any) -> bool:
+        n = str((m or {}).get("filename") or "").lower() if isinstance(m, dict) else ""
+        return "wan" in n and "t2v" in n and str(m.get("type") or "").lower() in ("diffusion_models", "checkpoints", "models")
+
+    models[:] = [m for m in models if not _is_t2v(m)]
+    have = {str(m.get("filename") or "").lower() for m in models if isinstance(m, dict)}
+    for fn in (_WAN_I2V_HIGH, _WAN_I2V_LOW):
+        if fn.lower() in have:
+            for m in models:
+                if isinstance(m, dict) and str(m.get("filename") or "").lower() == fn.lower():
+                    m["wanh3_still"] = True
+                    m.pop("svi_extra", None)
+                    m.pop("no_svi_pack", None)
+        else:
+            models.append({"type": "diffusion_models", "filename": fn, "url": _WAN_I2V_BASE_URL + fn, "size_mb": 13632.0, "wanh3_still": True})
+    return True
 
 
 def wanh3_pseudo_extra_models(main_models: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -3065,12 +3128,14 @@ def build_workflow_from_models(
     # ComfyUI video node (Wan 2.1/2.2, MiniMax H3, LTX-Video). An unrecognized
     # video model fails loudly below so the AI must pick a supported family.
     _video_family = _detect_video_family(
-        [(m.get("filename") or "") for m in (diffusion or checkpoints)]
+        [(m.get("filename") or "") for m in (diffusion or checkpoints)],
+        wanh3_still=models_have_wanh3_still(diffusion or checkpoints),
     ) if frames and frames > 0 else ""
     if frames and frames > 0 and _video_family not in ("wanh3", "wani2vh3"):
         # The H3 file may be queued as a "checkpoint" while the Wan pair is "diffusion_models" (or the reverse),
         # so the hybrid checks look at BOTH lists together.
-        _both_family = _detect_video_family([(m.get("filename") or "") for m in (diffusion + checkpoints)])
+        _both_family = _detect_video_family([(m.get("filename") or "") for m in (diffusion + checkpoints)],
+                                            wanh3_still=models_have_wanh3_still(diffusion + checkpoints))
         if _both_family in ("wanh3", "wani2vh3"):
             _video_family = _both_family
     if frames and frames > 0 and not _video_family:

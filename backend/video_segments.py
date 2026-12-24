@@ -169,10 +169,10 @@ def add_svi_models_for_job(models: list[dict[str, Any]], total_frames: int, seg:
         total, seg = int(total_frames or 0), int(seg or 0)
         if total <= 0 or seg <= 0:
             return []
-        from backend.recipe_library import _detect_video_family, wan_a14b_is_14b, svi_extra_models
+        from backend.recipe_library import _detect_video_family, wan_a14b_is_14b, svi_extra_models, models_have_wanh3_still
         core = [str(m.get("filename") or "") for m in models
                 if (m.get("type") or "").lower() in ("diffusion_models", "checkpoints", "models") and not m.get("svi_extra")]
-        _fam = _detect_video_family(core) if core else ""
+        _fam = _detect_video_family(core, wanh3_still=models_have_wanh3_still(models)) if core else ""
         if _fam == "wani2vh3":
             # PSEUDO-HYBRID (Long-form 15): pieces are H3-grid sized; more than one piece needs the SVI LoRAs for the Wan stage.
             if seg >= grid_snap_up(total):
@@ -243,9 +243,10 @@ def plan_segment_frames(
     # Use that SAME canvas table here (backend.recipe_library._VIDEO_FAMILY_DEFAULTS), so the two always agree.
     try:
         if int(width or 0) <= 0 or int(height or 0) <= 0:
-            from backend.recipe_library import _detect_video_family as _dvf_s, _VIDEO_FAMILY_DEFAULTS as _vfd_s
+            from backend.recipe_library import _detect_video_family as _dvf_s, _VIDEO_FAMILY_DEFAULTS as _vfd_s, models_have_wanh3_still as _mhs_s
             _fam_s = _dvf_s([str(m.get("filename") or "") for m in models
-                             if (m.get("type") or "").lower() in ("diffusion_models", "checkpoints", "models") and not m.get("svi_extra")])
+                             if (m.get("type") or "").lower() in ("diffusion_models", "checkpoints", "models") and not m.get("svi_extra")],
+                            wanh3_still=_mhs_s(models))
             _fd_s = _vfd_s.get(_fam_s) or {}
             _fw_s, _fh_s = int(_fd_s.get("width") or 0), int(_fd_s.get("height") or 0)
             if _fw_s > 0 and _fh_s > 0:
@@ -255,12 +256,13 @@ def plan_segment_frames(
         logger.info("[GenQueue] Segment planning canvas lookup skipped (%s) - keeping the given size %sx%s.", _cv_exc, width, height)
     # WAN 2.2 (Long-form 14): a different frame grid (4k+1) and a native piece of 81 frames (5 s), see _plan_wan_segment_frames.
     try:
-        from backend.recipe_library import _detect_video_family
+        from backend.recipe_library import _detect_video_family, models_have_wanh3_still
         _core_names = [str(m.get("filename") or "") for m in models
                        if (m.get("type") or "").lower() in ("diffusion_models", "checkpoints", "models") and not m.get("svi_extra")]
-        if _core_names and _detect_video_family(_core_names) == "wan22":
+        _wh_s = models_have_wanh3_still(models)
+        if _core_names and _detect_video_family(_core_names, wanh3_still=_wh_s) == "wan22":
             return _plan_wan_segment_frames(models, width, height, total, card_vram_gb)
-        if _core_names and _detect_video_family(_core_names) == "wani2vh3":
+        if _core_names and _detect_video_family(_core_names, wanh3_still=_wh_s) == "wani2vh3":
             # PSEUDO-HYBRID (Long-form 15): one piece = one 81-frame Wan clip converted to 24 fps = at most 107 H3 frames.
             from backend.recipe_library import _PSEUDO_PIECE_CAP
             _snapped = grid_snap_up(total)

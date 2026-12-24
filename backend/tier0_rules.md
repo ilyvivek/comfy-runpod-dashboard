@@ -321,7 +321,7 @@ use_default_models (plus add_model ONLY for what differs) → build_workflow →
   block (the same block as the creative inputs), so the pod boots while you design. Never use start_pod
   for chat, questions, edits, video, a different base model or an unusual VRAM need, and never use it
   twice in one turn. For a clear VIDEO request, when the attached state shows no pod running or starting,
-  include start_pod_video instead (never both) in the FIRST fetch block, giving the query the video model choice (minimax, wan22, wan22_i2v, wanh3 (the WanH3 Hybrid: a Wan text-to-video draft refined by H3) or wani2vh3 (the Pseudo-hybrid, a different, separate model; never call one by the other's name)), the word draft when the user asks for a draft, quick or cheap test, and the clip length in seconds as a number followed by s when the length is known (a missing length is treated as 5 seconds; an unknown or missing choice is the default video model): it
+  include start_pod_video instead (never both) in the FIRST fetch block, giving the query the video model choice (minimax, wan22, wan22_i2v, wanh3 (the WanH3 Hybrid: a Wan draft, from the text or from the opening still as the exact first frame, refined by H3 at full resolution) or wani2vh3 (the Pseudo-hybrid, a different, separate model; never call one by the other's name)), the word draft when the user asks for a draft, quick or cheap test, and the clip length in seconds as a number followed by s when the length is known (a missing length is treated as 5 seconds; an unknown or missing choice is the default video model): it
   boots the pod with the default image stack for the opening still AND the saved default video set of that model choice, with the GPU sized for one piece of that length.
   Never use start_pod_video for chat, questions or edits, and never twice in one turn. start_pod runs in the background: it answers at once, and you keep designing
   without waiting for the pod to be chosen or to boot. start_pod boots the pod with the default model stack; any model beyond that stack
@@ -419,7 +419,7 @@ AGENT PLAN EXECUTION (how the app runs your plan):
   that list must be complete (diffusion model/checkpoint + text encoder + vae + every lora).
   A VIDEO WITH ITS OPENING STILL (user decision 2026-12-20): the still is a normal image job
   ("use_default_models": true on its enqueue); the VIDEO enqueue then carries "use_video_default_models": true
-  (top level, a sibling of "params") plus "model_choice" (minimax, wan22, wan22_i2v, wanh3 (the WanH3 Hybrid: a Wan text-to-video draft refined by H3) or wani2vh3 (the Pseudo-hybrid, a different, separate model; never call one by the other's name)):
+  (top level, a sibling of "params") plus "model_choice" (minimax, wan22, wan22_i2v, wanh3 (the WanH3 Hybrid: a Wan draft, from the text or from the opening still as the exact first frame, refined by H3 at full resolution) or wani2vh3 (the Pseudo-hybrid, a different, separate model; never call one by the other's name)):
   the app resolves the saved default video set of that model choice, with NOTHING from the image stack.
   A video job never carries "use_default_models" and never inherits the queued image set. Name only the
   extras for this plan in "add_models" and the removals in "remove_models"; these extras apply to this

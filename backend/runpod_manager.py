@@ -599,9 +599,10 @@ def _vram_floor_for_set(
                 # family's render canvas (the same table the graph builder and the early start use), never the image max.
                 if int(frames or 0) > 0:
                     try:
-                        from backend.recipe_library import _detect_video_family as _dvf_c, _VIDEO_FAMILY_DEFAULTS as _vfd_c
+                        from backend.recipe_library import _detect_video_family as _dvf_c, _VIDEO_FAMILY_DEFAULTS as _vfd_c, models_have_wanh3_still as _mhs_c
                         _fam_c = _dvf_c([str(m.get("filename") or "") for m in model_set
-                                         if (m.get("type") or "").lower() in ("diffusion_models", "checkpoints")])
+                                         if (m.get("type") or "").lower() in ("diffusion_models", "checkpoints")],
+                                        wanh3_still=_mhs_c(model_set))
                         _fd_c = _vfd_c.get(_fam_c) or {}
                         _fw_c, _fh_c = int(_fd_c.get("width") or 0), int(_fd_c.get("height") or 0)
                         if _fw_c > 0 and _fh_c > 0:
@@ -671,8 +672,8 @@ def _vram_floor_for_set(
                 # already sizes the biggest single stage (the experts and H3 never sit in VRAM together because ComfyUI
                 # frees each model after use); the user allows a bigger, dearer card for the hybrid, so nothing caps it.
                 try:
-                    from backend.recipe_library import _detect_video_family as _dvf
-                    _hy_family = _dvf([str(m.get("filename") or "") for m in _dit_models])
+                    from backend.recipe_library import _detect_video_family as _dvf, models_have_wanh3_still as _mhs_h
+                    _hy_family = _dvf([str(m.get("filename") or "") for m in _dit_models], wanh3_still=_mhs_h(_dit_models))
                     if _hy_family in ("wanh3", "wani2vh3"):
                         _fl = lambda m: str(m.get("filename") or "").lower()
                         _wan_set_gb = (max((_model_vram_gb(m) for m in _dit_models if "wan" in _fl(m)), default=0.0)
@@ -2633,11 +2634,12 @@ class RunPodManager:
         # WANH3 HYBRID PACK (Long-form 8, 2026-12-22): a launch whose model sets hold BOTH the Wan 2.2 T2V A14B pair
         # and an H3 file needs the ComfyUI-WanH3 pack (the two bridge nodes). It is a small git clone (torch only).
         try:
-            from backend.recipe_library import _detect_video_family, _WANH3_PACK_URL
+            from backend.recipe_library import _detect_video_family, _WANH3_PACK_URL, models_have_wanh3_still
             _hy_sets = [list(models or [])] + [list(_s or []) for _s in (per_job_sets or [])]
             _hy = any(
                 _detect_video_family([str(_m.get("filename") or "") for _m in _set
-                                      if str(_m.get("type") or _m.get("model_type") or "").lower() in ("diffusion_models", "checkpoints")]) == "wanh3"
+                                      if str(_m.get("type") or _m.get("model_type") or "").lower() in ("diffusion_models", "checkpoints")],
+                                     wanh3_still=models_have_wanh3_still(_set)) == "wanh3"
                 for _set in _hy_sets
             )
             if _hy and _WANH3_PACK_URL not in custom_nodes:
