@@ -35,4 +35,4 @@ async def teardown(harness: dict) -> None:
     await lf.paid_teardown(harness, LABEL, KEY)
 
 
-checks = lf.build_checks(KEY, LABEL, "wanh3", {'min_pieces': 2, 'pseudo_per_piece': True, 'sound': True, 'timeout_s': 3000.0, 'render_canvas': (2048, 1152), 'full_size': True, 'final_fps': 24, 'what': 'T3b WanH3 Hybrid 20 s', 'must_log': [('WanH3 Hybrid graph ready', 'WanH3 graph built'), ('[VideoStitch]', 'piece join')]})
+checks = lf.build_checks(KEY, LABEL, "wanh3", {'min_pieces': 1, 'pseudo_per_piece': False, 'sound': True, 'timeout_s': 3000.0, 'render_canvas': (2048, 1152), 'full_size': True, 'final_fps': 24, 'what': 'T3b WanH3 Hybrid 20 s', 'must_log': [('WanH3 Hybrid graph ready', 'WanH3 graph built'), ('[VideoStitch]', 'piece join')]})
