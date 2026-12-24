@@ -1873,10 +1873,21 @@ async def studio_launch_pod(req: StudioLaunchPodRequest) -> dict[str, Any]:
 
 
 @app.post("/api/pod/early-start")
-async def pod_early_start() -> dict[str, Any]:
+async def pod_early_start(request: Request) -> dict[str, Any]:
     """Re-run the AI's early pod start (the boot-failure Retry button when no plan
-    exists yet). Same launch path as the start_pod fetcher; user-triggered only."""
+    exists yet). Same launch path as the start_pod fetcher; user-triggered only.
+    The Retry button now sends the dropdown's launch preferences, so a retry uses the GPU
+    currently picked (before: it reused the card of the last chat turn)."""
     from backend.agent_loop import start_pod_early
+    try:
+        _body = await request.json()
+    except Exception:
+        _body = None
+    _prefs = _body.get("launch_prefs") if isinstance(_body, dict) else None
+    if isinstance(_prefs, dict) and _prefs:
+        from backend import agent_loop as _al
+        _al.set_launch_prefs(str(_prefs.get("user_gpu_id") or ""), bool(_prefs.get("use_baked_image")),
+                             bool(_prefs.get("strict_gpu")), expected_queue_size=getattr(_al, "_server_expected_queue_size", 1))
     result = await start_pod_early()
     logger.info("[Server] Early pod start re-run from the dashboard Retry button -> %s", result[:160])
     return {"ok": result.startswith("STARTED"), "result": result}

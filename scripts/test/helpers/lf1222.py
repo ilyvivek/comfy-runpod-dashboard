@@ -176,7 +176,12 @@ def classify_failure(line: str, all_lines: list[str]) -> str:
 
 
 # ---- GPU pin + sold-out fallback (user mandate 2026-12-23) ----
-SOLD_OUT_RE = re.compile(r"(Selected GPU '[^']*' is sold out|Pod error:.*sold out right now|sold out right now)", re.I)
+SOLD_OUT_RE = re.compile(
+    r"(Selected GPU '[^']*' is sold out|sold out right now|sold out"
+    r"|had capacity right now|no longer any instances|exhausted by availability"
+    r"|early launch FAILED.*capacity)", re.I)
+CAP_WAIT_S = 30.0          # wait before every capacity retry (user mandate 2026-12-24)
+CAP_TRIES_PER_CARD = 3     # retries on one card before the next card is tried
 MAX_PRICE_PER_H = 1.25
 
 
@@ -223,37 +228,56 @@ async def setup_gpu(harness: dict, label: str, state: dict) -> None:
 
 
 async def maybe_gpu_fallback(harness: dict, label: str, lines: list[str]) -> None:
-    """A sold-out line for the pinned GPU appeared: switch the dropdown to the next unused fallback so the plan's own launch uses it."""
-    fbs = _gpu_fallbacks()
+    """GPU-capacity failure (user mandate 2026-12-24: never freeze, retry): wait 30 s, press the app's own Retry on the SAME pinned
+    card up to 3 times, then switch the dropdown to the next CRD_TEST_GPU_FALLBACK card and do the same, then cycle back to the pinned card.
+    Only the pinned card and the fallbacks are ever used. Runs until the case timer ends (the caller's loop)."""
     cur = harness.get("_gpu_current")
-    if not fbs or not cur:
+    if not cur:
         return
     done = harness.setdefault("_gpu_sold_seen", set())
     new = [ln for ln in lines if SOLD_OUT_RE.search(ln) and ln not in done]
     if not new:
         return
     done.update(new)
-    tried = harness.setdefault("_gpu_tried", {cur})
-    page = harness["driver"].page
+    driver = harness["driver"]
+    page = driver.page
     labels = await page.evaluate("() => [...document.querySelectorAll('#gpu-select option')].map(o => o.textContent)")
-    for fb in fbs:
-        opt = _pick_gpu_option(labels, fb)
-        if opt and opt not in tried:
-            await harness["driver"].set_gpu(opt)
-            tried.add(opt)
-            harness["_gpu_current"] = opt
-            msg = f"[harness] GPU '{cur}' sold out -> switched to '{opt}'"
-            blog(label, msg)
-            print(msg, flush=True)
-            return
-    msg = f"[harness] GPU '{cur}' sold out and no unused fallback exists in the dropdown (fallbacks {fbs})"
+    cycle = []
+    for nm in [os.getenv("CRD_TEST_GPU", "").strip()] + _gpu_fallbacks():
+        opt = _pick_gpu_option(labels, nm) if nm else None
+        if opt and opt not in cycle:
+            cycle.append(opt)
+    if cur not in cycle:
+        cycle.append(cur)
+    tries = harness.setdefault("_gpu_tries", {})
+    n_events = harness["_gpu_events"] = harness.get("_gpu_events", 0) + 1
+    if tries.get(cur, 0) >= CAP_TRIES_PER_CARD:
+        nxt = cycle[(cycle.index(cur) + 1) % len(cycle)]
+        tries[nxt] = 0
+        if nxt != cur:
+            await driver.set_gpu(nxt)
+            harness["_gpu_current"] = nxt
+        msg = f"[harness {time.strftime('%H:%M:%S')}] GPU capacity: '{cur}' had no capacity after {CAP_TRIES_PER_CARD} retries -> switching to '{nxt}' (event {n_events})"
+        cur = nxt
+    else:
+        msg = f"[harness {time.strftime('%H:%M:%S')}] GPU capacity: no capacity on '{cur}' (event {n_events}, retry {tries.get(cur, 0) + 1} of {CAP_TRIES_PER_CARD} on this card)"
     blog(label, msg)
+    print(msg + f" - waiting {CAP_WAIT_S:.0f} s, then pressing the app's Retry", flush=True)
+    await asyncio.sleep(CAP_WAIT_S)
+    tries[cur] = tries.get(cur, 0) + 1
+    ok = await driver.click_selector("#btn-stall-retry")
+    # the failure prints 3 lines; mark every one that exists now as handled so one failure is never counted twice
+    for ln in log_lines(harness):
+        if SOLD_OUT_RE.search(ln):
+            done.add(ln)
+    m2 = f"[harness {time.strftime('%H:%M:%S')}] GPU capacity: retry pressed on '{cur}' (try {tries[cur]} of {CAP_TRIES_PER_CARD} on this card, clicked={ok})"
+    blog(label, m2)
+    print(m2, flush=True)
     try:
         import live as _l  # noqa: PLC0415
-        _l.attention("stuck", msg)
+        _l.attention("stuck", f"GPU capacity: no capacity on a card; harness is retrying ({m2})")
     except Exception:  # noqa: BLE001
-        print("ATTENTION: [stuck] " + msg, flush=True)
-
+        print("ATTENTION: [stuck] GPU capacity retry", flush=True)
 
 
 async def fast_fail(harness: dict, label: str, key: str, tag: str, line: str, all_lines: list[str], terminate: bool = True) -> dict:
@@ -295,6 +319,9 @@ async def drive_run(harness: dict, label: str, key: str, prompt: str, tag: str, 
     """Send the prompt, handle the long-form card + the plan card, wait for the run to finish. Never fails on AI choices; returns the evidence."""
     s = st(harness, key)
     page = harness["driver"].page
+    if os.getenv("CRD_TEST_GPU", "").strip() and not harness.get("_gpu_current"):
+        blog(label, "the GPU was not pinned by the case setup - pinning CRD_TEST_GPU now (every launch must use the pinned card)")
+        await setup_gpu(harness, label, s)
     start = s.get("sent_idx")
     if start is None and harness.get("_ladder_attempt_log_start") is not None and aflow.queue_jobs(harness):
         start = harness["_ladder_attempt_log_start"]   # a job of this run is already queued: do not send again

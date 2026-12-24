@@ -3409,7 +3409,10 @@ async function retryFailedLaunch() {
         log("[Dashboard] Retry requested for the AI's early-started pod — terminating the failed pod and starting the race again.", "warn");
         try { await terminatePod(); } catch (err) { log(`[Dashboard] Retry: terminate failed (continuing): ${err?.message || err}`, "warn"); }
         try {
-            const res = await api("/api/pod/early-start", { method: "POST" });
+            const res = await api("/api/pod/early-start", { method: "POST", body: JSON.stringify({ launch_prefs: {
+                user_gpu_id: $("gpu-select") ? $("gpu-select").value || "" : "",
+                use_baked_image: $("use-baked-image") ? $("use-baked-image").checked : false,
+                strict_gpu: $("strict-gpu") ? $("strict-gpu").checked : false } }) });
             if (res && res.ok) {
                 toast("Starting the GPU race again…", "info");
                 log(`[Dashboard] Retry: early pod start re-run — ${res.result}`, "ok");
