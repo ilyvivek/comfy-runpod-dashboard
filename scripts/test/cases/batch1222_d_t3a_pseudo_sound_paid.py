@@ -1,3 +1,4 @@
+# SHELVED by the user 2026-12-23 - do not run
 """CASES: batch1222_d_t3a_pseudo_sound_paid
 
 PAID (own run, ONE pod session). T3a PSEUDO-HYBRID long film with sound (explicit shower scene): Wan I2V pieces -> RIFE -> H3 refine + sound pass, FULL-size render (2048x1152), no upscaler.
