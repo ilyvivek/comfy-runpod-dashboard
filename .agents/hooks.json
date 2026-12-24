@@ -35,5 +35,23 @@
         "timeout": 10
       }
     ]
+  },
+  "pod-billing-banner": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node hooks/pod_billing_banner.js",
+        "timeout": 10
+      }
+    ]
+  },
+  "stop-guard": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node hooks/stop_guard.js",
+        "timeout": 15
+      }
+    ]
   }
 }

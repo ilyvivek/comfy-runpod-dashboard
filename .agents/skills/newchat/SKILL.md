@@ -56,16 +56,18 @@ or an unmistakable equivalent, at any point in the conversation.
 3b. **Auto-start a new interactive chat ONLY when the USER explicitly types `New Chat` / `/newchat` (user decision 2026-12-24):**
     Use Antigravity's local `ConversationService/CreateConversation` HTTP+JSON endpoint so
     the user can open and interact with the new chat in the foreground:
-    - Read the current model ID from this chat's `transcript.jsonl` (the latest
-      `PLANNER_RESPONSE` `"model"` field, e.g. `gemini-4-neon-high`; fallback `"pro"` —
-      **NEVER omit `model`**, or it silently defaults to `"flash"`).
+    - Default model for ALL automatic new chats (user decision 2026-12-24): request
+      **`"Orchestrator (Neon)"`** (Orchestrator with Gemini Neon on Low thinking). If the
+      API rejects that preset string, fall back cleanly to `"gemini-4-neon-low"` —
+      **NEVER omit `model`**, or it silently defaults to `"flash"`.
     - Send a PowerShell `Invoke-RestMethod` POST to
       `http://$env:ANTIGRAVITY_LS_ADDRESS/product.v1.ConversationService/CreateConversation`
       with headers `Content-Type: application/json`, `Connect-Protocol-Version: 1`, and
       `x-antigravity-csrf-token: $env:ANTIGRAVITY_CSRF_TOKEN`.
     - JSON body:
       `projectId: $env:ANTIGRAVITY_PROJECT_ID`, `title: "<short task title>"`,
-      `model: "<current model id>"`, and `prompt: [{"text": "<the step 3 paragraph>"}]`.
+      `model: "Orchestrator (Neon)"` (fallback `"gemini-4-neon-low"`), and
+      `prompt: [{"text": "<the step 3 paragraph>"}]`.
     - Read `conversation.id` from the response and print a prominent one-click link right
       next to the copyable backup block:
       `[Open new chat: <title>](conversation://<new-id>)`

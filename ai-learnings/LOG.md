@@ -419,3 +419,17 @@ What went well:
 Strategy for next time:
 - Delegate broad transcript/log sweeps across 30+ sessions to a Hydrogen investigator helper to keep main-chat context under 100k avg.
 - When editing GEMINI.md or always-on rule files, keep an eye on the 24,000-byte cap before writing.
+
+## 2026-12-24 — Antigravity — Add stop guard, pod billing banner, and Orchestrator Neon default
+
+Task: Add Stop guard (auto-launch app + forgot-to-commit/rebuild), SessionStart informational RunPod pod-billing banner, and update /newchat default model to Orchestrator (Neon).
+Numbers: Check retro_scorecard.js output after committing.
+Real misses:
+- Chat grew past 30 steps / 200k avg context because follow-up hook feature requests were added to an already-large chat instead of starting fresh.
+- First inline node command for listing recorded model IDs failed twice due to PowerShell quote escaping before switching to Select-String.
+What went well:
+- Implemented both hooks, registered them, and updated /newchat + GEMINI.md in one parallel batch.
+- Verified with dry-run tests covering loop prevention, uncommitted edits, missing rebuilds, and RunPod API key safety.
+Strategy for next time:
+- Avoid inline `node -e` with quotes in PowerShell 5.1; use a scratch `.js` file or native PowerShell cmdlets directly.
+- After finishing a major task when chat_size_warn fires, move follow-up work into the newly created chat.

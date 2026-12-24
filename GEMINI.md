@@ -291,10 +291,11 @@ read the matching skill file before acting:
   at a natural junction, on the chat-size warning, or when context grows large. Using it is
   optional for the user, never optional for Antigravity to output both parts. If the user
   keeps working in this chat, delete the unused hand-off file right away.
-- **Chat-size warning hook:** `.agents/hooks/chat_size_warn.js` (`PreInvocation`) warns
-  both you and Antigravity once the chat passes 50 AI steps, ~150k single-step context, or
-  ~100k average. Say so in one line, finish the current task, and recommend New Chat — never
-  start another unrelated task in the same chat.
+- **Chat-size & lifecycle hooks:** `.agents/hooks/chat_size_warn.js` (`PreInvocation`)
+  warns both user and AI past 50 steps / ~150k single / ~100k avg context.
+  `pod_billing_banner.js` (`SessionStart`) shows active RunPod pods (info only — never
+  auto-terminate). `stop_guard.js` (`Stop`) keeps the app open when idle and catches
+  forgotten rebuilds or commits.
 
 ## 10. Experiment analysis
 
