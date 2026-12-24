@@ -392,3 +392,15 @@ Numbers: main 46 steps @111k avg; harness-runner 51 steps @86k with 8 wait/check
 Misses: harness try-2 dead end (0-plan reply) idled 25 min with a pod billing ~$0.40 - runner relied only on ATTENTION and nobody noticed; runner passed its 35-turn cap; reports-file insert first landed in the intro text (index of '### Report' matched the header prose) - caught by the count check and restored; main chat absorbed several new asks after 100k avg instead of handing off earlier.
 Went well: parallel investigators, split code helper, rebuild/harness via helpers, run stopped and pods verified at once.
 Next time: hand off at ~40 main turns; harness briefs must treat "slower than expected" soft warnings with no AI progress as a stall; insert report blocks with an anchor that includes the heading date pattern.
+
+## 2026-12-24 — Claude Code — Speed switches, actor log, GPU retry, LoRA search
+
+Task: LoRA search/gallery/drafts/thrust rule + H3 speed switches + actor logging + harness GPU-capacity retry. Numbers: main 52 turns at 113k avg (over limit); helpers mostly 9-26 turns, one at 100k avg.
+Misses: followed a hand-off that named a shelved test (pseudo-hybrid) without checking older decisions; hand-off had deferred the user's speed-research decision to an unowned "later chat"; chat ran past 50 turns because new asks were absorbed; a paid run was spent on the wrong test.
+Strategy: restate the hand-off decisions list first (new rule in CLAUDE.md); before any paid run, grep past chats/reports for "shelved"/"ignore" on the case's model/path; move new asks to New Chat past ~40 turns.
+
+## 2026-12-24 — Claude Code — WanH3 hybrid rerun + 5 s hybrid rule
+
+Task: rerun paid WanH3 hybrid test; diagnose launch refusal; extend 5 s clip rule to the hybrid (5720adc); runner ALERT rule (d3b2373).
+Misses: my run3 brief said "stop if refused again" so the runner killed a recovering run; did not check offline that the planned clip fits the pinned 48 GB card before paying (rule 47 repeat); runners still did 7-8 wait/check calls each; only 8% of steps batched.
+Next time: briefs never name a stop condition for an event the app may recover from; run the offline plan/segment check for the pinned card before any paid video run.
