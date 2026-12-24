@@ -29,7 +29,7 @@ if (!opt.file || !(opt.stall > 0) || !(opt.max > 0) || (opt.pid !== null && !(op
 
 // Wording taken from scripts/test/harness.py.
 const FINISH_RE = /^Overall: \d+\/\d+ passed/m;
-const ALERT_RE = /^ATTENTION:|Traceback|FATAL|ABORT|boot.?fail|BOOT FAILURE THRESHOLD|STRICT TIMEOUT|5-MINUTE CAP EXCEEDED|app was closed|pod.*(vanish|gone|terminated unexpectedly)|GPU capacity/i;
+const ALERT_RE = /^ATTENTION:|Traceback|FATAL|ABORT|boot.?fail|BOOT FAILURE THRESHOLD|STRICT TIMEOUT|5-MINUTE CAP EXCEEDED|app was closed|pod.*(vanish|gone|terminated unexpectedly)/i;
 
 const iso = t => t ? new Date(t).toISOString().replace(/\.\d+Z$/, 'Z') : 'never';
 const sizeOf = f => { try { return fs.statSync(f).size; } catch (e) { return -1; } };

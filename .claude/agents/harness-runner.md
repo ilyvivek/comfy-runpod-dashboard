@@ -42,7 +42,12 @@ never has to look at raw output.
   is recovering: restart the watcher and let it go on. Only a state with no progress for
   3+ minutes, a crash, or a pod billing with no control is a stop. If a brief says "stop
   on X", stop on X only once the log shows the app did not recover from it. Never
-  stop a run while one of its pods is booting or working. Never check with
+  stop a run while one of its pods is booting or working — BUT a pod past a BOOT FAILURE whose
+  ComfyUI is not answering (health check 404/502 failures climbing, no new race) is NOT
+  "booting": on a boot-failure ALERT, read the pod's own log (`dist\pod_logs\<pod>\` or
+  /alllogs) at once; a crash there (Traceback, ModuleNotFoundError) is unrecoverable — stop
+  the run immediately and report (2026-12-24: a runner waited 10 min on a crashed ComfyUI).
+  The harness itself also stops after 150 s with no recovery after a boot failure. Never check with
   sleep loops, repeated reads or timers (each check re-sends your whole conversation), and
   never sit until a timeout fires.
 - After a stopped or finished run: no leftover app process from the harness, 0 billing test

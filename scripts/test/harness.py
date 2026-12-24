@@ -71,6 +71,10 @@ APP_CLOSED_REASON: str = ""
 BOOT_FAILURE_EVENT = threading.Event()
 BOOT_FAILURE_LINE: str = ""
 BOOT_FAILURE_MARKER = "BOOT FAILURE recorded at the"
+# Test-tool only (not an app pod limit): after a boot failure, how long the harness waits to see the
+# app recover (new race or ComfyUI ready) before stopping the run for a fix.
+RERACE_GRACE_S = 150
+RERACE_PROGRESS_MARKERS = ("COMFYUI FULLY BOOTED", "[PodManager] RACE:", "Pod ready ", "GPU race started")
 
 
 def _mark_boot_failure(line: str) -> None:
@@ -687,6 +691,9 @@ async def _run_check_with_app_watch(harness: dict, check: dict, timeout_s: float
                     cur_count = len(cur_lines)
                     if cur_count > boot_scan_idx:
                         for ln in cur_lines[boot_scan_idx:cur_count]:
+                            if harness.get("rerace_deadline") and any(s in ln for s in RERACE_PROGRESS_MARKERS):
+                                print(f"[harness] Boot recovery seen at {time.strftime('%H:%M:%S')}: {ln.strip()[:200]}", flush=True)
+                                harness["rerace_deadline"] = None
                             if BOOT_FAILURE_MARKER in ln:
                                 if os.getenv("CRD_TEST_ALLOW_SLOW_BOOT") == "1":
                                     # USER-APPROVED one-off (2026-12-19) for slow-boot measurement runs: log loudly, do not abort.
@@ -695,10 +702,19 @@ async def _run_check_with_app_watch(harness: dict, check: dict, timeout_s: float
                                 if harness.get("allow_boot_rerace"):
                                     print(f"[harness] !!! BOOT FAILURE MARKER at {time.strftime('%H:%M:%S')} (allow_boot_rerace=True -> letting app re-race): {ln.strip()[:300]}", flush=True)
                                     harness.setdefault("boot_failure_lines", []).append(ln.strip())
+                                    # 2026-12-24: the app does NOT always give up and re-race (it kept waiting 12 min on a
+                                    # pod whose ComfyUI had crashed). Give the recovery RERACE_GRACE_S to show; else abort.
+                                    harness["rerace_deadline"] = time.time() + RERACE_GRACE_S
                                     continue
                                 _mark_boot_failure(ln)
                                 return
                         boot_scan_idx = cur_count
+                    if harness.get("rerace_deadline") and time.time() > harness["rerace_deadline"]:
+                        harness["rerace_deadline"] = None
+                        print(f"ATTENTION: boot failure with NO recovery within {RERACE_GRACE_S} s (no new GPU race, no ComfyUI ready) - "
+                              f"stopping the run so it can be fixed and restarted (teardown terminates the pod).", flush=True)
+                        _mark_boot_failure((harness.get("boot_failure_lines") or ["boot failure, no recovery"])[-1])
+                        return
                     if cur_count != last_count:
                         last_count = cur_count
                         last_change = time.time()
@@ -812,6 +828,7 @@ async def _run_case_core(case_mod, harness: dict) -> dict:
     _check_cap_s = float(getattr(case_mod, "check_timeout_s", 0) or 0) or CHECK_TIMEOUT_S
     case_deadline = time.time() + CASE_TIMEOUT_S
     harness["allow_boot_rerace"] = bool(getattr(case_mod, "allow_boot_rerace", False))
+    harness["rerace_deadline"] = None
     harness["boot_failure_lines"] = []
     try:
         if callable(getattr(case_mod, "setup", None)):
