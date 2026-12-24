@@ -235,8 +235,20 @@ async def maybe_gpu_fallback(harness: dict, label: str, lines: list[str]) -> Non
     if not cur:
         return
     done = harness.setdefault("_gpu_sold_seen", set())
-    new = [ln for ln in lines if SOLD_OUT_RE.search(ln) and ln not in done]
+    # 2026-12-24 (run 7): one rejected LEG of a parallel race ("RACE: ... rejected") is normal - the other leg may be ACCEPTED in the
+    # same second. Only a whole-launch failure counts; a leg rejection is ignored, and nothing is pressed while a pod was accepted.
+    new = [ln for ln in lines if SOLD_OUT_RE.search(ln) and ln not in done and not re.search(r"RACE: .*rejected", ln)]
+    done.update(ln for ln in lines if re.search(r"RACE: .*rejected", ln))
     if not new:
+        return
+    _all = log_lines(harness)
+    try:
+        _since = max(i for i, ln in enumerate(_all) if ln in new)
+    except ValueError:
+        _since = max(0, len(_all) - 200)
+    if any("RACE WINNER is now the session pod" in ln or ("RACE:" in ln and "ACCEPTED" in ln) for ln in _all[max(0, _since - 5):]):
+        done.update(new)
+        blog(label, "GPU capacity line seen, but a pod was ACCEPTED around it - no retry (pressing Retry would terminate that pod).")
         return
     done.update(new)
     driver = harness["driver"]
@@ -263,9 +275,16 @@ async def maybe_gpu_fallback(harness: dict, label: str, lines: list[str]) -> Non
         msg = f"[harness {time.strftime('%H:%M:%S')}] GPU capacity: no capacity on '{cur}' (event {n_events}, retry {tries.get(cur, 0) + 1} of {CAP_TRIES_PER_CARD} on this card)"
     blog(label, msg)
     print(msg + f" - waiting {CAP_WAIT_S:.0f} s, then pressing the app's Retry", flush=True)
+    _n_before = _since
     await asyncio.sleep(CAP_WAIT_S)
     tries[cur] = tries.get(cur, 0) + 1
-    ok = await driver.click_selector("#btn-stall-retry")
+    # 2026-12-24 fix: the app's own retry may already have WON a pod during the 30 s wait; pressing Retry then terminated that pod (run 7).
+    _won = [ln for ln in log_lines(harness)[_n_before:] if "RACE WINNER is now the session pod" in ln or "RACE:" in ln and "ACCEPTED" in ln]
+    if _won:
+        ok = False
+        blog(label, "GPU capacity: a pod was accepted during the wait - NOT pressing Retry (it would terminate that pod): " + _won[-1].strip()[-160:])
+    else:
+        ok = await driver.click_selector("#btn-stall-retry")
     # the failure prints 3 lines; mark every one that exists now as handled so one failure is never counted twice
     for ln in log_lines(harness):
         if SOLD_OUT_RE.search(ln):
