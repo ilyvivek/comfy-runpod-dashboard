@@ -34,7 +34,15 @@ never has to look at raw output.
   only when the run ended (FINISHED), produced no new output for ~90 s (STALLED), printed a
   red-flag line (ALERT) or hit its max time. Then look ONCE: on STALLED/ALERT, read the output
   tail and the log section, and if it is really stuck, an unexpected state or a vanished pod,
-  stop the run at once and diagnose; if it is fine, restart the watcher. Never check with
+  stop the run at once and diagnose; if it is fine, restart the watcher.
+  **An ALERT is a reason to LOOK, never by itself a reason to stop** (2026-12-24: a runner
+  killed a run on a "launch REFUSED" ALERT while the app was already re-planning and a pod
+  was booting). Before stopping, read the NEWEST dashboard.log lines (the last ~2 minutes):
+  if the app has moved on (a new plan, a new launch, a pod booting, a capacity retry), it
+  is recovering: restart the watcher and let it go on. Only a state with no progress for
+  3+ minutes, a crash, or a pod billing with no control is a stop. If a brief says "stop
+  on X", stop on X only once the log shows the app did not recover from it. Never
+  stop a run while one of its pods is booting or working. Never check with
   sleep loops, repeated reads or timers (each check re-sends your whole conversation), and
   never sit until a timeout fires.
 - After a stopped or finished run: no leftover app process from the harness, 0 billing test
