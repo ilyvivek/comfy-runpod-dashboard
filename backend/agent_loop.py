@@ -2888,10 +2888,22 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             # saggy implants). Inherit the batch's lora_strengths from the plan's
             # own build_workflow settings so a job that omits them still renders
             # on the intended strengths.
+            # MODEL-AWARE (2026-12-23, run 11): Krea2 still strengths had landed on a MiniMax video job.
+            # Only LoRAs that are in THIS job's own model list are filled; a video-default job with no
+            # LoRAs gets no fill at all.
             if not params.get("lora_strengths"):
                 _fill_ls = _server_batch_settings.get("lora_strengths")
                 if isinstance(_fill_ls, dict) and _fill_ls:
-                    params["lora_strengths"] = dict(_fill_ls)
+                    _job_loras = {str(m.get("filename") or "") for m in models
+                                  if isinstance(m, dict) and str(m.get("type") or "").lower() == "loras"}
+                    _kept = {k: v for k, v in _fill_ls.items() if str(k) in _job_loras}
+                    _skipped = [str(k) for k in _fill_ls if str(k) not in _job_loras]
+                    if _kept:
+                        params["lora_strengths"] = _kept
+                    logger.info(
+                        "[AgentLoop] LoRA strengths fill: %d filled (%s), %d skipped because this job does not use those LoRAs (%s).",
+                        len(_kept), ", ".join(_kept) or "none", len(_skipped), ", ".join(_skipped[:6]) or "none",
+                    )
         intent = str(action.get("intent") or "").strip()
         if intent:
             params["intent"] = intent
@@ -4049,7 +4061,7 @@ async def start_agent_run(
     # start, so the intended execution order is readable from the log alone —
     # previously only the truncated 80-char goal appeared here and the full
     # plan lived only in the AI BEHAVIOR block.
-    logger.info("[AgentLoop] Run %s FULL PLAN (%d step(s)): %s", run_id, len(session.plan), _safe_json(session.plan)[:4000])
+    logger.info("[AgentLoop] Run %s FULL PLAN (%d step(s)): %s", run_id, len(session.plan), _safe_json(session.plan))
     return {"ok": True, "run_id": run_id}
 
 
@@ -4169,7 +4181,7 @@ async def _run_agent(session: AgentSession) -> None:
                 "[AgentLoop] Run %s STEP %d/%d: %s %s",
                 session.run_id, step_num, len(session.plan),
                 str((step.get("action") or {}).get("type") or "?"),
-                _safe_json(step.get("action") or {})[:400],
+                _safe_json(step.get("action") or {}),
             )
             await _broadcast({"type": "agent_step_start", "data": {
                 "run_id": session.run_id,

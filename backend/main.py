@@ -2905,6 +2905,26 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                         status_code=409,
                         detail="A diffusion model (UNETLoader) REQUIRES a text encoder (CLIPLoader) AND a vae (VAELoader) to be queued too. Queue the missing type(s) first: " + ", ".join(missing),
                     )
+            # VIDEO MODEL WITHOUT A LENGTH (2026-12-23, run 11): a video-only checkpoint with no frame count
+            # used to build a 7-node STILL graph and ComfyUI failed with "clip input is invalid: None".
+            # Fail clearly instead of building the wrong graph. Still models are never touched.
+            try:
+                from backend.recipe_library import _detect_video_family as _dvf_guard
+                _guard_names = [str(m.get("filename") or "") for m in queued
+                                if str(m.get("type") or "").lower() in ("checkpoints", "diffusion_models", "unet")]
+                _guard_fam = _dvf_guard(_guard_names) if _guard_names else ""
+                _guard_frames = int(float(_p.get("frames") or 0))
+            except Exception as _g_exc:
+                logger.warning("[Server] Video length check skipped (%s) - proceeding.", _g_exc)
+                _guard_fam, _guard_frames = "", 1
+            if _guard_fam and _guard_frames <= 0 and not _p.get("_inline_graph"):
+                logger.error("[Server] Video model (%s family: %s) needs a length - expected frames > 0, found %s. Not building a still graph.",
+                             _guard_fam, ", ".join(_guard_names), _p.get("frames"))
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Video model {', '.join(_guard_names)} needs a length (frames) - the plan gave none. "
+                           "Ask the AI to resend the plan with frames or seconds on the video job.",
+                )
             interp_model_name = next(
                 (str(m.get("filename") or "") for m in queued
                  if str(m.get("type") or "").lower() == "frame_interpolation"),

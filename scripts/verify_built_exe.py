@@ -976,6 +976,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # AgentLoop fails mid-run.
         ("markdown-plan fence fallback (2026-09-22)", "the app-plan block's JSON was INCOMPLETE", "string"),
         ("plan step-shape validator (2026-09-22)", "_normalize_plan_steps", "name"),
+        ("plan job check, video job without a length (2026-12-23)", "PLAN JOB CHECK", "string"),
         ("unrunnable-step honest retry (2026-09-22)", "UNRUNNABLE step(s)", "string"),
         # SESSION 99 (2026-09-23, user-approved after run-1 analysis): LOW
         # reasoning effort is now requested for ALL models (OpenRouter ignores

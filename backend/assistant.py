@@ -4298,6 +4298,96 @@ def _convert_invented_plan_dict(obj: Any) -> list[dict[str, Any]]:
     return steps
 
 
+PLAN_JOB_CHECK_MARKER = "PLAN JOB CHECK"
+
+
+def _job_check_retry_text(job_problem: str) -> str:
+    """The retry message for a plan that parsed fine but has a wrong job (see _plan_job_check)."""
+    return (
+        "Your previous app-plan was valid JSON, but the app checked every job in it and rejected it. "
+        + str(job_problem)
+        + " Do not change anything else: keep the same explanation, the same steps and the same prompts. "
+        "Send the ```app-plan block again as ONE complete JSON object with every step from the first to the last."
+    )
+
+
+def _plan_job_check(plan: list[Any]) -> str:
+    """Per-job sanity check of a parsed plan (run 11, 2026-12-23).
+
+    A generation job that targets a VIDEO model but carries no length (no frames, no seconds, no
+    seconds x fps) was built by the app as a still graph and ComfyUI failed with "clip input is
+    invalid: None". Also catches AI reasoning text that leaked into a job as a field name (for
+    example a key that is a capitalised word with a long sentence as its value). Returns '' when
+    the plan is fine, otherwise a plain-English message (starting with PLAN JOB CHECK) telling the
+    AI which job is wrong and what to add or remove. Deliberately conservative: lower-case
+    snake_case keys are never flagged, and only jobs that clearly target a video model are checked
+    for a length."""
+    problems: list[str] = []
+    try:
+        from backend.agent_loop import _plan_job_video_fields
+        from backend.video_default_models import normalise_choice, VIDEO_CHOICES, DEFAULT_VIDEO_CHOICE
+        from backend.recipe_library import _detect_video_family
+    except Exception as exc:
+        logger.warning("[Assistant] Plan job check skipped (%s) - proceeding.", exc)
+        return ""
+    plan_actions = [((s or {}).get("action") or {}) for s in plan if isinstance(s, dict)]
+    for idx, step in enumerate(plan):
+        if not isinstance(step, dict):
+            continue
+        action = step.get("action") if isinstance(step.get("action"), dict) else {}
+        if str(action.get("type") or "") not in ("enqueue_generation", "generate"):
+            continue
+        params = action.get("params") if isinstance(action.get("params"), dict) else {}
+        label = f"step {step.get('step', idx + 1)}"
+        _jn = str(action.get("job_name") or action.get("name") or params.get("job_name") or "").strip()
+        if _jn:
+            label += f" (job '{_jn[:60]}')"
+        # --- leaked prose: a field NAME that is not snake_case, with a long sentence as its value ---
+        leaked: list[str] = []
+        for src in (params, action):
+            for k, v in src.items():
+                ks = str(k)
+                if re.fullmatch(r"[a-z0-9_]+", ks):
+                    continue
+                if isinstance(v, str) and len(v) > 40 and " " in v.strip():
+                    leaked.append(ks)
+        # --- video job without a length ---
+        choice_raw = str(action.get("model_choice") or params.get("model_choice") or "")
+        choice = normalise_choice(choice_raw)
+        uses_vd = bool(action.get("use_video_default_models")) or bool(params.get("use_video_default_models"))
+        raw_models = action.get("models") if isinstance(action.get("models"), list) else []
+        names = [str(m.get("filename") or "") for m in raw_models if isinstance(m, dict)
+                 and str(m.get("type") or "").lower() in ("checkpoints", "diffusion_models", "unet")]
+        fam = _detect_video_family(names) if names else ""
+        is_video = bool(uses_vd or choice in VIDEO_CHOICES or fam)
+        missing_len = False
+        if is_video:
+            try:
+                _w, _h, fr, how = _plan_job_video_fields(action, plan_actions, [m for m in raw_models if isinstance(m, dict)])
+            except Exception as exc:
+                logger.warning("[Assistant] Plan job check could not read the length of %s (%s) - not flagging it.", label, exc)
+                fr = 1
+            if int(fr or 0) <= 0:
+                missing_len = True
+                logger.warning("[Assistant] Plan job check: %s targets a video model (%s) - expected frames > 0 or seconds, found none.",
+                               label, choice or DEFAULT_VIDEO_CHOICE if uses_vd else (fam or choice_raw))
+        if missing_len or leaked:
+            msg = f"{label} is wrong"
+            if missing_len:
+                msg += (f": it is a VIDEO job (model: {choice or (DEFAULT_VIDEO_CHOICE if uses_vd else (fam or choice_raw))}) "
+                        "but it has no length - ADD \"frames\" (a whole number of frames) or \"seconds\" inside its params")
+            if leaked:
+                msg += ("; " if missing_len else ": ") + "REMOVE these unknown fields (they look like reasoning text, not settings): " + ", ".join(f"'{k[:40]}'" for k in leaked)
+            problems.append(msg)
+            if leaked:
+                logger.warning("[Assistant] Plan job check: %s has unknown field(s) holding prose: %s.", label, ", ".join(leaked))
+    if not problems:
+        return ""
+    return (PLAN_JOB_CHECK_MARKER + ": the plan was NOT accepted because "
+            + " | ".join(problems)
+            + ". Resend the COMPLETE corrected plan (every step), changing only what is named here.")
+
+
 def _normalize_plan_steps(plan: list[Any]) -> tuple[bool, str]:
     """Validate/normalize agent-plan steps in place; return (ok, problem).
 
@@ -4692,6 +4782,13 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
                 "[Assistant] Plan block had UNRUNNABLE step(s) (%s) — flagging for an honest retry instead of letting the AgentLoop fail mid-run.",
                 problem,
             )
+    if plan and not invalid_plan:
+        _job_problem = _plan_job_check(plan)
+        if _job_problem:
+            invalid_plan = True
+            error_text = error_text or _job_problem
+            plan = []
+            logger.warning("[Assistant] Plan REJECTED by the job check - flagging for a retry: %s", _job_problem)
     if plan and not invalid_plan:
         # FULL-PLAN COMPLETENESS GUARD (fix 2026-09-22, seen live 16:37
         # run): the model emitted a 1-step plan (build_workflow ONLY) while
@@ -5787,7 +5884,7 @@ async def _chat_inner(
     # Retry those transient failures a couple of times, then surface a
     # plain-English message.
     last_error = "unknown error"
-    retried_invalid_json = False  # one polite "your JSON was broken" retry per chat turn
+    _invalid_retries = 0  # up to two polite "your block was broken" retries per chat turn
     retried_empty = False         # one polite "your reply was EMPTY" retry per chat turn
     _web_tool_calls = 0           # read-only web-tool calls this turn (capped at 3)
     _fetch_rounds = 0             # context-fetch rounds this turn (capped at 8)
@@ -5951,14 +6048,15 @@ async def _chat_inner(
                     _prompt_labels.append("Web-tool results")
                     attempt -= 1
                     continue
-            if invalid_block and not retried_invalid_json:
-                # One polite retry: tell the model its JSON was broken and ask
-                # it to resend the SAME proposals as valid JSON.
-                retried_invalid_json = True
-                logger.warning("[Assistant] Asking the model to resend its actions block (previous one was invalid JSON: %s).", json_error)
+            if invalid_block and _invalid_retries < 2:
+                # Up to TWO polite retries: tell the model what was wrong and ask
+                # it to resend the SAME proposals corrected.
+                _invalid_retries += 1
+                _is_job_check = str(json_error or "").startswith(PLAN_JOB_CHECK_MARKER)
+                logger.warning("[Assistant] Asking the model to resend its actions block - retry %d of 2 (%s: %s).", _invalid_retries, "job check" if _is_job_check else "invalid JSON", json_error)
                 messages.append({"role": "assistant", "content": reply})
                 _prompt_labels.append("AI reply — invalid block")
-                messages.append({"role": "user", "content": (
+                messages.append({"role": "user", "content": _job_check_retry_text(json_error) if _is_job_check else (
                     "Your previous reply ended with an app-actions or app-plan block that could not be used"
                     + (f" — it was NOT valid JSON (the parser said: {json_error})" if json_error else " — it was valid JSON but did NOT follow the required shape (ONE JSON object whose top-level key is \"actions\" or \"plan\" and whose value is a LIST of step objects; never invented top-level keys like app_plan / launch_pod / model_queue_downloads / comfyui_workflow_build)")
                     + ", so it was dropped. Send your reply again: "
@@ -5984,7 +6082,7 @@ async def _chat_inner(
                 attempt -= 1
                 continue
             if invalid_block:
-                logger.error("[Assistant] Actions block STILL invalid after 1 retry (%s) — returning the reply WITHOUT actions.", json_error)
+                logger.error("[Assistant] Actions block STILL invalid after 2 retries (%s) — returning the reply WITHOUT actions.", json_error)
             # GUARDS REMOVED (user mandate 2026-09-24): the plan-or-actions guard
             # and the prose-without-plan guard were DELETED at the user's
             # explicit request. They misfired on feedback episodes, brainstorms,
@@ -6222,7 +6320,7 @@ async def _chat_stream_inner(
     )
 
     last_error = "unknown error"
-    retried_invalid_json = False
+    _invalid_retries = 0
     retried_empty = False
     _web_tool_calls = 0           # read-only web-tool calls this turn (capped at 3)
     _fetch_rounds = 0             # context-fetch rounds this turn (capped at 8)
@@ -6528,12 +6626,13 @@ async def _chat_stream_inner(
                             _prompt_labels.append("Web-tool results")
                             attempt -= 1
                             continue
-                    if invalid_block and not retried_invalid_json:
-                        retried_invalid_json = True
-                        logger.warning("[Assistant] Asking the model to resend its actions/plan block (previous one was invalid JSON: %s).", json_error)
+                    if invalid_block and _invalid_retries < 2:
+                        _invalid_retries += 1
+                        _is_job_check = str(json_error or "").startswith(PLAN_JOB_CHECK_MARKER)
+                        logger.warning("[Assistant] Asking the model to resend its actions/plan block - retry %d of 2 (%s: %s).", _invalid_retries, "job check" if _is_job_check else "invalid JSON", json_error)
                         messages.append({"role": "assistant", "content": reply})
                         _prompt_labels.append("AI reply — invalid block")
-                        messages.append({"role": "user", "content": (
+                        messages.append({"role": "user", "content": _job_check_retry_text(json_error) if _is_job_check else (
                             "Your previous reply ended with an app-actions or app-plan block that could not be used"
                             + (f" — it was NOT valid JSON (the parser said: {json_error})" if json_error else " — it was valid JSON but did NOT follow the required shape (ONE JSON object whose top-level key is \"actions\" or \"plan\" and whose value is a LIST of step objects; never invented top-level keys like app_plan / launch_pod / model_queue_downloads / comfyui_workflow_build)")
                             + ", so it was dropped. Send your reply "
@@ -6560,7 +6659,7 @@ async def _chat_stream_inner(
                         attempt -= 1
                         continue
                     if invalid_block:
-                        logger.error("[Assistant] Actions/plan block STILL invalid after 1 retry (%s) — returning the reply WITHOUT actions.", json_error)
+                        logger.error("[Assistant] Actions/plan block STILL invalid after 2 retries (%s) — returning the reply WITHOUT actions.", json_error)
                     # GUARDS REMOVED (user mandate 2026-09-24): the plan-or-actions
                     # guard and the prose-without-plan guard were DELETED at the
                     # user's explicit request (same removal as in chat() above) —
