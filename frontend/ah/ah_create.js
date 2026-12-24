@@ -5891,7 +5891,7 @@
             const podAct = e.target.closest("[data-ah-pod-act]");
             if (podAct) {
                 const act = podAct.dataset.ahPodAct;
-                clog(`Pod card button "${act}" pressed.`);
+                clog(`Pod card button "${act}" pressed by ${window.__crdActor === "harness" ? "harness" : "user"}.`);
                 if (act === "gpu-order" && typeof window.openGpuOrderWindow === "function") window.openGpuOrderWindow();
                 else if (act === "logs" && typeof window.openDiagnostics === "function") window.openDiagnostics("app");
                 else if (act === "retry") { const b = $("btn-stall-retry"); if (b) b.click(); else if (typeof window.retryFailedLaunch === "function") window.retryFailedLaunch(); }

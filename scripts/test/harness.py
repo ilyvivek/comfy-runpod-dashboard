@@ -425,7 +425,7 @@ def port_in_use(host: str, port: int) -> bool:
 
 def http_get(path: str, timeout: float = 10.0) -> dict | None:
     try:
-        with urllib.request.urlopen(f"http://{APP_HOST}:{APP_PORT}{path}", timeout=timeout) as r:
+        with urllib.request.urlopen(urllib.request.Request(f"http://{APP_HOST}:{APP_PORT}{path}", headers={"X-CRD-Actor": "harness"}), timeout=timeout) as r:
             return json.loads(r.read().decode("utf-8", "replace"))
     except Exception:
         return None
@@ -435,7 +435,7 @@ def http_post(path: str, payload: dict | None = None, timeout: float = 30.0) -> 
     data = json.dumps(payload or {}).encode("utf-8")
     req = urllib.request.Request(
         f"http://{APP_HOST}:{APP_PORT}{path}", data=data,
-        headers={"Content-Type": "application/json"}, method="POST",
+        headers={"Content-Type": "application/json", "X-CRD-Actor": "harness"}, method="POST",
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:

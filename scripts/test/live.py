@@ -69,7 +69,7 @@ def emit(type_: str, _progress: bool = True, **kw) -> None:
         return
     try:
         rec = {"ts": _iso(), "t": round(time.monotonic() - _S["t0"], 3), "epoch": round(time.time(), 3),
-               "pid": os.getpid(), "type": type_}
+               "pid": os.getpid(), "actor": "harness", "type": type_}
         rec.update(kw)
         line = json.dumps(rec, default=str, ensure_ascii=False)
         with _lock:

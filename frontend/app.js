@@ -6,6 +6,31 @@
 
 const $ = (id) => document.getElementById(id);
 
+// ACTOR TAGGING (2026-12-24): every request this page makes says who caused it.
+// The harness sets window.__crdActor = "harness" on the page it drives; a real
+// person's window never has it, so it is "user". Also reports whether a real
+// mouse/keyboard input happened in the last 3 s (X-CRD-Trusted).
+(function installActorFetch() {
+    if (window.__crdFetchWrapped) return;
+    window.__crdFetchWrapped = true;
+    let lastTrusted = 0;
+    ["pointerdown", "click", "keydown"].forEach((ev) => window.addEventListener(ev, (e) => {
+        if (e.isTrusted) lastTrusted = Date.now();
+    }, true));
+    const orig = window.fetch.bind(window);
+    window.fetch = function (input, init) {
+        try {
+            const actor = window.__crdActor === "harness" ? "harness" : "user";
+            const trusted = (Date.now() - lastTrusted) < 3000 ? "1" : "0";
+            const h = new Headers((init && init.headers) || (input instanceof Request ? input.headers : undefined));
+            if (!h.has("X-CRD-Actor")) h.set("X-CRD-Actor", actor);
+            h.set("X-CRD-Trusted", trusted);
+            init = Object.assign({}, init || {}, { headers: h });
+        } catch (e) { /* never block a request over tagging */ }
+        return orig(input, init);
+    };
+})();
+
 // Parse an AI-provided resolution string like "1024x1024" or "1152x896" into
 // a width/height number. Returns the Nth dimension (0=width, 1=height), or 0
 // when the string is not a valid "WxH" pair. Used by generate() when the AI

@@ -135,6 +135,25 @@ app.include_router(_app_icon_router)
 _LOCK_ALLOWLIST = ("/api/time-lock/status",)
 
 
+# ACTOR LOG (2026-12-24): one plain line per state-changing request saying who
+# caused it. The page's fetch wrapper (frontend/app.js) and the harness's own
+# HTTP calls send X-CRD-Actor: user|harness; anything else is "unknown".
+@app.middleware("http")
+async def _actor_log_middleware(request, call_next):
+    try:
+        if request.method in ("POST", "PUT", "PATCH", "DELETE") and request.url.path.startswith("/api/") \
+                and request.url.path != "/api/log/frontend":
+            actor = (request.headers.get("x-crd-actor") or "").strip().lower()
+            if actor not in ("user", "harness"):
+                actor = "unknown"
+            trusted = request.headers.get("x-crd-trusted")
+            extra = "" if trusted is None else (" (real mouse/keyboard input in last 3 s: %s)" % ("yes" if trusted == "1" else "no"))
+            logger.info("[Actor] %s %s %s%s", actor, request.method, request.url.path, extra)
+    except Exception:
+        pass
+    return await call_next(request)
+
+
 @app.middleware("http")
 async def _time_lock_middleware(request, call_next):
     path = request.url.path

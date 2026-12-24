@@ -111,6 +111,7 @@ class AppDriver:
                         if pg.url and "127.0.0.1" in pg.url:
                             self.page = pg
                             self.mode = "webview2"
+                            await self._mark_harness(pg)
                             self.log(f"AppDriver: attached to the ACTUAL app window (WebView2 CDP) — {pg.url}")
                             # REAL WINDOW SIZES (2026-12-18): set_viewport_size only emulated a size, so the
                             # window showed a white strip and screenshots showed a layout the user never sees.
@@ -151,6 +152,7 @@ class AppDriver:
         self.page = await self.browser.new_page()
         await self.page.goto(self.app_url, wait_until="networkidle", timeout=45000)
         self.mode = "browser"
+        await self._mark_harness(self.page)
         self.log(f"AppDriver: attached via Chromium browser at {self.app_url}")
 
     # -- UI actions ----------------------------------------------------------
@@ -737,7 +739,23 @@ class AppDriver:
             self.log(f"AppDriver: element screenshot for '{selector}' failed (non-fatal): {exc}")
             return ""
 
+    async def _mark_harness(self, pg) -> None:
+        """ACTOR TAGGING (2026-12-24): flag the page so every request it makes is tagged
+        X-CRD-Actor: harness (frontend/app.js fetch wrapper). Cleared again in close()."""
+        try:
+            await pg.add_init_script("window.__crdActor = 'harness';")
+            await pg.evaluate("() => { window.__crdActor = 'harness'; }")
+            self.log("AppDriver: page flagged as HARNESS-driven (window.__crdActor='harness'); app requests are tagged X-CRD-Actor: harness.")
+        except Exception as e:  # noqa: BLE001
+            self.log(f"AppDriver: could not flag the page as harness-driven ({e}); actions will show as 'user' in the app log.")
+
     async def close(self) -> None:
+        try:
+            if self.page and self.mode == "webview2":
+                await self.page.evaluate("() => { window.__crdActor = 'user'; }")
+                self.log("AppDriver: harness flag cleared; the window is back to 'user' actions.")
+        except Exception:
+            pass
         try:
             if self.browser:
                 await self.browser.close()
