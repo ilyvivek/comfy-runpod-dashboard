@@ -2267,6 +2267,11 @@ class RunPodManager:
                 'else echo "[bootstrap] WARNING: sageattention pip install FAILED - launching ComfyUI WITHOUT --use-sage-attention. pip error tail:"; tail -n 8 /tmp/pip_sage.log',
                 'fi',
             ]
+            # Version log (2026-12-24): python, sageattention, comfy-kitchen and triton versions land in the pod's bootstrap log.
+            _sage_lines += [
+                'echo "[bootstrap] VERSIONS: python $("$PY_BIN" -V 2>&1)"',
+                '"$PY_BIN" -c "import importlib.metadata as m\nfor n in (\'sageattention\', \'comfy-kitchen\', \'triton\', \'torch\'):\n    try: print(\'[bootstrap] VERSIONS:\', n, m.version(n))\n    except Exception as e: print(\'[bootstrap] VERSIONS:\', n, \'not installed (\' + type(e).__name__ + \')\')" 2>&1 || true',
+            ]
         else:
             _sage_lines.append('echo "[bootstrap] SAGE: not a video launch - sageattention skipped"')
         lines += _sage_lines
@@ -2275,12 +2280,13 @@ class RunPodManager:
         _spd_lines: list[str] = ['SPEED_FLAGS=""']
         if getattr(self, "_boot_is_video", False):
             try:
-                from backend.speed_switches import load_speed_switches, FAST_VALUES
+                from backend.speed_switches import load_speed_switches, FAST_VALUES, fast_values_for
                 _sw = load_speed_switches()
             except Exception as _sw_exc:
                 logger.warning("[PodManager] Could not read the speed switches (%s) - launching ComfyUI without them.", _sw_exc)
                 _sw, FAST_VALUES = {}, {}
-            _fast_vals = [FAST_VALUES[k] for k in FAST_VALUES if _sw.get(k)]
+                fast_values_for = lambda _s: []  # noqa: E731
+            _fast_vals = fast_values_for(_sw)  # cuda_graphs on = autotune left out (see speed_switches.py)
             _want_disk = bool(_sw.get("fast_disk"))
             logger.info("[PodManager] ComfyUI speed switches: --fast %s%s (switches=%s; each is verified against the pod's ComfyUI before use).",
                         " ".join(_fast_vals) or "(none)", " --fast-disk" if _want_disk else "", _sw)

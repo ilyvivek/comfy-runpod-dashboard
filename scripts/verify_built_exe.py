@@ -200,9 +200,14 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
     ],
     "backend.speed_switches": [
         ("speed switches loader (2026-12-23)", "load_speed_switches", "name"),
+        ("H3 speed: sparse attention + EasyCache patches (2026-12-24)", "apply_h3_model_patches", "name"),
+        ("H3 speed: int8 VAE swap (2026-12-24)", "swap_h3_vae_in_models", "name"),
+        ("H3 speed: CUDA graphs drops autotune (2026-12-24)", "fast_values_for", "name"),
+        ("H3 speed: BlockSparseAttention node (2026-12-24)", "BlockSparseAttention", "string"),
     ],
     "backend.runpod_manager": [
         ("SageAttention launch flag (2026-12-23)", "SAGE: sageattention installed and imports fine", "string"),
+        ("pod version log (2026-12-24)", "[bootstrap] VERSIONS:", "string"),
         ("cu130 over the base python (2026-12-23)", "TORCH: cu130 over the base python - started", "string"),
         ("uv torch installer with pip fallback (2026-12-23)", "torch_install()", "string"),
         ("overlapped ComfyUI launch during downloads (2026-12-21)", "overlapped with model downloads", "string"),

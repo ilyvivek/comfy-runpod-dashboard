@@ -1951,7 +1951,8 @@ def _build_wanh3_video_graph(
     wan_enc = _pick(text_encoders, "umt5")
     h3_enc = _pick(text_encoders, "minimax") or _pick(text_encoders, "qwen3vl")
     wan_vae = _pick(vaes, "wan", none_of=("minimax",))
-    h3_vae = _pick(vaes, "minimax", "video", none_of=("audio",))
+    from backend.speed_switches import prefer_h3_vae as _prefer_h3_vae, apply_h3_model_patches as _h3_patches
+    h3_vae = _prefer_h3_vae([_fn(m) for m in vaes if "minimax" in _fn(m).lower() and "video" in _fn(m).lower() and "audio" not in _fn(m).lower()])
     h3_avae = _pick(vaes, "minimax", "audio")
     _missing = [label for label, v in (
         ("Wan 2.2 T2V HIGH-noise expert (wan2.2_t2v_high_noise_14B_fp8_scaled.safetensors)", wan_high),
@@ -2126,6 +2127,7 @@ def _build_wanh3_video_graph(
         graph[_nid] = {"class_type": "LoraLoaderModelOnly", "inputs": {"lora_name": _lf, "strength_model": _st, "model": h3_model}}
         h3_model = [_nid, 0]
         logger.info("[RecipeLib] WanH3 Hybrid: LoRA '%s' strength %s -> H3 model.", _lf, _st)
+    h3_model = _h3_patches(graph, h3_model, "hsp", "WanH3 hybrid H3 model")
     graph["h10"] = {"class_type": "CLIPLoader", "inputs": {"clip_name": h3_enc, "type": "minimax"}}
     graph["h11"] = {"class_type": "VAELoader", "inputs": {"vae_name": h3_vae}}
     graph["h12"] = {"class_type": "VAELoader", "inputs": {"vae_name": h3_avae}}
@@ -2713,7 +2715,8 @@ def _build_wani2vh3_video_graph(
     wan_enc = _pick(text_encoders, "umt5")
     h3_enc = _pick(text_encoders, "minimax") or _pick(text_encoders, "qwen3vl")
     wan_vae = _pick(vaes, "wan", none_of=("minimax",))
-    h3_vae = _pick(vaes, "minimax", "video", none_of=("audio",))
+    from backend.speed_switches import prefer_h3_vae as _prefer_h3_vae, apply_h3_model_patches as _h3_patches
+    h3_vae = _prefer_h3_vae([_fn(m) for m in vaes if "minimax" in _fn(m).lower() and "video" in _fn(m).lower() and "audio" not in _fn(m).lower()])
     h3_avae = _pick(vaes, "minimax", "audio")
     _missing = [label for label, v in (
         ("Wan 2.2 I2V HIGH-noise expert (%s)" % _WAN_I2V_HIGH, wan_high),
@@ -2842,6 +2845,7 @@ def _build_wani2vh3_video_graph(
         graph[_nid] = {"class_type": "LoraLoaderModelOnly", "inputs": {"lora_name": _lf, "strength_model": _st, "model": h3_model}}
         h3_model = [_nid, 0]
         logger.info("[RecipeLib] Pseudo-hybrid: LoRA '%s' strength %s -> H3 model.", _lf, _st)
+    h3_model = _h3_patches(graph, h3_model, "phsp", "pseudo-hybrid H3 model")
     graph["ph10"] = {"class_type": "CLIPLoader", "inputs": {"clip_name": h3_enc, "type": "minimax"}}
     graph["ph11"] = {"class_type": "VAELoader", "inputs": {"vae_name": h3_vae}}
     graph["ph12"] = {"class_type": "VAELoader", "inputs": {"vae_name": h3_avae}}
@@ -3538,10 +3542,11 @@ def build_workflow_from_models(
             # them.
             _mm_enc = next((_te["filename"] for _te in (text_encoders or [])
                             if "minimax" in str(_te.get("filename") or "")), None)
-            _mm_vae = next((_v["filename"] for _v in (vaes or [])
-                            if "minimax" in str(_v.get("filename") or "")
-                            and "video" in str(_v.get("filename") or "")
-                            and "audio" not in str(_v.get("filename") or "")), None)
+            from backend.speed_switches import prefer_h3_vae as _prefer_h3_vae, apply_h3_model_patches as _h3_patches
+            _mm_vae = _prefer_h3_vae([_v["filename"] for _v in (vaes or [])
+                                      if "minimax" in str(_v.get("filename") or "")
+                                      and "video" in str(_v.get("filename") or "")
+                                      and "audio" not in str(_v.get("filename") or "")]) or None
             _mm_audio_vae = next((_v["filename"] for _v in (vaes or [])
                                   if "minimax" in str(_v.get("filename") or "")
                                   and "audio" in str(_v.get("filename") or "")), None)
@@ -3624,6 +3629,9 @@ def build_workflow_from_models(
                 }
                 _pos = ["22b", 0]
                 logger.info("[RecipeLib] MiniMax H3 last-frame guide wired (frame_idx=-1): %s.", last_frame_image)
+            # H3 speed patches (2026-12-24): sparse attention then EasyCache on the model (after the LoRAs, before the sigma shift / guider).
+            from backend.speed_switches import apply_h3_model_patches as _h3_patches
+            model_ref = _h3_patches(graph, model_ref, "26", "H3 single/segmented video")
             graph["26"] = {
                 "class_type": "MiniMaxH3SigmaShift",
                 "inputs": {"model": model_ref, "shift_video": 12.0, "shift_audio": 3.0},

@@ -285,6 +285,11 @@ def resolve(
                 logger.info("[VideoSpeed] Wan output fps %d: %s added to the %s so RIFE can raise 16 fps to %d.", _wf, _rn, label_for(choice), _wf)
             else:
                 logger.warning("[VideoSpeed] Wan output fps %d needs %s but the model library has no download link for it - Wan will stay at 16 fps.", _wf, _rn)
+    try:
+        from backend.speed_switches import swap_h3_vae_in_models
+        resolved = swap_h3_vae_in_models(resolved, label_for(choice))
+    except Exception as _sw_exc:
+        logger.warning("[VideoDefaults] int8 VAE swap skipped (%s) - the normal H3 video VAE stays.", _sw_exc)
     rank = {"diffusion_models": 0, "checkpoints": 0, "text_encoders": 1, "vae": 2, "frame_interpolation": 3, "loras": 4}
     resolved.sort(key=lambda m: rank.get(str(m.get("type") or ""), 9))
     return resolved, notes

@@ -1386,6 +1386,11 @@ def _h3_early_model_set(draft: bool) -> tuple[list[dict[str, Any]], list[str]]:
             continue
         out.append({"type": str(rec.get("type") or "checkpoints"), "url": url, "filename": fn,
                     "size_mb": float(rec.get("size_mb") or 0)})
+    try:
+        from backend.speed_switches import swap_h3_vae_in_models
+        out = swap_h3_vae_in_models(out, "early H3 start")
+    except Exception as _sw_exc:
+        logger.warning("[AgentLoop] int8 VAE swap skipped for the early H3 set (%s).", _sw_exc)
     return out, missing
 
 

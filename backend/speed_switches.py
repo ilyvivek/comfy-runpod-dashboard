@@ -22,13 +22,95 @@ DEFAULTS: dict[str, bool] = {
     "diffusion_graphs": True,
     "autotune": True,
     "fast_disk": True,
+    # H3 speed ideas (2026-12-24, all ON for the harness test; the user judges the quality):
+    "int8_vae": True,          # H3 loads minimax_h3_video_vae_int8_convrot.safetensors instead of the fp16 video VAE
+    "fp16_accumulation": True,  # ComfyUI `--fast fp16_accumulation` (the int8 VAE needs it)
+    "sparse_attention": True,  # core BlockSparseAttention node (sol-attn, tau 1.3) patched onto the H3 model
+    "easycache": True,         # core EasyCache node chained after sparse attention (do NOT combine with a Spectrum pack)
+    "cuda_graphs": True,       # drop `autotune` from --fast so cudaMallocAsync turns on and diffusion_graphs really works
 }
+H3_INT8_VAE_FILE = "minimax_h3_video_vae_int8_convrot.safetensors"
+H3_INT8_VAE_URL = "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_video_vae_int8_convrot.safetensors"
+H3_FP16_VAE_FILE = "minimax_h3_video_vae_fp16.safetensors"
 # switch key -> value passed after `--fast`
 FAST_VALUES: dict[str, str] = {
     "fp8_fast": "fp8_matrix_mult",
     "diffusion_graphs": "diffusion_graphs",
     "autotune": "autotune",
+    "fp16_accumulation": "fp16_accumulation",
 }
+
+
+def fast_values_for(sw: dict[str, bool]) -> list[str]:
+    """The `--fast` values to request for these switches. cuda_graphs ON drops `autotune`: ComfyUI's cuda_malloc.py
+    skips cudaMallocAsync while autotune is requested, which is what silently disables diffusion_graphs."""
+    vals = [FAST_VALUES[k] for k in FAST_VALUES if sw.get(k)]
+    if sw.get("cuda_graphs"):
+        if "autotune" in vals:
+            vals.remove("autotune")
+        logger.info("[Speed] cuda_graphs: on - 'autotune' left out of --fast so cudaMallocAsync can enable and diffusion_graphs works (final --fast list: %s).", " ".join(vals) or "(none)")
+    else:
+        logger.info("[Speed] cuda_graphs: off - --fast list unchanged: %s.", " ".join(vals) or "(none)")
+    return vals
+
+
+def swap_h3_vae_in_models(models: list[dict[str, Any]], where: str = "") -> list[dict[str, Any]]:
+    """int8_vae switch: replace the fp16 H3 video VAE entry with the int8 one (same type, fixed download link).
+    Returns a new list; unchanged when the switch is off or no fp16 H3 video VAE is in the list."""
+    on = load_speed_switches().get("int8_vae")
+    out: list[dict[str, Any]] = []
+    swapped = False
+    for m in models or []:
+        if on and isinstance(m, dict) and str(m.get("filename") or "").lower() == H3_FP16_VAE_FILE:
+            nm = dict(m)
+            nm.update({"filename": H3_INT8_VAE_FILE, "url": H3_INT8_VAE_URL, "type": m.get("type") or "vae"})
+            out.append(nm)
+            swapped = True
+        else:
+            out.append(m)
+    if swapped:
+        logger.info("[Speed] int8_vae: on - the H3 video VAE %s is replaced by %s%s.", H3_FP16_VAE_FILE, H3_INT8_VAE_FILE, f" ({where})" if where else "")
+    return out
+
+
+def prefer_h3_vae(names: list[str]) -> str:
+    """Pick the H3 video VAE name from candidates: the int8 file when the switch is on and it is there, else the first."""
+    if load_speed_switches().get("int8_vae"):
+        for n in names:
+            if "int8" in str(n).lower():
+                return n
+    return names[0] if names else ""
+
+
+def apply_h3_model_patches(graph: dict[str, Any], model_ref: list[Any], pid: str, label: str) -> list[Any]:
+    """Chain the H3 MODEL patches after the LoRAs: BlockSparseAttention (sol-attn) then EasyCache. Returns the new model ref.
+    Registry keys and input names are verified against ComfyUI v0.50.0 comfy_extras/nodes_sparse_attention.py and nodes_easycache.py:
+    the DynamicCombo selection is sent as "selection": "<method>" plus the dotted sub-input "selection.<input>" (comfy_api _io.py
+    finalize_prefix joins with "."). Spectrum (a community pack) must NOT be combined with EasyCache - it is not implemented here."""
+    sw = load_speed_switches()
+    if sw.get("sparse_attention"):
+        graph[pid + "sa"] = {
+            "class_type": "BlockSparseAttention",
+            "inputs": {
+                "model": model_ref, "selection": "sol-attn", "selection.tau": 1.3,
+                "start_percent": 0.0, "end_percent": 1.0, "dense_blocks": "", "min_tokens": 12288,
+                "extra_tokens": 256, "sink_conditioning": "exact_kv_and_rows", "verbose": False,
+            },
+        }
+        model_ref = [pid + "sa", 0]
+        logger.info("[Speed] sparse_attention: on - BlockSparseAttention (sol-attn, tau 1.3) patched onto the H3 model (%s).", label)
+    else:
+        logger.info("[Speed] sparse_attention: off (%s).", label)
+    if sw.get("easycache"):
+        graph[pid + "ec"] = {
+            "class_type": "EasyCache",
+            "inputs": {"model": model_ref, "reuse_threshold": 0.2, "start_percent": 0.15, "end_percent": 0.95, "verbose": False},
+        }
+        model_ref = [pid + "ec", 0]
+        logger.info("[Speed] easycache: on - EasyCache (threshold 0.2, 15-95 percent of the steps) chained after the H3 model patches (%s).", label)
+    else:
+        logger.info("[Speed] easycache: off (%s).", label)
+    return model_ref
 
 
 def load_speed_switches() -> dict[str, bool]:
