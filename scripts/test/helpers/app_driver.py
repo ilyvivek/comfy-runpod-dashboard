@@ -44,6 +44,80 @@ except ImportError:  # pragma: no cover
     async_playwright = None
 
 
+# ---- ACTOR TAGGING (2026-12-24) ------------------------------------------------
+# Wrap every Playwright action method so the page flag is 'harness' only while the
+# harness acts. Applies to ALL callers (driver, helpers, cases), since it patches
+# the Playwright classes themselves.
+_ACTOR_STATE: dict = {"page": None, "depth": 0, "patched": False}
+_ORIG_EVAL = None
+_ACTOR_GRACE_S = 0.25
+
+
+def _install_actor_patch(log) -> None:
+    global _ORIG_EVAL
+    if _ACTOR_STATE["patched"] or async_playwright is None:
+        return
+    import functools
+    from playwright import async_api as _pw
+    _ORIG_EVAL = _pw.Page.evaluate
+    _targets = {
+        "Page": ["click", "dblclick", "fill", "press", "type", "check", "uncheck", "select_option", "set_input_files",
+                 "dispatch_event", "hover", "tap", "evaluate", "evaluate_handle", "drag_and_drop", "set_checked", "goto", "reload"],
+        "Frame": ["click", "dblclick", "fill", "press", "type", "check", "uncheck", "select_option", "set_input_files",
+                  "dispatch_event", "hover", "tap", "evaluate", "evaluate_handle", "drag_and_drop", "set_checked"],
+        "Locator": ["click", "dblclick", "fill", "press", "type", "press_sequentially", "check", "uncheck", "select_option",
+                    "set_input_files", "dispatch_event", "hover", "tap", "evaluate", "evaluate_all", "evaluate_handle", "drag_to",
+                    "set_checked", "clear"],
+        "ElementHandle": ["click", "dblclick", "fill", "press", "type", "check", "uncheck", "select_option", "set_input_files",
+                          "dispatch_event", "hover", "tap", "evaluate", "evaluate_handle", "set_checked"],
+        "Mouse": ["click", "dblclick", "down", "up", "move", "wheel"],
+        "Keyboard": ["press", "type", "down", "up", "insert_text"],
+    }
+
+    def _wrap(orig, passive_grace):
+        @functools.wraps(orig)
+        async def wrapper(*a, **k):
+            pg = _ACTOR_STATE["page"]
+            if pg is None:
+                return await orig(*a, **k)
+            _ACTOR_STATE["depth"] += 1
+            first = _ACTOR_STATE["depth"] == 1
+            try:
+                if first:
+                    try:
+                        await _ORIG_EVAL(pg, "() => { window.__crdActor = 'harness'; }")
+                    except Exception:
+                        pass
+                return await orig(*a, **k)
+            finally:
+                _ACTOR_STATE["depth"] -= 1
+                if _ACTOR_STATE["depth"] == 0:
+                    try:
+                        if passive_grace:
+                            await asyncio.sleep(_ACTOR_GRACE_S)
+                        if _ACTOR_STATE["depth"] == 0 and _ACTOR_STATE["page"] is not None:
+                            await _ORIG_EVAL(_ACTOR_STATE["page"], "() => { window.__crdActor = 'user'; }")
+                    except Exception:
+                        pass
+        return wrapper
+
+    n = 0
+    for cls_name, names in _targets.items():
+        cls = getattr(_pw, cls_name, None)
+        if cls is None:
+            continue
+        for nm in names:
+            fn = cls.__dict__.get(nm)
+            if fn is None or getattr(fn, "_crd_actor_wrapped", False):
+                continue
+            w = _wrap(fn, passive_grace=True)
+            w._crd_actor_wrapped = True
+            setattr(cls, nm, w)
+            n += 1
+    _ACTOR_STATE["patched"] = True
+    log(f"AppDriver: actor tagging installed on {n} Playwright action methods.")
+
+
 class AppDriver:
     def __init__(self, cdp_port: int, app_url: str, headless: bool = True, log=lambda msg: None):
         if async_playwright is None:
@@ -740,20 +814,24 @@ class AppDriver:
             return ""
 
     async def _mark_harness(self, pg) -> None:
-        """ACTOR TAGGING (2026-12-24): flag the page so every request it makes is tagged
-        X-CRD-Actor: harness (frontend/app.js fetch wrapper). Cleared again in close()."""
+        """ACTOR TAGGING (2026-12-24): the window is NOT tagged for the whole run. Instead every
+        Playwright action (click, fill, press, evaluate, mouse, keyboard...) is wrapped so the page
+        flag window.__crdActor is 'harness' only while that action runs (plus a short grace so the
+        click handler's request is still tagged); real user clicks in between stay 'user'."""
+        _ACTOR_STATE["page"] = pg
+        _install_actor_patch(self.log)
         try:
-            await pg.add_init_script("window.__crdActor = 'harness';")
-            await pg.evaluate("() => { window.__crdActor = 'harness'; }")
-            self.log("AppDriver: page flagged as HARNESS-driven (window.__crdActor='harness'); app requests are tagged X-CRD-Actor: harness.")
+            await _ORIG_EVAL(pg, "() => { window.__crdActor = 'user'; }")
+            self.log("AppDriver: harness actions are tagged per action (window.__crdActor='harness' only while the harness acts); the user's own clicks stay 'user'.")
         except Exception as e:  # noqa: BLE001
-            self.log(f"AppDriver: could not flag the page as harness-driven ({e}); actions will show as 'user' in the app log.")
+            self.log(f"AppDriver: could not initialise actor tagging ({e}); actions will show as 'user' in the app log.")
 
     async def close(self) -> None:
         try:
             if self.page and self.mode == "webview2":
-                await self.page.evaluate("() => { window.__crdActor = 'user'; }")
-                self.log("AppDriver: harness flag cleared; the window is back to 'user' actions.")
+                _ACTOR_STATE["page"] = None
+                await _ORIG_EVAL(self.page, "() => { window.__crdActor = 'user'; }")
+                self.log("AppDriver: actor tagging stopped; the window stays 'user'.")
         except Exception:
             pass
         try:
