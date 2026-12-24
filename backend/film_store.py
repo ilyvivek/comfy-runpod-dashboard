@@ -372,9 +372,14 @@ def register_job(job: Any) -> str:
             trans = "cut"
         if idx == 1:
             trans = "cut"
+        shot_model = str(sh.get("model") or "")
+        if not shot_model:
+            shot_model = str(p.get("model_choice") or p.get("model") or "").strip()
+            if shot_model:
+                logger.info("[Film] Shot %d model taken from job params: %s", idx, shot_model)
         entry = {
             "shot": idx, "scene_index": idx, "prompt": str(p.get("prompt") or ""), "seed": p.get("seed"),
-            "seconds": secs, "model": str(sh.get("model") or ""), "transition": trans, "trim_in": 0.0, "trim_out": 0.0,
+            "seconds": secs, "model": shot_model, "transition": trans, "trim_in": 0.0, "trim_out": 0.0,
             "still_file": "", "clip_file": "", "status": "queued",
             "quality": "draft" if _has_turbo(job.models) else "final", "approved": False,
             "job_id": job.job_id, "error": "",

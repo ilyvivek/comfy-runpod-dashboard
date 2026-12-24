@@ -607,6 +607,8 @@
         }
     }
 
+    const PAGE_T0 = Date.now() / 1000;   // when this app window opened
+
     function syncOutputsRecords() {
         const ses = currentSessionObj();
         if (!ses || !S.restored) return;
@@ -617,8 +619,18 @@
             if (jobOwner(j)) continue;
             const live = JOB_LIVE.includes(String(j.status || "").toLowerCase());
             const fresh = Number(j.created_at || 0) >= Number(ses.created_at || 0) - 2;
-            S.owner[key] = (live || fresh) ? S.activeId : "-";
-            if (S.owner[key] === S.activeId) { claimed++; clog(`Job ${j.job_id} (${j.status}) now belongs to session "${ses.title}".`); }
+            // Only this session's own work is claimed: the job is already in this session's saved list, its plan run
+            // already has an owned record here, or it was started from this open session in this app window.
+            const ownedKeys = new Set(ses.owned_keys || []);
+            const rid = aliasRun(j.run_id);
+            const runOwned = !!rid && S.outputs.some((r) => r.run_id && aliasRun(r.run_id) === rid);
+            let why = "";
+            if (ownedKeys.has(key)) why = "it is in this session's saved list";
+            else if (runOwned) why = "its plan run already belongs to this session";
+            else if ((live || fresh) && Number(j.created_at || 0) >= PAGE_T0 - 2) why = "it was started from this session in this app window";
+            S.owner[key] = why ? S.activeId : "-";
+            if (why) { claimed++; clog(`Job ${j.job_id} (${j.status}) now belongs to session "${ses.title}" because ${why}.`); }
+            else clog(`Job ${j.job_id} (${j.status}) is NOT shown in session "${ses.title}" (${S.activeId}): it is not in this session's own list and was not started from it.`);
         }
         const byKey = new Map(S.outputs.map((r) => [r.k, r]));
         let changed = false;
@@ -639,9 +651,15 @@
             const name = baseName(img ? (img.getAttribute("alt") || img.getAttribute("title") || img.getAttribute("src") || "") : "");
             if (!name || /^[?]/.test(name) || S.deleted.has(name)) return;
             const key = "img:" + name;
-            if (!S.owner[key]) { S.owner[key] = S.activeId; claimed++; }
-            if (S.owner[key] !== S.activeId) return;
             const covered = Array.from(byKey.values()).some((r) => r.name === name);
+            if (!S.owner[key]) {
+                if (covered || new Set(ses.owned_keys || []).has(key)) { S.owner[key] = S.activeId; claimed++; }
+                else {
+                    S.owner[key] = "-";
+                    clog(`Image ${name} is NOT counted in session "${ses.title}" (${S.activeId}): it is not in this session's own list and none of this session's jobs made it.`);
+                }
+            }
+            if (S.owner[key] !== S.activeId) return;
             if (!covered) {
                 const t = ((card.querySelector(".msg-image-caption span") || {}).textContent || "").trim();
                 const rec = recordFromImage(name, t, "");
