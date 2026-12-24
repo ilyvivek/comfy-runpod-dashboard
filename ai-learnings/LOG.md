@@ -380,3 +380,7 @@ Strategy: after any change to video sizing, run plan_segment_frames offline for 
 ## 2026-12-23 — Claude Code — H3 LoRA explainer + 8 long-form fixes + run 9
 
 Task: LoRA explainer + 8 approved H3 long-form fixes + paid H3 run 9. Main 20 steps, 82k avg; helpers 5/9/15/17/34 steps (all under 35; one implementer at 96k avg). Misses: (1) LoRA explainer was folded into the helper-launch message, omitted add-ons, and repeated the hand-off's unverified claim that the AI chose the stack - the test case itself forced all 5 LoRAs (batch1222_b_t1_h3_film_paid line 34-48), so fix 4 targeted the wrong cause; (2) harness-runner did 7 wait/check calls despite stall_watch rule; (3) fix 5 was briefed on a hand-off claim (draft after finals) that a 1-line grep would have disproved; (4) run 9 wasted on a slow pod boot (torch cu130 308 s) that rule 46 already warned about. Next time: verify every hand-off "fact" that drives a fix with one grep before briefing; answer an info-first request as its own message with every asked part (incl. add-ons and intent).
+
+## 2026-12-23 — Claude Code — uv torch install + H3 run 10/11
+
+Task: pod boot variance fix (uv torch install) + H3 film run 10/11. Main 14 steps/73k avg; investigator 4; implementer 8; harness-runner 65 turns/86k avg (over 35-turn cap; it ran two runs incl. AI ladder). Boot fix proven: torch 16 s via uv vs 135/308 s. Miss: runner cap not enforced when the run needed an AI-ladder restart. Next: split runs - one runner per run attempt.
