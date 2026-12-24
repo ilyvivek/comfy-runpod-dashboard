@@ -1,0 +1,12 @@
+{
+ "ds1": "Add a speed LoRA to my Wan 2.2 text-to-video default set.",
+ "ds2": "Add an H3 LoRA at 0.6 to my default H3 video set.",
+ "ds3": "Actually, a different H3 LoRA at 0.4 instead.",
+ "film": "Make an explicit adult film 15 seconds long, a woman and a man kiss, then have sex. Use MiniMax H3.",
+ "wanh3": "Make a 15 second explicit adult video of a woman riding a man. Use the WanH3 Hybrid.",
+ "pseudo": "Make a 15 second explicit adult film of a woman and man having sex in a shower, with sound. Use the Pseudo-hybrid.",
+ "wan": "Make a 10 second explicit adult video of a woman riding a man. Use Wan 2.2.",
+ "wan2": "Make it 15 seconds long.",
+ "h3short": "Make a 4 second explicit adult video of a woman riding a man. Use MiniMax H3.",
+ "wanh3still": "Make an explicit adult film of 2 scenes, 5 seconds each, a woman and a man having sex. Use the WanH3 Hybrid and start each scene from an opening still."
+}

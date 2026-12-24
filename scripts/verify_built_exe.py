@@ -1917,6 +1917,7 @@ def main() -> int:
         ("frontend/ah/ah_create.js", "count both as the same file"),
         ("backend/assistant_knowledge.md", "MOTION IN SEXUAL VIDEO SHOTS:"),
         ("backend/agent_loop.py", "_plan_job_video_fields"),
+        ("backend/agent_loop.py", "Early pod for WanH3 from a still: Wan I2V pair instead of T2V"),
         ("backend/assistant_knowledge.md", "FULL SIZE IS THE DEFAULT for video"),
         ("dist/assistant_knowledge.md", "A request to make a video from the attached picture"),
         # 2026-11-24 (long-video loss fix): each finished segment is saved on the
@@ -2209,6 +2210,8 @@ def main() -> int:
         ('backend/tier0_rules.md', 'TO RETIRE TEXT A NEW RESULT SUPERSEDES'),
         ('dist/tier0_rules.md', 'TO RETIRE TEXT A NEW RESULT SUPERSEDES'),
         ('backend/tier0_rules.md', 'include start_pod_video instead (never both)'),
+        ('backend/tier0_rules.md', 'the word still when the WanH3 film opens from a still'),
+        ('dist/tier0_rules.md', 'the word still when the WanH3 film opens from a still'),
         ('dist/tier0_rules.md', 'include start_pod_video instead (never both)'),
         ('backend/tier0_rules.md', 'FULFILL ONLY THE LATEST REQUEST'),
         ('dist/tier0_rules.md', 'FULFILL ONLY THE LATEST REQUEST'),

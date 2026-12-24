@@ -1553,7 +1553,7 @@ def _early_pod_claimed_by_run(run_id: str) -> None:
         _EARLY_POD["run_id"] = run_id
 
 
-async def start_pod_early(video: bool | None = None, draft: bool = False, model_choice: str = "", seconds: float = 0.0) -> str:
+async def start_pod_early(video: bool | None = None, draft: bool = False, model_choice: str = "", seconds: float = 0.0, from_still: bool = False) -> str:
     """Begin the GPU race with the user's DEFAULT MODEL STACK IN THE BACKGROUND.
 
     Used by the start_pod fetcher and the Retry button. Returns IMMEDIATELY with a
@@ -1589,6 +1589,8 @@ async def start_pod_early(video: bool | None = None, draft: bool = False, model_
             video, draft = bool(_lk[0]), bool(_lk[1])
             if len(_lk) > 3:
                 model_choice, seconds = str(_lk[2] or ""), float(_lk[3] or 0.0)
+            if len(_lk) > 4:
+                from_still = bool(_lk[4])
         else:
             video, draft = False, False
     per_job: dict[str, Any] | None = None
@@ -1616,6 +1618,16 @@ async def start_pod_early(video: bool | None = None, draft: bool = False, model_
             return f"REFUSED: {exc} No pod was started."
         for _n in _vnotes:
             logger.warning("[AgentLoop] Early VIDEO pod start (%s): %s", _vchoice, _n)
+        if from_still and _vchoice == "wanh3":
+            from backend.recipe_library import wanh3_still_swap_models
+            _h3 = [dict(m) for m in _h3]
+            if wanh3_still_swap_models(_h3):
+                logger.info("[VideoDefaults] Early pod for WanH3 from a still: Wan I2V pair instead of T2V")
+            else:
+                logger.warning("[VideoDefaults] Early pod for WanH3 from a still: the video set is not a WanH3 set (files: %s) - kept as it is.",
+                               ", ".join(str(m.get("filename") or "") for m in _h3))
+        elif from_still:
+            logger.info("[VideoDefaults] Early pod 'from a still' flag ignored: it only applies to the WanH3 Hybrid (model choice is '%s').", _vchoice)
         _w, _h = canvas_for(_vchoice, _draft_on)
         _frames = frames_for_seconds(_vchoice, _vsecs)
         _frames_eff = _frames
@@ -1638,7 +1650,7 @@ async def start_pod_early(video: bool | None = None, draft: bool = False, model_
     runpod_manager.state.queued_models = [dict(m) for m in models]
     _EARLY_POD.update({"active": True, "started_ts": time.time(), "pod_id": "", "run_id": "",
                        "doomed": False, "doom_reason": "", "failed": "",
-                       "last_kind": (bool(video), bool(draft), _vchoice, _vsecs), "per_job": per_job})
+                       "last_kind": (bool(video), bool(draft), _vchoice, _vsecs, bool(from_still)), "per_job": per_job})
     logger.info("[AgentLoop] start_pod: AI-requested early pod start with the %s stack (%d model(s)): %s — handing the launch to a BACKGROUND task, the AI does not wait for it.",
                 f"default + {_vchoice} video" if video else "default", len(models), ", ".join(str(m.get("filename") or "") for m in models))
     _EARLY_POD["task"] = asyncio.create_task(_early_launch_task(models))

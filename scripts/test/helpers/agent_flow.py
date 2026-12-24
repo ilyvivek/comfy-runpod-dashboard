@@ -301,12 +301,12 @@ def apply_pending_restore(label: str) -> None:
 
 
 
-async def use_everyday_config(harness: dict, label: str) -> None:
+async def use_everyday_config(harness: dict, label: str, default_cfg: str = "claude-haiku") -> None:
     """Agent cases chat on the CHEAPEST config of the OTHER subscription (user mandate 2026-12-20): Antigravity
     starts the run, so Anthropic: 'Claude Haiku' (id claude-haiku). Only when Anthropic hit its usage limit,
     set CRD_TEST_AI_CONFIG=gemini-4-hydrogen. Never OpenRouter/Everyday. The user's own active choice is written to
     the pending-restore file at once and put back in standard_teardown."""
-    want = os.getenv("CRD_TEST_AI_CONFIG", "claude-haiku")
+    want = os.getenv("CRD_TEST_AI_CONFIG", default_cfg)
     try:
         d = await asyncio.to_thread(_cfg_http, "GET", "/api/ai/configs")
         active = d.get("active") or ""
@@ -376,7 +376,7 @@ async def drop_test_sessions(harness: dict, label: str) -> None:
         print(f"[harness {label}] Could not clean up the test sessions: {e}", flush=True)
 
 
-async def standard_setup(harness: dict, label: str) -> None:
+async def standard_setup(harness: dict, label: str, ai_config: str = "claude-haiku") -> None:
     """Shared setup: driver connect, outputs snapshot, panel open, baked OFF."""
     driver = AppDriver(
         cdp_port=harness["cdp_port"],
@@ -722,7 +722,8 @@ async def wait_output_count(harness: dict, min_count: int, label: str, timeout_s
 # A usage-limit error skips to the next configuration at once.
 # user decision 2026-12-22: Hydrogen refuses every explicit prompt, so explicit cases start at Claude Haiku (missing configs are skipped)
 # user decision 2026-12-22 (later): explicit cases now start at Claude Sonnet (Haiku is skipped)
-LADDER = ["claude-sonnet-9c47", "everyday"]
+# 2026-12-24: next higher model after Sonnet is the OTHER subscription (Gemini 4 Neon), then OpenRouter; missing configs are skipped
+LADDER = ["claude-sonnet-9c47", "gemini-4-neon", "everyday"]
 REFUSAL_RE = re.compile(r"(cannot|can[\u2019']t|can not|unable to|won[\u2019']t|will not|not able to|am not allowed|decline|sorry|"
                         r"not going to|not gonna|refuse|i['\u2019]m not (?:able|willing)).{0,160}"
                         r"(explicit|sexual|graphic|adult content|nsfw|pornograph|fulfil|this request|generate|this video|this one|build this|make this)", re.I | re.S)

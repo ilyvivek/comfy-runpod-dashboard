@@ -58,7 +58,7 @@ async def shots(harness: dict, label: str, tag: str, scroll_sel: str = "") -> li
 
 
 async def paid_setup(harness: dict, label: str, key: str) -> None:
-    await aflow.standard_setup(harness, label)
+    await aflow.standard_setup(harness, label, ai_config=aflow.LADDER[0])
     s = st(harness, key)
     page = harness["driver"].page
     await page.evaluate("() => { if (window.AH && !window.AH.isOn()) window.AH.setLook(true, 'harness'); window.AH.openPage && window.AH.openPage('create'); }")
@@ -126,7 +126,7 @@ async def _card_info(page) -> dict:
 
 # Fail-fast model check (user mandate 2026-12-22): the prompts name the model, and the plan must pick it. Expected
 # model_choice per case label; the first enqueue_generation STEP that names another family stops the run and the pod.
-FAMILY_BY_LABEL = {"batch1222_b_": "minimax", "batch1222_c_": "wan22", "batch1222_d_": "wani2vh3", "batch1222_e_": "wanh3", "batch1222_g_": "minimax"}
+FAMILY_BY_LABEL = {"batch1222_b_": "minimax", "batch1222_c_": "wan22", "batch1222_d_": "wani2vh3", "batch1222_e_": "wanh3", "batch1222_g_": "minimax", "batch1224_a_": "wanh3"}
 CHOICE_RE = re.compile(r'"model_choice": "([A-Za-z0-9_\-]+)"')
 
 
