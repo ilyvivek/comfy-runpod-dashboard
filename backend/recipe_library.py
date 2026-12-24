@@ -2147,7 +2147,7 @@ def _build_wanh3_video_graph(
         "inputs": {
             "handoff": ["w27", 0], "draft": ["w28", 0], "vae": ["w11", 0], "low_guider": ["w21", 0],
             "low_sampler": ["w22", 0], "low_sigmas": ["w24", 1],
-            "opening_finish": "Finished window", "closing_finish": "One low step",
+            "opening_finish": "One low step" if _has_still else "Finished window", "closing_finish": "One low step",
         },
     }
 

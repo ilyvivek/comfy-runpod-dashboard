@@ -377,6 +377,15 @@ def register_job(job: Any) -> str:
             shot_model = str(p.get("model_choice") or p.get("model") or "").strip()
             if shot_model:
                 logger.info("[Film] Shot %d model taken from job params: %s", idx, shot_model)
+        if not shot_model and job.models:
+            try:
+                from backend.recipe_library import _detect_video_family, models_have_wanh3_still
+                inferred = _detect_video_family(_core_names(job.models), wanh3_still=models_have_wanh3_still(job.models))
+                if inferred:
+                    shot_model = inferred
+                    logger.info("[Film] Shot %d model inferred from queued models: %s", idx, shot_model)
+            except Exception as exc:
+                logger.warning("[Film] Could not infer shot %d model from queued models (%s).", idx, exc)
         entry = {
             "shot": idx, "scene_index": idx, "prompt": str(p.get("prompt") or ""), "seed": p.get("seed"),
             "seconds": secs, "model": shot_model, "transition": trans, "trim_in": 0.0, "trim_out": 0.0,
