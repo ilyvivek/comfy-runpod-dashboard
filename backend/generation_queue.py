@@ -595,6 +595,15 @@ class GenerationQueue:
             p = v.params or {}
             if not p.get("auto_first_frame") or v.reference_image:
                 continue
+            _own = str(p.get("_first_frame_still") or "")
+            if _own and Path(_own).is_file():
+                # A re-render (draft/final of one film shot) already carries its OWN shot's picture; never swap it for the newest still.
+                if getattr(self, "_own_still_logged", None) is None:
+                    self._own_still_logged = set()
+                if v.job_id not in self._own_still_logged:
+                    self._own_still_logged.add(v.job_id)
+                    logger.info("[GenQueue] Pending video %s keeps its own saved opening picture %s (not replaced by the newest still).", v.job_id, _own)
+                continue
             still, path = self._first_frame_still_for(v)
             if still is not None:
                 keep.add(still.job_id)

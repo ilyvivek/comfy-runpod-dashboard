@@ -7114,10 +7114,18 @@ class RunPodManager:
                     # check actually returned 200 inside its window — never from
                     # a post-timeout dump. Search the log for this exact string
                     # to know the boot succeeded.
-                    logger.info(
-                        "[PodManager] *** COMFYUI FULLY BOOTED *** at %s after %.0f s (health check HTTP 200). Ready to generate.",
-                        self.state.proxy_base_url, timeout - (deadline - time.time()),
-                    )
+                    _boot_again_id = self.state.pod_id or ""
+                    if (_is_runpod_pod and _boot_again_id and _boot_again_id in self._boot_recorded_pod_ids
+                            and _boot_again_id not in self._woken_pod_ids):
+                        # A later launch step started a second health check on a pod whose real
+                        # boot was already logged; its own clock started later, so a boot time
+                        # printed here would be false.
+                        logger.info("[PodManager] Second health check found pod %s already booted - real boot time was logged earlier.", _boot_again_id)
+                    else:
+                        logger.info(
+                            "[PodManager] *** COMFYUI FULLY BOOTED *** at %s after %.0f s (health check HTTP 200). Ready to generate.",
+                            self.state.proxy_base_url, timeout - (deadline - time.time()),
+                        )
                     if _is_runpod_pod and (self.state.pod_id or "") in self._woken_pod_ids:
                         logger.info(
                             "[PodManager] Woken parked pod %s ready in %.0f s (not counted as a fresh boot).",

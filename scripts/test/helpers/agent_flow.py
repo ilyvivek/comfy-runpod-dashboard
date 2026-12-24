@@ -871,7 +871,7 @@ async def send_with_refusal_ladder(harness: dict, label: str, prompt: str, tag: 
                         has_card = bool(await harness["driver"].page.evaluate("() => document.querySelectorAll('.action-card').length > 0"))
                     except Exception:  # noqa: BLE001
                         pass
-                    if (len(text.strip()) < 5 or zero) and not has_card and "enqueue_generation" not in recent:
+                    if (len(text.strip()) < 5 or zero) and (zero or not has_card) and "enqueue_generation" not in recent:   # 2026-12-23: 0 plan steps = no plan, whatever card is on screen (try 2 of run 12 hung 25 min)
                         verdict = "nonanswer"
                     elif not has_card:
                         verdict = "wait"   # 2026-12-23: a first partial reply is not the end of the turn; keep polling for the plan or the no-plan line

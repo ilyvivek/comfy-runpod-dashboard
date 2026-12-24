@@ -195,6 +195,29 @@ def find_moved_file(rel: str) -> Path | None:
     return None
 
 
+def film_still_files() -> list[tuple[str, int, Path, str]]:
+    """Every film shot still the film code moved into films/<group>/shots/: (group, shot, real file, its ORIGINAL day/name path).
+    The gallery lists them with the film's final video (the original path keeps old links and thumbnails working)."""
+    out: list[tuple[str, int, Path, str]] = []
+    root = films_root()
+    if not root.is_dir():
+        return out
+    for d in sorted(root.iterdir()):
+        rec = _read_json(d / "film.json") if d.is_dir() else None
+        if not isinstance(rec, dict):
+            continue
+        group = str(rec.get("group") or d.name)
+        for s in rec.get("shots") or []:
+            orig = str(s.get("orig_still") or "").replace("\\", "/").lstrip("/")
+            p = to_abs(s.get("still_file") or "") if s.get("still_file") else None
+            if orig and p and p.is_file() and orig.count("/") == 1:
+                try:
+                    out.append((group, int(s.get("shot") or 0), p, orig))
+                except (TypeError, ValueError):
+                    continue
+    return out
+
+
 def is_film_part_clip(rel: str) -> bool:
     """True when this output file (day-folder path like '2026-12-22/x.mp4') is a SHOT clip of a film, not its final video.
     Matches the moved clip's old name (orig_clip) and the clip's current name (clip_file). Used to hide shot clips from the gallery."""
@@ -818,7 +841,7 @@ def _to_final(params: dict[str, Any], models: list[dict[str, Any]], group: str, 
                     shot, group, old, params.get("steps"))
 
 
-def _to_draft(params: dict[str, Any], models: list[dict[str, Any]], group: str, shot: int) -> None:
+def _to_draft(params: dict[str, Any], models: list[dict[str, Any]], group: str, shot: int, still_path: str = "") -> None:
     from backend.recipe_library import _detect_video_family
     family = _detect_video_family(_core_names(models))
     try:
@@ -846,10 +869,31 @@ def _to_draft(params: dict[str, Any], models: list[dict[str, Any]], group: str, 
             w, h = int(params.get("width") or 0), int(params.get("height") or 0)
         except (TypeError, ValueError):
             w, h = 0, 0
+        if not (w > 0 and h > 0):
+            # The recipe stores no size: take it from the resolution text, else from the shot's own opening picture.
+            _rs = str(params.get("resolution") or "")
+            try:
+                if "x" in _rs.lower():
+                    w, h = (int(x) for x in _rs.lower().split("x", 1))
+            except (TypeError, ValueError):
+                w, h = 0, 0
+            if not (w > 0 and h > 0) and still_path:
+                try:
+                    from PIL import Image
+                    with Image.open(still_path) as _im:
+                        w, h = _im.size
+                    logger.info("[Film] Shot %d of '%s': recipe has no picture size - using the shot's own still %s (%dx%d).", shot, group, still_path, w, h)
+                except Exception as exc:
+                    logger.warning("[Film] Shot %d of '%s': could not read the still's size from %s (%s).", shot, group, still_path, exc)
+                    w, h = 0, 0
         if w > _DRAFT_W:
-            params["width"], params["height"] = _DRAFT_W, _DRAFT_H
+            if h > 0:
+                _dh = max(64, int(round(_DRAFT_W * h / w / 32.0)) * 32)
+            else:
+                _dh = _DRAFT_H
+            params["width"], params["height"] = _DRAFT_W, _dh
             if params.get("resolution"):
-                params["resolution"] = f"{_DRAFT_W}x{_DRAFT_H}"
+                params["resolution"] = f"{_DRAFT_W}x{params['height']}"
         _size_txt = (f"picture {w}x{h} -> {params.get('width')}x{params.get('height')}" if w > 0 and h > 0
                      else "picture size not stored in the recipe (the video model's own canvas is used at render time)")
         logger.info("[Film] Shot %d of '%s' DRAFT (MiniMax H3): steps %s -> %d, turbo LoRA %s, %s.", shot, group, steps,
@@ -896,7 +940,7 @@ async def queue_shot(group: str, shot_no: int, new_seed: bool, quality: str) -> 
             logger.warning("[Film] Shot %s of '%s': expected a saved opening picture (still_file '%s'), found none on disk - the re-render needs the picture still in the queue.",
                            shot_no, group, shot.get("still_file") or "")
     if quality == "draft":
-        _to_draft(params, models, group, int(shot_no))
+        _to_draft(params, models, group, int(shot_no), str(params.get("_first_frame_still") or ""))
     logger.info("[Film] Re-rendering shot %s of '%s' as %s with seed %s (%s).", shot_no, group, quality, params.get("seed"),
                 "a NEW seed" if new_seed else "the same seed")
     job = await generation_queue.add_job(

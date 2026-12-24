@@ -1166,35 +1166,60 @@ async def _f_video_settings(query: str, seen: set[str]) -> FetcherResult:
 
 
 async def _f_video_loras(query: str, seen: set[str]) -> FetcherResult:
-    """Video LoRAs from the model library, filtered by base model.
+    """Video LoRAs from the model library, searched by words (ranked, top 25).
 
-    Answers "which video LoRAs exist and for which base model" without a broad
-    model search, so the agent can queue a matching realism/motion stack.
+    Same method as models_search (split the query into words, score by how often
+    they occur in the LoRA's text, rank) with two differences: short words are
+    kept, and a word naming a base-model family in the library filters on the
+    base model. A query with no match returns a short message, never the list.
     """
     from backend.recipe_library import load_library
     data = load_library()
     models = data.get("models") or {}
+    loras = [(str(fn), rec) for fn, rec in models.items()
+             if isinstance(rec, dict) and str(rec.get("type") or "").lower() == "loras"]
     q = (query or "").strip().lower()
-    video_tokens = ("h3", "minimax", "wan", "ltx", "hunyuan", "cogvideo", "video")
+    if not q:
+        return ("(video_loras needs a few search words - no LoRA matched, nothing listed)", 0, [])
+    terms = [t for t in re.split(r"[^a-z0-9]+", q) if len(t) >= 2]
+    if not terms:
+        return (f"(no LoRA matched those words '{query}'; try different words)", 0, [])
+    generic = {"video", "image", "none", "i2v", "t2v"}
+    family: set[str] = set()
+    for _fn, rec in loras:
+        for w in re.split(r"[^a-z0-9]+", str(rec.get("base_model") or "").lower()):
+            if len(w) >= 2 and not w.isdigit() and w not in generic:
+                family.add(w)
+    fam_terms = [t for t in terms if t in family]
+    scored: list[tuple[int, str, dict[str, Any]]] = []
+    for fn, rec in loras:
+        base = str(rec.get("base_model") or "").lower()
+        if fam_terms and not any(t in base for t in fam_terms):
+            continue
+        parts = [fn, base, str(rec.get("civitai_summary") or ""), str(rec.get("civitai_description") or ""),
+                 str(rec.get("notes") or ""), str(rec.get("trigger_words") or ""), str(rec.get("tags") or "")]
+        blob = " ".join(parts).lower()
+        score = sum(blob.count(t) for t in terms)
+        if score > 0:
+            scored.append((score, fn, rec))
+    scored.sort(key=lambda x: x[0], reverse=True)
+    top = scored[:25]
+    if not top:
+        return (f"(no LoRA matched those words '{query}' - 0 of {len(loras)} LoRAs; try different words)", 0, [])
     items: list[tuple[str, list[str]]] = []
-    for filename, record in models.items():
-        if not isinstance(record, dict) or str(record.get("type") or "").lower() != "loras":
-            continue
-        base = str(record.get("base_model") or "")
-        hay = f"{filename} {base}".lower()
-        if q:
-            if q not in hay:
-                continue
-        elif not any(t in hay for t in video_tokens):
-            continue
-        purpose = " ".join(str(record.get("civitai_summary") or record.get("notes") or "").split())[:150]
-        items.append((str(filename), [
-            f"  {filename} — base model: {base or '(unknown)'}; url: {record.get('url') or '(none)'}"
+    for _s, fn, rec in top:
+        base = str(rec.get("base_model") or "")
+        purpose = " ".join(str(rec.get("civitai_summary") or rec.get("notes") or "").split())[:150]
+        items.append((fn, [
+            f"  {fn} - base model: {base or '(unknown)'}; url: {rec.get('url') or '(none)'}"
             + (f"; {purpose}" if purpose else "")
         ]))
-    if not items:
-        return (f"(no video LoRA matched '{query}' — 0)", 0, [])
-    return _render_items(f"{len(items)} video LoRA(s) (base model + URL + purpose):", items, seen)
+    text, count, keys = _render_items(
+        f"video_loras '{query}': {len(top)} of {len(loras)} LoRA(s) matched (ranked by relevance; base model + URL + purpose):",
+        items, seen)
+    if len(scored) > len(top):
+        text += f"\n    ({len(scored) - len(top)} more weaker matches not shown - use different or more specific words.)"
+    return text, count, keys
 
 
 async def _f_video_workflows(query: str, seen: set[str]) -> FetcherResult:
@@ -1659,7 +1684,7 @@ CATALOG_LINES: list[str] = [
     "characters_and_body_types — both lists in one fetch [repeat: no — complete set]",
     "reference_images — the user's stored reference pictures (filenames only) [repeat: no — complete set]",
     "video_settings — per-family video canvas/fps/sampler/encoder defaults + where the saved video preferences live [repeat: no — complete set]",
-    "video_loras — video LoRAs from the model library filtered by base model, with URL + purpose [repeat: yes — new query]",
+    "video_loras — search the LoRA library by words (query = the words): each word is matched against name, base model, summary and notes, results are ranked, the top 25 are shown; a word naming a base-model family limits results to that family; nothing is listed when no word matches, with URL + purpose [repeat: yes — new query]",
     "video_workflows — stored VIDEO graphs/recipes in the library (node classes + LoRAs) so a proven graph can be REUSED [repeat: yes — new query]",
     "web tools — read-only lookups (max 3/turn, via the ```web-tool block): the block key is the "
     "BARE tool name — search, fetch, node_pack, model_info — never prefixed with web_",

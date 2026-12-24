@@ -2663,6 +2663,12 @@
         const bk = { stills: [], clips: [], finals: [], filmNote: "" };
         const have = new Set();
         jobs.forEach((j) => (j.output_files || []).forEach((f) => have.add(baseName(f))));
+        // A still/clip the film code moved (orig_still/orig_clip -> shot_NN_still/shot_NN): the queue job knows the OLD name, film.json the new one - count both as the same file.
+        fidx.films.forEach((f) => ((f.rec && f.rec.shots) || []).forEach((s) => {
+            if (!s) return;
+            if (s.orig_still && s.still_file && have.has(baseName(s.orig_still))) have.add(baseName(s.still_file));
+            if (s.orig_clip && s.clip_file && have.has(baseName(s.orig_clip))) have.add(baseName(s.clip_file));
+        }));
         const finalNames = new Set(fidx.films.map((f) => baseName(f.final_file || "")).filter(Boolean));
         jobs.forEach((j, ji) => {
             const info = j.job_id ? fidx.byJob[j.job_id] : null;
@@ -2671,11 +2677,11 @@
             else if (isVideoJob(j) && first && finalNames.has(first)) bk.finals.push({ order: 1e6 + ji, j });
             else if (isVideoJob(j)) {
                 let shot = 0;
-                fidx.films.forEach((f) => ((f.rec && f.rec.shots) || []).forEach((s) => { if (s && s.clip_file && baseName(s.clip_file) === first && first) shot = Number(s.shot) || 0; }));
+                fidx.films.forEach((f) => ((f.rec && f.rec.shots) || []).forEach((s) => { if (s && first && ((s.clip_file && baseName(s.clip_file) === first) || (s.orig_clip && baseName(s.orig_clip) === first))) shot = Number(s.shot) || 0; }));
                 if (shot) bk.clips.push({ order: shot, j }); else bk.finals.push({ order: 1e6 + ji, j });
             } else {
                 let shot = 0;
-                fidx.films.forEach((f) => ((f.rec && f.rec.shots) || []).forEach((s) => { if (s && s.still_file && first && baseName(s.still_file) === first) shot = Number(s.shot) || 0; }));
+                fidx.films.forEach((f) => ((f.rec && f.rec.shots) || []).forEach((s) => { if (s && first && ((s.still_file && baseName(s.still_file) === first) || (s.orig_still && baseName(s.orig_still) === first))) shot = Number(s.shot) || 0; }));
                 bk.stills.push({ order: shot || (1e6 + ji), j });
             }
         });

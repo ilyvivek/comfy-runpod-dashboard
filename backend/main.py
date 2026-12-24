@@ -7054,6 +7054,23 @@ def _scan_outputs() -> list[dict[str, Any]]:
                     results.append(_entry)
                     index.setdefault(f.name, f)
                     seen.add(str(f))
+        # FILM STILLS (2026-12-23): the shot stills the film code moved into films/<group>/shots/ are listed with the film's
+        # final video, tagged film_group / film_still (shot clips stay hidden).
+        try:
+            from backend.film_store import film_still_files
+            _have_keys = {(r.get("date"), r.get("name")) for r in results}
+            for _g, _n, _real, _orig in film_still_files():
+                _od, _on = _orig.split("/", 1)
+                if (_od, _on) in _have_keys:
+                    continue
+                _e = _output_entry(_real)
+                _e.update({"name": _on, "date": _od, "url": f"/outputs/{_od}/{_on}",
+                           "thumb": f"/api/outputs/thumb?date={quote(_od)}&name={quote(_on)}",
+                           "film_group": _g, "film_still": True, "film_shot": _n})
+                results.append(_e)
+                seen.add(str(_real))
+        except Exception as exc:
+            logger.warning("[Gallery] Could not add the film shot stills to the gallery list: %s", exc)
         _OUTPUT_INDEX.clear()
         _OUTPUT_INDEX.update(index)
         try:

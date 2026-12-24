@@ -848,12 +848,14 @@ def basic_problems(ev: dict, cfg_: dict) -> tuple[list[str], list[str]]:
         probs.append(f"expected >= {cfg_['min_pieces']} pieces, plan has {n_pieces}")
     joins = grep(ev, "[VideoStitch] join", tail=0)
     notes.append(f"joins: {len(joins)} {joins[:3]}")
-    if n_pieces > 1 and len(joins) < n_pieces - 1:
+    if n_pieces > 1 and len(joins) < n_pieces - 1 and not grep(ev, "[Film] Join of", tail=1):   # 2026-12-23: film join of one-piece shots has no segment-join lines
         probs.append(f"{n_pieces} pieces but only {len(joins)} '[VideoStitch] join' lines")
     if any("could not drop" in j for j in joins):
         probs.append("a join could not drop the overlap frames")
     for needle, why in cfg_.get("must_log", []):
         hits = grep(ev, needle, tail=2)
+        if not hits and needle == "[VideoStitch]":
+            hits = grep(ev, "[Film] Join of", tail=2)   # 2026-12-23: a film of N one-piece shots is joined by the film store, not by the segment joiner
         notes.append(f"{why}: {hits[:1] or 'NOT SEEN'}")
         if not hits:
             probs.append(f"missing log evidence: {why} ('{needle}')")
@@ -1024,40 +1026,8 @@ def build_checks(harness_key: str, label: str, prompt_key: str, cfg: dict) -> li
                 _stt = _p.stat()
                 snap0[str(_p)] = (_stt.st_mtime, _stt.st_size)
         notes.append(f"finals before Draft all: {[Path(k).name for k in snap0]}")
-        # draft all shots
-        i0 = len(log_lines(harness))
-        t0 = time.time()
-        if not await tl_click(page, '#tl-overlay [data-tl="draft-all"]'):
-            probs.append("the 'Quick-preview all shots' button is missing or disabled")
-        else:
-            w = await wait_jobs(harness, label, harness_key + "d", "draft_all", i0, 1500.0)
-            if wait_failed_text(w):
-                probs.append("draft all: " + wait_failed_text(w))
-            else:
-                _g, rec2 = film_group(harness, float(s.get("t0") or 0))
-                drafts = rec2.get("shots") or []
-                notes.append(f"draft-all took {time.time()-t0:.0f} s; qualities {[x.get('quality') for x in drafts]}; seeds {[x.get('seed') for x in drafts]}")
-                notes += speed_notes(label, "draft", timing_rows(w.get("lines", [])), t0, time.time() - t0)
-                if any(x.get("quality") != "draft" for x in drafts):
-                    probs.append(f"after Draft all some shots are not 'draft': {[x.get('quality') for x in drafts]}")
-                notes += ["draft clip " + fmt(probe(ROOT / "dist" / "outputs" / x["clip_file"])) for x in drafts if x.get("clip_file")]
-            notes.append("screens after draft: " + str(await shots(harness, label, "studio_after_draft")))
-        # drafts must never overwrite the final clips or the joined film
-        for _k, (_mt, _sz) in snap0.items():
-            _pp = Path(_k)
-            if not _pp.is_file():
-                probs.append(f"the Draft all pass removed/overwrote the final file {_pp.name}")
-            else:
-                _n = _pp.stat()
-                if (_n.st_mtime, _n.st_size) != (_mt, _sz):
-                    probs.append(f"the Draft all pass changed the final file {_pp.name} (mtime/size {_mt}/{_sz} -> {_n.st_mtime}/{_n.st_size})")
-        _dr = sorted(p.name for p in sd0.glob("shot_??_draft.mp4")) if sd0.exists() else []
-        _dfilm = (ROOT / "dist" / "outputs" / "films" / group / "draft_film.mp4").is_file()
-        notes.append(f"draft files on disk: {_dr}; draft_film.mp4 exists: {_dfilm}")
-        if not _dr:
-            probs.append("no shot_NN_draft.mp4 files after Draft all (drafts should be kept under their own names)")
-        if not _dfilm:
-            probs.append("no films/<group>/draft_film.mp4 after Draft all")
+        # 2026-12-23: paid film tests no longer run the Draft all step (user decision, speed/cost); finals are rendered directly.
+        notes.append("Draft all step skipped for paid film tests (user decision 2026-12-23)")
         # approve all + final render with the same seeds
         await page.evaluate("() => document.querySelectorAll('#tl-overlay [data-tl-f=\"approved\"]').forEach(e => { if (!e.checked) e.click(); })")
         await asyncio.sleep(1.0)

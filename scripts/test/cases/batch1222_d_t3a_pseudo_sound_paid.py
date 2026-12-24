@@ -31,9 +31,6 @@ import json  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
 
-LORAS = ["wan22_i2v_physalign_high_noise.safetensors", "wan22_i2v_physalign_low_noise.safetensors",
-         "wan22_i2v_wiggle_redmond_high_noise.safetensors", "wan22_i2v_wiggle_redmond_low_noise.safetensors",
-         "NSFW-22-H-e8.safetensors"]
 _DEFAULTS_FILE = Path(__file__).resolve().parents[3] / "dist" / "video_default_models.json"
 _state: dict = {}
 
@@ -42,16 +39,7 @@ async def setup(harness: dict) -> None:
     await lf.paid_setup(harness, LABEL, KEY)
     await lf.setup_gpu(harness, LABEL, _state)   # CRD_TEST_GPU pin, CRD_TEST_GPU_FALLBACK when not offered
     _state["orig_text"] = _DEFAULTS_FILE.read_text(encoding="utf-8") if _DEFAULTS_FILE.exists() else None
-    cur = (harness["http_get"]("/api/default-models/video") or {}).get("sets", {}).get("wani2vh3", {}).get("models", [])
-    base = [m for m in cur if m.get("type") != "loras"]
-    models = base + [{"filename": f, "type": "loras", "strength": 0.7} for f in LORAS]
-    r = harness["http_post"]("/api/default-models/propose", {"kind": "video", "model_choice": "wani2vh3", "models": models, "reason": "T3a lora stack"})
-    pid = (r.get("proposal") or {}).get("id")
-    harness["http_post"](f"/api/default-models/proposals/{pid}/approve", {})
-    saved = (harness["http_get"]("/api/default-models/video") or {}).get("sets", {}).get("wani2vh3", {}).get("models", [])
-    print(f"[harness {LABEL}] wani2vh3 default set saved: {[(m['filename'], m.get('strength')) for m in saved]}", flush=True)
-    if sum(1 for m in saved if m.get("type") == "loras") != len(LORAS):
-        raise RuntimeError("LoRA default set was not saved with all LoRAs")
+    # No LoRAs are offered or forced: the AI finds and picks them itself (user decision 2026-12-23).
 
 
 async def teardown(harness: dict) -> None:
