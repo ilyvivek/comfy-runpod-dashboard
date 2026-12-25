@@ -1277,6 +1277,15 @@ class GenerationQueue:
                     pass
             _w_n = int(_w_raw or (1344 if _frames_n > 0 else 2048))
             _h_n = int(_h_raw or (768 if _frames_n > 0 else 1152))
+            _v_pipeline = ""
+            if _frames_n > 0:
+                _m_names = " ".join(str(m.get("filename") or "").lower() for m in (job.models or []))
+                if (job.params or {}).get("hybrid") or "hybrid" in str((job.params or {}).get("pipeline") or "").lower():
+                    _v_pipeline = "hybrid"
+                elif "hunyuan" in _m_names or "h3" in _m_names:
+                    _v_pipeline = "h3"
+                elif "wan" in _m_names:
+                    _v_pipeline = "wan"
             record_generation_timing(
                 runpod_manager.state.gpu_id,
                 runpod_manager.state.cloud_type,
@@ -1287,6 +1296,8 @@ class GenerationQueue:
                 width=_w_n,
                 height=_h_n,
                 frames=_frames_n,
+                pipeline=_v_pipeline,
+                price_per_hr=float(runpod_manager.state.cost_per_hr or 0.0),
             )
             self._session_media_counts[_media_kind] = _prior_cnt + 1
             if _frames_n > 0:

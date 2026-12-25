@@ -461,3 +461,11 @@ Next time: combine port discovery and OpenAPI route lookup into a single command
 - **What went well:** Zero polling loops; all builds and harness runs delegated to Hydrogen Low helpers (all well under 35 steps / 100k avg); caught two real app bugs (parked-pod resume skipping disk-size check + ephemeral template created with 30 GB before 71 GB disk sizing ran); 0 pods left running.
 - **Misses:** Main chat had a 4-step run of single look-only calls during initial diagnosis; T2 Run 1 & 2 failed on disk sizing before we checked the template-creation vs disk-sizing order in `runpod_manager.py`.
 - **Next time:** Batch all related log + code greps into one turn before diagnosing; when a pod hits disk-full, check BOTH parked-pod resume AND fresh-pod template creation order in the first lookup.
+
+## 2026-12-25 — Antigravity — GPU scoring per-pipeline + stop_guard fix + weekly audit threshold tuning
+
+- Tool: Antigravity (Gemini Neon Low + 3 Gemini Hydrogen Low helpers)
+- Task: Fixed stop_guard.js self-match bug, re-shelved LF15 pseudo-hybrid, upgraded GPU scoring (media-specific rolling 20-boot reliability/time + per-pipeline video timing & normalized cost per generation), and added chat-size/step-count threshold re-evaluation to weekly_usage_audit.js.
+- Numbers: Main 28 API steps (avg 66.5k/step, 88% cache hit); 3 helpers on Hydrogen Low (6, 4, 13 API steps; avg 30k–53k/step); 46% batched; 1 background build in helper; 0 foreground waits >60s.
+- Misses: 1 tiny `Start-Sleep -Seconds 1` during the `stop_guard.js` diagnostic command.
+- Strategy for next time: keep helpers short and focused (all 3 stayed <=13 steps) and avoid even 1-second sleeps in diagnostic commands.

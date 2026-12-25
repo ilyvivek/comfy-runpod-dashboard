@@ -6987,7 +6987,8 @@ class RunPodManager:
                             from backend.gpu_stats import record_boot_failure
                             record_outcome(self.state.gpu_id, self.state.cloud_type, ok=False,
                                            reason=f"ComfyUI was not ready at the {_fail_threshold_s:.0f} s mark (still booting)")
-                            record_boot_failure(self.state.gpu_id, self.state.cloud_type, None)
+                            record_boot_failure(self.state.gpu_id, self.state.cloud_type, None,
+                                                media=getattr(self.state, "media", "image") or "image")
                             # FAST-BOOT (2026-11-29): over-threshold OR never-ready is the
                             # SAME failure trial for the DC/GPU-universe (binary by
                             # threshold — identical to gpu_stats semantics).
@@ -7166,7 +7167,8 @@ class RunPodManager:
                                 try:
                                     from backend.gpu_stats import record_boot
                                     record_boot(self.state.gpu_id, self.state.cloud_type,
-                                                _boot_elapsed_s)
+                                                _boot_elapsed_s,
+                                                media=getattr(self.state, "media", "image") or "image")
                                     # FAST-BOOT (2026-11-29): success trial + real setup
                                     # cost (price_hr x boot seconds — the setup window
                                     # only, never generation time).
@@ -7216,7 +7218,8 @@ class RunPodManager:
                                 try:
                                     from backend.gpu_stats import record_boot
                                     from backend.gpu_cooldowns import record_outcome
-                                    record_boot(self.state.gpu_id, self.state.cloud_type, _boot_elapsed_s)
+                                    record_boot(self.state.gpu_id, self.state.cloud_type, _boot_elapsed_s,
+                                                media=getattr(self.state, "media", "image") or "image")
                                     record_outcome(self.state.gpu_id, self.state.cloud_type, ok=True,
                                                    reason=f"startup ready in {_boot_elapsed_s:.0f} s")
                                 except Exception as _p_exc:
@@ -7469,7 +7472,8 @@ class RunPodManager:
                 from backend.gpu_stats import record_boot_failure
                 record_outcome(self.state.gpu_id, self.state.cloud_type, ok=False,
                                reason=f"ComfyUI never became ready within {timeout:.0f} s")
-                record_boot_failure(self.state.gpu_id, self.state.cloud_type, None)
+                record_boot_failure(self.state.gpu_id, self.state.cloud_type, None,
+                                    media=getattr(self.state, "media", "image") or "image")
             except Exception as _cd_exc:
                 logger.info("[PodManager] GPU cooldown boot-failure record failed (%s) — cooldowns only.", _cd_exc)
         # This terminate is the PRE-EXISTING $0-idle safety (never generates =

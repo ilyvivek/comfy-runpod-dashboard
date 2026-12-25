@@ -161,6 +161,21 @@ def avg_download_mbs(gpu_id: str, cloud: str, data: dict[str, Any] | None = None
     return round(sum(samp) / len(samp), 1) if samp else None
 
 
+def _norm_media(media: str) -> str:
+    return "video" if str(media or "").strip().lower().startswith("vid") else "image"
+
+
+def _norm_pipeline(pipeline: str) -> str:
+    p = str(pipeline or "").strip().lower()
+    if "hybrid" in p:
+        return "hybrid"
+    if "h3" in p or "hunyuan" in p:
+        return "h3"
+    if "wan" in p:
+        return "wan"
+    return ""
+
+
 def _pair(data: dict[str, Any], key: str) -> dict[str, Any]:
     pairs = data.setdefault("pairs", {})
     if key not in pairs or not isinstance(pairs[key], dict):
@@ -171,11 +186,19 @@ def _pair(data: dict[str, Any], key: str) -> dict[str, Any]:
             "boots_ok": 0,
             "boot_seconds": [],
             "boot_samples": [],
+            "image_boot_samples": [],
+            "video_boot_samples": [],
+            "image_boot_outcomes": [],
+            "video_boot_outcomes": [],
             "boot_seconds_total": 0.0,
             "image_first_samples": [],
             "image_extra_samples": [],
             "video_first_samples": [],
             "video_extra_samples": [],
+            "video_pipeline_samples": {},
+            "image_cost_samples": [],
+            "video_cost_samples": [],
+            "video_pipeline_costs": {},
             "stalls": 0,
             "generations_ok": 0,
             "generations_bad": 0,
@@ -185,10 +208,18 @@ def _pair(data: dict[str, Any], key: str) -> dict[str, Any]:
     p = pairs[key]
     p.setdefault("boot_seconds", [])
     p.setdefault("boot_samples", list(p.get("boot_seconds") or [])[-MAX_SAMPLES:])
+    p.setdefault("image_boot_samples", [])
+    p.setdefault("video_boot_samples", [])
+    p.setdefault("image_boot_outcomes", [])
+    p.setdefault("video_boot_outcomes", [])
     p.setdefault("image_first_samples", [])
     p.setdefault("image_extra_samples", [])
     p.setdefault("video_first_samples", [])
     p.setdefault("video_extra_samples", [])
+    p.setdefault("video_pipeline_samples", {})
+    p.setdefault("image_cost_samples", [])
+    p.setdefault("video_cost_samples", [])
+    p.setdefault("video_pipeline_costs", {})
     p.setdefault("boot_failures", 0)
     # BACKFILL (2026-09-27): older rows have no cumulative boots_ok counter —
     # seed it from the boot-time samples so the Wilson score works immediately.
@@ -204,7 +235,7 @@ def _pair(data: dict[str, Any], key: str) -> dict[str, Any]:
     return p
 
 
-def record_boot_failure(gpu_id: str, cloud: str, boot_seconds: float | None) -> None:
+def record_boot_failure(gpu_id: str, cloud: str, boot_seconds: float | None, media: str = "image") -> None:
     """BOOT FAILURE (2026-09-24, user-approved definition): the pod's ENTIRE
     startup (deploy -> ComfyUI ready) took longer than the user's threshold,
     or it never became ready (boot_seconds=None). Counted against the pair so
@@ -219,6 +250,10 @@ def record_boot_failure(gpu_id: str, cloud: str, boot_seconds: float | None) -> 
     data = load()
     p = _pair(data, key)
     p["boot_failures"] += 1
+    m = _norm_media(media)
+    outcomes = p.setdefault(f"{m}_boot_outcomes", [])
+    outcomes.append(False)
+    del outcomes[:-MAX_SAMPLES]
     p["last_used_ts"] = time.time()
     save(data)
     if boot_seconds is None:
@@ -247,7 +282,7 @@ def record_launch(gpu_id: str, cloud: str, label: str = "") -> None:
                 label or key, cloud, p["launches"])
 
 
-def record_boot(gpu_id: str, cloud: str, boot_seconds: float) -> None:
+def record_boot(gpu_id: str, cloud: str, boot_seconds: float, media: str = "image") -> None:
     """Called when ComfyUI becomes ready; boot_seconds = time from deploy to ready."""
     # WHERE-TO-GENERATE (2026-12-15): non-RunPod providers have no cloud
     # (SECURE/COMMUNITY) — their sessions must never pollute RunPod GPU stats.
@@ -264,6 +299,13 @@ def record_boot(gpu_id: str, cloud: str, boot_seconds: float) -> None:
     bsamp = p["boot_samples"]
     bsamp.append(round(float(boot_seconds), 2))
     del bsamp[:-MAX_SAMPLES]
+    m = _norm_media(media)
+    m_boots = p.setdefault(f"{m}_boot_samples", [])
+    m_boots.append(round(float(boot_seconds), 2))
+    del m_boots[:-MAX_SAMPLES]
+    outcomes = p.setdefault(f"{m}_boot_outcomes", [])
+    outcomes.append(True)
+    del outcomes[:-MAX_SAMPLES]
     p["boots_ok"] = int(p.get("boots_ok") or 0) + 1
     p["boot_seconds_total"] = round(float(p.get("boot_seconds_total") or 0.0) + float(boot_seconds), 1)
     p["last_used_ts"] = time.time()
@@ -283,6 +325,8 @@ def record_generation_timing(
     width: int = 2048,
     height: int = 1152,
     frames: int = 0,
+    pipeline: str = "",
+    price_per_hr: float = 0.0,
 ) -> None:
     """Record a completed job's generation + local download time (normalized to standard size/steps)."""
     if not str(cloud or "").strip() or seconds is None or float(seconds) <= 0:
@@ -322,6 +366,21 @@ def record_generation_timing(
     lst = p.setdefault(slot, [])
     lst.append(norm_s)
     del lst[:-MAX_SAMPLES]
+    pl = _norm_pipeline(pipeline)
+    if m == "video" and pl:
+        vp = p.setdefault("video_pipeline_samples", {}).setdefault(pl, {"first": [], "extra": []})
+        vp_lst = vp.setdefault("first" if is_first else "extra", [])
+        vp_lst.append(norm_s)
+        del vp_lst[:-MAX_SAMPLES]
+    if price_per_hr and float(price_per_hr) > 0:
+        norm_cost = round((raw_s * float(price_per_hr) / 3600.0) / factor, 5)
+        c_lst = p.setdefault(f"{m}_cost_samples", [])
+        c_lst.append(norm_cost)
+        del c_lst[:-MAX_SAMPLES]
+        if m == "video" and pl:
+            vpc = p.setdefault("video_pipeline_costs", {}).setdefault(pl, [])
+            vpc.append(norm_cost)
+            del vpc[:-MAX_SAMPLES]
     p["last_used_ts"] = time.time()
     save(data)
     avg_s = sum(float(x) for x in lst) / len(lst)
@@ -567,12 +626,14 @@ def expected_session_seconds(
     media: str = "image",
     queue_size: int = 1,
     data: dict[str, Any] | None = None,
+    pipeline: str = "",
 ) -> dict[str, Any]:
     """Expected billed seconds for a run of `queue_size` items:
     boot_s + first_s + (N - 1) * extra_s (fallback extra -> first; missing -> provider average)."""
     store = data if data is not None else load()
     n = max(1, int(queue_size or 1))
-    m = "video" if str(media or "").strip().lower().startswith("vid") else "image"
+    m = _norm_media(media)
+    pl = _norm_pipeline(pipeline)
     prov = provider_for_cloud(cloud)
     gid = str(gpu_id or "").strip()
     if prov == "modal" and m == "image" and gid in MODAL_GPU_DEFAULT_TIMINGS:
@@ -581,9 +642,18 @@ def expected_session_seconds(
         base_b, base_f, base_e = _provider_baseline(store, prov, m)
     p = (store.get("pairs") or {}).get(_key(gpu_id, cloud))
     p = p if isinstance(p, dict) else {}
-    pair_b = _avg(p.get("boot_samples") or p.get("boot_seconds"))
-    pair_f = _avg(p.get(f"{m}_first_samples"))
-    pair_e = _avg(p.get(f"{m}_extra_samples"))
+    pair_b = _avg(p.get(f"{m}_boot_samples")) or _avg(p.get("boot_samples") or p.get("boot_seconds"))
+    if m == "video" and pl:
+        vp = (p.get("video_pipeline_samples") or {}).get(pl) or {}
+        pair_f = _avg(vp.get("first"))
+        pair_e = _avg(vp.get("extra"))
+        if pair_f is None:
+            pair_f = _avg(p.get("video_first_samples"))
+        if pair_e is None:
+            pair_e = _avg(p.get("video_extra_samples"))
+    else:
+        pair_f = _avg(p.get(f"{m}_first_samples"))
+        pair_e = _avg(p.get(f"{m}_extra_samples"))
     boot_s = pair_b if pair_b is not None else base_b
     first_s = pair_f if pair_f is not None else base_f
     if pair_e is not None:
@@ -609,8 +679,9 @@ def expected_cost_usd(
     media: str = "image",
     queue_size: int = 1,
     data: dict[str, Any] | None = None,
+    pipeline: str = "",
 ) -> float:
-    exp = expected_session_seconds(gpu_id, cloud, media=media, queue_size=queue_size, data=data)
+    exp = expected_session_seconds(gpu_id, cloud, media=media, queue_size=queue_size, data=data, pipeline=pipeline)
     return (float(price_per_hr or 0.0) / 3600.0) * float(exp["expected_s"])
 
 
@@ -621,18 +692,25 @@ def corrected_score(
     media: str = "image",
     queue_size: int = 1,
     data: dict[str, Any] | None = None,
+    pipeline: str = "",
 ) -> float:
-    """Unified ranking score across reliability + speed + dollar cost."""
+    """Unified ranking score across reliability + dollar cost."""
     store = data if data is not None else load()
+    m = _norm_media(media)
     p = (store.get("pairs") or {}).get(_key(gpu_id, cloud))
     if isinstance(p, dict):
-        s = int(p.get("boots_ok") or len(p.get("boot_seconds") or []))
-        f = int(p.get("boot_failures") or 0)
+        outcomes = p.get(f"{m}_boot_outcomes")
+        if isinstance(outcomes, list) and len(outcomes) > 0:
+            s = sum(1 for x in outcomes if x)
+            f = sum(1 for x in outcomes if not x)
+        else:
+            s = int(p.get("boots_ok") or len(p.get("boot_seconds") or []))
+            f = int(p.get("boot_failures") or 0)
     else:
         s, f = 0, 0
     rel = _score_for(s, f)
     untried = (s == 0 and f == 0)
-    cost = expected_cost_usd(gpu_id, cloud, price_per_hr, media=media, queue_size=queue_size, data=store)
+    cost = expected_cost_usd(gpu_id, cloud, price_per_hr, media=media, queue_size=queue_size, data=store, pipeline=pipeline)
     return rel + (EXPLORATION_BONUS if untried else 0.0) - DOLLAR_WEIGHT * cost
 
 
@@ -643,11 +721,12 @@ def rank_key(
     media: str = "image",
     queue_size: int = 1,
     data: dict[str, Any] | None = None,
+    pipeline: str = "",
 ) -> tuple[float, float, float]:
     """Universal sort key: highest corrected_score first, tie-break faster expected_s, then lower $/hr."""
     store = data if data is not None else load()
-    exp = expected_session_seconds(gpu_id, cloud, media=media, queue_size=queue_size, data=store)
-    cs = corrected_score(gpu_id, cloud, price_per_hr, media=media, queue_size=queue_size, data=store)
+    exp = expected_session_seconds(gpu_id, cloud, media=media, queue_size=queue_size, data=store, pipeline=pipeline)
+    cs = corrected_score(gpu_id, cloud, price_per_hr, media=media, queue_size=queue_size, data=store, pipeline=pipeline)
     return (-cs, float(exp["expected_s"]), float(price_per_hr or 0.0))
 
 
