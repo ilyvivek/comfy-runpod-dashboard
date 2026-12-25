@@ -3472,7 +3472,6 @@
         if (/wanh3|pseudo.?hybrid/i.test(hay)) return null;
         if (/minimax|\bh3\b/i.test(hay)) return { family: "MiniMax H3", kind: "video" };
         if (/wan.*2\.?2|wan2\.?2/i.test(hay)) return { family: "Wan 2.2", kind: "video" };
-        if (/hunyuan/i.test(hay)) return { family: "Hunyuan Video", kind: "video" };
         if (/ltx|cogvideo|\bsvd\b|i2v|t2v|v2v|video/i.test(hay)) {
             return { family: base || fn.replace(/\.(safetensors|ckpt|pt|gguf)$/i, ""), kind: "video" };
         }
@@ -3491,7 +3490,7 @@
         const hit = ctrlLib.families.find((f) => f.family === familyName);
         if (hit) return hit.kind;
         if (/wanh3|pseudo.?hybrid/i.test(familyName)) return "video";
-        if (/minimax|h3|wan|hunyuan|video/i.test(familyName)) return "video";
+        if (/minimax|h3|wan|video/i.test(familyName)) return "video";
         return "image";
     }
 

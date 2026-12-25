@@ -1637,6 +1637,8 @@ async def start_pod_early(video: bool | None = None, draft: bool = False, model_
             if 0 < _seg_e < _frames:
                 logger.info("[AgentLoop] Early VIDEO pod start: %d frames will run in %d-frame pieces - sizing the GPU for ONE piece.", _frames, _seg_e)
                 _frames_eff = _seg_e
+                from backend.video_segments import add_svi_models_for_job as _add_svi_early
+                _add_svi_early(_h3, _frames, _seg_e, where="early video start")
         except Exception as _seg_exc:
             logger.info("[AgentLoop] Early VIDEO pod start: piece planning skipped (%s) - sizing the whole %d-frame clip.", _seg_exc, _frames)
         from backend.runpod_manager import _vram_floor_for_set, _merge_model_sets
@@ -1920,7 +1922,34 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             try:
                 _seen_disk_fns = set()
                 _total_disk_mb = 0.0
-                for _dm in list(_chk.boot_models or []) + list(_chk.queued_models or []):
+                _disk_models = list(_chk.boot_models or []) + list(_chk.queued_models or [])
+                try:
+                    _pjs_sess = get_session(_active_run_id) if _active_run_id else None
+                    if _pjs_sess and _pjs_sess.plan:
+                        for _pjs_step in _pjs_sess.plan:
+                            _pjs_a = _pjs_step.get("action") or {}
+                            if str(_pjs_a.get("type") or "") != "enqueue_generation":
+                                continue
+                            _pjs_raw = _pjs_a.get("models")
+                            _pjs_s = [dict(m) for m in _pjs_raw if isinstance(m, dict)] if isinstance(_pjs_raw, (list, tuple)) else []
+                            if not _pjs_s and _video_default_job_set(_pjs_a):
+                                _pjs_s = _video_default_job_set(_pjs_a)
+                            if _pjs_s:
+                                _pjs_w, _pjs_h, _pjs_fr, _ = _plan_job_video_fields(_pjs_a, [(_st.get("action") or {}) for _st in _pjs_sess.plan], _pjs_s)
+                                if _pjs_fr > 0:
+                                    from backend.video_segments import plan_segment_frames as _plan_seg_chk, add_svi_models_for_job as _add_svi_chk
+                                    await runpod_manager._resolve_floor_sizes([_pjs_s])
+                                    _pjs_seg = _plan_seg_chk(_pjs_s, _pjs_w, _pjs_h, _pjs_fr)
+                                    if _pjs_seg:
+                                        _add_svi_chk(_pjs_s, _pjs_fr, int(_pjs_seg), where="reuse disk check")
+                                _disk_models.extend(_pjs_s)
+                    _pjs_early = action.get("_early_per_job")
+                    if isinstance(_pjs_early, dict) and _pjs_early.get("sets"):
+                        for _pjs_es in _pjs_early["sets"]:
+                            _disk_models.extend(_pjs_es)
+                except Exception:
+                    pass
+                for _dm in _disk_models:
                     if not isinstance(_dm, dict):
                         continue
                     _dfn = str(_dm.get("filename") or "").strip().lower()
