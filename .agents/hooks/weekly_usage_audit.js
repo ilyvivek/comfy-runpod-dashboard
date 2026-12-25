@@ -70,7 +70,10 @@ try {
     '(4) re-evaluate the chat-size and step-count reminder thresholds (currently 50 main steps, 35 helper steps, 100k avg context): ' +
     'compare them against the actual step counts and context sizes that completed chats needed to finish their goals effectively — ' +
     'if most chats finish well below the current cap (e.g. 10+ steps lower), recommend lowering the threshold to save usage limit; ' +
-    'if chats routinely need more room to finish cleanly, recommend raising it. ' +
+    'if chats routinely need more room to finish cleanly, recommend raising it; ' +
+    '(5) perform a general weekly analysis of how everything went in terms of efficiency and how effective the chats were, ' +
+    'scan for chats where the agent was frustrating the user, and evaluate how effective the hand-offs to new chats were ' +
+    '(whether they carried over all relevant info and context so the next chat could perform the task effectively without forgetting anything). ' +
     'Present the findings and concrete proposed adjustments to GEMINI.md, .agents/hooks/, or ai-learnings/LEARNINGS.md, then STOP and wait for the user\'s approval before making any edits.';
 
   const [host, portStr] = addr.split(':');
