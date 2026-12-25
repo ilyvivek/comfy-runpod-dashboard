@@ -55,5 +55,9 @@ the user changes a preference.
   harness video cases use plain non-explicit prompts (`"Make a video that is [x] seconds
   long with [model]."`) so Sonnet and Gemini Neon do not refuse. Any refusal still follows
   the full configured AI ladder (Gemini Neon ↔ Claude Sonnet before OpenRouter `everyday`).
+- **No harness runs — manual test steps only (2026-12-25):** Going forward, the user does
+  NOT want to use the automated harness for testing generations. Instead, always provide
+  normal, concise manual test steps for the user to run in the app (fewest, shortest
+  prompts in fenced code blocks + what to check).
 - **Plain-English generation explanations:** when explaining ComfyUI/generation internals,
   use everyday words and explain what each step actually does instead of unexplained jargon.

@@ -453,3 +453,11 @@ Task: WanH3-from-still end-to-end fix, reports/rules sync, and paid harness veri
 Numbers: 49 main API steps (80.6k avg, 94% cache), 4 lean Gemini Hydrogen Low helpers (6-8 steps each, 25k-67k avg), 0 foreground waits >60s, 0 polling/timers, 1 build (in helper), 0 protected files touched.
 Misses: 4 sequential single look-only steps in main chat while discovering the local app port (8777) and /api/studio/launch-pod route instead of checking both in one call.
 Next time: combine port discovery and OpenAPI route lookup into a single command.
+
+## 2026-12-25 — Antigravity — T2 Wan 2.2 disk sizing fixes and switch to manual testing
+
+- **Task:** Paid long-form video testing (T2 Wan 2.2), parked-pod disk guard, container disk-sizing order fix, stall_watch.js fix, GPU scoring report, and switching to manual testing.
+- **Numbers:** 58m 52s; Main 41 API steps (avg 80k, 90% cache); 5 Hydrogen Low helpers (2–14 steps, avg 24k–33k); 0 foreground waits >60s; 0 polling/timers; 2 builds (both in helpers).
+- **What went well:** Zero polling loops; all builds and harness runs delegated to Hydrogen Low helpers (all well under 35 steps / 100k avg); caught two real app bugs (parked-pod resume skipping disk-size check + ephemeral template created with 30 GB before 71 GB disk sizing ran); 0 pods left running.
+- **Misses:** Main chat had a 4-step run of single look-only calls during initial diagnosis; T2 Run 1 & 2 failed on disk sizing before we checked the template-creation vs disk-sizing order in `runpod_manager.py`.
+- **Next time:** Batch all related log + code greps into one turn before diagnosing; when a pod hits disk-full, check BOTH parked-pod resume AND fresh-pod template creation order in the first lookup.
