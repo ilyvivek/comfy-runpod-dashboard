@@ -109,7 +109,8 @@ def grid_snap_up(
 def target_card_vram_gb(models: list[dict[str, Any]], width: int, height: int) -> float:
     """The nominal VRAM (GB) of the CHEAPEST card that can hold this model set's
     RESIDENT load (weights only). 0 when unknown."""
-    base = _floor_gb(models, width, height, None)
+    # frames=1 uses the peak-stage weight floor instead of summing sequential Wan+H3 stages together, so WanH3 targets 48 GB instead of 80 GB.
+    base = _floor_gb(models, width, height, 1)
     if base <= 0:
         return 0.0
     for tier in VIDEO_VRAM_TIERS_GB:
