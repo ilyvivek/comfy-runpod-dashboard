@@ -45,8 +45,9 @@ the user changes a preference.
   - Only small refinements to parking logic — no big redesigns. Ask before touching the
     9pm time-lock.
 - **Drop ignored/shelved items immediately (2026-12-23):** once the user says to ignore or
-  shelve an item, drop it from every later plan, message, and harness run. (Note: LF15
-  Pseudo-hybrid was unshelved on 2026-12-25.)
+  shelve an item, drop it from every later plan, message, and harness run. (LF15
+  Pseudo-hybrid is shelved again as of 2026-12-25; do not mention this shelving in the app's
+  AI instructions.)
 - **WanH3 Hybrid from an opening still (2026-12-24):** Option A is approved — keep the
   half-scale Wan 2.2 draft, render the final clip at full native resolution (2048×1152)
   with the opening still as the exact first frame, and verify `start_pod_video` boots the

@@ -50,7 +50,7 @@ function isAppOrBuildOrHarnessRunning() {
       [
         '-NoProfile',
         '-Command',
-        "Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'pyinstaller' -or ($_.CommandLine -and $_.CommandLine -match 'build_exe\\.bat|scripts[\\\\/]test[\\\\/]run\\.py|pyinstaller') } | Select-Object -First 1 -ExpandProperty ProcessId"
+        "Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessId -ne $PID -and ($_.Name -match 'pyinstaller' -or ($_.CommandLine -and $_.CommandLine -match 'build_exe\\.bat|scripts[\\\\/]test[\\\\/]run\\.py|pyinstaller')) } | Select-Object -First 1 -ExpandProperty ProcessId"
       ],
       { encoding: 'utf8', timeout: 4000, windowsHide: true }
     );
