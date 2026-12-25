@@ -53,7 +53,10 @@ or an unmistakable equivalent, at any point in the conversation.
     - `Uncommitted files`
     - `First action`
     Only include items checked to be true and still relevant.
-3b. **Auto-start a new interactive chat ONLY when the USER explicitly types `New Chat` / `/newchat` (user decision 2026-12-24):**
+3b. **Auto-start a new interactive chat whenever the USER asks to move to a new chat (user decision 2026-12-24, clarified 2026-12-25):**
+    This applies to ANY clear user request to start or move to a new chat — including
+    `New Chat`, `/newchat`, `"start a new chat"`, `"let's do this in a new chat"`,
+    `"move this to a new chat"`, or any unmistakable equivalent.
     Use Antigravity's local `ConversationService/CreateConversation` HTTP+JSON endpoint so
     the user can open and interact with the new chat in the foreground:
     - Default model for ALL automatic new chats (user decision 2026-12-24): use
