@@ -485,3 +485,11 @@ Next time: combine port discovery and OpenAPI route lookup into a single command
 - **What went well:** Clean parallel split (code+build helper vs hook+reports helper), fast diagnosis of the multi-segment Wan 2.2 I2V+SVI continuation disk gap, all helpers stayed well under 20 steps and 40k avg context.
 - **Misses:** None.
 - **Next time:** Keep splitting independent code/non-code work into parallel Hydrogen Low helpers.
+
+## 2026-12-25 — Antigravity — Opening-still default for all video models + newchat clarification
+
+- Tool: Antigravity (main: gemini-4-neon-low, 12 steps, avg 52.6k; helper: gemini-4-hydrogen-low, 9 steps, avg 33.8k)
+- Task: Opening-still default for all supporting video models + exe rebuild, newchat skill auto-launch clarification, shelve Wan 2.2 standalone & LF15 in Reports_to_make.md.
+- What went well: Fast 12-step main chat, 56% batched, delegated AI-instruction edits + exe build + commit to a single 9-step Hydrogen Low helper, zero polling, zero foreground waits.
+- Misses: Combined Remove-Item with env-file read in one shell call (tripped protect_files hook); passed file path instead of text to reports_store.parse_reports on first verify.
+- Strategy for next time: Keep shell deletes separate from commands referencing the env file; pass file contents to parse_reports.
