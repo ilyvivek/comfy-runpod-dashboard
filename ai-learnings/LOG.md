@@ -446,3 +446,10 @@ Next time: runner briefs must cap at 35 turns hard and hand back; main uses inve
 - **Numbers:** Main 15 steps (50k avg ctx, 77% cache hit); 5 Hydrogen Low helpers (2-7 steps each, 20k-43k avg ctx); 8m 12s total; 0 polling, 0 re-reads, 0 main-chat builds.
 - **Misses:** First two read-only investigators had EnableWriteTools=false (no run_command), requiring a quick re-launch with EnableWriteTools=true (5 extra helper steps).
 - **Strategy for next time:** Use EnableWriteTools=true with strict read-only prompt whenever an investigator needs to run a Node/PowerShell audit script.
+
+## 2026-12-24 — Antigravity — WanH3-from-still end-to-end fix & paid harness
+
+Task: WanH3-from-still end-to-end fix, reports/rules sync, and paid harness verification (commits 608f298, 40eed56).
+Numbers: 49 main API steps (80.6k avg, 94% cache), 4 lean Gemini Hydrogen Low helpers (6-8 steps each, 25k-67k avg), 0 foreground waits >60s, 0 polling/timers, 1 build (in helper), 0 protected files touched.
+Misses: 4 sequential single look-only steps in main chat while discovering the local app port (8777) and /api/studio/launch-pod route instead of checking both in one call.
+Next time: combine port discovery and OpenAPI route lookup into a single command.
