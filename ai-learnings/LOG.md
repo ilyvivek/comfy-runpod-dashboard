@@ -493,3 +493,11 @@ Next time: combine port discovery and OpenAPI route lookup into a single command
 - What went well: Fast 12-step main chat, 56% batched, delegated AI-instruction edits + exe build + commit to a single 9-step Hydrogen Low helper, zero polling, zero foreground waits.
 - Misses: Combined Remove-Item with env-file read in one shell call (tripped protect_files hook); passed file path instead of text to reports_store.parse_reports on first verify.
 - Strategy for next time: Keep shell deletes separate from commands referencing the env file; pass file contents to parse_reports.
+
+## 2026-12-25 — Antigravity — Revert video VRAM default to 15k + automatic peak-VRAM learning
+
+- Tool: Antigravity (main: gemini-4-neon-low, 29 steps total, avg 69.8k, 91% cache hit; helper 2: gemini-4-hydrogen-low, 12 steps, avg 37.5k, 87% cache hit)
+- Task: Diagnosed WanH3 80 GB VRAM jump to commit c070d73 (_VIDEO_BYTES_PER_TOKEN 38k), reverted default to 15k, added automatic per-model peak-VRAM learning in gpu_stats.json, rebuilt exe.
+- What went well: Pinpointed exact root cause in 2 batched lookups; fresh 12-step Hydrogen Low helper implemented all 5 files, ran offline verification, rebuilt exe cleanly, and pushed 9e64aa1; zero polling, zero foreground waits.
+- Misses: None in this second task (2 builds total across the chat only because the user asked for this follow-up fix after the first task closed).
+- Strategy for next time: Continue keeping follow-up implementations in fresh short Hydrogen Low helpers.
