@@ -477,3 +477,11 @@ Next time: combine port discovery and OpenAPI route lookup into a single command
 - **What went well:** Fast log diagnosis (pinpointed the exact 4-second park-then-rewake loop), clean plan-before-edit, delegated edit + rebuild cleanly to Hydrogen Low, zero misses.
 - **Misses:** None.
 - **Next time:** Keep this exact pattern — targeted log grep in main, one-shot brief to Hydrogen Low for edit + build.
+
+## 2026-12-25 — Antigravity — Multi-segment Wan 2.2 disk sizing, remove Hunyuan option, weekly audit & 2 open reports
+
+- **Task:** Fix multi-segment (>5s) Wan 2.2 disk sizing, remove Hunyuan Video from Options menu, expand weekly_usage_audit.js, and add 2 open reports to dist\Reports_to_make.md
+- **Numbers:** Main 20 steps (70k avg context, 83% cache hit); 3 Gemini Hydrogen (Low) helpers: 18/13/7 steps (36k/39.5k/30.4k avg context, 80-89% cache hit); 23m 41s total; 0 foreground waits >60s; 0 polling; 2 builds (one per approved batch, both in helpers).
+- **What went well:** Clean parallel split (code+build helper vs hook+reports helper), fast diagnosis of the multi-segment Wan 2.2 I2V+SVI continuation disk gap, all helpers stayed well under 20 steps and 40k avg context.
+- **Misses:** None.
+- **Next time:** Keep splitting independent code/non-code work into parallel Hydrogen Low helpers.
