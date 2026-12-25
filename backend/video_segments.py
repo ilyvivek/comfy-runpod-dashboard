@@ -81,17 +81,17 @@ def _floor_gb(models: list[dict[str, Any]], width: int, height: int, frames: int
     return float(_vram_floor_for_set(models, res, frames=frames)[0])
 
 
-def _video_extra_gb(width: int, height: int, frames: int) -> float:
+def _video_extra_gb(width: int, height: int, frames: int, models: Any = None) -> float:
     """The DiT sampler's working set (GB) for `frames` at this canvas — the SAME
     formula runpod_manager uses: frames × (W/16) × (H/16) tokens at ~15 KB/token,
     floored at 4 GB."""
-    from backend.runpod_manager import _VIDEO_BYTES_PER_TOKEN, _VIDEO_EXTRA_FLOOR_GB
+    from backend.runpod_manager import _effective_video_bytes_per_token, _VIDEO_EXTRA_FLOOR_GB
     w = int(width or 0)
     h = int(height or 0)
     if w <= 0 or h <= 0 or int(frames or 0) <= 0:
         return 0.0
     tokens = int(frames) * (w // 16) * (h // 16)
-    return max(tokens * _VIDEO_BYTES_PER_TOKEN / (1024 ** 3), _VIDEO_EXTRA_FLOOR_GB)
+    return max(tokens * _effective_video_bytes_per_token(models) / (1024 ** 3), _VIDEO_EXTRA_FLOOR_GB)
 
 
 def grid_snap_up(

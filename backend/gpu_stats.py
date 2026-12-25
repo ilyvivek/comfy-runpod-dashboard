@@ -862,3 +862,52 @@ def reset_pair(gpu_id: str, cloud: str) -> dict[str, Any]:
         "(neutral 0.5); every other pair keeps its data.", key,
     )
     return {"ok": True, "cleared": True}
+
+
+def record_video_vram_sample(
+    pipeline: str,
+    peak_vram_gb: float,
+    weights_gb: float,
+    frames: int,
+    width: int,
+    height: int,
+) -> float | None:
+    """Record a measured peak-VRAM sample for a video model family in gpu_stats.json."""
+    tokens = int(frames) * (int(width) // 16) * (int(height) // 16)
+    if tokens <= 0 or float(peak_vram_gb or 0.0) <= 0.0:
+        return None
+    working_gb = max(float(peak_vram_gb) - float(weights_gb or 0.0), 0.5)
+    bpt = (working_gb * (1024 ** 3)) / tokens
+    bpt = max(4_000.0, min(45_000.0, bpt))
+    pl = str(pipeline or "").strip().lower() or "default"
+    data = load()
+    vram_map = data.setdefault("video_vram_bpt", {})
+    samples = vram_map.setdefault(pl, [])
+    samples.append(round(bpt, 1))
+    if len(samples) > 10:
+        del samples[:-10]
+    save(data)
+    logger.info(
+        "[GPUStats] Recorded video VRAM sample for %s: peak %.1f GB (weights %.1f GB, working %.1f GB, %d fr @ %dx%d) -> %.0f bytes/token.",
+        pl, float(peak_vram_gb), float(weights_gb or 0.0), working_gb, int(frames), int(width), int(height), bpt,
+    )
+    return bpt
+
+
+def get_video_bytes_per_token(pipeline: str | None = None, default: float = 15_000.0) -> tuple[float, bool]:
+    """Return (bytes_per_token, is_learned) for the given video model family."""
+    pl = str(pipeline or "").strip().lower()
+    if not pl:
+        return (float(default), False)
+    data = load()
+    samples = [float(x) for x in ((data.get("video_vram_bpt") or {}).get(pl) or []) if float(x) > 0]
+    if not samples:
+        return (float(default), False)
+    s_sorted = sorted(samples)
+    if len(s_sorted) < 3:
+        base = s_sorted[-1]
+    else:
+        idx = min(len(s_sorted) - 1, int(0.75 * (len(s_sorted) - 1)))
+        base = s_sorted[idx]
+    val = max(6_000.0, min(45_000.0, base * 1.15))
+    return (val, True)

@@ -434,8 +434,31 @@ def _merge_model_sets(primary: list[dict[str, Any]], extra: list[dict[str, Any]]
 # 48 GB A40, while 120 frames fits — ~15 KB per token (x1.25 safety) with a
 # 4 GB floor. This pushes 15 s/1080p to an 80 GB card and lets 5 s/1080p stay
 # on 48 GB, both matching the real behavior.
-_VIDEO_BYTES_PER_TOKEN = 38_000.0
+_VIDEO_BYTES_PER_TOKEN = 15_000.0
 _VIDEO_EXTRA_FLOOR_GB = 4.0
+
+
+def _effective_video_bytes_per_token(model_set: Any = None) -> float:
+    """Return learned bytes/token for the video model family, or _VIDEO_BYTES_PER_TOKEN."""
+    try:
+        names = " ".join(str(m.get("filename") or "").lower() for m in (model_set or []) if isinstance(m, dict))
+        has_wan = "wan" in names
+        has_minimax = "minimax" in names
+        if has_wan and has_minimax:
+            pipeline = "wanh3"
+        elif has_minimax:
+            pipeline = "minimax"
+        elif has_wan:
+            pipeline = "wan22"
+        else:
+            pipeline = None
+        from backend import gpu_stats
+        val, is_learned = gpu_stats.get_video_bytes_per_token(pipeline, default=_VIDEO_BYTES_PER_TOKEN)
+        if is_learned:
+            logger.info("[PodManager] Video VRAM sizing using learned %.0f bytes/token for %s (default %.0f).", val, pipeline, _VIDEO_BYTES_PER_TOKEN)
+        return float(val)
+    except Exception:
+        return _VIDEO_BYTES_PER_TOKEN
 
 
 # Seconds of zero download growth after which the app stops the pod (user-owned value, unchanged;
@@ -624,7 +647,7 @@ def _vram_floor_for_set(
                 # @ 1080p OOM'd a 48 GB A40 while the floor said 24 GB). Floor =
                 # max(concurrent weights, checkpoint + video working set).
                 _tokens = _frames * (_mw // 16) * (_mh // 16)
-                _video_extra = max(_tokens * _VIDEO_BYTES_PER_TOKEN / (1024 ** 3), _VIDEO_EXTRA_FLOOR_GB)
+                _video_extra = max(_tokens * _effective_video_bytes_per_token(model_set) / (1024 ** 3), _VIDEO_EXTRA_FLOOR_GB)
                 _ckpt_gb = _model_vram_gb(_base)
                 # PEAK-STAGE SIZING (user-approved 2026-12-20): ComfyUI runs with
                 # --disable-smart-memory, so the text encoder is freed after the

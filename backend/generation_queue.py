@@ -1300,6 +1300,32 @@ class GenerationQueue:
                 price_per_hr=float(runpod_manager.state.cost_per_hr or 0.0),
             )
             self._session_media_counts[_media_kind] = _prior_cnt + 1
+            if _frames_n > 0 and _w_n > 0 and _h_n > 0:
+                try:
+                    _base_url = str(getattr(runpod_manager.state, "comfy_url", "") or "").rstrip("/")
+                    if _base_url:
+                        import urllib.request as _ur
+                        import json as _json
+                        with _ur.urlopen(f"{_base_url}/system_stats", timeout=3.0) as _resp:
+                            _stats = _json.loads(_resp.read().decode("utf-8"))
+                        _devs = _stats.get("devices") or []
+                        if _devs:
+                            _d0 = _devs[0]
+                            _vt = float(_d0.get("vram_total") or 0.0)
+                            _vf = float(_d0.get("vram_free") or 0.0)
+                            _used_b = (_vt - _vf) if (_vt > 0 and _vf >= 0) else float(_d0.get("torch_vram_total") or 0.0)
+                            if _used_b > 0:
+                                _peak_gb = _used_b / (1024 ** 3)
+                                try:
+                                    _weights_gb = float(runpod_manager._vram_floor_for_set(job.models, None, frames=None)[0] or 0.0)
+                                except Exception:
+                                    _weights_gb = 0.0
+                                _mn = " ".join(str(m.get("filename") or "").lower() for m in (job.models or []) if isinstance(m, dict))
+                                _pl = "wanh3" if ("wan" in _mn and "minimax" in _mn) else ("minimax" if "minimax" in _mn else ("wan22" if "wan" in _mn else ""))
+                                from backend import gpu_stats as _gs
+                                _gs.record_video_vram_sample(_pl, _peak_gb, _weights_gb, _frames_n, _w_n, _h_n)
+                except Exception:
+                    pass
             if _frames_n > 0:
                 # Diagnostics only: one plain-English line per finished video job.
                 _vsecs = job.finished_at - _gen_t0
