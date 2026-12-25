@@ -3092,9 +3092,10 @@ enqueue_generation) with THREE differences:
      wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors +
      umt5_xxl_fp8_e4m3fn_scaled.safetensors + wan_2.1_vae.safetensors (16-channel
      VAE; only TI2V-5B uses wan2.2_vae.safetensors), with ModelSamplingSD3
-     shift 5.0 applied after LoRAs. For high realism, use 20 steps, CFG 3.5,
-     no LightX2V; reserve 4-step LightX2V High+Low LoRAs
-     at CFG 1.0 for fast drafts only. Render canvas 1280x704 at 16 fps (omit width/height; the app then frame-interpolates it with RIFE to the user's Wan output fps setting, default 24, 32 and 48 available; no upscaler by default); frame count
+     shift 5.0 applied after LoRAs. By default for both T2V and I2V, use 4-step
+     LightX2V High+Low LoRAs (`steps 4, cfg 1.0`); use full 20-step sampling at
+     CFG 3.5 without LightX2V only when the user explicitly asks for
+     full/unaccelerated quality. Render canvas 1280x704 at 16 fps (omit width/height; the app then frame-interpolates it with RIFE to the user's Wan output fps setting, default 24, 32 and 48 available; no upscaler by default); frame count
      snaps to the 4k+1 grid. Wan uses plain natural-language cinematic prose
      plus a negative prompt (NOT MiniMax H3's six-section markup).
    - First-to-last frame bridge shots: set optional `last_frame_image` in the
