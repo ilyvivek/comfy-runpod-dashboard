@@ -3070,6 +3070,13 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                                    "title": str(params.get("post_title") or "")}
         except Exception as _fx_exc:
             logger.warning("[Film] Could not attach the shot list entry to the job (%s) - the film record uses defaults.", _fx_exc)
+        try:
+            _enq_frames = int(params.get("frames") or 0)
+            if _enq_frames > 81:
+                from backend.video_segments import add_svi_models_for_job as _add_svi_enq
+                _add_svi_enq(models, _enq_frames, int(params.get("_video_segment_frames") or 81), where="enqueue_generation")
+        except Exception as _svi_enq_exc:
+            logger.warning("[VideoSeg] Could not add SVI/I2V models in enqueue_generation (%s).", _svi_enq_exc)
         job = await generation_queue.add_job(
             source="ai",
             models=models,
