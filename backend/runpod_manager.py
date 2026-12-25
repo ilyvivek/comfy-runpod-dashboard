@@ -435,7 +435,7 @@ def _merge_model_sets(primary: list[dict[str, Any]], extra: list[dict[str, Any]]
 # 4 GB floor. This pushes 15 s/1080p to an 80 GB card and lets 5 s/1080p stay
 # on 48 GB, both matching the real behavior.
 _VIDEO_BYTES_PER_TOKEN = 38_000.0
-_VIDEO_EXTRA_FLOOR_GB = 10.0
+_VIDEO_EXTRA_FLOOR_GB = 4.0
 
 
 # Seconds of zero download growth after which the app stops the pod (user-owned value, unchanged;
@@ -5858,20 +5858,47 @@ class RunPodManager:
         if not candidates:
             logger.info("[PodManager] No parked pod meets the %.0f GB VRAM requirement — launching a fresh pod.", eff_min_vram)
             return None
-        if min_disk_gb > 0:
-            disk_fitting = [
-                p for p in candidates
-                if float(p.get("disk_gb") or 0) <= 0 or float(p.get("disk_gb") or 0) >= min_disk_gb
-            ]
-            for _p in candidates:
-                if _p not in disk_fitting:
-                    logger.info(
-                        "[PodManager] Parked pod %s (%s, %.0f GB disk) has too little disk for this job (expected >= %.0f GB) — leaving it parked and untouched.",
-                        _p.get("pod_id"), _p.get("gpu_label") or _p.get("gpu_id") or "?", float(_p.get("disk_gb") or 0), min_disk_gb,
-                    )
-            candidates = disk_fitting
+        # Build filename -> size_mb map from request models, per_job_sets, and recipe library
+        _size_by_name: dict[str, float] = {}
+        try:
+            from backend.recipe_library import load_library
+            for _lm in (load_library().get("models") or []):
+                if isinstance(_lm, dict):
+                    _lfn = (str(_lm.get("filename") or "").strip() or str(_lm.get("url") or "").rsplit("/", 1)[-1]).lower()
+                    if _lfn and float(_lm.get("size_mb") or 0) > 0:
+                        _size_by_name[_lfn] = float(_lm.get("size_mb") or 0)
+        except Exception:
+            pass
+        _req_all_names: set[str] = set()
+        for _m_list in ([models or []] + list(per_job_sets or [])):
+            for _m in (_m_list or []):
+                if not isinstance(_m, dict):
+                    continue
+                _fn = (str(_m.get("filename") or "").strip() or str(_m.get("url") or "").rsplit("/", 1)[-1]).lower()
+                if not _fn:
+                    continue
+                _req_all_names.add(_fn)
+                if float(_m.get("size_mb") or 0) > 0:
+                    _size_by_name[_fn] = float(_m.get("size_mb") or 0)
+
+        disk_fitting = []
+        for _p in candidates:
+            _p_disk_gb = float(_p.get("disk_gb") or 0)
+            _p_names = {str(_fn).strip().lower() for _fn in (_p.get("models") or []) if str(_fn).strip()}
+            _union_names = _p_names | _req_all_names
+            _combined_mb = sum(_size_by_name.get(_fn, 0.0) for _fn in _union_names)
+            _combined_disk_gb = float(int((8.0 * 1024.0 + _combined_mb * 1.15) / 1024.0) + 1)
+            _need_disk_gb = max(float(min_disk_gb or 0.0), _combined_disk_gb)
+            if _p_disk_gb > 0 and _p_disk_gb < _need_disk_gb:
+                logger.info(
+                    "[PodManager] Parked pod %s (%s, %.0f GB disk) has too little disk (expected >= %.0f GB disk for existing + new models, found %.0f GB) — leaving it parked and untouched.",
+                    _p.get("pod_id"), _p.get("gpu_label") or _p.get("gpu_id") or "?", _p_disk_gb, _need_disk_gb, _p_disk_gb,
+                )
+                continue
+            disk_fitting.append(_p)
+        candidates = disk_fitting
         if not candidates:
-            logger.info("[PodManager] No parked pod meets the %.0f GB disk requirement — launching a fresh pod.", min_disk_gb)
+            logger.info("[PodManager] No parked pod meets the combined disk requirement — launching a fresh pod.")
             return None
 
         def _rank_parked(entry: dict[str, Any]) -> tuple[int, int, float]:

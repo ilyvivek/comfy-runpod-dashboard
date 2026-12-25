@@ -469,3 +469,11 @@ Next time: combine port discovery and OpenAPI route lookup into a single command
 - Numbers: Main 28 API steps (avg 66.5k/step, 88% cache hit); 3 helpers on Hydrogen Low (6, 4, 13 API steps; avg 30k–53k/step); 46% batched; 1 background build in helper; 0 foreground waits >60s.
 - Misses: 1 tiny `Start-Sleep -Seconds 1` during the `stop_guard.js` diagnostic command.
 - Strategy for next time: keep helpers short and focused (all 3 stayed <=13 steps) and avoid even 1-second sleeps in diagnostic commands.
+
+## 2026-12-25 — Antigravity — Fix parked-pod combined disk sizing & lower _VIDEO_EXTRA_FLOOR_GB
+
+- **Task:** Fix parked-pod combined disk sizing (_try_resume_parked_pod) + lower _VIDEO_EXTRA_FLOOR_GB back to 4.0 + rebuild exe
+- **Numbers:** Main 10 steps (52.7k avg context, 74% cache hit); 1 Gemini Hydrogen (Low) helper: 18 steps (36.0k avg context, 89% cache hit); 5m 6s total; 0 foreground waits >60s; 0 polling; 1 build (in helper).
+- **What went well:** Fast log diagnosis (pinpointed the exact 4-second park-then-rewake loop), clean plan-before-edit, delegated edit + rebuild cleanly to Hydrogen Low, zero misses.
+- **Misses:** None.
+- **Next time:** Keep this exact pattern — targeted log grep in main, one-shot brief to Hydrogen Low for edit + build.
