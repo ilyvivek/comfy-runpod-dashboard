@@ -25,10 +25,12 @@ check_timeout_s = 3000
 retry_once_on_inconclusive = False
 allow_boot_rerace = True
 SIZES = lf.SIZES
+_state: dict = {}
 
 
 async def setup(harness: dict) -> None:
     await lf.paid_setup(harness, LABEL, KEY)
+    await lf.setup_gpu(harness, LABEL, _state)
 
 
 async def teardown(harness: dict) -> None:
