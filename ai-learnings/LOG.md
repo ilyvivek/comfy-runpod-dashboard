@@ -509,3 +509,10 @@ Next time: combine port discovery and OpenAPI route lookup into a single command
 - What went well: Diagnosed in 1 log search + 1 file read; delegated 1-line fix + rebuild + push to a fresh Hydrogen Low helper cleanly.
 - Misses: None.
 - Strategy for next time: Keep diagnosing with evidence first and delegating builds to fresh Hydrogen Low helpers.
+
+## 2026-12-25 — Antigravity — GPU reliability tabs, explore-new-GPUs toggle, and WanH3 opening-still crop fix
+
+- **Task:** Add Image/Video tabs to GPU reliability panel, add "Explore new / least-used GPUs" toggle in launch settings, fix WanH3 opening-still center-crop zoom, check latest WanH3/H3 generations, review pending verification & tracking reports, and compare video vs image boot timings.
+- **Numbers:** 9m 30s; Main 11 API steps (avg 43.8k/step, 83% batched); 4 Hydrogen Low helpers (6–13 steps each, avg 35k–47k/step); 1 background build by helper; 0 polling/timers/re-reads.
+- **Misses:** None significant; one minor shell command was blocked on turn 2 because it combined `Remove-Item` with reading `dist/.env` in the same command, costing 1 extra step.
+- **Strategy:** Keep delegating parallel investigations and implementation+build to Hydrogen Low helpers; keep shell commands reading `.env` separate from file-deletion commands.
