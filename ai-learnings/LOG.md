@@ -501,3 +501,11 @@ Next time: combine port discovery and OpenAPI route lookup into a single command
 - What went well: Pinpointed exact root cause in 2 batched lookups; fresh 12-step Hydrogen Low helper implemented all 5 files, ran offline verification, rebuilt exe cleanly, and pushed 9e64aa1; zero polling, zero foreground waits.
 - Misses: None in this second task (2 builds total across the chat only because the user asked for this follow-up fix after the first task closed).
 - Strategy for next time: Continue keeping follow-up implementations in fresh short Hydrogen Low helpers.
+
+## 2026-12-25 — Antigravity — Fix target_card_vram_gb for WanH3 48 GB targeting
+
+- Tool: Antigravity (main: gemini-4-neon-low; helper 3: gemini-4-hydrogen-low)
+- Task: Fixed target_card_vram_gb in backend/video_segments.py (frames=1 instead of None) so 10 s 2K WanH3 targets 48 GB cards instead of 80 GB cards, rebuilt exe, pushed 38386af.
+- What went well: Diagnosed in 1 log search + 1 file read; delegated 1-line fix + rebuild + push to a fresh Hydrogen Low helper cleanly.
+- Misses: None.
+- Strategy for next time: Keep diagnosing with evidence first and delegating builds to fresh Hydrogen Low helpers.
