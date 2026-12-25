@@ -66,7 +66,11 @@ try {
     'Pay special attention to: (1) whether the weekly limit was burned quickly (daily token/step burn rate and peak days); ' +
     '(2) any chats or helpers whose consumption rate would exceed a weekly limit if that pace continued (chats >50 steps or >100k avg context, ' +
     'helpers >35 steps, models above Neon Low, polling loops, or repeated reads); ' +
-    '(3) any new usage-limit leaks not yet caught by .agents/hooks/. ' +
+    '(3) any new usage-limit leaks not yet caught by .agents/hooks/; ' +
+    '(4) re-evaluate the chat-size and step-count reminder thresholds (currently 50 main steps, 35 helper steps, 100k avg context): ' +
+    'compare them against the actual step counts and context sizes that completed chats needed to finish their goals effectively — ' +
+    'if most chats finish well below the current cap (e.g. 10+ steps lower), recommend lowering the threshold to save usage limit; ' +
+    'if chats routinely need more room to finish cleanly, recommend raising it. ' +
     'Present the findings and concrete proposed adjustments to GEMINI.md, .agents/hooks/, or ai-learnings/LEARNINGS.md, then STOP and wait for the user\'s approval before making any edits.';
 
   const [host, portStr] = addr.split(':');
