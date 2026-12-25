@@ -434,8 +434,8 @@ def _merge_model_sets(primary: list[dict[str, Any]], extra: list[dict[str, Any]]
 # 48 GB A40, while 120 frames fits — ~15 KB per token (x1.25 safety) with a
 # 4 GB floor. This pushes 15 s/1080p to an 80 GB card and lets 5 s/1080p stay
 # on 48 GB, both matching the real behavior.
-_VIDEO_BYTES_PER_TOKEN = 15_000.0
-_VIDEO_EXTRA_FLOOR_GB = 4.0
+_VIDEO_BYTES_PER_TOKEN = 38_000.0
+_VIDEO_EXTRA_FLOOR_GB = 10.0
 
 
 # Seconds of zero download growth after which the app stops the pod (user-owned value, unchanged;
