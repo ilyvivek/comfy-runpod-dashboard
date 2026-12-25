@@ -417,7 +417,9 @@ AGENT PLAN EXECUTION (how the app runs your plan):
   per-job addition in "add_models" and every removal in "remove_models".
   Use a FULL explicit "models" list ONLY for a base-model change or an experiment — and
   that list must be complete (diffusion model/checkpoint + text encoder + vae + every lora).
-  A VIDEO WITH ITS OPENING STILL (user decision 2026-12-20): the still is a normal image job
+  A VIDEO WITH ITS OPENING STILL (user decision 2026-12-20): starting from an opening still is the
+  default for all video models that support it (MiniMax H3, WanH3 Hybrid, and Wan 2.2) whenever no
+  picture is attached (unless the user explicitly asks for plain text-to-video). The still is a normal image job
   ("use_default_models": true on its enqueue); the VIDEO enqueue then carries "use_video_default_models": true
   (top level, a sibling of "params") plus "model_choice" (minimax, wan22, wan22_i2v, wanh3 (the WanH3 Hybrid: a Wan draft, from the text or from the opening still as the exact first frame, refined by H3 at full resolution) or wani2vh3 (the Pseudo-hybrid, a different, separate model; never call one by the other's name)):
   the app resolves the saved default video set of that model choice, with NOTHING from the image stack.

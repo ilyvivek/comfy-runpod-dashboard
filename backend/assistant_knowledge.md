@@ -3014,27 +3014,31 @@ enqueue_generation) with THREE differences:
    text-to-video with a different woman and no first frame.
 
 3b. **NO PICTURE? CREATE THE OPENING IMAGE FIRST (HARD RULE, user mandate 2026-11-24):**
-   when the user asks for a MiniMax H3 video and NO picture is attached and no
-   stored reference picture is set, do NOT plan plain text-to-video. Plan TWO
+   starting from an opening still is the default for all video models that
+   support it (MiniMax H3, WanH3 Hybrid, and Wan 2.2) whenever NO picture is
+   attached and no stored reference picture is set (unless the user explicitly
+   asks for plain text-to-video). Do NOT plan plain text-to-video. Plan TWO
    enqueue_generation steps, in THIS order:
    (a) the OPENING IMAGE first: design the still exactly as a normal image
    request (the same concepts, guidelines, fetches, model pick, settings,
    resolution and negative prompt) and enqueue it with its own IMAGE model set,
    with NO "frames", NO "fps", and NO "auto_first_frame";
-   (b) the MiniMax H3 VIDEO second: the same scene and subject continuing from
-   that still, with "frames", "fps" and "auto_first_frame": true in its params
-   and NO reference picture.
+   (b) the VIDEO second: the same scene and subject continuing from that still,
+   with "frames", "fps" and "auto_first_frame": true in its params and NO
+   reference picture.
    The opening image step MUST be the FIRST enqueue step of the plan; the video
    step MUST come after it. Never set "auto_first_frame" when a picture is
    attached (that picture is already the first frame), and never set it on an LTX
-   video (LTX is text-to-video only) — on a Wan, VACE or Animate video it is
-   allowed and becomes that clip's start/reference image. If the opening image fails,
-   the video is NOT generated.
-   THE APP SUPPLIES THAT OPENING IMAGE AS `<Picture 1>`: at run time the video
-   job receives the still as its frame-0 guide AND as the `<Picture 1>` identity
-   reference, so the video prompt must define `<Picture 1>`, start the summary
-   with `[keyframe completion]`, and mark `<Picture 1>` fully_preserved in every
-   shot — exactly as if the picture had been attached.
+   video (LTX is text-to-video only). If the opening image fails, the video is
+   NOT generated.
+   FOR MINIMAX H3 ONLY, THE APP SUPPLIES THAT OPENING IMAGE AS `<Picture 1>`: at
+   run time a MiniMax H3 video job receives the still as its frame-0 guide AND
+   as the `<Picture 1>` identity reference, so a MiniMax H3 video prompt must
+   define `<Picture 1>`, start the summary with `[keyframe completion]`, and
+   mark `<Picture 1>` fully_preserved in every shot — exactly as if the picture
+   had been attached. Wan 2.2 and WanH3 Hybrid use the opening still via
+   `"auto_first_frame": true` with their own prompt formats (never `<Picture 1>`
+   or `[keyframe completion]`).
 
 3c. **PROMPT STRUCTURE — SIX SECTIONS (HARD RULE, user decision 2026-11-24):**
    the video prompt is written as six labeled sections in this order, in
@@ -3126,11 +3130,13 @@ A MINIMAX H3 VIDEO ALSO REQUIRES ITS OWN text encoder, VIDEO VAE, AND AUDIO
       higher-quality alternative), the video VAE
       minimax_h3_video_vae_fp16.safetensors, and the audio VAE
       minimax_h3_audio_vae_fp32.safetensors.
-VIDEO PLAN CHECKLIST (user decision 2026-12-20) — a video is normally TWO jobs:
+VIDEO PLAN CHECKLIST (user decision 2026-12-20) — a video is normally TWO jobs
+      (JOB 1 = OPENING STILL and JOB 2 = VIDEO with "auto_first_frame": true is
+      the default for all video models that support it (MiniMax H3, WanH3 Hybrid, and Wan 2.2)):
       JOB 1 = the OPENING STILL: a normal high-quality IMAGE designed exactly like an
       image request (default image stack via "use_default_models": true on ITS
       enqueue, a photographic still prompt, image settings, no frames). JOB 2 = the
-      H3 VIDEO starting from that still: (1) it carries "use_video_default_models": true
+      VIDEO starting from that still: (1) it carries "use_video_default_models": true
       and "model_choice" (the saved default video set of that model choice:
       checkpoint + text encoder + video VAE + audio VAE + the standing video LoRAs),
       NOTHING from the image stack, never "use_default_models": true; extras for
