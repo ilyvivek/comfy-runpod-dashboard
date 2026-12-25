@@ -12,7 +12,7 @@
 const fs = require('fs');
 
 const a = process.argv.slice(2);
-const opt = { file: null, log: null, stall: 90, max: 3600, pid: null };
+const opt = { file: null, log: null, stall: 180, max: 3600, pid: null };
 for (let i = 0; i < a.length; i++) {
   const k = a[i];
   if (k === '--file') opt.file = a[++i];
@@ -77,10 +77,11 @@ function tick() {
     if (alive(opt.pid)) pidSeen = true;
     else if (pidSeen || now - start > 10000) return done('FINISHED: harness process ' + opt.pid + ' is no longer running');
   }
-  const last = Math.max(outGrew, logGrew || 0);
-  if (now - last > opt.stall * 1000) {
-    return done('STALLED: no new output for ' + Math.round((now - last) / 1000) + 's (output file last grew at ' + iso(outGrew) +
-      ', log last grew at ' + (opt.log ? iso(logGrew) : 'n/a - no --log given') + ')');
+  // Track harness-console silence directly: background dashboard.log polling (e.g. pod GPU logs every 6s)
+  // must not reset the stall timer forever while the harness itself makes no progress.
+  if (now - outGrew > opt.stall * 1000) {
+    return done('STALLED: no new harness console output for ' + Math.round((now - outGrew) / 1000) + 's (console last grew at ' + iso(outGrew) +
+      ', log last grew at ' + (opt.log ? iso(logGrew) : 'n/a') + ')');
   }
 }
 setInterval(tick, 5000);
