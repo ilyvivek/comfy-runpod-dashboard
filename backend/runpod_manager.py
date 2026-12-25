@@ -2827,6 +2827,7 @@ class RunPodManager:
                     per_job_resolutions=per_job_resolutions,
                     per_job_frames=per_job_frames,
                     min_vram_gb=min_vram_gb,
+                    min_disk_gb=float(container_disk_gb or 0),
                     on_boot=on_boot,
                     on_live_download=on_live_download,
                     purpose=_req_purpose,
@@ -5826,6 +5827,7 @@ class RunPodManager:
         per_job_resolutions: list[tuple[int, int] | None] | None = None,
         per_job_frames: list[int | None] | None = None,
         min_vram_gb: float = 0.0,
+        min_disk_gb: float = 0.0,
         on_boot: Optional[Any] = None,
         on_live_download: Optional[Any] = None,
         purpose: str = "image",
@@ -5875,6 +5877,21 @@ class RunPodManager:
             candidates = fitting
         if not candidates:
             logger.info("[PodManager] No parked pod meets the %.0f GB VRAM requirement — launching a fresh pod.", eff_min_vram)
+            return None
+        if min_disk_gb > 0:
+            disk_fitting = [
+                p for p in candidates
+                if float(p.get("disk_gb") or 0) <= 0 or float(p.get("disk_gb") or 0) >= min_disk_gb
+            ]
+            for _p in candidates:
+                if _p not in disk_fitting:
+                    logger.info(
+                        "[PodManager] Parked pod %s (%s, %.0f GB disk) has too little disk for this job (expected >= %.0f GB) — leaving it parked and untouched.",
+                        _p.get("pod_id"), _p.get("gpu_label") or _p.get("gpu_id") or "?", float(_p.get("disk_gb") or 0), min_disk_gb,
+                    )
+            candidates = disk_fitting
+        if not candidates:
+            logger.info("[PodManager] No parked pod meets the %.0f GB disk requirement — launching a fresh pod.", min_disk_gb)
             return None
 
         def _rank_parked(entry: dict[str, Any]) -> tuple[int, int, float]:
