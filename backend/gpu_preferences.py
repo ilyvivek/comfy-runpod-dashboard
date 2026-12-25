@@ -58,6 +58,7 @@ def _empty_store() -> dict[str, Any]:
         "max_price_hr_image": 0.0,
         "max_price_hr_video": 0.0,
         "provider_max_price_hr": {},
+        "explore_new_gpus": False,
     }
 
 
@@ -135,6 +136,20 @@ def _norm(gpu_id: str) -> str:
 
 def _pair_key(gpu_id: str, cloud: str) -> str:
     return f"{_norm(gpu_id)}|{str(cloud or '').strip().upper()}"
+
+
+def explore_new_gpus() -> bool:
+    """Whether to race GPUs with zero or the fewest prior runs first."""
+    return bool(load().get("explore_new_gpus", False))
+
+
+def set_explore_new_gpus(enabled: bool) -> dict[str, Any]:
+    """Enable or disable the explore-new-GPUs ranking mode."""
+    data = load()
+    data["explore_new_gpus"] = bool(enabled)
+    save(data)
+    logger.info("[GpuPrefs] Explore new / least-used GPUs set to %s.", "ON" if data["explore_new_gpus"] else "OFF")
+    return {"ok": True, "explore_new_gpus": data["explore_new_gpus"]}
 
 
 def pair_key(gpu_id: str, cloud: str) -> str:

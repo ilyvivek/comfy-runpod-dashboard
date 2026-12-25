@@ -714,6 +714,24 @@ def corrected_score(
     return rel + (EXPLORATION_BONUS if untried else 0.0) - DOLLAR_WEIGHT * cost
 
 
+def prior_runs_for_media(
+    gpu_id: str,
+    cloud: str,
+    media: str = "image",
+    data: dict[str, Any] | None = None,
+) -> int:
+    """Number of prior boot outcomes recorded for (gpu_id, cloud) and media."""
+    store = data if data is not None else load()
+    m = _norm_media(media)
+    p = (store.get("pairs") or {}).get(_key(gpu_id, cloud))
+    if not isinstance(p, dict):
+        return 0
+    outcomes = p.get(f"{m}_boot_outcomes")
+    if isinstance(outcomes, list) and len(outcomes) > 0:
+        return len(outcomes)
+    return int(p.get("boots_ok") or len(p.get("boot_seconds") or [])) + int(p.get("boot_failures") or 0)
+
+
 def rank_key(
     gpu_id: str,
     cloud: str,
@@ -722,12 +740,17 @@ def rank_key(
     queue_size: int = 1,
     data: dict[str, Any] | None = None,
     pipeline: str = "",
-) -> tuple[float, float, float]:
-    """Universal sort key: highest corrected_score first, tie-break faster expected_s, then lower $/hr."""
+    explore_new_gpus: bool = False,
+) -> tuple[Any, ...]:
+    """Universal sort key: highest corrected_score first, tie-break faster expected_s, then lower $/hr.
+    When explore_new_gpus is True, sort by fewest prior runs for the media first, then normal rank_key."""
     store = data if data is not None else load()
     exp = expected_session_seconds(gpu_id, cloud, media=media, queue_size=queue_size, data=store, pipeline=pipeline)
     cs = corrected_score(gpu_id, cloud, price_per_hr, media=media, queue_size=queue_size, data=store, pipeline=pipeline)
-    return (-cs, float(exp["expected_s"]), float(price_per_hr or 0.0))
+    base = (-cs, float(exp["expected_s"]), float(price_per_hr or 0.0))
+    if explore_new_gpus:
+        return (prior_runs_for_media(gpu_id, cloud, media=media, data=store),) + base
+    return base
 
 
 def effective_price(price_per_hour: float, avg_boot_s: float | None) -> float:
@@ -761,13 +784,19 @@ def summary(price_lookup: dict[Any, float] | None = None, media: str = "image", 
     """Plain-English rows for the GPU Reliability card (the frontend renders these)."""
     data = load()
     plook = price_lookup or {}
+    m = _norm_media(media)
     rows = []
     for key, p in data.get("pairs", {}).items():
         boots = p.get("boot_samples") or p.get("boot_seconds") or []
         gpu_id, cloud = key.split("|", 1) if "|" in key else (key, "")
         price = float(plook.get((gpu_id, cloud.upper())) or plook.get(gpu_id) or 0.0)
-        boots_ok = int(p.get("boots_ok") or len(boots))
-        boot_fail = int(p.get("boot_failures", 0))
+        outcomes = p.get(f"{m}_boot_outcomes")
+        if isinstance(outcomes, list) and len(outcomes) > 0:
+            boots_ok = sum(1 for x in outcomes if x)
+            boot_fail = sum(1 for x in outcomes if not x)
+        else:
+            boots_ok = int(p.get("boots_ok") or len(boots))
+            boot_fail = int(p.get("boot_failures", 0))
         rel = _score_for(boots_ok, boot_fail)
         avg_b = _avg(boots)
         avg_fi = _avg(p.get("image_first_samples"))

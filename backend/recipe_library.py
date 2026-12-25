@@ -2120,7 +2120,7 @@ def _build_wanh3_video_graph(
         # START STILL: the still, scaled to the half-scale Wan draft canvas, is Wan I2V's first frame; its conditioning feeds both guiders.
         graph["w24a"] = {"class_type": "LoadImage", "inputs": {"image": reference_image}}
         graph["w24b"] = {"class_type": "ImageScale",
-                         "inputs": {"image": ["w24a", 0], "upscale_method": "lanczos", "width": _wan_w, "height": _wan_h, "crop": "center"}}
+                         "inputs": {"image": ["w24a", 0], "upscale_method": "lanczos", "width": _wan_w, "height": _wan_h, "crop": "disabled"}}
         graph["w25"] = {"class_type": "WanImageToVideo",
                         "inputs": {"positive": ["w6", 0], "negative": ["w7", 0], "vae": ["w11", 0], "width": _wan_w, "height": _wan_h,
                                    "length": _wan_len, "batch_size": 1, "start_image": ["w24b", 0]}}
@@ -2253,7 +2253,7 @@ def _build_wanh3_video_graph(
             )
             graph[pb + "x"] = {
                 "class_type": "ImageScale",
-                "inputs": {"image": _prev_last, "upscale_method": "lanczos", "width": _ps_ww, "height": _ps_wh, "crop": "center"},
+                "inputs": {"image": _prev_last, "upscale_method": "lanczos", "width": _ps_ww, "height": _ps_wh, "crop": "disabled"},
             }
             graph[pb + "t"] = {"class_type": "CLIPTextEncode", "inputs": {"text": _later_text, "clip": ["w10", 0]}}
             graph[pb + "i"] = {

@@ -3195,6 +3195,13 @@ class RunPodManager:
                 except Exception:
                     _rp_pending_q = 0
                 _rp_qsize = max(1, len(per_job_sets or []), _rp_pending_q, int(expected_queue_size or 0))
+                try:
+                    from backend.gpu_preferences import explore_new_gpus as _explore_new_fn
+                    _explore_new = bool(_explore_new_fn())
+                except Exception:
+                    _explore_new = False
+                if _explore_new:
+                    logger.info("[PodManager] Explore new/least-used GPUs ON: ranking by fewest prior runs first (media=%s).", _rp_media)
 
                 def _fmt_option(g, c):
                     pr = _pair_price(g, c)
@@ -3210,7 +3217,7 @@ class RunPodManager:
                 if user_picked:
                     rest_options = sorted(
                         rest_options,
-                        key=lambda p: _rank_key(p[0].get("id", ""), p[1], _pair_price(*p), media=_rp_media, queue_size=_rp_qsize),
+                        key=lambda p: _rank_key(p[0].get("id", ""), p[1], _pair_price(*p), media=_rp_media, queue_size=_rp_qsize, explore_new_gpus=_explore_new),
                     )
                     logger.info(
                         "[PodManager] GPU performance order (after your manual pick): %s — then the rest.",
@@ -3219,7 +3226,7 @@ class RunPodManager:
                 else:
                     options = sorted(
                         options,
-                        key=lambda p: _rank_key(p[0].get("id", ""), p[1], _pair_price(*p), media=_rp_media, queue_size=_rp_qsize),
+                        key=lambda p: _rank_key(p[0].get("id", ""), p[1], _pair_price(*p), media=_rp_media, queue_size=_rp_qsize, explore_new_gpus=_explore_new),
                     )
                     logger.info(
                         "[PodManager] GPU performance order (auto — all pairs ranked by score): %s — then the rest.",

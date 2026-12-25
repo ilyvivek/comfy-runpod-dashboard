@@ -9615,6 +9615,7 @@ let gpuStatsSortAsc = localStorage.getItem("gpuStatsSortDir") === "asc";
 // panel also lists every catalog GPU (both allowed clouds), not only the pairs
 // that already have stats. Persisted so the choice survives a reload.
 let gpuStatsShowAll = localStorage.getItem("gpuStatsShowAll") === "1";
+let gpuStatsMedia = localStorage.getItem("gpuStatsMedia") === "video" ? "video" : "image";
 
 function gpuStatsSortPairs(pairs) {
     const key = gpuStatsSortKey;
@@ -9672,7 +9673,7 @@ async function refreshGpuStats() {
     const card = $("gpu-stats-card");
     const rowsBox = $("gpu-stats-rows");
     if (!card || !rowsBox) return;
-    const res = await api("/api/gpu/stats");
+    const res = await api(`/api/gpu/stats?media=${encodeURIComponent(gpuStatsMedia)}`);
     let pairs = Array.isArray(res?.pairs) ? res.pairs : [];
     // SHOW ALL (user report 2026-11-27, "List of GPUs"): also list EVERY catalog
     // GPU (both allowed clouds) ranked in the app's order, so GPUs never used are
@@ -11034,12 +11035,35 @@ async function init() {
             const vidInput = $("gpu-max-price-video");
             if (imgInput) imgInput.value = imgCap;
             if (vidInput) vidInput.value = vidCap;
+            const exploreEl = $("explore-new-gpus");
+            if (exploreEl) exploreEl.checked = Boolean(prefs?.explore_new_gpus);
             log(`GPU preferences loaded (${prov}): threshold ${thrInput ? thrInput.value : 3} min; caps img ${imgCap > 0 ? "$" + imgCap.toFixed(2) + "/hr" : "none"}, vid ${vidCap > 0 ? "$" + vidCap.toFixed(2) + "/hr" : "none"}.`);
         } catch (err) {
             log(`Could not load GPU preferences (${err?.message || String(err)}).`, "err");
         }
     };
     await window.loadGpuPreferences();
+    const exploreToggle = $("explore-new-gpus");
+    if (exploreToggle) {
+        exploreToggle.addEventListener("change", async () => {
+            try {
+                const res = await api("/api/gpu/preferences", {
+                    method: "POST",
+                    body: JSON.stringify({ action: "set_explore_new_gpus", enabled: exploreToggle.checked }),
+                });
+                if (!res || res.ok === false) {
+                    toast(`Could not save explore setting: ${res?.error || "unknown error"}`, "error");
+                    exploreToggle.checked = !exploreToggle.checked;
+                    return;
+                }
+                log(`Explore new / least-used GPUs ${res.explore_new_gpus ? "ON" : "OFF"}.`, "ok");
+                toast(`Explore new / least-used GPUs ${res.explore_new_gpus ? "enabled" : "disabled"}.`, "success");
+            } catch (err) {
+                toast(`Could not save explore setting: ${err?.message || String(err)}`, "error");
+                exploreToggle.checked = !exploreToggle.checked;
+            }
+        });
+    }
     if (thrInput && thrSave) {
         thrSave.addEventListener("click", async () => {
             const mins = Number(thrInput.value);
@@ -11149,6 +11173,33 @@ async function init() {
     // SORT CONTROLS (user request 2026-09-24): criteria dropdown + asc/desc
     // toggle for the GPU reliability rows. Persisted in localStorage; changing
     // either re-renders the rows immediately.
+    const tabImg = $("gpu-stats-tab-image");
+    const tabVid = $("gpu-stats-tab-video");
+    const paintMediaTabs = () => {
+        if (tabImg) {
+            tabImg.classList.toggle("btn-primary", gpuStatsMedia === "image");
+            tabImg.classList.toggle("btn-ghost", gpuStatsMedia !== "image");
+            tabImg.setAttribute("aria-selected", gpuStatsMedia === "image" ? "true" : "false");
+        }
+        if (tabVid) {
+            tabVid.classList.toggle("btn-primary", gpuStatsMedia === "video");
+            tabVid.classList.toggle("btn-ghost", gpuStatsMedia !== "video");
+            tabVid.setAttribute("aria-selected", gpuStatsMedia === "video" ? "true" : "false");
+        }
+    };
+    paintMediaTabs();
+    [tabImg, tabVid].forEach((tab) => {
+        if (!tab) return;
+        tab.addEventListener("click", () => {
+            const m = tab.dataset.media === "video" ? "video" : "image";
+            if (m === gpuStatsMedia) return;
+            gpuStatsMedia = m;
+            localStorage.setItem("gpuStatsMedia", gpuStatsMedia);
+            paintMediaTabs();
+            refreshGpuStats();
+        });
+    });
+
     const sortSel = $("gpu-stats-sort");
     const sortDirBtn = $("gpu-stats-sort-dir");
     if (sortSel) {

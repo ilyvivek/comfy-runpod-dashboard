@@ -557,6 +557,10 @@
                 <div class="glass card" id="gpu-stats-card" hidden>
                     <h2 class="card-title"><span class="title-accent"></span>GPU reliability</h2>
                     <p class="hint">How each GPU + cloud combo has performed across all providers. The app auto-picks by unified score (reliability minus 6x expected dollar cost from boot, 1st image, and extra image times, with a fair starting boost for untested GPUs), so the cheapest total run wins at equal reliability; use 🚫 to blacklist a pair.</p>
+                    <div class="gpu-pref-row gpu-media-tabs" role="tablist" aria-label="GPU reliability media">
+                        <button class="btn btn-small btn-primary" id="gpu-stats-tab-image" data-media="image" role="tab" aria-selected="true">Image</button>
+                        <button class="btn btn-ghost btn-small" id="gpu-stats-tab-video" data-media="video" role="tab" aria-selected="false">Video</button>
+                    </div>
                     <div class="gpu-pref-row gpu-sort-row">
                         <select id="gpu-stats-sort" class="input input-inline" title="Sort the rows">
                             <option value="corrected">Corrected score</option>
@@ -643,6 +647,12 @@
                             <input type="checkbox" id="strict-gpu">
                             <span class="toggle-label">Use ONLY my picked GPU (never substitute)</span>
                         </label>
+
+                        <label class="toggle-row" for="explore-new-gpus" title="Race GPUs with zero or the fewest prior runs first to gather speed &amp; reliability data">
+                            <input type="checkbox" id="explore-new-gpus">
+                            <span class="toggle-label">Explore new / least-used GPUs</span>
+                        </label>
+                        <p class="hint">Race GPUs with zero or the fewest prior runs first to gather speed &amp; reliability data.</p>
 
                         <label class="field-label" for="disk-input">Disk size (GB)</label>
                         <input id="disk-input" class="input" type="number" value="30" min="10" max="200">

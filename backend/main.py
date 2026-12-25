@@ -1068,7 +1068,7 @@ async def get_gpus(provider: str = "") -> list[dict[str, Any]]:
 
 
 class GpuPreferenceRequest(BaseModel):
-    action: str  # blacklist | unblacklist | set_threshold | set_max_price
+    action: str  # blacklist | unblacklist | set_threshold | set_max_price | set_explore_new_gpus
     gpu_id: str = ""
     cloud: str = ""  # required for blacklist / unblacklist
     label: str = ""
@@ -1076,6 +1076,7 @@ class GpuPreferenceRequest(BaseModel):
     value: float = 0.0  # set_threshold: boot-failure seconds; set_max_price: $/hr
     media: str = "image"  # set_max_price: which cap to set ("image" or "video")
     provider: str = ""  # optional compute provider (defaults to active provider)
+    enabled: bool = False  # set_explore_new_gpus: toggle state
 
 
 def _describe_submit_error(exc: BaseException) -> str:
@@ -1101,7 +1102,7 @@ def _describe_submit_error(exc: BaseException) -> str:
 async def get_gpu_preferences(provider: str = "") -> dict[str, Any]:
     """The user's GPU blacklist + boot-failure threshold + provider-scoped price caps (USER-ONLY)."""
     from backend.providers import registry
-    from backend.gpu_preferences import load as load_prefs, boot_failure_threshold_s, boot_failure_threshold_video_s, max_price_hr
+    from backend.gpu_preferences import load as load_prefs, boot_failure_threshold_s, boot_failure_threshold_video_s, max_price_hr, explore_new_gpus
     prov = str(provider or "").strip().lower() or registry.get_selected()
     data = load_prefs()
     logger.info("[Server] GPU preferences requested (provider=%s): %d blacklisted pair(s).",
@@ -1117,6 +1118,7 @@ async def get_gpu_preferences(provider: str = "") -> dict[str, Any]:
         "max_price_hr_image": img_cap,
         "max_price_hr_video": vid_cap,
         "max_price_hr": img_cap,
+        "explore_new_gpus": explore_new_gpus(),
     }
 
 
@@ -1137,6 +1139,8 @@ async def set_gpu_preference(req: GpuPreferenceRequest) -> dict[str, Any]:
         result = gp.set_boot_failure_threshold_video_s(req.value or 300.0)
     elif action == "set_max_price":
         result = gp.set_max_price_hr(req.value or 0.0, media=req.media, provider=prov)
+    elif action == "set_explore_new_gpus":
+        result = gp.set_explore_new_gpus(bool(req.enabled or req.value))
     else:
         result = {"ok": False, "error": f"Unknown action '{req.action}' (use blacklist/unblacklist/set_threshold/set_max_price)."}
     if result.get("ok"):
@@ -1148,9 +1152,10 @@ async def set_gpu_preference(req: GpuPreferenceRequest) -> dict[str, Any]:
 
 
 @app.get("/api/gpu/stats")
-async def get_gpu_stats() -> dict[str, Any]:
+async def get_gpu_stats(media: str = "image") -> dict[str, Any]:
     """Per GPU+cloud reliability & speed/cost numbers for ALL providers."""
     from backend.gpu_stats import summary
+    _media = "video" if str(media or "").strip().lower() == "video" else "image"
     price_lookup: dict[Any, float] = {}
     try:
         from backend.providers.modal_provider import list_gpu_types as _modal_gpus
@@ -1183,7 +1188,7 @@ async def get_gpu_stats() -> dict[str, Any]:
                 price_lookup.setdefault(gid, float(g["cost_per_hr"]))
     except Exception:
         pass
-    rows = summary(price_lookup=price_lookup)
+    rows = summary(price_lookup=price_lookup, media=_media)
     # AVERAGE DOWNLOAD SPEED per pair (2026-12-19, display only).
     try:
         from backend.gpu_stats import avg_download_mbs, load as _gs_load
