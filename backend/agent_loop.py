@@ -1915,25 +1915,53 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             except Exception as _sz_exc:
                 logger.warning("[AgentLoop] launch_pod: could not check the running pod's size (%s) — reusing it as before.", _sz_exc)
                 _need_gb, _have_gb, _need_desc = 0.0, 0.0, ""
+            _have_disk_gb = float(getattr(_chk, "disk_alloc_gb", 0.0) or 0.0)
+            _need_disk_gb = 0.0
+            try:
+                _seen_disk_fns = set()
+                _total_disk_mb = 0.0
+                for _dm in list(_chk.boot_models or []) + list(_chk.queued_models or []):
+                    if not isinstance(_dm, dict):
+                        continue
+                    _dfn = str(_dm.get("filename") or "").strip().lower()
+                    if _dfn and _dfn in _seen_disk_fns:
+                        continue
+                    if _dfn:
+                        _seen_disk_fns.add(_dfn)
+                    _total_disk_mb += float(_dm.get("size_mb") or 0.0)
+                if _total_disk_mb > 0:
+                    _need_disk_gb = float(int((8.0 * 1024.0 + _total_disk_mb * 1.15) / 1024.0) + 1)
+            except Exception:
+                _need_disk_gb = 0.0
+            _vram_too_small = _need_gb > 0 and _have_gb > 0 and _have_gb < _need_gb
+            _disk_too_small = _need_disk_gb > 0 and _have_disk_gb > 0 and _have_disk_gb < _need_disk_gb
             if _need_gb > 0 and _have_gb > 0:
                 logger.info("[AgentLoop] launch_pod: reuse size check — expected >= %.0f GB (%s), found %.0f GB on %s.",
                             _need_gb, _need_desc or "plan", _have_gb, _chk.gpu_label or _chk.gpu_id or "the pod")
-                if _have_gb < _need_gb:
-                    _old_id = _chk.pod_id
-                    _saved_queue = [dict(m) for m in (_chk.queued_models or []) if isinstance(m, dict)]
-                    _park_it = bool(getattr(runpod_manager, "park_enabled", False))
-                    logger.warning("[AgentLoop] Running pod %s (%.0f GB) is too small for this plan's largest job (%.0f GB) — %s; starting a new pod.",
-                                   _old_id, _have_gb, _need_gb,
-                                   "released via the park path (the pod is parked, not deleted)" if _park_it else "released via terminate (parking is off)")
-                    try:
-                        if _park_it:
-                            await runpod_manager.stop_pod_to_pool(reason="running pod too small for the plan's largest job")
-                        else:
-                            await runpod_manager.terminate_pod(reason="running pod too small for the plan's largest job")
-                    finally:
-                        runpod_manager.state.queued_models = _saved_queue   # the queue must survive the release
-                    if _EARLY_POD.get("pod_id") == _old_id:
-                        _EARLY_POD["pod_id"] = ""
+            if _need_disk_gb > 0 and _have_disk_gb > 0:
+                logger.info("[AgentLoop] launch_pod: reuse disk check — expected >= %.0f GB disk, found %.0f GB on %s.",
+                            _need_disk_gb, _have_disk_gb, _chk.gpu_label or _chk.gpu_id or "the pod")
+            if _vram_too_small or _disk_too_small:
+                _old_id = _chk.pod_id
+                _saved_queue = [dict(m) for m in (_chk.queued_models or []) if isinstance(m, dict)]
+                _park_it = bool(getattr(runpod_manager, "park_enabled", False))
+                _too_small_why = (
+                    f"disk {_have_disk_gb:.0f} GB < {_need_disk_gb:.0f} GB"
+                    if _disk_too_small and not _vram_too_small
+                    else f"VRAM {_have_gb:.0f} GB < {_need_gb:.0f} GB"
+                )
+                logger.warning("[AgentLoop] Running pod %s (%s) is too small for this plan — %s; starting a new pod.",
+                               _old_id, _too_small_why,
+                               "released via the park path (the pod is parked, not deleted)" if _park_it else "released via terminate (parking is off)")
+                try:
+                    if _park_it:
+                        await runpod_manager.stop_pod_to_pool(reason="running pod too small for the plan's largest job")
+                    else:
+                        await runpod_manager.terminate_pod(reason="running pod too small for the plan's largest job")
+                finally:
+                    runpod_manager.state.queued_models = _saved_queue   # the queue must survive the release
+                if _EARLY_POD.get("pod_id") == _old_id:
+                    _EARLY_POD["pod_id"] = ""
         if _pod_is_active():
             _st = runpod_manager.state
             runpod_manager.cancel_keep_warm("agent launch_pod")
