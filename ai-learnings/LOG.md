@@ -589,3 +589,10 @@ Next time: combine port discovery and OpenAPI route lookup into a single command
 - **What went well:** Clean plan-before-edit, parallel frontend/backend implementers + parallel GPU/storage investigators kept every helper tiny and fast; zero protected-file touches; single rebuild with all markers verified.
 - **Misses:** Edited `GEMINI.md` while implementers were running, causing two Stop-guard bounces until committed separately; backend helper's report-flip regex didn't match `Title:` lines, requiring a quick main-chat flip.
 - **Next time:** Save main-chat rule edits until right before the final commit (or commit immediately in the same turn) so Stop guard doesn't bounce while helpers run.
+
+## 2026-12-26 — Antigravity — H3 quality diagnosis, Outputs logging, AI storytelling rules
+
+- Main: 54 API steps, avg 82.4k/step (92% cache hit), 0 foreground waits >60s, 0 builds/harness on main.
+- Helpers: 11 Gemini Hydrogen (Low) helpers, all under 41 steps and 56k avg context; 1 clean build + commit (892182).
+- Misses: (1) Non-AI harness runner guessed /api/queue/add with empty ecipe_id and launched a tiny RTX 3070 (8 GB); (2) Later runner reused an old sidecar ecipe_id (c_url_000a76bd4094dc26) without checking live /api/recipes, causing 8 jobs to fail with 404; (3) Two harness helpers ran 4-7 unbatched look-only steps in a row.
+- Strategy for next time: For any non-AI pod run, always verify ecipe_id + workflow against live GET /api/recipes before launching, and prefer manual in-app tests when the user wants 1-variable-at-a-time isolation.
