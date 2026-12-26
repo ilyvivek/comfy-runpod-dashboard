@@ -55,7 +55,8 @@ STATS_FILENAME = "gpu_stats.json"
 MAX_SAMPLES = 20          # rolling window of timing samples kept per pair
 MAX_BOOT_SAMPLES = MAX_SAMPLES
 DOLLAR_WEIGHT = 6.0       # ranking penalty points per expected USD per run
-EXPLORATION_BONUS = 0.25  # starting boost for untried GPUs (0 boots, 0 fails) to prevent first-card lock-in
+EXPLORATION_BONUS = 0.05  # starting boost for untried GPUs (0 boots, 0 fails)
+SPEED_WEIGHT = 0.25       # ranking bonus/penalty for normalized generation speed vs baseline
 STD_IMAGE_STEPS = 12.0
 STD_IMAGE_PIXELS = 2048.0 * 1152.0
 STD_VIDEO_FRAMES = 81.0
@@ -694,9 +695,10 @@ def corrected_score(
     data: dict[str, Any] | None = None,
     pipeline: str = "",
 ) -> float:
-    """Unified ranking score across reliability + dollar cost."""
+    """Unified ranking score across reliability, generation speed, and total dollar cost."""
     store = data if data is not None else load()
     m = _norm_media(media)
+    n = max(1, int(queue_size or 1))
     p = (store.get("pairs") or {}).get(_key(gpu_id, cloud))
     if isinstance(p, dict):
         outcomes = p.get(f"{m}_boot_outcomes")
@@ -706,12 +708,33 @@ def corrected_score(
         else:
             s = int(p.get("boots_ok") or len(p.get("boot_seconds") or []))
             f = int(p.get("boot_failures") or 0)
+        gen_ok = int(p.get("generations_ok") or 0)
+        gen_bad = int(p.get("generations_bad") or 0)
     else:
-        s, f = 0, 0
-    rel = _score_for(s, f)
+        s, f, gen_ok, gen_bad = 0, 0, 0, 0
+
+    boot_rel = _score_for(s, f)
+    if gen_ok + gen_bad > 0:
+        gen_rel = _score_for(gen_ok, gen_bad)
+        rel = 0.5 * boot_rel + 0.5 * gen_rel
+    else:
+        rel = boot_rel
+
     untried = (s == 0 and f == 0)
-    cost = expected_cost_usd(gpu_id, cloud, price_per_hr, media=media, queue_size=queue_size, data=store, pipeline=pipeline)
-    return rel + (EXPLORATION_BONUS if untried else 0.0) - DOLLAR_WEIGHT * cost
+    exp = expected_session_seconds(gpu_id, cloud, media=media, queue_size=n, data=store, pipeline=pipeline)
+    cost = (float(price_per_hr or 0.0) / 3600.0) * float(exp["expected_s"])
+    if exp.get("estimated"):
+        # Conservative fallback for unmeasured GPUs so untried cheap cards don't outrank proven ones
+        cost *= 1.25
+        speed_bonus = 0.0
+    else:
+        _, base_f, base_e = _provider_baseline(store, provider_for_cloud(cloud), m)
+        base_gen_s = base_f + (n - 1) * base_e
+        gen_s = float(exp["first_s"]) + (n - 1) * float(exp["extra_s"])
+        speed_ratio = (base_gen_s - gen_s) / max(1.0, base_gen_s)
+        speed_bonus = SPEED_WEIGHT * max(-1.0, min(1.0, speed_ratio))
+
+    return rel + speed_bonus + (EXPLORATION_BONUS if untried else 0.0) - DOLLAR_WEIGHT * cost
 
 
 def prior_runs_for_media(
