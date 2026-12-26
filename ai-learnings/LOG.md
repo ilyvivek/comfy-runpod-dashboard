@@ -596,3 +596,11 @@ Next time: combine port discovery and OpenAPI route lookup into a single command
 - Helpers: 11 Gemini Hydrogen (Low) helpers, all under 41 steps and 56k avg context; 1 clean build + commit (892182).
 - Misses: (1) Non-AI harness runner guessed /api/queue/add with empty ecipe_id and launched a tiny RTX 3070 (8 GB); (2) Later runner reused an old sidecar ecipe_id (c_url_000a76bd4094dc26) without checking live /api/recipes, causing 8 jobs to fail with 404; (3) Two harness helpers ran 4-7 unbatched look-only steps in a row.
 - Strategy for next time: For any non-AI pod run, always verify ecipe_id + workflow against live GET /api/recipes before launching, and prefer manual in-app tests when the user wants 1-variable-at-a-time isolation.
+
+## 2026-12-26 — Antigravity — H3 quality isolation tests and Outputs panel post-stitch fix
+
+- Tool: Antigravity
+- Task: H3 quality manual isolation tests (Tests 1-3), speed/cost/quality comparison, and New Look Outputs panel post-stitch fix
+- Numbers: Main 30 tool steps (38 API steps, avg 82.7k/step, 90% cache hit), 1 Hydrogen Low implementer helper (7 tool steps, 10 API steps, avg 33.3k/step). 0 foreground waits >60s, 0 polling, 1 build (in helper).
+- Misses: (1) Experimental design slip: kept 5 H3 LoRAs ON across Tests 1-3 while easycache was already false in dist/speed_switches.json instead of resetting to 1 variable at a time. (2) Main chat ran 4 look-only steps in a row while inspecting .recipe.json format.
+- Strategy for next time: Check all active switches/LoRAs before starting an isolation matrix so only 1 variable changes per test; batch file-format inspection with the first read.
