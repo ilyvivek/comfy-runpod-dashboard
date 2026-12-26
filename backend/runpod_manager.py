@@ -3733,8 +3733,10 @@ class RunPodManager:
                     if _can_keep and self.park_race_losers:
                         for _keep_up in _losers:
                             _keep_ups.append(_keep_up)
+                            from backend.gpu_preferences import boot_failure_threshold_s, boot_failure_threshold_video_s
+                            _ru_limit_s = float(boot_failure_threshold_video_s() if _req_purpose == "video" else boot_failure_threshold_s())
                             logger.info("[PodManager] RACE: parking is ON - keeping loser %s @%s (pod %s) to boot in the background; it is parked if ComfyUI is ready within %.0f s, else terminated.",
-                                        _keep_up[0]["label"], _keep_up[1], _keep_up[2], self._RUNNER_UP_WINDOW_S)
+                                        _keep_up[0]["label"], _keep_up[1], _keep_up[2], _ru_limit_s)
                             self._runner_up_tasks[_keep_up[2]] = asyncio.create_task(self._runner_up_boot_and_park(
                                 _keep_up, disk_gb=disk_gb, models_list=[
                                     str(m.get("filename") or (m.get("url") or "").rsplit("/", 1)[-1]).strip() for m in (models or [])],
@@ -5490,12 +5492,14 @@ class RunPodManager:
 
     async def _runner_up_boot_and_park(self, loser: tuple, *, disk_gb: int, models_list: list[str], template_id: Any, purpose: str = "image") -> None:
         """Background: let a race runner-up boot (it carries the same queued models as the winner in its
-        bootstrap); park it if ComfyUI answers within _RUNNER_UP_WINDOW_S, otherwise delete it. Never raises."""
+        bootstrap); park it if ComfyUI answers within the boot threshold (180s image / 240s video), otherwise delete it. Never raises."""
+        from backend.gpu_preferences import boot_failure_threshold_s, boot_failure_threshold_video_s
+        _limit_s = float(boot_failure_threshold_video_s() if purpose == "video" else boot_failure_threshold_s())
         gpu, cloud_type, pid, cost, proxy = loser[0], loser[1], loser[2], float(loser[3] or 0.0), loser[4]
         label = str(gpu.get("label") or gpu.get("id") or "?")
         t0 = time.monotonic()
         self._bg_boot_set(pid, gpu=label, purpose=purpose, kind="runner_up", stage="booting",
-                          started_at=time.time(), limit_s=float(self._RUNNER_UP_WINDOW_S), ended_at=None, result_text="Booting in the background (kept from the GPU race)")
+                          started_at=time.time(), limit_s=_limit_s, ended_at=None, result_text="Booting in the background (kept from the GPU race)")
         # Not part of the session pod set: the winner's terminate must not touch it. It stays in
         # _SESSION_POD_IDS (exit failsafe) and app close deletes it (task cancel + account sweep).
         self._all_pod_ids.discard(pid)
@@ -5504,7 +5508,7 @@ class RunPodManager:
         ready = False
         try:
             async with httpx.AsyncClient(timeout=5.0) as hc:
-                while time.monotonic() - t0 < self._RUNNER_UP_WINDOW_S:
+                while time.monotonic() - t0 < _limit_s:
                     if self._shutting_down:
                         break
                     try:
@@ -5517,15 +5521,15 @@ class RunPodManager:
                     await asyncio.sleep(3.0)
             _el = time.monotonic() - t0
             if not ready:
-                logger.info("[PodManager] RACE RUNNER-UP %s (%s): ComfyUI not ready after %.0f s (limit %.0f s) — terminating it.", pid, label, _el, self._RUNNER_UP_WINDOW_S)
+                logger.info("[PodManager] RACE RUNNER-UP %s (%s): ComfyUI not ready after %.0f s (limit %.0f s) — terminating it.", pid, label, _el, _limit_s)
                 await self._delete_one_pod(pid)
                 _SESSION_POD_IDS.discard(pid)
-                self._bg_boot_set(pid, stage="deleted", result_text=f"Not ready after {_el:.0f} s (limit {self._RUNNER_UP_WINDOW_S:.0f} s) - deleted")
+                self._bg_boot_set(pid, stage="deleted", result_text=f"Not ready after {_el:.0f} s (limit {_limit_s:.0f} s) - deleted")
                 return
             self._bg_boot_set(pid, stage="parking", result_text=f"Ready after {_el:.0f} s - parking it")
-            logger.info("[PodManager] RACE RUNNER-UP %s (%s): ComfyUI ready after %.0f s (limit %.0f s) — parking it.", pid, label, _el, self._RUNNER_UP_WINDOW_S)
+            logger.info("[PodManager] RACE RUNNER-UP %s (%s): ComfyUI ready after %.0f s (limit %.0f s) — parking it.", pid, label, _el, _limit_s)
             # PRE-PARK GUARD: custom-node installation must be complete; the runner-up window still applies.
-            _setup = await self._wait_setup_complete_before_park(pid, deadline_mono=t0 + self._RUNNER_UP_WINDOW_S)
+            _setup = await self._wait_setup_complete_before_park(pid, deadline_mono=t0 + _limit_s)
             if _setup == "aborted":
                 logger.info("[PodManager] RACE RUNNER-UP %s (%s): app closing or parked pods cleared during the setup check - deleting it.", pid, label)
                 await self._delete_one_pod(pid)

@@ -580,8 +580,17 @@
     function placeToasts() {
         const box = $("ah-toasts");
         if (!box) return;
-        // bottom-right corner (CSS): clear any position an older version set from the search pill
-        box.style.left = ""; box.style.top = "";
+        const pill = $("ah-search");
+        if (pill) {
+            const r = pill.getBoundingClientRect();
+            if (r.width > 0 && r.bottom > 0) {
+                box.style.top = Math.round(r.bottom + 10) + "px";
+                box.style.left = Math.round(r.left + r.width / 2) + "px";
+                box.style.transform = "translateX(-50%)";
+                return;
+            }
+        }
+        box.style.left = ""; box.style.top = ""; box.style.transform = "";
     }
     function dismissToast(el, why) {
         if (!el || el.dataset.gone) return;

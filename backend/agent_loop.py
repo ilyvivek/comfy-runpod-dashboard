@@ -3075,6 +3075,20 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             if _enq_frames > 81:
                 from backend.video_segments import add_svi_models_for_job as _add_svi_enq
                 _add_svi_enq(models, _enq_frames, int(params.get("_video_segment_frames") or 81), where="enqueue_generation")
+            elif _enq_frames == 0:
+                _is_vid_still = bool(str(params.get("scene_group") or "").strip())
+                if not _is_vid_still and _active_run_id:
+                    _ar = _runs.get(_active_run_id)
+                    for _st in ((_ar.plan if _ar else None) or []):
+                        _sa = (_st.get("action") or {}) if isinstance(_st, dict) else {}
+                        if str(_sa.get("type") or "") == "enqueue_generation":
+                            _sp = _sa.get("params") or {}
+                            if int(_sp.get("frames") or 0) > 0 or _sa.get("use_video_default_models"):
+                                _is_vid_still = True
+                                break
+                if _is_vid_still:
+                    params["for_video"] = True
+                    params["media_purpose"] = "video"
         except Exception as _svi_enq_exc:
             logger.warning("[VideoSeg] Could not add SVI/I2V models in enqueue_generation (%s).", _svi_enq_exc)
         job = await generation_queue.add_job(

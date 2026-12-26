@@ -1475,6 +1475,31 @@ let conversationInlineImages = [];
 // (never streamed into the app, never added to the next request's history).
 let activeChatAbort = null;
 let chatAbortGen = 0;
+const activeChatRuns = new Map(); // sessionId -> AbortController
+
+function currentChatSessionId() {
+    try {
+        return (window.__ahGetActiveSessionId ? window.__ahGetActiveSessionId() : "") || "default";
+    } catch (e) {
+        return "default";
+    }
+}
+
+function syncAssistantSendButton() {
+    const btn = $("assistant-send");
+    if (btn) {
+        const busy = activeChatRuns.has(currentChatSessionId());
+        btn.classList.toggle("is-stop", busy);
+        if (busy) {
+            btn.title = "Stop agent";
+            btn.innerHTML = `<svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><rect x="2" y="2" width="8" height="8" rx="1.5"/></svg><span>Stop</span>`;
+        } else {
+            btn.title = "";
+            btn.textContent = "Send";
+        }
+    }
+    try { window.dispatchEvent(new CustomEvent("ah-agent-busy-changed")); } catch (e) { /* ignore */ }
+}
 // Max images attached per message (matches the Experiment Viewer's cap) so a
 // long conversation never sends an unaffordable payload.
 const INCLUDE_IMAGES_MAX = 8;
@@ -11601,10 +11626,17 @@ async function init() {
         // Abort the current stream and bump the generation so any late event from
         // the aborted request is ignored (never streamed, never added to history).
         chatAbortGen += 1;
+        const _curSid = currentChatSessionId();
+        const _curCtrl = activeChatRuns.get(_curSid);
+        if (_curCtrl) {
+            try { _curCtrl.abort(); } catch (e) { /* ignore */ }
+            activeChatRuns.delete(_curSid);
+        }
         if (activeChatAbort) {
             try { activeChatAbort.abort(); } catch (e) { /* ignore */ }
             activeChatAbort = null;
         }
+        syncAssistantSendButton();
         assistantHistory.length = 0;   // API history (sent with the next request)
         transcriptLines.length = 0;    // Copy-transcript buffer
         // INCLUDE IMAGES IN MESSAGES (user request 2026-09-27): a fresh chat has
@@ -11658,7 +11690,10 @@ async function init() {
         try { if (clr) clr.click(); } finally { window.__chatSilentClear = false; }
     }
     window.__chatState = {
-        busy() { return !!activeChatAbort; },
+        busy() { return activeChatRuns.size > 0 || !!activeChatAbort; },
+        busySessions() { return Array.from(activeChatRuns.keys()); },
+        isSessionBusy(id) { return !!id && activeChatRuns.has(id); },
+        syncSendButton: syncAssistantSendButton,
         get() {
             const box = $("assistant-messages");
             return {
@@ -13907,6 +13942,15 @@ const summary = document.createElement("summary");
     };
 
     async function sendAssistantMessage() {
+        const runSessionId = currentChatSessionId();
+        if (activeChatRuns.has(runSessionId)) {
+            const ctrl = activeChatRuns.get(runSessionId);
+            try { ctrl.abort(); } catch (e) { /* ignore */ }
+            activeChatRuns.delete(runSessionId);
+            if (activeChatAbort === ctrl) activeChatAbort = null;
+            syncAssistantSendButton();
+            return;
+        }
         const input = $("assistant-input");
         const text = input.value.trim();
         if (!text) return;
@@ -14210,6 +14254,8 @@ const summary = document.createElement("summary");
             const controller = new AbortController();
             activeChatAbort = controller;
             thisChatController = controller;
+            activeChatRuns.set(runSessionId, controller);
+            syncAssistantSendButton();
             const resp = await fetch("/api/assistant/chat/stream", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
@@ -15143,7 +15189,11 @@ const summary = document.createElement("summary");
         } finally {
             // Success, error, abort and early returns all end here: release the
             // "agent is replying" flag, but only if it is still OUR controller.
+            if (thisChatController && activeChatRuns.get(runSessionId) === thisChatController) {
+                activeChatRuns.delete(runSessionId);
+            }
             if (thisChatController && activeChatAbort === thisChatController) activeChatAbort = null;
+            syncAssistantSendButton();
         }
         box.scrollTop = box.scrollHeight;
     }

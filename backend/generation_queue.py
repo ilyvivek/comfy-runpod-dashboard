@@ -1255,6 +1255,9 @@ class GenerationQueue:
         try:
             from backend.gpu_stats import record_generation_timing
             _frames_n = int((job.params or {}).get("frames") or 0)
+            _is_video_still = (_frames_n == 0) and bool(
+                (job.params or {}).get("for_video") or (job.params or {}).get("media_purpose") == "video"
+            )
             _media_kind = "video" if _frames_n > 0 else "image"
             _prior_cnt = int(self._session_media_counts.get(_media_kind, 0))
             _steps_n = int((job.params or {}).get("steps") or 12)
@@ -1286,20 +1289,21 @@ class GenerationQueue:
                     _v_pipeline = "h3"
                 elif "wan" in _m_names:
                     _v_pipeline = "wan"
-            record_generation_timing(
-                runpod_manager.state.gpu_id,
-                runpod_manager.state.cloud_type,
-                job.finished_at - _gen_t0,
-                media=_media_kind,
-                is_first=(_prior_cnt == 0),
-                steps=_steps_n,
-                width=_w_n,
-                height=_h_n,
-                frames=_frames_n,
-                pipeline=_v_pipeline,
-                price_per_hr=float(runpod_manager.state.cost_per_hr or 0.0),
-            )
-            self._session_media_counts[_media_kind] = _prior_cnt + 1
+            if not _is_video_still:
+                record_generation_timing(
+                    runpod_manager.state.gpu_id,
+                    runpod_manager.state.cloud_type,
+                    job.finished_at - _gen_t0,
+                    media=_media_kind,
+                    is_first=(_prior_cnt == 0),
+                    steps=_steps_n,
+                    width=_w_n,
+                    height=_h_n,
+                    frames=_frames_n,
+                    pipeline=_v_pipeline,
+                    price_per_hr=float(runpod_manager.state.cost_per_hr or 0.0),
+                )
+                self._session_media_counts[_media_kind] = _prior_cnt + 1
             if _frames_n > 0 and _w_n > 0 and _h_n > 0:
                 try:
                     _base_url = str(getattr(runpod_manager.state, "comfy_url", "") or "").rstrip("/")

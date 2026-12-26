@@ -441,11 +441,20 @@
                 if (s.image_count > 0) metaParts.push(String(s.image_count));
                 if (s.cost_usd > 0) metaParts.push(`$${Number(s.cost_usd).toFixed(2)}`);
                 const meta = metaParts.join(" · ") || (s.messages_count > 0 ? `${s.messages_count} msg` : "");
+                const agentBusy = !!(window.__chatState && typeof window.__chatState.isSessionBusy === "function" && window.__chatState.isSessionBusy(s.id));
+                const podBusy = !!(S.podRunning && (S.lastLaunchSid === s.id || (S.queueJobs || []).some((j) => jobOwner(j) === s.id && JOB_LIVE.includes(String(j.status || "").toLowerCase()))));
+                const indsHtml = (agentBusy || podBusy)
+                    ? `<span class="ah-ses-inds">` +
+                      (agentBusy ? `<span class="ah-ses-ind ah-ses-ind-agent" title="Agent is replying"></span>` : "") +
+                      (podBusy ? `<span class="ah-ses-ind ah-ses-ind-pod" title="Pod active"></span>` : "") +
+                      `</span>`
+                    : "";
                 rowsHtml.push(
                     `<button type="button" class="ah-ses-row${isAct ? " active" : ""}" data-ses-id="${esc(s.id)}">` +
                     `<span class="ah-ses-row-top">` +
                     (s.is_experiment ? `<span class="ah-ses-flask" title="Experiment session">${ICONS.flask}</span>` : "") +
                     `<span class="ah-ses-name">${esc(s.title)}</span>` +
+                    indsHtml +
                     `<span class="ah-ses-del" data-ses-del="${esc(s.id)}" title="Delete this session" role="button" tabindex="-1">✕</span>` +
                     `</span>` +
                     `<span class="ah-ses-row-bot">${thumbs}<span class="ah-ses-meta">${esc(meta)}</span></span>` +
@@ -940,7 +949,6 @@
 
     async function createNewSession(isExperiment = false) {
         if (S.sessionBusy) return;
-        if (agentReplying()) { AH.toast("The agent is still replying — wait for it to finish, then start a new session.", "error"); return; }
         if (await agentRunQueuing()) { AH.toast("Wait a moment — the agent is still queuing your plan", "error"); return; }
         S.sessionBusy = true;
         try {
@@ -955,6 +963,7 @@
                 // A new session starts completely empty: chat, AI memory and outputs.
                 if (window.__ahControls && typeof window.__ahControls.reset === "function") window.__ahControls.reset();
                 applySessionLocal({ id: res.session.id, outputs: [], experiment_state: {} });
+                if (window.__chatState && typeof window.__chatState.syncSendButton === "function") window.__chatState.syncSendButton();
                 await loadSessions();
                 const inp = $("assistant-input");
                 if (inp) inp.focus();
@@ -978,7 +987,6 @@
 
     async function switchSession(id) {
         if (!id || id === S.activeId || S.sessionBusy) return;
-        if (agentReplying()) { AH.toast("The agent is still replying — wait for it to finish before switching sessions.", "error"); return; }
         if (await agentRunQueuing()) { AH.toast("Wait a moment — the agent is still queuing your plan", "error"); return; }
         S.sessionBusy = true;
         try {
@@ -987,6 +995,7 @@
             S.activeId = id;
             const ses = res.session || {};
             applySessionLocal(ses);
+            if (window.__chatState && typeof window.__chatState.syncSendButton === "function") window.__chatState.syncSendButton();
             await loadSessions();
             renderOutputsPanel();
             clog(`Switched to session "${ses.title || id}" — ${(ses.history || []).length} AI-memory entries and ${S.outputs.length} outputs restored (${(ses.outputs || []).length} records saved, ${S.outputs.filter((r) => r.carried).length} carried-in).`);
@@ -6271,9 +6280,11 @@
 
     // ------------------------------------------------------------------ Init
     function init() {
+        window.__ahGetActiveSessionId = () => S.activeId || "";
+        window.addEventListener("ah-agent-busy-changed", () => renderSessionsRail());
         buildCreateDom();
         wireEvents();
-        loadSessions().then(restoreActiveSession);
+        loadSessions().then(() => createNewSession(false));
         refreshOutputsData();
         if (!window.__civitaiPublishedLoaded) {
             apiJson("/api/civitai/published").then((r) => {

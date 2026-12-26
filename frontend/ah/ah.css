@@ -516,8 +516,9 @@ html.ah .plan-image-status-fail { color: var(--danger); }
    #ah-toasts is placed by ah_shell.js from the pill's real position.
    ============================================================ */
 #ah-toasts {
-    /* bottom-right corner: never over the top bar, the chat header or the composer controls (harness 2026-12-23) */
-    position: fixed; z-index: 100000; right: 24px; bottom: 24px; left: auto; top: auto;
+    /* top-middle, centered right under the search pill */
+    position: fixed; z-index: 100000; left: 50%; top: 76px; right: auto; bottom: auto;
+    transform: translateX(-50%);
     width: min(400px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 10px;
     pointer-events: none;
 }
@@ -551,12 +552,58 @@ html.ah .plan-image-status-fail { color: var(--danger); }
     transform-origin: left center; animation: ahToastBar 4s linear both; opacity: .85;
 }
 .ah-toast.hold .ah-toast-bar { animation-play-state: paused; }
-@keyframes ahToastIn { from { transform: translateY(22px) scale(.97); } to { transform: none; } }
-@keyframes ahToastOut { to { transform: translateY(26px) scale(.97); } }
+@keyframes ahToastIn { from { transform: translateY(-18px) scale(.97); } to { transform: none; } }
+@keyframes ahToastOut { to { transform: translateY(-18px) scale(.97); } }
 .ah-toast-count { flex: none; min-width: 22px; padding: 0 7px; border-radius: 999px; background: var(--hover); color: var(--dim); font-size: 12px; line-height: 22px; text-align: center; }
 @keyframes ahToastBump { 50% { transform: scale(1.025); } }
 @keyframes ahToastBar { from { transform: scaleX(1); } to { transform: scaleX(0); } }
 @media (prefers-reduced-motion: reduce) { .ah-toast, .ah-toast.out, .ah-toast.bump { animation: none !important; } .ah-toast-bar { display: none; } }
+
+/* Stop button state on #assistant-send */
+#assistant-send.is-stop {
+    background: color-mix(in srgb, var(--danger) 18%, var(--glass2));
+    color: var(--danger);
+    border: 1px solid color-mix(in srgb, var(--danger) 48%, transparent);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+}
+#assistant-send.is-stop:hover {
+    background: color-mix(in srgb, var(--danger) 28%, var(--glass2));
+    filter: none;
+}
+
+/* Sessions rail activity indicators (agent thinking vs pod active) */
+.ah-ses-inds {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex: none;
+    margin-left: auto;
+    margin-right: 4px;
+}
+.ah-ses-ind {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    display: inline-block;
+    flex: none;
+}
+.ah-ses-ind-agent {
+    background: var(--accent);
+    box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 70%, transparent);
+    animation: ahSesPulse 1.4s ease-in-out infinite;
+}
+.ah-ses-ind-pod {
+    background: var(--accent2, #38bdf8);
+    box-shadow: 0 0 8px color-mix(in srgb, var(--accent2, #38bdf8) 70%, transparent);
+    animation: ahSesPulse 1.8s ease-in-out infinite;
+}
+@keyframes ahSesPulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.82); }
+}
 
 /* ============================================================
    Every old popup, menu and window in the glass look (audit 2026-12-18).
