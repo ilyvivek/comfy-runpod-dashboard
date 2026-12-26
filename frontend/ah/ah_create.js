@@ -970,6 +970,7 @@
             });
             if (res && res.session) {
                 S.activeId = res.session.id;
+                S.restored = true;
                 // A new session starts completely empty: chat, AI memory and outputs.
                 if (window.__ahControls && typeof window.__ahControls.reset === "function") window.__ahControls.reset();
                 applySessionLocal({ id: res.session.id, outputs: [], experiment_state: {} });
