@@ -670,7 +670,7 @@
 
     function syncSame() {
         if (state.same) {
-            state.activeRole = "thinking";
+            if (state.activeRole === "looking") state.activeRole = "thinking";
             state.draft.looking = { ...state.draft.thinking };
         }
     }
@@ -785,8 +785,10 @@
         renderCard(els.roleLooking, "looking", "Looking", "reading images");
         if (els.rolePlanWriter) renderCard(els.rolePlanWriter, "plan_writer", "Plan-Writer (Stage 2)", "writes the final plan");
 
-        const actRole = d[state.activeRole];
-        els.effortHeading.textContent = state.same ? "Thinking effort (both)" : `Thinking effort (${state.activeRole === "thinking" ? "Thinking" : "Looking"})`;
+        const actRole = d[state.activeRole] || d.thinking;
+        els.effortHeading.textContent = state.activeRole === "plan_writer"
+            ? "Thinking effort (Plan-Writer)"
+            : (state.same ? "Thinking effort (both)" : `Thinking effort (${state.activeRole === "thinking" ? "Thinking" : "Looking"})`);
         const extraEffs = (actRole._efforts || []).includes("xhigh") ? [...EFFORTS, { id: "xhigh", label: "XHigh" }] : EFFORTS;
         els.effortGroup.innerHTML = "";
         for (const ef of extraEffs) {
