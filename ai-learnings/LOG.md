@@ -538,3 +538,12 @@ Next time: combine port discovery and OpenAPI route lookup into a single command
 - **What went well:** Fast log diagnosis caught the exact mid-brief refusal + unclosed fence; clean parallel split of UI/store and runtime/rules helpers; caught wrapped marker without a second full PyInstaller build.
 - **Miss:** `tier0_rules.md` wrapped the marker phrase across two lines, causing a 1-step verify_built_exe fix.
 - **Next time:** Always verify new marker strings in `verify_built_exe.py` appear wholly on a single line in the target file.
+
+## 2026-12-25 — Antigravity — Nested Plan-Writer mini-chat and Stage 1 handoff
+
+- Tool: Antigravity (Gemini Neon Low + 2 parallel Gemini Hydrogen Low helpers)
+- Task: Inspect Two-Stage Plan-Writer log, hide plan-notes/handoff-plan-writer tags, strengthen Stage 1 handoff, add nested Plan-Writer (Stage 2) mini-chat card
+- Numbers: 10 main steps, avg 36,979 prompt tokens/step (87% cache hit), 2 parallel helpers, 1 build (1m45s)
+- What went well: Parallelized backend+rules and frontend helpers cleanly with fixed SSE/API contract; single exe rebuild; kept main chat short and fast.
+- Misses: Initial plan suggested telling Stage 1 to be non-explicit, which the user corrected before implementation.
+- Next time: Keep Stage 1 instruction tweaks strictly scoped to the user's exact request (emitting the handoff command) without adding extra content constraints.
