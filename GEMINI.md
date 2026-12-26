@@ -175,6 +175,11 @@ user-visible behaviour is added only after the user approves it in a plan.
 - The built-in AI logs its uncertainties to `dist\ai_confusions.jsonl` and
   `[Assistant] CONFUSION:` log lines; when a task touches the AI's behaviour, check them
   and propose fixes for what you find.
+- **Inspect AI thinking & reasoning blocks (user mandate 2026-12-26):** whenever a fix or
+  request involves the built-in AI agent's behavior, you MUST read its thinking/reasoning
+  blocks (from `dist\dashboard.log` / `===== AI BEHAVIOR (turn) =====` or session history)
+  to understand why it made the decisions it made, so you fix the true root cause instead
+  of guessing.
 - New code logs thoroughly in plain English with the component prefix (`[PodManager]`,
   `[ComfyClient]`...), actual values, and BOTH sides of every comparison ("expected X,
   found Y"). Repeating polls log only on change.
