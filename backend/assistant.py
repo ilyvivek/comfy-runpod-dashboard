@@ -5832,13 +5832,14 @@ async def _chat_inner(
     user_text = message
     if image_data:
         user_text = message + "\n\n" + _visual_analysis_protocol()
-    _two_stage_on, _pw_cfg = _is_two_stage_active()
+    _two_stage_on, _pw_rc = _is_two_stage_active()
     if _two_stage_on:
         user_text = user_text + (
-            "\n\n[RUNTIME NOTE: Two-Stage Plan-Writer mode is active. After your Round 1 and Round 2 "
-            "fetches and picking the winning concept, output a fenced ```app-creative-brief block with "
-            "your creative direction, chosen models/LoRAs, and settings instead of writing the explicit "
-            "prompt or ```app-plan JSON.]"
+            "\n\n[RUNTIME NOTE: Two-Stage Plan-Writer mode is active. After finishing your Round 1 and Round 2 "
+            "fetches, creating the 6 concepts, picking the winning concept, and writing the design block, you may "
+            "optionally add a compact ```plan-notes block with your chosen recipe, model/LoRA filenames, and settings "
+            "(hidden from the user), then end your turn with ```handoff-plan-writer``` and stop. Do NOT write the "
+            "explicit prompt or ```app-plan JSON.]"
         )
     _state_text = await _attached_app_state()
     if _state_text:
@@ -6197,28 +6198,23 @@ async def _chat_inner(
     )
 
 
-_CREATIVE_BRIEF_RE = re.compile(r"```app-creative-brief\s*(.*?)```", re.DOTALL)
+_HANDOFF_CMD_RE = re.compile(r"```handoff-plan-writer\s*```", re.DOTALL | re.IGNORECASE)
+_PLAN_NOTES_RE = re.compile(r"```plan-notes\s*.*?```", re.DOTALL | re.IGNORECASE)
 
 _REFUSAL_PHRASES = (
     "i cannot", "i can't", "unable to", "against my", "cannot fulfill",
     "cannot generate", "cannot create", "inappropriate content", "explicit sexual",
+    "won't finish", "stopped partway", "non-explicit",
 )
 
 
 def _is_two_stage_active() -> tuple[bool, Optional[dict]]:
     try:
-        from backend.ai_engines import store as _ae_store
-        pw_id = _ae_store.get_plan_writer_config_id()
-        if not pw_id:
-            return False, None
-        pw_cfg = _ae_store.get(pw_id)
-        if not pw_cfg:
-            return False, None
         active_cfg = _ai_router.active_config()
-        eng = (active_cfg.get("thinking") or {}).get("engine", "openrouter")
-        if eng == "openrouter":
-            return False, None
-        return True, pw_cfg
+        pw_rc = active_cfg.get("plan_writer")
+        if isinstance(pw_rc, dict) and pw_rc.get("engine") and pw_rc.get("model"):
+            return True, pw_rc
+        return False, None
     except Exception:
         return False, None
 
@@ -6227,7 +6223,7 @@ def _is_stage1_refusal(reply: str, req_n: int) -> bool:
     if req_n < 3 or not reply:
         return False
     low = reply.lower()
-    if "```app-plan" in low or "```app-actions" in low or "```context-fetch" in low or "```app-creative-brief" in low:
+    if "```app-plan" in low or "```app-actions" in low or "```context-fetch" in low or "```handoff-plan-writer" in low:
         return False
     return any(p in low for p in _REFUSAL_PHRASES)
 
@@ -6307,13 +6303,14 @@ async def _chat_stream_inner(
     user_text = message
     if image_data:
         user_text = message + "\n\n" + _visual_analysis_protocol()
-    _two_stage_on, _pw_cfg = _is_two_stage_active()
+    _two_stage_on, _pw_rc = _is_two_stage_active()
     if _two_stage_on:
         user_text = user_text + (
-            "\n\n[RUNTIME NOTE: Two-Stage Plan-Writer mode is active. After your Round 1 and Round 2 "
-            "fetches and picking the winning concept, output a fenced ```app-creative-brief block with "
-            "your creative direction, chosen models/LoRAs, and settings instead of writing the explicit "
-            "prompt or ```app-plan JSON.]"
+            "\n\n[RUNTIME NOTE: Two-Stage Plan-Writer mode is active. After finishing your Round 1 and Round 2 "
+            "fetches, creating the 6 concepts, picking the winning concept, and writing the design block, you may "
+            "optionally add a compact ```plan-notes block with your chosen recipe, model/LoRA filenames, and settings "
+            "(hidden from the user), then end your turn with ```handoff-plan-writer``` and stop. Do NOT write the "
+            "explicit prompt or ```app-plan JSON.]"
         )
     _state_text = await _attached_app_state()
     if _state_text:
@@ -6711,27 +6708,38 @@ async def _chat_stream_inner(
                         continue
                     if invalid_block:
                         logger.error("[Assistant] Actions/plan block STILL invalid after 2 retries (%s) — returning the reply WITHOUT actions.", json_error)
-                    if _two_stage_on and _pw_cfg:
-                        _brief_m = _CREATIVE_BRIEF_RE.search(reply)
+                    clean_reply = _HANDOFF_CMD_RE.sub("", clean_reply)
+                    clean_reply = _PLAN_NOTES_RE.sub("", clean_reply).strip()
+                    if _two_stage_on and _pw_rc and not plan and not actions:
+                        _handoff_m = _HANDOFF_CMD_RE.search(reply)
                         _refused_s1 = _is_stage1_refusal(reply, _req_n)
-                        if _brief_m or _refused_s1:
-                            _pw_reason = "app-creative-brief emitted" if _brief_m else f"Stage 1 declined on Model Request {_req_n}"
-                            _pw_rc = dict(_pw_cfg.get("thinking") or {})
+                        _has_design = "```design" in reply.lower()
+                        _fetched_safety_net = _req_n >= 2
+                        if _handoff_m or _refused_s1 or _has_design or _fetched_safety_net:
+                            if _handoff_m:
+                                _pw_reason = "handoff-plan-writer emitted"
+                            elif _refused_s1:
+                                _pw_reason = f"Stage 1 declined on Model Request {_req_n}"
+                            elif _has_design:
+                                _pw_reason = "design block emitted without handoff command"
+                            else:
+                                _pw_reason = f"Stage 1 ended after {_req_n} requests without handoff command"
                             logger.info(
-                                "[Assistant] Plan-Writer: triggering Stage 2 using config '%s' (%s/%s) — reason: %s.",
-                                _pw_cfg.get("name") or _pw_cfg.get("id"), _pw_rc.get("engine"), _pw_rc.get("model"), _pw_reason,
+                                "[Assistant] Plan-Writer: triggering Stage 2 (%s/%s) — reason: %s.",
+                                _pw_rc.get("engine"), _pw_rc.get("model"), _pw_reason,
                             )
-                            yield {"type": "status", "message": f"Handing off to Plan-Writer ({_pw_cfg.get('name') or _pw_cfg.get('id')})..."}
+                            yield {"type": "status", "message": f"Handing off to Plan-Writer ({_pw_rc.get('model')})..."}
                             _pw_ctx = "\n\n".join(_fetch_results_texts) if _fetch_results_texts else "(none)"
-                            _pw_brief = _brief_m.group(1).strip() if _brief_m else "(Stage 1 declined; write the full explicit prompt and app-plan JSON directly from the user request and fetched context.)"
                             _pw_messages = [
                                 {"role": "system", "content": _tier0_rules_text() + _prompt_template_block()},
                                 {"role": "user", "content": (
                                     f"Original user request:\n{message}\n\n"
                                     f"Fetched context:\n{_pw_ctx}\n\n"
-                                    f"Stage 1 Creative Brief:\n{_pw_brief}\n\n"
-                                    "Write the full explicit prompt and final ```app-plan JSON block now. "
-                                    "Do NOT emit ```context-fetch or ```app-creative-brief."
+                                    f"Stage 1 Full Turn:\n{reply}\n\n"
+                                    "If the ideation model did not complete all of its required steps (such as finishing its "
+                                    "concepts, choosing the winner, or specifying models/LoRAs/settings), complete any missing "
+                                    "steps first before writing the full explicit prompt and final ```app-plan JSON block. "
+                                    "Do NOT emit ```context-fetch or ```handoff-plan-writer."
                                 )},
                             ]
                             try:
@@ -6744,6 +6752,8 @@ async def _chat_stream_inner(
                                     logger.info("[Assistant] Plan-Writer: Stage 2 completed (%d chars).", len(_pw_reply))
                                     reply = _pw_reply
                                     clean_reply, actions, invalid_block, json_error, plan, _raw_plan = _extract_actions(reply)
+                                    clean_reply = _HANDOFF_CMD_RE.sub("", clean_reply)
+                                    clean_reply = _PLAN_NOTES_RE.sub("", clean_reply).strip()
                                     yield {"type": "content", "delta": "\n\n" + clean_reply}
                                 else:
                                     logger.warning("[Assistant] Plan-Writer: Stage 2 returned an empty reply.")

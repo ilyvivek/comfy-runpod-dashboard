@@ -44,7 +44,6 @@
     const state = {
         configs: [],
         activeId: "",
-        planWriterConfigId: "",
         engines: {},
         live: null,
         catalog: [],
@@ -68,6 +67,8 @@
             name: "My configuration",
             thinking: { engine: "claude_cli", model: "sonnet", effort: "medium", temperature: null, max_tokens: 0, cheapest_provider: true, _efforts: ["low", "medium", "high"], _effort_in_id: false },
             looking: { engine: "claude_cli", model: "sonnet", effort: "low", temperature: null, max_tokens: 0, cheapest_provider: true, _efforts: ["low", "medium", "high"], _effort_in_id: false },
+            planWriterEnabled: false,
+            plan_writer: { engine: "openrouter", model: "", effort: "low", temperature: null, max_tokens: 0, cheapest_provider: true, _efforts: [], _effort_in_id: false },
             fallback: { mode: "config", config_id: "everyday" },
         },
     };
@@ -254,10 +255,12 @@
             row.setAttribute("role", "menuitemradio");
             row.setAttribute("aria-checked", isOn ? "true" : "false");
             row.dataset.configId = c.id;
+            const isTwoStage = !!(c.plan_writer && c.plan_writer.model);
             row.innerHTML =
                 `<span class="ai-cfg-item-top">` +
                 `<span class="ai-cfg-dot" style="background:${engineDotColor(eng)}"></span>` +
                 `<span class="ai-cfg-item-name">${esc(c.name)}</span>` +
+                (isTwoStage ? `<span class="ai-cfg-item-eng" style="opacity:0.85;">Two-Stage</span>` : "") +
                 `<span class="ai-cfg-item-eng">${esc(shortEngineLabel(c))}</span>` +
                 (canDelete ? `<span class="ai-cfg-item-del" title="Remove configuration" data-tip="Remove this configuration" data-del-id="${esc(c.id)}">✕</span>` : "") +
                 `</span>` +
@@ -273,12 +276,6 @@
                 setPopovers(false, false);
             });
             els.cfgList.appendChild(row);
-        }
-        const pwSel = document.getElementById("ai-pw-select");
-        if (pwSel) {
-            pwSel.innerHTML = `<option value="">Off (single-stage)</option>` +
-                state.configs.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("");
-            pwSel.value = state.planWriterConfigId || "";
         }
     }
 
@@ -402,7 +399,6 @@
             ]);
             state.configs = Array.isArray(cfgRes.configs) ? cfgRes.configs : [];
             state.activeId = cfgRes.active || (state.configs[0] && state.configs[0].id) || "";
-            state.planWriterConfigId = cfgRes.plan_writer_config_id || "";
             const engMap = {};
             for (const e of (engRes.engines || [])) engMap[e.engine] = e;
             state.engines = engMap;
@@ -693,10 +689,13 @@
     }
 
     function loadDraftFrom(c, asCopy) {
+        const hasPw = !!(c.plan_writer && c.plan_writer.model);
         state.draft = {
             name: asCopy ? `${c.name} copy` : c.name,
             thinking: enrichRole({ ...c.thinking }),
             looking: enrichRole({ ...(c.looking || c.thinking) }),
+            planWriterEnabled: hasPw,
+            plan_writer: enrichRole({ ...(c.plan_writer || { engine: "openrouter", model: "", effort: "low", temperature: null, max_tokens: 0, cheapest_provider: true }) }),
             fallback: { ...(c.fallback || { mode: "stop", config_id: "" }) },
         };
         state.editingId = asCopy ? "" : c.id;
@@ -716,7 +715,7 @@
             row.className = "ai-ex-row" + (isEdit ? " editing" : "");
             const t = c.thinking || {};
             row.innerHTML =
-                `<span class="ai-ex-main"><span class="ai-ex-name">${esc(c.name)}${c.id === state.activeId ? ' <em>in use</em>' : ""}</span>` +
+                `<span class="ai-ex-main"><span class="ai-ex-name">${esc(c.name)}${c.id === state.activeId ? ' <em>in use</em>' : ""}${c.plan_writer && c.plan_writer.model ? ' <em>Two-Stage</em>' : ""}</span>` +
                 `<span class="ai-ex-sub">${esc(shortEngineLabel(c))} · ${esc(t.model || "default")}</span></span>` +
                 `<span class="ai-ex-btns"><button type="button" class="ai-btn ai-btn-ghost ai-btn-mini" data-act="edit" data-tip="Load this configuration into the editor below">Edit</button>` +
                 `<button type="button" class="ai-btn ai-btn-ghost ai-btn-mini" data-act="dup" data-tip="Make a copy to change">Duplicate</button>` +
@@ -735,8 +734,8 @@
 
     async function duplicateConfig(c) {
         try {
-            const payload = { name: `${c.name} copy`, thinking: { ...c.thinking }, looking: { ...(c.looking || c.thinking) }, fallback: { ...(c.fallback || { mode: "stop", config_id: "" }) } };
-            for (const k of ["thinking", "looking"]) { for (const f of Object.keys(payload[k])) if (f.startsWith("_")) delete payload[k][f]; }
+            const payload = { name: `${c.name} copy`, thinking: { ...c.thinking }, looking: { ...(c.looking || c.thinking) }, plan_writer: c.plan_writer ? { ...c.plan_writer } : null, fallback: { ...(c.fallback || { mode: "stop", config_id: "" }) } };
+            for (const k of ["thinking", "looking", "plan_writer"]) { if (payload[k]) for (const f of Object.keys(payload[k])) if (f.startsWith("_")) delete payload[k][f]; }
             const res = await apiJson("/api/ai/configs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
             await refreshAll();
             console.log(`[AIConfig] Duplicated '${c.name}' as '${res.config && res.config.name}'.`);
@@ -750,7 +749,7 @@
         const cur = activeConfigObj();
         state.editingId = "";
         if (cur) {
-            state.draft = { name: `${cur.name} 2`, thinking: enrichRole({ ...cur.thinking }), looking: enrichRole({ ...cur.looking }), fallback: { ...(cur.fallback || { mode: "stop", config_id: "" }) } };
+            state.draft = { name: `${cur.name} 2`, thinking: enrichRole({ ...cur.thinking }), looking: enrichRole({ ...cur.looking }), planWriterEnabled: false, plan_writer: enrichRole({ engine: "openrouter", model: "", effort: "low", temperature: null, max_tokens: 0, cheapest_provider: true }), fallback: { ...(cur.fallback || { mode: "stop", config_id: "" }) } };
             state.same = rolesEqual(cur.thinking, cur.looking);
         }
         state.activeRole = "thinking";
@@ -766,6 +765,9 @@
         els.draftSave.textContent = state.editingId ? "Save changes" : "Save configuration";
         els.sameToggle.checked = !!state.same;
         els.roleLooking.hidden = !!state.same;
+        if (els.pwToggle) els.pwToggle.checked = !!d.planWriterEnabled;
+        if (els.rolePlanWriter) els.rolePlanWriter.hidden = !d.planWriterEnabled;
+        if (!d.planWriterEnabled && state.activeRole === "plan_writer") state.activeRole = "thinking";
         renderExisting();
 
         const renderCard = (cardEl, roleKey, label, hint) => {
@@ -781,6 +783,7 @@
         };
         renderCard(els.roleThinking, "thinking", state.same ? "Thinking and Looking" : "Thinking", state.same ? "chat, plans and reading images" : "chat, plans, prompts");
         renderCard(els.roleLooking, "looking", "Looking", "reading images");
+        if (els.rolePlanWriter) renderCard(els.rolePlanWriter, "plan_writer", "Plan-Writer (Stage 2)", "writes the final plan");
 
         const actRole = d[state.activeRole];
         els.effortHeading.textContent = state.same ? "Thinking effort (both)" : `Thinking effort (${state.activeRole === "thinking" ? "Thinking" : "Looking"})`;
@@ -910,6 +913,9 @@
             name: (els.draftName.value || state.draft.name || "My configuration").trim(),
             thinking: cleanRole(state.draft.thinking),
             looking: cleanRole(state.draft.looking),
+            plan_writer: (state.draft.planWriterEnabled && state.draft.plan_writer && state.draft.plan_writer.model)
+                ? cleanRole(state.draft.plan_writer)
+                : null,
             fallback: { ...state.draft.fallback },
         };
         if (state.editingId) out.id = state.editingId;
@@ -1069,11 +1075,6 @@
                 <div class="ai-pop-kicker">Your Configurations</div>
                 <div class="ai-cfg-list" id="ai-cfg-list"></div>
                 <div class="ai-cfg-sep"></div>
-                <div class="ai-cfg-pw-row" style="padding:6px 10px;display:flex;flex-direction:column;gap:4px;">
-                    <label for="ai-pw-select" style="font-size:11px;opacity:0.75;">Plan-Writer (Two-Stage)</label>
-                    <select id="ai-pw-select" style="width:100%;padding:4px 6px;border-radius:6px;background:var(--bg-2,#1e1e24);color:inherit;border:1px solid rgba(255,255,255,0.12);font-size:12px;"></select>
-                </div>
-                <div class="ai-cfg-sep"></div>
                 <button type="button" class="ai-cfg-item ai-cfg-browse-btn" id="ai-cfg-open-browser" role="menuitem">
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>
                     <span>Browse all models and make a configuration…</span>
@@ -1131,6 +1132,8 @@
                     <label class="ai-same-row" for="ai-same-toggle" data-tip="One model and one set of settings reads text and looks at pictures"><input type="checkbox" id="ai-same-toggle"><span>Use the same model and settings for both Thinking and Looking</span></label>
                     <button type="button" class="ai-role-card active" id="ai-role-thinking"></button>
                     <button type="button" class="ai-role-card" id="ai-role-looking"></button>
+                    <label class="ai-same-row" for="ai-pw-toggle" data-tip="Use a second model to write the final plan after Thinking"><input type="checkbox" id="ai-pw-toggle"><span>Plan-Writer (Two-Stage)</span></label>
+                    <button type="button" class="ai-role-card" id="ai-role-plan-writer" hidden></button>
                     <div class="ai-field">
                         <span class="ai-field-lbl" id="ai-effort-heading">Thinking effort (Thinking)</span>
                         <div class="ai-effort-bar" id="ai-effort-group"></div>
@@ -1173,21 +1176,6 @@
         els.ctxText = document.getElementById("ai-ctx-text");
         els.usageMeter = document.getElementById("ai-usage-meter");
         els.cfgPop = document.getElementById("ai-cfg-popover");
-        const pwSel = document.getElementById("ai-pw-select");
-        if (pwSel) {
-            pwSel.addEventListener("change", async () => {
-                try {
-                    const res = await apiJson("/api/ai/plan-writer", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ config_id: pwSel.value }),
-                    });
-                    state.planWriterConfigId = res.plan_writer_config_id || "";
-                } catch (err) {
-                    console.warn("[AIEngine] Could not save Plan-Writer setting:", err);
-                }
-            });
-        }
         els.cfgList = document.getElementById("ai-cfg-list");
         els.openBrowserBtn = document.getElementById("ai-cfg-open-browser");
         els.usagePop = document.getElementById("ai-usage-popover");
@@ -1208,6 +1196,8 @@
         els.draftName = document.getElementById("ai-draft-name");
         els.roleThinking = document.getElementById("ai-role-thinking");
         els.roleLooking = document.getElementById("ai-role-looking");
+        els.pwToggle = document.getElementById("ai-pw-toggle");
+        els.rolePlanWriter = document.getElementById("ai-role-plan-writer");
         els.effortHeading = document.getElementById("ai-effort-heading");
         els.effortGroup = document.getElementById("ai-effort-group");
         els.draftTemp = document.getElementById("ai-draft-temp");
@@ -1266,6 +1256,23 @@
             state.activeRole = "looking";
             renderBrowser();
         });
+        if (els.pwToggle) {
+            els.pwToggle.addEventListener("change", () => {
+                state.draft.planWriterEnabled = !!els.pwToggle.checked;
+                if (state.draft.planWriterEnabled) {
+                    state.activeRole = "plan_writer";
+                } else if (state.activeRole === "plan_writer") {
+                    state.activeRole = "thinking";
+                }
+                renderBrowser();
+            });
+        }
+        if (els.rolePlanWriter) {
+            els.rolePlanWriter.addEventListener("click", () => {
+                state.activeRole = "plan_writer";
+                renderBrowser();
+            });
+        }
         els.draftTemp.addEventListener("change", () => {
             const v = els.draftTemp.value.trim();
             state.draft[state.activeRole].temperature = v === "" ? null : Number(v);

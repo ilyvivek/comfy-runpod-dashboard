@@ -2357,8 +2357,10 @@ def main() -> int:
         ('dist/assistant_knowledge.md', 'default for all video models that support it (MiniMax H3, WanH3 Hybrid, and Wan 2.2)'),
         ('backend/tier0_rules.md', 'default for all video models that support it (MiniMax H3, WanH3 Hybrid, and Wan 2.2)'),
         ('dist/tier0_rules.md', 'default for all video models that support it (MiniMax H3, WanH3 Hybrid, and Wan 2.2)'),
-        ('backend/tier0_rules.md', 'Two-Stage Plan-Writer mode is active'),
-        ('dist/tier0_rules.md', 'Two-Stage Plan-Writer mode is active'),
+        ('backend/tier0_rules.md', 'Plan-Writer mode is active'),
+        ('dist/tier0_rules.md', 'Plan-Writer mode is active'),
+        ('backend/tier0_rules.md', 'handoff-plan-writer'),
+        ('dist/tier0_rules.md', 'handoff-plan-writer'),
     ]
     # FRESH-INSTALL FALLBACK (2026-09-30, user-requested AI-memory reset): the
     # user deleted dist/assistant_guidelines.md + dist/assistant_knowledge.md
