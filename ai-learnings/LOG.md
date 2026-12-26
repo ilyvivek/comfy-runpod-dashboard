@@ -574,3 +574,10 @@ Next time: combine port discovery and OpenAPI route lookup into a single command
 - What went well: Diagnostic log line from previous pass pinpointed Alibaba finish_reason=error immediately; single focused helper built provider_scoring.py, openrouter.py retry/ignore, and Stage 2 parity cleanly.
 - Misses: None this pass.
 - Next time: Keep diagnostic logging (provider, finish_reason) on every new engine integration from day one.
+
+## 2026-12-26 — Antigravity — Fix Two-Stage Plan-Writer single-clip minimax 240f issue
+
+- **Task:** Fix Two-Stage Plan-Writer single-clip (`minimax` 240f) issue on 10s video prompts.
+- **Numbers:** Main 10 API steps (avg 50.6k, 75% cache hit), 1 Hydrogen Low helper 9 API steps (avg 34.0k, 83% cache hit), 57% batched, 0 polling/timers, 1 background build, 7m 43s total.
+- **What went well:** Diagnosed the 2-part root cause (missing 5s clip limit in Tier 0 + Stage 2 trusting Stage 1's `minimax 10s` pod start) in 3 batched lookup turns; delegated edits, rebuild, relaunch, and commit to one Hydrogen Low helper.
+- **Misses / next time:** None significant; all repeat-miss rules (batching, helper cap, no polling) were followed cleanly.
