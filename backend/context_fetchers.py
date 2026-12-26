@@ -431,11 +431,26 @@ async def _f_settings_library(query: str, seen: set[str]) -> FetcherResult:
     return _render_items("SETTINGS building blocks:", items, seen)
 
 
+def _is_nonempty_guideline_section(sec: dict) -> bool:
+    if sec.get("level", 0) <= 0:
+        return False
+    body_lines = [
+        line.strip()
+        for line in _section_text(sec).splitlines()
+        if not line.lstrip().startswith("#") and line.strip()
+    ]
+    return bool(body_lines) and body_lines != ["(none learned yet)"]
+
+
 async def _f_guidelines_toc(query: str, seen: set[str]) -> FetcherResult:
     secs = _index_file(_guidelines_path())
     if not secs:
         return "(guidelines file not found or empty)", 0, []
-    items = [(s["title"], [f"  {'  ' * (s['level'] - 1)}{s['title']}"]) for s in secs if s["level"] > 0]
+    items = [
+        (s["title"], [f"  {'  ' * (s['level'] - 1)}{s['title']}"])
+        for s in secs
+        if _is_nonempty_guideline_section(s)
+    ]
     return _render_items("GUIDELINES — table of contents (fetch a section with guidelines_section):", items, seen)
 
 
@@ -443,7 +458,7 @@ async def _f_guidelines_section(query: str, seen: set[str]) -> FetcherResult:
     secs = _index_file(_guidelines_path())
     sec = _find_section(secs, query)
     if not sec:
-        titles = "; ".join(s["title"] for s in secs if s["level"] > 0)
+        titles = "; ".join(s["title"] for s in secs if _is_nonempty_guideline_section(s))
         return (f"(no guidelines section matched '{query}' — 0 of {len(secs)}. Available: {titles})", 0, [])
     return _render_items(f"guidelines section '{sec['title']}':", [(sec["title"], [_section_text(sec)])], seen)
 
