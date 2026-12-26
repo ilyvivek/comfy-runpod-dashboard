@@ -1003,8 +1003,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-24 (user-approved): DIVERGE-THEN-SEASON creative process +
         # the no-combination-is-proven rule + the checklist contradiction fixes.
         ("diverge-then-season process (2026-09-24)", "DIVERGE-THEN-SEASON", "string"),
-        # 2026-09-28: the design output blocks (concepts + design + app-plan).
-        ("design-output block (2026-09-28)", "THE DESIGN OUTPUT (HARD RULE", "string"),
+        # 2026-09-28: the CONCEPT TRAIL line was replaced by a clean
+        # "Selected concept" block emitted before the model search.
+        ("selected-concept block (2026-09-28)", "Selected concept:", "string"),
         # 2026-11-25 (user mandate): the concept pass names each concept's VIBE
         # (the feeling the image should leave in the viewer) and the seasoning
         # pass applies a preference ONLY where it fits that vibe.
