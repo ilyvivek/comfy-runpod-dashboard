@@ -516,3 +516,10 @@ Next time: combine port discovery and OpenAPI route lookup into a single command
 - **Numbers:** 9m 30s; Main 11 API steps (avg 43.8k/step, 83% batched); 4 Hydrogen Low helpers (6–13 steps each, avg 35k–47k/step); 1 background build by helper; 0 polling/timers/re-reads.
 - **Misses:** None significant; one minor shell command was blocked on turn 2 because it combined `Remove-Item` with reading `dist/.env` in the same command, costing 1 extra step.
 - **Strategy:** Keep delegating parallel investigations and implementation+build to Hydrogen Low helpers; keep shell commands reading `.env` separate from file-deletion commands.
+
+## 2026-12-25 — Antigravity — Outputs flood, 4-min video boot, quick fixes, AI prompt & fetch cleanup
+
+- **Task:** Outputs panel flood fix, 4-min video boot limit, refusals fix, quick fixes (session config, gallery flicker, bg timer), anatomy attribution move, dynamic fetch list, output streamline, reports triage & cleanup.
+- **Scorecard:** Main 22 steps (68% batched, avg 89k/step); 12 Hydrogen Low helpers (all <=37 steps, avg 27k-69k/step); 0 foreground waits >60s; 3 builds (all delegated); 0 protected files touched.
+- **Misses:** (1) Held back on quick fixes for one extra turn after user already said to implement them; (2) Subagent 21f18115 ran 7 single look-only steps in a row; (3) Read-only investigator helpers had no shell/grep tool, requiring main chat to run 7 quick log/grep checks.
+- **Next time:** Act immediately when the user approves a batch; keep helper briefs pointing to exact verified files so they batch cleanly.
