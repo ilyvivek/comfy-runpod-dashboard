@@ -53,10 +53,24 @@ async def run(req: EngineRequest, stream: bool = False) -> AsyncIterator[dict]:
     except (KeyError, IndexError):
         raise EngineError("OpenRouter sent a reply the app could not read.", "bad_reply")
     u = data.get("usage") or {}
+    finish_reason = (data["choices"][0] or {}).get("finish_reason") or ""
+    provider = data.get("provider") or ""
+    duration_s = time.monotonic() - t0
+    logger.info(
+        "[AIEngine] OpenRouter call done in %.1fs (model=%s, provider=%s, finish_reason=%s): content=%d chars, reasoning=%d chars, tokens in=%d out=%d.",
+        duration_s,
+        data.get("model") or req.model,
+        provider or "unknown",
+        finish_reason or "unknown",
+        len(str(msg.get("content") or "")),
+        len(str(msg.get("reasoning") or "")),
+        u.get("prompt_tokens") or 0,
+        u.get("completion_tokens") or 0,
+    )
     usage = make_usage(ENGINE_ID, data.get("model") or req.model,
                        input_tokens=u.get("prompt_tokens") or 0, output_tokens=u.get("completion_tokens") or 0,
                        cached_tokens=((u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0),
                        thinking_tokens=((u.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0),
-                       duration_s=time.monotonic() - t0, role=req.role, served_by="OpenRouter")
+                       duration_s=duration_s, role=req.role, served_by="OpenRouter")
     usage["cost_usd"] = float(u.get("cost") or 0.0)
     yield {"type": "done", "result": EngineResult(text=str(msg.get("content") or ""), reasoning=str(msg.get("reasoning") or ""), usage=usage)}

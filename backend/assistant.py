@@ -5835,9 +5835,11 @@ async def _chat_inner(
     _two_stage_on, _pw_rc = _is_two_stage_active()
     if _two_stage_on:
         user_text = user_text + (
-            "\n\n[RUNTIME NOTE: Two-Stage Plan-Writer mode is active. Your job in Stage 1 is concept ideation "
-            "only — do NOT design video specifics (length, fps, resolution, image designs, models, LoRAs, or "
-            "technical settings). Once your creative concept is ready, you MUST immediately end your first turn "
+            "\n\n[RUNTIME NOTE: Two-Stage Plan-Writer mode is active. In Stage 1, perform ALL normal Round 1 and "
+            "Round 2 context fetches (early pod start, guidelines, taste profile, characters, reference images, etc.), "
+            "run the full 6-concept pass, and pick the winning concept using all normal criteria. Do NOT write "
+            "technical video/image specifics (length, fps, resolution, image designs, models, LoRAs, or settings), "
+            "explicit prompt, or ```app-plan``` JSON. Immediately after picking the winning concept, end Turn 1 "
             "with ```handoff-plan-writer``` (on its own fenced line) without waiting for the user to say "
             "\"Continue\", so Stage 2 finalizes the technical design, prompt, and ```app-plan``` JSON.]"
         )
@@ -6306,9 +6308,11 @@ async def _chat_stream_inner(
     _two_stage_on, _pw_rc = _is_two_stage_active()
     if _two_stage_on:
         user_text = user_text + (
-            "\n\n[RUNTIME NOTE: Two-Stage Plan-Writer mode is active. Your job in Stage 1 is concept ideation "
-            "only — do NOT design video specifics (length, fps, resolution, image designs, models, LoRAs, or "
-            "technical settings). Once your creative concept is ready, you MUST immediately end your first turn "
+            "\n\n[RUNTIME NOTE: Two-Stage Plan-Writer mode is active. In Stage 1, perform ALL normal Round 1 and "
+            "Round 2 context fetches (early pod start, guidelines, taste profile, characters, reference images, etc.), "
+            "run the full 6-concept pass, and pick the winning concept using all normal criteria. Do NOT write "
+            "technical video/image specifics (length, fps, resolution, image designs, models, LoRAs, or settings), "
+            "explicit prompt, or ```app-plan``` JSON. Immediately after picking the winning concept, end Turn 1 "
             "with ```handoff-plan-writer``` (on its own fenced line) without waiting for the user to say "
             "\"Continue\", so Stage 2 finalizes the technical design, prompt, and ```app-plan``` JSON.]"
         )
@@ -6759,6 +6763,24 @@ async def _chat_stream_inner(
                                 _pw_msg = ((_pw_res.get("choices") or [{}])[0].get("message") or {})
                                 _pw_reply = _pw_msg.get("content") or ""
                                 _pw_reasoning = _pw_msg.get("reasoning") or _pw_msg.get("reasoning_content") or ""
+                                if not _pw_reply.strip():
+                                    logger.warning(
+                                        "[Assistant] Plan-Writer: Stage 2 returned empty visible text (reasoning=%d chars); retrying once.",
+                                        len(_pw_reasoning),
+                                    )
+                                    _pw_retry_messages = _pw_messages + [
+                                        {
+                                            "role": "user",
+                                            "content": "Your previous reply returned no visible text. Write the full response and the final ```app-plan``` JSON block now as normal visible text.",
+                                        }
+                                    ]
+                                    _pw_res = await _ai_router.call_engine_payload(
+                                        {"model": _pw_rc.get("model", ""), "messages": _pw_retry_messages, "temperature": _pw_rc.get("temperature") or 1.0},
+                                        "thinking", _pw_rc, False,
+                                    )
+                                    _pw_msg = ((_pw_res.get("choices") or [{}])[0].get("message") or {})
+                                    _pw_reply = _pw_msg.get("content") or ""
+                                    _pw_reasoning = _pw_msg.get("reasoning") or _pw_msg.get("reasoning_content") or _pw_reasoning
                                 if _pw_reply.strip():
                                     logger.info("[Assistant] Plan-Writer: Stage 2 completed (%d chars).", len(_pw_reply))
                                     reply = _pw_reply
@@ -6775,7 +6797,7 @@ async def _chat_stream_inner(
                                         "error": "",
                                     }
                                 else:
-                                    logger.warning("[Assistant] Plan-Writer: Stage 2 returned an empty reply.")
+                                    logger.warning("[Assistant] Plan-Writer: Stage 2 still returned an empty reply after retry (reasoning=%d chars).", len(_pw_reasoning))
                                     yield {
                                         "type": "plan_writer_done",
                                         "model": _pw_rc.get("model", ""),
