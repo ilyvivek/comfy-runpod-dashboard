@@ -593,7 +593,7 @@ textarea.input { resize: vertical; min-height: 38px; }
     contain-intrinsic-size: auto 170px;
 }
 .gallery img:hover, .gallery video:hover { border-color: var(--border-bright); }
-.gallery img:hover, .gallery video:hover { transform: scale(1.03); border-color: var(--border-bright); }
+/* transform: scale(1.03) removed to prevent hover flicker/scroll jump */
 #gallery-empty { display: none; }
 #gallery-empty.visible { display: block; }
 

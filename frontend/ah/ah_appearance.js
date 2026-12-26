@@ -311,7 +311,11 @@
 
     // ---------------------------------------------------------------- slideshow
     function pool() { return BGS.length ? BGS.map((f) => ({ kind: "file", file: f })) : PRESETS.map((p, i) => ({ kind: "preset", preset: i })); }
-    function stopSlides() { clearInterval(slideTimer); slideTimer = 0; }
+    function stopSlides() {
+        clearInterval(slideTimer);
+        slideTimer = 0;
+        if (window.__ahSlideTimer) { clearInterval(window.__ahSlideTimer); window.__ahSlideTimer = 0; }
+    }
     function startSlides() {
         stopSlides();
         const bg = part().bg;

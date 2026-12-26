@@ -1025,6 +1025,12 @@
         refreshLive();
     }
     window.addEventListener("ah-session-changed", onSessionChanged);
+    window.__getActiveAiConfigId = () => state.activeId || "";
+    window.__activateAiConfigId = (cid) => {
+        if (!cid || cid === state.activeId) return;
+        if (!state.configs.some((c) => c.id === cid)) return;
+        return activateConfig(cid);
+    };
     document.addEventListener("click", (e) => {
         const b = e.target && e.target.closest && e.target.closest("#assistant-clear");
         if (b) setTimeout(onSessionChanged, 400);

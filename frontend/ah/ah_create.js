@@ -735,7 +735,10 @@
             payload.transcript = cs.transcript;
             payload.chat_html = cs.html;
             payload.inline_images = cs.inline;
-            payload.chat_meta = cs.meta;
+            const meta = Object.assign({}, cs.meta || {});
+            const cid = typeof window.__getActiveAiConfigId === "function" ? window.__getActiveAiConfigId() : "";
+            if (cid) meta.ai_config_id = cid;
+            payload.chat_meta = meta;
         }
         if (pod && typeof pod.estimated_cost === "number" && pod.estimated_cost > 0) {
             const cur = currentSessionObj();
@@ -845,6 +848,10 @@
             if (Array.isArray(ses.messages) && ses.messages.length) restoreSessionMessages(ses.messages);
         }
         try { sealRestoredChat(); } catch (e) { /* chat skin not ready yet */ }
+        const savedCid = ses.chat_meta && ses.chat_meta.ai_config_id;
+        if (savedCid && typeof window.__activateAiConfigId === "function") {
+            window.__activateAiConfigId(savedCid);
+        }
         S.deleted = new Set(Array.isArray(ses.outputs_deleted) ? ses.outputs_deleted : []);
         const rawOut = Array.isArray(ses.outputs) ? ses.outputs.slice() : [];
         S.pods = rawOut.filter((r) => r && r.kind === "pod");
