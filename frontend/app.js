@@ -3857,13 +3857,14 @@ function handleProgressEvent(event) {
     } else if (type === "scene_film") {
         // SCENE FILM (user decision 2026-11-24): all scenes are done and joined
         // into ONE film with hard cuts.
-        // UPDATE THE PANEL ON THE SPOT (user mandate 2026-11-28): the scene clips
-        // were deleted server-side and joined into the film, so drop their inline
-        // cards from the Current Generations panel and refresh the gallery, so
-        // only the film remains (the stills and any unrelated outputs stay).
+        // UPDATE THE PANEL ON THE SPOT (user mandate 2026-12-25): clear ALL
+        // other stills, intermediate clips, and prior outputs from #chat-gen-list
+        // (and #assistant-messages if narrow window) so ONLY the final video
+        // (data.file) remains shown in the Outputs / Current Generations panel.
+        // Leave the main Gallery tab untouched.
         const _sfile = (data && data.file) || "";
-        const _sremoved = Array.isArray(data && data.removed) ? data.removed : [];
-        if (_sremoved.length) removeInlineImageCards(_sremoved);
+        const _sbase = _sfile ? String(_sfile).replace(/\\/g, "/").split("/").pop() : "";
+        keepOnlyInlineImageCard(_sbase);
         if (viewActive("gallery")) refreshGallery();
         if (_sfile) {
             log(`Scene film ready: ${_sfile}`, "ok");
@@ -10261,6 +10262,26 @@ function initGpuOrderWindow() {
 function scrollGenPanelToBottom(box, panelList) {
     const scroller = (panelList && (box === panelList || panelList.contains(box))) ? panelList : box;
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
+}
+
+/* KEEP ONLY the final film card in the Outputs / Current Generations panel
+   (user mandate 2026-12-25): when scene_film fires, remove all other stills,
+   intermediate clips, and prior outputs from #chat-gen-list (and
+   #assistant-messages if narrow window) so only the final video remains. */
+function keepOnlyInlineImageCard(keepFilename) {
+    const keep = String(keepFilename || "");
+    const roots = [$("chat-gen-list"), $("assistant-messages")].filter(Boolean);
+    let removed = 0;
+    roots.forEach((root) => {
+        root.querySelectorAll(".msg.msg-image").forEach((card) => {
+            const media = card.querySelector("video[title], img[alt]");
+            const nm = media ? (media.getAttribute("title") || media.getAttribute("alt") || "") : "";
+            if (keep && nm === keep) return;
+            card.remove();
+            removed += 1;
+        });
+    });
+    if (removed) log(`[Dashboard] Cleared ${removed} prior output card(s) from Outputs panel for final scene film.`);
 }
 
 /* REMOVE inline result cards by filename (user mandate 2026-11-28): when the app
