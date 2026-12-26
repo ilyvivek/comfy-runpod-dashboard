@@ -234,6 +234,10 @@ After every change: stage the explicit paths you changed, check nothing secret i
 Remote: `https://github.com/VivekIly/comfy-runpod-dashboard.git`. Never stage
 `Mods_to_make.md` or anything in `dist\`. If the user has not verified the change yet, add
 `(pending user verification)` to the commit message. Report a push failure plainly.
+- **Flip shipped reports immediately:** whenever you implement or fix a report from
+  `dist\Reports_to_make.md`, flip its `Status:` line from `OPEN` to `PENDING VERIFICATION`
+  (or `TRACKING` if `Track After Fix: yes`) in the SAME task before closing — never leave
+  a shipped report as `OPEN`.
 
 ## 8. The closing message
 
