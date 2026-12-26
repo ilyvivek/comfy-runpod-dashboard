@@ -2865,7 +2865,7 @@ def record_thinking(reasoning: str, reply: str = "") -> None:
         "turn": len(_thinking_history) + 1,
         "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
         "reasoning": text,
-        "reply_excerpt": (reply or "").strip()[:280],
+        "reply_excerpt": (reply or "").strip(),
     })
     if len(_thinking_history) > _THINKING_HISTORY_MAX:
         del _thinking_history[: len(_thinking_history) - _THINKING_HISTORY_MAX]

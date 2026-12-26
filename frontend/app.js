@@ -2969,7 +2969,33 @@ function closeGenPanel() {
    cards, result images — and resets the live pointers so a removed card is never
    updated after it is gone. A RUNNING job is left alone: the pod keeps working
    and its card re-appears on the next progress update. */
+function _getVisibleOutputsPanelFilenames() {
+    const genList = $("chat-gen-list");
+    if (!genList) return [];
+    const names = [];
+    genList.querySelectorAll(".msg.msg-image video[title], .msg.msg-image img[alt]").forEach((media) => {
+        const nm = media.getAttribute("title") || media.getAttribute("alt") || "";
+        if (nm) names.push(nm);
+    });
+    return names;
+}
+
+function _logOutputsPanel(action, filenames, context) {
+    const list = Array.isArray(filenames) ? filenames.filter(Boolean) : [];
+    const visible = _getVisibleOutputsPanelFilenames();
+    const namesText = list.length ? list.join(", ") : "(none)";
+    const visibleText = visible.length ? visible.join(", ") : "(empty)";
+    const msg = `[OutputsPanel] ${action}: ${namesText} (trigger: ${context || "unknown"}) | visible now (${visible.length}): [${visibleText}]`;
+    log(msg);
+    fetch("/api/client-log", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: msg }),
+    }).catch(() => {});
+}
+
 function clearGenerationPanel() {
+    const clearedNames = _getVisibleOutputsPanelFilenames();
     const genList = $("chat-gen-list");
     if (genList) genList.innerHTML = "";
     // CARDS IN THE CHAT (user report 2026-12-01, "the old Generation Ended card
@@ -2991,6 +3017,7 @@ function clearGenerationPanel() {
     activeGenBlock = null;
     activeAgentActionsBody = null;
     window.__lastPlanCard = null;
+    if (clearedNames.length) _logOutputsPanel("CLEAR", clearedNames, "clear_panel");
 }
 /* The chatbox narrows from the LEFT only while the Current Generations panel is
    actually open (report 2026-11-24): its right edge stays put and its left edge
@@ -10350,17 +10377,17 @@ function scrollGenPanelToBottom(box, panelList) {
 function keepOnlyInlineImageCard(keepFilename) {
     const keep = String(keepFilename || "");
     const roots = [$("chat-gen-list"), $("assistant-messages")].filter(Boolean);
-    let removed = 0;
+    const removedNames = [];
     roots.forEach((root) => {
         root.querySelectorAll(".msg.msg-image").forEach((card) => {
             const media = card.querySelector("video[title], img[alt]");
             const nm = media ? (media.getAttribute("title") || media.getAttribute("alt") || "") : "";
             if (keep && nm === keep) return;
             card.remove();
-            removed += 1;
+            if (nm) removedNames.push(nm);
         });
     });
-    if (removed) log(`[Dashboard] Cleared ${removed} prior output card(s) from Outputs panel for final scene film.`);
+    if (removedNames.length) _logOutputsPanel("KEEP_ONLY", removedNames, "scene_film");
 }
 
 /* REMOVE inline result cards by filename (user mandate 2026-11-28): when the app
@@ -10371,15 +10398,15 @@ function removeInlineImageCards(names) {
     const wanted = new Set((Array.isArray(names) ? names : []).map((n) => String(n || "")));
     if (!wanted.size) return;
     const roots = [$("chat-gen-list"), $("assistant-messages")].filter(Boolean);
-    let removed = 0;
+    const removedNames = [];
     roots.forEach((root) => {
         root.querySelectorAll(".msg.msg-image").forEach((card) => {
             const media = card.querySelector("video[title], img[alt]");
             const nm = media ? (media.getAttribute("title") || media.getAttribute("alt") || "") : "";
-            if (nm && wanted.has(nm)) { card.remove(); removed += 1; }
+            if (nm && wanted.has(nm)) { card.remove(); removedNames.push(nm); }
         });
     });
-    if (removed) log(`[Dashboard] Removed ${removed} inline card(s) for the stitched scene clip(s).`);
+    if (removedNames.length) _logOutputsPanel("REMOVE", removedNames, "remove_inline_cards");
 }
 
 function appendInlineImageCards(files, imageIds, postTitle) {
@@ -10405,6 +10432,7 @@ function appendInlineImageCards(files, imageIds, postTitle) {
     // nothing downstream changes. Ordinary generations send no IDs and keep
     // showing the filename.
     const ids = (Array.isArray(imageIds) && imageIds.length === files.length) ? imageIds : null;
+    const addedNames = [];
     let added = 0;
     for (let fi = 0; fi < files.length; fi += 1) {
         const f = files[fi];
@@ -10571,8 +10599,10 @@ function appendInlineImageCards(files, imageIds, postTitle) {
         if (!conversationInlineImages.some((x) => x.name === name)) {
             conversationInlineImages.push({ name, url });
         }
+        addedNames.push(name);
         added += 1;
     }
+    if (addedNames.length) _logOutputsPanel("INSERT", addedNames, "generation_done");
     if (!added) return;
     scrollGenPanelToBottom(box, panelList);
     // If the user is looking at another view, flag the chat rail button.

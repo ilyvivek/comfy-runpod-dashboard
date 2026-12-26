@@ -8934,6 +8934,15 @@ async def build_workflow_from_models(req: BuildWorkflowRequest) -> dict[str, Any
     return {"ok": True, "workflow_id": workflow_id}
 
 
+@app.post("/api/client-log")
+async def client_log(payload: dict[str, Any]) -> dict[str, Any]:
+    """Write a frontend diagnostic line (e.g. Outputs panel changes) to dashboard.log."""
+    msg = str((payload or {}).get("message") or "").strip()
+    if msg:
+        logger.info("%s", msg)
+    return {"ok": True}
+
+
 if __name__ == "__main__":
     import uvicorn
 
