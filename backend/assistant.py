@@ -6743,26 +6743,44 @@ async def _chat_stream_inner(
                                 "stage1_reply": reply,
                                 "original_request": message,
                             }
+                            _pw_state_block = (
+                                f"\n\nLIVE APP STATE (attached by the app at the start of this turn; do NOT fetch pod_state or queue_state):\n{_state_text}"
+                                if _state_text else ""
+                            )
                             _pw_messages = [
                                 {"role": "system", "content": _tier0_rules_text() + _prompt_template_block()},
                                 {"role": "user", "content": (
-                                    f"Original user request:\n{message}\n\n"
+                                    f"Original user request:\n{message}{_pw_state_block}\n\n"
                                     f"Fetched context:\n{_pw_ctx}\n\n"
                                     f"Stage 1 Full Turn:\n{reply}\n\n"
                                     "If the ideation model did not complete all of its required steps (such as finishing its "
                                     "concepts, choosing the winner, or specifying models/LoRAs/settings), complete any missing "
                                     "steps first before writing the full explicit prompt and final ```app-plan JSON block. "
-                                    "Do NOT emit ```context-fetch or ```handoff-plan-writer."
+                                    "Do NOT emit ```handoff-plan-writer."
                                 )},
                             ]
                             try:
-                                _pw_res = await _ai_router.call_engine_payload(
-                                    {"model": _pw_rc.get("model", ""), "messages": _pw_messages, "temperature": _pw_rc.get("temperature") or 1.0},
-                                    "thinking", _pw_rc, False,
-                                )
-                                _pw_msg = ((_pw_res.get("choices") or [{}])[0].get("message") or {})
-                                _pw_reply = _pw_msg.get("content") or ""
-                                _pw_reasoning = _pw_msg.get("reasoning") or _pw_msg.get("reasoning_content") or ""
+                                _pw_fetch_rounds = 0
+                                _pw_reply = ""
+                                _pw_reasoning = ""
+                                while True:
+                                    _pw_res = await _ai_router.call_engine_payload(
+                                        {"model": _pw_rc.get("model", ""), "messages": _pw_messages, "temperature": _pw_rc.get("temperature") or 1.0},
+                                        "thinking", _pw_rc, False,
+                                    )
+                                    _pw_msg = ((_pw_res.get("choices") or [{}])[0].get("message") or {})
+                                    _pw_reply = _pw_msg.get("content") or ""
+                                    _pw_reasoning = _pw_msg.get("reasoning") or _pw_msg.get("reasoning_content") or ""
+                                    _pw_wo_fetch, _pw_fetches = _extract_context_fetches(_pw_reply)
+                                    if _pw_fetches and _pw_fetch_rounds < 2:
+                                        _pw_fetch_rounds += 1
+                                        _pw_fetch_res, _pw_receipts = await _run_context_fetches(_pw_fetches, _sent_items)
+                                        logger.info("[Assistant] Plan-Writer: Stage 2 context-fetch round %d/2 (%d fetch(es)).", _pw_fetch_rounds, len(_pw_fetches))
+                                        yield {"type": "fetch", "receipts": _pw_receipts}
+                                        _pw_messages.append({"role": "assistant", "content": _pw_reply})
+                                        _pw_messages.append({"role": "user", "content": _fetch_results_message(_pw_fetch_res)})
+                                        continue
+                                    break
                                 if not _pw_reply.strip():
                                     logger.warning(
                                         "[Assistant] Plan-Writer: Stage 2 returned empty visible text (reasoning=%d chars); retrying once.",
