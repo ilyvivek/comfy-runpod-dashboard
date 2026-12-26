@@ -452,10 +452,12 @@ def _effective_video_bytes_per_token(model_set: Any = None) -> float:
             pipeline = "wan22"
         else:
             pipeline = None
+        # Calibrated for H3 / WanH3 with sparse_attention + int8_vae (~29-31 GB for 120f @ 2048x1152).
+        _default_bpt = 5_000.0 if pipeline in ("minimax", "wanh3") else _VIDEO_BYTES_PER_TOKEN
         from backend import gpu_stats
-        val, is_learned = gpu_stats.get_video_bytes_per_token(pipeline, default=_VIDEO_BYTES_PER_TOKEN)
+        val, is_learned = gpu_stats.get_video_bytes_per_token(pipeline, default=_default_bpt)
         if is_learned:
-            logger.info("[PodManager] Video VRAM sizing using learned %.0f bytes/token for %s (default %.0f).", val, pipeline, _VIDEO_BYTES_PER_TOKEN)
+            logger.info("[PodManager] Video VRAM sizing using learned %.0f bytes/token for %s (default %.0f).", val, pipeline, _default_bpt)
         return float(val)
     except Exception:
         return _VIDEO_BYTES_PER_TOKEN

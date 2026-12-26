@@ -1570,9 +1570,29 @@ async def start_pod_early(video: bool | None = None, draft: bool = False, model_
         runpod_manager.cancel_keep_warm("start_pod_early")
         runpod_manager.touch_activity()
         logger.info("[AgentLoop] start_pod requested but a pod is already %s — nothing to do.", st.status)
+        _clip_note = ""
+        if video:
+            try:
+                import re as _re
+                from backend.video_default_models import normalise_choice, DEFAULT_VIDEO_CHOICE, resolve as _resolve_video, canvas_for
+                from backend.video_segments import max_uncut_clip_seconds
+                _vc = normalise_choice(model_choice) or DEFAULT_VIDEO_CHOICE
+                _h3_act, _ = _resolve_video(_vc)
+                _aw, _ah = canvas_for(_vc, bool(draft) and _vc == "minimax")
+                _vram = float(getattr(st, "gpu_vram_gb", 0.0) or 0.0)
+                if _vram <= 0 and st.gpu_label:
+                    _gm = _re.search(r"(\d+(?:\.\d+)?)\s*GB", str(st.gpu_label), _re.IGNORECASE)
+                    if _gm:
+                        _vram = float(_gm.group(1))
+                _ms, _mf = max_uncut_clip_seconds(_h3_act, _vram, _aw, _ah)
+                _lbl = st.gpu_label or f"{_vram:.0f} GB GPU"
+                _clip_note = f" Selected GPU: {_lbl} ({_vram:.0f} GB VRAM) — max uncut single clip: {_ms}s ({_mf} frames)."
+                logger.info("[AgentLoop] Active pod video capacity: %s", _clip_note.strip())
+            except Exception as _ae:
+                logger.info("[AgentLoop] Active pod max_uncut_clip_seconds skipped (%s).", _ae)
         return (f"NO ACTION: a pod is already {st.status}"
                 + (f" ({st.gpu_label})" if st.gpu_label else "")
-                + ". Do not start another; your plan's normal steps will reuse it.")
+                + ". Do not start another; your plan's normal steps will reuse it." + _clip_note)
     try:
         from backend.default_models import resolve as _resolve_defaults
         models, _notes = _resolve_defaults(add_models=[], remove_models=[], strengths={})
@@ -1656,8 +1676,32 @@ async def start_pod_early(video: bool | None = None, draft: bool = False, model_
     logger.info("[AgentLoop] start_pod: AI-requested early pod start with the %s stack (%d model(s)): %s — handing the launch to a BACKGROUND task, the AI does not wait for it.",
                 f"default + {_vchoice} video" if video else "default", len(models), ", ".join(str(m.get("filename") or "") for m in models))
     _EARLY_POD["task"] = asyncio.create_task(_early_launch_task(models))
+    _clip_note = ""
+    if video:
+        _vram_assigned = 0.0
+        _gpu_lbl = ""
+        _wait_t0 = time.monotonic()
+        while time.monotonic() - _wait_t0 < 15.0:
+            _st = runpod_manager.state
+            _vram_assigned = float(getattr(_st, "gpu_vram_gb", 0.0) or 0.0)
+            _gpu_lbl = str(getattr(_st, "gpu_label", "") or "")
+            if _vram_assigned > 0 and _gpu_lbl:
+                break
+            if _EARLY_POD["task"].done():
+                break
+            await asyncio.sleep(0.5)
+        try:
+            from backend.video_segments import max_uncut_clip_seconds, target_card_vram_gb
+            if _vram_assigned <= 0:
+                _vram_assigned = target_card_vram_gb(_h3, _w, _h)
+                _gpu_lbl = _gpu_lbl or f"~{_vram_assigned:.0f} GB GPU (pending)"
+            _ms, _mf = max_uncut_clip_seconds(_h3, _vram_assigned, _w, _h)
+            _clip_note = f" Selected GPU: {_gpu_lbl} ({_vram_assigned:.0f} GB VRAM) — max uncut single clip: {_ms}s ({_mf} frames)."
+            logger.info("[AgentLoop] Early video pod capacity: %s", _clip_note.strip())
+        except Exception as _ce:
+            logger.info("[AgentLoop] Early video pod max_uncut_clip_seconds skipped (%s).", _ce)
     return (f"STARTED IN THE BACKGROUND: the pod start was begun with the {('default image stack plus the ' + _vchoice + ' video default set') if video else 'default model stack'} ({len(models)} model(s)). "
-            f"The GPU race runs while you design; do not wait for it and do not call {'start_pod_video' if video else 'start_pod'} again.")
+            f"The GPU race runs while you design; do not wait for it and do not call {'start_pod_video' if video else 'start_pod'} again.{_clip_note}")
 
 
 _EARLY_PARK_WINDOW_S = 180.0  # user-set (2026-12-21): an unused early pod gets 3 min to be ready, then it is parked, else terminated

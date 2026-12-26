@@ -352,3 +352,49 @@ def plan_segment_frames_for_card(
 ) -> int:
     """The pieces for the card that is actually running (see plan_segment_frames)."""
     return plan_segment_frames(models, width, height, total_frames, card_vram_gb=float(card_vram_gb or 0.0))
+
+
+def max_uncut_clip_seconds(
+    models: list[dict[str, Any]],
+    card_vram_gb: float,
+    width: int = 0,
+    height: int = 0,
+) -> tuple[int, int]:
+    """Return (max_seconds, max_frames) on the H3 17k+5 grid (24 fps) that fits
+    on `card_vram_gb` without segmentation, using the exact same _floor_gb
+    formula as plan_segment_frames. Minimum 5s if card_vram_gb <= 0."""
+    _vram = float(card_vram_gb or 0.0)
+    if _vram <= 0:
+        _min_f = grid_snap_up(5 * 24)
+        return 5, _min_f
+    _w, _h = int(width or 0), int(height or 0)
+    if _w <= 0 or _h <= 0:
+        try:
+            from backend.recipe_library import _detect_video_family, _VIDEO_FAMILY_DEFAULTS, models_have_wanh3_still
+            _fam = _detect_video_family(
+                [str(m.get("filename") or "") for m in models
+                 if (m.get("type") or "").lower() in ("diffusion_models", "checkpoints", "models") and not m.get("svi_extra")],
+                wanh3_still=models_have_wanh3_still(models),
+            )
+            _fd = _VIDEO_FAMILY_DEFAULTS.get(_fam) or {}
+            _w = int(_fd.get("width") or 2048)
+            _h = int(_fd.get("height") or 1152)
+        except Exception:
+            _w, _h = 2048, 1152
+    best_frames = H3_FRAME_MIN
+    if _floor_gb(models, _w, _h, best_frames) > _vram:
+        _min_f = grid_snap_up(5 * 24)
+        logger.info("[VideoSeg] max_uncut_clip_seconds: %.0f GB card @ %dx%d -> fallback 5s (%d frames).", _vram, _w, _h, _min_f)
+        return 5, _min_f
+    while best_frames + H3_FRAME_BLOCK <= 2400:
+        nxt = best_frames + H3_FRAME_BLOCK
+        if _floor_gb(models, _w, _h, nxt) <= _vram:
+            best_frames = nxt
+        else:
+            break
+    max_seconds = max(5, int(best_frames // 24))
+    logger.info(
+        "[VideoSeg] max_uncut_clip_seconds: %.0f GB card @ %dx%d -> %ds (%d frames, floor %.1f GB).",
+        _vram, _w, _h, max_seconds, best_frames, _floor_gb(models, _w, _h, best_frames),
+    )
+    return max_seconds, best_frames
