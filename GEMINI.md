@@ -129,6 +129,11 @@ user-visible behaviour is added only after the user approves it in a plan.
   investigating, fixing every issue that arises, rebuilding as needed, and re-running until
   you achieve a completely clean passing run with zero errors or anomalies (stop only if a
   fix requires altering a user-owned threshold or an unsettled product choice).
+- **Bypass app AI in non-AI harness tests (user mandate 2026-12-26):** if a harness test
+  does NOT test the built-in AI agent's functionality (and the agent would only be used to
+  create a plan to test other features), do NOT run the test through the built-in AI agent.
+  Instead, the coder/harness-runner acts as a substitute for the agent: create the plan
+  directly and control the app live (via its API/UI) to start a pod and test the features.
 - **Reuse one pod for multi-gen runs:** disable `POST /api/queue/auto-terminate`
   `{"enabled": false}` unless testing auto-terminate; restore in teardown, and verify 0
   pods remain on RunPod REST v2 API afterward.
