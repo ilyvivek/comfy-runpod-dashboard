@@ -523,3 +523,11 @@ Next time: combine port discovery and OpenAPI route lookup into a single command
 - **Scorecard:** Main 22 steps (68% batched, avg 89k/step); 12 Hydrogen Low helpers (all <=37 steps, avg 27k-69k/step); 0 foreground waits >60s; 3 builds (all delegated); 0 protected files touched.
 - **Misses:** (1) Held back on quick fixes for one extra turn after user already said to implement them; (2) Subagent 21f18115 ran 7 single look-only steps in a row; (3) Read-only investigator helpers had no shell/grep tool, requiring main chat to run 7 quick log/grep checks.
 - **Next time:** Act immediately when the user approves a batch; keep helper briefs pointing to exact verified files so they batch cleanly.
+
+## 2026-12-25 — Antigravity — Gallery hover preview fix + Two-Stage Plan-Writer subagent
+
+- **Task:** Fix Gallery video hover preview cut-offs (`ah_gallery.js`) + implement Plan-Writer Subagent / Two-Stage AI hand-off.
+- **Numbers:** 11m 24s total. Main: 12 steps (avg 49k/step, 0 builds/polling/harness). 4 Hydrogen Low helpers (5, 4, 15, 3 steps; avg 29k–51k/step). 85% cache hit. 1 build, 1 commit (`79b2ece`).
+- **What went well:** Clean parallel split (Gallery fixer + Plan-Writer implementer in parallel, then 1 build+commit helper). Caught the real root cause (`#views` `subtree: true` MutationObserver in `ah_gallery.js`) in 1 extra grep after the investigator only checked `app.js`.
+- **Misses:** Investigator helper initially checked `frontend/app.js` instead of `frontend/ah/ah_gallery.js` because the hand-off named `app.js` (cost 2 extra lookup steps in main chat).
+- **Next time:** When investigating UI features, explicitly include `frontend/ah/` in the investigator brief alongside `frontend/app.js`.
