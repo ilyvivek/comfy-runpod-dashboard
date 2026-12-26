@@ -565,3 +565,12 @@ Next time: combine port discovery and OpenAPI route lookup into a single command
 - What went well: Single focused helper handled the 2-file edit and build end-to-end cleanly; left max_tokens at model default per user feedback.
 - Misses: Earlier pass shortened Stage 1 runtime note too much, causing it to skip Round 1/2 fetches.
 - Next time: When scoping Stage 1, always explicitly preserve Round 1+2 fetches, 6-concept pass, and winning-concept selection.
+
+## 2026-12-25 — Antigravity — OpenRouter provider scoring/cooldown and Stage 2 full parity
+
+- Tool: Antigravity (Gemini Neon Low + 1 Gemini Hydrogen Low helper)
+- Task: Add OpenRouter per-(model, provider) scoring & 24h cooldown + Stage 2 full live-snapshot and context-fetch parity
+- Numbers: 1 focused helper (3 files + py_compile + build + relaunch + commit/push + retro scorecard), 0 foreground waits
+- What went well: Diagnostic log line from previous pass pinpointed Alibaba finish_reason=error immediately; single focused helper built provider_scoring.py, openrouter.py retry/ignore, and Stage 2 parity cleanly.
+- Misses: None this pass.
+- Next time: Keep diagnostic logging (provider, finish_reason) on every new engine integration from day one.
