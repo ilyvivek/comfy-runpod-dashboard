@@ -30,6 +30,10 @@ class ConfigBody(BaseModel):
     fallback: dict = {}
 
 
+class PlanWriterBody(BaseModel):
+    config_id: str = ""
+
+
 class TestBody(BaseModel):
     config: Optional[dict] = None
     config_id: Optional[str] = None
@@ -55,7 +59,16 @@ def _sync_openrouter_model(d: dict) -> dict:
 @router.get("/configs")
 async def configs_list() -> dict[str, Any]:
     d = _sync_openrouter_model(store.load())
-    return {"ok": True, "active": d.get("active"), "configs": d["configs"]}
+    return {"ok": True, "active": d.get("active"), "plan_writer_config_id": d.get("plan_writer_config_id", ""), "configs": d["configs"]}
+
+
+@router.post("/plan-writer")
+async def plan_writer_set(body: PlanWriterBody) -> dict[str, Any]:
+    try:
+        d = store.set_plan_writer_config_id(body.config_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="That configuration does not exist.")
+    return {"ok": True, "plan_writer_config_id": d.get("plan_writer_config_id", "")}
 
 
 @router.post("/configs")

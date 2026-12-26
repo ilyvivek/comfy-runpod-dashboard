@@ -28,6 +28,11 @@ Output blocks (fenced, identified by their fence label):
   extra closing brace after a step), and the plan's list and object close once, after the LAST step.
 - ONE reply MAY carry edit app-actions blocks AND an app-plan block: edits FIRST, then prose,
   then the plan LAST. Never put an edit INSIDE a plan step.
+- app-creative-brief — used ONLY when a runtime note says Two-Stage Plan-Writer mode is active.
+  After finishing your Round 1 and Round 2 fetches and picking the winning concept, output a
+  fenced app-creative-brief block with your chosen concept, character or recipe, models, LoRAs,
+  and camera, lighting, and generation settings instead of writing the explicit prompt or
+  app-plan JSON. The Plan-Writer will write the explicit prompt and final app-plan block.
 
 Action types (one line each): set_prompt, set_negative_prompt, set_seed, set_steps, set_cfg,
 set_sampler, set_scheduler, set_resolution, set_lora_trigger, set_lora_strength, add_model

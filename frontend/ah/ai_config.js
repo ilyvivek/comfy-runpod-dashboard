@@ -44,6 +44,7 @@
     const state = {
         configs: [],
         activeId: "",
+        planWriterConfigId: "",
         engines: {},
         live: null,
         catalog: [],
@@ -273,6 +274,12 @@
             });
             els.cfgList.appendChild(row);
         }
+        const pwSel = document.getElementById("ai-pw-select");
+        if (pwSel) {
+            pwSel.innerHTML = `<option value="">Off (single-stage)</option>` +
+                state.configs.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("");
+            pwSel.value = state.planWriterConfigId || "";
+        }
     }
 
     function renderUsagePopover() {
@@ -395,6 +402,7 @@
             ]);
             state.configs = Array.isArray(cfgRes.configs) ? cfgRes.configs : [];
             state.activeId = cfgRes.active || (state.configs[0] && state.configs[0].id) || "";
+            state.planWriterConfigId = cfgRes.plan_writer_config_id || "";
             const engMap = {};
             for (const e of (engRes.engines || [])) engMap[e.engine] = e;
             state.engines = engMap;
@@ -1061,6 +1069,11 @@
                 <div class="ai-pop-kicker">Your Configurations</div>
                 <div class="ai-cfg-list" id="ai-cfg-list"></div>
                 <div class="ai-cfg-sep"></div>
+                <div class="ai-cfg-pw-row" style="padding:6px 10px;display:flex;flex-direction:column;gap:4px;">
+                    <label for="ai-pw-select" style="font-size:11px;opacity:0.75;">Plan-Writer (Two-Stage)</label>
+                    <select id="ai-pw-select" style="width:100%;padding:4px 6px;border-radius:6px;background:var(--bg-2,#1e1e24);color:inherit;border:1px solid rgba(255,255,255,0.12);font-size:12px;"></select>
+                </div>
+                <div class="ai-cfg-sep"></div>
                 <button type="button" class="ai-cfg-item ai-cfg-browse-btn" id="ai-cfg-open-browser" role="menuitem">
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>
                     <span>Browse all models and make a configuration…</span>
@@ -1160,6 +1173,21 @@
         els.ctxText = document.getElementById("ai-ctx-text");
         els.usageMeter = document.getElementById("ai-usage-meter");
         els.cfgPop = document.getElementById("ai-cfg-popover");
+        const pwSel = document.getElementById("ai-pw-select");
+        if (pwSel) {
+            pwSel.addEventListener("change", async () => {
+                try {
+                    const res = await apiJson("/api/ai/plan-writer", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ config_id: pwSel.value }),
+                    });
+                    state.planWriterConfigId = res.plan_writer_config_id || "";
+                } catch (err) {
+                    console.warn("[AIEngine] Could not save Plan-Writer setting:", err);
+                }
+            });
+        }
         els.cfgList = document.getElementById("ai-cfg-list");
         els.openBrowserBtn = document.getElementById("ai-cfg-open-browser");
         els.usagePop = document.getElementById("ai-usage-popover");

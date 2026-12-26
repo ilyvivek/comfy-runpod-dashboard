@@ -372,9 +372,21 @@
 
     // ------------------------------------------------------------- data loading
     let _refreshPromise = null;
+    function _galleryRenderSig() {
+        return state.items.map((it) => {
+            const k = K(it);
+            const fav = state.favorites.has(k) ? 1 : 0;
+            const tr = state.trackingByFile.get(k) || state.trackingByName.get(it.name);
+            const rating = tr && tr.rating != null ? tr.rating : "";
+            const pieces = Array.isArray(it._pieces) ? it._pieces.length : 0;
+            return `${k}|${it.mtime || 0}|${fav}|${rating}|${pieces}`;
+        }).join(";");
+    }
+
     async function refreshData(force) {
         if (_refreshPromise && !force) return _refreshPromise;
         _refreshPromise = (async () => {
+            const prevSig = state.loadedOnce ? _galleryRenderSig() : null;
             state.loading = true;
             const t0 = performance.now();
             try {
@@ -452,7 +464,12 @@
             } finally {
                 state.loading = false;
                 _refreshPromise = null;
-                renderGallery();
+                const activePreview = document.querySelector("#ah-gal-body video.ah-tile-vid-preview");
+                if (activePreview && prevSig !== null && prevSig === _galleryRenderSig()) {
+                    glog("Skipped gallery re-render while video hover preview is active (no data changes).");
+                } else {
+                    renderGallery();
+                }
             }
         })();
         return _refreshPromise;
@@ -3854,16 +3871,17 @@
         }
 
         // Sync when view switches to gallery or look toggles
-        const views = $("views");
-        if (views) {
+        const gv = $("view-gallery");
+        if (gv) {
+            let wasActive = gv.classList.contains("active");
             new MutationObserver(() => {
-                if (!isAhOn()) return;
-                const gv = $("view-gallery");
-                if (gv && gv.classList.contains("active")) {
-                    buildGalleryShell();
-                    refreshData(!state.loadedOnce);
-                }
-            }).observe(views, { subtree: true, attributes: true, attributeFilter: ["class"] });
+                const isActive = gv.classList.contains("active");
+                const entered = isActive && !wasActive;
+                wasActive = isActive;
+                if (!isAhOn() || !entered) return;
+                buildGalleryShell();
+                refreshData(!state.loadedOnce);
+            }).observe(gv, { attributes: true, attributeFilter: ["class"] });
         }
 
         window.addEventListener("ah-look", (ev) => {

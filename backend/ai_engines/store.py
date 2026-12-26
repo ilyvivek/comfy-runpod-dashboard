@@ -126,6 +126,9 @@ def load() -> dict:
             try:
                 d = json.loads(path.read_text(encoding="utf-8"))
                 if isinstance(d, dict) and isinstance(d.get("configs"), list) and d["configs"]:
+                    if "plan_writer_config_id" not in d:
+                        has_everyday = any(c.get("id") == "everyday" for c in d["configs"])
+                        d["plan_writer_config_id"] = "everyday" if has_everyday else ""
                     return d
                 logger.warning("[AIEngine] %s is empty or unreadable in shape; using the starter set in memory only (file kept as is).", FILE)
                 return _seed()
@@ -203,8 +206,27 @@ def delete(cid: str) -> None:
         d["configs"] = [c for c in d["configs"] if c["id"] != cid]
         if d.get("active") == cid:
             d["active"] = d["configs"][0]["id"]
+        if d.get("plan_writer_config_id") == cid:
+            d["plan_writer_config_id"] = ""
         for c in d["configs"]:
             if (c.get("fallback") or {}).get("config_id") == cid:
                 c["fallback"] = {"mode": "stop", "config_id": ""}
         _write(d)
         logger.info("[AIEngine] Deleted AI configuration '%s'.", cid)
+
+
+def get_plan_writer_config_id() -> str:
+    d = load()
+    return str(d.get("plan_writer_config_id") or "")
+
+
+def set_plan_writer_config_id(cid: str) -> dict:
+    with _LOCK:
+        d = load()
+        cid = str(cid or "").strip()
+        if cid and not any(c.get("id") == cid for c in d["configs"]):
+            raise KeyError(cid)
+        d["plan_writer_config_id"] = cid
+        _write(d)
+        logger.info("[AIEngine] Plan-Writer (Two-Stage) is now '%s'.", cid or "Off")
+        return d
