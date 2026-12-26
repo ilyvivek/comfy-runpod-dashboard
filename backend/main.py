@@ -4917,6 +4917,30 @@ async def assistant_chat_stream(req: AssistantChatRequest) -> StreamingResponse:
     )
 
 
+@app.post("/api/assistant/plan-writer/chat")
+async def assistant_plan_writer_chat(req: dict[str, Any]) -> dict[str, Any]:
+    """Direct follow-up turn with the Stage 2 Plan-Writer model."""
+    from backend.assistant import chat_plan_writer_followup
+
+    message = str(req.get("message") or "").strip()
+    if not message:
+        raise HTTPException(status_code=400, detail="Message is empty.")
+    history = req.get("history") or []
+    context = str(req.get("context") or "")
+    stage1_reply = str(req.get("stage1_reply") or "")
+    original_request = str(req.get("original_request") or "")
+    try:
+        return await chat_plan_writer_followup(
+            message=message,
+            history=history,
+            context=context,
+            stage1_reply=stage1_reply,
+            original_request=original_request,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
 @app.get("/api/assistant/models")
 async def assistant_models(force: int = 0) -> dict[str, Any]:
     """List available OpenRouter models + the active model/endpoint selection.

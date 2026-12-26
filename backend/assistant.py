@@ -5838,7 +5838,8 @@ async def _chat_inner(
             "\n\n[RUNTIME NOTE: Two-Stage Plan-Writer mode is active. After finishing your Round 1 and Round 2 "
             "fetches, creating the 6 concepts, picking the winning concept, and writing the design block, you may "
             "optionally add a compact ```plan-notes block with your chosen recipe, model/LoRA filenames, and settings "
-            "(hidden from the user), then end your turn with ```handoff-plan-writer``` and stop. Do NOT write the "
+            "(hidden from the user), then you MUST end your first turn with ```handoff-plan-writer``` (on its own "
+            "fenced line) immediately — do not wait for the user to prompt you to continue. Do NOT write the "
             "explicit prompt or ```app-plan JSON.]"
         )
     _state_text = await _attached_app_state()
@@ -6309,7 +6310,8 @@ async def _chat_stream_inner(
             "\n\n[RUNTIME NOTE: Two-Stage Plan-Writer mode is active. After finishing your Round 1 and Round 2 "
             "fetches, creating the 6 concepts, picking the winning concept, and writing the design block, you may "
             "optionally add a compact ```plan-notes block with your chosen recipe, model/LoRA filenames, and settings "
-            "(hidden from the user), then end your turn with ```handoff-plan-writer``` and stop. Do NOT write the "
+            "(hidden from the user), then you MUST end your first turn with ```handoff-plan-writer``` (on its own "
+            "fenced line) immediately — do not wait for the user to prompt you to continue. Do NOT write the "
             "explicit prompt or ```app-plan JSON.]"
         )
     _state_text = await _attached_app_state()
@@ -6730,6 +6732,15 @@ async def _chat_stream_inner(
                             )
                             yield {"type": "status", "message": f"Handing off to Plan-Writer ({_pw_rc.get('model')})..."}
                             _pw_ctx = "\n\n".join(_fetch_results_texts) if _fetch_results_texts else "(none)"
+                            yield {
+                                "type": "plan_writer_start",
+                                "model": _pw_rc.get("model", ""),
+                                "engine": _pw_rc.get("engine", ""),
+                                "reason": _pw_reason,
+                                "context": _pw_ctx,
+                                "stage1_reply": reply,
+                                "original_request": message,
+                            }
                             _pw_messages = [
                                 {"role": "system", "content": _tier0_rules_text() + _prompt_template_block()},
                                 {"role": "user", "content": (
@@ -6747,18 +6758,46 @@ async def _chat_stream_inner(
                                     {"model": _pw_rc.get("model", ""), "messages": _pw_messages, "temperature": _pw_rc.get("temperature") or 1.0},
                                     "thinking", _pw_rc, False,
                                 )
-                                _pw_reply = ((_pw_res.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+                                _pw_msg = ((_pw_res.get("choices") or [{}])[0].get("message") or {})
+                                _pw_reply = _pw_msg.get("content") or ""
+                                _pw_reasoning = _pw_msg.get("reasoning") or _pw_msg.get("reasoning_content") or ""
                                 if _pw_reply.strip():
                                     logger.info("[Assistant] Plan-Writer: Stage 2 completed (%d chars).", len(_pw_reply))
                                     reply = _pw_reply
                                     clean_reply, actions, invalid_block, json_error, plan, _raw_plan = _extract_actions(reply)
                                     clean_reply = _HANDOFF_CMD_RE.sub("", clean_reply)
                                     clean_reply = _PLAN_NOTES_RE.sub("", clean_reply).strip()
-                                    yield {"type": "content", "delta": "\n\n" + clean_reply}
+                                    yield {
+                                        "type": "plan_writer_done",
+                                        "model": _pw_rc.get("model", ""),
+                                        "reply": clean_reply,
+                                        "reasoning": _pw_reasoning,
+                                        "has_plan": bool(plan),
+                                        "plan_steps": len(plan) if plan else 0,
+                                        "error": "",
+                                    }
                                 else:
                                     logger.warning("[Assistant] Plan-Writer: Stage 2 returned an empty reply.")
+                                    yield {
+                                        "type": "plan_writer_done",
+                                        "model": _pw_rc.get("model", ""),
+                                        "reply": "",
+                                        "reasoning": _pw_reasoning,
+                                        "has_plan": False,
+                                        "plan_steps": 0,
+                                        "error": "Stage 2 returned an empty reply.",
+                                    }
                             except Exception as _pw_exc:
                                 logger.error("[Assistant] Plan-Writer: Stage 2 failed (%s).", _pw_exc)
+                                yield {
+                                    "type": "plan_writer_done",
+                                    "model": _pw_rc.get("model", ""),
+                                    "reply": "",
+                                    "reasoning": "",
+                                    "has_plan": False,
+                                    "plan_steps": 0,
+                                    "error": str(_pw_exc),
+                                }
                     # GUARDS REMOVED (user mandate 2026-09-24): the plan-or-actions
                     # guard and the prose-without-plan guard were DELETED at the
                     # user's explicit request (same removal as in chat() above) —
@@ -6897,3 +6936,58 @@ async def _chat_stream_inner(
                 return
 
     yield {"type": "error", "message": f"The AI model ({_active_model}) is overloaded or unavailable right now ({last_error}). Try again in a moment, or pick a different model in the assistant settings."}
+
+
+async def chat_plan_writer_followup(
+    message: str,
+    history: list[dict],
+    context: str = "",
+    stage1_reply: str = "",
+    original_request: str = "",
+) -> dict:
+    """Direct follow-up turn with the Stage 2 Plan-Writer model."""
+    _two_stage_on, _pw_rc = _is_two_stage_active()
+    if not _two_stage_on or not _pw_rc:
+        raise RuntimeError("Two-Stage Plan-Writer mode is not active.")
+    _pw_messages = [
+        {"role": "system", "content": _tier0_rules_text() + _prompt_template_block()},
+        {
+            "role": "user",
+            "content": (
+                f"Original user request:\n{original_request}\n\n"
+                f"Fetched context:\n{context or '(none)'}\n\n"
+                f"Stage 1 Full Turn:\n{stage1_reply}\n\n"
+                "Do NOT emit ```context-fetch or ```handoff-plan-writer."
+            ),
+        },
+        *[
+            {"role": m.get("role", "user"), "content": str(m.get("content") or "")}
+            for m in (history or [])
+            if m.get("role") in ("user", "assistant") and str(m.get("content") or "").strip()
+        ],
+        {"role": "user", "content": message},
+    ]
+    _pw_res = await _ai_router.call_engine_payload(
+        {
+            "model": _pw_rc.get("model", ""),
+            "messages": _pw_messages,
+            "temperature": _pw_rc.get("temperature") or 1.0,
+        },
+        "thinking",
+        _pw_rc,
+        False,
+    )
+    _pw_msg = ((_pw_res.get("choices") or [{}])[0].get("message") or {})
+    _pw_reply = _pw_msg.get("content") or ""
+    _pw_reasoning = _pw_msg.get("reasoning") or _pw_msg.get("reasoning_content") or ""
+    clean_reply, actions, _invalid_block, _json_error, plan, _raw_plan = _extract_actions(_pw_reply)
+    clean_reply = _HANDOFF_CMD_RE.sub("", clean_reply)
+    clean_reply = _PLAN_NOTES_RE.sub("", clean_reply).strip()
+    return {
+        "ok": True,
+        "model": _pw_rc.get("model", ""),
+        "reply": clean_reply,
+        "reasoning": _pw_reasoning,
+        "plan": plan,
+        "actions": actions,
+    }

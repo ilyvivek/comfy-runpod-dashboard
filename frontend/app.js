@@ -1709,7 +1709,7 @@ function renderMarkdown(text) {
    "agent activity" cards (Roo-Code style). The plan / action cards still render
    from the parsed `done` event exactly as before.
    ========================================================================== */
-const _FENCE_OPEN_RE = /```(context-fetch|app-plan|app-actions|web-tool|concepts|design)\b/g;
+const _FENCE_OPEN_RE = /```(context-fetch|app-plan|app-actions|web-tool|concepts|design|plan-notes|handoff-plan-writer)\b/g;
 
 /* Split raw streamed text into ordered segments. A segment is either
    {type:"prose", text} or {type:"fence", fenceType, content, closed}. An
@@ -14067,6 +14067,10 @@ const summary = document.createElement("summary");
                         ? renderConceptsBlock(seg.content || "")
                         : renderDesignCards(seg.content || "");
                     renderedNow = true;
+                } else if (seg.fenceType === "plan-notes" || seg.fenceType === "handoff-plan-writer") {
+                    el = document.createElement("span");
+                    el.hidden = true;
+                    renderedNow = true;
                 } else {
                     el = createTransientActivity(seg.fenceType);
                 }
@@ -14219,6 +14223,211 @@ const summary = document.createElement("summary");
             let done = false;
             let renderPending = false;   // one renderStream per animation frame (app-freeze fix)
             let turnUsage = null;   // Mods_to_make.md line 23 (2026-10-02): exact tokens for this turn
+            let pwCard = null;
+            let pwContext = null;
+
+            const createPlanWriterCard = (ctx) => {
+                const root = document.createElement("div");
+                root.className = "pw-card";
+
+                const header = document.createElement("div");
+                header.className = "pw-header";
+
+                const titleWrap = document.createElement("div");
+                titleWrap.className = "pw-title-wrap";
+                const badge = document.createElement("span");
+                badge.className = "pw-badge";
+                badge.textContent = "Plan-Writer (Stage 2)";
+                const modelEl = document.createElement("span");
+                modelEl.className = "pw-model";
+                modelEl.textContent = ctx.model || "";
+                const statusEl = document.createElement("span");
+                statusEl.className = "pw-status is-working";
+                statusEl.textContent = "Writing plan…";
+                titleWrap.append(badge, modelEl, statusEl);
+
+                const toggleBtn = document.createElement("button");
+                toggleBtn.type = "button";
+                toggleBtn.className = "pw-toggle";
+                toggleBtn.textContent = "▾";
+                toggleBtn.title = "Collapse / expand Plan-Writer";
+
+                header.append(titleWrap, toggleBtn);
+
+                const body = document.createElement("div");
+                body.className = "pw-body";
+
+                const logEl = document.createElement("div");
+                logEl.className = "pw-log";
+
+                const spinnerRow = document.createElement("div");
+                spinnerRow.className = "pw-spinner-row";
+                spinnerRow.innerHTML = `<span class="pw-spinner"></span><span>Drafting Stage 2 plan…</span>`;
+                logEl.appendChild(spinnerRow);
+
+                const inputRow = document.createElement("div");
+                inputRow.className = "pw-input-row";
+                const input = document.createElement("input");
+                input.type = "text";
+                input.className = "pw-input";
+                input.placeholder = "Reply to Plan-Writer...";
+                input.disabled = true;
+                const sendBtn = document.createElement("button");
+                sendBtn.type = "button";
+                sendBtn.className = "pw-send";
+                sendBtn.textContent = "Send";
+                sendBtn.disabled = true;
+                inputRow.append(input, sendBtn);
+
+                body.append(logEl, inputRow);
+                root.append(header, body);
+
+                let collapsed = false;
+                const setCollapsed = (next) => {
+                    collapsed = !!next;
+                    root.classList.toggle("is-collapsed", collapsed);
+                    toggleBtn.textContent = collapsed ? "▸" : "▾";
+                };
+                header.addEventListener("click", (e) => {
+                    if (e.target.closest("button") && e.target !== toggleBtn) return;
+                    setCollapsed(!collapsed);
+                });
+
+                const appendThinking = (reasoning) => {
+                    if (!reasoning || !String(reasoning).trim()) return;
+                    const det = document.createElement("details");
+                    det.className = "pw-thinking";
+                    const sum = document.createElement("summary");
+                    sum.textContent = "Stage 2 thinking";
+                    const pre = document.createElement("pre");
+                    pre.className = "pw-thinking-body";
+                    pre.textContent = String(reasoning).trim();
+                    det.append(sum, pre);
+                    logEl.appendChild(det);
+                };
+
+                const appendReply = (reply, planArr) => {
+                    const msg = document.createElement("div");
+                    msg.className = "pw-msg pw-msg-ai";
+                    const clean = stripFencedBlocks(reply || "").trim();
+                    msg.innerHTML = renderMarkdown(clean || (Array.isArray(planArr) && planArr.length ? "Updated plan ready." : "(no text)"));
+                    if (Array.isArray(planArr) && planArr.length) {
+                        const runBtn = document.createElement("button");
+                        runBtn.type = "button";
+                        runBtn.className = "pw-run-btn";
+                        runBtn.textContent = `Run updated plan (${planArr.length} step${planArr.length === 1 ? "" : "s"})`;
+                        runBtn.addEventListener("click", () => {
+                            runBtn.disabled = true;
+                            if (typeof runPlan === "function") {
+                                runPlan(planArr);
+                            } else if (typeof executePlanSteps === "function") {
+                                executePlanSteps(planArr);
+                            } else {
+                                runBtn.textContent = "Plan ready — use main Approve button";
+                            }
+                        });
+                        msg.appendChild(runBtn);
+                    }
+                    logEl.appendChild(msg);
+                    logEl.scrollTop = logEl.scrollHeight;
+                };
+
+                const setBusy = (busy) => {
+                    input.disabled = busy;
+                    sendBtn.disabled = busy;
+                };
+
+                const sendFollowUp = async () => {
+                    const msgText = input.value.trim();
+                    if (!msgText || input.disabled) return;
+                    input.value = "";
+                    setBusy(true);
+                    statusEl.className = "pw-status is-working";
+                    statusEl.textContent = "Replying…";
+
+                    const userEl = document.createElement("div");
+                    userEl.className = "pw-msg pw-msg-user";
+                    userEl.textContent = msgText;
+                    logEl.appendChild(userEl);
+
+                    const busyEl = document.createElement("div");
+                    busyEl.className = "pw-spinner-row";
+                    busyEl.innerHTML = `<span class="pw-spinner"></span><span>Plan-Writer thinking…</span>`;
+                    logEl.appendChild(busyEl);
+                    logEl.scrollTop = logEl.scrollHeight;
+
+                    try {
+                        const resp = await fetch("/api/assistant/plan-writer/chat", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({
+                                message: msgText,
+                                history: ctx.history,
+                                context: ctx.context,
+                                stage1_reply: ctx.stage1_reply,
+                                original_request: ctx.original_request,
+                            }),
+                        });
+                        const data = await resp.json();
+                        busyEl.remove();
+                        if (!resp.ok || data.error) {
+                            throw new Error(data.error || data.detail || `HTTP ${resp.status}`);
+                        }
+                        ctx.history.push({ role: "user", content: msgText });
+                        ctx.history.push({ role: "assistant", content: data.reply || "" });
+                        appendThinking(data.reasoning);
+                        appendReply(data.reply || "", data.plan);
+                        const steps = Array.isArray(data.plan) ? data.plan.length : 0;
+                        statusEl.className = "pw-status is-ready";
+                        statusEl.textContent = steps ? `Plan ready (${steps} steps)` : "Done";
+                    } catch (err) {
+                        busyEl.remove();
+                        const errEl = document.createElement("div");
+                        errEl.className = "pw-msg pw-msg-err";
+                        errEl.textContent = `Plan-Writer error: ${err.message || err}`;
+                        logEl.appendChild(errEl);
+                        statusEl.className = "pw-status is-err";
+                        statusEl.textContent = "Error";
+                    } finally {
+                        setBusy(false);
+                        input.focus();
+                    }
+                };
+
+                sendBtn.addEventListener("click", sendFollowUp);
+                input.addEventListener("keydown", (e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                        e.preventDefault();
+                        sendFollowUp();
+                    }
+                });
+
+                const onDone = (evt) => {
+                    spinnerRow.remove();
+                    if (evt.error) {
+                        statusEl.className = "pw-status is-err";
+                        statusEl.textContent = "Error";
+                        const errEl = document.createElement("div");
+                        errEl.className = "pw-msg pw-msg-err";
+                        errEl.textContent = String(evt.error);
+                        logEl.appendChild(errEl);
+                        setBusy(false);
+                        return;
+                    }
+                    if (evt.model) modelEl.textContent = evt.model;
+                    const steps = Number(evt.plan_steps || 0);
+                    statusEl.className = "pw-status is-ready";
+                    statusEl.textContent = evt.has_plan ? `Plan ready (${steps} steps)` : "Done";
+                    appendThinking(evt.reasoning);
+                    if (evt.reply) {
+                        ctx.history.push({ role: "assistant", content: evt.reply });
+                        appendReply(evt.reply, null);
+                    }
+                    setBusy(false);
+                };
+
+                return { root, onDone };
+            };
 
             // SMART AUTO-SCROLL (user report 2026-08-25): only follow the
             // stream while the user is ALREADY at the bottom. If they scroll
@@ -14332,6 +14541,34 @@ const summary = document.createElement("summary");
                         replyText = "";
                         settleReq("answered");
                         if (currentThinking) { currentThinking.toggle.classList.remove("streaming"); currentThinking = null; }
+                    } else if (evt.type === "plan_writer_start") {
+                        settleReq("answered");
+                        pwContext = {
+                            model: evt.model || "Plan-Writer",
+                            engine: evt.engine || "",
+                            reason: evt.reason || "",
+                            context: evt.context || "",
+                            stage1_reply: evt.stage1_reply || "",
+                            original_request: evt.original_request || text,
+                            history: [],
+                        };
+                        pwCard = createPlanWriterCard(pwContext);
+                        box.appendChild(pwCard.root);
+                        followScroll();
+                    } else if (evt.type === "plan_writer_done") {
+                        if (!pwCard) {
+                            pwContext = {
+                                model: evt.model || "Plan-Writer",
+                                context: "",
+                                stage1_reply: "",
+                                original_request: text,
+                                history: [],
+                            };
+                            pwCard = createPlanWriterCard(pwContext);
+                            box.appendChild(pwCard.root);
+                        }
+                        pwCard.onDone(evt);
+                        followScroll();
                     } else if (evt.type === "done") {
                         // CONCEPT NAMES (user request 2026-09-28): the AI prints
                         // 'Selected concept: "<name>"' in an EARLIER round's
@@ -14394,6 +14631,7 @@ const summary = document.createElement("summary");
                 const s = streamSegs[_i];
                 if (s.type !== "fence") continue;
                 if (s.fenceType === "context-fetch") continue;   // persistent record
+                if (s.fenceType === "plan-notes" || s.fenceType === "handoff-plan-writer") continue;
                 if (s.fenceType === "concepts" || s.fenceType === "design") {
                     if (s.rendered) continue;   // already rendered when its fence closed
                     const fs = doneSegs[_i];

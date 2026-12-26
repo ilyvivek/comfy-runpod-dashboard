@@ -32,8 +32,10 @@ Output blocks (fenced, identified by their fence label):
   Plan-Writer mode is active. After finishing your Round 1 and Round 2 fetches, creating
   the 6 concepts, picking the winning concept, and writing the design block, you may
   optionally include a compact plan-notes block (hidden from the user) with the chosen
-  recipe, model and LoRA filenames, and generation settings, then output
-  handoff-plan-writer and stop. Do not write the explicit prompt or app-plan JSON.
+  recipe, model and LoRA filenames, and generation settings, then you MUST end your
+  first turn with ```handoff-plan-writer``` (on its own fenced line) immediately — do
+  not stop without emitting it and do not wait for the user to say "Continue". Do not
+  write the explicit prompt or app-plan JSON.
 
 Action types (one line each): set_prompt, set_negative_prompt, set_seed, set_steps, set_cfg,
 set_sampler, set_scheduler, set_resolution, set_lora_trigger, set_lora_strength, add_model
