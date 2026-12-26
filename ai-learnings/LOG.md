@@ -547,3 +547,12 @@ Next time: combine port discovery and OpenAPI route lookup into a single command
 - What went well: Parallelized backend+rules and frontend helpers cleanly with fixed SSE/API contract; single exe rebuild; kept main chat short and fast.
 - Misses: Initial plan suggested telling Stage 1 to be non-explicit, which the user corrected before implementation.
 - Next time: Keep Stage 1 instruction tweaks strictly scoped to the user's exact request (emitting the handoff command) without adding extra content constraints.
+
+## 2026-12-25 — Antigravity — Two-Stage ideation scope, Plan-Writer restyle, and live video flipbook
+
+- Tool: Antigravity (Gemini Neon Low + 2 parallel Gemini Hydrogen Low helpers)
+- Task: Scope Two-Stage Stage 1 to ideation only, keep normal configs untouched, restyle Plan-Writer card to match app aesthetic, add live video flipbook preview
+- Numbers: 7 steps (57% batched), 89% cache hit, 2 parallel helpers, 1 build (1m41s)
+- What went well: Parallelized backend+rules and frontend cleanly; zero foreground waits; single exe rebuild; added permanent UI aesthetic-matching rule.
+- Misses: None this pass.
+- Next time: Keep styling new UI cards against existing CSS classes (.agent-activity, glassmorphic tokens) on the first pass.
