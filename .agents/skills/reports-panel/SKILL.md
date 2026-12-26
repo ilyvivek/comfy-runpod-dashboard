@@ -23,7 +23,16 @@ Antigravity-specific differences:
   opened with `read_file` — images render directly.
 
 Load-bearing points, in case of doubt:
-1. `dist\Reports_to_make.md` is live user data — never commit or reformat it. The `Status:`
+1. **Open-reports round = diagnose + plan immediately (never just list and ask which ones).**
+   When the user says "open reports", "check my reports", or "the reports":
+   - Enumerate every `Status: OPEN` block (skip `Brainstorm` reports — mention them in one
+     short line; treat `Refine` reports like bugs/polish).
+   - Investigate and diagnose every in-scope `OPEN` report with real evidence (`dist\dashboard.log`,
+     `file:line`, screenshots via `read_file`).
+   - Post ONE consolidated plain-English plan in the chat (one short block per report:
+     what was found + evidence, what is broken/needed and why, what will change file by file,
+     what will NOT change, and any decisions/questions), then STOP for the user's approval.
+2. `dist\Reports_to_make.md` is live user data — never commit or reformat it. The `Status:`
    line is the ONLY line you change: `OPEN` → `PENDING VERIFICATION` in the SAME task that
    ships the fix (or `TRACKING` when the block says `Track After Fix: yes`). Re-read the
    file before ending to confirm no shipped report still says `OPEN`.
