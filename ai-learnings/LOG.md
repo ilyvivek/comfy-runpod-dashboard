@@ -604,3 +604,10 @@ Next time: combine port discovery and OpenAPI route lookup into a single command
 - Numbers: Main 30 tool steps (38 API steps, avg 82.7k/step, 90% cache hit), 1 Hydrogen Low implementer helper (7 tool steps, 10 API steps, avg 33.3k/step). 0 foreground waits >60s, 0 polling, 1 build (in helper).
 - Misses: (1) Experimental design slip: kept 5 H3 LoRAs ON across Tests 1-3 while easycache was already false in dist/speed_switches.json instead of resetting to 1 variable at a time. (2) Main chat ran 4 look-only steps in a row while inspecting .recipe.json format.
 - Strategy for next time: Check all active switches/LoRAs before starting an isolation matrix so only 1 variable changes per test; batch file-format inspection with the first read.
+
+## 2026-12-26 — Antigravity — Dynamic clip lengths (H3 and WanH3)
+
+- Task: Explained WanH3 vs H3 long single takes and implemented Dynamic Clip Lengths (calibrated VRAM formula, real-time GPU max-clip calculation in start_pod_video, AI rules + visible output requirement, report flip, single rebuild).
+- Numbers: ~10 main steps (Gemini Neon), 2 parallel Gemini Hydrogen (Low) helpers (backend code+build, AI instructions+reports), 0 polling loops, 1 build.
+- What went well: Batched all initial reads/greps; verified real VRAM peaks (27-30 GB on 48 GB) from dashboard.log before planning; split code vs AI-instruction edits into parallel helpers; single rebuild after both finished.
+- Misses: None.
