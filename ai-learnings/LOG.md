@@ -531,3 +531,10 @@ Next time: combine port discovery and OpenAPI route lookup into a single command
 - **What went well:** Clean parallel split (Gallery fixer + Plan-Writer implementer in parallel, then 1 build+commit helper). Caught the real root cause (`#views` `subtree: true` MutationObserver in `ah_gallery.js`) in 1 extra grep after the investigator only checked `app.js`.
 - **Misses:** Investigator helper initially checked `frontend/app.js` instead of `frontend/ah/ah_gallery.js` because the hand-off named `app.js` (cost 2 extra lookup steps in main chat).
 - **Next time:** When investigating UI features, explicitly include `frontend/ah/` in the investigator brief alongside `frontend/app.js`.
+
+## 2026-12-25 — Antigravity — Dedicated Plan-Writer config + single-command hand-off
+
+- **Task:** Redesign Plan-Writer as a dedicated AI Configuration type + single-command `handoff-plan-writer` + hidden `plan-notes` + automatic safety net.
+- **What went well:** Fast log diagnosis caught the exact mid-brief refusal + unclosed fence; clean parallel split of UI/store and runtime/rules helpers; caught wrapped marker without a second full PyInstaller build.
+- **Miss:** `tier0_rules.md` wrapped the marker phrase across two lines, causing a 1-step verify_built_exe fix.
+- **Next time:** Always verify new marker strings in `verify_built_exe.py` appear wholly on a single line in the target file.
