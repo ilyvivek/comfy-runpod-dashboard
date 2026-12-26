@@ -1488,14 +1488,18 @@ function currentChatSessionId() {
 function syncAssistantSendButton() {
     const btn = $("assistant-send");
     if (btn) {
+        if (btn.dataset.origHtml === undefined) {
+            btn.dataset.origHtml = btn.innerHTML;
+            btn.dataset.origTitle = btn.title || "";
+        }
         const busy = activeChatRuns.has(currentChatSessionId());
         btn.classList.toggle("is-stop", busy);
         if (busy) {
             btn.title = "Stop agent";
-            btn.innerHTML = `<svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><rect x="2" y="2" width="8" height="8" rx="1.5"/></svg><span>Stop</span>`;
+            btn.innerHTML = `<svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true"><rect x="2" y="2" width="10" height="10" rx="2"/></svg>`;
         } else {
-            btn.title = "";
-            btn.textContent = "Send";
+            btn.title = btn.dataset.origTitle;
+            btn.innerHTML = btn.dataset.origHtml;
         }
     }
     try { window.dispatchEvent(new CustomEvent("ah-agent-busy-changed")); } catch (e) { /* ignore */ }

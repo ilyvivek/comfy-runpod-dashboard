@@ -2899,16 +2899,16 @@ class RunPodManager:
                 "(the old formula only allowed 3 GB for the plain base image).",
                 baked_image, baked_image_gb,
             )
-        image_budget_gb = max(8.0, baked_image_gb + 2.0) if baked_image else 8.0
-        total_model_mb = total_model_mb * 1.15
-        logger.info("[PodManager] Disk sizing: expected total of all planned models (+15%% margin) = %.0f MB across %d model(s).", total_model_mb, len(_disk_models))
+        image_budget_gb = max(20.0, baked_image_gb + 12.0) if baked_image else 20.0
+        total_model_mb = total_model_mb * 1.25
+        logger.info("[PodManager] Disk sizing: expected total of all planned models (+25%% margin) = %.0f MB across %d model(s).", total_model_mb, len(_disk_models))
         min_disk_gb = int((image_budget_gb * 1024.0 + total_model_mb) / 1024.0) + 1
         disk_gb = max(container_disk_gb, min_disk_gb)
         if disk_gb != container_disk_gb:
             logger.info(
                 "[PodManager] Disk sized up to %d GB (user asked %d GB) to fit %s + %.0f MB of queued model(s).",
                 disk_gb, container_disk_gb,
-                f"the baked image (~{baked_image_gb:.1f} GB)" if baked_image else "ComfyUI (~3 GB)",
+                f"the baked image (~{baked_image_gb:.1f} GB + 12 GB headroom)" if baked_image else "ComfyUI + headroom (~20 GB)",
                 total_model_mb,
             )
         self.state.disk_alloc_gb = float(disk_gb)

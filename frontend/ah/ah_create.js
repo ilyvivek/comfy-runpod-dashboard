@@ -844,13 +844,23 @@
         clog(`Pod card data cleared (${why}): the next pod card only shows numbers from the pod of its own launch.`);
     }
 
+    const liveChatCache = new Map(); // sessionId -> cs.get() snapshot
+
     function applySessionLocal(ses) {
         ses = ses || {};
-        try { resetPodGlobals("session switched"); } catch (e) { /* ignore */ }
+        if (!S.podRunning) {
+            try { resetPodGlobals("session switched"); } catch (e) { /* ignore */ }
+        }
         G.lastRunErr = ""; S.sessErr = String(ses.last_error || "");
         const cs = window.__chatState;
-        const hasFull = !!(ses.chat_html || (ses.history && ses.history.length));
-        if (cs && hasFull) {
+        const cached = ses.id ? liveChatCache.get(ses.id) : null;
+        const cachedHas = !!(cached && (cached.html || (cached.history && cached.history.length)));
+        const sesHas = !!(ses.chat_html || (ses.history && ses.history.length));
+        const sesBusy = !!(cs && typeof cs.isSessionBusy === "function" && ses.id && cs.isSessionBusy(ses.id));
+        const useCache = cachedHas && (sesBusy || !sesHas || ((cached.history || []).length > (ses.history || []).length));
+        if (cs && useCache) {
+            cs.set(cached);
+        } else if (cs && sesHas) {
             cs.set({ history: ses.history, transcript: ses.transcript, html: ses.chat_html, inline: ses.inline_images, meta: ses.chat_meta });
         } else {
             if (cs) cs.reset();
@@ -990,6 +1000,9 @@
         if (await agentRunQueuing()) { AH.toast("Wait a moment — the agent is still queuing your plan", "error"); return; }
         S.sessionBusy = true;
         try {
+            if (S.activeId && window.__chatState && typeof window.__chatState.get === "function") {
+                liveChatCache.set(S.activeId, window.__chatState.get());
+            }
             await saveSessionNow("before switching");
             const res = await apiJson(`/api/sessions/${encodeURIComponent(id)}/activate`, { method: "POST" });
             S.activeId = id;
@@ -998,6 +1011,9 @@
             if (window.__chatState && typeof window.__chatState.syncSendButton === "function") window.__chatState.syncSendButton();
             await loadSessions();
             renderOutputsPanel();
+            if (S.podRunning && typeof pollStatus === "function") {
+                try { pollStatus(); } catch (e) { /* ignore */ }
+            }
             clog(`Switched to session "${ses.title || id}" — ${(ses.history || []).length} AI-memory entries and ${S.outputs.length} outputs restored (${(ses.outputs || []).length} records saved, ${S.outputs.filter((r) => r.carried).length} carried-in).`);
         } catch (err) {
             AH.toast("Could not switch session: " + (err && err.message || err), "error");
@@ -1348,6 +1364,7 @@
                 const jobs = Array.isArray(d.jobs) ? d.jobs : null;
                 if (jobs) {
                     S.queueJobs = jobs;
+                    renderSessionsRail();
                     const running = jobs.find((j) => j.status === "generating");
                     if (running && (!G.job || G.jobId !== running.job_id)) { G.jobId = running.job_id; G.job = newJobFeed(running.prompt_id); }
                     if (jobs.some((j) => JOB_LIVE.includes(String(j.status || "").toLowerCase()))) G.queueDrained = false;
@@ -3416,6 +3433,7 @@
             if (podRes) S.podStatus = podRes;
             if (qRes && Array.isArray(qRes.jobs)) {
                 S.queueJobs = qRes.jobs;
+                renderSessionsRail();
                 if (qRes.jobs.some((j) => JOB_LIVE.includes(String(j.status || "").toLowerCase()))) G.queueDrained = false;
                 syncOutputsRecords();
             }

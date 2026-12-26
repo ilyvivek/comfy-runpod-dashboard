@@ -567,7 +567,6 @@ html.ah .plan-image-status-fail { color: var(--danger); }
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 6px;
 }
 #assistant-send.is-stop:hover {
     background: color-mix(in srgb, var(--danger) 28%, var(--glass2));
