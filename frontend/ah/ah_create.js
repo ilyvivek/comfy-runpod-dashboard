@@ -1438,6 +1438,42 @@
                         clog(`Long video: piece ${Number(d.index) || "?"} of ${rec.total || "?"} is saved (${nm}).`);
                     }
                 }
+            } else if (type === "scene_film") {
+                const finalName = baseName(d.file || "");
+                const sceneGroup = String(d.scene_group || "");
+                if (finalName) {
+                    S.dropJobs = S.dropJobs || new Set();
+                    const sid = S.activeId;
+                    const jobs = S.queueJobs || [];
+                    const hasGroupMatch = sceneGroup && (
+                        jobs.some((j) => jobOwner(j) === sid && (String(j.scene_group || "") === sceneGroup || String(j.run_id || "") === sceneGroup) && outName(j) !== finalName) ||
+                        S.outputs.some((r) => (String(r.scene_group || "") === sceneGroup || String(r.run_id || "") === sceneGroup) && r.name && r.name !== finalName)
+                    );
+                    let dropped = 0;
+                    for (const j of jobs) {
+                        if (jobOwner(j) !== sid) continue;
+                        const nm = outName(j);
+                        if (nm === finalName) continue;
+                        const st = String(j.status || "").toLowerCase();
+                        if (st !== "done" && !nm) continue;
+                        if (hasGroupMatch && String(j.scene_group || "") !== sceneGroup && String(j.run_id || "") !== sceneGroup) continue;
+                        if (j.job_id) { S.dropJobs.add(j.job_id); dropped++; }
+                    }
+                    S.outputs = S.outputs.filter((r) => {
+                        if (!r.name || r.name === finalName) return true;
+                        if (hasGroupMatch && String(r.scene_group || "") !== sceneGroup && String(r.run_id || "") !== sceneGroup) return true;
+                        if (r.job_id) S.dropJobs.add(r.job_id);
+                        dropped++;
+                        return false;
+                    });
+                    const coveredByJob = jobs.some((j) => jobOwner(j) === sid && outName(j) === finalName && !S.dropJobs.has(j.job_id));
+                    if (!coveredByJob && !S.outputs.some((r) => r.name === finalName)) {
+                        S.outputs.push(recordFromImage(finalName, "Scene film"));
+                    }
+                    S.owner["img:" + finalName] = sid;
+                    clog(`Scene film ready (${finalName}) — cleared ${dropped} intermediate output(s) from the Outputs panel.`);
+                    scheduleSave("scene film stitched");
+                }
             }
             if (render) scheduleLiveRender();
         } catch (e) {

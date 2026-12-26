@@ -26,7 +26,7 @@ DEFAULTS: dict[str, bool] = {
     "int8_vae": True,          # H3 loads minimax_h3_video_vae_int8_convrot.safetensors instead of the fp16 video VAE
     "fp16_accumulation": True,  # ComfyUI `--fast fp16_accumulation` (the int8 VAE needs it)
     "sparse_attention": True,  # core BlockSparseAttention node (sol-attn, tau 1.3) patched onto the H3 model
-    "easycache": True,         # core EasyCache node chained after sparse attention (do NOT combine with a Spectrum pack)
+    "easycache": False,        # core EasyCache node chained after sparse attention (do NOT combine with a Spectrum pack)
     "cuda_graphs": True,       # drop `autotune` from --fast so cudaMallocAsync turns on and diffusion_graphs really works
 }
 H3_INT8_VAE_FILE = "minimax_h3_video_vae_int8_convrot.safetensors"
@@ -57,7 +57,11 @@ def fast_values_for(sw: dict[str, bool]) -> list[str]:
 def swap_h3_vae_in_models(models: list[dict[str, Any]], where: str = "") -> list[dict[str, Any]]:
     """int8_vae switch: replace the fp16 H3 video VAE entry with the int8 one (same type, fixed download link).
     Returns a new list; unchanged when the switch is off or no fp16 H3 video VAE is in the list."""
-    on = load_speed_switches().get("int8_vae")
+    sw = load_speed_switches()
+    on = bool(sw.get("int8_vae"))
+    if on and not sw.get("sparse_attention"):
+        logger.warning("[Speed] int8_vae: forced off because sparse_attention is off (prevents diagonal stripe artifacts) - using fp16 VAE.")
+        on = False
     out: list[dict[str, Any]] = []
     swapped = False
     for m in models or []:
@@ -75,10 +79,13 @@ def swap_h3_vae_in_models(models: list[dict[str, Any]], where: str = "") -> list
 
 def prefer_h3_vae(names: list[str]) -> str:
     """Pick the H3 video VAE name from candidates: the int8 file when the switch is on and it is there, else the first."""
-    if load_speed_switches().get("int8_vae"):
+    sw = load_speed_switches()
+    if sw.get("int8_vae") and sw.get("sparse_attention"):
         for n in names:
             if "int8" in str(n).lower():
                 return n
+    elif sw.get("int8_vae") and not sw.get("sparse_attention"):
+        logger.warning("[Speed] int8_vae: forced off because sparse_attention is off (prevents diagonal stripe artifacts) - using fp16 VAE.")
     return names[0] if names else ""
 
 
