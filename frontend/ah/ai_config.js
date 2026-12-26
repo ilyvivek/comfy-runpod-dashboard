@@ -771,7 +771,7 @@
         renderExisting();
 
         const renderCard = (cardEl, roleKey, label, hint) => {
-            const r = d[roleKey];
+            const r = d[roleKey] || { engine: "openrouter", model: "", effort: "" };
             const isAct = state.activeRole === roleKey;
             cardEl.className = "ai-role-card" + (isAct ? " active" : "");
             const engLabel = ENGINE_LABELS[r.engine] || r.engine;
@@ -876,8 +876,10 @@
         if (cur) {
             state.draft = {
                 name: `${cur.name} 2`,
-                thinking: { ...cur.thinking },
-                looking: { ...cur.looking },
+                thinking: enrichRole({ ...cur.thinking }),
+                looking: enrichRole({ ...cur.looking }),
+                planWriterEnabled: false,
+                plan_writer: enrichRole({ engine: "openrouter", model: "", effort: "low", temperature: null, max_tokens: 0, cheapest_provider: true }),
                 fallback: { ...(cur.fallback || { mode: "stop", config_id: "" }) },
             };
             state.same = rolesEqual(cur.thinking, cur.looking);

@@ -141,6 +141,20 @@ function getUncommitted(files) {
   }
 }
 
+function hasPendingBundledChanges() {
+  try {
+    const out = execFileSync('git', ['status', '--porcelain', '--', 'backend', 'frontend', 'workflows'], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      timeout: 4000,
+      windowsHide: true
+    });
+    return out.trim().length > 0;
+  } catch (e) {
+    return false;
+  }
+}
+
 try {
   let raw = '';
   try { raw = fs.readFileSync(0, 'utf8'); } catch (e) { emit({}); }
@@ -149,15 +163,20 @@ try {
 
   if (input.terminationReason !== 'NO_TOOL_CALL') emit({});
 
+  const info = inspectTranscript(input.transcriptPath);
+
   // Part A: keep the packaged app open when idle (never costs AI tokens).
-  maybeLaunchApp(input.fullyIdle);
+  // Skip launching if bundled code has uncommitted edits or still needs a rebuild,
+  // so the app is never opened prematurely before scripts\build_exe.bat runs.
+  if (!info.needsBuild && !hasPendingBundledChanges()) {
+    maybeLaunchApp(input.fullyIdle);
+  }
 
   // Part B: forgot-to-rebuild / forgot-to-commit guard (at most once per turn).
   if (input.continuationActive === true) emit({});
   const lastUser = String(input.lastUserInput || '').toLowerCase();
   if (/(^|\s)(\/newchat|new\s+chat|\/switchcoders|switch\s+coders)\b/.test(lastUser)) emit({});
 
-  const info = inspectTranscript(input.transcriptPath);
   if (!info.edited.length) emit({});
 
   const uncommitted = getUncommitted(info.edited);
