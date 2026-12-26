@@ -556,3 +556,12 @@ Next time: combine port discovery and OpenAPI route lookup into a single command
 - What went well: Parallelized backend+rules and frontend cleanly; zero foreground waits; single exe rebuild; added permanent UI aesthetic-matching rule.
 - Misses: None this pass.
 - Next time: Keep styling new UI cards against existing CSS classes (.agent-activity, glassmorphic tokens) on the first pass.
+
+## 2026-12-25 — Antigravity — Stage 1 full fetches restore + OpenRouter diagnostics + Stage 2 retry
+
+- Tool: Antigravity (Gemini Neon Low + 1 Gemini Hydrogen Low helper)
+- Task: Restore Stage 1 full Round 1+2 fetches and 6-concept pass, add OpenRouter response diagnostics and Stage 2 empty-reply retry
+- Numbers: 1 focused helper (edit + py_compile + build + relaunch + commit/push + retro scorecard), 0 foreground waits
+- What went well: Single focused helper handled the 2-file edit and build end-to-end cleanly; left max_tokens at model default per user feedback.
+- Misses: Earlier pass shortened Stage 1 runtime note too much, causing it to skip Round 1/2 fetches.
+- Next time: When scoping Stage 1, always explicitly preserve Round 1+2 fetches, 6-concept pass, and winning-concept selection.
