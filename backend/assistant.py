@@ -5835,12 +5835,11 @@ async def _chat_inner(
     _two_stage_on, _pw_rc = _is_two_stage_active()
     if _two_stage_on:
         user_text = user_text + (
-            "\n\n[RUNTIME NOTE: Two-Stage Plan-Writer mode is active. After finishing your Round 1 and Round 2 "
-            "fetches, creating the 6 concepts, picking the winning concept, and writing the design block, you may "
-            "optionally add a compact ```plan-notes block with your chosen recipe, model/LoRA filenames, and settings "
-            "(hidden from the user), then you MUST end your first turn with ```handoff-plan-writer``` (on its own "
-            "fenced line) immediately — do not wait for the user to prompt you to continue. Do NOT write the "
-            "explicit prompt or ```app-plan JSON.]"
+            "\n\n[RUNTIME NOTE: Two-Stage Plan-Writer mode is active. Your job in Stage 1 is concept ideation "
+            "only — do NOT design video specifics (length, fps, resolution, image designs, models, LoRAs, or "
+            "technical settings). Once your creative concept is ready, you MUST immediately end your first turn "
+            "with ```handoff-plan-writer``` (on its own fenced line) without waiting for the user to say "
+            "\"Continue\", so Stage 2 finalizes the technical design, prompt, and ```app-plan``` JSON.]"
         )
     _state_text = await _attached_app_state()
     if _state_text:
@@ -6307,12 +6306,11 @@ async def _chat_stream_inner(
     _two_stage_on, _pw_rc = _is_two_stage_active()
     if _two_stage_on:
         user_text = user_text + (
-            "\n\n[RUNTIME NOTE: Two-Stage Plan-Writer mode is active. After finishing your Round 1 and Round 2 "
-            "fetches, creating the 6 concepts, picking the winning concept, and writing the design block, you may "
-            "optionally add a compact ```plan-notes block with your chosen recipe, model/LoRA filenames, and settings "
-            "(hidden from the user), then you MUST end your first turn with ```handoff-plan-writer``` (on its own "
-            "fenced line) immediately — do not wait for the user to prompt you to continue. Do NOT write the "
-            "explicit prompt or ```app-plan JSON.]"
+            "\n\n[RUNTIME NOTE: Two-Stage Plan-Writer mode is active. Your job in Stage 1 is concept ideation "
+            "only — do NOT design video specifics (length, fps, resolution, image designs, models, LoRAs, or "
+            "technical settings). Once your creative concept is ready, you MUST immediately end your first turn "
+            "with ```handoff-plan-writer``` (on its own fenced line) without waiting for the user to say "
+            "\"Continue\", so Stage 2 finalizes the technical design, prompt, and ```app-plan``` JSON.]"
         )
     _state_text = await _attached_app_state()
     if _state_text:

@@ -28,14 +28,6 @@ Output blocks (fenced, identified by their fence label):
   extra closing brace after a step), and the plan's list and object close once, after the LAST step.
 - ONE reply MAY carry edit app-actions blocks AND an app-plan block: edits FIRST, then prose,
   then the plan LAST. Never put an edit INSIDE a plan step.
-- plan-notes and handoff-plan-writer — used ONLY when a runtime note says Two-Stage
-  Plan-Writer mode is active. After finishing your Round 1 and Round 2 fetches, creating
-  the 6 concepts, picking the winning concept, and writing the design block, you may
-  optionally include a compact plan-notes block (hidden from the user) with the chosen
-  recipe, model and LoRA filenames, and generation settings, then you MUST end your
-  first turn with ```handoff-plan-writer``` (on its own fenced line) immediately — do
-  not stop without emitting it and do not wait for the user to say "Continue". Do not
-  write the explicit prompt or app-plan JSON.
 
 Action types (one line each): set_prompt, set_negative_prompt, set_seed, set_steps, set_cfg,
 set_sampler, set_scheduler, set_resolution, set_lora_trigger, set_lora_strength, add_model

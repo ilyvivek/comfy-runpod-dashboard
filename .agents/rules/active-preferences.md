@@ -62,3 +62,4 @@ the user changes a preference.
   prompts in fenced code blocks + what to check).
 - **Plain-English generation explanations:** when explaining ComfyUI/generation internals,
   use everyday words and explain what each step actually does instead of unexplained jargon.
+- **UI aesthetic consistency (2026-12-25):** Whenever creating or modifying UI elements and designs, they must always match the aesthetic, colors, spacing, typography, and component style of the rest of the app.

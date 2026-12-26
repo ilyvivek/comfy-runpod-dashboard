@@ -2626,7 +2626,41 @@ function _ensurePreviewBox(root) {
     box.hidden = true;
     box.innerHTML = '<img class="gen-live-preview-img" alt="Live preview of the image being generated">'
         + '<span class="gen-live-preview-label">Live preview</span>'
+        + '<span class="gen-live-preview-flip-pill" hidden></span>'
         + '<div class="gen-live-preview-note" hidden></div>';
+    box._flipFrames = [];
+    box._flipTimer = null;
+    box._flipIdx = 0;
+    box.addEventListener("mouseenter", () => {
+        const frames = box._flipFrames;
+        if (!frames || frames.length < 2 || box._flipTimer) return;
+        const img = box.querySelector(".gen-live-preview-img");
+        const pill = box.querySelector(".gen-live-preview-flip-pill");
+        if (!img) return;
+        box._flipIdx = 0;
+        if (pill) {
+            pill.textContent = `Preview · ${frames.length} frames`;
+            pill.hidden = false;
+        }
+        box._flipTimer = setInterval(() => {
+            if (!box._flipFrames || box._flipFrames.length < 2) return;
+            box._flipIdx = (box._flipIdx + 1) % box._flipFrames.length;
+            img.src = box._flipFrames[box._flipIdx];
+        }, 350);
+    });
+    box.addEventListener("mouseleave", () => {
+        if (box._flipTimer) {
+            clearInterval(box._flipTimer);
+            box._flipTimer = null;
+        }
+        const pill = box.querySelector(".gen-live-preview-flip-pill");
+        if (pill) pill.hidden = true;
+        const img = box.querySelector(".gen-live-preview-img");
+        const frames = box._flipFrames;
+        if (img && frames && frames.length) {
+            img.src = frames[frames.length - 1];
+        }
+    });
     const cols = root.querySelector(".gen-columns");
     if (cols && cols.parentNode) cols.parentNode.insertBefore(box, cols.nextSibling);
     else root.appendChild(box);
@@ -2638,10 +2672,18 @@ function _resetLivePreview() {
     if (!root) return;
     const box = root.querySelector(".gen-live-preview");
     if (box) {
+        if (box._flipTimer) {
+            clearInterval(box._flipTimer);
+            box._flipTimer = null;
+        }
+        box._flipFrames = [];
+        box._flipIdx = 0;
         box.hidden = true;
         box.classList.remove("fading");
         const img = box.querySelector(".gen-live-preview-img");
         if (img) { img.removeAttribute("src"); img.hidden = false; }
+        const pill = box.querySelector(".gen-live-preview-flip-pill");
+        if (pill) { pill.hidden = true; pill.textContent = ""; }
         const note = box.querySelector(".gen-live-preview-note");
         if (note) { note.hidden = true; note.textContent = ""; }
         const lab = box.querySelector(".gen-live-preview-label");
@@ -2678,7 +2720,15 @@ function _onLivePreviewEvent(data) {
         if (activeProgressCard !== card) return;
         const img = box.querySelector(".gen-live-preview-img");
         if (!img) return;
-        img.src = url;
+        if (!box._flipFrames) box._flipFrames = [];
+        box._flipFrames.push(url);
+        if (box._flipFrames.length > 8) {
+            // Keep 8 evenly-spaced frames (preserving first and latest)
+            box._flipFrames.splice(1, 1);
+        }
+        if (!box._flipTimer) {
+            img.src = url;
+        }
         img.hidden = false;
         box.classList.remove("fading");
         box.hidden = false;
