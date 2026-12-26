@@ -581,3 +581,11 @@ Next time: combine port discovery and OpenAPI route lookup into a single command
 - **Numbers:** Main 10 API steps (avg 50.6k, 75% cache hit), 1 Hydrogen Low helper 9 API steps (avg 34.0k, 83% cache hit), 57% batched, 0 polling/timers, 1 background build, 7m 43s total.
 - **What went well:** Diagnosed the 2-part root cause (missing 5s clip limit in Tier 0 + Stage 2 trusting Stage 1's `minimax 10s` pod start) in 3 batched lookup turns; delegated edits, rebuild, relaunch, and commit to one Hydrogen Low helper.
 - **Misses / next time:** None significant; all repeat-miss rules (batching, helper cap, no polling) were followed cleanly.
+
+## 2026-12-26 — Antigravity — Open reports batch (5 fixes + reports flip + GPU/storage checks)
+
+- **Chat:** 4435b51a-23f4-4671-9625-926ba477d126 (17m 42s)
+- **Numbers:** Main 25 API steps (avg 71.5k/step, 89% cache); 7 Hydrogen Low helpers (4–15 steps each, 27k–41k avg); 55% batched; 1 background build; 0 foreground waits >60s.
+- **What went well:** Clean plan-before-edit, parallel frontend/backend implementers + parallel GPU/storage investigators kept every helper tiny and fast; zero protected-file touches; single rebuild with all markers verified.
+- **Misses:** Edited `GEMINI.md` while implementers were running, causing two Stop-guard bounces until committed separately; backend helper's report-flip regex didn't match `Title:` lines, requiring a quick main-chat flip.
+- **Next time:** Save main-chat rule edits until right before the final commit (or commit immediately in the same turn) so Stop guard doesn't bounce while helpers run.
