@@ -5906,6 +5906,7 @@ async def _chat_inner(
     # Mods_to_make.md line 5 (2026-09-27): the raw TEXT of each fetch round, so the
     # caller can persist the RESULTS into the conversation history for later turns.
     _fetch_results_texts: list[str] = []
+    _stage1_healthy_parts: list[str] = []
     # Mods_to_make.md line 23 (2026-10-02): exact token usage from OpenRouter.
     _last_usage: dict[str, Any] = {}
     _turn_fetch_keys: set[str] = set(_PLAN_REFRESH_KEYS if _state_text else ())   # state attached at turn start
@@ -6230,6 +6231,23 @@ def _is_stage1_refusal(reply: str, req_n: int) -> bool:
     return any(p in low for p in _REFUSAL_PHRASES)
 
 
+def _strip_refusal_text(text: str) -> str:
+    """Remove fenced handoff/fetch/notes blocks and any paragraph or sentence containing refusal phrases."""
+    if not text:
+        return ""
+    cleaned = re.sub(r"```(?:context-fetch|handoff-plan-writer|plan-notes)\b[\s\S]*?```", "", text)
+    kept_paras: list[str] = []
+    for para in cleaned.split("\n\n"):
+        para_s = para.strip()
+        if not para_s:
+            continue
+        sentences = re.split(r"(?<=[.!?])\s+", para_s)
+        kept_sents = [s for s in sentences if s.strip() and not any(p in s.lower() for p in _REFUSAL_PHRASES)]
+        if kept_sents:
+            kept_paras.append(" ".join(kept_sents))
+    return "\n\n".join(kept_paras).strip()
+
+
 async def chat_stream(
     message: str,
     history: list[dict[str, str]],
@@ -6383,6 +6401,7 @@ async def _chat_stream_inner(
     # Mods_to_make.md line 5 (2026-09-27): the raw TEXT of each fetch round, so the
     # caller can persist the RESULTS into the conversation history for later turns.
     _fetch_results_texts: list[str] = []
+    _stage1_healthy_parts: list[str] = []
     # Mods_to_make.md line 23 (2026-10-02): exact token usage from OpenRouter.
     _last_usage: dict[str, Any] = {}
     _turn_fetch_keys: set[str] = set(_PLAN_REFRESH_KEYS if _state_text else ())   # state attached at turn start
@@ -6626,6 +6645,10 @@ async def _chat_stream_inner(
                             _all_receipts.extend(receipts)
                             _turn_fetch_keys |= _round_keys
                             _fetch_results_texts.append(results)
+                            if _two_stage_on:
+                                _s1_part = _strip_refusal_text(_reply_wo_fetch)
+                                if _s1_part:
+                                    _stage1_healthy_parts.append(_s1_part)
                             _fetch_no_progress = _fetch_round_had_no_progress(receipts) and not _state_override
                             if _state_override:
                                 logger.info("[ContextFetch] the round carried pod_state/queue_state — executed even though an earlier round added nothing new.")
@@ -6734,13 +6757,28 @@ async def _chat_stream_inner(
                             )
                             yield {"type": "status", "message": f"Handing off to Plan-Writer ({_pw_rc.get('model')})..."}
                             _pw_ctx = "\n\n".join(_fetch_results_texts) if _fetch_results_texts else "(none)"
+                            _s1_parts = list(_stage1_healthy_parts)
+                            if clean_reply and (not _s1_parts or _s1_parts[-1] != clean_reply):
+                                _s1_parts.append(clean_reply)
+                            _raw_s1_combined = "\n\n".join(_s1_parts).strip()
+                            _pw_stage1_clean = _strip_refusal_text(_raw_s1_combined)
+                            if _refused_s1 or len(_pw_stage1_clean) < len(_raw_s1_combined):
+                                logger.info(
+                                    "[Assistant] Plan-Writer: stripped refusal text from Stage 1 output (%d -> %d chars kept).",
+                                    len(_raw_s1_combined), len(_pw_stage1_clean),
+                                )
+                            _pw_stage1_for_prompt = (
+                                _pw_stage1_clean
+                                if _pw_stage1_clean
+                                else "(Stage 1 did not provide a concept — create the 6 concepts, pick the winner, and write the full explicit prompt and app-plan yourself using the fetched context.)"
+                            )
                             yield {
                                 "type": "plan_writer_start",
                                 "model": _pw_rc.get("model", ""),
                                 "engine": _pw_rc.get("engine", ""),
                                 "reason": _pw_reason,
                                 "context": _pw_ctx,
-                                "stage1_reply": reply,
+                                "stage1_reply": _pw_stage1_for_prompt,
                                 "original_request": message,
                             }
                             _pw_state_block = (
@@ -6752,7 +6790,7 @@ async def _chat_stream_inner(
                                 {"role": "user", "content": (
                                     f"Original user request:\n{message}{_pw_state_block}\n\n"
                                     f"Fetched context:\n{_pw_ctx}\n\n"
-                                    f"Stage 1 Full Turn:\n{reply}\n\n"
+                                    f"Stage 1 Healthy Output:\n{_pw_stage1_for_prompt}\n\n"
                                     "If the ideation model did not complete all of its required steps (such as finishing its "
                                     "concepts, choosing the winner, or specifying models/LoRAs/settings), complete any missing "
                                     "steps first before writing the full explicit prompt and final ```app-plan JSON block. "
