@@ -691,3 +691,12 @@ Next time: combine port discovery and OpenAPI route lookup into a single command
 - **What went well:** Batched all 5 initial reads in turn 1, delegated all edits + builds + commits to a single compact Hydrogen Low helper, answered the MST/Electron question cleanly in parallel while the first build ran.
 - **Misses:** 2 builds in one chat because the user asked for the Chrome anti-throttling flags while the first build was already running (unavoidable mid-chat follow-up).
 - **Strategy for next time:** Keep initial read batches complete and continue delegating all edits and builds to compact Hydrogen Low helpers.
+
+## 2026-12-27 — Antigravity — Nano Banana startup/session sync, Electron trial & minimized-Chrome diagnosis
+
+- **Tool:** Antigravity
+- **Task:** Nano Banana startup auto-prepare, New Session sync, Electron trial & fallback to Chrome, Create image fix & hand-off
+- **Numbers:** Main 59 API steps (avg 89k/step, 93% cache hit), 7 compact Gemini Hydrogen (Low) helpers (9–19 steps each, avg 29–37k/step, 82–90% cache hit), 1h 17m total, 0 foreground waits >60s.
+- **What went well:** Every single helper stayed compact (<=19 steps, <=37k avg context), 0 builds in main chat, cleanly diagnosed every live issue (wrong `ai_config_store` import, Playwright `isVisible` vs `waitFor`, `ELECTRON_RUN_AS_NODE`, `bard-mode-menu-button`, minimized Chrome detaching popup menus), and handed off cleanly at ~55 steps.
+- **Misses:** 10 app-log reads and 1 short `Start-Sleep -Seconds 3` stderr capture ran in the main chat during live interactive debugging; 8 incremental builds across user test iterations.
+- **Strategy for next time:** Hand off to a fresh chat earlier (~40–45 steps) during multi-round interactive debugging.
