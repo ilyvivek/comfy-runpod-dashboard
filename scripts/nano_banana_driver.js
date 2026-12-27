@@ -70,6 +70,8 @@ async function ensureChromeVisible() {
       `--user-data-dir=${PROFILE_DIR}`,
       "--no-first-run",
       "--no-default-browser-check",
+      "--start-minimized",
+      "--force-dark-mode",
       GEMINI_URL,
     ],
     { detached: true, stdio: "ignore", windowsHide: false }
@@ -92,6 +94,21 @@ async function connectOrLaunch(launchIfMissing = false) {
   return await pw.chromium.connectOverCDP(CDP_URL);
 }
 
+async function minimizeChromeWindow(browser) {
+  try {
+    const cdp = await browser.newBrowserCDPSession();
+    const { targetInfos } = await cdp.send("Target.getTargets");
+    const pageTarget = (targetInfos || []).find((t) => t.type === "page");
+    if (pageTarget) {
+      const { windowId } = await cdp.send("Browser.getWindowForTarget", { targetId: pageTarget.targetId });
+      await cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "minimized" } });
+    }
+    await cdp.detach().catch(() => {});
+  } catch {
+    // Best-effort minimize
+  }
+}
+
 async function getGeminiPage(browser, navigateIfMissing = true) {
   const contexts = browser.contexts();
   const ctx = contexts[0] || (await browser.newContext());
@@ -100,9 +117,6 @@ async function getGeminiPage(browser, navigateIfMissing = true) {
   if (!page && navigateIfMissing) {
     page = pages[0] || (await ctx.newPage());
     await page.goto(GEMINI_URL, { waitUntil: "domcontentloaded", timeout: 30000 });
-  }
-  if (page) {
-    await page.bringToFront().catch(() => {});
   }
   return page;
 }
@@ -165,10 +179,10 @@ async function ensureCreateImageMode(page) {
   }
 }
 
-async function isSignedIn(page) {
+async function isSignedIn(page, timeoutMs = 2000) {
   try {
     const box = page.locator('div.ql-editor.textarea[contenteditable="true"]').first();
-    return await box.isVisible({ timeout: 2000 });
+    return await box.isVisible({ timeout: timeoutMs });
   } catch {
     return false;
   }
@@ -214,6 +228,7 @@ async function cmdOpen() {
   const browser = await connectOrLaunch(true);
   try {
     const page = await getGeminiPage(browser, true);
+    await minimizeChromeWindow(browser);
     const signedIn = await isSignedIn(page);
     const detectedModel = await detectModel(page);
     return outJson({
@@ -232,7 +247,8 @@ async function cmdPrepare(opts) {
   const browser = await connectOrLaunch(true);
   try {
     const page = await getGeminiPage(browser, true);
-    if (!(await isSignedIn(page))) {
+    await minimizeChromeWindow(browser);
+    if (!(await isSignedIn(page, 12000))) {
       return outJson({
         ok: true,
         connected: true,
@@ -472,20 +488,28 @@ async function cmdGenerate(opts) {
       let saved = false;
       try {
         await mediaEl.hover();
-        const hoverDlBtn = page
-          .locator(
-            'button[aria-label*="Download" i], [role="menuitem"]:has-text("Download"), gem-menu-item-content:has-text("Download image")'
-          )
+        const container = mediaEl.locator("xpath=ancestor::div[contains(@class,'overlay-container')]").first();
+        const moreBtn = container
+          .locator('generated-image-overflow-menu button[aria-label="More options"], button[aria-label="More options"]')
           .first();
-        if (await hoverDlBtn.isVisible({ timeout: 600 }).catch(() => false)) {
-          const [download] = await Promise.all([
-            page.waitForEvent("download", { timeout: 20000 }),
-            hoverDlBtn.click(),
-          ]);
-          await download.saveAs(targetPath);
-          saved = true;
+        if (await moreBtn.isVisible({ timeout: 1500 }).catch(() => false)) {
+          await moreBtn.click();
+          const dlMenuItem = page
+            .locator('[role="menu"].generated-image-overflow-menu [role="menuitem"]:has-text("Download"), [role="menuitem"]:has-text("Download")')
+            .first();
+          if (await dlMenuItem.isVisible({ timeout: 2000 }).catch(() => false)) {
+            const [download] = await Promise.all([
+              page.waitForEvent("download", { timeout: 20000 }),
+              dlMenuItem.click(),
+            ]);
+            await download.saveAs(targetPath);
+            saved = true;
+          } else {
+            await page.keyboard.press("Escape").catch(() => {});
+          }
         }
       } catch {
+        await page.keyboard.press("Escape").catch(() => {});
         saved = false;
       }
 
