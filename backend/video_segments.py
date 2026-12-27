@@ -359,14 +359,18 @@ def max_uncut_clip_seconds(
     card_vram_gb: float,
     width: int = 0,
     height: int = 0,
+    lora_headroom_gb: float = 2.0,
 ) -> tuple[int, int]:
     """Return (max_seconds, max_frames) on the H3 17k+5 grid (24 fps) that fits
-    on `card_vram_gb` without segmentation, using the exact same _floor_gb
-    formula as plan_segment_frames. Minimum 5s if card_vram_gb <= 0."""
+    on `card_vram_gb` without segmentation, reserving `lora_headroom_gb` for
+    LoRAs, using the exact same _floor_gb formula as plan_segment_frames.
+    Minimum 5s if card_vram_gb <= 0."""
     _vram = float(card_vram_gb or 0.0)
     if _vram <= 0:
         _min_f = grid_snap_up(5 * 24)
         return 5, _min_f
+    _headroom = max(0.0, float(lora_headroom_gb or 0.0))
+    _eff_vram = _vram - _headroom
     _w, _h = int(width or 0), int(height or 0)
     if _w <= 0 or _h <= 0:
         try:
@@ -382,19 +386,19 @@ def max_uncut_clip_seconds(
         except Exception:
             _w, _h = 2048, 1152
     best_frames = H3_FRAME_MIN
-    if _floor_gb(models, _w, _h, best_frames) > _vram:
+    if _floor_gb(models, _w, _h, best_frames) > _eff_vram:
         _min_f = grid_snap_up(5 * 24)
-        logger.info("[VideoSeg] max_uncut_clip_seconds: %.0f GB card @ %dx%d -> fallback 5s (%d frames).", _vram, _w, _h, _min_f)
+        logger.info("[VideoSeg] max_uncut_clip_seconds: %.0f GB card @ %dx%d (lora_headroom=%.1f GB) -> fallback 5s (%d frames).", _vram, _w, _h, _headroom, _min_f)
         return 5, _min_f
     while best_frames + H3_FRAME_BLOCK <= 2400:
         nxt = best_frames + H3_FRAME_BLOCK
-        if _floor_gb(models, _w, _h, nxt) <= _vram:
+        if _floor_gb(models, _w, _h, nxt) <= _eff_vram:
             best_frames = nxt
         else:
             break
     max_seconds = max(5, int(best_frames // 24))
     logger.info(
-        "[VideoSeg] max_uncut_clip_seconds: %.0f GB card @ %dx%d -> %ds (%d frames, floor %.1f GB).",
-        _vram, _w, _h, max_seconds, best_frames, _floor_gb(models, _w, _h, best_frames),
+        "[VideoSeg] max_uncut_clip_seconds: %.0f GB card @ %dx%d (lora_headroom=%.1f GB) -> %ds (%d frames, floor %.1f GB).",
+        _vram, _w, _h, _headroom, max_seconds, best_frames, _floor_gb(models, _w, _h, best_frames),
     )
     return max_seconds, best_frames

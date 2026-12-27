@@ -1596,6 +1596,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # sizes a long clip to the cheapest card that holds the models.
         ("long-video segment planner (2026-11-24)", "Long video: targeting the", "string"),
         ("segmenter uses the real video canvas when the job omits size (2026-12-23)", "Segment planning canvas: job has no width/height", "string"),
+        ("max_uncut_clip_seconds 2GB LoRA headroom (2026-12-27)", "lora_headroom=%.1f GB", "string"),
     ],
     "backend.video_stitch": [
         ("video frame extractor sseof fallback (2026-12-21)", "-sseof", "string"),
@@ -2160,6 +2161,10 @@ def main() -> int:
         ('dist/assistant_knowledge.md', 'ONLY the GPU-reported max uncut single clip length limits how long a single clip or shot can be'),
         ('backend/tier0_creative_process.md', 'ONLY the GPU-reported max uncut single clip length limits how long a single clip or shot can be'),
         ('dist/tier0_creative_process.md', 'ONLY the GPU-reported max uncut single clip length limits how long a single clip or shot can be'),
+        ('backend/tier0_rules.md', 'MiniMax H3 model stability ceiling is 8 seconds per uncut clip'),
+        ('dist/tier0_rules.md', 'MiniMax H3 model stability ceiling is 8 seconds per uncut clip'),
+        ('backend/assistant_knowledge.md', 'stability ceiling is 8 seconds per uncut clip'),
+        ('dist/assistant_knowledge.md', 'stability ceiling is 8 seconds per uncut clip'),
         ('dist/tier0_creative_process.md', 'If the opening image fails, the video is NOT generated.'),
         # 2026-12-21 long-form stage 1: director-level originality, video length, physics, model choice, designed colour grade.
         ('backend/tier0_creative_process.md', 'DIRECTOR-LEVEL ORIGINALITY (HARD RULE, every image and every video)'),
