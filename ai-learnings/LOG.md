@@ -682,3 +682,12 @@ Next time: combine port discovery and OpenAPI route lookup into a single command
 
 - Parallelized backend+driver helper and frontend helper, then single build+commit helper (127c5f8).
 - Zero polling, zero foreground waits >60s, all 7 files syntax-checked and built cleanly.
+
+## 2026-12-27 — Antigravity — Nano Banana prepare Create image, New Session sync & Chrome anti-throttling
+
+- **Tool:** Antigravity
+- **Task:** Nano Banana prepare Create image activation, New Session sync, and Chrome anti-throttling flags
+- **Numbers:** Main 12 API steps (avg 56k/step, 81% cache hit), 1 Gemini Hydrogen (Low) helper 19 API steps (avg 37k/step, 90% cache hit), 5m 12s total, 0 foreground waits >60s, 0 polling.
+- **What went well:** Batched all 5 initial reads in turn 1, delegated all edits + builds + commits to a single compact Hydrogen Low helper, answered the MST/Electron question cleanly in parallel while the first build ran.
+- **Misses:** 2 builds in one chat because the user asked for the Chrome anti-throttling flags while the first build was already running (unavoidable mid-chat follow-up).
+- **Strategy for next time:** Keep initial read batches complete and continue delegating all edits and builds to compact Hydrogen Low helpers.
