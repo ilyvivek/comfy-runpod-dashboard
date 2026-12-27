@@ -76,7 +76,7 @@ async def configs_delete(cid: str) -> dict[str, Any]:
 
 @router.post("/configs/{cid}/activate")
 async def configs_activate(cid: str) -> dict[str, Any]:
-    prev_cfg = store.active_config() or {}
+    prev_cfg = eng_router.active_config() or {}
     prev_engine = ((prev_cfg.get("thinking") or {}).get("engine") or "")
     try:
         d = store.set_active(cid)
