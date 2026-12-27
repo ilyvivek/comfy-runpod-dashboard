@@ -34,6 +34,11 @@ function isMstPath(p) {
   return /(^|\/)users\/epicv\/documents\/mst(\/|$)/.test(n);
 }
 
+function isAutoMigPath(p) {
+  const n = normPath(p);
+  return /(^|\/)users\/public\/downloads\/gemini\/automig_code(\/|$)/.test(n);
+}
+
 const DENY_EXACT = new Set([
   'mods_to_make.md',
   '.env',
@@ -66,6 +71,9 @@ const ASK_EXACT = new Set([
 function checkWritePath(rawPath) {
   if (isMstPath(rawPath)) {
     return { decision: 'deny', reason: 'C:\\Users\\epicv\\Documents\\MST is read-only (GEMINI.md §3). Never edit, write, move, or delete anything there.' };
+  }
+  if (isAutoMigPath(rawPath)) {
+    return { decision: 'deny', reason: 'C:\\Users\\Public\\Downloads\\Gemini\\AutoMIG_Code is read-only (GEMINI.md §3). Never edit, write, move, or delete anything there.' };
   }
   const rel = toRepoRel(rawPath);
   if (!rel) return null;
@@ -103,9 +111,12 @@ function checkCommand(rawCmd) {
   // Strip benign stream merges (2>&1, 1>&2) before checking write redirects
   const stripped = cmd.replace(/[12]>&[12]/g, ' ');
 
-  // MST is read-only: allow reads, block any shell write/delete targeting it
+  // MST and AutoMIG_Code are read-only: allow reads, block any shell write/delete targeting them
   if (/documents[\/\\]mst(?:[\/\\"'`\s;)|&]|$)/i.test(cmd) && hasShellWrite(stripped)) {
     return { decision: 'deny', reason: 'C:\\Users\\epicv\\Documents\\MST is read-only (GEMINI.md §3). Never edit, write, move, or delete anything there.' };
+  }
+  if (/downloads[\/\\]gemini[\/\\]automig_code(?:[\/\\"'`\s;)|&]|$)/i.test(cmd) && hasShellWrite(stripped)) {
+    return { decision: 'deny', reason: 'C:\\Users\\Public\\Downloads\\Gemini\\AutoMIG_Code is read-only (GEMINI.md §3). Never edit, write, move, or delete anything there.' };
   }
 
   // Block shell writes/deletes targeting protected Kilo/Claude/Mods/.env files

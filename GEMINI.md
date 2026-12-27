@@ -159,8 +159,8 @@ user-visible behaviour is added only after the user approves it in a plan.
   `backend.reports_store.parse_reports` to confirm the report count did not drop and no
   `"â€"` appears. Every helper brief touching a `dist\` text file repeats this rule.
 - **`Mods_to_make.md` is the user's only.** Read it, never edit it.
-- **`C:\Users\epicv\Documents\MST` is READ-ONLY (user decisions 2026-12-17 / 2026-12-24):**
-  read it as a reference when useful; never edit, write, move, or delete anything there
+- **`C:\Users\epicv\Documents\MST` and `C:\Users\Public\Downloads\Gemini\AutoMIG_Code` are READ-ONLY (user decisions 2026-12-17 / 2026-12-24 / 2026-12-27):**
+  read them as references when useful; never edit, write, move, or delete anything there
   (`.agents/hooks/protect_files.js` blocks writes and deletes).
 - **Commit only your own files** — stage explicit paths, never `git add -A` or `git add .`;
   other sessions or the user may have uncommitted work in the same files. If a file you
