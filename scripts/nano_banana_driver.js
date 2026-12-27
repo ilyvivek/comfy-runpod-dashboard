@@ -274,6 +274,7 @@ async function cmdOpen() {
 
 async function cmdPrepare(opts) {
   const browser = await connectOrLaunch(true);
+  let shouldMinimize = false;
   try {
     const page = await getGeminiPage(browser, true);
     if (!(await isSignedIn(page, 12000))) {
@@ -315,6 +316,7 @@ async function cmdPrepare(opts) {
     }
 
     const createImageActive = await ensureCreateImageMode(page);
+    shouldMinimize = true;
 
     return outJson({
       ok: true,
@@ -325,7 +327,7 @@ async function cmdPrepare(opts) {
       create_image_active: createImageActive,
     });
   } finally {
-    await minimizeChromeWindow(browser);
+    if (shouldMinimize) await minimizeChromeWindow(browser);
     await browser.close().catch(() => {});
   }
 }
@@ -363,6 +365,7 @@ async function cmdGenerate(opts) {
   }
 
   const browser = await connectOrLaunch(true);
+  let shouldMinimize = false;
   try {
     const page = await getGeminiPage(browser, true);
     if (!(await isSignedIn(page))) {
@@ -373,6 +376,7 @@ async function cmdGenerate(opts) {
         error: "Gemini is not signed in. Please sign in in the visible Chrome window.",
       });
     }
+    shouldMinimize = true;
 
     if (opts.newChat) {
       const newChatBtn = page.locator('a[data-test-id="side-nav-sparkle-button"]').first();
@@ -613,7 +617,7 @@ async function cmdGenerate(opts) {
       error: String(err && err.message ? err.message : err),
     });
   } finally {
-    await minimizeChromeWindow(browser);
+    if (shouldMinimize) await minimizeChromeWindow(browser);
     await browser.close().catch(() => {});
   }
 }

@@ -718,6 +718,19 @@ async def on_startup() -> None:
 
     asyncio.create_task(_baked_image_self_heal())
 
+    try:
+        from backend import ai_config_store
+        _nb_t = (ai_config_store.active_config().get("thinking") or {})
+        if (_nb_t.get("engine") or "") == "gemini_web":
+            from backend.nano_banana_browser import prepare_session
+            _nb_mode = _nb_t.get("model") or ""
+            if _nb_mode == "nano-banana":
+                _nb_mode = ""
+            logger.info("[Server] Active AI is Nano Banana at startup — scheduling Gemini Web prepare.")
+            asyncio.create_task(prepare_session(model_mode=_nb_mode or None, new_chat=False))
+    except Exception as _nb_exc:
+        logger.warning("[Server] Could not schedule Nano Banana startup prepare: %s", _nb_exc)
+
     # COMFYUI SOURCE MIRROR (user decision 2026-12-18): keep the private HuggingFace
     # copy of the ComfyUI source current, in the BACKGROUND (startup never waits).
     try:
