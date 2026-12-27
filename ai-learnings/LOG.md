@@ -657,3 +657,11 @@ Next time: combine port discovery and OpenAPI route lookup into a single command
 - **What went well:** Clean 2-phase split (recorder setup + user hand recording -> parallel backend/frontend helpers -> single build/commit helper). Zero bloated helpers; all 7 new open reports + Nano Banana integration + Models Gemini Web section + agent action landed cleanly.
 - **Misses:** First batch of 3 new reports in dist/Reports_to_make.md reused the same second timestamp (21:25:00); parse_reports caught it immediately and we separated them to :01/:02/:03.
 - **Next time:** Always give each new report heading a distinct second timestamp on the first write.
+
+## 2026-12-27 — Antigravity — H3 10s stability ceiling, 5s speed suggestion, and _runs NameError fix
+
+- Task: Update H3 stability ceiling to 10s (suggest ~5s for speed, story first) + fix _runs NameError in agent_loop.py
+- Numbers: Main ~11 steps total across chat, 3 clean Gemini Hydrogen (Low) helpers (all under 25 steps, avg ~54k context).
+- What went well: Investigator helper checked live RunPod pods (0 live), logs, AI reasoning, extracted frames, and timing curve in one pass; second implementer helper fixed both items, rebuilt (RESULT: ALL MARKERS IN BUNDLE), relaunched, and pushed 905d96c cleanly.
+- Misses: None on this pass.
+- Next time: Keep delegating log/frame investigations and rebuilds to fresh Hydrogen (Low) helpers.
