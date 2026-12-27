@@ -27,6 +27,7 @@ const GEMINI_URL = "https://gemini.google.com/app";
 const CHROME_EXE = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
 const PROFILE_DIR = path.resolve(__dirname, "..", "dist", "crd-chrome-profile");
 let _launchedBrowser = null;
+let _spawnedChromePid = null;
 
 function log(msg) {
   process.stderr.write(`[NanoBananaDriver] ${new Date().toISOString()} ${msg}\n`);
@@ -106,6 +107,7 @@ async function ensureChromeVisible() {
       flags,
       { detached: true, stdio: "ignore", windowsHide: false }
     );
+    _spawnedChromePid = child.pid || null;
   }
   child.unref();
 
@@ -818,6 +820,562 @@ async function cmdGenerate(opts) {
   }
 }
 
+async function downloadMediaFromPage(page, beforeMediaCount, outDir, prefix, singleOutPath = null) {
+  const mediaSelector = 'img[alt*="AI generated"], response-container img, response-container video';
+  const allMedia = page.locator(mediaSelector);
+  const afterMediaCount = await allMedia.count();
+  const newMediaCount = Math.max(0, afterMediaCount - beforeMediaCount);
+  log(`downloadMediaFromPage: found ${newMediaCount} new media element(s)`);
+  if (newMediaCount === 0) {
+    return { savedPaths: [], primaryInfo: null };
+  }
+
+  fs.mkdirSync(outDir, { recursive: true });
+  const savedPaths = [];
+  let primaryInfo = null;
+
+  for (let idx = 0; idx < newMediaCount; idx++) {
+    const mediaEl = allMedia.nth(beforeMediaCount + idx);
+    const tagName = await mediaEl.evaluate((el) => (el.tagName || "").toLowerCase()).catch(() => "img");
+    const src = (await mediaEl.getAttribute("src").catch(() => "")) || "";
+    const srcDisplay = src.startsWith("data:") ? `${src.slice(0, 60)}...(data URI, len=${src.length})` : src;
+    const dims = await mediaEl
+      .evaluate((el) => ({ w: el.naturalWidth || el.videoWidth || 0, h: el.naturalHeight || el.videoHeight || 0 }))
+      .catch(() => ({ w: 0, h: 0 }));
+    let ext = tagName === "video" ? ".mp4" : ".png";
+    if (src) {
+      const m = src.match(/\.(png|jpe?g|webp|mp4)(?:[?#]|$)/i);
+      if (m) ext = "." + m[1].toLowerCase().replace("jpeg", "jpg");
+    }
+    const targetPath =
+      singleOutPath && newMediaCount === 1
+        ? path.resolve(singleOutPath)
+        : path.join(outDir, `${prefix}_${idx + 1}${ext}`);
+
+    let saved = false;
+    let method = "none";
+    try {
+      await mediaEl.hover();
+      const container = mediaEl.locator("xpath=ancestor::div[contains(@class,'overlay-container')]").first();
+      const moreBtn = container
+        .locator('generated-image-overflow-menu button[aria-label="More options"], button[aria-label="More options"]')
+        .first();
+      if (await moreBtn.isVisible({ timeout: 1500 }).catch(() => false)) {
+        await moreBtn.click();
+        const dlMenuItem = page
+          .locator('[role="menu"].generated-image-overflow-menu [role="menuitem"]:has-text("Download"), [role="menuitem"]:has-text("Download")')
+          .first();
+        if (await dlMenuItem.isVisible({ timeout: 2000 }).catch(() => false)) {
+          const [download] = await Promise.all([
+            page.waitForEvent("download", { timeout: 20000 }),
+            dlMenuItem.click(),
+          ]);
+          await download.saveAs(targetPath);
+          saved = true;
+          method = "overflow menu";
+        } else {
+          await page.keyboard.press("Escape").catch(() => {});
+        }
+      }
+    } catch {
+      await page.keyboard.press("Escape").catch(() => {});
+      saved = false;
+    }
+
+    if (!saved) {
+      let lightboxOpened = false;
+      try {
+        await mediaEl.click();
+        lightboxOpened = true;
+        const lbDl = page
+          .locator(
+            'button[aria-label*="Download" i], [role="menuitem"]:has-text("Download"), gem-menu-item-content:has-text("Download image"), gem-menu-item-content:has-text("Download")'
+          )
+          .first();
+        if (await lbDl.isVisible({ timeout: 3000 }).catch(() => false)) {
+          const [download] = await Promise.all([
+            page.waitForEvent("download", { timeout: 20000 }),
+            lbDl.click(),
+          ]);
+          await download.saveAs(targetPath);
+          saved = true;
+          method = "lightbox";
+        }
+      } catch {
+        saved = false;
+      } finally {
+        if (lightboxOpened) {
+          await page.keyboard.press("Escape").catch(() => {});
+        }
+      }
+    }
+
+    if (!saved && src && src.startsWith("http")) {
+      log(`Download button not triggered; falling back to direct src fetch for ${targetPath}`);
+      try {
+        const resp = await page.request.get(src);
+        const buf = await resp.body();
+        fs.writeFileSync(targetPath, buf);
+        saved = true;
+        method = "direct src fetch";
+      } catch {
+        saved = false;
+      }
+    }
+
+    let finalPath = targetPath;
+    if (!saved) {
+      log(`Falling back to element screenshot for ${targetPath}`);
+      const fallbackPng = targetPath.endsWith(".mp4") ? targetPath.replace(/\.mp4$/i, ".png") : targetPath;
+      await mediaEl.screenshot({ path: fallbackPng });
+      finalPath = fallbackPng;
+      method = "element screenshot";
+    }
+    savedPaths.push(finalPath);
+    let fileSize = 0;
+    try {
+      fileSize = fs.statSync(finalPath).size;
+    } catch {
+      fileSize = 0;
+    }
+    if (!primaryInfo) {
+      primaryInfo = { file: finalPath, width: dims.w, height: dims.h, size: fileSize };
+    }
+    log(`downloadMediaFromPage: media[${idx}] saved via ${method} | src=${srcDisplay} | path=${finalPath} | size=${fileSize} bytes | natural=${dims.w}x${dims.h}`);
+  }
+
+  return { savedPaths, primaryInfo };
+}
+
+async function deleteGeminiChat(page) {
+  try {
+    const menuBtn = page.locator('button[aria-label="Open menu for conversation actions."]').first();
+    if (!(await menuBtn.isVisible({ timeout: 2000 }).catch(() => false))) {
+      log("deleteGeminiChat: conversation actions menu button not visible; skipping");
+      return false;
+    }
+    await menuBtn.click();
+    const deleteItem = page.locator('[role="menuitem"]:has-text("Delete"), button:has-text("Delete")').first();
+    if (!(await deleteItem.isVisible({ timeout: 2000 }).catch(() => false))) {
+      await page.keyboard.press("Escape").catch(() => {});
+      log("deleteGeminiChat: Delete menu item not visible; skipping");
+      return false;
+    }
+    await deleteItem.click();
+    const confirmBtn = page
+      .locator('mat-dialog-container button:has-text("Delete"), [role="dialog"] button:has-text("Delete"), button[data-test-id="confirm-button"]')
+      .first();
+    if (await confirmBtn.isVisible({ timeout: 2500 }).catch(() => false)) {
+      await confirmBtn.click();
+      await confirmBtn.waitFor({ state: "hidden", timeout: 3000 }).catch(() => {});
+      log("deleteGeminiChat: chat deleted");
+      return true;
+    }
+    await page.keyboard.press("Escape").catch(() => {});
+    log("deleteGeminiChat: confirm Delete button not visible");
+    return false;
+  } catch (err) {
+    log(`deleteGeminiChat error (non-fatal): ${err && err.message ? err.message : err}`);
+    return false;
+  }
+}
+
+async function closeOrResetTab(context, page) {
+  const geminiPages = context.pages().filter((p) => !p.isClosed() && (p.url() || "").includes("gemini.google.com"));
+  if (geminiPages.length > 1) {
+    log(`closeOrResetTab: closing tab (${geminiPages.length} Gemini tabs open)`);
+    await page.close().catch(() => {});
+  } else {
+    log("closeOrResetTab: last Gemini tab; navigating back to /app for reuse");
+    await page.goto(GEMINI_URL, { waitUntil: "domcontentloaded", timeout: 30000 }).catch(() => {});
+  }
+}
+
+function isGeminiGenRequest(req) {
+  if (!req || req.method() !== "POST") return false;
+  const u = req.url() || "";
+  return u.includes("StreamGenerate") || u.includes("BardFrontendService") || u.includes("batchexecute");
+}
+
+function attachNetworkWatcher(entry, onNetworkDone) {
+  const { page } = entry;
+  if (entry._cleanupNet) entry._cleanupNet();
+
+  let settled = false;
+  let sawGenRequest = false;
+  let activeGenReq = null;
+
+  const finish = (reason) => {
+    if (settled) return;
+    settled = true;
+    if (entry._safetyTimer) {
+      clearTimeout(entry._safetyTimer);
+      entry._safetyTimer = null;
+    }
+    if (entry._cleanupNet) entry._cleanupNet();
+    log(`networkWatcher[${entry.job.job_id}]: finished (${reason})`);
+    onNetworkDone(entry);
+  };
+
+  const onReq = (req) => {
+    if (isGeminiGenRequest(req)) {
+      sawGenRequest = true;
+      activeGenReq = req;
+      entry._genRequestStarted = true;
+      log(`networkWatcher[${entry.job.job_id}]: detected generation POST (${req.url().slice(0, 80)})`);
+    }
+  };
+  const onReqDone = (req) => {
+    if (req === activeGenReq || (sawGenRequest && isGeminiGenRequest(req))) {
+      finish("requestfinished");
+    }
+  };
+  const onReqFail = (req) => {
+    if (req === activeGenReq || (sawGenRequest && isGeminiGenRequest(req))) {
+      finish("requestfailed");
+    }
+  };
+  const onClose = () => finish("page_closed");
+
+  page.on("request", onReq);
+  page.on("requestfinished", onReqDone);
+  page.on("requestfailed", onReqFail);
+  page.on("close", onClose);
+
+  entry._cleanupNet = () => {
+    page.off("request", onReq);
+    page.off("requestfinished", onReqDone);
+    page.off("requestfailed", onReqFail);
+    page.off("close", onClose);
+    entry._cleanupNet = null;
+  };
+
+  entry._safetyTimer = setTimeout(() => {
+    finish("safety_timeout_180s");
+  }, 180000);
+}
+
+async function triggerMigRetry(page) {
+  const redoBtn = page.locator('regenerate-button button, button[aria-label="Redo"]').first();
+  if (await redoBtn.isVisible({ timeout: 1500 }).catch(() => false)) {
+    log("triggerMigRetry: clicking Redo button");
+    await redoBtn.click();
+    const tryAgain = page.locator('button:has-text("Try again"), [role="menuitem"]:has-text("Try again")').first();
+    if (await tryAgain.isVisible({ timeout: 1200 }).catch(() => false)) {
+      log("triggerMigRetry: clicking Try again");
+      await tryAgain.click();
+    }
+    return true;
+  }
+
+  const editBtn = page.locator('button[data-test-id="prompt-edit-button"], button[aria-label="Edit"]').first();
+  if (await editBtn.isVisible({ timeout: 1500 }).catch(() => false)) {
+    log("triggerMigRetry: falling back to Edit prompt + append space + Update");
+    await editBtn.click();
+    const editBox = page.locator('div.ql-editor.textarea[contenteditable="true"], textarea').first();
+    await editBox.waitFor({ state: "visible", timeout: 2500 }).catch(() => {});
+    await editBox.click();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" ");
+    const updateBtn = page.locator(".edit-button-area .update-button button").first();
+    if (await updateBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
+      await updateBtn.click();
+      return true;
+    }
+  }
+  return false;
+}
+
+async function cmdDaemon() {
+  log("cmdDaemon: starting persistent two-queue daemon");
+  const browser = await connectOrLaunch(true);
+  const context = browser.contexts()[0] || (await browser.newContext());
+  const firstPage = await getGeminiPage(browser, true);
+  let signedIn = await isSignedIn(firstPage, 8000);
+  if (signedIn) {
+    await minimizeChromeWindow(browser);
+  } else {
+    await restoreChromeWindow(browser, firstPage);
+    log("cmdDaemon: not signed in yet; leaving Chrome visible for login");
+  }
+
+  const submissionQueue = [];
+  const downloadQueue = [];
+  const activeEntries = new Set();
+  let isIdleEmitted = false;
+  let shuttingDown = false;
+  let wakeResolve = null;
+
+  const wake = () => {
+    if (wakeResolve) {
+      const r = wakeResolve;
+      wakeResolve = null;
+      r();
+    }
+  };
+
+  const waitForWork = () => {
+    if (submissionQueue.length > 0 || downloadQueue.length > 0 || shuttingDown) return Promise.resolve();
+    return new Promise((resolve) => {
+      wakeResolve = resolve;
+    });
+  };
+
+  const shutdown = async (reason) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    log(`cmdDaemon: shutting down (${reason})`);
+    wake();
+    for (const entry of activeEntries) {
+      if (entry._safetyTimer) clearTimeout(entry._safetyTimer);
+      if (entry._cleanupNet) entry._cleanupNet();
+    }
+    try {
+      const cdp = await browser.newBrowserCDPSession();
+      await cdp.send("Browser.close").catch(() => {});
+      await cdp.detach().catch(() => {});
+    } catch {}
+    await browser.close().catch(() => {});
+    if (_spawnedChromePid) {
+      try {
+        process.kill(_spawnedChromePid);
+      } catch {}
+    }
+    process.exit(0);
+  };
+
+  process.stdin.setEncoding("utf8");
+  let stdinBuf = "";
+  process.stdin.on("data", (chunk) => {
+    stdinBuf += chunk;
+    let nl;
+    while ((nl = stdinBuf.indexOf("\n")) !== -1) {
+      const line = stdinBuf.slice(0, nl).trim();
+      stdinBuf = stdinBuf.slice(nl + 1);
+      if (!line) continue;
+      try {
+        const msg = JSON.parse(line);
+        if (msg.cmd === "enqueue") {
+          submissionQueue.push(msg);
+          isIdleEmitted = false;
+          outJson({ event: "queued", job_id: msg.job_id });
+          log(`cmdDaemon: enqueued job_id=${msg.job_id} (submissionQueue=${submissionQueue.length})`);
+          wake();
+        } else if (msg.cmd === "shutdown") {
+          shutdown("stdin_shutdown_cmd");
+        } else {
+          log(`cmdDaemon: unknown stdin cmd=${msg.cmd}`);
+        }
+      } catch (err) {
+        log(`cmdDaemon: invalid JSON on stdin: ${err && err.message ? err.message : err}`);
+      }
+    }
+  });
+  process.stdin.on("end", () => shutdown("stdin_end"));
+  process.stdin.on("close", () => shutdown("stdin_close"));
+  process.on("SIGINT", () => shutdown("SIGINT"));
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+
+  outJson({ event: "ready" });
+  log("cmdDaemon: emitted ready");
+
+  while (!shuttingDown) {
+    // 1. Strict priority: drain submissionQueue first
+    while (submissionQueue.length > 0 && !shuttingDown) {
+      const job = submissionQueue.shift();
+      const tStart = Date.now();
+      let page = null;
+      try {
+        // Reuse single idle Gemini tab for first active job; newPage for concurrent jobs
+        const usedPages = new Set(Array.from(activeEntries).map((e) => e.page));
+        const idleGemini = context
+          .pages()
+          .find((p) => !p.isClosed() && (p.url() || "").includes("gemini.google.com") && !usedPages.has(p));
+        if (idleGemini) {
+          page = idleGemini;
+        } else {
+          page = await context.newPage();
+          await page.goto(GEMINI_URL, { waitUntil: "domcontentloaded", timeout: 30000 });
+        }
+        attachPageListeners(page);
+        await restoreChromeWindow(browser, page);
+
+        signedIn = await isSignedIn(page, 12000);
+        if (!signedIn) {
+          throw new Error("Gemini is not signed in. Please sign in in the visible Chrome window.");
+        }
+
+        let detectedModel = await detectModel(page);
+        if (job.model && (!detectedModel || !detectedModel.toLowerCase().includes(job.model.toLowerCase()))) {
+          const switcher = page.locator('button[data-test-id="bard-mode-menu-button"], button[data-test-id="bard-mode-switcher"]').first();
+          if (await switcher.isVisible({ timeout: 3000 }).catch(() => false)) {
+            await switcher.click();
+            const item = page.locator('[role="menuitemradio"]').filter({ hasText: new RegExp(job.model, "i") }).first();
+            if (await item.isVisible({ timeout: 3000 }).catch(() => false)) {
+              await item.click();
+              await page.locator('[role="menuitemradio"]').first().waitFor({ state: "hidden", timeout: 2000 }).catch(() => {});
+              detectedModel = await detectModel(page);
+            } else {
+              await page.keyboard.press("Escape").catch(() => {});
+            }
+          }
+        }
+
+        await ensureCreateImageMode(page);
+
+        if (job.ref) {
+          const refPath = path.resolve(job.ref);
+          if (!fs.existsSync(refPath)) throw new Error(`Reference image not found: ${refPath}`);
+          const toolsBtn = page.getByRole("button", { name: /& tools/i }).first();
+          await toolsBtn.click();
+          const uploadItem = page.locator('gem-menu-item-content, [role="menuitem"]').filter({ hasText: /Upload files/i }).first();
+          const [fileChooser] = await Promise.all([
+            page.waitForEvent("filechooser", { timeout: 10000 }),
+            uploadItem.click(),
+          ]);
+          await fileChooser.setFiles(refPath);
+          await page.locator('button[aria-label*="Send message"]:not([disabled])').first().waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
+        }
+
+        const mediaSelector = 'img[alt*="AI generated"], response-container img, response-container video';
+        const beforeMediaCount = await page.locator(mediaSelector).count();
+
+        const entry = {
+          job,
+          page,
+          tStart,
+          detectedModel,
+          beforeMediaCount,
+          retryCount: 0,
+          _genRequestStarted: false,
+          _cleanupNet: null,
+          _safetyTimer: null,
+        };
+        activeEntries.add(entry);
+        attachNetworkWatcher(entry, (doneEntry) => {
+          if (!shuttingDown && activeEntries.has(doneEntry)) {
+            downloadQueue.push(doneEntry);
+            wake();
+          }
+        });
+
+        const promptBox = page.locator('div.ql-editor.textarea[contenteditable="true"]').first();
+        await promptBox.click();
+        await promptBox.fill(job.prompt);
+
+        const sendBtn = page.locator('button[aria-label*="Send message"]').first();
+        if (await sendBtn.isVisible({ timeout: 1500 }).catch(() => false)) {
+          await sendBtn.click();
+        } else {
+          await page.keyboard.press("Enter");
+        }
+
+        // Wait until generation confirmed started (Stop visible OR generation POST started, up to 30s + 500ms)
+        const startDeadline = Date.now() + 30500;
+        const stopLoc = page.locator('button[aria-label*="Stop"]').first();
+        while (Date.now() < startDeadline) {
+          if (entry._genRequestStarted || (await stopLoc.isVisible({ timeout: 100 }).catch(() => false))) {
+            break;
+          }
+        }
+
+        const tabIndex = context.pages().indexOf(page);
+        outJson({ event: "submitted", job_id: job.job_id, tab_index: tabIndex });
+        log(`cmdDaemon: submitted job_id=${job.job_id} on tab_index=${tabIndex}`);
+      } catch (err) {
+        const errMsg = String(err && err.message ? err.message : err);
+        log(`cmdDaemon: submission failed for job_id=${job.job_id}: ${errMsg}`);
+        outJson({ event: "job_failed", job_id: job.job_id, error: errMsg, retry_count: 0 });
+        if (page) {
+          await closeOrResetTab(context, page).catch(() => {});
+        }
+      }
+    }
+
+    // 2. Download Queue (only when submissionQueue is empty)
+    if (submissionQueue.length === 0 && downloadQueue.length > 0 && !shuttingDown) {
+      const entry = downloadQueue.shift();
+      const { job, page } = entry;
+      try {
+        await page.bringToFront().catch(() => {});
+        // Verify Stop button has disappeared (brief wait if Chrome was throttled)
+        const stopLoc = page.locator('button[aria-label*="Stop"]').first();
+        if (await stopLoc.isVisible({ timeout: 200 }).catch(() => false)) {
+          await stopLoc.waitFor({ state: "hidden", timeout: 30000 }).catch(() => {});
+        }
+
+        const outDir = path.resolve(job.output_dir || "outputs");
+        const prefix = job.filename_prefix || job.job_id || "nano_banana";
+        const { savedPaths, primaryInfo } = await downloadMediaFromPage(page, entry.beforeMediaCount, outDir, prefix, null);
+
+        if (savedPaths.length === 0 || !primaryInfo) {
+          if (entry.retryCount < 3) {
+            entry.retryCount += 1;
+            log(`cmdDaemon: no media for job_id=${job.job_id}; attempting MIG retry #${entry.retryCount}`);
+            attachNetworkWatcher(entry, (doneEntry) => {
+              if (!shuttingDown && activeEntries.has(doneEntry)) {
+                downloadQueue.push(doneEntry);
+                wake();
+              }
+            });
+            const retried = await triggerMigRetry(page);
+            if (retried) {
+              continue;
+            }
+            if (entry._cleanupNet) entry._cleanupNet();
+          }
+          throw new Error("No generated image found after retries");
+        }
+
+        await deleteGeminiChat(page);
+        await closeOrResetTab(context, page);
+        activeEntries.delete(entry);
+
+        const durationS = Math.round(((Date.now() - entry.tStart) / 1000) * 10) / 10;
+        outJson({
+          event: "image_done",
+          job_id: job.job_id,
+          file: primaryInfo.file,
+          width: primaryInfo.width,
+          height: primaryInfo.height,
+          size: primaryInfo.size,
+          detected_model: entry.detectedModel,
+          retry_count: entry.retryCount,
+          duration_s: durationS,
+        });
+      } catch (err) {
+        const errMsg = String(err && err.message ? err.message : err);
+        log(`cmdDaemon: download/retry failed for job_id=${job.job_id}: ${errMsg}`);
+        activeEntries.delete(entry);
+        if (entry._cleanupNet) entry._cleanupNet();
+        await deleteGeminiChat(page).catch(() => {});
+        await closeOrResetTab(context, page).catch(() => {});
+        outJson({
+          event: "job_failed",
+          job_id: job.job_id,
+          error: errMsg,
+          retry_count: entry.retryCount,
+        });
+      }
+    }
+
+    // 3. Idle check
+    if (submissionQueue.length === 0 && downloadQueue.length === 0 && activeEntries.size === 0 && !shuttingDown) {
+      if (!isIdleEmitted) {
+        if (signedIn) {
+          await minimizeChromeWindow(browser);
+        }
+        outJson({ event: "idle" });
+        isIdleEmitted = true;
+        log("cmdDaemon: emitted idle");
+      }
+      await waitForWork();
+    } else if (submissionQueue.length === 0 && downloadQueue.length === 0 && !shuttingDown) {
+      await waitForWork();
+    }
+  }
+}
+
 (async () => {
   const { cmd, opts } = parseArgs(process.argv);
   if (cmd === "status") await cmdStatus();
@@ -825,6 +1383,7 @@ async function cmdGenerate(opts) {
   else if (cmd === "prepare") await cmdPrepare(opts);
   else if (cmd === "close") await cmdClose();
   else if (cmd === "generate") await cmdGenerate(opts);
+  else if (cmd === "daemon") await cmdDaemon();
   else outJson({ ok: false, error: `Unknown command: ${cmd}` });
 })().catch((err) => {
   outJson({ ok: false, error: String(err && err.message ? err.message : err) });
