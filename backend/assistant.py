@@ -6196,6 +6196,7 @@ async def _chat_inner(
 
 
 _HANDOFF_CMD_RE = re.compile(r"```handoff-plan-writer\s*```", re.DOTALL | re.IGNORECASE)
+_HANDOFF_NB_RE = re.compile(r"```handoff-nano-banana\s*([\s\S]*?)```", re.IGNORECASE)
 _PLAN_NOTES_RE = re.compile(r"```plan-notes\s*.*?```", re.DOTALL | re.IGNORECASE)
 
 _REFUSAL_PHRASES = (
@@ -6272,11 +6273,12 @@ def _subagents_runtime_note(pw_rc: Optional[dict], nb_cfg: Optional[dict]) -> st
         )
     if nb_cfg:
         lines.append(
-            "- Nano Banana (Gemini Web): Optional subagent for creating SFW images directly through the user's "
-            "Gemini Web browser without booting a RunPod pod or spending GPU money. To use it, emit a "
-            "`generate_nano_banana` action with `prompt` (and optional `reference_image`, `model_mode`, `new_chat`); "
-            "the app automatically opens and prepares Chrome, turns on Create image, sends the prompt, and saves "
-            "the full-resolution image to the Outputs panel. Use it only when Gemini Web is the right tool for the request."
+            "- Nano Banana (Gemini Web): Optional subagent for creating images directly through the user's "
+            "Gemini Web browser without booting a RunPod pod or spending GPU money. To invoke it, emit ONE single "
+            "fenced ```handoff-nano-banana``` JSON block containing `prompt` (and optional `reference_image`, "
+            "`model_mode`, `new_chat` defaulting to true). This single command automatically opens Chrome, sets up "
+            "the Gemini Web app, runs the generation through full-resolution download, and displays the image in "
+            "the Outputs panel — no approval card needed."
         )
     return "\n".join(lines)
 
@@ -6840,7 +6842,97 @@ async def _chat_stream_inner(
                     if invalid_block:
                         logger.error("[Assistant] Actions/plan block STILL invalid after 2 retries (%s) — returning the reply WITHOUT actions.", json_error)
                     clean_reply = _HANDOFF_CMD_RE.sub("", clean_reply)
+                    clean_reply = _HANDOFF_NB_RE.sub("", clean_reply)
                     clean_reply = _PLAN_NOTES_RE.sub("", clean_reply).strip()
+                    _nb_req: Optional[dict] = None
+                    _nb_m = _HANDOFF_NB_RE.search(reply)
+                    if _nb_m:
+                        _nb_raw = (_nb_m.group(1) or "").strip()
+                        if _nb_raw:
+                            try:
+                                _nb_parsed = json.loads(_nb_raw)
+                                if isinstance(_nb_parsed, dict) and (_nb_parsed.get("prompt") or "").strip():
+                                    _nb_req = _nb_parsed
+                            except Exception:
+                                _nb_req = {"prompt": _nb_raw}
+                    if not _nb_req and actions:
+                        for _ai_idx, _act in enumerate(actions):
+                            if isinstance(_act, dict) and _act.get("type") == "generate_nano_banana":
+                                _nb_req = dict(_act)
+                                actions.pop(_ai_idx)
+                                break
+                    if _nb_req and (_nb_req.get("prompt") or "").strip():
+                        _nb_prompt = str(_nb_req.get("prompt") or "").strip()
+                        _nb_ref = _nb_req.get("reference_image") or None
+                        _nb_new_chat = _nb_req.get("new_chat")
+                        if _nb_new_chat is None:
+                            _nb_new_chat = True
+                        else:
+                            _nb_new_chat = bool(_nb_new_chat)
+                        _nb_cfg = _find_nano_banana_config()
+                        if _nb_cfg is None:
+                            yield {
+                                "type": "nano_banana_done",
+                                "ok": False,
+                                "model": "",
+                                "files": [],
+                                "text": "",
+                                "error": "No Nano Banana (Gemini Web) configuration is set up in AI Settings.",
+                            }
+                        else:
+                            _nb_mode = (_nb_req.get("model_mode") or "").strip() or None
+                            if not _nb_mode:
+                                _nb_t_model = ((_nb_cfg.get("thinking") or {}).get("model") or "").strip()
+                                if _nb_t_model and _nb_t_model != "nano-banana":
+                                    _nb_mode = _nb_t_model
+                            yield {
+                                "type": "nano_banana_start",
+                                "prompt": _nb_prompt,
+                                "model_mode": _nb_mode or "default",
+                                "new_chat": _nb_new_chat,
+                            }
+                            yield {"type": "status", "message": "Running Nano Banana subagent (Chrome / Gemini Web)..."}
+                            from backend.nano_banana_browser import generate_image as _nb_generate_image
+                            _nb_res = await _nb_generate_image(
+                                prompt=_nb_prompt,
+                                reference_image=_nb_ref,
+                                model_mode=_nb_mode,
+                                new_chat=_nb_new_chat,
+                            )
+                            _nb_saved = [
+                                Path(p)
+                                for p in (_nb_res.get("files") or ([_nb_res["path"]] if _nb_res.get("path") else []))
+                                if p
+                            ]
+                            if _nb_saved:
+                                from backend.generation_queue import generation_queue
+                                from backend.main import _start_warm_new_outputs, broadcast
+                                _nb_job = generation_queue.record_external_completed_job(
+                                    files=[str(p) for p in _nb_saved],
+                                    prompt=_nb_prompt,
+                                    label="Nano Banana",
+                                )
+                                _start_warm_new_outputs(_nb_saved)
+                                await broadcast({
+                                    "type": "generation_done",
+                                    "data": {
+                                        "job_id": _nb_job["job_id"],
+                                        "source": "nano_banana",
+                                        "prompt_id": f"nano_banana_{int(time.time())}",
+                                        "files": [str(p) for p in _nb_saved],
+                                        "experiment_image_ids": [],
+                                        "post_title": "Nano Banana",
+                                        "job_name": "Nano Banana",
+                                    },
+                                })
+                            yield {
+                                "type": "nano_banana_done",
+                                "ok": bool(_nb_res.get("ok")),
+                                "model": _nb_res.get("detected_model") or "Gemini Web",
+                                "files": [p.name for p in _nb_saved],
+                                "text": (_nb_res.get("text") or "").strip(),
+                                "error": _nb_res.get("error") or "",
+                            }
                     if _two_stage_on and _pw_rc and not plan and not actions:
                         _handoff_m = _HANDOFF_CMD_RE.search(reply)
                         _refused_s1 = _is_stage1_refusal(reply, _req_n)

@@ -1738,7 +1738,7 @@ function renderMarkdown(text) {
    "agent activity" cards (Roo-Code style). The plan / action cards still render
    from the parsed `done` event exactly as before.
    ========================================================================== */
-const _FENCE_OPEN_RE = /```(context-fetch|app-plan|app-actions|web-tool|concepts|design|plan-notes|handoff-plan-writer)\b/g;
+const _FENCE_OPEN_RE = /```(context-fetch|app-plan|app-actions|web-tool|concepts|design|plan-notes|handoff-plan-writer|handoff-nano-banana)\b/g;
 
 /* Split raw streamed text into ordered segments. A segment is either
    {type:"prose", text} or {type:"fence", fenceType, content, closed}. An
@@ -14195,7 +14195,7 @@ const summary = document.createElement("summary");
                         ? renderConceptsBlock(seg.content || "")
                         : renderDesignCards(seg.content || "");
                     renderedNow = true;
-                } else if (seg.fenceType === "plan-notes" || seg.fenceType === "handoff-plan-writer") {
+                } else if (seg.fenceType === "plan-notes" || seg.fenceType === "handoff-plan-writer" || seg.fenceType === "handoff-nano-banana") {
                     el = document.createElement("span");
                     el.hidden = true;
                     renderedNow = true;
@@ -14699,6 +14699,114 @@ const summary = document.createElement("summary");
                         }
                         pwCard.onDone(evt);
                         followScroll();
+                    } else if (evt.type === "nano_banana_start") {
+                        settleReq("answered");
+                        const nbRoot = document.createElement("div");
+                        nbRoot.className = "pw-card";
+                        const nbHeader = document.createElement("div");
+                        nbHeader.className = "pw-header";
+                        const nbTitleWrap = document.createElement("div");
+                        nbTitleWrap.className = "pw-title-wrap";
+                        const nbBadge = document.createElement("span");
+                        nbBadge.className = "pw-badge";
+                        nbBadge.textContent = "Nano Banana Subagent";
+                        const nbModelEl = document.createElement("span");
+                        nbModelEl.className = "pw-model";
+                        nbModelEl.textContent = evt.model_mode && evt.model_mode !== "default" ? evt.model_mode : "Gemini Web";
+                        const nbStatusEl = document.createElement("span");
+                        nbStatusEl.className = "pw-status is-working";
+                        nbStatusEl.textContent = "Running…";
+                        nbTitleWrap.append(nbBadge, nbModelEl, nbStatusEl);
+                        const nbToggle = document.createElement("button");
+                        nbToggle.type = "button";
+                        nbToggle.className = "pw-toggle";
+                        nbToggle.textContent = "▾";
+                        nbToggle.title = "Collapse / expand Nano Banana Subagent";
+                        nbHeader.append(nbTitleWrap, nbToggle);
+                        const nbBody = document.createElement("div");
+                        nbBody.className = "pw-body";
+                        const nbLog = document.createElement("div");
+                        nbLog.className = "pw-log";
+                        const nbSpinner = document.createElement("div");
+                        nbSpinner.className = "pw-spinner-row";
+                        nbSpinner.innerHTML = `<span class="pw-spinner"></span><span>Opening Chrome, setting up Gemini Web & generating…</span>`;
+                        nbLog.appendChild(nbSpinner);
+                        if (evt.prompt) {
+                            const pEl = document.createElement("div");
+                            pEl.style.fontSize = "12px";
+                            pEl.style.opacity = "0.85";
+                            pEl.style.marginTop = "4px";
+                            pEl.textContent = `Prompt: ${evt.prompt}`;
+                            nbLog.appendChild(pEl);
+                        }
+                        nbBody.appendChild(nbLog);
+                        nbRoot.append(nbHeader, nbBody);
+                        let nbCollapsed = false;
+                        nbHeader.addEventListener("click", (e) => {
+                            if (e.target.closest("button") && e.target !== nbToggle) return;
+                            nbCollapsed = !nbCollapsed;
+                            nbRoot.classList.toggle("is-collapsed", nbCollapsed);
+                            nbToggle.textContent = nbCollapsed ? "▸" : "▾";
+                        });
+                        box.appendChild(nbRoot);
+                        box._nbCard = { root: nbRoot, statusEl: nbStatusEl, modelEl: nbModelEl, logEl: nbLog, spinner: nbSpinner };
+                        followScroll();
+                    } else if (evt.type === "nano_banana_done") {
+                        let nbCard = box._nbCard;
+                        if (!nbCard) {
+                            const nbRoot = document.createElement("div");
+                            nbRoot.className = "pw-card";
+                            const nbHeader = document.createElement("div");
+                            nbHeader.className = "pw-header";
+                            const nbTitleWrap = document.createElement("div");
+                            nbTitleWrap.className = "pw-title-wrap";
+                            const nbBadge = document.createElement("span");
+                            nbBadge.className = "pw-badge";
+                            nbBadge.textContent = "Nano Banana Subagent";
+                            const nbModelEl = document.createElement("span");
+                            nbModelEl.className = "pw-model";
+                            const nbStatusEl = document.createElement("span");
+                            nbStatusEl.className = "pw-status";
+                            nbTitleWrap.append(nbBadge, nbModelEl, nbStatusEl);
+                            nbHeader.appendChild(nbTitleWrap);
+                            const nbBody = document.createElement("div");
+                            nbBody.className = "pw-body";
+                            const nbLog = document.createElement("div");
+                            nbLog.className = "pw-log";
+                            nbBody.appendChild(nbLog);
+                            nbRoot.append(nbHeader, nbBody);
+                            box.appendChild(nbRoot);
+                            nbCard = { root: nbRoot, statusEl: nbStatusEl, modelEl: nbModelEl, logEl: nbLog, spinner: null };
+                        }
+                        if (nbCard.spinner && nbCard.spinner.parentNode) nbCard.spinner.remove();
+                        nbCard.statusEl.classList.remove("is-working");
+                        if (evt.model) nbCard.modelEl.textContent = evt.model;
+                        if (evt.ok) {
+                            nbCard.statusEl.textContent = "Done";
+                            const files = Array.isArray(evt.files) ? evt.files : [];
+                            if (files.length) {
+                                const fEl = document.createElement("div");
+                                fEl.style.fontSize = "12px";
+                                fEl.textContent = `Saved to Outputs: ${files.join(", ")}`;
+                                nbCard.logEl.appendChild(fEl);
+                            }
+                            if (evt.text) {
+                                const tEl = document.createElement("div");
+                                tEl.style.fontSize = "12px";
+                                tEl.style.marginTop = "4px";
+                                tEl.textContent = evt.text;
+                                nbCard.logEl.appendChild(tEl);
+                            }
+                        } else {
+                            nbCard.statusEl.textContent = "Error";
+                            nbCard.statusEl.style.color = "var(--danger, #e5534b)";
+                            const errEl = document.createElement("div");
+                            errEl.style.fontSize = "12px";
+                            errEl.style.color = "var(--danger, #e5534b)";
+                            errEl.textContent = evt.error || "Nano Banana generation failed.";
+                            nbCard.logEl.appendChild(errEl);
+                        }
+                        followScroll();
                     } else if (evt.type === "done") {
                         // CONCEPT NAMES (user request 2026-09-28): the AI prints
                         // 'Selected concept: "<name>"' in an EARLIER round's
@@ -14761,7 +14869,7 @@ const summary = document.createElement("summary");
                 const s = streamSegs[_i];
                 if (s.type !== "fence") continue;
                 if (s.fenceType === "context-fetch") continue;   // persistent record
-                if (s.fenceType === "plan-notes" || s.fenceType === "handoff-plan-writer") continue;
+                if (s.fenceType === "plan-notes" || s.fenceType === "handoff-plan-writer" || s.fenceType === "handoff-nano-banana") continue;
                 if (s.fenceType === "concepts" || s.fenceType === "design") {
                     if (s.rendered) continue;   // already rendered when its fence closed
                     const fs = doneSegs[_i];
