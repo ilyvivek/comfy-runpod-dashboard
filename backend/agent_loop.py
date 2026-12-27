@@ -3175,7 +3175,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             elif _enq_frames == 0:
                 _is_vid_still = bool(str(params.get("scene_group") or "").strip())
                 if not _is_vid_still and _active_run_id:
-                    _ar = _runs.get(_active_run_id)
+                    _ar = get_session(_active_run_id)
                     for _st in ((_ar.plan if _ar else None) or []):
                         _sa = (_st.get("action") or {}) if isinstance(_st, dict) else {}
                         if str(_sa.get("type") or "") == "enqueue_generation":
