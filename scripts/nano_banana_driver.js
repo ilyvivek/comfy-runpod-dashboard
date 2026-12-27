@@ -91,7 +91,7 @@ async function ensureChromeVisible() {
     const flags = [
       `--remote-debugging-port=${CDP_PORT}`,
       `--user-data-dir=${PROFILE_DIR}`,
-      "--start-fullscreen",
+      "--start-maximized",
       "--no-first-run",
       "--no-default-browser-check",
       "--force-dark-mode",
@@ -146,13 +146,8 @@ async function restoreChromeWindow(browser, page) {
     if (pageTarget) {
       const { windowId } = await cdp.send("Browser.getWindowForTarget", { targetId: pageTarget.targetId });
       const { bounds } = await cdp.send("Browser.getWindowBounds", { windowId }).catch(() => ({ bounds: null }));
-      log(`Restoring Chrome windowId=${windowId} from bounds=${JSON.stringify(bounds)} to windowState="fullscreen"`);
-      try {
-        await cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "fullscreen" } });
-      } catch (fsErr) {
-        log(`restoreChromeWindow: fullscreen rejected (${fsErr && fsErr.message ? fsErr.message : fsErr}); falling back to maximized`);
-        await cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "maximized" } });
-      }
+      log(`Restoring Chrome windowId=${windowId} from bounds=${JSON.stringify(bounds)} to windowState="maximized"`);
+      await cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "maximized" } });
     } else {
       log("restoreChromeWindow: no page target found");
     }
@@ -1004,7 +999,7 @@ async function closeOrResetTab(context, page) {
 function isGeminiGenRequest(req) {
   if (!req || req.method() !== "POST") return false;
   const u = req.url() || "";
-  return u.includes("StreamGenerate") || u.includes("BardFrontendService") || u.includes("batchexecute");
+  return u.includes("StreamGenerate") || u.includes("BardFrontendService");
 }
 
 function attachNetworkWatcher(entry, onNetworkDone) {
@@ -1072,14 +1067,19 @@ function attachNetworkWatcher(entry, onNetworkDone) {
 async function triggerMigRetry(page) {
   const redoBtn = page.locator('regenerate-button button, button[aria-label="Redo"]').first();
   if ((await redoBtn.isVisible({ timeout: 3000 }).catch(() => false)) && (await redoBtn.isEnabled({ timeout: 3000 }).catch(() => false))) {
-    log("triggerMigRetry: clicking Redo button");
-    await redoBtn.click({ timeout: 5000 });
-    const tryAgain = page.locator('gem-menu-item[role="menuitem"]:has-text("Try again"), gem-menu-item-content:has-text("Try again"), [role="menuitem"]:has-text("Try again"), button:has-text("Try again")').first();
-    if (await tryAgain.isVisible({ timeout: 3000 }).catch(() => false)) {
-      log("triggerMigRetry: clicking Try again");
-      await tryAgain.click({ timeout: 5000 });
+    try {
+      log("triggerMigRetry: clicking Redo button");
+      await redoBtn.scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => {});
+      await redoBtn.click({ timeout: 5000 });
+      const tryAgain = page.locator('gem-menu-item[role="menuitem"]:has-text("Try again"), gem-menu-item-content:has-text("Try again"), [role="menuitem"]:has-text("Try again"), button:has-text("Try again")').first();
+      if (await tryAgain.isVisible({ timeout: 3000 }).catch(() => false)) {
+        log("triggerMigRetry: clicking Try again");
+        await tryAgain.click({ timeout: 5000 });
+      }
+      return true;
+    } catch (err) {
+      log(`triggerMigRetry: Redo click failed (${err && err.message ? err.message : err}); falling back to Edit prompt`);
     }
-    return true;
   }
 
   const editBtn = page.locator('button[data-test-id="prompt-edit-button"], button[aria-label="Edit"]').first();
