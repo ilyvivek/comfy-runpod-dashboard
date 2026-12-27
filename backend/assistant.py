@@ -6794,7 +6794,7 @@ async def _chat_stream_inner(
                                     "If the ideation model did not complete all of its required steps (such as finishing its "
                                     "concepts, choosing the winner, or specifying models/LoRAs/settings), complete any missing "
                                     "steps first before writing the full explicit prompt and final ```app-plan JSON block. "
-                                    "You own ALL technical video and image decisions: enforce every hard rule in the fetched video knowledge (including the 5-second max clip length per MiniMax H3 or WanH3 Hybrid clip, splitting videos over 5 seconds into multiple <=5-second shots with opening stills and scene_group/scene_index, and defaulting multi-shot videos with no named model to wanh3), overriding any single-take wording or model choice from Stage 1's concept or early pod start. "
+                                    "You own ALL technical video and image decisions: enforce every hard rule in the fetched video knowledge (including the GPU-reported max uncut single clip length per MiniMax H3 or WanH3 Hybrid clip — defaulting to 5 seconds only if no GPU limit was reported — splitting videos longer than that GPU-reported max into multiple shots within that limit with opening stills and scene_group/scene_index, and defaulting multi-shot videos with no named model to wanh3), overriding any single-take wording or model choice from Stage 1's concept or early pod start. "
                                     "Do NOT emit ```handoff-plan-writer."
                                 )},
                             ]

@@ -720,6 +720,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("queued model lora strength fallback (2026-12-14)", "Seeded per-LoRA strength from queued model dict", "string"),
     ],
     "backend.assistant": [
+        ("Stage 2 Plan-Writer GPU-reported max uncut clip length (2026-12-27)", "GPU-reported max uncut single clip length per MiniMax H3 or WanH3 Hybrid clip", "string"),
         ("content-refusal reroute to the next endpoint (2026-12-19)", "REFUSED the reply as inappropriate content", "string"),
         # 2026-12-13: cache-stable stepped history window + the system_rules edit target.
         ("stepped history window (2026-12-13)", "_stepped_history_window", "name"),
