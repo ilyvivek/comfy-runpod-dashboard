@@ -49,6 +49,11 @@ or an unmistakable equivalent, at any point in the conversation.
     - `UNVERIFIED assumptions` (say plainly what was NOT checked)
     - `Not to do / do not raise` (things the user already dismissed/shelved)
     - `Next steps, in order`
+    - `Pending verification & testing (MANDATORY for every unverified fix/change)` — MUST carry over **everything** that still needs to be implemented, checked, adjusted, or tested. For EVERY fix made in this chat that has not yet been tested and confirmed working, include:
+      1. **What the fix did** and **how it was done** (files/functions);
+      2. **How to verify it works** (exact manual test steps / prompt for the user);
+      3. **What to look for when working** (specific log lines, UI state, outputs);
+      4. **Failures / regressions to watch out for**.
     - `Open questions for the user`
     - `Uncommitted files`
     - `First action`
