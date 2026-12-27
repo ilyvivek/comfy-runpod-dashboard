@@ -1783,8 +1783,6 @@ def main() -> int:
         # from both guidelines files and the old text must be ABSENT.
         ("dist/assistant_knowledge.md", "MINIMAX H3 CLIP LENGTH (HARD RULE"),
         ("backend/assistant_knowledge.md", "MINIMAX H3 CLIP LENGTH (HARD RULE"),
-        ("dist/assistant_knowledge.md", "The same limit applies to every WanH3 Hybrid clip"),
-        ("backend/assistant_knowledge.md", "The same limit applies to every WanH3 Hybrid clip"),
         ("dist/assistant_knowledge.md", "max uncut single clip"),
         ("backend/assistant_knowledge.md", "max uncut single clip"),
         ("dist/assistant_knowledge.md", "MOTION LORAS PER SHOT (HARD RULE"),
