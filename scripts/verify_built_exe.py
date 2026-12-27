@@ -1916,7 +1916,6 @@ def main() -> int:
         ("backend/film_store.py", "film_still_files"),
         ("backend/film_store.py", "recipe has no picture size - using the shot's own still"),
         ("backend/generation_queue.py", "keeps its own saved opening picture"),
-        ("frontend/ah/ah_create.js", "count both as the same file"),
         ("backend/assistant_knowledge.md", "MOTION IN SEXUAL VIDEO SHOTS:"),
         ("backend/agent_loop.py", "_plan_job_video_fields"),
         ("backend/agent_loop.py", "Early pod for WanH3 from a still: Wan I2V pair instead of T2V"),

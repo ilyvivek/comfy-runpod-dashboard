@@ -3710,11 +3710,13 @@ class RunPodManager:
                 # 10 s window each) and returns them in score order, so the FIRST
                 # accepted is the highest-scoring pod that took the race — never
                 # the one that merely answered first, and never the cheapest.
+                _accepted.sort(key=lambda a: backend.gpu_stats.rank_key(a[0].get("id", ""), a[1], a[3], media=_race_m, queue_size=_race_q))
                 _race_winner = _accepted[0]
                 _losers = _accepted[1:]
+                _win_corr = backend.gpu_stats.corrected_score(_race_winner[0].get("id", ""), _race_winner[1], _race_winner[3], media=_race_m, queue_size=_race_q)
                 logger.info(
-                    "[PodManager] RACE: %d of %d accepted. KEEPING the highest-scoring: %s @%s ($%.2f/hr). Terminating %d loser(s) immediately.",
-                    len(_accepted), len(_race_candidates), _race_winner[0]["label"], _race_winner[1], _race_winner[3], len(_losers),
+                    "[PodManager] RACE: %d of %d accepted. KEEPING the highest-scoring: %s @%s ($%.2f/hr, corr %.3f). Terminating %d loser(s) immediately.",
+                    len(_accepted), len(_race_candidates), _race_winner[0]["label"], _race_winner[1], _race_winner[3], _win_corr, len(_losers),
                 )
                 if _losers:
                     # WASTED-SPEND RECORDING (user decision 2026-11-29): every

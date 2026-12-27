@@ -2313,19 +2313,33 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                     corrected_score as _corr_score,
                 )
                 _al_media = "video" if any((_f or 0) > 0 for _f in (per_job_frames or [])) else "image"
-                eligible = sorted(
-                    eligible,
-                    key=lambda g: _rank_key(g.get("id", ""), _type_cloud(g), _type_price(g), media=_al_media, queue_size=_al_qsize),
-                )
+
+                def _best_cloud_price(g: dict[str, Any]) -> tuple[Any, str, float]:
+                    cls = g.get("clouds") or ["COMMUNITY", "SECURE"]
+                    if "MODAL" in cls:
+                        pr = g.get("cost_per_hr") or 0.0
+                        return (_rank_key(g.get("id", ""), "MODAL", pr, media=_al_media, queue_size=_al_qsize), "MODAL", pr)
+                    cands: list[tuple[Any, str, float]] = []
+                    if "SECURE" in cls and (g.get("secure_price") or 0.0) > 0:
+                        sp = float(g["secure_price"])
+                        cands.append((_rank_key(g.get("id", ""), "SECURE", sp, media=_al_media, queue_size=_al_qsize), "SECURE", sp))
+                    if "COMMUNITY" in cls and (g.get("community_price") or 0.0) > 0:
+                        cp = float(g["community_price"])
+                        cands.append((_rank_key(g.get("id", ""), "COMMUNITY", cp, media=_al_media, queue_size=_al_qsize), "COMMUNITY", cp))
+                    if cands:
+                        return min(cands, key=lambda x: x[0])
+                    cl, pr = _type_cloud(g), _type_price(g)
+                    return (_rank_key(g.get("id", ""), cl, pr, media=_al_media, queue_size=_al_qsize), cl, pr)
+
+                eligible = sorted(eligible, key=lambda g: _best_cloud_price(g)[0])
 
                 def _fmt_type(g):
-                    cl = _type_cloud(g)
-                    pr = _type_price(g)
+                    _, cl, pr = _best_cloud_price(g)
                     sc = _pair_score(g.get("id", ""), cl)
                     exp = _exp_sess(g.get("id", ""), cl, media=_al_media, queue_size=_al_qsize)
                     ec = _exp_cost(g.get("id", ""), cl, pr, media=_al_media, queue_size=_al_qsize)
                     cs = _corr_score(g.get("id", ""), cl, pr, media=_al_media, queue_size=_al_qsize)
-                    return f"{g.get('label')} (rel {sc:.2f}, ${pr:.2f}/hr, est {exp['expected_s']:.0f}s/${ec:.4f}, corr {cs:.3f})"
+                    return f"{g.get('label')} @{cl} (rel {sc:.2f}, ${pr:.2f}/hr, est {exp['expected_s']:.0f}s/${ec:.4f}, corr {cs:.3f})"
 
                 logger.info(
                     "[AgentLoop] App auto-pick GPU performance order: %s.",
