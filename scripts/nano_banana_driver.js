@@ -65,10 +65,12 @@ async function ensureChromeVisible() {
   let child;
   if (useElectron && fs.existsSync(electronExe)) {
     _launchedBrowser = "electron";
+    const elecEnv = { ...process.env };
+    delete elecEnv.ELECTRON_RUN_AS_NODE;
     child = spawn(
       electronExe,
       [path.resolve(__dirname, "nano_banana_electron.js")],
-      { detached: true, stdio: "ignore", windowsHide: false }
+      { detached: true, stdio: "ignore", windowsHide: false, env: elecEnv }
     );
   } else {
     if (!fs.existsSync(CHROME_EXE)) {
