@@ -626,3 +626,11 @@ Next time: combine port discovery and OpenAPI route lookup into a single command
 - **What went well:** Batched hand-off read + LEARNINGS.md + grep in turn 1; concise plan-then-stop; delegated all edits, single rebuild (`RESULT: ALL MARKERS IN BUNDLE`), app relaunch, and explicit-path commit/push to a lean Hydrogen (Low) helper.
 - **Misses:** First `Select-String` pattern was slightly too broad (`HARD RULE|5s`) and truncated, requiring a second targeted `Select-String` alongside the hand-off deletion.
 - **Strategy for next time:** Use a tight exact heading pattern in the first `Select-String` so one lookup gets the exact lines without truncation.
+
+## 2026-12-26 — Antigravity — Remove Stage 2 Plan-Writer 5s H3 clip cap
+
+- **Task:** Follow-up fix — remove the last hardcoded 5-second MiniMax H3 / WanH3 clip cap from Stage 2 Plan-Writer (`backend/assistant.py:6797`), add bundle marker, sweep all `backend/` + `dist/*.md` files, rebuild, relaunch, and push.
+- **Numbers:** Main chat 16 API steps (avg 54.8k/step, 85% cache hit); 2 Gemini Hydrogen (Low) helpers (11 + 9 API steps, avg ~32k/step); total 11m 59s, 2 background builds, 0 polling, 0 foreground waits >60s.
+- **What went well:** Quickly pinpointed the exact Stage 2 Plan-Writer line from the AI's reply in `dist\dashboard.log`; second helper swept all `backend\*.py`, `backend\*.md`, and `dist\*.md` in 9 steps (50% batched) and rebuilt cleanly (`RESULT: ALL MARKERS IN BUNDLE`).
+- **Misses:** In the first pass, trusted the hand-off's single-file scope (`assistant_knowledge.md`) without sweeping `backend/*.py` for other copies of the old 5-second rule, which forced a second rebuild.
+- **Strategy for next time:** Whenever removing or updating a rule that the AI follows, sweep BOTH `backend/*.py` (inline prompts like Stage 2 Plan-Writer) AND all `backend/*.md` + `dist/*.md` files in the first lookup pass before building.
