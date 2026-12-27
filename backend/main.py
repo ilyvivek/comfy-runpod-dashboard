@@ -8944,11 +8944,11 @@ async def client_log(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 @app.get("/api/nano-banana/status")
-async def nano_banana_status() -> dict[str, Any]:
+async def nano_banana_status(force: bool = False) -> dict[str, Any]:
     """Check visible Chrome CDP connection, Gemini sign-in state, and detected model."""
     from backend.nano_banana_browser import get_status
 
-    return await get_status()
+    return await get_status(force=force)
 
 
 @app.post("/api/nano-banana/open")

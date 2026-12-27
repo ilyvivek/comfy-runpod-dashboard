@@ -4,7 +4,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import subprocess
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -13,14 +15,23 @@ from backend.data_paths import data_dir
 
 logger = logging.getLogger("NanoBanana")
 
+_STATUS_CACHE: dict[str, Any] | None = None
+_STATUS_CACHE_TS: float = 0.0
+_STATUS_CACHE_TTL_S: float = 30.0
+
 
 def _driver_script() -> Path:
-    if getattr(sys, "frozen", False):
-        base = Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
-        cand = base / "scripts" / "nano_banana_driver.js"
+    candidates = [
+        Path(__file__).resolve().parent.parent / "scripts" / "nano_banana_driver.js",
+        data_dir().parent / "scripts" / "nano_banana_driver.js",
+    ]
+    meipass = getattr(sys, "_MEIPASS", "")
+    if meipass:
+        candidates.append(Path(meipass) / "scripts" / "nano_banana_driver.js")
+    for cand in candidates:
         if cand.exists():
             return cand
-    return Path(__file__).resolve().parent.parent / "scripts" / "nano_banana_driver.js"
+    return candidates[0]
 
 
 def _output_path() -> Path:
@@ -35,11 +46,14 @@ async def _run_driver(args: list[str], timeout: float = 150.0) -> dict[str, Any]
     cmd = ["node", str(script), *args]
     logger.info("[NanoBanana] Running driver: %s", " ".join(cmd))
     try:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
+        kwargs: dict[str, Any] = {
+            "stdout": asyncio.subprocess.PIPE,
+            "stderr": asyncio.subprocess.PIPE,
+            "cwd": str(script.parent.parent),
+        }
+        if sys.platform == "win32":
+            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+        proc = await asyncio.create_subprocess_exec(*cmd, **kwargs)
         stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
     except asyncio.TimeoutError:
         logger.error("[NanoBanana] Driver timed out after %.1fs.", timeout)
@@ -64,9 +78,24 @@ async def _run_driver(args: list[str], timeout: float = 150.0) -> dict[str, Any]
         return {"ok": False, "error": f"Invalid JSON from driver: {last_line[:200]}"}
 
 
-async def get_status() -> dict[str, Any]:
+def get_cached_status() -> dict[str, Any] | None:
+    """Return the last cached Nano Banana status if still fresh, without spawning node."""
+    if _STATUS_CACHE is not None and (time.monotonic() - _STATUS_CACHE_TS) < _STATUS_CACHE_TTL_S:
+        return _STATUS_CACHE
+    return None
+
+
+async def get_status(force: bool = False) -> dict[str, Any]:
     """Check visible Chrome CDP connection, Gemini sign-in state, and detected model."""
-    return await _run_driver(["status"], timeout=20.0)
+    global _STATUS_CACHE, _STATUS_CACHE_TS
+    if not force:
+        cached = get_cached_status()
+        if cached is not None:
+            return cached
+    res = await _run_driver(["status"], timeout=20.0)
+    _STATUS_CACHE = res
+    _STATUS_CACHE_TS = time.monotonic()
+    return res
 
 
 async def open_browser() -> dict[str, Any]:

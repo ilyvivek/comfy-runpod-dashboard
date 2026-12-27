@@ -444,6 +444,9 @@ async def _ai_title(prompt: str) -> str:
         from backend import assistant as _assistant
         from backend.ai_engines import router as _router
 
+        if ((_router.active_config().get("thinking") or {}).get("engine") or "") == "gemini_web":
+            return ""
+
         key = _assistant._openrouter_api_key()
         if not key and _router.needs_openrouter_key():
             logger.info("[Sessions] AI naming skipped: no OpenRouter key and the active configuration needs one.")

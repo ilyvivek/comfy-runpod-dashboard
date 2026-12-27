@@ -646,10 +646,14 @@
             const refBtn = panel.querySelector('[data-nb-act="refresh"]');
             openBtn.addEventListener("click", async () => {
                 openBtn.disabled = true;
-                openBtn.textContent = "Opening…";
+                openBtn.textContent = "Opening Chrome…";
                 try {
-                    await apiJson("/api/nano-banana/open", { method: "POST" });
-                    if (typeof window.toast === "function") window.toast("Opened Gemini Web browser", "success");
+                    const res = await apiJson("/api/nano-banana/open", { method: "POST" });
+                    if (res && res.ok === false) {
+                        if (typeof window.toast === "function") window.toast(res.error || "Could not open Gemini browser", "error");
+                    } else {
+                        if (typeof window.toast === "function") window.toast("Opened Gemini Web browser", "success");
+                    }
                 } catch (err) {
                     if (typeof window.toast === "function") window.toast(err.message || "Could not open Gemini browser", "error");
                 } finally {
@@ -661,7 +665,7 @@
                 refBtn.disabled = true;
                 refBtn.textContent = "Checking…";
                 try {
-                    const st = await apiJson("/api/nano-banana/status");
+                    const st = await apiJson("/api/nano-banana/status?force=1");
                     state.engines.gemini_web = {
                         ...(state.engines.gemini_web || {}),
                         engine: "gemini_web",
@@ -669,6 +673,9 @@
                         detected_model: st.detected_model || st.model || "",
                         status: st,
                     };
+                    if (st && st.ok === false && st.error) {
+                        if (typeof window.toast === "function") window.toast(st.error, "error");
+                    }
                     renderModelsTable();
                 } catch (err) {
                     if (typeof window.toast === "function") window.toast(err.message || "Could not check Gemini Web status", "error");

@@ -68,7 +68,7 @@ async function ensureChromeVisible() {
       "--no-default-browser-check",
       GEMINI_URL,
     ],
-    { detached: true, stdio: "ignore" }
+    { detached: true, stdio: "ignore", windowsHide: false }
   );
   child.unref();
 

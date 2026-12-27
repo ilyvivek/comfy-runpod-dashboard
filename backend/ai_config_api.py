@@ -109,11 +109,8 @@ async def engines_status(force: int = 0) -> dict[str, Any]:
     orr = {"engine": "openrouter", "installed": True, "signed_in": bool(openrouter_api_key()), "path": "", "version": "", "account": "key in .env"}
     nb_status: dict[str, Any] = {}
     try:
-        import inspect
-        from backend.nano_banana_browser import get_status as _nb_get_status
-        res = _nb_get_status()
-        if inspect.isawaitable(res):
-            res = await res
+        from backend.nano_banana_browser import get_cached_status as _nb_get_cached_status
+        res = _nb_get_cached_status()
         if isinstance(res, dict):
             nb_status = res
     except Exception:
@@ -124,7 +121,7 @@ async def engines_status(force: int = 0) -> dict[str, Any]:
         "signed_in": bool(nb_status.get("signed_in") or nb_status.get("logged_in") or nb_status.get("ok") or nb_status.get("ready")),
         "path": "",
         "version": "",
-        "account": nb_status.get("detected_model") or nb_status.get("model") or "Gemini Web",
+        "account": nb_status.get("detected_model") or nb_status.get("model") or ("Click Open Gemini Browser" if not nb_status else "Gemini Web"),
         "detected_model": nb_status.get("detected_model") or nb_status.get("model") or "",
         "status": nb_status,
     }
@@ -284,11 +281,8 @@ async def catalog(force: int = 0) -> dict[str, Any]:
                      "vision": True, "thinking": True, "efforts": effs, "subscription": True, "effort_in_id": bool(effs)})
     nb_model = ""
     try:
-        import inspect
-        from backend.nano_banana_browser import get_status as _nb_get_status
-        nb_res = _nb_get_status()
-        if inspect.isawaitable(nb_res):
-            nb_res = await nb_res
+        from backend.nano_banana_browser import get_cached_status as _nb_get_cached_status
+        nb_res = _nb_get_cached_status()
         if isinstance(nb_res, dict):
             nb_model = str(nb_res.get("detected_model") or nb_res.get("model") or "").strip()
     except Exception:

@@ -6298,6 +6298,22 @@ async def _chat_stream_inner(
       - {"type": "done", "reply": str, "actions": [...], "plan": [...], "reasoning": str}
       - {"type": "error", "message": str}     — a fatal error (no retry)
     """
+    _active_thinking = (_ai_router.active_config().get("thinking") or {})
+    if (_active_thinking.get("engine") or "") == "gemini_web":
+        from backend.nano_banana_browser import generate_image as _nb_generate_image
+
+        res = await _nb_generate_image(prompt=message or "")
+        if res.get("ok"):
+            det = res.get("detected_model") or "Gemini Web"
+            out_path = res.get("path") or ""
+            reply = f"Generated image with Nano Banana ({det}).\n\nSaved to: `{out_path}`"
+        else:
+            err = res.get("error") or "Nano Banana could not generate the image. Make sure Chrome is open and signed into Gemini."
+            reply = f"Nano Banana could not generate the image: {err}"
+        yield {"type": "delta", "text": reply}
+        yield {"type": "done", "text": reply, "plan": None, "thinking": ""}
+        return
+
     _api_key = _openrouter_api_key()
     if not _api_key and _ai_router.needs_openrouter_key():
         logger.warning("[Assistant] Chat requested but OPENROUTER_API_KEY is not set in .env.")
