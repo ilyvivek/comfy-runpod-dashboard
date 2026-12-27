@@ -677,3 +677,8 @@ Next time: combine port discovery and OpenAPI route lookup into a single command
 
 - Follow-up fixes (Outputs panel queue record, zero-delay Chrome controls, full-res Lightbox Download): delegated cleanly to two fresh Hydrogen Low helpers (9f5a4d1, 7d840d6).
 - Misses: none; both builds ran in helpers, zero polling, app left open.
+
+## 2026-12-27 — Antigravity — Nano Banana auto-browser, new-chat sync, model scraping, Outputs & full-res fix
+
+- Parallelized backend+driver helper and frontend helper, then single build+commit helper (127c5f8).
+- Zero polling, zero foreground waits >60s, all 7 files syntax-checked and built cleanly.
