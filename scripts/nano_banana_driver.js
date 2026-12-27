@@ -26,6 +26,7 @@ const CDP_URL = `http://127.0.0.1:${CDP_PORT}`;
 const GEMINI_URL = "https://gemini.google.com/app";
 const CHROME_EXE = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
 const PROFILE_DIR = path.resolve(__dirname, "..", "dist", "crd-chrome-profile");
+let _launchedBrowser = null;
 
 function outJson(obj) {
   process.stdout.write(JSON.stringify(obj) + "\n");
@@ -63,6 +64,7 @@ async function ensureChromeVisible() {
   const electronExe = path.resolve(__dirname, "..", "node_modules", "electron", "dist", "electron.exe");
   let child;
   if (useElectron && fs.existsSync(electronExe)) {
+    _launchedBrowser = "electron";
     child = spawn(
       electronExe,
       [path.resolve(__dirname, "nano_banana_electron.js")],
@@ -73,6 +75,7 @@ async function ensureChromeVisible() {
       throw new Error(`Chrome executable not found at ${CHROME_EXE}`);
     }
     fs.mkdirSync(PROFILE_DIR, { recursive: true });
+    _launchedBrowser = "chrome";
     child = spawn(
       CHROME_EXE,
       [
@@ -209,7 +212,8 @@ async function ensureCreateImageMode(page) {
 async function isSignedIn(page, timeoutMs = 2000) {
   try {
     const box = page.locator('div.ql-editor.textarea[contenteditable="true"]').first();
-    return await box.isVisible({ timeout: timeoutMs });
+    await box.waitFor({ state: "visible", timeout: timeoutMs });
+    return true;
   } catch {
     return false;
   }
@@ -284,6 +288,7 @@ async function cmdPrepare(opts) {
         signed_in: false,
         detected_model: null,
         available_models: [],
+        browser: _launchedBrowser || "existing",
       });
     }
 
@@ -325,6 +330,7 @@ async function cmdPrepare(opts) {
       detected_model: detectedModel,
       available_models: availableModels,
       create_image_active: createImageActive,
+      browser: _launchedBrowser || "existing",
     });
   } finally {
     if (shouldMinimize) await minimizeChromeWindow(browser);
