@@ -719,8 +719,8 @@ async def on_startup() -> None:
     asyncio.create_task(_baked_image_self_heal())
 
     try:
-        from backend import ai_config_store
-        _nb_t = (ai_config_store.active_config().get("thinking") or {})
+        from backend.ai_engines import router as _ai_router
+        _nb_t = (_ai_router.active_config().get("thinking") or {})
         if (_nb_t.get("engine") or "") == "gemini_web":
             from backend.nano_banana_browser import prepare_session
             _nb_mode = _nb_t.get("model") or ""

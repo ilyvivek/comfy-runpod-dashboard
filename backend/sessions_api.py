@@ -382,8 +382,8 @@ async def create_session(req: SessionCreateRequest) -> dict[str, Any]:
         pub_session = _public_session(created)
     try:
         import asyncio
-        from backend import ai_config_store
-        t = (ai_config_store.active_config().get("thinking") or {})
+        from backend.ai_engines import router as _ai_router
+        t = (_ai_router.active_config().get("thinking") or {})
         if (t.get("engine") or "") == "gemini_web":
             from backend.nano_banana_browser import prepare_session
             mode = t.get("model") or ""

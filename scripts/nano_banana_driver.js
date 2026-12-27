@@ -182,32 +182,61 @@ async function scrapeModels(page) {
 }
 
 async function ensureCreateImageMode(page) {
-  const deselectBtn = page
-    .locator('button[aria-label*="Deselect" i], button[aria-label*="Remove" i]')
-    .filter({ hasText: /Image/i })
-    .or(page.getByRole("button", { name: /Deselect.*Image/i }))
-    .first();
-  if (await deselectBtn.isVisible({ timeout: 1000 }).catch(() => false)) {
+  const hasImageChip = async () => {
+    const chip = page
+      .locator('button[aria-label*="Deselect" i], button[aria-label*="Remove" i]')
+      .first();
+    return await chip.isVisible({ timeout: 500 }).catch(() => false);
+  };
+
+  if (await hasImageChip()) {
     return true;
   }
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const toolsBtn = page.getByRole("button", { name: /& tools/i }).first();
-    if (await toolsBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
-      await toolsBtn.click();
-      const createImgItem = page
-        .locator('gem-menu-item[role="menuitemcheckbox"], [role="menuitemcheckbox"], gem-menu-item-content')
-        .filter({ hasText: /Create image/i })
-        .first();
-      if (await createImgItem.isVisible({ timeout: 3000 }).catch(() => false)) {
-        await createImgItem.click();
-        if (await deselectBtn.isVisible({ timeout: 2500 }).catch(() => false)) {
-          return true;
-        }
+
+  const toolsBtn = page.getByRole("button", { name: /& tools/i }).first();
+  if (!(await toolsBtn.isVisible({ timeout: 3000 }).catch(() => false))) {
+    return false;
+  }
+
+  await toolsBtn.click();
+  const createImgItem = page
+    .locator('gem-menu-item[role="menuitemcheckbox"], [role="menuitemcheckbox"], gem-menu-item-content')
+    .filter({ hasText: /Create image/i })
+    .first();
+
+  if (await createImgItem.isVisible({ timeout: 3000 }).catch(() => false)) {
+    const checked = (await createImgItem.getAttribute("aria-checked").catch(() => "")) === "true";
+    if (checked) {
+      await page.keyboard.press("Escape").catch(() => {});
+      return true;
+    }
+    await createImgItem.click();
+    await page.waitForTimeout(450);
+  } else {
+    await page.keyboard.press("Escape").catch(() => {});
+    return false;
+  }
+
+  if (await hasImageChip()) {
+    return true;
+  }
+
+  // Verification scan before returning/minimizing
+  if (await toolsBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
+    await toolsBtn.click();
+    if (await createImgItem.isVisible({ timeout: 2000 }).catch(() => false)) {
+      const checkedAfter = (await createImgItem.getAttribute("aria-checked").catch(() => "")) === "true";
+      if (checkedAfter) {
+        await page.keyboard.press("Escape").catch(() => {});
+        return true;
       }
+      await createImgItem.click();
+      await page.waitForTimeout(450);
+      return await hasImageChip();
     }
     await page.keyboard.press("Escape").catch(() => {});
-    await page.waitForTimeout(250);
   }
+
   return false;
 }
 
