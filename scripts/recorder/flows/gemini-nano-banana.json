@@ -1,0 +1,73 @@
+{
+  "key": "gemini-nano-banana",
+  "label": "Gemini — Nano Banana image generation (model picker, Create Images, attach reference, send, download)",
+  "scriptKey": "gemini-nano-banana",
+  "summary": "Record the full Gemini web app workflow for generating images with Nano Banana: start a new chat, inspect/select the model picker, enable Create Images / Nano Banana tool, attach a reference image for multi-turn face consistency, type a prompt and click Send, then wait for the generated image and click Download.",
+  "tabs": [
+    {
+      "id": "gemini",
+      "label": "Gemini",
+      "url": "https://gemini.google.com/app",
+      "match": "gemini\\.google\\.com",
+      "manualSendGate": false,
+      "note": "manualSendGate=false: automation IS allowed to click Send automatically in this flow."
+    }
+  ],
+  "setup": [
+    {
+      "id": "sign-in-gemini",
+      "tab": "gemini",
+      "short": "Sign in to Google / Gemini if needed",
+      "instruction": "Wait for gemini.google.com/app to load. If you are not signed in, sign in to your Google account so the Gemini chat interface is ready. Everything before you press Start Recording is kept as context only.",
+      "expectedOutcome": "You are on gemini.google.com/app with the chat input and sidebar visible."
+    }
+  ],
+  "steps": [
+    {
+      "id": "new-chat",
+      "tab": "gemini",
+      "short": "Start a new chat",
+      "instruction": "Click the 'New chat' button (or equivalent) to start a fresh conversation.",
+      "expectedOutcome": "A fresh empty Gemini chat opens."
+    },
+    {
+      "id": "open-model-picker",
+      "tab": "gemini",
+      "short": "Open/inspect the model picker",
+      "instruction": "Click the model picker dropdown so the app can see how to detect and select which Gemini model is active, then select the desired model (or close it if already selected).",
+      "expectedOutcome": "The model picker menu opens showing available Gemini models."
+    },
+    {
+      "id": "enable-create-images",
+      "tab": "gemini",
+      "short": "Enable/select Create Images / Nano Banana tool",
+      "instruction": "Open the tools/options menu if needed and select 'Create images' / Nano Banana (skip if already active).",
+      "expectedOutcome": "The Create Images / Nano Banana mode is active."
+    },
+    {
+      "id": "attach-reference-image",
+      "tab": "gemini",
+      "short": "Attach a reference image",
+      "instruction": "Click the attach/upload button and attach a reference image (for multi-turn face consistency).",
+      "expectedOutcome": "The reference image thumbnail appears attached to the prompt input."
+    },
+    {
+      "id": "type-and-send",
+      "tab": "gemini",
+      "short": "Type a prompt and click Send",
+      "instruction": "Type a short test prompt in the chat box and click Send.",
+      "expectedOutcome": "The prompt is submitted and Gemini begins generating the image."
+    },
+    {
+      "id": "wait-and-download",
+      "tab": "gemini",
+      "short": "Wait for the generated image and click Download",
+      "instruction": "Wait for the generated image to finish rendering, then click its Download button.",
+      "expectedOutcome": "The generated image is downloaded."
+    }
+  ],
+  "notes": [
+    "manualSendGate is false so automation can click Send automatically.",
+    "After recording, check scripts/recorder/out/ for recording.md and recording.json."
+  ]
+}
