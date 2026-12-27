@@ -650,3 +650,10 @@ Next time: combine port discovery and OpenAPI route lookup into a single command
 - What went well: Batched initial reads + hand-off cleanup, clean plan-before-edit gate, single Hydrogen Low helper handled all edits + build + commit/push cleanly.
 - Misses: Helper bcc27a47 had a 3-step run of single look-only calls and needed a tiny follow-up commit (e335cd0) to remove 2 obsolete markers.
 - Next time: Remind helpers to grep verify_built_exe.py in the same initial read batch as the code files.
+
+## 2026-12-26 — Antigravity — Nano Banana Gemini Web integration, Models section, and agent action
+
+- **Metrics:** Main 18 tool / 33 API steps (avg 67k, 94% cache hit); 5 Gemini Hydrogen (Low) helpers (3–15 steps, avg 27k–62k); 53% batched; 0 polling/timers; 1 build (in helper); 0 protected-file touches.
+- **What went well:** Clean 2-phase split (recorder setup + user hand recording -> parallel backend/frontend helpers -> single build/commit helper). Zero bloated helpers; all 7 new open reports + Nano Banana integration + Models Gemini Web section + agent action landed cleanly.
+- **Misses:** First batch of 3 new reports in dist/Reports_to_make.md reused the same second timestamp (21:25:00); parse_reports caught it immediately and we separated them to :01/:02/:03.
+- **Next time:** Always give each new report heading a distinct second timestamp on the first write.
