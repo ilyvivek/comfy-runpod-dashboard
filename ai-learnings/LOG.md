@@ -618,3 +618,11 @@ Next time: combine port discovery and OpenAPI route lookup into a single command
 - Numbers: ~8 main steps after resume (Gemini Neon), 3 short Gemini Hydrogen (Low) helpers (investigator + 2 fix/build helpers), 0 polling loops.
 - What went well: Live RunPod pod check on resume (0 pods); real frame inspection + log evidence; caught 1 stale build marker immediately and fixed it in the next pass (RESULT: ALL MARKERS IN BUNDLE).
 - Misses: Two sequential read_file calls on runpod_manager.py instead of batching into one.
+
+## 2026-12-26 — Antigravity — Remove leftover 5s H3 clip cap in assistant_knowledge.md
+
+- **Task:** Remove leftover 5-second MiniMax H3 / WanH3 clip cap in `backend/assistant_knowledge.md` + `dist/assistant_knowledge.md` and add `max uncut single clip` build markers in `scripts/verify_built_exe.py`.
+- **Numbers:** Main chat 6 API steps (avg 43k/step, 62% cache hit); 1 Gemini Hydrogen (Low) helper 11 API steps (avg 32k/step, 84% cache hit); total 4m 10s, 1 background build, 0 polling, 0 foreground waits >60s.
+- **What went well:** Batched hand-off read + LEARNINGS.md + grep in turn 1; concise plan-then-stop; delegated all edits, single rebuild (`RESULT: ALL MARKERS IN BUNDLE`), app relaunch, and explicit-path commit/push to a lean Hydrogen (Low) helper.
+- **Misses:** First `Select-String` pattern was slightly too broad (`HARD RULE|5s`) and truncated, requiring a second targeted `Select-String` alongside the hand-off deletion.
+- **Strategy for next time:** Use a tight exact heading pattern in the first `Select-String` so one lookup gets the exact lines without truncation.
