@@ -1064,9 +1064,15 @@ function attachNetworkWatcher(entry, onNetworkDone) {
         const mediaReady = newEls.some((el) => {
           const tag = (el.tagName || "").toLowerCase();
           if (tag === "video") {
-            return el.readyState >= 2 && (el.videoWidth || 0) > 200;
+            return Boolean(el.currentSrc || el.src);
           }
-          return Boolean(el.complete) && (el.naturalWidth || 0) > 200;
+          const src = el.getAttribute("src") || "";
+          return (
+            src.startsWith("blob:") ||
+            src.startsWith("https://lh3.googleusercontent.com/") ||
+            src.startsWith("data:") ||
+            el.matches('img[alt*="AI generated"]')
+          );
         });
         const stopBtn = document.querySelector('button[aria-label*="Stop"]');
         const stopVisible = Boolean(stopBtn && stopBtn.offsetParent !== null);
