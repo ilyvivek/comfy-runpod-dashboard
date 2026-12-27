@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import subprocess
 import sys
 import threading
@@ -39,7 +40,7 @@ def _driver_script() -> Path:
 
 def _output_path() -> Path:
     now = datetime.now()
-    day_dir = OUTPUT_DIR / now.strftime("%Y-%m-%d")
+    day_dir = data_dir() / "outputs" / now.strftime("%Y-%m-%d")
     day_dir.mkdir(parents=True, exist_ok=True)
     return day_dir / f"{now.strftime('%H%M%S')}_nb_1.png"
 
@@ -269,7 +270,7 @@ class NanoBananaSubagent:
         if self._proc is not None and self._proc.poll() is None:
             return self._proc
         script = _driver_script()
-        cmd = ["node", str(script), "daemon"]
+        cmd = ["node", str(script), "daemon", "--parent-pid", str(os.getpid())]
         kwargs: dict[str, Any] = {
             "stdin": subprocess.PIPE,
             "stdout": subprocess.PIPE,
@@ -392,7 +393,7 @@ class NanoBananaSubagent:
     ) -> str:
         """Enqueue a prompt onto the persistent daemon in real time."""
         now = datetime.now()
-        day_dir = Path(output_dir) if output_dir else (OUTPUT_DIR / now.strftime("%Y-%m-%d"))
+        day_dir = Path(output_dir) if output_dir else (data_dir() / "outputs" / now.strftime("%Y-%m-%d"))
         day_dir.mkdir(parents=True, exist_ok=True)
         job_id = f"nb_{int(time.time() * 1000)}_{uuid.uuid4().hex[:6]}"
         prefix = (

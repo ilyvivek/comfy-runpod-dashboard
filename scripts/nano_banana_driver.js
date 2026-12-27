@@ -1007,58 +1007,102 @@ function attachNetworkWatcher(entry, onNetworkDone) {
   if (entry._cleanupNet) entry._cleanupNet();
 
   let settled = false;
-  let sawGenRequest = false;
-  let activeGenReq = null;
+  let sawStop = false;
+  let stopGoneSince = 0;
+  let lastRespTextLen = -1;
+  let textStableSince = 0;
+  const watchStart = Date.now();
 
   const finish = (reason) => {
     if (settled) return;
     settled = true;
+    if (entry._pollTimer) {
+      clearInterval(entry._pollTimer);
+      entry._pollTimer = null;
+    }
     if (entry._safetyTimer) {
       clearTimeout(entry._safetyTimer);
       entry._safetyTimer = null;
     }
     if (entry._cleanupNet) entry._cleanupNet();
-    log(`networkWatcher[${entry.job.job_id}]: finished (${reason})`);
+    log(`domWatcher[${entry.job.job_id}]: finished (${reason})`);
     onNetworkDone(entry);
   };
 
   const onReq = (req) => {
     if (isGeminiGenRequest(req)) {
-      sawGenRequest = true;
-      activeGenReq = req;
       entry._genRequestStarted = true;
-      log(`networkWatcher[${entry.job.job_id}]: detected generation POST (${req.url().slice(0, 80)})`);
-    }
-  };
-  const onReqDone = (req) => {
-    if (req === activeGenReq || (sawGenRequest && isGeminiGenRequest(req))) {
-      finish("requestfinished");
-    }
-  };
-  const onReqFail = (req) => {
-    if (req === activeGenReq || (sawGenRequest && isGeminiGenRequest(req))) {
-      finish("requestfailed");
     }
   };
   const onClose = () => finish("page_closed");
 
   page.on("request", onReq);
-  page.on("requestfinished", onReqDone);
-  page.on("requestfailed", onReqFail);
   page.on("close", onClose);
 
   entry._cleanupNet = () => {
+    if (entry._pollTimer) {
+      clearInterval(entry._pollTimer);
+      entry._pollTimer = null;
+    }
     if (entry._safetyTimer) {
       clearTimeout(entry._safetyTimer);
       entry._safetyTimer = null;
     }
     page.off("request", onReq);
-    page.off("requestfinished", onReqDone);
-    page.off("requestfailed", onReqFail);
     page.off("close", onClose);
     entry._cleanupNet = null;
   };
 
+  const pollDom = async () => {
+    if (settled || page.isClosed()) return;
+    try {
+      const state = await page.evaluate((beforeCount) => {
+        const mediaEls = Array.from(
+          document.querySelectorAll('img[alt*="AI generated"], response-container img, response-container video')
+        );
+        const newEls = mediaEls.slice(beforeCount);
+        const mediaReady = newEls.some((el) => {
+          const tag = (el.tagName || "").toLowerCase();
+          if (tag === "video") {
+            return el.readyState >= 2 && (el.videoWidth || 0) > 200;
+          }
+          return Boolean(el.complete) && (el.naturalWidth || 0) > 200;
+        });
+        const stopBtn = document.querySelector('button[aria-label*="Stop"]');
+        const stopVisible = Boolean(stopBtn && stopBtn.offsetParent !== null);
+        const turns = document.querySelectorAll("response-container, model-response");
+        const lastTurn = turns.length > 0 ? turns[turns.length - 1] : null;
+        const respTextLen = lastTurn ? (lastTurn.innerText || "").trim().length : 0;
+        return { mediaReady, stopVisible, respTextLen };
+      }, entry.beforeMediaCount || 0);
+
+      if (state.mediaReady) {
+        finish("media_ready");
+        return;
+      }
+
+      const now = Date.now();
+      if (state.stopVisible) {
+        sawStop = true;
+        stopGoneSince = 0;
+      } else if (sawStop || now - watchStart >= 6000) {
+        if (!stopGoneSince) stopGoneSince = now;
+        if (state.respTextLen > 0) {
+          if (state.respTextLen !== lastRespTextLen) {
+            lastRespTextLen = state.respTextLen;
+            textStableSince = now;
+          } else if (now - textStableSince >= 2000 && now - stopGoneSince >= 1500) {
+            finish("response_settled");
+            return;
+          }
+        }
+      }
+    } catch {
+      // Ignore transient navigation/evaluation errors while tab is updating
+    }
+  };
+
+  entry._pollTimer = setInterval(pollDom, 1500);
   entry._safetyTimer = setTimeout(() => {
     finish("safety_timeout_180s");
   }, 180000);
@@ -1102,6 +1146,9 @@ async function triggerMigRetry(page) {
 
 async function cmdDaemon() {
   log("cmdDaemon: starting persistent two-queue daemon");
+  const parentPidIdx = process.argv.indexOf("--parent-pid");
+  const parentPid = parentPidIdx !== -1 ? Number(process.argv[parentPidIdx + 1]) : 0;
+  let parentWatchdog = null;
   const browser = await connectOrLaunch(true);
   const context = browser.contexts()[0] || (await browser.newContext());
   const firstPage = await getGeminiPage(browser, true);
@@ -1139,6 +1186,10 @@ async function cmdDaemon() {
     if (shuttingDown) return;
     shuttingDown = true;
     log(`cmdDaemon: shutting down (${reason})`);
+    if (parentWatchdog) {
+      clearInterval(parentWatchdog);
+      parentWatchdog = null;
+    }
     wake();
     for (const entry of activeEntries) {
       if (entry._safetyTimer) clearTimeout(entry._safetyTimer);
@@ -1189,6 +1240,19 @@ async function cmdDaemon() {
   process.stdin.on("close", () => shutdown("stdin_close"));
   process.on("SIGINT", () => shutdown("SIGINT"));
   process.on("SIGTERM", () => shutdown("SIGTERM"));
+
+  if (Number.isInteger(parentPid) && parentPid > 0) {
+    parentWatchdog = setInterval(() => {
+      try {
+        process.kill(parentPid, 0);
+      } catch (err) {
+        if (!err || err.code !== "EPERM") {
+          log(`parentPid=${parentPid} exited; closing Chrome and exiting daemon`);
+          shutdown("parent_exited");
+        }
+      }
+    }, 2000);
+  }
 
   outJson({ event: "ready" });
   log("cmdDaemon: emitted ready");
@@ -1318,8 +1382,8 @@ async function cmdDaemon() {
           await stopLoc.waitFor({ state: "hidden", timeout: 30000 }).catch(() => {});
         }
 
-        const outDir = path.resolve(job.output_dir || "outputs");
-        const prefix = job.filename_prefix || job.job_id || "nano_banana";
+        const outDir = path.resolve(job.out_dir || job.output_dir || "outputs");
+        const prefix = job.prefix || job.filename_prefix || job.job_id || "nano_banana";
         const { savedPaths, primaryInfo } = await downloadMediaFromPage(page, entry.beforeMediaCount, outDir, prefix, null);
 
         if (savedPaths.length === 0 || !primaryInfo) {
