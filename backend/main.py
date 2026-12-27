@@ -845,6 +845,11 @@ async def on_shutdown() -> None:
         await cancel_all_runs()
     except Exception as exc:
         logger.warning("[Server] Could not cancel in-flight agent runs on shutdown: %s", exc)
+    try:
+        from backend.nano_banana_browser import close_nano_banana_browser
+        close_nano_banana_browser()
+    except Exception as exc:
+        logger.warning("[Server] Could not close Nano Banana browser on shutdown: %s", exc)
     # GENERATION QUEUE (2026-09-21): the queue is in-memory and dies with the
     # app (pods are ephemeral — a restart starts fresh). Log any jobs that were
     # lost so the user knows what did not run.

@@ -6,10 +6,12 @@ import json
 import logging
 import subprocess
 import sys
+import threading
 import time
+import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from backend.data_paths import data_dir
 
@@ -225,3 +227,249 @@ async def generate_image(
         "detected_model": res.get("detected_model"),
         "error": res.get("error"),
     }
+
+
+def _embed_nano_banana_metadata(png_path: Path, meta: dict[str, Any]) -> None:
+    """Embed nano_banana_meta JSON into a saved PNG while preserving existing chunks."""
+    try:
+        from PIL import Image, PngImagePlugin
+
+        with Image.open(png_path) as img:
+            meta.setdefault("width", img.width)
+            meta.setdefault("height", img.height)
+            try:
+                meta.setdefault("file_size", png_path.stat().st_size)
+            except OSError:
+                pass
+            pnginfo = PngImagePlugin.PngInfo()
+            for k, v in (img.info or {}).items():
+                if k == "nano_banana_meta":
+                    continue
+                if isinstance(v, str):
+                    pnginfo.add_text(str(k), v)
+            pnginfo.add_text("nano_banana_meta", json.dumps(meta, ensure_ascii=False))
+            img.save(png_path, format="PNG", pnginfo=pnginfo)
+        logger.info("[NanoBanana] Embedded nano_banana_meta into %s", png_path.name)
+    except Exception as exc:
+        logger.warning("[NanoBanana] Could not embed PNG metadata into %s: %s", png_path, exc)
+
+
+class NanoBananaSubagent:
+    """Persistent single-subagent daemon for real-time Nano Banana queueing."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._proc: subprocess.Popen[str] | None = None
+        self._jobs: dict[str, dict[str, Any]] = {}
+        self._reader_thread: threading.Thread | None = None
+        self._stderr_thread: threading.Thread | None = None
+
+    def _ensure_daemon_locked(self) -> subprocess.Popen[str]:
+        if self._proc is not None and self._proc.poll() is None:
+            return self._proc
+        script = _driver_script()
+        cmd = ["node", str(script), "daemon"]
+        kwargs: dict[str, Any] = {
+            "stdin": subprocess.PIPE,
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.PIPE,
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "replace",
+            "bufsize": 1,
+            "cwd": str(script.parent.parent),
+        }
+        if sys.platform == "win32":
+            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+        logger.info("[NanoBanana] Starting persistent daemon: %s", " ".join(cmd))
+        proc = subprocess.Popen(cmd, **kwargs)
+        self._proc = proc
+        self._reader_thread = threading.Thread(
+            target=self._reader_loop, args=(proc,), daemon=True, name="NanoBananaStdout"
+        )
+        self._stderr_thread = threading.Thread(
+            target=self._stderr_loop, args=(proc,), daemon=True, name="NanoBananaStderr"
+        )
+        self._reader_thread.start()
+        self._stderr_thread.start()
+        return proc
+
+    def _stderr_loop(self, proc: subprocess.Popen[str]) -> None:
+        assert proc.stderr is not None
+        try:
+            for raw in proc.stderr:
+                s = raw.strip()
+                if not s:
+                    continue
+                if s.startswith("[NanoBananaDriver]") or s.startswith("[NanoBanana]"):
+                    logger.info("%s", s)
+                else:
+                    logger.info("[NanoBanana] stderr: %s", s)
+        except Exception:
+            pass
+
+    def _reader_loop(self, proc: subprocess.Popen[str]) -> None:
+        assert proc.stdout is not None
+        try:
+            for raw in proc.stdout:
+                line = raw.strip()
+                if not line:
+                    continue
+                try:
+                    msg = json.loads(line)
+                except json.JSONDecodeError:
+                    logger.debug("[NanoBanana] Non-JSON daemon line: %s", line[:200])
+                    continue
+                ev_type = msg.get("event") or msg.get("type") or ""
+                job_id = str(msg.get("job_id") or "")
+                with self._lock:
+                    job = self._jobs.get(job_id)
+                if ev_type == "image_done":
+                    files = list(msg.get("files") or ([msg["path"]] if msg.get("path") else []))
+                    first_path = Path(files[0]) if files else None
+                    meta = {
+                        "source": "nano_banana",
+                        "user_request": (job or {}).get("user_request", ""),
+                        "prompt": msg.get("prompt") or (job or {}).get("prompt", ""),
+                        "filename": first_path.name if first_path else "",
+                        "width": msg.get("width"),
+                        "height": msg.get("height"),
+                        "file_size": msg.get("file_size"),
+                        "detected_model": msg.get("detected_model") or (job or {}).get("model") or "Nano Banana",
+                        "aspect_ratio": msg.get("aspect_ratio") or (job or {}).get("aspect_ratio", ""),
+                        "retry_count": msg.get("retry_count", 0),
+                        "duration_s": msg.get("duration_s"),
+                        "job_id": job_id,
+                        "created_at": datetime.now().isoformat(timespec="seconds"),
+                    }
+                    for fpath_str in files:
+                        fp = Path(fpath_str)
+                        if fp.exists() and fp.suffix.lower() == ".png":
+                            _embed_nano_banana_metadata(fp, dict(meta))
+                    cb = (job or {}).get("on_image_done")
+                    if callable(cb):
+                        try:
+                            cb({
+                                "job_id": job_id,
+                                "files": files,
+                                "path": str(first_path) if first_path else None,
+                                "meta": meta,
+                                "detected_model": meta["detected_model"],
+                                "text": str(msg.get("text") or ""),
+                            })
+                        except Exception as exc:
+                            logger.error("[NanoBanana] on_image_done callback failed for %s: %s", job_id, exc)
+                elif ev_type == "job_failed":
+                    err = msg.get("error") or "Unknown error"
+                    logger.error("[NanoBanana] Job %s failed: %s", job_id, err)
+                    cb = (job or {}).get("on_job_failed")
+                    if callable(cb):
+                        try:
+                            cb({"job_id": job_id, "error": err, **msg})
+                        except Exception as exc:
+                            logger.error("[NanoBanana] on_job_failed callback failed for %s: %s", job_id, exc)
+        except Exception as exc:
+            logger.warning("[NanoBanana] Daemon stdout reader stopped: %s", exc)
+        finally:
+            with self._lock:
+                if self._proc is proc:
+                    self._proc = None
+            logger.info("[NanoBanana] Daemon process exited (rc=%s); singleton reset.", proc.poll())
+
+    def enqueue(
+        self,
+        prompt: str,
+        user_request: str = "",
+        aspect_ratio: str = "",
+        model: str = "",
+        reference_image: str | None = None,
+        new_chat: bool = True,
+        output_dir: Path | None = None,
+        on_image_done: Callable[[dict[str, Any]], None] | None = None,
+        on_job_failed: Callable[[dict[str, Any]], None] | None = None,
+    ) -> str:
+        """Enqueue a prompt onto the persistent daemon in real time."""
+        now = datetime.now()
+        day_dir = Path(output_dir) if output_dir else (data_dir() / "outputs" / now.strftime("%Y-%m-%d"))
+        day_dir.mkdir(parents=True, exist_ok=True)
+        job_id = f"nb_{int(time.time() * 1000)}_{uuid.uuid4().hex[:6]}"
+        payload = {
+            "cmd": "enqueue",
+            "job_id": job_id,
+            "prompt": prompt,
+            "user_request": user_request,
+            "aspect_ratio": aspect_ratio,
+            "model": model,
+            "reference_image": reference_image or "",
+            "new_chat": bool(new_chat),
+            "out_dir": str(day_dir),
+            "prefix": f"{now.strftime('%H%M%S')}_nano_banana",
+        }
+        with self._lock:
+            self._jobs[job_id] = {
+                "job_id": job_id,
+                "prompt": prompt,
+                "user_request": user_request,
+                "aspect_ratio": aspect_ratio,
+                "model": model,
+                "on_image_done": on_image_done,
+                "on_job_failed": on_job_failed,
+            }
+            proc = self._ensure_daemon_locked()
+            assert proc.stdin is not None
+            proc.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
+            proc.stdin.flush()
+        logger.info("[NanoBanana] Enqueued job %s (model=%s, new_chat=%s)", job_id, model or "default", new_chat)
+        return job_id
+
+    def shutdown(self, timeout: float = 5.0) -> None:
+        """Gracefully shut down the persistent daemon and its Chrome window."""
+        with self._lock:
+            proc = self._proc
+            self._proc = None
+        if proc is None or proc.poll() is not None:
+            return
+        try:
+            if proc.stdin is not None:
+                proc.stdin.write(json.dumps({"cmd": "shutdown"}) + "\n")
+                proc.stdin.flush()
+        except Exception:
+            pass
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            logger.warning("[NanoBanana] Daemon did not exit within %.1fs; terminating.", timeout)
+            try:
+                proc.terminate()
+                proc.wait(timeout=2.0)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+
+
+_SUBAGENT_LOCK = threading.Lock()
+_SUBAGENT: NanoBananaSubagent | None = None
+
+
+def get_nano_banana_subagent() -> NanoBananaSubagent:
+    """Return the process-wide NanoBananaSubagent singleton."""
+    global _SUBAGENT
+    with _SUBAGENT_LOCK:
+        if _SUBAGENT is None:
+            _SUBAGENT = NanoBananaSubagent()
+        return _SUBAGENT
+
+
+def close_nano_banana_browser() -> None:
+    """Close the persistent Nano Banana Chrome daemon on app exit."""
+    global _SUBAGENT
+    with _SUBAGENT_LOCK:
+        sub = _SUBAGENT
+        _SUBAGENT = None
+    if sub is not None:
+        try:
+            sub.shutdown()
+        except Exception as exc:
+            logger.warning("[NanoBanana] close_nano_banana_browser failed: %s", exc)

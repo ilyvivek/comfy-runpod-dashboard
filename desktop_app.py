@@ -1015,6 +1015,12 @@ def _shutdown_cleanup() -> None:
     except Exception as exc:
         logger.warning("[DesktopApp] Could not update the session marker on close: %s", exc)
 
+    try:
+        from backend.nano_banana_browser import close_nano_banana_browser
+        close_nano_banana_browser()
+    except Exception as exc:
+        logger.warning("[DesktopApp] Could not close Nano Banana browser on close: %s", exc)
+
     # Back up the user's live data files (recipes, tracking, registry) so a
     # lost/corrupt file never costs them their library. Best-effort only.
     try:

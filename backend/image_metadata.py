@@ -646,6 +646,22 @@ def _parse_png(path: Path) -> dict[str, Any]:
     info = extract_generation_info(path, chunks)
     summary = summarize_graph(info["graph"]) if info else {}
     graph = info["graph"] if info else None
+    nb_raw = chunks.get("nano_banana_meta")
+    if nb_raw:
+        try:
+            nb = json.loads(nb_raw) if isinstance(nb_raw, str) else nb_raw
+            if isinstance(nb, dict):
+                summary.setdefault("source", nb.get("source") or "nano_banana")
+                summary.setdefault("model", nb.get("detected_model") or "Nano Banana")
+                if nb.get("prompt"):
+                    summary.setdefault("prompt", nb["prompt"])
+                if nb.get("user_request"):
+                    summary.setdefault("user_request", nb["user_request"])
+                for _k in ("width", "height", "file_size", "aspect_ratio", "retry_count", "duration_s", "job_id", "created_at"):
+                    if nb.get(_k) is not None:
+                        summary.setdefault(_k, nb[_k])
+        except Exception as exc:
+            logger.debug("[ImageMeta] Could not parse nano_banana_meta in %s: %s", path.name, exc)
     intent = read_intent_metadata(path, chunks)
     if intent:
         summary["intent"] = intent

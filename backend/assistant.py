@@ -6844,31 +6844,39 @@ async def _chat_stream_inner(
                     clean_reply = _HANDOFF_CMD_RE.sub("", clean_reply)
                     clean_reply = _HANDOFF_NB_RE.sub("", clean_reply)
                     clean_reply = _PLAN_NOTES_RE.sub("", clean_reply).strip()
-                    _nb_req: Optional[dict] = None
-                    _nb_m = _HANDOFF_NB_RE.search(reply)
-                    if _nb_m:
+                    _nb_reqs: list[dict[str, Any]] = []
+                    for _nb_m in _HANDOFF_NB_RE.finditer(reply):
                         _nb_raw = (_nb_m.group(1) or "").strip()
-                        if _nb_raw:
-                            try:
-                                _nb_parsed = json.loads(_nb_raw)
-                                if isinstance(_nb_parsed, dict) and (_nb_parsed.get("prompt") or "").strip():
-                                    _nb_req = _nb_parsed
-                            except Exception:
-                                _nb_req = {"prompt": _nb_raw}
-                    if not _nb_req and actions:
-                        for _ai_idx, _act in enumerate(actions):
+                        if not _nb_raw:
+                            continue
+                        try:
+                            _nb_parsed = json.loads(_nb_raw)
+                        except Exception:
+                            _nb_reqs.append({"prompt": _nb_raw})
+                            continue
+                        if isinstance(_nb_parsed, dict):
+                            _prompts_list = _nb_parsed.get("prompts")
+                            if isinstance(_prompts_list, list) and _prompts_list:
+                                for _p_item in _prompts_list:
+                                    if isinstance(_p_item, str) and _p_item.strip():
+                                        _item_req = dict(_nb_parsed)
+                                        _item_req.pop("prompts", None)
+                                        _item_req["prompt"] = _p_item.strip()
+                                        _nb_reqs.append(_item_req)
+                                    elif isinstance(_p_item, dict) and (_p_item.get("prompt") or "").strip():
+                                        _item_req = dict(_nb_parsed)
+                                        _item_req.pop("prompts", None)
+                                        _item_req.update(_p_item)
+                                        _nb_reqs.append(_item_req)
+                            elif (_nb_parsed.get("prompt") or "").strip():
+                                _nb_reqs.append(_nb_parsed)
+                    if not _nb_reqs and actions:
+                        for _ai_idx in range(len(actions) - 1, -1, -1):
+                            _act = actions[_ai_idx]
                             if isinstance(_act, dict) and _act.get("type") == "generate_nano_banana":
-                                _nb_req = dict(_act)
+                                _nb_reqs.insert(0, dict(_act))
                                 actions.pop(_ai_idx)
-                                break
-                    if _nb_req and (_nb_req.get("prompt") or "").strip():
-                        _nb_prompt = str(_nb_req.get("prompt") or "").strip()
-                        _nb_ref = _nb_req.get("reference_image") or None
-                        _nb_new_chat = _nb_req.get("new_chat")
-                        if _nb_new_chat is None:
-                            _nb_new_chat = True
-                        else:
-                            _nb_new_chat = bool(_nb_new_chat)
+                    if _nb_reqs:
                         _nb_cfg = _find_nano_banana_config()
                         if _nb_cfg is None:
                             yield {
@@ -6880,58 +6888,122 @@ async def _chat_stream_inner(
                                 "error": "No Nano Banana (Gemini Web) configuration is set up in AI Settings.",
                             }
                         else:
-                            _nb_mode = (_nb_req.get("model_mode") or "").strip() or None
-                            if not _nb_mode:
+                            from backend.nano_banana_browser import get_nano_banana_subagent
+                            from backend.generation_queue import generation_queue
+                            from backend.main import _start_warm_new_outputs, broadcast
+
+                            _nb_subagent = get_nano_banana_subagent()
+                            _nb_loop = asyncio.get_running_loop()
+                            _nb_pending = len(_nb_reqs)
+                            _nb_done_ev = asyncio.Event()
+                            _nb_all_files: list[Path] = []
+                            _nb_errors: list[str] = []
+                            _nb_texts: list[str] = []
+                            _nb_detected_model = ""
+                            _nb_state_lock = threading.Lock()
+
+                            _first_req = _nb_reqs[0]
+                            _first_mode = (_first_req.get("model_mode") or "").strip() or None
+                            if not _first_mode:
                                 _nb_t_model = ((_nb_cfg.get("thinking") or {}).get("model") or "").strip()
                                 if _nb_t_model and _nb_t_model != "nano-banana":
-                                    _nb_mode = _nb_t_model
+                                    _first_mode = _nb_t_model
                             yield {
                                 "type": "nano_banana_start",
-                                "prompt": _nb_prompt,
-                                "model_mode": _nb_mode or "default",
-                                "new_chat": _nb_new_chat,
+                                "prompt": str(_first_req.get("prompt") or "").strip(),
+                                "model_mode": _first_mode or "default",
+                                "new_chat": True if _first_req.get("new_chat") is None else bool(_first_req.get("new_chat")),
                             }
-                            yield {"type": "status", "message": "Running Nano Banana subagent (Chrome / Gemini Web)..."}
-                            from backend.nano_banana_browser import generate_image as _nb_generate_image
-                            _nb_res = await _nb_generate_image(
-                                prompt=_nb_prompt,
-                                reference_image=_nb_ref,
-                                model_mode=_nb_mode,
-                                new_chat=_nb_new_chat,
-                            )
-                            _nb_saved = [
-                                Path(p)
-                                for p in (_nb_res.get("files") or ([_nb_res["path"]] if _nb_res.get("path") else []))
-                                if p
-                            ]
-                            if _nb_saved:
-                                from backend.generation_queue import generation_queue
-                                from backend.main import _start_warm_new_outputs, broadcast
+                            yield {
+                                "type": "status",
+                                "message": f"Queued {len(_nb_reqs)} prompt(s) on Nano Banana subagent (Chrome / Gemini Web)...",
+                            }
+
+                            async def _record_and_broadcast_nb(saved_paths: list[Path], req_prompt: str) -> None:
                                 _nb_job = generation_queue.record_external_completed_job(
-                                    files=[str(p) for p in _nb_saved],
-                                    prompt=_nb_prompt,
+                                    files=[str(p) for p in saved_paths],
+                                    prompt=req_prompt,
                                     label="Nano Banana",
                                 )
-                                _start_warm_new_outputs(_nb_saved)
+                                _start_warm_new_outputs(saved_paths)
                                 await broadcast({
                                     "type": "generation_done",
                                     "data": {
                                         "job_id": _nb_job["job_id"],
                                         "source": "nano_banana",
                                         "prompt_id": f"nano_banana_{int(time.time())}",
-                                        "files": [str(p) for p in _nb_saved],
+                                        "files": [str(p) for p in saved_paths],
                                         "experiment_image_ids": [],
                                         "post_title": "Nano Banana",
                                         "job_name": "Nano Banana",
                                     },
                                 })
+
+                            for _nb_req in _nb_reqs:
+                                _nb_prompt = str(_nb_req.get("prompt") or "").strip()
+                                if not _nb_prompt:
+                                    with _nb_state_lock:
+                                        _nb_pending -= 1
+                                        if _nb_pending <= 0:
+                                            _nb_loop.call_soon_threadsafe(_nb_done_ev.set)
+                                    continue
+                                _nb_ref = _nb_req.get("reference_image") or None
+                                _nb_aspect = str(_nb_req.get("aspect_ratio") or "").strip()
+                                _nb_new_chat = True if _nb_req.get("new_chat") is None else bool(_nb_req.get("new_chat"))
+                                _nb_mode = (_nb_req.get("model_mode") or "").strip() or ""
+                                if not _nb_mode:
+                                    _nb_t_model = ((_nb_cfg.get("thinking") or {}).get("model") or "").strip()
+                                    if _nb_t_model and _nb_t_model != "nano-banana":
+                                        _nb_mode = _nb_t_model
+
+                                def _make_callbacks(req_prompt: str):
+                                    def _on_done(ev: dict[str, Any]) -> None:
+                                        nonlocal _nb_pending, _nb_detected_model
+                                        saved = [Path(p) for p in (ev.get("files") or ([ev["path"]] if ev.get("path") else [])) if p]
+                                        if saved:
+                                            _nb_loop.call_soon_threadsafe(
+                                                lambda sp=saved, rp=req_prompt: asyncio.create_task(_record_and_broadcast_nb(sp, rp))
+                                            )
+                                        with _nb_state_lock:
+                                            _nb_all_files.extend(saved)
+                                            if ev.get("detected_model") and not _nb_detected_model:
+                                                _nb_detected_model = str(ev["detected_model"])
+                                            if ev.get("text"):
+                                                _nb_texts.append(str(ev["text"]).strip())
+                                            _nb_pending -= 1
+                                            if _nb_pending <= 0:
+                                                _nb_loop.call_soon_threadsafe(_nb_done_ev.set)
+
+                                    def _on_fail(ev: dict[str, Any]) -> None:
+                                        nonlocal _nb_pending
+                                        with _nb_state_lock:
+                                            _nb_errors.append(str(ev.get("error") or "Nano Banana job failed"))
+                                            _nb_pending -= 1
+                                            if _nb_pending <= 0:
+                                                _nb_loop.call_soon_threadsafe(_nb_done_ev.set)
+
+                                    return _on_done, _on_fail
+
+                                _cb_done, _cb_fail = _make_callbacks(_nb_prompt)
+                                _nb_subagent.enqueue(
+                                    prompt=_nb_prompt,
+                                    user_request=str(message or "").strip(),
+                                    aspect_ratio=_nb_aspect,
+                                    model=_nb_mode,
+                                    reference_image=_nb_ref,
+                                    new_chat=_nb_new_chat,
+                                    on_image_done=_cb_done,
+                                    on_job_failed=_cb_fail,
+                                )
+
+                            await _nb_done_ev.wait()
                             yield {
                                 "type": "nano_banana_done",
-                                "ok": bool(_nb_res.get("ok")),
-                                "model": _nb_res.get("detected_model") or "Gemini Web",
-                                "files": [p.name for p in _nb_saved],
-                                "text": (_nb_res.get("text") or "").strip(),
-                                "error": _nb_res.get("error") or "",
+                                "ok": bool(_nb_all_files) and not _nb_errors,
+                                "model": _nb_detected_model or "Gemini Web",
+                                "files": [p.name for p in _nb_all_files],
+                                "text": "\n".join(t for t in _nb_texts if t).strip(),
+                                "error": "; ".join(_nb_errors),
                             }
                     if _two_stage_on and _pw_rc and not plan and not actions:
                         _handoff_m = _HANDOFF_CMD_RE.search(reply)
