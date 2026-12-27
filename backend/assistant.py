@@ -6895,6 +6895,7 @@ async def _chat_stream_inner(
 
                             _nb_subagent = get_nano_banana_subagent()
                             _nb_loop = asyncio.get_running_loop()
+                            _nb_batch_id = f"nb_batch_{int(time.time() * 1000)}"
                             _nb_pending = len(_nb_reqs)
                             _nb_done_ev = asyncio.Event()
                             _nb_all_files: list[Path] = []
@@ -6920,7 +6921,11 @@ async def _chat_stream_inner(
                                 "message": f"Queued {len(_nb_reqs)} prompt(s) on Nano Banana subagent (Chrome / Gemini Web)...",
                             }
 
-                            async def _record_and_broadcast_nb(saved_paths: list[Path], req_prompt: str) -> None:
+                            async def _record_and_broadcast_nb(
+                                saved_paths: list[Path],
+                                req_prompt: str,
+                                plan_index: int,
+                            ) -> None:
                                 _nb_job = generation_queue.record_external_completed_job(
                                     files=[str(p) for p in saved_paths],
                                     prompt=req_prompt,
@@ -6937,10 +6942,12 @@ async def _chat_stream_inner(
                                         "experiment_image_ids": [],
                                         "post_title": "Nano Banana",
                                         "job_name": "Nano Banana",
+                                        "nb_batch_id": _nb_batch_id,
+                                        "nb_plan_index": plan_index,
                                     },
                                 })
 
-                            for _nb_req in _nb_reqs:
+                            for _nb_idx, _nb_req in enumerate(_nb_reqs):
                                 _nb_prompt = str(_nb_req.get("prompt") or "").strip()
                                 if not _nb_prompt:
                                     with _nb_state_lock:
@@ -6957,13 +6964,15 @@ async def _chat_stream_inner(
                                     if _nb_t_model and _nb_t_model != "nano-banana":
                                         _nb_mode = _nb_t_model
 
-                                def _make_callbacks(req_prompt: str):
+                                def _make_callbacks(req_prompt: str, plan_idx: int):
                                     def _on_done(ev: dict[str, Any]) -> None:
                                         nonlocal _nb_pending, _nb_detected_model
                                         saved = [Path(p) for p in (ev.get("files") or ([ev["path"]] if ev.get("path") else [])) if p]
                                         if saved:
                                             _nb_loop.call_soon_threadsafe(
-                                                lambda sp=saved, rp=req_prompt: asyncio.create_task(_record_and_broadcast_nb(sp, rp))
+                                                lambda sp=saved, rp=req_prompt, pi=plan_idx: asyncio.create_task(
+                                                    _record_and_broadcast_nb(sp, rp, pi)
+                                                )
                                             )
                                         with _nb_state_lock:
                                             _nb_all_files.extend(saved)
@@ -6985,7 +6994,7 @@ async def _chat_stream_inner(
 
                                     return _on_done, _on_fail
 
-                                _cb_done, _cb_fail = _make_callbacks(_nb_prompt)
+                                _cb_done, _cb_fail = _make_callbacks(_nb_prompt, _nb_idx)
                                 _nb_subagent.enqueue(
                                     prompt=_nb_prompt,
                                     user_request=str(message or "").strip(),
@@ -6993,6 +7002,7 @@ async def _chat_stream_inner(
                                     model=_nb_mode,
                                     reference_image=_nb_ref,
                                     new_chat=_nb_new_chat,
+                                    plan_index=_nb_idx,
                                     on_image_done=_cb_done,
                                     on_job_failed=_cb_fail,
                                 )

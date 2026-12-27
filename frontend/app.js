@@ -4167,7 +4167,7 @@ function handleProgressEvent(event) {
         // card uses the already-saved file URL and needs no gallery data.
         // IMAGE NAME (user report 2026-11-30): the job's post_title rides the
         // done event so the result card names the image like the plan does.
-        appendInlineImageCards(data.files, data.experiment_image_ids, data.post_title);
+        appendInlineImageCards(data.files, data.experiment_image_ids, data.post_title, data.nb_batch_id, data.nb_plan_index);
         // REFRESH THE GALLERY ONLY WHEN IT IS ON SCREEN (user decision 2026-11-25,
         // report "Image display issues pt 2"): a background refresh made the app
         // scan ~1500 files for nothing while the user was on the homepage, and
@@ -10409,7 +10409,7 @@ function removeInlineImageCards(names) {
     if (removedNames.length) _logOutputsPanel("REMOVE", removedNames, "remove_inline_cards");
 }
 
-function appendInlineImageCards(files, imageIds, postTitle) {
+function appendInlineImageCards(files, imageIds, postTitle, nbBatchId, nbPlanIndex) {
     // CURRENT GENERATIONS PANEL (user request 2026-11-24): a finished result
     // belongs with its generation in the panel, not in the chat transcript.
     // Fall back to the chat when the panel is unavailable (narrow window).
@@ -10592,7 +10592,28 @@ function appendInlineImageCards(files, imageIds, postTitle) {
         // checked for being connected — so a card can NEVER be placed into a
         // detached generation block and left invisible (report "Not showing
         // images still", 2026-11-25).
-        box.appendChild(row);
+        if (nbBatchId && nbPlanIndex !== undefined && nbPlanIndex !== null) {
+            const batchKey = String(nbBatchId);
+            const orderNum = Number(nbPlanIndex);
+            row.dataset.nbBatch = batchKey;
+            row.dataset.nbOrder = String(nbPlanIndex);
+            let insertBeforeEl = null;
+            for (const sibling of box.children) {
+                if (sibling.dataset && sibling.dataset.nbBatch === batchKey) {
+                    if (Number(sibling.dataset.nbOrder) > orderNum) {
+                        insertBeforeEl = sibling;
+                        break;
+                    }
+                }
+            }
+            if (insertBeforeEl) {
+                box.insertBefore(row, insertBeforeEl);
+            } else {
+                box.appendChild(row);
+            }
+        } else {
+            box.appendChild(row);
+        }
         // INCLUDE IMAGES IN MESSAGES (user request 2026-09-27): remember this
         // conversation's generated images (name + URL) so the option can attach
         // them without a gallery lookup.

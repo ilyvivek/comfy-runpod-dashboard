@@ -13,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
+from backend.config import OUTPUTS_DIR
 from backend.data_paths import data_dir
 
 logger = logging.getLogger("NanoBanana")
@@ -38,9 +39,9 @@ def _driver_script() -> Path:
 
 def _output_path() -> Path:
     now = datetime.now()
-    day_dir = data_dir() / "outputs" / now.strftime("%Y-%m-%d")
+    day_dir = OUTPUTS_DIR / now.strftime("%Y-%m-%d")
     day_dir.mkdir(parents=True, exist_ok=True)
-    return day_dir / f"{now.strftime('%H%M%S')}_nano_banana.png"
+    return day_dir / f"{now.strftime('%H%M%S')}_nb_1.png"
 
 
 async def _run_driver(args: list[str], timeout: float = 150.0) -> dict[str, Any]:
@@ -188,9 +189,9 @@ async def generate_image(
 ) -> dict[str, Any]:
     """Generate media/text via Gemini Web (Nano Banana) and save to outputs/YYYY-MM-DD/."""
     now = datetime.now()
-    day_dir = data_dir() / "outputs" / now.strftime("%Y-%m-%d")
+    day_dir = OUTPUTS_DIR / now.strftime("%Y-%m-%d")
     day_dir.mkdir(parents=True, exist_ok=True)
-    prefix = f"{now.strftime('%H%M%S')}_nano_banana"
+    prefix = f"{now.strftime('%H%M%S')}_nb_1"
     out_path = day_dir / f"{prefix}.png"
     args = [
         "generate",
@@ -385,14 +386,20 @@ class NanoBananaSubagent:
         reference_image: str | None = None,
         new_chat: bool = True,
         output_dir: Path | None = None,
+        plan_index: int | None = None,
         on_image_done: Callable[[dict[str, Any]], None] | None = None,
         on_job_failed: Callable[[dict[str, Any]], None] | None = None,
     ) -> str:
         """Enqueue a prompt onto the persistent daemon in real time."""
         now = datetime.now()
-        day_dir = Path(output_dir) if output_dir else (data_dir() / "outputs" / now.strftime("%Y-%m-%d"))
+        day_dir = Path(output_dir) if output_dir else (OUTPUTS_DIR / now.strftime("%Y-%m-%d"))
         day_dir.mkdir(parents=True, exist_ok=True)
         job_id = f"nb_{int(time.time() * 1000)}_{uuid.uuid4().hex[:6]}"
+        prefix = (
+            f"{now.strftime('%H%M%S')}_nb_{plan_index + 1}"
+            if plan_index is not None
+            else f"{now.strftime('%H%M%S')}_nano_banana"
+        )
         payload = {
             "cmd": "enqueue",
             "job_id": job_id,
@@ -403,7 +410,7 @@ class NanoBananaSubagent:
             "reference_image": reference_image or "",
             "new_chat": bool(new_chat),
             "out_dir": str(day_dir),
-            "prefix": f"{now.strftime('%H%M%S')}_nano_banana",
+            "prefix": prefix,
         }
         with self._lock:
             self._jobs[job_id] = {
