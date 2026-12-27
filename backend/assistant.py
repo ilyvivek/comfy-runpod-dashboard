@@ -6302,12 +6302,15 @@ async def _chat_stream_inner(
     if (_active_thinking.get("engine") or "") == "gemini_web":
         from backend.nano_banana_browser import generate_image as _nb_generate_image
 
-        res = await _nb_generate_image(prompt=message or "", new_chat=False)
+        _nb_mode = _active_thinking.get("model") or None
+        if _nb_mode == "nano-banana":
+            _nb_mode = None
+        res = await _nb_generate_image(prompt=message or "", model_mode=_nb_mode, new_chat=False)
         saved_paths = [Path(p) for p in (res.get("files") or ([res["path"]] if res.get("path") else [])) if p]
         if saved_paths:
             from backend.generation_queue import generation_queue
             from backend.main import _start_warm_new_outputs, broadcast
-            generation_queue.record_external_completed_job(
+            job = generation_queue.record_external_completed_job(
                 files=[str(p) for p in saved_paths],
                 prompt=message or "",
                 label="Nano Banana",
@@ -6316,6 +6319,8 @@ async def _chat_stream_inner(
             await broadcast({
                 "type": "generation_done",
                 "data": {
+                    "job_id": job["job_id"],
+                    "source": "nano_banana",
                     "prompt_id": f"nano_banana_{int(time.time())}",
                     "files": [str(p) for p in saved_paths],
                     "experiment_image_ids": [],

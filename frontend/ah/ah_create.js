@@ -1418,6 +1418,25 @@
                 const ids = Array.isArray(d.experiment_image_ids) ? d.experiment_image_ids : [];
                 files.forEach((f, i) => { if (ids[i]) S.expIds[baseName(f)] = String(ids[i]).toUpperCase(); });
                 if (G.job) { G.job.done = true; G.job.ok = true; }
+                const isNanoBanana = d.source === "nano_banana" ||
+                    String(d.job_id || "").startsWith("nano_banana_") ||
+                    String(d.prompt_id || "").startsWith("nano_banana_");
+                if (isNanoBanana && S.activeId) {
+                    const ses = currentSessionObj();
+                    const claimKey = (k) => {
+                        if (!k) return;
+                        S.owner[k] = S.activeId;
+                        if (ses) {
+                            if (!Array.isArray(ses.owned_keys)) ses.owned_keys = [];
+                            if (!ses.owned_keys.includes(k)) ses.owned_keys.push(k);
+                        }
+                    };
+                    if (d.job_id) claimKey("job:" + d.job_id);
+                    files.forEach((f) => {
+                        const nm = baseName(f);
+                        if (nm) claimKey("img:" + nm);
+                    });
+                }
                 // the finished image belongs to the session that owns the running job
                 setTimeout(() => { refreshOutputsData(); loadExperimentsIfNeeded(true); scheduleSave("an image finished"); }, 400);
             } else if (type === "generation_error") {

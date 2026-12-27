@@ -5,6 +5,8 @@
  * Commands (prints a single JSON line to stdout):
  *   node scripts/nano_banana_driver.js status
  *   node scripts/nano_banana_driver.js open
+ *   node scripts/nano_banana_driver.js prepare [--mode "..."] [--new-chat]
+ *   node scripts/nano_banana_driver.js close
  *   node scripts/nano_banana_driver.js generate --prompt "..." [--ref "path"] [--mode "Helium|Carbon|Neon|Auto"] [--new-chat] --out "path"
  */
 
@@ -117,6 +119,52 @@ async function detectModel(page) {
   }
 }
 
+async function scrapeModels(page) {
+  const detectedModel = await detectModel(page);
+  const availableModels = [];
+  const seen = new Set();
+  try {
+    const switcher = page.locator('button[data-test-id="bard-mode-switcher"]').first();
+    if (await switcher.isVisible({ timeout: 3000 }).catch(() => false)) {
+      await switcher.click();
+      const items = page.locator('[role="menuitemradio"]');
+      await items.first().waitFor({ state: "visible", timeout: 3000 }).catch(() => {});
+      const count = await items.count();
+      for (let i = 0; i < count; i++) {
+        const txt = ((await items.nth(i).innerText().catch(() => "")) || "").trim().replace(/\s+/g, " ");
+        if (txt && !seen.has(txt)) {
+          seen.add(txt);
+          availableModels.push(txt);
+        }
+      }
+      await page.keyboard.press("Escape").catch(() => {});
+    }
+  } catch {
+    await page.keyboard.press("Escape").catch(() => {});
+  }
+  return { detected_model: detectedModel, available_models: availableModels };
+}
+
+async function ensureCreateImageMode(page) {
+  const deselectBtn = page.getByRole("button", { name: /Deselect Images/i }).first();
+  const alreadyCreateImage = await deselectBtn.isVisible({ timeout: 1000 }).catch(() => false);
+  if (!alreadyCreateImage) {
+    const toolsBtn = page.getByRole("button", { name: /& tools/i }).first();
+    if (await toolsBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
+      await toolsBtn.click();
+      const createImgItem = page
+        .locator('[role="menuitemcheckbox"], gem-menu-item-content')
+        .filter({ hasText: /Create image/i })
+        .first();
+      if (await createImgItem.isVisible({ timeout: 3000 }).catch(() => false)) {
+        await createImgItem.click();
+      } else {
+        await page.keyboard.press("Escape").catch(() => {});
+      }
+    }
+  }
+}
+
 async function isSignedIn(page) {
   try {
     const box = page.locator('div.ql-editor.textarea[contenteditable="true"]').first();
@@ -180,6 +228,83 @@ async function cmdOpen() {
   }
 }
 
+async function cmdPrepare(opts) {
+  const browser = await connectOrLaunch(true);
+  try {
+    const page = await getGeminiPage(browser, true);
+    if (!(await isSignedIn(page))) {
+      return outJson({
+        ok: true,
+        connected: true,
+        signed_in: false,
+        detected_model: null,
+        available_models: [],
+      });
+    }
+
+    if (opts.newChat) {
+      const newChatBtn = page.locator('a[data-test-id="side-nav-sparkle-button"]').first();
+      if (await newChatBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
+        await newChatBtn.click();
+        await page.locator('div.ql-editor.textarea[contenteditable="true"]').first().waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
+      }
+    }
+
+    const scraped = await scrapeModels(page);
+    let detectedModel = scraped.detected_model;
+    const availableModels = scraped.available_models;
+
+    if (opts.mode && (!detectedModel || !detectedModel.toLowerCase().includes(opts.mode.toLowerCase()))) {
+      const switcher = page.locator('button[data-test-id="bard-mode-switcher"]').first();
+      if (await switcher.isVisible({ timeout: 3000 }).catch(() => false)) {
+        await switcher.click();
+        const item = page.locator('[role="menuitemradio"]').filter({ hasText: new RegExp(opts.mode, "i") }).first();
+        if (await item.isVisible({ timeout: 3000 }).catch(() => false)) {
+          await item.click();
+          detectedModel = await detectModel(page);
+        } else {
+          await page.keyboard.press("Escape").catch(() => {});
+        }
+      }
+    }
+
+    await ensureCreateImageMode(page);
+
+    return outJson({
+      ok: true,
+      connected: true,
+      signed_in: true,
+      detected_model: detectedModel,
+      available_models: availableModels,
+    });
+  } finally {
+    await browser.close().catch(() => {});
+  }
+}
+
+async function cmdClose() {
+  if (!(await isCdpUp())) {
+    return outJson({ ok: true, closed: true });
+  }
+  const browser = await pw.chromium.connectOverCDP(CDP_URL).catch(() => null);
+  if (!browser) {
+    return outJson({ ok: true, closed: true });
+  }
+  try {
+    const cdp = await browser.newBrowserCDPSession();
+    await cdp.send("Browser.close").catch(() => {});
+  } catch {
+    for (const ctx of browser.contexts()) {
+      for (const p of ctx.pages()) {
+        await p.close().catch(() => {});
+      }
+    }
+  } finally {
+    await browser.close().catch(() => {});
+  }
+  return outJson({ ok: true, closed: true });
+}
+
 async function cmdGenerate(opts) {
   if (!opts.prompt) {
     return outJson({ ok: false, text: "", files: [], path: null, detected_model: null, error: "Missing --prompt" });
@@ -224,23 +349,7 @@ async function cmdGenerate(opts) {
     }
 
     // Ensure Create image is active via & tools -> Create image
-    const deselectBtn = page.getByRole("button", { name: /Deselect Images/i }).first();
-    const alreadyCreateImage = await deselectBtn.isVisible({ timeout: 1000 }).catch(() => false);
-    if (!alreadyCreateImage) {
-      const toolsBtn = page.getByRole("button", { name: /& tools/i }).first();
-      if (await toolsBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
-        await toolsBtn.click();
-        const createImgItem = page
-          .locator('[role="menuitemcheckbox"], gem-menu-item-content')
-          .filter({ hasText: /Create image/i })
-          .first();
-        if (await createImgItem.isVisible({ timeout: 3000 }).catch(() => false)) {
-          await createImgItem.click();
-        } else {
-          await page.keyboard.press("Escape").catch(() => {});
-        }
-      }
-    }
+    await ensureCreateImageMode(page);
 
     // Optional reference image upload
     if (opts.ref) {
@@ -364,7 +473,9 @@ async function cmdGenerate(opts) {
       try {
         await mediaEl.hover();
         const hoverDlBtn = page
-          .locator('button[aria-label*="Download" i], [role="menuitem"][aria-label*="Download" i]')
+          .locator(
+            'button[aria-label*="Download" i], [role="menuitem"]:has-text("Download"), gem-menu-item-content:has-text("Download image")'
+          )
           .first();
         if (await hoverDlBtn.isVisible({ timeout: 600 }).catch(() => false)) {
           const [download] = await Promise.all([
@@ -385,7 +496,7 @@ async function cmdGenerate(opts) {
           lightboxOpened = true;
           const lbDl = page
             .locator(
-              'button[aria-label*="Download" i], [role="menuitem"]:has-text("Download"), gem-menu-item-content:has-text("Download")'
+              'button[aria-label*="Download" i], [role="menuitem"]:has-text("Download"), gem-menu-item-content:has-text("Download image"), gem-menu-item-content:has-text("Download")'
             )
             .first();
           if (await lbDl.isVisible({ timeout: 3000 }).catch(() => false)) {
@@ -406,6 +517,7 @@ async function cmdGenerate(opts) {
       }
 
       if (!saved && src && src.startsWith("http")) {
+        console.error(`[NanoBanana] Download button not triggered; falling back to direct src fetch for ${targetPath}`);
         try {
           const resp = await page.request.get(src);
           const buf = await resp.body();
@@ -417,6 +529,7 @@ async function cmdGenerate(opts) {
       }
 
       if (!saved) {
+        console.error(`[NanoBanana] Falling back to element screenshot for ${targetPath}`);
         const fallbackPng = targetPath.endsWith(".mp4") ? targetPath.replace(/\.mp4$/i, ".png") : targetPath;
         await mediaEl.screenshot({ path: fallbackPng });
         savedPaths.push(fallbackPng);
@@ -451,6 +564,8 @@ async function cmdGenerate(opts) {
   const { cmd, opts } = parseArgs(process.argv);
   if (cmd === "status") await cmdStatus();
   else if (cmd === "open") await cmdOpen();
+  else if (cmd === "prepare") await cmdPrepare(opts);
+  else if (cmd === "close") await cmdClose();
   else if (cmd === "generate") await cmdGenerate(opts);
   else outJson({ ok: false, error: `Unknown command: ${cmd}` });
 })().catch((err) => {

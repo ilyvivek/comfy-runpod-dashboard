@@ -98,9 +98,59 @@ async def get_status(force: bool = False) -> dict[str, Any]:
     return res
 
 
+def _models_cache_path() -> Path:
+    return data_dir() / "nano_banana_models.json"
+
+
+def get_cached_models() -> list[str]:
+    """Return last-scraped Gemini Web models from memory or nano_banana_models.json."""
+    if _STATUS_CACHE and isinstance(_STATUS_CACHE.get("available_models"), list):
+        models = [str(m).strip() for m in _STATUS_CACHE["available_models"] if str(m).strip()]
+        if models:
+            return models
+    p = _models_cache_path()
+    if p.exists():
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                return [str(m).strip() for m in data if str(m).strip()]
+        except Exception:
+            pass
+    return []
+
+
 async def open_browser() -> dict[str, Any]:
     """Ensure visible Chrome is open on gemini.google.com/app and bring it to front."""
     return await _run_driver(["open"], timeout=30.0)
+
+
+async def prepare_session(model_mode: str | None = None, new_chat: bool = False) -> dict[str, Any]:
+    """Open/reuse Chrome, scrape models, switch mode if needed, and arm Create image."""
+    global _STATUS_CACHE, _STATUS_CACHE_TS
+    args = ["prepare"]
+    if model_mode:
+        args.extend(["--mode", model_mode])
+    if new_chat:
+        args.append("--new-chat")
+    res = await _run_driver(args, timeout=45.0)
+    _STATUS_CACHE = res
+    _STATUS_CACHE_TS = time.monotonic()
+    models = res.get("available_models")
+    if isinstance(models, list) and models:
+        try:
+            _models_cache_path().write_text(json.dumps(models, indent=2), encoding="utf-8")
+        except Exception as exc:
+            logger.warning("[NanoBanana] Could not persist nano_banana_models.json: %s", exc)
+    return res
+
+
+async def close_browser() -> dict[str, Any]:
+    """Close the visible Chrome window and clear the status cache."""
+    global _STATUS_CACHE, _STATUS_CACHE_TS
+    res = await _run_driver(["close"], timeout=15.0)
+    _STATUS_CACHE = None
+    _STATUS_CACHE_TS = 0.0
+    return res
 
 
 async def generate_image(

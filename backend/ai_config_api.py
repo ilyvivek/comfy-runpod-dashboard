@@ -76,19 +76,37 @@ async def configs_delete(cid: str) -> dict[str, Any]:
 
 @router.post("/configs/{cid}/activate")
 async def configs_activate(cid: str) -> dict[str, Any]:
+    prev_cfg = store.active_config() or {}
+    prev_engine = ((prev_cfg.get("thinking") or {}).get("engine") or "")
     try:
         d = store.set_active(cid)
     except KeyError:
         raise HTTPException(status_code=404, detail="That configuration does not exist.")
     cfg = store.get(cid) or {}
     t = cfg.get("thinking") or {}
-    if t.get("engine") == "openrouter" and t.get("model"):
+    new_engine = (t.get("engine") or "")
+    if new_engine == "openrouter" and t.get("model"):
         try:
             from backend.assistant import get_active_model, set_active_selection
             if get_active_model() != t["model"]:
                 set_active_selection(t["model"], "auto", None, None, True)
         except Exception as exc:
             logger.warning("[AIEngine] Could not set the OpenRouter model for '%s': %s", cid, exc)
+    elif new_engine == "gemini_web":
+        try:
+            from backend.nano_banana_browser import prepare_session
+            mode = t.get("model") or ""
+            if mode == "nano-banana":
+                mode = ""
+            asyncio.create_task(prepare_session(model_mode=mode or None))
+        except Exception as exc:
+            logger.warning("[AIEngine] Could not schedule Gemini Web prepare: %s", exc)
+    elif prev_engine == "gemini_web" and new_engine != "gemini_web":
+        try:
+            from backend.nano_banana_browser import close_browser
+            asyncio.create_task(close_browser())
+        except Exception as exc:
+            logger.warning("[AIEngine] Could not schedule Gemini Web close: %s", exc)
     logger.info("[AIEngine] Switched to configuration '%s' (thinking %s/%s, looking %s/%s).", cfg.get("name"), t.get("engine"), t.get("model"),
                 (cfg.get("looking") or {}).get("engine"), (cfg.get("looking") or {}).get("model"))
     try:
@@ -115,6 +133,12 @@ async def engines_status(force: int = 0) -> dict[str, Any]:
             nb_status = res
     except Exception:
         nb_status = {}
+    nb_models: list[str] = []
+    try:
+        from backend.nano_banana_browser import get_cached_models as _nb_get_cached_models
+        nb_models = _nb_get_cached_models()
+    except Exception:
+        nb_models = []
     gemini_web = {
         "engine": "gemini_web",
         "installed": True,
@@ -123,6 +147,7 @@ async def engines_status(force: int = 0) -> dict[str, Any]:
         "version": "",
         "account": nb_status.get("detected_model") or nb_status.get("model") or ("Click Open Gemini Browser" if not nb_status else "Gemini Web"),
         "detected_model": nb_status.get("detected_model") or nb_status.get("model") or "",
+        "available_models": nb_models,
         "status": nb_status,
     }
     return {"ok": True, "engines": [orr, claude, agy, gemini_web]}

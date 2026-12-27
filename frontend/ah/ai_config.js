@@ -630,18 +630,43 @@
             const nbSt = nbEng.status || {};
             const nbModel = nbEng.detected_model || nbSt.detected_model || nbSt.model || "Not detected yet";
             const nbReady = !!(nbEng.signed_in || nbSt.ok || nbSt.ready || nbSt.signed_in);
+            const availModels = Array.isArray(nbEng.available_models) ? nbEng.available_models
+                : (Array.isArray(nbSt.available_models) ? nbSt.available_models : []);
+            const currentNbModel = (state.draft.thinking && state.draft.thinking.engine === "gemini_web" && state.draft.thinking.model) || "";
             const panel = document.createElement("div");
             panel.className = "ai-ex-row";
             panel.style.marginBottom = "8px";
             panel.innerHTML =
                 `<span class="ai-ex-main">` +
                 `<span class="ai-ex-name">Gemini Web (Nano Banana) · ${nbReady ? "Ready" : "Not ready"}</span>` +
-                `<span class="ai-ex-sub">Detected model: ${esc(nbModel)}</span>` +
+                `<span class="ai-ex-sub">Detected model: ${esc(nbModel)} · Chrome opens, arms Create image mode, and closes automatically when switching to/from this config.</span>` +
+                (availModels.length
+                    ? `<span class="ai-ex-btns" style="margin-top:6px;flex-wrap:wrap;gap:4px;">` +
+                      availModels.map((opt) => {
+                          const active = currentNbModel === opt;
+                          return `<button type="button" class="ai-btn ${active ? "ai-btn-primary" : "ai-btn-ghost"} ai-btn-mini" data-nb-model="${esc(opt)}">${esc(opt)}</button>`;
+                      }).join("") +
+                      `</span>`
+                    : "") +
                 `</span>` +
                 `<span class="ai-ex-btns">` +
                 `<button type="button" class="ai-btn ai-btn-ghost ai-btn-mini" data-nb-act="open">Open Gemini Browser</button>` +
                 `<button type="button" class="ai-btn ai-btn-ghost ai-btn-mini" data-nb-act="refresh">Refresh / Detect Model</button>` +
                 `</span>`;
+            panel.querySelectorAll("[data-nb-model]").forEach((mBtn) => {
+                mBtn.addEventListener("click", () => {
+                    const chosen = mBtn.dataset.nbModel;
+                    if (!state.draft.thinking) state.draft.thinking = {};
+                    if (!state.draft.looking) state.draft.looking = {};
+                    state.draft.thinking.engine = "gemini_web";
+                    state.draft.thinking.model = chosen;
+                    state.draft.looking.engine = "gemini_web";
+                    state.draft.looking.model = chosen;
+                    els.testResult.hidden = true;
+                    renderBrowserRight();
+                    renderModelsTable();
+                });
+            });
             const openBtn = panel.querySelector('[data-nb-act="open"]');
             const refBtn = panel.querySelector('[data-nb-act="refresh"]');
             openBtn.addEventListener("click", async () => {

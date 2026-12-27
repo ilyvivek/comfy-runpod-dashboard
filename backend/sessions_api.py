@@ -378,6 +378,18 @@ def create_session(req: SessionCreateRequest) -> dict[str, Any]:
         data["active_id"] = created["id"]
         _save_unlocked(data)
         logger.info("[Sessions] Created session '%s' (%s, experiment=%s).", created["title"], created["id"], created["is_experiment"])
+        try:
+            import asyncio
+            from backend import ai_config_store
+            t = (ai_config_store.active_config().get("thinking") or {})
+            if (t.get("engine") or "") == "gemini_web":
+                from backend.nano_banana_browser import prepare_session
+                mode = t.get("model") or ""
+                if mode == "nano-banana":
+                    mode = ""
+                asyncio.get_running_loop().create_task(prepare_session(model_mode=mode or None, new_chat=True))
+        except Exception:
+            pass
         return {"ok": True, "active_id": data["active_id"], "session": _public_session(created)}
 
 
