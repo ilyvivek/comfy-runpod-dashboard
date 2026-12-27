@@ -109,13 +109,32 @@ async def generate_image(
     model_mode: str | None = None,
     new_chat: bool = True,
 ) -> dict[str, Any]:
-    """Generate an image via Gemini Web (Nano Banana) and save to outputs/YYYY-MM-DD/."""
-    out_path = _output_path()
-    args = ["generate", "--prompt", prompt, "--out", str(out_path)]
+    """Generate media/text via Gemini Web (Nano Banana) and save to outputs/YYYY-MM-DD/."""
+    now = datetime.now()
+    day_dir = data_dir() / "outputs" / now.strftime("%Y-%m-%d")
+    day_dir.mkdir(parents=True, exist_ok=True)
+    prefix = f"{now.strftime('%H%M%S')}_nano_banana"
+    out_path = day_dir / f"{prefix}.png"
+    args = [
+        "generate",
+        "--prompt", prompt,
+        "--out", str(out_path),
+        "--out-dir", str(day_dir),
+        "--prefix", prefix,
+    ]
     if reference_image:
         args.extend(["--ref", reference_image])
     if model_mode:
         args.extend(["--mode", model_mode])
     if new_chat:
         args.append("--new-chat")
-    return await _run_driver(args, timeout=150.0)
+    res = await _run_driver(args, timeout=150.0)
+    files = list(res.get("files") or ([res["path"]] if res.get("path") else []))
+    return {
+        "ok": bool(res.get("ok")),
+        "text": str(res.get("text") or ""),
+        "files": files,
+        "path": res.get("path") or (files[0] if files else None),
+        "detected_model": res.get("detected_model"),
+        "error": res.get("error"),
+    }

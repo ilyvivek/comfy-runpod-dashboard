@@ -39,6 +39,8 @@ function parseArgs(argv) {
     else if (a === "--ref" && i + 1 < args.length) opts.ref = args[++i];
     else if (a === "--mode" && i + 1 < args.length) opts.mode = args[++i];
     else if (a === "--out" && i + 1 < args.length) opts.out = args[++i];
+    else if (a === "--out-dir" && i + 1 < args.length) opts.outDir = args[++i];
+    else if (a === "--prefix" && i + 1 < args.length) opts.prefix = args[++i];
     else if (a === "--new-chat") opts.newChat = true;
   }
   return { cmd, opts };
@@ -180,10 +182,10 @@ async function cmdOpen() {
 
 async function cmdGenerate(opts) {
   if (!opts.prompt) {
-    return outJson({ ok: false, path: null, detected_model: null, error: "Missing --prompt" });
+    return outJson({ ok: false, text: "", files: [], path: null, detected_model: null, error: "Missing --prompt" });
   }
-  if (!opts.out) {
-    return outJson({ ok: false, path: null, detected_model: null, error: "Missing --out" });
+  if (!opts.out && !(opts.outDir && opts.prefix)) {
+    return outJson({ ok: false, text: "", files: [], path: null, detected_model: null, error: "Missing --out or --out-dir/--prefix" });
   }
 
   const browser = await connectOrLaunch(true);
@@ -267,7 +269,10 @@ async function cmdGenerate(opts) {
       await page.waitForTimeout(1200);
     }
 
-    const beforeCount = await page.locator('img[alt*="AI generated"], response-container img').count();
+    const respSelector = "response-container, model-response";
+    const mediaSelector = 'img[alt*="AI generated"], response-container img, response-container video';
+    const beforeRespCount = await page.locator(respSelector).count();
+    const beforeMediaCount = await page.locator(mediaSelector).count();
 
     const promptBox = page.locator('div.ql-editor.textarea[contenteditable="true"]').first();
     await promptBox.click();
@@ -281,72 +286,135 @@ async function cmdGenerate(opts) {
       await page.keyboard.press("Enter");
     }
 
-    // Wait up to 120s for a new generated image
+    // Wait up to 120s for Gemini to finish responding (new response/media + Stop button gone)
     const deadline = Date.now() + 120000;
-    let newImg = null;
+    let gotResponse = false;
     while (Date.now() < deadline) {
-      const imgs = page.locator('img[alt*="AI generated"], response-container img');
-      const count = await imgs.count();
-      if (count > beforeCount) {
-        newImg = imgs.nth(count - 1);
-        if (await newImg.isVisible().catch(() => false)) break;
+      const respCount = await page.locator(respSelector).count();
+      const mediaCount = await page.locator(mediaSelector).count();
+      const stopVisible = await page
+        .locator('button[aria-label*="Stop"]')
+        .first()
+        .isVisible({ timeout: 200 })
+        .catch(() => false);
+      if ((respCount > beforeRespCount || mediaCount > beforeMediaCount) && !stopVisible) {
+        await page.waitForTimeout(1500);
+        const stopStillVisible = await page
+          .locator('button[aria-label*="Stop"]')
+          .first()
+          .isVisible({ timeout: 200 })
+          .catch(() => false);
+        if (!stopStillVisible) {
+          gotResponse = true;
+          break;
+        }
       }
       await page.waitForTimeout(1000);
     }
 
-    if (!newImg) {
+    if (!gotResponse) {
       return outJson({
         ok: false,
+        text: "",
+        files: [],
         path: null,
         detected_model: detectedModel,
-        error: "Timed out waiting for generated image (120s)",
+        error: "Timed out waiting for Gemini response (120s)",
       });
     }
 
-    fs.mkdirSync(path.dirname(path.resolve(opts.out)), { recursive: true });
-
-    // Try Download image menuitem via hover/click, fallback to direct img src download
-    let saved = false;
+    // Scrape clean text from the latest response container
+    let scrapedText = "";
     try {
-      await newImg.hover();
-      const dlMenuItem = page
-        .locator('gem-menu-item-content, [role="menuitem"], button')
-        .filter({ hasText: /Download image|^Download$/i })
-        .first();
-      if (await dlMenuItem.isVisible({ timeout: 3000 }).catch(() => false)) {
-        const [download] = await Promise.all([
-          page.waitForEvent("download", { timeout: 15000 }),
-          dlMenuItem.click(),
-        ]);
-        await download.saveAs(path.resolve(opts.out));
-        saved = true;
+      const respCount = await page.locator(respSelector).count();
+      if (respCount > 0) {
+        const latestResp = page.locator(respSelector).nth(respCount - 1);
+        const bodyLoc = latestResp.locator("message-content, .markdown, .model-response-text").first();
+        const targetLoc = (await bodyLoc.count()) > 0 ? bodyLoc : latestResp;
+        scrapedText = ((await targetLoc.innerText().catch(() => "")) || "").trim();
       }
     } catch {
-      saved = false;
+      scrapedText = "";
     }
 
-    if (!saved) {
-      const src = await newImg.getAttribute("src");
-      if (src && src.startsWith("http")) {
-        const resp = await page.request.get(src);
-        const buf = await resp.body();
-        fs.writeFileSync(path.resolve(opts.out), buf);
-        saved = true;
+    const outDir = opts.outDir
+      ? path.resolve(opts.outDir)
+      : path.dirname(path.resolve(opts.out));
+    const prefix = opts.prefix || path.basename(path.resolve(opts.out), path.extname(opts.out));
+    fs.mkdirSync(outDir, { recursive: true });
+
+    // Download every newly generated media element
+    const allMedia = page.locator(mediaSelector);
+    const afterMediaCount = await allMedia.count();
+    const newMediaCount = Math.max(0, afterMediaCount - beforeMediaCount);
+    const savedPaths = [];
+
+    for (let idx = 0; idx < newMediaCount; idx++) {
+      const mediaEl = allMedia.nth(beforeMediaCount + idx);
+      const tagName = await mediaEl.evaluate((el) => (el.tagName || "").toLowerCase()).catch(() => "img");
+      const src = (await mediaEl.getAttribute("src").catch(() => "")) || "";
+      let ext = tagName === "video" ? ".mp4" : ".png";
+      if (src) {
+        const m = src.match(/\.(png|jpe?g|webp|mp4)(?:[?#]|$)/i);
+        if (m) ext = "." + m[1].toLowerCase().replace("jpeg", "jpg");
+      }
+      const targetPath =
+        !opts.outDir && opts.out && newMediaCount === 1
+          ? path.resolve(opts.out)
+          : path.join(outDir, `${prefix}_${idx + 1}${ext}`);
+
+      let saved = false;
+      try {
+        await mediaEl.hover();
+        const dlMenuItem = page
+          .locator('gem-menu-item-content, [role="menuitem"], button')
+          .filter({ hasText: /Download image|Download video|^Download$/i })
+          .first();
+        if (await dlMenuItem.isVisible({ timeout: 2500 }).catch(() => false)) {
+          const [download] = await Promise.all([
+            page.waitForEvent("download", { timeout: 15000 }),
+            dlMenuItem.click(),
+          ]);
+          await download.saveAs(targetPath);
+          saved = true;
+        }
+      } catch {
+        saved = false;
+      }
+
+      if (!saved && src && src.startsWith("http")) {
+        try {
+          const resp = await page.request.get(src);
+          const buf = await resp.body();
+          fs.writeFileSync(targetPath, buf);
+          saved = true;
+        } catch {
+          saved = false;
+        }
+      }
+
+      if (!saved) {
+        const fallbackPng = targetPath.endsWith(".mp4") ? targetPath.replace(/\.mp4$/i, ".png") : targetPath;
+        await mediaEl.screenshot({ path: fallbackPng });
+        savedPaths.push(fallbackPng);
       } else {
-        await newImg.screenshot({ path: path.resolve(opts.out) });
-        saved = true;
+        savedPaths.push(targetPath);
       }
     }
 
     return outJson({
       ok: true,
-      path: path.resolve(opts.out),
+      text: scrapedText,
+      files: savedPaths,
+      path: savedPaths[0] || null,
       detected_model: detectedModel,
       error: null,
     });
   } catch (err) {
     return outJson({
       ok: false,
+      text: "",
+      files: [],
       path: null,
       detected_model: null,
       error: String(err && err.message ? err.message : err),

@@ -17,7 +17,7 @@ logger = logging.getLogger("AIEngine")
 
 FILE = "ai_configurations.json"
 _LOCK = threading.RLock()
-ENGINES = ("openrouter", "claude_cli", "antigravity_cli")
+ENGINES = ("openrouter", "claude_cli", "antigravity_cli", "gemini_web")
 
 
 def default_role(engine: str, model: str, effort: str = "", temperature: Optional[float] = None, max_tokens: int = 0, cheapest: bool = True) -> dict:

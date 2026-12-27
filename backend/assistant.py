@@ -6302,16 +6302,40 @@ async def _chat_stream_inner(
     if (_active_thinking.get("engine") or "") == "gemini_web":
         from backend.nano_banana_browser import generate_image as _nb_generate_image
 
-        res = await _nb_generate_image(prompt=message or "")
-        if res.get("ok"):
-            det = res.get("detected_model") or "Gemini Web"
-            out_path = res.get("path") or ""
-            reply = f"Generated image with Nano Banana ({det}).\n\nSaved to: `{out_path}`"
-        else:
-            err = res.get("error") or "Nano Banana could not generate the image. Make sure Chrome is open and signed into Gemini."
-            reply = f"Nano Banana could not generate the image: {err}"
-        yield {"type": "delta", "text": reply}
-        yield {"type": "done", "text": reply, "plan": None, "thinking": ""}
+        res = await _nb_generate_image(prompt=message or "", new_chat=False)
+        saved_paths = [Path(p) for p in (res.get("files") or ([res["path"]] if res.get("path") else [])) if p]
+        if saved_paths:
+            from backend.main import _start_warm_new_outputs, broadcast
+            _start_warm_new_outputs(saved_paths)
+            await broadcast({
+                "type": "generation_done",
+                "data": {
+                    "prompt_id": f"nano_banana_{int(time.time())}",
+                    "files": [str(p) for p in saved_paths],
+                    "experiment_image_ids": [],
+                    "post_title": "Nano Banana",
+                    "job_name": "Nano Banana",
+                },
+            })
+        parts: list[str] = []
+        txt = (res.get("text") or "").strip()
+        if txt:
+            parts.append(txt)
+        for p in saved_paths:
+            parts.append(f"\n\nDisplayed in Outputs panel: `{p.name}`")
+        if not parts:
+            if res.get("ok"):
+                det = res.get("detected_model") or "Gemini Web"
+                parts.append(f"Completed with Nano Banana ({det}).")
+            else:
+                err = res.get("error") or "Nano Banana could not generate a response. Make sure Chrome is open and signed into Gemini."
+                parts.append(f"Nano Banana error: {err}")
+        elif not res.get("ok"):
+            err = res.get("error") or "Unknown error"
+            parts.append(f"\n\nNano Banana error: {err}")
+        reply = "".join(parts)
+        yield {"type": "content", "delta": reply}
+        yield {"type": "done", "reply": reply, "actions": [], "plan": None, "reasoning": ""}
         return
 
     _api_key = _openrouter_api_key()

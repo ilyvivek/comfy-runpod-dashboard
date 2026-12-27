@@ -1572,6 +1572,11 @@ async def start_pod_early(video: bool | None = None, draft: bool = False, model_
     starting (no action) / refused and why. The launch itself (bootstrap script,
     URL checks, race) runs as a task (_EARLY_POD["task"]) through the same launch
     path as the agent's launch_pod step."""
+    from backend.ai_engines import router as _ai_router
+    _cfg = _ai_router.active_config()
+    if ((_cfg.get("thinking") or {}).get("engine") or "") == "gemini_web":
+        logger.info("[AgentLoop] start_pod_early skipped: active AI config uses gemini_web (no RunPod pod needed).")
+        return "SKIPPED: active AI configuration uses Gemini Web (Nano Banana) — no RunPod pod is launched."
     from backend.runpod_manager import runpod_manager
     if _early_task_in_flight():
         logger.info("[AgentLoop] start_pod requested but the early race is already in flight — nothing to do.")
