@@ -370,7 +370,7 @@ def get_session(session_id: str) -> dict[str, Any]:
 
 
 @router.post("")
-def create_session(req: SessionCreateRequest) -> dict[str, Any]:
+async def create_session(req: SessionCreateRequest) -> dict[str, Any]:
     with _lock:
         data = _load_unlocked()
         created = _new_session(title=req.title, is_experiment=req.is_experiment)
@@ -378,19 +378,21 @@ def create_session(req: SessionCreateRequest) -> dict[str, Any]:
         data["active_id"] = created["id"]
         _save_unlocked(data)
         logger.info("[Sessions] Created session '%s' (%s, experiment=%s).", created["title"], created["id"], created["is_experiment"])
-        try:
-            import asyncio
-            from backend import ai_config_store
-            t = (ai_config_store.active_config().get("thinking") or {})
-            if (t.get("engine") or "") == "gemini_web":
-                from backend.nano_banana_browser import prepare_session
-                mode = t.get("model") or ""
-                if mode == "nano-banana":
-                    mode = ""
-                asyncio.get_running_loop().create_task(prepare_session(model_mode=mode or None, new_chat=True))
-        except Exception:
-            pass
-        return {"ok": True, "active_id": data["active_id"], "session": _public_session(created)}
+        active_id = data["active_id"]
+        pub_session = _public_session(created)
+    try:
+        import asyncio
+        from backend import ai_config_store
+        t = (ai_config_store.active_config().get("thinking") or {})
+        if (t.get("engine") or "") == "gemini_web":
+            from backend.nano_banana_browser import prepare_session
+            mode = t.get("model") or ""
+            if mode == "nano-banana":
+                mode = ""
+            asyncio.create_task(prepare_session(model_mode=mode or None, new_chat=True))
+    except Exception as exc:
+        logger.warning("[Sessions] Could not schedule Nano Banana prepare: %s", exc)
+    return {"ok": True, "active_id": active_id, "session": pub_session}
 
 
 @router.post("/{session_id}/activate")

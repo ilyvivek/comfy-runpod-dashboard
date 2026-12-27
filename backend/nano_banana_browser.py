@@ -133,6 +133,7 @@ async def prepare_session(model_mode: str | None = None, new_chat: bool = False)
     if new_chat:
         args.append("--new-chat")
     res = await _run_driver(args, timeout=45.0)
+    logger.info("[NanoBanana] prepare result: %s", res)
     _STATUS_CACHE = res
     _STATUS_CACHE_TS = time.monotonic()
     models = res.get("available_models")

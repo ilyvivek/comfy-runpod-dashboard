@@ -151,6 +151,8 @@ async function scrapeModels(page) {
         }
       }
       await page.keyboard.press("Escape").catch(() => {});
+      await page.locator('[role="menuitemradio"]').first().waitFor({ state: "hidden", timeout: 2000 }).catch(() => {});
+      await page.waitForTimeout(200);
     }
   } catch {
     await page.keyboard.press("Escape").catch(() => {});
@@ -160,8 +162,10 @@ async function scrapeModels(page) {
 
 async function ensureCreateImageMode(page) {
   const deselectBtn = page.getByRole("button", { name: /Deselect Images/i }).first();
-  const alreadyCreateImage = await deselectBtn.isVisible({ timeout: 1000 }).catch(() => false);
-  if (!alreadyCreateImage) {
+  if (await deselectBtn.isVisible({ timeout: 1000 }).catch(() => false)) {
+    return true;
+  }
+  for (let attempt = 0; attempt < 2; attempt++) {
     const toolsBtn = page.getByRole("button", { name: /& tools/i }).first();
     if (await toolsBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
       await toolsBtn.click();
@@ -171,11 +175,15 @@ async function ensureCreateImageMode(page) {
         .first();
       if (await createImgItem.isVisible({ timeout: 3000 }).catch(() => false)) {
         await createImgItem.click();
-      } else {
-        await page.keyboard.press("Escape").catch(() => {});
+        if (await deselectBtn.isVisible({ timeout: 2500 }).catch(() => false)) {
+          return true;
+        }
       }
     }
+    await page.keyboard.press("Escape").catch(() => {});
+    await page.waitForTimeout(250);
   }
+  return false;
 }
 
 async function isSignedIn(page, timeoutMs = 2000) {
@@ -281,10 +289,12 @@ async function cmdPrepare(opts) {
         } else {
           await page.keyboard.press("Escape").catch(() => {});
         }
+        await page.locator('[role="menuitemradio"]').first().waitFor({ state: "hidden", timeout: 2000 }).catch(() => {});
+        await page.waitForTimeout(200);
       }
     }
 
-    await ensureCreateImageMode(page);
+    const createImageActive = await ensureCreateImageMode(page);
 
     return outJson({
       ok: true,
@@ -292,6 +302,7 @@ async function cmdPrepare(opts) {
       signed_in: true,
       detected_model: detectedModel,
       available_models: availableModels,
+      create_image_active: createImageActive,
     });
   } finally {
     await minimizeChromeWindow(browser);
