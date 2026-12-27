@@ -70,7 +70,6 @@ async function ensureChromeVisible() {
       `--user-data-dir=${PROFILE_DIR}`,
       "--no-first-run",
       "--no-default-browser-check",
-      "--start-minimized",
       "--force-dark-mode",
       GEMINI_URL,
     ],
@@ -220,6 +219,7 @@ async function cmdStatus() {
       url: page.url(),
     });
   } finally {
+    await minimizeChromeWindow(browser);
     await browser.close().catch(() => {});
   }
 }
@@ -239,6 +239,7 @@ async function cmdOpen() {
       url: page ? page.url() : GEMINI_URL,
     });
   } finally {
+    await minimizeChromeWindow(browser);
     await browser.close().catch(() => {});
   }
 }
@@ -247,7 +248,6 @@ async function cmdPrepare(opts) {
   const browser = await connectOrLaunch(true);
   try {
     const page = await getGeminiPage(browser, true);
-    await minimizeChromeWindow(browser);
     if (!(await isSignedIn(page, 12000))) {
       return outJson({
         ok: true,
@@ -294,6 +294,7 @@ async function cmdPrepare(opts) {
       available_models: availableModels,
     });
   } finally {
+    await minimizeChromeWindow(browser);
     await browser.close().catch(() => {});
   }
 }
@@ -316,6 +317,7 @@ async function cmdClose() {
       }
     }
   } finally {
+    await minimizeChromeWindow(browser);
     await browser.close().catch(() => {});
   }
   return outJson({ ok: true, closed: true });
@@ -580,6 +582,7 @@ async function cmdGenerate(opts) {
       error: String(err && err.message ? err.message : err),
     });
   } finally {
+    await minimizeChromeWindow(browser);
     await browser.close().catch(() => {});
   }
 }

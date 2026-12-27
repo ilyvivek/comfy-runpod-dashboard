@@ -2601,6 +2601,13 @@
         if (S.seenSid !== sid) { S.seenSid = sid; S.seenCards = new Set(); S.seenPrimed = false; }
         const cards = container.querySelectorAll(".ah-out-card");
         cards.forEach((c) => {
+            const img = c.querySelector(".ah-out-thumb img");
+            if (img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+                const w = img.naturalWidth, h = img.naturalHeight;
+                c.classList.toggle("land", w > h);
+                const t = img.closest(".ah-out-thumb");
+                if (t) t.style.aspectRatio = `${w} / ${h}`;
+            }
             const k = c.dataset.jobKey || c.dataset.outName || "";
             if (!k) return;
             if (!S.seenCards.has(k)) {
@@ -2872,14 +2879,15 @@
                     "i.classList.remove('loaded');if(ph){ph.textContent='File missing';ph.classList.remove('shimmer');ph.classList.add('missing');}})(this)";
                 const vidHoverOn = "(function(b){if(b.querySelector('video'))return;var u=b.dataset.vidSrc;if(!u)return;var v=document.createElement('video');v.className='ah-out-vid loaded';v.muted=true;v.loop=true;v.playsInline=true;v.setAttribute('playsinline','');" +
                     "v.style.cssText='position:absolute;left:0;top:0;z-index:2;';v.onerror=function(){if(v.parentNode)v.parentNode.removeChild(v);};" +
-                    "v.onloadedmetadata=function(){var d=b.querySelector('.ah-out-vid-dur');if(d&&isFinite(v.duration)){var s=Math.round(v.duration),m=Math.floor(s/60);d.textContent=m+':'+('0'+(s%60)).slice(-2);}};v.src=u;b.insertBefore(v,b.firstChild);var pr=v.play();if(pr&&pr.catch)pr.catch(function(){});})(this)";
+                    "v.onloadedmetadata=function(){var d=b.querySelector('.ah-out-vid-dur');if(d&&isFinite(v.duration)){var s=Math.round(v.duration),m=Math.floor(s/60);d.textContent=m+':'+('0'+(s%60)).slice(-2);}if(v.videoWidth>0&&v.videoHeight>0){var c=b.closest('.ah-out-card');if(c)c.classList.toggle('land',v.videoWidth>v.videoHeight);b.style.aspectRatio=v.videoWidth+' / '+v.videoHeight;}};v.src=u;b.insertBefore(v,b.firstChild);var pr=v.play();if(pr&&pr.catch)pr.catch(function(){});})(this)";
                 const vidHoverOff = "(function(b){var v=b.querySelector('video');if(v){v.pause();if(v.parentNode)v.parentNode.removeChild(v);}})(this)";
+                const imgOnLoad = "this.dataset.loaded='1';this.classList.add('loaded');if(this.naturalWidth>0&&this.naturalHeight>0){var c=this.closest('.ah-out-card'),t=this.closest('.ah-out-thumb');if(c)c.classList.toggle('land',this.naturalWidth>this.naturalHeight);if(t)t.style.aspectRatio=this.naturalWidth+' / '+this.naturalHeight;}";
                 const vidInner = isVidOut
-                    ? placeholder + `<img class="ah-hid-img" style="position:relative;z-index:1" src="${esc(outUrls.thumbUrl)}" data-ah-src="${esc(outUrls.thumbUrl)}" alt="${esc(title)}" onload="this.dataset.loaded='1';this.classList.add('loaded')" onerror="${esc(vidImgErr)}">` +
+                    ? placeholder + `<img class="ah-hid-img" style="position:relative;z-index:1" src="${esc(outUrls.thumbUrl)}" data-ah-src="${esc(outUrls.thumbUrl)}" alt="${esc(title)}" onload="${imgOnLoad}" onerror="${esc(vidImgErr)}">` +
                       `<span class="ah-out-vid-badge" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" stroke="none"><path d="M8 5.5v13l11-6.5z"/></svg><span class="ah-out-vid-dur"></span></span>`
                     : "";
                 const thumbInner = isVidOut ? vidInner : imgSrc
-                    ? placeholder + `<img class="ah-hid-img" style="position:relative;z-index:1" src="${esc(imgSrc)}" data-ah-src="${esc(imgSrc)}"${isLiveImg ? ` data-live="1"` : ""}${fallbackUrl && !vidFileOut ? ` data-fallback-src="${esc(fallbackUrl)}"` : ""} alt="${esc(title)}" onload="this.dataset.loaded='1';this.classList.add('loaded')" onerror="${esc(onErr)}">`
+                    ? placeholder + `<img class="ah-hid-img" style="position:relative;z-index:1" src="${esc(imgSrc)}" data-ah-src="${esc(imgSrc)}"${isLiveImg ? ` data-live="1"` : ""}${fallbackUrl && !vidFileOut ? ` data-fallback-src="${esc(fallbackUrl)}"` : ""} alt="${esc(title)}" onload="${imgOnLoad}" onerror="${esc(onErr)}">`
                     : placeholder;
 
                 const detailsHtml =
