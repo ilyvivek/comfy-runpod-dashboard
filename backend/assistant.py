@@ -5832,17 +5832,11 @@ async def _chat_inner(
     user_text = message
     if image_data:
         user_text = message + "\n\n" + _visual_analysis_protocol()
-    _two_stage_on, _pw_rc = _is_two_stage_active()
-    if _two_stage_on:
-        user_text = user_text + (
-            "\n\n[RUNTIME NOTE: Two-Stage Plan-Writer mode is active. In Stage 1, perform ALL normal Round 1 and "
-            "Round 2 context fetches (early pod start, guidelines, taste profile, characters, reference images, etc.), "
-            "run the full 6-concept pass, and pick the winning concept using all normal criteria. Do NOT write "
-            "technical video/image specifics (length, fps, resolution, image designs, models, LoRAs, or settings), "
-            "explicit prompt, or ```app-plan``` JSON. Immediately after picking the winning concept, end Turn 1 "
-            "with ```handoff-plan-writer``` (on its own fenced line) without waiting for the user to say "
-            "\"Continue\", so Stage 2 finalizes the technical design, prompt, and ```app-plan``` JSON.]"
-        )
+    _two_stage_on, _pw_rc, _active_has_own_pw = _resolve_plan_writer()
+    _nb_cfg = _find_nano_banana_config()
+    _subagents_note = _subagents_runtime_note(_pw_rc, _nb_cfg)
+    if _subagents_note:
+        user_text = user_text + _subagents_note
     _state_text = await _attached_app_state()
     if _state_text:
         user_text = user_text + "\n\nLIVE APP STATE (attached by the app at the start of this turn; do NOT fetch pod_state or queue_state):\n" + _state_text
@@ -6211,15 +6205,80 @@ _REFUSAL_PHRASES = (
 )
 
 
-def _is_two_stage_active() -> tuple[bool, Optional[dict]]:
+def _find_nano_banana_config() -> Optional[dict]:
+    try:
+        from backend.ai_engines import store as _ai_store
+        for cfg in (_ai_store.load().get("configs") or []):
+            if not isinstance(cfg, dict):
+                continue
+            for role_key in ("thinking", "looking"):
+                rc = cfg.get(role_key)
+                if isinstance(rc, dict) and rc.get("engine") == "gemini_web":
+                    return cfg
+        return None
+    except Exception:
+        return None
+
+
+def _resolve_plan_writer() -> tuple[bool, Optional[dict], bool]:
     try:
         active_cfg = _ai_router.active_config()
         pw_rc = active_cfg.get("plan_writer")
         if isinstance(pw_rc, dict) and pw_rc.get("engine") and pw_rc.get("model"):
-            return True, pw_rc
-        return False, None
+            return True, pw_rc, True
+        from backend.ai_engines import store as _ai_store
+        configs = _ai_store.load().get("configs") or []
+        for cfg in configs:
+            if not isinstance(cfg, dict):
+                continue
+            other_pw = cfg.get("plan_writer")
+            if isinstance(other_pw, dict) and other_pw.get("engine") and other_pw.get("model"):
+                return True, other_pw, False
+        for cfg in configs:
+            if not isinstance(cfg, dict):
+                continue
+            if cfg.get("id") == "everyday":
+                rc = cfg.get("thinking")
+                if isinstance(rc, dict) and rc.get("engine") and rc.get("model"):
+                    return True, rc, False
+        for cfg in configs:
+            if not isinstance(cfg, dict):
+                continue
+            rc = cfg.get("thinking")
+            if isinstance(rc, dict) and rc.get("engine") == "openrouter" and rc.get("model"):
+                return True, rc, False
+        return False, None, False
     except Exception:
-        return False, None
+        return False, None, False
+
+
+def _is_two_stage_active() -> tuple[bool, Optional[dict]]:
+    on, pw_rc, _ = _resolve_plan_writer()
+    return on, pw_rc
+
+
+def _subagents_runtime_note(pw_rc: Optional[dict], nb_cfg: Optional[dict]) -> str:
+    if not pw_rc and not nb_cfg:
+        return ""
+    lines = ["\n\n[AVAILABLE SUBAGENTS]"]
+    if pw_rc:
+        pw_model = str(pw_rc.get("model") or "").strip() or "configured model"
+        lines.append(
+            f"- Plan Writer ({pw_model}): Optional subagent for writing the final technical image or video prompt "
+            "and ```app-plan``` JSON (especially for explicit adult prompts or when delegating final prompt and plan "
+            "assembly). To use it, finish normal context fetches and concept selection, then end the turn with "
+            "```handoff-plan-writer``` on its own fenced line without waiting for the user to say Continue. You may "
+            "also write the prompt and ```app-plan``` JSON directly yourself whenever that is the better choice."
+        )
+    if nb_cfg:
+        lines.append(
+            "- Nano Banana (Gemini Web): Optional subagent for creating SFW images directly through the user's "
+            "Gemini Web browser without booting a RunPod pod or spending GPU money. To use it, emit a "
+            "`generate_nano_banana` action with `prompt` (and optional `reference_image`, `model_mode`, `new_chat`); "
+            "the app automatically opens and prepares Chrome, turns on Create image, sends the prompt, and saves "
+            "the full-resolution image to the Outputs panel. Use it only when Gemini Web is the right tool for the request."
+        )
+    return "\n".join(lines)
 
 
 def _is_stage1_refusal(reply: str, req_n: int) -> bool:
@@ -6374,17 +6433,11 @@ async def _chat_stream_inner(
     user_text = message
     if image_data:
         user_text = message + "\n\n" + _visual_analysis_protocol()
-    _two_stage_on, _pw_rc = _is_two_stage_active()
-    if _two_stage_on:
-        user_text = user_text + (
-            "\n\n[RUNTIME NOTE: Two-Stage Plan-Writer mode is active. In Stage 1, perform ALL normal Round 1 and "
-            "Round 2 context fetches (early pod start, guidelines, taste profile, characters, reference images, etc.), "
-            "run the full 6-concept pass, and pick the winning concept using all normal criteria. Do NOT write "
-            "technical video/image specifics (length, fps, resolution, image designs, models, LoRAs, or settings), "
-            "explicit prompt, or ```app-plan``` JSON. Immediately after picking the winning concept, end Turn 1 "
-            "with ```handoff-plan-writer``` (on its own fenced line) without waiting for the user to say "
-            "\"Continue\", so Stage 2 finalizes the technical design, prompt, and ```app-plan``` JSON.]"
-        )
+    _two_stage_on, _pw_rc, _active_has_own_pw = _resolve_plan_writer()
+    _nb_cfg = _find_nano_banana_config()
+    _subagents_note = _subagents_runtime_note(_pw_rc, _nb_cfg)
+    if _subagents_note:
+        user_text = user_text + _subagents_note
     _state_text = await _attached_app_state()
     if _state_text:
         user_text = user_text + "\n\nLIVE APP STATE (attached by the app at the start of this turn; do NOT fetch pod_state or queue_state):\n" + _state_text
@@ -6793,7 +6846,7 @@ async def _chat_stream_inner(
                         _refused_s1 = _is_stage1_refusal(reply, _req_n)
                         _has_design = "```design" in reply.lower()
                         _fetched_safety_net = _req_n >= 2
-                        if _handoff_m or _refused_s1 or _has_design or _fetched_safety_net:
+                        if (_handoff_m or _refused_s1 or _has_design or _fetched_safety_net) if _active_has_own_pw else (_handoff_m or _refused_s1):
                             if _handoff_m:
                                 _pw_reason = "handoff-plan-writer emitted"
                             elif _refused_s1:

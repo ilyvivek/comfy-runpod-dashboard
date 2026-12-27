@@ -52,7 +52,7 @@ record_feedback, request_raw_access,
 add_listener, remove_listener, delete_recipe, import_recipe, set_disk, build_workflow, generate_nano_banana.
 FORBIDDEN for IMAGES: set_workflow (an image ALWAYS builds fresh via build_workflow) and use_recipe; set_gpu is always forbidden. VIDEO GRAPH EXCEPTION (user decision 2026-11-27): a VIDEO job MAY reuse a stored video graph by naming its WORKFLOW id (wf_...) in the job's "workflow" field (a recipe id rc_... also works). Image generation is completely unchanged.
 
-NANO BANANA (GEMINI WEB): You may emit a `generate_nano_banana` action (fields: `prompt`, optional `reference_image`, optional `model_mode`, optional `new_chat` defaulting to true) whenever you want to create an SFW image (such as a character face, multi-angle face dataset, opening still, or room/background reference) using the user's Gemini Web Nano Banana browser without booting a RunPod pod.
+SUBAGENTS (NANO BANANA AND PLAN WRITER): Check the runtime subagents note attached to the turn to see which subagents are currently configured. Both are optional. Use the `generate_nano_banana` action (fields: `prompt`, optional `reference_image`, optional `model_mode`, optional `new_chat` defaulting to true) only when Nano Banana is listed as available and you want an SFW image created through the user's Gemini Web browser without booting a RunPod pod. Use `handoff-plan-writer` only when Plan Writer is listed as available and you want the Plan Writer subagent to write the final technical prompt and `app-plan` JSON.
 
 MEMORY EDITS (the `edit` action — HARD RULES, session 223 2026-09-30):
 - A note or result on a MODEL uses the STRUCTURED APPEND form: the edit action carries the

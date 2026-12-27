@@ -1939,12 +1939,38 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
     from backend.generation_queue import generation_queue
 
     if action_type == "generate_nano_banana":
+        from pathlib import Path
+        from backend.ai_engines import store as _ai_store
         from backend.nano_banana_browser import generate_image as _nb_generate_image
+
+        _nb_cfg = None
+        for _cfg in (_ai_store.load().get("configs") or []):
+            if not isinstance(_cfg, dict):
+                continue
+            for _rk in ("thinking", "looking"):
+                _rc = _cfg.get(_rk)
+                if isinstance(_rc, dict) and _rc.get("engine") == "gemini_web":
+                    _nb_cfg = _cfg
+                    break
+            if _nb_cfg:
+                break
+        if not _nb_cfg:
+            return json.dumps({
+                "ok": False,
+                "path": "",
+                "detected_model": "",
+                "error": "No Nano Banana (Gemini Web) configuration is set up in AI Settings.",
+            })
+
         prompt = str(action.get("prompt") or "").strip()
         if not prompt:
             raise ValueError("generate_nano_banana requires a non-empty prompt")
         ref_img = str(action.get("reference_image") or "").strip() or None
         model_mode = str(action.get("model_mode") or "").strip() or None
+        if not model_mode:
+            _nb_thinking_model = str(((_nb_cfg.get("thinking") or {}).get("model")) or "").strip()
+            if _nb_thinking_model and _nb_thinking_model != "nano-banana":
+                model_mode = _nb_thinking_model
         new_chat = bool(action.get("new_chat", True))
         logger.info("[NanoBanana] Agent invoked generate_nano_banana (new_chat=%s, model_mode=%s, has_ref=%s).",
                     new_chat, model_mode or "default", bool(ref_img))
@@ -1957,6 +1983,27 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             )
             if not isinstance(res, dict):
                 res = {"ok": bool(res), "path": "", "detected_model": "", "error": ""}
+            saved_paths = [Path(p) for p in (res.get("files") or ([res["path"]] if res.get("path") else [])) if p]
+            if saved_paths:
+                from backend.main import _start_warm_new_outputs, broadcast
+                job = generation_queue.record_external_completed_job(
+                    files=[str(p) for p in saved_paths],
+                    prompt=prompt,
+                    label="Nano Banana",
+                )
+                _start_warm_new_outputs(saved_paths)
+                await broadcast({
+                    "type": "generation_done",
+                    "data": {
+                        "job_id": job["job_id"],
+                        "source": "nano_banana",
+                        "prompt_id": f"nano_banana_{int(time.time())}",
+                        "files": [str(p) for p in saved_paths],
+                        "experiment_image_ids": [],
+                        "post_title": "Nano Banana",
+                        "job_name": "Nano Banana",
+                    },
+                })
             out = {
                 "ok": bool(res.get("ok")),
                 "path": str(res.get("path") or ""),
