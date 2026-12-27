@@ -1553,6 +1553,17 @@ def _early_pod_claimed_by_run(run_id: str) -> None:
         _EARLY_POD["run_id"] = run_id
 
 
+def _parse_gpu_label_vram(gpu_label: str | None, fallback_vram: float = 0.0) -> float:
+    """Return VRAM in GB parsed from gpu_label if > 0, else fallback_vram."""
+    if gpu_label:
+        m = re.search(r"(\d+(?:\.\d+)?)\s*GB", str(gpu_label), re.IGNORECASE)
+        if m:
+            val = float(m.group(1))
+            if val > 0:
+                return val
+    return float(fallback_vram or 0.0)
+
+
 async def start_pod_early(video: bool | None = None, draft: bool = False, model_choice: str = "", seconds: float = 0.0, from_still: bool = False) -> str:
     """Begin the GPU race with the user's DEFAULT MODEL STACK IN THE BACKGROUND.
 
@@ -1573,17 +1584,12 @@ async def start_pod_early(video: bool | None = None, draft: bool = False, model_
         _clip_note = ""
         if video:
             try:
-                import re as _re
                 from backend.video_default_models import normalise_choice, DEFAULT_VIDEO_CHOICE, resolve as _resolve_video, canvas_for
                 from backend.video_segments import max_uncut_clip_seconds
                 _vc = normalise_choice(model_choice) or DEFAULT_VIDEO_CHOICE
                 _h3_act, _ = _resolve_video(_vc)
                 _aw, _ah = canvas_for(_vc, bool(draft) and _vc == "minimax")
-                _vram = float(getattr(st, "gpu_vram_gb", 0.0) or 0.0)
-                if _vram <= 0 and st.gpu_label:
-                    _gm = _re.search(r"(\d+(?:\.\d+)?)\s*GB", str(st.gpu_label), _re.IGNORECASE)
-                    if _gm:
-                        _vram = float(_gm.group(1))
+                _vram = _parse_gpu_label_vram(st.gpu_label, float(getattr(st, "gpu_vram_gb", 0.0) or 0.0))
                 _ms, _mf = max_uncut_clip_seconds(_h3_act, _vram, _aw, _ah)
                 _lbl = st.gpu_label or f"{_vram:.0f} GB GPU"
                 _clip_note = f" Selected GPU: {_lbl} ({_vram:.0f} GB VRAM) — max uncut single clip: {_ms}s ({_mf} frames)."
@@ -1692,6 +1698,7 @@ async def start_pod_early(video: bool | None = None, draft: bool = False, model_
             await asyncio.sleep(0.5)
         try:
             from backend.video_segments import max_uncut_clip_seconds, target_card_vram_gb
+            _vram_assigned = _parse_gpu_label_vram(_gpu_lbl, _vram_assigned)
             if _vram_assigned <= 0:
                 _vram_assigned = target_card_vram_gb(_h3, _w, _h)
                 _gpu_lbl = _gpu_lbl or f"~{_vram_assigned:.0f} GB GPU (pending)"

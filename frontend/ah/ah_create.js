@@ -2713,14 +2713,9 @@
     // Splits one plan's jobs into the three chronological buckets. Items are {order, j} (a queue job) or {order, html, name, date, kind} (film.json only).
     function bucketGroupJobs(jobs, fidx, shown) {
         const bk = { stills: [], clips: [], finals: [], filmNote: "" };
-        const have = new Set();
-        jobs.forEach((j) => (j.output_files || []).forEach((f) => have.add(baseName(f))));
-        // A still/clip the film code moved (orig_still/orig_clip -> shot_NN_still/shot_NN): the queue job knows the OLD name, film.json the new one - count both as the same file.
-        fidx.films.forEach((f) => ((f.rec && f.rec.shots) || []).forEach((s) => {
-            if (!s) return;
-            if (s.orig_still && s.still_file && have.has(baseName(s.orig_still))) have.add(baseName(s.still_file));
-            if (s.orig_clip && s.clip_file && have.has(baseName(s.orig_clip))) have.add(baseName(s.clip_file));
-        }));
+        const origHave = new Set();
+        jobs.forEach((j) => (j.output_files || []).forEach((f) => origHave.add(baseName(f))));
+        const have = new Set(origHave);
         const finalNames = new Set(fidx.films.map((f) => baseName(f.final_file || "")).filter(Boolean));
         jobs.forEach((j, ji) => {
             const info = j.job_id ? fidx.byJob[j.job_id] : null;
@@ -2737,13 +2732,18 @@
                 bk.stills.push({ order: shot || (1e6 + ji), j });
             }
         });
-        // films linked to this plan (one of its jobs is a shot of the film, or one of its files is in the film)
+        // films linked to this plan (one of its jobs is a shot of the film, or one of its raw output files is in the film)
         fidx.films.forEach((f) => {
             const shots = (f.rec && Array.isArray(f.rec.shots)) ? f.rec.shots : [];
             const linked = jobs.some((j) => j.job_id && fidx.byJob[j.job_id] && fidx.byJob[j.job_id].group === f.group) ||
-                shots.some((s) => (s.still_file && have.has(baseName(s.still_file))) || (s.clip_file && have.has(baseName(s.clip_file))));
+                shots.some((s) => (s.orig_still && origHave.has(baseName(s.orig_still))) || (s.orig_clip && origHave.has(baseName(s.orig_clip))));
             if (!linked || shown.has(f.group)) return;
             shown.add(f.group);
+            shots.forEach((s) => {
+                if (!s) return;
+                if (s.orig_still && s.still_file && origHave.has(baseName(s.orig_still))) have.add(baseName(s.still_file));
+                if (s.orig_clip && s.clip_file && origHave.has(baseName(s.orig_clip))) have.add(baseName(s.clip_file));
+            });
             shots.forEach((s) => {
                 const n = Number(s.shot) || 0;
                 if (!n) return;
