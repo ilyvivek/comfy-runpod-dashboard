@@ -642,3 +642,11 @@ Next time: combine port discovery and OpenAPI route lookup into a single command
 - **What went well:** Pinpointed the exact `SCRIPT AND SHOT LIST` 10s rule from the AI's reply in `dist\dashboard.log`; helper 3 audited all 12 AI-facing files cleanly in 11 steps and rebuilt with `RESULT: ALL MARKERS IN BUNDLE`.
 - **Misses:** Needed 3 passes/rebuilds because passes 1 and 2 searched narrowly for `5s` caps instead of auditing all AI-facing files for ANY clip/shot length cap (5s, 8s, 10s, one-take bans) in one pass up front.
 - **Strategy for next time:** When changing a numeric limit the AI follows (like clip length), audit all 12 AI-facing files (`backend/` + `dist/` `.md` files + `assistant.py` + `context_fetchers.py`) for EVERY competing cap on that same concept in pass 1 so it takes 1 build, not 3.
+
+## 2026-12-26 — Antigravity — 2 GB LoRA headroom and 3-tier clip-length hierarchy
+
+- Task: Add 2 GB LoRA headroom to max_uncut_clip_seconds and 3-tier clip-length hierarchy (8s provisional H3 stability ceiling)
+- Numbers: Main ~6 steps, Helper bcc27a47 (Gemini Hydrogen Low) did all edits, rebuild (RESULT: ALL MARKERS IN BUNDLE), relaunch, and commit/push.
+- What went well: Batched initial reads + hand-off cleanup, clean plan-before-edit gate, single Hydrogen Low helper handled all edits + build + commit/push cleanly.
+- Misses: Helper bcc27a47 had a 3-step run of single look-only calls and needed a tiny follow-up commit (e335cd0) to remove 2 obsolete markers.
+- Next time: Remind helpers to grep verify_built_exe.py in the same initial read batch as the code files.
