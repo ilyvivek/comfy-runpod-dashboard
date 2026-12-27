@@ -611,3 +611,10 @@ Next time: combine port discovery and OpenAPI route lookup into a single command
 - Numbers: ~10 main steps (Gemini Neon), 2 parallel Gemini Hydrogen (Low) helpers (backend code+build, AI instructions+reports), 0 polling loops, 1 build.
 - What went well: Batched all initial reads/greps; verified real VRAM peaks (27-30 GB on 48 GB) from dashboard.log before planning; split code vs AI-instruction edits into parallel helpers; single rebuild after both finished.
 - Misses: None.
+
+## 2026-12-26 — Antigravity — GPU race corrected_score per cloud, Final output fix, VRAM readout fix
+
+- Task: Diagnosed WanH3 vs H3 frame quality, fixed Final output per-plan film matching, fixed stale 32 GB VRAM readout in start_pod_video, and fixed GPU auto-pick + race winner to score (GPU, cloud) separately by corrected_score.
+- Numbers: ~8 main steps after resume (Gemini Neon), 3 short Gemini Hydrogen (Low) helpers (investigator + 2 fix/build helpers), 0 polling loops.
+- What went well: Live RunPod pod check on resume (0 pods); real frame inspection + log evidence; caught 1 stale build marker immediately and fixed it in the next pass (RESULT: ALL MARKERS IN BUNDLE).
+- Misses: Two sequential read_file calls on runpod_manager.py instead of batching into one.
