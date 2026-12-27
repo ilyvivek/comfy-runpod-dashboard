@@ -71,6 +71,11 @@ async function ensureChromeVisible() {
       "--no-first-run",
       "--no-default-browser-check",
       "--force-dark-mode",
+      "--hide-crash-restore-bubble",
+      "--disable-background-timer-throttling",
+      "--disable-renderer-backgrounding",
+      "--disable-backgrounding-occluded-windows",
+      "--disable-popup-blocking",
       GEMINI_URL,
     ],
     { detached: true, stdio: "ignore", windowsHide: false }
