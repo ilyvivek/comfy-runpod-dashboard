@@ -665,3 +665,10 @@ Next time: combine port discovery and OpenAPI route lookup into a single command
 - What went well: Investigator helper checked live RunPod pods (0 live), logs, AI reasoning, extracted frames, and timing curve in one pass; second implementer helper fixed both items, rebuilt (RESULT: ALL MARKERS IN BUNDLE), relaunched, and pushed 905d96c cleanly.
 - Misses: None on this pass.
 - Next time: Keep delegating log/frame investigations and rebuilds to fresh Hydrogen (Low) helpers.
+
+## 2026-12-27 — Antigravity — Complete Gemini Web (Nano Banana) front-end integration
+
+- Main: 9 steps (avg 52.6k), Helper (Hydrogen Low): 12 steps (avg 45.9k), 4m 14s total, 89% cache hit.
+- Batching: 63% main, longest single look-only run: 1. One background build in helper, 0 polling, 0 foreground waits >60s.
+- Misses: none significant; clean one-shot diagnosis + helper implementation + exe rebuild + push.
+- Strategy for next time: keep the same batched lookup -> single Hydrogen Low implementer pattern.
