@@ -700,3 +700,12 @@ Next time: combine port discovery and OpenAPI route lookup into a single command
 - **What went well:** Every single helper stayed compact (<=19 steps, <=37k avg context), 0 builds in main chat, cleanly diagnosed every live issue (wrong `ai_config_store` import, Playwright `isVisible` vs `waitFor`, `ELECTRON_RUN_AS_NODE`, `bard-mode-menu-button`, minimized Chrome detaching popup menus), and handed off cleanly at ~55 steps.
 - **Misses:** 10 app-log reads and 1 short `Start-Sleep -Seconds 3` stderr capture ran in the main chat during live interactive debugging; 8 incremental builds across user test iterations.
 - **Strategy for next time:** Hand off to a fresh chat earlier (~40–45 steps) during multi-round interactive debugging.
+
+## 2026-12-27 — Antigravity — Nano Banana restore-before-interact and logging
+
+Tool: Antigravity
+Task: Nano Banana restore-before-interact and extensive Chrome/Gemini logging
+Numbers: Main ~6 steps, Helper 074cd08c 10 steps (avg 49k/step, 86% cache hit), 0 polling/timers, 0 main-model builds.
+What went well: Batched all 5 initial reads in turn 1, presented concise plan and waited for approval, delegated edits + build + commit/push to a Gemini Hydrogen (Low) helper which finished in 10 steps cleanly.
+Misses: None.
+Strategy for next time: Keep using single-batch reads and concise one-shot helper briefs.
