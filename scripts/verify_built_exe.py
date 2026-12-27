@@ -2155,8 +2155,11 @@ def main() -> int:
         ('backend/tier0_rules.md', 'FETCH THE QUEUE FRESH BEFORE YOU EDIT IT'),
         ('dist/tier0_rules.md', 'FETCH THE QUEUE FRESH BEFORE YOU EDIT IT'),
         ('backend/tier0_creative_process.md', 'If the opening image fails, the video is NOT generated.'),
-        # 2026-12-22 (commit 7f05cb0): a video over 10 s is always split into at least two shots.
-        ('backend/assistant_knowledge.md', 'A video longer than 10 seconds is NEVER planned as one continuous take or one single job'),
+        # 2026-12-27: ONLY the GPU-reported max uncut single clip length limits single-clip/shot length (10s cap removed).
+        ('backend/assistant_knowledge.md', 'ONLY the GPU-reported max uncut single clip length limits how long a single clip or shot can be'),
+        ('dist/assistant_knowledge.md', 'ONLY the GPU-reported max uncut single clip length limits how long a single clip or shot can be'),
+        ('backend/tier0_creative_process.md', 'ONLY the GPU-reported max uncut single clip length limits how long a single clip or shot can be'),
+        ('dist/tier0_creative_process.md', 'ONLY the GPU-reported max uncut single clip length limits how long a single clip or shot can be'),
         ('dist/tier0_creative_process.md', 'If the opening image fails, the video is NOT generated.'),
         # 2026-12-21 long-form stage 1: director-level originality, video length, physics, model choice, designed colour grade.
         ('backend/tier0_creative_process.md', 'DIRECTOR-LEVEL ORIGINALITY (HARD RULE, every image and every video)'),
