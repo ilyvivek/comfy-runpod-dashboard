@@ -18,7 +18,7 @@ from backend.ai_engines.base import EngineError, EngineRequest, redact
 logger = logging.getLogger("AIEngine")
 router = APIRouter(prefix="/api/ai", tags=["ai-config"])
 
-ENGINE_LABELS = {"openrouter": "OpenRouter", "claude_cli": "Claude subscription", "antigravity_cli": "Google plan"}
+ENGINE_LABELS = {"openrouter": "OpenRouter", "claude_cli": "Claude subscription", "antigravity_cli": "Google plan", "gemini_web": "Gemini Web"}
 
 
 class ConfigBody(BaseModel):
@@ -107,7 +107,28 @@ async def engines_status(force: int = 0) -> dict[str, Any]:
     agy = await loop.run_in_executor(None, lambda: discovery.agy_status(bool(force)))
     from backend.config import openrouter_api_key
     orr = {"engine": "openrouter", "installed": True, "signed_in": bool(openrouter_api_key()), "path": "", "version": "", "account": "key in .env"}
-    return {"ok": True, "engines": [orr, claude, agy]}
+    nb_status: dict[str, Any] = {}
+    try:
+        import inspect
+        from backend.nano_banana_browser import get_status as _nb_get_status
+        res = _nb_get_status()
+        if inspect.isawaitable(res):
+            res = await res
+        if isinstance(res, dict):
+            nb_status = res
+    except Exception:
+        nb_status = {}
+    gemini_web = {
+        "engine": "gemini_web",
+        "installed": True,
+        "signed_in": bool(nb_status.get("signed_in") or nb_status.get("logged_in") or nb_status.get("ok") or nb_status.get("ready")),
+        "path": "",
+        "version": "",
+        "account": nb_status.get("detected_model") or nb_status.get("model") or "Gemini Web",
+        "detected_model": nb_status.get("detected_model") or nb_status.get("model") or "",
+        "status": nb_status,
+    }
+    return {"ok": True, "engines": [orr, claude, agy, gemini_web]}
 
 
 def _price_per_m(p: Any) -> Optional[float]:
@@ -261,6 +282,23 @@ async def catalog(force: int = 0) -> dict[str, Any]:
         rows.append({"key": "antigravity_cli|" + fid, "engine": "antigravity_cli", "group": "Claude via Google plan" if f["vendor"] == "claude" else "Google plan",
                      "id": fid, "name": f["name"], "context": limits_mod.known_context_window(fid), "price_in": 0, "price_out": 0,
                      "vision": True, "thinking": True, "efforts": effs, "subscription": True, "effort_in_id": bool(effs)})
+    nb_model = ""
+    try:
+        import inspect
+        from backend.nano_banana_browser import get_status as _nb_get_status
+        nb_res = _nb_get_status()
+        if inspect.isawaitable(nb_res):
+            nb_res = await nb_res
+        if isinstance(nb_res, dict):
+            nb_model = str(nb_res.get("detected_model") or nb_res.get("model") or "").strip()
+    except Exception:
+        nb_model = ""
+    nb_blurb = f"Detected Gemini web model: {nb_model}" if nb_model else "Gemini Web browser image generation (Nano Banana)"
+    rows.append({"key": "gemini_web|nano-banana", "engine": "gemini_web", "group": "Gemini Web",
+                 "id": "nano-banana", "name": "Nano Banana (Gemini Web)", "blurb": nb_blurb,
+                 "context": None, "price_in": 0, "price_out": 0,
+                 "vision": True, "thinking": False, "efforts": [], "subscription": True,
+                 "detected_model": nb_model})
     counts: dict = {}
     for r in rows:
         counts[r["group"]] = counts.get(r["group"], 0) + 1
@@ -271,6 +309,20 @@ async def _test_role(role: dict, name: str) -> dict:
     from backend.ai_engines.router import run_engine
     t0 = time.monotonic()
     model = role.get("model") or ""
+    if (role.get("engine") or "") == "gemini_web":
+        try:
+            import inspect
+            from backend.nano_banana_browser import get_status as _nb_get_status
+            res = _nb_get_status()
+            if inspect.isawaitable(res):
+                res = await res
+            ok = bool(isinstance(res, dict) and (res.get("ok") or res.get("ready") or res.get("signed_in") or res.get("logged_in")))
+            det = (res.get("detected_model") or res.get("model") or "") if isinstance(res, dict) else ""
+            reply = f"Gemini Web ready{f' ({det})' if det else ''}" if ok else str((res or {}).get("error") or "Gemini Web browser not ready")
+            return {"role": name, "ok": ok, "seconds": round(time.monotonic() - t0, 1), "reply": reply,
+                    "error": "" if ok else reply, "engine": "gemini_web", "model": model, "limits": {}}
+        except Exception as exc:
+            return {"role": name, "ok": False, "seconds": round(time.monotonic() - t0, 1), "error": redact(exc), "engine": "gemini_web", "model": model}
     req = EngineRequest(system="You are a connection test. Reply with the single word OK.", messages=[{"role": "user", "content": "Reply with the single word OK."}],
                         model=model, effort=role.get("effort") or "", max_tokens=int(role.get("max_tokens") or 0), role=name, timeout=120, purpose="test")
     try:

@@ -8943,6 +8943,39 @@ async def client_log(payload: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True}
 
 
+@app.get("/api/nano-banana/status")
+async def nano_banana_status() -> dict[str, Any]:
+    """Check visible Chrome CDP connection, Gemini sign-in state, and detected model."""
+    from backend.nano_banana_browser import get_status
+
+    return await get_status()
+
+
+@app.post("/api/nano-banana/open")
+async def nano_banana_open() -> dict[str, Any]:
+    """Ensure visible Chrome is open on gemini.google.com/app and bring it to front."""
+    from backend.nano_banana_browser import open_browser
+
+    return await open_browser()
+
+
+@app.post("/api/nano-banana/generate")
+async def nano_banana_generate(payload: dict[str, Any]) -> dict[str, Any]:
+    """Generate an image via Gemini Web (Nano Banana) visible-Chrome automation."""
+    from backend.nano_banana_browser import generate_image
+
+    data = payload or {}
+    prompt = str(data.get("prompt") or "").strip()
+    if not prompt:
+        return {"ok": False, "path": None, "detected_model": None, "error": "prompt is required"}
+    return await generate_image(
+        prompt=prompt,
+        reference_image=data.get("reference_image"),
+        model_mode=data.get("model_mode"),
+        new_chat=bool(data.get("new_chat", True)),
+    )
+
+
 if __name__ == "__main__":
     import uvicorn
 

@@ -1933,6 +1933,38 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
     from backend.runpod_manager import runpod_manager
     from backend.generation_queue import generation_queue
 
+    if action_type == "generate_nano_banana":
+        from backend.nano_banana_browser import generate_image as _nb_generate_image
+        prompt = str(action.get("prompt") or "").strip()
+        if not prompt:
+            raise ValueError("generate_nano_banana requires a non-empty prompt")
+        ref_img = str(action.get("reference_image") or "").strip() or None
+        model_mode = str(action.get("model_mode") or "").strip() or None
+        new_chat = bool(action.get("new_chat", True))
+        logger.info("[NanoBanana] Agent invoked generate_nano_banana (new_chat=%s, model_mode=%s, has_ref=%s).",
+                    new_chat, model_mode or "default", bool(ref_img))
+        try:
+            res = await _nb_generate_image(
+                prompt=prompt,
+                reference_image=ref_img,
+                model_mode=model_mode,
+                new_chat=new_chat,
+            )
+            if not isinstance(res, dict):
+                res = {"ok": bool(res), "path": "", "detected_model": "", "error": ""}
+            out = {
+                "ok": bool(res.get("ok")),
+                "path": str(res.get("path") or ""),
+                "detected_model": str(res.get("detected_model") or ""),
+                "error": str(res.get("error") or ""),
+            }
+            logger.info("[NanoBanana] generate_nano_banana finished: ok=%s, model=%s, path=%s",
+                        out["ok"], out["detected_model"] or "unknown", out["path"] or "(none)")
+            return json.dumps(out)
+        except Exception as exc:
+            logger.error("[NanoBanana] generate_nano_banana failed: %s", exc)
+            return json.dumps({"ok": False, "path": "", "detected_model": "", "error": str(exc)})
+
     if action_type == "launch_pod":
         # EARLY RACE STILL IN FLIGHT (user request 2026-12-13): the AI's start_pod runs
         # in the background. Wait for that race instead of starting a second one; if it

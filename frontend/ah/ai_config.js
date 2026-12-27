@@ -11,12 +11,14 @@
         openrouter: "OpenRouter",
         claude_cli: "Claude sub",
         antigravity_cli: "Google plan",
+        gemini_web: "Gemini Web",
     };
 
     const ENGINE_LABELS = {
         openrouter: "OpenRouter",
         claude_cli: "Claude subscription",
         antigravity_cli: "Google plan",
+        gemini_web: "Gemini Web",
     };
 
     const ENGINE_FILTERS = [
@@ -25,6 +27,7 @@
         { id: "claude_cli", label: "Claude subscription" },
         { id: "antigravity_gemini", label: "Gemini (Google plan)" },
         { id: "antigravity_claude", label: "Claude (Google plan)" },
+        { id: "gemini_web", label: "Gemini Web" },
     ];
 
     const CAP_FILTERS = [
@@ -150,6 +153,7 @@
         if (engine === "openrouter") return "var(--ah-ok, #5ee0a0)";
         if (engine === "claude_cli") return "var(--warn, #F2C28C)";
         if (engine === "antigravity_cli") return "var(--accent2, #9B8CFF)";
+        if (engine === "gemini_web") return "var(--ah-ok, #5ee0a0)";
         return "var(--ai-accent)";
     }
 
@@ -455,6 +459,7 @@
         if (engFilter === "claude_cli") return m.engine === "claude_cli";
         if (engFilter === "antigravity_gemini") return m.engine === "antigravity_cli" && m.group !== "Claude via Google plan";
         if (engFilter === "antigravity_claude") return m.engine === "antigravity_cli" && m.group === "Claude via Google plan";
+        if (engFilter === "gemini_web") return m.engine === "gemini_web";
         return true;
     }
 
@@ -620,6 +625,60 @@
         }
 
         els.modelRows.innerHTML = "";
+        if (state.engFilter === "gemini_web") {
+            const nbEng = state.engines.gemini_web || {};
+            const nbSt = nbEng.status || {};
+            const nbModel = nbEng.detected_model || nbSt.detected_model || nbSt.model || "Not detected yet";
+            const nbReady = !!(nbEng.signed_in || nbSt.ok || nbSt.ready || nbSt.signed_in);
+            const panel = document.createElement("div");
+            panel.className = "ai-ex-row";
+            panel.style.marginBottom = "8px";
+            panel.innerHTML =
+                `<span class="ai-ex-main">` +
+                `<span class="ai-ex-name">Gemini Web (Nano Banana) · ${nbReady ? "Ready" : "Not ready"}</span>` +
+                `<span class="ai-ex-sub">Detected model: ${esc(nbModel)}</span>` +
+                `</span>` +
+                `<span class="ai-ex-btns">` +
+                `<button type="button" class="ai-btn ai-btn-ghost ai-btn-mini" data-nb-act="open">Open Gemini Browser</button>` +
+                `<button type="button" class="ai-btn ai-btn-ghost ai-btn-mini" data-nb-act="refresh">Refresh / Detect Model</button>` +
+                `</span>`;
+            const openBtn = panel.querySelector('[data-nb-act="open"]');
+            const refBtn = panel.querySelector('[data-nb-act="refresh"]');
+            openBtn.addEventListener("click", async () => {
+                openBtn.disabled = true;
+                openBtn.textContent = "Opening…";
+                try {
+                    await apiJson("/api/nano-banana/open", { method: "POST" });
+                    if (typeof window.toast === "function") window.toast("Opened Gemini Web browser", "success");
+                } catch (err) {
+                    if (typeof window.toast === "function") window.toast(err.message || "Could not open Gemini browser", "error");
+                } finally {
+                    openBtn.disabled = false;
+                    openBtn.textContent = "Open Gemini Browser";
+                }
+            });
+            refBtn.addEventListener("click", async () => {
+                refBtn.disabled = true;
+                refBtn.textContent = "Checking…";
+                try {
+                    const st = await apiJson("/api/nano-banana/status");
+                    state.engines.gemini_web = {
+                        ...(state.engines.gemini_web || {}),
+                        engine: "gemini_web",
+                        signed_in: !!(st.ok || st.ready || st.signed_in || st.logged_in),
+                        detected_model: st.detected_model || st.model || "",
+                        status: st,
+                    };
+                    renderModelsTable();
+                } catch (err) {
+                    if (typeof window.toast === "function") window.toast(err.message || "Could not check Gemini Web status", "error");
+                } finally {
+                    refBtn.disabled = false;
+                    refBtn.textContent = "Refresh / Detect Model";
+                }
+            });
+            els.modelRows.appendChild(panel);
+        }
         const frag = document.createDocumentFragment();
         for (const m of filtered.slice(0, 250)) {
             const isSel = m.engine === roleObj.engine && m.id === selectedBase;
