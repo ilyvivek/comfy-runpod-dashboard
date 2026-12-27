@@ -44,6 +44,7 @@ def _output_path() -> Path:
 async def _run_driver(args: list[str], timeout: float = 150.0) -> dict[str, Any]:
     script = _driver_script()
     cmd = ["node", str(script), *args]
+    t0 = time.monotonic()
     logger.info("[NanoBanana] Running driver: %s", " ".join(cmd))
     try:
         kwargs: dict[str, Any] = {
@@ -62,10 +63,20 @@ async def _run_driver(args: list[str], timeout: float = 150.0) -> dict[str, Any]
         logger.error("[NanoBanana] Failed to launch node driver: %s", exc)
         return {"ok": False, "error": str(exc)}
 
+    elapsed_s = time.monotonic() - t0
+    logger.info("[NanoBanana] Driver finished: exit=%s elapsed=%.2fs", proc.returncode, elapsed_s)
+
     stdout = stdout_b.decode("utf-8", errors="replace").strip()
     stderr = stderr_b.decode("utf-8", errors="replace").strip()
     if stderr:
-        logger.warning("[NanoBanana] Driver stderr: %s", stderr[:500])
+        for line in stderr.splitlines():
+            s = line.strip()
+            if not s:
+                continue
+            if s.startswith("[NanoBananaDriver]") or s.startswith("[NanoBanana]"):
+                logger.info("%s", s)
+            else:
+                logger.info("[NanoBanana] stderr: %s", s)
 
     if not stdout:
         return {"ok": False, "error": stderr or "Empty response from Nano Banana driver"}
@@ -127,13 +138,25 @@ async def open_browser() -> dict[str, Any]:
 async def prepare_session(model_mode: str | None = None, new_chat: bool = False) -> dict[str, Any]:
     """Open/reuse Chrome, scrape models, switch mode if needed, and arm Create image."""
     global _STATUS_CACHE, _STATUS_CACHE_TS
+    t0 = time.monotonic()
     args = ["prepare"]
     if model_mode:
         args.extend(["--mode", model_mode])
     if new_chat:
         args.append("--new-chat")
     res = await _run_driver(args, timeout=45.0)
-    logger.info("[NanoBanana] prepare result: %s", res)
+    elapsed_s = time.monotonic() - t0
+    logger.info(
+        "[NanoBanana] prepare_session done in %.2fs: ok=%s signed_in=%s detected_model=%s available_models=%s create_image_active=%s browser=%s error=%s",
+        elapsed_s,
+        res.get("ok"),
+        res.get("signed_in"),
+        res.get("detected_model"),
+        res.get("available_models"),
+        res.get("create_image_active"),
+        res.get("browser"),
+        res.get("error"),
+    )
     _STATUS_CACHE = res
     _STATUS_CACHE_TS = time.monotonic()
     models = res.get("available_models")
@@ -149,6 +172,7 @@ async def close_browser() -> dict[str, Any]:
     """Close the visible Chrome window and clear the status cache."""
     global _STATUS_CACHE, _STATUS_CACHE_TS
     res = await _run_driver(["close"], timeout=15.0)
+    logger.info("[NanoBanana] close_browser result: %s", res)
     _STATUS_CACHE = None
     _STATUS_CACHE_TS = 0.0
     return res
@@ -179,11 +203,23 @@ async def generate_image(
         args.extend(["--mode", model_mode])
     if new_chat:
         args.append("--new-chat")
+    t0 = time.monotonic()
     res = await _run_driver(args, timeout=150.0)
+    elapsed_s = time.monotonic() - t0
     files = list(res.get("files") or ([res["path"]] if res.get("path") else []))
+    text = str(res.get("text") or "")
+    logger.info(
+        "[NanoBanana] generate_image done in %.2fs: ok=%s detected_model=%s files=%s text_len=%d error=%s",
+        elapsed_s,
+        bool(res.get("ok")),
+        res.get("detected_model"),
+        files,
+        len(text),
+        res.get("error"),
+    )
     return {
         "ok": bool(res.get("ok")),
-        "text": str(res.get("text") or ""),
+        "text": text,
         "files": files,
         "path": res.get("path") or (files[0] if files else None),
         "detected_model": res.get("detected_model"),
