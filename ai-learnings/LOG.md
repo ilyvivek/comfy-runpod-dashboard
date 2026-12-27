@@ -672,3 +672,8 @@ Next time: combine port discovery and OpenAPI route lookup into a single command
 - Batching: 63% main, longest single look-only run: 1. One background build in helper, 0 polling, 0 foreground waits >60s.
 - Misses: none significant; clean one-shot diagnosis + helper implementation + exe rebuild + push.
 - Strategy for next time: keep the same batched lookup -> single Hydrogen Low implementer pattern.
+
+## 2026-12-27 — Antigravity — Nano Banana Outputs panel, zero-delay Chrome, full-res download
+
+- Follow-up fixes (Outputs panel queue record, zero-delay Chrome controls, full-res Lightbox Download): delegated cleanly to two fresh Hydrogen Low helpers (9f5a4d1, 7d840d6).
+- Misses: none; both builds ran in helpers, zero polling, app left open.
