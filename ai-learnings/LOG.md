@@ -709,3 +709,12 @@ Numbers: Main ~6 steps, Helper 074cd08c 10 steps (avg 49k/step, 86% cache hit), 
 What went well: Batched all 5 initial reads in turn 1, presented concise plan and waited for approval, delegated edits + build + commit/push to a Gemini Hydrogen (Low) helper which finished in 10 steps cleanly.
 Misses: None.
 Strategy for next time: Keep using single-batch reads and concise one-shot helper briefs.
+
+## 2026-12-27 — Antigravity — Optional Nano Banana & Plan Writer subagents for any AI config
+
+Tool: Antigravity
+Task: Expose optional Nano Banana and Plan Writer subagents to any main AI config + OPEN UI report
+Numbers: Main ~13 steps total across both tasks, 2 lean Gemini Hydrogen (Low) helpers (10 steps and ~12 steps), 0 polling/timers, 0 main-model builds.
+What went well: Cleanly delegated both tasks to fresh Hydrogen Low helpers, verified all diffs and build markers, zero protected files touched.
+Misses: Second helper returned while its background build was still running; sent one follow-up message to wait for build completion.
+Strategy for next time: Remind implementer helpers in the brief to wait for the background build notification before reporting back.
