@@ -392,7 +392,7 @@ class NanoBananaSubagent:
     ) -> str:
         """Enqueue a prompt onto the persistent daemon in real time."""
         now = datetime.now()
-        day_dir = Path(output_dir) if output_dir else (OUTPUTS_DIR / now.strftime("%Y-%m-%d"))
+        day_dir = Path(output_dir) if output_dir else (OUTPUT_DIR / now.strftime("%Y-%m-%d"))
         day_dir.mkdir(parents=True, exist_ok=True)
         job_id = f"nb_{int(time.time() * 1000)}_{uuid.uuid4().hex[:6]}"
         prefix = (
