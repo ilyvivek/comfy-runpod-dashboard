@@ -634,3 +634,11 @@ Next time: combine port discovery and OpenAPI route lookup into a single command
 - **What went well:** Quickly pinpointed the exact Stage 2 Plan-Writer line from the AI's reply in `dist\dashboard.log`; second helper swept all `backend\*.py`, `backend\*.md`, and `dist\*.md` in 9 steps (50% batched) and rebuilt cleanly (`RESULT: ALL MARKERS IN BUNDLE`).
 - **Misses:** In the first pass, trusted the hand-off's single-file scope (`assistant_knowledge.md`) without sweeping `backend/*.py` for other copies of the old 5-second rule, which forced a second rebuild.
 - **Strategy for next time:** Whenever removing or updating a rule that the AI follows, sweep BOTH `backend/*.py` (inline prompts like Stage 2 Plan-Writer) AND all `backend/*.md` + `dist/*.md` files in the first lookup pass before building.
+
+## 2026-12-26 — Antigravity — Remove 10s single-clip cap and audit all AI-facing files
+
+- **Task:** Remove the 10-second single-clip/single-shot cap in `SCRIPT AND SHOT LIST` across `assistant_knowledge.md` + `tier0_creative_process.md` (`backend/` and `dist/`), audit all 12 AI-facing files for any remaining clip-length caps, update build markers, rebuild, relaunch, and push.
+- **Numbers:** Main chat 25 API steps (avg 64k/step, 90% cache hit); 3 Gemini Hydrogen (Low) helpers (11 + 9 + 11 steps, avg 32k–40k/step); total 25m 34s, 3 background builds, 0 polling, 0 foreground waits >60s.
+- **What went well:** Pinpointed the exact `SCRIPT AND SHOT LIST` 10s rule from the AI's reply in `dist\dashboard.log`; helper 3 audited all 12 AI-facing files cleanly in 11 steps and rebuilt with `RESULT: ALL MARKERS IN BUNDLE`.
+- **Misses:** Needed 3 passes/rebuilds because passes 1 and 2 searched narrowly for `5s` caps instead of auditing all AI-facing files for ANY clip/shot length cap (5s, 8s, 10s, one-take bans) in one pass up front.
+- **Strategy for next time:** When changing a numeric limit the AI follows (like clip length), audit all 12 AI-facing files (`backend/` + `dist/` `.md` files + `assistant.py` + `context_fetchers.py`) for EVERY competing cap on that same concept in pass 1 so it takes 1 build, not 3.
