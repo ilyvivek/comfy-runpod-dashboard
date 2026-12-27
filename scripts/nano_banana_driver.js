@@ -91,6 +91,7 @@ async function ensureChromeVisible() {
     const flags = [
       `--remote-debugging-port=${CDP_PORT}`,
       `--user-data-dir=${PROFILE_DIR}`,
+      "--start-fullscreen",
       "--no-first-run",
       "--no-default-browser-check",
       "--force-dark-mode",
@@ -145,8 +146,13 @@ async function restoreChromeWindow(browser, page) {
     if (pageTarget) {
       const { windowId } = await cdp.send("Browser.getWindowForTarget", { targetId: pageTarget.targetId });
       const { bounds } = await cdp.send("Browser.getWindowBounds", { windowId }).catch(() => ({ bounds: null }));
-      log(`Restoring Chrome windowId=${windowId} from bounds=${JSON.stringify(bounds)} to windowState="normal"`);
-      await cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal" } });
+      log(`Restoring Chrome windowId=${windowId} from bounds=${JSON.stringify(bounds)} to windowState="fullscreen"`);
+      try {
+        await cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "fullscreen" } });
+      } catch (fsErr) {
+        log(`restoreChromeWindow: fullscreen rejected (${fsErr && fsErr.message ? fsErr.message : fsErr}); falling back to maximized`);
+        await cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "maximized" } });
+      }
     } else {
       log("restoreChromeWindow: no page target found");
     }
@@ -986,8 +992,12 @@ async function closeOrResetTab(context, page) {
     log(`closeOrResetTab: closing tab (${geminiPages.length} Gemini tabs open)`);
     await page.close().catch(() => {});
   } else {
-    log("closeOrResetTab: last Gemini tab; navigating back to /app for reuse");
+    log("closeOrResetTab: last Gemini tab; navigating back to /app and priming Create image mode");
     await page.goto(GEMINI_URL, { waitUntil: "domcontentloaded", timeout: 30000 }).catch(() => {});
+    await page.locator('div.ql-editor.textarea[contenteditable="true"]').first().waitFor({ state: "visible", timeout: 10000 }).catch(() => {});
+    await ensureCreateImageMode(page).catch((err) => {
+      log(`closeOrResetTab: ensureCreateImageMode warning: ${err && err.message ? err.message : err}`);
+    });
   }
 }
 
@@ -1043,6 +1053,10 @@ function attachNetworkWatcher(entry, onNetworkDone) {
   page.on("close", onClose);
 
   entry._cleanupNet = () => {
+    if (entry._safetyTimer) {
+      clearTimeout(entry._safetyTimer);
+      entry._safetyTimer = null;
+    }
     page.off("request", onReq);
     page.off("requestfinished", onReqDone);
     page.off("requestfailed", onReqFail);
@@ -1057,19 +1071,19 @@ function attachNetworkWatcher(entry, onNetworkDone) {
 
 async function triggerMigRetry(page) {
   const redoBtn = page.locator('regenerate-button button, button[aria-label="Redo"]').first();
-  if (await redoBtn.isVisible({ timeout: 1500 }).catch(() => false)) {
+  if ((await redoBtn.isVisible({ timeout: 3000 }).catch(() => false)) && (await redoBtn.isEnabled({ timeout: 3000 }).catch(() => false))) {
     log("triggerMigRetry: clicking Redo button");
-    await redoBtn.click();
-    const tryAgain = page.locator('button:has-text("Try again"), [role="menuitem"]:has-text("Try again")').first();
-    if (await tryAgain.isVisible({ timeout: 1200 }).catch(() => false)) {
+    await redoBtn.click({ timeout: 5000 });
+    const tryAgain = page.locator('gem-menu-item[role="menuitem"]:has-text("Try again"), gem-menu-item-content:has-text("Try again"), [role="menuitem"]:has-text("Try again"), button:has-text("Try again")').first();
+    if (await tryAgain.isVisible({ timeout: 3000 }).catch(() => false)) {
       log("triggerMigRetry: clicking Try again");
-      await tryAgain.click();
+      await tryAgain.click({ timeout: 5000 });
     }
     return true;
   }
 
   const editBtn = page.locator('button[data-test-id="prompt-edit-button"], button[aria-label="Edit"]').first();
-  if (await editBtn.isVisible({ timeout: 1500 }).catch(() => false)) {
+  if ((await editBtn.isVisible({ timeout: 3000 }).catch(() => false)) && (await editBtn.isEnabled({ timeout: 3000 }).catch(() => false))) {
     log("triggerMigRetry: falling back to Edit prompt + append space + Update");
     await editBtn.click();
     const editBox = page.locator('div.ql-editor.textarea[contenteditable="true"], textarea').first();
