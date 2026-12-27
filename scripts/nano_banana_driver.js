@@ -60,7 +60,7 @@ async function isCdpUp() {
 
 async function ensureChromeVisible() {
   if (await isCdpUp()) return;
-  const useElectron = (process.env.NANO_BANANA_BROWSER || "electron").toLowerCase() === "electron";
+  const useElectron = (process.env.NANO_BANANA_BROWSER || "chrome").toLowerCase() === "electron";
   const electronExe = path.resolve(__dirname, "..", "node_modules", "electron", "dist", "electron.exe");
   let child;
   if (useElectron && fs.existsSync(electronExe)) {
