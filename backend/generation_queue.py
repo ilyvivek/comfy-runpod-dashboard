@@ -465,6 +465,30 @@ class GenerationQueue:
     def list_jobs(self) -> list[dict[str, Any]]:
         return [j.to_dict() for j in self._jobs]
 
+    def record_external_completed_job(
+        self,
+        *,
+        files: list[str],
+        prompt: str = "",
+        label: str = "Nano Banana",
+        source: str = "nano_banana",
+    ) -> dict[str, Any]:
+        """Record an already-completed external job (e.g. Nano Banana) so it appears in Outputs."""
+        now = time.time()
+        job = GenerationJob(
+            job_id=f"{source}_{int(now * 1000)}",
+            source=source,
+            status="done",
+            params={"prompt": prompt, "job_name": label, "post_title": label},
+            output_files=[str(f) for f in files if f],
+            created_at=now,
+            started_at=now,
+            finished_at=now,
+        )
+        self._jobs.append(job)
+        logger.info("[GenQueue] Recorded external completed job %s (%d file(s)).", job.job_id, len(job.output_files))
+        return job.to_dict()
+
     def has_pending(self) -> bool:
         return any(j.status in ("pending", "preparing", "generating") for j in self._jobs)
 

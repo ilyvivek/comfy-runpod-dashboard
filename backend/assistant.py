@@ -6305,7 +6305,13 @@ async def _chat_stream_inner(
         res = await _nb_generate_image(prompt=message or "", new_chat=False)
         saved_paths = [Path(p) for p in (res.get("files") or ([res["path"]] if res.get("path") else [])) if p]
         if saved_paths:
+            from backend.generation_queue import generation_queue
             from backend.main import _start_warm_new_outputs, broadcast
+            generation_queue.record_external_completed_job(
+                files=[str(p) for p in saved_paths],
+                prompt=message or "",
+                label="Nano Banana",
+            )
             _start_warm_new_outputs(saved_paths)
             await broadcast({
                 "type": "generation_done",

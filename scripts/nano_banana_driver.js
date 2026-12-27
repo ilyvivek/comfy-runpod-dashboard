@@ -204,7 +204,7 @@ async function cmdGenerate(opts) {
       const newChatBtn = page.locator('a[data-test-id="side-nav-sparkle-button"]').first();
       if (await newChatBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
         await newChatBtn.click();
-        await page.waitForTimeout(800);
+        await page.locator('div.ql-editor.textarea[contenteditable="true"]').first().waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
       }
     }
 
@@ -216,7 +216,6 @@ async function cmdGenerate(opts) {
         const item = page.locator('[role="menuitemradio"]').filter({ hasText: new RegExp(opts.mode, "i") }).first();
         if (await item.isVisible({ timeout: 3000 }).catch(() => false)) {
           await item.click();
-          await page.waitForTimeout(600);
           detectedModel = await detectModel(page);
         } else {
           await page.keyboard.press("Escape").catch(() => {});
@@ -237,7 +236,6 @@ async function cmdGenerate(opts) {
           .first();
         if (await createImgItem.isVisible({ timeout: 3000 }).catch(() => false)) {
           await createImgItem.click();
-          await page.waitForTimeout(500);
         } else {
           await page.keyboard.press("Escape").catch(() => {});
         }
@@ -266,7 +264,7 @@ async function cmdGenerate(opts) {
         uploadItem.click(),
       ]);
       await fileChooser.setFiles(refPath);
-      await page.waitForTimeout(1200);
+      await page.locator('button[aria-label*="Send message"]:not([disabled])').first().waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
     }
 
     const respSelector = "response-container, model-response";
@@ -277,7 +275,6 @@ async function cmdGenerate(opts) {
     const promptBox = page.locator('div.ql-editor.textarea[contenteditable="true"]').first();
     await promptBox.click();
     await promptBox.fill(opts.prompt);
-    await page.waitForTimeout(300);
 
     const sendBtn = page.locator('button[aria-label*="Send message"]').first();
     if (await sendBtn.isVisible({ timeout: 1500 }).catch(() => false)) {
@@ -298,7 +295,7 @@ async function cmdGenerate(opts) {
         .isVisible({ timeout: 200 })
         .catch(() => false);
       if ((respCount > beforeRespCount || mediaCount > beforeMediaCount) && !stopVisible) {
-        await page.waitForTimeout(1500);
+        await page.waitForTimeout(250);
         const stopStillVisible = await page
           .locator('button[aria-label*="Stop"]')
           .first()
@@ -309,7 +306,7 @@ async function cmdGenerate(opts) {
           break;
         }
       }
-      await page.waitForTimeout(1000);
+      await page.waitForTimeout(150);
     }
 
     if (!gotResponse) {
