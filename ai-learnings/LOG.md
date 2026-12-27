@@ -734,3 +734,11 @@ Tool: Antigravity | Task: Nano Banana two-queue daemon, PNG metadata, live outpu
 - Main chat stayed super lean (~10 steps), delegating all investigation (2 parallel Hydrogen Low), implementation (3 parallel helpers: driver, backend+metadata, reports), and build+commit (1 Hydrogen Low) cleanly.
 - Zero polling loops, zero main-chat builds, batched reads and edits, and AutoMIG speed rule forwarded live to the active driver helper.
 - Minor note: Driver Implementer auto-committed its own file via stop_guard before the final build commit; harmless, and final build+commit landed cleanly.
+
+## 2026-12-27 — Antigravity — Fix Nano Banana OUTPUT_DIR import and add separate guidelines + experiment tracking
+
+- **Tool:** Antigravity
+- **Task:** Fix Nano Banana OUTPUT_DIR ImportError + separate nano_banana_guidelines.md & engine="nano_banana" experiment tracking
+- **Scorecard:** 4m 10s total; main 9 API steps (avg 50k, 85% cache); 1 Hydrogen (Low) helper 13 API steps (avg 53k, 89% cache); 1 background build in helper; 0 protected files touched; 0 polling.
+- **What went well:** Batched initial reads (4 files in 1 turn) and delegated all 10 file edits + exe rebuild + commit/push in one shot to a single Hydrogen (Low) helper that finished in 13 steps.
+- **Misses / notes:** None on workflow; erify_built_exe.py had 1 pre-existing unrelated marker failure (pply_system_rules_edit).
