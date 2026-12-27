@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 from backend.ai_engines import limits as limits_mod
 from backend.ai_engines import store
+from backend.ai_engines import router as eng_router
 from backend.ai_engines.base import EngineError, EngineRequest, redact
 
 logger = logging.getLogger("AIEngine")
@@ -101,7 +102,7 @@ async def configs_activate(cid: str) -> dict[str, Any]:
             asyncio.create_task(prepare_session(model_mode=mode or None))
         except Exception as exc:
             logger.warning("[AIEngine] Could not schedule Gemini Web prepare: %s", exc)
-    elif prev_engine == "gemini_web" and new_engine != "gemini_web":
+    if prev_engine == "gemini_web" and new_engine != "gemini_web":
         try:
             from backend.nano_banana_browser import close_browser
             asyncio.create_task(close_browser())
