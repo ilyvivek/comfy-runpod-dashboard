@@ -1992,6 +1992,26 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                     label="Nano Banana",
                 )
                 _start_warm_new_outputs(saved_paths)
+                _exp_ids: list[str] = []
+                _gid = str(action.get("group_id") or "").strip()
+                _role = str(action.get("role") or "").strip()
+                if _gid and _role:
+                    from backend.experiments import record_experiment_image
+                    _var = str(action.get("variable") or "").strip()
+                    _intent = str(action.get("intent") or "").strip()
+                    for _idx_p, _sp in enumerate(saved_paths):
+                        _img_id = f"NB_{int(time.time())}_{_idx_p}"
+                        record_experiment_image(
+                            group_id=_gid,
+                            role=_role,
+                            variable=_var,
+                            image_id=_img_id,
+                            filename=_sp.name,
+                            date=_sp.parent.name,
+                            intent=_intent,
+                            engine="nano_banana",
+                        )
+                        _exp_ids.append(_img_id)
                 await broadcast({
                     "type": "generation_done",
                     "data": {
@@ -1999,7 +2019,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                         "source": "nano_banana",
                         "prompt_id": f"nano_banana_{int(time.time())}",
                         "files": [str(p) for p in saved_paths],
-                        "experiment_image_ids": [],
+                        "experiment_image_ids": _exp_ids,
                         "post_title": "Nano Banana",
                         "job_name": "Nano Banana",
                     },

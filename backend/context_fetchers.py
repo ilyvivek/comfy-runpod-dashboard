@@ -463,6 +463,16 @@ async def _f_guidelines_section(query: str, seen: set[str]) -> FetcherResult:
     return _render_items(f"guidelines section '{sec['title']}':", [(sec["title"], [_section_text(sec)])], seen)
 
 
+async def _f_nano_banana_guidelines(query: str, seen: set[str]) -> FetcherResult:
+    from backend.assistant import _nano_banana_guidelines_path
+    path = _nano_banana_guidelines_path()
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        text = "(nano_banana_guidelines.md not found)"
+    return _render_items("NANO BANANA GUIDELINES (full file):", [("nano_banana_guidelines.md", [text])], seen)
+
+
 async def _f_prompt_template(query: str, seen: set[str]) -> FetcherResult:
     """The image prompt template — its OWN live file (read-before-edit).
 
@@ -1609,6 +1619,7 @@ FETCHERS: dict[str, Fetcher] = {
     "settings_library": _f_settings_library,
     "guidelines_toc": _f_guidelines_toc,
     "guidelines_section": _f_guidelines_section,
+    "nano_banana_guidelines": _f_nano_banana_guidelines,
     "prompt_template": _f_prompt_template,
     "guidelines_essential": _f_guidelines_essential,
     "guidelines_occasional": _f_guidelines_occasional,
@@ -1668,6 +1679,7 @@ CATALOG_LINES: list[str] = [
     "settings_library — the settings building blocks [repeat: yes — new query]",
     "guidelines_toc — section list of the guidelines file [repeat: no — complete set]",
     "guidelines_section — one full verbatim guidelines section by name [repeat: yes — new section]",
+    "nano_banana_guidelines — full Nano Banana (Gemini Web) guidelines and experiment notes [repeat: no — complete file]",
     "prompt_template — the image prompt skeleton and criteria, read from its OWN live file; the app ALWAYS sends it in the system prompt, so fetch it only to read the exact text before proposing an edit [repeat: no — complete set]",
     "system_rules — YOUR OWN RULES (the system-prompt rules, in two live files), read before proposing an approval-gated edit (target system_rules): give a phrase as the query to get the matching paragraph(s) with the lines around them, or no query to list the headings [repeat: yes — new query]",
     "guidelines_essential — the [ESSENTIAL] tier lines only [repeat: no — complete set]",

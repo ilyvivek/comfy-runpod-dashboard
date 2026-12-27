@@ -146,6 +146,7 @@ def record_experiment_image(
     intent: str = "",
     run_id: str = "",
     applied: dict[str, Any] | None = None,
+    engine: str = "",
 ) -> dict[str, Any] | None:
     """Record one saved experiment image in its comparison group.
 
@@ -187,6 +188,8 @@ def record_experiment_image(
     # job of the same group).
     if not group.get("variable") and variable:
         group["variable"] = str(variable).strip()
+    if engine and not group.get("engine"):
+        group["engine"] = str(engine).strip()
     images = group.setdefault("images", [])
     entry = {
         "image_id": str(image_id or "").upper(),
@@ -197,6 +200,8 @@ def record_experiment_image(
         "run_id": str(run_id or "").strip(),
         "recorded_at": time.time(),
     }
+    if engine:
+        entry["engine"] = str(engine).strip()
     # ACTUAL PARAMS (user mandate 2026-09-25): record what was ACTUALLY sent to
     # ComfyUI (seed, steps, cfg, the real per-LoRA strengths) so the compare
     # view shows facts, not just the AI's stated intent. The app never changes

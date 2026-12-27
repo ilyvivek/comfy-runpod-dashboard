@@ -251,6 +251,7 @@ def set_active_model(model_id: str) -> None:
 
 KNOWLEDGE_FILENAME = "assistant_knowledge.md"
 GUIDELINES_FILENAME = "assistant_guidelines.md"
+NANO_BANANA_GUIDELINES_FILENAME = "nano_banana_guidelines.md"
 
 # GUARDED ACTIONS (user mandate 2026-08-28; ENFORCEMENT REMOVED 2026-09-21):
 # these actions cost money, delete data, modify memory, install code, or change
@@ -325,6 +326,34 @@ def _guidelines_path() -> Path:
         logger.warning("[Assistant] No guidelines template found bundled or at %s — starting empty.", live)
         return live
     return Path(__file__).resolve().parent / GUIDELINES_FILENAME
+
+
+def _nano_banana_guidelines_path() -> Path:
+    """Locate the LIVE Nano Banana guidelines file next to the exe (frozen) or via data_file."""
+    if getattr(sys, "frozen", False):
+        live = Path(sys.executable).resolve().parent / NANO_BANANA_GUIDELINES_FILENAME
+        if live.exists():
+            return live
+        bundled = Path(getattr(sys, "_MEIPASS", "")) / "backend" / NANO_BANANA_GUIDELINES_FILENAME
+        try:
+            if bundled.exists():
+                shutil.copyfile(bundled, live)
+                logger.info("[Assistant] Seeded Nano Banana guidelines at %s from bundled template.", live)
+                return live
+        except Exception as exc:
+            logger.warning("[Assistant] Could not seed Nano Banana guidelines at %s: %s", live, exc)
+        return live
+    from backend.data_paths import data_file
+    live = data_file(NANO_BANANA_GUIDELINES_FILENAME)
+    if live.exists():
+        return live
+    src_template = Path(__file__).resolve().parent / NANO_BANANA_GUIDELINES_FILENAME
+    try:
+        if src_template.exists():
+            shutil.copyfile(src_template, live)
+    except Exception as exc:
+        logger.warning("[Assistant] Could not seed Nano Banana guidelines at %s: %s", live, exc)
+    return live
 
 
 def load_guidelines() -> str:
@@ -2579,7 +2608,9 @@ def apply_guidelines_edit(find: str, replace: str) -> dict[str, Any]:
     return result
 
 
-def apply_system_rules_edit(find: str, replace: str) -> dict[str, Any]:
+def apply_nano_banana_guidelines_edit(find: str, replace: str) -> dict[str, Any]:
+    """Apply one approved find/replace edit to the Nano Banana guidelines file."""
+    return _apply_md_edit(_nano_banana_guidelines_path(), find, replace, "Nano Banana Guidelines")
     """Apply one approved find/replace edit to the AI's own rules (either live Tier-0 file).
 
     `find` must occur exactly once across BOTH files; the file that holds it is edited."""
@@ -6925,6 +6956,7 @@ async def _chat_stream_inner(
                                 saved_paths: list[Path],
                                 req_prompt: str,
                                 plan_index: int,
+                                req_item: dict[str, Any],
                             ) -> None:
                                 _nb_job = generation_queue.record_external_completed_job(
                                     files=[str(p) for p in saved_paths],
@@ -6932,6 +6964,26 @@ async def _chat_stream_inner(
                                     label="Nano Banana",
                                 )
                                 _start_warm_new_outputs(saved_paths)
+                                _exp_ids: list[str] = []
+                                _gid = str(req_item.get("group_id") or "").strip()
+                                _role = str(req_item.get("role") or "").strip()
+                                if _gid and _role:
+                                    from backend.experiments import record_experiment_image
+                                    _var = str(req_item.get("variable") or "").strip()
+                                    _intent = str(req_item.get("intent") or "").strip()
+                                    for _idx_p, _sp in enumerate(saved_paths):
+                                        _img_id = f"NB_{int(time.time())}_{plan_index}_{_idx_p}"
+                                        record_experiment_image(
+                                            group_id=_gid,
+                                            role=_role,
+                                            variable=_var,
+                                            image_id=_img_id,
+                                            filename=_sp.name,
+                                            date=_sp.parent.name,
+                                            intent=_intent,
+                                            engine="nano_banana",
+                                        )
+                                        _exp_ids.append(_img_id)
                                 await broadcast({
                                     "type": "generation_done",
                                     "data": {
@@ -6939,7 +6991,7 @@ async def _chat_stream_inner(
                                         "source": "nano_banana",
                                         "prompt_id": f"nano_banana_{int(time.time())}",
                                         "files": [str(p) for p in saved_paths],
-                                        "experiment_image_ids": [],
+                                        "experiment_image_ids": _exp_ids,
                                         "post_title": "Nano Banana",
                                         "job_name": "Nano Banana",
                                         "nb_batch_id": _nb_batch_id,
@@ -6964,14 +7016,14 @@ async def _chat_stream_inner(
                                     if _nb_t_model and _nb_t_model != "nano-banana":
                                         _nb_mode = _nb_t_model
 
-                                def _make_callbacks(req_prompt: str, plan_idx: int):
+                                def _make_callbacks(req_prompt: str, plan_idx: int, req_item: dict[str, Any]):
                                     def _on_done(ev: dict[str, Any]) -> None:
                                         nonlocal _nb_pending, _nb_detected_model
                                         saved = [Path(p) for p in (ev.get("files") or ([ev["path"]] if ev.get("path") else [])) if p]
                                         if saved:
                                             _nb_loop.call_soon_threadsafe(
-                                                lambda sp=saved, rp=req_prompt, pi=plan_idx: asyncio.create_task(
-                                                    _record_and_broadcast_nb(sp, rp, pi)
+                                                lambda sp=saved, rp=req_prompt, pi=plan_idx, ri=req_item: asyncio.create_task(
+                                                    _record_and_broadcast_nb(sp, rp, pi, ri)
                                                 )
                                             )
                                         with _nb_state_lock:
@@ -6994,7 +7046,7 @@ async def _chat_stream_inner(
 
                                     return _on_done, _on_fail
 
-                                _cb_done, _cb_fail = _make_callbacks(_nb_prompt, _nb_idx)
+                                _cb_done, _cb_fail = _make_callbacks(_nb_prompt, _nb_idx, _nb_req)
                                 _nb_subagent.enqueue(
                                     prompt=_nb_prompt,
                                     user_request=str(message or "").strip(),

@@ -53,6 +53,7 @@ REM are untouched.
     --add-data "%CD%\assets\app_icons;assets\app_icons" ^
     --add-data "%CD%\backend\assistant_knowledge.md;backend" ^
     --add-data "%CD%\backend\assistant_guidelines.md;backend" ^
+    --add-data "%CD%\backend\nano_banana_guidelines.md;backend" ^
     --add-data "%CD%\backend\prompt_template.md;backend" ^
     --add-data "%CD%\backend\tier0_rules.md;backend" ^
     --add-data "%CD%\backend\tier0_creative_process.md;backend" ^

@@ -52,7 +52,7 @@ record_feedback, request_raw_access,
 add_listener, remove_listener, delete_recipe, import_recipe, set_disk, build_workflow, generate_nano_banana.
 FORBIDDEN for IMAGES: set_workflow (an image ALWAYS builds fresh via build_workflow) and use_recipe; set_gpu is always forbidden. VIDEO GRAPH EXCEPTION (user decision 2026-11-27): a VIDEO job MAY reuse a stored video graph by naming its WORKFLOW id (wf_...) in the job's "workflow" field (a recipe id rc_... also works). Image generation is completely unchanged.
 
-SUBAGENTS (NANO BANANA AND PLAN WRITER): Check the runtime subagents note attached to the turn to see which subagents are currently configured. Both are optional. When Nano Banana is listed as available, emit one or more fenced `handoff-nano-banana` JSON blocks (or a `prompts` list inside one block; fields: `prompt` or `prompts`, optional `reference_image`, optional `model_mode`, optional `aspect_ratio`, optional `new_chat` defaulting to true) to automatically open Chrome, set up Gemini Web, generate the images, and stream them to Outputs without booting a RunPod pod; you can also add more prompts to the same running Nano Banana subagent in later turns. When Plan Writer is listed as available, emit `handoff-plan-writer` when you want the Plan Writer subagent to write the final technical prompt and `app-plan` JSON.
+SUBAGENTS (NANO BANANA AND PLAN WRITER): Check the runtime subagents note attached to the turn to see which subagents are currently configured. Both are optional. When Nano Banana is listed as available, emit one or more fenced `handoff-nano-banana` JSON blocks (or a `prompts` list inside one block; fields: `prompt` or `prompts`, optional `reference_image`, optional `model_mode`, optional `aspect_ratio`, optional `new_chat` defaulting to true) to automatically open Chrome, set up Gemini Web, generate the images, and stream them to Outputs without booting a RunPod pod; you can also add more prompts to the same running Nano Banana subagent in later turns. When prompting or recording experiment findings for Nano Banana, fetch `nano_banana_guidelines` on demand and edit it with target `"nano_banana_guidelines"` (never mix Nano Banana notes into ComfyUI `guidelines`); for Nano Banana comparison experiments, include `group_id`, `role`, and `variable` on the handoff item so it is tracked with `engine="nano_banana"`. When Plan Writer is listed as available, emit `handoff-plan-writer` when you want the Plan Writer subagent to write the final technical prompt and `app-plan` JSON.
 
 MEMORY EDITS (the `edit` action — HARD RULES, session 223 2026-09-30):
 - A note or result on a MODEL uses the STRUCTURED APPEND form: the edit action carries the
@@ -104,7 +104,7 @@ MEMORY EDITS (the `edit` action — HARD RULES, session 223 2026-09-30):
 - THE `target` VALUE IS EXACTLY ONE OF THE SEVEN PLAIN TOKENS (HARD RULE, 2026-11-29 - seen
   live: a puppy-pose verdict edit was rejected NINE times and never landed because the target
   carried a section appended after a colon): the only valid `target` values for `edit` are
-  the bare words "guidelines", "knowledge", "taste_profile", "open_questions",
+  the bare words "guidelines", "nano_banana_guidelines", "knowledge", "taste_profile", "open_questions",
   "prompt_template", "system_rules", and "model:<filename>". NEVER write the section name inside `target` — never
   "guidelines:Subject & anatomy priorities", never any "guidelines:<something>" string, and
   never "guidelines_section". The app rejects ANY other string as an unknown target and

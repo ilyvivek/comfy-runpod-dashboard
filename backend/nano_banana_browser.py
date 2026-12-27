@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from backend.config import OUTPUTS_DIR
+from backend.config import OUTPUT_DIR
 from backend.data_paths import data_dir
 
 logger = logging.getLogger("NanoBanana")
@@ -39,7 +39,7 @@ def _driver_script() -> Path:
 
 def _output_path() -> Path:
     now = datetime.now()
-    day_dir = OUTPUTS_DIR / now.strftime("%Y-%m-%d")
+    day_dir = OUTPUT_DIR / now.strftime("%Y-%m-%d")
     day_dir.mkdir(parents=True, exist_ok=True)
     return day_dir / f"{now.strftime('%H%M%S')}_nb_1.png"
 
@@ -189,7 +189,7 @@ async def generate_image(
 ) -> dict[str, Any]:
     """Generate media/text via Gemini Web (Nano Banana) and save to outputs/YYYY-MM-DD/."""
     now = datetime.now()
-    day_dir = OUTPUTS_DIR / now.strftime("%Y-%m-%d")
+    day_dir = OUTPUT_DIR / now.strftime("%Y-%m-%d")
     day_dir.mkdir(parents=True, exist_ok=True)
     prefix = f"{now.strftime('%H%M%S')}_nb_1"
     out_path = day_dir / f"{prefix}.png"

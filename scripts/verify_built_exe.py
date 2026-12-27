@@ -1241,6 +1241,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-12-13: start_pod (AI-controlled early pod start) + system_rules (read the AI's own rules).
         ("start_pod fetcher (2026-12-13)", "_f_start_pod", "name"),
         ("system_rules fetcher (2026-12-13)", "_f_system_rules", "name"),
+        ("nano_banana_guidelines fetcher (2026-12-27)", "_f_nano_banana_guidelines", "name"),
         ("start_pod rule in the request-type map (2026-12-13)", "EARLY POD START: in this FIRST fetch round, also include start_pod", "string"),
         # 2026-11-27 (video memory + reuse): three video fetchers.
         ("video fetchers (2026-11-27)", "video_workflows", "string"),

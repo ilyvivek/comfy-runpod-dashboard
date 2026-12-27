@@ -56,7 +56,7 @@ UNKNOWN_KNOWLEDGE_LINE = (
     "(knowledge section 13.5). Or design an isolation test, or ask the user after the run; do NOT guess silently)"
 )
 
-VALID_TARGETS_HINT = "guidelines, knowledge, taste_profile, prompt_template, system_rules, model:<filename>, open_questions"
+VALID_TARGETS_HINT = "guidelines, nano_banana_guidelines, knowledge, taste_profile, prompt_template, system_rules, model:<filename>, open_questions"
 
 
 def render_model_knowledge_line(entry: dict[str, Any]) -> str:
@@ -436,6 +436,10 @@ def apply_edit(
         if result.get("ok") and episodes:
             result["episodes_marked"] = mark_episodes_distilled([str(e) for e in episodes])
         return result
+    if target == "nano_banana_guidelines":
+        from backend.assistant import apply_nano_banana_guidelines_edit
+
+        return apply_nano_banana_guidelines_edit(find, replace)
     if target == "knowledge":
         from backend.assistant import apply_knowledge_edit
 
