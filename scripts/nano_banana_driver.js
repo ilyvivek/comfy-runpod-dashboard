@@ -59,27 +59,38 @@ async function isCdpUp() {
 
 async function ensureChromeVisible() {
   if (await isCdpUp()) return;
-  if (!fs.existsSync(CHROME_EXE)) {
-    throw new Error(`Chrome executable not found at ${CHROME_EXE}`);
+  const useElectron = (process.env.NANO_BANANA_BROWSER || "electron").toLowerCase() === "electron";
+  const electronExe = path.resolve(__dirname, "..", "node_modules", "electron", "dist", "electron.exe");
+  let child;
+  if (useElectron && fs.existsSync(electronExe)) {
+    child = spawn(
+      electronExe,
+      [path.resolve(__dirname, "nano_banana_electron.js")],
+      { detached: true, stdio: "ignore", windowsHide: false }
+    );
+  } else {
+    if (!fs.existsSync(CHROME_EXE)) {
+      throw new Error(`Chrome executable not found at ${CHROME_EXE}`);
+    }
+    fs.mkdirSync(PROFILE_DIR, { recursive: true });
+    child = spawn(
+      CHROME_EXE,
+      [
+        `--remote-debugging-port=${CDP_PORT}`,
+        `--user-data-dir=${PROFILE_DIR}`,
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--force-dark-mode",
+        "--hide-crash-restore-bubble",
+        "--disable-background-timer-throttling",
+        "--disable-renderer-backgrounding",
+        "--disable-backgrounding-occluded-windows",
+        "--disable-popup-blocking",
+        GEMINI_URL,
+      ],
+      { detached: true, stdio: "ignore", windowsHide: false }
+    );
   }
-  fs.mkdirSync(PROFILE_DIR, { recursive: true });
-  const child = spawn(
-    CHROME_EXE,
-    [
-      `--remote-debugging-port=${CDP_PORT}`,
-      `--user-data-dir=${PROFILE_DIR}`,
-      "--no-first-run",
-      "--no-default-browser-check",
-      "--force-dark-mode",
-      "--hide-crash-restore-bubble",
-      "--disable-background-timer-throttling",
-      "--disable-renderer-backgrounding",
-      "--disable-backgrounding-occluded-windows",
-      "--disable-popup-blocking",
-      GEMINI_URL,
-    ],
-    { detached: true, stdio: "ignore", windowsHide: false }
-  );
   child.unref();
 
   const deadline = Date.now() + 15000;
@@ -127,7 +138,7 @@ async function getGeminiPage(browser, navigateIfMissing = true) {
 
 async function detectModel(page) {
   try {
-    const btn = page.locator('button[data-test-id="bard-mode-switcher"]').first();
+    const btn = page.locator('button[data-test-id="bard-mode-menu-button"], button[data-test-id="bard-mode-switcher"]').first();
     if ((await btn.count()) === 0) return null;
     const label = (await btn.getAttribute("aria-label")) || "";
     const m = label.match(/currently\s+(.+)$/i);
@@ -142,7 +153,7 @@ async function scrapeModels(page) {
   const availableModels = [];
   const seen = new Set();
   try {
-    const switcher = page.locator('button[data-test-id="bard-mode-switcher"]').first();
+    const switcher = page.locator('button[data-test-id="bard-mode-menu-button"], button[data-test-id="bard-mode-switcher"]').first();
     if (await switcher.isVisible({ timeout: 3000 }).catch(() => false)) {
       await switcher.click();
       const items = page.locator('[role="menuitemradio"]');
@@ -166,7 +177,11 @@ async function scrapeModels(page) {
 }
 
 async function ensureCreateImageMode(page) {
-  const deselectBtn = page.getByRole("button", { name: /Deselect Images/i }).first();
+  const deselectBtn = page
+    .locator('button[aria-label*="Deselect" i], button[aria-label*="Remove" i]')
+    .filter({ hasText: /Image/i })
+    .or(page.getByRole("button", { name: /Deselect.*Image/i }))
+    .first();
   if (await deselectBtn.isVisible({ timeout: 1000 }).catch(() => false)) {
     return true;
   }
@@ -175,7 +190,7 @@ async function ensureCreateImageMode(page) {
     if (await toolsBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
       await toolsBtn.click();
       const createImgItem = page
-        .locator('[role="menuitemcheckbox"], gem-menu-item-content')
+        .locator('gem-menu-item[role="menuitemcheckbox"], [role="menuitemcheckbox"], gem-menu-item-content')
         .filter({ hasText: /Create image/i })
         .first();
       if (await createImgItem.isVisible({ timeout: 3000 }).catch(() => false)) {
@@ -284,7 +299,7 @@ async function cmdPrepare(opts) {
     const availableModels = scraped.available_models;
 
     if (opts.mode && (!detectedModel || !detectedModel.toLowerCase().includes(opts.mode.toLowerCase()))) {
-      const switcher = page.locator('button[data-test-id="bard-mode-switcher"]').first();
+      const switcher = page.locator('button[data-test-id="bard-mode-menu-button"], button[data-test-id="bard-mode-switcher"]').first();
       if (await switcher.isVisible({ timeout: 3000 }).catch(() => false)) {
         await switcher.click();
         const item = page.locator('[role="menuitemradio"]').filter({ hasText: new RegExp(opts.mode, "i") }).first();
@@ -369,7 +384,7 @@ async function cmdGenerate(opts) {
 
     let detectedModel = await detectModel(page);
     if (opts.mode && (!detectedModel || !detectedModel.toLowerCase().includes(opts.mode.toLowerCase()))) {
-      const switcher = page.locator('button[data-test-id="bard-mode-switcher"]').first();
+      const switcher = page.locator('button[data-test-id="bard-mode-menu-button"], button[data-test-id="bard-mode-switcher"]').first();
       if (await switcher.isVisible({ timeout: 3000 }).catch(() => false)) {
         await switcher.click();
         const item = page.locator('[role="menuitemradio"]').filter({ hasText: new RegExp(opts.mode, "i") }).first();
