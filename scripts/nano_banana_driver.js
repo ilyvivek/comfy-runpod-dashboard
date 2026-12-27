@@ -363,20 +363,46 @@ async function cmdGenerate(opts) {
       let saved = false;
       try {
         await mediaEl.hover();
-        const dlMenuItem = page
-          .locator('gem-menu-item-content, [role="menuitem"], button')
-          .filter({ hasText: /Download image|Download video|^Download$/i })
+        const hoverDlBtn = page
+          .locator('button[aria-label*="Download" i], [role="menuitem"][aria-label*="Download" i]')
           .first();
-        if (await dlMenuItem.isVisible({ timeout: 2500 }).catch(() => false)) {
+        if (await hoverDlBtn.isVisible({ timeout: 600 }).catch(() => false)) {
           const [download] = await Promise.all([
-            page.waitForEvent("download", { timeout: 15000 }),
-            dlMenuItem.click(),
+            page.waitForEvent("download", { timeout: 20000 }),
+            hoverDlBtn.click(),
           ]);
           await download.saveAs(targetPath);
           saved = true;
         }
       } catch {
         saved = false;
+      }
+
+      if (!saved) {
+        let lightboxOpened = false;
+        try {
+          await mediaEl.click();
+          lightboxOpened = true;
+          const lbDl = page
+            .locator(
+              'button[aria-label*="Download" i], [role="menuitem"]:has-text("Download"), gem-menu-item-content:has-text("Download")'
+            )
+            .first();
+          if (await lbDl.isVisible({ timeout: 3000 }).catch(() => false)) {
+            const [download] = await Promise.all([
+              page.waitForEvent("download", { timeout: 20000 }),
+              lbDl.click(),
+            ]);
+            await download.saveAs(targetPath);
+            saved = true;
+          }
+        } catch {
+          saved = false;
+        } finally {
+          if (lightboxOpened) {
+            await page.keyboard.press("Escape").catch(() => {});
+          }
+        }
       }
 
       if (!saved && src && src.startsWith("http")) {
