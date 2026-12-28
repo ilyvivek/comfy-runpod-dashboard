@@ -4572,6 +4572,7 @@ async def _run_agent(session: AgentSession) -> None:
             and (step or {}).get("action", {}).get("type") == "generate_nano_banana"
         ]
         if _nb_steps:
+            from backend.generation_queue import generation_queue
             from backend.nano_banana_settings import get_agy_cooldown, load_nano_banana_settings
             _nb_defaults = load_nano_banana_settings()
             _nb_backend = "webview2" if get_agy_cooldown().get("active") else "antigravity"
