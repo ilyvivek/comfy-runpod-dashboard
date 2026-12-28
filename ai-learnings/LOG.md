@@ -864,3 +864,11 @@ Main: 11 steps (avg 51.7k). Helper (Gemini Hydrogen Low): 18 steps (avg 55.4k), 
 - Numbers: Main 7 API steps (avg 52.6k), 1 Hydrogen-Low helper 10 API steps (avg 40.6k, 92% cache hit), 4m 38s total, 58% batched, 0 look-only streaks, 0 polling, 1 background build.
 - Misses: none — clean batching, plan-before-edit, single-shot helper brief, background build, and zero wasted turns.
 - Next time: keep the same pattern (batch initial reads, concise plan, single Hydrogen-Low helper for edits + build + commit).
+
+## 2026-12-28 — Antigravity — Nano Banana native WebView2 download + parallel/plan/flash fixes
+
+- Tool: Antigravity
+- Task: Nano Banana native WebView2 download interception, model menu, parallel isolation, Plan card status, and window flash fix
+- Numbers: Main 7 API steps (56.7k avg), 1 Hydrogen Low helper 13 API steps (44.0k avg), 60% batched, 1 background build, 0 polling, 7m 25s total
+- Misses: None — clean batched investigation, plan-then-stop respected, single Hydrogen Low helper did all edits/build/commit/push well under caps
+- Next time: Keep this exact pattern (2 batched main-chat lookup turns -> concise plan -> 1 Hydrogen Low helper for edits + background build + commit/push)
