@@ -2893,7 +2893,10 @@
             return `${idx}:${aid}:${titleText}`;
         }).join("|");
 
-        if (expOn) {
+        const { allJobs, groups, sections } = collectTimelineGroups();
+        const hasNbJobs = _nbList().length > 0 || allJobs.some((j) => j.source === "nano_banana");
+
+        if (expOn && !hasNbJobs) {
             if (expBar) {
                 expBar.hidden = false;
                 updateExpBottomBar();
@@ -2916,7 +2919,6 @@
         }
 
         if (expBar) expBar.hidden = true;
-        const { allJobs, groups, sections } = collectTimelineGroups();
         const hasPreviewCap = providerProfile((S.podStatus || {}).provider).preview;
         const sesNow = currentSessionObj();
         const nbFailList = (sesNow && Array.isArray(sesNow.nb_failures)) ? sesNow.nb_failures : [];
@@ -3168,6 +3170,9 @@
         }
         const noPods = !S.pods.length;
         if (!allJobs.length && !S.pods.length) {
+            if (_nbList().length > 0) {
+                return `<div id="ah-pod-slot"></div>${nanoBananaCardsHtml(currentSessionObj())}`;
+            }
             return `<div id="ah-pod-slot"></div><div class="ah-out-empty">No outputs in this session yet. Describe an image in the chat or approve a plan to start generating.</div>`;
         }
 

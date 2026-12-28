@@ -10905,60 +10905,14 @@ function initShell() {
 
 async function _initNanoBananaSettings() {
     const hideToggle = $("nb-hide-window-toggle");
-    const modelSelect = $("nb-model-mode-select");
+    const dropdown = $("nb-model-dropdown");
+    const modelBtn = $("nb-model-mode-btn");
+    const modelLabel = $("nb-model-mode-label");
+    const modelMenu = $("nb-model-mode-menu");
     const modelHint = $("nb-model-mode-hint");
-    if (!hideToggle && !modelSelect) return;
+    if (!hideToggle && !dropdown) return;
 
-    try {
-        const [settingsResp, status] = await Promise.all([
-            fetch("/api/nano-banana/settings").then((r) => (r.ok ? r.json() : {})).catch(() => ({})),
-            fetch("/api/nano-banana/status?force=true").then((r) => (r.ok ? r.json() : {})).catch(() => ({})),
-        ]);
-        const nbSettings = (settingsResp && settingsResp.settings) || settingsResp || {};
-        if (hideToggle) {
-            hideToggle.checked = Boolean(nbSettings.hide_gemini_window);
-        }
-        if (modelSelect) {
-            const models = Array.isArray(status.available_models) ? status.available_models : [];
-            modelSelect.innerHTML = '<option value="">Auto (don\'t change)</option>';
-            for (const item of models) {
-                if (typeof item === "string") {
-                    const opt = document.createElement("option");
-                    opt.value = item;
-                    opt.textContent = item;
-                    modelSelect.appendChild(opt);
-                } else if (item && typeof item === "object" && item.label) {
-                    const children = Array.isArray(item.children) ? item.children : [];
-                    if (children.length > 0) {
-                        const grp = document.createElement("optgroup");
-                        grp.label = item.label;
-                        const parentOpt = document.createElement("option");
-                        parentOpt.value = item.label;
-                        parentOpt.textContent = item.label;
-                        grp.appendChild(parentOpt);
-                        for (const ch of children) {
-                            const chLabel = typeof ch === "string" ? ch : (ch && ch.label) || "";
-                            if (!chLabel) continue;
-                            const opt = document.createElement("option");
-                            opt.value = chLabel;
-                            opt.textContent = chLabel;
-                            grp.appendChild(opt);
-                        }
-                        modelSelect.appendChild(grp);
-                    } else {
-                        const opt = document.createElement("option");
-                        opt.value = item.label;
-                        opt.textContent = item.sublabel ? `${item.label} — ${item.sublabel}` : item.label;
-                        modelSelect.appendChild(opt);
-                    }
-                }
-            }
-            modelSelect.value = nbSettings.model_mode || "";
-            if (modelHint && models.length > 0) {
-                modelHint.textContent = `${models.length} Gemini model option(s) loaded.`;
-            }
-        }
-    } catch (_) {}
+    let selectedValue = "";
 
     const saveSetting = async (payload, label) => {
         try {
@@ -10971,16 +10925,171 @@ async function _initNanoBananaSettings() {
         } catch (_) {}
     };
 
+    const closeMenu = () => {
+        if (!modelMenu || !modelBtn) return;
+        modelMenu.hidden = true;
+        modelBtn.setAttribute("aria-expanded", "false");
+        modelMenu.querySelectorAll(".nb-model-submenu-wrap.open").forEach((el) => el.classList.remove("open"));
+    };
+
+    const updateSelectionUI = (val) => {
+        selectedValue = val || "";
+        if (modelLabel) {
+            modelLabel.textContent = selectedValue || "Auto (don't change)";
+        }
+        if (modelMenu) {
+            modelMenu.querySelectorAll(".nb-model-item[data-value]").forEach((el) => {
+                el.classList.toggle("selected", el.dataset.value === selectedValue);
+            });
+        }
+    };
+
+    const buildMenu = (rawModels) => {
+        if (!modelMenu) return;
+        modelMenu.innerHTML = "";
+
+        const fallbackDefaults = [
+            "Auto (Adapts to your needs)",
+            "Everyday help (Helium)",
+            "Deeper analysis (Neon)",
+            "Code & complex work (Carbon)",
+        ];
+        const baseModels = Array.isArray(rawModels) && rawModels.length > 0 ? rawModels.slice() : fallbackDefaults;
+
+        // Ensure a "Thinking level" nested submenu item is ALWAYS present
+        const hasThinking = baseModels.some(
+            (m) => m && typeof m === "object" && Array.isArray(m.children) && m.children.length > 0 && /thinking/i.test(m.label || "")
+        );
+        if (!hasThinking) {
+            baseModels.push({
+                label: "Thinking level",
+                children: [
+                    "Low (Fast and efficient)",
+                    "Medium (Balanced depth)",
+                    "High (Extra thorough)",
+                ],
+            });
+        }
+
+        const makeLeaf = (value, text, subtext) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "nb-model-item";
+            btn.setAttribute("role", "menuitem");
+            btn.dataset.value = value;
+            if (value === selectedValue) btn.classList.add("selected");
+            const lbl = document.createElement("span");
+            lbl.className = "nb-model-item-label";
+            lbl.textContent = text;
+            btn.appendChild(lbl);
+            if (subtext) {
+                const sub = document.createElement("span");
+                sub.className = "nb-model-item-sub";
+                sub.textContent = subtext;
+                btn.appendChild(sub);
+            }
+            btn.addEventListener("click", (e) => {
+                e.stopPropagation();
+                updateSelectionUI(value);
+                closeMenu();
+                saveSetting({ model_mode: value }, "default model");
+            });
+            return btn;
+        };
+
+        // Top-level "Auto (don't change)" option
+        modelMenu.appendChild(makeLeaf("", "Auto (don't change)", ""));
+
+        for (const item of baseModels) {
+            if (typeof item === "string") {
+                modelMenu.appendChild(makeLeaf(item, item, ""));
+            } else if (item && typeof item === "object" && item.label) {
+                const children = Array.isArray(item.children) ? item.children : [];
+                if (children.length > 0) {
+                    const wrap = document.createElement("div");
+                    wrap.className = "nb-model-submenu-wrap";
+
+                    const parentBtn = document.createElement("button");
+                    parentBtn.type = "button";
+                    parentBtn.className = "nb-model-item nb-model-parent";
+                    parentBtn.setAttribute("aria-haspopup", "true");
+                    const pLbl = document.createElement("span");
+                    pLbl.className = "nb-model-item-label";
+                    pLbl.textContent = item.label;
+                    const arrow = document.createElement("span");
+                    arrow.className = "nb-model-arrow";
+                    arrow.setAttribute("aria-hidden", "true");
+                    arrow.innerHTML = "&#9656;";
+                    parentBtn.appendChild(pLbl);
+                    parentBtn.appendChild(arrow);
+
+                    const subMenu = document.createElement("div");
+                    subMenu.className = "nb-model-submenu";
+                    subMenu.setAttribute("role", "menu");
+                    for (const ch of children) {
+                        const chLabel = typeof ch === "string" ? ch : (ch && ch.label) || "";
+                        const chSub = typeof ch === "object" && ch && ch.sublabel ? ch.sublabel : "";
+                        if (!chLabel) continue;
+                        subMenu.appendChild(makeLeaf(chLabel, chLabel, chSub));
+                    }
+
+                    parentBtn.addEventListener("click", (e) => {
+                        e.stopPropagation();
+                        const wasOpen = wrap.classList.contains("open");
+                        modelMenu.querySelectorAll(".nb-model-submenu-wrap.open").forEach((el) => el.classList.remove("open"));
+                        if (!wasOpen) wrap.classList.add("open");
+                    });
+
+                    wrap.appendChild(parentBtn);
+                    wrap.appendChild(subMenu);
+                    modelMenu.appendChild(wrap);
+                } else {
+                    modelMenu.appendChild(makeLeaf(item.label, item.label, item.sublabel || ""));
+                }
+            }
+        }
+    };
+
+    try {
+        const [settingsResp, status] = await Promise.all([
+            fetch("/api/nano-banana/settings").then((r) => (r.ok ? r.json() : {})).catch(() => ({})),
+            fetch("/api/nano-banana/status?force=true").then((r) => (r.ok ? r.json() : {})).catch(() => ({})),
+        ]);
+        const nbSettings = (settingsResp && settingsResp.settings) || settingsResp || {};
+        if (hideToggle) {
+            hideToggle.checked = Boolean(nbSettings.hide_gemini_window);
+        }
+        if (dropdown) {
+            const models = Array.isArray(status.available_models) ? status.available_models : [];
+            selectedValue = nbSettings.model_mode || "";
+            buildMenu(models);
+            updateSelectionUI(selectedValue);
+            if (modelHint && models.length > 0) {
+                modelHint.textContent = `${models.length} Gemini model option(s) loaded.`;
+            }
+        }
+    } catch (_) {}
+
     if (hideToggle && !hideToggle.dataset.nbWired) {
         hideToggle.dataset.nbWired = "1";
         hideToggle.addEventListener("change", () => {
             saveSetting({ hide_gemini_window: !!hideToggle.checked }, "window setting");
         });
     }
-    if (modelSelect && !modelSelect.dataset.nbWired) {
-        modelSelect.dataset.nbWired = "1";
-        modelSelect.addEventListener("change", () => {
-            saveSetting({ model_mode: modelSelect.value }, "default model");
+    if (modelBtn && !modelBtn.dataset.nbWired) {
+        modelBtn.dataset.nbWired = "1";
+        modelBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            if (!modelMenu) return;
+            const willOpen = modelMenu.hidden;
+            modelMenu.hidden = !willOpen;
+            modelBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+        });
+        document.addEventListener("click", (e) => {
+            if (dropdown && !dropdown.contains(e.target)) closeMenu();
+        });
+        document.addEventListener("keydown", (e) => {
+            if (e.key === "Escape") closeMenu();
         });
     }
 }

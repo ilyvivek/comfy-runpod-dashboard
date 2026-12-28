@@ -687,10 +687,14 @@
                             </label>
                             <p class="hint">When on, Gemini runs hidden in the background. Turn off to watch and interact with the Gemini window during generation.</p>
 
-                            <label class="field-label" for="nb-model-mode-select">Default Gemini model</label>
-                            <select id="nb-model-mode-select" class="input">
-                                <option value="">Auto (don't change)</option>
-                            </select>
+                            <label class="field-label" for="nb-model-mode-btn">Default Gemini model</label>
+                            <div id="nb-model-dropdown" class="nb-model-dropdown">
+                                <button type="button" id="nb-model-mode-btn" class="input nb-model-trigger" aria-haspopup="true" aria-expanded="false">
+                                    <span id="nb-model-mode-label">Auto (don't change)</span>
+                                    <span class="nb-model-chevron" aria-hidden="true">&#9662;</span>
+                                </button>
+                                <div id="nb-model-mode-menu" class="nb-model-menu" role="menu" hidden></div>
+                            </div>
                             <p class="hint" id="nb-model-mode-hint">Models populate automatically from Gemini on your first Nano Banana run.</p>
                         </div>
                     </div>
