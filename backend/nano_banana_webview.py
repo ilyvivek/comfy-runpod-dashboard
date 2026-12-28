@@ -652,7 +652,7 @@ _JS_CLICK_DOWNLOAD = r"""
   }
 
   return { ok: false, error: 'No native Gemini download button or menu found' };
-})()
+})
 """
 
 
@@ -851,12 +851,6 @@ class NanoBananaWebViewSubagent:
                     y=-32000,
                     hidden=True,
                 )
-                try:
-                    native_form = getattr(win, "native", None)
-                    if native_form is not None:
-                        native_form.ShowInTaskbar = False
-                except Exception:
-                    pass
             else:
                 win = webview.create_window(
                     f"Gemini — Job #{job_num}",
@@ -866,6 +860,60 @@ class NanoBananaWebViewSubagent:
                     hidden=False,
                     maximized=True,
                 )
+
+            def _log_window_diag(stage: str) -> None:
+                native_form = getattr(win, "native", None)
+                native_ready = native_form is not None
+                vis = None
+                taskbar = None
+                wstate = None
+                loc = None
+                opacity = None
+                if native_form is not None:
+                    try:
+                        vis = getattr(native_form, "Visible", None)
+                        taskbar = getattr(native_form, "ShowInTaskbar", None)
+                        wstate = str(getattr(native_form, "WindowState", None))
+                        loc = str(getattr(native_form, "Location", None))
+                        opacity = getattr(native_form, "Opacity", None)
+                    except Exception:
+                        pass
+                logger.info(
+                    "[NanoBananaWebView] WindowDiag job_id=%s stage=%s hide_gemini_window=%s native_ready=%s Visible=%s ShowInTaskbar=%s WindowState=%s Location=%s Opacity=%s",
+                    job_id,
+                    stage,
+                    hide_gemini_window,
+                    native_ready,
+                    vis,
+                    taskbar,
+                    wstate,
+                    loc,
+                    opacity,
+                )
+
+            _log_window_diag("create_window")
+
+            if hide_gemini_window:
+                try:
+                    native_form = getattr(win, "native", None)
+                    if native_form is not None:
+                        def _apply_hidden_props() -> None:
+                            native_form.ShowInTaskbar = False
+                            native_form.Opacity = 0.0
+                        if getattr(native_form, "InvokeRequired", False):
+                            from System import Action
+                            native_form.Invoke(Action(_apply_hidden_props))
+                        else:
+                            _apply_hidden_props()
+                        _log_window_diag("after_hide_props")
+                except Exception:
+                    pass
+
+            try:
+                win.events.shown += lambda: _log_window_diag("events.shown")
+                win.events.loaded += lambda: _log_window_diag("events.loaded")
+            except Exception:
+                pass
 
             def _on_closing() -> bool:
                 with self._lock:
@@ -1057,55 +1105,89 @@ class NanoBananaWebViewSubagent:
             dl_done = threading.Event()
             dl_error: list[str] = []
 
-            def _attach_download_handler() -> None:
+            def _attach_download_handler() -> tuple[bool, bool, str]:
                 native_form = getattr(win, "native", None)
                 if native_form is None:
-                    return
-                wv2 = None
-                try:
-                    for ctrl in native_form.Controls:
-                        if getattr(ctrl, "CoreWebView2", None) is not None:
-                            wv2 = ctrl
-                            break
-                except Exception:
-                    pass
-                if wv2 is None or getattr(wv2, "CoreWebView2", None) is None:
-                    return
-                core = wv2.CoreWebView2
-                try:
-                    # Detach pywebview's SaveFileDialog handler if present
-                    gui_obj = getattr(win, "gui", None)
-                    if gui_obj is not None and hasattr(gui_obj, "on_download_starting"):
-                        core.DownloadStarting -= gui_obj.on_download_starting
-                except Exception:
-                    pass
+                    return False, False, "native_form is None"
 
-                def _on_download_starting(sender: Any, args: Any) -> None:
+                result = {"attached": False, "detached_default": False, "reason": "not_run"}
+
+                def _do_attach() -> None:
                     try:
-                        args.ResultFilePath = str(out_path)
-                        args.Handled = True
-                        op = args.DownloadOperation
+                        edge = getattr(native_form, "browser", None)
+                        wv2 = getattr(native_form, "webview", None)
+                        if wv2 is None and edge is not None:
+                            wv2 = getattr(edge, "webview", None)
+                        if wv2 is None:
+                            for ctrl in native_form.Controls:
+                                if getattr(ctrl, "CoreWebView2", None) is not None:
+                                    wv2 = ctrl
+                                    break
+                        if wv2 is None or getattr(wv2, "CoreWebView2", None) is None:
+                            result["reason"] = "CoreWebView2 is None"
+                            return
+                        core = wv2.CoreWebView2
+                        detached_default = False
+                        if edge is not None and hasattr(edge, "on_download_starting"):
+                            core.DownloadStarting -= edge.on_download_starting
+                            detached_default = True
+                        else:
+                            result["reason"] = "edge.on_download_starting not found"
+                            return
 
-                        def _on_state_changed(op_sender: Any, _ev: Any) -> None:
+                        def _on_download_starting(sender: Any, args: Any) -> None:
                             try:
-                                state_str = str(op_sender.State)
-                                if "Completed" in state_str:
-                                    dl_done.set()
-                                elif "Interrupted" in state_str:
-                                    dl_error.append(f"Download interrupted: {getattr(op_sender, 'InterruptReason', 'unknown')}")
-                                    dl_done.set()
-                            except Exception:
+                                args.ResultFilePath = str(out_path)
+                                args.Handled = True
+                                op = args.DownloadOperation
+
+                                def _on_state_changed(op_sender: Any, _ev: Any) -> None:
+                                    try:
+                                        state_str = str(op_sender.State)
+                                        if "Completed" in state_str:
+                                            dl_done.set()
+                                        elif "Interrupted" in state_str:
+                                            dl_error.append(f"Download interrupted: {getattr(op_sender, 'InterruptReason', 'unknown')}")
+                                            dl_done.set()
+                                    except Exception:
+                                        dl_done.set()
+
+                                op.StateChanged += _on_state_changed
+                            except Exception as exc:
+                                dl_error.append(str(exc))
                                 dl_done.set()
 
-                        op.StateChanged += _on_state_changed
+                        core.DownloadStarting += _on_download_starting
+                        result["attached"] = True
+                        result["detached_default"] = detached_default
+                        result["reason"] = "ok"
                     except Exception as exc:
-                        dl_error.append(str(exc))
-                        dl_done.set()
+                        result["reason"] = f"exception: {exc}"
 
-                core.DownloadStarting += _on_download_starting
+                try:
+                    if getattr(native_form, "InvokeRequired", False):
+                        from System import Action
+                        native_form.Invoke(Action(_do_attach))
+                    else:
+                        _do_attach()
+                except Exception as exc:
+                    result["reason"] = f"invoke_exception: {exc}"
 
-            _attach_download_handler()
-            dl_res = self._eval_js(win, _JS_CLICK_DOWNLOAD, timeout=15.0)
+                return result["attached"], result["detached_default"], result["reason"]
+
+            attached, detached_default, hook_reason = _attach_download_handler()
+            logger.info(
+                "[NanoBananaWebView] Job %s: DownloadStarting hook attached=%s detached_default=%s reason=%s",
+                job_id,
+                attached,
+                detached_default,
+                hook_reason,
+            )
+            if not attached or not detached_default:
+                raise RuntimeError(
+                    f"DownloadStarting hook failed (attached={attached}, detached_default={detached_default}, reason={hook_reason})"
+                )
+            dl_res = self._eval_async_js(win, _JS_CLICK_DOWNLOAD, {}, timeout=15.0)
             if not (isinstance(dl_res, dict) and dl_res.get("ok")):
                 err_msg = (dl_res or {}).get("error") if isinstance(dl_res, dict) else "Download button click failed"
                 raise RuntimeError(str(err_msg))
