@@ -856,3 +856,11 @@ Main: 11 steps (avg 51.7k). Helper (Gemini Hydrogen Low): 18 steps (avg 55.4k), 
 - Numbers: Parallel backend + frontend helpers finished in ~1.5 min, single build+commit helper (`c362d7b`, `RESULT: ALL MARKERS IN BUNDLE`).
 - Misses: None — clean parallel split kept every helper small and fast, zero polling, zero wasted rebuilds.
 - Strategy: Splitting backend + frontend across parallel Hydrogen Low helpers + 1 quick build helper is the fastest and cleanest pattern for 5-file changes.
+
+## 2026-12-28 — Antigravity — Nano Banana AH Settings & verified prompt submit
+
+- Tool: Antigravity
+- Task: Move Nano Banana settings to AH Settings panel & fix verified prompt submit
+- Numbers: Main 7 API steps (avg 52.6k), 1 Hydrogen-Low helper 10 API steps (avg 40.6k, 92% cache hit), 4m 38s total, 58% batched, 0 look-only streaks, 0 polling, 1 background build.
+- Misses: none — clean batching, plan-before-edit, single-shot helper brief, background build, and zero wasted turns.
+- Next time: keep the same pattern (batch initial reads, concise plan, single Hydrogen-Low helper for edits + build + commit).
