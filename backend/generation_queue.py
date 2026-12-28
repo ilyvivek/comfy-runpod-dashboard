@@ -562,12 +562,14 @@ class GenerationQueue:
                 files = updates.pop("files") or []
                 target.output_files = [str(f) for f in files if f]
             if "status" in updates:
-                new_status = str(updates.pop("status") or "")
+                raw_status = str(updates.pop("status") or "")
+                _status_map = {"running": "generating", "completed": "done"}
+                new_status = _status_map.get(raw_status, raw_status)
                 target.status = new_status
                 now = time.time()
-                if new_status == "running" and not target.started_at:
+                if new_status == "generating" and not target.started_at:
                     target.started_at = now
-                elif new_status in ("completed", "done", "failed", "cancelled"):
+                elif new_status in ("done", "failed", "cancelled"):
                     target.finished_at = now
             for k, v in updates.items():
                 if hasattr(target, k):

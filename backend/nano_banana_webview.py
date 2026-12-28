@@ -305,12 +305,16 @@ _JS_POLL_GENERATION = r"""
   const responses = Array.from(document.querySelectorAll('model-response, .model-response-text, message-content'));
   const lastText = responses.length ? (responses[responses.length - 1].innerText || '').trim() : '';
   const refused = /can't generate|cannot generate|unable to create|against.*policy|violates/i.test(lastText) && !lastImg;
+  const editorEl = document.querySelector('div[contenteditable="true"], rich-textarea .ql-editor, textarea[aria-label*="prompt" i]');
+  const editorLen = (editorEl?.innerText || editorEl?.value || '').trim().length;
   return {
     generating: Boolean(stopBtn),
     has_image: Boolean(lastImg),
     image_src: lastImg ? lastImg.src : '',
     refused,
     text: lastText.slice(0, 500),
+    url: location.href,
+    editor_len: editorLen,
   };
 })()
 """
@@ -416,6 +420,14 @@ class NanoBananaWebViewSubagent:
         if win is None:
             return {"ok": False, "error": "Job window is no longer active."}
         try:
+            try:
+                win.restore()
+            except Exception:
+                pass
+            try:
+                win.resize(960, 720)
+            except Exception:
+                pass
             try:
                 win.move(120, 80)
             except Exception:
@@ -543,11 +555,12 @@ class NanoBananaWebViewSubagent:
             win = webview.create_window(
                 f"Gemini — Job #{job_num}",
                 GEMINI_URL,
-                width=960,
-                height=720,
+                width=1,
+                height=1,
                 x=-32000,
                 y=-32000,
                 hidden=True,
+                minimized=True,
             )
 
             def _on_closing() -> bool:
@@ -678,11 +691,13 @@ class NanoBananaWebViewSubagent:
                     if time.monotonic() - last_heartbeat >= 15.0:
                         last_heartbeat = time.monotonic()
                         logger.info(
-                            "[NanoBananaWebView] Job %s: still waiting (saw_stop=%s, generating=%s, has_image=%s)",
+                            "[NanoBananaWebView] Job %s: still waiting (saw_stop=%s, generating=%s, has_image=%s, editor_len=%s, url=%s)",
                             job_id,
                             saw_stop,
                             bool(poll.get("generating")),
                             bool(poll.get("has_image")),
+                            poll.get("editor_len"),
+                            poll.get("url"),
                         )
                     if saw_stop and not poll.get("generating"):
                         # Stop button disappeared; give DOM a moment to settle and re-check
