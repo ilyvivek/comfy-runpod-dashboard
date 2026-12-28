@@ -144,12 +144,29 @@ async def close_browser() -> dict[str, Any]:
 
 _JS_CHECK_STATE = r"""
 (() => {
-  const signInBtn = document.querySelector('a[href*="accounts.google.com"], button[aria-label*="Sign in" i]');
+  const host = (location.hostname || '').toLowerCase();
+  const isAuthHost = host.includes('accounts.google.com');
+  const serviceLoginLink = document.querySelector('a[href*="accounts.google.com/ServiceLogin"]');
+  const signInControls = Array.from(document.querySelectorAll('a, button'));
+  const hasVisibleSignInControl = signInControls.some((el) => {
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    const text = (el.innerText || el.textContent || '').trim();
+    const aria = (el.getAttribute('aria-label') || '').trim();
+    return /^sign\s*in$/i.test(text) || /^sign\s*in$/i.test(aria);
+  });
+  const isSignedOut = isAuthHost || Boolean(serviceLoginLink) || hasVisibleSignInControl;
   const editor = document.querySelector('div[contenteditable="true"], rich-textarea .ql-editor, textarea[aria-label*="prompt" i]');
-  const signedIn = Boolean(editor) && !signInBtn;
+  const signedIn = Boolean(editor) && !isSignedOut;
   const modelBtn = document.querySelector('button[data-test-id="bard-mode-menu-button"], button[aria-label*="model" i], [data-test-id="model-selector"]');
   const detectedModel = modelBtn ? (modelBtn.innerText || modelBtn.textContent || '').trim().split('\n')[0] : '';
-  return { signed_in: signedIn, has_editor: Boolean(editor), detected_model: detectedModel };
+  return {
+    signed_in: signedIn,
+    is_signed_out: isSignedOut,
+    has_editor: Boolean(editor),
+    url: location.href,
+    detected_model: detectedModel,
+  };
 })()
 """
 
@@ -487,9 +504,21 @@ class NanoBananaWebViewSubagent:
                     self._jobs[job_id]["window"] = win
 
             _wait_window_loaded(win, timeout=30.0)
-            time.sleep(1.5)
 
-            state = win.evaluate_js(_JS_CHECK_STATE) or {}
+            state = {}
+            for _ in range(8):
+                state = win.evaluate_js(_JS_CHECK_STATE) or {}
+                if state.get("signed_in") or state.get("is_signed_out"):
+                    break
+                time.sleep(1.0)
+
+            logger.info(
+                "[NanoBananaWebView] Sign-in check: signed_in=%s has_editor=%s is_signed_out=%s url=%s",
+                state.get("signed_in"),
+                state.get("has_editor"),
+                state.get("is_signed_out"),
+                state.get("url"),
+            )
             if not state.get("signed_in"):
                 _STATUS_CACHE = {"ok": True, "signed_in": False, "browser": "webview2"}
                 _STATUS_CACHE_TS = time.monotonic()

@@ -6469,20 +6469,24 @@
                 if (job) {
                     try {
                         if (job.source === "nano_banana") {
-                            await apiJson("/api/nano-banana/retry", {
+                            const res = await apiJson("/api/nano-banana/retry", {
                                 method: "POST",
                                 headers: { "Content-Type": "application/json" },
                                 body: JSON.stringify({
-                                    queue_job_id: job.id,
+                                    queue_job_id: job.job_id,
                                     job_id: job.nb_job_id || "",
-                                    prompt: job.prompt || "",
+                                    prompt: (job.params && job.params.prompt) || job.prompt || "",
                                     aspect_ratio: job.nb_aspect_ratio || "",
                                     resolution: job.nb_resolution || "",
                                     previous_conversation_id: job.nb_conversation_id || "",
                                     retry_count: job.nb_retry_count || 0,
                                 }),
                             });
-                            AH.toast("Retrying Nano Banana image");
+                            if (res && res.ok === false) {
+                                AH.toast("Retry failed: " + (res.error || "Unknown error"), "error");
+                            } else {
+                                AH.toast("Retrying Nano Banana image");
+                            }
                             await refreshOutputsData();
                         } else {
                             await apiJson("/api/queue", {
