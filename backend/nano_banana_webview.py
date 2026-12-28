@@ -19,7 +19,8 @@ import uuid
 
 import webview
 
-from backend.config import OUTPUT_DIR, data_dir
+from backend.config import OUTPUT_DIR
+from backend.data_paths import data_dir
 
 logger = logging.getLogger("NanoBananaWebView")
 

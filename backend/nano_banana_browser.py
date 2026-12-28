@@ -19,7 +19,7 @@ from backend.data_paths import data_dir
 
 logger = logging.getLogger("NanoBanana")
 
-NANO_BANANA_BACKEND = os.environ.get("NANO_BANANA_BACKEND", "webview2").strip().lower()
+NANO_BANANA_BACKEND = os.environ.get("NANO_BANANA_BACKEND", "antigravity").strip().lower()
 
 _STATUS_CACHE: dict[str, Any] | None = None
 _STATUS_CACHE_TS: float = 0.0
@@ -97,6 +97,9 @@ async def _run_driver(args: list[str], timeout: float = 150.0) -> dict[str, Any]
 
 def get_cached_status() -> dict[str, Any] | None:
     """Return the last cached Nano Banana status if still fresh, without spawning node."""
+    if NANO_BANANA_BACKEND == "antigravity":
+        from backend.nano_banana_antigravity import get_cached_status as _agy_cached_status
+        return _agy_cached_status()
     if NANO_BANANA_BACKEND == "webview2":
         from backend.nano_banana_webview import get_cached_status as _wv_cached_status
         return _wv_cached_status()
@@ -107,6 +110,9 @@ def get_cached_status() -> dict[str, Any] | None:
 
 async def get_status(force: bool = False) -> dict[str, Any]:
     """Check visible Chrome CDP connection, Gemini sign-in state, and detected model."""
+    if NANO_BANANA_BACKEND == "antigravity":
+        from backend.nano_banana_antigravity import get_status as _agy_status
+        return await _agy_status(force=force)
     if NANO_BANANA_BACKEND == "webview2":
         from backend.nano_banana_webview import get_status as _wv_status
         return await _wv_status(force=force)
@@ -127,6 +133,9 @@ def _models_cache_path() -> Path:
 
 def get_cached_models() -> list[str]:
     """Return last-scraped Gemini Web models from memory or nano_banana_models.json."""
+    if NANO_BANANA_BACKEND == "antigravity":
+        from backend.nano_banana_antigravity import get_cached_models as _agy_cached_models
+        return _agy_cached_models()
     if NANO_BANANA_BACKEND == "webview2":
         from backend.nano_banana_webview import get_cached_models as _wv_cached_models
         return _wv_cached_models()
@@ -147,6 +156,9 @@ def get_cached_models() -> list[str]:
 
 async def open_browser() -> dict[str, Any]:
     """Ensure visible Chrome is open on gemini.google.com/app and bring it to front."""
+    if NANO_BANANA_BACKEND == "antigravity":
+        from backend.nano_banana_antigravity import open_browser as _agy_open
+        return await _agy_open()
     if NANO_BANANA_BACKEND == "webview2":
         from backend.nano_banana_webview import open_browser as _wv_open
         return await _wv_open()
@@ -155,6 +167,9 @@ async def open_browser() -> dict[str, Any]:
 
 async def prepare_session(model_mode: str | None = None, new_chat: bool = False) -> dict[str, Any]:
     """Open/reuse Chrome, scrape models, switch mode if needed, and arm Create image."""
+    if NANO_BANANA_BACKEND == "antigravity":
+        from backend.nano_banana_antigravity import prepare_session as _agy_prepare
+        return await _agy_prepare(model_mode=model_mode, new_chat=new_chat)
     if NANO_BANANA_BACKEND == "webview2":
         from backend.nano_banana_webview import prepare_session as _wv_prepare
         return await _wv_prepare(model_mode=model_mode, new_chat=new_chat)
@@ -191,6 +206,9 @@ async def prepare_session(model_mode: str | None = None, new_chat: bool = False)
 
 async def close_browser() -> dict[str, Any]:
     """Close the visible Chrome window and clear the status cache."""
+    if NANO_BANANA_BACKEND == "antigravity":
+        from backend.nano_banana_antigravity import close_browser as _agy_close
+        return await _agy_close()
     if NANO_BANANA_BACKEND == "webview2":
         from backend.nano_banana_webview import close_browser as _wv_close
         return await _wv_close()
@@ -209,6 +227,14 @@ async def generate_image(
     new_chat: bool = True,
 ) -> dict[str, Any]:
     """Generate media/text via Gemini Web (Nano Banana) and save to outputs/YYYY-MM-DD/."""
+    if NANO_BANANA_BACKEND == "antigravity":
+        from backend.nano_banana_antigravity import generate_image as _agy_gen
+        return await _agy_gen(
+            prompt=prompt,
+            reference_image=reference_image,
+            model_mode=model_mode,
+            new_chat=new_chat,
+        )
     if NANO_BANANA_BACKEND == "webview2":
         from backend.nano_banana_webview import generate_image as _wv_gen
         return await _wv_gen(
@@ -491,6 +517,9 @@ _SUBAGENT: NanoBananaSubagent | None = None
 
 def get_nano_banana_subagent() -> Any:
     """Return the process-wide NanoBananaSubagent singleton."""
+    if NANO_BANANA_BACKEND == "antigravity":
+        from backend.nano_banana_antigravity import get_nano_banana_subagent as _agy_subagent
+        return _agy_subagent()
     if NANO_BANANA_BACKEND == "webview2":
         from backend.nano_banana_webview import get_nano_banana_subagent as _wv_subagent
         return _wv_subagent()
@@ -503,6 +532,9 @@ def get_nano_banana_subagent() -> Any:
 
 def show_job_window(job_id: str) -> dict[str, Any]:
     """Show the live WebView2 window for an active Nano Banana job."""
+    if NANO_BANANA_BACKEND == "antigravity":
+        from backend.nano_banana_antigravity import show_job_window as _agy_show
+        return _agy_show(job_id)
     if NANO_BANANA_BACKEND == "webview2":
         from backend.nano_banana_webview import show_job_window as _wv_show
         return _wv_show(job_id)
@@ -511,6 +543,10 @@ def show_job_window(job_id: str) -> dict[str, Any]:
 
 def close_nano_banana_browser() -> None:
     """Close the persistent Nano Banana Chrome daemon on app exit."""
+    if NANO_BANANA_BACKEND == "antigravity":
+        from backend.nano_banana_antigravity import close_nano_banana_browser as _agy_close_all
+        _agy_close_all()
+        return
     if NANO_BANANA_BACKEND == "webview2":
         from backend.nano_banana_webview import close_nano_banana_browser as _wv_close_all
         _wv_close_all()

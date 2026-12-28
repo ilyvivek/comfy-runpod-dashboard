@@ -92,5 +92,21 @@
         "timeout": 15
       }
     ]
+  },
+  "agy-bridge-sync": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node hooks/agy_bridge_sync.js",
+        "timeout": 5
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node hooks/agy_bridge_sync.js",
+        "timeout": 5
+      }
+    ]
   }
 }

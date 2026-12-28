@@ -1,0 +1,495 @@
+"""Antigravity (agy) local Connect ConversationService bridge for Nano Banana."""
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime
+import json
+import logging
+import os
+from pathlib import Path
+import shutil
+import threading
+import time
+from typing import Any, Callable
+import urllib.error
+import urllib.request
+import uuid
+
+from backend.data_paths import data_dir
+
+logger = logging.getLogger("NanoBananaAntigravity")
+
+_MODEL_NAME = "Nano Banana 3 (Antigravity)"
+_STATUS_CACHE: dict[str, Any] | None = None
+_STATUS_CACHE_TS: float = 0.0
+_STATUS_CACHE_TTL_S = 30.0
+_SUBAGENT_LOCK = threading.Lock()
+_SUBAGENT: NanoBananaAntigravitySubagent | None = None
+
+
+def _load_bridge_config() -> dict[str, str]:
+    """Load Antigravity bridge credentials from dist/agy_bridge.json or env vars."""
+    bridge_path = data_dir() / "agy_bridge.json"
+    ls_address = ""
+    csrf_token = ""
+    project_id = ""
+    if bridge_path.exists():
+        try:
+            raw = json.loads(bridge_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                ls_address = str(raw.get("ls_address") or "").strip()
+                csrf_token = str(raw.get("csrf_token") or "").strip()
+                project_id = str(raw.get("project_id") or "").strip()
+        except Exception as exc:
+            logger.warning("[NanoBananaAntigravity] Could not read %s: %s", bridge_path, exc)
+
+    if not ls_address:
+        ls_address = os.environ.get("ANTIGRAVITY_LS_ADDRESS", "").strip()
+    if not csrf_token:
+        csrf_token = os.environ.get("ANTIGRAVITY_CSRF_TOKEN", "").strip()
+    if not project_id:
+        project_id = os.environ.get("ANTIGRAVITY_PROJECT_ID", "").strip()
+
+    return {
+        "ls_address": ls_address,
+        "csrf_token": csrf_token,
+        "project_id": project_id,
+    }
+
+
+def _call_service(
+    method: str,
+    payload: dict[str, Any],
+    timeout: float = 15.0,
+) -> tuple[bool, dict[str, Any], str]:
+    """Call Antigravity's local Connect HTTP+JSON ConversationService."""
+    cfg = _load_bridge_config()
+    ls_address = cfg["ls_address"]
+    csrf_token = cfg["csrf_token"]
+    if not ls_address or not csrf_token:
+        return (
+            False,
+            {},
+            "Antigravity bridge is not configured yet. Open Antigravity in this workspace so agy_bridge.json is created.",
+        )
+
+    url = f"http://{ls_address}/product.v1.ConversationService/{method}"
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "Connect-Protocol-Version": "1",
+            "x-antigravity-csrf-token": csrf_token,
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            data = json.loads(raw) if raw.strip() else {}
+            return True, data if isinstance(data, dict) else {}, ""
+    except urllib.error.HTTPError as exc:
+        err_body = ""
+        try:
+            err_body = exc.read().decode("utf-8", errors="replace")[:200]
+        except Exception:
+            pass
+        return False, {}, f"Antigravity service returned HTTP {exc.code}: {err_body or exc.reason}"
+    except Exception as exc:
+        return False, {}, f"Could not reach Antigravity service at {ls_address}: {exc}"
+
+
+def _embed_nano_banana_metadata(png_path: Path, meta: dict[str, Any]) -> None:
+    """Embed nano_banana_meta JSON into a saved PNG while preserving existing chunks."""
+    try:
+        from PIL import Image, PngImagePlugin
+
+        with Image.open(png_path) as img:
+            meta.setdefault("width", img.width)
+            meta.setdefault("height", img.height)
+            try:
+                meta.setdefault("file_size", png_path.stat().st_size)
+            except OSError:
+                pass
+            pnginfo = PngImagePlugin.PngInfo()
+            for k, v in (img.info or {}).items():
+                if k == "nano_banana_meta":
+                    continue
+                if isinstance(v, str):
+                    pnginfo.add_text(str(k), v)
+            pnginfo.add_text("nano_banana_meta", json.dumps(meta, ensure_ascii=False))
+            img.save(png_path, format="PNG", pnginfo=pnginfo)
+        logger.info("[NanoBananaAntigravity] Embedded nano_banana_meta into %s", png_path.name)
+    except Exception as exc:
+        logger.warning("[NanoBananaAntigravity] Could not embed PNG metadata into %s: %s", png_path, exc)
+
+
+def get_cached_status() -> dict[str, Any] | None:
+    """Return the most recent cached Antigravity bridge status, if still fresh."""
+    if _STATUS_CACHE is not None and (time.monotonic() - _STATUS_CACHE_TS) < _STATUS_CACHE_TTL_S:
+        return _STATUS_CACHE
+    return None
+
+
+def get_cached_models() -> list[str]:
+    """Return cached Antigravity Nano Banana model names."""
+    return [_MODEL_NAME]
+
+
+async def open_browser() -> dict[str, Any]:
+    """No-op for Antigravity bridge (uses local Antigravity service)."""
+    return await get_status(force=True)
+
+
+async def close_browser() -> dict[str, Any]:
+    """Clear cached Antigravity bridge status."""
+    global _STATUS_CACHE, _STATUS_CACHE_TS
+    _STATUS_CACHE = None
+    _STATUS_CACHE_TS = 0.0
+    return {"ok": True}
+
+
+async def get_status(force: bool = False) -> dict[str, Any]:
+    """Check Antigravity ConversationService reachability."""
+    global _STATUS_CACHE, _STATUS_CACHE_TS
+    if not force:
+        cached = get_cached_status()
+        if cached is not None:
+            return cached
+
+    ok, _data, err = await asyncio.to_thread(_call_service, "ListConversations", {"pageSize": 1}, 5.0)
+    if ok:
+        res: dict[str, Any] = {
+            "ok": True,
+            "signed_in": True,
+            "backend": "antigravity",
+            "available_models": [_MODEL_NAME],
+            "current_model": _MODEL_NAME,
+            "detected_model": _MODEL_NAME,
+        }
+    else:
+        res = {
+            "ok": False,
+            "signed_in": False,
+            "backend": "antigravity",
+            "available_models": [_MODEL_NAME],
+            "current_model": _MODEL_NAME,
+            "error": err,
+        }
+    _STATUS_CACHE = res
+    _STATUS_CACHE_TS = time.monotonic()
+    return res
+
+
+async def prepare_session(model_mode: str | None = None, new_chat: bool = False) -> dict[str, Any]:
+    """Verify Antigravity bridge connectivity."""
+    return await get_status(force=True)
+
+
+def _find_newest_brain_image(conv_id: str) -> Path | None:
+    """Search ~/.gemini/antigravity/brain/<conv_id> recursively for the newest image."""
+    if not conv_id:
+        return None
+    brain_dir = Path.home() / ".gemini" / "antigravity" / "brain" / conv_id
+    if not brain_dir.exists():
+        return None
+    exts = {".png", ".jpg", ".jpeg", ".webp"}
+    candidates = [
+        p for p in brain_dir.rglob("*")
+        if p.is_file() and p.suffix.lower() in exts and p.stat().st_size > 0
+    ]
+    if not candidates:
+        return None
+    candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    return candidates[0]
+
+
+def _archive_conversation(conv_id: str) -> None:
+    """Archive a temporary Nano Banana Antigravity conversation."""
+    if not conv_id:
+        return
+    ok, _data, err = _call_service(
+        "UpdateConversation",
+        {"conversationId": conv_id, "annotations": {"archived": True}},
+        timeout=10.0,
+    )
+    if not ok:
+        logger.debug("[NanoBananaAntigravity] Could not archive %s: %s", conv_id, err)
+
+
+class NanoBananaAntigravitySubagent:
+    """Manages Nano Banana image generation jobs via Antigravity ConversationService."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._jobs: dict[str, dict[str, Any]] = {}
+        self._stop_event = threading.Event()
+
+    def show_job_window(self, job_id: str) -> dict[str, Any]:
+        """Not applicable for Antigravity bridge."""
+        return {"ok": False, "error": "show_job_window is only supported with the webview2 backend."}
+
+    def shutdown(self, timeout: float = 5.0) -> None:
+        """Signal any active polling threads to stop."""
+        self._stop_event.set()
+
+    def enqueue(
+        self,
+        prompt: str,
+        user_request: str = "",
+        aspect_ratio: str = "",
+        model: str = "",
+        reference_image: str | None = None,
+        new_chat: bool = True,
+        plan_index: int | None = None,
+        output_dir: str | Path | None = None,
+        on_image_done: Callable[[dict[str, Any]], None] | None = None,
+        on_job_failed: Callable[[dict[str, Any]], None] | None = None,
+        on_status: Callable[[dict[str, Any]], None] | None = None,
+    ) -> str:
+        """Enqueue a Nano Banana generation via Antigravity ConversationService."""
+        now = datetime.now()
+        day_dir = Path(output_dir) if output_dir else (data_dir() / "outputs" / now.strftime("%Y-%m-%d"))
+        day_dir.mkdir(parents=True, exist_ok=True)
+        job_id = f"nb_{int(time.time() * 1000)}_{uuid.uuid4().hex[:6]}"
+        target_path = day_dir / f"{now.strftime('%H%M%S')}_nano_banana_{uuid.uuid4().hex[:8]}.png"
+
+        with self._lock:
+            self._jobs[job_id] = {
+                "job_id": job_id,
+                "prompt": prompt,
+                "model": model or _MODEL_NAME,
+                "finished": False,
+            }
+
+        t = threading.Thread(
+            target=self._run_job_thread,
+            kwargs={
+                "job_id": job_id,
+                "prompt": prompt,
+                "user_request": user_request,
+                "aspect_ratio": aspect_ratio,
+                "model": model or _MODEL_NAME,
+                "target_path": target_path,
+                "on_image_done": on_image_done,
+                "on_job_failed": on_job_failed,
+                "on_status": on_status,
+            },
+            daemon=True,
+            name=f"NanoBananaAgy-{job_id[-6:]}",
+        )
+        t.start()
+        return job_id
+
+    def _emit_status(
+        self,
+        on_status: Callable[[dict[str, Any]], None] | None,
+        job_id: str,
+        stage: str,
+        message: str,
+    ) -> None:
+        if callable(on_status):
+            try:
+                on_status({"job_id": job_id, "stage": stage, "message": message})
+            except Exception:
+                pass
+
+    def _run_job_thread(
+        self,
+        job_id: str,
+        prompt: str,
+        user_request: str,
+        aspect_ratio: str,
+        model: str,
+        target_path: Path,
+        on_image_done: Callable[[dict[str, Any]], None] | None,
+        on_job_failed: Callable[[dict[str, Any]], None] | None,
+        on_status: Callable[[dict[str, Any]], None] | None,
+    ) -> None:
+        t0 = time.monotonic()
+        conv_id = ""
+        try:
+            self._emit_status(on_status, job_id, "starting", "Starting Antigravity image generation...")
+            cfg = _load_bridge_config()
+            instruction = (
+                f"Use the image-generator subagent to generate this image and save or copy the resulting image file "
+                f"to the exact path: {target_path}\n\n"
+                f"Prompt:\n{prompt}\n\n"
+                f"Do not ask questions. Once the file is saved at {target_path}, reply with DONE and the file path."
+            )
+            create_payload: dict[str, Any] = {
+                "title": "Nano Banana Image",
+                "model": "flash_lite",
+                "tags": ["nano-banana-auto"],
+                "prompt": [{"text": instruction}],
+            }
+            if cfg["project_id"]:
+                create_payload["projectId"] = cfg["project_id"]
+
+            ok, data, err = _call_service("CreateConversation", create_payload, timeout=20.0)
+            if not ok:
+                raise RuntimeError(err or "Failed to create Antigravity conversation.")
+
+            conv_id = str(
+                data.get("conversationId")
+                or (data.get("conversation") or {}).get("conversationId")
+                or ""
+            ).strip()
+            if not conv_id:
+                raise RuntimeError("Antigravity CreateConversation did not return a conversationId.")
+
+            self._emit_status(on_status, job_id, "generating", "Generating image via Antigravity...")
+            deadline = time.monotonic() + 900.0
+            while time.monotonic() < deadline and not self._stop_event.is_set():
+                time.sleep(2.0)
+                g_ok, g_data, g_err = _call_service(
+                    "GetConversation",
+                    {"conversationId": conv_id},
+                    timeout=10.0,
+                )
+                if not g_ok:
+                    logger.debug("[NanoBananaAntigravity] GetConversation poll error: %s", g_err)
+                    continue
+                conv = g_data.get("conversation") or g_data
+                state = conv.get("state") or {}
+                run_state = str(state.get("runState") or "")
+                if run_state == "RUN_STATE_IDLE":
+                    break
+            else:
+                if self._stop_event.is_set():
+                    raise RuntimeError("Antigravity image generation was cancelled.")
+                raise RuntimeError("Antigravity image generation timed out after 900s.")
+
+            self._emit_status(on_status, job_id, "downloading", "Saving generated image...")
+            if not target_path.exists() or target_path.stat().st_size == 0:
+                found = _find_newest_brain_image(conv_id)
+                if found is None:
+                    raise RuntimeError(f"No generated image found at {target_path} or in Antigravity brain/{conv_id}.")
+                target_path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(found, target_path)
+
+            duration_s = round(time.monotonic() - t0, 2)
+            meta = {
+                "source": "nano_banana",
+                "backend": "antigravity",
+                "user_request": user_request,
+                "prompt": prompt,
+                "filename": target_path.name,
+                "detected_model": model or _MODEL_NAME,
+                "aspect_ratio": aspect_ratio,
+                "duration_s": duration_s,
+                "job_id": job_id,
+                "created_at": datetime.now().isoformat(timespec="seconds"),
+            }
+            if target_path.suffix.lower() == ".png":
+                _embed_nano_banana_metadata(target_path, dict(meta))
+
+            try:
+                rel = str(target_path.relative_to(data_dir() / "outputs")).replace("\\", "/")
+            except Exception:
+                rel = target_path.name
+
+            self._emit_status(on_status, job_id, "done", "Image generated.")
+            if callable(on_image_done):
+                on_image_done({
+                    "job_id": job_id,
+                    "files": [str(target_path)],
+                    "path": str(target_path),
+                    "filename": target_path.name,
+                    "relative_path": rel,
+                    "meta": meta,
+                    "nano_banana_meta": meta,
+                    "detected_model": meta["detected_model"],
+                    "text": "",
+                })
+        except Exception as exc:
+            err_msg = str(exc)
+            logger.error("[NanoBananaAntigravity] Job %s failed: %s", job_id, err_msg)
+            self._emit_status(on_status, job_id, "error", err_msg)
+            if callable(on_job_failed):
+                try:
+                    on_job_failed({"job_id": job_id, "error": err_msg})
+                except Exception:
+                    pass
+        finally:
+            if conv_id:
+                _archive_conversation(conv_id)
+            with self._lock:
+                if job_id in self._jobs:
+                    self._jobs[job_id]["finished"] = True
+
+
+def get_nano_banana_subagent() -> NanoBananaAntigravitySubagent:
+    """Return the process-wide NanoBananaAntigravitySubagent singleton."""
+    global _SUBAGENT
+    with _SUBAGENT_LOCK:
+        if _SUBAGENT is None:
+            _SUBAGENT = NanoBananaAntigravitySubagent()
+        return _SUBAGENT
+
+
+def show_job_window(job_id: str) -> dict[str, Any]:
+    """Not applicable for Antigravity bridge."""
+    return get_nano_banana_subagent().show_job_window(job_id)
+
+
+def close_nano_banana_browser() -> None:
+    """Shut down the Antigravity Nano Banana subagent."""
+    global _SUBAGENT
+    with _SUBAGENT_LOCK:
+        sub = _SUBAGENT
+        _SUBAGENT = None
+    if sub is not None:
+        sub.shutdown()
+
+
+async def generate_image(
+    prompt: str,
+    reference_image: str | None = None,
+    model_mode: str | None = None,
+    new_chat: bool = True,
+    status_cb: Callable[[dict[str, Any]], None] | None = None,
+) -> dict[str, Any]:
+    """Single-shot image generation via Antigravity ConversationService."""
+    loop = asyncio.get_running_loop()
+    done_ev = asyncio.Event()
+    result: dict[str, Any] = {
+        "ok": False,
+        "text": "",
+        "files": [],
+        "path": None,
+        "filename": None,
+        "relative_path": None,
+        "nano_banana_meta": None,
+        "detected_model": _MODEL_NAME,
+        "error": None,
+    }
+
+    def _on_done(ev: dict[str, Any]) -> None:
+        result["ok"] = True
+        result["files"] = list(ev.get("files") or [])
+        result["path"] = ev.get("path")
+        result["filename"] = ev.get("filename")
+        result["relative_path"] = ev.get("relative_path")
+        result["nano_banana_meta"] = ev.get("nano_banana_meta")
+        result["detected_model"] = ev.get("detected_model") or _MODEL_NAME
+        loop.call_soon_threadsafe(done_ev.set)
+
+    def _on_fail(ev: dict[str, Any]) -> None:
+        result["ok"] = False
+        result["error"] = ev.get("error") or "Generation failed"
+        loop.call_soon_threadsafe(done_ev.set)
+
+    get_nano_banana_subagent().enqueue(
+        prompt=prompt,
+        reference_image=reference_image,
+        model=model_mode or _MODEL_NAME,
+        new_chat=new_chat,
+        on_image_done=_on_done,
+        on_job_failed=_on_fail,
+        on_status=status_cb,
+    )
+    await done_ev.wait()
+    return result
