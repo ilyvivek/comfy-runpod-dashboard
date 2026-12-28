@@ -17,6 +17,12 @@ import uuid
 
 from backend.audio_mute import acquire_agy_mute, force_unmute_agy, release_agy_mute
 from backend.data_paths import data_dir
+from backend.nano_banana_settings import (
+    get_agy_cooldown,
+    is_agy_quota_error,
+    load_nano_banana_settings,
+    set_agy_cooldown,
+)
 
 logger = logging.getLogger("NanoBananaAntigravity")
 
@@ -292,6 +298,7 @@ class NanoBananaAntigravitySubagent:
         prompt: str,
         user_request: str = "",
         aspect_ratio: str = "",
+        resolution: str = "",
         model: str = "",
         reference_image: str | None = None,
         new_chat: bool = True,
@@ -308,6 +315,10 @@ class NanoBananaAntigravitySubagent:
         on_status: Callable[[dict[str, Any]], None] | None = None,
     ) -> str:
         """Enqueue a Nano Banana generation via Antigravity ConversationService."""
+        defaults = load_nano_banana_settings()
+        aspect_ratio = str(aspect_ratio or defaults.get("aspect_ratio") or "1:1").strip()
+        resolution = str(resolution or defaults.get("resolution") or "2K").strip()
+
         now = datetime.now()
         day_dir = Path(output_dir) if output_dir else (data_dir() / "outputs" / now.strftime("%Y-%m-%d"))
         day_dir.mkdir(parents=True, exist_ok=True)
@@ -317,6 +328,40 @@ class NanoBananaAntigravitySubagent:
             target_path = day_dir / f"{now.strftime('%H%M%S')}_{idx:02d}_nano_banana_{uuid.uuid4().hex[:8]}.png"
         else:
             target_path = day_dir / f"{now.strftime('%H%M%S')}_nano_banana_{uuid.uuid4().hex[:8]}.png"
+
+        cd = get_agy_cooldown()
+        if cd.get("active"):
+            self._emit_status(
+                on_status,
+                job_id,
+                "starting",
+                f"Antigravity on cooldown (resets in {cd['remaining_human']}) — trying WebView2...",
+                batch_id=batch_id,
+                plan_index=plan_index,
+                retry_count=int(retry_count or 0),
+                prompt=prompt,
+                user_request=user_request,
+                aspect_ratio=aspect_ratio,
+                resolution=resolution,
+                model=model or _MODEL_NAME,
+                backend="webview2",
+            )
+            return self._fallback_to_webview2(
+                job_id=job_id,
+                prompt=prompt,
+                user_request=user_request,
+                aspect_ratio=aspect_ratio,
+                resolution=resolution,
+                model=model or _MODEL_NAME,
+                reference_image=reference_image,
+                plan_index=plan_index,
+                batch_id=batch_id,
+                retry_count=int(retry_count or 0),
+                output_dir=output_dir,
+                on_image_done=on_image_done,
+                on_job_failed=on_job_failed,
+                on_status=on_status,
+            )
 
         stage_dir = data_dir() / "nano_banana_tmp"
         stage_dir.mkdir(parents=True, exist_ok=True)
@@ -337,6 +382,7 @@ class NanoBananaAntigravitySubagent:
                 "prompt": prompt,
                 "user_request": user_request,
                 "aspect_ratio": aspect_ratio,
+                "resolution": resolution,
                 "model": model or _MODEL_NAME,
                 "model_mode": model_mode or model or "",
                 "reference_image": reference_image or "",
@@ -346,6 +392,7 @@ class NanoBananaAntigravitySubagent:
                 "retry_count": int(retry_count or 0),
                 "post_title": post_title,
                 "job_name": job_name,
+                "output_dir": output_dir,
                 "stage_path": stage_path,
                 "target_path": target_path,
                 "on_image_done": on_image_done,
@@ -357,6 +404,75 @@ class NanoBananaAntigravitySubagent:
         )
         t.start()
         return job_id
+
+    def _fallback_to_webview2(
+        self,
+        *,
+        job_id: str,
+        prompt: str,
+        user_request: str,
+        aspect_ratio: str,
+        resolution: str,
+        model: str,
+        reference_image: str | None,
+        plan_index: int | None,
+        batch_id: str,
+        retry_count: int,
+        output_dir: str | Path | None,
+        on_image_done: Callable[[dict[str, Any]], None] | None,
+        on_job_failed: Callable[[dict[str, Any]], None] | None,
+        on_status: Callable[[dict[str, Any]], None] | None,
+    ) -> str:
+        from backend.nano_banana_webview import get_nano_banana_subagent as _get_wv_subagent
+
+        base_ctx = {
+            "job_id": job_id,
+            "batch_id": batch_id,
+            "plan_index": plan_index,
+            "retry_count": retry_count,
+            "prompt": prompt,
+            "user_request": user_request,
+            "aspect_ratio": aspect_ratio,
+            "resolution": resolution,
+            "model": model,
+            "backend": "webview2",
+        }
+
+        def _wv_status(ev: dict[str, Any]) -> None:
+            if callable(on_status):
+                try:
+                    merged = {**base_ctx, **(ev or {}), "backend": "webview2", "resolution": resolution}
+                    on_status(merged)
+                except Exception:
+                    pass
+
+        def _wv_done(ev: dict[str, Any]) -> None:
+            if callable(on_image_done):
+                try:
+                    merged = {**base_ctx, **(ev or {}), "backend": "webview2", "resolution": resolution}
+                    on_image_done(merged)
+                except Exception:
+                    pass
+
+        def _wv_fail(ev: dict[str, Any]) -> None:
+            if callable(on_job_failed):
+                try:
+                    merged = {**base_ctx, **(ev or {}), "backend": "webview2", "resolution": resolution}
+                    on_job_failed(merged)
+                except Exception:
+                    pass
+
+        return _get_wv_subagent().enqueue(
+            prompt=prompt,
+            user_request=user_request,
+            aspect_ratio=aspect_ratio,
+            reference_image=reference_image,
+            plan_index=plan_index,
+            output_dir=output_dir,
+            on_image_done=_wv_done,
+            on_job_failed=_wv_fail,
+            on_status=_wv_status,
+        )
 
     def _emit_status(
         self,
@@ -372,7 +488,9 @@ class NanoBananaAntigravitySubagent:
         prompt: str = "",
         user_request: str = "",
         aspect_ratio: str = "",
+        resolution: str = "",
         model: str = "",
+        backend: str = "antigravity",
         refused: bool = False,
     ) -> None:
         if callable(on_status):
@@ -388,7 +506,9 @@ class NanoBananaAntigravitySubagent:
                     "prompt": prompt,
                     "user_request": user_request,
                     "aspect_ratio": aspect_ratio,
+                    "resolution": resolution,
                     "model": model,
+                    "backend": backend,
                     "refused": refused,
                 })
             except Exception:
@@ -400,6 +520,7 @@ class NanoBananaAntigravitySubagent:
         prompt: str,
         user_request: str,
         aspect_ratio: str,
+        resolution: str,
         model: str,
         model_mode: str,
         reference_image: str,
@@ -409,6 +530,7 @@ class NanoBananaAntigravitySubagent:
         retry_count: int,
         post_title: str,
         job_name: str,
+        output_dir: str | Path | None,
         stage_path: Path,
         target_path: Path,
         on_image_done: Callable[[dict[str, Any]], None] | None,
@@ -426,18 +548,29 @@ class NanoBananaAntigravitySubagent:
             "prompt": prompt,
             "user_request": user_request,
             "aspect_ratio": aspect_ratio,
+            "resolution": resolution,
             "model": model,
+            "backend": "antigravity",
         }
         acquire_agy_mute(job_id)
         try:
             self._emit_status(on_status, job_id, "starting", "Starting Antigravity image generation...", **status_ctx)
             cfg = _load_bridge_config()
+            extra_parts: list[str] = []
+            if aspect_ratio:
+                extra_parts.append(f"Aspect ratio: {aspect_ratio}.")
+            if resolution:
+                extra_parts.append(f"Target resolution/quality: {resolution}.")
+            if reference_image:
+                extra_parts.append(f"Reference image file: {reference_image}.")
+            extra_block = ("\n" + "\n".join(extra_parts) + "\n") if extra_parts else "\n"
             instruction = (
                 f"You MUST ONLY use the image-generator subagent to create the image. "
                 f"NEVER write, draw, or synthesize a placeholder, blank, or solid-color image using Python, Pillow, or any other tool. "
                 f"If image-generator refuses or fails, do NOT create any file — simply reply with REFUSED and the reason.\n\n"
                 f"Use the image-generator subagent to generate this image and save or copy the resulting image file "
-                f"to the exact path: {stage_path}\n\n"
+                f"to the exact path: {stage_path}\n"
+                f"{extra_block}\n"
                 f"Prompt:\n{prompt}\n\n"
                 f"Do not ask questions. Once the file is saved at {stage_path}, reply with DONE and the file path."
             )
@@ -577,6 +710,7 @@ class NanoBananaAntigravitySubagent:
                 "antigravity_model": "flash_lite",
                 "subagent": "image-generator",
                 "aspect_ratio": aspect_ratio,
+                "resolution": resolution,
                 "reference_image": reference_image,
                 "plan_index": plan_index,
                 "batch_id": batch_id,
@@ -612,7 +746,9 @@ class NanoBananaAntigravitySubagent:
                     "prompt": prompt,
                     "user_request": user_request,
                     "aspect_ratio": aspect_ratio,
+                    "resolution": resolution,
                     "model": model,
+                    "backend": "antigravity",
                     "refused": False,
                     "files": [str(target_path)],
                     "path": str(target_path),
@@ -625,6 +761,48 @@ class NanoBananaAntigravitySubagent:
                 })
         except Exception as exc:
             err_msg = str(exc)
+            if is_agy_quota_error(err_msg):
+                _rem_s, human = set_agy_cooldown(err_msg)
+                logger.warning(
+                    "[NanoBananaAntigravity] Job %s hit quota limit (%s); falling back to WebView2.",
+                    job_id,
+                    human,
+                )
+                self._emit_status(
+                    on_status,
+                    job_id,
+                    "starting",
+                    f"Antigravity limit reached (resets in {human}) — trying WebView2...",
+                    conversation_id=conv_id,
+                    batch_id=batch_id,
+                    plan_index=plan_index,
+                    retry_count=retry_count,
+                    prompt=prompt,
+                    user_request=user_request,
+                    aspect_ratio=aspect_ratio,
+                    resolution=resolution,
+                    model=model,
+                    backend="webview2",
+                )
+                release_agy_mute(job_id)
+                self._fallback_to_webview2(
+                    job_id=job_id,
+                    prompt=prompt,
+                    user_request=user_request,
+                    aspect_ratio=aspect_ratio,
+                    resolution=resolution,
+                    model=model,
+                    reference_image=reference_image or None,
+                    plan_index=plan_index,
+                    batch_id=batch_id,
+                    retry_count=retry_count,
+                    output_dir=output_dir,
+                    on_image_done=on_image_done,
+                    on_job_failed=on_job_failed,
+                    on_status=on_status,
+                )
+                return
+
             is_refused = bool(last_refusal) or any(
                 m in err_msg.lower() for m in ("refused", "cannot generate", "unable to generate", "safety", "policy", "violates")
             )
@@ -644,7 +822,9 @@ class NanoBananaAntigravitySubagent:
                         "prompt": prompt,
                         "user_request": user_request,
                         "aspect_ratio": aspect_ratio,
+                        "resolution": resolution,
                         "model": model,
+                        "backend": "antigravity",
                         "refused": is_refused,
                         "error": err_msg,
                     })
@@ -692,6 +872,8 @@ async def generate_image(
     prompt: str,
     reference_image: str | None = None,
     model_mode: str | None = None,
+    aspect_ratio: str = "",
+    resolution: str = "",
     new_chat: bool = True,
     status_cb: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
@@ -727,6 +909,8 @@ async def generate_image(
 
     get_nano_banana_subagent().enqueue(
         prompt=prompt,
+        aspect_ratio=aspect_ratio,
+        resolution=resolution,
         reference_image=reference_image,
         model=model_mode or _MODEL_NAME,
         new_chat=new_chat,

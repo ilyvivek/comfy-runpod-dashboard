@@ -2600,6 +2600,8 @@
                     prompt: String(it.prompt || ""),
                     user_request: String(it.user_request || ""),
                     aspect_ratio: String(it.aspect_ratio || ""),
+                    resolution: String(it.resolution || ""),
+                    backend: String(it.backend || ""),
                     model: String(it.model || "Nano Banana"),
                     stage: String(it.stage || "queued"),
                     message: String(it.message || "Queued"),
@@ -2620,6 +2622,8 @@
                 card.prompt = String(it.prompt || card.prompt || "");
                 card.user_request = String(it.user_request || card.user_request || "");
                 card.aspect_ratio = String(it.aspect_ratio || card.aspect_ratio || "");
+                card.resolution = String(it.resolution || card.resolution || "");
+                card.backend = String(it.backend || card.backend || "");
                 card.model = String(it.model || card.model || "Nano Banana");
                 card.stage = String(it.stage || "queued");
                 card.message = String(it.message || "Queued");
@@ -2645,6 +2649,8 @@
                 prompt: String((d && d.prompt) || ""),
                 user_request: String((d && d.user_request) || ""),
                 aspect_ratio: String((d && d.aspect_ratio) || ""),
+                resolution: String((d && d.resolution) || ""),
+                backend: String((d && d.backend) || ""),
                 model: String((d && d.model) || "Nano Banana"),
                 stage: "starting",
                 message: "Starting...",
@@ -2665,6 +2671,8 @@
             if (d && d.prompt) card.prompt = String(d.prompt);
             if (d && d.user_request) card.user_request = String(d.user_request);
             if (d && d.aspect_ratio) card.aspect_ratio = String(d.aspect_ratio);
+            if (d && d.resolution) card.resolution = String(d.resolution);
+            if (d && d.backend) card.backend = String(d.backend);
             if (d && d.model) card.model = String(d.model);
             if (d && d.conversation_id) card.conversation_id = String(d.conversation_id);
             if (d && d.retry_count !== undefined) card.retry_count = Number(d.retry_count);
@@ -2685,6 +2693,8 @@
         if (!card) return;
         if (d && d.stage) card.stage = String(d.stage);
         if (d && d.message) card.message = String(d.message);
+        if (d && d.backend) card.backend = String(d.backend);
+        if (d && d.resolution) card.resolution = String(d.resolution);
         if (d && d.conversation_id) card.conversation_id = String(d.conversation_id);
         if (d && d.signed_in === false) card.signed_in = false;
         const st = String(card.stage || "").toLowerCase();
@@ -2709,6 +2719,8 @@
                 prompt: String((d && d.prompt) || ""),
                 user_request: String((d && d.user_request) || ""),
                 aspect_ratio: String((d && d.aspect_ratio) || ""),
+                resolution: String((d && d.resolution) || ""),
+                backend: String((d && d.backend) || ""),
                 model: String((d && d.model) || "Nano Banana"),
                 stage: (d && d.refused) ? "refused" : "error",
                 message: (d && d.refused) ? "Refused" : "Failed",
@@ -2726,6 +2738,8 @@
             list.push(card);
         } else {
             if (d && d.job_id) card.job_id = String(d.job_id);
+            if (d && d.backend) card.backend = String(d.backend);
+            if (d && d.resolution) card.resolution = String(d.resolution);
             if (d && d.conversation_id) card.conversation_id = String(d.conversation_id);
             if (d && d.retry_count !== undefined) card.retry_count = Number(d.retry_count);
             card.refused = !!(d && d.refused);
@@ -2749,6 +2763,8 @@
         card.refused = false;
         card.files = files;
         card.relative_path = String((d && d.relative_path) || (files[0] || ""));
+        if (d && d.backend) card.backend = String(d.backend);
+        if (d && d.resolution) card.resolution = String(d.resolution);
         if (d && d.conversation_id) card.conversation_id = String(d.conversation_id);
         card.finished_at = Date.now();
         _nbSyncSession();
@@ -2786,6 +2802,11 @@
             const cardCls = isFailed ? "ah-out-card ah-nb-card ah-nb-card-is-failed" : "ah-out-card ah-nb-card";
             const promptText = String(c.prompt || "").slice(0, 180);
             const modelText = String(c.model || "Nano Banana");
+            const backendKey = String(c.backend || "").toLowerCase();
+            const backendName = backendKey === "antigravity" ? "Antigravity" : (backendKey === "webview2" ? "WebView2" : "");
+            const backendBadge = backendName
+                ? `<span class="ah-nb-backend-badge${isRunning ? " ah-nb-backend-trying" : ""}">${esc(isRunning ? "Trying: " + backendName : backendName)}</span>`
+                : "";
 
             let thumbHtml = "";
             const f0 = (Array.isArray(c.files) && c.files[0]) ? String(c.files[0]) : String(c.relative_path || "");
@@ -2799,13 +2820,13 @@
             }
             const errHtml = isFailed ? `<div class="ah-nb-card-err">${esc(String(c.error || "Nano Banana generation failed."))}</div>` : "";
             const needsSignIn = c.signed_in === false || /sign\s*in/i.test(String(c.error || ""));
-            const viewBtn = (isRunning && c.job_id) ? `<button type="button" class="ah-nb-btn ah-nb-view-btn" data-nb-job="${esc(c.job_id)}">View live</button>` : "";
+            const viewBtn = (isRunning && c.job_id && backendKey === "webview2") ? `<button type="button" class="ah-nb-btn ah-nb-view-btn" data-nb-job="${esc(c.job_id)}">View live</button>` : "";
             const signBtn = needsSignIn ? `<button type="button" class="ah-nb-btn ah-nb-signin-btn">Sign in to Gemini</button>` : "";
             const retryBtn = (isDone || isFailed) ? `<button type="button" class="ah-nb-btn ah-nb-retry-btn" data-nb-job="${esc(c.job_id || "")}" data-nb-batch="${esc(c.batch_id || "")}" data-nb-idx="${num - 1}">Retry</button>` : "";
 
             return `<article class="${cardCls}" data-nb-card="${esc(c.job_id || `${c.batch_id}:${num - 1}`)}" data-nb-started="${c.started_at || 0}" data-nb-running="${isRunning ? 1 : 0}">` +
                 `<div class="ah-nb-card-head">` +
-                    `<span class="ah-nb-card-title">Nano Banana #${num} <span class="ah-nb-model-badge">${esc(modelText)}</span></span>` +
+                    `<span class="ah-nb-card-title">Nano Banana #${num} <span class="ah-nb-model-badge">${esc(modelText)}</span>${backendBadge}</span>` +
                     `<span class="ah-nb-head-right"><span class="${badgeCls}">${esc(stageLabel)}</span><span class="ah-nb-timer">${elapsed}s</span></span>` +
                 `</div>` +
                 `<div class="ah-nb-card-prompt" title="${esc(promptText)}">${esc(promptText || "Generating...")}</div>` +
@@ -2880,7 +2901,7 @@
         const sesNow = currentSessionObj();
         const nbFailList = (sesNow && Array.isArray(sesNow.nb_failures)) ? sesNow.nb_failures : [];
         const nbFailSig = nbFailList.map((f) => `${f.nb_batch_id}:${f.nb_plan_index}:${f.ts}`).join("|");
-        const nbCardsSig = _nbList().map((c) => `${c.job_id}:${c.batch_id}:${c.plan_index}:${c.stage}:${c.status}:${(c.files || []).length}:${c.error ? 1 : 0}`).join("|");
+        const nbCardsSig = _nbList().map((c) => `${c.job_id}:${c.batch_id}:${c.plan_index}:${c.stage}:${c.status}:${c.backend || ""}:${(c.files || []).length}:${c.error ? 1 : 0}`).join("|");
         const stdSig = "STD::" + S.activeId + "::" + approvalSig + "::NBFAIL::" + nbFailSig + "::NBCARDS::" + nbCardsSig + "::" + (
             !allJobs.length ? "EMPTY" : groups.map((g, gi) => g.jobs.map((j, ji) => {
                 const key = j.job_id || `${gi}_${ji}`;
@@ -6346,6 +6367,7 @@
                             prompt: card.prompt,
                             user_request: card.user_request,
                             aspect_ratio: card.aspect_ratio,
+                            resolution: card.resolution || "",
                             model: card.model,
                             plan_index: card.plan_index,
                             batch_id: card.batch_id,

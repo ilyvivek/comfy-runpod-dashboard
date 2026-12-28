@@ -8974,6 +8974,31 @@ async def nano_banana_status(force: bool = False) -> dict[str, Any]:
     return await get_status(force=force)
 
 
+@app.get("/api/nano-banana/settings")
+async def nano_banana_get_settings() -> dict[str, Any]:
+    """Return local Nano Banana default settings and Antigravity cooldown state."""
+    from backend.nano_banana_settings import get_agy_cooldown, load_nano_banana_settings
+
+    return {
+        "ok": True,
+        "settings": load_nano_banana_settings(),
+        "agy_cooldown": get_agy_cooldown(),
+    }
+
+
+@app.post("/api/nano-banana/settings")
+async def nano_banana_update_settings(payload: dict[str, Any]) -> dict[str, Any]:
+    """Update local Nano Banana default settings."""
+    from backend.nano_banana_settings import get_agy_cooldown, save_nano_banana_settings
+
+    saved = save_nano_banana_settings(payload or {})
+    return {
+        "ok": True,
+        "settings": saved,
+        "agy_cooldown": get_agy_cooldown(),
+    }
+
+
 @app.post("/api/nano-banana/open")
 async def nano_banana_open() -> dict[str, Any]:
     """Ensure visible Gemini window is open on gemini.google.com/app and bring it to front."""
@@ -9022,6 +9047,7 @@ async def nano_banana_retry(payload: dict[str, Any]) -> dict[str, Any]:
 
     user_request = str(data.get("user_request") or "").strip()
     aspect_ratio = str(data.get("aspect_ratio") or "").strip()
+    resolution = str(data.get("resolution") or "").strip()
     model = str(data.get("model") or "").strip()
     plan_index = data.get("plan_index")
     batch_id = str(data.get("batch_id") or "").strip()
@@ -9049,7 +9075,9 @@ async def nano_banana_retry(payload: dict[str, Any]) -> dict[str, Any]:
                         "prompt": prompt,
                         "user_request": user_request,
                         "aspect_ratio": aspect_ratio,
+                        "resolution": resolution,
                         "model": model,
+                        "backend": str(e.get("backend") or "antigravity"),
                         "retry_count": retry_count,
                         "signed_in": e.get("signed_in", True),
                     },
@@ -9084,7 +9112,9 @@ async def nano_banana_retry(payload: dict[str, Any]) -> dict[str, Any]:
                     "prompt": prompt,
                     "user_request": user_request,
                     "aspect_ratio": aspect_ratio,
+                    "resolution": resolution,
                     "model": model,
+                    "backend": str(ev.get("backend") or "antigravity"),
                     "retry_count": retry_count,
                 },
             })
@@ -9108,7 +9138,9 @@ async def nano_banana_retry(payload: dict[str, Any]) -> dict[str, Any]:
                         "prompt": prompt,
                         "user_request": user_request,
                         "aspect_ratio": aspect_ratio,
+                        "resolution": resolution,
                         "model": model,
+                        "backend": str(e.get("backend") or "antigravity"),
                         "retry_count": retry_count,
                         "refused": bool(e.get("refused", False)),
                         "error": em,
@@ -9134,6 +9166,7 @@ async def nano_banana_retry(payload: dict[str, Any]) -> dict[str, Any]:
         ("previous_conversation_id", previous_conversation_id),
         ("retry_count", retry_count),
         ("model_mode", model),
+        ("resolution", resolution),
     ):
         if k in sig:
             kwargs[k] = v
@@ -9152,7 +9185,9 @@ async def nano_banana_retry(payload: dict[str, Any]) -> dict[str, Any]:
             "prompt": prompt,
             "user_request": user_request,
             "aspect_ratio": aspect_ratio,
+            "resolution": resolution,
             "model": model,
+            "backend": "antigravity",
             "retry_count": retry_count,
         },
     })

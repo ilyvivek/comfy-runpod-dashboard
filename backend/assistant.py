@@ -6902,6 +6902,24 @@ async def _chat_stream_inner(
                                         _nb_reqs.append(_item_req)
                             elif (_nb_parsed.get("prompt") or "").strip():
                                 _nb_reqs.append(_nb_parsed)
+                    if actions:
+                        for _ai_idx in range(len(actions) - 1, -1, -1):
+                            _act = actions[_ai_idx]
+                            if isinstance(_act, dict) and _act.get("type") == "update_nano_banana_settings":
+                                from backend.nano_banana_settings import save_nano_banana_settings
+                                _nb_updates: dict[str, Any] = {}
+                                if _act.get("aspect_ratio"):
+                                    _nb_updates["aspect_ratio"] = str(_act["aspect_ratio"]).strip()
+                                if _act.get("resolution"):
+                                    _nb_updates["resolution"] = str(_act["resolution"]).strip()
+                                if _act.get("model_mode") is not None:
+                                    _nb_updates["model_mode"] = str(_act["model_mode"]).strip()
+                                _saved_nb = save_nano_banana_settings(_nb_updates)
+                                actions.pop(_ai_idx)
+                                yield {
+                                    "type": "status",
+                                    "message": f"Updated Nano Banana defaults: aspect_ratio={_saved_nb.get('aspect_ratio')}, resolution={_saved_nb.get('resolution')}.",
+                                }
                     if not _nb_reqs and actions:
                         for _ai_idx in range(len(actions) - 1, -1, -1):
                             _act = actions[_ai_idx]
@@ -6909,21 +6927,17 @@ async def _chat_stream_inner(
                                 _nb_reqs.insert(0, dict(_act))
                                 actions.pop(_ai_idx)
                     if _nb_reqs:
-                        _nb_cfg = _find_nano_banana_config()
-                        if _nb_cfg is None:
-                            yield {
-                                "type": "nano_banana_done",
-                                "ok": False,
-                                "model": "",
-                                "files": [],
-                                "text": "",
-                                "error": "No Nano Banana (Gemini Web) configuration is set up in AI Settings.",
-                            }
-                        else:
+                        if True:
                             from backend.nano_banana_browser import get_nano_banana_subagent
+                            from backend.nano_banana_settings import (
+                                get_agy_cooldown,
+                                load_nano_banana_settings,
+                            )
                             from backend.generation_queue import generation_queue
                             from backend.main import _start_warm_new_outputs, broadcast
 
+                            _nb_defaults = load_nano_banana_settings()
+                            _nb_backend = "webview2" if get_agy_cooldown().get("active") else "antigravity"
                             _nb_subagent = get_nano_banana_subagent()
                             _nb_loop = asyncio.get_running_loop()
                             _nb_batch_id = f"nb_batch_{int(time.time() * 1000)}"
@@ -6938,9 +6952,7 @@ async def _chat_stream_inner(
                             _first_req = _nb_reqs[0]
                             _first_mode = (_first_req.get("model_mode") or "").strip() or None
                             if not _first_mode:
-                                _nb_t_model = ((_nb_cfg.get("thinking") or {}).get("model") or "").strip()
-                                if _nb_t_model and _nb_t_model != "nano-banana":
-                                    _first_mode = _nb_t_model
+                                _first_mode = (_nb_defaults.get("model_mode") or "").strip() or None
                             yield {
                                 "type": "nano_banana_start",
                                 "prompt": str(_first_req.get("prompt") or "").strip(),
@@ -6963,8 +6975,10 @@ async def _chat_stream_inner(
                                     "batch_id": _nb_batch_id,
                                     "prompt": _p_txt,
                                     "user_request": _nb_user_req,
-                                    "aspect_ratio": str(_pr.get("aspect_ratio") or "").strip(),
+                                    "aspect_ratio": str(_pr.get("aspect_ratio") or _nb_defaults.get("aspect_ratio") or "1:1").strip(),
+                                    "resolution": str(_pr.get("resolution") or _nb_defaults.get("resolution") or "2K").strip(),
                                     "model": _p_mode,
+                                    "backend": _nb_backend,
                                     "stage": "queued",
                                     "message": "Queued",
                                 })
@@ -7027,8 +7041,10 @@ async def _chat_stream_inner(
                                         "nb_plan_index": plan_index,
                                         "prompt": req_prompt,
                                         "user_request": _nb_user_req,
-                                        "aspect_ratio": str(req_item.get("aspect_ratio") or "").strip(),
+                                        "aspect_ratio": str(req_item.get("aspect_ratio") or _nb_defaults.get("aspect_ratio") or "1:1").strip(),
+                                        "resolution": str(req_item.get("resolution") or _nb_defaults.get("resolution") or "2K").strip(),
                                         "model": str(req_item.get("model_mode") or _nb_detected_model or ""),
+                                        "backend": _nb_backend,
                                         "retry_count": int(req_item.get("retry_count") or 0),
                                     },
                                 })
@@ -7042,13 +7058,10 @@ async def _chat_stream_inner(
                                             _nb_loop.call_soon_threadsafe(_nb_done_ev.set)
                                     continue
                                 _nb_ref = _nb_req.get("reference_image") or None
-                                _nb_aspect = str(_nb_req.get("aspect_ratio") or "").strip()
+                                _nb_aspect = str(_nb_req.get("aspect_ratio") or _nb_defaults.get("aspect_ratio") or "1:1").strip()
+                                _nb_resolution = str(_nb_req.get("resolution") or _nb_defaults.get("resolution") or "2K").strip()
                                 _nb_new_chat = True if _nb_req.get("new_chat") is None else bool(_nb_req.get("new_chat"))
-                                _nb_mode = (_nb_req.get("model_mode") or "").strip() or ""
-                                if not _nb_mode:
-                                    _nb_t_model = ((_nb_cfg.get("thinking") or {}).get("model") or "").strip()
-                                    if _nb_t_model and _nb_t_model != "nano-banana":
-                                        _nb_mode = _nb_t_model
+                                _nb_mode = (_nb_req.get("model_mode") or "").strip() or (_first_mode or "")
 
                                 def _make_callbacks(req_prompt: str, plan_idx: int, req_item: dict[str, Any], req_aspect: str, req_mode: str):
                                     def _on_status(ev: dict[str, Any]) -> None:
@@ -7057,8 +7070,9 @@ async def _chat_stream_inner(
                                         msg = str(ev.get("message") or "")
                                         conv_id = str(ev.get("conversation_id") or "")
                                         signed_in = ev.get("signed_in", True)
+                                        ev_backend = str(ev.get("backend") or _nb_backend)
                                         _nb_loop.call_soon_threadsafe(
-                                            lambda j=jid, s=stage, m=msg, cid=conv_id, si=signed_in, pi=plan_idx: asyncio.create_task(
+                                            lambda j=jid, s=stage, m=msg, cid=conv_id, si=signed_in, pi=plan_idx, bk=ev_backend: asyncio.create_task(
                                                 broadcast({
                                                     "type": "nano_banana_job_status",
                                                     "data": {
@@ -7074,7 +7088,9 @@ async def _chat_stream_inner(
                                                         "prompt": req_prompt,
                                                         "user_request": _nb_user_req,
                                                         "aspect_ratio": req_aspect,
+                                                        "resolution": _nb_resolution,
                                                         "model": req_mode,
+                                                        "backend": bk,
                                                         "retry_count": 0,
                                                         "signed_in": si,
                                                     },
@@ -7107,8 +7123,9 @@ async def _chat_stream_inner(
                                         jid = str(ev.get("job_id") or "")
                                         conv_id = str(ev.get("conversation_id") or "")
                                         refused = bool(ev.get("refused", False))
+                                        ev_backend = str(ev.get("backend") or _nb_backend)
                                         _nb_loop.call_soon_threadsafe(
-                                            lambda em=err_msg, j=jid, cid=conv_id, ref=refused, rp=req_prompt, pi=plan_idx: asyncio.create_task(
+                                            lambda em=err_msg, j=jid, cid=conv_id, ref=refused, rp=req_prompt, pi=plan_idx, bk=ev_backend: asyncio.create_task(
                                                 broadcast({
                                                     "type": "nano_banana_job_failed",
                                                     "data": {
@@ -7122,7 +7139,9 @@ async def _chat_stream_inner(
                                                         "prompt": rp,
                                                         "user_request": _nb_user_req,
                                                         "aspect_ratio": req_aspect,
+                                                        "resolution": _nb_resolution,
                                                         "model": req_mode,
+                                                        "backend": bk,
                                                         "retry_count": 0,
                                                         "refused": ref,
                                                         "error": em,
@@ -7159,6 +7178,7 @@ async def _chat_stream_inner(
                                     ("post_title", str(_nb_req.get("post_title") or "").strip()),
                                     ("job_name", str(_nb_req.get("job_name") or "").strip()),
                                     ("model_mode", _nb_mode),
+                                    ("resolution", _nb_resolution),
                                 ):
                                     if _opt_k in _enq_sig:
                                         _enq_kwargs[_opt_k] = _opt_v
@@ -7176,7 +7196,9 @@ async def _chat_stream_inner(
                                         "prompt": _nb_prompt,
                                         "user_request": _nb_user_req,
                                         "aspect_ratio": _nb_aspect,
+                                        "resolution": _nb_resolution,
                                         "model": _nb_mode,
+                                        "backend": _nb_backend,
                                         "retry_count": 0,
                                     },
                                 })

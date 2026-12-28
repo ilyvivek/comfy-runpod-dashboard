@@ -7,6 +7,8 @@
 (() => {
     "use strict";
 
+    const SHOW_GEMINI_WEB_AI_CONFIG = false;
+
     const ENGINE_SHORT = {
         openrouter: "OpenRouter",
         claude_cli: "Claude sub",
@@ -27,7 +29,7 @@
         { id: "claude_cli", label: "Claude subscription" },
         { id: "antigravity_gemini", label: "Gemini (Google plan)" },
         { id: "antigravity_claude", label: "Claude (Google plan)" },
-        { id: "gemini_web", label: "Gemini Web" },
+        ...(SHOW_GEMINI_WEB_AI_CONFIG ? [{ id: "gemini_web", label: "Gemini Web" }] : []),
     ];
 
     const CAP_FILTERS = [
@@ -625,7 +627,7 @@
         }
 
         els.modelRows.innerHTML = "";
-        if (state.engFilter === "gemini_web") {
+        if (SHOW_GEMINI_WEB_AI_CONFIG && state.engFilter === "gemini_web") {
             const nbEng = state.engines.gemini_web || {};
             const nbSt = nbEng.status || {};
             const nbModel = nbEng.detected_model || nbSt.detected_model || nbSt.model || "Not detected yet";
