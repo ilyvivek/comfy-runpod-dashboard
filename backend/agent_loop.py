@@ -4624,6 +4624,65 @@ async def _run_agent(session: AgentSession) -> None:
                 await _broadcast({"type": "agent_run_done", "data": {**session.to_dict(), "outcome": "cancelled"}})
                 return
             step = session.plan[session.step_index]
+            step_type = str((step.get("action") or {}).get("type") or "?")
+
+            # Parallelize consecutive generate_nano_banana steps (up to 4 concurrent)
+            if step_type == "generate_nano_banana":
+                batch_indices: list[int] = []
+                idx = session.step_index
+                while idx < len(session.plan):
+                    cand_type = str((session.plan[idx].get("action") or {}).get("type") or "")
+                    if cand_type != "generate_nano_banana":
+                        break
+                    batch_indices.append(idx)
+                    idx += 1
+                if len(batch_indices) >= 2:
+                    sem = asyncio.Semaphore(4)
+
+                    async def _run_nb_step(b_idx: int) -> tuple[int, dict[str, Any], str | None, str | None]:
+                        b_step = session.plan[b_idx]
+                        b_num = b_idx + 1
+                        logger.info(
+                            "[AgentLoop] Run %s STEP %d/%d (parallel): generate_nano_banana %s",
+                            session.run_id, b_num, len(session.plan),
+                            _safe_json(b_step.get("action") or {}),
+                        )
+                        await _broadcast({"type": "agent_step_start", "data": {
+                            "run_id": session.run_id,
+                            "step_index": b_idx,
+                            "step": b_step,
+                            "note": b_step.get("note") or "",
+                        }})
+                        async with sem:
+                            try:
+                                res = await _execute_step(session, b_step)
+                                logger.info("[AgentLoop] Run %s STEP %d/%d OK: %s", session.run_id, b_num, len(session.plan), res[:300])
+                                await _broadcast({"type": "agent_step_done", "data": {"run_id": session.run_id, "step_index": b_idx, "result": res}})
+                                return (b_idx, b_step, res, None)
+                            except Exception as exc:
+                                err_str = str(exc)
+                                logger.warning("[AgentLoop] Run %s STEP %d/%d FAILED: %s", session.run_id, b_num, len(session.plan), err_str[:400])
+                                return (b_idx, b_step, None, err_str)
+
+                    batch_results = await asyncio.gather(*[_run_nb_step(i) for i in batch_indices])
+                    first_err: str | None = None
+                    for b_idx, b_step, res, err_str in batch_results:
+                        b_num = b_idx + 1
+                        if err_str is None:
+                            session.results.append({"step_num": b_num, "action": b_step.get("action", {}), "result": res, "ok": True})
+                        else:
+                            session.results.append({"step_num": b_num, "action": b_step.get("action", {}), "result": err_str, "ok": False})
+                            if first_err is None:
+                                first_err = err_str
+                    if first_err is None:
+                        session.consecutive_failures = 0
+                        session.step_index += len(batch_indices)
+                        continue
+                    session.consecutive_failures += 1
+                    session.last_error = first_err
+                    session.step_index += len(batch_indices)
+                    continue
+
             step_num = session.step_index + 1
             # PER-STEP LOGGING (user mandate 2026-08-31): every plan step must
             # be visible in dashboard.log with its action type + a compact

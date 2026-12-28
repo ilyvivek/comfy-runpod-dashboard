@@ -2843,6 +2843,28 @@ function _planCardForRun() {
     return (window.__lastPlanCard && window.__lastPlanCard._imageJobs) ? window.__lastPlanCard : null;
 }
 
+const _nbHandledDoneKeys = new Set();
+function _nbDoneKey(data) {
+    if (!data) return "";
+    if (data.nb_job_id) return `id:${data.nb_job_id}`;
+    if (data.nb_batch_id != null && data.nb_plan_index != null) return `batch:${data.nb_batch_id}:${data.nb_plan_index}`;
+    if (Array.isArray(data.files) && data.files.length) return `file:${data.files[0]}`;
+    return "";
+}
+
+function _handleNanoBananaDone(data) {
+    const key = _nbDoneKey(data);
+    if (key) {
+        if (_nbHandledDoneKeys.has(key)) return;
+        _nbHandledDoneKeys.add(key);
+        if (_nbHandledDoneKeys.size > 200) _nbHandledDoneKeys.clear();
+    }
+    _markNextPlanImage(true);
+    if (Array.isArray(data && data.files) && data.files.length) {
+        appendInlineImageCards(data.files, data.experiment_image_ids, data.post_title, data.nb_batch_id, data.nb_plan_index);
+    }
+}
+
 function _markNextPlanImage(ok) {
     const card = _planCardForRun();
     if (!card) return;
@@ -4143,6 +4165,13 @@ function handleProgressEvent(event) {
             toast("Pod started, but ComfyUI did not respond in time.", "error");
         }
     } else if (type === "generation_done") {
+        if (data && data.source === "nano_banana") {
+            _handleNanoBananaDone(data);
+            log(`Nano Banana finished: ${(data.files || []).length} file(s) saved.`, "ok");
+            if (viewActive("gallery")) refreshGallery();
+            pollStatus();
+            return;
+        }
         state.generating = false;
         // SAFETY NET (user report 2026-09-26): the "Generated — all steps
         // complete" light could stay yellow if the final executing event was
@@ -4206,7 +4235,13 @@ function handleProgressEvent(event) {
         // Surface the error to the assistant panel so the agent can propose a
         // fix (e.g. add a model) instead of the plan silently stopping.
         if (window.__assistantError) window.__assistantError(String(data.error || "unknown error"));
+    } else if (type === "nano_banana_job_done") {
+        _handleNanoBananaDone(data || {});
+        log(`Nano Banana finished: ${((data && data.files) || []).length} file(s) saved.`, "ok");
+        if (viewActive("gallery")) refreshGallery();
+        pollStatus();
     } else if (type === "nano_banana_job_failed") {
+        _markNextPlanImage(false);
         const { box, panelList } = _getGenPanelBox();
         if (box) {
             if (panelList && (box === panelList || panelList.contains(box))) openGenPanel();
@@ -10857,6 +10892,87 @@ function initShell() {
     log("[Dashboard] UI shell ready — rail, views, drawers, diagnostics, notifications, and the command palette (Ctrl+K) are wired.");
 }
 
+async function _initNanoBananaSettings() {
+    const hideToggle = $("nb-hide-window-toggle");
+    const modelSelect = $("nb-model-mode-select");
+    const modelHint = $("nb-model-mode-hint");
+    if (!hideToggle && !modelSelect) return;
+
+    try {
+        const [settings, status] = await Promise.all([
+            fetch("/api/nano-banana/settings").then((r) => (r.ok ? r.json() : {})).catch(() => ({})),
+            fetch("/api/nano-banana/status").then((r) => (r.ok ? r.json() : {})).catch(() => ({})),
+        ]);
+        if (hideToggle) {
+            hideToggle.checked = settings.hide_gemini_window !== false;
+        }
+        if (modelSelect) {
+            const models = Array.isArray(status.available_models) ? status.available_models : [];
+            modelSelect.innerHTML = '<option value="">Auto (don\'t change)</option>';
+            for (const item of models) {
+                if (typeof item === "string") {
+                    const opt = document.createElement("option");
+                    opt.value = item;
+                    opt.textContent = item;
+                    modelSelect.appendChild(opt);
+                } else if (item && typeof item === "object" && item.label) {
+                    const children = Array.isArray(item.children) ? item.children : [];
+                    if (children.length > 0) {
+                        const grp = document.createElement("optgroup");
+                        grp.label = item.label;
+                        const parentOpt = document.createElement("option");
+                        parentOpt.value = item.label;
+                        parentOpt.textContent = item.label;
+                        grp.appendChild(parentOpt);
+                        for (const ch of children) {
+                            const chLabel = typeof ch === "string" ? ch : (ch && ch.label) || "";
+                            if (!chLabel) continue;
+                            const opt = document.createElement("option");
+                            opt.value = chLabel;
+                            opt.textContent = chLabel;
+                            grp.appendChild(opt);
+                        }
+                        modelSelect.appendChild(grp);
+                    } else {
+                        const opt = document.createElement("option");
+                        opt.value = item.label;
+                        opt.textContent = item.label;
+                        modelSelect.appendChild(opt);
+                    }
+                }
+            }
+            modelSelect.value = settings.model_mode || "";
+            if (modelHint && models.length > 0) {
+                modelHint.textContent = `${models.length} Gemini model option(s) loaded.`;
+            }
+        }
+    } catch (_) {}
+
+    const saveSetting = async (payload, label) => {
+        try {
+            const r = await fetch("/api/nano-banana/settings", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload),
+            });
+            if (r.ok) toast(`Nano Banana ${label} saved.`, "success");
+        } catch (_) {}
+    };
+
+    if (hideToggle && !hideToggle._nbWired) {
+        hideToggle._nbWired = true;
+        hideToggle.addEventListener("change", () => {
+            saveSetting({ hide_gemini_window: !!hideToggle.checked }, "window setting");
+        });
+    }
+    if (modelSelect && !modelSelect._nbWired) {
+        modelSelect._nbWired = true;
+        modelSelect.addEventListener("change", () => {
+            saveSetting({ model_mode: modelSelect.value }, "default model");
+        });
+    }
+}
+
 async function init() {
     log("Dashboard starting — loading GPU catalog, workflows, and gallery...");
     // TIME-LOCK (Mods_to_make.md line 9, 2026-10-02): check the window now and
@@ -10956,6 +11072,7 @@ async function init() {
     // cards correctly for the current window width and keep them reachable
     // when the window crosses the panel's breakpoint.
     syncGenPanelHome();
+    _initNanoBananaSettings();
     window.addEventListener("resize", () => {
         clearTimeout(window.__genPanelResizeT);
         window.__genPanelResizeT = setTimeout(syncGenPanelHome, 200);

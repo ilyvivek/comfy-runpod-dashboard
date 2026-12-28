@@ -17,6 +17,7 @@ _DEFAULT_SETTINGS: dict[str, Any] = {
     "aspect_ratio": "1:1",
     "resolution": "2K",
     "model_mode": "",
+    "hide_gemini_window": True,
     "agy_cooldown_until": 0.0,
     "agy_cooldown_reason": "",
 }
@@ -97,7 +98,10 @@ def save_nano_banana_settings(updates: dict[str, Any]) -> dict[str, Any]:
         if isinstance(updates, dict):
             for k, v in updates.items():
                 if k in _ALLOWED_KEYS and v is not None:
-                    current[k] = v
+                    if k == "hide_gemini_window":
+                        current[k] = bool(v)
+                    else:
+                        current[k] = v
         _write_atomic(path, current)
         return current
 

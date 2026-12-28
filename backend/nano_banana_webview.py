@@ -40,16 +40,35 @@ def get_cached_status() -> dict[str, Any] | None:
     return _STATUS_CACHE
 
 
-def get_cached_models() -> list[str]:
-    """Return cached Gemini Web model names."""
+def _normalize_cached_models(items: list[Any]) -> list[Any]:
+    out: list[Any] = []
+    for m in items:
+        if isinstance(m, dict):
+            label = str(m.get("label") or "").strip()
+            if not label:
+                continue
+            children = [str(c).strip() for c in (m.get("children") or []) if str(c).strip()]
+            entry: dict[str, Any] = {"label": label}
+            if children:
+                entry["children"] = children
+            out.append(entry)
+        else:
+            s = str(m).strip()
+            if s:
+                out.append(s)
+    return out
+
+
+def get_cached_models() -> list[Any]:
+    """Return cached Gemini Web model names or structured menu groups."""
     if _STATUS_CACHE and isinstance(_STATUS_CACHE.get("available_models"), list):
-        return [str(m).strip() for m in _STATUS_CACHE["available_models"] if str(m).strip()]
+        return _normalize_cached_models(_STATUS_CACHE["available_models"])
     p = _models_cache_path()
     if p.exists():
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
             if isinstance(data, list):
-                return [str(m).strip() for m in data if str(m).strip()]
+                return _normalize_cached_models(data)
         except Exception:
             pass
     return []
@@ -170,124 +189,213 @@ _JS_CHECK_STATE = r"""
 })()
 """
 
-_JS_SETUP_TEMP_AND_TOOLS = r"""
+_JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
 (async (opts) => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const clickEl = (el) => { if (el) { el.click(); return true; } return false; };
+  const optsObj = opts || {};
+  let tempChatDone = !optsObj.newChat;
+  let imageModeDone = false;
+  let modelDone = false;
+  let promptTyped = false;
+  let scrapedModels = [];
+  let busy = false;
+  const startTs = Date.now();
+  const maxWaitMs = 25000;
 
-  // 1. Switch to Temporary Chat if requested
-  if (opts && opts.newChat) {
-    let tempBtn = document.querySelector('[aria-label*="Temporary chat" i], button[data-test-id*="temporary" i]');
-    if (!tempBtn) {
-      const menuBtn = document.querySelector('button[aria-label*="Main menu" i], button[data-test-id="side-nav-menu-button"]');
-      if (menuBtn) {
-        menuBtn.click();
-        await sleep(350);
-        tempBtn = document.querySelector('[aria-label*="Temporary chat" i], button[data-test-id*="temporary" i]');
-      }
-    }
-    if (tempBtn) {
-      clickEl(tempBtn);
-      await sleep(500);
-    }
-  }
+  const findEditor = () =>
+    document.querySelector('div[contenteditable="true"], rich-textarea .ql-editor, textarea[aria-label*="prompt" i]');
 
-  // 2. Select model mode if requested
-  if (opts && opts.modelMode) {
-    const modeLower = String(opts.modelMode).toLowerCase();
-    const modelBtn = document.querySelector('button[data-test-id="bard-mode-menu-button"], [data-test-id="model-selector"]');
-    if (modelBtn) {
-      modelBtn.click();
-      await sleep(350);
-      const items = Array.from(document.querySelectorAll('[role="menuitem"], [role="option"], mat-option, button'));
-      const match = items.find((el) => (el.innerText || '').toLowerCase().includes(modeLower));
-      if (match) {
-        match.click();
-        await sleep(400);
-      } else {
-        document.body.click();
-      }
-    }
-  }
-
-  // 3. Arm "Create image" tool if present and not already active
-  const toolChip = Array.from(document.querySelectorAll('button, [role="button"]')).find((el) =>
-    /create image/i.test(el.innerText || el.getAttribute('aria-label') || '')
-  );
-  if (toolChip && toolChip.getAttribute('aria-pressed') !== 'true') {
-    toolChip.click();
-    await sleep(300);
-  } else {
-    const toolsBtn = Array.from(document.querySelectorAll('button')).find((el) =>
-      /\btools\b/i.test(el.innerText || el.getAttribute('aria-label') || '')
-    );
-    if (toolsBtn) {
-      toolsBtn.click();
-      await sleep(350);
-      const createImgItem = Array.from(document.querySelectorAll('[role="menuitem"], button, span')).find((el) =>
-        /create image/i.test(el.innerText || '')
-      );
-      if (createImgItem) {
-        createImgItem.click();
-        await sleep(300);
-      }
-    }
-  }
-  return { ok: true };
-})
-"""
-
-_JS_SUBMIT_PROMPT = r"""
-(async (opts) => {
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const editor = document.querySelector('div[contenteditable="true"], rich-textarea .ql-editor, textarea[aria-label*="prompt" i]');
-  if (!editor) return { ok: false, error: 'Prompt editor not found' };
-
-  if (opts && opts.refBase64 && opts.refName) {
+  const sendEscape = () => {
     try {
-      const bin = atob(opts.refBase64);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      const file = new File([bytes], opts.refName, { type: opts.refMime || 'image/png' });
-      const dt = new DataTransfer();
-      dt.items.add(file);
-      const fileInput = document.querySelector('input[type="file"]');
-      if (fileInput) {
-        fileInput.files = dt.files;
-        fileInput.dispatchEvent(new Event('change', { bubbles: true }));
-        await sleep(700);
-      } else {
-        editor.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
-        await sleep(700);
-      }
-    } catch (e) {
-      // non-fatal: continue with prompt
-    }
-  }
-
-  editor.focus();
-  if (editor.tagName === 'TEXTAREA' || editor.tagName === 'INPUT') {
-    editor.value = opts.prompt;
-    editor.dispatchEvent(new Event('input', { bubbles: true }));
-  } else {
-    try {
-      document.execCommand('selectAll', false, null);
-      document.execCommand('insertText', false, opts.prompt);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
     } catch (e) {}
-    if (!(editor.innerText || '').trim()) {
-      editor.innerText = opts.prompt;
-      editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: opts.prompt }));
-    }
-  }
-  await sleep(350);
+  };
 
-  const sendBtn = document.querySelector('button[aria-label*="Send" i], button[data-test-id="send-button"]');
-  if (sendBtn && !sendBtn.disabled) {
-    sendBtn.click();
-    return { ok: true, method: 'click' };
+  while (Date.now() - startTs < maxWaitMs) {
+    if (!busy) {
+      busy = true;
+      try {
+        // 1. Prompt typing (can run in any order as soon as editor is present)
+        if (!promptTyped) {
+          const editor = findEditor();
+          if (editor) {
+            if (optsObj.refBase64 && optsObj.refName) {
+              try {
+                const bin = atob(optsObj.refBase64);
+                const bytes = new Uint8Array(bin.length);
+                for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                const file = new File([bytes], optsObj.refName, { type: optsObj.refMime || 'image/png' });
+                const dt = new DataTransfer();
+                dt.items.add(file);
+                const fileInput = document.querySelector('input[type="file"]');
+                if (fileInput) {
+                  fileInput.files = dt.files;
+                  fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+                  await sleep(700);
+                } else {
+                  editor.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
+                  await sleep(700);
+                }
+              } catch (e) {}
+            }
+            editor.focus();
+            if (editor.tagName === 'TEXTAREA' || editor.tagName === 'INPUT') {
+              editor.value = optsObj.prompt || '';
+              editor.dispatchEvent(new Event('input', { bubbles: true }));
+            } else {
+              try {
+                document.execCommand('selectAll', false, null);
+                document.execCommand('insertText', false, optsObj.prompt || '');
+              } catch (e) {}
+              if (!(editor.innerText || '').trim()) {
+                editor.innerText = optsObj.prompt || '';
+                editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: optsObj.prompt || '' }));
+              }
+            }
+            promptTyped = true;
+          }
+        }
+
+        // 2. Temporary chat (can run in any order)
+        if (!tempChatDone) {
+          let tempBtn = document.querySelector('button[aria-label*="Temporary chat" i], button[data-test-id="temp-chat-button"], [aria-label*="Temporary chat" i]');
+          if (!tempBtn) {
+            const menuBtn = document.querySelector('button[aria-label*="Main menu" i], button[data-test-id="side-nav-menu-button"]');
+            if (menuBtn) {
+              menuBtn.click();
+              await sleep(350);
+              tempBtn = document.querySelector('button[aria-label*="Temporary chat" i], button[data-test-id="temp-chat-button"], [aria-label*="Temporary chat" i]');
+            }
+          }
+          if (tempBtn) {
+            tempBtn.click();
+            await sleep(450);
+            tempChatDone = true;
+          }
+        }
+
+        // 3. Model selector & scraping (can run in any order)
+        if (!modelDone) {
+          const modelBtn = document.querySelector('button[data-test-id="bard-mode-menu-button"], [data-test-id="model-selector"]');
+          if (modelBtn) {
+            modelBtn.click();
+            await sleep(350);
+            const items = Array.from(document.querySelectorAll('[role="menuitem"], [role="option"], mat-option, .bard-mode-list-button, button[data-test-id*="mode"]'));
+            const seen = new Set();
+            const modeLower = String(optsObj.modelMode || '').trim().toLowerCase();
+            let matchedItem = null;
+            for (const el of items) {
+              const label = (el.innerText || el.getAttribute('aria-label') || '').trim().split('\n')[0].trim();
+              if (!label || seen.has(label)) continue;
+              seen.add(label);
+              const entry = { label };
+              if (modeLower && label.toLowerCase().includes(modeLower) && !matchedItem) {
+                matchedItem = el;
+              }
+              scrapedModels.push(entry);
+            }
+            if (modeLower && matchedItem) {
+              matchedItem.click();
+              await sleep(350);
+              const subItems = Array.from(document.querySelectorAll('[role="menuitem"], [role="option"], mat-option'));
+              const subMatch = subItems.find((el) => (el.innerText || '').toLowerCase().includes(modeLower) && el !== matchedItem);
+              if (subMatch) {
+                subMatch.click();
+                await sleep(300);
+              }
+            } else {
+              sendEscape();
+              await sleep(200);
+            }
+            modelDone = true;
+          }
+        }
+
+        // 4. Create Image mode (ONLY after tempChatDone === true)
+        if (tempChatDone && !imageModeDone) {
+          const activeChip = Array.from(document.querySelectorAll('button[aria-pressed="true"], [role="button"][aria-pressed="true"]')).find((el) =>
+            /create image/i.test(el.innerText || el.getAttribute('aria-label') || '')
+          );
+          if (activeChip) {
+            imageModeDone = true;
+          } else {
+            const directChip = Array.from(document.querySelectorAll('button, [role="button"]')).find((el) =>
+              /create image/i.test(el.innerText || el.getAttribute('aria-label') || '')
+            );
+            if (directChip) {
+              directChip.click();
+              await sleep(300);
+              imageModeDone = true;
+            } else {
+              const toolsBtn = document.querySelector('button[aria-label="Upload & tools"], button[aria-label*="tools" i]');
+              if (toolsBtn) {
+                toolsBtn.click();
+                await sleep(350);
+                const createImgItem = Array.from(document.querySelectorAll('.gem-menu-item-label, [role="menuitem"], button, span')).find((el) =>
+                  /create image/i.test(el.innerText || '')
+                ) || document.querySelector('mat-icon[data-mat-icon-name="image_create"]')?.closest('button, [role="menuitem"]');
+                if (createImgItem) {
+                  createImgItem.click();
+                  await sleep(250);
+                }
+                sendEscape();
+                await sleep(250);
+                imageModeDone = true;
+              }
+            }
+          }
+        }
+      } finally {
+        busy = false;
+      }
+    }
+
+    const elapsed = Date.now() - startTs;
+    const allDone = tempChatDone && imageModeDone && modelDone && promptTyped;
+    const fallbackReady = promptTyped && elapsed >= 12000;
+    if (allDone || fallbackReady) {
+      await sleep(250);
+      const sendBtn = document.querySelector('button[aria-label*="Send" i], button[data-test-id="send-button"]');
+      if (sendBtn && !sendBtn.disabled) {
+        sendBtn.click();
+        return {
+          ok: true,
+          method: 'click',
+          send_disabled: false,
+          scraped_models: scrapedModels,
+          tempChatDone,
+          imageModeDone,
+          modelDone,
+          promptTyped,
+        };
+      }
+      const editor = findEditor();
+      if (editor) {
+        editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
+      }
+      return {
+        ok: true,
+        method: 'enter',
+        send_disabled: Boolean(sendBtn && sendBtn.disabled),
+        scraped_models: scrapedModels,
+        tempChatDone,
+        imageModeDone,
+        modelDone,
+        promptTyped,
+      };
+    }
+    await sleep(200);
   }
-  editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
-  return { ok: true, method: 'enter', send_disabled: Boolean(sendBtn && sendBtn.disabled) };
+
+  return {
+    ok: false,
+    error: promptTyped ? 'Timed out waiting for setup controls' : 'Prompt editor not found',
+    scraped_models: scrapedModels,
+    tempChatDone,
+    imageModeDone,
+    modelDone,
+    promptTyped,
+  };
 })
 """
 
@@ -425,11 +533,7 @@ class NanoBananaWebViewSubagent:
             except Exception:
                 pass
             try:
-                win.resize(960, 720)
-            except Exception:
-                pass
-            try:
-                win.move(120, 80)
+                win.maximize()
             except Exception:
                 pass
             win.show()
@@ -551,17 +655,29 @@ class NanoBananaWebViewSubagent:
         global _STATUS_CACHE, _STATUS_CACHE_TS
         win = None
         try:
+            from backend.nano_banana_settings import load_nano_banana_settings
+            hide_gemini_window = bool(load_nano_banana_settings().get("hide_gemini_window", True))
             self._emit_status(on_status, job_id, "Opening Gemini...")
-            win = webview.create_window(
-                f"Gemini — Job #{job_num}",
-                GEMINI_URL,
-                width=1,
-                height=1,
-                x=-32000,
-                y=-32000,
-                hidden=True,
-                minimized=True,
-            )
+            if hide_gemini_window:
+                win = webview.create_window(
+                    f"Gemini — Job #{job_num}",
+                    GEMINI_URL,
+                    width=1280,
+                    height=900,
+                    x=-32000,
+                    y=-32000,
+                    hidden=True,
+                    minimized=True,
+                )
+            else:
+                win = webview.create_window(
+                    f"Gemini — Job #{job_num}",
+                    GEMINI_URL,
+                    width=1280,
+                    height=900,
+                    hidden=False,
+                    maximized=True,
+                )
 
             def _on_closing() -> bool:
                 with self._lock:
@@ -613,17 +729,7 @@ class NanoBananaWebViewSubagent:
             _STATUS_CACHE = {"ok": True, "signed_in": True, "detected_model": detected_model, "browser": "webview2"}
             _STATUS_CACHE_TS = time.monotonic()
 
-            self._emit_status(on_status, job_id, "Opening Temporary Chat...")
-            self._eval_async_js(
-                win,
-                _JS_SETUP_TEMP_AND_TOOLS,
-                {"newChat": bool(new_chat), "modelMode": model or ""},
-                timeout=20.0,
-            )
-            logger.info("[NanoBananaWebView] Job %s: setup done", job_id)
-            time.sleep(1.2)
-
-            self._emit_status(on_status, job_id, "Selecting model & submitting...")
+            self._emit_status(on_status, job_id, "Setting up & submitting...")
             ref_b64 = ""
             ref_name = ""
             if reference_image and Path(reference_image).is_file():
@@ -639,17 +745,39 @@ class NanoBananaWebViewSubagent:
             while True:
                 sub_res = self._eval_async_js(
                     win,
-                    _JS_SUBMIT_PROMPT,
-                    {"prompt": full_prompt, "refBase64": ref_b64, "refName": ref_name, "refMime": "image/png"},
-                    timeout=30.0,
+                    _JS_ADAPTIVE_SETUP_AND_SUBMIT,
+                    {
+                        "newChat": bool(new_chat),
+                        "modelMode": model or "",
+                        "prompt": full_prompt,
+                        "refBase64": ref_b64,
+                        "refName": ref_name,
+                        "refMime": "image/png",
+                    },
+                    timeout=35.0,
                 ) or {}
+                scraped = sub_res.get("scraped_models") or []
+                if isinstance(scraped, list) and scraped:
+                    norm_scraped = _normalize_cached_models(scraped)
+                    if norm_scraped:
+                        try:
+                            p_cache = _models_cache_path()
+                            p_cache.parent.mkdir(parents=True, exist_ok=True)
+                            p_cache.write_text(json.dumps(norm_scraped, indent=2, ensure_ascii=False), encoding="utf-8")
+                        except Exception:
+                            pass
+                        if isinstance(_STATUS_CACHE, dict):
+                            _STATUS_CACHE["available_models"] = norm_scraped
                 if not sub_res.get("ok"):
                     raise RuntimeError(str(sub_res.get("error") or "Failed to submit prompt"))
                 logger.info(
-                    "[NanoBananaWebView] Job %s: prompt submitted (method=%s, send_disabled=%s)",
+                    "[NanoBananaWebView] Job %s: adaptive setup+submit done (temp=%s, img=%s, model=%s, scraped=%d, method=%s)",
                     job_id,
+                    sub_res.get("tempChatDone"),
+                    sub_res.get("imageModeDone"),
+                    sub_res.get("modelDone"),
+                    len(scraped) if isinstance(scraped, list) else 0,
                     sub_res.get("method"),
-                    sub_res.get("send_disabled"),
                 )
 
                 self._emit_status(on_status, job_id, "Generating image...")
@@ -684,8 +812,15 @@ class NanoBananaWebViewSubagent:
                         resubmitted_idle = True
                         self._eval_async_js(
                             win,
-                            _JS_SUBMIT_PROMPT,
-                            {"prompt": full_prompt, "refBase64": ref_b64, "refName": ref_name, "refMime": "image/png"},
+                            _JS_ADAPTIVE_SETUP_AND_SUBMIT,
+                            {
+                                "newChat": False,
+                                "modelMode": "",
+                                "prompt": full_prompt,
+                                "refBase64": ref_b64,
+                                "refName": ref_name,
+                                "refMime": "image/png",
+                            },
                             timeout=30.0,
                         )
                     if time.monotonic() - last_heartbeat >= 15.0:
