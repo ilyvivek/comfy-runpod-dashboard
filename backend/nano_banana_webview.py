@@ -269,19 +269,14 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
                 }
               } catch (e) {}
             }
-            editor.focus();
             if (editor.tagName === 'TEXTAREA' || editor.tagName === 'INPUT') {
               editor.value = optsObj.prompt || '';
               editor.dispatchEvent(new Event('input', { bubbles: true }));
             } else {
-              try {
-                document.execCommand('selectAll', false, null);
-                document.execCommand('insertText', false, optsObj.prompt || '');
-              } catch (e) {}
-              if (!(editor.innerText || '').trim()) {
-                editor.innerText = optsObj.prompt || '';
-                editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: optsObj.prompt || '' }));
-              }
+              // Avoid document.execCommand('insertText') across parallel hidden windows
+              // because WinForms focus can collide; set innerText + InputEvent directly.
+              editor.innerText = optsObj.prompt || '';
+              editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: optsObj.prompt || '' }));
             }
             promptTyped = true;
           }
@@ -331,7 +326,7 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
         // 3. Model selector & scraping (can run in any order)
         if (!modelDone) {
           const findModelBtn = () => {
-            const primary = Array.from(document.querySelectorAll('button[data-test-id="bard-mode-menu-button"], button[aria-label^="Open mode picker"], [data-test-id="model-selector"]')).find((el) => !el.closest('bard-sidenav, nav'));
+            const primary = Array.from(document.querySelectorAll('button[data-test-id="bard-mode-switcher"], button[data-test-id="bard-mode-menu-button"], button[aria-label*="mode picker" i], [data-test-id="model-selector"]')).find((el) => !el.closest('bard-sidenav, nav'));
             if (primary) return primary;
             const excludeRe = /send|stop|create image|upload|tools|microphone/i;
             const containers = document.querySelectorAll('input-container, .input-area-container, rich-textarea');
@@ -603,51 +598,61 @@ _JS_POLL_GENERATION = r"""
 })()
 """
 
-_JS_FETCH_IMAGE_B64 = r"""
-(async (url) => {
-  const s = String(url || '');
-  if (s.startsWith('data:image/')) {
-    const idx = s.indexOf(',');
-    return { ok: true, method: 'data_url', b64: idx >= 0 ? s.slice(idx + 1) : s };
-  }
-  try {
-    const imgs = Array.from(document.querySelectorAll('img'));
-    const match = imgs.find((im) => im.src === s || im.currentSrc === s);
-    if (match && match.complete && match.naturalWidth > 0) {
-      const canvas = document.createElement('canvas');
-      canvas.width = match.naturalWidth;
-      canvas.height = match.naturalHeight;
-      const ctx = canvas.getContext('2d');
-      ctx.drawImage(match, 0, 0);
-      const dataUrl = canvas.toDataURL('image/png');
-      const idx = dataUrl.indexOf(',');
-      if (idx >= 0) {
-        return { ok: true, method: 'canvas', b64: dataUrl.slice(idx + 1) };
-      }
+_JS_CLICK_DOWNLOAD = r"""
+(async () => {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const isVisible = (el) => Boolean(el && el.offsetParent !== null);
+
+  // 1. Try Gemini's native Download button on the generated image
+  const directSelectors = [
+    'button[aria-label*="Download" i]',
+    '[data-test-id*="download" i]',
+    'button[mattooltip*="Download" i]',
+  ];
+  for (const sel of directSelectors) {
+    const btns = Array.from(document.querySelectorAll(sel)).filter(isVisible);
+    if (btns.length) {
+      btns[btns.length - 1].click();
+      return { ok: true, method: 'direct_button' };
     }
-  } catch (_e) {}
-  const toB64 = (blob) => new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const res = String(reader.result || '');
-      const idx = res.indexOf(',');
-      resolve(idx >= 0 ? res.slice(idx + 1) : res);
-    };
-    reader.onerror = () => reject(new Error('FileReader failed'));
-    reader.readAsDataURL(blob);
-  });
-  for (const creds of ['omit', 'include']) {
-    try {
-      const resp = await fetch(s, { credentials: creds });
-      if (resp.ok) {
-        const blob = await resp.blob();
-        const b64 = await toB64(blob);
-        if (b64) return { ok: true, method: 'fetch_' + creds, b64 };
-      }
-    } catch (_e) {}
   }
-  return { ok: false, error: 'All JS image fetch methods failed' };
-})
+
+  // 2a. Fallback: overflow menu -> "Download image"
+  const moreBtns = Array.from(
+    document.querySelectorAll('button[aria-label*="More" i], button[aria-label*="options" i]')
+  ).filter(isVisible);
+  if (moreBtns.length) {
+    moreBtns[moreBtns.length - 1].click();
+    await sleep(350);
+    const menuItems = Array.from(
+      document.querySelectorAll('[role="gem-menu-item-content"], [role="menuitem"]')
+    ).filter(isVisible);
+    const dlItem = menuItems.find((el) => /download image/i.test(el.innerText || el.getAttribute('aria-label') || ''));
+    if (dlItem) {
+      dlItem.click();
+      return { ok: true, method: 'overflow_menu' };
+    }
+  }
+
+  // 2b. Fallback: lightbox -> "Download"
+  const genImgs = Array.from(
+    document.querySelectorAll('img[alt*="AI generated" i], [role="response-container"] img')
+  ).filter(isVisible);
+  if (genImgs.length) {
+    genImgs[genImgs.length - 1].click();
+    await sleep(500);
+    const dialog = document.querySelector('[role="expansion-dialog"], .cdk-overlay-pane');
+    const scope = dialog || document;
+    const lbItems = Array.from(scope.querySelectorAll('[role="menuitem"], button')).filter(isVisible);
+    const lbDl = lbItems.find((el) => /\bdownload\b/i.test(el.innerText || el.getAttribute('aria-label') || ''));
+    if (lbDl) {
+      lbDl.click();
+      return { ok: true, method: 'lightbox' };
+    }
+  }
+
+  return { ok: false, error: 'No native Gemini download button or menu found' };
+})()
 """
 
 
@@ -834,6 +839,8 @@ class NanoBananaWebViewSubagent:
             from backend.nano_banana_settings import load_nano_banana_settings
             hide_gemini_window = bool(load_nano_banana_settings().get("hide_gemini_window", True))
             self._emit_status(on_status, job_id, "Opening Gemini...")
+            if job_num > 1:
+                time.sleep(0.5 * ((job_num - 1) % 4))
             if hide_gemini_window:
                 win = webview.create_window(
                     f"Gemini — Job #{job_num}",
@@ -843,11 +850,14 @@ class NanoBananaWebViewSubagent:
                     x=-32000,
                     y=-32000,
                     hidden=True,
-                    minimized=True,
                 )
+                try:
+                    native_form = getattr(win, "native", None)
+                    if native_form is not None:
+                        native_form.ShowInTaskbar = False
+                except Exception:
+                    pass
             else:
-                if job_num > 1:
-                    time.sleep(0.5 * ((job_num - 1) % 4))
                 win = webview.create_window(
                     f"Gemini — Job #{job_num}",
                     GEMINI_URL,
@@ -1043,29 +1053,69 @@ class NanoBananaWebViewSubagent:
                 break
 
             self._emit_status(on_status, job_id, "Saving image...")
-            fetch_res = self._eval_async_js(win, _JS_FETCH_IMAGE_B64, image_src, timeout=30.0)
-            b64_data = ""
-            fetch_method = ""
-            if isinstance(fetch_res, dict):
-                if fetch_res.get("ok") and fetch_res.get("b64"):
-                    b64_data = str(fetch_res["b64"])
-                    fetch_method = str(fetch_res.get("method") or "js")
-            elif isinstance(fetch_res, str) and fetch_res:
-                b64_data = fetch_res
-                fetch_method = "js"
-
             out_path = day_dir / f"{prefix}.png"
-            if b64_data:
-                out_path.write_bytes(base64.b64decode(b64_data))
-                logger.info("[NanoBananaWebView] Job %s: downloaded image via %s", job_id, fetch_method)
-            elif image_src.startswith("http"):
-                import httpx
-                resp = httpx.get(image_src, follow_redirects=True, timeout=30.0)
-                resp.raise_for_status()
-                out_path.write_bytes(resp.content)
-                logger.info("[NanoBananaWebView] Job %s: downloaded image via httpx", job_id)
-            else:
-                raise RuntimeError("Failed to download generated image from Gemini.")
+            dl_done = threading.Event()
+            dl_error: list[str] = []
+
+            def _attach_download_handler() -> None:
+                native_form = getattr(win, "native", None)
+                if native_form is None:
+                    return
+                wv2 = None
+                try:
+                    for ctrl in native_form.Controls:
+                        if getattr(ctrl, "CoreWebView2", None) is not None:
+                            wv2 = ctrl
+                            break
+                except Exception:
+                    pass
+                if wv2 is None or getattr(wv2, "CoreWebView2", None) is None:
+                    return
+                core = wv2.CoreWebView2
+                try:
+                    # Detach pywebview's SaveFileDialog handler if present
+                    gui_obj = getattr(win, "gui", None)
+                    if gui_obj is not None and hasattr(gui_obj, "on_download_starting"):
+                        core.DownloadStarting -= gui_obj.on_download_starting
+                except Exception:
+                    pass
+
+                def _on_download_starting(sender: Any, args: Any) -> None:
+                    try:
+                        args.ResultFilePath = str(out_path)
+                        args.Handled = True
+                        op = args.DownloadOperation
+
+                        def _on_state_changed(op_sender: Any, _ev: Any) -> None:
+                            try:
+                                state_str = str(op_sender.State)
+                                if "Completed" in state_str:
+                                    dl_done.set()
+                                elif "Interrupted" in state_str:
+                                    dl_error.append(f"Download interrupted: {getattr(op_sender, 'InterruptReason', 'unknown')}")
+                                    dl_done.set()
+                            except Exception:
+                                dl_done.set()
+
+                        op.StateChanged += _on_state_changed
+                    except Exception as exc:
+                        dl_error.append(str(exc))
+                        dl_done.set()
+
+                core.DownloadStarting += _on_download_starting
+
+            _attach_download_handler()
+            dl_res = self._eval_js(win, _JS_CLICK_DOWNLOAD, timeout=15.0)
+            if not (isinstance(dl_res, dict) and dl_res.get("ok")):
+                err_msg = (dl_res or {}).get("error") if isinstance(dl_res, dict) else "Download button click failed"
+                raise RuntimeError(str(err_msg))
+            if not dl_done.wait(timeout=45.0):
+                raise RuntimeError("Timed out waiting for Gemini native download to complete.")
+            if dl_error:
+                raise RuntimeError(dl_error[0])
+            if not out_path.exists() or out_path.stat().st_size <= 0:
+                raise RuntimeError("Downloaded image file is missing or empty.")
+            logger.info("[NanoBananaWebView] Job %s: downloaded image via native %s", job_id, dl_res.get("method"))
             _embed_nano_banana_metadata(
                 out_path,
                 {

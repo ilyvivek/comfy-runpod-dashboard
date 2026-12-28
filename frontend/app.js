@@ -2840,6 +2840,12 @@ function _planCardForRun() {
     if (runId && window.__agentPlanCards) {
         for (const [card] of window.__agentPlanCards) if (card._runId === runId) return card;
     }
+    if (window.__agentPlanCards) {
+        for (const [card] of window.__agentPlanCards) {
+            const total = card._imageJobs ? card._imageJobs.length : 0;
+            if (total > 0 && (card._imageResolved || 0) < total) return card;
+        }
+    }
     return (window.__lastPlanCard && window.__lastPlanCard._imageJobs) ? window.__lastPlanCard : null;
 }
 
@@ -2859,18 +2865,23 @@ function _handleNanoBananaDone(data) {
         _nbHandledDoneKeys.add(key);
         if (_nbHandledDoneKeys.size > 200) _nbHandledDoneKeys.clear();
     }
-    _markNextPlanImage(true);
+    _markNextPlanImage(true, data && data.nb_plan_index);
     if (Array.isArray(data && data.files) && data.files.length) {
         appendInlineImageCards(data.files, data.experiment_image_ids, data.post_title, data.nb_batch_id, data.nb_plan_index);
     }
 }
 
-function _markNextPlanImage(ok) {
+function _markNextPlanImage(ok, planIndex) {
     const card = _planCardForRun();
     if (!card) return;
+    const slots = Array.from(card.querySelectorAll(".plan-image"));
     let pending = null;
-    for (const el of card.querySelectorAll(".plan-image")) {
-        if (!el._statusFinal) { pending = el; break; }
+    if (planIndex != null && slots[planIndex] && !slots[planIndex]._statusFinal) {
+        pending = slots[planIndex];
+    } else {
+        for (const el of slots) {
+            if (!el._statusFinal) { pending = el; break; }
+        }
     }
     if (!pending) return;
     pending._statusFinal = true;
@@ -4186,7 +4197,7 @@ function handleProgressEvent(event) {
             _setJobLight(4, "done", "Queue exhausted. All generations complete.");
             freezeProgressCard("done");
         }
-        _markNextPlanImage(true);
+        _markNextPlanImage(true, data && data.nb_plan_index);
         log(`Generation finished: ${data.files.length} file(s) downloaded.`, "ok");
         // INLINE IMAGE RESULTS (UI overhaul 2026-09-26; SPEED 2026-11-24): the
         // finished image is appended to the conversation card FIRST, then the
@@ -4241,7 +4252,7 @@ function handleProgressEvent(event) {
         if (viewActive("gallery")) refreshGallery();
         pollStatus();
     } else if (type === "nano_banana_job_failed") {
-        _markNextPlanImage(false);
+        _markNextPlanImage(false, data && data.nb_plan_index);
         const { box, panelList } = _getGenPanelBox();
         if (box) {
             if (panelList && (box === panelList || panelList.contains(box))) openGenPanel();
@@ -10936,7 +10947,7 @@ async function _initNanoBananaSettings() {
                     } else {
                         const opt = document.createElement("option");
                         opt.value = item.label;
-                        opt.textContent = item.label;
+                        opt.textContent = item.sublabel ? `${item.label} — ${item.sublabel}` : item.label;
                         modelSelect.appendChild(opt);
                     }
                 }
