@@ -888,3 +888,15 @@ Main: 11 steps (avg 51.7k). Helper (Gemini Hydrogen Low): 18 steps (avg 55.4k), 
 - **What went well:** Fast root-cause diagnosis from dist\dashboard.log (SW_RESTORE at 16:00:02 and updateSheet() missing _nbList()), zero polling, single rebuild.
 - **Misses:** None.
 - **Next time:** Keep delegating targeted fixes + single rebuild to one Hydrogen Low helper.
+
+## 2026-12-28 — Antigravity — Fix AGY Settings models and NB planned cards run_id
+
+- **Task:** Fix AGY Settings Gemini model dropdown + NB planned cards/run_id in Outputs and Plan sheet
+- **Numbers:** 1 lean Hydrogen Low helper fixed all 3 files, built exe (RESULT: ALL MARKERS IN BUNDLE), re-launched app, and pushed 2ca1613.
+- **What went well:** Pinpointed exact root cause in 
+ano_banana_antigravity.py:177 (hardcoded [_MODEL_NAME]) and gent_loop.py missing un_id in 
+ano_banana_batch_planned; single rebuild and push.
+- **Misses:** Earlier pass only fixed 
+ano_banana_browser.py without checking 
+ano_banana_antigravity.py (which is the default backend).
+- **Next time:** Always check the active default backend (ntigravity) first when fixing status/settings endpoints.
