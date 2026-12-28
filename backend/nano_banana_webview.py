@@ -951,21 +951,6 @@ class NanoBananaWebViewSubagent:
 
             _log_window_diag("create_window")
 
-            if hide_gemini_window:
-                try:
-                    native_form = getattr(win, "native", None)
-                    if native_form is not None:
-                        def _apply_hidden_props() -> None:
-                            native_form.ShowInTaskbar = False
-                        if getattr(native_form, "InvokeRequired", False):
-                            from System import Action
-                            native_form.Invoke(Action(_apply_hidden_props))
-                        else:
-                            _apply_hidden_props()
-                        _log_window_diag("after_hide_props")
-                except Exception:
-                    pass
-
             try:
                 win.events.shown += lambda: _log_window_diag("events.shown")
                 win.events.loaded += lambda: _log_window_diag("events.loaded")
@@ -1082,6 +1067,38 @@ class NanoBananaWebViewSubagent:
                 )
                 if not sub_res.get("ok"):
                     raise RuntimeError(str(sub_res.get("error") or "Failed to submit prompt"))
+
+                if not sub_res.get("submitted") and int(sub_res.get("editor_len") or 0) > 0:
+                    logger.info(
+                        "[NanoBananaWebView] Job %s: prompt still in editor (len=%s) after initial submit — retrying submit",
+                        job_id,
+                        sub_res.get("editor_len"),
+                    )
+                    for _retry_idx in range(2):
+                        time.sleep(2.0)
+                        retry_res = self._eval_async_js(
+                            win,
+                            _JS_ADAPTIVE_SETUP_AND_SUBMIT,
+                            {
+                                "newChat": False,
+                                "modelMode": "",
+                                "prompt": full_prompt,
+                                "refBase64": ref_b64,
+                                "refName": ref_name,
+                                "refMime": "image/png",
+                            },
+                            timeout=30.0,
+                        ) or {}
+                        logger.info(
+                            "[NanoBananaWebView] Job %s: quick submit retry #%d (submitted=%s, editor_len=%s, method=%s)",
+                            job_id,
+                            _retry_idx + 1,
+                            retry_res.get("submitted"),
+                            retry_res.get("editor_len"),
+                            retry_res.get("method"),
+                        )
+                        if retry_res.get("submitted") or int(retry_res.get("editor_len") or 0) == 0:
+                            break
 
                 self._emit_status(on_status, job_id, "Generating image...")
                 saw_stop = False
