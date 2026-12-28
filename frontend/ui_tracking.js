@@ -50,7 +50,7 @@
             } catch (e) { /* ignore */ }
         }
 
-        setInterval(() => flush(false), 1500);
+        setInterval(() => { if (!document.hidden && queue.length) flush(false); }, 5000);
         window.addEventListener("pagehide", () => flush(true));
         window.addEventListener("beforeunload", () => flush(true));
 

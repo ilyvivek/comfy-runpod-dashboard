@@ -6821,7 +6821,7 @@
         // One light timer: fast while something is happening, slow when idle, silent when the Create page is not on screen.
         let lastPoll = Date.now();
         setInterval(() => {
-            if (!AH.isOn()) return;
+            if (document.hidden || !AH.isOn()) return;
             if (currentKeepWarmSecs() > 0 || S.parked.count > 0 || activeBootsList().length > 0) renderParkedPill();
             // background boots change without a push: re-read the pool every ~6 s while any are running
             if (activeBootsList().length > 0 && !PP.open && (Date.now() - (PP.lastPoll || 0)) > 6000) { PP.lastPoll = Date.now(); refreshParkedPods(); }
@@ -6846,9 +6846,11 @@
 // Live 1s timer tick for running Nano Banana cards in the Outputs panel
 (function () {
     setInterval(() => {
+        if (document.hidden) return;
         const tl = document.getElementById("ah-outputs-timeline");
         if (!tl) return;
         const cards = tl.querySelectorAll('.ah-nb-card[data-nb-running="1"]');
+        if (!cards.length) return;
         cards.forEach((el) => {
             const started = Number(el.dataset.nbStarted || 0);
             const t = el.querySelector(".ah-nb-timer");

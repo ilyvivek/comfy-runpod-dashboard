@@ -2,6 +2,12 @@
    Comfy RunPod Dashboard — glassmorphic dark theme
    ============================================================ */
 
+html.app-hidden *,
+html.app-hidden *::before,
+html.app-hidden *::after {
+    animation-play-state: paused !important;
+}
+
 :root {
     --bg-0: #07090f;
     --bg-1: #0c1018;
@@ -4454,6 +4460,12 @@ body.resizing .topbar { transition: none; }
    modern ::details-content pseudo-element + interpolate-size (Chromium 129+,
    which WebView2 is based on). Where unsupported the block simply opens
    instantly (no worse than before). */
+html.app-hidden *,
+html.app-hidden *::before,
+html.app-hidden *::after {
+    animation-play-state: paused !important;
+}
+
 :root { interpolate-size: allow-keywords; }
 .assistant-thinking::details-content,
 .agent-activity::details-content,

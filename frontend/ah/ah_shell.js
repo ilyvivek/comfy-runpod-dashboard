@@ -691,7 +691,6 @@
         if (pill) new MutationObserver(syncPod).observe(pill, { attributes: true, attributeFilter: ["class"] });
         const term = $("btn-terminate");
         if (term) new MutationObserver(syncPod).observe(term, { attributes: true, attributeFilter: ["disabled"] });
-        setInterval(syncPod, 2500);
         window.addEventListener("keydown", onKey, true);
         // touch: remember the last pointer type (no hover tooltips after a tap) and let a long press act as a right click
         let lpTimer = 0, lpX = 0, lpY = 0, lpEl = null, ctxSeen = false;

@@ -510,6 +510,9 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
         curText = (ed.innerText || ed.value || '').trim();
       }
       const sentPreview = curText.slice(0, 60);
+      // Dismiss any lingering Angular CDK overlay/dropdown backdrop before sending
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true }));
+      await sleep(150);
       let lastMethod = 'none';
       let lastSendLabel = '';
       let lastSendDisabled = false;
@@ -518,9 +521,6 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
         lastSendLabel = sendBtn ? (sendBtn.getAttribute('aria-label') || sendBtn.innerText || '').trim() : '';
         lastSendDisabled = Boolean(sendBtn && sendBtn.disabled);
         if (sendBtn && !sendBtn.disabled) {
-          ['pointerdown', 'mousedown', 'mouseup', 'click'].forEach((evType) => {
-            sendBtn.dispatchEvent(new MouseEvent(evType, { bubbles: true, cancelable: true, view: window }));
-          });
           sendBtn.click();
           lastMethod = 'click';
           await sleep(600);
@@ -635,7 +635,34 @@ _JS_POLL_GENERATION = r"""
 _JS_CLICK_DOWNLOAD = r"""
 (async () => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const isVisible = (el) => Boolean(el && el.offsetParent !== null);
+  const isActionable = (el) => {
+    if (!el || el.disabled) return false;
+    const style = window.getComputedStyle(el);
+    return style.display !== 'none';
+  };
+
+  // Find latest generated image (same criteria as _JS_POLL_GENERATION) and hover it
+  // so Gemini renders/reveals its native overlay Download button even in hidden windows.
+  const genImgs = Array.from(document.querySelectorAll('img')).filter((img) => {
+    const src = img.currentSrc || img.src || '';
+    const w = img.naturalWidth || img.width || 0;
+    const h = img.naturalHeight || img.height || 0;
+    return w >= 200 && h >= 200 && (
+      src.includes('googleusercontent.com') ||
+      src.startsWith('data:image/') ||
+      src.startsWith('blob:')
+    );
+  });
+  const latestImg = genImgs.length ? genImgs[genImgs.length - 1] : null;
+  if (latestImg) {
+    const hoverTargets = [latestImg, latestImg.parentElement, latestImg.parentElement && latestImg.parentElement.parentElement].filter(Boolean);
+    for (const target of hoverTargets) {
+      ['pointerenter', 'mouseenter', 'mouseover'].forEach((evType) => {
+        target.dispatchEvent(new MouseEvent(evType, { bubbles: true, cancelable: true, view: window }));
+      });
+    }
+    await sleep(250);
+  }
 
   // 1. Try Gemini's native Download button on the generated image
   const directSelectors = [
@@ -644,7 +671,7 @@ _JS_CLICK_DOWNLOAD = r"""
     'button[mattooltip*="Download" i]',
   ];
   for (const sel of directSelectors) {
-    const btns = Array.from(document.querySelectorAll(sel)).filter(isVisible);
+    const btns = Array.from(document.querySelectorAll(sel)).filter(isActionable);
     if (btns.length) {
       btns[btns.length - 1].click();
       return { ok: true, method: 'direct_button' };
@@ -654,13 +681,13 @@ _JS_CLICK_DOWNLOAD = r"""
   // 2a. Fallback: overflow menu -> "Download image"
   const moreBtns = Array.from(
     document.querySelectorAll('button[aria-label*="More" i], button[aria-label*="options" i]')
-  ).filter(isVisible);
+  ).filter(isActionable);
   if (moreBtns.length) {
     moreBtns[moreBtns.length - 1].click();
     await sleep(350);
     const menuItems = Array.from(
       document.querySelectorAll('[role="gem-menu-item-content"], [role="menuitem"]')
-    ).filter(isVisible);
+    ).filter(isActionable);
     const dlItem = menuItems.find((el) => /download image/i.test(el.innerText || el.getAttribute('aria-label') || ''));
     if (dlItem) {
       dlItem.click();
@@ -669,15 +696,12 @@ _JS_CLICK_DOWNLOAD = r"""
   }
 
   // 2b. Fallback: lightbox -> "Download"
-  const genImgs = Array.from(
-    document.querySelectorAll('img[alt*="AI generated" i], [role="response-container"] img')
-  ).filter(isVisible);
-  if (genImgs.length) {
-    genImgs[genImgs.length - 1].click();
+  if (latestImg) {
+    latestImg.click();
     await sleep(500);
     const dialog = document.querySelector('[role="expansion-dialog"], .cdk-overlay-pane');
     const scope = dialog || document;
-    const lbItems = Array.from(scope.querySelectorAll('[role="menuitem"], button')).filter(isVisible);
+    const lbItems = Array.from(scope.querySelectorAll('[role="menuitem"], button')).filter(isActionable);
     const lbDl = lbItems.find((el) => /\bdownload\b/i.test(el.innerText || el.getAttribute('aria-label') || ''));
     if (lbDl) {
       lbDl.click();

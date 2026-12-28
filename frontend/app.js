@@ -10910,12 +10910,13 @@ async function _initNanoBananaSettings() {
     if (!hideToggle && !modelSelect) return;
 
     try {
-        const [settings, status] = await Promise.all([
+        const [settingsResp, status] = await Promise.all([
             fetch("/api/nano-banana/settings").then((r) => (r.ok ? r.json() : {})).catch(() => ({})),
-            fetch("/api/nano-banana/status").then((r) => (r.ok ? r.json() : {})).catch(() => ({})),
+            fetch("/api/nano-banana/status?force=true").then((r) => (r.ok ? r.json() : {})).catch(() => ({})),
         ]);
+        const nbSettings = (settingsResp && settingsResp.settings) || settingsResp || {};
         if (hideToggle) {
-            hideToggle.checked = Boolean(settings.hide_gemini_window);
+            hideToggle.checked = Boolean(nbSettings.hide_gemini_window);
         }
         if (modelSelect) {
             const models = Array.isArray(status.available_models) ? status.available_models : [];
@@ -10952,7 +10953,7 @@ async function _initNanoBananaSettings() {
                     }
                 }
             }
-            modelSelect.value = settings.model_mode || "";
+            modelSelect.value = nbSettings.model_mode || "";
             if (modelHint && models.length > 0) {
                 modelHint.textContent = `${models.length} Gemini model option(s) loaded.`;
             }
@@ -16310,14 +16311,26 @@ async function addCustomNode() {
     initShell();
     connectProgressWs();
     await pollStatus();
-    setInterval(pollStatus, 5000);
+    setInterval(() => { if (!document.hidden) pollStatus(); }, 5000);
     await refreshBalance();
-    setInterval(refreshBalance, 30000);
+    setInterval(() => { if (!document.hidden) refreshBalance(); }, 30000);
     // STRAY-POD SCANNER (user mandate 2026-09-24, Mods_to_make.md line 19):
     // poll the account pod list on the same cadence as the balance so a stray
     // pod appears on the homepage within ~30 s of starting.
     await refreshStrayPods();
-    setInterval(refreshStrayPods, 30000);
+    setInterval(() => { if (!document.hidden) refreshStrayPods(); }, 30000);
+    if (!window.__appVisibilityWired) {
+        window.__appVisibilityWired = true;
+        document.documentElement.classList.toggle("app-hidden", document.hidden);
+        document.addEventListener("visibilitychange", () => {
+            document.documentElement.classList.toggle("app-hidden", document.hidden);
+            if (!document.hidden) {
+                try { if (typeof pollStatus === "function") pollStatus(); } catch (_) {}
+                try { if (typeof refreshBalance === "function") refreshBalance(); } catch (_) {}
+                try { if (typeof refreshStrayPods === "function") refreshStrayPods(); } catch (_) {}
+            }
+        });
+    }
     // Pre-load the gallery only when the app did NOT start on the gallery view
     // (switchView already refreshes it when the gallery is the initial view, so
     // this avoids a duplicate full-library scan at startup).

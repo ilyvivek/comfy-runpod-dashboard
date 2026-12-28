@@ -120,6 +120,10 @@ async def get_status(force: bool = False) -> dict[str, Any]:
     if not force:
         cached = get_cached_status()
         if cached is not None:
+            fresh_models = get_cached_models()
+            if fresh_models:
+                cached = dict(cached)
+                cached["available_models"] = fresh_models
             return cached
     res = await _run_driver(["status"], timeout=20.0)
     _STATUS_CACHE = res
@@ -140,7 +144,11 @@ def get_cached_models() -> list[str]:
         from backend.nano_banana_webview import get_cached_models as _wv_cached_models
         return _wv_cached_models()
     if _STATUS_CACHE and isinstance(_STATUS_CACHE.get("available_models"), list):
-        models = [str(m).strip() for m in _STATUS_CACHE["available_models"] if str(m).strip()]
+        models = [
+            m if isinstance(m, dict) else str(m).strip()
+            for m in _STATUS_CACHE["available_models"]
+            if (isinstance(m, dict) and m.get("label")) or (not isinstance(m, dict) and str(m).strip())
+        ]
         if models:
             return models
     p = _models_cache_path()
@@ -148,7 +156,11 @@ def get_cached_models() -> list[str]:
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
             if isinstance(data, list):
-                return [str(m).strip() for m in data if str(m).strip()]
+                return [
+                    m if isinstance(m, dict) else str(m).strip()
+                    for m in data
+                    if (isinstance(m, dict) and m.get("label")) or (not isinstance(m, dict) and str(m).strip())
+                ]
         except Exception:
             pass
     return []
