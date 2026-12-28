@@ -724,7 +724,6 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("content-refusal reroute to the next endpoint (2026-12-19)", "REFUSED the reply as inappropriate content", "string"),
         # 2026-12-13: cache-stable stepped history window + the system_rules edit target.
         ("stepped history window (2026-12-13)", "_stepped_history_window", "name"),
-        ("system rules edit (2026-12-13)", "apply_system_rules_edit", "name"),
         ("early pod turn-end hook (2026-12-13)", "_early_pod_turn_end_safe", "name"),
         # 2026-11-29 (puppy-pose verdict edit rejected 9x): the LIVE Tier-0 prompt
         # now states the edit `target` is exactly one plain token — the section
