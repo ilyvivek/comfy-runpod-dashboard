@@ -344,8 +344,14 @@ class NanoBananaAntigravitySubagent:
 
             self._emit_status(on_status, job_id, "generating", "Generating image via Antigravity...")
             deadline = time.monotonic() + 900.0
+            child_ids: list[str] = []
+            idle_since: float | None = None
             while time.monotonic() < deadline and not self._stop_event.is_set():
                 time.sleep(2.0)
+                if target_path.exists() and target_path.stat().st_size > 0:
+                    time.sleep(0.5)
+                    break
+
                 g_ok, g_data, g_err = _call_service(
                     "GetConversation",
                     {"conversationId": conv_id},
@@ -357,8 +363,35 @@ class NanoBananaAntigravitySubagent:
                 conv = g_data.get("conversation") or g_data
                 state = conv.get("state") or {}
                 run_state = str(state.get("runState") or "")
-                if run_state == "RUN_STATE_IDLE":
-                    break
+
+                children_active = False
+                c_ok, c_data, c_err = _call_service(
+                    "ListConversations",
+                    {"parentConversationId": conv_id, "includeArchived": True},
+                    timeout=10.0,
+                )
+                if c_ok and isinstance(c_data, dict):
+                    for child in c_data.get("conversations") or []:
+                        if not isinstance(child, dict):
+                            continue
+                        cid = str(child.get("id") or child.get("conversationId") or "").strip()
+                        if cid and cid not in child_ids:
+                            child_ids.append(cid)
+                        c_state = child.get("state") or {}
+                        c_run_state = str(c_state.get("runState") or "")
+                        if c_run_state != "RUN_STATE_IDLE":
+                            children_active = True
+                elif not c_ok:
+                    logger.debug("[NanoBananaAntigravity] ListConversations poll error: %s", c_err)
+
+                if run_state == "RUN_STATE_IDLE" and not children_active:
+                    now = time.monotonic()
+                    if idle_since is None:
+                        idle_since = now
+                    elif now - idle_since >= 15.0:
+                        break
+                else:
+                    idle_since = None
             else:
                 if self._stop_event.is_set():
                     raise RuntimeError("Antigravity image generation was cancelled.")
@@ -366,11 +399,16 @@ class NanoBananaAntigravitySubagent:
 
             self._emit_status(on_status, job_id, "downloading", "Saving generated image...")
             if not target_path.exists() or target_path.stat().st_size == 0:
-                found = _find_newest_brain_image(conv_id)
-                if found is None:
+                candidates = []
+                for scan_id in [conv_id, *child_ids]:
+                    found = _find_newest_brain_image(scan_id)
+                    if found is not None:
+                        candidates.append(found)
+                if not candidates:
                     raise RuntimeError(f"No generated image found at {target_path} or in Antigravity brain/{conv_id}.")
+                newest = max(candidates, key=lambda p: p.stat().st_mtime)
                 target_path.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(found, target_path)
+                shutil.copy2(newest, target_path)
 
             duration_s = round(time.monotonic() - t0, 2)
             meta = {
