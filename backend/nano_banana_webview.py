@@ -268,19 +268,26 @@ _JS_SUBMIT_PROMPT = r"""
   editor.focus();
   if (editor.tagName === 'TEXTAREA' || editor.tagName === 'INPUT') {
     editor.value = opts.prompt;
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
   } else {
-    editor.innerText = opts.prompt;
+    try {
+      document.execCommand('selectAll', false, null);
+      document.execCommand('insertText', false, opts.prompt);
+    } catch (e) {}
+    if (!(editor.innerText || '').trim()) {
+      editor.innerText = opts.prompt;
+      editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: opts.prompt }));
+    }
   }
-  editor.dispatchEvent(new Event('input', { bubbles: true }));
-  await sleep(250);
+  await sleep(350);
 
   const sendBtn = document.querySelector('button[aria-label*="Send" i], button[data-test-id="send-button"]');
   if (sendBtn && !sendBtn.disabled) {
     sendBtn.click();
-  } else {
-    editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
+    return { ok: true, method: 'click' };
   }
-  return { ok: true };
+  editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
+  return { ok: true, method: 'enter', send_disabled: Boolean(sendBtn && sendBtn.disabled) };
 })
 """
 
@@ -571,6 +578,7 @@ class NanoBananaWebViewSubagent:
                 {"newChat": bool(new_chat), "modelMode": model or ""},
                 timeout=20.0,
             )
+            logger.info("[NanoBananaWebView] Job %s: setup done", job_id)
             time.sleep(0.6)
 
             self._emit_status(on_status, job_id, "Selecting model & submitting...")
@@ -595,18 +603,30 @@ class NanoBananaWebViewSubagent:
                 ) or {}
                 if not sub_res.get("ok"):
                     raise RuntimeError(str(sub_res.get("error") or "Failed to submit prompt"))
+                logger.info(
+                    "[NanoBananaWebView] Job %s: prompt submitted (method=%s, send_disabled=%s)",
+                    job_id,
+                    sub_res.get("method"),
+                    sub_res.get("send_disabled"),
+                )
 
                 self._emit_status(on_status, job_id, "Generating image...")
                 saw_stop = False
                 image_src = ""
                 refused = False
                 refusal_text = ""
+                poll_deadline = time.monotonic() + 180.0
+                last_heartbeat = time.monotonic()
 
                 # AutoMIG-style Stop-button watcher: poll gently every 1.5s until Stop disappears or image appears
                 while True:
+                    if time.monotonic() > poll_deadline:
+                        raise RuntimeError("Timed out waiting for Gemini to generate the image (180s). Click Retry or View live.")
                     time.sleep(1.5)
                     poll = win.evaluate_js(_JS_POLL_GENERATION) or {}
                     if poll.get("generating"):
+                        if not saw_stop:
+                            logger.info("[NanoBananaWebView] Job %s: generation started (Stop button visible)", job_id)
                         saw_stop = True
                     if poll.get("has_image") and poll.get("image_src"):
                         image_src = str(poll["image_src"])
@@ -615,6 +635,15 @@ class NanoBananaWebViewSubagent:
                         refused = True
                         refusal_text = str(poll.get("text") or "Policy refusal")
                         break
+                    if time.monotonic() - last_heartbeat >= 15.0:
+                        last_heartbeat = time.monotonic()
+                        logger.info(
+                            "[NanoBananaWebView] Job %s: still waiting (saw_stop=%s, generating=%s, has_image=%s)",
+                            job_id,
+                            saw_stop,
+                            bool(poll.get("generating")),
+                            bool(poll.get("has_image")),
+                        )
                     if saw_stop and not poll.get("generating"):
                         # Stop button disappeared; give DOM a moment to settle and re-check
                         time.sleep(1.0)

@@ -2505,7 +2505,8 @@
                     const barFill = card.querySelector(".ah-bar > i");
                     if (barFill) { const w = `${t.live.pct}%`; if (barFill.style.width !== w) barFill.style.width = w; }
                     const detailEl = card.querySelector(".ah-out-detail-txt");
-                    if (detailEl && detailEl.textContent !== t.live.text) detailEl.textContent = t.live.text;
+                    const _nbDetail = (j.source === "nano_banana" && (j.nb_message || j.nb_stage)) ? (j.nb_message || _nbStageLabel(j.nb_stage)) : t.live.text;
+                    if (detailEl && detailEl.textContent !== _nbDetail) detailEl.textContent = _nbDetail;
                     const rateEl = card.querySelector(".ah-out-rate");
                     if (rateEl && rateEl.textContent !== t.live.rate) rateEl.textContent = t.live.rate;
                     const stageIdx = t.live.stageIdx;

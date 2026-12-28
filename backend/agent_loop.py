@@ -2053,7 +2053,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                     nb_job = generation_queue.record_external_completed_job(
                         files=[str(p) for p in saved_paths],
                         prompt=prompt,
-                        label="Nano Banana",
+                        label=str(post_title or job_name or "Nano Banana"),
                     )
                     nb_job_id = nb_job["job_id"]
                 _start_warm_new_outputs(saved_paths)
@@ -4587,7 +4587,7 @@ async def _run_agent(session: AgentSession) -> None:
                 _res_str = str(_act.get("resolution") or _nb_defaults.get("resolution") or "2K").strip()
                 _q_job = await generation_queue.add_external_job(
                     prompt=_p_str,
-                    label=str(_act.get("job_name") or "Nano Banana"),
+                    label=str(_act.get("post_title") or _act.get("job_name") or "Nano Banana"),
                     source="nano_banana",
                     nb_backend=_nb_backend,
                     nb_aspect_ratio=_ar_str,
