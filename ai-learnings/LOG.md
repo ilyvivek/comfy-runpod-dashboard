@@ -872,3 +872,11 @@ Main: 11 steps (avg 51.7k). Helper (Gemini Hydrogen Low): 18 steps (avg 55.4k), 
 - Numbers: Main 7 API steps (56.7k avg), 1 Hydrogen Low helper 13 API steps (44.0k avg), 60% batched, 1 background build, 0 polling, 7m 25s total
 - Misses: None — clean batched investigation, plan-then-stop respected, single Hydrogen Low helper did all edits/build/commit/push well under caps
 - Next time: Keep this exact pattern (2 batched main-chat lookup turns -> concise plan -> 1 Hydrogen Low helper for edits + background build + commit/push)
+
+## 2026-12-28 — Antigravity — Nano Banana polish + app resource/battery audit
+
+- **Task:** Nano Banana Settings model menu + hidden-window download/submit + overall app CPU/GPU/battery audit
+- **Numbers:** 7m 45s; Main 14 steps (avg 51.7k, 82% cache hit, 78% batched); 4 Hydrogen Low helpers (5-8 steps each, 31k-38k avg context); 1 background build, 1 commit, 0 polling.
+- **What went well:** Clean plan-then-stop, parallel read-only resource audit while main diagnosed NB Settings/hidden-window bugs, parallel backend + frontend implementers, single background build + commit helper.
+- **Misses:** Frontend helper skipped replacing static panel ackdrop-filter: blur(...) rules (kept glass look intact, paused animations + timers instead); could revisit static blur trimming if heat persists.
+- **Next time:** Keep this exact parallel-helper pattern (5-8 steps per helper) and verify every CSS item in the diff if a helper omits an optional visual change.
