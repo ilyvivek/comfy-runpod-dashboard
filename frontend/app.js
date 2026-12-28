@@ -10915,7 +10915,7 @@ async function _initNanoBananaSettings() {
             fetch("/api/nano-banana/status").then((r) => (r.ok ? r.json() : {})).catch(() => ({})),
         ]);
         if (hideToggle) {
-            hideToggle.checked = settings.hide_gemini_window !== false;
+            hideToggle.checked = Boolean(settings.hide_gemini_window);
         }
         if (modelSelect) {
             const models = Array.isArray(status.available_models) ? status.available_models : [];

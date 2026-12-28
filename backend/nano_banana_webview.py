@@ -518,19 +518,34 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
         lastSendLabel = sendBtn ? (sendBtn.getAttribute('aria-label') || sendBtn.innerText || '').trim() : '';
         lastSendDisabled = Boolean(sendBtn && sendBtn.disabled);
         if (sendBtn && !sendBtn.disabled) {
+          ['pointerdown', 'mousedown', 'mouseup', 'click'].forEach((evType) => {
+            sendBtn.dispatchEvent(new MouseEvent(evType, { bubbles: true, cancelable: true, view: window }));
+          });
           sendBtn.click();
           lastMethod = 'click';
+          await sleep(600);
+          if (getEditorLen() > 0) {
+            const editor = findEditor();
+            if (editor) {
+              editor.focus();
+              ['keydown', 'keypress', 'keyup'].forEach((evType) => {
+                editor.dispatchEvent(new KeyboardEvent(evType, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+              });
+            }
+            lastMethod = 'click+enter';
+            await sleep(600);
+          }
         } else {
           const editor = findEditor();
           if (editor) {
             editor.focus();
-            editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
-            editor.dispatchEvent(new KeyboardEvent('keypress', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
-            editor.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
+            ['keydown', 'keypress', 'keyup'].forEach((evType) => {
+              editor.dispatchEvent(new KeyboardEvent(evType, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+            });
           }
           lastMethod = 'enter';
+          await sleep(600);
         }
-        await sleep(600);
         const stopBtn = document.querySelector('button[aria-label*="Stop" i], button[data-test-id="stop-button"]');
         if (getEditorLen() === 0 || Boolean(stopBtn)) {
           return {
@@ -918,7 +933,6 @@ class NanoBananaWebViewSubagent:
                     if native_form is not None:
                         def _apply_hidden_props() -> None:
                             native_form.ShowInTaskbar = False
-                            native_form.Opacity = 0.0
                         if getattr(native_form, "InvokeRequired", False):
                             from System import Action
                             native_form.Invoke(Action(_apply_hidden_props))
@@ -1051,14 +1065,14 @@ class NanoBananaWebViewSubagent:
                 refused = False
                 refusal_text = ""
                 poll_start = time.monotonic()
-                poll_deadline = poll_start + 180.0
+                poll_deadline = poll_start + 60.0
                 last_heartbeat = poll_start
                 resubmitted_idle = False
 
                 # AutoMIG-style Stop-button watcher: poll gently every 1.5s until Stop disappears or image appears
                 while True:
                     if time.monotonic() > poll_deadline:
-                        raise RuntimeError("Timed out waiting for Gemini to generate the image (180s). Click Retry.")
+                        raise RuntimeError("Timed out waiting for Gemini to generate the image (60s). Click Retry.")
                     time.sleep(1.5)
                     poll = win.evaluate_js(_JS_POLL_GENERATION) or {}
                     if poll.get("generating"):
