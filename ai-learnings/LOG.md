@@ -880,3 +880,11 @@ Main: 11 steps (avg 51.7k). Helper (Gemini Hydrogen Low): 18 steps (avg 55.4k), 
 - **What went well:** Clean plan-then-stop, parallel read-only resource audit while main diagnosed NB Settings/hidden-window bugs, parallel backend + frontend implementers, single background build + commit helper.
 - **Misses:** Frontend helper skipped replacing static panel ackdrop-filter: blur(...) rules (kept glass look intact, paused animations + timers instead); could revisit static blur trimming if heat persists.
 - **Next time:** Keep this exact parallel-helper pattern (5-8 steps per helper) and verify every CSS item in the diff if a helper omits an optional visual change.
+
+## 2026-12-28 — Antigravity — Fix SW_RESTORE un-maximize and NB Plan sheet tracking
+
+- **Task:** Fix window un-maximize (SW_RESTORE) + Nano Banana Plan sheet 0-of-N tracking
+- **Numbers:** 1 lean Hydrogen Low helper fixed both files, built exe (RESULT: ALL MARKERS IN BUNDLE), re-launched app, and pushed 7336c24.
+- **What went well:** Fast root-cause diagnosis from dist\dashboard.log (SW_RESTORE at 16:00:02 and updateSheet() missing _nbList()), zero polling, single rebuild.
+- **Misses:** None.
+- **Next time:** Keep delegating targeted fixes + single rebuild to one Hydrogen Low helper.
