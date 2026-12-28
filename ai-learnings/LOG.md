@@ -900,3 +900,12 @@ ano_banana_batch_planned; single rebuild and push.
 ano_banana_browser.py without checking 
 ano_banana_antigravity.py (which is the default backend).
 - **Next time:** Always check the active default backend (ntigravity) first when fixing status/settings endpoints.
+
+## 2026-12-28 — Antigravity — Nano Banana unified Outputs cards and nested Settings dropdown
+
+- **Tool:** Antigravity (Gemini Neon Low main + Gemini Hydrogen Low implementer)
+- **Task:** Unify Nano Banana experiment/normal Outputs panel cards + build custom nested Gemini model dropdown UI in Settings.
+- **Numbers:** Main chat ~7 steps (all batched), 1 Hydrogen Low helper (11 API steps, 39.6k avg context, 2m 31s total including exe build + marker check). Zero polling, zero re-reads, zero foreground waits >60s.
+- **What went well:** Fast 2-turn diagnosis with exact code + log evidence; clean plan-then-stop; single Hydrogen Low helper did all 4 file edits + background `build_exe.bat` + marker verification + app relaunch in 2m 31s at 39.6k avg context.
+- **Misses:** None — clean run.
+- **Strategy for next time:** Keep delegating multi-file frontend edits + exe builds to a single Hydrogen Low helper with exact `file:line` briefs.
