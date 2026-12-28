@@ -254,7 +254,15 @@ class NanoBananaAntigravitySubagent:
         day_dir = Path(output_dir) if output_dir else (data_dir() / "outputs" / now.strftime("%Y-%m-%d"))
         day_dir.mkdir(parents=True, exist_ok=True)
         job_id = f"nb_{int(time.time() * 1000)}_{uuid.uuid4().hex[:6]}"
-        target_path = day_dir / f"{now.strftime('%H%M%S')}_nano_banana_{uuid.uuid4().hex[:8]}.png"
+        if plan_index is not None:
+            idx = int(plan_index) + 1
+            target_path = day_dir / f"{now.strftime('%H%M%S')}_{idx:02d}_nano_banana_{uuid.uuid4().hex[:8]}.png"
+        else:
+            target_path = day_dir / f"{now.strftime('%H%M%S')}_nano_banana_{uuid.uuid4().hex[:8]}.png"
+
+        stage_dir = data_dir() / "nano_banana_tmp"
+        stage_dir.mkdir(parents=True, exist_ok=True)
+        stage_path = stage_dir / f"{job_id}.png"
 
         with self._lock:
             self._jobs[job_id] = {
@@ -272,6 +280,7 @@ class NanoBananaAntigravitySubagent:
                 "user_request": user_request,
                 "aspect_ratio": aspect_ratio,
                 "model": model or _MODEL_NAME,
+                "stage_path": stage_path,
                 "target_path": target_path,
                 "on_image_done": on_image_done,
                 "on_job_failed": on_job_failed,
@@ -303,6 +312,7 @@ class NanoBananaAntigravitySubagent:
         user_request: str,
         aspect_ratio: str,
         model: str,
+        stage_path: Path,
         target_path: Path,
         on_image_done: Callable[[dict[str, Any]], None] | None,
         on_job_failed: Callable[[dict[str, Any]], None] | None,
@@ -314,10 +324,13 @@ class NanoBananaAntigravitySubagent:
             self._emit_status(on_status, job_id, "starting", "Starting Antigravity image generation...")
             cfg = _load_bridge_config()
             instruction = (
+                f"You MUST ONLY use the image-generator subagent to create the image. "
+                f"NEVER write, draw, or synthesize a placeholder, blank, or solid-color image using Python, Pillow, or any other tool. "
+                f"If image-generator refuses or fails, do NOT create any file — simply reply with REFUSED and the reason.\n\n"
                 f"Use the image-generator subagent to generate this image and save or copy the resulting image file "
-                f"to the exact path: {target_path}\n\n"
+                f"to the exact path: {stage_path}\n\n"
                 f"Prompt:\n{prompt}\n\n"
-                f"Do not ask questions. Once the file is saved at {target_path}, reply with DONE and the file path."
+                f"Do not ask questions. Once the file is saved at {stage_path}, reply with DONE and the file path."
             )
             create_payload: dict[str, Any] = {
                 "title": "Nano Banana Image",
@@ -348,7 +361,7 @@ class NanoBananaAntigravitySubagent:
             idle_since: float | None = None
             while time.monotonic() < deadline and not self._stop_event.is_set():
                 time.sleep(2.0)
-                if target_path.exists() and target_path.stat().st_size > 0:
+                if stage_path.exists() and stage_path.stat().st_size > 0:
                     time.sleep(0.5)
                     break
 
@@ -398,17 +411,20 @@ class NanoBananaAntigravitySubagent:
                 raise RuntimeError("Antigravity image generation timed out after 900s.")
 
             self._emit_status(on_status, job_id, "downloading", "Saving generated image...")
-            if not target_path.exists() or target_path.stat().st_size == 0:
+            if not stage_path.exists() or stage_path.stat().st_size == 0:
                 candidates = []
                 for scan_id in [conv_id, *child_ids]:
                     found = _find_newest_brain_image(scan_id)
                     if found is not None:
                         candidates.append(found)
                 if not candidates:
-                    raise RuntimeError(f"No generated image found at {target_path} or in Antigravity brain/{conv_id}.")
+                    raise RuntimeError(f"No generated image found at {stage_path} or in Antigravity brain/{conv_id}.")
                 newest = max(candidates, key=lambda p: p.stat().st_mtime)
-                target_path.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(newest, target_path)
+                stage_path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(newest, stage_path)
+
+            if stage_path.stat().st_size < 30000:
+                raise RuntimeError("Antigravity image-generator refused or returned a blank placeholder image.")
 
             duration_s = round(time.monotonic() - t0, 2)
             meta = {
@@ -423,8 +439,13 @@ class NanoBananaAntigravitySubagent:
                 "job_id": job_id,
                 "created_at": datetime.now().isoformat(timespec="seconds"),
             }
-            if target_path.suffix.lower() == ".png":
-                _embed_nano_banana_metadata(target_path, dict(meta))
+            if stage_path.suffix.lower() == ".png":
+                _embed_nano_banana_metadata(stage_path, dict(meta))
+
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_target = target_path.with_suffix(".tmp")
+            shutil.move(str(stage_path), str(tmp_target))
+            os.replace(tmp_target, target_path)
 
             try:
                 rel = str(target_path.relative_to(data_dir() / "outputs")).replace("\\", "/")
@@ -454,6 +475,10 @@ class NanoBananaAntigravitySubagent:
                 except Exception:
                     pass
         finally:
+            try:
+                stage_path.unlink(missing_ok=True)
+            except Exception:
+                pass
             if conv_id:
                 _archive_conversation(conv_id)
             with self._lock:
