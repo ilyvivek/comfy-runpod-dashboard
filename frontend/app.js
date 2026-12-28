@@ -1538,6 +1538,25 @@ function log(message, level = "info") {
     } catch { /* never break the UI on a logging failure */ }
 }
 
+function _logFlashDiag(event, detail) {
+    try {
+        const msg = `[FlashDiag] ${event} (t=${performance.now().toFixed(1)}ms)${detail ? " " + detail : ""}`;
+        fetch("/api/log/frontend", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ message: msg.slice(0, 2000), level: "info" }),
+        }).catch(() => {});
+    } catch { /* never break the UI */ }
+}
+
+if (!window.__flashDiagListenersAttached) {
+    window.__flashDiagListenersAttached = true;
+    window.addEventListener("focus", () => _logFlashDiag("window.focus", ""));
+    window.addEventListener("blur", () => _logFlashDiag("window.blur", ""));
+    window.addEventListener("resize", () => _logFlashDiag("window.resize", `${window.innerWidth}x${window.innerHeight}`));
+    document.addEventListener("visibilitychange", () => _logFlashDiag("document.visibilitychange", document.visibilityState));
+}
+
 /* Render a compact table INSIDE the in-app log box (report "GPU Race Logging",
    2026-11-27). Used for the launch race's requested pods so GPU / VRAM / cloud /
    price are readable at a glance. Styles are inline so no CSS file is touched. */
@@ -2932,6 +2951,7 @@ function wireProgressCard(root) {
 /* Create a fresh progress card for a new generation, inserted below the plan
    card (anchorEl) or appended to the conversation when there is no anchor. */
 function createProgressCard(anchorEl) {
+    _logFlashDiag("createProgressCard", anchorEl ? "with-anchor" : "no-anchor");
     const template = document.getElementById("status-card");
     if (!template) return null;
     const card = template.cloneNode(true);
@@ -4247,11 +4267,13 @@ function handleProgressEvent(event) {
         // fix (e.g. add a model) instead of the plan silently stopping.
         if (window.__assistantError) window.__assistantError(String(data.error || "unknown error"));
     } else if (type === "nano_banana_job_done") {
+        _logFlashDiag("ws.nano_banana_job_done", `job_id=${(data && data.job_id) || "?"}`);
         _handleNanoBananaDone(data || {});
         log(`Nano Banana finished: ${((data && data.files) || []).length} file(s) saved.`, "ok");
         if (viewActive("gallery")) refreshGallery();
         pollStatus();
     } else if (type === "nano_banana_job_failed") {
+        _logFlashDiag("ws.nano_banana_job_failed", `job_id=${(data && data.job_id) || "?"}`);
         _markNextPlanImage(false, data && data.nb_plan_index);
         const { box, panelList } = _getGenPanelBox();
         if (box) {
@@ -4375,6 +4397,7 @@ function handleProgressEvent(event) {
             toast("The AI could not fix the failed generation — see the log.", "error");
         }
     } else if (type === "agent_run_started") {
+        _logFlashDiag("ws.agent_run_started", `run_id=${(data && data.run_id) || "?"}`);
         // Bind the run id to the matching plan card so status updates reach it.
         const runId = data && data.run_id;
         if (runId && window.__agentPlanCards) {
@@ -15037,6 +15060,7 @@ const summary = document.createElement("summary");
                         pwCard.onDone(evt);
                         followScroll();
                     } else if (evt.type === "nano_banana_start") {
+                        _logFlashDiag("sse.nano_banana_start", `backend=${evt.backend || "?"}`);
                         settleReq("answered");
                         const nbRoot = document.createElement("div");
                         nbRoot.className = "pw-card";

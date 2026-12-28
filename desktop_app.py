@@ -560,6 +560,104 @@ def _find_main_hwnd():
     return user32.FindWindowW(None, APP_WINDOW_TITLE)
 
 
+_flash_diag_lock = threading.Lock()
+_flash_diag_end_time = 0.0
+_flash_diag_running = False
+
+
+def start_flash_diag_watcher(duration_s: float = 15.0) -> None:
+    """Spawn a 25ms daemon watcher that logs [FlashDiag] on foreground or own-window changes."""
+    global _flash_diag_end_time, _flash_diag_running
+    try:
+        now = time.monotonic()
+        with _flash_diag_lock:
+            _flash_diag_end_time = max(_flash_diag_end_time, now + float(duration_s))
+            if _flash_diag_running:
+                return
+            _flash_diag_running = True
+
+        def _watch():
+            global _flash_diag_running
+            try:
+                from ctypes import wintypes
+                user32 = ctypes.windll.user32
+                own_pid = os.getpid()
+                last_fg = None
+                last_own_hwnds = None
+
+                def _win_info(hwnd):
+                    if not hwnd:
+                        return (0, 0, "", "")
+                    pid = wintypes.DWORD(0)
+                    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                    tbuf = ctypes.create_unicode_buffer(256)
+                    cbuf = ctypes.create_unicode_buffer(128)
+                    user32.GetWindowTextW(hwnd, tbuf, 256)
+                    user32.GetClassNameW(hwnd, cbuf, 128)
+                    return (int(hwnd), int(pid.value), tbuf.value, cbuf.value)
+
+                def _enum_own_visible():
+                    found = {}
+                    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+                    def _cb(hwnd, _lp):
+                        if user32.IsWindowVisible(hwnd):
+                            pid = wintypes.DWORD(0)
+                            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                            if int(pid.value) == own_pid:
+                                tbuf = ctypes.create_unicode_buffer(256)
+                                cbuf = ctypes.create_unicode_buffer(128)
+                                user32.GetWindowTextW(hwnd, tbuf, 256)
+                                user32.GetClassNameW(hwnd, cbuf, 128)
+                                rect = wintypes.RECT()
+                                user32.GetWindowRect(hwnd, ctypes.byref(rect))
+                                found[int(hwnd)] = (
+                                    tbuf.value,
+                                    cbuf.value,
+                                    (rect.left, rect.top, rect.right, rect.bottom),
+                                )
+                        return True
+                    user32.EnumWindows(_cb, 0)
+                    return found
+
+                while True:
+                    with _flash_diag_lock:
+                        if time.monotonic() >= _flash_diag_end_time:
+                            _flash_diag_running = False
+                            break
+                    fg = user32.GetForegroundWindow()
+                    fg_int = int(fg) if fg else 0
+                    if fg_int != last_fg:
+                        h, p, title, cls = _win_info(fg)
+                        logger.info(
+                            "[FlashDiag] ForegroundWindow changed: hwnd=0x%x pid=%d title=%r class=%r",
+                            h, p, title, cls,
+                        )
+                        last_fg = fg_int
+                    own_now = _enum_own_visible()
+                    own_keys = set(own_now.keys())
+                    if last_own_hwnds is None:
+                        last_own_hwnds = own_keys
+                    elif own_keys != last_own_hwnds:
+                        for h in sorted(own_keys - last_own_hwnds):
+                            t, c, r = own_now[h]
+                            logger.info(
+                                "[FlashDiag] Own visible window ADDED: hwnd=0x%x title=%r class=%r rect=%s",
+                                h, t, c, r,
+                            )
+                        for h in sorted(last_own_hwnds - own_keys):
+                            logger.info("[FlashDiag] Own visible window REMOVED: hwnd=0x%x", h)
+                        last_own_hwnds = own_keys
+                    time.sleep(0.025)
+            except Exception as exc:
+                logger.warning("[FlashDiag] Watcher error: %s", exc)
+                with _flash_diag_lock:
+                    _flash_diag_running = False
+
+        threading.Thread(target=_watch, name="flash-diag-watcher", daemon=True).start()
+    except Exception as exc:
+        logger.warning("[FlashDiag] Failed to start watcher: %s", exc)
+
+
 def _set_taskbar_progress(fraction) -> bool:
     """ITaskbarList3 through ctypes (no extra package): SetProgressState + SetProgressValue
     on the main window's taskbar button. Never raises; logs only when the state changes."""
@@ -571,6 +669,17 @@ def _set_taskbar_progress(fraction) -> bool:
         else:
             frac = max(0.0, min(1.0, float(fraction)))
             state, value = 2, int(round(frac * 1000))   # TBPF_NORMAL, out of 1000
+        if state == 2:
+            start_flash_diag_watcher(15.0)
+        user32 = ctypes.windll.user32
+        fg_before = user32.GetForegroundWindow()
+        fg_buf = ctypes.create_unicode_buffer(256)
+        if fg_before:
+            user32.GetWindowTextW(fg_before, fg_buf, 256)
+        logger.info(
+            "[FlashDiag] _set_taskbar_progress entry: thread=%s fraction=%s fg_hwnd=0x%x fg_title=%r",
+            threading.current_thread().name, fraction, int(fg_before or 0), fg_buf.value,
+        )
         hwnd = _find_main_hwnd()
         if not hwnd:
             logger.warning("[DesktopApp] Taskbar progress: window not found (title %r) - nothing shown.", APP_WINDOW_TITLE)
@@ -595,7 +704,9 @@ def _set_taskbar_progress(fraction) -> bool:
         clsid = _guid("56FDF344-FD6D-11d0-958A-006097C9A090")      # CLSID_TaskbarList
         iid = _guid("ea1afb91-9e28-4b86-90e9-9e9f8a5eefaf")        # IID_ITaskbarList3
         ptr = ctypes.c_void_p()
+        t0 = time.perf_counter()
         hr = ole32.CoCreateInstance(ctypes.byref(clsid), None, 1, ctypes.byref(iid), ctypes.byref(ptr))   # CLSCTX_INPROC_SERVER
+        logger.info("[FlashDiag] CoCreateInstance elapsed=%.2fms hr=0x%08x", (time.perf_counter() - t0) * 1000.0, hr & 0xFFFFFFFF)
         if hr != 0 or not ptr.value:
             logger.warning("[DesktopApp] Taskbar progress: CoCreateInstance failed (HRESULT 0x%08x).", hr & 0xFFFFFFFF)
             return False
@@ -606,10 +717,16 @@ def _set_taskbar_progress(fraction) -> bool:
         proto_release = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)
         try:
             proto_hr(vtbl[3])(ptr)                                                      # HrInit
+            t1 = time.perf_counter()
             r1 = proto_state(vtbl[10])(ptr, hwnd, state)                                # SetProgressState
+            logger.info("[FlashDiag] SetProgressState elapsed=%.2fms r1=0x%x", (time.perf_counter() - t1) * 1000.0, r1 & 0xFFFFFFFF)
+            t2 = time.perf_counter()
             r2 = proto_value(vtbl[9])(ptr, hwnd, value, 1000) if state == 2 else 0     # SetProgressValue
+            logger.info("[FlashDiag] SetProgressValue elapsed=%.2fms r2=0x%x", (time.perf_counter() - t2) * 1000.0, r2 & 0xFFFFFFFF)
         finally:
             proto_release(vtbl[2])(ptr)                                                 # Release
+        fg_after = user32.GetForegroundWindow()
+        logger.info("[FlashDiag] _set_taskbar_progress exit: fg_changed=%s", int(fg_after or 0) != int(fg_before or 0))
         ok = (r1 == 0 and r2 == 0)
         key = (state, value // 100)
         if key != _last_taskbar_state:
@@ -680,8 +797,10 @@ def _set_window_icon(ico: Path, wait_s: float = 0.0) -> bool:
         if not small or not big:
             logger.warning("[DesktopApp] App icon: LoadImageW failed (small=%s, big=%s) for %s.", bool(small), bool(big), ico)
             return False
+        _t_icon = time.perf_counter()
         user32.SendMessageW(hwnd, 0x0080, 0, small)   # WM_SETICON, ICON_SMALL
         user32.SendMessageW(hwnd, 0x0080, 1, big)     # WM_SETICON, ICON_BIG
+        logger.info("[FlashDiag] WM_SETICON thread=%s elapsed=%.2fms hwnd=0x%x", threading.current_thread().name, (time.perf_counter() - _t_icon) * 1000.0, int(hwnd))
         _window_icon_handles.extend([small, big])
         logger.info("[DesktopApp] App icon: WM_SETICON success - window HWND found=True (0x%x), small %dx%d + big %dx%d from %s.",
                     int(hwnd), sm_cx, sm_cy, lg_cx, lg_cy, ico.name)
@@ -1173,8 +1292,12 @@ def _single_instance_guard() -> bool:
                 try:
                     user32 = ctypes.windll.user32
                     if user32.IsIconic(hwnd):
+                        _t_sw = time.perf_counter()
                         user32.ShowWindow(hwnd, 9)  # SW_RESTORE (only if minimized; never un-maximize)
+                        logger.info("[FlashDiag] ShowWindow(SW_RESTORE) thread=%s elapsed=%.2fms hwnd=0x%x", threading.current_thread().name, (time.perf_counter() - _t_sw) * 1000.0, int(hwnd))
+                    _t_fg = time.perf_counter()
                     user32.SetForegroundWindow(hwnd)
+                    logger.info("[FlashDiag] SetForegroundWindow thread=%s elapsed=%.2fms hwnd=0x%x", threading.current_thread().name, (time.perf_counter() - _t_fg) * 1000.0, int(hwnd))
                 except Exception as exc:
                     logger.warning("[DesktopApp] Could not focus the running copy's window: %s", exc)
                 return False
