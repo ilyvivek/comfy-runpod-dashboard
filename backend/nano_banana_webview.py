@@ -236,6 +236,22 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
     return ed ? (ed.innerText || ed.value || '').trim().length : 0;
   };
 
+  const setEditorPrompt = (editor, text) => {
+    if (!editor) return;
+    const val = text || '';
+    if (editor.tagName === 'TEXTAREA' || editor.tagName === 'INPUT') {
+      editor.value = '';
+      editor.dispatchEvent(new Event('input', { bubbles: true }));
+      editor.value = val;
+      editor.dispatchEvent(new Event('input', { bubbles: true }));
+    } else {
+      editor.innerHTML = '';
+      editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward', data: '' }));
+      editor.textContent = val;
+      editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: val }));
+    }
+  };
+
   const sendEscape = () => {
     try {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
@@ -269,15 +285,7 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
                 }
               } catch (e) {}
             }
-            if (editor.tagName === 'TEXTAREA' || editor.tagName === 'INPUT') {
-              editor.value = optsObj.prompt || '';
-              editor.dispatchEvent(new Event('input', { bubbles: true }));
-            } else {
-              // Avoid document.execCommand('insertText') across parallel hidden windows
-              // because WinForms focus can collide; set innerText + InputEvent directly.
-              editor.innerText = optsObj.prompt || '';
-              editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: optsObj.prompt || '' }));
-            }
+            setEditorPrompt(editor, optsObj.prompt || '');
             promptTyped = true;
           }
         }
@@ -493,6 +501,15 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
       await sleep(250);
       sendEscape();
       await sleep(150);
+      const ed = findEditor();
+      let curText = ed ? (ed.innerText || ed.value || '').trim() : '';
+      const expectedPrefix = String(optsObj.prompt || '').trim().slice(0, 40);
+      if (ed && expectedPrefix && !curText.includes(expectedPrefix)) {
+        setEditorPrompt(ed, optsObj.prompt || '');
+        await sleep(250);
+        curText = (ed.innerText || ed.value || '').trim();
+      }
+      const sentPreview = curText.slice(0, 60);
       let lastMethod = 'none';
       let lastSendLabel = '';
       let lastSendDisabled = false;
@@ -531,6 +548,7 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
             modelSkipped,
             model_diag: modelDiagButtons,
             promptTyped,
+            sent_preview: sentPreview,
           };
         }
       }
@@ -548,6 +566,7 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
         modelDone,
         modelSkipped,
         model_diag: modelDiagButtons,
+        sent_preview: sentPreview,
         promptTyped,
       };
     }
@@ -1006,7 +1025,7 @@ class NanoBananaWebViewSubagent:
                         if isinstance(_STATUS_CACHE, dict):
                             _STATUS_CACHE["available_models"] = norm_scraped
                 logger.info(
-                    "[NanoBananaWebView] Job %s: adaptive setup+submit done (temp=%s, sidebar_closed=%s, img=%s, model=%s, model_skipped=%s, prompt=%s, scraped=%d, method=%s, submitted=%s, editor_len=%s, send_label=%r, send_disabled=%s, model_diag=%s)",
+                    "[NanoBananaWebView] Job %s: adaptive setup+submit done (temp=%s, sidebar_closed=%s, img=%s, model=%s, model_skipped=%s, prompt=%s, scraped=%d, method=%s, submitted=%s, editor_len=%s, send_label=%r, send_disabled=%s, sent_preview=%r, model_diag=%s)",
                     job_id,
                     sub_res.get("tempChatDone"),
                     sub_res.get("sidebarClosed"),
@@ -1020,6 +1039,7 @@ class NanoBananaWebViewSubagent:
                     sub_res.get("editor_len"),
                     sub_res.get("send_label"),
                     sub_res.get("send_disabled"),
+                    sub_res.get("sent_preview"),
                     sub_res.get("model_diag") if sub_res.get("modelSkipped") else None,
                 )
                 if not sub_res.get("ok"):
