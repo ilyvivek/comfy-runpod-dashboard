@@ -46,6 +46,8 @@ no jargon without a one-line explanation. Cite files as clickable links only whe
    Not gated: answering a question, a read-only investigation, or a step the user explicitly
    told you to just do in the same message.
 4. **Do** — implement the approved plan in one pass, rebuild (§6), commit and push (§7).
+   When the user explicitly says to implement or proceed in their message, start implementing
+   immediately — never re-ask or stall.
    Delegate work larger than ~2 small edits in one file to a Gemini Hydrogen `implementer`
    (`.agents/skills/implement/SKILL.md`); harness runs go to `harness-runner`
    (`.agents/skills/harness/SKILL.md`). Give complete briefs (plan items, files/functions,
@@ -301,15 +303,17 @@ read the matching skill file before acting:
   `crd_handoff` folder), confirm in one line, and in the FIRST message restate its whole
   `Decisions checklist` numbered (one line each, with owner) before any work; the closing
   message marks every item done / running / handed on. Nothing is dropped silently.
-- **Proactive self-started hand-offs (2026-12-22):** Antigravity may write a full hand-off
-  (file + copyable box — never auto-launching a new chat without the user asking) unprompted
-  at a natural junction, on the chat-size warning, or when context grows large. Using it is
-  optional for the user, never optional for Antigravity to output both parts. If the user
-  keeps working in this chat, delete the unused hand-off file right away.
+- **Automatic hard-cutoff hand-offs (user mandate 2026-12-28):**
+  - **30 steps / 85k avg context (heads-up):** finish the current task and do not start any
+    new asks in this chat.
+  - **40 steps / 100k avg context / 150k latest (hard cutoff):** wait for the current reply
+    and any active helper to finish, then **automatically** run the full `/newchat` hand-off
+    (`.agents/skills/newchat/SKILL.md`), INCLUDING auto-creating the new interactive top-level
+    chat via Antigravity's Conversations API and printing the one-click `Open new chat` link.
 - **Chat-size & lifecycle hooks:** `.agents/hooks/chat_size_warn.js` (`PreInvocation`)
-  warns both user and AI past 50 steps / ~150k single / ~100k avg context (helpers: 35 steps)
-  or >1h idle — finish the current task and never start another task in the same chat; type
-  `Fresh Chat` for a zero-cost instant jump.
+  gives a heads-up at 30 main steps / 85k avg context and triggers the hard auto-handoff
+  cutoff at 40 main steps / 100k avg / 150k latest (helpers: 35 steps / 100k avg) or >1h
+  idle; type `Fresh Chat` for a zero-cost instant jump.
   `usage_guards.js` (`PreToolUse`) enforces Hydrogen Low helpers, 35-step helper caps,
   no main-chat builds/harness, no polling loops, and no 3rd identical `read_file`.
   `session_learnings_digest.js` (`SessionStart`) injects the `LEARNINGS.md` digest.

@@ -52,9 +52,11 @@ helper** — the user never has to switch the main chat's model or thinking leve
 
 1. **One task (or one mods/reports batch) per chat.** After a task is closed, the next
    unrelated task goes in a NEW chat (`/newchat`).
-2. **Start a fresh chat early:** after **~40–50 main-model steps** or **~100k avg context**,
-   after the first summarize-and-continue, or when moving to an unrelated area. The hand-off
-   carries what matters.
+2. **Start a fresh chat early:** 30-step / ~85k avg context heads-up; **hard cutoff at 40
+   main-model steps or ~100k avg context** (wait for the current reply/helper to finish, then
+   automatically create the new chat with a full hand-off). Also start fresh after the first
+   summarize-and-continue, or when moving to an unrelated area. The hand-off carries what
+   matters.
 3. **Don't drag big outputs into the chat:** no whole logs, JSON files, big diffs or long
    command output. Grep with a pattern, take the tail, count, or let a helper summarise.
 4. **Images are costly in the main chat.** Helpers judge screenshots; the main model opens
@@ -183,3 +185,4 @@ helper** — the user never has to switch the main chat's model or thinking leve
 56. - Before a paid video run, ask the app's AI offline (or read the last plan) and confirm the planned clip length fits the PINNED card without splitting; a hybrid/H3 clip over 5 s is a case-design red flag (repeat: rule 47). (Claude Code, 2026-12-24) (Claude Code, 2026-12-24)
 57. - A harness auto-retry that presses an app button must first check the button's side effects (e.g. Retry terminates the pod) and only fire on a whole-launch failure, never on one rejected race leg. (Claude Code, 2026-12-24) (Claude Code, 2026-12-24)
 58. Before any non-AI harness pod launch, verify the recipe_id exists with a workflow graph in live GET /api/recipes and confirm the launched GPU meets the model's VRAM floor (>=48 GB for H3); never guess API fields or reuse sidecar recipe IDs. (Antigravity, 2026-12-26)
+59. Implementer helpers must wait for a background build_exe.bat completion notification and include its RESULT: line before reporting back — never return while a build is still running. (Antigravity, 2026-12-28)

@@ -277,20 +277,22 @@ try {
 
   const avg = totalCtx / turns;
   const isHelper = String(input.modelName || '').toLowerCase().includes('hydrogen');
+  const hardCutoff = !isHelper && (turns >= 40 || latest > 150000 || avg > 100000);
   const sizeExceeded = isHelper
     ? (turns > 35 || avg > 100000)
-    : (turns > 50 || latest > 150000 || avg > 100000);
+    : (turns >= 30 || avg > 85000 || hardCutoff);
   const idleExpired = lastTs > 0 && (Date.now() - lastTs > 60 * 60 * 1000) && latest > 50000;
 
   if (!sizeExceeded && !idleExpired) {
     emit(injectSteps.length ? { injectSteps } : {});
   }
 
-  // Debounce size warning in artifactDirectoryPath/scratch/.chat_size_warn_state.json
+  // Debounce soft size warning in artifactDirectoryPath/scratch/.chat_size_warn_state.json
+  // Hard cutoff (>=40 main steps / >100k avg / >150k latest) is NEVER suppressed by soft debounce.
   const convId = String(input.conversationId || 'default');
   const artDir = input.artifactDirectoryPath;
   let shouldWarnSize = sizeExceeded;
-  if (sizeExceeded && artDir) {
+  if (sizeExceeded && !hardCutoff && artDir) {
     const scratchDir = path.join(artDir, 'scratch');
     const stateFile = path.join(scratchDir, '.chat_size_warn_state.json');
     let state = {};
@@ -325,8 +327,13 @@ try {
   }
   if (shouldWarnSize) {
     const role = isHelper ? 'Helper' : 'Chat';
-    partsModel.push(role + ' size check: ' + turns + ' AI steps, latest ' + k(latest) + ' context (avg ' + k(avg) + '). Tell the user in one line at the start of your reply, finish the current task, and recommend New Chat (full hand-off) or Fresh Chat (instant zero-cost jump).');
-    partsUser.push('**' + role + ' size check:** ' + turns + ' AI steps (latest ' + k(latest) + ', avg ' + k(avg) + ' context). Consider **`New Chat`** (full hand-off) or **`Fresh Chat`** (instant zero-cost jump).');
+    if (hardCutoff) {
+      partsModel.push('HARD CHAT CUTOFF (' + turns + ' AI steps, latest ' + k(latest) + ', avg ' + k(avg) + ' context): finish this current reply and any active helper, then AUTOMATICALLY run the full /newchat hand-off (.agents/skills/newchat/SKILL.md) INCLUDING auto-creating the new interactive top-level chat via Antigravity\'s Conversations API and printing the one-click Open new chat link. Do not take new work in this chat.');
+      partsUser.push('**Hard chat cutoff reached (' + turns + ' steps, avg ' + k(avg) + ' context):** after this reply/helper finishes, Antigravity will automatically create a new chat with a full hand-off and give you an **Open new chat** link.');
+    } else {
+      partsModel.push(role + ' size heads-up: ' + turns + ' AI steps, latest ' + k(latest) + ' context (avg ' + k(avg) + '). Tell the user in one line at the start of your reply, finish the current task, and do not start new asks here (hard auto-handoff cutoff is at 40 steps / 100k avg).');
+      partsUser.push('**' + role + ' size heads-up:** ' + turns + ' AI steps (latest ' + k(latest) + ', avg ' + k(avg) + ' context). Finish the current task here; hard auto-handoff triggers at 40 steps / 100k avg.');
+    }
   }
 
   injectSteps.push({
