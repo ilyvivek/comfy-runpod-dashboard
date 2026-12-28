@@ -45,16 +45,20 @@ def _normalize_cached_models(items: list[Any]) -> list[Any]:
     for m in items:
         if isinstance(m, dict):
             label = str(m.get("label") or "").strip()
-            if not label:
+            if not label or "upload files" in label.lower() or "add from drive" in label.lower():
                 continue
-            children = [str(c).strip() for c in (m.get("children") or []) if str(c).strip()]
+            children = [
+                str(c).strip()
+                for c in (m.get("children") or [])
+                if str(c).strip() and "upload files" not in str(c).lower() and "add from drive" not in str(c).lower()
+            ]
             entry: dict[str, Any] = {"label": label}
             if children:
                 entry["children"] = children
             out.append(entry)
         else:
             s = str(m).strip()
-            if s:
+            if s and "upload files" not in s.lower() and "add from drive" not in s.lower():
                 out.append(s)
     return out
 
@@ -205,6 +209,11 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
   const findEditor = () =>
     document.querySelector('div[contenteditable="true"], rich-textarea .ql-editor, textarea[aria-label*="prompt" i]');
 
+  const getEditorLen = () => {
+    const ed = findEditor();
+    return ed ? (ed.innerText || ed.value || '').trim().length : 0;
+  };
+
   const sendEscape = () => {
     try {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
@@ -280,13 +289,16 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
           if (modelBtn) {
             modelBtn.click();
             await sleep(350);
-            const items = Array.from(document.querySelectorAll('[role="menuitem"], [role="option"], mat-option, .bard-mode-list-button, button[data-test-id*="mode"]'));
+            let items = Array.from(document.querySelectorAll('.cdk-overlay-pane [role="menuitem"], .cdk-overlay-pane [role="option"], .cdk-overlay-pane mat-option, .cdk-overlay-pane .bard-mode-list-button, [role="menu"] [role="menuitem"], [role="listbox"] [role="option"]')).filter((el) => el.offsetParent !== null);
+            if (!items.length) {
+              items = Array.from(document.querySelectorAll('[role="menuitem"], [role="option"], mat-option, .bard-mode-list-button, button[data-test-id*="mode"]'));
+            }
             const seen = new Set();
             const modeLower = String(optsObj.modelMode || '').trim().toLowerCase();
             let matchedItem = null;
             for (const el of items) {
               const label = (el.innerText || el.getAttribute('aria-label') || '').trim().split('\n')[0].trim();
-              if (!label || seen.has(label)) continue;
+              if (!label || seen.has(label) || /upload files|add from drive/i.test(label)) continue;
               seen.add(label);
               const entry = { label };
               if (modeLower && label.toLowerCase().includes(modeLower) && !matchedItem) {
@@ -350,33 +362,52 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
       }
     }
 
-    const elapsed = Date.now() - startTs;
     const allDone = tempChatDone && imageModeDone && modelDone && promptTyped;
-    const fallbackReady = promptTyped && elapsed >= 12000;
-    if (allDone || fallbackReady) {
-      await sleep(250);
-      const sendBtn = document.querySelector('button[aria-label*="Send" i], button[data-test-id="send-button"]');
-      if (sendBtn && !sendBtn.disabled) {
-        sendBtn.click();
-        return {
-          ok: true,
-          method: 'click',
-          send_disabled: false,
-          scraped_models: scrapedModels,
-          tempChatDone,
-          imageModeDone,
-          modelDone,
-          promptTyped,
-        };
+    if (allDone) {
+      if (getEditorLen() === 0) {
+        promptTyped = false;
+        await sleep(200);
+        continue;
       }
-      const editor = findEditor();
-      if (editor) {
-        editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
+      await sleep(250);
+      let lastMethod = 'none';
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const sendBtn = document.querySelector('button[aria-label*="Send" i], button[data-test-id="send-button"]');
+        if (sendBtn && !sendBtn.disabled) {
+          sendBtn.click();
+          lastMethod = 'click';
+        } else {
+          const editor = findEditor();
+          if (editor) {
+            editor.focus();
+            editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
+            editor.dispatchEvent(new KeyboardEvent('keypress', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
+            editor.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
+          }
+          lastMethod = 'enter';
+        }
+        await sleep(600);
+        const stopBtn = document.querySelector('button[aria-label*="Stop" i], button[data-test-id="stop-button"]');
+        if (getEditorLen() === 0 || Boolean(stopBtn)) {
+          return {
+            ok: true,
+            submitted: true,
+            method: lastMethod,
+            editor_len: getEditorLen(),
+            send_disabled: Boolean(sendBtn && sendBtn.disabled),
+            scraped_models: scrapedModels,
+            tempChatDone,
+            imageModeDone,
+            modelDone,
+            promptTyped,
+          };
+        }
       }
       return {
         ok: true,
-        method: 'enter',
-        send_disabled: Boolean(sendBtn && sendBtn.disabled),
+        submitted: false,
+        method: lastMethod,
+        editor_len: getEditorLen(),
         scraped_models: scrapedModels,
         tempChatDone,
         imageModeDone,
@@ -771,13 +802,15 @@ class NanoBananaWebViewSubagent:
                 if not sub_res.get("ok"):
                     raise RuntimeError(str(sub_res.get("error") or "Failed to submit prompt"))
                 logger.info(
-                    "[NanoBananaWebView] Job %s: adaptive setup+submit done (temp=%s, img=%s, model=%s, scraped=%d, method=%s)",
+                    "[NanoBananaWebView] Job %s: adaptive setup+submit done (temp=%s, img=%s, model=%s, scraped=%d, method=%s, submitted=%s, editor_len=%s)",
                     job_id,
                     sub_res.get("tempChatDone"),
                     sub_res.get("imageModeDone"),
                     sub_res.get("modelDone"),
                     len(scraped) if isinstance(scraped, list) else 0,
                     sub_res.get("method"),
+                    sub_res.get("submitted"),
+                    sub_res.get("editor_len"),
                 )
 
                 self._emit_status(on_status, job_id, "Generating image...")

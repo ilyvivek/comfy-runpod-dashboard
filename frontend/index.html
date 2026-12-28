@@ -679,18 +679,20 @@
                         <p class="hint" id="pod-hint">Pods are 100% ephemeral — nothing persists, $0.00 when terminated.</p>
                         <div id="default-sets-section" hidden></div>
 
-                        <div class="field-label" style="margin-top: 14px;">Nano Banana (Gemini)</div>
-                        <label class="toggle-row" for="nb-hide-window-toggle" title="When on, Gemini runs hidden in the background. Turn off to watch and interact with the Gemini window during generation.">
-                            <input type="checkbox" id="nb-hide-window-toggle" checked>
-                            <span class="toggle-label">Hide Gemini window</span>
-                        </label>
-                        <p class="hint">When on, Gemini runs hidden in the background. Turn off to watch and interact with the Gemini window during generation.</p>
+                        <div id="nb-settings-block" class="nb-settings-block">
+                            <div class="field-label" style="margin-top: 14px;">Nano Banana (Gemini)</div>
+                            <label class="toggle-row" for="nb-hide-window-toggle" title="When on, Gemini runs hidden in the background. Turn off to watch and interact with the Gemini window during generation.">
+                                <input type="checkbox" id="nb-hide-window-toggle" checked>
+                                <span class="toggle-label">Hide Gemini window</span>
+                            </label>
+                            <p class="hint">When on, Gemini runs hidden in the background. Turn off to watch and interact with the Gemini window during generation.</p>
 
-                        <label class="field-label" for="nb-model-mode-select">Default Gemini model</label>
-                        <select id="nb-model-mode-select" class="input">
-                            <option value="">Auto (don't change)</option>
-                        </select>
-                        <p class="hint" id="nb-model-mode-hint">Models populate automatically from Gemini on your first Nano Banana run.</p>
+                            <label class="field-label" for="nb-model-mode-select">Default Gemini model</label>
+                            <select id="nb-model-mode-select" class="input">
+                                <option value="">Auto (don't change)</option>
+                            </select>
+                            <p class="hint" id="nb-model-mode-hint">Models populate automatically from Gemini on your first Nano Banana run.</p>
+                        </div>
                     </div>
                 </div>
                 </div><!-- /.system-gpu-row -->

@@ -10959,19 +10959,20 @@ async function _initNanoBananaSettings() {
         } catch (_) {}
     };
 
-    if (hideToggle && !hideToggle._nbWired) {
-        hideToggle._nbWired = true;
+    if (hideToggle && !hideToggle.dataset.nbWired) {
+        hideToggle.dataset.nbWired = "1";
         hideToggle.addEventListener("change", () => {
             saveSetting({ hide_gemini_window: !!hideToggle.checked }, "window setting");
         });
     }
-    if (modelSelect && !modelSelect._nbWired) {
-        modelSelect._nbWired = true;
+    if (modelSelect && !modelSelect.dataset.nbWired) {
+        modelSelect.dataset.nbWired = "1";
         modelSelect.addEventListener("change", () => {
             saveSetting({ model_mode: modelSelect.value }, "default model");
         });
     }
 }
+window._initNanoBananaSettings = _initNanoBananaSettings;
 
 async function init() {
     log("Dashboard starting — loading GPU catalog, workflows, and gallery...");

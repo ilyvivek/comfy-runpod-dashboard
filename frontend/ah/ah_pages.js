@@ -157,6 +157,7 @@
                 '    </div>' +
                 '    <div class="ah-engines-chips" id="ah-engines-chips"></div>' +
                 '  </div>' +
+                '  <div id="ah-settings-nb-host"></div>' +
                 '  <details class="ah-settings-advanced" id="ah-settings-advanced">' +
                 '    <summary><span>Advanced &amp; system</span><span class="ah-settings-advanced-sub">GPU reliability, launch settings, agent mode, active listeners</span></summary>' +
                 '    <div class="ah-settings-advanced-body" id="ah-settings-advanced-host"></div>' +
@@ -802,16 +803,27 @@
         const apCard = $("ah-appearance-card");
         const icCard = $("ah-icon-card");
         const winCard = $("ah-window-card");
+        const nbBlock = $("nb-settings-block");
+        const nbHost = $("ah-settings-nb-host");
+        const launchCard = $("launch-settings-card");
 
         if (toSettings && apHost && icHost) {
             if (apCard && apCard.parentElement !== apHost) apHost.appendChild(apCard);
             if (icCard && icCard.parentElement !== icHost) icHost.appendChild(icCard);
             if (winCard && winCard.parentElement !== icHost) icHost.appendChild(winCard);
+            if (nbBlock && nbHost && nbBlock.parentElement !== nbHost) {
+                nbBlock.classList.add("ah-engines-box");
+                nbHost.appendChild(nbBlock);
+            }
         } else {
             restoreAdvancedToSystem();
             if (apCard && apCard.parentElement !== sysView) sysView.insertBefore(apCard, sysView.firstChild);
             if (icCard && icCard.parentElement !== sysView) sysView.appendChild(icCard);
             if (winCard && winCard.parentElement !== sysView) sysView.appendChild(winCard);
+            if (nbBlock && launchCard && nbBlock.parentElement !== launchCard) {
+                nbBlock.classList.remove("ah-engines-box");
+                launchCard.appendChild(nbBlock);
+            }
         }
     }
 
@@ -966,6 +978,7 @@
             hostSettingsCards(true);
             callSwitchView("settings");
             refreshSettingsEngines();
+            if (typeof window._initNanoBananaSettings === "function") window._initNanoBananaSettings();
         } else if (key === "reports") {
             ensureReportsHead();
             callSwitchView("reports");
