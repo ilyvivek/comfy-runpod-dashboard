@@ -134,6 +134,8 @@ BACKEND_EXECUTABLE = {
     # generate_training_set queues a whole coverage set from one shared skeleton.
     "train_lora",
     "generate_training_set",
+    "generate_nano_banana",
+    "update_nano_banana_settings",
 }
 
 # Actions that are pure frontend form fills — the backend broadcasts them and
@@ -1938,104 +1940,189 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
     from backend.runpod_manager import runpod_manager
     from backend.generation_queue import generation_queue
 
+    if action_type == "update_nano_banana_settings":
+        from backend.nano_banana_settings import save_nano_banana_settings
+        saved = save_nano_banana_settings(action)
+        return json.dumps({
+            "ok": True,
+            "aspect_ratio": saved.get("aspect_ratio"),
+            "resolution": saved.get("resolution"),
+            "model_mode": saved.get("model_mode"),
+        })
+
     if action_type == "generate_nano_banana":
         from pathlib import Path
-        from backend.ai_engines import store as _ai_store
-        from backend.nano_banana_browser import generate_image as _nb_generate_image
-
-        _nb_cfg = None
-        for _cfg in (_ai_store.load().get("configs") or []):
-            if not isinstance(_cfg, dict):
-                continue
-            for _rk in ("thinking", "looking"):
-                _rc = _cfg.get(_rk)
-                if isinstance(_rc, dict) and _rc.get("engine") == "gemini_web":
-                    _nb_cfg = _cfg
-                    break
-            if _nb_cfg:
-                break
-        if not _nb_cfg:
-            return json.dumps({
-                "ok": False,
-                "path": "",
-                "detected_model": "",
-                "error": "No Nano Banana (Gemini Web) configuration is set up in AI Settings.",
-            })
+        from backend.nano_banana_browser import get_nano_banana_subagent
+        from backend.nano_banana_settings import get_agy_cooldown, load_nano_banana_settings
+        from backend.main import _start_warm_new_outputs, broadcast
 
         prompt = str(action.get("prompt") or "").strip()
         if not prompt:
             raise ValueError("generate_nano_banana requires a non-empty prompt")
+
+        nb_defaults = load_nano_banana_settings()
+        nb_backend = "webview2" if get_agy_cooldown().get("active") else "antigravity"
         ref_img = str(action.get("reference_image") or "").strip() or None
-        model_mode = str(action.get("model_mode") or "").strip() or None
-        if not model_mode:
-            _nb_thinking_model = str(((_nb_cfg.get("thinking") or {}).get("model")) or "").strip()
-            if _nb_thinking_model and _nb_thinking_model != "nano-banana":
-                model_mode = _nb_thinking_model
-        new_chat = bool(action.get("new_chat", True))
-        logger.info("[NanoBanana] Agent invoked generate_nano_banana (new_chat=%s, model_mode=%s, has_ref=%s).",
-                    new_chat, model_mode or "default", bool(ref_img))
-        try:
-            res = await _nb_generate_image(
-                prompt=prompt,
-                reference_image=ref_img,
-                model_mode=model_mode,
-                new_chat=new_chat,
+        aspect_ratio = str(action.get("aspect_ratio") or nb_defaults.get("aspect_ratio") or "1:1").strip()
+        resolution = str(action.get("resolution") or nb_defaults.get("resolution") or "2K").strip()
+        model_mode = str(action.get("model_mode") or nb_defaults.get("model_mode") or "").strip()
+        user_request = str(action.get("user_request") or action.get("_user_request") or "").strip()
+        batch_id = str(action.get("_nb_batch_id") or action.get("batch_id") or f"nb_batch_{int(time.time() * 1000)}")
+        plan_index = int(action.get("_nb_plan_index") if action.get("_nb_plan_index") is not None else (action.get("plan_index") or 0))
+        post_title = str(action.get("post_title") or "Nano Banana")
+        job_name = str(action.get("job_name") or "Nano Banana")
+        retry_count = int(action.get("retry_count") or 0)
+
+        loop = asyncio.get_running_loop()
+        done_ev = asyncio.Event()
+        outcome: dict[str, Any] = {"ok": False, "error": "", "refused": False, "files": [], "detected_model": ""}
+
+        def _on_status(ev: dict[str, Any]) -> None:
+            jid = str(ev.get("job_id") or "")
+            stage = str(ev.get("stage") or "")
+            msg = str(ev.get("message") or "")
+            conv_id = str(ev.get("conversation_id") or "")
+            signed_in = ev.get("signed_in", True)
+            ev_backend = str(ev.get("backend") or nb_backend)
+            loop.call_soon_threadsafe(
+                lambda: asyncio.create_task(
+                    broadcast({
+                        "type": "nano_banana_job_status",
+                        "data": {
+                            "source": "nano_banana",
+                            "batch_id": batch_id,
+                            "nb_batch_id": batch_id,
+                            "plan_index": plan_index,
+                            "nb_plan_index": plan_index,
+                            "job_id": jid,
+                            "conversation_id": conv_id,
+                            "stage": stage,
+                            "message": msg,
+                            "prompt": prompt,
+                            "user_request": user_request,
+                            "aspect_ratio": aspect_ratio,
+                            "resolution": resolution,
+                            "model": model_mode,
+                            "backend": ev_backend,
+                            "retry_count": retry_count,
+                            "signed_in": signed_in,
+                        },
+                    })
+                )
             )
-            if not isinstance(res, dict):
-                res = {"ok": bool(res), "path": "", "detected_model": "", "error": ""}
-            saved_paths = [Path(p) for p in (res.get("files") or ([res["path"]] if res.get("path") else [])) if p]
+
+        async def _handle_done(ev: dict[str, Any]) -> None:
+            saved_paths = [
+                Path(p)
+                for p in (ev.get("files") or ([ev["path"]] if ev.get("path") else ([ev["file"]] if ev.get("file") else [])))
+                if p
+            ]
+            detected_model = str(ev.get("detected_model") or model_mode or "")
+            outcome["ok"] = True
+            outcome["files"] = [str(p) for p in saved_paths]
+            outcome["detected_model"] = detected_model
             if saved_paths:
-                from backend.main import _start_warm_new_outputs, broadcast
-                job = generation_queue.record_external_completed_job(
+                nb_job = generation_queue.record_external_completed_job(
                     files=[str(p) for p in saved_paths],
                     prompt=prompt,
                     label="Nano Banana",
                 )
                 _start_warm_new_outputs(saved_paths)
-                _exp_ids: list[str] = []
-                _gid = str(action.get("group_id") or "").strip()
-                _role = str(action.get("role") or "").strip()
-                if _gid and _role:
-                    from backend.experiments import record_experiment_image
-                    _var = str(action.get("variable") or "").strip()
-                    _intent = str(action.get("intent") or "").strip()
-                    for _idx_p, _sp in enumerate(saved_paths):
-                        _img_id = f"NB_{int(time.time())}_{_idx_p}"
-                        record_experiment_image(
-                            group_id=_gid,
-                            role=_role,
-                            variable=_var,
-                            image_id=_img_id,
-                            filename=_sp.name,
-                            date=_sp.parent.name,
-                            intent=_intent,
-                            engine="nano_banana",
-                        )
-                        _exp_ids.append(_img_id)
+                first_path = saved_paths[0]
+                rel_path = f"{first_path.parent.name}/{first_path.name}"
                 await broadcast({
                     "type": "generation_done",
                     "data": {
-                        "job_id": job["job_id"],
+                        "job_id": nb_job["job_id"],
                         "source": "nano_banana",
                         "prompt_id": f"nano_banana_{int(time.time())}",
                         "files": [str(p) for p in saved_paths],
-                        "experiment_image_ids": _exp_ids,
-                        "post_title": "Nano Banana",
-                        "job_name": "Nano Banana",
+                        "relative_path": rel_path,
+                        "filename": first_path.name,
+                        "conversation_id": str(ev.get("conversation_id") or ""),
+                        "nano_banana_meta": ev.get("nano_banana_meta") or {},
+                        "post_title": post_title,
+                        "job_name": job_name,
+                        "batch_id": batch_id,
+                        "nb_batch_id": batch_id,
+                        "plan_index": plan_index,
+                        "nb_plan_index": plan_index,
+                        "prompt": prompt,
+                        "user_request": user_request,
+                        "aspect_ratio": aspect_ratio,
+                        "resolution": resolution,
+                        "model": detected_model,
+                        "backend": str(ev.get("backend") or nb_backend),
+                        "retry_count": retry_count,
                     },
                 })
-            out = {
-                "ok": bool(res.get("ok")),
-                "path": str(res.get("path") or ""),
-                "detected_model": str(res.get("detected_model") or ""),
-                "error": str(res.get("error") or ""),
-            }
-            logger.info("[NanoBanana] generate_nano_banana finished: ok=%s, model=%s, path=%s",
-                        out["ok"], out["detected_model"] or "unknown", out["path"] or "(none)")
-            return json.dumps(out)
-        except Exception as exc:
-            logger.error("[NanoBanana] generate_nano_banana failed: %s", exc)
-            return json.dumps({"ok": False, "path": "", "detected_model": "", "error": str(exc)})
+            done_ev.set()
+
+        def _on_image_done(ev: dict[str, Any]) -> None:
+            loop.call_soon_threadsafe(lambda: asyncio.create_task(_handle_done(ev)))
+
+        def _on_job_failed(ev: dict[str, Any]) -> None:
+            err_msg = str(ev.get("error") or "Nano Banana job failed")
+            refused = bool(ev.get("refused", False))
+            jid = str(ev.get("job_id") or "")
+            conv_id = str(ev.get("conversation_id") or "")
+            ev_backend = str(ev.get("backend") or nb_backend)
+            outcome["ok"] = False
+            outcome["error"] = err_msg
+            outcome["refused"] = refused
+            async def _notify_fail() -> None:
+                await broadcast({
+                    "type": "nano_banana_job_failed",
+                    "data": {
+                        "source": "nano_banana",
+                        "batch_id": batch_id,
+                        "nb_batch_id": batch_id,
+                        "plan_index": plan_index,
+                        "nb_plan_index": plan_index,
+                        "job_id": jid,
+                        "conversation_id": conv_id,
+                        "prompt": prompt,
+                        "user_request": user_request,
+                        "aspect_ratio": aspect_ratio,
+                        "resolution": resolution,
+                        "model": model_mode,
+                        "backend": ev_backend,
+                        "retry_count": retry_count,
+                        "refused": refused,
+                        "error": err_msg,
+                    },
+                })
+                done_ev.set()
+            loop.call_soon_threadsafe(lambda: asyncio.create_task(_notify_fail()))
+
+        logger.info(
+            "[NanoBanana] AgentLoop enqueuing generate_nano_banana (batch=%s, plan_index=%d, model=%s, has_ref=%s).",
+            batch_id, plan_index, model_mode or "default", bool(ref_img),
+        )
+        get_nano_banana_subagent().enqueue(
+            prompt=prompt,
+            user_request=user_request,
+            aspect_ratio=aspect_ratio,
+            resolution=resolution,
+            reference_image=ref_img,
+            plan_index=plan_index,
+            batch_id=batch_id,
+            post_title=post_title,
+            job_name=job_name,
+            on_status=_on_status,
+            on_image_done=_on_image_done,
+            on_job_failed=_on_job_failed,
+        )
+        await done_ev.wait()
+        if not outcome["ok"]:
+            raise RuntimeError(outcome["error"] or "Nano Banana job failed")
+        first_file = Path(outcome["files"][0]).name if outcome["files"] else ""
+        return json.dumps({
+            "ok": True,
+            "filename": first_file,
+            "path": outcome["files"][0] if outcome["files"] else "",
+            "detected_model": outcome["detected_model"],
+        })
 
     if action_type == "launch_pod":
         # EARLY RACE STILL IN FLIGHT (user request 2026-12-13): the AI's start_pod runs
@@ -4437,6 +4524,47 @@ async def _run_agent(session: AgentSession) -> None:
             await _preverify_model_urls([dict((step or {}).get("action") or {}) for step in (session.plan or [])])
         except Exception as exc:
             logger.warning("[AgentLoop] Parallel model URL pre-check skipped: %s", exc)
+
+        # Broadcast nano_banana_batch_planned once if the plan contains any
+        # generate_nano_banana steps so the frontend queue shows all items up front.
+        _nb_steps = [
+            (idx, (step or {}).get("action") or {})
+            for idx, step in enumerate(session.plan or [])
+            if isinstance((step or {}).get("action"), dict)
+            and (step or {}).get("action", {}).get("type") == "generate_nano_banana"
+        ]
+        if _nb_steps:
+            from backend.nano_banana_settings import get_agy_cooldown, load_nano_banana_settings
+            _nb_defaults = load_nano_banana_settings()
+            _nb_backend = "webview2" if get_agy_cooldown().get("active") else "antigravity"
+            _nb_batch_id = f"nb_batch_{int(time.time() * 1000)}"
+            _nb_items = []
+            for _pi, (_step_idx, _act) in enumerate(_nb_steps):
+                _act["_nb_batch_id"] = _nb_batch_id
+                _act["_nb_plan_index"] = _pi
+                _act["_user_request"] = session.goal
+                _nb_items.append({
+                    "plan_index": _pi,
+                    "batch_id": _nb_batch_id,
+                    "prompt": str(_act.get("prompt") or "").strip(),
+                    "user_request": session.goal,
+                    "aspect_ratio": str(_act.get("aspect_ratio") or _nb_defaults.get("aspect_ratio") or "1:1").strip(),
+                    "resolution": str(_act.get("resolution") or _nb_defaults.get("resolution") or "2K").strip(),
+                    "model": str(_act.get("model_mode") or _nb_defaults.get("model_mode") or "").strip(),
+                    "backend": _nb_backend,
+                    "stage": "queued",
+                    "message": "Queued",
+                })
+            await _broadcast({
+                "type": "nano_banana_batch_planned",
+                "data": {
+                    "source": "nano_banana",
+                    "batch_id": _nb_batch_id,
+                    "nb_batch_id": _nb_batch_id,
+                    "total": len(_nb_items),
+                    "items": _nb_items,
+                },
+            })
 
         # 2) EXECUTE STEPS with the self-correct loop.
         while session.step_index < len(session.plan):
