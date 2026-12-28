@@ -143,7 +143,14 @@ def get_cached_status() -> dict[str, Any] | None:
 
 
 def get_cached_models() -> list[str]:
-    """Return cached Antigravity Nano Banana model names."""
+    """Return cached Nano Banana model names (shared with webview catalog)."""
+    try:
+        from backend.nano_banana_webview import get_cached_models as _wv_cached_models
+        models = _wv_cached_models()
+        if models:
+            return models
+    except Exception:
+        pass
     return [_MODEL_NAME]
 
 
@@ -169,12 +176,13 @@ async def get_status(force: bool = False) -> dict[str, Any]:
             return cached
 
     ok, _data, err = await asyncio.to_thread(_call_service, "ListConversations", {"pageSize": 1}, 5.0)
+    models = get_cached_models()
     if ok:
         res: dict[str, Any] = {
             "ok": True,
             "signed_in": True,
             "backend": "antigravity",
-            "available_models": [_MODEL_NAME],
+            "available_models": models,
             "current_model": _MODEL_NAME,
             "detected_model": _MODEL_NAME,
         }
@@ -183,7 +191,7 @@ async def get_status(force: bool = False) -> dict[str, Any]:
             "ok": False,
             "signed_in": False,
             "backend": "antigravity",
-            "available_models": [_MODEL_NAME],
+            "available_models": models,
             "current_model": _MODEL_NAME,
             "error": err,
         }

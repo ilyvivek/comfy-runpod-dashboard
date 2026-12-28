@@ -4581,6 +4581,7 @@ async def _run_agent(session: AgentSession) -> None:
             for _pi, (_step_idx, _act) in enumerate(_nb_steps):
                 _act["_nb_batch_id"] = _nb_batch_id
                 _act["_nb_plan_index"] = _pi
+                _act["_nb_run_id"] = session.run_id
                 _act["_user_request"] = session.goal
                 _p_str = str(_act.get("prompt") or "").strip()
                 _ar_str = str(_act.get("aspect_ratio") or _nb_defaults.get("aspect_ratio") or "1:1").strip()
@@ -4597,6 +4598,7 @@ async def _run_agent(session: AgentSession) -> None:
                 _nb_items.append({
                     "plan_index": _pi,
                     "batch_id": _nb_batch_id,
+                    "run_id": session.run_id,
                     "prompt": _p_str,
                     "user_request": session.goal,
                     "aspect_ratio": _ar_str,
@@ -4612,6 +4614,7 @@ async def _run_agent(session: AgentSession) -> None:
                     "source": "nano_banana",
                     "batch_id": _nb_batch_id,
                     "nb_batch_id": _nb_batch_id,
+                    "run_id": session.run_id,
                     "total": len(_nb_items),
                     "items": _nb_items,
                 },

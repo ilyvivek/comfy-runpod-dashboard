@@ -2601,7 +2601,7 @@
                 card = {
                     job_id: String(it.job_id || ""),
                     batch_id: batchId,
-                    run_id: String((d && d.run_id) || S.activeRunId || ""),
+                    run_id: String((d && d.run_id) || it.run_id || S.activeRunId || ""),
                     plan_index: idx,
                     prompt: String(it.prompt || ""),
                     user_request: String(it.user_request || ""),
@@ -2626,6 +2626,7 @@
             } else {
                 card.job_id = String(it.job_id || card.job_id || "");
                 if (d && d.run_id) card.run_id = String(d.run_id);
+                else if (it.run_id) card.run_id = String(it.run_id);
                 else if (!card.run_id && S.activeRunId) card.run_id = String(S.activeRunId);
                 card.prompt = String(it.prompt || card.prompt || "");
                 card.user_request = String(it.user_request || card.user_request || "");
@@ -2641,6 +2642,7 @@
         _nbSyncSession();
         scheduleSave("nano banana batch planned");
         if (AH.isOn() && createVisible()) renderOutputsPanel();
+        scheduleChatSkin();
     }
 
     function nbCardHandleStarted(d) {
