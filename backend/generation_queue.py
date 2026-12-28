@@ -179,7 +179,7 @@ class GenerationJob:
     """One queued image generation — fully self-contained (own models + params)."""
 
     job_id: str
-    source: str                      # "ai" | "user" | "experiment"
+    source: str = ""                 # "ai" | "user" | "experiment" | "nano_banana"
     status: str = "pending"          # pending|preparing|generating|done|failed|cancelled
     models: list[dict[str, Any]] = field(default_factory=list)
     params: dict[str, Any] = field(default_factory=dict)
@@ -213,6 +213,16 @@ class GenerationJob:
     # AI SELF-CORRECT (user mandate 2026-09-22): how many times the AI has been
     # asked to fix this job after a failure (capped at MAX_JOB_SELF_CORRECT).
     self_correct_attempts: int = 0
+    # Nano Banana external-job fields (True 100% Unification).
+    nb_backend: str = ""
+    nb_stage: str = ""
+    nb_message: str = ""
+    nb_refused: bool = False
+    nb_conversation_id: str = ""
+    nb_aspect_ratio: str = ""
+    nb_resolution: str = ""
+    nb_retry_count: int = 0
+    nb_job_id: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -235,6 +245,15 @@ class GenerationJob:
             "face_identities": list(self.face_identities),
             "control_reference": self.control_reference,
             "self_correct_attempts": self.self_correct_attempts,
+            "nb_backend": self.nb_backend,
+            "nb_stage": self.nb_stage,
+            "nb_message": self.nb_message,
+            "nb_refused": self.nb_refused,
+            "nb_conversation_id": self.nb_conversation_id,
+            "nb_aspect_ratio": self.nb_aspect_ratio,
+            "nb_resolution": self.nb_resolution,
+            "nb_retry_count": self.nb_retry_count,
+            "nb_job_id": self.nb_job_id,
         }
 
 
@@ -488,6 +507,73 @@ class GenerationQueue:
         self._jobs.append(job)
         logger.info("[GenQueue] Recorded external completed job %s (%d file(s)).", job.job_id, len(job.output_files))
         return job.to_dict()
+
+    async def add_external_job(
+        self,
+        *,
+        prompt: str = "",
+        label: str = "Nano Banana",
+        source: str = "nano_banana",
+        nb_backend: str = "",
+        nb_aspect_ratio: str = "",
+        nb_resolution: str = "",
+        nb_retry_count: int = 0,
+        nb_stage: str = "queued",
+        nb_message: str = "Queued",
+        params: dict[str, Any] | None = None,
+    ) -> GenerationJob:
+        """Create a queued external job (e.g. Nano Banana) and broadcast queue_updated."""
+        now = time.time()
+        job_params = {"prompt": prompt, "job_name": label, "post_title": label}
+        if params:
+            job_params.update(params)
+        job = GenerationJob(
+            job_id=f"{source}_{int(now * 1000)}_{uuid.uuid4().hex[:6]}",
+            source=source,
+            status="queued",
+            params=job_params,
+            created_at=now,
+            nb_backend=nb_backend,
+            nb_stage=nb_stage,
+            nb_message=nb_message,
+            nb_aspect_ratio=nb_aspect_ratio,
+            nb_resolution=nb_resolution,
+            nb_retry_count=nb_retry_count,
+        )
+        async with self._lock:
+            self._jobs.append(job)
+        logger.info("[GenQueue] Added external job %s (source=%s).", job.job_id, source)
+        await self._broadcast_queue()
+        return job
+
+    async def update_external_job(self, queue_job_id: str, **updates: Any) -> GenerationJob | None:
+        """Update an external job in place and broadcast queue_updated."""
+        if not queue_job_id:
+            return None
+        target: GenerationJob | None = None
+        async with self._lock:
+            for j in self._jobs:
+                if j.job_id == queue_job_id:
+                    target = j
+                    break
+            if target is None:
+                return None
+            if "files" in updates:
+                files = updates.pop("files") or []
+                target.output_files = [str(f) for f in files if f]
+            if "status" in updates:
+                new_status = str(updates.pop("status") or "")
+                target.status = new_status
+                now = time.time()
+                if new_status == "running" and not target.started_at:
+                    target.started_at = now
+                elif new_status in ("completed", "done", "failed", "cancelled"):
+                    target.finished_at = now
+            for k, v in updates.items():
+                if hasattr(target, k):
+                    setattr(target, k, v)
+        await self._broadcast_queue()
+        return target
 
     def has_pending(self) -> bool:
         return any(j.status in ("pending", "preparing", "generating") for j in self._jobs)
@@ -847,7 +933,7 @@ class GenerationQueue:
     async def _next_pending(self) -> GenerationJob | None:
         async with self._lock:
             for j in self._jobs:
-                if j.status == "pending":
+                if j.status == "pending" and j.source != "nano_banana":
                     return j
         return None
 

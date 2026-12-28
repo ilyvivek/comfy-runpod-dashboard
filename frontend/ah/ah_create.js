@@ -2918,12 +2918,12 @@
         }
         container.dataset.structSig = stdSig;
         parkPodHost(container);   // the live pod card survives the rebuild and is put back in its slot
-        container.innerHTML = planApprovalHtml(pendingPlans) + nanoBananaCardsHtml(sesNow) + renderStandardTimelineHtml(allJobs, groups, sections);
+        container.innerHTML = planApprovalHtml(pendingPlans) + renderStandardTimelineHtml(allJobs, groups, sections);
         const slot = container.querySelector("#ah-pod-slot");
         const host = $("ah-pod-card");
-        const hasNbContent = _nbList().length > 0 || nbFailList.length > 0 || allJobs.length > 0;
+        const hasNbOnly = allJobs.length > 0 && allJobs.every((j) => j.source === "nano_banana");
         if (host) {
-            if (slot && !(hasNbContent && !openPod())) { host.style.display = ""; slot.replaceWith(host); }
+            if (slot && !(hasNbOnly && !openPod())) { host.style.display = ""; slot.replaceWith(host); }
             else host.style.display = "none";
         }
         if (S.flipPod) { const k = S.flipPod; setTimeout(() => { if (S.flipPod === k) S.flipPod = ""; }, 900); }
@@ -3188,9 +3188,25 @@
                 const stateCls = isFailed ? " fail" : (isRunning || isLoading) ? " active" : "";
                 const exp = !!S.expandedCards[key];
 
+                const isNb = j.source === "nano_banana";
+                const nbBackendKey = isNb ? String(j.nb_backend || "").toLowerCase() : "";
+                const nbBackendName = nbBackendKey === "antigravity" ? "Antigravity" : (nbBackendKey === "webview2" ? "WebView2" : "");
+                const nbBackendBadge = nbBackendName
+                    ? `<span class="ah-nb-backend-badge${(isRunning || isLoading) ? " ah-nb-backend-trying" : ""}">${esc((isRunning || isLoading) ? "Trying: " + nbBackendName : nbBackendName)}</span>`
+                    : "";
+                const nbRefusedBadge = (isNb && isFailed && j.nb_refused)
+                    ? `<span class="ah-nb-badge-refused">Refused</span>`
+                    : "";
+
                 // MAIN VIEW STAYS SIMPLE (user request 2026-12-18): image, title, status / progress, actions.
                 // Models, LoRAs, settings and prompts live ONLY in Details.
                 let actHtml = `<button type="button" class="ah-b" data-ah-toggle-details="${esc(key)}" style="color:var(--dim)">${exp ? "Hide details" : "Details"}</button>`;
+                if (isNb && (isRunning || isLoading) && j.nb_job_id && nbBackendKey === "webview2") {
+                    actHtml += `<button type="button" class="ah-b ah-outline" data-ah-nb-view="${esc(j.nb_job_id)}">View live</button>`;
+                }
+                if (isNb && /sign\s*in/i.test(String(j.error || ""))) {
+                    actHtml += `<button type="button" class="ah-b ah-outline" data-ah-nb-signin="1">Sign in to Gemini</button>`;
+                }
                 if (isDone) {
                     actHtml += `<button type="button" class="ah-b" data-ah-more-like="${esc(key)}">More like this</button>`;
                 } else if (isFailed && !j._stored) {
@@ -3252,10 +3268,10 @@
                     (liveUrl ? `<span class="ah-out-live-badge" style="z-index:2">Live preview</span>` : "") +
                     `</button>` +
                     `<div class="ah-out-body">` +
-                    `<div class="ah-out-title-row"><span class="ah-out-title" title="${esc(title)}">${esc(title)}</span><span class="ah-out-badge${stateCls}">${esc(t.badge)}</span></div>` +
+                    `<div class="ah-out-title-row"><span class="ah-out-title" title="${esc(title)}">${esc(title)}</span>${nbBackendBadge}${nbRefusedBadge}<span class="ah-out-badge${stateCls}">${esc(t.badge)}</span></div>` +
                     `<span class="ah-out-state${stateCls}">${esc(t.stateText)}</span>` +
                     (j._carried ? `<span class="ah-out-detail-txt">Carried in from another chat — not made in this session</span>` : "") +
-                    ((isRunning || isLoading) ? `<div class="ah-bar live"><i style="width:${live.pct}%"></i></div><span class="ah-out-detail-txt">${esc(live.text)}</span><span class="ah-out-rate">${esc(live.rate)}</span>` : "") +
+                    ((isRunning || isLoading) ? `<div class="ah-bar live"><i style="width:${live.pct}%"></i></div><span class="ah-out-detail-txt">${esc(isNb && (j.nb_message || j.nb_stage) ? (j.nb_message || _nbStageLabel(j.nb_stage)) : live.text)}</span><span class="ah-out-rate">${esc(live.rate)}</span>` : "") +
                     pipsHtml +
                     piecesHtml(j, isRunning || isLoading) +
                     extraFilesHtml(j) +
@@ -6432,25 +6448,57 @@
                 } catch (err) { AH.toast("Cancel failed: " + (err && err.message || err), "error"); }
                 return;
             }
+            const nbViewBtn = e.target.closest("[data-ah-nb-view]");
+            if (nbViewBtn) {
+                try {
+                    await apiJson(`/api/nano-banana/window/${encodeURIComponent(nbViewBtn.dataset.ahNbView)}/show`, { method: "POST" });
+                } catch (err) { AH.toast("Could not open live window: " + (err && err.message || err), "error"); }
+                return;
+            }
+            const nbSignInBtn = e.target.closest("[data-ah-nb-signin]");
+            if (nbSignInBtn) {
+                try {
+                    await apiJson("/api/nano-banana/open", { method: "POST" });
+                } catch (err) { AH.toast("Could not open Gemini sign-in: " + (err && err.message || err), "error"); }
+                return;
+            }
             const retryBtn = e.target.closest("[data-ah-retry-job]");
             if (retryBtn) {
                 const jid = retryBtn.dataset.ahRetryJob;
                 const job = S.queueJobs.find((x) => x.job_id === jid);
                 if (job) {
                     try {
-                        await apiJson("/api/queue", {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({
-                                source: job.source || "user",
-                                models: job.models || [],
-                                params: job.params || {},
-                                recipe_id: job.recipe_id || "",
-                                workflow: job.workflow || null,
-                            }),
-                        });
-                        AH.toast("Re-queued image");
-                        await refreshOutputsData();
+                        if (job.source === "nano_banana") {
+                            await apiJson("/api/nano-banana/retry", {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({
+                                    queue_job_id: job.id,
+                                    job_id: job.nb_job_id || "",
+                                    prompt: job.prompt || "",
+                                    aspect_ratio: job.nb_aspect_ratio || "",
+                                    resolution: job.nb_resolution || "",
+                                    previous_conversation_id: job.nb_conversation_id || "",
+                                    retry_count: job.nb_retry_count || 0,
+                                }),
+                            });
+                            AH.toast("Retrying Nano Banana image");
+                            await refreshOutputsData();
+                        } else {
+                            await apiJson("/api/queue", {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({
+                                    source: job.source || "user",
+                                    models: job.models || [],
+                                    params: job.params || {},
+                                    recipe_id: job.recipe_id || "",
+                                    workflow: job.workflow || null,
+                                }),
+                            });
+                            AH.toast("Re-queued image");
+                            await refreshOutputsData();
+                        }
                     } catch (err) { AH.toast("Retry failed: " + (err && err.message || err), "error"); }
                 }
                 return;

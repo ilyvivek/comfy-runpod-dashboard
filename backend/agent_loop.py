@@ -1972,10 +1972,18 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         post_title = str(action.get("post_title") or "Nano Banana")
         job_name = str(action.get("job_name") or "Nano Banana")
         retry_count = int(action.get("retry_count") or 0)
+        queue_job_id = str(action.get("_nb_queue_job_id") or "")
 
         loop = asyncio.get_running_loop()
         done_ev = asyncio.Event()
         outcome: dict[str, Any] = {"ok": False, "error": "", "refused": False, "files": [], "detected_model": ""}
+
+        if queue_job_id:
+            await generation_queue.update_external_job(
+                queue_job_id,
+                status="running",
+                nb_backend=nb_backend,
+            )
 
         def _on_status(ev: dict[str, Any]) -> None:
             jid = str(ev.get("job_id") or "")
@@ -1984,32 +1992,39 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             conv_id = str(ev.get("conversation_id") or "")
             signed_in = ev.get("signed_in", True)
             ev_backend = str(ev.get("backend") or nb_backend)
-            loop.call_soon_threadsafe(
-                lambda: asyncio.create_task(
-                    broadcast({
-                        "type": "nano_banana_job_status",
-                        "data": {
-                            "source": "nano_banana",
-                            "batch_id": batch_id,
-                            "nb_batch_id": batch_id,
-                            "plan_index": plan_index,
-                            "nb_plan_index": plan_index,
-                            "job_id": jid,
-                            "conversation_id": conv_id,
-                            "stage": stage,
-                            "message": msg,
-                            "prompt": prompt,
-                            "user_request": user_request,
-                            "aspect_ratio": aspect_ratio,
-                            "resolution": resolution,
-                            "model": model_mode,
-                            "backend": ev_backend,
-                            "retry_count": retry_count,
-                            "signed_in": signed_in,
-                        },
-                    })
-                )
-            )
+            async def _push_status() -> None:
+                if queue_job_id:
+                    await generation_queue.update_external_job(
+                        queue_job_id,
+                        nb_job_id=jid,
+                        nb_stage=stage,
+                        nb_message=msg,
+                        nb_backend=ev_backend,
+                        nb_conversation_id=conv_id,
+                    )
+                await broadcast({
+                    "type": "nano_banana_job_status",
+                    "data": {
+                        "source": "nano_banana",
+                        "batch_id": batch_id,
+                        "nb_batch_id": batch_id,
+                        "plan_index": plan_index,
+                        "nb_plan_index": plan_index,
+                        "job_id": jid,
+                        "conversation_id": conv_id,
+                        "stage": stage,
+                        "message": msg,
+                        "prompt": prompt,
+                        "user_request": user_request,
+                        "aspect_ratio": aspect_ratio,
+                        "resolution": resolution,
+                        "model": model_mode,
+                        "backend": ev_backend,
+                        "retry_count": retry_count,
+                        "signed_in": signed_in,
+                    },
+                })
+            loop.call_soon_threadsafe(lambda: asyncio.create_task(_push_status()))
 
         async def _handle_done(ev: dict[str, Any]) -> None:
             saved_paths = [
@@ -2018,28 +2033,42 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                 if p
             ]
             detected_model = str(ev.get("detected_model") or model_mode or "")
+            ev_backend = str(ev.get("backend") or nb_backend)
+            conv_id = str(ev.get("conversation_id") or "")
             outcome["ok"] = True
             outcome["files"] = [str(p) for p in saved_paths]
             outcome["detected_model"] = detected_model
-            if saved_paths:
-                nb_job = generation_queue.record_external_completed_job(
+            if queue_job_id:
+                await generation_queue.update_external_job(
+                    queue_job_id,
+                    status="completed",
                     files=[str(p) for p in saved_paths],
-                    prompt=prompt,
-                    label="Nano Banana",
+                    nb_conversation_id=conv_id,
+                    nb_backend=ev_backend,
                 )
+            if saved_paths:
+                if queue_job_id:
+                    nb_job_id = queue_job_id
+                else:
+                    nb_job = generation_queue.record_external_completed_job(
+                        files=[str(p) for p in saved_paths],
+                        prompt=prompt,
+                        label="Nano Banana",
+                    )
+                    nb_job_id = nb_job["job_id"]
                 _start_warm_new_outputs(saved_paths)
                 first_path = saved_paths[0]
                 rel_path = f"{first_path.parent.name}/{first_path.name}"
                 await broadcast({
                     "type": "generation_done",
                     "data": {
-                        "job_id": nb_job["job_id"],
+                        "job_id": nb_job_id,
                         "source": "nano_banana",
                         "prompt_id": f"nano_banana_{int(time.time())}",
                         "files": [str(p) for p in saved_paths],
                         "relative_path": rel_path,
                         "filename": first_path.name,
-                        "conversation_id": str(ev.get("conversation_id") or ""),
+                        "conversation_id": conv_id,
                         "nano_banana_meta": ev.get("nano_banana_meta") or {},
                         "post_title": post_title,
                         "job_name": job_name,
@@ -2052,7 +2081,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                         "aspect_ratio": aspect_ratio,
                         "resolution": resolution,
                         "model": detected_model,
-                        "backend": str(ev.get("backend") or nb_backend),
+                        "backend": ev_backend,
                         "retry_count": retry_count,
                     },
                 })
@@ -2071,6 +2100,15 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             outcome["error"] = err_msg
             outcome["refused"] = refused
             async def _notify_fail() -> None:
+                if queue_job_id:
+                    await generation_queue.update_external_job(
+                        queue_job_id,
+                        status="failed",
+                        error=err_msg,
+                        nb_refused=refused,
+                        nb_conversation_id=conv_id,
+                        nb_backend=ev_backend,
+                    )
                 await broadcast({
                     "type": "nano_banana_job_failed",
                     "data": {
@@ -4543,13 +4581,25 @@ async def _run_agent(session: AgentSession) -> None:
                 _act["_nb_batch_id"] = _nb_batch_id
                 _act["_nb_plan_index"] = _pi
                 _act["_user_request"] = session.goal
+                _p_str = str(_act.get("prompt") or "").strip()
+                _ar_str = str(_act.get("aspect_ratio") or _nb_defaults.get("aspect_ratio") or "1:1").strip()
+                _res_str = str(_act.get("resolution") or _nb_defaults.get("resolution") or "2K").strip()
+                _q_job = await generation_queue.add_external_job(
+                    prompt=_p_str,
+                    label=str(_act.get("job_name") or "Nano Banana"),
+                    source="nano_banana",
+                    nb_backend=_nb_backend,
+                    nb_aspect_ratio=_ar_str,
+                    nb_resolution=_res_str,
+                )
+                _act["_nb_queue_job_id"] = _q_job.job_id
                 _nb_items.append({
                     "plan_index": _pi,
                     "batch_id": _nb_batch_id,
-                    "prompt": str(_act.get("prompt") or "").strip(),
+                    "prompt": _p_str,
                     "user_request": session.goal,
-                    "aspect_ratio": str(_act.get("aspect_ratio") or _nb_defaults.get("aspect_ratio") or "1:1").strip(),
-                    "resolution": str(_act.get("resolution") or _nb_defaults.get("resolution") or "2K").strip(),
+                    "aspect_ratio": _ar_str,
+                    "resolution": _res_str,
                     "model": str(_act.get("model_mode") or _nb_defaults.get("model_mode") or "").strip(),
                     "backend": _nb_backend,
                     "stage": "queued",

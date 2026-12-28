@@ -156,10 +156,7 @@ def get_cached_models() -> list[str]:
 
 async def open_browser() -> dict[str, Any]:
     """Ensure visible Chrome is open on gemini.google.com/app and bring it to front."""
-    if NANO_BANANA_BACKEND == "antigravity":
-        from backend.nano_banana_antigravity import open_browser as _agy_open
-        return await _agy_open()
-    if NANO_BANANA_BACKEND == "webview2":
+    if NANO_BANANA_BACKEND in ("antigravity", "webview2"):
         from backend.nano_banana_webview import open_browser as _wv_open
         return await _wv_open()
     return await _run_driver(["open"], timeout=30.0)
@@ -532,10 +529,7 @@ def get_nano_banana_subagent() -> Any:
 
 def show_job_window(job_id: str) -> dict[str, Any]:
     """Show the live WebView2 window for an active Nano Banana job."""
-    if NANO_BANANA_BACKEND == "antigravity":
-        from backend.nano_banana_antigravity import show_job_window as _agy_show
-        return _agy_show(job_id)
-    if NANO_BANANA_BACKEND == "webview2":
+    if NANO_BANANA_BACKEND in ("antigravity", "webview2"):
         from backend.nano_banana_webview import show_job_window as _wv_show
         return _wv_show(job_id)
     return {"ok": False, "error": "show_job_window is only supported with the webview2 backend."}
