@@ -333,7 +333,9 @@ class NanoBananaAntigravitySubagent:
                 raise RuntimeError(err or "Failed to create Antigravity conversation.")
 
             conv_id = str(
-                data.get("conversationId")
+                (data.get("conversation") or {}).get("id")
+                or data.get("id")
+                or data.get("conversationId")
                 or (data.get("conversation") or {}).get("conversationId")
                 or ""
             ).strip()
