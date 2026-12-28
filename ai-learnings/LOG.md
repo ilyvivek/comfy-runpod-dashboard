@@ -824,3 +824,11 @@ Main: 11 steps (avg 51.7k). Helper (Gemini Hydrogen Low): 18 steps (avg 55.4k), 
 - **What went well:** Every build and multi-file edit went to fresh Hydrogen Low helpers (all under 20 steps / 40k avg context); root causes diagnosed quickly from `dashboard.log` + targeted reads; stale `verify_built_exe.py` marker cleaned up so `RESULT: ALL MARKERS IN BUNDLE` passes again.
 - **Misses:** Main chat ran `verify_built_exe.py` directly once instead of via a helper; 2 helpers used a brief sleep checking app launch.
 - **Next time:** Keep all build/verify commands inside Hydrogen helpers and remind helpers not to use sleep when checking app startup.
+
+## 2026-12-28 — Antigravity — Nano Banana Outputs titles, WebView2 submit/logging, and AGY multi-account report
+
+- Tool: Antigravity (main: Gemini Neon Low, helper: Gemini Hydrogen Low)
+- Task: Fix Nano Banana Outputs card titles, WebView2 prompt submit/logging/timeout, live stage updates, and extend multi-account OPEN report to AGY.
+- Numbers: Main 8 API steps (avg 51k/step), 1 helper 11 API steps (avg 37k/step), 4m 14s total, 81% cache hit, 0 polling, 1 background build in helper.
+- Misses: None — clean batched reads, plan-before-edit, single-pass Hydrogen Low helper, clean build & push.
+- Strategy: Keep this exact pattern (batch initial reads + handoff, plan in 1 turn, delegate edits + report update + background build + push to 1 Hydrogen Low helper).
