@@ -245,7 +245,7 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
       editor.value = val;
       editor.dispatchEvent(new Event('input', { bubbles: true }));
     } else {
-      editor.innerHTML = '';
+      editor.replaceChildren();
       editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward', data: '' }));
       editor.textContent = val;
       editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: val }));
