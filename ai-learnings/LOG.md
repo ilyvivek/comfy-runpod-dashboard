@@ -840,3 +840,11 @@ Main: 11 steps (avg 51.7k). Helper (Gemini Hydrogen Low): 18 steps (avg 55.4k), 
 - Numbers: Clean 2nd round — 1 log search, 1 plan, 1 Hydrogen Low helper for edits + background build + push (`1e0dddc`), `RESULT: ALL MARKERS IN BUNDLE`.
 - Misses: None — fast evidence-first diagnosis from dashboard.log, zero polling, fresh helper per pass.
 - Strategy: Keep delegating each fix+build pass to a fresh Hydrogen Low helper.
+
+## 2026-12-28 — Antigravity — Nano Banana queue status normalization and white-flash fix
+
+- Tool: Antigravity (main: Gemini Neon Low, helpers: 3x Gemini Hydrogen Low)
+- Task: Fix Nano Banana queue status normalization ("running"->"generating", "completed"->"done"), 1x1 minimized hidden window to stop white flash, and poll heartbeat diagnostics.
+- Numbers: Clean 3rd round — 1 fresh Hydrogen Low helper for edits + background build + push (`f7bc2b5`), `RESULT: ALL MARKERS IN BUNDLE`.
+- Misses: None — verified Retry already saved via canvas end-to-end, zero polling, fresh helper per pass.
+- Strategy: Keep delegating each fix+build pass to a fresh Hydrogen Low helper.
