@@ -742,3 +742,85 @@ Tool: Antigravity | Task: Nano Banana two-queue daemon, PNG metadata, live outpu
 - **Scorecard:** 4m 10s total; main 9 API steps (avg 50k, 85% cache); 1 Hydrogen (Low) helper 13 API steps (avg 53k, 89% cache); 1 background build in helper; 0 protected files touched; 0 polling.
 - **What went well:** Batched initial reads (4 files in 1 turn) and delegated all 10 file edits + exe rebuild + commit/push in one shot to a single Hydrogen (Low) helper that finished in 13 steps.
 - **Misses / notes:** None on workflow; erify_built_exe.py had 1 pre-existing unrelated marker failure (pply_system_rules_edit).
+
+## 2026-12-28 — Antigravity — Nano Banana fixes & hand-off for Outputs panel + speedups
+
+- **Tool:** Antigravity
+- **Task:** Nano Banana OUTPUT_DIR fix, separate guidelines + experiment tracking, maximized Chrome, silent DOM poll, dated outputs, parent-PID Chrome exit
+- **Scorecard:** 53 main steps (latest 123k, avg 87k); 3 Hydrogen (Low) helpers; 0 protected files touched; 0 foreground waits >60s.
+- **What went well:** All edits and builds delegated cleanly to fresh Hydrogen (Low) helpers; verified real log timestamps and disk outputs.
+- **Misses:** Did not check frontend/app.js Outputs panel wiring during the first Outputs fix, causing one extra test round before spotting that nano_banana_done never refreshed Outputs.
+
+## 2026-12-28 — Antigravity — Nano Banana live Outputs + speedups
+
+- Tool: Antigravity
+- Task: Nano Banana live Outputs display, failure cards, 45s timeout, 1x refusal retry, parallel tab priming + exe rebuild
+- Numbers: 4m 7s total; Main 9 API steps (avg 54.7k, 85% cache hit); 1 Hydrogen (Low) helper 13 API steps (avg 43.4k, 88% cache hit); 0 polling; 1 background build.
+- Misses: Helper reported back while background build was still running, requiring 1 short follow-up message to wait for build completion and delete build_report.log.
+- Strategy for next time: Explicitly remind implementer helpers to wait for the background build completion notification before sending their final report.
+
+## 2026-12-28 — Antigravity — App Icon Tint CPU fix, AH Outputs NB failures, lighter Chrome, Weekly Audit hook
+
+- Tool: Antigravity
+- Task: App Icon Tint CPU storm fix, Agent Hub Outputs Nano Banana failure cards, lighter Chrome MutationObserver driver (no tab cap), Weekly Usage Audit PreInvocation fix + live chat creation
+- Numbers: Parallel Hydrogen (Low) helpers handled edits and rebuilds; main model diagnosed root causes and verified diffs.
+- Misses: First pass looked only in frontend/app.js for #ah-outputs-scroll instead of checking frontend/ah/ up front, causing a second rebuild.
+- Strategy for next time: Always grep across the whole frontend/ tree (including frontend/ah/) before briefing UI fixes.
+
+## 2026-12-28 — Antigravity — Nano Banana file-key Outputs fix + Temp Chat + AutoMIG watcher
+
+- Tool: Antigravity
+- Task: Nano Banana image_done file-key fix + Temp Chat + AutoMIG in-page watcher + 2s tab cycler (no 45s timeout, no tab cap) + exe rebuild
+- Numbers: Fresh Gemini Hydrogen (Low) helper implemented 2 files, rebuilt once, committed 692d910, and pushed cleanly.
+- Misses: Earlier pass missed the singular "file" vs plural "files" key mismatch in backend/assistant.py:7018.
+- Strategy for next time: Always compare the exact emitted JSON keys against the consumer's ev.get(...) keys on the first read.
+
+## 2026-12-28 — Antigravity — Weekly usage-limit audit (2026-12-28) & 30/40-step auto-handoff
+
+- **Task:** Weekly usage-limit reset audit (2026-12-28) and rule/hook updates.
+- **Numbers:** Main chat 8 API steps (avg 45k/step, 75% cache hit); 1 Hydrogen Low investigator helper 9 API steps (avg 51k/step, 84% cache hit); 0 builds, 0 polling, 60% main batching.
+- **What went well:** Delegated the 203-transcript scan to a Hydrogen Low helper in turn 1; applied all 3 approved rule/hook edits in one parallel turn.
+- **Misses:** None.
+- **Next time:** Keep delegating broad transcript/log sweeps on turn 1.
+
+## 2026-12-28 — Antigravity — Nano Banana in-app WebView2 + live Agent Chat cards
+
+Main: 11 steps (avg 51.7k). Helper (Gemini Hydrogen Low): 18 steps (avg 55.4k), 73% batched, 1 background build, 1 clean commit (848557e). Zero main-model builds, zero polling, zero foreground waits. Plan-before-edit followed cleanly. Strategy: keep delegating multi-file + build tasks in one complete brief to Gemini Hydrogen (Low).
+
+## 2026-12-28 — Antigravity — Antigravity Nano Banana bridge + WebView2 import fix
+
+- Task: Antigravity Nano Banana bridge (Option A) + WebView2 data_dir import fix + prior-chat review.
+- Numbers: Main 13 steps (avg 49k, 82% cache); Helper 1 (history) 8 steps (avg 27k); Helper 2 (implement+build) 16 steps (avg 47k, 90% cache); 16m 27s total; 0 polling/waits; 1 build (helper).
+- Misses: None major; 2 sequential log reads in main chat (first filtered tail missed the older attempt due to 10s slideshow log noise).
+- Strategy: Next time searching dashboard.log with slideshow active, start with `-Tail 3000` filtered to exclude Appearance/AppIcon noise on the first try.
+
+## 2026-12-28 — Antigravity — Antigravity Nano Banana bridge full session
+
+- Task: Antigravity Nano Banana bridge (Option A) end-to-end build, live debugging (id parsing, subagent polling, exact-order numbering, atomic staging, placeholder guard), and brainstorm for unified Plan/Outputs UI + auto-mute + retry-in-chat.
+- Numbers: Main 37 API steps (avg 74k, 93% cache); 5 Gemini Hydrogen (Low) helpers (8-16 steps each, avg 27k-47k, 0 bloated); 0 foreground waits >60s, 0 polling, 4 commits (2050326, fa0af95, 11a290f, 878154e).
+- Misses: 4 iterative fix-rebuild cycles during live testing (CreateConversation id field, subagent IDLE gap, placeholder guard) because we didn't test CreateConversation response shape before first build.
+- Strategy: Verify live local API response shapes with one quick read-only/dry-run check before briefing the first implementation helper.
+
+## 2026-12-28 — Antigravity — Nano Banana auto-mute, unified Outputs queue, transcript progress, rich metadata, and Retry
+
+- Task: Nano Banana Antigravity refinements (auto-mute `agy`, unified Outputs queue `#1..#N` with failed/refused persistence, live `transcript.jsonl` progress & refusal feedback, rich `nano_banana_meta` + `conversation_id`, Retry endpoint, exe rebuild & push `a00457c`).
+- Numbers: 8m 28s total; Main chat 14 API steps (avg 59.9k/step, 83% cache hit); 4 Hydrogen Low helpers (8, 9, 11, 5 API steps; avg 28.8k–47.9k/step); 50% batched; 0 foreground waits >60s; 0 polling/timers; 1 background build.
+- What went well: Parallel backend/frontend split with locked WebSocket/API contract kept every helper tiny (<=11 steps, <48k avg) and finished cleanly on the first pass with one single exe rebuild.
+- Misses: None.
+- Strategy for next time: Keep locking exact backend/frontend contracts up front before parallelizing helpers.
+
+## 2026-12-28 — Antigravity — Nano Banana built-in image model, Antigravity cooldown + WebView2 fallback, and local settings
+
+- Task: Treat Nano Banana as built-in image model (unlink from AI Settings), add local nano_banana_settings.json + Antigravity cooldown parser + automatic WebView2 fallback + backend card indicator + updated tier0_rules (commit `3b5b852`).
+- Numbers: 29m 19s total across 2 shipped batches; Main chat 29 API steps (avg 73.8k/step, 91% cache hit); 9 Hydrogen Low helpers (5–11 steps each, avg 28.8k–47.9k/step); 47% batched; 0 foreground waits >60s; 0 polling/timers; 1 build per shipped batch (2 total).
+- What went well: Splitting into 3 parallel Hydrogen Low helpers (backend, frontend, AI instructions) kept every helper tiny (<=10 steps, <48k avg) and landed cleanly on the first pass.
+- Misses: None.
+- Strategy for next time: Continue 3-way parallel splits for full-stack + AI-instruction changes.
+
+## 2026-12-28 — Antigravity — Nano Banana WebView2 sign-in, async JS, Plan card, and Retry fixes
+
+- **Task:** Nano Banana GenerationQueue unification rebuild, WebView2 sign-in & async JS fixes, Plan card unification, Retry button fix, and two-account OPEN report.
+- **Numbers:** Main 37 API steps (avg 71.5k, 93% cache hit); 4 Hydrogen Low helpers (7, 7, 12, 18 steps; avg 28k-38k). Total 54 tool steps, 28% batched, 0 foreground waits >60s.
+- **What went well:** Every build and multi-file edit went to fresh Hydrogen Low helpers (all under 20 steps / 40k avg context); root causes diagnosed quickly from `dashboard.log` + targeted reads; stale `verify_built_exe.py` marker cleaned up so `RESULT: ALL MARKERS IN BUNDLE` passes again.
+- **Misses:** Main chat ran `verify_built_exe.py` directly once instead of via a helper; 2 helpers used a brief sleep checking app launch.
+- **Next time:** Keep all build/verify commands inside Hydrogen helpers and remind helpers not to use sleep when checking app startup.
