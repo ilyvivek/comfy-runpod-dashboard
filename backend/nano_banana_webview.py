@@ -215,8 +215,13 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const optsObj = opts || {};
   let tempChatDone = !optsObj.newChat;
+  let sidebarClosed = false;
   let imageModeDone = false;
   let modelDone = false;
+  let modelSkipped = false;
+  let editorFocusedForModel = false;
+  let readyWithoutModelTs = 0;
+  let modelDiagButtons = [];
   let promptTyped = false;
   let scrapedModels = [];
   let busy = false;
@@ -300,18 +305,72 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
           }
         }
 
+        // 2b. Auto-close left sidebar (past chats) once tempChatDone is true
+        if (tempChatDone && !sidebarClosed) {
+          const sidenav = document.querySelector('bard-sidenav, side-navigation-content, [data-test-id="side-nav"]');
+          if (sidenav && sidenav.getBoundingClientRect().width > 120) {
+            const menuBtn = document.querySelector('button[aria-label*="Main menu" i], button[data-test-id="side-nav-menu-button"]');
+            if (menuBtn) {
+              menuBtn.click();
+              await sleep(250);
+            }
+            sidebarClosed = true;
+          } else {
+            sidebarClosed = true;
+          }
+        }
+
         // 3. Model selector & scraping (can run in any order)
         if (!modelDone) {
-          const findModelBtn = () =>
-            Array.from(document.querySelectorAll('button[data-test-id="bard-mode-menu-button"], [data-test-id="model-selector"]')).find((el) => !el.closest('bard-sidenav, nav'));
+          const findModelBtn = () => {
+            const primary = Array.from(document.querySelectorAll('button[data-test-id="bard-mode-menu-button"], [data-test-id="model-selector"]')).find((el) => !el.closest('bard-sidenav, nav'));
+            if (primary) return primary;
+            const excludeRe = /send|stop|create image|upload|tools|microphone/i;
+            const containers = document.querySelectorAll('input-container, .input-area-container, rich-textarea');
+            for (const c of containers) {
+              const btns = Array.from(c.querySelectorAll('button, [role="button"]'));
+              for (const b of btns) {
+                if (b.offsetParent === null) continue;
+                const txt = (b.innerText || '').trim();
+                const aria = (b.getAttribute('aria-label') || '').trim();
+                const combined = `${txt} ${aria}`.trim();
+                if (!combined || excludeRe.test(combined)) continue;
+                if (/fast|thinking|pro|helium|flash|model/i.test(combined)) return b;
+              }
+            }
+            return null;
+          };
           let modelBtn = findModelBtn();
-          if (!modelBtn) {
+          if (!modelBtn && !editorFocusedForModel) {
+            editorFocusedForModel = true;
             const ed = findEditor();
             if (ed) {
               ed.click();
               ed.focus();
               await sleep(300);
               modelBtn = findModelBtn();
+            }
+          }
+          if (!modelBtn && !optsObj.modelMode && tempChatDone && imageModeDone && promptTyped) {
+            if (!readyWithoutModelTs) readyWithoutModelTs = Date.now();
+            if (Date.now() - readyWithoutModelTs >= 5000) {
+              modelDone = true;
+              modelSkipped = true;
+              const diagBtns = [];
+              const containers = document.querySelectorAll('input-container, .input-area-container, rich-textarea');
+              for (const c of containers) {
+                for (const b of c.querySelectorAll('button, [role="button"]')) {
+                  if (b.offsetParent === null) continue;
+                  diagBtns.push({
+                    text: (b.innerText || '').trim().slice(0, 40),
+                    aria: (b.getAttribute('aria-label') || '').trim().slice(0, 40),
+                    testId: (b.getAttribute('data-test-id') || '').trim().slice(0, 40),
+                  });
+                  if (diagBtns.length >= 8) break;
+                }
+                if (diagBtns.length >= 8) break;
+              }
+              modelDiagButtons = diagBtns;
             }
           }
           if (modelBtn) {
@@ -449,8 +508,11 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
             send_disabled: lastSendDisabled,
             scraped_models: scrapedModels,
             tempChatDone,
+            sidebarClosed,
             imageModeDone,
             modelDone,
+            modelSkipped,
+            model_diag: modelDiagButtons,
             promptTyped,
           };
         }
@@ -464,8 +526,11 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
         send_disabled: lastSendDisabled,
         scraped_models: scrapedModels,
         tempChatDone,
+        sidebarClosed,
         imageModeDone,
         modelDone,
+        modelSkipped,
+        model_diag: modelDiagButtons,
         promptTyped,
       };
     }
@@ -477,8 +542,11 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
     error: promptTyped ? 'Timed out waiting for setup controls' : 'Prompt editor not found',
     scraped_models: scrapedModels,
     tempChatDone,
+    sidebarClosed,
     imageModeDone,
     modelDone,
+    modelSkipped,
+    model_diag: modelDiagButtons,
     promptTyped,
     editor_len: getEditorLen(),
   };
@@ -855,11 +923,13 @@ class NanoBananaWebViewSubagent:
                         if isinstance(_STATUS_CACHE, dict):
                             _STATUS_CACHE["available_models"] = norm_scraped
                 logger.info(
-                    "[NanoBananaWebView] Job %s: adaptive setup+submit done (temp=%s, img=%s, model=%s, prompt=%s, scraped=%d, method=%s, submitted=%s, editor_len=%s, send_label=%r, send_disabled=%s)",
+                    "[NanoBananaWebView] Job %s: adaptive setup+submit done (temp=%s, sidebar_closed=%s, img=%s, model=%s, model_skipped=%s, prompt=%s, scraped=%d, method=%s, submitted=%s, editor_len=%s, send_label=%r, send_disabled=%s, model_diag=%s)",
                     job_id,
                     sub_res.get("tempChatDone"),
+                    sub_res.get("sidebarClosed"),
                     sub_res.get("imageModeDone"),
                     sub_res.get("modelDone"),
+                    sub_res.get("modelSkipped"),
                     sub_res.get("promptTyped"),
                     len(scraped) if isinstance(scraped, list) else 0,
                     sub_res.get("method"),
@@ -867,6 +937,7 @@ class NanoBananaWebViewSubagent:
                     sub_res.get("editor_len"),
                     sub_res.get("send_label"),
                     sub_res.get("send_disabled"),
+                    sub_res.get("model_diag") if sub_res.get("modelSkipped") else None,
                 )
                 if not sub_res.get("ok"):
                     raise RuntimeError(str(sub_res.get("error") or "Failed to submit prompt"))
