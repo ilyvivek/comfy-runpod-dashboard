@@ -657,7 +657,25 @@ def _parse_png(path: Path) -> dict[str, Any]:
                     summary.setdefault("prompt", nb["prompt"])
                 if nb.get("user_request"):
                     summary.setdefault("user_request", nb["user_request"])
-                for _k in ("width", "height", "file_size", "aspect_ratio", "retry_count", "duration_s", "job_id", "created_at"):
+                for _k in (
+                    "width",
+                    "height",
+                    "file_size",
+                    "aspect_ratio",
+                    "retry_count",
+                    "duration_s",
+                    "job_id",
+                    "created_at",
+                    "backend",
+                    "conversation_id",
+                    "previous_conversation_id",
+                    "plan_index",
+                    "batch_id",
+                    "post_title",
+                    "job_name",
+                    "model_mode",
+                    "reference_image",
+                ):
                     if nb.get(_k) is not None:
                         summary.setdefault(_k, nb[_k])
         except Exception as exc:

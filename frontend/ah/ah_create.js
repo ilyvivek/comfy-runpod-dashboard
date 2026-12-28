@@ -737,6 +737,7 @@
             outputs_deleted: Array.from(S.deleted).slice(-2000),
             thumbs,
             image_count: doneImages().length,
+            nb_cards: Array.isArray(S.nbCards) ? S.nbCards : [],
             experiment_state: { ratings: S.expRatings, notes: S.expNotes, pinned: S.expPinned, general: S.expGeneralNote, exp_ids: S.expIds },
         };
         if (cs) {
@@ -877,6 +878,7 @@
         // Clean up older saved sessions: one record per image name, none deleted, thumbnails and count recomputed.
         const before = rawOut.length - S.pods.length;
         S.outputs = dedupeOutputs(rawOut.filter((r) => !(r && r.kind === "pod")));
+        S.nbCards = Array.isArray(ses.nb_cards) ? ses.nb_cards.map((c) => Object.assign({}, c)) : [];
         S.jobPod = {};
         for (const r of S.outputs) { if (r.job_id && r.pod_k) S.jobPod[r.job_id] = r.pod_k; }
         if (S.outputs.length !== before) clog(`Cleaned the saved outputs of "${ses.title}": ${before} records -> ${S.outputs.length} (duplicates and deleted images removed).`);
@@ -1438,25 +1440,21 @@
                     });
                 }
                 // the finished image belongs to the session that owns the running job
-                if (isNanoBanana && typeof window._ahNbUpdateCard === "function") {
-                    window._ahNbUpdateCard("done", d);
+                if (isNanoBanana) {
+                    nbCardHandleDone(d);
                 }
                 setTimeout(() => { refreshOutputsData(); loadExperimentsIfNeeded(true); scheduleSave("an image finished"); }, 400);
+            } else if (type === "nano_banana_batch_planned") {
+                nbCardHandleBatchPlanned(d);
             } else if (type === "nano_banana_job_started") {
-                if (typeof window._ahNbUpdateCard === "function") {
-                    window._ahNbUpdateCard("started", d);
-                }
+                nbCardHandleStarted(d);
             } else if (type === "nano_banana_job_status") {
-                if (typeof window._ahNbUpdateCard === "function") {
-                    window._ahNbUpdateCard("status", d);
-                }
+                nbCardHandleStatus(d);
             } else if (type === "generation_error") {
                 if (G.job) { G.job.done = true; G.job.ok = false; }
                 scheduleSave("a generation failed");
             } else if (type === "nano_banana_job_failed") {
-                if (typeof window._ahNbUpdateCard === "function") {
-                    window._ahNbUpdateCard("failed", d);
-                }
+                nbCardHandleFailed(d);
                 const ses = currentSessionObj();
                 if (ses) {
                     if (!Array.isArray(ses.nb_failures)) ses.nb_failures = [];
@@ -2559,6 +2557,265 @@
         }).join("");
     }
 
+    function _nbList() {
+        if (!Array.isArray(S.nbCards)) S.nbCards = [];
+        return S.nbCards;
+    }
+
+    function _nbSyncSession() {
+        const ses = currentSessionObj();
+        if (ses) ses.nb_cards = _nbList();
+    }
+
+    function _nbFind(d) {
+        const list = _nbList();
+        const jid = d && d.job_id ? String(d.job_id) : "";
+        if (jid) {
+            const byId = list.find((c) => c.job_id === jid);
+            if (byId) return byId;
+        }
+        const bid = d && (d.batch_id || d.nb_batch_id) ? String(d.batch_id || d.nb_batch_id) : "";
+        const rawIdx = d && (d.plan_index !== undefined && d.plan_index !== null ? d.plan_index : d.nb_plan_index);
+        if (bid && rawIdx !== undefined && rawIdx !== null) {
+            const idx = Number(rawIdx);
+            const bySlot = list.find((c) => c.batch_id === bid && Number(c.plan_index) === idx);
+            if (bySlot) return bySlot;
+        }
+        return null;
+    }
+
+    function nbCardHandleBatchPlanned(d) {
+        const items = Array.isArray(d && d.items) ? d.items : [];
+        if (!items.length) return;
+        const list = _nbList();
+        const batchId = String((d && d.batch_id) || "");
+        items.forEach((it) => {
+            const idx = it.plan_index !== undefined && it.plan_index !== null ? Number(it.plan_index) : list.length;
+            let card = _nbFind({ job_id: it.job_id, batch_id: batchId, plan_index: idx });
+            if (!card) {
+                card = {
+                    job_id: String(it.job_id || ""),
+                    batch_id: batchId,
+                    plan_index: idx,
+                    prompt: String(it.prompt || ""),
+                    user_request: String(it.user_request || ""),
+                    aspect_ratio: String(it.aspect_ratio || ""),
+                    model: String(it.model || "Nano Banana"),
+                    stage: String(it.stage || "queued"),
+                    message: String(it.message || "Queued"),
+                    status: "queued",
+                    error: "",
+                    refused: false,
+                    conversation_id: "",
+                    retry_count: 0,
+                    relative_path: "",
+                    files: [],
+                    started_at: Date.now(),
+                    finished_at: null,
+                    signed_in: true,
+                };
+                list.push(card);
+            } else {
+                card.job_id = String(it.job_id || card.job_id || "");
+                card.prompt = String(it.prompt || card.prompt || "");
+                card.user_request = String(it.user_request || card.user_request || "");
+                card.aspect_ratio = String(it.aspect_ratio || card.aspect_ratio || "");
+                card.model = String(it.model || card.model || "Nano Banana");
+                card.stage = String(it.stage || "queued");
+                card.message = String(it.message || "Queued");
+                card.status = "queued";
+            }
+        });
+        _nbSyncSession();
+        scheduleSave("nano banana batch planned");
+        if (AH.isOn() && createVisible()) renderOutputsPanel();
+    }
+
+    function nbCardHandleStarted(d) {
+        const list = _nbList();
+        const batchId = String((d && (d.batch_id || d.nb_batch_id)) || "");
+        const rawIdx = d && (d.plan_index !== undefined && d.plan_index !== null ? d.plan_index : d.nb_plan_index);
+        const idx = rawIdx !== undefined && rawIdx !== null ? Number(rawIdx) : list.length;
+        let card = _nbFind(d);
+        if (!card) {
+            card = {
+                job_id: String((d && d.job_id) || ""),
+                batch_id: batchId,
+                plan_index: idx,
+                prompt: String((d && d.prompt) || ""),
+                user_request: String((d && d.user_request) || ""),
+                aspect_ratio: String((d && d.aspect_ratio) || ""),
+                model: String((d && d.model) || "Nano Banana"),
+                stage: "starting",
+                message: "Starting...",
+                status: "running",
+                error: "",
+                refused: false,
+                conversation_id: String((d && d.conversation_id) || ""),
+                retry_count: Number((d && d.retry_count) || 0),
+                relative_path: "",
+                files: [],
+                started_at: Date.now(),
+                finished_at: null,
+                signed_in: true,
+            };
+            list.push(card);
+        } else {
+            if (d && d.job_id) card.job_id = String(d.job_id);
+            if (d && d.prompt) card.prompt = String(d.prompt);
+            if (d && d.user_request) card.user_request = String(d.user_request);
+            if (d && d.aspect_ratio) card.aspect_ratio = String(d.aspect_ratio);
+            if (d && d.model) card.model = String(d.model);
+            if (d && d.conversation_id) card.conversation_id = String(d.conversation_id);
+            if (d && d.retry_count !== undefined) card.retry_count = Number(d.retry_count);
+            card.stage = "starting";
+            card.message = "Starting...";
+            card.status = "running";
+            card.error = "";
+            card.refused = false;
+            if (!card.started_at) card.started_at = Date.now();
+            card.finished_at = null;
+        }
+        _nbSyncSession();
+        if (AH.isOn() && createVisible()) renderOutputsPanel();
+    }
+
+    function nbCardHandleStatus(d) {
+        const card = _nbFind(d);
+        if (!card) return;
+        if (d && d.stage) card.stage = String(d.stage);
+        if (d && d.message) card.message = String(d.message);
+        if (d && d.conversation_id) card.conversation_id = String(d.conversation_id);
+        if (d && d.signed_in === false) card.signed_in = false;
+        const st = String(card.stage || "").toLowerCase();
+        if (st === "done") { card.status = "done"; card.finished_at = card.finished_at || Date.now(); }
+        else if (st === "refused" || st === "error" || st === "failed") { card.status = "failed"; card.finished_at = card.finished_at || Date.now(); }
+        else card.status = "running";
+        _nbSyncSession();
+        if (AH.isOn() && createVisible()) renderOutputsPanel();
+    }
+
+    function nbCardHandleFailed(d) {
+        const list = _nbList();
+        const batchId = String((d && (d.batch_id || d.nb_batch_id)) || "");
+        const rawIdx = d && (d.plan_index !== undefined && d.plan_index !== null ? d.plan_index : d.nb_plan_index);
+        const idx = rawIdx !== undefined && rawIdx !== null ? Number(rawIdx) : list.length;
+        let card = _nbFind(d);
+        if (!card) {
+            card = {
+                job_id: String((d && d.job_id) || ""),
+                batch_id: batchId,
+                plan_index: idx,
+                prompt: String((d && d.prompt) || ""),
+                user_request: String((d && d.user_request) || ""),
+                aspect_ratio: String((d && d.aspect_ratio) || ""),
+                model: String((d && d.model) || "Nano Banana"),
+                stage: (d && d.refused) ? "refused" : "error",
+                message: (d && d.refused) ? "Refused" : "Failed",
+                status: "failed",
+                error: String((d && d.error) || "Nano Banana generation failed."),
+                refused: !!(d && d.refused),
+                conversation_id: String((d && d.conversation_id) || ""),
+                retry_count: Number((d && d.retry_count) || 0),
+                relative_path: "",
+                files: [],
+                started_at: Date.now(),
+                finished_at: Date.now(),
+                signed_in: true,
+            };
+            list.push(card);
+        } else {
+            if (d && d.job_id) card.job_id = String(d.job_id);
+            if (d && d.conversation_id) card.conversation_id = String(d.conversation_id);
+            if (d && d.retry_count !== undefined) card.retry_count = Number(d.retry_count);
+            card.refused = !!(d && d.refused);
+            card.error = String((d && d.error) || "Nano Banana generation failed.");
+            card.stage = card.refused ? "refused" : "error";
+            card.message = card.refused ? "Refused" : "Failed";
+            card.status = "failed";
+            card.finished_at = Date.now();
+        }
+        _nbSyncSession();
+    }
+
+    function nbCardHandleDone(d) {
+        const card = _nbFind(d);
+        if (!card) return;
+        const files = Array.isArray(d && d.files) ? d.files : [];
+        card.status = "done";
+        card.stage = "done";
+        card.message = "Done";
+        card.error = "";
+        card.refused = false;
+        card.files = files;
+        card.relative_path = String((d && d.relative_path) || (files[0] || ""));
+        if (d && d.conversation_id) card.conversation_id = String(d.conversation_id);
+        card.finished_at = Date.now();
+        _nbSyncSession();
+        if (AH.isOn() && createVisible()) renderOutputsPanel();
+    }
+
+    function _nbStageLabel(stage) {
+        const s = String(stage || "queued").toLowerCase();
+        if (s === "queued") return "Queued";
+        if (s === "starting") return "Starting";
+        if (s === "generating") return "Generating image";
+        if (s === "saving") return "Saving";
+        if (s === "done") return "Done";
+        if (s === "refused") return "Refused";
+        if (s === "error" || s === "failed") return "Failed";
+        return stage ? String(stage) : "Queued";
+    }
+
+    function nanoBananaCardsHtml(ses) {
+        const list = _nbList().slice().sort((a, b) => {
+            if (a.batch_id !== b.batch_id) return String(a.batch_id || "").localeCompare(String(b.batch_id || ""));
+            return Number(a.plan_index || 0) - Number(b.plan_index || 0);
+        });
+        if (!list.length) return nanoBananaFailuresHtml(ses);
+        return list.map((c, i) => {
+            const num = (c.plan_index !== null && c.plan_index !== undefined) ? Number(c.plan_index) + 1 : i + 1;
+            const st = String(c.status || "queued").toLowerCase();
+            const isDone = st === "done";
+            const isFailed = st === "failed";
+            const isRefused = !!c.refused || String(c.stage || "").toLowerCase() === "refused";
+            const isRunning = !isDone && !isFailed;
+            const elapsed = c.started_at ? Math.max(0, Math.floor(((c.finished_at || Date.now()) - c.started_at) / 1000)) : 0;
+            const stageLabel = _nbStageLabel(c.stage);
+            const badgeCls = isDone ? "ah-nb-badge-done" : (isRefused ? "ah-nb-badge-refused" : (isFailed ? "ah-nb-badge-failed" : "ah-nb-stage-pill"));
+            const cardCls = isFailed ? "ah-out-card ah-nb-card ah-nb-card-is-failed" : "ah-out-card ah-nb-card";
+            const promptText = String(c.prompt || "").slice(0, 180);
+            const modelText = String(c.model || "Nano Banana");
+
+            let thumbHtml = "";
+            const f0 = (Array.isArray(c.files) && c.files[0]) ? String(c.files[0]) : String(c.relative_path || "");
+            if (isDone && f0) {
+                const parts = f0.replace(/\\/g, "/").split("/");
+                const name = parts.pop();
+                const date = parts.pop();
+                if (name && date) {
+                    thumbHtml = `<img class="ah-nb-thumb" src="/outputs/${encodeURIComponent(date)}/${encodeURIComponent(name)}" alt="Nano Banana #${num}">`;
+                }
+            }
+            const errHtml = isFailed ? `<div class="ah-nb-card-err">${esc(String(c.error || "Nano Banana generation failed."))}</div>` : "";
+            const needsSignIn = c.signed_in === false || /sign\s*in/i.test(String(c.error || ""));
+            const viewBtn = (isRunning && c.job_id) ? `<button type="button" class="ah-nb-btn ah-nb-view-btn" data-nb-job="${esc(c.job_id)}">View live</button>` : "";
+            const signBtn = needsSignIn ? `<button type="button" class="ah-nb-btn ah-nb-signin-btn">Sign in to Gemini</button>` : "";
+            const retryBtn = (isDone || isFailed) ? `<button type="button" class="ah-nb-btn ah-nb-retry-btn" data-nb-job="${esc(c.job_id || "")}" data-nb-batch="${esc(c.batch_id || "")}" data-nb-idx="${num - 1}">Retry</button>` : "";
+
+            return `<article class="${cardCls}" data-nb-card="${esc(c.job_id || `${c.batch_id}:${num - 1}`)}" data-nb-started="${c.started_at || 0}" data-nb-running="${isRunning ? 1 : 0}">` +
+                `<div class="ah-nb-card-head">` +
+                    `<span class="ah-nb-card-title">Nano Banana #${num} <span class="ah-nb-model-badge">${esc(modelText)}</span></span>` +
+                    `<span class="ah-nb-head-right"><span class="${badgeCls}">${esc(stageLabel)}</span><span class="ah-nb-timer">${elapsed}s</span></span>` +
+                `</div>` +
+                `<div class="ah-nb-card-prompt" title="${esc(promptText)}">${esc(promptText || "Generating...")}</div>` +
+                thumbHtml +
+                errHtml +
+                ((viewBtn || signBtn || retryBtn) ? `<div class="ah-nb-card-actions">${viewBtn}${signBtn}${retryBtn}</div>` : "") +
+                `</article>`;
+        }).join("");
+    }
+
     function nanoBananaFailuresHtml(ses) {
         const list = (ses && Array.isArray(ses.nb_failures)) ? ses.nb_failures : [];
         if (!list.length) return "";
@@ -2623,7 +2880,8 @@
         const sesNow = currentSessionObj();
         const nbFailList = (sesNow && Array.isArray(sesNow.nb_failures)) ? sesNow.nb_failures : [];
         const nbFailSig = nbFailList.map((f) => `${f.nb_batch_id}:${f.nb_plan_index}:${f.ts}`).join("|");
-        const stdSig = "STD::" + S.activeId + "::" + approvalSig + "::NBFAIL::" + nbFailSig + "::" + (
+        const nbCardsSig = _nbList().map((c) => `${c.job_id}:${c.batch_id}:${c.plan_index}:${c.stage}:${c.status}:${(c.files || []).length}:${c.error ? 1 : 0}`).join("|");
+        const stdSig = "STD::" + S.activeId + "::" + approvalSig + "::NBFAIL::" + nbFailSig + "::NBCARDS::" + nbCardsSig + "::" + (
             !allJobs.length ? "EMPTY" : groups.map((g, gi) => g.jobs.map((j, ji) => {
                 const key = j.job_id || `${gi}_${ji}`;
                 const st = String(j.status || "pending").toLowerCase();
@@ -2639,10 +2897,10 @@
         }
         container.dataset.structSig = stdSig;
         parkPodHost(container);   // the live pod card survives the rebuild and is put back in its slot
-        container.innerHTML = planApprovalHtml(pendingPlans) + nanoBananaFailuresHtml(sesNow) + renderStandardTimelineHtml(allJobs, groups, sections);
+        container.innerHTML = planApprovalHtml(pendingPlans) + nanoBananaCardsHtml(sesNow) + renderStandardTimelineHtml(allJobs, groups, sections);
         const slot = container.querySelector("#ah-pod-slot");
         const host = $("ah-pod-card");
-        const hasNbContent = nbFailList.length > 0 || allJobs.length > 0;
+        const hasNbContent = _nbList().length > 0 || nbFailList.length > 0 || allJobs.length > 0;
         if (host) {
             if (slot && !(hasNbContent && !openPod())) { host.style.display = ""; slot.replaceWith(host); }
             else host.style.display = "none";
@@ -6052,6 +6310,69 @@
 
         // Timeline & Experiment grid delegation
         $("ah-outputs-timeline")?.addEventListener("click", async (e) => {
+            const nbView = e.target.closest(".ah-nb-view-btn");
+            if (nbView) {
+                const jid = nbView.dataset.nbJob || "";
+                if (jid) fetch(`/api/nano-banana/window/${encodeURIComponent(jid)}/show`, { method: "POST" }).catch(() => {});
+                return;
+            }
+            if (e.target.closest(".ah-nb-signin-btn")) {
+                fetch("/api/nano-banana/open", { method: "POST" }).catch(() => {});
+                return;
+            }
+            const nbRetry = e.target.closest(".ah-nb-retry-btn");
+            if (nbRetry) {
+                const jid = nbRetry.dataset.nbJob || "";
+                const bid = nbRetry.dataset.nbBatch || "";
+                const idx = Number(nbRetry.dataset.nbIdx || 0);
+                const card = _nbFind({ job_id: jid, batch_id: bid, plan_index: idx });
+                if (!card) return;
+                nbRetry.disabled = true;
+                card.stage = "starting";
+                card.message = "Retrying...";
+                card.status = "running";
+                card.error = "";
+                card.refused = false;
+                card.started_at = Date.now();
+                card.finished_at = null;
+                _nbSyncSession();
+                renderOutputsPanel();
+                try {
+                    const res = await apiJson("/api/nano-banana/retry", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                            job_id: card.job_id,
+                            prompt: card.prompt,
+                            user_request: card.user_request,
+                            aspect_ratio: card.aspect_ratio,
+                            model: card.model,
+                            plan_index: card.plan_index,
+                            batch_id: card.batch_id,
+                            previous_conversation_id: card.conversation_id,
+                            retry_count: Number(card.retry_count || 0),
+                        }),
+                    });
+                    if (res && res.ok && res.job_id) {
+                        card.job_id = String(res.job_id);
+                        card.retry_count = Number(card.retry_count || 0) + 1;
+                    } else if (res && res.ok === false) {
+                        card.status = "failed";
+                        card.stage = "error";
+                        card.error = String(res.error || "Retry failed.");
+                        card.finished_at = Date.now();
+                    }
+                } catch (err) {
+                    card.status = "failed";
+                    card.stage = "error";
+                    card.error = String((err && err.message) || "Retry failed.");
+                    card.finished_at = Date.now();
+                }
+                _nbSyncSession();
+                scheduleSave("nano banana retry");
+                renderOutputsPanel();
+                return;
+            }
             const approveBtn = e.target.closest("[data-ah-plan-approve]");
             if (approveBtn) {
                 const pc = document.querySelector(`[data-ah-plan-idx="${approveBtn.dataset.ahPlanApprove}"]`);
@@ -6443,124 +6764,18 @@
 })();
 
 
-// Compact live Nano Banana generation cards in Agent Chat
+// Live 1s timer tick for running Nano Banana cards in the Outputs panel
 (function () {
-    const _cards = new Map();
-    let _timerId = null;
-
-    function _ensureGrid() {
-        let grid = document.getElementById("ah-nb-live-grid");
-        if (!grid) {
-            const host = document.getElementById("ah-chat-messages") || document.getElementById("chat-messages") || document.querySelector(".ah-chat-stream");
-            if (!host) return null;
-            grid = document.createElement("div");
-            grid.id = "ah-nb-live-grid";
-            grid.className = "ah-nb-live-grid";
-            host.appendChild(grid);
-        }
-        return grid;
-    }
-
-    function _keyFor(d) {
-        if (d && d.job_id) return String(d.job_id);
-        if (d && d.nb_batch_id != null && d.nb_plan_index != null) return `${d.nb_batch_id}:${d.nb_plan_index}`;
-        return String(Date.now());
-    }
-
-    function _startTimer() {
-        if (_timerId) return;
-        _timerId = setInterval(() => {
-            let active = 0;
-            _cards.forEach((rec) => {
-                if (!rec.done && rec.el) {
-                    active++;
-                    const t = rec.el.querySelector(".ah-nb-timer");
-                    if (t) t.textContent = `${Math.max(0, Math.floor((Date.now() - rec.startedAt) / 1000))}s`;
-                }
-            });
-            if (active === 0) {
-                clearInterval(_timerId);
-                _timerId = null;
+    setInterval(() => {
+        const tl = document.getElementById("ah-outputs-timeline");
+        if (!tl) return;
+        const cards = tl.querySelectorAll('.ah-nb-card[data-nb-running="1"]');
+        cards.forEach((el) => {
+            const started = Number(el.dataset.nbStarted || 0);
+            const t = el.querySelector(".ah-nb-timer");
+            if (t && started > 0) {
+                t.textContent = `${Math.max(0, Math.floor((Date.now() - started) / 1000))}s`;
             }
-        }, 1000);
-    }
-
-    window._ahNbUpdateCard = function (kind, d) {
-        const data = d || {};
-        const key = _keyFor(data);
-        let rec = _cards.get(key);
-        if (!rec && (kind === "started" || kind === "status")) {
-            const grid = _ensureGrid();
-            if (!grid) return;
-            const el = document.createElement("div");
-            el.className = "ah-nb-card";
-            const num = (data.plan_index != null ? Number(data.plan_index) + 1 : _cards.size + 1);
-            const prompt = String(data.prompt || "").slice(0, 120);
-            el.innerHTML =
-                `<div class="ah-nb-card-head"><span>Nano Banana #${num}</span><span class="ah-nb-timer">0s</span></div>` +
-                `<div class="ah-nb-card-prompt" title="${prompt.replace(/"/g, "&quot;")}">${prompt || "Generating..."}</div>` +
-                `<div class="ah-nb-card-stage">Starting...</div>` +
-                `<div class="ah-nb-card-actions">` +
-                (data.job_id ? `<button type="button" class="ah-nb-btn ah-nb-view-btn">View live</button>` : "") +
-                `</div>`;
-            const viewBtn = el.querySelector(".ah-nb-view-btn");
-            if (viewBtn && data.job_id) {
-                viewBtn.addEventListener("click", () => {
-                    fetch(`/api/nano-banana/window/${encodeURIComponent(data.job_id)}/show`, { method: "POST" }).catch(() => {});
-                });
-            }
-            grid.appendChild(el);
-            rec = { el, startedAt: Date.now(), done: false };
-            _cards.set(key, rec);
-            _startTimer();
-        }
-        if (!rec) return;
-        const stageEl = rec.el.querySelector(".ah-nb-card-stage");
-        const actionsEl = rec.el.querySelector(".ah-nb-card-actions");
-
-        if (kind === "status") {
-            if (stageEl && data.stage) stageEl.textContent = String(data.stage);
-            if (data.signed_in === false && actionsEl && !actionsEl.querySelector(".ah-nb-signin-btn")) {
-                const btn = document.createElement("button");
-                btn.type = "button";
-                btn.className = "ah-nb-btn ah-nb-signin-btn";
-                btn.textContent = "Sign in to Gemini";
-                btn.addEventListener("click", () => {
-                    fetch("/api/nano-banana/open", { method: "POST" }).catch(() => {});
-                });
-                actionsEl.appendChild(btn);
-            }
-        } else if (kind === "done") {
-            rec.done = true;
-            if (stageEl) stageEl.innerHTML = `<span class="ah-nb-badge-done">Done</span>`;
-            if (actionsEl) {
-                const vb = actionsEl.querySelector(".ah-nb-view-btn");
-                if (vb) vb.remove();
-            }
-            const files = Array.isArray(data.files) ? data.files : [];
-            if (files.length && !rec.el.querySelector(".ah-nb-thumb")) {
-                const f = String(files[0]).replace(/\\/g, "/");
-                const parts = f.split("/");
-                const name = parts.pop();
-                const date = parts.pop();
-                if (name && date) {
-                    const img = document.createElement("img");
-                    img.className = "ah-nb-thumb";
-                    img.src = `/outputs/${encodeURIComponent(date)}/${encodeURIComponent(name)}`;
-                    rec.el.appendChild(img);
-                }
-            }
-        } else if (kind === "failed") {
-            rec.done = true;
-            if (stageEl) stageEl.textContent = "Failed";
-            if (actionsEl) {
-                const vb = actionsEl.querySelector(".ah-nb-view-btn");
-                if (vb) vb.remove();
-            }
-            const err = document.createElement("div");
-            err.className = "ah-nb-card-err";
-            err.textContent = String(data.error || "Nano Banana generation failed.");
-            rec.el.appendChild(err);
-        }
-    };
+        });
+    }, 1000);
 })();

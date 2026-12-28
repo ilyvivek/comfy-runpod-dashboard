@@ -850,6 +850,11 @@ async def on_shutdown() -> None:
         close_nano_banana_browser()
     except Exception as exc:
         logger.warning("[Server] Could not close Nano Banana browser on shutdown: %s", exc)
+    try:
+        from backend.audio_mute import force_unmute_agy
+        force_unmute_agy()
+    except Exception as exc:
+        logger.warning("[Server] Could not force-unmute Antigravity audio on shutdown: %s", exc)
     # GENERATION QUEUE (2026-09-21): the queue is in-memory and dies with the
     # app (pods are ephemeral — a restart starts fresh). Log any jobs that were
     # lost so the user knows what did not run.
@@ -9000,6 +9005,158 @@ async def nano_banana_generate(payload: dict[str, Any]) -> dict[str, Any]:
         model_mode=data.get("model_mode"),
         new_chat=bool(data.get("new_chat", True)),
     )
+
+
+@app.post("/api/nano-banana/retry")
+async def nano_banana_retry(payload: dict[str, Any]) -> dict[str, Any]:
+    """Retry a failed or completed Nano Banana job with the same batch/slot context."""
+    from pathlib import Path
+    import inspect
+    from backend.nano_banana_browser import get_nano_banana_subagent
+    from backend.generation_queue import generation_queue
+
+    data = payload or {}
+    prompt = str(data.get("prompt") or "").strip()
+    if not prompt:
+        return {"ok": False, "error": "prompt is required"}
+
+    user_request = str(data.get("user_request") or "").strip()
+    aspect_ratio = str(data.get("aspect_ratio") or "").strip()
+    model = str(data.get("model") or "").strip()
+    plan_index = data.get("plan_index")
+    batch_id = str(data.get("batch_id") or "").strip()
+    previous_conversation_id = str(data.get("previous_conversation_id") or "").strip()
+    retry_count = int(data.get("retry_count") or 0) + 1
+
+    loop = asyncio.get_running_loop()
+    subagent = get_nano_banana_subagent()
+
+    def _on_status(ev: dict[str, Any]) -> None:
+        loop.call_soon_threadsafe(
+            lambda e=dict(ev): asyncio.create_task(
+                broadcast({
+                    "type": "nano_banana_job_status",
+                    "data": {
+                        "source": "nano_banana",
+                        "batch_id": batch_id,
+                        "nb_batch_id": batch_id,
+                        "plan_index": plan_index,
+                        "nb_plan_index": plan_index,
+                        "job_id": str(e.get("job_id") or ""),
+                        "conversation_id": str(e.get("conversation_id") or ""),
+                        "stage": str(e.get("stage") or ""),
+                        "message": str(e.get("message") or ""),
+                        "prompt": prompt,
+                        "user_request": user_request,
+                        "aspect_ratio": aspect_ratio,
+                        "model": model,
+                        "retry_count": retry_count,
+                        "signed_in": e.get("signed_in", True),
+                    },
+                })
+            )
+        )
+
+    def _on_done(ev: dict[str, Any]) -> None:
+        saved = [Path(p) for p in (ev.get("files") or ([ev["path"]] if ev.get("path") else [])) if p]
+
+        async def _finish() -> None:
+            nb_job = generation_queue.record_external_completed_job(
+                files=[str(p) for p in saved],
+                prompt=prompt,
+                label="Nano Banana",
+            )
+            _start_warm_new_outputs(saved)
+            await broadcast({
+                "type": "generation_done",
+                "data": {
+                    "job_id": nb_job["job_id"],
+                    "source": "nano_banana",
+                    "prompt_id": f"nano_banana_{int(time.time())}",
+                    "files": [str(p) for p in saved],
+                    "post_title": "Nano Banana",
+                    "job_name": "Nano Banana",
+                    "batch_id": batch_id,
+                    "nb_batch_id": batch_id,
+                    "plan_index": plan_index,
+                    "nb_plan_index": plan_index,
+                    "conversation_id": str(ev.get("conversation_id") or ""),
+                    "prompt": prompt,
+                    "user_request": user_request,
+                    "aspect_ratio": aspect_ratio,
+                    "model": model,
+                    "retry_count": retry_count,
+                },
+            })
+
+        loop.call_soon_threadsafe(lambda: asyncio.create_task(_finish()))
+
+    def _on_fail(ev: dict[str, Any]) -> None:
+        err_msg = str(ev.get("error") or "Nano Banana retry failed")
+        loop.call_soon_threadsafe(
+            lambda e=dict(ev), em=err_msg: asyncio.create_task(
+                broadcast({
+                    "type": "nano_banana_job_failed",
+                    "data": {
+                        "source": "nano_banana",
+                        "batch_id": batch_id,
+                        "nb_batch_id": batch_id,
+                        "plan_index": plan_index,
+                        "nb_plan_index": plan_index,
+                        "job_id": str(e.get("job_id") or ""),
+                        "conversation_id": str(e.get("conversation_id") or ""),
+                        "prompt": prompt,
+                        "user_request": user_request,
+                        "aspect_ratio": aspect_ratio,
+                        "model": model,
+                        "retry_count": retry_count,
+                        "refused": bool(e.get("refused", False)),
+                        "error": em,
+                    },
+                })
+            )
+        )
+
+    sig = inspect.signature(subagent.enqueue).parameters
+    kwargs: dict[str, Any] = {
+        "prompt": prompt,
+        "user_request": user_request,
+        "aspect_ratio": aspect_ratio,
+        "model": model,
+        "plan_index": plan_index,
+        "on_image_done": _on_done,
+        "on_job_failed": _on_fail,
+    }
+    if "on_status" in sig:
+        kwargs["on_status"] = _on_status
+    for k, v in (
+        ("batch_id", batch_id),
+        ("previous_conversation_id", previous_conversation_id),
+        ("retry_count", retry_count),
+        ("model_mode", model),
+    ):
+        if k in sig:
+            kwargs[k] = v
+
+    new_job_id = subagent.enqueue(**kwargs)
+    await broadcast({
+        "type": "nano_banana_job_started",
+        "data": {
+            "source": "nano_banana",
+            "batch_id": batch_id,
+            "nb_batch_id": batch_id,
+            "plan_index": plan_index,
+            "nb_plan_index": plan_index,
+            "job_id": new_job_id,
+            "conversation_id": "",
+            "prompt": prompt,
+            "user_request": user_request,
+            "aspect_ratio": aspect_ratio,
+            "model": model,
+            "retry_count": retry_count,
+        },
+    })
+    return {"ok": True, "job_id": new_job_id, "retry_count": retry_count}
 
 
 if __name__ == "__main__":

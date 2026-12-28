@@ -6951,6 +6951,33 @@ async def _chat_stream_inner(
                                 "type": "status",
                                 "message": f"Queued {len(_nb_reqs)} prompt(s) on Nano Banana subagent (Chrome / Gemini Web)...",
                             }
+                            _nb_user_req = str(message or "").strip()
+                            _nb_planned_items = []
+                            for _pi, _pr in enumerate(_nb_reqs):
+                                _p_txt = str(_pr.get("prompt") or "").strip()
+                                if not _p_txt:
+                                    continue
+                                _p_mode = (_pr.get("model_mode") or "").strip() or (_first_mode or "")
+                                _nb_planned_items.append({
+                                    "plan_index": _pi,
+                                    "batch_id": _nb_batch_id,
+                                    "prompt": _p_txt,
+                                    "user_request": _nb_user_req,
+                                    "aspect_ratio": str(_pr.get("aspect_ratio") or "").strip(),
+                                    "model": _p_mode,
+                                    "stage": "queued",
+                                    "message": "Queued",
+                                })
+                            if _nb_planned_items:
+                                await broadcast({
+                                    "type": "nano_banana_batch_planned",
+                                    "data": {
+                                        "source": "nano_banana",
+                                        "batch_id": _nb_batch_id,
+                                        "nb_batch_id": _nb_batch_id,
+                                        "items": _nb_planned_items,
+                                    },
+                                })
 
                             async def _record_and_broadcast_nb(
                                 saved_paths: list[Path],
@@ -6992,10 +7019,17 @@ async def _chat_stream_inner(
                                         "prompt_id": f"nano_banana_{int(time.time())}",
                                         "files": [str(p) for p in saved_paths],
                                         "experiment_image_ids": _exp_ids,
-                                        "post_title": "Nano Banana",
-                                        "job_name": "Nano Banana",
+                                        "post_title": str(req_item.get("post_title") or "Nano Banana"),
+                                        "job_name": str(req_item.get("job_name") or "Nano Banana"),
+                                        "batch_id": _nb_batch_id,
                                         "nb_batch_id": _nb_batch_id,
+                                        "plan_index": plan_index,
                                         "nb_plan_index": plan_index,
+                                        "prompt": req_prompt,
+                                        "user_request": _nb_user_req,
+                                        "aspect_ratio": str(req_item.get("aspect_ratio") or "").strip(),
+                                        "model": str(req_item.get("model_mode") or _nb_detected_model or ""),
+                                        "retry_count": int(req_item.get("retry_count") or 0),
                                     },
                                 })
 
@@ -7016,21 +7050,32 @@ async def _chat_stream_inner(
                                     if _nb_t_model and _nb_t_model != "nano-banana":
                                         _nb_mode = _nb_t_model
 
-                                def _make_callbacks(req_prompt: str, plan_idx: int, req_item: dict[str, Any]):
+                                def _make_callbacks(req_prompt: str, plan_idx: int, req_item: dict[str, Any], req_aspect: str, req_mode: str):
                                     def _on_status(ev: dict[str, Any]) -> None:
                                         jid = str(ev.get("job_id") or "")
                                         stage = str(ev.get("stage") or "")
+                                        msg = str(ev.get("message") or "")
+                                        conv_id = str(ev.get("conversation_id") or "")
                                         signed_in = ev.get("signed_in", True)
                                         _nb_loop.call_soon_threadsafe(
-                                            lambda j=jid, s=stage, si=signed_in, pi=plan_idx: asyncio.create_task(
+                                            lambda j=jid, s=stage, m=msg, cid=conv_id, si=signed_in, pi=plan_idx: asyncio.create_task(
                                                 broadcast({
                                                     "type": "nano_banana_job_status",
                                                     "data": {
                                                         "source": "nano_banana",
+                                                        "batch_id": _nb_batch_id,
                                                         "nb_batch_id": _nb_batch_id,
+                                                        "plan_index": pi,
                                                         "nb_plan_index": pi,
                                                         "job_id": j,
+                                                        "conversation_id": cid,
                                                         "stage": s,
+                                                        "message": m,
+                                                        "prompt": req_prompt,
+                                                        "user_request": _nb_user_req,
+                                                        "aspect_ratio": req_aspect,
+                                                        "model": req_mode,
+                                                        "retry_count": 0,
                                                         "signed_in": si,
                                                     },
                                                 })
@@ -7059,33 +7104,46 @@ async def _chat_stream_inner(
                                     def _on_fail(ev: dict[str, Any]) -> None:
                                         nonlocal _nb_pending
                                         err_msg = str(ev.get("error") or "Nano Banana job failed")
+                                        jid = str(ev.get("job_id") or "")
+                                        conv_id = str(ev.get("conversation_id") or "")
+                                        refused = bool(ev.get("refused", False))
                                         _nb_loop.call_soon_threadsafe(
-                                            lambda em=err_msg, rp=req_prompt, pi=plan_idx: asyncio.create_task(
+                                            lambda em=err_msg, j=jid, cid=conv_id, ref=refused, rp=req_prompt, pi=plan_idx: asyncio.create_task(
                                                 broadcast({
                                                     "type": "nano_banana_job_failed",
                                                     "data": {
                                                         "source": "nano_banana",
+                                                        "batch_id": _nb_batch_id,
                                                         "nb_batch_id": _nb_batch_id,
+                                                        "plan_index": pi,
                                                         "nb_plan_index": pi,
+                                                        "job_id": j,
+                                                        "conversation_id": cid,
                                                         "prompt": rp,
+                                                        "user_request": _nb_user_req,
+                                                        "aspect_ratio": req_aspect,
+                                                        "model": req_mode,
+                                                        "retry_count": 0,
+                                                        "refused": ref,
                                                         "error": em,
                                                     },
                                                 })
                                             )
                                         )
                                         with _nb_state_lock:
-                                            _nb_errors.append(err_msg)
+                                            _nb_errors.append(f"Prompt {plan_idx + 1}: {err_msg}")
                                             _nb_pending -= 1
                                             if _nb_pending <= 0:
                                                 _nb_loop.call_soon_threadsafe(_nb_done_ev.set)
 
                                     return _on_done, _on_fail, _on_status
 
-                                _cb_done, _cb_fail, _cb_status = _make_callbacks(_nb_prompt, _nb_idx, _nb_req)
+                                _cb_done, _cb_fail, _cb_status = _make_callbacks(_nb_prompt, _nb_idx, _nb_req, _nb_aspect, _nb_mode)
                                 import inspect as _nb_inspect
+                                _enq_sig = _nb_inspect.signature(_nb_subagent.enqueue).parameters
                                 _enq_kwargs: dict[str, Any] = {
                                     "prompt": _nb_prompt,
-                                    "user_request": str(message or "").strip(),
+                                    "user_request": _nb_user_req,
                                     "aspect_ratio": _nb_aspect,
                                     "model": _nb_mode,
                                     "reference_image": _nb_ref,
@@ -7094,18 +7152,32 @@ async def _chat_stream_inner(
                                     "on_image_done": _cb_done,
                                     "on_job_failed": _cb_fail,
                                 }
-                                if "on_status" in _nb_inspect.signature(_nb_subagent.enqueue).parameters:
+                                if "on_status" in _enq_sig:
                                     _enq_kwargs["on_status"] = _cb_status
+                                for _opt_k, _opt_v in (
+                                    ("batch_id", _nb_batch_id),
+                                    ("post_title", str(_nb_req.get("post_title") or "").strip()),
+                                    ("job_name", str(_nb_req.get("job_name") or "").strip()),
+                                    ("model_mode", _nb_mode),
+                                ):
+                                    if _opt_k in _enq_sig:
+                                        _enq_kwargs[_opt_k] = _opt_v
                                 _enq_job_id = _nb_subagent.enqueue(**_enq_kwargs)
                                 await broadcast({
                                     "type": "nano_banana_job_started",
                                     "data": {
                                         "source": "nano_banana",
+                                        "batch_id": _nb_batch_id,
                                         "nb_batch_id": _nb_batch_id,
+                                        "plan_index": _nb_idx,
                                         "nb_plan_index": _nb_idx,
                                         "job_id": _enq_job_id,
+                                        "conversation_id": "",
                                         "prompt": _nb_prompt,
-                                        "plan_index": _nb_idx,
+                                        "user_request": _nb_user_req,
+                                        "aspect_ratio": _nb_aspect,
+                                        "model": _nb_mode,
+                                        "retry_count": 0,
                                     },
                                 })
 

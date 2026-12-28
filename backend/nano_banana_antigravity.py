@@ -15,6 +15,7 @@ import urllib.error
 import urllib.request
 import uuid
 
+from backend.audio_mute import acquire_agy_mute, force_unmute_agy, release_agy_mute
 from backend.data_paths import data_dir
 
 logger = logging.getLogger("NanoBananaAntigravity")
@@ -115,11 +116,13 @@ def _embed_nano_banana_metadata(png_path: Path, meta: dict[str, Any]) -> None:
                 pass
             pnginfo = PngImagePlugin.PngInfo()
             for k, v in (img.info or {}).items():
-                if k == "nano_banana_meta":
+                if k in ("nano_banana_meta", "post_title"):
                     continue
                 if isinstance(v, str):
                     pnginfo.add_text(str(k), v)
             pnginfo.add_text("nano_banana_meta", json.dumps(meta, ensure_ascii=False))
+            if meta.get("post_title"):
+                pnginfo.add_text("post_title", str(meta["post_title"]))
             img.save(png_path, format="PNG", pnginfo=pnginfo)
         logger.info("[NanoBananaAntigravity] Embedded nano_banana_meta into %s", png_path.name)
     except Exception as exc:
@@ -188,6 +191,55 @@ async def prepare_session(model_mode: str | None = None, new_chat: bool = False)
     return await get_status(force=True)
 
 
+def _read_transcript_progress(conv_id: str, child_ids: list[str]) -> dict[str, Any]:
+    """Tail Antigravity transcript.jsonl files for live stage and refusal reasons."""
+    stage = ""
+    message = ""
+    refusal_reason = ""
+    refusal_markers = (
+        "refused",
+        "cannot generate",
+        "unable to generate",
+        "safety",
+        "policy",
+        "violates",
+    )
+    brain_root = Path.home() / ".gemini" / "antigravity" / "brain"
+    for cid in [conv_id, *child_ids]:
+        if not cid:
+            continue
+        tpath = brain_root / cid / ".system_generated" / "logs" / "transcript.jsonl"
+        if not tpath.exists():
+            continue
+        try:
+            lines = tpath.read_text(encoding="utf-8", errors="replace").splitlines()[-80:]
+        except Exception:
+            continue
+        for raw in lines:
+            low = raw.lower()
+            if "image-generator" in low and not stage:
+                stage = "generating"
+                message = "Generating image..."
+            if ("shutil" in low or "copy" in low or "nano_banana_tmp" in low) and stage == "generating":
+                stage = "saving"
+                message = "Saving image..."
+            if any(m in low for m in refusal_markers):
+                text_val = ""
+                try:
+                    obj = json.loads(raw)
+                    if isinstance(obj, dict):
+                        text_val = str(obj.get("text") or obj.get("content") or obj.get("message") or "").strip()
+                except Exception:
+                    text_val = raw.strip()
+                if text_val:
+                    sentences = [s.strip() for s in text_val.replace("\n", " ").split(".") if s.strip()]
+                    snippet = ". ".join(sentences[:2])
+                    if snippet and not snippet.endswith("."):
+                        snippet += "."
+                    refusal_reason = snippet[:240]
+    return {"stage": stage, "message": message, "refusal_reason": refusal_reason}
+
+
 def _find_newest_brain_image(conv_id: str) -> Path | None:
     """Search ~/.gemini/antigravity/brain/<conv_id> recursively for the newest image."""
     if not conv_id:
@@ -244,6 +296,12 @@ class NanoBananaAntigravitySubagent:
         reference_image: str | None = None,
         new_chat: bool = True,
         plan_index: int | None = None,
+        batch_id: str = "",
+        previous_conversation_id: str = "",
+        retry_count: int = 0,
+        post_title: str = "",
+        job_name: str = "",
+        model_mode: str = "",
         output_dir: str | Path | None = None,
         on_image_done: Callable[[dict[str, Any]], None] | None = None,
         on_job_failed: Callable[[dict[str, Any]], None] | None = None,
@@ -280,6 +338,14 @@ class NanoBananaAntigravitySubagent:
                 "user_request": user_request,
                 "aspect_ratio": aspect_ratio,
                 "model": model or _MODEL_NAME,
+                "model_mode": model_mode or model or "",
+                "reference_image": reference_image or "",
+                "plan_index": plan_index,
+                "batch_id": batch_id,
+                "previous_conversation_id": previous_conversation_id,
+                "retry_count": int(retry_count or 0),
+                "post_title": post_title,
+                "job_name": job_name,
                 "stage_path": stage_path,
                 "target_path": target_path,
                 "on_image_done": on_image_done,
@@ -298,10 +364,33 @@ class NanoBananaAntigravitySubagent:
         job_id: str,
         stage: str,
         message: str,
+        *,
+        conversation_id: str = "",
+        batch_id: str = "",
+        plan_index: int | None = None,
+        retry_count: int = 0,
+        prompt: str = "",
+        user_request: str = "",
+        aspect_ratio: str = "",
+        model: str = "",
+        refused: bool = False,
     ) -> None:
         if callable(on_status):
             try:
-                on_status({"job_id": job_id, "stage": stage, "message": message})
+                on_status({
+                    "job_id": job_id,
+                    "stage": stage,
+                    "message": message,
+                    "conversation_id": conversation_id,
+                    "batch_id": batch_id,
+                    "plan_index": plan_index,
+                    "retry_count": retry_count,
+                    "prompt": prompt,
+                    "user_request": user_request,
+                    "aspect_ratio": aspect_ratio,
+                    "model": model,
+                    "refused": refused,
+                })
             except Exception:
                 pass
 
@@ -312,6 +401,14 @@ class NanoBananaAntigravitySubagent:
         user_request: str,
         aspect_ratio: str,
         model: str,
+        model_mode: str,
+        reference_image: str,
+        plan_index: int | None,
+        batch_id: str,
+        previous_conversation_id: str,
+        retry_count: int,
+        post_title: str,
+        job_name: str,
         stage_path: Path,
         target_path: Path,
         on_image_done: Callable[[dict[str, Any]], None] | None,
@@ -320,8 +417,20 @@ class NanoBananaAntigravitySubagent:
     ) -> None:
         t0 = time.monotonic()
         conv_id = ""
+        child_ids: list[str] = []
+        last_refusal = ""
+        status_ctx = {
+            "batch_id": batch_id,
+            "plan_index": plan_index,
+            "retry_count": retry_count,
+            "prompt": prompt,
+            "user_request": user_request,
+            "aspect_ratio": aspect_ratio,
+            "model": model,
+        }
+        acquire_agy_mute(job_id)
         try:
-            self._emit_status(on_status, job_id, "starting", "Starting Antigravity image generation...")
+            self._emit_status(on_status, job_id, "starting", "Starting Antigravity image generation...", **status_ctx)
             cfg = _load_bridge_config()
             instruction = (
                 f"You MUST ONLY use the image-generator subagent to create the image. "
@@ -355,15 +464,30 @@ class NanoBananaAntigravitySubagent:
             if not conv_id:
                 raise RuntimeError("Antigravity CreateConversation did not return a conversationId.")
 
-            self._emit_status(on_status, job_id, "generating", "Generating image via Antigravity...")
+            self._emit_status(
+                on_status, job_id, "generating", "Generating image via Antigravity...",
+                conversation_id=conv_id, **status_ctx,
+            )
+            last_stage = "generating"
+            last_msg = "Generating image via Antigravity..."
             deadline = time.monotonic() + 900.0
-            child_ids: list[str] = []
             idle_since: float | None = None
             while time.monotonic() < deadline and not self._stop_event.is_set():
                 time.sleep(2.0)
                 if stage_path.exists() and stage_path.stat().st_size > 0:
                     time.sleep(0.5)
                     break
+
+                prog = _read_transcript_progress(conv_id, child_ids)
+                if prog["refusal_reason"]:
+                    last_refusal = prog["refusal_reason"]
+                if prog["stage"] and (prog["stage"] != last_stage or prog["message"] != last_msg):
+                    last_stage = prog["stage"]
+                    last_msg = prog["message"]
+                    self._emit_status(
+                        on_status, job_id, last_stage, last_msg,
+                        conversation_id=conv_id, **status_ctx,
+                    )
 
                 g_ok, g_data, g_err = _call_service(
                     "GetConversation",
@@ -410,7 +534,10 @@ class NanoBananaAntigravitySubagent:
                     raise RuntimeError("Antigravity image generation was cancelled.")
                 raise RuntimeError("Antigravity image generation timed out after 900s.")
 
-            self._emit_status(on_status, job_id, "downloading", "Saving generated image...")
+            self._emit_status(
+                on_status, job_id, "saving", "Saving generated image...",
+                conversation_id=conv_id, **status_ctx,
+            )
             if not stage_path.exists() or stage_path.stat().st_size == 0:
                 candidates = []
                 for scan_id in [conv_id, *child_ids]:
@@ -418,13 +545,24 @@ class NanoBananaAntigravitySubagent:
                     if found is not None:
                         candidates.append(found)
                 if not candidates:
-                    raise RuntimeError(f"No generated image found at {stage_path} or in Antigravity brain/{conv_id}.")
+                    prog = _read_transcript_progress(conv_id, child_ids)
+                    if prog["refusal_reason"]:
+                        last_refusal = prog["refusal_reason"]
+                    raise RuntimeError(last_refusal or f"No generated image found at {stage_path} or in Antigravity brain/{conv_id}.")
                 newest = max(candidates, key=lambda p: p.stat().st_mtime)
                 stage_path.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(newest, stage_path)
 
             if stage_path.stat().st_size < 30000:
-                raise RuntimeError("Antigravity image-generator refused or returned a blank placeholder image.")
+                prog = _read_transcript_progress(conv_id, child_ids)
+                if prog["refusal_reason"]:
+                    last_refusal = prog["refusal_reason"]
+                raise RuntimeError(last_refusal or "Antigravity image-generator refused or returned a blank placeholder image.")
+
+            try:
+                rel = str(target_path.relative_to(data_dir() / "outputs")).replace("\\", "/")
+            except Exception:
+                rel = target_path.name
 
             duration_s = round(time.monotonic() - t0, 2)
             meta = {
@@ -433,10 +571,23 @@ class NanoBananaAntigravitySubagent:
                 "user_request": user_request,
                 "prompt": prompt,
                 "filename": target_path.name,
+                "relative_path": rel,
                 "detected_model": model or _MODEL_NAME,
+                "model_mode": model_mode,
+                "antigravity_model": "flash_lite",
+                "subagent": "image-generator",
                 "aspect_ratio": aspect_ratio,
+                "reference_image": reference_image,
+                "plan_index": plan_index,
+                "batch_id": batch_id,
+                "post_title": post_title,
+                "job_name": job_name,
+                "retry_count": retry_count,
                 "duration_s": duration_s,
                 "job_id": job_id,
+                "conversation_id": conv_id,
+                "child_conversation_ids": child_ids,
+                "previous_conversation_id": previous_conversation_id,
                 "created_at": datetime.now().isoformat(timespec="seconds"),
             }
             if stage_path.suffix.lower() == ".png":
@@ -447,15 +598,22 @@ class NanoBananaAntigravitySubagent:
             shutil.move(str(stage_path), str(tmp_target))
             os.replace(tmp_target, target_path)
 
-            try:
-                rel = str(target_path.relative_to(data_dir() / "outputs")).replace("\\", "/")
-            except Exception:
-                rel = target_path.name
-
-            self._emit_status(on_status, job_id, "done", "Image generated.")
+            self._emit_status(
+                on_status, job_id, "done", "Image generated.",
+                conversation_id=conv_id, **status_ctx,
+            )
             if callable(on_image_done):
                 on_image_done({
                     "job_id": job_id,
+                    "conversation_id": conv_id,
+                    "batch_id": batch_id,
+                    "plan_index": plan_index,
+                    "retry_count": retry_count,
+                    "prompt": prompt,
+                    "user_request": user_request,
+                    "aspect_ratio": aspect_ratio,
+                    "model": model,
+                    "refused": False,
                     "files": [str(target_path)],
                     "path": str(target_path),
                     "filename": target_path.name,
@@ -467,14 +625,33 @@ class NanoBananaAntigravitySubagent:
                 })
         except Exception as exc:
             err_msg = str(exc)
+            is_refused = bool(last_refusal) or any(
+                m in err_msg.lower() for m in ("refused", "cannot generate", "unable to generate", "safety", "policy", "violates")
+            )
             logger.error("[NanoBananaAntigravity] Job %s failed: %s", job_id, err_msg)
-            self._emit_status(on_status, job_id, "error", err_msg)
+            self._emit_status(
+                on_status, job_id, "error", err_msg,
+                conversation_id=conv_id, refused=is_refused, **status_ctx,
+            )
             if callable(on_job_failed):
                 try:
-                    on_job_failed({"job_id": job_id, "error": err_msg})
+                    on_job_failed({
+                        "job_id": job_id,
+                        "conversation_id": conv_id,
+                        "batch_id": batch_id,
+                        "plan_index": plan_index,
+                        "retry_count": retry_count,
+                        "prompt": prompt,
+                        "user_request": user_request,
+                        "aspect_ratio": aspect_ratio,
+                        "model": model,
+                        "refused": is_refused,
+                        "error": err_msg,
+                    })
                 except Exception:
                     pass
         finally:
+            release_agy_mute(job_id)
             try:
                 stage_path.unlink(missing_ok=True)
             except Exception:
@@ -508,6 +685,7 @@ def close_nano_banana_browser() -> None:
         _SUBAGENT = None
     if sub is not None:
         sub.shutdown()
+    force_unmute_agy()
 
 
 async def generate_image(
