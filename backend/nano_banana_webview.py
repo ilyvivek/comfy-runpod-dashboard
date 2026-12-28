@@ -380,10 +380,40 @@ class NanoBananaWebViewSubagent:
         if win is None:
             return {"ok": False, "error": "Job window is no longer active."}
         try:
+            try:
+                win.move(120, 80)
+            except Exception:
+                pass
             win.show()
             return {"ok": True, "job_id": job_id}
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
+
+    def _eval_async_js(self, win: Any, async_fn_src: str, arg_obj: Any, timeout: float = 30.0) -> Any:
+        """Execute an async JS function in WebView2 and poll until its Promise settles."""
+        k = f"__nb_res_{uuid.uuid4().hex[:8]}"
+        wrapper = (
+            f"(function(){{window[{json.dumps(k)}]=({{done:false}});"
+            f"Promise.resolve(({async_fn_src})({json.dumps(arg_obj)}))"
+            f".then(function(v){{window[{json.dumps(k)}]=({{done:true,ok:true,value:v}});}})"
+            f".catch(function(e){{window[{json.dumps(k)}]=({{done:true,ok:false,error:String(e&&e.message||e)}});}});}})()"
+        )
+        win.evaluate_js(wrapper)
+        deadline = time.monotonic() + timeout
+        try:
+            while time.monotonic() < deadline:
+                res = win.evaluate_js(f"window[{json.dumps(k)}]")
+                if isinstance(res, dict) and res.get("done"):
+                    if not res.get("ok"):
+                        raise RuntimeError(str(res.get("error") or "Async JS error"))
+                    return res.get("value")
+                time.sleep(0.15)
+            raise RuntimeError(f"Async JS timed out after {timeout:.0f}s")
+        finally:
+            try:
+                win.evaluate_js(f"delete window[{json.dumps(k)}]")
+            except Exception:
+                pass
 
     def enqueue(
         self,
@@ -479,6 +509,8 @@ class NanoBananaWebViewSubagent:
                 GEMINI_URL,
                 width=960,
                 height=720,
+                x=-32000,
+                y=-32000,
                 hidden=True,
             )
 
@@ -533,8 +565,12 @@ class NanoBananaWebViewSubagent:
             _STATUS_CACHE_TS = time.monotonic()
 
             self._emit_status(on_status, job_id, "Opening Temporary Chat...")
-            setup_js = f"({_JS_SETUP_TEMP_AND_TOOLS})({json.dumps({'newChat': bool(new_chat), 'modelMode': model or ''})})"
-            win.evaluate_js(setup_js)
+            self._eval_async_js(
+                win,
+                _JS_SETUP_TEMP_AND_TOOLS,
+                {"newChat": bool(new_chat), "modelMode": model or ""},
+                timeout=20.0,
+            )
             time.sleep(0.6)
 
             self._emit_status(on_status, job_id, "Selecting model & submitting...")
@@ -551,8 +587,12 @@ class NanoBananaWebViewSubagent:
 
             retried = False
             while True:
-                sub_js = f"({_JS_SUBMIT_PROMPT})({json.dumps({'prompt': full_prompt, 'refBase64': ref_b64, 'refName': ref_name, 'refMime': 'image/png'})})"
-                sub_res = win.evaluate_js(sub_js) or {}
+                sub_res = self._eval_async_js(
+                    win,
+                    _JS_SUBMIT_PROMPT,
+                    {"prompt": full_prompt, "refBase64": ref_b64, "refName": ref_name, "refMime": "image/png"},
+                    timeout=30.0,
+                ) or {}
                 if not sub_res.get("ok"):
                     raise RuntimeError(str(sub_res.get("error") or "Failed to submit prompt"))
 
@@ -597,7 +637,7 @@ class NanoBananaWebViewSubagent:
                 break
 
             self._emit_status(on_status, job_id, "Saving image...")
-            b64_data = win.evaluate_js(f"({_JS_FETCH_IMAGE_B64})({json.dumps(image_src)})")
+            b64_data = self._eval_async_js(win, _JS_FETCH_IMAGE_B64, image_src, timeout=30.0)
             if not b64_data:
                 raise RuntimeError("Failed to download generated image from Gemini.")
             out_path = day_dir / f"{prefix}.png"

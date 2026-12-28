@@ -11552,6 +11552,7 @@ async function init() {
             case "enqueue_generation": return action.use_default_models
                 ? "queue an image generation (default model stack)"
                 : `queue an image generation (${Array.isArray(action.models) ? action.models.length : 0} model(s))`;
+            case "generate_nano_banana": return "generate an image with Nano Banana";
             case "edit": {
                 const eOp = String(action.op || "add").toLowerCase();
                 if (action.target === "open_questions") {
@@ -13695,6 +13696,7 @@ async function init() {
             case "build_workflow": return "🧩";
             case "launch_pod": return "🚀";
             case "enqueue_generation": return "🖼";
+            case "generate_nano_banana": return "🖼";
             case "generate": return "🖼";
             case "use_recipe": return "📖";
             case "browse_models": return "🔍";
@@ -13735,7 +13737,7 @@ const summary = document.createElement("summary");
         let models = Array.isArray(genAction && genAction.models) ? genAction.models.slice() : [];
         // Fall back to the plan's own set_prompt / set_negative_prompt /
         // add_model steps when the enqueue job does not repeat them.
-        let prompt = params.prompt || "";
+        let prompt = params.prompt || (genAction && genAction.prompt) || "";
         let negative = params.negative_prompt || "";
         if (!prompt || !negative || !models.length) {
             for (const step of (allSteps || [])) {
@@ -13834,7 +13836,7 @@ const summary = document.createElement("summary");
         // per generated image, titled with the concept name captured from the
         // AI's "Selected concept" block. These sit ABOVE the Agent steps list.
         const conceptNames = Array.isArray(opts.conceptNames) ? opts.conceptNames : [];
-        let imageJobs = plan.filter((s) => ((s.action || {}).type === "enqueue_generation"));
+        let imageJobs = plan.filter((s) => { const t = (s.action || {}).type; return t === "enqueue_generation" || t === "generate_nano_banana"; });
         if (!imageJobs.length) {
             const genStep = plan.find((s) => ((s.action || {}).type === "generate"));
             if (genStep) imageJobs = [genStep];
@@ -15235,7 +15237,7 @@ const summary = document.createElement("summary");
                         let _ci = 0;
                         for (const _st of plan) {
                             const _a = _st && _st.action;
-                            if (!_a || _a.type !== "enqueue_generation") continue;
+                            if (!_a || (_a.type !== "enqueue_generation" && _a.type !== "generate_nano_banana")) continue;
                             if (!(_a.post_title && String(_a.post_title).trim()) && conceptNames[_ci]) {
                                 _a.post_title = String(conceptNames[_ci]).trim().slice(0, 60);
                             }
