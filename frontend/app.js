@@ -4206,6 +4206,73 @@ function handleProgressEvent(event) {
         // Surface the error to the assistant panel so the agent can propose a
         // fix (e.g. add a model) instead of the plan silently stopping.
         if (window.__assistantError) window.__assistantError(String(data.error || "unknown error"));
+    } else if (type === "nano_banana_job_failed") {
+        const { box, panelList } = _getGenPanelBox();
+        if (box) {
+            if (panelList && (box === panelList || panelList.contains(box))) openGenPanel();
+            const row = document.createElement("div");
+            row.className = "msg-image-row";
+            const card = document.createElement("div");
+            card.className = "msg msg-image msg-image-fadein";
+            card.style.padding = "12px 14px";
+            card.style.borderColor = "rgba(255, 90, 90, 0.45)";
+            card.style.background = "rgba(60, 18, 22, 0.65)";
+
+            const titleEl = document.createElement("div");
+            titleEl.style.fontWeight = "600";
+            titleEl.style.fontSize = "13px";
+            titleEl.style.color = "#ff8a8a";
+            titleEl.style.marginBottom = "4px";
+            const hasIdx = data && data.nb_plan_index !== undefined && data.nb_plan_index !== null;
+            titleEl.textContent = hasIdx
+                ? `Nano Banana — Failed (#${Number(data.nb_plan_index) + 1})`
+                : "Nano Banana — Failed";
+
+            const errEl = document.createElement("div");
+            errEl.style.fontSize = "12px";
+            errEl.style.color = "var(--text, #eaeaea)";
+            errEl.style.marginBottom = "6px";
+            errEl.textContent = String((data && data.error) || "Nano Banana job failed");
+
+            card.appendChild(titleEl);
+            card.appendChild(errEl);
+
+            const promptText = String((data && data.prompt) || "").trim();
+            if (promptText) {
+                const promptEl = document.createElement("div");
+                promptEl.style.fontSize = "11px";
+                promptEl.style.color = "var(--muted, #9aa0a6)";
+                promptEl.textContent = promptText.length > 140 ? `${promptText.slice(0, 137)}...` : promptText;
+                card.appendChild(promptEl);
+            }
+
+            row.appendChild(card);
+            if (data && data.nb_batch_id && hasIdx) {
+                const batchKey = String(data.nb_batch_id);
+                const orderNum = Number(data.nb_plan_index);
+                row.dataset.nbBatch = batchKey;
+                row.dataset.nbOrder = String(data.nb_plan_index);
+                let insertBeforeEl = null;
+                for (const sibling of box.children) {
+                    if (sibling.dataset && sibling.dataset.nbBatch === batchKey) {
+                        if (Number(sibling.dataset.nbOrder) > orderNum) {
+                            insertBeforeEl = sibling;
+                            break;
+                        }
+                    }
+                }
+                if (insertBeforeEl) {
+                    box.insertBefore(row, insertBeforeEl);
+                } else {
+                    box.appendChild(row);
+                }
+            } else {
+                box.appendChild(row);
+            }
+            scrollGenPanelToBottom(box, panelList);
+        }
+        log(`Nano Banana job failed: ${(data && data.error) || "unknown error"}`, "err");
+        toast(`Nano Banana failed: ${(data && data.error) || "unknown error"}`, "error");
     } else if (type === "queue_updated") {
         // GENERATION QUEUE (user mandate 2026-09-21): the worker broadcasts the
         // full job list on every change — re-render the panel.
@@ -10440,6 +10507,13 @@ function appendInlineImageCards(files, imageIds, postTitle, nbBatchId, nbPlanInd
         const name = path.replace(/\\/g, "/").split("/").pop() || "";
         const url = outputUrlFromPath(path);
         if (!name || !url) continue;
+        // Deduplicate by filename so live generation_done + nano_banana_done
+        // fallback never create duplicate cards in the Outputs panel.
+        const alreadyInBox = Array.from(box.querySelectorAll(".msg-image-row")).some(
+            (el) => (el.dataset && el.dataset.nbFilename === name)
+                || Boolean(el.querySelector(`img[alt="${CSS.escape(name)}"], video[title="${CSS.escape(name)}"]`))
+        );
+        if (alreadyInBox) continue;
         const card = document.createElement("div");
         card.className = "msg msg-image msg-image-fadein";
         // VIDEO OUTPUTS (2026-11-23): an .mp4/.webm inline card is a <video>
@@ -10584,6 +10658,7 @@ function appendInlineImageCards(files, imageIds, postTitle, nbBatchId, nbPlanInd
         }
         const row = document.createElement("div");
         row.className = "msg-image-row";
+        row.dataset.nbFilename = name;
         row.appendChild(card);
         row.appendChild(menu);
         // Group the result image into the current generation block when one is
@@ -14802,15 +14877,34 @@ const summary = document.createElement("summary");
                         if (nbCard.spinner && nbCard.spinner.parentNode) nbCard.spinner.remove();
                         nbCard.statusEl.classList.remove("is-working");
                         if (evt.model) nbCard.modelEl.textContent = evt.model;
-                        if (evt.ok) {
+                        const files = Array.isArray(evt.files) ? evt.files : [];
+                        const savedPaths = Array.isArray(evt.saved_paths) ? evt.saved_paths : [];
+                        const errStr = String(evt.error || "").trim();
+                        if (evt.ok && errStr) {
+                            nbCard.statusEl.textContent = "Done (with errors)";
+                        } else if (evt.ok) {
                             nbCard.statusEl.textContent = "Done";
-                            const files = Array.isArray(evt.files) ? evt.files : [];
-                            if (files.length) {
-                                const fEl = document.createElement("div");
-                                fEl.style.fontSize = "12px";
-                                fEl.textContent = `Saved to Outputs: ${files.join(", ")}`;
-                                nbCard.logEl.appendChild(fEl);
-                            }
+                        } else {
+                            nbCard.statusEl.textContent = "Failed";
+                        }
+                        if (files.length) {
+                            const fEl = document.createElement("div");
+                            fEl.style.fontSize = "12px";
+                            fEl.textContent = `Saved to Outputs: ${files.join(", ")}`;
+                            nbCard.logEl.appendChild(fEl);
+                        }
+                        if (errStr) {
+                            const eEl = document.createElement("div");
+                            eEl.style.fontSize = "12px";
+                            eEl.style.color = "#ff8a8a";
+                            eEl.textContent = `Error: ${errStr}`;
+                            nbCard.logEl.appendChild(eEl);
+                        }
+                        if (savedPaths.length || files.length) {
+                            appendInlineImageCards(savedPaths.length ? savedPaths : files, [], "Nano Banana");
+                            if (viewActive("gallery")) refreshGallery();
+                        }
+                        if (evt.ok) {
                             if (evt.text) {
                                 const tEl = document.createElement("div");
                                 tEl.style.fontSize = "12px";

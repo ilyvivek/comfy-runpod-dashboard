@@ -301,7 +301,11 @@ async function ensureCreateImageMode(page) {
     }
     await createImgItem.click();
     log("ensureCreateImageMode: clicked Create image item");
-    await page.waitForTimeout(450);
+    await page
+      .locator('button[aria-label*="Deselect" i], button[aria-label*="Remove" i]')
+      .first()
+      .waitFor({ state: "visible", timeout: 1200 })
+      .catch(() => {});
   } else {
     await page.keyboard.press("Escape").catch(() => {});
     log("ensureCreateImageMode: Create image item not visible; returning false");
@@ -1110,8 +1114,8 @@ function attachNetworkWatcher(entry, onNetworkDone) {
 
   entry._pollTimer = setInterval(pollDom, 1500);
   entry._safetyTimer = setTimeout(() => {
-    finish("safety_timeout_180s");
-  }, 180000);
+    finish("safety_timeout_45s");
+  }, 45000);
 }
 
 async function triggerMigRetry(page) {
@@ -1265,6 +1269,25 @@ async function cmdDaemon() {
 
   while (!shuttingDown) {
     // 1. Strict priority: drain submissionQueue first
+    if (submissionQueue.length > 1 && !shuttingDown) {
+      const usedPages = new Set(Array.from(activeEntries).map((e) => e.page));
+      const idleCount = context
+        .pages()
+        .filter((p) => !p.isClosed() && (p.url() || "").includes("gemini.google.com") && !usedPages.has(p)).length;
+      const neededExtra = Math.max(0, submissionQueue.length - idleCount);
+      if (neededExtra > 0) {
+        log(`cmdDaemon: pre-opening ${neededExtra} extra Gemini tab(s) in parallel`);
+        await Promise.all(
+          Array.from({ length: neededExtra }, async () => {
+            const p = await context.newPage();
+            await p.goto(GEMINI_URL, { waitUntil: "domcontentloaded", timeout: 30000 });
+            return p;
+          })
+        ).catch((err) => {
+          log(`cmdDaemon: parallel tab pre-open warning: ${err && err.message ? err.message : err}`);
+        });
+      }
+    }
     while (submissionQueue.length > 0 && !shuttingDown) {
       const job = submissionQueue.shift();
       const tStart = Date.now();
@@ -1393,9 +1416,22 @@ async function cmdDaemon() {
         const { savedPaths, primaryInfo } = await downloadMediaFromPage(page, entry.beforeMediaCount, outDir, prefix, null);
 
         if (savedPaths.length === 0 || !primaryInfo) {
-          if (entry.retryCount < 3) {
+          const respText = await page
+            .evaluate(() => {
+              const turns = document.querySelectorAll("response-container, model-response");
+              const last = turns.length > 0 ? turns[turns.length - 1] : null;
+              return last ? (last.innerText || "").trim() : "";
+            })
+            .catch(() => "");
+          const isPolicyRefusal = Boolean(
+            respText &&
+              /cannot|can't|unable to|policy|guidelines|not able to|against my|violates|sorry/i.test(respText)
+          );
+          if (entry.retryCount < 1) {
             entry.retryCount += 1;
-            log(`cmdDaemon: no media for job_id=${job.job_id}; attempting MIG retry #${entry.retryCount}`);
+            log(
+              `cmdDaemon: ${isPolicyRefusal ? "policy refusal" : "no media"} for job_id=${job.job_id}; attempting 1x retry`
+            );
             attachNetworkWatcher(entry, (doneEntry) => {
               if (!shuttingDown && activeEntries.has(doneEntry)) {
                 downloadQueue.push(doneEntry);
@@ -1408,7 +1444,14 @@ async function cmdDaemon() {
             }
             if (entry._cleanupNet) entry._cleanupNet();
           }
-          throw new Error("No generated image found after retries");
+          const snippet = respText ? respText.replace(/\s+/g, " ").slice(0, 180) : "";
+          throw new Error(
+            isPolicyRefusal && snippet
+              ? `Gemini refused this prompt: ${snippet}`
+              : snippet
+                ? `No generated image found after 1 retry (${snippet})`
+                : "No generated image found after 1 retry"
+          );
         }
 
         await deleteGeminiChat(page);

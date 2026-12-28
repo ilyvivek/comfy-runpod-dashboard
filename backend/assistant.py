@@ -7038,8 +7038,23 @@ async def _chat_stream_inner(
 
                                     def _on_fail(ev: dict[str, Any]) -> None:
                                         nonlocal _nb_pending
+                                        err_msg = str(ev.get("error") or "Nano Banana job failed")
+                                        _nb_loop.call_soon_threadsafe(
+                                            lambda em=err_msg, rp=req_prompt, pi=plan_idx: asyncio.create_task(
+                                                broadcast({
+                                                    "type": "nano_banana_job_failed",
+                                                    "data": {
+                                                        "source": "nano_banana",
+                                                        "nb_batch_id": _nb_batch_id,
+                                                        "nb_plan_index": pi,
+                                                        "prompt": rp,
+                                                        "error": em,
+                                                    },
+                                                })
+                                            )
+                                        )
                                         with _nb_state_lock:
-                                            _nb_errors.append(str(ev.get("error") or "Nano Banana job failed"))
+                                            _nb_errors.append(err_msg)
                                             _nb_pending -= 1
                                             if _nb_pending <= 0:
                                                 _nb_loop.call_soon_threadsafe(_nb_done_ev.set)
@@ -7062,9 +7077,10 @@ async def _chat_stream_inner(
                             await _nb_done_ev.wait()
                             yield {
                                 "type": "nano_banana_done",
-                                "ok": bool(_nb_all_files) and not _nb_errors,
+                                "ok": bool(_nb_all_files),
                                 "model": _nb_detected_model or "Gemini Web",
                                 "files": [p.name for p in _nb_all_files],
+                                "saved_paths": [str(p) for p in _nb_all_files],
                                 "text": "\n".join(t for t in _nb_texts if t).strip(),
                                 "error": "; ".join(_nb_errors),
                             }
