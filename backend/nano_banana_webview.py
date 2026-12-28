@@ -285,7 +285,16 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
 
         // 3. Model selector & scraping (can run in any order)
         if (!modelDone) {
-          const modelBtn = document.querySelector('button[data-test-id="bard-mode-menu-button"], [data-test-id="model-selector"]');
+          let modelBtn = document.querySelector('button[data-test-id="bard-mode-menu-button"], [data-test-id="model-selector"], button[aria-label*="model" i]');
+          if (!modelBtn) {
+            const ed = findEditor();
+            if (ed) {
+              ed.click();
+              ed.focus();
+              await sleep(300);
+              modelBtn = document.querySelector('button[data-test-id="bard-mode-menu-button"], [data-test-id="model-selector"], button[aria-label*="model" i]');
+            }
+          }
           if (modelBtn) {
             modelBtn.click();
             await sleep(350);
@@ -426,6 +435,7 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
     imageModeDone,
     modelDone,
     promptTyped,
+    editor_len: getEditorLen(),
   };
 })
 """
@@ -799,19 +809,20 @@ class NanoBananaWebViewSubagent:
                             pass
                         if isinstance(_STATUS_CACHE, dict):
                             _STATUS_CACHE["available_models"] = norm_scraped
-                if not sub_res.get("ok"):
-                    raise RuntimeError(str(sub_res.get("error") or "Failed to submit prompt"))
                 logger.info(
-                    "[NanoBananaWebView] Job %s: adaptive setup+submit done (temp=%s, img=%s, model=%s, scraped=%d, method=%s, submitted=%s, editor_len=%s)",
+                    "[NanoBananaWebView] Job %s: adaptive setup+submit done (temp=%s, img=%s, model=%s, prompt=%s, scraped=%d, method=%s, submitted=%s, editor_len=%s)",
                     job_id,
                     sub_res.get("tempChatDone"),
                     sub_res.get("imageModeDone"),
                     sub_res.get("modelDone"),
+                    sub_res.get("promptTyped"),
                     len(scraped) if isinstance(scraped, list) else 0,
                     sub_res.get("method"),
                     sub_res.get("submitted"),
                     sub_res.get("editor_len"),
                 )
+                if not sub_res.get("ok"):
+                    raise RuntimeError(str(sub_res.get("error") or "Failed to submit prompt"))
 
                 self._emit_status(on_status, job_id, "Generating image...")
                 saw_stop = False
