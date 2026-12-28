@@ -336,7 +336,7 @@ async def set_tint(req: TintChoice) -> dict:
         return {"ok": True, "applied": False, "enabled": on, "message": "Saved - applies at next launch."}
     try:
         ico, png, tinted = resolve_icon_files(icon_id)
-        result = await asyncio.to_thread(_icon_applier, icon_id, ico, png) or {}
+        result = await asyncio.to_thread(_icon_applier, icon_id, ico, png, update_shortcuts=False) or {}
         result["tinted"] = tinted
     except Exception as exc:
         logger.warning("[AppIcon] Tint apply crashed: %s", exc)

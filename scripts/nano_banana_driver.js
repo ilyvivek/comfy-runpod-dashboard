@@ -97,8 +97,6 @@ async function ensureChromeVisible() {
       "--force-dark-mode",
       "--hide-crash-restore-bubble",
       "--disable-background-timer-throttling",
-      "--disable-renderer-backgrounding",
-      "--disable-backgrounding-occluded-windows",
       "--disable-popup-blocking",
       GEMINI_URL,
     ];
@@ -1112,7 +1110,59 @@ function attachNetworkWatcher(entry, onNetworkDone) {
     }
   };
 
-  entry._pollTimer = setInterval(pollDom, 1500);
+  const signalName = `__nbDomSignal_${String(entry.job.job_id).replace(/[^a-zA-Z0-9_]/g, "_")}`;
+  page.exposeFunction(signalName, (reason) => {
+    finish(reason || "dom_observer");
+  }).catch(() => {});
+
+  page.evaluate(({ beforeCount, cbName }) => {
+    if (window.__nbObserverCleanup) {
+      try { window.__nbObserverCleanup(); } catch {}
+    }
+    let done = false;
+    const checkMedia = () => {
+      if (done) return true;
+      const mediaEls = Array.from(
+        document.querySelectorAll('img[alt*="AI generated"], response-container img, response-container video')
+      );
+      const newEls = mediaEls.slice(beforeCount);
+      const ready = newEls.some((el) => {
+        const tag = (el.tagName || "").toLowerCase();
+        if (tag === "video") return Boolean(el.currentSrc || el.src);
+        const src = el.getAttribute("src") || "";
+        return (
+          src.startsWith("blob:") ||
+          src.startsWith("https://lh3.googleusercontent.com/") ||
+          src.startsWith("data:") ||
+          el.matches('img[alt*="AI generated"]')
+        );
+      });
+      if (ready) {
+        done = true;
+        if (typeof window[cbName] === "function") window[cbName]("media_ready_observer");
+        return true;
+      }
+      return false;
+    };
+    if (checkMedia()) return;
+    const observer = new MutationObserver(() => {
+      if (checkMedia()) {
+        observer.disconnect();
+      }
+    });
+    observer.observe(document.body || document.documentElement, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["src", "alt"],
+    });
+    window.__nbObserverCleanup = () => {
+      done = true;
+      observer.disconnect();
+    };
+  }, { beforeCount: entry.beforeMediaCount || 0, cbName: signalName }).catch(() => {});
+
+  entry._pollTimer = setInterval(pollDom, 3000);
   entry._safetyTimer = setTimeout(() => {
     finish("safety_timeout_45s");
   }, 45000);

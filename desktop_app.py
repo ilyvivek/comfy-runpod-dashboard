@@ -776,7 +776,7 @@ def _refresh_icon_cache() -> dict:
     return res
 
 
-def _apply_app_icon(icon_id: str, ico_src=None, png_src=None, refresh_cache: bool = True, wait_for_window_s: float = 0.0) -> dict:
+def _apply_app_icon(icon_id: str, ico_src=None, png_src=None, refresh_cache: bool = True, wait_for_window_s: float = 0.0, update_shortcuts: bool = True) -> dict:
     """Apply the chosen icon everywhere the running app can reach. Never raises.
     ico_src / png_src are the accent-tinted copies when the tint setting is on."""
     import shutil
@@ -793,12 +793,16 @@ def _apply_app_icon(icon_id: str, ico_src=None, png_src=None, refresh_cache: boo
         shutil.copyfile(src, dest)
         logger.info("[DesktopApp] App icon: copied %s -> %s (%d bytes).", src.name, dest, dest.stat().st_size)
         result["window"] = _set_window_icon(dest, wait_s=wait_for_window_s)
-        result["shortcuts"] = _update_shortcuts(dest)
         _tray_set_image(icon_id, png_src)
-        if refresh_cache and (result["shortcuts"].get("updated") or wait_for_window_s == 0.0):
-            result["cache"] = _refresh_icon_cache()
-        result["ok"] = bool(result["window"]) or bool(result["shortcuts"].get("updated"))
-        logger.info("[DesktopApp] App icon: applied %r - window=%s, shortcuts updated=%s.", icon_id, result["window"], result["shortcuts"].get("updated"))
+        if update_shortcuts:
+            result["shortcuts"] = _update_shortcuts(dest)
+            if refresh_cache and (result["shortcuts"].get("updated") or wait_for_window_s == 0.0):
+                result["cache"] = _refresh_icon_cache()
+            result["ok"] = bool(result["window"]) or bool(result["shortcuts"].get("updated"))
+        else:
+            result["shortcuts"] = {"skipped": True}
+            result["ok"] = bool(result["window"])
+        logger.info("[DesktopApp] App icon: applied %r - window=%s, shortcuts=%s.", icon_id, result["window"], result["shortcuts"])
     except Exception as exc:
         logger.warning("[DesktopApp] App icon: apply failed: %s", exc)
         result["error"] = str(exc)
