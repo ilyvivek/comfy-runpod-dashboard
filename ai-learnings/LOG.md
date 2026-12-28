@@ -832,3 +832,11 @@ Main: 11 steps (avg 51.7k). Helper (Gemini Hydrogen Low): 18 steps (avg 55.4k), 
 - Numbers: Main 8 API steps (avg 51k/step), 1 helper 11 API steps (avg 37k/step), 4m 14s total, 81% cache hit, 0 polling, 1 background build in helper.
 - Misses: None — clean batched reads, plan-before-edit, single-pass Hydrogen Low helper, clean build & push.
 - Strategy: Keep this exact pattern (batch initial reads + handoff, plan in 1 turn, delegate edits + report update + background build + push to 1 Hydrogen Low helper).
+
+## 2026-12-28 — Antigravity — Nano Banana WebView2 CORS download, idle re-submit, and View live button
+
+- Tool: Antigravity (main: Gemini Neon Low, helpers: 2x Gemini Hydrogen Low)
+- Task: Fix Nano Banana WebView2 CORS image download (canvas/fetch/httpx fallback), first-attempt idle re-submit, and View live button re-render.
+- Numbers: Clean 2nd round — 1 log search, 1 plan, 1 Hydrogen Low helper for edits + background build + push (`1e0dddc`), `RESULT: ALL MARKERS IN BUNDLE`.
+- Misses: None — fast evidence-first diagnosis from dashboard.log, zero polling, fresh helper per pass.
+- Strategy: Keep delegating each fix+build pass to a fresh Hydrogen Low helper.
