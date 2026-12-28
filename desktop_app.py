@@ -1300,6 +1300,12 @@ def main() -> None:
     except Exception as exc:
         logger.warning("[DesktopApp] App icon/tray setup failed (the app runs without them): %s", exc)
 
+    # Prevent WebView2 from throttling hidden/background Gemini worker windows
+    os.environ.setdefault(
+        "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+        "--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows",
+    )
+
     # Blocks until every window is closed. private_mode=False keeps cookies and
     # localStorage (e.g. the viewer's "Hide strip" preference) across restarts.
     webview.start(private_mode=False, storage_path=str(WEBVIEW_DATA_DIR))

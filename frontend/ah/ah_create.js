@@ -1438,11 +1438,25 @@
                     });
                 }
                 // the finished image belongs to the session that owns the running job
+                if (isNanoBanana && typeof window._ahNbUpdateCard === "function") {
+                    window._ahNbUpdateCard("done", d);
+                }
                 setTimeout(() => { refreshOutputsData(); loadExperimentsIfNeeded(true); scheduleSave("an image finished"); }, 400);
+            } else if (type === "nano_banana_job_started") {
+                if (typeof window._ahNbUpdateCard === "function") {
+                    window._ahNbUpdateCard("started", d);
+                }
+            } else if (type === "nano_banana_job_status") {
+                if (typeof window._ahNbUpdateCard === "function") {
+                    window._ahNbUpdateCard("status", d);
+                }
             } else if (type === "generation_error") {
                 if (G.job) { G.job.done = true; G.job.ok = false; }
                 scheduleSave("a generation failed");
             } else if (type === "nano_banana_job_failed") {
+                if (typeof window._ahNbUpdateCard === "function") {
+                    window._ahNbUpdateCard("failed", d);
+                }
                 const ses = currentSessionObj();
                 if (ses) {
                     if (!Array.isArray(ses.nb_failures)) ses.nb_failures = [];
@@ -6426,4 +6440,127 @@
 
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
     else init();
+})();
+
+
+// Compact live Nano Banana generation cards in Agent Chat
+(function () {
+    const _cards = new Map();
+    let _timerId = null;
+
+    function _ensureGrid() {
+        let grid = document.getElementById("ah-nb-live-grid");
+        if (!grid) {
+            const host = document.getElementById("ah-chat-messages") || document.getElementById("chat-messages") || document.querySelector(".ah-chat-stream");
+            if (!host) return null;
+            grid = document.createElement("div");
+            grid.id = "ah-nb-live-grid";
+            grid.className = "ah-nb-live-grid";
+            host.appendChild(grid);
+        }
+        return grid;
+    }
+
+    function _keyFor(d) {
+        if (d && d.job_id) return String(d.job_id);
+        if (d && d.nb_batch_id != null && d.nb_plan_index != null) return `${d.nb_batch_id}:${d.nb_plan_index}`;
+        return String(Date.now());
+    }
+
+    function _startTimer() {
+        if (_timerId) return;
+        _timerId = setInterval(() => {
+            let active = 0;
+            _cards.forEach((rec) => {
+                if (!rec.done && rec.el) {
+                    active++;
+                    const t = rec.el.querySelector(".ah-nb-timer");
+                    if (t) t.textContent = `${Math.max(0, Math.floor((Date.now() - rec.startedAt) / 1000))}s`;
+                }
+            });
+            if (active === 0) {
+                clearInterval(_timerId);
+                _timerId = null;
+            }
+        }, 1000);
+    }
+
+    window._ahNbUpdateCard = function (kind, d) {
+        const data = d || {};
+        const key = _keyFor(data);
+        let rec = _cards.get(key);
+        if (!rec && (kind === "started" || kind === "status")) {
+            const grid = _ensureGrid();
+            if (!grid) return;
+            const el = document.createElement("div");
+            el.className = "ah-nb-card";
+            const num = (data.plan_index != null ? Number(data.plan_index) + 1 : _cards.size + 1);
+            const prompt = String(data.prompt || "").slice(0, 120);
+            el.innerHTML =
+                `<div class="ah-nb-card-head"><span>Nano Banana #${num}</span><span class="ah-nb-timer">0s</span></div>` +
+                `<div class="ah-nb-card-prompt" title="${prompt.replace(/"/g, "&quot;")}">${prompt || "Generating..."}</div>` +
+                `<div class="ah-nb-card-stage">Starting...</div>` +
+                `<div class="ah-nb-card-actions">` +
+                (data.job_id ? `<button type="button" class="ah-nb-btn ah-nb-view-btn">View live</button>` : "") +
+                `</div>`;
+            const viewBtn = el.querySelector(".ah-nb-view-btn");
+            if (viewBtn && data.job_id) {
+                viewBtn.addEventListener("click", () => {
+                    fetch(`/api/nano-banana/window/${encodeURIComponent(data.job_id)}/show`, { method: "POST" }).catch(() => {});
+                });
+            }
+            grid.appendChild(el);
+            rec = { el, startedAt: Date.now(), done: false };
+            _cards.set(key, rec);
+            _startTimer();
+        }
+        if (!rec) return;
+        const stageEl = rec.el.querySelector(".ah-nb-card-stage");
+        const actionsEl = rec.el.querySelector(".ah-nb-card-actions");
+
+        if (kind === "status") {
+            if (stageEl && data.stage) stageEl.textContent = String(data.stage);
+            if (data.signed_in === false && actionsEl && !actionsEl.querySelector(".ah-nb-signin-btn")) {
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "ah-nb-btn ah-nb-signin-btn";
+                btn.textContent = "Sign in to Gemini";
+                btn.addEventListener("click", () => {
+                    fetch("/api/nano-banana/open", { method: "POST" }).catch(() => {});
+                });
+                actionsEl.appendChild(btn);
+            }
+        } else if (kind === "done") {
+            rec.done = true;
+            if (stageEl) stageEl.innerHTML = `<span class="ah-nb-badge-done">Done</span>`;
+            if (actionsEl) {
+                const vb = actionsEl.querySelector(".ah-nb-view-btn");
+                if (vb) vb.remove();
+            }
+            const files = Array.isArray(data.files) ? data.files : [];
+            if (files.length && !rec.el.querySelector(".ah-nb-thumb")) {
+                const f = String(files[0]).replace(/\\/g, "/");
+                const parts = f.split("/");
+                const name = parts.pop();
+                const date = parts.pop();
+                if (name && date) {
+                    const img = document.createElement("img");
+                    img.className = "ah-nb-thumb";
+                    img.src = `/outputs/${encodeURIComponent(date)}/${encodeURIComponent(name)}`;
+                    rec.el.appendChild(img);
+                }
+            }
+        } else if (kind === "failed") {
+            rec.done = true;
+            if (stageEl) stageEl.textContent = "Failed";
+            if (actionsEl) {
+                const vb = actionsEl.querySelector(".ah-nb-view-btn");
+                if (vb) vb.remove();
+            }
+            const err = document.createElement("div");
+            err.className = "ah-nb-card-err";
+            err.textContent = String(data.error || "Nano Banana generation failed.");
+            rec.el.appendChild(err);
+        }
+    };
 })();

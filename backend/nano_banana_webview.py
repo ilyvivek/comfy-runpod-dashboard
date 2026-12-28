@@ -1,0 +1,689 @@
+"""In-app WebView2 driver for Nano Banana (Gemini Web).
+
+Runs each Gemini generation in its own hidden pywebview WebView2 child window
+inside the dashboard process, sharing WEBVIEW_DATA_DIR cookies so Google
+Sign-In persists across sessions without launching an external Chrome process.
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+from datetime import datetime
+import json
+import logging
+from pathlib import Path
+import threading
+import time
+from typing import Any, Callable
+import uuid
+
+import webview
+
+from backend.config import OUTPUT_DIR, data_dir
+
+logger = logging.getLogger("NanoBananaWebView")
+
+GEMINI_URL = "https://gemini.google.com/app"
+
+_STATUS_CACHE: dict[str, Any] | None = None
+_STATUS_CACHE_TS: float = 0.0
+_STATUS_CACHE_TTL_S = 120.0
+
+
+def _models_cache_path() -> Path:
+    return data_dir() / "nano_banana_models.json"
+
+
+def get_cached_status() -> dict[str, Any] | None:
+    """Return the most recent cached Gemini Web status, if any."""
+    return _STATUS_CACHE
+
+
+def get_cached_models() -> list[str]:
+    """Return cached Gemini Web model names."""
+    if _STATUS_CACHE and isinstance(_STATUS_CACHE.get("available_models"), list):
+        return [str(m).strip() for m in _STATUS_CACHE["available_models"] if str(m).strip()]
+    p = _models_cache_path()
+    if p.exists():
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                return [str(m).strip() for m in data if str(m).strip()]
+        except Exception:
+            pass
+    return []
+
+
+def _embed_nano_banana_metadata(png_path: Path, meta: dict[str, Any]) -> None:
+    """Embed nano_banana_meta JSON into a saved PNG while preserving existing chunks."""
+    try:
+        from PIL import Image, PngImagePlugin
+
+        with Image.open(png_path) as img:
+            meta.setdefault("width", img.width)
+            meta.setdefault("height", img.height)
+            try:
+                meta.setdefault("file_size", png_path.stat().st_size)
+            except OSError:
+                pass
+            pnginfo = PngImagePlugin.PngInfo()
+            for k, v in (img.info or {}).items():
+                if k == "nano_banana_meta":
+                    continue
+                if isinstance(v, str):
+                    pnginfo.add_text(str(k), v)
+            pnginfo.add_text("nano_banana_meta", json.dumps(meta, ensure_ascii=False))
+            img.save(png_path, format="PNG", pnginfo=pnginfo)
+        logger.info("[NanoBananaWebView] Embedded nano_banana_meta into %s", png_path.name)
+    except Exception as exc:
+        logger.warning("[NanoBananaWebView] Could not embed PNG metadata into %s: %s", png_path, exc)
+
+
+_SIGNIN_WIN_LOCK = threading.Lock()
+_SIGNIN_WIN: Any = None
+
+
+def _ensure_signin_window() -> Any:
+    """Open or show the visible WebView2 window for Google Sign-In."""
+    global _SIGNIN_WIN
+    with _SIGNIN_WIN_LOCK:
+        if _SIGNIN_WIN is not None:
+            try:
+                _SIGNIN_WIN.show()
+                return _SIGNIN_WIN
+            except Exception:
+                _SIGNIN_WIN = None
+        win = webview.create_window(
+            "Gemini — Sign In",
+            GEMINI_URL,
+            width=1024,
+            height=768,
+            hidden=False,
+        )
+
+        def _on_closing() -> bool:
+            global _SIGNIN_WIN
+            with _SIGNIN_WIN_LOCK:
+                _SIGNIN_WIN = None
+            return True
+
+        try:
+            win.events.closing += _on_closing
+        except Exception:
+            pass
+        _SIGNIN_WIN = win
+        return win
+
+
+async def open_browser() -> dict[str, Any]:
+    """Open or bring to front the visible WebView2 Gemini window for sign-in."""
+    try:
+        _ensure_signin_window()
+        return {"ok": True, "browser": "webview2", "url": GEMINI_URL}
+    except Exception as exc:
+        logger.warning("[NanoBananaWebView] open_browser failed: %s", exc)
+        return {"ok": False, "browser": "webview2", "error": str(exc)}
+
+
+async def close_browser() -> dict[str, Any]:
+    """Close the visible sign-in WebView2 window and clear status cache."""
+    global _SIGNIN_WIN, _STATUS_CACHE, _STATUS_CACHE_TS
+    with _SIGNIN_WIN_LOCK:
+        win = _SIGNIN_WIN
+        _SIGNIN_WIN = None
+    if win is not None:
+        try:
+            win.destroy()
+        except Exception:
+            pass
+    _STATUS_CACHE = None
+    _STATUS_CACHE_TS = 0.0
+    return {"ok": True, "browser": "webview2"}
+
+
+_JS_CHECK_STATE = r"""
+(() => {
+  const signInBtn = document.querySelector('a[href*="accounts.google.com"], button[aria-label*="Sign in" i]');
+  const editor = document.querySelector('div[contenteditable="true"], rich-textarea .ql-editor, textarea[aria-label*="prompt" i]');
+  const signedIn = Boolean(editor) && !signInBtn;
+  const modelBtn = document.querySelector('button[data-test-id="bard-mode-menu-button"], button[aria-label*="model" i], [data-test-id="model-selector"]');
+  const detectedModel = modelBtn ? (modelBtn.innerText || modelBtn.textContent || '').trim().split('\n')[0] : '';
+  return { signed_in: signedIn, has_editor: Boolean(editor), detected_model: detectedModel };
+})()
+"""
+
+_JS_SETUP_TEMP_AND_TOOLS = r"""
+(async (opts) => {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const clickEl = (el) => { if (el) { el.click(); return true; } return false; };
+
+  // 1. Switch to Temporary Chat if requested
+  if (opts && opts.newChat) {
+    let tempBtn = document.querySelector('[aria-label*="Temporary chat" i], button[data-test-id*="temporary" i]');
+    if (!tempBtn) {
+      const menuBtn = document.querySelector('button[aria-label*="Main menu" i], button[data-test-id="side-nav-menu-button"]');
+      if (menuBtn) {
+        menuBtn.click();
+        await sleep(350);
+        tempBtn = document.querySelector('[aria-label*="Temporary chat" i], button[data-test-id*="temporary" i]');
+      }
+    }
+    if (tempBtn) {
+      clickEl(tempBtn);
+      await sleep(500);
+    }
+  }
+
+  // 2. Select model mode if requested
+  if (opts && opts.modelMode) {
+    const modeLower = String(opts.modelMode).toLowerCase();
+    const modelBtn = document.querySelector('button[data-test-id="bard-mode-menu-button"], [data-test-id="model-selector"]');
+    if (modelBtn) {
+      modelBtn.click();
+      await sleep(350);
+      const items = Array.from(document.querySelectorAll('[role="menuitem"], [role="option"], mat-option, button'));
+      const match = items.find((el) => (el.innerText || '').toLowerCase().includes(modeLower));
+      if (match) {
+        match.click();
+        await sleep(400);
+      } else {
+        document.body.click();
+      }
+    }
+  }
+
+  // 3. Arm "Create image" tool if present and not already active
+  const toolChip = Array.from(document.querySelectorAll('button, [role="button"]')).find((el) =>
+    /create image/i.test(el.innerText || el.getAttribute('aria-label') || '')
+  );
+  if (toolChip && toolChip.getAttribute('aria-pressed') !== 'true') {
+    toolChip.click();
+    await sleep(300);
+  } else {
+    const toolsBtn = Array.from(document.querySelectorAll('button')).find((el) =>
+      /\btools\b/i.test(el.innerText || el.getAttribute('aria-label') || '')
+    );
+    if (toolsBtn) {
+      toolsBtn.click();
+      await sleep(350);
+      const createImgItem = Array.from(document.querySelectorAll('[role="menuitem"], button, span')).find((el) =>
+        /create image/i.test(el.innerText || '')
+      );
+      if (createImgItem) {
+        createImgItem.click();
+        await sleep(300);
+      }
+    }
+  }
+  return { ok: true };
+})
+"""
+
+_JS_SUBMIT_PROMPT = r"""
+(async (opts) => {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const editor = document.querySelector('div[contenteditable="true"], rich-textarea .ql-editor, textarea[aria-label*="prompt" i]');
+  if (!editor) return { ok: false, error: 'Prompt editor not found' };
+
+  if (opts && opts.refBase64 && opts.refName) {
+    try {
+      const bin = atob(opts.refBase64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const file = new File([bytes], opts.refName, { type: opts.refMime || 'image/png' });
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      const fileInput = document.querySelector('input[type="file"]');
+      if (fileInput) {
+        fileInput.files = dt.files;
+        fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+        await sleep(700);
+      } else {
+        editor.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
+        await sleep(700);
+      }
+    } catch (e) {
+      // non-fatal: continue with prompt
+    }
+  }
+
+  editor.focus();
+  if (editor.tagName === 'TEXTAREA' || editor.tagName === 'INPUT') {
+    editor.value = opts.prompt;
+  } else {
+    editor.innerText = opts.prompt;
+  }
+  editor.dispatchEvent(new Event('input', { bubbles: true }));
+  await sleep(250);
+
+  const sendBtn = document.querySelector('button[aria-label*="Send" i], button[data-test-id="send-button"]');
+  if (sendBtn && !sendBtn.disabled) {
+    sendBtn.click();
+  } else {
+    editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
+  }
+  return { ok: true };
+})
+"""
+
+_JS_POLL_GENERATION = r"""
+(() => {
+  const stopBtn = document.querySelector('button[aria-label*="Stop" i], button[data-test-id="stop-button"]');
+  const imgs = Array.from(document.querySelectorAll('img')).filter((img) => {
+    const src = img.src || '';
+    const w = img.naturalWidth || img.width || 0;
+    const h = img.naturalHeight || img.height || 0;
+    if (w < 200 || h < 200) return false;
+    return src.includes('googleusercontent.com') || src.startsWith('data:image/') || src.startsWith('blob:');
+  });
+  const lastImg = imgs.length ? imgs[imgs.length - 1] : null;
+  const responses = Array.from(document.querySelectorAll('model-response, .model-response-text, message-content'));
+  const lastText = responses.length ? (responses[responses.length - 1].innerText || '').trim() : '';
+  const refused = /can't generate|cannot generate|unable to create|against.*policy|violates/i.test(lastText) && !lastImg;
+  return {
+    generating: Boolean(stopBtn),
+    has_image: Boolean(lastImg),
+    image_src: lastImg ? lastImg.src : '',
+    refused,
+    text: lastText.slice(0, 500),
+  };
+})()
+"""
+
+_JS_FETCH_IMAGE_B64 = r"""
+(async (url) => {
+  const resp = await fetch(url, { credentials: 'include' });
+  if (!resp.ok) throw new Error('HTTP ' + resp.status);
+  const blob = await resp.blob();
+  return await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const res = String(reader.result || '');
+      const idx = res.indexOf(',');
+      resolve(idx >= 0 ? res.slice(idx + 1) : res);
+    };
+    reader.onerror = () => reject(new Error('FileReader failed'));
+    reader.readAsDataURL(blob);
+  });
+})
+"""
+
+
+def _wait_window_loaded(win: Any, timeout: float = 30.0) -> bool:
+    ev = threading.Event()
+
+    def _on_loaded() -> None:
+        ev.set()
+
+    try:
+        win.events.loaded += _on_loaded
+    except Exception:
+        time.sleep(2.5)
+        return True
+    return ev.wait(timeout=timeout)
+
+
+async def get_status(force: bool = False) -> dict[str, Any]:
+    """Check Gemini Web sign-in state and detected model."""
+    global _STATUS_CACHE, _STATUS_CACHE_TS
+    if not force and _STATUS_CACHE is not None and (time.monotonic() - _STATUS_CACHE_TS) < _STATUS_CACHE_TTL_S:
+        return _STATUS_CACHE
+    res: dict[str, Any] = {
+        "ok": True,
+        "signed_in": False,
+        "detected_model": "",
+        "available_models": get_cached_models(),
+        "browser": "webview2",
+        "error": None,
+    }
+    _STATUS_CACHE = res
+    _STATUS_CACHE_TS = time.monotonic()
+    return res
+
+
+async def prepare_session(model_mode: str | None = None, new_chat: bool = False) -> dict[str, Any]:
+    """Warm/check session status for Gemini Web."""
+    return await get_status(force=True)
+
+
+class NanoBananaWebViewSubagent:
+    """Manages per-job hidden WebView2 worker windows for Nano Banana."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._jobs: dict[str, dict[str, Any]] = {}
+        self._counter = 0
+
+    def show_job_window(self, job_id: str) -> dict[str, Any]:
+        """Show the live WebView2 window for an active Nano Banana job."""
+        with self._lock:
+            job = self._jobs.get(job_id)
+            win = job.get("window") if job else None
+        if win is None:
+            return {"ok": False, "error": "Job window is no longer active."}
+        try:
+            win.show()
+            return {"ok": True, "job_id": job_id}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def enqueue(
+        self,
+        prompt: str,
+        user_request: str = "",
+        aspect_ratio: str = "",
+        model: str = "",
+        reference_image: str | None = None,
+        new_chat: bool = True,
+        plan_index: int | None = None,
+        output_dir: str | None = None,
+        on_image_done: Callable[[dict[str, Any]], None] | None = None,
+        on_job_failed: Callable[[dict[str, Any]], None] | None = None,
+        on_status: Callable[[dict[str, Any]], None] | None = None,
+    ) -> str:
+        """Enqueue a Nano Banana generation in its own hidden WebView2 window."""
+        now = datetime.now()
+        day_dir = Path(output_dir) if output_dir else (data_dir() / "outputs" / now.strftime("%Y-%m-%d"))
+        day_dir.mkdir(parents=True, exist_ok=True)
+        job_id = f"nb_{int(time.time() * 1000)}_{uuid.uuid4().hex[:6]}"
+        prefix = (
+            f"{now.strftime('%H%M%S')}_nb_{plan_index + 1}"
+            if plan_index is not None
+            else f"{now.strftime('%H%M%S')}_nano_banana"
+        )
+        with self._lock:
+            self._counter += 1
+            job_num = self._counter
+            self._jobs[job_id] = {
+                "job_id": job_id,
+                "job_num": job_num,
+                "prompt": prompt,
+                "model": model,
+                "finished": False,
+                "window": None,
+            }
+
+        t = threading.Thread(
+            target=self._run_job_thread,
+            kwargs={
+                "job_id": job_id,
+                "job_num": job_num,
+                "prompt": prompt,
+                "user_request": user_request,
+                "aspect_ratio": aspect_ratio,
+                "model": model,
+                "reference_image": reference_image,
+                "new_chat": new_chat,
+                "day_dir": day_dir,
+                "prefix": prefix,
+                "on_image_done": on_image_done,
+                "on_job_failed": on_job_failed,
+                "on_status": on_status,
+            },
+            daemon=True,
+            name=f"NBWebView-{job_num}",
+        )
+        t.start()
+        logger.info("[NanoBananaWebView] Enqueued job %s (#%d, model=%s)", job_id, job_num, model or "default")
+        return job_id
+
+    def _emit_status(self, cb: Callable[[dict[str, Any]], None] | None, job_id: str, stage: str, signed_in: bool = True) -> None:
+        if cb is None:
+            return
+        try:
+            cb({"job_id": job_id, "stage": stage, "signed_in": signed_in})
+        except Exception:
+            pass
+
+    def _run_job_thread(
+        self,
+        *,
+        job_id: str,
+        job_num: int,
+        prompt: str,
+        user_request: str,
+        aspect_ratio: str,
+        model: str,
+        reference_image: str | None,
+        new_chat: bool,
+        day_dir: Path,
+        prefix: str,
+        on_image_done: Callable[[dict[str, Any]], None] | None,
+        on_job_failed: Callable[[dict[str, Any]], None] | None,
+        on_status: Callable[[dict[str, Any]], None] | None,
+    ) -> None:
+        global _STATUS_CACHE, _STATUS_CACHE_TS
+        win = None
+        try:
+            self._emit_status(on_status, job_id, "Opening Gemini...")
+            win = webview.create_window(
+                f"Gemini — Job #{job_num}",
+                GEMINI_URL,
+                width=960,
+                height=720,
+                hidden=True,
+            )
+
+            def _on_closing() -> bool:
+                with self._lock:
+                    j = self._jobs.get(job_id)
+                    still_running = bool(j and not j.get("finished"))
+                if still_running:
+                    try:
+                        win.hide()
+                    except Exception:
+                        pass
+                    return False
+                return True
+
+            try:
+                win.events.closing += _on_closing
+            except Exception:
+                pass
+
+            with self._lock:
+                if job_id in self._jobs:
+                    self._jobs[job_id]["window"] = win
+
+            _wait_window_loaded(win, timeout=30.0)
+            time.sleep(1.5)
+
+            state = win.evaluate_js(_JS_CHECK_STATE) or {}
+            if not state.get("signed_in"):
+                _STATUS_CACHE = {"ok": True, "signed_in": False, "browser": "webview2"}
+                _STATUS_CACHE_TS = time.monotonic()
+                self._emit_status(on_status, job_id, "Sign-in required", signed_in=False)
+                err = "Not signed in to Gemini. Click 'Sign in to Gemini' to sign in."
+                if on_job_failed:
+                    on_job_failed({"job_id": job_id, "error": err, "signed_in": False})
+                return
+
+            detected_model = str(state.get("detected_model") or "")
+            _STATUS_CACHE = {"ok": True, "signed_in": True, "detected_model": detected_model, "browser": "webview2"}
+            _STATUS_CACHE_TS = time.monotonic()
+
+            self._emit_status(on_status, job_id, "Opening Temporary Chat...")
+            setup_js = f"({_JS_SETUP_TEMP_AND_TOOLS})({json.dumps({'newChat': bool(new_chat), 'modelMode': model or ''})})"
+            win.evaluate_js(setup_js)
+            time.sleep(0.6)
+
+            self._emit_status(on_status, job_id, "Selecting model & submitting...")
+            ref_b64 = ""
+            ref_name = ""
+            if reference_image and Path(reference_image).is_file():
+                ref_p = Path(reference_image)
+                ref_b64 = base64.b64encode(ref_p.read_bytes()).decode("ascii")
+                ref_name = ref_p.name
+
+            full_prompt = prompt
+            if aspect_ratio:
+                full_prompt = f"{prompt} (aspect ratio {aspect_ratio})"
+
+            retried = False
+            while True:
+                sub_js = f"({_JS_SUBMIT_PROMPT})({json.dumps({'prompt': full_prompt, 'refBase64': ref_b64, 'refName': ref_name, 'refMime': 'image/png'})})"
+                sub_res = win.evaluate_js(sub_js) or {}
+                if not sub_res.get("ok"):
+                    raise RuntimeError(str(sub_res.get("error") or "Failed to submit prompt"))
+
+                self._emit_status(on_status, job_id, "Generating image...")
+                saw_stop = False
+                image_src = ""
+                refused = False
+                refusal_text = ""
+
+                # AutoMIG-style Stop-button watcher: poll gently every 1.5s until Stop disappears or image appears
+                while True:
+                    time.sleep(1.5)
+                    poll = win.evaluate_js(_JS_POLL_GENERATION) or {}
+                    if poll.get("generating"):
+                        saw_stop = True
+                    if poll.get("has_image") and poll.get("image_src"):
+                        image_src = str(poll["image_src"])
+                        break
+                    if poll.get("refused"):
+                        refused = True
+                        refusal_text = str(poll.get("text") or "Policy refusal")
+                        break
+                    if saw_stop and not poll.get("generating"):
+                        # Stop button disappeared; give DOM a moment to settle and re-check
+                        time.sleep(1.0)
+                        poll2 = win.evaluate_js(_JS_POLL_GENERATION) or {}
+                        if poll2.get("has_image") and poll2.get("image_src"):
+                            image_src = str(poll2["image_src"])
+                        elif poll2.get("refused"):
+                            refused = True
+                            refusal_text = str(poll2.get("text") or "Policy refusal")
+                        break
+
+                if refused and not retried:
+                    retried = True
+                    self._emit_status(on_status, job_id, "Retrying generation...")
+                    continue
+                if refused:
+                    raise RuntimeError(refusal_text or "Gemini refused to generate this image.")
+                if not image_src:
+                    raise RuntimeError("Generation finished without an image.")
+                break
+
+            self._emit_status(on_status, job_id, "Saving image...")
+            b64_data = win.evaluate_js(f"({_JS_FETCH_IMAGE_B64})({json.dumps(image_src)})")
+            if not b64_data:
+                raise RuntimeError("Failed to download generated image from Gemini.")
+            out_path = day_dir / f"{prefix}.png"
+            out_path.write_bytes(base64.b64decode(b64_data))
+            _embed_nano_banana_metadata(
+                out_path,
+                {
+                    "prompt": prompt,
+                    "user_request": user_request,
+                    "model": detected_model or model or "gemini_web",
+                    "source": "nano_banana_webview2",
+                },
+            )
+            if on_image_done:
+                on_image_done(
+                    {
+                        "job_id": job_id,
+                        "files": [str(out_path)],
+                        "path": str(out_path),
+                        "detected_model": detected_model,
+                    }
+                )
+        except Exception as exc:
+            logger.warning("[NanoBananaWebView] Job %s failed: %s", job_id, exc)
+            if on_job_failed:
+                on_job_failed({"job_id": job_id, "error": str(exc)})
+        finally:
+            with self._lock:
+                if job_id in self._jobs:
+                    self._jobs[job_id]["finished"] = True
+                    self._jobs[job_id]["window"] = None
+            if win is not None:
+                try:
+                    win.destroy()
+                except Exception:
+                    pass
+
+    def shutdown(self) -> None:
+        """Destroy any active worker windows on app exit."""
+        with self._lock:
+            wins = [j.get("window") for j in self._jobs.values() if j.get("window") is not None]
+            for j in self._jobs.values():
+                j["finished"] = True
+                j["window"] = None
+        for w in wins:
+            try:
+                w.destroy()
+            except Exception:
+                pass
+
+
+_SUBAGENT_LOCK = threading.Lock()
+_SUBAGENT: NanoBananaWebViewSubagent | None = None
+
+
+def get_nano_banana_subagent() -> NanoBananaWebViewSubagent:
+    """Return the process-wide NanoBananaWebViewSubagent singleton."""
+    global _SUBAGENT
+    with _SUBAGENT_LOCK:
+        if _SUBAGENT is None:
+            _SUBAGENT = NanoBananaWebViewSubagent()
+        return _SUBAGENT
+
+
+def show_job_window(job_id: str) -> dict[str, Any]:
+    """Show the live WebView2 window for an active Nano Banana job."""
+    return get_nano_banana_subagent().show_job_window(job_id)
+
+
+def close_nano_banana_browser() -> None:
+    """Close all Nano Banana WebView2 windows on app exit."""
+    global _SUBAGENT
+    with _SUBAGENT_LOCK:
+        sub = _SUBAGENT
+        _SUBAGENT = None
+    if sub is not None:
+        sub.shutdown()
+    with _SIGNIN_WIN_LOCK:
+        w = _SIGNIN_WIN
+    if w is not None:
+        try:
+            w.destroy()
+        except Exception:
+            pass
+
+
+async def generate_image(
+    prompt: str,
+    reference_image: str | None = None,
+    model_mode: str | None = None,
+    new_chat: bool = True,
+) -> dict[str, Any]:
+    """Single-shot image generation via in-app WebView2."""
+    loop = asyncio.get_running_loop()
+    done_ev = asyncio.Event()
+    result: dict[str, Any] = {"ok": False, "text": "", "files": [], "path": None, "detected_model": None, "error": None}
+
+    def _on_done(ev: dict[str, Any]) -> None:
+        result["ok"] = True
+        result["files"] = list(ev.get("files") or [])
+        result["path"] = ev.get("path")
+        result["detected_model"] = ev.get("detected_model")
+        loop.call_soon_threadsafe(done_ev.set)
+
+    def _on_fail(ev: dict[str, Any]) -> None:
+        result["ok"] = False
+        result["error"] = ev.get("error") or "Generation failed"
+        loop.call_soon_threadsafe(done_ev.set)
+
+    get_nano_banana_subagent().enqueue(
+        prompt=prompt,
+        reference_image=reference_image,
+        model=model_mode or "",
+        new_chat=new_chat,
+        on_image_done=_on_done,
+        on_job_failed=_on_fail,
+    )
+    await done_ev.wait()
+    return result

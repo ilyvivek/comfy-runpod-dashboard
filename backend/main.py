@@ -8971,10 +8971,18 @@ async def nano_banana_status(force: bool = False) -> dict[str, Any]:
 
 @app.post("/api/nano-banana/open")
 async def nano_banana_open() -> dict[str, Any]:
-    """Ensure visible Chrome is open on gemini.google.com/app and bring it to front."""
+    """Ensure visible Gemini window is open on gemini.google.com/app and bring it to front."""
     from backend.nano_banana_browser import open_browser
 
     return await open_browser()
+
+
+@app.post("/api/nano-banana/window/{job_id}/show")
+async def nano_banana_show_window(job_id: str) -> dict[str, Any]:
+    """Show the live WebView2 window for an active Nano Banana job."""
+    from backend.nano_banana_browser import show_job_window
+
+    return show_job_window(job_id)
 
 
 @app.post("/api/nano-banana/generate")

@@ -19,6 +19,8 @@ from backend.data_paths import data_dir
 
 logger = logging.getLogger("NanoBanana")
 
+NANO_BANANA_BACKEND = os.environ.get("NANO_BANANA_BACKEND", "webview2").strip().lower()
+
 _STATUS_CACHE: dict[str, Any] | None = None
 _STATUS_CACHE_TS: float = 0.0
 _STATUS_CACHE_TTL_S: float = 30.0
@@ -95,6 +97,9 @@ async def _run_driver(args: list[str], timeout: float = 150.0) -> dict[str, Any]
 
 def get_cached_status() -> dict[str, Any] | None:
     """Return the last cached Nano Banana status if still fresh, without spawning node."""
+    if NANO_BANANA_BACKEND == "webview2":
+        from backend.nano_banana_webview import get_cached_status as _wv_cached_status
+        return _wv_cached_status()
     if _STATUS_CACHE is not None and (time.monotonic() - _STATUS_CACHE_TS) < _STATUS_CACHE_TTL_S:
         return _STATUS_CACHE
     return None
@@ -102,6 +107,9 @@ def get_cached_status() -> dict[str, Any] | None:
 
 async def get_status(force: bool = False) -> dict[str, Any]:
     """Check visible Chrome CDP connection, Gemini sign-in state, and detected model."""
+    if NANO_BANANA_BACKEND == "webview2":
+        from backend.nano_banana_webview import get_status as _wv_status
+        return await _wv_status(force=force)
     global _STATUS_CACHE, _STATUS_CACHE_TS
     if not force:
         cached = get_cached_status()
@@ -119,6 +127,9 @@ def _models_cache_path() -> Path:
 
 def get_cached_models() -> list[str]:
     """Return last-scraped Gemini Web models from memory or nano_banana_models.json."""
+    if NANO_BANANA_BACKEND == "webview2":
+        from backend.nano_banana_webview import get_cached_models as _wv_cached_models
+        return _wv_cached_models()
     if _STATUS_CACHE and isinstance(_STATUS_CACHE.get("available_models"), list):
         models = [str(m).strip() for m in _STATUS_CACHE["available_models"] if str(m).strip()]
         if models:
@@ -136,11 +147,17 @@ def get_cached_models() -> list[str]:
 
 async def open_browser() -> dict[str, Any]:
     """Ensure visible Chrome is open on gemini.google.com/app and bring it to front."""
+    if NANO_BANANA_BACKEND == "webview2":
+        from backend.nano_banana_webview import open_browser as _wv_open
+        return await _wv_open()
     return await _run_driver(["open"], timeout=30.0)
 
 
 async def prepare_session(model_mode: str | None = None, new_chat: bool = False) -> dict[str, Any]:
     """Open/reuse Chrome, scrape models, switch mode if needed, and arm Create image."""
+    if NANO_BANANA_BACKEND == "webview2":
+        from backend.nano_banana_webview import prepare_session as _wv_prepare
+        return await _wv_prepare(model_mode=model_mode, new_chat=new_chat)
     global _STATUS_CACHE, _STATUS_CACHE_TS
     t0 = time.monotonic()
     args = ["prepare"]
@@ -174,6 +191,9 @@ async def prepare_session(model_mode: str | None = None, new_chat: bool = False)
 
 async def close_browser() -> dict[str, Any]:
     """Close the visible Chrome window and clear the status cache."""
+    if NANO_BANANA_BACKEND == "webview2":
+        from backend.nano_banana_webview import close_browser as _wv_close
+        return await _wv_close()
     global _STATUS_CACHE, _STATUS_CACHE_TS
     res = await _run_driver(["close"], timeout=15.0)
     logger.info("[NanoBanana] close_browser result: %s", res)
@@ -189,6 +209,14 @@ async def generate_image(
     new_chat: bool = True,
 ) -> dict[str, Any]:
     """Generate media/text via Gemini Web (Nano Banana) and save to outputs/YYYY-MM-DD/."""
+    if NANO_BANANA_BACKEND == "webview2":
+        from backend.nano_banana_webview import generate_image as _wv_gen
+        return await _wv_gen(
+            prompt=prompt,
+            reference_image=reference_image,
+            model_mode=model_mode,
+            new_chat=new_chat,
+        )
     now = datetime.now()
     day_dir = OUTPUT_DIR / now.strftime("%Y-%m-%d")
     day_dir.mkdir(parents=True, exist_ok=True)
@@ -461,8 +489,11 @@ _SUBAGENT_LOCK = threading.Lock()
 _SUBAGENT: NanoBananaSubagent | None = None
 
 
-def get_nano_banana_subagent() -> NanoBananaSubagent:
+def get_nano_banana_subagent() -> Any:
     """Return the process-wide NanoBananaSubagent singleton."""
+    if NANO_BANANA_BACKEND == "webview2":
+        from backend.nano_banana_webview import get_nano_banana_subagent as _wv_subagent
+        return _wv_subagent()
     global _SUBAGENT
     with _SUBAGENT_LOCK:
         if _SUBAGENT is None:
@@ -470,8 +501,20 @@ def get_nano_banana_subagent() -> NanoBananaSubagent:
         return _SUBAGENT
 
 
+def show_job_window(job_id: str) -> dict[str, Any]:
+    """Show the live WebView2 window for an active Nano Banana job."""
+    if NANO_BANANA_BACKEND == "webview2":
+        from backend.nano_banana_webview import show_job_window as _wv_show
+        return _wv_show(job_id)
+    return {"ok": False, "error": "show_job_window is only supported with the webview2 backend."}
+
+
 def close_nano_banana_browser() -> None:
     """Close the persistent Nano Banana Chrome daemon on app exit."""
+    if NANO_BANANA_BACKEND == "webview2":
+        from backend.nano_banana_webview import close_nano_banana_browser as _wv_close_all
+        _wv_close_all()
+        return
     global _SUBAGENT
     with _SUBAGENT_LOCK:
         sub = _SUBAGENT
