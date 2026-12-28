@@ -1442,6 +1442,30 @@
             } else if (type === "generation_error") {
                 if (G.job) { G.job.done = true; G.job.ok = false; }
                 scheduleSave("a generation failed");
+            } else if (type === "nano_banana_job_failed") {
+                const ses = currentSessionObj();
+                if (ses) {
+                    if (!Array.isArray(ses.nb_failures)) ses.nb_failures = [];
+                    const hasIdx = d && d.nb_plan_index !== undefined && d.nb_plan_index !== null;
+                    const idx = hasIdx ? Number(d.nb_plan_index) : null;
+                    const batchId = String((d && d.nb_batch_id) || "");
+                    const errText = String((d && d.error) || "Nano Banana generation failed.");
+                    const promptText = String((d && d.prompt) || "");
+                    const dup = ses.nb_failures.some((x) =>
+                        x.nb_batch_id === batchId && x.nb_plan_index === idx && x.error === errText
+                    );
+                    if (!dup) {
+                        ses.nb_failures.push({
+                            nb_batch_id: batchId,
+                            nb_plan_index: idx,
+                            prompt: promptText,
+                            error: errText,
+                            ts: Date.now(),
+                        });
+                    }
+                }
+                scheduleSave("a Nano Banana generation failed");
+                if (AH.isOn() && createVisible()) renderOutputsPanel();
             } else if (type === "parked_pods_updated") {
                 applyParkedState(d);
                 render = false;
@@ -2521,6 +2545,23 @@
         }).join("");
     }
 
+    function nanoBananaFailuresHtml(ses) {
+        const list = (ses && Array.isArray(ses.nb_failures)) ? ses.nb_failures : [];
+        if (!list.length) return "";
+        return list.map((f) => {
+            const title = (f.nb_plan_index !== null && f.nb_plan_index !== undefined)
+                ? `Nano Banana — Failed (#${Number(f.nb_plan_index) + 1})`
+                : "Nano Banana — Failed";
+            const reason = esc(String(f.error || "Generation failed."));
+            const promptLine = f.prompt ? `<div class="ah-out-sub" style="margin-top:4px;opacity:0.8;font-size:12px">${esc(String(f.prompt).slice(0, 160))}</div>` : "";
+            return `<article class="ah-out-card" style="border-color:rgba(255,90,90,0.45);background:rgba(60,18,22,0.55);padding:12px 14px">` +
+                `<div style="font-weight:600;font-size:13px;color:#ff8a8a;margin-bottom:4px">${esc(title)}</div>` +
+                `<div style="font-size:12.5px;color:#ffd0d0">${reason}</div>` +
+                promptLine +
+                `</article>`;
+        }).join("");
+    }
+
     function renderOutputsTimeline() {
         const container = $("ah-outputs-timeline");
         const expBar = $("ah-exp-bar");
@@ -2565,7 +2606,10 @@
         if (expBar) expBar.hidden = true;
         const { allJobs, groups, sections } = collectTimelineGroups();
         const hasPreviewCap = providerProfile((S.podStatus || {}).provider).preview;
-        const stdSig = "STD::" + S.activeId + "::" + approvalSig + "::" + (
+        const sesNow = currentSessionObj();
+        const nbFailList = (sesNow && Array.isArray(sesNow.nb_failures)) ? sesNow.nb_failures : [];
+        const nbFailSig = nbFailList.map((f) => `${f.nb_batch_id}:${f.nb_plan_index}:${f.ts}`).join("|");
+        const stdSig = "STD::" + S.activeId + "::" + approvalSig + "::NBFAIL::" + nbFailSig + "::" + (
             !allJobs.length ? "EMPTY" : groups.map((g, gi) => g.jobs.map((j, ji) => {
                 const key = j.job_id || `${gi}_${ji}`;
                 const st = String(j.status || "pending").toLowerCase();
@@ -2581,10 +2625,14 @@
         }
         container.dataset.structSig = stdSig;
         parkPodHost(container);   // the live pod card survives the rebuild and is put back in its slot
-        container.innerHTML = planApprovalHtml(pendingPlans) + renderStandardTimelineHtml(allJobs, groups, sections);
+        container.innerHTML = planApprovalHtml(pendingPlans) + nanoBananaFailuresHtml(sesNow) + renderStandardTimelineHtml(allJobs, groups, sections);
         const slot = container.querySelector("#ah-pod-slot");
         const host = $("ah-pod-card");
-        if (host) { if (slot) { host.style.display = ""; slot.replaceWith(host); } else host.style.display = "none"; }
+        const hasNbContent = nbFailList.length > 0 || allJobs.length > 0;
+        if (host) {
+            if (slot && !(hasNbContent && !openPod())) { host.style.display = ""; slot.replaceWith(host); }
+            else host.style.display = "none";
+        }
         if (S.flipPod) { const k = S.flipPod; setTimeout(() => { if (S.flipPod === k) S.flipPod = ""; }, 900); }
         markNewCards(container);
     }
