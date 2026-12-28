@@ -75,6 +75,13 @@
         "command": "node hooks/weekly_usage_audit.js",
         "timeout": 10
       }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node hooks/weekly_usage_audit.js",
+        "timeout": 10
+      }
     ]
   },
   "stop-guard": {

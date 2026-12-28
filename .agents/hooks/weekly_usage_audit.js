@@ -35,7 +35,7 @@ try {
   const stateDir = path.join(repoRoot, 'ai-learnings');
   const stateFile = path.join(stateDir, '.weekly_audit_state.json');
 
-  let state = { lastAuditedSlot: -1, lastAuditedAt: null };
+  let state = { lastAuditedSlot: -1, lastAuditedAt: null, lastBannerAt: 0 };
   try {
     if (fs.existsSync(stateFile)) {
       state = Object.assign(state, JSON.parse(fs.readFileSync(stateFile, 'utf8')) || {});
@@ -44,20 +44,46 @@ try {
 
   if (Number(state.lastAuditedSlot) >= currentSlot) emit({});
 
+  const dateStr = new Date(now).toISOString().slice(0, 10);
+  const logFile = path.join(stateDir, '.weekly_audit_hook.log');
+  const BANNER_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+
+  function logFailure(reason) {
+    try {
+      fs.mkdirSync(stateDir, { recursive: true });
+      fs.appendFileSync(logFile, new Date(now).toISOString() + ' slot=' + currentSlot + ' ' + reason + '\n', 'utf8');
+    } catch (e) { /* ignore */ }
+  }
+
+  function emitFallback(reason) {
+    logFailure(reason);
+    if (now - Number(state.lastBannerAt || 0) < BANNER_COOLDOWN_MS) {
+      emit({});
+    }
+    try {
+      fs.mkdirSync(stateDir, { recursive: true });
+      state.lastBannerAt = now;
+      fs.writeFileSync(stateFile, JSON.stringify(state, null, 2), 'utf8');
+    } catch (e) { /* ignore */ }
+    const msg = '**Weekly limit reset detected (' + dateStr + '):** the automatic sidebar chat could not be created (' + reason + '). Please ask me to run the Weekly Usage Audit now (or start a new chat for it).';
+    emit({
+      injectSteps: [{
+        systemMessage: {
+          systemMessage: msg,
+          metadata: { user_markdown: msg }
+        }
+      }]
+    });
+  }
+
   const addr = process.env.ANTIGRAVITY_LS_ADDRESS;
   const csrf = process.env.ANTIGRAVITY_CSRF_TOKEN;
   const proj = process.env.ANTIGRAVITY_PROJECT_ID;
-  if (!addr || !csrf || !proj) emit({});
+  if (!addr || !csrf || !proj) {
+    const missing = [!addr && 'ANTIGRAVITY_LS_ADDRESS', !csrf && 'ANTIGRAVITY_CSRF_TOKEN', !proj && 'ANTIGRAVITY_PROJECT_ID'].filter(Boolean).join(', ');
+    emitFallback('missing env: ' + missing);
+  }
 
-  // Claim this slot immediately so parallel sessions don't double-fire.
-  try {
-    fs.mkdirSync(stateDir, { recursive: true });
-    state.lastAuditedSlot = currentSlot;
-    state.lastAuditedAt = new Date(now).toISOString();
-    fs.writeFileSync(stateFile, JSON.stringify(state, null, 2), 'utf8');
-  } catch (e) { emit({}); }
-
-  const dateStr = new Date(now).toISOString().slice(0, 10);
   const title = 'Weekly Usage Audit (' + dateStr + ')';
   const promptText =
     'Weekly usage-limit reset audit (' + dateStr + '). Follow GEMINI.md and ai-learnings/LEARNINGS.md (plain English, user is not a coder). ' +
@@ -104,6 +130,12 @@ try {
         const parsed = JSON.parse(data);
         const newId = (parsed.conversation && parsed.conversation.id) || parsed.id;
         if (res.statusCode >= 200 && res.statusCode < 300 && newId) {
+          try {
+            fs.mkdirSync(stateDir, { recursive: true });
+            state.lastAuditedSlot = currentSlot;
+            state.lastAuditedAt = new Date(now).toISOString();
+            fs.writeFileSync(stateFile, JSON.stringify(state, null, 2), 'utf8');
+          } catch (e) { /* ignore */ }
           emit({
             injectSteps: [{
               systemMessage: {
@@ -116,13 +148,15 @@ try {
           });
           return;
         }
-      } catch (e) { /* fall through */ }
-      emit({});
+        emitFallback('HTTP ' + res.statusCode + (newId ? '' : ' (no conversation id)'));
+      } catch (e) {
+        emitFallback('invalid JSON response (HTTP ' + res.statusCode + ')');
+      }
     });
   });
 
-  req.on('error', () => emit({}));
-  req.on('timeout', () => { req.destroy(); emit({}); });
+  req.on('error', (err) => emitFallback('request error: ' + (err && err.message ? err.message : 'unknown')));
+  req.on('timeout', () => { req.destroy(); emitFallback('request timeout'); });
   req.write(body);
   req.end();
 } catch (e) {
