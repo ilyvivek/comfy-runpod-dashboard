@@ -2497,6 +2497,10 @@
                 const card = Array.from(container.querySelectorAll(".ah-out-card[data-job-key]")).find((el) => el.getAttribute("data-job-key") === String(key));
                 if (!card) { ok = false; return; }
                 const t = jobTexts(j);
+                if (j.source === "nano_banana" && (t.isRunning || t.isLoading) && j.nb_job_id && String(j.nb_backend || "").toLowerCase() === "webview2" && !card.querySelector("[data-ah-nb-view]")) {
+                    ok = false;
+                    return;
+                }
                 const badgeEl = card.querySelector(".ah-out-badge");
                 if (badgeEl && badgeEl.textContent !== t.badge) badgeEl.textContent = t.badge;
                 const stateEl = card.querySelector(".ah-out-state");

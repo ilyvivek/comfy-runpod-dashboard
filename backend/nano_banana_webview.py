@@ -317,10 +317,28 @@ _JS_POLL_GENERATION = r"""
 
 _JS_FETCH_IMAGE_B64 = r"""
 (async (url) => {
-  const resp = await fetch(url, { credentials: 'include' });
-  if (!resp.ok) throw new Error('HTTP ' + resp.status);
-  const blob = await resp.blob();
-  return await new Promise((resolve, reject) => {
+  const s = String(url || '');
+  if (s.startsWith('data:image/')) {
+    const idx = s.indexOf(',');
+    return { ok: true, method: 'data_url', b64: idx >= 0 ? s.slice(idx + 1) : s };
+  }
+  try {
+    const imgs = Array.from(document.querySelectorAll('img'));
+    const match = imgs.find((im) => im.src === s || im.currentSrc === s);
+    if (match && match.complete && match.naturalWidth > 0) {
+      const canvas = document.createElement('canvas');
+      canvas.width = match.naturalWidth;
+      canvas.height = match.naturalHeight;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(match, 0, 0);
+      const dataUrl = canvas.toDataURL('image/png');
+      const idx = dataUrl.indexOf(',');
+      if (idx >= 0) {
+        return { ok: true, method: 'canvas', b64: dataUrl.slice(idx + 1) };
+      }
+    }
+  } catch (_e) {}
+  const toB64 = (blob) => new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onloadend = () => {
       const res = String(reader.result || '');
@@ -330,6 +348,17 @@ _JS_FETCH_IMAGE_B64 = r"""
     reader.onerror = () => reject(new Error('FileReader failed'));
     reader.readAsDataURL(blob);
   });
+  for (const creds of ['omit', 'include']) {
+    try {
+      const resp = await fetch(s, { credentials: creds });
+      if (resp.ok) {
+        const blob = await resp.blob();
+        const b64 = await toB64(blob);
+        if (b64) return { ok: true, method: 'fetch_' + creds, b64 };
+      }
+    } catch (_e) {}
+  }
+  return { ok: false, error: 'All JS image fetch methods failed' };
 })
 """
 
@@ -579,7 +608,7 @@ class NanoBananaWebViewSubagent:
                 timeout=20.0,
             )
             logger.info("[NanoBananaWebView] Job %s: setup done", job_id)
-            time.sleep(0.6)
+            time.sleep(1.2)
 
             self._emit_status(on_status, job_id, "Selecting model & submitting...")
             ref_b64 = ""
@@ -615,13 +644,15 @@ class NanoBananaWebViewSubagent:
                 image_src = ""
                 refused = False
                 refusal_text = ""
-                poll_deadline = time.monotonic() + 180.0
-                last_heartbeat = time.monotonic()
+                poll_start = time.monotonic()
+                poll_deadline = poll_start + 180.0
+                last_heartbeat = poll_start
+                resubmitted_idle = False
 
                 # AutoMIG-style Stop-button watcher: poll gently every 1.5s until Stop disappears or image appears
                 while True:
                     if time.monotonic() > poll_deadline:
-                        raise RuntimeError("Timed out waiting for Gemini to generate the image (180s). Click Retry or View live.")
+                        raise RuntimeError("Timed out waiting for Gemini to generate the image (180s). Click Retry.")
                     time.sleep(1.5)
                     poll = win.evaluate_js(_JS_POLL_GENERATION) or {}
                     if poll.get("generating"):
@@ -635,6 +666,15 @@ class NanoBananaWebViewSubagent:
                         refused = True
                         refusal_text = str(poll.get("text") or "Policy refusal")
                         break
+                    if not saw_stop and not image_src and not refused and (time.monotonic() - poll_start) >= 12.0 and not resubmitted_idle:
+                        logger.info("[NanoBananaWebView] Job %s: no generation started after 12s — re-submitting prompt once", job_id)
+                        resubmitted_idle = True
+                        self._eval_async_js(
+                            win,
+                            _JS_SUBMIT_PROMPT,
+                            {"prompt": full_prompt, "refBase64": ref_b64, "refName": ref_name, "refMime": "image/png"},
+                            timeout=30.0,
+                        )
                     if time.monotonic() - last_heartbeat >= 15.0:
                         last_heartbeat = time.monotonic()
                         logger.info(
@@ -666,11 +706,29 @@ class NanoBananaWebViewSubagent:
                 break
 
             self._emit_status(on_status, job_id, "Saving image...")
-            b64_data = self._eval_async_js(win, _JS_FETCH_IMAGE_B64, image_src, timeout=30.0)
-            if not b64_data:
-                raise RuntimeError("Failed to download generated image from Gemini.")
+            fetch_res = self._eval_async_js(win, _JS_FETCH_IMAGE_B64, image_src, timeout=30.0)
+            b64_data = ""
+            fetch_method = ""
+            if isinstance(fetch_res, dict):
+                if fetch_res.get("ok") and fetch_res.get("b64"):
+                    b64_data = str(fetch_res["b64"])
+                    fetch_method = str(fetch_res.get("method") or "js")
+            elif isinstance(fetch_res, str) and fetch_res:
+                b64_data = fetch_res
+                fetch_method = "js"
+
             out_path = day_dir / f"{prefix}.png"
-            out_path.write_bytes(base64.b64decode(b64_data))
+            if b64_data:
+                out_path.write_bytes(base64.b64decode(b64_data))
+                logger.info("[NanoBananaWebView] Job %s: downloaded image via %s", job_id, fetch_method)
+            elif image_src.startswith("http"):
+                import httpx
+                resp = httpx.get(image_src, follow_redirects=True, timeout=30.0)
+                resp.raise_for_status()
+                out_path.write_bytes(resp.content)
+                logger.info("[NanoBananaWebView] Job %s: downloaded image via httpx", job_id)
+            else:
+                raise RuntimeError("Failed to download generated image from Gemini.")
             _embed_nano_banana_metadata(
                 out_path,
                 {
