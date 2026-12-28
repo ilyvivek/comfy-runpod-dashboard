@@ -1172,7 +1172,8 @@ def _single_instance_guard() -> bool:
                 )
                 try:
                     user32 = ctypes.windll.user32
-                    user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                    if user32.IsIconic(hwnd):
+                        user32.ShowWindow(hwnd, 9)  # SW_RESTORE (only if minimized; never un-maximize)
                     user32.SetForegroundWindow(hwnd)
                 except Exception as exc:
                     logger.warning("[DesktopApp] Could not focus the running copy's window: %s", exc)

@@ -2601,6 +2601,7 @@
                 card = {
                     job_id: String(it.job_id || ""),
                     batch_id: batchId,
+                    run_id: String((d && d.run_id) || S.activeRunId || ""),
                     plan_index: idx,
                     prompt: String(it.prompt || ""),
                     user_request: String(it.user_request || ""),
@@ -2624,6 +2625,8 @@
                 list.push(card);
             } else {
                 card.job_id = String(it.job_id || card.job_id || "");
+                if (d && d.run_id) card.run_id = String(d.run_id);
+                else if (!card.run_id && S.activeRunId) card.run_id = String(S.activeRunId);
                 card.prompt = String(it.prompt || card.prompt || "");
                 card.user_request = String(it.user_request || card.user_request || "");
                 card.aspect_ratio = String(it.aspect_ratio || card.aspect_ratio || "");
@@ -2650,6 +2653,7 @@
             card = {
                 job_id: String((d && d.job_id) || ""),
                 batch_id: batchId,
+                run_id: String((d && d.run_id) || S.activeRunId || ""),
                 plan_index: idx,
                 prompt: String((d && d.prompt) || ""),
                 user_request: String((d && d.user_request) || ""),
@@ -2673,6 +2677,8 @@
             list.push(card);
         } else {
             if (d && d.job_id) card.job_id = String(d.job_id);
+            if (d && d.run_id) card.run_id = String(d.run_id);
+            else if (!card.run_id && S.activeRunId) card.run_id = String(S.activeRunId);
             if (d && d.prompt) card.prompt = String(d.prompt);
             if (d && d.user_request) card.user_request = String(d.user_request);
             if (d && d.aspect_ratio) card.aspect_ratio = String(d.aspect_ratio);
@@ -2720,6 +2726,7 @@
             card = {
                 job_id: String((d && d.job_id) || ""),
                 batch_id: batchId,
+                run_id: String((d && d.run_id) || S.activeRunId || ""),
                 plan_index: idx,
                 prompt: String((d && d.prompt) || ""),
                 user_request: String((d && d.user_request) || ""),
@@ -2743,6 +2750,8 @@
             list.push(card);
         } else {
             if (d && d.job_id) card.job_id = String(d.job_id);
+            if (d && d.run_id) card.run_id = String(d.run_id);
+            else if (!card.run_id && S.activeRunId) card.run_id = String(S.activeRunId);
             if (d && d.backend) card.backend = String(d.backend);
             if (d && d.resolution) card.resolution = String(d.resolution);
             if (d && d.conversation_id) card.conversation_id = String(d.conversation_id);
@@ -2752,7 +2761,9 @@
             card.stage = card.refused ? "refused" : "error";
             card.message = card.refused ? "Refused" : "Failed";
             card.status = "failed";
-            card.finished_at = Date.now();
+            if (d && d.run_id) card.run_id = String(d.run_id);
+        else if (!card.run_id && S.activeRunId) card.run_id = String(S.activeRunId);
+        card.finished_at = Date.now();
         }
         _nbSyncSession();
     }
@@ -2771,6 +2782,8 @@
         if (d && d.backend) card.backend = String(d.backend);
         if (d && d.resolution) card.resolution = String(d.resolution);
         if (d && d.conversation_id) card.conversation_id = String(d.conversation_id);
+        if (d && d.run_id) card.run_id = String(d.run_id);
+        else if (!card.run_id && S.activeRunId) card.run_id = String(S.activeRunId);
         card.finished_at = Date.now();
         _nbSyncSession();
         if (AH.isOn() && createVisible()) renderOutputsPanel();
@@ -5380,6 +5393,27 @@
         const runId = aliasRun(rawRun);
         if (runId) sh.dataset.run = runId;
         let jobs = runId ? jobsAll.filter((j) => String(aliasRun(j.run_id)) === String(runId)) : [];
+        if (!jobs.length && runId) {
+            const nbJobs = _nbList().filter((c) => c && c.run_id && String(aliasRun(c.run_id)) === String(runId));
+            if (nbJobs.length) {
+                jobs = nbJobs.map((c) => {
+                    const st = String(c.status || "").toLowerCase();
+                    const mappedStatus = st === "running" ? (String(c.stage || "").toLowerCase() === "starting" ? "preparing" : "generating") : st;
+                    const files = Array.isArray(c.files) && c.files.length ? c.files : (c.relative_path ? [c.relative_path] : []);
+                    return {
+                        job_id: c.job_id || ("nb_" + c.plan_index),
+                        run_id: c.run_id,
+                        status: mappedStatus,
+                        output_files: files,
+                        started_at: c.started_at ? c.started_at / 1000 : 0,
+                        finished_at: c.finished_at ? c.finished_at / 1000 : 0,
+                        created_at: c.started_at ? c.started_at / 1000 : 0,
+                        error: c.error || "",
+                        params: { job_name: c.user_request || "", post_title: "" },
+                    };
+                });
+            }
+        }
         // Film re-renders (quick previews, finals, single-shot re-renders) are new jobs of the SAME film: count them
         // with this plan even if their run id was lost, and say in plain words what the film is doing.
         const filmGroups = Array.from(new Set(jobs.map((j) => String((j.params && j.params.scene_group) || "")).filter(Boolean)));
@@ -6403,13 +6437,17 @@
                         card.status = "failed";
                         card.stage = "error";
                         card.error = String(res.error || "Retry failed.");
-                        card.finished_at = Date.now();
+                        if (d && d.run_id) card.run_id = String(d.run_id);
+        else if (!card.run_id && S.activeRunId) card.run_id = String(S.activeRunId);
+        card.finished_at = Date.now();
                     }
                 } catch (err) {
                     card.status = "failed";
                     card.stage = "error";
                     card.error = String((err && err.message) || "Retry failed.");
-                    card.finished_at = Date.now();
+                    if (d && d.run_id) card.run_id = String(d.run_id);
+        else if (!card.run_id && S.activeRunId) card.run_id = String(S.activeRunId);
+        card.finished_at = Date.now();
                 }
                 _nbSyncSession();
                 scheduleSave("nano banana retry");
