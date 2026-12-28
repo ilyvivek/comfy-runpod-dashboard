@@ -289,32 +289,40 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
 
         // 2. Temporary chat (can run in any order)
         if (!tempChatDone) {
-          let tempBtn = document.querySelector('button[aria-label*="Temporary chat" i], button[data-test-id="temp-chat-button"], [aria-label*="Temporary chat" i]');
-          if (!tempBtn) {
-            const menuBtn = document.querySelector('button[aria-label*="Main menu" i], button[data-test-id="side-nav-menu-button"]');
-            if (menuBtn) {
-              menuBtn.click();
-              await sleep(350);
-              tempBtn = document.querySelector('button[aria-label*="Temporary chat" i], button[data-test-id="temp-chat-button"], [aria-label*="Temporary chat" i]');
-            }
-          }
-          if (tempBtn) {
-            tempBtn.click();
-            await sleep(450);
+          if (document.querySelector('button[aria-label="Turn off temporary chat" i]')) {
             tempChatDone = true;
+          } else {
+            let tempBtn = document.querySelector('button[aria-label*="Temporary chat" i], button[data-test-id="temp-chat-button"], [aria-label*="Temporary chat" i]');
+            if (!tempBtn) {
+              const menuBtn = document.querySelector('button[aria-label*="Main menu" i], button[data-test-id="side-nav-menu-button"]');
+              if (menuBtn) {
+                menuBtn.click();
+                await sleep(350);
+                tempBtn = document.querySelector('button[aria-label*="Temporary chat" i], button[data-test-id="temp-chat-button"], [aria-label*="Temporary chat" i]');
+              }
+            }
+            if (tempBtn) {
+              tempBtn.click();
+              await sleep(450);
+              tempChatDone = true;
+            }
           }
         }
 
         // 2b. Auto-close left sidebar (past chats) once tempChatDone is true
         if (tempChatDone && !sidebarClosed) {
-          const sidenav = document.querySelector('bard-sidenav, side-navigation-content, [data-test-id="side-nav"]');
-          if (sidenav && sidenav.getBoundingClientRect().width > 120) {
-            const menuBtn = document.querySelector('button[aria-label*="Main menu" i], button[data-test-id="side-nav-menu-button"]');
-            if (menuBtn) {
-              menuBtn.click();
+          const expandedNav = document.querySelector('.sidenav-with-history-container.expanded');
+          if (expandedNav) {
+            const closeBtn = document.querySelector('button[aria-label*="Close sidebar" i], button[aria-label*="Main menu" i], button[data-test-id="side-nav-menu-button"]');
+            if (closeBtn) {
+              closeBtn.click();
               await sleep(250);
             }
-            sidebarClosed = true;
+            const stillExpanded = document.querySelector('.sidenav-with-history-container.expanded');
+            const openBtn = document.querySelector('button[aria-label="Open sidebar"]');
+            if (!stillExpanded || openBtn) {
+              sidebarClosed = true;
+            }
           } else {
             sidebarClosed = true;
           }
@@ -323,7 +331,7 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
         // 3. Model selector & scraping (can run in any order)
         if (!modelDone) {
           const findModelBtn = () => {
-            const primary = Array.from(document.querySelectorAll('button[data-test-id="bard-mode-menu-button"], [data-test-id="model-selector"]')).find((el) => !el.closest('bard-sidenav, nav'));
+            const primary = Array.from(document.querySelectorAll('button[data-test-id="bard-mode-menu-button"], button[aria-label^="Open mode picker"], [data-test-id="model-selector"]')).find((el) => !el.closest('bard-sidenav, nav'));
             if (primary) return primary;
             const excludeRe = /send|stop|create image|upload|tools|microphone/i;
             const containers = document.querySelectorAll('input-container, .input-area-container, rich-textarea');
@@ -377,34 +385,42 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
             modelBtn.click();
             await sleep(350);
             const noiseRe = /upload files|add from drive|share conversation|unpin|rename|mark as unread|add to notebook|delete/i;
-            let items = Array.from(document.querySelectorAll('.cdk-overlay-pane [role="menuitem"], .cdk-overlay-pane [role="option"], .cdk-overlay-pane mat-option, .cdk-overlay-pane .bard-mode-list-button, [role="menu"] [role="menuitem"], [role="listbox"] [role="option"]')).filter((el) => el.offsetParent !== null);
+            let items = Array.from(document.querySelectorAll('.cdk-overlay-pane [role="menuitemradio"], .cdk-overlay-pane [role="menuitem"], gem-menu[role="menu"] [role="menuitemradio"], gem-menu[role="menu"] [role="menuitem"], .cdk-overlay-pane [role="option"], .cdk-overlay-pane mat-option')).filter((el) => el.offsetParent !== null);
             if (!items.length) {
-              items = Array.from(document.querySelectorAll('[role="menuitem"], [role="option"], mat-option, .bard-mode-list-button, button[data-test-id*="mode"]'));
+              items = Array.from(document.querySelectorAll('[role="menuitemradio"], [role="menuitem"], [role="option"], mat-option, button[data-test-id*="mode"]'));
             }
+            const extractLabel = (el) => {
+              const lblEl = el.querySelector('.label');
+              const subEl = el.querySelector('.sublabel');
+              if (lblEl) {
+                const l = (lblEl.innerText || '').trim();
+                const s = subEl ? (subEl.innerText || '').trim() : '';
+                return s ? `${l} (${s})` : l;
+              }
+              return (el.innerText || el.getAttribute('aria-label') || '').trim().split('\n')[0].trim();
+            };
             const seen = new Set();
             const modeLower = String(optsObj.modelMode || '').trim().toLowerCase();
             let matchedItem = null;
             for (const el of items) {
-              const label = (el.innerText || el.getAttribute('aria-label') || '').trim().split('\n')[0].trim();
+              const label = extractLabel(el);
               if (!label || seen.has(label) || noiseRe.test(label)) continue;
               seen.add(label);
-              const entry = { label };
-              if (modeLower && label.toLowerCase().includes(modeLower) && !matchedItem) {
+              const isThinkingMenu =
+                (el.getAttribute('role') === 'menuitem' && Boolean(el.querySelector('mat-icon[fonticon="arrow_right"], mat-icon[fonticon*="arrow"], mat-icon[fonticon*="chevron"]'))) ||
+                /thinking level/i.test(label);
+              const entry = { label: isThinkingMenu ? 'Thinking level' : label };
+              if (modeLower && label.toLowerCase().includes(modeLower) && !matchedItem && !isThinkingMenu) {
                 matchedItem = el;
               }
-              const isSubmenuTrigger =
-                el.getAttribute('aria-haspopup') === 'menu' ||
-                el.getAttribute('aria-expanded') !== null ||
-                Boolean(el.querySelector('mat-icon[fonticon*="arrow"], mat-icon[fonticon*="chevron"], .mat-mdc-menu-submenu-icon')) ||
-                /thinking level/i.test(label);
-              if (isSubmenuTrigger) {
+              if (isThinkingMenu) {
                 el.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
                 el.click();
                 await sleep(350);
-                const subItems = Array.from(document.querySelectorAll('.cdk-overlay-pane [role="menuitem"], .cdk-overlay-pane [role="option"], .cdk-overlay-pane mat-option')).filter((sub) => sub.offsetParent !== null);
+                const subItems = Array.from(document.querySelectorAll('.submenu-container [role="menuitemradio"], .cdk-overlay-pane [role="menuitemradio"], .submenu-container [role="menuitem"], .cdk-overlay-pane [role="option"]')).filter((sub) => sub.offsetParent !== null);
                 const children = [];
                 for (const sub of subItems) {
-                  const subLabel = (sub.innerText || sub.getAttribute('aria-label') || '').trim().split('\n')[0].trim();
+                  const subLabel = extractLabel(sub);
                   if (!subLabel || seen.has(subLabel) || noiseRe.test(subLabel)) continue;
                   seen.add(subLabel);
                   children.push(subLabel);
@@ -419,17 +435,23 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
             if (modeLower && matchedItem) {
               matchedItem.click();
               await sleep(300);
+              const updatedBtn = findModelBtn();
+              const ariaNow = (updatedBtn ? (updatedBtn.getAttribute('aria-label') || '') : '').toLowerCase();
+              if (!ariaNow || ariaNow.includes(modeLower) || !optsObj.modelMode) {
+                modelDone = true;
+              }
             } else {
               sendEscape();
               await sleep(200);
+              modelDone = true;
             }
-            modelDone = true;
           }
         }
 
         // 4. Create Image mode (ONLY after tempChatDone === true)
         if (tempChatDone && !imageModeDone) {
-          const activeChip = Array.from(document.querySelectorAll('button[aria-pressed="true"], [role="button"][aria-pressed="true"]')).find((el) =>
+          const deselectBtn = document.querySelector('button[aria-label="Deselect Images" i]');
+          const activeChip = deselectBtn || Array.from(document.querySelectorAll('button[aria-pressed="true"], [role="button"][aria-pressed="true"]')).find((el) =>
             /create image/i.test(el.innerText || el.getAttribute('aria-label') || '')
           );
           if (activeChip) {
@@ -447,9 +469,9 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
               if (toolsBtn) {
                 toolsBtn.click();
                 await sleep(350);
-                const createImgItem = Array.from(document.querySelectorAll('.gem-menu-item-label, [role="menuitem"], button, span')).find((el) =>
-                  /create image/i.test(el.innerText || '')
-                ) || document.querySelector('mat-icon[data-mat-icon-name="image_create"]')?.closest('button, [role="menuitem"]');
+                const createImgItem = Array.from(document.querySelectorAll('gem-menu-item[role="menuitemcheckbox"], [role="menuitemcheckbox"], .gem-menu-item-label, [role="menuitem"]')).find((el) =>
+                  /create image/i.test(el.innerText || el.getAttribute('aria-label') || '')
+                ) || document.querySelector('mat-icon[data-mat-icon-name="image_create"]')?.closest('button, [role="menuitem"], [role="menuitemcheckbox"]');
                 if (createImgItem) {
                   createImgItem.click();
                   await sleep(250);
@@ -824,6 +846,8 @@ class NanoBananaWebViewSubagent:
                     minimized=True,
                 )
             else:
+                if job_num > 1:
+                    time.sleep(0.5 * ((job_num - 1) % 4))
                 win = webview.create_window(
                     f"Gemini — Job #{job_num}",
                     GEMINI_URL,
@@ -864,10 +888,11 @@ class NanoBananaWebViewSubagent:
                 time.sleep(1.0)
 
             logger.info(
-                "[NanoBananaWebView] Sign-in check: signed_in=%s has_editor=%s is_signed_out=%s url=%s",
+                "[NanoBananaWebView] Sign-in check: signed_in=%s has_editor=%s is_signed_out=%s detected_model=%r url=%s",
                 state.get("signed_in"),
                 state.get("has_editor"),
                 state.get("is_signed_out"),
+                state.get("detected_model"),
                 state.get("url"),
             )
             if not state.get("signed_in"):
