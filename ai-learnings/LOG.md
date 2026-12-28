@@ -848,3 +848,11 @@ Main: 11 steps (avg 51.7k). Helper (Gemini Hydrogen Low): 18 steps (avg 55.4k), 
 - Numbers: Clean 3rd round — 1 fresh Hydrogen Low helper for edits + background build + push (`f7bc2b5`), `RESULT: ALL MARKERS IN BUNDLE`.
 - Misses: None — verified Retry already saved via canvas end-to-end, zero polling, fresh helper per pass.
 - Strategy: Keep delegating each fix+build pass to a fresh Hydrogen Low helper.
+
+## 2026-12-28 — Antigravity — Nano Banana settings, adaptive loop, parallel runs, and Plan card updates
+
+- Tool: Antigravity (main: Gemini Neon Low, helpers: Gemini Hydrogen Low — parallel backend + frontend + build)
+- Task: Add Nano Banana Settings (Hide Gemini window + scraped model picker), adaptive setup loop (Temp Chat -> Create Image only constraint), parallel execution (up to 4), and Plan card status/thumbnails.
+- Numbers: Parallel backend + frontend helpers finished in ~1.5 min, single build+commit helper (`c362d7b`, `RESULT: ALL MARKERS IN BUNDLE`).
+- Misses: None — clean parallel split kept every helper small and fast, zero polling, zero wasted rebuilds.
+- Strategy: Splitting backend + frontend across parallel Hydrogen Low helpers + 1 quick build helper is the fastest and cleanest pattern for 5-file changes.
