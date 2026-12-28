@@ -858,31 +858,51 @@ async function downloadMediaFromPage(page, beforeMediaCount, outDir, prefix, sin
     let saved = false;
     let method = "none";
     try {
-      await mediaEl.hover();
-      const container = mediaEl.locator("xpath=ancestor::div[contains(@class,'overlay-container')]").first();
-      const moreBtn = container
-        .locator('generated-image-overflow-menu button[aria-label="More options"], button[aria-label="More options"]')
-        .first();
-      if (await moreBtn.isVisible({ timeout: 1500 }).catch(() => false)) {
-        await moreBtn.click();
-        const dlMenuItem = page
-          .locator('[role="menu"].generated-image-overflow-menu [role="menuitem"]:has-text("Download"), [role="menuitem"]:has-text("Download")')
-          .first();
-        if (await dlMenuItem.isVisible({ timeout: 2000 }).catch(() => false)) {
-          const [download] = await Promise.all([
-            page.waitForEvent("download", { timeout: 20000 }),
-            dlMenuItem.click(),
-          ]);
-          await download.saveAs(targetPath);
-          saved = true;
-          method = "overflow menu";
-        } else {
-          await page.keyboard.press("Escape").catch(() => {});
-        }
+      const directDlBtn = page.locator('download-generated-image-button button[aria-label="Download full size image"]').nth(beforeMediaCount + idx);
+      const dlTarget = (await directDlBtn.isVisible({ timeout: 1000 }).catch(() => false))
+        ? directDlBtn
+        : page.locator('download-generated-image-button button[aria-label="Download full size image"]').first();
+      if (await dlTarget.isVisible({ timeout: 1000 }).catch(() => false)) {
+        const [download] = await Promise.all([
+          page.waitForEvent("download", { timeout: 20000 }),
+          dlTarget.click(),
+        ]);
+        await download.saveAs(targetPath);
+        saved = true;
+        method = "direct download button";
       }
     } catch {
-      await page.keyboard.press("Escape").catch(() => {});
       saved = false;
+    }
+
+    if (!saved) {
+      try {
+        await mediaEl.hover();
+        const container = mediaEl.locator("xpath=ancestor::div[contains(@class,'overlay-container')]").first();
+        const moreBtn = container
+          .locator('generated-image-overflow-menu button[aria-label="More options"], button[aria-label="More options"]')
+          .first();
+        if (await moreBtn.isVisible({ timeout: 1500 }).catch(() => false)) {
+          await moreBtn.click();
+          const dlMenuItem = page
+            .locator('[role="menu"].generated-image-overflow-menu [role="menuitem"]:has-text("Download"), [role="menuitem"]:has-text("Download")')
+            .first();
+          if (await dlMenuItem.isVisible({ timeout: 2000 }).catch(() => false)) {
+            const [download] = await Promise.all([
+              page.waitForEvent("download", { timeout: 20000 }),
+              dlMenuItem.click(),
+            ]);
+            await download.saveAs(targetPath);
+            saved = true;
+            method = "overflow menu";
+          } else {
+            await page.keyboard.press("Escape").catch(() => {});
+          }
+        }
+      } catch {
+        await page.keyboard.press("Escape").catch(() => {});
+        saved = false;
+      }
     }
 
     if (!saved) {
@@ -1022,10 +1042,6 @@ function attachNetworkWatcher(entry, onNetworkDone) {
       clearInterval(entry._pollTimer);
       entry._pollTimer = null;
     }
-    if (entry._safetyTimer) {
-      clearTimeout(entry._safetyTimer);
-      entry._safetyTimer = null;
-    }
     if (entry._cleanupNet) entry._cleanupNet();
     log(`domWatcher[${entry.job.job_id}]: finished (${reason})`);
     onNetworkDone(entry);
@@ -1045,10 +1061,6 @@ function attachNetworkWatcher(entry, onNetworkDone) {
     if (entry._pollTimer) {
       clearInterval(entry._pollTimer);
       entry._pollTimer = null;
-    }
-    if (entry._safetyTimer) {
-      clearTimeout(entry._safetyTimer);
-      entry._safetyTimer = null;
     }
     page.off("request", onReq);
     page.off("close", onClose);
@@ -1120,13 +1132,17 @@ function attachNetworkWatcher(entry, onNetworkDone) {
       try { window.__nbObserverCleanup(); } catch {}
     }
     let done = false;
-    const checkMedia = () => {
-      if (done) return true;
+    let stopButtonFound = false;
+    let settleTimer = null;
+
+    const hasGeneratedMedia = () => {
+      const dlBtns = document.querySelectorAll('download-generated-image-button button[aria-label="Download full size image"]');
+      if (dlBtns.length > beforeCount) return true;
       const mediaEls = Array.from(
         document.querySelectorAll('img[alt*="AI generated"], response-container img, response-container video')
       );
       const newEls = mediaEls.slice(beforeCount);
-      const ready = newEls.some((el) => {
+      return newEls.some((el) => {
         const tag = (el.tagName || "").toLowerCase();
         if (tag === "video") return Boolean(el.currentSrc || el.src);
         const src = el.getAttribute("src") || "";
@@ -1137,35 +1153,76 @@ function attachNetworkWatcher(entry, onNetworkDone) {
           el.matches('img[alt*="AI generated"]')
         );
       });
-      if (ready) {
-        done = true;
-        if (typeof window[cbName] === "function") window[cbName]("media_ready_observer");
+    };
+
+    const isStopVisible = () => {
+      const stopBtn = document.querySelector('button[aria-label*="Stop"]');
+      return Boolean(stopBtn && stopBtn.offsetParent !== null);
+    };
+
+    const triggerDone = (reason) => {
+      if (done) return;
+      done = true;
+      if (settleTimer) {
+        clearTimeout(settleTimer);
+        settleTimer = null;
+      }
+      if (window.__nbObserverCleanup) {
+        try { window.__nbObserverCleanup(); } catch {}
+      }
+      if (typeof window[cbName] === "function") window[cbName](reason);
+    };
+
+    const checkState = () => {
+      if (done) return true;
+      if (hasGeneratedMedia()) {
+        triggerDone("media_ready_observer");
         return true;
+      }
+      const stopVis = isStopVisible();
+      if (stopVis) {
+        stopButtonFound = true;
+        if (settleTimer) {
+          clearTimeout(settleTimer);
+          settleTimer = null;
+        }
+      } else if (stopButtonFound && !settleTimer) {
+        settleTimer = setTimeout(() => {
+          settleTimer = null;
+          if (done) return;
+          if (hasGeneratedMedia() || !isStopVisible()) {
+            triggerDone("generation_stopped");
+          }
+        }, 500);
       }
       return false;
     };
-    if (checkMedia()) return;
+
+    if (checkState()) return;
     const observer = new MutationObserver(() => {
-      if (checkMedia()) {
-        observer.disconnect();
-      }
+      checkState();
     });
     observer.observe(document.body || document.documentElement, {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["src", "alt"],
+      attributeFilter: ["src", "alt", "aria-label", "style", "class"],
     });
+    const intervalId = setInterval(() => {
+      checkState();
+    }, 500);
     window.__nbObserverCleanup = () => {
       done = true;
+      if (settleTimer) {
+        clearTimeout(settleTimer);
+        settleTimer = null;
+      }
+      clearInterval(intervalId);
       observer.disconnect();
     };
   }, { beforeCount: entry.beforeMediaCount || 0, cbName: signalName }).catch(() => {});
 
   entry._pollTimer = setInterval(pollDom, 3000);
-  entry._safetyTimer = setTimeout(() => {
-    finish("safety_timeout_45s");
-  }, 45000);
 }
 
 async function triggerMigRetry(page) {
@@ -1225,7 +1282,29 @@ async function cmdDaemon() {
   const activeEntries = new Set();
   let isIdleEmitted = false;
   let shuttingDown = false;
+  let isDownloading = false;
+  let tabCyclerTimer = null;
+  let tabCycleIdx = 0;
   let wakeResolve = null;
+
+  const syncTabCycler = () => {
+    const shouldCycle = !shuttingDown && activeEntries.size > 1 && submissionQueue.length === 0 && !isDownloading;
+    if (shouldCycle && !tabCyclerTimer) {
+      tabCyclerTimer = setInterval(() => {
+        if (shuttingDown || activeEntries.size <= 1 || submissionQueue.length > 0 || isDownloading) return;
+        const entries = Array.from(activeEntries);
+        if (entries.length <= 1) return;
+        const target = entries[tabCycleIdx % entries.length];
+        tabCycleIdx = (tabCycleIdx + 1) % entries.length;
+        if (target && target.page && !target.page.isClosed()) {
+          target.page.bringToFront().catch(() => {});
+        }
+      }, 2000);
+    } else if (!shouldCycle && tabCyclerTimer) {
+      clearInterval(tabCyclerTimer);
+      tabCyclerTimer = null;
+    }
+  };
 
   const wake = () => {
     if (wakeResolve) {
@@ -1250,9 +1329,12 @@ async function cmdDaemon() {
       clearInterval(parentWatchdog);
       parentWatchdog = null;
     }
+    if (tabCyclerTimer) {
+      clearInterval(tabCyclerTimer);
+      tabCyclerTimer = null;
+    }
     wake();
     for (const entry of activeEntries) {
-      if (entry._safetyTimer) clearTimeout(entry._safetyTimer);
       if (entry._cleanupNet) entry._cleanupNet();
     }
     try {
@@ -1378,6 +1460,15 @@ async function cmdDaemon() {
           }
         }
 
+        let isTempChat = false;
+        const tempChatBtn = page.locator('button[aria-label="Temporary chat"], button[data-test-id="temp-chat-button"]').first();
+        if (await tempChatBtn.isVisible({ timeout: 1500 }).catch(() => false)) {
+          await tempChatBtn.click().catch(() => {});
+          await page.waitForTimeout(200);
+          isTempChat = true;
+          log(`cmdDaemon: enabled Temporary Chat for job_id=${job.job_id}`);
+        }
+
         await ensureCreateImageMode(page);
 
         if (job.ref) {
@@ -1403,10 +1494,10 @@ async function cmdDaemon() {
           tStart,
           detectedModel,
           beforeMediaCount,
+          isTempChat,
           retryCount: 0,
           _genRequestStarted: false,
           _cleanupNet: null,
-          _safetyTimer: null,
         };
         activeEntries.add(entry);
         attachNetworkWatcher(entry, (doneEntry) => {
@@ -1450,7 +1541,10 @@ async function cmdDaemon() {
     }
 
     // 2. Download Queue (only when submissionQueue is empty)
+    syncTabCycler();
     if (submissionQueue.length === 0 && downloadQueue.length > 0 && !shuttingDown) {
+      isDownloading = true;
+      syncTabCycler();
       const entry = downloadQueue.shift();
       const { job, page } = entry;
       try {
@@ -1504,9 +1598,13 @@ async function cmdDaemon() {
           );
         }
 
-        await deleteGeminiChat(page);
+        if (!entry.isTempChat) {
+          await deleteGeminiChat(page);
+        }
         await closeOrResetTab(context, page);
         activeEntries.delete(entry);
+        isDownloading = false;
+        syncTabCycler();
 
         const durationS = Math.round(((Date.now() - entry.tStart) / 1000) * 10) / 10;
         outJson({
@@ -1524,8 +1622,12 @@ async function cmdDaemon() {
         const errMsg = String(err && err.message ? err.message : err);
         log(`cmdDaemon: download/retry failed for job_id=${job.job_id}: ${errMsg}`);
         activeEntries.delete(entry);
+        isDownloading = false;
+        syncTabCycler();
         if (entry._cleanupNet) entry._cleanupNet();
-        await deleteGeminiChat(page).catch(() => {});
+        if (!entry.isTempChat) {
+          await deleteGeminiChat(page).catch(() => {});
+        }
         await closeOrResetTab(context, page).catch(() => {});
         outJson({
           event: "job_failed",

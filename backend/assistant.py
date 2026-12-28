@@ -7019,7 +7019,7 @@ async def _chat_stream_inner(
                                 def _make_callbacks(req_prompt: str, plan_idx: int, req_item: dict[str, Any]):
                                     def _on_done(ev: dict[str, Any]) -> None:
                                         nonlocal _nb_pending, _nb_detected_model
-                                        saved = [Path(p) for p in (ev.get("files") or ([ev["path"]] if ev.get("path") else [])) if p]
+                                        saved = [Path(p) for p in (ev.get("files") or ([ev["path"]] if ev.get("path") else ([ev["file"]] if ev.get("file") else []))) if p]
                                         if saved:
                                             _nb_loop.call_soon_threadsafe(
                                                 lambda sp=saved, rp=req_prompt, pi=plan_idx, ri=req_item: asyncio.create_task(
