@@ -7,6 +7,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import shutil
 import threading
 import time
@@ -871,6 +872,8 @@ class NanoBananaAntigravitySubagent:
                 set_agy_cooldown(err_msg)
         finally:
             release_agy_mute(batch_mute_id)
+            if conv_id:
+                _archive_conversation(conv_id)
 
         for idx, j in enumerate(jobs):
             if idx in done_indices:

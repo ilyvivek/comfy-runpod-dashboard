@@ -3902,7 +3902,16 @@
         updateProgressAndNotifications();
     }
 
+    let _outputsRenderRaf = 0;
     function renderOutputsPanel() {
+        if (_outputsRenderRaf) return;
+        _outputsRenderRaf = requestAnimationFrame(() => {
+            _outputsRenderRaf = 0;
+            _renderOutputsPanelNow();
+        });
+    }
+
+    function _renderOutputsPanelNow() {
         trackPod();
         renderOutputsTimeline();   // puts the live pod card in its slot first
         renderPodCard();
