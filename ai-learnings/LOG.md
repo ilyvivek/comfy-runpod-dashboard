@@ -978,3 +978,10 @@ Task: Fix AGY batch parent-folder image pickup and WebView2 waiting-slot timeout
 Numbers: 2 Hydrogen Low helpers (10 steps avg 34k + ~10 steps), 0 bloated helpers, 2 background builds, all edits cleanly delegated.
 Misses: None in round 2 (all reads batched, exact file:line evidence before planning).
 Next time: Keep this exact fast diagnose -> plan -> delegate to Hydrogen Low workflow.
+
+## 2026-12-29 — Antigravity — AGY batch quota cooldown & WebView2 no-image response logging
+
+Task: Detect AGY batch quota errors for 4h cooldown and log full Gemini response on WebView2 no-image failure.
+Numbers: 3 Hydrogen Low helpers (10 steps each, avg 34k-38k), 0 bloated helpers, 3 background builds, all edits cleanly delegated.
+Misses: None in round 3 (1 log check, 1 plan, 1 clean helper).
+Next time: Keep this exact fast diagnose -> plan -> delegate workflow.
