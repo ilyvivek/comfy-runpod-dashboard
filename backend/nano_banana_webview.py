@@ -121,6 +121,9 @@ def _embed_nano_banana_metadata(png_path: Path, meta: dict[str, Any]) -> None:
 
 
 _SIGNIN_WIN_LOCK = threading.Lock()
+_MAX_CONCURRENT_WINDOWS = 5
+_WINDOW_SEM = threading.Semaphore(_MAX_CONCURRENT_WINDOWS)
+_CREATE_WINDOW_LOCK = threading.Lock()
 _SIGNIN_WIN: Any = None
 
 
@@ -932,31 +935,34 @@ class NanoBananaWebViewSubagent:
     ) -> None:
         global _STATUS_CACHE, _STATUS_CACHE_TS
         win = None
+        self._emit_status(on_status, job_id, "Waiting for open Gemini slot...")
+        _WINDOW_SEM.acquire()
         try:
             from backend.nano_banana_settings import load_nano_banana_settings
             hide_gemini_window = bool(load_nano_banana_settings().get("hide_gemini_window", True))
             self._emit_status(on_status, job_id, "Opening Gemini...")
             if job_num > 1:
                 time.sleep(0.5 * ((job_num - 1) % 4))
-            if hide_gemini_window:
-                win = webview.create_window(
-                    f"Gemini — Job #{job_num}",
-                    GEMINI_URL,
-                    width=1280,
-                    height=900,
-                    x=-32000,
-                    y=-32000,
-                    hidden=False,
-                )
-            else:
-                win = webview.create_window(
-                    f"Gemini — Job #{job_num}",
-                    GEMINI_URL,
-                    width=1280,
-                    height=900,
-                    hidden=False,
-                    maximized=True,
-                )
+            with _CREATE_WINDOW_LOCK:
+                if hide_gemini_window:
+                    win = webview.create_window(
+                        f"Gemini — Job #{job_num}",
+                        GEMINI_URL,
+                        width=1280,
+                        height=900,
+                        x=-32000,
+                        y=-32000,
+                        hidden=False,
+                    )
+                else:
+                    win = webview.create_window(
+                        f"Gemini — Job #{job_num}",
+                        GEMINI_URL,
+                        width=1280,
+                        height=900,
+                        hidden=False,
+                        maximized=True,
+                    )
 
             def _log_window_diag(stage: str) -> None:
                 native_form = getattr(win, "native", None)
@@ -993,11 +999,6 @@ class NanoBananaWebViewSubagent:
             if hide_gemini_window:
                 try:
                     native_form = getattr(win, "native", None)
-                    if native_form is not None:
-                        try:
-                            native_form.ShowInTaskbar = False
-                        except Exception:
-                            pass
                     handle = getattr(native_form, "Handle", None) if native_form is not None else None
                     if handle is not None:
                         hwnd = int(handle.ToInt64())
@@ -1388,6 +1389,7 @@ class NanoBananaWebViewSubagent:
                     win.destroy()
                 except Exception:
                     pass
+            _WINDOW_SEM.release()
 
     def shutdown(self) -> None:
         """Destroy any active worker windows on app exit."""
