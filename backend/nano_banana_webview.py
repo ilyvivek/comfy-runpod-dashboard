@@ -475,7 +475,16 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
             if ((modeLower && matchedModelItem) || (thinkingLower && matchedThinkingItem)) {
               const updatedBtn = findModelBtn();
               const ariaNow = (updatedBtn ? (updatedBtn.getAttribute('aria-label') || '') : '').toLowerCase();
-              if (!ariaNow || !modeLower || ariaNow.includes(modeLower)) {
+              const parenMatch = modeLower.match(/\(([^)]+)\)/);
+              const subToken = parenMatch ? parenMatch[1].trim() : '';
+              const baseToken = modeLower.split('(')[0].trim();
+              const ariaMatchesMode =
+                !ariaNow ||
+                !modeLower ||
+                ariaNow.includes(modeLower) ||
+                (subToken && ariaNow.includes(subToken)) ||
+                (baseToken && ariaNow.includes(baseToken));
+              if (ariaMatchesMode) {
                 modelDone = true;
               }
             } else {
