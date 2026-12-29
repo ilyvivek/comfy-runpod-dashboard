@@ -200,7 +200,11 @@ async def get_status(force: bool = False) -> dict[str, Any]:
     return res
 
 
-async def prepare_session(model_mode: str | None = None, new_chat: bool = False) -> dict[str, Any]:
+async def prepare_session(
+    model_mode: str | None = None,
+    new_chat: bool = False,
+    thinking_level: str | None = None,
+) -> dict[str, Any]:
     """Verify Antigravity bridge connectivity."""
     return await get_status(force=True)
 
@@ -317,6 +321,7 @@ class NanoBananaAntigravitySubagent:
         post_title: str = "",
         job_name: str = "",
         model_mode: str = "",
+        thinking_level: str = "",
         output_dir: str | Path | None = None,
         on_image_done: Callable[[dict[str, Any]], None] | None = None,
         on_job_failed: Callable[[dict[str, Any]], None] | None = None,
@@ -365,6 +370,7 @@ class NanoBananaAntigravitySubagent:
                 plan_index=plan_index,
                 batch_id=batch_id,
                 retry_count=int(retry_count or 0),
+                thinking_level=thinking_level,
                 output_dir=output_dir,
                 on_image_done=on_image_done,
                 on_job_failed=on_job_failed,
@@ -430,6 +436,7 @@ class NanoBananaAntigravitySubagent:
         on_image_done: Callable[[dict[str, Any]], None] | None,
         on_job_failed: Callable[[dict[str, Any]], None] | None,
         on_status: Callable[[dict[str, Any]], None] | None,
+        thinking_level: str = "",
     ) -> str:
         from backend.nano_banana_webview import get_nano_banana_subagent as _get_wv_subagent
 
@@ -476,6 +483,7 @@ class NanoBananaAntigravitySubagent:
             aspect_ratio=aspect_ratio,
             reference_image=reference_image,
             plan_index=plan_index,
+            thinking_level=thinking_level,
             output_dir=output_dir,
             on_image_done=_wv_done,
             on_job_failed=_wv_fail,
@@ -804,6 +812,7 @@ class NanoBananaAntigravitySubagent:
                     plan_index=plan_index,
                     batch_id=batch_id,
                     retry_count=retry_count,
+                    thinking_level=thinking_level,
                     output_dir=output_dir,
                     on_image_done=on_image_done,
                     on_job_failed=on_job_failed,
@@ -882,6 +891,7 @@ async def generate_image(
     model_mode: str | None = None,
     aspect_ratio: str = "",
     resolution: str = "",
+    thinking_level: str | None = None,
     new_chat: bool = True,
     status_cb: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
@@ -921,6 +931,7 @@ async def generate_image(
         resolution=resolution,
         reference_image=reference_image,
         model=model_mode or _MODEL_NAME,
+        thinking_level=str(thinking_level or ""),
         new_chat=new_chat,
         on_image_done=_on_done,
         on_job_failed=_on_fail,
