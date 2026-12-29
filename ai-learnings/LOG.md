@@ -948,3 +948,11 @@ ano_banana_antigravity.py (which is the default backend).
 - **What went well:** Batched initial reads (hand-off + LEARNINGS + target file), deleted hand-off cleanly, planned and stopped before editing, verified exact Gemini `aria-label` strings from the user's recording, and delegated edit + rebuild + push to a tiny 8-step Hydrogen (Low) helper.
 - **Misses:** When the user closed the recorder Chrome window, `record.js` stayed open waiting for its in-page Done button; sending a newline to stdin didn't exit it, causing a ~5 min wait before we killed the task and read `recorder.log` directly.
 - **Next time:** Remind the user to click the recorder's in-page Done button (or if they close Chrome directly, check `recorder.log` right away instead of waiting on stdin).
+
+## 2026-12-28 — Antigravity — Replace WebView2 hardcoded sleeps with MutationObserver waitFor and cap 3 windows
+
+- **Task:** Replace all WebView2 hardcoded JS `sleep(...)` calls with AutoMIG-style `MutationObserver` `waitFor`, skip re-clicking already-selected model, lower WebView2 concurrent cap 5 -> 3, and start 60s timeout when queued WebView2 job acquires its window slot.
+- **Numbers:** Main 30 API steps total (avg 53.4k/step, 90% cache hit); Helper 2 (`a2d9f663`, Hydrogen Low) 13 API steps (avg 56.3k/step, 92% cache hit); 1 build for this pass (`RESULT: ALL MARKERS IN BUNDLE`), commit `bb6b951`.
+- **What went well:** Checked `dist\dashboard.log` with a single filtered search, inspected AutoMIG's `MutationObserver` pattern in one batched turn, planned and stopped before editing, and delegated the 2-file edit + rebuild + push cleanly to a fresh 13-step Hydrogen (Low) helper with zero `sleep(` left in WebView2 JS.
+- **Misses:** First `dist\dashboard.log` tail (300 lines) missed the Nano Banana entries due to uvicorn/poll noise, requiring a second tail (2500 lines).
+- **Next time:** Use a wider tail (e.g. 2500+ lines) or direct `Select-String` on `dist\dashboard.log` on the first pass when looking for recent generation runs.
