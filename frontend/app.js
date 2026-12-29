@@ -5132,6 +5132,7 @@ async function startPod(fallbackStrategy = null) {
 }
 
 async function terminatePod() {
+    window.__manualPodStopAt = Date.now();
     log("Terminate button pressed — killing the pod to stop billing.");
     try {
         await api("/api/pod/terminate", { method: "POST" });
@@ -14387,6 +14388,12 @@ const summary = document.createElement("summary");
        agent can propose a fix (e.g. add a model) instead of the plan silently
        stopping. Called from the generation_error websocket handler. */
     window.__assistantError = (msg) => {
+        const manualStopRecent = Boolean(window.__manualPodStopAt && (Date.now() - window.__manualPodStopAt) < 30000);
+        const isPodTermMsg = /pod was terminated|terminated by user|cancelled|rejected the result request/i.test(String(msg || ""));
+        if (manualStopRecent || isPodTermMsg) {
+            log("[Dashboard] Skipping auto-message to assistant: pod was manually stopped.");
+            return;
+        }
         const box = $("assistant-messages");
         const errText = `⚠ Generation failed: ${msg}. Ask the assistant to fix it (e.g. add a model) and retry.`;
         // the same failure can be reported twice (job event + run event): show one red line, not two
@@ -14401,6 +14408,11 @@ const summary = document.createElement("summary");
         }
         box.scrollTop = box.scrollHeight;
         log(`[Dashboard] Generation error surfaced to assistant: ${msg}`, "err");
+        const autofixChk = $("assistant-autofix");
+        if (autofixChk && !autofixChk.checked) {
+            log("[Dashboard] Skipping auto-message to assistant: AI auto-fix is disabled.");
+            return;
+        }
         // AUTO-OPEN the assistant panel (user request 2026-08-27): the user
         // must SEE that the AI was triggered and is working, otherwise they
         // don't know it's active. setPanelOpen is defined in this scope.

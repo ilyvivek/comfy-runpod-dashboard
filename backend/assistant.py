@@ -7405,6 +7405,14 @@ async def _chat_stream_inner(
                     _log_ai_behavior(clean_reply, reasoning, actions, plan)
                     _scan_reply_for_confusion(clean_reply)
                     record_thinking(reasoning, clean_reply)
+                    _safe_raw_reply = reply
+                    if _looks_like_refusal(reply):
+                        _stripped_raw = _strip_refusal_text(reply)
+                        _safe_raw_reply = _stripped_raw if _stripped_raw else "[Previous turn declined]"
+                        logger.info(
+                            "[Assistant] Stripped refusal text from raw_reply before history storage (%d -> %d chars).",
+                            len(reply), len(_safe_raw_reply),
+                        )
                     done_event: dict[str, Any] = {
                         "type": "done",
                         "reply": clean_reply,
@@ -7414,7 +7422,7 @@ async def _chat_stream_inner(
                         # conversation history so the AI sees all of its own
                         # previous outputs (fetches, plans, edits) as context on
                         # later turns — not just the prose.
-                        "raw_reply": reply,
+                        "raw_reply": _safe_raw_reply,
                         "actions": actions,
                         "plan": plan,
                         "plan_blocked": bool(_plan_blocked_reason),
