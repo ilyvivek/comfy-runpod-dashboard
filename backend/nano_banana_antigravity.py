@@ -370,7 +370,8 @@ class NanoBananaAntigravitySubagent:
                 plan_index=plan_index,
                 batch_id=batch_id,
                 retry_count=int(retry_count or 0),
-                thinking_level=thinking_level,
+                model_mode=str(model_mode or defaults.get("model_mode") or "").strip(),
+                thinking_level=str(thinking_level or defaults.get("thinking_level") or "").strip(),
                 output_dir=output_dir,
                 on_image_done=on_image_done,
                 on_job_failed=on_job_failed,
@@ -420,6 +421,23 @@ class NanoBananaAntigravitySubagent:
         t.start()
         return job_id
 
+    @staticmethod
+    def _is_complete_image(path: Path) -> bool:
+        try:
+            if not path.exists() or path.stat().st_size < 30000:
+                return False
+            suf = path.suffix.lower()
+            with path.open("rb") as fh:
+                fh.seek(-16, 2)
+                tail = fh.read(16)
+            if suf == ".png":
+                return b"IEND" in tail
+            if suf in (".jpg", ".jpeg"):
+                return b"\xff\xd9" in tail
+            return True
+        except Exception:
+            return False
+
     def _fallback_to_webview2(
         self,
         *,
@@ -437,6 +455,7 @@ class NanoBananaAntigravitySubagent:
         on_image_done: Callable[[dict[str, Any]], None] | None,
         on_job_failed: Callable[[dict[str, Any]], None] | None,
         on_status: Callable[[dict[str, Any]], None] | None,
+        model_mode: str = "",
         thinking_level: str = "",
     ) -> str:
         from backend.nano_banana_webview import get_nano_banana_subagent as _get_wv_subagent
@@ -484,6 +503,7 @@ class NanoBananaAntigravitySubagent:
             aspect_ratio=aspect_ratio,
             reference_image=reference_image,
             plan_index=plan_index,
+            model_mode=model_mode,
             thinking_level=thinking_level,
             output_dir=output_dir,
             on_image_done=_wv_done,
@@ -586,11 +606,10 @@ class NanoBananaAntigravitySubagent:
                 f"You MUST ONLY use the image-generator subagent to create the image. "
                 f"NEVER write, draw, or synthesize a placeholder, blank, or solid-color image using Python, Pillow, or any other tool. "
                 f"If image-generator refuses or fails, do NOT create any file — simply reply with REFUSED and the reason.\n\n"
-                f"Use the image-generator subagent to generate this image and save or copy the resulting image file "
-                f"to the exact path: {stage_path}\n"
+                f"Call image-generator immediately with this prompt and reply DONE once it returns — do NOT waste a turn copying or moving the file.\n"
                 f"{extra_block}\n"
                 f"Prompt:\n{prompt}\n\n"
-                f"Do not ask questions. Once the file is saved at {stage_path}, reply with DONE and the file path."
+                f"Do not ask questions."
             )
             create_payload: dict[str, Any] = {
                 "title": "Nano Banana Image",
@@ -623,10 +642,20 @@ class NanoBananaAntigravitySubagent:
             last_msg = "Generating image via Antigravity..."
             deadline = time.monotonic() + 900.0
             idle_since: float | None = None
+            last_api_poll: float = 0.0
             while time.monotonic() < deadline and not self._stop_event.is_set():
-                time.sleep(2.0)
-                if stage_path.exists() and stage_path.stat().st_size > 0:
-                    time.sleep(0.5)
+                time.sleep(0.5)
+                if self._is_complete_image(stage_path):
+                    break
+                brain_found = False
+                for scan_id in [conv_id, *child_ids]:
+                    found = _find_newest_brain_image(scan_id)
+                    if found is not None and self._is_complete_image(found):
+                        stage_path.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(found, stage_path)
+                        brain_found = True
+                        break
+                if brain_found:
                     break
 
                 prog = _read_transcript_progress(conv_id, child_ids)
@@ -639,6 +668,10 @@ class NanoBananaAntigravitySubagent:
                         on_status, job_id, last_stage, last_msg,
                         conversation_id=conv_id, **status_ctx,
                     )
+
+                if time.monotonic() - last_api_poll < 2.0:
+                    continue
+                last_api_poll = time.monotonic()
 
                 g_ok, g_data, g_err = _call_service(
                     "GetConversation",
@@ -676,7 +709,7 @@ class NanoBananaAntigravitySubagent:
                     now = time.monotonic()
                     if idle_since is None:
                         idle_since = now
-                    elif now - idle_since >= 15.0:
+                    elif now - idle_since >= 3.0:
                         break
                 else:
                     idle_since = None
@@ -815,7 +848,8 @@ class NanoBananaAntigravitySubagent:
                         plan_index=plan_index,
                         batch_id=batch_id,
                         retry_count=retry_count,
-                        thinking_level=thinking_level,
+                        model_mode=str(model_mode or load_nano_banana_settings().get("model_mode") or "").strip(),
+                        thinking_level=str(thinking_level or load_nano_banana_settings().get("thinking_level") or "").strip(),
                         output_dir=output_dir,
                         on_image_done=on_image_done,
                         on_job_failed=on_job_failed,

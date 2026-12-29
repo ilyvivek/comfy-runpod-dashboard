@@ -222,7 +222,7 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
   let imageModeDone = false;
   let modelDone = false;
   let modelSkipped = false;
-  let editorFocusedForModel = false;
+  let lastEditorFocusTs = 0;
   let readyWithoutModelTs = 0;
   let modelDiagButtons = [];
   let promptTyped = false;
@@ -355,12 +355,15 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
             return null;
           };
           let modelBtn = findModelBtn();
-          if (!modelBtn && !editorFocusedForModel) {
-            editorFocusedForModel = true;
+          if (!modelBtn && (Date.now() - lastEditorFocusTs >= 1200)) {
+            lastEditorFocusTs = Date.now();
             const ed = findEditor();
             if (ed) {
+              try { ed.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); } catch (_) {}
+              try { ed.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })); } catch (_) {}
               ed.click();
               ed.focus();
+              try { ed.dispatchEvent(new Event('focus', { bubbles: true })); } catch (_) {}
               await sleep(300);
               modelBtn = findModelBtn();
             }
