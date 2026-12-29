@@ -772,6 +772,10 @@ class NanoBananaWebViewSubagent:
             except Exception:
                 pass
             try:
+                win.move(80, 60)
+            except Exception:
+                pass
+            try:
                 win.maximize()
             except Exception:
                 pass
@@ -907,7 +911,7 @@ class NanoBananaWebViewSubagent:
                     height=900,
                     x=-32000,
                     y=-32000,
-                    hidden=True,
+                    hidden=False,
                 )
             else:
                 win = webview.create_window(
@@ -950,6 +954,23 @@ class NanoBananaWebViewSubagent:
                 )
 
             _log_window_diag("create_window")
+
+            if hide_gemini_window:
+                try:
+                    native_form = getattr(win, "native", None)
+                    handle = getattr(native_form, "Handle", None) if native_form is not None else None
+                    if handle is not None:
+                        hwnd = int(handle.ToInt64())
+                        if hwnd:
+                            import ctypes
+                            GWL_EXSTYLE = -20
+                            WS_EX_TOOLWINDOW = 0x00000080
+                            WS_EX_APPWINDOW = 0x00040000
+                            ex_style = ctypes.windll.user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+                            new_style = (ex_style | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW
+                            ctypes.windll.user32.SetWindowLongW(hwnd, GWL_EXSTYLE, new_style)
+                except Exception:
+                    pass
 
             try:
                 win.events.shown += lambda: _log_window_diag("events.shown")
