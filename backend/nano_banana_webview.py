@@ -223,19 +223,27 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
       } catch (_) {}
       let settled = false;
       let timer = null;
+      let rafId = null;
       const done = (val) => {
         if (settled) return;
         settled = true;
+        if (rafId !== null) cancelAnimationFrame(rafId);
         try { observer.disconnect(); } catch (_) {}
         if (timer) clearTimeout(timer);
         resolve(val);
       };
-      const observer = new MutationObserver(() => {
-        try {
-          const res = checkFn();
-          if (res) done(res);
-        } catch (_) {}
-      });
+      const scheduleCheck = () => {
+        if (rafId !== null || settled) return;
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          if (settled) return;
+          try {
+            const res = checkFn();
+            if (res) done(res);
+          } catch (_) {}
+        });
+      };
+      const observer = new MutationObserver(scheduleCheck);
       try {
         observer.observe(document.body || document.documentElement, {
           childList: true,
@@ -446,110 +454,112 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
             if (modelBtn) {
               const modeLower = String(optsObj.modelMode || '').trim().toLowerCase();
               const thinkingLower = String(optsObj.thinkingLevel || '').trim().toLowerCase();
-              const parenMatch = modeLower.match(/\(([^)]+)\)/);
-              const subToken = parenMatch ? parenMatch[1].trim() : '';
-              const baseToken = modeLower.split('(')[0].trim();
-              const matchesRequestedModel = (ariaStr) => {
-                const a = String(ariaStr || '').toLowerCase();
-                return (
-                  !a ||
-                  !modeLower ||
-                  a.includes(modeLower) ||
-                  (subToken && a.includes(subToken)) ||
-                  (baseToken && a.includes(baseToken))
-                );
-              };
-              const initialAria = (modelBtn.getAttribute('aria-label') || '').toLowerCase();
-              const alreadySelected = Boolean(modeLower && initialAria && matchesRequestedModel(initialAria));
-              if (alreadySelected && !thinkingLower) {
+              if (!modeLower && !thinkingLower) {
                 modelDone = true;
               } else {
-                modelBtn.click();
-                const noiseRe = /upload files|add from drive|share conversation|unpin|rename|mark as unread|add to notebook|delete/i;
-                let items = await waitFor(() => {
-                  const arr = Array.from(document.querySelectorAll('.cdk-overlay-pane [role="menuitemradio"], .cdk-overlay-pane [role="menuitem"], gem-menu[role="menu"] [role="menuitemradio"], gem-menu[role="menu"] [role="menuitem"], .cdk-overlay-pane [role="option"], .cdk-overlay-pane mat-option')).filter((el) => el.offsetParent !== null);
-                  return arr.length ? arr : null;
-                }, 2500) || [];
-                if (!items.length) {
-                  items = Array.from(document.querySelectorAll('[role="menuitemradio"], [role="menuitem"], [role="option"], mat-option, button[data-test-id*="mode"]'));
-                }
-                const extractLabel = (el) => {
-                  const lblEl = el.querySelector('.label');
-                  const subEl = el.querySelector('.sublabel');
-                  if (lblEl) {
-                    const l = (lblEl.innerText || '').trim();
-                    const s = subEl ? (subEl.innerText || '').trim() : '';
-                    return s ? `${l} (${s})` : l;
-                  }
-                  return (el.innerText || el.getAttribute('aria-label') || '').trim().split('\n')[0].trim();
+                const parenMatch = modeLower.match(/\(([^)]+)\)/);
+                const subToken = parenMatch ? parenMatch[1].trim() : '';
+                const baseToken = modeLower.split('(')[0].trim();
+                const matchesRequestedModel = (ariaStr) => {
+                  const a = String(ariaStr || '').toLowerCase();
+                  return (
+                    !a ||
+                    !modeLower ||
+                    a.includes(modeLower) ||
+                    (subToken && a.includes(subToken)) ||
+                    (baseToken && a.includes(baseToken))
+                  );
                 };
-                const seen = new Set();
-                let matchedModelItem = null;
-                let matchedThinkingItem = null;
-                for (const el of items) {
-                  const label = extractLabel(el);
-                  if (!label || seen.has(label) || noiseRe.test(label)) continue;
-                  seen.add(label);
-                  const isThinkingMenu =
-                    (el.getAttribute('role') === 'menuitem' && Boolean(el.querySelector('mat-icon[fonticon="arrow_right"], mat-icon[fonticon*="arrow"], mat-icon[fonticon*="chevron"]'))) ||
-                    /thinking level/i.test(label);
-                  if (!alreadySelected && modeLower && label.toLowerCase().includes(modeLower) && !matchedModelItem && !isThinkingMenu) {
-                    matchedModelItem = el;
-                  }
-                  if (thinkingLower && isThinkingMenu) {
-                    el.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
-                    el.click();
-                    const subItems = await waitFor(() => {
-                      const arr = Array.from(document.querySelectorAll('.submenu-container [role="menuitemradio"], .cdk-overlay-pane [role="menuitemradio"], .submenu-container [role="menuitem"], .cdk-overlay-pane [role="option"]')).filter((sub) => sub.offsetParent !== null);
+                const initialAria = (modelBtn.getAttribute('aria-label') || modelBtn.innerText || '').toLowerCase();
+                const alreadySelected = Boolean(modeLower && initialAria && matchesRequestedModel(initialAria));
+                if (alreadySelected && !thinkingLower) {
+                  modelDone = true;
+                } else {
+                  const noiseRe = /upload files|add from drive|share conversation|unpin|rename|mark as unread|add to notebook|delete/i;
+                  const extractLabel = (el) => {
+                    const lblEl = el.querySelector('.label');
+                    const subEl = el.querySelector('.sublabel');
+                    if (lblEl) {
+                      const l = (lblEl.innerText || '').trim();
+                      const s = subEl ? (subEl.innerText || '').trim() : '';
+                      return s ? `${l} (${s})` : l;
+                    }
+                    return (el.innerText || el.getAttribute('aria-label') || '').trim().split('\n')[0].trim();
+                  };
+                  const getMenuItems = () =>
+                    Array.from(document.querySelectorAll('.cdk-overlay-pane [role="menuitemradio"], .cdk-overlay-pane [role="menuitem"], gem-menu[role="menu"] [role="menuitemradio"], gem-menu[role="menu"] [role="menuitem"], .cdk-overlay-pane [role="option"], .cdk-overlay-pane mat-option')).filter((el) => el.offsetParent !== null);
+
+                  if (!alreadySelected && modeLower) {
+                    modelBtn.click();
+                    let items = await waitFor(() => {
+                      const arr = getMenuItems();
                       return arr.length ? arr : null;
-                    }, 2000) || [];
-                    for (const sub of subItems) {
-                      const subLabel = extractLabel(sub);
-                      if (!subLabel || seen.has(subLabel) || noiseRe.test(subLabel)) continue;
-                      seen.add(subLabel);
-                      if (subLabel.toLowerCase().includes(thinkingLower) && !matchedThinkingItem) {
-                        matchedThinkingItem = sub;
+                    }, 2500) || [];
+                    if (!items.length) {
+                      items = Array.from(document.querySelectorAll('[role="menuitemradio"], [role="menuitem"], [role="option"], mat-option, button[data-test-id*="mode"]'));
+                    }
+                    let matchedModelItem = null;
+                    for (const el of items) {
+                      const label = extractLabel(el);
+                      if (!label || noiseRe.test(label)) continue;
+                      const isThinkingMenu =
+                        (el.getAttribute('role') === 'menuitem' && Boolean(el.querySelector('mat-icon[fonticon="arrow_right"], mat-icon[fonticon*="arrow"], mat-icon[fonticon*="chevron"]'))) ||
+                        /thinking level/i.test(label);
+                      if (!isThinkingMenu && label.toLowerCase().includes(modeLower)) {
+                        matchedModelItem = el;
+                        break;
                       }
                     }
-                  }
-                }
-                if (!alreadySelected && modeLower && matchedModelItem) {
-                  matchedModelItem.click();
-                  await waitFor(() => {
-                    const b = findModelBtn();
-                    const a = (b ? (b.getAttribute('aria-label') || '') : '').toLowerCase();
-                    return matchesRequestedModel(a);
-                  }, 2000);
-                }
-                if (thinkingLower && matchedThinkingItem) {
-                  if (matchedModelItem) {
-                    const reopenBtn = findModelBtn();
-                    if (reopenBtn) {
-                      reopenBtn.click();
-                      const tMenu = await waitFor(() => {
-                        const menuItems2 = Array.from(document.querySelectorAll('.cdk-overlay-pane [role="menuitem"], gem-menu[role="menu"] [role="menuitem"]')).filter((el) => el.offsetParent !== null);
-                        return menuItems2.find((el) => /thinking level/i.test(extractLabel(el))) || null;
-                      }, 2000);
-                      if (tMenu) {
-                        tMenu.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
-                        tMenu.click();
-                        const tTarget = await waitFor(() => {
-                          const subItems2 = Array.from(document.querySelectorAll('.submenu-container [role="menuitemradio"], .cdk-overlay-pane [role="menuitemradio"], .submenu-container [role="menuitem"], .cdk-overlay-pane [role="option"]')).filter((sub) => sub.offsetParent !== null);
-                          return subItems2.find((sub) => extractLabel(sub).toLowerCase().includes(thinkingLower)) || null;
+                    if (matchedModelItem) {
+                      if (matchedModelItem.getAttribute('aria-checked') !== 'true') {
+                        matchedModelItem.click();
+                        await waitFor(() => {
+                          const b = findModelBtn();
+                          const a = (b ? (b.getAttribute('aria-label') || b.innerText || '') : '').toLowerCase();
+                          return matchesRequestedModel(a);
                         }, 2000);
-                        if (tTarget) {
-                          tTarget.click();
-                          await waitFor(() => !document.querySelector('.cdk-overlay-pane [role="menu"], .submenu-container [role="menuitemradio"]'), 1500);
-                        }
                       }
                     }
-                  } else {
-                    matchedThinkingItem.click();
-                    await waitFor(() => !document.querySelector('.cdk-overlay-pane [role="menu"], .submenu-container [role="menuitemradio"]'), 1500);
                   }
+
+                  if (thinkingLower) {
+                    let menuOpen = Boolean(document.querySelector('.cdk-overlay-pane [role="menu"], gem-menu[role="menu"]'));
+                    if (!menuOpen) {
+                      const reopenBtn = findModelBtn();
+                      if (reopenBtn) {
+                        reopenBtn.click();
+                      }
+                    }
+                    const tMenu = await waitFor(() => {
+                      const menuItems = getMenuItems();
+                      return menuItems.find((el) => {
+                        const lbl = extractLabel(el);
+                        return (
+                          /thinking level/i.test(lbl) ||
+                          (el.getAttribute('role') === 'menuitem' && Boolean(el.querySelector('mat-icon[fonticon="arrow_right"], mat-icon[fonticon*="arrow"], mat-icon[fonticon*="chevron"]')))
+                        );
+                      }) || null;
+                    }, 2500);
+                    if (tMenu) {
+                      tMenu.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+                      tMenu.click();
+                      const matchedThinkingItem = await waitFor(() => {
+                        const subItems = Array.from(document.querySelectorAll('.submenu-container [role="menuitemradio"], .cdk-overlay-pane [role="menuitemradio"], .submenu-container [role="menuitem"], .cdk-overlay-pane [role="option"]')).filter((sub) => sub.offsetParent !== null);
+                        return subItems.find((sub) => {
+                          const subLabel = extractLabel(sub);
+                          return subLabel && !noiseRe.test(subLabel) && subLabel.toLowerCase().includes(thinkingLower);
+                        }) || null;
+                      }, 2000);
+                      if (matchedThinkingItem && matchedThinkingItem.getAttribute('aria-checked') !== 'true') {
+                        matchedThinkingItem.click();
+                        await waitFor(() => !document.querySelector('.cdk-overlay-pane [role="menu"], .submenu-container [role="menuitemradio"]'), 1500);
+                      }
+                    }
+                  }
+
+                  await dismissOverlayIfOpen();
+                  modelDone = true;
                 }
-                await dismissOverlayIfOpen();
-                modelDone = true;
               }
             }
           }
@@ -752,19 +762,27 @@ _JS_CLICK_DOWNLOAD = r"""
       } catch (_) {}
       let settled = false;
       let timer = null;
+      let rafId = null;
       const done = (val) => {
         if (settled) return;
         settled = true;
+        if (rafId !== null) cancelAnimationFrame(rafId);
         try { observer.disconnect(); } catch (_) {}
         if (timer) clearTimeout(timer);
         resolve(val);
       };
-      const observer = new MutationObserver(() => {
-        try {
-          const res = checkFn();
-          if (res) done(res);
-        } catch (_) {}
-      });
+      const scheduleCheck = () => {
+        if (rafId !== null || settled) return;
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          if (settled) return;
+          try {
+            const res = checkFn();
+            if (res) done(res);
+          } catch (_) {}
+        });
+      };
+      const observer = new MutationObserver(scheduleCheck);
       try {
         observer.observe(document.body || document.documentElement, {
           childList: true,
@@ -913,19 +931,27 @@ _JS_SCRAPE_MODELS = r"""
       } catch (_) {}
       let settled = false;
       let timer = null;
+      let rafId = null;
       const done = (val) => {
         if (settled) return;
         settled = true;
+        if (rafId !== null) cancelAnimationFrame(rafId);
         try { observer.disconnect(); } catch (_) {}
         if (timer) clearTimeout(timer);
         resolve(val);
       };
-      const observer = new MutationObserver(() => {
-        try {
-          const res = checkFn();
-          if (res) done(res);
-        } catch (_) {}
-      });
+      const scheduleCheck = () => {
+        if (rafId !== null || settled) return;
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          if (settled) return;
+          try {
+            const res = checkFn();
+            if (res) done(res);
+          } catch (_) {}
+        });
+      };
+      const observer = new MutationObserver(scheduleCheck);
       try {
         observer.observe(document.body || document.documentElement, {
           childList: true,
@@ -1027,6 +1053,33 @@ _JS_SCRAPE_MODELS = r"""
 """
 
 
+def _eval_async_js_win(win: Any, async_fn_src: str, arg_obj: Any, timeout: float = 30.0) -> Any:
+    """Execute an async JS function in WebView2 and poll until its Promise settles."""
+    k = f"__nb_res_{uuid.uuid4().hex[:8]}"
+    wrapper = (
+        f"(function(){{window[{json.dumps(k)}]=({{done:false}});"
+        f"Promise.resolve(({async_fn_src})({json.dumps(arg_obj)}))"
+        f".then(function(v){{window[{json.dumps(k)}]=({{done:true,ok:true,value:v}});}})"
+        f".catch(function(e){{window[{json.dumps(k)}]=({{done:true,ok:false,error:String(e&&e.message||e)}});}});}})()"
+    )
+    win.evaluate_js(wrapper)
+    deadline = time.monotonic() + timeout
+    try:
+        while time.monotonic() < deadline:
+            res = win.evaluate_js(f"window[{json.dumps(k)}]")
+            if isinstance(res, dict) and res.get("done"):
+                if not res.get("ok"):
+                    raise RuntimeError(str(res.get("error") or "Async JS error"))
+                return res.get("value")
+            time.sleep(0.4)
+        raise RuntimeError(f"Async JS timed out after {timeout:.0f}s")
+    finally:
+        try:
+            win.evaluate_js(f"delete window[{json.dumps(k)}]")
+        except Exception:
+            pass
+
+
 async def scrape_models() -> dict[str, Any]:
     """Open a hidden WebView2 window to Gemini, scrape available models + thinking levels, and cache them."""
     def _scrape_sync() -> dict[str, Any]:
@@ -1048,7 +1101,7 @@ async def scrape_models() -> dict[str, Any]:
             )
             win.events.loaded += lambda: loaded_ev.set()
             loaded_ev.wait(timeout=20.0)
-            res = _eval_js_sync(win, _JS_SCRAPE_MODELS, timeout=25.0) or {}
+            res = _eval_async_js_win(win, _JS_SCRAPE_MODELS, {}, timeout=25.0) or {}
             if not res.get("ok"):
                 err = str(res.get("error") or "Not signed in to Gemini. Open Gemini in Nano Banana settings to sign in.")
                 return {"ok": False, "error": err}
@@ -1115,29 +1168,7 @@ class NanoBananaWebViewSubagent:
 
     def _eval_async_js(self, win: Any, async_fn_src: str, arg_obj: Any, timeout: float = 30.0) -> Any:
         """Execute an async JS function in WebView2 and poll until its Promise settles."""
-        k = f"__nb_res_{uuid.uuid4().hex[:8]}"
-        wrapper = (
-            f"(function(){{window[{json.dumps(k)}]=({{done:false}});"
-            f"Promise.resolve(({async_fn_src})({json.dumps(arg_obj)}))"
-            f".then(function(v){{window[{json.dumps(k)}]=({{done:true,ok:true,value:v}});}})"
-            f".catch(function(e){{window[{json.dumps(k)}]=({{done:true,ok:false,error:String(e&&e.message||e)}});}});}})()"
-        )
-        win.evaluate_js(wrapper)
-        deadline = time.monotonic() + timeout
-        try:
-            while time.monotonic() < deadline:
-                res = win.evaluate_js(f"window[{json.dumps(k)}]")
-                if isinstance(res, dict) and res.get("done"):
-                    if not res.get("ok"):
-                        raise RuntimeError(str(res.get("error") or "Async JS error"))
-                    return res.get("value")
-                time.sleep(0.15)
-            raise RuntimeError(f"Async JS timed out after {timeout:.0f}s")
-        finally:
-            try:
-                win.evaluate_js(f"delete window[{json.dumps(k)}]")
-            except Exception:
-                pass
+        return _eval_async_js_win(win, async_fn_src, arg_obj, timeout=timeout)
 
     def enqueue(
         self,
@@ -1533,6 +1564,11 @@ class NanoBananaWebViewSubagent:
                         elif poll2.get("refused"):
                             refused = True
                             refusal_text = str(poll2.get("text") or "Policy refusal")
+                        else:
+                            txt_norm = re.sub(r"\s+", " ", str(poll2.get("text") or "")).strip().lower()
+                            if txt_norm in ("", "gemini said") and time.monotonic() < poll_deadline:
+                                saw_stop = False
+                                continue
                         break
 
                 if refused and not retried:
