@@ -1991,6 +1991,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         deadline_ref = [time.monotonic() + 60.0]
         fallback_reset_done = False
         slot_reset_done = False
+        last_sent: tuple[str, str, str] = ("", "", "")
 
         if queue_job_id:
             await generation_queue.update_external_job(
@@ -2006,7 +2007,10 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             conv_id = str(ev.get("conversation_id") or "")
             signed_in = ev.get("signed_in", True)
             ev_backend = str(ev.get("backend") or nb_backend)
-            nonlocal fallback_reset_done, slot_reset_done
+            nonlocal fallback_reset_done, slot_reset_done, last_sent
+            if (stage, msg, ev_backend) == last_sent:
+                return
+            last_sent = (stage, msg, ev_backend)
             if nb_backend == "antigravity" and ev_backend == "webview2" and not fallback_reset_done:
                 fallback_reset_done = True
                 deadline_ref[0] = time.monotonic() + 60.0
@@ -2168,6 +2172,9 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             "reference_image": ref_img,
             "plan_index": plan_index,
         }
+        _batch_size = int(action.get("_batch_size") or 1)
+        if nb_backend == "antigravity" and _batch_size > 1:
+            _enq_kwargs["batch_size"] = _batch_size
         if nb_backend == "webview2" and thinking_level:
             _enq_kwargs["thinking_level"] = thinking_level
         get_nano_banana_subagent().enqueue(
@@ -4682,6 +4689,10 @@ async def _run_agent(session: AgentSession) -> None:
                     batch_indices.append(idx)
                     idx += 1
                 if len(batch_indices) >= 2:
+                    for b_idx in batch_indices:
+                        act = session.plan[b_idx].get("action")
+                        if isinstance(act, dict):
+                            act["_batch_size"] = len(batch_indices)
                     async def _run_nb_step(b_idx: int) -> tuple[int, dict[str, Any], str | None, str | None]:
                         b_step = session.plan[b_idx]
                         b_num = b_idx + 1

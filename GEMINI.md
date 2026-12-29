@@ -304,8 +304,9 @@ read the matching skill file before acting:
   `Decisions checklist` numbered (one line each, with owner) before any work; the closing
   message marks every item done / running / handed on. Nothing is dropped silently.
 - **Automatic hard-cutoff hand-offs (user mandate 2026-12-28):**
-  - **30 steps / 85k avg context (heads-up):** finish the current task and do not start any
-    new asks in this chat.
+  - **30 steps / 85k avg context (heads-up):** this is ONLY a quiet warning to start
+    wrapping things up — keep implementing and do NOT suggest or start a new chat until
+    the 40-step / 100k avg hard cutoff.
   - **40 steps / 100k avg context / 150k latest (hard cutoff):** wait for the current reply
     and any active helper to finish, then **automatically** run the full `/newchat` hand-off
     (`.agents/skills/newchat/SKILL.md`), INCLUDING auto-creating the new interactive top-level

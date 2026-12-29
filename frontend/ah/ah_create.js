@@ -1450,6 +1450,7 @@
                 nbCardHandleStarted(d);
             } else if (type === "nano_banana_job_status") {
                 nbCardHandleStatus(d);
+                render = false;
             } else if (type === "generation_error") {
                 if (G.job) { G.job.done = true; G.job.ok = false; }
                 scheduleSave("a generation failed");
@@ -2701,9 +2702,39 @@
         if (AH.isOn() && createVisible()) renderOutputsPanel();
     }
 
+    function _nbPatchCardStatusInPlace(card) {
+        const key = String(card.job_id || `${card.batch_id}:${Number(card.plan_index || 0)}`);
+        const el = document.querySelector(`.ah-nb-card[data-nb-card="${CSS.escape(key)}"]`);
+        if (!el) return false;
+        const st = String(card.status || "queued").toLowerCase();
+        const isDone = st === "done";
+        const isFailed = st === "failed";
+        const isRefused = !!card.refused || String(card.stage || "").toLowerCase() === "refused";
+        const isRunning = !isDone && !isFailed;
+        const stageLabel = _nbStageLabel(card.stage);
+        const badgeCls = isDone ? "ah-nb-badge-done" : (isRefused ? "ah-nb-badge-refused" : (isFailed ? "ah-nb-badge-failed" : "ah-nb-stage-pill"));
+        const pill = el.querySelector(".ah-nb-head-right > span:first-child");
+        if (pill) {
+            pill.className = badgeCls;
+            pill.textContent = stageLabel;
+        }
+        el.dataset.nbRunning = isRunning ? "1" : "0";
+        const backendKey = String(card.backend || "").toLowerCase();
+        const backendName = backendKey === "antigravity" ? "Antigravity" : (backendKey === "webview2" ? "WebView2" : "");
+        const bEl = el.querySelector(".ah-nb-backend-badge");
+        if (backendName) {
+            if (!bEl) return false;
+            bEl.textContent = isRunning ? "Trying: " + backendName : backendName;
+            bEl.classList.toggle("ah-nb-backend-trying", isRunning);
+        }
+        return true;
+    }
+
     function nbCardHandleStatus(d) {
         const card = _nbFind(d);
         if (!card) return;
+        const prevStatus = card.status;
+        const prevSignedIn = card.signed_in;
         if (d && d.stage) card.stage = String(d.stage);
         if (d && d.message) card.message = String(d.message);
         if (d && d.backend) card.backend = String(d.backend);
@@ -2715,7 +2746,13 @@
         else if (st === "refused" || st === "error" || st === "failed") { card.status = "failed"; card.finished_at = card.finished_at || Date.now(); }
         else card.status = "running";
         _nbSyncSession();
-        if (AH.isOn() && createVisible()) renderOutputsPanel();
+        if (AH.isOn() && createVisible()) {
+            const structureChanged = card.status !== prevStatus && (card.status === "done" || card.status === "failed");
+            const signInChanged = card.signed_in !== prevSignedIn;
+            if (structureChanged || signInChanged || !_nbPatchCardStatusInPlace(card)) {
+                renderOutputsPanel();
+            }
+        }
     }
 
     function nbCardHandleFailed(d) {

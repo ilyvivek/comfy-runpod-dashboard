@@ -295,6 +295,7 @@ class NanoBananaAntigravitySubagent:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._jobs: dict[str, dict[str, Any]] = {}
+        self._pending_batches: dict[str, list[dict[str, Any]]] = {}
         self._stop_event = threading.Event()
 
     def show_job_window(self, job_id: str) -> dict[str, Any]:
@@ -323,6 +324,7 @@ class NanoBananaAntigravitySubagent:
         model_mode: str = "",
         thinking_level: str = "",
         output_dir: str | Path | None = None,
+        batch_size: int = 1,
         on_image_done: Callable[[dict[str, Any]], None] | None = None,
         on_job_failed: Callable[[dict[str, Any]], None] | None = None,
         on_status: Callable[[dict[str, Any]], None] | None = None,
@@ -390,31 +392,49 @@ class NanoBananaAntigravitySubagent:
                 "finished": False,
             }
 
+        job_kwargs = {
+            "job_id": job_id,
+            "prompt": prompt,
+            "user_request": user_request,
+            "aspect_ratio": aspect_ratio,
+            "resolution": resolution,
+            "model": model or _MODEL_NAME,
+            "model_mode": model_mode or model or "",
+            "reference_image": reference_image or "",
+            "plan_index": plan_index,
+            "batch_id": batch_id,
+            "previous_conversation_id": previous_conversation_id,
+            "retry_count": int(retry_count or 0),
+            "post_title": post_title,
+            "job_name": job_name,
+            "output_dir": output_dir,
+            "stage_path": stage_path,
+            "target_path": target_path,
+            "thinking_level": thinking_level,
+            "on_image_done": on_image_done,
+            "on_job_failed": on_job_failed,
+            "on_status": on_status,
+        }
+        if int(batch_size or 1) > 1 and batch_id:
+            ready_batch: list[dict[str, Any]] | None = None
+            with self._lock:
+                bucket = self._pending_batches.setdefault(batch_id, [])
+                bucket.append(job_kwargs)
+                if len(bucket) >= int(batch_size):
+                    ready_batch = self._pending_batches.pop(batch_id)
+            if ready_batch is not None:
+                t = threading.Thread(
+                    target=self._run_batch_thread,
+                    args=(ready_batch,),
+                    daemon=True,
+                    name=f"NanoBananaAgyBatch-{batch_id[-6:]}",
+                )
+                t.start()
+            return job_id
+
         t = threading.Thread(
             target=self._run_job_thread,
-            kwargs={
-                "job_id": job_id,
-                "prompt": prompt,
-                "user_request": user_request,
-                "aspect_ratio": aspect_ratio,
-                "resolution": resolution,
-                "model": model or _MODEL_NAME,
-                "model_mode": model_mode or model or "",
-                "reference_image": reference_image or "",
-                "plan_index": plan_index,
-                "batch_id": batch_id,
-                "previous_conversation_id": previous_conversation_id,
-                "retry_count": int(retry_count or 0),
-                "post_title": post_title,
-                "job_name": job_name,
-                "output_dir": output_dir,
-                "stage_path": stage_path,
-                "target_path": target_path,
-                "thinking_level": thinking_level,
-                "on_image_done": on_image_done,
-                "on_job_failed": on_job_failed,
-                "on_status": on_status,
-            },
+            kwargs=job_kwargs,
             daemon=True,
             name=f"NanoBananaAgy-{job_id[-6:]}",
         )
@@ -550,6 +570,327 @@ class NanoBananaAntigravitySubagent:
                 })
             except Exception:
                 pass
+
+    def _run_batch_thread(self, jobs: list[dict[str, Any]]) -> None:
+        """Run a parallel batch of Nano Banana jobs inside ONE Antigravity conversation."""
+        t0 = time.monotonic()
+        batch_id = str(jobs[0].get("batch_id") or uuid.uuid4().hex[:8])
+        batch_mute_id = f"batch_{batch_id}"
+        conv_id = ""
+        done_indices: set[int] = set()
+        child_to_idx: dict[str, int] = {}
+        child_ids: list[str] = []
+        acquire_agy_mute(batch_mute_id)
+
+        def _fb_single(j: dict[str, Any], reason: str) -> None:
+            on_status = j.get("on_status")
+            self._emit_status(
+                on_status,
+                j["job_id"],
+                "starting",
+                reason,
+                conversation_id=conv_id,
+                batch_id=j["batch_id"],
+                plan_index=j["plan_index"],
+                retry_count=j["retry_count"],
+                prompt=j["prompt"],
+                user_request=j["user_request"],
+                aspect_ratio=j["aspect_ratio"],
+                resolution=j["resolution"],
+                model=j["model"],
+                backend="webview2",
+            )
+            try:
+                self._fallback_to_webview2(
+                    job_id=j["job_id"],
+                    prompt=j["prompt"],
+                    user_request=j["user_request"],
+                    aspect_ratio=j["aspect_ratio"],
+                    resolution=j["resolution"],
+                    model=j["model"],
+                    reference_image=j["reference_image"] or None,
+                    plan_index=j["plan_index"],
+                    batch_id=j["batch_id"],
+                    retry_count=j["retry_count"],
+                    model_mode=str(j["model_mode"] or load_nano_banana_settings().get("model_mode") or "").strip(),
+                    thinking_level=str(j["thinking_level"] or load_nano_banana_settings().get("thinking_level") or "").strip(),
+                    output_dir=j["output_dir"],
+                    on_image_done=j["on_image_done"],
+                    on_job_failed=j["on_job_failed"],
+                    on_status=on_status,
+                )
+            except Exception as fb_exc:
+                logger.exception("[NanoBananaAntigravity] Batch fallback failed for %s: %s", j["job_id"], fb_exc)
+                if callable(j.get("on_job_failed")):
+                    try:
+                        j["on_job_failed"]({
+                            "job_id": j["job_id"],
+                            "error": f"WebView2 fallback failed: {fb_exc}",
+                            "backend": "webview2",
+                        })
+                    except Exception:
+                        pass
+
+        try:
+            for j in jobs:
+                self._emit_status(
+                    j.get("on_status"),
+                    j["job_id"],
+                    "starting",
+                    "Starting Antigravity batch image generation...",
+                    batch_id=j["batch_id"],
+                    plan_index=j["plan_index"],
+                    retry_count=j["retry_count"],
+                    prompt=j["prompt"],
+                    user_request=j["user_request"],
+                    aspect_ratio=j["aspect_ratio"],
+                    resolution=j["resolution"],
+                    model=j["model"],
+                    backend="antigravity",
+                )
+
+            cfg = _load_bridge_config()
+            items_lines: list[str] = []
+            for idx, j in enumerate(jobs, start=1):
+                parts = [f"### Item #{idx} (Role: 'Image {idx}')"]
+                if j["aspect_ratio"]:
+                    parts.append(f"Aspect ratio: {j['aspect_ratio']}")
+                if j["resolution"]:
+                    parts.append(f"Target resolution/quality: {j['resolution']}")
+                if j["reference_image"]:
+                    parts.append(f"Reference image file: {j['reference_image']}")
+                parts.append(f"Prompt: {j['prompt']}")
+                items_lines.append("\n".join(parts))
+
+            instruction = (
+                "You MUST ONLY use the image-generator subagent to create each image. "
+                "NEVER write, draw, or synthesize a placeholder, blank, or solid-color image using Python, Pillow, or any other tool. "
+                "If image-generator refuses or fails an item, do NOT create any file for it.\n\n"
+                "Call image-generator in PARALLEL in a SINGLE turn — one "
+                "invoke_subagent(TypeName='image-generator', Role='Image N', ...) call per item below. "
+                "Do NOT run them one by one. Reply DONE once all return.\n\n"
+                + "\n\n".join(items_lines)
+                + "\n\nDo not ask questions."
+            )
+            create_payload: dict[str, Any] = {
+                "title": f"Nano Banana Batch ({len(jobs)} images)",
+                "model": "flash_lite",
+                "tags": ["nano-banana-auto"],
+                "prompt": [{"text": instruction}],
+            }
+            if cfg["project_id"]:
+                create_payload["projectId"] = cfg["project_id"]
+
+            ok, data, err = _call_service("CreateConversation", create_payload, timeout=20.0)
+            if not ok:
+                raise RuntimeError(err or "Failed to create Antigravity batch conversation.")
+
+            conv_id = str(
+                (data.get("conversation") or {}).get("id")
+                or data.get("id")
+                or data.get("conversationId")
+                or (data.get("conversation") or {}).get("conversationId")
+                or ""
+            ).strip()
+            if not conv_id:
+                raise RuntimeError("Antigravity CreateConversation did not return a conversationId.")
+
+            for j in jobs:
+                self._emit_status(
+                    j.get("on_status"),
+                    j["job_id"],
+                    "generating",
+                    "Generating image via Antigravity...",
+                    conversation_id=conv_id,
+                    batch_id=j["batch_id"],
+                    plan_index=j["plan_index"],
+                    retry_count=j["retry_count"],
+                    prompt=j["prompt"],
+                    user_request=j["user_request"],
+                    aspect_ratio=j["aspect_ratio"],
+                    resolution=j["resolution"],
+                    model=j["model"],
+                    backend="antigravity",
+                )
+
+            deadline = time.monotonic() + 900.0
+            idle_since: float | None = None
+            last_api_poll: float = 0.0
+            while time.monotonic() < deadline and not self._stop_event.is_set():
+                time.sleep(0.5)
+
+                # Check each mapped child's brain folder for a completed image
+                for cid, idx in list(child_to_idx.items()):
+                    if idx in done_indices:
+                        continue
+                    found = _find_newest_brain_image(cid)
+                    if found is not None and self._is_complete_image(found):
+                        j = jobs[idx]
+                        stage_path: Path = j["stage_path"]
+                        target_path: Path = j["target_path"]
+                        stage_path.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(found, stage_path)
+                        try:
+                            rel = str(target_path.relative_to(data_dir() / "outputs")).replace("\\", "/")
+                        except Exception:
+                            rel = target_path.name
+                        duration_s = round(time.monotonic() - t0, 2)
+                        meta = {
+                            "source": "nano_banana",
+                            "backend": "antigravity",
+                            "user_request": j["user_request"],
+                            "prompt": j["prompt"],
+                            "filename": target_path.name,
+                            "relative_path": rel,
+                            "detected_model": j["model"] or _MODEL_NAME,
+                            "model_mode": j["model_mode"],
+                            "antigravity_model": "flash_lite",
+                            "subagent": "image-generator",
+                            "aspect_ratio": j["aspect_ratio"],
+                            "resolution": j["resolution"],
+                            "reference_image": j["reference_image"],
+                            "plan_index": j["plan_index"],
+                            "batch_id": j["batch_id"],
+                            "post_title": j["post_title"],
+                            "job_name": j["job_name"],
+                            "retry_count": j["retry_count"],
+                            "duration_s": duration_s,
+                            "job_id": j["job_id"],
+                            "conversation_id": conv_id,
+                            "child_conversation_ids": [cid],
+                            "previous_conversation_id": j["previous_conversation_id"],
+                            "created_at": datetime.now().isoformat(timespec="seconds"),
+                        }
+                        if stage_path.suffix.lower() == ".png":
+                            _embed_nano_banana_metadata(stage_path, dict(meta))
+                        target_path.parent.mkdir(parents=True, exist_ok=True)
+                        tmp_target = target_path.with_suffix(".tmp")
+                        shutil.move(str(stage_path), str(tmp_target))
+                        os.replace(tmp_target, target_path)
+                        self._emit_status(
+                            j.get("on_status"),
+                            j["job_id"],
+                            "done",
+                            "Image generated.",
+                            conversation_id=conv_id,
+                            batch_id=j["batch_id"],
+                            plan_index=j["plan_index"],
+                            retry_count=j["retry_count"],
+                            prompt=j["prompt"],
+                            user_request=j["user_request"],
+                            aspect_ratio=j["aspect_ratio"],
+                            resolution=j["resolution"],
+                            model=j["model"],
+                            backend="antigravity",
+                        )
+                        if callable(j.get("on_image_done")):
+                            j["on_image_done"]({
+                                "job_id": j["job_id"],
+                                "conversation_id": conv_id,
+                                "batch_id": j["batch_id"],
+                                "plan_index": j["plan_index"],
+                                "retry_count": j["retry_count"],
+                                "prompt": j["prompt"],
+                                "user_request": j["user_request"],
+                                "aspect_ratio": j["aspect_ratio"],
+                                "resolution": j["resolution"],
+                                "model": j["model"],
+                                "backend": "antigravity",
+                                "refused": False,
+                                "files": [str(target_path)],
+                                "path": str(target_path),
+                                "filename": target_path.name,
+                                "relative_path": rel,
+                                "meta": meta,
+                                "nano_banana_meta": meta,
+                                "detected_model": meta["detected_model"],
+                                "text": "",
+                            })
+                        done_indices.add(idx)
+
+                if len(done_indices) >= len(jobs):
+                    break
+
+                if time.monotonic() - last_api_poll < 2.0:
+                    continue
+                last_api_poll = time.monotonic()
+
+                g_ok, g_data, _ = _call_service("GetConversation", {"conversationId": conv_id}, timeout=10.0)
+                if not g_ok:
+                    continue
+                conv = g_data.get("conversation") or g_data
+                run_state = str((conv.get("state") or {}).get("runState") or "")
+
+                children_active = False
+                c_ok, c_data, _ = _call_service(
+                    "ListConversations",
+                    {"parentConversationId": conv_id, "includeArchived": True},
+                    timeout=10.0,
+                )
+                if c_ok and isinstance(c_data, dict):
+                    for child in c_data.get("conversations") or []:
+                        if not isinstance(child, dict):
+                            continue
+                        cid = str(child.get("id") or child.get("conversationId") or "").strip()
+                        if not cid:
+                            continue
+                        if cid not in child_ids:
+                            child_ids.append(cid)
+                        if cid not in child_to_idx:
+                            label = str(child.get("title") or child.get("role") or "")
+                            matched_idx: int | None = None
+                            m = re.search(r"(?:Image\s*|#)(\d+)", label, re.IGNORECASE)
+                            if m:
+                                cand = int(m.group(1)) - 1
+                                if 0 <= cand < len(jobs) and cand not in child_to_idx.values():
+                                    matched_idx = cand
+                            if matched_idx is None:
+                                for cand in range(len(jobs)):
+                                    if cand not in child_to_idx.values():
+                                        matched_idx = cand
+                                        break
+                            if matched_idx is not None:
+                                child_to_idx[cid] = matched_idx
+                        c_run_state = str((child.get("state") or {}).get("runState") or "")
+                        if c_run_state != "RUN_STATE_IDLE":
+                            children_active = True
+
+                if run_state == "RUN_STATE_IDLE" and not children_active:
+                    now = time.monotonic()
+                    if idle_since is None:
+                        idle_since = now
+                    elif now - idle_since >= 3.0:
+                        break
+                else:
+                    idle_since = None
+
+        except Exception as exc:
+            err_msg = str(exc)
+            logger.warning("[NanoBananaAntigravity] Batch %s failed (%s); falling back remaining jobs to WebView2.", batch_id, err_msg)
+            if is_agy_quota_error(err_msg):
+                set_agy_cooldown(err_msg)
+        finally:
+            release_agy_mute(batch_mute_id)
+
+        for idx, j in enumerate(jobs):
+            if idx in done_indices:
+                continue
+            if self._stop_event.is_set():
+                if callable(j.get("on_job_failed")):
+                    try:
+                        j["on_job_failed"]({
+                            "job_id": j["job_id"],
+                            "conversation_id": conv_id,
+                            "batch_id": j["batch_id"],
+                            "plan_index": j["plan_index"],
+                            "error": "Antigravity image generation was cancelled.",
+                            "backend": "antigravity",
+                        })
+                    except Exception:
+                        pass
+            else:
+                logger.warning("[NanoBananaAntigravity] Batch job %s (#%d) did not complete in AGY; falling back to WebView2.", j["job_id"], idx + 1)
+                _fb_single(j, "Antigravity unavailable/refused — trying WebView2...")
 
     def _run_job_thread(
         self,
@@ -812,18 +1153,28 @@ class NanoBananaAntigravitySubagent:
                 })
         except Exception as exc:
             err_msg = str(exc)
-            if is_agy_quota_error(err_msg):
-                _rem_s, human = set_agy_cooldown(err_msg)
-                logger.warning(
-                    "[NanoBananaAntigravity] Job %s hit quota limit (%s); falling back to WebView2.",
-                    job_id,
-                    human,
-                )
+            is_cancelled = self._stop_event.is_set() or ("cancelled" in err_msg.lower())
+            if not is_cancelled:
+                if is_agy_quota_error(err_msg):
+                    _rem_s, human = set_agy_cooldown(err_msg)
+                    logger.warning(
+                        "[NanoBananaAntigravity] Job %s hit quota limit (%s); falling back to WebView2.",
+                        job_id,
+                        human,
+                    )
+                    fb_msg = f"Antigravity limit reached (resets in {human}) — trying WebView2..."
+                else:
+                    logger.warning(
+                        "[NanoBananaAntigravity] Job %s failed/refused (%s); falling back to WebView2.",
+                        job_id,
+                        err_msg,
+                    )
+                    fb_msg = "Antigravity unavailable/refused — trying WebView2..."
                 self._emit_status(
                     on_status,
                     job_id,
                     "starting",
-                    f"Antigravity limit reached (resets in {human}) — trying WebView2...",
+                    fb_msg,
                     conversation_id=conv_id,
                     batch_id=batch_id,
                     plan_index=plan_index,

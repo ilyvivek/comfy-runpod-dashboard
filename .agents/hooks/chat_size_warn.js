@@ -345,8 +345,8 @@ try {
       partsModel.push('HARD CHAT CUTOFF (' + turns + ' AI steps, latest ' + k(latest) + ', avg ' + k(avg) + ' context): finish this current reply and any active helper, then AUTOMATICALLY run the full /newchat hand-off (.agents/skills/newchat/SKILL.md) INCLUDING auto-creating the new interactive top-level chat via Antigravity\'s Conversations API and printing the one-click Open new chat link. Do not take new work in this chat.');
       partsUser.push('**Hard chat cutoff reached (' + turns + ' steps, avg ' + k(avg) + ' context):** after this reply/helper finishes, Antigravity will automatically create a new chat with a full hand-off and give you an **Open new chat** link.');
     } else {
-      partsModel.push(role + ' size heads-up: ' + turns + ' AI steps, latest ' + k(latest) + ' context (avg ' + k(avg) + '). Tell the user in one line at the start of your reply, finish the current task, and do not start new asks here (hard auto-handoff cutoff is at 40 steps / 100k avg).');
-      partsUser.push('**' + role + ' size heads-up:** ' + turns + ' AI steps (latest ' + k(latest) + ', avg ' + k(avg) + ' context). Finish the current task here; hard auto-handoff triggers at 40 steps / 100k avg.');
+      partsModel.push(role + ' size heads-up: ' + turns + ' AI steps, latest ' + k(latest) + ' context (avg ' + k(avg) + '). This is ONLY a quiet warning to start wrapping things up — keep implementing and do NOT suggest or start a new chat until the 40-step / 100k avg hard cutoff.');
+      partsUser.push('**' + role + ' size heads-up:** ' + turns + ' AI steps (latest ' + k(latest) + ', avg ' + k(avg) + ' context). Keep going; hard auto-handoff triggers at 40 steps / 100k avg.');
     }
   }
 

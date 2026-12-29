@@ -5319,7 +5319,16 @@ function updateQueuePanelVisibility() {
     panel.setAttribute("aria-hidden", hasJobs ? "false" : "true");
 }
 
+let _queueRenderRaf = 0;
 function renderQueuePanel() {
+    if (_queueRenderRaf) return;
+    _queueRenderRaf = requestAnimationFrame(() => {
+        _queueRenderRaf = 0;
+        _renderQueuePanelNow();
+    });
+}
+
+function _renderQueuePanelNow() {
     updateQueuePanelVisibility();
     const list = $("queue-list");
     const empty = $("queue-empty");
@@ -5330,11 +5339,39 @@ function renderQueuePanel() {
         return;
     }
     if (empty) empty.hidden = true;
+
+    const existing = Array.from(list.children);
+    const sameStructure = existing.length === state.queue.length && state.queue.every((job, idx) => {
+        const el = existing[idx];
+        return el && el.dataset && el.dataset.jobId === String(job.job_id || "");
+    });
+
+    if (sameStructure) {
+        let allPatched = true;
+        for (let idx = 0; idx < state.queue.length; idx++) {
+            const job = state.queue[idx];
+            const card = existing[idx];
+            const status = job.status || "pending";
+            if (card.dataset.status !== status || job.error || (Array.isArray(job.output_files) && job.output_files.length)) {
+                allPatched = false;
+                break;
+            }
+            const fill = card.querySelector(".queue-progress-fill");
+            if (fill) fill.style.width = `${job.progress_pct || 0}%`;
+        }
+        if (allPatched) {
+            updateQueueGpuNote();
+            return;
+        }
+    }
+
     list.innerHTML = "";
     state.queue.forEach((job, idx) => {
         const card = document.createElement("div");
-        card.className = `queue-job ${job.status || "pending"}`;
         const status = job.status || "pending";
+        card.className = `queue-job ${status}`;
+        card.dataset.jobId = String(job.job_id || "");
+        card.dataset.status = status;
         const source = job.source === "experiment" ? "🧪 Experiment" : (job.source === "ai" ? "AI" : "You");
         const prompt = String((job.params && job.params.prompt) || "").slice(0, 120);
         const modelCount = Array.isArray(job.models) ? job.models.length : 0;
