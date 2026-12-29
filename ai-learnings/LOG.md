@@ -1009,3 +1009,11 @@ Next time: Keep this exact fast diagnose -> plan -> delegate workflow.
 - **What went well**: Pinpointed all 3 issues in 1 log search and landed the fix in a single short helper pass.
 - **Misses**: Earlier helper left a stale `scrapedModels` reference and an IIFE trailing `()`.
 - **Next time**: Always grep for removed JS variable names and double-check async JS wrapper signatures before building.
+
+## 2026-12-29 — Antigravity — Mid-batch AGY quota detection, clear fallback UI status, 6s idle resubmit
+
+- **Task**: Detect AGY quota limits mid-batch for immediate WebView2 fallback, show clear step-by-step fallback status on job cards (flipping timed-out cards back to running), and cut WebView2 idle re-submit wait from 12s to 6s.
+- **Numbers**: Helper #4 (`Gemini Hydrogen (Low)`) completed cleanly with 1 background build (`RESULT: ALL MARKERS IN BUNDLE`) and 1 commit (`1681211`).
+- **What went well**: Pinpointed the exact 4-second race between AGY quota reporting (64s) and the 60s timeout, plus the 12s idle re-submit delay, in one log check; helper landed all 4 files cleanly.
+- **Misses**: None.
+- **Next time**: Keep helper briefs tight and focused so each pass stays well under 15 steps.
