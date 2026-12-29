@@ -907,6 +907,24 @@ class NanoBananaAntigravitySubagent:
                         claimed_paths.add(str(p))
                         _complete_job(idx, p)
 
+            if len(done_indices) < len(jobs) and not self._stop_event.is_set():
+                transcript_cids = [conv_id] + list(child_ids)
+                for t_cid in transcript_cids:
+                    t_path = Path.home() / ".gemini" / "antigravity" / "brain" / t_cid / ".system_generated" / "logs" / "transcript.jsonl"
+                    if not t_path.exists():
+                        continue
+                    try:
+                        t_text = t_path.read_text(encoding="utf-8", errors="replace")
+                    except Exception:
+                        continue
+                    if is_agy_quota_error(t_text):
+                        set_agy_cooldown("batch transcript quota limit")
+                        logger.warning(
+                            "[NanoBananaAntigravity] Batch %s hit AGY quota limit — starting 4h cooldown.",
+                            batch_id,
+                        )
+                        break
+
         except Exception as exc:
             err_msg = str(exc)
             logger.warning("[NanoBananaAntigravity] Batch %s failed (%s); falling back remaining jobs to WebView2.", batch_id, err_msg)

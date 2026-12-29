@@ -1384,6 +1384,24 @@ class NanoBananaWebViewSubagent:
                 if refused:
                     raise RuntimeError(refusal_text or "Gemini refused to generate this image.")
                 if not image_src:
+                    try:
+                        resp_text = str(win.evaluate_js("""
+                            (() => {
+                              const sels = ['model-response', '.model-response-text', 'message-content', '[data-message-author-role="model"]'];
+                              for (const s of sels) {
+                                const els = document.querySelectorAll(s);
+                                if (els && els.length) {
+                                  const txt = (els[els.length - 1].innerText || els[els.length - 1].textContent || '').trim();
+                                  if (txt) return txt;
+                                }
+                              }
+                              const main = document.querySelector('main') || document.body;
+                              return main ? (main.innerText || '').trim().slice(-2000) : '';
+                            })()
+                        """) or "").strip()
+                        logger.warning("[NanoBananaWebView] Job %s Gemini response (no image): %s", job_id, resp_text)
+                    except Exception as log_exc:
+                        logger.warning("[NanoBananaWebView] Job %s failed to read Gemini response on no-image: %s", job_id, log_exc)
                     raise RuntimeError("Generation finished without an image.")
                 break
 
