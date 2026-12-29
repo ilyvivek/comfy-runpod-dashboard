@@ -7345,7 +7345,8 @@ def _build_thumbnail(src: Path, size: int = THUMB_MAX_SIDE) -> Path:
     except OSError:
         pass
     from PIL import Image, ImageOps
-    tmp = out.with_name(out.name + ".tmp")
+    import uuid
+    tmp = out.with_name(f"{out.stem}.{uuid.uuid4().hex[:8]}.jpg.tmp")
     with Image.open(src) as im:
         im = ImageOps.exif_transpose(im)
         if im.mode in ("RGBA", "LA", "P"):
