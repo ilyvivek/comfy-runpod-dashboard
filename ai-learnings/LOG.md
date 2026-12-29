@@ -956,3 +956,11 @@ ano_banana_antigravity.py (which is the default backend).
 - **What went well:** Checked `dist\dashboard.log` with a single filtered search, inspected AutoMIG's `MutationObserver` pattern in one batched turn, planned and stopped before editing, and delegated the 2-file edit + rebuild + push cleanly to a fresh 13-step Hydrogen (Low) helper with zero `sleep(` left in WebView2 JS.
 - **Misses:** First `dist\dashboard.log` tail (300 lines) missed the Nano Banana entries due to uvicorn/poll noise, requiring a second tail (2500 lines).
 - **Next time:** Use a wider tail (e.g. 2500+ lines) or direct `Select-String` on `dist\dashboard.log` on the first pass when looking for recent generation runs.
+
+## 2026-12-29 — Antigravity — AGY single-conversation parallel batch, fallback on any error, UI lag fix, 30-step rule
+
+- **Task:** Shipped WebView2 `modelDone` parenthesized-name verification (`2fb0f22`), AutoMIG-style `MutationObserver` `waitFor` with zero hardcoded JS sleeps + 3-window cap + slot-acquire 60s timeout reset (`bb6b951`), and AGY single-conversation parallel batching + fallback on any AGY refusal/error + UI queue lag fix + 30-step rule update (`908102c`).
+- **Numbers:** Main ~44 API steps (avg ~65k context); 5 Hydrogen (Low) helpers used cleanly (modelDone 8 steps, waitFor 13 steps, parallel backend + frontend + build/push); 3 clean builds, 0 polling loops.
+- **What went well:** Used live recorder capture to verify exact Gemini `aria-label` strings (`Open mode picker, currently Helium`), parallelized backend + frontend edits cleanly into separate Hydrogen (Low) helpers, and auto-handed off at the 40-step hard cutoff.
+- **Misses:** Suggested `/newchat` at 35 steps before the 40-step hard cutoff (corrected immediately by user; updated `GEMINI.md` and `chat_size_warn.js`).
+- **Next time:** Treat 30 steps strictly as a quiet wrap-up warning and keep implementing until the 40-step hard cutoff.
