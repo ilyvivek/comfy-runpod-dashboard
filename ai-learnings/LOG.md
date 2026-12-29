@@ -971,3 +971,10 @@ Task: Fix AGY batch missing import re & archiving, WebView2 slot timeout reset, 
 Numbers: Main 16 steps (avg 62k), 1 Hydrogen Low helper 10 steps (avg 34k, 57% batched). 1 background build, 0 bloated helpers.
 Misses: 1 brief Start-Sleep when restarting frozen app on startup; could have batched 2 startup checks.
 Next time: Keep delegating cleanly to Hydrogen Low helpers and avoid Start-Sleep in main chat.
+
+## 2026-12-29 — Antigravity — AGY batch parent-folder image pickup & WebView2 waiting-slot fix
+
+Task: Fix AGY batch parent-folder image pickup and WebView2 waiting-slot timeout reset.
+Numbers: 2 Hydrogen Low helpers (10 steps avg 34k + ~10 steps), 0 bloated helpers, 2 background builds, all edits cleanly delegated.
+Misses: None in round 2 (all reads batched, exact file:line evidence before planning).
+Next time: Keep this exact fast diagnose -> plan -> delegate to Hydrogen Low workflow.
