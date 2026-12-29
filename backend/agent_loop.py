@@ -2015,7 +2015,14 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                 fallback_reset_done = True
                 deadline_ref[0] = time.monotonic() + 60.0
                 logger.info("[NanoBanana] Fallback to WebView2 detected for %s — resetting 60s timeout.", jid or queue_job_id)
-            if ev_backend == "webview2" and not slot_reset_done and stage not in ("", "queued", "starting"):
+            _st_low = stage.strip().lower()
+            if (
+                ev_backend == "webview2"
+                and not slot_reset_done
+                and _st_low not in ("", "queued", "starting")
+                and "waiting" not in _st_low
+                and "slot" not in _st_low
+            ):
                 slot_reset_done = True
                 deadline_ref[0] = time.monotonic() + 60.0
                 logger.info("[NanoBanana] WebView2 slot acquired (%s) for %s — resetting 60s timeout.", stage, jid or queue_job_id)

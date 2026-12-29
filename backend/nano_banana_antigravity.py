@@ -660,6 +660,7 @@ class NanoBananaAntigravitySubagent:
                     parts.append(f"Target resolution/quality: {j['resolution']}")
                 if j["reference_image"]:
                     parts.append(f"Reference image file: {j['reference_image']}")
+                parts.append(f"Output filename prefix: nb_item_{idx}")
                 parts.append(f"Prompt: {j['prompt']}")
                 items_lines.append("\n".join(parts))
 
@@ -669,6 +670,7 @@ class NanoBananaAntigravitySubagent:
                 "If image-generator refuses or fails an item, do NOT create any file for it.\n\n"
                 "Call image-generator in PARALLEL in a SINGLE turn — one "
                 "invoke_subagent(TypeName='image-generator', Role='Image N', ...) call per item below. "
+                "Pass `nb_item_N` (matching each item's Output filename prefix) as the requested output filename/image name to each `image-generator` subagent. "
                 "Do NOT run them one by one. Reply DONE once all return.\n\n"
                 + "\n\n".join(items_lines)
                 + "\n\nDo not ask questions."
@@ -714,100 +716,125 @@ class NanoBananaAntigravitySubagent:
                     backend="antigravity",
                 )
 
+            claimed_paths: set[str] = set()
+
+            def _complete_job(idx: int, found: Path, child_cid: str = "") -> None:
+                j = jobs[idx]
+                stage_path: Path = j["stage_path"]
+                target_path: Path = j["target_path"]
+                stage_path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(found, stage_path)
+                try:
+                    rel = str(target_path.relative_to(data_dir() / "outputs")).replace("\\", "/")
+                except Exception:
+                    rel = target_path.name
+                duration_s = round(time.monotonic() - t0, 2)
+                meta = {
+                    "source": "nano_banana",
+                    "backend": "antigravity",
+                    "user_request": j["user_request"],
+                    "prompt": j["prompt"],
+                    "filename": target_path.name,
+                    "relative_path": rel,
+                    "detected_model": j["model"] or _MODEL_NAME,
+                    "model_mode": j["model_mode"],
+                    "antigravity_model": "flash_lite",
+                    "subagent": "image-generator",
+                    "aspect_ratio": j["aspect_ratio"],
+                    "resolution": j["resolution"],
+                    "reference_image": j["reference_image"],
+                    "plan_index": j["plan_index"],
+                    "batch_id": j["batch_id"],
+                    "post_title": j["post_title"],
+                    "job_name": j["job_name"],
+                    "retry_count": j["retry_count"],
+                    "duration_s": duration_s,
+                    "job_id": j["job_id"],
+                    "conversation_id": conv_id,
+                    "child_conversation_ids": [child_cid] if child_cid else [],
+                    "previous_conversation_id": j["previous_conversation_id"],
+                    "created_at": datetime.now().isoformat(timespec="seconds"),
+                }
+                if stage_path.suffix.lower() == ".png":
+                    _embed_nano_banana_metadata(stage_path, dict(meta))
+                target_path.parent.mkdir(parents=True, exist_ok=True)
+                tmp_target = target_path.with_suffix(".tmp")
+                shutil.move(str(stage_path), str(tmp_target))
+                os.replace(tmp_target, target_path)
+                self._emit_status(
+                    j.get("on_status"),
+                    j["job_id"],
+                    "done",
+                    "Image generated.",
+                    conversation_id=conv_id,
+                    batch_id=j["batch_id"],
+                    plan_index=j["plan_index"],
+                    retry_count=j["retry_count"],
+                    prompt=j["prompt"],
+                    user_request=j["user_request"],
+                    aspect_ratio=j["aspect_ratio"],
+                    resolution=j["resolution"],
+                    model=j["model"],
+                    backend="antigravity",
+                )
+                if callable(j.get("on_image_done")):
+                    j["on_image_done"]({
+                        "job_id": j["job_id"],
+                        "conversation_id": conv_id,
+                        "batch_id": j["batch_id"],
+                        "plan_index": j["plan_index"],
+                        "retry_count": j["retry_count"],
+                        "prompt": j["prompt"],
+                        "user_request": j["user_request"],
+                        "aspect_ratio": j["aspect_ratio"],
+                        "resolution": j["resolution"],
+                        "model": j["model"],
+                        "backend": "antigravity",
+                        "refused": False,
+                        "files": [str(target_path)],
+                        "path": str(target_path),
+                        "filename": target_path.name,
+                        "relative_path": rel,
+                        "meta": meta,
+                        "nano_banana_meta": meta,
+                        "detected_model": meta["detected_model"],
+                        "text": "",
+                    })
+                done_indices.add(idx)
+
             deadline = time.monotonic() + 900.0
             idle_since: float | None = None
             last_api_poll: float = 0.0
             while time.monotonic() < deadline and not self._stop_event.is_set():
                 time.sleep(0.5)
 
-                # Check each mapped child's brain folder for a completed image
+                # 1. Scan parent brain folder for images tagged with nb_item_N
+                parent_brain = Path.home() / ".gemini" / "antigravity" / "brain" / conv_id
+                if parent_brain.exists():
+                    exts = {".png", ".jpg", ".jpeg", ".webp"}
+                    parent_imgs = [
+                        p for p in parent_brain.rglob("*")
+                        if p.is_file() and p.suffix.lower() in exts and p.stat().st_size > 0
+                    ]
+                    parent_imgs.sort(key=lambda p: p.stat().st_mtime)
+                    for p in parent_imgs:
+                        if str(p) in claimed_paths or not self._is_complete_image(p):
+                            continue
+                        m = re.search(r"nb_item_(\d+)", p.name, re.IGNORECASE)
+                        if m:
+                            cand = int(m.group(1)) - 1
+                            if 0 <= cand < len(jobs) and cand not in done_indices:
+                                claimed_paths.add(str(p))
+                                _complete_job(cand, p)
+
+                # 2. Check each mapped child's brain folder for a completed image
                 for cid, idx in list(child_to_idx.items()):
                     if idx in done_indices:
                         continue
                     found = _find_newest_brain_image(cid)
-                    if found is not None and self._is_complete_image(found):
-                        j = jobs[idx]
-                        stage_path: Path = j["stage_path"]
-                        target_path: Path = j["target_path"]
-                        stage_path.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copy2(found, stage_path)
-                        try:
-                            rel = str(target_path.relative_to(data_dir() / "outputs")).replace("\\", "/")
-                        except Exception:
-                            rel = target_path.name
-                        duration_s = round(time.monotonic() - t0, 2)
-                        meta = {
-                            "source": "nano_banana",
-                            "backend": "antigravity",
-                            "user_request": j["user_request"],
-                            "prompt": j["prompt"],
-                            "filename": target_path.name,
-                            "relative_path": rel,
-                            "detected_model": j["model"] or _MODEL_NAME,
-                            "model_mode": j["model_mode"],
-                            "antigravity_model": "flash_lite",
-                            "subagent": "image-generator",
-                            "aspect_ratio": j["aspect_ratio"],
-                            "resolution": j["resolution"],
-                            "reference_image": j["reference_image"],
-                            "plan_index": j["plan_index"],
-                            "batch_id": j["batch_id"],
-                            "post_title": j["post_title"],
-                            "job_name": j["job_name"],
-                            "retry_count": j["retry_count"],
-                            "duration_s": duration_s,
-                            "job_id": j["job_id"],
-                            "conversation_id": conv_id,
-                            "child_conversation_ids": [cid],
-                            "previous_conversation_id": j["previous_conversation_id"],
-                            "created_at": datetime.now().isoformat(timespec="seconds"),
-                        }
-                        if stage_path.suffix.lower() == ".png":
-                            _embed_nano_banana_metadata(stage_path, dict(meta))
-                        target_path.parent.mkdir(parents=True, exist_ok=True)
-                        tmp_target = target_path.with_suffix(".tmp")
-                        shutil.move(str(stage_path), str(tmp_target))
-                        os.replace(tmp_target, target_path)
-                        self._emit_status(
-                            j.get("on_status"),
-                            j["job_id"],
-                            "done",
-                            "Image generated.",
-                            conversation_id=conv_id,
-                            batch_id=j["batch_id"],
-                            plan_index=j["plan_index"],
-                            retry_count=j["retry_count"],
-                            prompt=j["prompt"],
-                            user_request=j["user_request"],
-                            aspect_ratio=j["aspect_ratio"],
-                            resolution=j["resolution"],
-                            model=j["model"],
-                            backend="antigravity",
-                        )
-                        if callable(j.get("on_image_done")):
-                            j["on_image_done"]({
-                                "job_id": j["job_id"],
-                                "conversation_id": conv_id,
-                                "batch_id": j["batch_id"],
-                                "plan_index": j["plan_index"],
-                                "retry_count": j["retry_count"],
-                                "prompt": j["prompt"],
-                                "user_request": j["user_request"],
-                                "aspect_ratio": j["aspect_ratio"],
-                                "resolution": j["resolution"],
-                                "model": j["model"],
-                                "backend": "antigravity",
-                                "refused": False,
-                                "files": [str(target_path)],
-                                "path": str(target_path),
-                                "filename": target_path.name,
-                                "relative_path": rel,
-                                "meta": meta,
-                                "nano_banana_meta": meta,
-                                "detected_model": meta["detected_model"],
-                                "text": "",
-                            })
-                        done_indices.add(idx)
+                    if found is not None and str(found) not in claimed_paths and self._is_complete_image(found):
+                        claimed_paths.add(str(found))
+                        _complete_job(idx, found, cid)
 
                 if len(done_indices) >= len(jobs):
                     break
@@ -864,6 +891,21 @@ class NanoBananaAntigravitySubagent:
                         break
                 else:
                     idle_since = None
+
+            if len(done_indices) < len(jobs) and not self._stop_event.is_set():
+                parent_brain = Path.home() / ".gemini" / "antigravity" / "brain" / conv_id
+                if parent_brain.exists():
+                    exts = {".png", ".jpg", ".jpeg", ".webp"}
+                    unclaimed = [
+                        p for p in parent_brain.rglob("*")
+                        if p.is_file() and p.suffix.lower() in exts and p.stat().st_size > 0
+                        and str(p) not in claimed_paths and self._is_complete_image(p)
+                    ]
+                    unclaimed.sort(key=lambda p: p.stat().st_mtime)
+                    remaining_idxs = [i for i in range(len(jobs)) if i not in done_indices]
+                    for p, idx in zip(unclaimed, remaining_idxs):
+                        claimed_paths.add(str(p))
+                        _complete_job(idx, p)
 
         except Exception as exc:
             err_msg = str(exc)
@@ -1057,6 +1099,21 @@ class NanoBananaAntigravitySubagent:
                         break
                 else:
                     idle_since = None
+
+            if len(done_indices) < len(jobs) and not self._stop_event.is_set():
+                parent_brain = Path.home() / ".gemini" / "antigravity" / "brain" / conv_id
+                if parent_brain.exists():
+                    exts = {".png", ".jpg", ".jpeg", ".webp"}
+                    unclaimed = [
+                        p for p in parent_brain.rglob("*")
+                        if p.is_file() and p.suffix.lower() in exts and p.stat().st_size > 0
+                        and str(p) not in claimed_paths and self._is_complete_image(p)
+                    ]
+                    unclaimed.sort(key=lambda p: p.stat().st_mtime)
+                    remaining_idxs = [i for i in range(len(jobs)) if i not in done_indices]
+                    for p, idx in zip(unclaimed, remaining_idxs):
+                        claimed_paths.add(str(p))
+                        _complete_job(idx, p)
             else:
                 if self._stop_event.is_set():
                     raise RuntimeError("Antigravity image generation was cancelled.")
