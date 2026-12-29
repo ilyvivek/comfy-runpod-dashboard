@@ -958,6 +958,11 @@ class NanoBananaWebViewSubagent:
             if hide_gemini_window:
                 try:
                     native_form = getattr(win, "native", None)
+                    if native_form is not None:
+                        try:
+                            native_form.ShowInTaskbar = False
+                        except Exception:
+                            pass
                     handle = getattr(native_form, "Handle", None) if native_form is not None else None
                     if handle is not None:
                         hwnd = int(handle.ToInt64())
@@ -972,8 +977,18 @@ class NanoBananaWebViewSubagent:
                 except Exception:
                     pass
 
+            def _on_shown_diag():
+                if hide_gemini_window:
+                    try:
+                        native_form = getattr(win, "native", None)
+                        if native_form is not None:
+                            native_form.ShowInTaskbar = False
+                    except Exception:
+                        pass
+                _log_window_diag("events.shown")
+
             try:
-                win.events.shown += lambda: _log_window_diag("events.shown")
+                win.events.shown += _on_shown_diag
                 win.events.loaded += lambda: _log_window_diag("events.loaded")
             except Exception:
                 pass

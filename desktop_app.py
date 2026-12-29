@@ -573,13 +573,16 @@ _flash_diag_end_time = 0.0
 _flash_diag_running = False
 
 
-def start_flash_diag_watcher(duration_s: float = 15.0) -> None:
+def start_flash_diag_watcher(duration_s: Optional[float] = None) -> None:
     """Spawn a 25ms daemon watcher that logs [FlashDiag] on foreground or own-window changes."""
     global _flash_diag_end_time, _flash_diag_running
     try:
         now = time.monotonic()
         with _flash_diag_lock:
-            _flash_diag_end_time = max(_flash_diag_end_time, now + float(duration_s))
+            if duration_s is None or float(duration_s) <= 0:
+                _flash_diag_end_time = float("inf")
+            else:
+                _flash_diag_end_time = max(_flash_diag_end_time, now + float(duration_s))
             if _flash_diag_running:
                 return
             _flash_diag_running = True
@@ -629,7 +632,7 @@ def start_flash_diag_watcher(duration_s: float = 15.0) -> None:
 
                 while True:
                     with _flash_diag_lock:
-                        if time.monotonic() >= _flash_diag_end_time:
+                        if _flash_diag_end_time != float("inf") and time.monotonic() >= _flash_diag_end_time:
                             _flash_diag_running = False
                             break
                     fg = user32.GetForegroundWindow()
@@ -677,6 +680,9 @@ def _set_taskbar_progress(fraction) -> bool:
         else:
             frac = max(0.0, min(1.0, float(fraction)))
             state, value = 2, int(round(frac * 1000))   # TBPF_NORMAL, out of 1000
+        key = (state, value // 100)
+        if key == _last_taskbar_state:
+            return True
         if state == 2:
             start_flash_diag_watcher(15.0)
         user32 = ctypes.windll.user32
@@ -1431,6 +1437,58 @@ def main() -> None:
         threading.Thread(target=_install_alt_space_hook, name="alt-space-hook", daemon=True).start()
     except Exception as exc:
         logger.warning("[DesktopApp] App icon/tray setup failed (the app runs without them): %s", exc)
+
+    # Start continuous [FlashDiag] watcher from app startup
+    start_flash_diag_watcher(None)
+
+    # Hook WebView2 ProcessFailed to log renderer crashes and auto-reload (rate-limited)
+    _process_failed_hooked = {"done": False}
+    _process_failed_reloads = []
+
+    def _attach_process_failed_hook():
+        if _process_failed_hooked["done"]:
+            return
+        try:
+            native_form = getattr(_main_window, "native", None)
+            wv = getattr(native_form, "webview", None) if native_form is not None else None
+            core = getattr(wv, "CoreWebView2", None) if wv is not None else None
+            if core is None:
+                logger.info("[FlashDiag] WebView2 ProcessFailed hook not attached: CoreWebView2 not ready.")
+                return
+
+            def _on_process_failed(_sender, args):
+                try:
+                    kind = getattr(args, "ProcessFailedKind", None)
+                    reason = getattr(args, "Reason", None)
+                    exit_code = getattr(args, "ExitCode", None)
+                    logger.warning(
+                        "[FlashDiag] WebView2 ProcessFailed: kind=%s reason=%s exit_code=%s",
+                        kind, reason, exit_code,
+                    )
+                    now = time.monotonic()
+                    _process_failed_reloads[:] = [t for t in _process_failed_reloads if now - t < 60.0]
+                    if len(_process_failed_reloads) < 3:
+                        _process_failed_reloads.append(now)
+                        logger.info("[FlashDiag] WebView2 ProcessFailed: auto-reloading dashboard...")
+                        try:
+                            core.Reload()
+                        except Exception:
+                            _main_window.load_url(f"http://{APP_HOST}:{APP_PORT}/?build={_build_stamp}")
+                    else:
+                        logger.warning("[FlashDiag] WebView2 ProcessFailed: reload rate-limit reached (3/60s).")
+                except Exception as exc:
+                    logger.warning("[FlashDiag] WebView2 ProcessFailed handler error: %s", exc)
+
+            core.ProcessFailed += _on_process_failed
+            _process_failed_hooked["done"] = True
+            logger.info("[FlashDiag] WebView2 ProcessFailed hook attached.")
+        except Exception as exc:
+            logger.warning("[FlashDiag] WebView2 ProcessFailed hook failed: %s", exc)
+
+    try:
+        _main_window.events.loaded += _attach_process_failed_hook
+    except Exception as exc:
+        logger.warning("[FlashDiag] Could not subscribe to loaded for ProcessFailed hook: %s", exc)
 
     # Prevent WebView2 from throttling hidden/background Gemini worker windows
     os.environ.setdefault(

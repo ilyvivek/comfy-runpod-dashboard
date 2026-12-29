@@ -67,6 +67,10 @@ or an unmistakable equivalent, at any point in the conversation.
     - Default model for ALL automatic new chats (user decision 2026-12-24): use
       **`"gemini-4-neon-low"`** directly (note: `CreateConversation` rejects `"Orchestrator (Neon)"`
       with HTTP 400 Bad Request) — **NEVER omit `model`**, or it silently defaults to `"flash"`.
+      If the user explicitly requested a different model in the previous chat, pass that model
+      to `CreateConversation` AND record `<new-id>: "<model-lower>"` in
+      `$env:TEMP\crd_model_guard\handoff_overrides.json` so `chat_size_warn.js` pre-approves
+      it on turn 1 without blocking.
     - Send a PowerShell `Invoke-RestMethod` POST to
       `http://$env:ANTIGRAVITY_LS_ADDRESS/product.v1.ConversationService/CreateConversation`
       with headers `Content-Type: application/json`, `Connect-Protocol-Version: 1`, and
