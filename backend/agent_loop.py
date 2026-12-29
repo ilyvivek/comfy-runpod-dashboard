@@ -2176,6 +2176,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             "user_request": user_request,
             "aspect_ratio": aspect_ratio,
             "resolution": resolution,
+            "model": model_mode,
             "reference_image": ref_img,
             "plan_index": plan_index,
         }
@@ -2194,6 +2195,12 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             on_job_failed=_on_job_failed,
         )
         while not done_ev.is_set():
+            if (nb_backend == "webview2" or fallback_reset_done) and not slot_reset_done:
+                try:
+                    await asyncio.wait_for(done_ev.wait(), timeout=1.0)
+                except asyncio.TimeoutError:
+                    pass
+                continue
             remaining = deadline_ref[0] - time.monotonic()
             if remaining <= 0:
                 if queue_job_id:

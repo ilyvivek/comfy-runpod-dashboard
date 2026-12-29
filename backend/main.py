@@ -9007,6 +9007,14 @@ async def nano_banana_open() -> dict[str, Any]:
     return await open_browser()
 
 
+@app.post("/api/nano-banana/scrape-models")
+async def nano_banana_scrape_models() -> dict[str, Any]:
+    """Scrape available Gemini Web models + thinking levels via a hidden WebView2 window."""
+    from backend.nano_banana_webview import scrape_models
+
+    return await scrape_models()
+
+
 @app.post("/api/nano-banana/window/{job_id}/show")
 async def nano_banana_show_window(job_id: str) -> dict[str, Any]:
     """Show the live WebView2 window for an active Nano Banana job."""

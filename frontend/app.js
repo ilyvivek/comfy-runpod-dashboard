@@ -10970,6 +10970,7 @@ async function _initNanoBananaSettings() {
     const modelLabel = $("nb-model-mode-label");
     const modelMenu = $("nb-model-mode-menu");
     const modelHint = $("nb-model-mode-hint");
+    const refreshModelsBtn = $("nb-refresh-models-btn");
     const thinkingDropdown = $("nb-thinking-dropdown");
     const thinkingBtn = $("nb-thinking-level-btn");
     const thinkingLabel = $("nb-thinking-level-label");
@@ -11133,6 +11134,35 @@ async function _initNanoBananaSettings() {
         }
     } catch (_) {}
 
+    if (refreshModelsBtn && !refreshModelsBtn.dataset.nbWired) {
+        refreshModelsBtn.dataset.nbWired = "1";
+        refreshModelsBtn.addEventListener("click", async () => {
+            refreshModelsBtn.disabled = true;
+            const prevText = refreshModelsBtn.textContent;
+            refreshModelsBtn.textContent = "Refreshing…";
+            try {
+                const r = await fetch("/api/nano-banana/scrape-models", { method: "POST" });
+                const data = await r.json().catch(() => ({}));
+                if (!r.ok || !data || !data.ok) {
+                    toast((data && data.error) || "Failed to refresh Gemini models.", "error");
+                    return;
+                }
+                const models = Array.isArray(data.models) ? data.models : [];
+                buildMenu(models);
+                updateSelectionUI(selectedValue);
+                updateThinkingUI(selectedThinking);
+                if (modelHint && models.length > 0) {
+                    modelHint.textContent = `${models.length} Gemini model option(s) loaded.`;
+                }
+                toast(`Refreshed ${models.length} Gemini model option(s).`, "success");
+            } catch (_) {
+                toast("Failed to refresh Gemini models.", "error");
+            } finally {
+                refreshModelsBtn.disabled = false;
+                refreshModelsBtn.textContent = prevText || "Refresh models";
+            }
+        });
+    }
     if (hideToggle && !hideToggle.dataset.nbWired) {
         hideToggle.dataset.nbWired = "1";
         hideToggle.addEventListener("change", () => {
