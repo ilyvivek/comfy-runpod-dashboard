@@ -294,6 +294,10 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
     temp_ms: 0,
     sidebar_ms: 0,
     model_ms: 0,
+    model_find_ms: 0,
+    model_pick_ms: 0,
+    model_think_ms: 0,
+    model_btn_text: '',
     img_ms: 0,
     send_ms: 0,
     total_ms: 0,
@@ -438,6 +442,7 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
               }
               return null;
             };
+            const tFind0 = Date.now();
             let modelBtn = findModelBtn();
             if (!modelBtn && (Date.now() - lastEditorFocusTs >= 1200)) {
               lastEditorFocusTs = Date.now();
@@ -451,7 +456,11 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
                 modelBtn = await waitFor(() => findModelBtn(), 1200);
               }
             }
+            timings.model_find_ms += Date.now() - tFind0;
             if (modelBtn) {
+              const getBtnText = (b) =>
+                (b ? `${b.getAttribute('aria-label') || ''} ${b.innerText || ''}` : '').trim().toLowerCase();
+              timings.model_btn_text = (modelBtn.innerText || modelBtn.getAttribute('aria-label') || '').trim().split('\n')[0];
               const modeLower = String(optsObj.modelMode || '').trim().toLowerCase();
               const thinkingLower = String(optsObj.thinkingLevel || '').trim().toLowerCase();
               if (!modeLower && !thinkingLower) {
@@ -470,7 +479,7 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
                     (baseToken && a.includes(baseToken))
                   );
                 };
-                const initialAria = (modelBtn.getAttribute('aria-label') || modelBtn.innerText || '').toLowerCase();
+                const initialAria = getBtnText(modelBtn);
                 const alreadySelected = Boolean(modeLower && initialAria && matchesRequestedModel(initialAria));
                 if (alreadySelected && !thinkingLower) {
                   modelDone = true;
@@ -490,6 +499,7 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
                     Array.from(document.querySelectorAll('.cdk-overlay-pane [role="menuitemradio"], .cdk-overlay-pane [role="menuitem"], gem-menu[role="menu"] [role="menuitemradio"], gem-menu[role="menu"] [role="menuitem"], .cdk-overlay-pane [role="option"], .cdk-overlay-pane mat-option')).filter((el) => el.offsetParent !== null);
 
                   if (!alreadySelected && modeLower) {
+                    const tPick0 = Date.now();
                     modelBtn.click();
                     let items = await waitFor(() => {
                       const arr = getMenuItems();
@@ -515,14 +525,16 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
                         matchedModelItem.click();
                         await waitFor(() => {
                           const b = findModelBtn();
-                          const a = (b ? (b.getAttribute('aria-label') || b.innerText || '') : '').toLowerCase();
+                          const a = getBtnText(b);
                           return matchesRequestedModel(a);
                         }, 2000);
                       }
                     }
+                    timings.model_pick_ms += Date.now() - tPick0;
                   }
 
                   if (thinkingLower) {
+                    const tThink0 = Date.now();
                     let menuOpen = Boolean(document.querySelector('.cdk-overlay-pane [role="menu"], gem-menu[role="menu"]'));
                     if (!menuOpen) {
                       const reopenBtn = findModelBtn();
@@ -555,6 +567,7 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
                         await waitFor(() => !document.querySelector('.cdk-overlay-pane [role="menu"], .submenu-container [role="menuitemradio"]'), 1500);
                       }
                     }
+                    timings.model_think_ms += Date.now() - tThink0;
                   }
 
                   await dismissOverlayIfOpen();
@@ -711,7 +724,6 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
   return {
     ok: false,
     error: promptTyped ? 'Timed out waiting for setup controls' : 'Prompt editor not found',
-    scraped_models: scrapedModels,
     tempChatDone,
     sidebarClosed,
     imageModeDone,
@@ -1049,7 +1061,7 @@ _JS_SCRAPE_MODELS = r"""
     scraped.push(entry);
   }
   return { ok: true, signedIn: true, models: scraped };
-})()
+})
 """
 
 
