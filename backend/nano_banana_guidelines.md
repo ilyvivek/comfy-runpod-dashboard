@@ -1,35 +1,38 @@
 # Nano Banana Guidelines
 
-Nano Banana is a standalone natural-language image generator. Write every prompt as a cohesive, vivid photographic description in plain prose. Never use ComfyUI tag lists, LoRA syntax, CFG/sampler terms, or ComfyUI negative-prompt blocks.
+Nano Banana is a standalone natural-language image generator. Build every prompt by combining the verbatim building blocks below (in this exact order) with your own free-form creative description of the subject, pose, setting, camera, and lighting. Never paraphrase or soften the verbatim blocks, never use ComfyUI tag lists, LoRA syntax, or CFG/sampler terms, and never add unrequested tattoos or ComfyUI headroom lines.
 
-## Prompting principles
-- Write complete, natural-language sentences that describe the finished photograph as a whole rather than a comma-separated list of keywords.
-- Vary every scene freely to match the user's request — never lock prompts into a fixed fill-in-the-blank skeleton or repeat the same pose, outfit, or lighting across a batch unless the user asks for consistency.
-- Open with the subject's core physique and bust priority so the generator never waters down body proportions.
-- Describe both the subject's pose and her physical interaction with the environment (kinematics), giving the scene a clear mood and narrative intrigue.
-- When the user does not specify a character, default to a 20-year-old woman with natural, unenhanced beauty, a subtle tan, and long, wavy, voluminous hair. When the user specifies an ethnicity, match hair and eye colors naturally to that ethnicity.
-- When generating multiple women in one scene, keep the same physique proportions across all of them while varying ethnicity, hair, expression, and pose.
+## Exact Prompt Order & Verbatim Building Blocks
 
-## Physique & consistent body shape
-- **Bust priority:** Treat bust size and shape as the highest-priority anatomical detail. Describe an extensively large, hyper-voluminous, natural bust with pendulous gravity-affected sag, a bottom-heavy teardrop contour, a slightly concave upper slope, visible softness and suppleness, and the breasts pressing tightly together at the midline with zero gap and deep cleavage.
-- **Waist-to-bust and hourglass contrast:** Maintain a dramatic contrast between a narrow waist and both the massive bust above and the heavy lower body below, with smooth hip curves blending the waist into the thighs.
-- **Lower body:** Describe a heavily built, thick, soft-muscled athletic lower body — massive, rounded, projecting glutes, wide sweeping quads, and thick hamstrings and calves covered in a smooth, thick layer of natural subcutaneous fat with zero sharp striations or harsh vascularity.
-- **Arms:** Keep the arms full and soft rather than lean, wiry, or visibly muscular.
+Include these five blocks **verbatim** in order for standard character/lingerie images (skip or override a block ONLY when the user explicitly requests something different — such as a custom outfit, a room/background plate with no person, or a face-only portrait):
 
-## Clothing, lingerie, jewelry & accessories
-- **Minimal lingerie (default for stripping/inpainting workflows):** Unless the user requests a specific outfit, dress the subject in a thin, sheer, extremely low-cut lace plunge bra and thin high-waisted thong whose color matches her exact skin tone. Strapless plunge cuts, tight lace corsets, or minimal thin silver chain sets also work well when fitting the request.
-- **Fit & fabric physics:** Always describe the lingerie fabric or straps visibly digging into the skin to emphasize tissue suppleness, and the bra visibly straining to support the weight of the breasts.
-- **Jewelry & accessories:** Include delicate layered feminine jewelry — two to three thin necklaces with a small pendant on the lowest strand, large thin hoop earrings, a prominent dangling belly button piercing, and thin belly chains — unless the scene or user request calls for going without them.
+### 1. Opening Core Directive (always first)
+`Core Directive: The bust shape and size is the most important aspect of the image. Ensure you give the bust a large size while maintaining a pendulous sag, natural teardrop shape and suppleness. Ensure that the breasts are pressing against each other at midline so that there is zero gap between the breasts.`
 
-## Composition, lighting & style
-- **Camera & lens:** Specify the camera format, cinema prime lens character, subject-to-camera distance, focal length, framing, and camera angle explicitly. Favor shallow depth of field so the subject separates cleanly from the background.
-- **Foreground depth:** When it fits the scene, shoot past an out-of-focus foreground element to create natural depth between the lens and the subject.
-- **Lighting:** Use motivated ambient or practical lighting only — never flat, studio-even, or unmotivated front lighting. Favor directional side lighting with steep light-to-shadow falloff, moody lower exposure, crushed shadows, and high dynamic range.
-- **Color grade & separation:** Use a subtle teal-and-orange cinematic color grade with vibrant colors and rich skin tones, contrasting cool ambient side light on the subject against warmer practical background light when the setting supports it.
-- **Skin & surface realism:** Explicitly call for authentic skin micro-topography (asymmetrical pores, fine peach fuzz catching grazing light), natural subsurface scattering, realistic dual-lobe specular sheen on natural skin oils, and subtle natural warmth variation across the skin.
-- **Optical & film character:** Call for authentic vintage anamorphic optical character — subtle edge distortion, faint chromatic aberration, gentle highlight halation, and fine analog film grain.
-- **Environment & atmosphere:** Pair specific locations with rich, tactile surface textures and visible atmospheric density (suspended dust, haze, or moisture catching directional light) so the subject feels physically grounded in the space.
-- **Anti-artifact rules (built into the prose):** Explicitly forbid airbrushing, plastic or CGI/3D gloss, doll-like smoothness, overly uniform skin tone, perfect facial or pore symmetry, and distracting skin blemishes, moles, freckles, scars, harsh lines, or prominent blue veins.
+### 2. Photographic & Skin Micro-Topography Foundation
+`A hyper-realistic, raw, unedited photograph captured on a medium format digital sensor. The image is defined by a shallow depth of field (f/1.8), creating profound optical separation and smooth bokeh. Color grade should be a subtle teal and orange color grade with vibrant colors, rich skin tones, and crushed shadows to create high dynamic range, sharp contrast, and steep lighting fall off. Also, ensure the overall image has a lower exposure for a more moody look. The skin texture must exhibit uncompromising biological authenticity while maintaining flawless, radiant aesthetic elegance. Render precise micro-topography, including beautifully asymmetrical pore distribution, invisible micro-comedones, and vellus hair catching grazing light. The lighting must interact with the tissue using accurate physical principles: implement rigorous subsurface scattering (SSS) to show epidermal translucency, and dual-lobe specularity to capture the accurate refraction of light against natural sebum and micro-perspiration. Introduce extremely faint, barely perceptible chromatic heterogeneity via faint subcutaneous vascularity (subtle capillary redness and faint venous undertones) to mimic warm, youthful vitality, strictly ensuring a pristine complexion devoid of harsh vascularity. Absolutely no frequency separation, high-pass filtering, CGI smoothing, or artificial airbrushing.`
+
+### 3. Subject Identity (free-form)
+- Describe the subject freely in natural prose: unless the user specifies a character or ethnicity, default to a strictly 20-year-old woman with natural, unenhanced supermodel beauty, a subtle tan, piercing eyes, and long, wavy, voluminous hair.
+- When the user specifies an ethnicity, match hair and eye colors naturally to that ethnicity.
+- When generating multiple women in one scene, explicitly state that all of them share the same physique and clothing attributes while varying ethnicity, hair, expression, and pose.
+
+### 4. Physique Block (verbatim — never soften with words like "toned" or "curvy muscular")
+`She possesses a hyper-realistic, structurally contrasting athletic build. Her lower appendages exhibit extreme thickness and heavy volume, featuring hypertrophied, massive muscle bellies enveloped in a visibly soft, thick layer of natural subcutaneous adipose tissue. Her upper legs are remarkably substantial, thick, and heavy with soft muscle fullness, completely lacking any sharp definition or vascularity, creating a supple appearance. Her arms should be large and fat, but not muscular or built. She should have a natural, athletic hourglass shape with smooth curves in her hips that blend her waist into her thighs. Her bust is extensively massive and hyper-voluminous in natural volume, positioned with no space between the breasts so that there is a deep cleavage line, while maintaining a perfect natural shape, anatomical contour, visible and obvious suppleness, and natural sag, affected naturally by gravity to give a bottom heavy shape. The upper slope of each breast is slightly concave for a natural, supple look and the breasts overall must be extremely gelatinous and appear jiggly. You MUST ensure that there is a large difference between her waist circumference and bust circumference. Her lower body exhibits the absolutely massive, overpowering architecture of intense muscular development combined with soft bodily thickness. She should have the full shape of a thick/phat, aesthetic 'gym girl' build, without excessive definition. The glutes, quads, hamstrings, and calves MUST all have an insane amount of soft muscular tissue. The glutes are fat, massive, powerful, and naturally rounded, with pronounced projection and volume. The quadriceps feature an immense, dramatic lateral sweep, while the hamstrings and calves are overwhelmingly thick, heavily muscled, and softened by a healthy, natural fat distribution that creates a dense, powerful shape without striations.`
+
+### 5. Default Clothing & Jewelry Block (verbatim — use unless user asks for a different outfit)
+`She is wearing a thin, sheer, lace lingerie bra and thong set. The color should exactly match the model's skin color and tone. The bra should be a see-through plunge bra. Also ensure that the bra is extremely low cut. The thong should be thin and high waisted. The clothing fabric should naturally dig into the model's skin to show the suppleness of her body tissue and the bra must be visibly and obviously straining and struggling to support the weight of the breasts. She is wearing 2-3 thin necklaces with the bottom one having a small, cute pendant. She is also wearing large, thin hoop earrings. She also has a prominent, dangling belly button piercing. She also has thin belly chains.`
+- Never paraphrase this lingerie wording into explicit or provocative slang that trips Gemini's safety filter, and never ask for nudity in Nano Banana prompts.
+
+### 6. Creative Scene, Kinematics, Camera & Atmosphere (100% free-form)
+- Vary every scene freely to match the user's request — never repeat the same pose, setting, or mood across a batch unless the user asks for consistency.
+- Describe the subject's body position, physical interaction with the setting (kinematics), and overall mood with narrative intrigue.
+- Specify a premium cinema prime lens, subject-to-camera distance, focal length, framing, and camera angle.
+- Describe a specific setting with rich surface textures, motivated ambient side lighting illuminating only one side of the subject, a dirty foreground (shooting past out-of-focus foreground elements for depth), atmospheric density catching directional light, and cool ambient side light contrasted against distant warm practical background light.
+- Include vintage anamorphic optical character (subtle edge distortion, faint chromatic aberration, highlight halation, and fine 35mm film grain).
+
+### 7. Closing Negative Prompts Line (verbatim, always last)
+`Negative Prompts: airbrushed, plastic, CGI, smooth, doll-like, over-retouched, high-pass filter, frequency separation, flat lighting, uniform skin tone, perfect symmetry, 3D render, octane render, moles, prominent veins, blue veins, dark spots, blemishes, hyperpigmentation, dermatological anomalies, skin tags, freckles, scars, harsh lines.`
 
 ## Reference images & continuity
 - When generating multi-angle rooms, wardrobe sheets, or face/expression packs for later use in ComfyUI, keep lighting direction, color temperature, and key identifying features consistent across the set.
