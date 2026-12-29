@@ -993,3 +993,11 @@ Next time: Keep this exact fast diagnose -> plan -> delegate workflow.
 - **What went well**: Batched investigation reads, caught missing `"model": model_mode` in `_enq_kwargs` immediately, clean one-shot Hydrogen Low implementer brief, single rebuild + commit.
 - **Misses**: None.
 - **Next time**: Keep this exact pattern — verify settings vs. `_enq_kwargs` when checking why a setting wasn't applied.
+
+## 2026-12-29 — Antigravity — True-parallel WebView2 setup, scrape_models fix, Gemini-said flicker
+
+- **Task**: True-parallel WebView2 optimization (`requestAnimationFrame`-coalesced `MutationObserver`, model-first menu selection + `aria-checked` skip, 400ms `_eval_async_js` poll, `scrape_models` `_eval_js_sync` fix, `"Gemini said"` flicker fix).
+- **Numbers**: Main 21 steps (avg 77k, 89% cache), Helper #2 10 steps (Hydrogen Low, avg 40k, 85% cache). 0 polling, 0 foreground waits >60s.
+- **What went well**: Found the true root cause of 3-window contention (shared renderer thread + unthrottled `MutationObserver` + 150ms UI-thread polling + double Thinking-level open) without needing a serializing lock; helper #2 finished in 10 steps.
+- **Misses**: Helper #1 introduced an undefined `_eval_js_sync` typo in `scrape_models()` that wasn't caught before rebuild.
+- **Next time**: When a helper adds a new function, verify every helper call name it uses against existing module functions before building.
