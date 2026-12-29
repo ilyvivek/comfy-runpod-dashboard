@@ -1001,3 +1001,11 @@ Next time: Keep this exact fast diagnose -> plan -> delegate workflow.
 - **What went well**: Found the true root cause of 3-window contention (shared renderer thread + unthrottled `MutationObserver` + 150ms UI-thread polling + double Thinking-level open) without needing a serializing lock; helper #2 finished in 10 steps.
 - **Misses**: Helper #1 introduced an undefined `_eval_js_sync` typo in `scrape_models()` that wasn't caught before rebuild.
 - **Next time**: When a helper adds a new function, verify every helper call name it uses against existing module functions before building.
+
+## 2026-12-29 — Antigravity — Fix scrapedModels, scrape_models IIFE, modelBtn text matching
+
+- **Task**: Fix `scrapedModels` ReferenceError, `_JS_SCRAPE_MODELS` trailing `()`, and `modelBtn` `innerText`+`aria-label` matching + sub-timings.
+- **Numbers**: Helper #3 ran cleanly on Hydrogen Low, 1 background build (`RESULT: ALL MARKERS IN BUNDLE`), 1 commit (`54eb4be`).
+- **What went well**: Pinpointed all 3 issues in 1 log search and landed the fix in a single short helper pass.
+- **Misses**: Earlier helper left a stale `scrapedModels` reference and an IIFE trailing `()`.
+- **Next time**: Always grep for removed JS variable names and double-check async JS wrapper signatures before building.
