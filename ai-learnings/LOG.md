@@ -924,3 +924,11 @@ ano_banana_antigravity.py (which is the default backend).
 - **Numbers:** Main 13 API steps (avg 45.7k, 83% cache hit), Helper 8 API steps (avg 32.0k, 91% cache hit), 1 build (background in helper), 0 polling, 6m 43s total.
 - **Misses:** Main chat had 4 sequential look-only steps during diagnosis (log tail -> line read -> Select-String -> second line read); could have grepped `stage=create_window` and read the surrounding lines in one step.
 - **Next time:** Always grep for the exact log marker first before reading a guessed line range.
+
+## 2026-12-28 — Antigravity — Remove 4-job semaphore on Nano Banana batches
+
+- **Tool:** Antigravity
+- **Task:** Remove 4-job semaphore on Nano Banana batches so AGY runs unlimited
+- **Numbers:** Main 21 API steps (avg 54.7k, 88% cache hit), 2 Gemini Hydrogen (Low) helpers (8 + 9 API steps, avg ~32k each), 2 background builds (one per user-requested fix), 0 polling, 18m 16s total.
+- **Misses:** Earlier 4-step sequential lookup during first diagnosis (already noted); second fix investigation was properly batched (2 parallel calls, then 2 parallel calls).
+- **Next time:** Keep batching log + code searches together in one turn.
