@@ -964,3 +964,10 @@ ano_banana_antigravity.py (which is the default backend).
 - **What went well:** Used live recorder capture to verify exact Gemini `aria-label` strings (`Open mode picker, currently Helium`), parallelized backend + frontend edits cleanly into separate Hydrogen (Low) helpers, and auto-handed off at the 40-step hard cutoff.
 - **Misses:** Suggested `/newchat` at 35 steps before the 40-step hard cutoff (corrected immediately by user; updated `GEMINI.md` and `chat_size_warn.js`).
 - **Next time:** Treat 30 steps strictly as a quiet wrap-up warning and keep implementing until the 40-step hard cutoff.
+
+## 2026-12-29 — Antigravity — Fix AGY batch re import, archiving, slot timeout, and outputs rAF
+
+Task: Fix AGY batch missing import re & archiving, WebView2 slot timeout reset, and outputs panel rAF coalescing.
+Numbers: Main 16 steps (avg 62k), 1 Hydrogen Low helper 10 steps (avg 34k, 57% batched). 1 background build, 0 bloated helpers.
+Misses: 1 brief Start-Sleep when restarting frozen app on startup; could have batched 2 startup checks.
+Next time: Keep delegating cleanly to Hydrogen Low helpers and avoid Start-Sleep in main chat.
