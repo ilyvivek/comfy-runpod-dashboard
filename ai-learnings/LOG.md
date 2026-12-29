@@ -916,3 +916,11 @@ ano_banana_antigravity.py (which is the default backend).
 - Numbers: Main 18 steps (avg 65k, 86% cache); Helper 1 (Hydrogen Low) 19 steps (avg 59k); Helper 2 (Hydrogen Low) 10 steps (avg 32k); 0 foreground waits >60s, 0 polling/timers, 46% batched.
 - Misses: 2 builds (second fix requested while first helper was already building); 3-step single-lookup streak in main chat while diagnosing the 12-image freeze.
 - Strategy: Kept both helpers small and focused (<20 steps, <60k avg), batched initial reads cleanly, delegated all edits and builds to Hydrogen Low.
+
+## 2026-12-28 — Antigravity — Fix WebView2 UI freeze in _on_shown_diag
+
+- **Tool:** Antigravity
+- **Task:** Fix WebView2 UI freeze (`ShowInTaskbar = False` in `_on_shown_diag`) and verify live Nano Banana build
+- **Numbers:** Main 13 API steps (avg 45.7k, 83% cache hit), Helper 8 API steps (avg 32.0k, 91% cache hit), 1 build (background in helper), 0 polling, 6m 43s total.
+- **Misses:** Main chat had 4 sequential look-only steps during diagnosis (log tail -> line read -> Select-String -> second line read); could have grepped `stage=create_window` and read the surrounding lines in one step.
+- **Next time:** Always grep for the exact log marker first before reading a guessed line range.
