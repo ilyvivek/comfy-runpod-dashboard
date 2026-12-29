@@ -116,13 +116,28 @@ def _load_unlocked() -> dict[str, Any]:
     path = data_file(SESSIONS_FILE)
     data: dict[str, Any] = {"version": 1, "active_id": "", "sessions": []}
     if path.exists():
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(raw, dict) and isinstance(raw.get("sessions"), list):
-                data["active_id"] = str(raw.get("active_id") or "")
-                data["sessions"] = [s for s in raw["sessions"] if isinstance(s, dict) and s.get("id")]
-        except Exception as exc:
-            logger.warning("[Sessions] Could not read %s (%s); starting fresh.", path, exc)
+        last_exc: Exception | None = None
+        for attempt, delay in enumerate((0.08, 0.16, 0.32)):
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict) and isinstance(raw.get("sessions"), list):
+                    data["active_id"] = str(raw.get("active_id") or "")
+                    data["sessions"] = [s for s in raw["sessions"] if isinstance(s, dict) and s.get("id")]
+                last_exc = None
+                break
+            except Exception as exc:
+                last_exc = exc
+                logger.warning("[Sessions] Read attempt %d/3 failed for %s (%s: %s)", attempt + 1, path, type(exc).__name__, exc)
+                time.sleep(delay)
+        if last_exc is not None and path.exists():
+            import shutil
+            ts_tag = time.strftime("%Y%m%d_%H%M%S")
+            corrupt_bak = path.with_name(f"{path.name}.corrupt_{ts_tag}")
+            try:
+                shutil.copy2(path, corrupt_bak)
+                logger.error("[Sessions] Unreadable %s after 3 attempts (%s: %s); backed up to %s before starting fresh.", path, type(last_exc).__name__, last_exc, corrupt_bak)
+            except Exception as bak_exc:
+                logger.error("[Sessions] Unreadable %s after 3 attempts (%s: %s); backup to %s also failed (%s).", path, type(last_exc).__name__, last_exc, corrupt_bak, bak_exc)
 
     if not data["sessions"]:
         first = _new_session("New session", False)
@@ -150,7 +165,14 @@ def _save_unlocked(data: dict[str, Any]) -> None:
             os.fsync(fh.fileno())
         except OSError:
             pass
-    tmp.replace(path)
+    for attempt in range(5):
+        try:
+            tmp.replace(path)
+            return
+        except (PermissionError, OSError):
+            if attempt == 4:
+                raise
+            time.sleep(0.05 * (attempt + 1))
 
 
 def _clean_thumbs_and_count(s: dict[str, Any]) -> tuple[list[str], int, int]:

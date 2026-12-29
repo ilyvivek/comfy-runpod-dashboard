@@ -10933,9 +10933,15 @@ async function _initNanoBananaSettings() {
     const modelLabel = $("nb-model-mode-label");
     const modelMenu = $("nb-model-mode-menu");
     const modelHint = $("nb-model-mode-hint");
-    if (!hideToggle && !dropdown) return;
+    const thinkingDropdown = $("nb-thinking-dropdown");
+    const thinkingBtn = $("nb-thinking-level-btn");
+    const thinkingLabel = $("nb-thinking-level-label");
+    const thinkingMenu = $("nb-thinking-level-menu");
+    const thinkingHint = $("nb-thinking-level-hint");
+    if (!hideToggle && !dropdown && !thinkingDropdown) return;
 
     let selectedValue = "";
+    let selectedThinking = "";
 
     const saveSetting = async (payload, label) => {
         try {
@@ -10949,20 +10955,36 @@ async function _initNanoBananaSettings() {
     };
 
     const closeMenu = () => {
-        if (!modelMenu || !modelBtn) return;
-        modelMenu.hidden = true;
-        modelBtn.setAttribute("aria-expanded", "false");
-        modelMenu.querySelectorAll(".nb-model-submenu-wrap.open").forEach((el) => el.classList.remove("open"));
+        if (modelMenu && modelBtn) {
+            modelMenu.hidden = true;
+            modelBtn.setAttribute("aria-expanded", "false");
+        }
+        if (thinkingMenu && thinkingBtn) {
+            thinkingMenu.hidden = true;
+            thinkingBtn.setAttribute("aria-expanded", "false");
+        }
     };
 
     const updateSelectionUI = (val) => {
         selectedValue = val || "";
         if (modelLabel) {
-            modelLabel.textContent = selectedValue || "Auto (don't change)";
+            modelLabel.textContent = selectedValue || "Select model";
         }
         if (modelMenu) {
             modelMenu.querySelectorAll(".nb-model-item[data-value]").forEach((el) => {
                 el.classList.toggle("selected", el.dataset.value === selectedValue);
+            });
+        }
+    };
+
+    const updateThinkingUI = (val) => {
+        selectedThinking = val || "";
+        if (thinkingLabel) {
+            thinkingLabel.textContent = selectedThinking || "Select thinking level";
+        }
+        if (thinkingMenu) {
+            thinkingMenu.querySelectorAll(".nb-model-item[data-value]").forEach((el) => {
+                el.classList.toggle("selected", el.dataset.value === selectedThinking);
             });
         }
     };
@@ -10977,30 +10999,31 @@ async function _initNanoBananaSettings() {
             "Deeper analysis (Neon)",
             "Code & complex work (Carbon)",
         ];
-        const baseModels = Array.isArray(rawModels) && rawModels.length > 0 ? rawModels.slice() : fallbackDefaults;
-
-        // Ensure a "Thinking level" nested submenu item is ALWAYS present
-        const hasThinking = baseModels.some(
-            (m) => m && typeof m === "object" && Array.isArray(m.children) && m.children.length > 0 && /thinking/i.test(m.label || "")
-        );
-        if (!hasThinking) {
-            baseModels.push({
-                label: "Thinking level",
-                children: [
-                    "Low (Fast and efficient)",
-                    "Medium (Balanced depth)",
-                    "High (Extra thorough)",
-                ],
-            });
+        const source = Array.isArray(rawModels) && rawModels.length > 0 ? rawModels : fallbackDefaults;
+        const flatModels = [];
+        let thinkingChildren = [];
+        for (const item of source) {
+            if (typeof item === "string") {
+                flatModels.push({ label: item, sublabel: "" });
+            } else if (item && typeof item === "object" && item.label) {
+                if (Array.isArray(item.children) && item.children.length > 0 && /thinking/i.test(item.label || "")) {
+                    thinkingChildren = item.children.slice();
+                } else {
+                    flatModels.push({ label: item.label, sublabel: item.sublabel || "" });
+                }
+            }
+        }
+        if (flatModels.length === 0) {
+            for (const d of fallbackDefaults) flatModels.push({ label: d, sublabel: "" });
         }
 
-        const makeLeaf = (value, text, subtext) => {
+        const makeLeaf = (value, text, subtext, isThinking) => {
             const btn = document.createElement("button");
             btn.type = "button";
             btn.className = "nb-model-item";
             btn.setAttribute("role", "menuitem");
             btn.dataset.value = value;
-            if (value === selectedValue) btn.classList.add("selected");
+            if (value === (isThinking ? selectedThinking : selectedValue)) btn.classList.add("selected");
             const lbl = document.createElement("span");
             lbl.className = "nb-model-item-label";
             lbl.textContent = text;
@@ -11013,62 +11036,40 @@ async function _initNanoBananaSettings() {
             }
             btn.addEventListener("click", (e) => {
                 e.stopPropagation();
-                updateSelectionUI(value);
-                closeMenu();
-                saveSetting({ model_mode: value }, "default model");
+                if (isThinking) {
+                    updateThinkingUI(value);
+                    closeMenu();
+                    saveSetting({ thinking_level: value }, "thinking level");
+                } else {
+                    updateSelectionUI(value);
+                    closeMenu();
+                    saveSetting({ model_mode: value }, "default model");
+                }
             });
             return btn;
         };
 
-        // Top-level "Auto (don't change)" option
-        modelMenu.appendChild(makeLeaf("", "Auto (don't change)", ""));
+        for (const m of flatModels) {
+            modelMenu.appendChild(makeLeaf(m.label, m.label, m.sublabel, false));
+        }
 
-        for (const item of baseModels) {
-            if (typeof item === "string") {
-                modelMenu.appendChild(makeLeaf(item, item, ""));
-            } else if (item && typeof item === "object" && item.label) {
-                const children = Array.isArray(item.children) ? item.children : [];
-                if (children.length > 0) {
-                    const wrap = document.createElement("div");
-                    wrap.className = "nb-model-submenu-wrap";
-
-                    const parentBtn = document.createElement("button");
-                    parentBtn.type = "button";
-                    parentBtn.className = "nb-model-item nb-model-parent";
-                    parentBtn.setAttribute("aria-haspopup", "true");
-                    const pLbl = document.createElement("span");
-                    pLbl.className = "nb-model-item-label";
-                    pLbl.textContent = item.label;
-                    const arrow = document.createElement("span");
-                    arrow.className = "nb-model-arrow";
-                    arrow.setAttribute("aria-hidden", "true");
-                    arrow.innerHTML = "&#9656;";
-                    parentBtn.appendChild(pLbl);
-                    parentBtn.appendChild(arrow);
-
-                    const subMenu = document.createElement("div");
-                    subMenu.className = "nb-model-submenu";
-                    subMenu.setAttribute("role", "menu");
-                    for (const ch of children) {
-                        const chLabel = typeof ch === "string" ? ch : (ch && ch.label) || "";
-                        const chSub = typeof ch === "object" && ch && ch.sublabel ? ch.sublabel : "";
-                        if (!chLabel) continue;
-                        subMenu.appendChild(makeLeaf(chLabel, chLabel, chSub));
-                    }
-
-                    parentBtn.addEventListener("click", (e) => {
-                        e.stopPropagation();
-                        const wasOpen = wrap.classList.contains("open");
-                        modelMenu.querySelectorAll(".nb-model-submenu-wrap.open").forEach((el) => el.classList.remove("open"));
-                        if (!wasOpen) wrap.classList.add("open");
-                    });
-
-                    wrap.appendChild(parentBtn);
-                    wrap.appendChild(subMenu);
-                    modelMenu.appendChild(wrap);
-                } else {
-                    modelMenu.appendChild(makeLeaf(item.label, item.label, item.sublabel || ""));
-                }
+        if (thinkingMenu) {
+            thinkingMenu.innerHTML = "";
+            const tOptions = thinkingChildren.length > 0 ? thinkingChildren : [
+                "Low (Fast and efficient)",
+                "Medium (Balanced depth)",
+                "High (Extra thorough)",
+            ];
+            for (const ch of tOptions) {
+                const chLabel = typeof ch === "string" ? ch : (ch && ch.label) || "";
+                const chSub = typeof ch === "object" && ch && ch.sublabel ? ch.sublabel : "";
+                if (!chLabel) continue;
+                thinkingMenu.appendChild(makeLeaf(chLabel, chLabel, chSub, true));
+            }
+            if (thinkingHint) {
+                thinkingHint.textContent = thinkingChildren.length > 0
+                    ? `${thinkingChildren.length} thinking level option(s) loaded from Gemini.`
+                    : "Gemini Web thinking level (separate from model).";
             }
         }
     };
@@ -11082,11 +11083,13 @@ async function _initNanoBananaSettings() {
         if (hideToggle) {
             hideToggle.checked = Boolean(nbSettings.hide_gemini_window);
         }
-        if (dropdown) {
+        if (dropdown || thinkingDropdown) {
             const models = Array.isArray(status.available_models) ? status.available_models : [];
             selectedValue = nbSettings.model_mode || "";
+            selectedThinking = nbSettings.thinking_level || "";
             buildMenu(models);
             updateSelectionUI(selectedValue);
+            updateThinkingUI(selectedThinking);
             if (modelHint && models.length > 0) {
                 modelHint.textContent = `${models.length} Gemini model option(s) loaded.`;
             }
@@ -11105,11 +11108,24 @@ async function _initNanoBananaSettings() {
             e.stopPropagation();
             if (!modelMenu) return;
             const willOpen = modelMenu.hidden;
+            closeMenu();
             modelMenu.hidden = !willOpen;
             modelBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
         });
+        if (thinkingBtn && !thinkingBtn.dataset.nbWired) {
+            thinkingBtn.dataset.nbWired = "1";
+            thinkingBtn.addEventListener("click", (e) => {
+                e.stopPropagation();
+                if (!thinkingMenu) return;
+                const willOpen = thinkingMenu.hidden;
+                closeMenu();
+                thinkingMenu.hidden = !willOpen;
+                thinkingBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+            });
+        }
         document.addEventListener("click", (e) => {
-            if (dropdown && !dropdown.contains(e.target)) closeMenu();
+            if ((dropdown && dropdown.contains(e.target)) || (thinkingDropdown && thinkingDropdown.contains(e.target))) return;
+            closeMenu();
         });
         document.addEventListener("keydown", (e) => {
             if (e.key === "Escape") closeMenu();

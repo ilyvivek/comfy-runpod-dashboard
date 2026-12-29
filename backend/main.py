@@ -9029,6 +9029,7 @@ async def nano_banana_generate(payload: dict[str, Any]) -> dict[str, Any]:
         reference_image=data.get("reference_image"),
         model_mode=data.get("model_mode"),
         new_chat=bool(data.get("new_chat", True)),
+        thinking_level=data.get("thinking_level"),
     )
 
 
@@ -9203,6 +9204,7 @@ async def nano_banana_retry(payload: dict[str, Any]) -> dict[str, Any]:
         ("previous_conversation_id", previous_conversation_id),
         ("retry_count", retry_count),
         ("model_mode", model),
+        ("thinking_level", str(data.get("thinking_level") or "")),
         ("resolution", resolution),
     ):
         if k in sig:

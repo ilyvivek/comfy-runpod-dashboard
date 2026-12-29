@@ -17,6 +17,7 @@ _DEFAULT_SETTINGS: dict[str, Any] = {
     "aspect_ratio": "1:1",
     "resolution": "2K",
     "model_mode": "",
+    "thinking_level": "",
     "hide_gemini_window": True,
     "agy_cooldown_until": 0.0,
     "agy_cooldown_reason": "",
@@ -78,6 +79,16 @@ def load_nano_banana_settings() -> dict[str, Any]:
             for k in _ALLOWED_KEYS:
                 if k in raw and raw[k] is not None:
                     merged[k] = raw[k]
+        # Migrate legacy thinking-level string stored in model_mode into thinking_level
+        mm = str(merged.get("model_mode") or "").strip()
+        if mm and (mm.startswith(("Low (", "Medium (", "High (")) or mm in ("Low", "Medium", "High")):
+            if not merged.get("thinking_level"):
+                merged["thinking_level"] = mm
+            merged["model_mode"] = ""
+            try:
+                _write_atomic(path, merged)
+            except Exception:
+                pass
         return merged
 
 

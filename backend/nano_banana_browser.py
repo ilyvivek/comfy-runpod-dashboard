@@ -174,14 +174,18 @@ async def open_browser() -> dict[str, Any]:
     return await _run_driver(["open"], timeout=30.0)
 
 
-async def prepare_session(model_mode: str | None = None, new_chat: bool = False) -> dict[str, Any]:
+async def prepare_session(
+    model_mode: str | None = None,
+    new_chat: bool = False,
+    thinking_level: str | None = None,
+) -> dict[str, Any]:
     """Open/reuse Chrome, scrape models, switch mode if needed, and arm Create image."""
     if NANO_BANANA_BACKEND == "antigravity":
         from backend.nano_banana_antigravity import prepare_session as _agy_prepare
         return await _agy_prepare(model_mode=model_mode, new_chat=new_chat)
     if NANO_BANANA_BACKEND == "webview2":
         from backend.nano_banana_webview import prepare_session as _wv_prepare
-        return await _wv_prepare(model_mode=model_mode, new_chat=new_chat)
+        return await _wv_prepare(model_mode=model_mode, new_chat=new_chat, thinking_level=thinking_level)
     global _STATUS_CACHE, _STATUS_CACHE_TS
     t0 = time.monotonic()
     args = ["prepare"]
@@ -234,6 +238,7 @@ async def generate_image(
     reference_image: str | None = None,
     model_mode: str | None = None,
     new_chat: bool = True,
+    thinking_level: str | None = None,
 ) -> dict[str, Any]:
     """Generate media/text via Gemini Web (Nano Banana) and save to outputs/YYYY-MM-DD/."""
     if NANO_BANANA_BACKEND == "antigravity":
@@ -251,6 +256,7 @@ async def generate_image(
             reference_image=reference_image,
             model_mode=model_mode,
             new_chat=new_chat,
+            thinking_level=thinking_level,
         )
     now = datetime.now()
     day_dir = OUTPUT_DIR / now.strftime("%Y-%m-%d")

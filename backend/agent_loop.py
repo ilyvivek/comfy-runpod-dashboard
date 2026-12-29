@@ -1948,6 +1948,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             "aspect_ratio": saved.get("aspect_ratio"),
             "resolution": saved.get("resolution"),
             "model_mode": saved.get("model_mode"),
+            "thinking_level": saved.get("thinking_level"),
         })
 
     if action_type == "generate_nano_banana":
@@ -1966,6 +1967,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         aspect_ratio = str(action.get("aspect_ratio") or nb_defaults.get("aspect_ratio") or "1:1").strip()
         resolution = str(action.get("resolution") or nb_defaults.get("resolution") or "2K").strip()
         model_mode = str(action.get("model_mode") or nb_defaults.get("model_mode") or "").strip()
+        thinking_level = str(action.get("thinking_level") or nb_defaults.get("thinking_level") or "").strip()
         user_request = str(action.get("user_request") or action.get("_user_request") or "").strip()
         batch_id = str(action.get("_nb_batch_id") or action.get("batch_id") or f"nb_batch_{int(time.time() * 1000)}")
         plan_index = int(action.get("_nb_plan_index") if action.get("_nb_plan_index") is not None else (action.get("plan_index") or 0))
@@ -2146,13 +2148,18 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             "[NanoBanana] AgentLoop enqueuing generate_nano_banana (batch=%s, plan_index=%d, model=%s, has_ref=%s).",
             batch_id, plan_index, model_mode or "default", bool(ref_img),
         )
+        _enq_kwargs: dict[str, Any] = {
+            "prompt": prompt,
+            "user_request": user_request,
+            "aspect_ratio": aspect_ratio,
+            "resolution": resolution,
+            "reference_image": ref_img,
+            "plan_index": plan_index,
+        }
+        if nb_backend == "webview2" and thinking_level:
+            _enq_kwargs["thinking_level"] = thinking_level
         get_nano_banana_subagent().enqueue(
-            prompt=prompt,
-            user_request=user_request,
-            aspect_ratio=aspect_ratio,
-            resolution=resolution,
-            reference_image=ref_img,
-            plan_index=plan_index,
+            **_enq_kwargs,
             batch_id=batch_id,
             post_title=post_title,
             job_name=job_name,

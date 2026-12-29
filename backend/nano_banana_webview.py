@@ -362,7 +362,7 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
               modelBtn = findModelBtn();
             }
           }
-          if (!modelBtn && !optsObj.modelMode && tempChatDone && imageModeDone && promptTyped) {
+          if (!modelBtn && !optsObj.modelMode && !optsObj.thinkingLevel && tempChatDone && imageModeDone && promptTyped) {
             if (!readyWithoutModelTs) readyWithoutModelTs = Date.now();
             if (Date.now() - readyWithoutModelTs >= 5000) {
               modelDone = true;
@@ -404,7 +404,9 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
             };
             const seen = new Set();
             const modeLower = String(optsObj.modelMode || '').trim().toLowerCase();
-            let matchedItem = null;
+            const thinkingLower = String(optsObj.thinkingLevel || '').trim().toLowerCase();
+            let matchedModelItem = null;
+            let matchedThinkingItem = null;
             for (const el of items) {
               const label = extractLabel(el);
               if (!label || seen.has(label) || noiseRe.test(label)) continue;
@@ -413,8 +415,8 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
                 (el.getAttribute('role') === 'menuitem' && Boolean(el.querySelector('mat-icon[fonticon="arrow_right"], mat-icon[fonticon*="arrow"], mat-icon[fonticon*="chevron"]'))) ||
                 /thinking level/i.test(label);
               const entry = { label: isThinkingMenu ? 'Thinking level' : label };
-              if (modeLower && label.toLowerCase().includes(modeLower) && !matchedItem && !isThinkingMenu) {
-                matchedItem = el;
+              if (modeLower && label.toLowerCase().includes(modeLower) && !matchedModelItem && !isThinkingMenu) {
+                matchedModelItem = el;
               }
               if (isThinkingMenu) {
                 el.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
@@ -427,20 +429,47 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
                   if (!subLabel || seen.has(subLabel) || noiseRe.test(subLabel)) continue;
                   seen.add(subLabel);
                   children.push(subLabel);
-                  if (modeLower && subLabel.toLowerCase().includes(modeLower) && !matchedItem) {
-                    matchedItem = sub;
+                  if (thinkingLower && subLabel.toLowerCase().includes(thinkingLower) && !matchedThinkingItem) {
+                    matchedThinkingItem = sub;
                   }
                 }
                 if (children.length) entry.children = children;
               }
               scrapedModels.push(entry);
             }
-            if (modeLower && matchedItem) {
-              matchedItem.click();
+            if (modeLower && matchedModelItem) {
+              matchedModelItem.click();
               await sleep(300);
+            }
+            if (thinkingLower && matchedThinkingItem) {
+              if (matchedModelItem) {
+                const reopenBtn = findModelBtn();
+                if (reopenBtn) {
+                  reopenBtn.click();
+                  await sleep(300);
+                  const menuItems2 = Array.from(document.querySelectorAll('.cdk-overlay-pane [role="menuitem"], gem-menu[role="menu"] [role="menuitem"]')).filter((el) => el.offsetParent !== null);
+                  const tMenu = menuItems2.find((el) => /thinking level/i.test(extractLabel(el)));
+                  if (tMenu) {
+                    tMenu.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+                    tMenu.click();
+                    await sleep(300);
+                    const subItems2 = Array.from(document.querySelectorAll('.submenu-container [role="menuitemradio"], .cdk-overlay-pane [role="menuitemradio"], .submenu-container [role="menuitem"], .cdk-overlay-pane [role="option"]')).filter((sub) => sub.offsetParent !== null);
+                    const tTarget = subItems2.find((sub) => extractLabel(sub).toLowerCase().includes(thinkingLower));
+                    if (tTarget) {
+                      tTarget.click();
+                      await sleep(300);
+                    }
+                  }
+                }
+              } else {
+                matchedThinkingItem.click();
+                await sleep(300);
+              }
+            }
+            if ((modeLower && matchedModelItem) || (thinkingLower && matchedThinkingItem)) {
               const updatedBtn = findModelBtn();
               const ariaNow = (updatedBtn ? (updatedBtn.getAttribute('aria-label') || '') : '').toLowerCase();
-              if (!ariaNow || ariaNow.includes(modeLower) || !optsObj.modelMode) {
+              if (!ariaNow || !modeLower || ariaNow.includes(modeLower)) {
                 modelDone = true;
               }
             } else {
@@ -746,7 +775,11 @@ async def get_status(force: bool = False) -> dict[str, Any]:
     return res
 
 
-async def prepare_session(model_mode: str | None = None, new_chat: bool = False) -> dict[str, Any]:
+async def prepare_session(
+    model_mode: str | None = None,
+    new_chat: bool = False,
+    thinking_level: str | None = None,
+) -> dict[str, Any]:
     """Warm/check session status for Gemini Web."""
     return await get_status(force=True)
 
@@ -816,6 +849,7 @@ class NanoBananaWebViewSubagent:
         user_request: str = "",
         aspect_ratio: str = "",
         model: str = "",
+        thinking_level: str = "",
         reference_image: str | None = None,
         new_chat: bool = True,
         plan_index: int | None = None,
@@ -855,6 +889,7 @@ class NanoBananaWebViewSubagent:
                 "user_request": user_request,
                 "aspect_ratio": aspect_ratio,
                 "model": model,
+                "thinking_level": thinking_level,
                 "reference_image": reference_image,
                 "new_chat": new_chat,
                 "day_dir": day_dir,
@@ -1064,6 +1099,7 @@ class NanoBananaWebViewSubagent:
                     {
                         "newChat": bool(new_chat),
                         "modelMode": model or "",
+                        "thinkingLevel": thinking_level or "",
                         "prompt": full_prompt,
                         "refBase64": ref_b64,
                         "refName": ref_name,
@@ -1407,6 +1443,7 @@ async def generate_image(
     reference_image: str | None = None,
     model_mode: str | None = None,
     new_chat: bool = True,
+    thinking_level: str | None = None,
 ) -> dict[str, Any]:
     """Single-shot image generation via in-app WebView2."""
     loop = asyncio.get_running_loop()
@@ -1429,6 +1466,7 @@ async def generate_image(
         prompt=prompt,
         reference_image=reference_image,
         model=model_mode or "",
+        thinking_level=thinking_level or "",
         new_chat=new_chat,
         on_image_done=_on_done,
         on_job_failed=_on_fail,
