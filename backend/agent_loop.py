@@ -1990,6 +1990,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         outcome: dict[str, Any] = {"ok": False, "error": "", "refused": False, "files": [], "detected_model": ""}
         deadline_ref = [time.monotonic() + 60.0]
         fallback_reset_done = False
+        slot_reset_done = False
 
         if queue_job_id:
             await generation_queue.update_external_job(
@@ -2005,11 +2006,15 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             conv_id = str(ev.get("conversation_id") or "")
             signed_in = ev.get("signed_in", True)
             ev_backend = str(ev.get("backend") or nb_backend)
-            nonlocal fallback_reset_done
+            nonlocal fallback_reset_done, slot_reset_done
             if nb_backend == "antigravity" and ev_backend == "webview2" and not fallback_reset_done:
                 fallback_reset_done = True
                 deadline_ref[0] = time.monotonic() + 60.0
                 logger.info("[NanoBanana] Fallback to WebView2 detected for %s — resetting 60s timeout.", jid or queue_job_id)
+            if ev_backend == "webview2" and not slot_reset_done and stage not in ("", "queued"):
+                slot_reset_done = True
+                deadline_ref[0] = time.monotonic() + 60.0
+                logger.info("[NanoBanana] WebView2 slot acquired (%s) for %s — resetting 60s timeout.", stage, jid or queue_job_id)
             async def _push_status() -> None:
                 if queue_job_id:
                     await generation_queue.update_external_job(

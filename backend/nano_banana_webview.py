@@ -121,7 +121,7 @@ def _embed_nano_banana_metadata(png_path: Path, meta: dict[str, Any]) -> None:
 
 
 _SIGNIN_WIN_LOCK = threading.Lock()
-_MAX_CONCURRENT_WINDOWS = 5
+_MAX_CONCURRENT_WINDOWS = 3
 _WINDOW_SEM = threading.Semaphore(_MAX_CONCURRENT_WINDOWS)
 _CREATE_WINDOW_LOCK = threading.Lock()
 _SIGNIN_WIN: Any = None
@@ -215,7 +215,59 @@ _JS_CHECK_STATE = r"""
 
 _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
 (async (opts) => {
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const waitFor = (checkFn, timeoutMs = 3000) =>
+    new Promise((resolve) => {
+      try {
+        const first = checkFn();
+        if (first) return resolve(first);
+      } catch (_) {}
+      let settled = false;
+      let timer = null;
+      const done = (val) => {
+        if (settled) return;
+        settled = true;
+        try { observer.disconnect(); } catch (_) {}
+        if (timer) clearTimeout(timer);
+        resolve(val);
+      };
+      const observer = new MutationObserver(() => {
+        try {
+          const res = checkFn();
+          if (res) done(res);
+        } catch (_) {}
+      });
+      try {
+        observer.observe(document.body || document.documentElement, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+        });
+      } catch (_) {}
+      timer = setTimeout(() => {
+        try { done(checkFn() || null); } catch (_) { done(null); }
+      }, timeoutMs);
+    });
+  const waitForMutation = (timeoutMs = 200) =>
+    new Promise((resolve) => {
+      let settled = false;
+      let timer = null;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        try { observer.disconnect(); } catch (_) {}
+        if (timer) clearTimeout(timer);
+        resolve();
+      };
+      const observer = new MutationObserver(() => done());
+      try {
+        observer.observe(document.body || document.documentElement, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+        });
+      } catch (_) {}
+      timer = setTimeout(done, timeoutMs);
+    });
   const optsObj = opts || {};
   let tempChatDone = !optsObj.newChat;
   let sidebarClosed = false;
@@ -281,10 +333,10 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
                 if (fileInput) {
                   fileInput.files = dt.files;
                   fileInput.dispatchEvent(new Event('change', { bubbles: true }));
-                  await sleep(700);
+                  await waitFor(() => document.querySelector('img[src^="blob:"], img[src^="data:"], [data-test-id*="image-preview"], .image-preview, mat-chip, [aria-label*="Remove" i]'), 2500);
                 } else {
                   editor.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
-                  await sleep(700);
+                  await waitFor(() => document.querySelector('img[src^="blob:"], img[src^="data:"], [data-test-id*="image-preview"], .image-preview, mat-chip, [aria-label*="Remove" i]'), 2500);
                 }
               } catch (e) {}
             }
@@ -303,13 +355,12 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
               const menuBtn = document.querySelector('button[aria-label*="Main menu" i], button[data-test-id="side-nav-menu-button"]');
               if (menuBtn) {
                 menuBtn.click();
-                await sleep(350);
-                tempBtn = document.querySelector('button[aria-label*="Temporary chat" i], button[data-test-id="temp-chat-button"], [aria-label*="Temporary chat" i]');
+                tempBtn = await waitFor(() => document.querySelector('button[aria-label*="Temporary chat" i], button[data-test-id="temp-chat-button"], [aria-label*="Temporary chat" i]'), 2500);
               }
             }
             if (tempBtn) {
               tempBtn.click();
-              await sleep(450);
+              await waitFor(() => document.querySelector('button[aria-label="Turn off temporary chat" i]'), 2500);
               tempChatDone = true;
             }
           }
@@ -322,7 +373,7 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
             const closeBtn = document.querySelector('button[aria-label*="Close sidebar" i], button[aria-label*="Main menu" i], button[data-test-id="side-nav-menu-button"]');
             if (closeBtn) {
               closeBtn.click();
-              await sleep(250);
+              await waitFor(() => !document.querySelector('.sidenav-with-history-container.expanded') || Boolean(document.querySelector('button[aria-label="Open sidebar"]')), 2000);
             }
             const stillExpanded = document.querySelector('.sidenav-with-history-container.expanded');
             const openBtn = document.querySelector('button[aria-label="Open sidebar"]');
@@ -364,8 +415,7 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
               ed.click();
               ed.focus();
               try { ed.dispatchEvent(new Event('focus', { bubbles: true })); } catch (_) {}
-              await sleep(300);
-              modelBtn = findModelBtn();
+              modelBtn = await waitFor(() => findModelBtn(), 1200);
             }
           }
           if (!modelBtn && !optsObj.modelMode && !optsObj.thinkingLevel && tempChatDone && imageModeDone && promptTyped) {
@@ -391,10 +441,32 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
             }
           }
           if (modelBtn) {
+            const modeLower = String(optsObj.modelMode || '').trim().toLowerCase();
+            const thinkingLower = String(optsObj.thinkingLevel || '').trim().toLowerCase();
+            const parenMatch = modeLower.match(/\(([^)]+)\)/);
+            const subToken = parenMatch ? parenMatch[1].trim() : '';
+            const baseToken = modeLower.split('(')[0].trim();
+            const matchesRequestedModel = (ariaStr) => {
+              const a = String(ariaStr || '').toLowerCase();
+              return (
+                !a ||
+                !modeLower ||
+                a.includes(modeLower) ||
+                (subToken && a.includes(subToken)) ||
+                (baseToken && a.includes(baseToken))
+              );
+            };
+            const initialAria = (modelBtn.getAttribute('aria-label') || '').toLowerCase();
+            const alreadySelected = Boolean(modeLower && initialAria && matchesRequestedModel(initialAria));
+            if (alreadySelected && !thinkingLower) {
+              modelDone = true;
+            } else {
             modelBtn.click();
-            await sleep(350);
             const noiseRe = /upload files|add from drive|share conversation|unpin|rename|mark as unread|add to notebook|delete/i;
-            let items = Array.from(document.querySelectorAll('.cdk-overlay-pane [role="menuitemradio"], .cdk-overlay-pane [role="menuitem"], gem-menu[role="menu"] [role="menuitemradio"], gem-menu[role="menu"] [role="menuitem"], .cdk-overlay-pane [role="option"], .cdk-overlay-pane mat-option')).filter((el) => el.offsetParent !== null);
+            let items = await waitFor(() => {
+              const arr = Array.from(document.querySelectorAll('.cdk-overlay-pane [role="menuitemradio"], .cdk-overlay-pane [role="menuitem"], gem-menu[role="menu"] [role="menuitemradio"], gem-menu[role="menu"] [role="menuitem"], .cdk-overlay-pane [role="option"], .cdk-overlay-pane mat-option')).filter((el) => el.offsetParent !== null);
+              return arr.length ? arr : null;
+            }, 2500) || [];
             if (!items.length) {
               items = Array.from(document.querySelectorAll('[role="menuitemradio"], [role="menuitem"], [role="option"], mat-option, button[data-test-id*="mode"]'));
             }
@@ -409,8 +481,6 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
               return (el.innerText || el.getAttribute('aria-label') || '').trim().split('\n')[0].trim();
             };
             const seen = new Set();
-            const modeLower = String(optsObj.modelMode || '').trim().toLowerCase();
-            const thinkingLower = String(optsObj.thinkingLevel || '').trim().toLowerCase();
             let matchedModelItem = null;
             let matchedThinkingItem = null;
             for (const el of items) {
@@ -421,14 +491,16 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
                 (el.getAttribute('role') === 'menuitem' && Boolean(el.querySelector('mat-icon[fonticon="arrow_right"], mat-icon[fonticon*="arrow"], mat-icon[fonticon*="chevron"]'))) ||
                 /thinking level/i.test(label);
               const entry = { label: isThinkingMenu ? 'Thinking level' : label };
-              if (modeLower && label.toLowerCase().includes(modeLower) && !matchedModelItem && !isThinkingMenu) {
+              if (!alreadySelected && modeLower && label.toLowerCase().includes(modeLower) && !matchedModelItem && !isThinkingMenu) {
                 matchedModelItem = el;
               }
               if (isThinkingMenu) {
                 el.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
                 el.click();
-                await sleep(350);
-                const subItems = Array.from(document.querySelectorAll('.submenu-container [role="menuitemradio"], .cdk-overlay-pane [role="menuitemradio"], .submenu-container [role="menuitem"], .cdk-overlay-pane [role="option"]')).filter((sub) => sub.offsetParent !== null);
+                const subItems = await waitFor(() => {
+                  const arr = Array.from(document.querySelectorAll('.submenu-container [role="menuitemradio"], .cdk-overlay-pane [role="menuitemradio"], .submenu-container [role="menuitem"], .cdk-overlay-pane [role="option"]')).filter((sub) => sub.offsetParent !== null);
+                  return arr.length ? arr : null;
+                }, 2000) || [];
                 const children = [];
                 for (const sub of subItems) {
                   const subLabel = extractLabel(sub);
@@ -443,65 +515,66 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
               }
               scrapedModels.push(entry);
             }
-            if (modeLower && matchedModelItem) {
+            if (!alreadySelected && modeLower && matchedModelItem) {
               matchedModelItem.click();
-              await sleep(300);
+              await waitFor(() => {
+                const b = findModelBtn();
+                const a = (b ? (b.getAttribute('aria-label') || '') : '').toLowerCase();
+                return matchesRequestedModel(a);
+              }, 2000);
             }
             if (thinkingLower && matchedThinkingItem) {
               if (matchedModelItem) {
                 const reopenBtn = findModelBtn();
                 if (reopenBtn) {
                   reopenBtn.click();
-                  await sleep(300);
-                  const menuItems2 = Array.from(document.querySelectorAll('.cdk-overlay-pane [role="menuitem"], gem-menu[role="menu"] [role="menuitem"]')).filter((el) => el.offsetParent !== null);
-                  const tMenu = menuItems2.find((el) => /thinking level/i.test(extractLabel(el)));
+                  const tMenu = await waitFor(() => {
+                    const menuItems2 = Array.from(document.querySelectorAll('.cdk-overlay-pane [role="menuitem"], gem-menu[role="menu"] [role="menuitem"]')).filter((el) => el.offsetParent !== null);
+                    return menuItems2.find((el) => /thinking level/i.test(extractLabel(el))) || null;
+                  }, 2000);
                   if (tMenu) {
                     tMenu.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
                     tMenu.click();
-                    await sleep(300);
-                    const subItems2 = Array.from(document.querySelectorAll('.submenu-container [role="menuitemradio"], .cdk-overlay-pane [role="menuitemradio"], .submenu-container [role="menuitem"], .cdk-overlay-pane [role="option"]')).filter((sub) => sub.offsetParent !== null);
-                    const tTarget = subItems2.find((sub) => extractLabel(sub).toLowerCase().includes(thinkingLower));
+                    const tTarget = await waitFor(() => {
+                      const subItems2 = Array.from(document.querySelectorAll('.submenu-container [role="menuitemradio"], .cdk-overlay-pane [role="menuitemradio"], .submenu-container [role="menuitem"], .cdk-overlay-pane [role="option"]')).filter((sub) => sub.offsetParent !== null);
+                      return subItems2.find((sub) => extractLabel(sub).toLowerCase().includes(thinkingLower)) || null;
+                    }, 2000);
                     if (tTarget) {
                       tTarget.click();
-                      await sleep(300);
+                      await waitFor(() => !document.querySelector('.cdk-overlay-pane [role="menu"], .submenu-container [role="menuitemradio"]'), 1500);
                     }
                   }
                 }
               } else {
                 matchedThinkingItem.click();
-                await sleep(300);
+                await waitFor(() => !document.querySelector('.cdk-overlay-pane [role="menu"], .submenu-container [role="menuitemradio"]'), 1500);
               }
             }
-            if ((modeLower && matchedModelItem) || (thinkingLower && matchedThinkingItem)) {
+            if (alreadySelected || (modeLower && matchedModelItem) || (thinkingLower && matchedThinkingItem)) {
               const updatedBtn = findModelBtn();
               const ariaNow = (updatedBtn ? (updatedBtn.getAttribute('aria-label') || '') : '').toLowerCase();
-              const parenMatch = modeLower.match(/\(([^)]+)\)/);
-              const subToken = parenMatch ? parenMatch[1].trim() : '';
-              const baseToken = modeLower.split('(')[0].trim();
-              const ariaMatchesMode =
-                !ariaNow ||
-                !modeLower ||
-                ariaNow.includes(modeLower) ||
-                (subToken && ariaNow.includes(subToken)) ||
-                (baseToken && ariaNow.includes(baseToken));
-              if (ariaMatchesMode) {
+              if (matchesRequestedModel(ariaNow)) {
                 modelDone = true;
               }
             } else {
               sendEscape();
-              await sleep(200);
+              await waitFor(() => !document.querySelector('.cdk-overlay-backdrop-showing, .cdk-overlay-pane [role="menu"]'), 1000);
               modelDone = true;
+            }
             }
           }
         }
 
         // 4. Create Image mode (ONLY after tempChatDone === true)
         if (tempChatDone && !imageModeDone) {
-          const deselectBtn = document.querySelector('button[aria-label="Deselect Images" i]');
-          const activeChip = deselectBtn || Array.from(document.querySelectorAll('button[aria-pressed="true"], [role="button"][aria-pressed="true"]')).find((el) =>
-            /create image/i.test(el.innerText || el.getAttribute('aria-label') || '')
-          );
-          if (activeChip) {
+          const isCreateImageActive = () =>
+            Boolean(
+              document.querySelector('button[aria-label="Deselect Images" i]') ||
+              Array.from(document.querySelectorAll('button[aria-pressed="true"], [role="button"][aria-pressed="true"]')).find((el) =>
+                /create image/i.test(el.innerText || el.getAttribute('aria-label') || '')
+              )
+            );
+          if (isCreateImageActive()) {
             imageModeDone = true;
           } else {
             const directChip = Array.from(document.querySelectorAll('button, [role="button"]')).find((el) =>
@@ -509,22 +582,23 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
             );
             if (directChip) {
               directChip.click();
-              await sleep(300);
+              await waitFor(() => isCreateImageActive(), 2000);
               imageModeDone = true;
             } else {
               const toolsBtn = document.querySelector('button[aria-label="Upload & tools"], button[aria-label*="tools" i]');
               if (toolsBtn) {
                 toolsBtn.click();
-                await sleep(350);
-                const createImgItem = Array.from(document.querySelectorAll('gem-menu-item[role="menuitemcheckbox"], [role="menuitemcheckbox"], .gem-menu-item-label, [role="menuitem"]')).find((el) =>
-                  /create image/i.test(el.innerText || el.getAttribute('aria-label') || '')
-                ) || document.querySelector('mat-icon[data-mat-icon-name="image_create"]')?.closest('button, [role="menuitem"], [role="menuitemcheckbox"]');
+                const findCreateImageItem = () =>
+                  Array.from(document.querySelectorAll('gem-menu-item[role="menuitemcheckbox"], [role="menuitemcheckbox"], .gem-menu-item-label, [role="menuitem"]')).find((el) =>
+                    /create image/i.test(el.innerText || el.getAttribute('aria-label') || '')
+                  ) || document.querySelector('mat-icon[data-mat-icon-name="image_create"]')?.closest('button, [role="menuitem"], [role="menuitemcheckbox"]');
+                const createImgItem = await waitFor(() => findCreateImageItem(), 2000);
                 if (createImgItem) {
                   createImgItem.click();
-                  await sleep(250);
+                  await waitFor(() => isCreateImageActive(), 1500);
                 }
                 sendEscape();
-                await sleep(250);
+                await waitFor(() => !document.querySelector('.cdk-overlay-backdrop-showing, .cdk-overlay-pane [role="menu"]'), 1000);
                 imageModeDone = true;
               }
             }
@@ -539,24 +613,23 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
     if (allDone) {
       if (getEditorLen() === 0) {
         promptTyped = false;
-        await sleep(200);
+        await waitForMutation(200);
         continue;
       }
-      await sleep(250);
       sendEscape();
-      await sleep(150);
+      await waitFor(() => !document.querySelector('.cdk-overlay-backdrop-showing, .cdk-overlay-pane [role="menu"]'), 1000);
       const ed = findEditor();
       let curText = ed ? (ed.innerText || ed.value || '').trim() : '';
       const expectedPrefix = String(optsObj.prompt || '').trim().slice(0, 40);
       if (ed && expectedPrefix && !curText.includes(expectedPrefix)) {
         setEditorPrompt(ed, optsObj.prompt || '');
-        await sleep(250);
+        await waitFor(() => getEditorLen() > 0, 1000);
         curText = (ed.innerText || ed.value || '').trim();
       }
       const sentPreview = curText.slice(0, 60);
       // Dismiss any lingering Angular CDK overlay/dropdown backdrop before sending
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true }));
-      await sleep(150);
+      await waitFor(() => !document.querySelector('.cdk-overlay-backdrop-showing, .cdk-overlay-pane [role="menu"]'), 1000);
       let lastMethod = 'none';
       let lastSendLabel = '';
       let lastSendDisabled = false;
@@ -567,7 +640,7 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
         if (sendBtn && !sendBtn.disabled) {
           sendBtn.click();
           lastMethod = 'click';
-          await sleep(600);
+          await waitFor(() => getEditorLen() === 0 || Boolean(document.querySelector('button[aria-label*="Stop" i], button[data-test-id="stop-button"]')), 2000);
           if (getEditorLen() > 0) {
             const editor = findEditor();
             if (editor) {
@@ -577,7 +650,7 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
               });
             }
             lastMethod = 'click+enter';
-            await sleep(600);
+            await waitFor(() => getEditorLen() === 0 || Boolean(document.querySelector('button[aria-label*="Stop" i], button[data-test-id="stop-button"]')), 2000);
           }
         } else {
           const editor = findEditor();
@@ -588,7 +661,7 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
             });
           }
           lastMethod = 'enter';
-          await sleep(600);
+          await waitFor(() => getEditorLen() === 0 || Boolean(document.querySelector('button[aria-label*="Stop" i], button[data-test-id="stop-button"]')), 2000);
         }
         const stopBtn = document.querySelector('button[aria-label*="Stop" i], button[data-test-id="stop-button"]');
         if (getEditorLen() === 0 || Boolean(stopBtn)) {
@@ -629,7 +702,7 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
         promptTyped,
       };
     }
-    await sleep(200);
+    await waitForMutation(200);
   }
 
   return {
@@ -678,7 +751,38 @@ _JS_POLL_GENERATION = r"""
 
 _JS_CLICK_DOWNLOAD = r"""
 (async () => {
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const waitFor = (checkFn, timeoutMs = 3000) =>
+    new Promise((resolve) => {
+      try {
+        const first = checkFn();
+        if (first) return resolve(first);
+      } catch (_) {}
+      let settled = false;
+      let timer = null;
+      const done = (val) => {
+        if (settled) return;
+        settled = true;
+        try { observer.disconnect(); } catch (_) {}
+        if (timer) clearTimeout(timer);
+        resolve(val);
+      };
+      const observer = new MutationObserver(() => {
+        try {
+          const res = checkFn();
+          if (res) done(res);
+        } catch (_) {}
+      });
+      try {
+        observer.observe(document.body || document.documentElement, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+        });
+      } catch (_) {}
+      timer = setTimeout(() => {
+        try { done(checkFn() || null); } catch (_) { done(null); }
+      }, timeoutMs);
+    });
   const isActionable = (el) => {
     if (!el || el.disabled) return false;
     const style = window.getComputedStyle(el);
@@ -698,6 +802,18 @@ _JS_CLICK_DOWNLOAD = r"""
     );
   });
   const latestImg = genImgs.length ? genImgs[genImgs.length - 1] : null;
+  const directSelectors = [
+    'button[aria-label*="Download" i]',
+    '[data-test-id*="download" i]',
+    'button[mattooltip*="Download" i]',
+  ];
+  const findDirectBtn = () => {
+    for (const sel of directSelectors) {
+      const btns = Array.from(document.querySelectorAll(sel)).filter(isActionable);
+      if (btns.length) return btns[btns.length - 1];
+    }
+    return null;
+  };
   if (latestImg) {
     const hoverTargets = [latestImg, latestImg.parentElement, latestImg.parentElement && latestImg.parentElement.parentElement].filter(Boolean);
     for (const target of hoverTargets) {
@@ -705,21 +821,14 @@ _JS_CLICK_DOWNLOAD = r"""
         target.dispatchEvent(new MouseEvent(evType, { bubbles: true, cancelable: true, view: window }));
       });
     }
-    await sleep(250);
+    await waitFor(() => findDirectBtn(), 1500);
   }
 
   // 1. Try Gemini's native Download button on the generated image
-  const directSelectors = [
-    'button[aria-label*="Download" i]',
-    '[data-test-id*="download" i]',
-    'button[mattooltip*="Download" i]',
-  ];
-  for (const sel of directSelectors) {
-    const btns = Array.from(document.querySelectorAll(sel)).filter(isActionable);
-    if (btns.length) {
-      btns[btns.length - 1].click();
-      return { ok: true, method: 'direct_button' };
-    }
+  const directBtn = findDirectBtn();
+  if (directBtn) {
+    directBtn.click();
+    return { ok: true, method: 'direct_button' };
   }
 
   // 2a. Fallback: overflow menu -> "Download image"
@@ -728,11 +837,12 @@ _JS_CLICK_DOWNLOAD = r"""
   ).filter(isActionable);
   if (moreBtns.length) {
     moreBtns[moreBtns.length - 1].click();
-    await sleep(350);
-    const menuItems = Array.from(
-      document.querySelectorAll('[role="gem-menu-item-content"], [role="menuitem"]')
-    ).filter(isActionable);
-    const dlItem = menuItems.find((el) => /download image/i.test(el.innerText || el.getAttribute('aria-label') || ''));
+    const dlItem = await waitFor(() => {
+      const menuItems = Array.from(
+        document.querySelectorAll('[role="gem-menu-item-content"], [role="menuitem"]')
+      ).filter(isActionable);
+      return menuItems.find((el) => /download image/i.test(el.innerText || el.getAttribute('aria-label') || '')) || null;
+    }, 1500);
     if (dlItem) {
       dlItem.click();
       return { ok: true, method: 'overflow_menu' };
@@ -742,11 +852,12 @@ _JS_CLICK_DOWNLOAD = r"""
   // 2b. Fallback: lightbox -> "Download"
   if (latestImg) {
     latestImg.click();
-    await sleep(500);
-    const dialog = document.querySelector('[role="expansion-dialog"], .cdk-overlay-pane');
-    const scope = dialog || document;
-    const lbItems = Array.from(scope.querySelectorAll('[role="menuitem"], button')).filter(isActionable);
-    const lbDl = lbItems.find((el) => /\bdownload\b/i.test(el.innerText || el.getAttribute('aria-label') || ''));
+    const lbDl = await waitFor(() => {
+      const dialog = document.querySelector('[role="expansion-dialog"], .cdk-overlay-pane');
+      const scope = dialog || document;
+      const lbItems = Array.from(scope.querySelectorAll('[role="menuitem"], button')).filter(isActionable);
+      return lbItems.find((el) => /\bdownload\b/i.test(el.innerText || el.getAttribute('aria-label') || '')) || null;
+    }, 2000);
     if (lbDl) {
       lbDl.click();
       return { ok: true, method: 'lightbox' };
