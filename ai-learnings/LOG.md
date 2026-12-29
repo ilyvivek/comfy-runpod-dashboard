@@ -985,3 +985,11 @@ Task: Detect AGY batch quota errors for 4h cooldown and log full Gemini response
 Numbers: 3 Hydrogen Low helpers (10 steps each, avg 34k-38k), 0 bloated helpers, 3 background builds, all edits cleanly delegated.
 Misses: None in round 3 (1 log check, 1 plan, 1 clean helper).
 Next time: Keep this exact fast diagnose -> plan -> delegate workflow.
+
+## 2026-12-29 — Antigravity — WebView2 queue timeout, model_mode fix, and Settings Refresh models
+
+- **Task**: Fix WebView2 queue-wait 60s timeout, pass `model_mode` to WebView2, remove per-generation model scraping, add manual "Refresh models" button in Settings.
+- **Numbers**: Main 11 steps (avg 64k, 79% cache), Helper 14 steps (Hydrogen Low, avg 55k, 90% cache). 1 background build, 0 polling, 0 foreground waits >60s.
+- **What went well**: Batched investigation reads, caught missing `"model": model_mode` in `_enq_kwargs` immediately, clean one-shot Hydrogen Low implementer brief, single rebuild + commit.
+- **Misses**: None.
+- **Next time**: Keep this exact pattern — verify settings vs. `_enq_kwargs` when checking why a setting wasn't applied.
