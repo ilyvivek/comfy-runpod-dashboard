@@ -932,3 +932,11 @@ ano_banana_antigravity.py (which is the default backend).
 - **Numbers:** Main 21 API steps (avg 54.7k, 88% cache hit), 2 Gemini Hydrogen (Low) helpers (8 + 9 API steps, avg ~32k each), 2 background builds (one per user-requested fix), 0 polling, 18m 16s total.
 - **Misses:** Earlier 4-step sequential lookup during first diagnosis (already noted); second fix investigation was properly batched (2 parallel calls, then 2 parallel calls).
 - **Next time:** Keep batching log + code searches together in one turn.
+
+## 2026-12-28 — Antigravity — Fix WebView2 focus/fallback settings and speed up AGY image pickup
+
+- **Tool:** Antigravity
+- **Task:** Fix WebView2 model-picker focus & fallback settings, and speed up AGY image pickup
+- **Numbers:** Main 33 API steps (avg 69.0k, 92% cache hit), 3 Gemini Hydrogen (Low) helpers (8, 9, 10 API steps, avg 32k–40k each), 3 background builds (one per approved fix), 0 polling, 57m 51s total.
+- **Misses:** Two single `read_file` calls in a row on `nano_banana_antigravity.py` (330-390 then 425-485) that could have been one wider read.
+- **Next time:** Read the full function/caller range in one wider `read_file` call instead of two adjacent slices.
