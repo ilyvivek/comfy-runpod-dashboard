@@ -1068,6 +1068,7 @@ class NanoBananaWebViewSubagent:
                 if not sub_res.get("ok"):
                     raise RuntimeError(str(sub_res.get("error") or "Failed to submit prompt"))
 
+                is_submitted = bool(sub_res.get("submitted"))
                 if not sub_res.get("submitted") and int(sub_res.get("editor_len") or 0) > 0:
                     logger.info(
                         "[NanoBananaWebView] Job %s: prompt still in editor (len=%s) after initial submit — retrying submit",
@@ -1098,9 +1099,13 @@ class NanoBananaWebViewSubagent:
                             retry_res.get("method"),
                         )
                         if retry_res.get("submitted") or int(retry_res.get("editor_len") or 0) == 0:
+                            is_submitted = True
                             break
 
-                self._emit_status(on_status, job_id, "Generating image...")
+                if is_submitted:
+                    self._emit_status(on_status, job_id, "Generating image...")
+                else:
+                    self._emit_status(on_status, job_id, "Waiting for Gemini to send...")
                 saw_stop = False
                 image_src = ""
                 refused = False
@@ -1119,8 +1124,14 @@ class NanoBananaWebViewSubagent:
                     if poll.get("generating"):
                         if not saw_stop:
                             logger.info("[NanoBananaWebView] Job %s: generation started (Stop button visible)", job_id)
+                            if not is_submitted:
+                                is_submitted = True
+                                self._emit_status(on_status, job_id, "Generating image...")
                         saw_stop = True
                     if poll.get("has_image") and poll.get("image_src"):
+                        if not is_submitted:
+                            is_submitted = True
+                            self._emit_status(on_status, job_id, "Generating image...")
                         image_src = str(poll["image_src"])
                         break
                     if poll.get("refused"):

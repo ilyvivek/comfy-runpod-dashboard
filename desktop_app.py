@@ -28,6 +28,13 @@ if "--pod-watchdog" in sys.argv or "--pod-guard-launch" in sys.argv:
     _pod_watchdog.run_cli(sys.argv)
     sys.exit(0)
 
+# Prevent Chromium/WebView2 from throttling/freezing hidden Gemini windows.
+_wv2_args = os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "").strip()
+for _flag in ("--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"):
+    if _flag not in _wv2_args:
+        _wv2_args = f"{_wv2_args} {_flag}".strip()
+os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = _wv2_args
+
 import uvicorn
 import webview
 
@@ -88,6 +95,7 @@ for _uv in ("uvicorn", "uvicorn.error", "uvicorn.access"):
     logging.getLogger(_uv).setLevel(logging.INFO)
 logger = logging.getLogger("DesktopApp")
 logger.info("[DesktopApp] ===== Dashboard starting — log file: %s =====", LOG_PATH)
+logger.info("[DesktopApp] WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=%s", os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", ""))
 logger.info("[DesktopApp] Logs rotate daily at midnight: today is dashboard.log, finished days are kept as dashboard.log.YYYY-MM-DD (nothing is deleted).")
 
 # Backend imports happen AFTER logging is configured (see order note above).
