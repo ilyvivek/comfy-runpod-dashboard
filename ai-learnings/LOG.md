@@ -940,3 +940,11 @@ ano_banana_antigravity.py (which is the default backend).
 - **Numbers:** Main 33 API steps (avg 69.0k, 92% cache hit), 3 Gemini Hydrogen (Low) helpers (8, 9, 10 API steps, avg 32k–40k each), 3 background builds (one per approved fix), 0 polling, 57m 51s total.
 - **Misses:** Two single `read_file` calls in a row on `nano_banana_antigravity.py` (330-390 then 425-485) that could have been one wider read.
 - **Next time:** Read the full function/caller range in one wider `read_file` call instead of two adjacent slices.
+
+## 2026-12-28 — Antigravity — Fix WebView2 modelDone verification for parenthesized model names
+
+- **Task:** Fix WebView2 `modelDone` verification for parenthesized model names (`Everyday help (Helium)` vs `Open mode picker, currently Helium`) using live recorder capture.
+- **Numbers:** Main 17 API steps (avg 44.9k/step, 85% cache hit); 1 Hydrogen (Low) helper 8 API steps (avg 31.3k/step, 91% cache hit); 1 build (`RESULT: ALL MARKERS IN BUNDLE`), 1 commit (`2fb0f22`), 0 polling loops.
+- **What went well:** Batched initial reads (hand-off + LEARNINGS + target file), deleted hand-off cleanly, planned and stopped before editing, verified exact Gemini `aria-label` strings from the user's recording, and delegated edit + rebuild + push to a tiny 8-step Hydrogen (Low) helper.
+- **Misses:** When the user closed the recorder Chrome window, `record.js` stayed open waiting for its in-page Done button; sending a newline to stdin didn't exit it, causing a ~5 min wait before we killed the task and read `recorder.log` directly.
+- **Next time:** Remind the user to click the recorder's in-page Done button (or if they close Chrome directly, check `recorder.log` right away instead of waiting on stdin).
