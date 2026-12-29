@@ -925,6 +925,7 @@ class NanoBananaWebViewSubagent:
         user_request: str,
         aspect_ratio: str,
         model: str,
+        thinking_level: str = "",
         reference_image: str | None,
         new_chat: bool,
         day_dir: Path,
