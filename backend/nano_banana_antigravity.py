@@ -503,7 +503,7 @@ class NanoBananaAntigravitySubagent:
             aspect_ratio=aspect_ratio,
             reference_image=reference_image,
             plan_index=plan_index,
-            model_mode=model_mode,
+            model=model_mode or model,
             thinking_level=thinking_level,
             output_dir=output_dir,
             on_image_done=_wv_done,
