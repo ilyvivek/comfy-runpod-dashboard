@@ -1000,28 +1000,32 @@ class NanoBananaWebViewSubagent:
             if hide_gemini_window:
                 try:
                     native_form = getattr(win, "native", None)
-                    handle = getattr(native_form, "Handle", None) if native_form is not None else None
-                    if handle is not None:
-                        hwnd = int(handle.ToInt64())
-                        if hwnd:
-                            import ctypes
-                            GWL_EXSTYLE = -20
-                            WS_EX_TOOLWINDOW = 0x00000080
-                            WS_EX_APPWINDOW = 0x00040000
-                            ex_style = ctypes.windll.user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-                            new_style = (ex_style | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW
-                            ctypes.windll.user32.SetWindowLongW(hwnd, GWL_EXSTYLE, new_style)
+
+                    def _apply_toolwindow():
+                        try:
+                            handle = getattr(native_form, "Handle", None) if native_form is not None else None
+                            if handle is not None:
+                                hwnd = int(handle.ToInt64())
+                                if hwnd:
+                                    import ctypes
+                                    GWL_EXSTYLE = -20
+                                    WS_EX_TOOLWINDOW = 0x00000080
+                                    WS_EX_APPWINDOW = 0x00040000
+                                    ex_style = ctypes.windll.user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+                                    new_style = (ex_style | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW
+                                    ctypes.windll.user32.SetWindowLongW(hwnd, GWL_EXSTYLE, new_style)
+                        except Exception:
+                            pass
+
+                    if native_form is not None and getattr(native_form, "InvokeRequired", False):
+                        from System import Action
+                        native_form.BeginInvoke(Action(_apply_toolwindow))
+                    else:
+                        _apply_toolwindow()
                 except Exception:
                     pass
 
             def _on_shown_diag():
-                if hide_gemini_window:
-                    try:
-                        native_form = getattr(win, "native", None)
-                        if native_form is not None:
-                            native_form.ShowInTaskbar = False
-                    except Exception:
-                        pass
                 _log_window_diag("events.shown")
 
             try:
