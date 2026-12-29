@@ -93,6 +93,15 @@
       }
     ]
   },
+  "usage-burn-watchdog": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node hooks/usage_burn_watchdog.js",
+        "timeout": 15
+      }
+    ]
+  },
   "agy-bridge-sync": {
     "SessionStart": [
       {
