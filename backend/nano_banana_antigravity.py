@@ -803,8 +803,11 @@ class NanoBananaAntigravitySubagent:
                 done_indices.add(idx)
 
             deadline = time.monotonic() + 900.0
+            batch_start = time.monotonic()
             idle_since: float | None = None
             last_api_poll: float = 0.0
+            last_quota_check: float = 0.0
+            quota_hit: bool = False
             while time.monotonic() < deadline and not self._stop_event.is_set():
                 time.sleep(0.5)
 
@@ -838,6 +841,28 @@ class NanoBananaAntigravitySubagent:
 
                 if len(done_indices) >= len(jobs):
                     break
+
+                now_mono = time.monotonic()
+                if (len(done_indices) > 0 or (now_mono - batch_start) >= 15.0) and (now_mono - last_quota_check) >= 3.5:
+                    last_quota_check = now_mono
+                    for t_cid in [conv_id] + list(child_ids):
+                        t_path = Path.home() / ".gemini" / "antigravity" / "brain" / t_cid / ".system_generated" / "logs" / "transcript.jsonl"
+                        if not t_path.exists():
+                            continue
+                        try:
+                            t_text = t_path.read_text(encoding="utf-8", errors="replace")
+                        except Exception:
+                            continue
+                        if is_agy_quota_error(t_text):
+                            set_agy_cooldown("batch transcript quota limit")
+                            logger.warning(
+                                "[NanoBananaAntigravity] Batch %s hit AGY quota limit mid-batch — starting 4h cooldown and switching remaining jobs to WebView2.",
+                                batch_id,
+                            )
+                            quota_hit = True
+                            break
+                    if quota_hit:
+                        break
 
                 if time.monotonic() - last_api_poll < 2.0:
                     continue
@@ -953,7 +978,10 @@ class NanoBananaAntigravitySubagent:
                         pass
             else:
                 logger.warning("[NanoBananaAntigravity] Batch job %s (#%d) did not complete in AGY; falling back to WebView2.", j["job_id"], idx + 1)
-                _fb_single(j, "Antigravity unavailable/refused — trying WebView2...")
+                _fb_single(
+                    j,
+                    "Antigravity limit reached — switching to Gemini Web..." if quota_hit else "Antigravity unavailable/refused — trying WebView2...",
+                )
 
     def _run_job_thread(
         self,
@@ -1045,8 +1073,11 @@ class NanoBananaAntigravitySubagent:
             last_stage = "generating"
             last_msg = "Generating image via Antigravity..."
             deadline = time.monotonic() + 900.0
+            batch_start = time.monotonic()
             idle_since: float | None = None
             last_api_poll: float = 0.0
+            last_quota_check: float = 0.0
+            quota_hit: bool = False
             while time.monotonic() < deadline and not self._stop_event.is_set():
                 time.sleep(0.5)
                 if self._is_complete_image(stage_path):

@@ -2744,10 +2744,10 @@
         const st = String(card.stage || "").toLowerCase();
         if (st === "done") { card.status = "done"; card.finished_at = card.finished_at || Date.now(); }
         else if (st === "refused" || st === "error" || st === "failed") { card.status = "failed"; card.finished_at = card.finished_at || Date.now(); }
-        else card.status = "running";
+        else { card.status = "running"; card.error = ""; card.finished_at = null; }
         _nbSyncSession();
         if (AH.isOn() && createVisible()) {
-            const structureChanged = card.status !== prevStatus && (card.status === "done" || card.status === "failed");
+            const structureChanged = card.status !== prevStatus;
             const signInChanged = card.signed_in !== prevSignedIn;
             if (structureChanged || signInChanged || !_nbPatchCardStatusInPlace(card)) {
                 renderOutputsPanel();

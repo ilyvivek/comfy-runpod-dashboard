@@ -1540,8 +1540,8 @@ class NanoBananaWebViewSubagent:
                         refused = True
                         refusal_text = str(poll.get("text") or "Policy refusal")
                         break
-                    if not saw_stop and not image_src and not refused and (time.monotonic() - poll_start) >= 12.0 and not resubmitted_idle:
-                        logger.info("[NanoBananaWebView] Job %s: no generation started after 12s — re-submitting prompt once", job_id)
+                    if not saw_stop and not image_src and not refused and (time.monotonic() - poll_start) >= 6.0 and not resubmitted_idle:
+                        logger.info("[NanoBananaWebView] Job %s: no generation started after 6s — re-submitting prompt once", job_id)
                         resubmitted_idle = True
                         self._eval_async_js(
                             win,

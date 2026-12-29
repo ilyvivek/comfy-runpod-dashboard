@@ -2028,6 +2028,10 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                 logger.info("[NanoBanana] WebView2 slot acquired (%s) for %s — resetting 60s timeout.", stage, jid or queue_job_id)
             async def _push_status() -> None:
                 if queue_job_id:
+                    extra_fields: dict[str, Any] = {}
+                    if ev_backend == "webview2":
+                        extra_fields["status"] = "running"
+                        extra_fields["error"] = ""
                     await generation_queue.update_external_job(
                         queue_job_id,
                         nb_job_id=jid,
@@ -2035,6 +2039,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                         nb_message=msg,
                         nb_backend=ev_backend,
                         nb_conversation_id=conv_id,
+                        **extra_fields,
                     )
                 await broadcast({
                     "type": "nano_banana_job_status",
