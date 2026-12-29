@@ -909,3 +909,10 @@ ano_banana_antigravity.py (which is the default backend).
 - **What went well:** Fast 2-turn diagnosis with exact code + log evidence; clean plan-then-stop; single Hydrogen Low helper did all 4 file edits + background `build_exe.bat` + marker verification + app relaunch in 2m 31s at 39.6k avg context.
 - **Misses:** None — clean run.
 - **Strategy for next time:** Keep delegating multi-file frontend edits + exe builds to a single Hydrogen Low helper with exact `file:line` briefs.
+
+## 2026-12-28 — Antigravity — Sessions Recovery, Separate NB Thinking Dropdown, WebView2 5-Window Cap
+
+- Task: Restore 47 sessions + harden sessions_api.py, separate NB Thinking level dropdown (WebView2 only), answer AGY vs WebView2 question, fix 12-image WebView2 freeze (5-window cap + serialize create_window + remove cross-thread ShowInTaskbar).
+- Numbers: Main 18 steps (avg 65k, 86% cache); Helper 1 (Hydrogen Low) 19 steps (avg 59k); Helper 2 (Hydrogen Low) 10 steps (avg 32k); 0 foreground waits >60s, 0 polling/timers, 46% batched.
+- Misses: 2 builds (second fix requested while first helper was already building); 3-step single-lookup streak in main chat while diagnosing the 12-image freeze.
+- Strategy: Kept both helpers small and focused (<20 steps, <60k avg), batched initial reads cleanly, delegated all edits and builds to Hydrogen Low.
