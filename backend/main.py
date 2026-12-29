@@ -1319,6 +1319,113 @@ async def pod_status() -> dict[str, Any]:
     return runpod_manager.state.to_dict()
 
 
+@app.get("/api/pre-build-state")
+async def pre_build_state() -> dict[str, Any]:
+    """Fast, read-only local snapshot used by scripts/pre_build_check.py."""
+    pod_info: dict[str, Any] = {"active": False, "status": "idle", "pod_id": None, "gpu": None}
+    try:
+        st = runpod_manager.state.to_dict()
+        status_str = str(st.get("status") or "idle").lower()
+        pod_active = status_str not in ("idle", "stopped", "terminated", "error", "failed", "")
+        pod_info = {
+            "active": pod_active,
+            "status": status_str,
+            "pod_id": st.get("pod_id") or None,
+            "gpu": st.get("gpu") or st.get("gpu_name") or None,
+        }
+    except Exception as exc:
+        logger.debug("[PreBuild] pod state lookup failed: %s", exc)
+
+    parked_info: dict[str, Any] = {"count": 0, "ids": []}
+    try:
+        parked_data = runpod_manager.get_parked_status()
+        parked_list = parked_data.get("parked") or parked_data.get("pods") or []
+        ids = [str(p.get("pod_id") or p.get("id")) for p in parked_list if isinstance(p, dict) and (p.get("pod_id") or p.get("id"))]
+        parked_info = {"count": len(ids), "ids": ids}
+    except Exception as exc:
+        logger.debug("[PreBuild] parked pods lookup failed: %s", exc)
+
+    queue_info: dict[str, Any] = {"active": 0, "pending": 0, "running_job": None}
+    try:
+        from backend.generation_queue import generation_queue
+        jobs = generation_queue.list_jobs() or []
+        active_jobs = [j for j in jobs if str(j.get("status") or "").lower() in ("running", "preparing", "generating")]
+        pending_jobs = [j for j in jobs if str(j.get("status") or "").lower() == "pending"]
+        running_job = None
+        if active_jobs:
+            running_job = str(active_jobs[0].get("name") or active_jobs[0].get("id") or "active job")
+        queue_info = {
+            "active": len(active_jobs),
+            "pending": len(pending_jobs),
+            "running_job": running_job,
+        }
+    except Exception as exc:
+        logger.debug("[PreBuild] queue lookup failed: %s", exc)
+
+    nb_info: dict[str, Any] = {"active": False, "detail": None}
+    try:
+        from backend.nano_banana_browser import get_status as nb_get_status
+        nb = await nb_get_status(force=False)
+        nb_active = bool(nb.get("busy") or nb.get("generating") or nb.get("active"))
+        nb_info = {
+            "active": nb_active,
+            "detail": str(nb.get("detail") or nb.get("status") or "") or None,
+        }
+    except Exception as exc:
+        logger.debug("[PreBuild] nano_banana lookup failed: %s", exc)
+
+    training_info: dict[str, Any] = {"active": False, "detail": None}
+    try:
+        from backend.lora_training import get_runs
+        runs = get_runs() or []
+        active_runs = [
+            r for r in runs
+            if str(r.get("status") or "").lower() not in ("done", "completed", "failed", "cancelled", "error", "idle", "")
+        ]
+        if active_runs:
+            r0 = active_runs[0]
+            training_info = {
+                "active": True,
+                "detail": str(r0.get("name") or r0.get("status") or "LoRA training"),
+            }
+    except Exception as exc:
+        logger.debug("[PreBuild] lora_training lookup failed: %s", exc)
+
+    agent_info: dict[str, Any] = {"active": False, "active_runs": 0, "detail": None}
+    try:
+        from backend.agent_loop import list_sessions
+        sessions = list_sessions() or []
+        active_sessions = [
+            s for s in sessions
+            if str(s.get("status") or "").lower() not in ("done", "completed", "failed", "cancelled", "error", "")
+        ]
+        if active_sessions:
+            agent_info = {
+                "active": True,
+                "active_runs": len(active_sessions),
+                "detail": str(active_sessions[0].get("goal") or active_sessions[0].get("status") or "AI/agent run"),
+            }
+    except Exception as exc:
+        logger.debug("[PreBuild] agent_loop lookup failed: %s", exc)
+
+    xfer_info: dict[str, Any] = {"active": False, "detail": None}
+    try:
+        if pod_info["status"] in ("downloading", "setup", "booting"):
+            xfer_info = {"active": True, "detail": f"pod {pod_info['status']}"}
+    except Exception as exc:
+        logger.debug("[PreBuild] uploads_downloads lookup failed: %s", exc)
+
+    return {
+        "pod": pod_info,
+        "parked_pods": parked_info,
+        "queue": queue_info,
+        "nano_banana": nb_info,
+        "lora_training": training_info,
+        "agent_or_ai": agent_info,
+        "uploads_downloads": xfer_info,
+    }
+
+
 @app.get("/api/debug/state")
 async def debug_state() -> dict[str, Any]:
     """Secret-free live snapshot of the whole app for diagnostics.

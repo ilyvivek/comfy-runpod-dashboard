@@ -13,6 +13,13 @@ if not exist "venv\Scripts\python.exe" (
     exit /b 1
 )
 
+echo [INFO] Running pre-build safety check ...
+.\venv\Scripts\python.exe scripts\pre_build_check.py %*
+if errorlevel 1 (
+    echo [BLOCKED] Pre-build safety check failed. Build aborted without closing the app.
+    exit /b 1
+)
+
 REM Close a running instance - Windows cannot overwrite a running exe.
 taskkill /F /IM ComfyRunPodDashboard.exe >nul 2>&1
 
@@ -152,6 +159,12 @@ REM and the staged one renamed into place. If anything fails, the PREVIOUS
 REM working app is left untouched and the script fails loudly.
 REM NOTE: no parentheses in the echo text below - a ")" inside an if-block would
 REM close the block early and break the batch parser.
+echo [INFO] Running pre-build safety check ...
+.\venv\Scripts\python.exe scripts\pre_build_check.py %*
+if errorlevel 1 (
+    echo [BLOCKED] Pre-build safety check failed. Build aborted without closing the app.
+    exit /b 1
+)
 taskkill /F /IM ComfyRunPodDashboard.exe >nul 2>&1
 REM ping, not timeout, so the wait works even in a non-interactive shell.
 ping -n 3 127.0.0.1 >nul
