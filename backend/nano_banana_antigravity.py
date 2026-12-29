@@ -409,6 +409,7 @@ class NanoBananaAntigravitySubagent:
                 "output_dir": output_dir,
                 "stage_path": stage_path,
                 "target_path": target_path,
+                "thinking_level": thinking_level,
                 "on_image_done": on_image_done,
                 "on_job_failed": on_job_failed,
                 "on_status": on_status,
@@ -552,6 +553,7 @@ class NanoBananaAntigravitySubagent:
         on_image_done: Callable[[dict[str, Any]], None] | None,
         on_job_failed: Callable[[dict[str, Any]], None] | None,
         on_status: Callable[[dict[str, Any]], None] | None,
+        thinking_level: str = "",
     ) -> None:
         t0 = time.monotonic()
         conv_id = ""
@@ -801,23 +803,35 @@ class NanoBananaAntigravitySubagent:
                     backend="webview2",
                 )
                 release_agy_mute(job_id)
-                self._fallback_to_webview2(
-                    job_id=job_id,
-                    prompt=prompt,
-                    user_request=user_request,
-                    aspect_ratio=aspect_ratio,
-                    resolution=resolution,
-                    model=model,
-                    reference_image=reference_image or None,
-                    plan_index=plan_index,
-                    batch_id=batch_id,
-                    retry_count=retry_count,
-                    thinking_level=thinking_level,
-                    output_dir=output_dir,
-                    on_image_done=on_image_done,
-                    on_job_failed=on_job_failed,
-                    on_status=on_status,
-                )
+                try:
+                    self._fallback_to_webview2(
+                        job_id=job_id,
+                        prompt=prompt,
+                        user_request=user_request,
+                        aspect_ratio=aspect_ratio,
+                        resolution=resolution,
+                        model=model,
+                        reference_image=reference_image or None,
+                        plan_index=plan_index,
+                        batch_id=batch_id,
+                        retry_count=retry_count,
+                        thinking_level=thinking_level,
+                        output_dir=output_dir,
+                        on_image_done=on_image_done,
+                        on_job_failed=on_job_failed,
+                        on_status=on_status,
+                    )
+                except Exception as fb_exc:
+                    logger.exception("[NanoBananaAntigravity] Fallback to WebView2 failed for %s: %s", job_id, fb_exc)
+                    if callable(on_job_failed):
+                        try:
+                            on_job_failed({
+                                "job_id": job_id,
+                                "error": f"WebView2 fallback failed: {fb_exc}",
+                                "backend": "webview2",
+                            })
+                        except Exception:
+                            pass
                 return
 
             is_refused = bool(last_refusal) or any(

@@ -1988,6 +1988,8 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         loop = asyncio.get_running_loop()
         done_ev = asyncio.Event()
         outcome: dict[str, Any] = {"ok": False, "error": "", "refused": False, "files": [], "detected_model": ""}
+        deadline_ref = [time.monotonic() + 60.0]
+        fallback_reset_done = False
 
         if queue_job_id:
             await generation_queue.update_external_job(
@@ -2003,6 +2005,11 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             conv_id = str(ev.get("conversation_id") or "")
             signed_in = ev.get("signed_in", True)
             ev_backend = str(ev.get("backend") or nb_backend)
+            nonlocal fallback_reset_done
+            if nb_backend == "antigravity" and ev_backend == "webview2" and not fallback_reset_done:
+                fallback_reset_done = True
+                deadline_ref[0] = time.monotonic() + 60.0
+                logger.info("[NanoBanana] Fallback to WebView2 detected for %s — resetting 60s timeout.", jid or queue_job_id)
             async def _push_status() -> None:
                 if queue_job_id:
                     await generation_queue.update_external_job(
@@ -2167,7 +2174,21 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             on_image_done=_on_image_done,
             on_job_failed=_on_job_failed,
         )
-        await done_ev.wait()
+        while not done_ev.is_set():
+            remaining = deadline_ref[0] - time.monotonic()
+            if remaining <= 0:
+                if queue_job_id:
+                    await generation_queue.update_external_job(
+                        queue_job_id,
+                        status="failed",
+                        error="Nano Banana timed out after 60s",
+                        nb_backend="webview2" if fallback_reset_done else nb_backend,
+                    )
+                raise RuntimeError("Nano Banana timed out after 60s")
+            try:
+                await asyncio.wait_for(done_ev.wait(), timeout=min(remaining, 1.0))
+            except asyncio.TimeoutError:
+                pass
         if not outcome["ok"]:
             raise RuntimeError(outcome["error"] or "Nano Banana job failed")
         first_file = Path(outcome["files"][0]).name if outcome["files"] else ""
