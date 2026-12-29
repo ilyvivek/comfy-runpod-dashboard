@@ -1017,3 +1017,7 @@ Next time: Keep this exact fast diagnose -> plan -> delegate workflow.
 - **What went well**: Pinpointed the exact 4-second race between AGY quota reporting (64s) and the 60s timeout, plus the 12s idle re-submit delay, in one log check; helper landed all 4 files cleanly.
 - **Misses**: None.
 - **Next time**: Keep helper briefs tight and focused so each pass stays well under 15 steps.
+
+## 2026-12-29 — Antigravity — Nano Banana guidelines, route separation, and WebView2 import re fix
+
+Main chat [gemini-4-neon-low]: ~22 API steps, ~57k avg context, 85% cache hit. 5 Hydrogen Low helpers (all <=15 steps, <=56k avg). Zero main-model builds, harness runs, or polling loops. Delivered 3-part Nano Banana research, AutoMIG-derived guidelines (zero examples), dedicated Nano Banana AI route + Tier-0 separation (8edcfa1), and missing import re refusal-check fix (9c46005). Misses: none major; 1 minor look-only pair before briefing. Strategy: keep parallel Hydrogen investigators + reusing under-cap implementer for quick follow-up fixes.
