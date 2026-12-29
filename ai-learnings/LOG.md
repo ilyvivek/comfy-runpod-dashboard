@@ -1021,3 +1021,11 @@ Next time: Keep this exact fast diagnose -> plan -> delegate workflow.
 ## 2026-12-29 — Antigravity — Nano Banana guidelines, route separation, and WebView2 import re fix
 
 Main chat [gemini-4-neon-low]: ~22 API steps, ~57k avg context, 85% cache hit. 5 Hydrogen Low helpers (all <=15 steps, <=56k avg). Zero main-model builds, harness runs, or polling loops. Delivered 3-part Nano Banana research, AutoMIG-derived guidelines (zero examples), dedicated Nano Banana AI route + Tier-0 separation (8edcfa1), and missing import re refusal-check fix (9c46005). Misses: none major; 1 minor look-only pair before briefing. Strategy: keep parallel Hydrogen investigators + reusing under-cap implementer for quick follow-up fixes.
+
+## 2026-12-29 — Antigravity — Pre-flight build safety guard
+
+- Tool: Antigravity | Task: Pre-flight build safety guard in the exe build script
+- Numbers: Main 8 steps (avg 50.5k) | Helper 7 steps (avg 39.0k) | Total 3m 29s | 42% batched, 0 polling, 0 foreground waits.
+- What went well: Batched initial reads + MST read-only reference + live RunPod check; planned and stopped for approval; delegated all 3 file edits + unit tests + live read-only check to a single fast Gemini Hydrogen (Low) helper; left running app and live pod completely untouched.
+- Misses: None (pre-tool hook matched the script filename inside a git show command; switched to git show --stat).
+- Next time: Use git show --stat when reviewing commits that touch the exe build script.
