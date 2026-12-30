@@ -203,6 +203,7 @@
         vDetailsOpen: false,
         vFull: false,
         vStripHidden: false,
+        vExp: null,      // name -> experiment result, only when opened from an experiment
         usageServer: {},
         usageLoaded: false,
         vVisionBusy: false,
@@ -2232,7 +2233,7 @@
         { id: "copy_all", icon: "copy", label: "Copy the whole recipe", key: "" },
         { id: "rotate", icon: "rotate", label: "Rotate 90°", key: "R" },
         { id: "strip", icon: "rows", label: "Show / hide the filmstrip", key: "" },
-        { id: "fullscreen", icon: "layers", label: "Full screen window", key: "F11" },
+        { id: "fullscreen", icon: "layers", label: "Full screen window", key: "F11", when: (it) => !isVideo(it.name) }, // videos have it on the player
         { id: "timeline", icon: "layers", label: "Open timeline", key: "", when: (it) => !!(window.AHTimeline && window.AHTimeline.isFilm(it)) },
         { id: "shot_clips", icon: "video", label: "Shot clips", key: "", when: (it) => !!(window.AHTimeline && window.AHTimeline.isFilm(it)) },
     ];
@@ -2278,6 +2279,11 @@
         state.vPlayer = window.AHPlayer.attach(vid, {
             host: $("ah-v-stage"),
             bottomClass: "ahp-host-v",
+            belowMedia: true,       // controls sit on the video's own bottom edge, never over it
+            wordLabels: true,       // unusual buttons are named in words
+            hideInfo: true,         // the clip facts live in Details
+            barDocked: () => state.vZoom > 1.001 || !!(state.vRotation % 360),
+            idleMode: () => (state.vFull ? "always" : "never"), // fade only in full screen
             getFps: () => fpsForItem(currentViewerItem()),
             getName: () => (currentViewerItem() || {}).name || "video",
             onFullscreen: toggleViewerFullscreen,
@@ -2359,11 +2365,24 @@
             // Ambient fill: the same picture, cover-scaled, blurred and darkened, behind everything,
             // so a picture that does not fill the window never shows the app behind it.
             '<div class="ah-v-ambient" id="ah-v-ambient" aria-hidden="true"><img id="ah-v-amb-img" alt=""></div>' +
+            // Slim top bar, picture area, menu bar: three separate strips, so nothing covers the picture.
+            '<div class="ah-v-top" id="ah-v-topbar">' +
+            `<button type="button" class="ah-v-btn" id="ah-v-back" data-tip="Close the viewer · Esc">${SVG.left}Back</button>` +
+            '<span class="ah-v-title" id="ah-v-title">—</span>' +
+            '<span class="ah-v-chip" id="ah-v-rate-chip" hidden></span>' +
+            '<span class="ah-v-pos" id="ah-v-pos">0 of 0</span>' +
+            '<span class="ah-v-zoom" role="group" aria-label="Zoom">' +
+            '<button type="button" class="ah-v-btn ah-v-zbtn" id="ah-v-zout" aria-label="Zoom out" data-tip="Zoom out · scroll down">−</button>' +
+            '<button type="button" class="ah-v-btn ah-v-zbtn" id="ah-v-zfit" data-tip="Fit to window · double-click the image">Fit</button>' +
+            '<span class="ah-v-zpct" id="ah-v-zoom-chip">100%</span>' +
+            '<button type="button" class="ah-v-btn ah-v-zbtn" id="ah-v-zin" aria-label="Zoom in" data-tip="Zoom in · scroll up">+</button>' +
+            "</span></div>" +
             '<div class="ah-v-main" id="ah-v-main">' +
-            '<div class="ah-v-stage" id="ah-v-stage">' +
+            '<div class="ah-v-strip" id="ah-v-strip" aria-label="Filmstrip"></div>' +
+            '<div class="ah-v-stage" id="ah-v-stage"><div class="ah-v-view" id="ah-v-view">' +
             '<img class="ah-v-media" id="ah-v-img" alt="Generated image">' +
             '<video class="ah-v-media" id="ah-v-video" muted loop playsinline hidden></video>' +
-            "</div>" +
+            "</div></div>" +
             '<div class="ah-v-resizer" id="ah-v-resizer" hidden data-tip="Drag to resize the panel"></div>' +
             '<aside class="ah-v-details" id="ah-v-details" aria-label="Generation recipe" hidden>' +
             '<div class="ah-v-details-head">Generation recipe</div>' +
@@ -2372,22 +2391,15 @@
             '<button type="button" class="ah-gal-btn" id="ah-v-dcopy" data-tip="Copy the prompt to the clipboard">Copy prompt</button>' +
             '<button type="button" class="ah-gal-btn" id="ah-v-dcopyall" data-tip="Copy the whole recipe to the clipboard">Copy all</button>' +
             "</div></aside>" +
+            // Only shown when the viewer was opened from an experiment.
+            '<aside class="ah-v-exp" id="ah-v-exp" aria-label="Your rating for this experiment result" hidden>' +
+            '<div class="ah-v-details-head">Your rating</div>' +
+            '<div class="ah-v-exp-label" id="ah-v-exp-label"></div>' +
+            '<div id="ah-v-exp-stars"></div>' +
+            '<textarea class="ah-v-textarea" id="ah-v-exp-note" rows="6" placeholder="Your note…" aria-label="Your note on this result"></textarea>' +
+            '<p class="ah-v-hint">Saved as you type, on the experiment card too. Nothing is sent until you press Send on the experiment.</p>' +
+            "</aside>" +
             "</div>" +
-            // Overlay chrome: hidden at rest, revealed by pointer zones (see updateViewerZones).
-            '<div class="ah-v-pill ah-v-pill-l" id="ah-v-pill-l">' +
-            `<button type="button" class="ah-v-btn" id="ah-v-back" data-tip="Close the viewer · Esc">${SVG.left}Back</button>` +
-            '<span class="ah-v-title" id="ah-v-title">—</span>' +
-            '<span class="ah-v-chip" id="ah-v-rate-chip" hidden></span>' +
-            '<span class="ah-v-pos" id="ah-v-pos">0 of 0</span>' +
-            "</div>" +
-            '<div class="ah-v-pill ah-v-pill-r" id="ah-v-pill-r">' +
-            '<span class="ah-v-zoom" role="group" aria-label="Zoom">' +
-            '<button type="button" class="ah-v-btn ah-v-zbtn" id="ah-v-zout" aria-label="Zoom out" data-tip="Zoom out · scroll down">−</button>' +
-            '<button type="button" class="ah-v-btn ah-v-zbtn" id="ah-v-zfit" data-tip="Fit to window · double-click the image">Fit</button>' +
-            '<span class="ah-v-zpct" id="ah-v-zoom-chip">100%</span>' +
-            '<button type="button" class="ah-v-btn ah-v-zbtn" id="ah-v-zin" aria-label="Zoom in" data-tip="Zoom in · scroll up">+</button>' +
-            "</span></div>" +
-            '<div class="ah-v-strip" id="ah-v-strip" aria-label="Filmstrip"></div>' +
             '<div id="ah-v-compare" hidden></div>' +
             '<div id="ah-v-subpanel" hidden></div>' +
             '<div id="ah-v-edit-pop" role="dialog" aria-label="Edit image" hidden>' +
@@ -2399,15 +2411,14 @@
             '<div class="ah-v-dock-wrap" id="ah-v-dock-wrap">' +
             '<div id="ah-v-more-menu" role="menu" aria-label="More actions" hidden></div>' +
             '<div class="ah-v-dock" id="ah-v-dock" role="toolbar" aria-label="Image actions">' +
-            `<button type="button" class="ah-v-btn" id="ah-v-prev" aria-label="Previous" data-tip="Previous · ←" style="padding:0 14px">${SVG.left}</button>` +
+            `<button type="button" class="ah-v-btn" id="ah-v-prev" aria-label="Previous" data-tip="Previous · ←" style="padding:0 14px">${SVG.left}Previous</button>` +
             `<button type="button" class="ah-v-btn" id="ah-v-fav" data-tip="Favorite · F">${SVG.heart}Favorite</button>` +
             `<button type="button" class="ah-v-btn" id="ah-v-details-btn" aria-pressed="false" data-tip="Show the full generation recipe · I">${SVG.info}Details</button>` +
-            `<button type="button" class="ah-v-btn" id="ah-v-edit" aria-expanded="false" data-tip="Ask the agent to change or fix this picture">${SVG.edit || SVG.info}Edit image</button>` +
+            `<button type="button" class="ah-v-btn" id="ah-v-edit" aria-expanded="false" data-tip="Ask the agent to change or fix this picture">${SVG.edit || SVG.info}Edit</button>` +
             `<button type="button" class="ah-v-btn" id="ah-v-pub" data-tip="Publish to Civitai · P">${SVG.upload}Publish</button>` +
-            `<button type="button" class="ah-v-btn del" id="ah-v-del" data-tip="Delete · Del · undo for 8 s">${SVG.trash}Delete</button>` +
             `<button type="button" class="ah-v-btn" id="ah-v-more" aria-haspopup="menu" aria-expanded="false" data-tip="More actions · M">${SVG.more}More</button>` +
             `<button type="button" class="ah-v-btn" id="ah-v-full" aria-pressed="false" aria-label="Full screen" data-tip="Full screen · F11">${SVG.full}</button>` +
-            `<button type="button" class="ah-v-btn" id="ah-v-next" aria-label="Next" data-tip="Next · →" style="padding:0 14px">${SVG.right}</button>` +
+            `<button type="button" class="ah-v-btn" id="ah-v-next" aria-label="Next" data-tip="Next · →" style="padding:0 14px">Next${SVG.right}</button>` +
             "</div>" +
             "</div>";
         document.body.appendChild(v);
@@ -2432,13 +2443,13 @@
             if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submitEditImage(); }
             else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); toggleEditPopover(false); }
         });
-        $("ah-v-del").addEventListener("click", deleteCurrentViewerItem);
         $("ah-v-more").addEventListener("click", (e) => {
             e.stopPropagation();
             toggleMoreMenu();
         });
         $("ah-v-full").addEventListener("click", toggleViewerFullscreen);
-        wireViewerZones(v);
+        wireExpPanel();
+        $("ah-v-video").addEventListener("loadedmetadata", () => { if (state.vDetailsOpen) renderViewerDetails(); });
         $("ah-v-zin").addEventListener("click", () => viewerZoomBy(1.2));
         $("ah-v-zout").addEventListener("click", () => viewerZoomBy(1 / 1.2));
         $("ah-v-zfit").addEventListener("click", viewerResetView);
@@ -2510,7 +2521,7 @@
                     const now = Date.now();
                     if (now - lastTap.t < 340 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 36) {
                         lastTap.t = 0; viewerResetView(); glog("Viewer touch: double-tap reset the zoom and position.");
-                    } else { lastTap = { t: now, x: e.clientX, y: e.clientY }; revealViewerBars(3500); }
+                    } else { lastTap = { t: now, x: e.clientX, y: e.clientY }; revealViewerBars(); }
                 }
             };
             stage.addEventListener("pointerup", endPtr);
@@ -2520,7 +2531,7 @@
         let dragging = false, startX = 0, startY = 0, baseX = 0, baseY = 0, moved = false;
         stage.addEventListener("mousedown", (e) => {
             moved = false;
-            if (e.target === stage && state.vMoreOpen) { toggleMoreMenu(false); return; }
+            if ((e.target === stage || e.target === $("ah-v-view")) && state.vMoreOpen) { toggleMoreMenu(false); return; }
             if (state.vZoom <= 1 || e.button !== 0) return;
             const media = currentViewerMediaEl();
             if (!media || e.target !== media) return;
@@ -2545,7 +2556,7 @@
         });
         // A click on the empty area around the picture (not zoomed in) closes the viewer, like the old one.
         stage.addEventListener("click", (e) => {
-            if (e.target === stage && !moved && state.vZoom <= 1 && !state.vMoreOpen && !state.vSubpanel) closeAhViewer();
+            if (e.target === $("ah-v-view") && !moved && state.vZoom <= 1 && !state.vMoreOpen && !state.vSubpanel) closeAhViewer();
         });
         v.addEventListener("click", (e) => {
             if (state.vMoreOpen && !e.target.closest("#ah-v-more-menu") && !e.target.closest("#ah-v-more")) {
@@ -2582,71 +2593,55 @@
         state.vStripHidden = (() => { try { return localStorage.getItem("viewerStripHidden") === "1"; } catch { return false; } })();
     }
 
-    // ---- hover zones: the chrome is hidden at rest and shown only while the pointer is near it.
-    const ZONE_PAD = 140;          // px of invisible margin around each bar
-    let zoneHideTimer = 0, zoneHold = 0, lastPtr = { x: -1, y: -1 };
-    function pointInRectPad(x, y, el, pad, extra) {
-        if (!el) return false;
-        const r = el.getBoundingClientRect();
-        if (!r.width) return false;
-        return x >= r.left - pad && x <= r.right + pad && y >= r.top - pad - (extra && extra.up || 0) && y <= r.bottom + pad + (extra && extra.down || 0);
-    }
-    function viewerWants(x, y) {
+    // The bars are always visible in their own strips; only the video controls fade, and only in full screen.
+    function revealViewerBars() { if (state.vPlayer && state.vPlayer.wake) state.vPlayer.wake(); }
+    function applyFullscreenLayout() {
         const v = $("ah-viewer");
-        const w = innerWidth, h = innerHeight;
-        const left = pointInRectPad(x, y, $("ah-v-pill-l"), 60) || (y < 120 && x < Math.max(520, ($("ah-v-pill-l") ? $("ah-v-pill-l").getBoundingClientRect().right : 0) + 80));
-        const right = pointInRectPad(x, y, $("ah-v-pill-r"), 60) || (y < 120 && x > w - 360);
-        const dock = $("ah-v-dock");
-        const dr = dock ? dock.getBoundingClientRect() : null;
-        const bottom = !!dr && dr.width > 0 && y > h - 150 && x >= dr.left - ZONE_PAD && x <= dr.right + ZONE_PAD;
-        const strip = !state.vStripHidden && pointInRectPad(x, y, $("ah-v-strip"), 24);
-        return { left: left || strip, right, bottom: bottom || strip, any: left || right || bottom || strip };
+        if (v) v.classList.toggle("is-full", !!state.vFull);
+        if (state.vPlayer && state.vPlayer.layout) { state.vPlayer.layout(); state.vPlayer.wake(); }
     }
-    function viewerHoldOpen() {
+
+    // ---- experiment results: score and note, using the experiment card's own storage and functions
+    function expEntry(it) { return (state.vExp && it && state.vExp.get(it.name)) || null; }
+    function expApi() { const c = window.AHCreate; return (c && c.experimentFeedback) || null; }
+    function renderExpPanel() {
+        const pane = $("ah-v-exp");
+        if (!pane) return;
+        const x = expEntry(currentViewerItem()), api = expApi(), on = !!(x && api);
+        if (on && pane.hidden) pane.classList.add("enter");
+        pane.hidden = !on;
         const v = $("ah-viewer");
-        // A focused button no longer holds the bars open forever (they stayed visible at rest);
-        // focusin reveals them for a short time through revealViewerBars -> zoneHold.
-        return state.vMoreOpen || !!state.vSubpanel || Date.now() < zoneHold;
-    }
-    function setBars(l, r, b) {
-        const v = $("ah-viewer");
-        if (!v) return;
-        v.classList.toggle("show-l", !!l);
-        v.classList.toggle("show-r", !!r);
-        v.classList.toggle("show-b", !!b);
-    }
-    function applyZones() {
-        const want = viewerWants(lastPtr.x, lastPtr.y);
-        const hold = viewerHoldOpen();
-        clearTimeout(zoneHideTimer);
-        const v = $("ah-viewer");
-        if (!v) return;
-        const cur = { l: v.classList.contains("show-l"), r: v.classList.contains("show-r"), b: v.classList.contains("show-b") };
-        // Show at once; hide after a short delay so the bar never flickers at the zone edge.
-        if (want.left || want.right || want.bottom || hold) setBars(cur.l || want.left || hold, cur.r || want.right || hold, cur.b || want.bottom || hold);
-        if (!hold) {
-            zoneHideTimer = setTimeout(() => {
-                const w2 = viewerWants(lastPtr.x, lastPtr.y);
-                if (viewerHoldOpen()) return;
-                setBars(w2.left, w2.right, w2.bottom);
-            }, 320);
-        } else if (Date.now() < zoneHold) {
-            // A timed reveal (viewer just opened, a key press, a tap): the clearTimeout above cancelled its
-            // re-check, so schedule a new one for when the reveal ends, or the bars stayed up at rest (2026-12-18).
-            zoneHideTimer = setTimeout(applyZones, zoneHold - Date.now() + 20);
+        if (v) v.classList.toggle("has-exp", on);
+        if (!on) return;
+        $("ah-v-exp-label").textContent = [x.eid ? `ID ${x.eid}` : "", x.label].filter(Boolean).join(" · ") || x.name;
+        const box = $("ah-v-exp-stars"), score = api.getScore(x.name, x.date);
+        if (!box.firstChild) box.innerHTML = starsHtml(score);
+        else paintStars(box.firstChild, score);
+        const note = $("ah-v-exp-note");
+        const moved = note.dataset.xpFor !== x.name;
+        if (moved || note !== document.activeElement) {
+            const text = api.getNote(x.name);
+            if (note.value !== text) note.value = text;
+            note.dataset.xpFor = x.name;
         }
     }
-    function revealViewerBars(ms) {
-        zoneHold = Date.now() + (ms || 2200);
-        setBars(true, true, true);
-        clearTimeout(zoneHideTimer);
-        zoneHideTimer = setTimeout(applyZones, (ms || 2200) + 20);
-    }
-    function wireViewerZones(v) {
-        v.addEventListener("mousemove", (e) => { lastPtr = { x: e.clientX, y: e.clientY }; applyZones(); });
-        v.addEventListener("mouseleave", () => { lastPtr = { x: -1, y: -1 }; applyZones(); });
-        v.addEventListener("touchstart", () => revealViewerBars(3200), { passive: true });
-        v.addEventListener("focusin", (e) => { if (e.target.matches && e.target.matches(":focus-visible")) revealViewerBars(2600); });
+    function wireExpPanel() {
+        $("ah-v-exp-stars").addEventListener("click", (e) => {
+            const b = e.target.closest("[data-star]"), api = expApi();
+            const x = expEntry(currentViewerItem());
+            if (!b || !x || !api) return;
+            const val = Number(b.dataset.star);
+            api.setScore(x.name, x.date, api.getScore(x.name, x.date) === val ? 0 : val); // same star again clears it
+            renderExpPanel();
+            syncViewerChrome();
+        });
+        const note = $("ah-v-exp-note");
+        note.addEventListener("input", () => { const api = expApi(); if (api && note.dataset.xpFor) api.setNote(note.dataset.xpFor, note.value); });
+        // a note typed on the experiment card shows here at once
+        document.addEventListener("input", (e) => {
+            const el = e.target;
+            if (el && el.matches && el.matches("[data-xp-note]") && el.dataset.xpNote === note.dataset.xpFor) note.value = el.value;
+        });
     }
 
     // ---- full screen: the app window via the desktop bridge; a plain browser uses the Fullscreen API
@@ -2674,6 +2669,8 @@
             return;
         }
         syncFullscreenBtn();
+        applyFullscreenLayout();
+        if (state.vFull && state.vOpen) gtoast("Full screen. Press Esc or F11 to leave.");
         setTimeout(applyViewerTransform, 150);
     }
     function syncFullscreenBtn() {
@@ -2684,7 +2681,7 @@
         b.setAttribute("aria-label", state.vFull ? "Leave full screen" : "Full screen");
         b.innerHTML = state.vFull ? SVG.fullExit : SVG.full;
     }
-    document.addEventListener("fullscreenchange", () => { state.vFull = !!document.fullscreenElement; syncFullscreenBtn(); });
+    document.addEventListener("fullscreenchange", () => { state.vFull = !!document.fullscreenElement; syncFullscreenBtn(); applyFullscreenLayout(); });
 
     function viewerResetView() {
         state.vZoom = 1; state.vPanX = 0; state.vPanY = 0;
@@ -2696,7 +2693,7 @@
         const old = state.vZoom;
         const nz = Math.max(0.5, Math.min(8, old * factor));
         if (ax != null && ay != null) {
-            const r = $("ah-v-stage").getBoundingClientRect();
+            const r = $("ah-v-view").getBoundingClientRect();
             const px = ax - (r.left + r.width / 2), py = ay - (r.top + r.height / 2);
             const ratio = nz / old;
             state.vPanX = px - (px - state.vPanX) * ratio;
@@ -2722,13 +2719,14 @@
         }
         const zc = $("ah-v-zoom-chip");
         if (zc) zc.textContent = `${Math.round(state.vZoom * 100)}%${state.vRotation ? " · " + state.vRotation + "°" : ""}`;
+        if (state.vPlayer && state.vPlayer.layout) state.vPlayer.layout();
     }
 
     // ---- open/close animation: the picture grows out of its tile (and returns to it on close).
     // Only transform / clip-path / the plain backdrop colour animate; glass bars stay hidden meanwhile.
     function reducedMotion() { try { return matchMedia("(prefers-reduced-motion: reduce)").matches; } catch { return false; } }
     function fittedRect(aspect) {
-        const st = $("ah-v-stage");
+        const st = $("ah-v-view");
         const r = st ? st.getBoundingClientRect() : { left: 0, top: 0, width: innerWidth, height: innerHeight };
         let w = r.width, h = r.width / aspect;
         if (h > r.height) { h = r.height; w = r.height * aspect; }
@@ -2738,7 +2736,7 @@
     function flipGhost(src, from, aspect, reverse, done) {
         const F = fittedRect(aspect);
         const g = document.createElement("img");
-        g.src = src; g.alt = ""; g.setAttribute("aria-hidden", "true");
+        g.src = src; g.alt = ""; g.className = "ah-v-ghost"; g.setAttribute("aria-hidden", "true");
         g.style.cssText = `position:fixed;left:${F.left}px;top:${F.top}px;width:${F.width}px;height:${F.height}px;object-fit:cover;z-index:2400;pointer-events:none;transform-origin:0 0;border-radius:0;will-change:transform,clip-path`;
         document.body.appendChild(g);
         const sc = Math.max(from.width / F.width, from.height / F.height);
@@ -2780,7 +2778,6 @@
         const rect = tileRectFor(it);
         if (reducedMotion() || !media || isVideo(it.name) || !media.naturalWidth) { finish(); return; }
         const aspect = media.naturalWidth / media.naturalHeight;
-        v.classList.remove("show-l", "show-r", "show-b");
         let ended = false;
         const end = () => { if (ended) return; ended = true; media.style.visibility = ""; finish(); };
         media.style.visibility = "hidden";
@@ -2847,9 +2844,11 @@
         $("ah-v-subpanel").hidden = true;
         $("ah-v-compare").hidden = true;
         state.vOpenFeedback = opts.existingFeedback || null;
+        state.vExp = Array.isArray(opts.experiment) ? new Map(opts.experiment.map((x) => [x.name, x])) : null;
+        applyFullscreenLayout();
         setViewerDetails(!!opts.openDetails, true);
         loadCurrentViewerMedia();
-        revealViewerBars(2600);
+        revealViewerBars();
         if (opts.openRate) openSubpanel("rate");
         glog(`Opened viewer on ${currentViewerItem().name} (${state.vIndex + 1}/${state.vList.length}).`);
         try {
@@ -2971,8 +2970,10 @@
         const s = (meta && meta.summary) || {};
         const fb = (it.feedback && typeof it.feedback === "object") ? it.feedback : null;
         const rows = [];
+        const clip = (isVideo(it.name) && state.vPlayer && state.vPlayer.videoInfo) ? state.vPlayer.videoInfo() : [];
+        rows.push(...clip);
         if (!meta) {
-            body.innerHTML = '<p class="ah-v-hint">Reading the recipe…</p>';
+            body.innerHTML = clip.map(([k, v]) => `<div class="ah-v-drow"><span class="ah-v-dkey">${esc(k)}</span><span class="ah-v-dval">${esc(v)}</span></div>`).join("") + '<p class="ah-v-hint">Reading the recipe…</p>';
             return;
         }
         if (s.intent) rows.push(["🧪 Test intent", s.intent]);
@@ -3112,6 +3113,7 @@
         applyViewerTransform();
         renderViewerStrip();
         syncViewerChrome();
+        renderExpPanel();
         try {
             if (window.AHFilmClips) window.AHFilmClips.onMedia(vidMode ? it : null, {
                 play: (url, name) => { if (state.vPlayer) state.vPlayer.open(url, { name }); else { vid.controls = true; vid.src = url; } },
@@ -3174,6 +3176,7 @@
             rc.hidden = r === 0;
             if (r > 0) rc.textContent = `★ ${r}/10`;
         }
+        renderExpPanel();
     }
 
     function toggleMoreMenu(force) {
@@ -3205,6 +3208,15 @@
             b.addEventListener("click", () => runMoreAction(row.id));
             menu.appendChild(b);
         }
+        // Delete is always the last row (not part of the "most used" order).
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "ah-v-btn ah-v-more-row del";
+        del.id = "ah-v-del";
+        del.setAttribute("role", "menuitem");
+        del.innerHTML = `${SVG.trash}<span class="ah-v-more-row-label">Delete</span><span class="ah-v-kbd">Del</span>`;
+        del.addEventListener("click", () => { toggleMoreMenu(false); deleteCurrentViewerItem(); });
+        menu.appendChild(del);
     }
 
     async function copyViewerPrompt() {
@@ -4082,18 +4094,20 @@
         }
 
         if (state.vOpen) {
+            if (k === "Escape" && e.target && e.target.id === "ah-v-exp-note") { e.preventDefault(); e.stopImmediatePropagation(); e.target.blur(); return; }
             if (k === "Escape") {
                 e.preventDefault(); e.stopImmediatePropagation();
                 if (state.vCompareOpen) { state.vCompareOpen = false; $("ah-v-compare").hidden = true; return; }
                 if (state.vEditOpen) { toggleEditPopover(false); return; }
                 if (state.vSubpanel) { closeSubpanel(); return; }
                 if (state.vMoreOpen) { toggleMoreMenu(false); return; }
+                if (state.vFull) { toggleViewerFullscreen(); return; }
                 closeAhViewer();
                 return;
             }
             if (typing) return;
             if (k === "F11") { e.preventDefault(); toggleViewerFullscreen(); return; }
-            revealViewerBars(2200);
+            revealViewerBars();
             if ((e.ctrlKey || e.metaKey) && String(k).toLowerCase() === "s") {
                 e.preventDefault(); runMoreAction("save_copy"); return;
             }
@@ -4108,7 +4122,7 @@
             else if (k === "ArrowRight") { e.preventDefault(); stepAhViewer(1); }
             else if (k === "ArrowUp") { e.preventDefault(); stepAhViewer(-1); }
             else if (k === "ArrowDown") { e.preventDefault(); stepAhViewer(1); }
-            else if (kl === "i") { e.preventDefault(); toggleViewerDetails(); }
+            else if (kl === "i") { e.preventDefault(); if (state.vFull) { toggleViewerFullscreen(); setViewerDetails(true); } else toggleViewerDetails(); }
             else if (kl === "f") { e.preventDefault(); $("ah-v-fav").click(); }
             else if (kl === "c") { e.preventDefault(); runMoreAction("copy_prompt"); }
             else if (kl === "p") { e.preventDefault(); openSubpanel("publish"); }

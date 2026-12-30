@@ -136,6 +136,17 @@
             mute: q(".ahp-mute"), vol: q(".ahp-vol"), speed: q(".ahp-speed"), loop: q(".ahp-loop"), ab: q(".ahp-abbtn"),
             snap: q(".ahp-snap"), extend: q(".ahp-extend"), grade: q(".ahp-grade"), infoBtn: q(".ahp-infobtn"), help: q(".ahp-help"), fs: q(".ahp-fs"),
         };
+        // Words instead of unfamiliar symbols (the viewer asks for this; Quick Review keeps the compact bar).
+        if (opts.wordLabels) {
+            el.fb.textContent = "‹ Frame";
+            el.ff.textContent = "Frame ›";
+            el.loop.innerHTML = I.loop + "<span>Loop</span>";
+            el.snap.innerHTML = I.snap + "<span>Save frame</span>";
+            el.extend.innerHTML = I.extend + "<span>Extend</span>";
+            el.grade.innerHTML = I.grade + "<span>Color</span>";
+            el.help.innerHTML = "<span>Keys</span>";
+        }
+        if (opts.hideInfo) setHidden(el.infoBtn, true);
         pvCanvas = el.bubble.querySelector("canvas");
         const bubbleTxt = el.bubble.querySelector("span");
         el.sheet.innerHTML = '<div class="ahp-sheet-h">Video shortcuts</div>' +
@@ -161,7 +172,24 @@
             pop.style.bottom = `${Math.max(8, rr.bottom - bar.top + 10)}px`;
         }
         // Keep the bar inside the picture itself (Quick Review): compute the rendered picture box (object-fit: contain).
+        // belowMedia: put the bar right under the picture, in space the host reserves with --ahp-h.
+        function fitBelow() {
+            if (!isOpen) return;
+            const barH = el.bar.offsetHeight;
+            if (!barH) return;
+            const reserve = `${barH + 8}px`;
+            if (host.style.getPropertyValue("--ahp-h") !== reserve) host.style.setProperty("--ahp-h", reserve);
+            const full = !!(opts.isFullscreen && opts.isFullscreen());
+            let bottom = full ? 12 : 4;
+            if (!full && video.videoWidth && !(opts.barDocked && opts.barDocked())) {
+                const rr = root.getBoundingClientRect(), view = video.parentNode.getBoundingClientRect();
+                const h = Math.min(view.height, view.width * video.videoHeight / video.videoWidth);
+                bottom = Math.max(4, rr.bottom - (view.top + (view.height + h) / 2) - barH);
+            }
+            root.style.setProperty("--ahp-bottom", `${bottom}px`);
+        }
         function fitBar() {
+            if (opts.belowMedia) { fitBelow(); return; }
             if (!opts.fitToMedia || !isOpen || !video.videoWidth) return;
             const rr = root.getBoundingClientRect(), vr = video.getBoundingClientRect();
             if (!rr.width || !vr.width) return;
@@ -191,9 +219,11 @@
             root.classList.remove("idle");
             video.style.cursor = "";
             clearTimeout(idleTimer);
-            if (!video.paused && !hoverBar && allPopsClosed() && !scrubbing) {
+            const mode = opts.idleMode ? opts.idleMode() : "playing";
+            const mayFade = () => mode !== "never" && (mode === "always" || !video.paused);
+            if (mayFade() && !hoverBar && allPopsClosed() && !scrubbing) {
                 idleTimer = setTimeout(() => {
-                    if (!isOpen || video.paused || hoverBar || scrubbing || !allPopsClosed()) return;
+                    if (!isOpen || !mayFade() || hoverBar || scrubbing || !allPopsClosed()) return;
                     root.classList.add("idle");
                     video.style.cursor = "none";
                 }, IDLE_MS);
@@ -250,7 +280,7 @@
             if (!video.muted) setHidden(el.sound, true);
         }
         function syncSpeed() {
-            el.speed.textContent = `${video.playbackRate}x`;
+            el.speed.textContent = `${opts.wordLabels ? "Speed " : ""}${video.playbackRate}x`;
             el.speedMenu.innerHTML = SPEEDS.map((s) =>
                 `<button type="button" role="menuitemradio" aria-checked="${s === video.playbackRate}" class="ahp-sp${s === video.playbackRate ? " on" : ""}" data-s="${s}">${s}x</button>`).join("");
         }
@@ -272,12 +302,13 @@
             } else el.abFill.style.display = "none";
             const state = (abA == null) ? 0 : (abB == null ? 1 : 2);
             el.ab.classList.toggle("on", state > 0);
-            el.ab.firstChild.textContent = state === 0 ? "A–B" : (state === 1 ? "A–?" : "A–B ✕");
+            el.ab.firstChild.textContent = opts.wordLabels ? ["Loop part", "Set loop end", "Clear loop part"][state]
+                : (state === 0 ? "A–B" : (state === 1 ? "A–?" : "A–B ✕"));
             tip(el.ab, state === 0 ? "Loop a section · Shift+[ and Shift+]" : (state === 1 ? "Set the end point B · Shift+]" : "Clear the A–B loop"));
         }
         function syncFs() {
             let full = false; try { full = !!(opts.isFullscreen && opts.isFullscreen()); } catch (_) { full = false; }
-            el.fs.innerHTML = full ? I.fullExit : I.full;
+            el.fs.innerHTML = (full ? I.fullExit : I.full) + (opts.wordLabels ? `<span>${full ? "Leave full screen" : "Full screen"}</span>` : "");
             tip(el.fs, full ? "Leave full screen · F11" : "Full screen · F11");
         }
 
@@ -295,14 +326,17 @@
             audioState = a;
             return a;
         }
-        function renderInfo() {
+        function infoRows() {
             const a = detectAudio();
-            const rows = [
+            return [
                 ["Resolution", video.videoWidth ? `${video.videoWidth} × ${video.videoHeight}` : "—"],
                 ["Frame rate", `${fps()} fps`],
                 ["Length", dur() ? `${fmt(dur())} (${totalFrames()} frames)` : "—"],
                 ["Audio", a === "yes" ? "Yes" : (a === "no" ? "No sound track" : "Unknown")],
             ];
+        }
+        function renderInfo() {
+            const rows = infoRows();
             el.info.innerHTML = rows.map((r) => `<div class="ahp-ir"><span>${r[0]}</span><b>${r[1]}</b></div>`).join("");
         }
 
@@ -657,6 +691,13 @@
         };
         this.isOpen = () => isOpen;
         this.togglePlay = toggle;
+        this.wake = wake;
+        this.layout = fitBar;
+        this.videoInfo = () => (isOpen ? infoRows() : []);
+        if (opts.belowMedia && window.ResizeObserver) {
+            const ro = new ResizeObserver(() => fitBar());
+            [host, video, el.bar].forEach((n) => ro.observe(n));
+        }
         this.destroy = function () {
             this.close();
             L.forEach(([t, ty, fn, o]) => { try { t.removeEventListener(ty, fn, o); } catch (_) { /* already removed */ } });

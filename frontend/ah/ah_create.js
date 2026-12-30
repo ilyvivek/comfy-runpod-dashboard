@@ -5905,7 +5905,32 @@
         return list;
     }
 
+    // Score and note for one experiment result: the card and the viewer share these.
+    const experimentFeedback = {
+        getScore: (name, date) => xpScore(name, date),
+        getNote: (name) => S.expNotes[name] || "",
+        setScore(name, date, n) { xpSetScore(name, date, n); refreshExpCards(); },
+        setNote(name, text) { S.expNotes[name] = text; refreshExpCards(); scheduleSave("experiment note"); },
+    };
+    function refreshExpCards() {
+        const tl = $("ah-outputs-timeline");
+        if (!tl || !isExpMode()) return;
+        hydrateExpCards(tl);
+        updateExpBottomBar();
+    }
+
     async function openOutputInViewer(name, opts) {
+        // From an experiment: the viewer stays within its finished results and offers the rating panel.
+        const results = isExpMode() ? collectExperimentModel().list.filter((x) => x.finished && !S.pendingDelete[x.name]) : [];
+        const at = results.findIndex((x) => x.name === name);
+        if (at >= 0 && window.AHG && typeof window.AHG.openViewerWithList === "function") {
+            const items = results.map((x) => ({ name: x.name, date: x.date, url: x.src, thumb: x.poster }));
+            const experiment = results.map((x) => ({ name: x.name, date: x.date, label: x.label, eid: x.eid }));
+            if (window.AHG.openViewerWithList(items, at, { ...(opts || {}), experiment })) {
+                clog(`Opened ${name} in the viewer with this experiment's ${results.length} finished result(s).`);
+                return;
+            }
+        }
         const list = outputsPanelItems();
         const idx = list.findIndex((x) => x.name === name);
         if (idx >= 0 && window.AHG && typeof window.AHG.openViewerWithList === "function" && window.AHG.openViewerWithList(list, idx, opts || {})) {
@@ -5933,7 +5958,7 @@
             clog(`Edit image failed for ${name}: ${err && err.message || err}`, "warn");
         }
     }
-    window.AHCreate = { editImageInChat, openOutputInViewer, attachOutputAsReference };
+    window.AHCreate = { editImageInChat, openOutputInViewer, attachOutputAsReference, experimentFeedback };
 
     function prefillChat(text) {
         const inp = $("assistant-input");

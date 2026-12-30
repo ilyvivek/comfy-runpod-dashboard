@@ -6,7 +6,12 @@ html.ah .ahp {
     font: 500 13px/1.2 Jost, system-ui, sans-serif; color: var(--text);
 }
 html.ah .ahp[hidden] { display: none; }
-html.ah .ahp.ahp-host-v { --ahp-bottom: 100px; }
+html.ah .ahp.ahp-host-v { --ahp-bottom: 4px; }
+/* viewer bar: timeline on its own line, worded buttons wrap instead of being cut off */
+html.ah .ahp.ahp-host-v .ahp-bar { display: flex; flex-wrap: wrap; justify-content: space-between; max-width: 980px; }
+html.ah .ahp.ahp-host-v .ahp-row > .ahp-tl { order: -1; flex: 1 0 100%; }
+html.ah .ahp.ahp-host-v .ahp-grp { flex-wrap: wrap; }
+html.ah .ahp.ahp-host-v .ahp-row > .ahp-grp:last-child { margin-left: auto; justify-content: flex-end; }
 html.ah .ahp.ahp-host-qr { --ahp-bottom: 12px; }
 
 /* centre play/pause pulse */
@@ -155,7 +160,7 @@ html.ah #ah-v-video, html.ah #ah-qr-video { outline: none; }
 @media (max-width: 720px) {
     html.ah .ahp-bar { left: 8px; right: 8px; padding: 4px 8px 6px; }
     html.ah .ahp-b { min-width: 30px; min-height: 30px; padding: 0 5px; }
-    html.ah .ahp-snap, html.ah .ahp-abbtn, html.ah .ahp-help { display: none; }
+    html.ah .ahp:not(.ahp-host-v) .ahp-snap, html.ah .ahp:not(.ahp-host-v) .ahp-abbtn, html.ah .ahp:not(.ahp-host-v) .ahp-help { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
     html.ah .ahp *, html.ah .ahp { transition-duration: .001ms !important; animation-duration: .001ms !important; animation-iteration-count: 1 !important; }
