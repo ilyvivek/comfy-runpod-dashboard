@@ -1677,14 +1677,90 @@ class GenerationQueue:
             return str(name or "").replace("\\", "/").rsplit("/", 1)[-1].lower()
 
         done_names = {_base(f.get("name")) for f in (live.get("done") or [])}
+        pod_id = runpod_manager.state.pod_id or ""
+        for name in done_names:
+            rec = self._download_retries().get(f"{pod_id}|{name}")
+            if rec and not rec.get("result_logged"):
+                rec["result_logged"] = True
+                logger.info("[GenQueue] Retry result: %s downloaded OK on pod %s with the fresh link.", name, pod_id)
         for f in live.get("failed") or []:
             base = _base(f.get("name"))
             if base and base in needed_lower and base not in done_names:
                 failed.append({
                     "name": base,
                     "reason": str(f.get("error") or f.get("reason") or "pod-side download failed"),
+                    "ts": f.get("ts"),
                 })
         return failed
+
+    def _download_retries(self) -> dict[str, dict[str, Any]]:
+        """"pod_id|filename" -> the one retry already used for that file on that
+        pod. Shared by every job, so a file is never retried twice (no loop)."""
+        records = getattr(self, "_dl_retry_records", None)
+        if records is None:
+            records = self._dl_retry_records = {}
+        return records
+
+    async def _retry_failed_downloads(
+        self, failed: list[dict[str, Any]], job_id: str
+    ) -> tuple[list[dict[str, Any]], list[str]]:
+        """Ask the pod ONCE more, with a fresh link, for each file it reports failed.
+
+        Returns (still_failed, retrying_names). A file in retrying_names is not
+        failed (yet): the caller keeps waiting for it. A failed entry is told
+        apart from the old one by the pod's own timestamp, so the stale entry
+        cannot fail the retried job.
+        """
+        from backend.runpod_manager import runpod_manager
+
+        still_failed: list[dict[str, Any]] = []
+        retrying: list[str] = []
+        pod_id = runpod_manager.state.pod_id or ""
+        records = self._download_retries()
+        for f in failed:
+            name = f["name"]
+            key = f"{pod_id}|{name}"
+            rec = records.get(key)
+            if rec is None:
+                source = runpod_manager.live_download_sources().get(key)
+                if not source:
+                    still_failed.append(f)
+                    continue
+                rec = records[key] = {"ts": f.get("ts"), "sending": True, "accepted": False, "note": ""}
+                logger.warning(
+                    "[GenQueue] Job %s: the pod reports %s FAILED (%s) — requesting it ONCE more with a fresh link.",
+                    job_id, name, f["reason"],
+                )
+                try:
+                    res = await runpod_manager.download_models_live([dict(source)], retry=True)
+                    rec["accepted"] = bool(res.get("ok"))
+                    if not rec["accepted"]:
+                        rec["note"] = "; ".join(str(e) for e in (res.get("errors") or []))
+                except Exception as exc:
+                    rec["note"] = str(exc) or type(exc).__name__
+                finally:
+                    rec["sending"] = False
+                if rec["accepted"]:
+                    logger.info("[GenQueue] Job %s: the pod accepted the retry of %s — waiting for it.", job_id, name)
+                else:
+                    logger.warning("[GenQueue] Job %s: the retry request for %s was not accepted: %s", job_id, name, rec["note"])
+                retrying.append(name)
+                continue
+            same_entry = f.get("ts") == rec["ts"]
+            if rec["sending"] or (same_entry and rec["accepted"]):
+                retrying.append(name)
+                continue
+            if same_entry:
+                outcome = "a fresh download link was also tried, but the pod did not start it"
+                if rec["note"]:
+                    outcome += f": {rec['note']}"
+            else:
+                outcome = "a fresh download link was also tried and that failed too"
+            if not rec.get("result_logged"):
+                rec["result_logged"] = True
+                logger.error("[GenQueue] Job %s: retry result for %s: %s (first failure: %s).", job_id, name, outcome, f["reason"])
+            still_failed.append({**f, "reason": f"{f['reason']}; {outcome}"})
+        return still_failed, retrying
 
     async def _wait_downloads_settle(self, needed_lower: set[str], job_id: str, timeout_s: float = 300.0) -> None:
         """Wait until NONE of the needed model files is still actively downloading.
@@ -1701,6 +1777,8 @@ class GenerationQueue:
         list) raises immediately so the job fails fast with the real reason
         instead of waiting out the timeout (fix 2026-09-28).
         """
+        from backend.runpod_manager import runpod_manager
+
         dl_deadline = time.time() + timeout_s
         last_pct: dict[str, int] = {}
         last_mb: dict[str, float] = {}
@@ -1708,6 +1786,24 @@ class GenerationQueue:
         _unknown_logged = False
         while time.time() < dl_deadline:
             failed_needed = await self._failed_downloads_for(needed_lower)
+            if failed_needed:
+                _retries_before = len(self._download_retries())
+                failed_needed, _retrying = await self._retry_failed_downloads(failed_needed, job_id)
+                if len(self._download_retries()) > _retries_before:
+                    # A retry just started: give it its own progress window.
+                    for _name in _retrying:
+                        last_mb.pop(_name, None)
+                    dl_deadline = time.time() + timeout_s
+                    _just_retried = True
+                else:
+                    _just_retried = False
+                _records = self._download_retries()
+                _pod = runpod_manager.state.pod_id or ""
+                if not failed_needed and (_just_retried or any(_records.get(f"{_pod}|{n}", {}).get("sending") for n in _retrying)):
+                    # Poll again before judging "settled": the list read above predates the retry.
+                    waited = True
+                    await asyncio.sleep(5)
+                    continue
             if failed_needed:
                 raise RuntimeError(
                     "The pod could not download %d model file(s) this job needs: %s"
@@ -1997,6 +2093,11 @@ class GenerationQueue:
             # not proof. A file the pod reports as FAILED (this includes a leftover .aria2 control file) or as
             # still actively downloading is NOT present: stop this job with a clear message.
             _bad_failed = await self._failed_downloads_for(all_needed_lower)
+            if _bad_failed:
+                _bad_failed, _retrying = await self._retry_failed_downloads(_bad_failed, job.job_id)
+                if _retrying and not _bad_failed:
+                    # Wait for the retried file; this raises if it fails again.
+                    await self._wait_downloads_settle(all_needed_lower, job.job_id)
             if _bad_failed:
                 logger.error("[GenQueue] Job %s: %d model file(s) are INCOMPLETE on the pod (failed download / leftover .aria2): %s — stopping the job.",
                              job.job_id, len(_bad_failed), ", ".join(f"{f['name']} ({f['reason']})" for f in _bad_failed))

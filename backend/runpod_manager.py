@@ -7563,7 +7563,7 @@ class RunPodManager:
 
     # ------------------------------------------------------------------ Post-launch model downloads
 
-    async def download_models_live(self, models: list[dict[str, str]]) -> dict[str, Any]:
+    async def download_models_live(self, models: list[dict[str, str]], retry: bool = False) -> dict[str, Any]:
         """Download ONE or MORE models onto the ALREADY-RUNNING pod (user mandate 2026-08-25).
 
         The pod's status server (port 8189) accepts /download?type=..&name=..&url=..
@@ -7574,6 +7574,8 @@ class RunPodManager:
         started with 0 checkpoints and ComfyUI rejected the workflow).
 
         Returns {ok, started} where started lists each filename we queued.
+        retry=True is the one re-request of a file the pod reported as failed:
+        it skips the in-flight dedupe window so the request really goes out.
         """
         if not self.state.pod_id:
             # KEY CONSISTENCY (fix 2026-09-28, seen live 13:08 run): every caller
@@ -7652,6 +7654,11 @@ class RunPodManager:
             # again (the pod's /downloads store has not updated yet) — skip it
             # so a second aria2c cannot clobber the first.
             _inflight_key = f"{self.state.pod_id}|{filename.lower()}"
+            # The ORIGINAL (un-resolved) link, kept so a failed download can be
+            # asked for once more with a freshly resolved link.
+            self.live_download_sources()[_inflight_key] = {"type": mtype, "url": url, "filename": filename}
+            if retry:
+                _LIVE_DL_INFLIGHT.pop(_inflight_key, None)
             _now = time.time()
             _last = _LIVE_DL_INFLIGHT.get(_inflight_key, 0.0)
             if _now - _last < _LIVE_DL_INFLIGHT_WINDOW_S:
@@ -7670,30 +7677,30 @@ class RunPodManager:
             # failed (the wetness LoRA, 2026-11-25: 3 jobs FAILED). Resolve here
             # exactly like the launch pass so the pod downloads the final address
             # directly and never follows a redirect. Falls back to the raw URL.
-            # The launch pass's resolved-URL cache is reused so repeated prefetch
-            # calls do not re-resolve the same link.
-            _rcache = getattr(self, "_resolved_url_cache", None)
-            if _rcache is None:
-                _rcache = self._resolved_url_cache = {}
-            _orig_dl_url = url
-            if _orig_dl_url in _rcache:
-                url = _rcache[_orig_dl_url]
-            else:
-                try:
-                    if is_civitai_url(url):
-                        _resolved_url = await resolve_final_download_url(url)
-                        if _resolved_url and _resolved_url != url:
-                            logger.info("[PodManager] Resolved Civitai URL for live download %s: %s -> %s", filename, url[:80], _resolved_url[:80])
-                            url = _resolved_url
-                    elif "huggingface.co" in url:
-                        _resolved_url = await resolve_hf_download_url(url)
-                        if _resolved_url and _resolved_url != url:
-                            logger.info("[PodManager] Resolved HuggingFace URL for live download %s: %s -> %s", filename, url[:80], _resolved_url[:80])
-                            url = _resolved_url
-                except Exception as _res_exc:
-                    logger.warning("[PodManager] Could not pre-resolve live-download URL for %s (%s) — sending it as-is.", filename, _res_exc)
-                if url != _orig_dl_url:
-                    _rcache[_orig_dl_url] = url
+            # ALWAYS A FRESH LINK (fix 2026-12-30): the final CDN address carries
+            # time-limited authorization, and reusing the one resolved at launch
+            # (about an hour earlier) made a live LoRA download fail. Resolve the
+            # original link again right before each request to the pod.
+            _fresh = False
+            try:
+                _resolved_url = url
+                if is_civitai_url(url):
+                    _resolved_url = await resolve_final_download_url(url)
+                elif "huggingface.co" in url:
+                    _resolved_url = await resolve_hf_download_url(url)
+                if _resolved_url and _resolved_url != url:
+                    # The query part holds the link's token/signature - never log it.
+                    logger.info(("[PodManager] Resolved Civitai URL for live download (fresh link) %s: %s -> %s" if is_civitai_url(url)
+                                 else "[PodManager] Resolved HuggingFace URL for live download (fresh link) %s: %s -> %s"),
+                                filename, url.split("?")[0][:80], _resolved_url.split("?")[0][:80])
+                    url = _resolved_url
+                    _fresh = True
+            except Exception as _res_exc:
+                logger.warning("[PodManager] Could not pre-resolve live-download URL for %s (%s) — sending it as-is.", filename, type(_res_exc).__name__)
+            if retry:
+                logger.info("[PodManager] Retry of %s: %s.", filename,
+                            "sending a freshly resolved link" if _fresh
+                            else "no separate fresh link came back, sending the original link")
             from urllib.parse import urlencode
             dl_url = f"{status_url}/download?{urlencode({'type': mtype, 'name': filename, 'url': url})}"
             try:
@@ -7773,6 +7780,14 @@ class RunPodManager:
         if started or present:
             self.record_pod_models(started + present)
         return {"ok": not errors, "started": started, "present": present, "errors": errors}
+
+    def live_download_sources(self) -> dict[str, dict[str, str]]:
+        """"pod_id|filename" -> {type, url, filename} of every live download
+        requested, holding the ORIGINAL link (never a resolved one)."""
+        sources = getattr(self, "_live_dl_sources", None)
+        if sources is None:
+            sources = self._live_dl_sources = {}
+        return sources
 
     async def _poll_live_downloads(self) -> Optional[dict[str, Any]]:
         """Fetch the pod's LIVE-DOWNLOAD progress from /downloads (port 8189).
