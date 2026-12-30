@@ -7771,6 +7771,63 @@ async def civitai_publish(req: CivitaiPublishRequest) -> dict[str, Any]:
     }
 
 
+class CivitaiPrepareVideoRequest(BaseModel):
+    filename: str = Field(..., description="Video filename in outputs/ to prepare for Civitai upload")
+
+
+@app.post("/api/civitai/prepare-video-upload")
+async def civitai_prepare_video_upload(req: CivitaiPrepareVideoRequest) -> dict[str, Any]:
+    """Prepare a generated video for browser-assisted Civitai upload."""
+    import subprocess
+    from backend.image_metadata import recipe_for_path
+
+    path = _resolve_output_file(req.filename)
+    if path.suffix.lower() not in {".mp4", ".webm", ".mov"}:
+        raise HTTPException(
+            status_code=400,
+            detail=f"'{req.filename}' is not a supported video file (.mp4, .webm, .mov).",
+        )
+    summary = recipe_for_path(path) or {}
+    title = str(summary.get("post_title") or path.stem).strip()
+    prompt = str(summary.get("positive_prompt") or summary.get("prompt") or "").strip()
+    models: list[str] = []
+    for key in ("checkpoint", "unet", "model"):
+        val = summary.get(key)
+        if isinstance(val, str) and val.strip():
+            models.append(val.strip())
+    loras = summary.get("loras")
+    if isinstance(loras, list):
+        for lora in loras:
+            if isinstance(lora, dict) and lora.get("name"):
+                models.append(str(lora["name"]).strip())
+            elif isinstance(lora, str) and lora.strip():
+                models.append(lora.strip())
+
+    parts = []
+    if title:
+        parts.append(f"Title: {title}")
+    if prompt:
+        parts.append(f"Prompt: {prompt}")
+    if models:
+        parts.append(f"Models: {', '.join(models)}")
+    clipboard_text = "\n".join(parts)
+
+    try:
+        subprocess.Popen(["explorer", "/select,", str(path)])
+    except Exception as exc:
+        logger.warning("[Server] Could not reveal %s in Explorer: %s", path.name, exc)
+
+    return {
+        "ok": True,
+        "upload_url": "https://civitai.red/posts/create?video=true",
+        "file_path": str(path),
+        "title": title,
+        "prompt": prompt,
+        "models": models,
+        "clipboard_text": clipboard_text,
+    }
+
+
 @app.get("/api/civitai/published")
 async def civitai_published_list() -> dict[str, Any]:
     """Return all output filenames that have been published to Civitai."""

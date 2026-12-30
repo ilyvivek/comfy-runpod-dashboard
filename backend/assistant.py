@@ -6315,6 +6315,16 @@ def _subagents_runtime_note(pw_rc: Optional[dict], nb_cfg: Optional[dict]) -> st
     return "\n".join(lines)
 
 
+def _looks_like_refusal(reply: str) -> bool:
+    """Return True if reply contains refusal phrases (used to avoid polluting assistantHistory)."""
+    if not reply:
+        return False
+    low = reply.lower()
+    if "```app-plan" in low or "```app-actions" in low:
+        return False
+    return any(p in low for p in _REFUSAL_PHRASES)
+
+
 def _is_stage1_refusal(reply: str, req_n: int) -> bool:
     if req_n < 3 or not reply:
         return False

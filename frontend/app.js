@@ -2687,13 +2687,14 @@ function _ensurePreviewBox(root) {
         if (!img) return;
         box._flipIdx = 0;
         if (pill) {
-            pill.textContent = `Preview · ${frames.length} frames`;
+            pill.textContent = `Step 1 / ${frames.length}`;
             pill.hidden = false;
         }
         box._flipTimer = setInterval(() => {
             if (!box._flipFrames || box._flipFrames.length < 2) return;
             box._flipIdx = (box._flipIdx + 1) % box._flipFrames.length;
             img.src = box._flipFrames[box._flipIdx];
+            if (pill) pill.textContent = `Step ${box._flipIdx + 1} / ${box._flipFrames.length}`;
         }, 350);
     });
     box.addEventListener("mouseleave", () => {
@@ -2702,9 +2703,16 @@ function _ensurePreviewBox(root) {
             box._flipTimer = null;
         }
         const pill = box.querySelector(".gen-live-preview-flip-pill");
-        if (pill) pill.hidden = true;
         const img = box.querySelector(".gen-live-preview-img");
         const frames = box._flipFrames;
+        if (pill) {
+            if (frames && frames.length >= 2) {
+                pill.textContent = `Step preview · ${frames.length} steps`;
+                pill.hidden = false;
+            } else {
+                pill.hidden = true;
+            }
+        }
         if (img && frames && frames.length) {
             img.src = frames[frames.length - 1];
         }
@@ -2723,6 +2731,11 @@ function _resetLivePreview() {
         if (box._flipTimer) {
             clearInterval(box._flipTimer);
             box._flipTimer = null;
+        }
+        if (box._flipFrames && box._flipFrames.length) {
+            for (const u of box._flipFrames) {
+                if (typeof u === "string" && u.startsWith("blob:")) URL.revokeObjectURL(u);
+            }
         }
         box._flipFrames = [];
         box._flipIdx = 0;
@@ -2762,31 +2775,41 @@ function _onLivePreviewEvent(data) {
     if (!box) return;
     const url = `/api/preview/latest?prompt_id=${encodeURIComponent(promptId)}&n=${encodeURIComponent((data && data.n) || Date.now())}`;
     card.previewBusy = true;
-    const loader = new Image();
-    loader.onload = () => {
-        card.previewBusy = false;
-        if (activeProgressCard !== card) return;
-        const img = box.querySelector(".gen-live-preview-img");
-        if (!img) return;
-        if (!box._flipFrames) box._flipFrames = [];
-        box._flipFrames.push(url);
-        if (box._flipFrames.length > 8) {
-            // Keep 8 evenly-spaced frames (preserving first and latest)
-            box._flipFrames.splice(1, 1);
-        }
-        if (!box._flipTimer) {
-            img.src = url;
-        }
-        img.hidden = false;
-        box.classList.remove("fading");
-        box.hidden = false;
-        if (!card.previewLogged) {
-            card.previewLogged = true;
-            log("Live preview is showing for the image being generated.", "ok");
-        }
-    };
-    loader.onerror = () => { card.previewBusy = false; };
-    loader.src = url;
+    fetch(url)
+        .then((resp) => {
+            if (!resp.ok) throw new Error("Preview fetch failed");
+            return resp.blob();
+        })
+        .then((blob) => {
+            card.previewBusy = false;
+            if (activeProgressCard !== card) return;
+            const img = box.querySelector(".gen-live-preview-img");
+            if (!img) return;
+            const objUrl = URL.createObjectURL(blob);
+            if (!box._flipFrames) box._flipFrames = [];
+            box._flipFrames.push(objUrl);
+            if (box._flipFrames.length > 8) {
+                // Keep 8 evenly-spaced frames (preserving first and latest)
+                const removed = box._flipFrames.splice(1, 1);
+                if (removed[0] && removed[0].startsWith("blob:")) URL.revokeObjectURL(removed[0]);
+            }
+            if (!box._flipTimer) {
+                img.src = objUrl;
+                const pill = box.querySelector(".gen-live-preview-flip-pill");
+                if (pill && box._flipFrames.length >= 2) {
+                    pill.textContent = `Step preview · ${box._flipFrames.length} steps`;
+                    pill.hidden = false;
+                }
+            }
+            img.hidden = false;
+            box.classList.remove("fading");
+            box.hidden = false;
+            if (!card.previewLogged) {
+                card.previewLogged = true;
+                log("Live preview is showing for the image being generated.", "ok");
+            }
+        })
+        .catch(() => { card.previewBusy = false; });
 }
 /* The final image landed: fade the preview out while the result card fades in. */
 function _retireLivePreview() {
@@ -10727,11 +10750,26 @@ function appendInlineImageCards(files, imageIds, postTitle, nbBatchId, nbPlanInd
         if (!isVideo) civitaiBtn.dataset.pubName = name;
         civitaiBtn.textContent = isPub ? "⬆ ✓" : "⬆";
         civitaiBtn.title = isVideo
-            ? "Upload to Civitai (video posts are not supported yet)"
+            ? "Upload video to Civitai (opens upload page & reveals file)"
             : (isPub ? "Already published to Civitai — click to publish again" : "Upload to Civitai (creates a public post)");
-        civitaiBtn.addEventListener("click", () => {
+        civitaiBtn.addEventListener("click", async () => {
             if (isVideo) {
-                toast("Civitai does not support video posts yet — only still images can be published.");
+                try {
+                    const resp = await fetch("/api/civitai/prepare-video-upload", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ filename: name }),
+                    });
+                    const res = await resp.json();
+                    if (!resp.ok || !res.ok) throw new Error(res.detail || "Failed to prepare video upload");
+                    if (res.clipboard_text && navigator.clipboard && navigator.clipboard.writeText) {
+                        try { await navigator.clipboard.writeText(res.clipboard_text); } catch {}
+                    }
+                    window.open(res.upload_url || "https://civitai.red/posts/create?video=true", "_blank", "noopener");
+                    toast("Opened Civitai video upload & revealed MP4 in Explorer — drag the file in (details copied to clipboard).", "ok");
+                } catch (err) {
+                    toast(`Could not prepare Civitai video upload: ${err && err.message || err}`, "error");
+                }
                 return;
             }
             publishToCivitai(name);

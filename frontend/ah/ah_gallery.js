@@ -3195,11 +3195,24 @@
         } else if (kind === "publish") {
             box.classList.add("ah-v-subpanel-pub");
             if (isVideo(it.name)) {
-                box.innerHTML =
-                    '<div class="ah-v-sub-head"><h3 class="ah-v-sub-title">Publish to Civitai</h3>' +
-                    '<button type="button" class="ah-v-btn" id="ah-v-sub-x">Close</button></div>' +
-                    '<p style="margin:0;opacity:.82;font-size:14px">Only still PNG images can be published to Civitai right now.</p>';
-                $("ah-v-sub-x").addEventListener("click", closeSubpanel);
+                closeSubpanel();
+                gtoast(`Preparing ${it.name} for Civitai video upload…`);
+                (async () => {
+                    try {
+                        const res = await apiJson("/api/civitai/prepare-video-upload", {
+                            method: "POST",
+                            body: JSON.stringify({ filename: it.name }),
+                        });
+                        if (res && res.clipboard_text && navigator.clipboard && navigator.clipboard.writeText) {
+                            try { await navigator.clipboard.writeText(res.clipboard_text); } catch {}
+                        }
+                        window.open((res && res.upload_url) || "https://civitai.red/posts/create?video=true", "_blank", "noopener");
+                        gtoast("Opened Civitai video upload & revealed MP4 in Explorer — drag the file in (details copied to clipboard).", "success");
+                    } catch (err) {
+                        gtoast(`Could not prepare Civitai video upload: ${err && err.message || err}`, "error");
+                    }
+                })();
+                return;
             } else {
                 box.innerHTML =
                     '<div class="ah-v-sub-head"><h3 class="ah-v-sub-title">Publish to Civitai?</h3>' +
