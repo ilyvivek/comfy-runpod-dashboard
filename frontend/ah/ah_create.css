@@ -950,14 +950,61 @@ html.ah .ah-pod-dl-head { display: flex; font-size: 12px; gap: 8px; }
 html.ah .ah-pod-dl-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html.ah .ah-pod-dl-info { color: var(--dim); white-space: nowrap; }
 
-html.ah .ah-pod-meters {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 14px;
-}
-html.ah .ah-pod-meter { display: flex; flex-direction: column; gap: 5px; }
-html.ah .ah-pod-meter-top { display: flex; font-size: 12px; color: var(--dim); gap: 6px; }
-html.ah .ah-pod-meter-top span:first-child { flex: 1; }
+/* speedometer gauges: 2 x 2 when the panel is narrow, 4 across when wide */
+html.ah .ah-gauges-wrap { container-type: inline-size; }
+html.ah .ah-gauges { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 6px; }
+@container (min-width: 372px) { html.ah .ah-gauges { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+html.ah .ah-gauge { display: flex; flex-direction: column; align-items: center; min-width: 0; text-align: center; --g: var(--accent); }
+html.ah .ah-gauge.hot { --g: var(--warn); }
+html.ah .ah-gauge svg { width: 100%; max-width: 112px; height: auto; overflow: visible; }
+html.ah .ah-gauge .ticks line { stroke: var(--line); stroke-width: .7; }
+html.ah .ah-gauge .ticks line.maj { stroke: var(--dim); stroke-width: 1; opacity: .6; }
+html.ah .ah-gauge circle { fill: none; stroke-width: 3; stroke-linecap: round; }
+html.ah .ah-gauge .track { stroke: var(--field); }
+html.ah .ah-gauge .val { stroke: var(--g); filter: drop-shadow(0 0 3px var(--g)); transition: stroke-dasharray .9s var(--ease-out), stroke .6s, opacity .3s; }
+html.ah .ah-gauge .needle { transform-origin: 50px 50px; transition: transform .9s var(--ease-out); }
+html.ah .ah-gauge .needle line { stroke: var(--text); stroke-width: 1.8; stroke-linecap: round; filter: drop-shadow(0 0 3px var(--g)); }
+html.ah .ah-gauge text { text-anchor: middle; fill: var(--text); font-variant-numeric: tabular-nums; }
+html.ah .ah-gauge .num { font-size: 21px; font-weight: 500; letter-spacing: -.02em; }
+html.ah .ah-gauge .unit { font-size: 8.5px; fill: var(--dim); letter-spacing: .08em; }
+html.ah .ah-gauge-lbl { margin-top: -6px; font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); }
+html.ah .ah-gauge-sub { min-height: 14px; font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; line-height: 1.3; }
+html.ah .ah-gauge.wait svg { opacity: .45; }
+html.ah .ah-gauge.wait .needle { opacity: .35; }
+
+/* clock strip */
+html.ah .ah-clocks { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 22px; padding: 10px 14px; border-radius: 16px; background: var(--field); border: 1px solid var(--line); }
+html.ah .ah-clock { display: flex; flex-direction: column; gap: 1px; font-variant-numeric: tabular-nums; }
+html.ah .ah-clock-v { font-size: 16px; font-weight: 500; line-height: 1.2; }
+html.ah .ah-clock.big .ah-clock-v { font-size: 26px; letter-spacing: .01em; line-height: 1.05; }
+html.ah .ah-clock.accent .ah-clock-v { color: var(--accent); }
+html.ah .ah-clock-k { font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); }
+html.ah .ah-clocks-note { flex-basis: 100%; font-size: 11.5px; color: var(--dim); }
+
+/* sections: setup, current job, queue */
+html.ah .ah-pod-hint:empty { display: none; }
+html.ah #ah-pod-card .ah-setup, html.ah .ah-job, html.ah .ah-queue { display: flex; flex-direction: column; gap: 8px; margin: 0; padding-top: 10px; border-top: 1px solid var(--line); }
+html.ah .ah-sec-head { all: unset; box-sizing: border-box; display: flex; align-items: baseline; gap: 8px; cursor: pointer; }
+html.ah .ah-sec-head.static { cursor: default; }
+html.ah .ah-sec-head:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+html.ah .ah-sec-title { font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--dim); white-space: nowrap; }
+html.ah .ah-sec-sum { flex: 1; min-width: 0; text-align: right; font-size: 12px; }
+html.ah .ah-sec-chev { color: var(--dim); font-size: 11px; }
+html.ah .ah-job-row { display: flex; gap: 10px; align-items: flex-start; }
+html.ah .ah-job-prev { width: 64px; height: 64px; flex: none; object-fit: cover; border-radius: 12px; background: var(--field); }
+html.ah .ah-job-txt { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 12.5px; overflow-wrap: anywhere; }
+html.ah .ah-job-dim { font-size: 11.5px; color: var(--dim); }
+html.ah .ah-q-list { display: flex; flex-direction: column; gap: 8px; max-height: 320px; overflow-y: auto; }
+html.ah .ah-q-job { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: 14px; background: var(--field); font-size: 12px; overflow-wrap: anywhere; }
+html.ah .ah-q-head { display: flex; justify-content: space-between; gap: 8px; color: var(--dim); font-size: 11px; }
+html.ah .ah-q-status { text-transform: capitalize; }
+html.ah .ah-q-job.generating .ah-q-status, html.ah .ah-q-job.preparing .ah-q-status { color: var(--accent); }
+html.ah .ah-q-meta { font-size: 11.5px; color: var(--dim); }
+html.ah .ah-q-err { color: var(--danger); }
+html.ah .ah-q-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+html.ah .ah-q-acts .ah-b, html.ah .ah-stall-reopen { min-height: 28px; padding: 0 10px; font-size: 11.5px; }
+html.ah .ah-stall-reopen { align-self: flex-start; }
+@media (prefers-reduced-motion: reduce) { html.ah .ah-gauge .val, html.ah .ah-gauge .needle { transition: none; } }
 html.ah .ah-pod-chips {
     display: flex;
     flex-wrap: wrap;

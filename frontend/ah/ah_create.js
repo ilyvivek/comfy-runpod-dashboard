@@ -119,7 +119,9 @@
         lastDone: null,
         queueDrained: false,
         podRunning: false,
-        steps: {},            // setup timeline: step key -> {start, end (ms), msg, failed}
+        stepMsg: {},          // setup timeline: step key -> the pod's last detail text (times come only from the backend's step_times)
+        skew: null,           // backend clock minus this browser's clock (seconds), from server_now
+        setupOpen: false, queueOpen: false,
     };
     // Long-video pieces saved on this PC while the video is still rendering, by prompt id (from "segment_ready" events).
     const PIECES = {};
@@ -886,7 +888,7 @@
 
     // A new launch or another session must never inherit the last pod's numbers (harness 2026-12-22: a refused launch showed the old pod's cost).
     function resetPodGlobals(why) {
-        G.boot = null; G.steps = {}; G.lastCost = 0; G.liveDl = { active: [], done: [], failed: [] };
+        G.boot = null; G.stepMsg = {}; G.skew = null; G.setupOpen = false; G.lastCost = 0; G.liveDl = { active: [], done: [], failed: [] };
         S.podStatus = null; S.liveDownloads = { active: [], done: [], failed: [] };
         try { window.__lastPodStatus = null; } catch (e) { /* ignore */ }
         clog(`Pod card data cleared (${why}): the next pod card only shows numbers from the pod of its own launch.`);
@@ -1227,9 +1229,8 @@
         G.queueDrained = false;
         G.podDoneAt = 0;
         G.slowBoot = false;
-        G.steps = { race: { start: Date.now() } };
-        G.bootFirstAt = 0;
-        G.lastStageSig = "";
+        G.stepMsg = {};
+        G.setupOpen = false;
         setLight(1, "active", SETUP_DEFAULTS[1]);
         for (const n of [2, 3, 4]) setLight(n, "off", SETUP_DEFAULTS[n]);
     }
@@ -1240,88 +1241,42 @@
         race: "Finding a GPU", pod: "Pod starting (billing is active)", tools: "Download tools", source: "ComfyUI source",
         models: "Model downloads", pip: "Python packages", nodes: "Custom nodes", launch: "Launching ComfyUI", ready: "Ready",
     };
-    function stepActive(key, msg) {
-        const now = Date.now();
-        const idx = SETUP_ORDER.indexOf(key);
-        if (!G.steps) G.steps = {};
-        SETUP_ORDER.forEach((k, i) => {
-            if (i >= idx) return;
-            if ((key === "pip" && k === "models") || (key === "models" && k === "pip")) return;   // these two overlap on the pod
-            const t = G.steps[k] || (G.steps[k] = { start: now });
-            if (!t.end) t.end = now;
-        });
-        const t = G.steps[key] || (G.steps[key] = { start: now });
-        if (msg) t.msg = msg;
-    }
-    function stepDone(key) {
-        const t = G.steps[key] || (G.steps[key] = { start: Date.now() });
-        if (!t.end) t.end = Date.now();
-    }
+    // Step TIMES come only from the backend (step_times, unix seconds); this app never derives or guesses them.
     function noteBootSteps(d) {
         const stage = String(d.stage || "").toLowerCase();
         const detail = String(d.detail || "").trim();
-        if (/boot cache ready/.test(stage)) { stepActive("tools"); ["tools", "source", "models", "pip"].forEach(stepDone); }
-        else if (/preparing pod/.test(stage)) stepActive("tools", detail);
-        else if (/downloading comfyui/.test(stage)) stepActive("source", detail);
-        else if (/models downloaded/.test(stage)) { stepActive("models"); stepDone("models"); }
-        else if (/downloading models/.test(stage)) stepActive("models", detail);
-        else if (/custom nodes installed/.test(stage)) { stepActive("nodes"); stepDone("nodes"); }
-        else if (/installing custom nodes/.test(stage)) stepActive("nodes", detail);
-        else if (/launching comfyui/.test(stage)) stepActive("launch", detail);
-        if (/pip|requirement|python package|dependenc/i.test(detail) && !(G.steps.pip && G.steps.pip.end)) stepActive("pip", detail);
-        if (G.steps.nodes && G.steps.pip && !G.steps.pip.end) G.steps.pip.end = Date.now();
-        applyPodStageTimes(d.stage_secs);
+        if (!detail) return;
+        const key = /preparing pod/.test(stage) ? "tools" : /downloading comfyui/.test(stage) ? "source" : /downloading models/.test(stage) ? "models"
+            : /installing custom nodes/.test(stage) ? "nodes" : /launching comfyui/.test(stage) ? "launch" : "";
+        if (/pip|requirement|python package|dependenc/i.test(detail)) G.stepMsg.pip = detail;
+        else if (key) G.stepMsg[key] = detail;
     }
-    // The pod records WHEN each setup stage began (seconds on its own clock). Use those real times for the step
-    // durations instead of the moment this app happened to poll (which made finished steps read 0:00).
-    // Models and Python packages overlap on the pod, so pip is never ended from the models stage.
-    function applyPodStageTimes(ss) {
-        if (!ss || typeof ss !== "object" || !G.steps) return;
-        const map = [
-            [/boot cache ready/, null, "all"], [/preparing pod/, "tools", "start"], [/downloading comfyui/, "source", "start"],
-            // background steps the pod time-stamps without a stage of their own (they overlap others, so no "ends the one before")
-            [/comfyui source started/, "source", "bgstart"], [/comfyui source ready/, "source", "end"],
-            [/python packages started/, "pip", "bgstart"], [/python packages installed/, "pip", "end"],
-            [/models downloaded/, "models", "end"], [/downloading models/, "models", "start"],
-            [/custom nodes installed/, "nodes", "end"], [/installing custom nodes/, "nodes", "start"], [/launching comfyui/, "launch", "start"],
-        ];
-        const prevOf = { source: "tools", models: "source", launch: "nodes" };   // sequential steps: a new one ends the one before
-        const anchor = (G.steps.tools && G.steps.tools.start) || G.bootFirstAt || (G.bootFirstAt = Date.now());
-        const applied = [];
-        Object.keys(ss).forEach((label) => {
-            const off = Number(ss[label]);
-            if (!isFinite(off) || off < 0) return;
-            const low = String(label).toLowerCase();
-            const hit = map.find((m) => m[0].test(low));
-            if (!hit) return;
-            const at = anchor + Math.round(off * 1000);
-            if (hit[2] === "all") {
-                ["tools", "source", "models", "pip"].forEach((k) => { const t = G.steps[k] || (G.steps[k] = { start: at }); t.start = at; t.end = at; });
-                applied.push(`${label}=${off}s`);
-                return;
-            }
-            const key = hit[1];
-            const t = G.steps[key] || (G.steps[key] = { start: at });
-            if (hit[2] === "bgstart") {
-                t.start = at;
-            } else if (hit[2] === "start") {
-                t.start = at;
-                const pk = prevOf[key];
-                if (pk && G.steps[pk]) { G.steps[pk].end = Math.max(at, G.steps[pk].start || at); }
-            } else {
-                t.end = Math.max(at, t.start || at);
-            }
-            applied.push(`${label}=${off}s`);
+
+    // Each step's own {start, end}; a missing value stays null. The status poll wins unless a newer boot event carries its own.
+    function stepTimes(st) {
+        const a = (st && st.step_times) || {}, b = (G.boot && G.boot.step_times) || {};
+        const out = {};
+        SETUP_ORDER.forEach((k) => {
+            const x = a[k] || {}, y = b[k] || {};
+            const num = (v) => (Number(v) > 0 ? Number(v) : null);
+            out[k] = { start: num(x.start) || num(y.start), end: num(x.end) || num(y.end) };
         });
-        // a background step the pod says has STARTED but not finished stays open (older code ended pip when nodes began)
-        const keys = Object.keys(ss).map((k) => String(k).toLowerCase());
-        const openBg = [["python packages started", "python packages installed", "pip"], ["comfyui source started", "comfyui source ready", "source"]];
-        openBg.forEach(([a, b, k]) => { if (keys.includes(a) && !keys.includes(b) && G.steps[k]) delete G.steps[k].end; });
-        const sig = applied.join("|");
-        if (sig && sig !== G.lastStageSig) {
-            G.lastStageSig = sig;
-            clog(`Setup step times taken from the pod clock: ${sig}`);
-        }
+        return out;
+    }
+
+    // Seconds "now" on the backend's clock (server_now corrects for a browser clock that differs).
+    function serverNow(st) {
+        const local = Date.now() / 1000;
+        const sn = Number(st && st.server_now) || 0;
+        // a status seen late gives a smaller difference, so the largest one seen is the accurate one
+        if (sn > 0 && (G.skew == null || sn - local > G.skew)) G.skew = sn - local;
+        return local + (G.skew || 0);
+    }
+
+    // models and Python packages run side by side on the pod: say so when their real times overlap
+    function stepsOverlap(T, now) {
+        const a = T.models, b = T.pip;
+        return !!(a && b && a.start && b.start && a.start < (b.end || now) && b.start < (a.end || now));
     }
 
     function onBootProgress(d) {
@@ -1741,13 +1696,10 @@
         const cloud = String(st.cloud_type || "").toLowerCase();
         const prov = String(st.provider || "runpod_pod");
         const tag = prov !== "runpod_pod" ? (st.provider_label || "") : (cloud === "secure" || cloud === "community" ? cloud : "");
-        const disk = Number(st.disk_total_gb) > 0 ? `Disk ${Number(st.disk_used_gb || 0).toFixed(1)} / ${Number(st.disk_total_gb).toFixed(1)} GB · ${Number(st.disk_free_gb || 0).toFixed(1)} GB free` : "";
         return `<div class="ah-pod-gpuline">` +
             `<button type="button" class="ah-pod-gpu-btn" data-ah-pod-act="gpu-order" data-tip="Open the GPU launch order">${esc(name)}</button>` +
             (tag ? `<span class="ah-pod-tag">${esc(tag)}</span>` : "") +
             (specs.length ? `<span class="ah-pod-gpu-specs">${esc(specs.join(" · "))}</span>` : "") +
-            // when ready the Disk meter shows it; while the pod shuts down the disk no longer matters
-            (disk && !(String(st.status || "").toLowerCase() === "running" && st.comfy_ready) && String(st.status || "").toLowerCase() !== "terminating" ? `<span class="ah-pod-gpu-specs">${esc(disk)}</span>` : "") +
             `<button type="button" class="ah-pod-logs-btn" data-ah-pod-act="logs" data-tip="Open the live logs">Logs</button>` +
             `</div>`;
     }
@@ -1825,7 +1777,7 @@
         if (refused) { rec.reason = G.lastRunErr || S.sessErr || rec.reason || ""; clog(`Pod card closed as a refused launch (${why}); no pod id was reported. Reason: ${rec.reason || "none given"}.`); }
         rec.failed_boot = !refused && !rec.t_ready;
         rec.stats = st;
-        rec.setup = refused ? {} : Object.assign({}, G.steps || {});
+        if (refused) rec.step_times = null;
         S.flipPod = rec.k;
         const missing = Object.keys(st).filter((k) => st[k] == null);
         clog(`Pod card turned into a summary (${why}): ${done.length} image(s) finished, ${failed.length} failed.${missing.length ? " Not available, so left out: " + missing.join(", ") + "." : ""}`);
@@ -1856,6 +1808,13 @@
                 if (Number(st.cost_per_hr) > 0) op.rate = Number(st.cost_per_hr);
                 const c = Number(st.estimated_cost || 0); if (c > (op.cost || 0)) op.cost = c;
                 const rs = Number(st.runtime_seconds || 0); if (rs > (op.run_s || 0)) op.run_s = rs;
+            }
+            const times = stepTimes(st);
+            if (SETUP_ORDER.some((k) => times[k].start || times[k].end)) op.step_times = times;
+            if (Number(st.billing_started_at) > 0 && !op.billing_at) {
+                op.billing_at = Number(st.billing_started_at);
+                clog(`Pod billing started at ${new Date(op.billing_at * 1000).toLocaleTimeString()} (launch started ${Number(st.launch_started_at) > 0 ? new Date(st.launch_started_at * 1000).toLocaleTimeString() : "not reported"}).`);
+                scheduleSave("billing started");
             }
             if (st.pod_id && status === "running" && st.comfy_ready && !op.t_ready) { op.t_ready = now; clog(`Pod ready ${Math.round(now - op.t_launch)} s after the GPU race started.`); scheduleSave("the pod became ready"); }
         } else if (op.seen_live || now - op.t_launch > 90) {
@@ -1933,50 +1892,195 @@
         return `<div class="ah-st-files">${out.join("")}</div>`;
     }
 
-    function setupTimelineHtml(st) {
-        const now = Date.now();
+    // ---- speedometer gauges (display only: no warnings or actions hang off them) ----
+    const GAUGE_C = 2 * Math.PI * 38;      // circle length, radius 38
+    const GAUGE_ARC = GAUGE_C * 0.75;      // 270 degrees of it
+    const GAUGE_TICKS = (() => {
+        let out = "";
+        for (let i = 0; i <= 30; i++) {
+            const a = (135 + 9 * i) * Math.PI / 180, major = i % 5 === 0;
+            const r1 = 44.5, r2 = major ? 49 : 47;
+            out += `<line class="${major ? "maj" : "min"}" x1="${(50 + r1 * Math.cos(a)).toFixed(2)}" y1="${(50 + r1 * Math.sin(a)).toFixed(2)}" x2="${(50 + r2 * Math.cos(a)).toFixed(2)}" y2="${(50 + r2 * Math.sin(a)).toFixed(2)}"/>`;
+        }
+        return out;
+    })();
+    // o = {key, label, value (0-100 along the dial, null = no sample yet), num, unit, sub, hotAt, waiting}
+    function gaugeHtml(o) {
+        const has = o.value != null && isFinite(o.value);
+        const p = has ? Math.max(0, Math.min(100, Number(o.value))) / 100 : 0;
+        const hot = has && o.hotAt != null && Number(o.value) >= o.hotAt;
+        const text = has ? `${o.num} ${o.unit}${o.sub ? ", " + o.sub : ""}` : (o.waiting || "waiting for the first reading");
+        return `<div class="ah-gauge${has ? "" : " wait"}${hot ? " hot" : ""}" data-g="${esc(o.key)}" role="meter" aria-label="${esc(o.label)}" aria-valuemin="0" aria-valuemax="100"${has ? ` aria-valuenow="${Math.round(p * 100)}"` : ""} aria-valuetext="${esc(text)}">` +
+            `<svg viewBox="0 0 100 88" aria-hidden="true" focusable="false"><g class="ticks">${GAUGE_TICKS}</g>` +
+            `<circle class="track" cx="50" cy="50" r="38" transform="rotate(135 50 50)" stroke-dasharray="${GAUGE_ARC.toFixed(2)} ${GAUGE_C.toFixed(2)}"/>` +
+            `<circle class="val" cx="50" cy="50" r="38" transform="rotate(135 50 50)" style="stroke-dasharray:${(GAUGE_ARC * p).toFixed(2)}px ${GAUGE_C.toFixed(2)}px;opacity:${has && p > 0 ? 1 : 0}"/>` +
+            `<g class="needle" style="transform:rotate(${(135 + 270 * p).toFixed(1)}deg)"><line x1="77" y1="50" x2="91" y2="50"/></g>` +
+            `<text class="num" x="50" y="54">${esc(has ? o.num : "–")}</text>` +
+            `<text class="unit" x="50" y="67">${esc(has ? o.unit : o.waiting ? "n/a" : "waiting")}</text></svg>` +
+            `<span class="ah-gauge-lbl">${esc(o.label)}</span><span class="ah-gauge-sub">${esc(has ? (o.sub || "") : (o.waiting || "")).replace(" · ", "<br>")}</span></div>`;
+    }
+
+    function gaugesHtml(st, P) {
+        const g = S.gpu;
+        const none = P.preview === false && !g ? "not reported" : "";
+        const total = Number(st.disk_total_gb || 0), used = Number(st.disk_used_gb || 0), free = Number(st.disk_free_gb || 0);
+        const vUsed = g ? g.vram_used_mb / 1024 : 0, vTot = g ? g.vram_total_mb / 1024 : 0;
+        return `<div class="ah-gauges-wrap"><div class="ah-gauges">` +
+            gaugeHtml({ key: "util", label: "GPU use", value: g ? g.util_pct : null, num: g ? String(Math.round(g.util_pct)) : "", unit: "%", sub: "", waiting: none }) +
+            gaugeHtml({ key: "temp", label: "Temperature", value: g ? g.temp_c : null, num: g ? String(Math.round(g.temp_c)) : "", unit: "°C", sub: "", hotAt: 80, waiting: none }) +
+            gaugeHtml({ key: "vram", label: "GPU memory", value: g ? g.vram_pct : null, num: g ? vUsed.toFixed(1) : "", unit: "GB", sub: g ? `of ${vTot.toFixed(0)} GB · ${Math.round(g.vram_pct)}%` : "", hotAt: 92, waiting: none }) +
+            gaugeHtml({ key: "disk", label: "Disk", value: total > 0 ? (used / total) * 100 : null, num: total > 0 ? used.toFixed(1) : "", unit: "GB", sub: total > 0 ? `of ${total.toFixed(0)} GB · ${free.toFixed(1)} GB free` : "", hotAt: 92 }) +
+            `</div></div>`;
+    }
+
+    // Before billing: the GPU search clock. From billing start: the clock restarts and sits beside cost and price.
+    function clockStripHtml(st, T) {
+        const now = serverNow(st);
+        const billAt = Number(st.billing_started_at) || 0, launchAt = Number(st.launch_started_at) || 0;
         const status = String(st.status || "").toLowerCase();
-        const op = openPod();
-        const T = G.steps || {};
-        if (!T.race && (op || status)) T.race = { start: (op ? op.t_launch * 1000 : now) };
-        G.steps = T;
-        // race / pod / ready come from the pod status itself
-        if (status !== "creating" && status !== "offline" && status !== "idle" && T.race && !T.race.end) { T.race.end = now; T.pod = T.pod || { start: now }; }
-        if (status === "running" && T.pod && !T.pod.end) { T.pod.end = now; }
-        if (st.comfy_ready) { stepActive("ready"); stepDone("ready"); }
-        const failed = [1, 2, 3, 4].some((n) => G.setup[n] && G.setup[n].state === "failed");
-        const t0 = T.race ? T.race.start : (op ? op.t_launch * 1000 : now);
-        const keys = SETUP_ORDER.filter((k) => k !== "ready" || st.comfy_ready || T.launch);
-        const curKey = keys.slice().reverse().find((k) => T[k] && !T[k].end) || "";
-        const li = keys.map((k) => {
+        const rate = Number(st.cost_per_hr) > 0 ? `$${Number(st.cost_per_hr).toFixed(2)}` : "—";
+        const cell = (k, v, label, cls) => `<div class="ah-clock${cls ? " " + cls : ""}" data-clock="${k}"><span class="ah-clock-v">${esc(v)}</span><span class="ah-clock-k">${esc(label)}</span></div>`;
+        if (!billAt && status === "creating") {
+            return `<div class="ah-clocks search">` + (launchAt ? cell("search", fmtDuration(now - launchAt), "Finding a GPU", "big") : "") +
+                `<span class="ah-clocks-note">Billing has not started yet</span></div>`;
+        }
+        if (!billAt && st.estimated_cost == null) return "";
+        const found = T.race.start && T.race.end ? `Found a GPU in ${fmtDuration(T.race.end - T.race.start)}` : "";
+        return `<div class="ah-clocks">` +
+            (billAt ? cell("billed", fmtDuration(now - billAt), "Billed time", "big") : "") +
+            cell("cost", st.estimated_cost != null ? `$${Number(st.estimated_cost).toFixed(2)}` : "—", "Cost so far", "accent") +
+            cell("rate", rate, "Per hour") +
+            (found ? `<span class="ah-clocks-note">${esc(found)}</span>` : "") + `</div>`;
+    }
+
+    // ---- the setup timeline ----
+    function setupTimelineHtml(st) {
+        const now = serverNow(st);
+        const status = String(st.status || "").toLowerCase();
+        const T = stepTimes(st);
+        const readyNow = status === "running" && !!st.comfy_ready;
+        const stage = String((G.boot && G.boot.stage) || "").toLowerCase();
+        const stageKey = /preparing pod/.test(stage) ? "tools" : /downloading comfyui/.test(stage) ? "source" : /models/.test(stage) ? "models"
+            : /custom nodes/.test(stage) ? "nodes" : /launching comfyui/.test(stage) ? "launch" : "";
+        // how far the boot has got, for steps whose times were not reported
+        let reached = status === "creating" ? 0 : status === "starting" ? 1 : SETUP_ORDER.indexOf(stageKey || "pod");
+        SETUP_ORDER.forEach((k, i) => { if (k !== "ready" && (T[k].start || T[k].end)) reached = Math.max(reached, i); });
+        const lightIdx = { race: 1, models: 2, nodes: 3, launch: 4 };
+        const overlap = stepsOverlap(T, now);
+        const li = SETUP_ORDER.map((k, i) => {
             const t = T[k];
-            let state = !t ? "pending" : t.end ? "done" : "active";
-            if (state === "active" && failed && k === curKey) state = "failed";
-            if (k === "models" && G.boot && Array.isArray(G.boot.failed_files) && G.boot.failed_files.length && t && t.end) state = "failed";
-            let msg = t && t.msg ? t.msg : "";
-            if (k === "race") msg = state === "done" ? (st.gpu_label ? `Got ${String(st.gpu_label).split(" · ")[0]}${st.cloud_type ? " · " + String(st.cloud_type).toLowerCase() : ""}${st.cost_per_hr ? " · $" + Number(st.cost_per_hr).toFixed(2) + "/hr" : ""}` : "GPU found") : ((G.setup[1] && G.setup[1].label) || "Trying GPUs from your launch order");
-            if (k === "pod") msg = state === "pending" ? "" : state === "done" ? "Machine is running" : "Machine is starting · billing has started";
-            if (k === "ready") msg = state === "done" ? "ComfyUI is ready" : "Waiting for ComfyUI to answer";
-            if (k === "models" && state === "pending") msg = "";
-            const secs = t ? Math.max(0, Math.round(((t.end || now) - t.start) / 1000)) : null;
-            const timeTxt = secs == null ? "" : fmtDuration(secs);
-            const showFiles = k === "models" && t && (state === "active" || state === "failed" || (G.boot && (Number(G.boot.files_total) || podStepFiles().length)));
+            const light = lightIdx[k] ? G.setup[lightIdx[k]] : null;
+            let state;
+            if (k === "ready") state = readyNow ? "done" : "pending";
+            else if (t.end) state = "done";
+            else if (t.start) state = readyNow ? "done" : "active";
+            else if (readyNow || i < reached) state = "done";
+            else if (i === reached || (light && light.state === "active")) state = "active";
+            else state = "pending";
+            if (light && light.state === "failed" && k !== "race") state = "failed";
+            if (k === "models" && G.boot && Array.isArray(G.boot.failed_files) && G.boot.failed_files.length) state = "failed";
+            // a later step was timed but this one never was: the pod already had it (a woken pod)
+            const skipped = !t.start && !t.end && SETUP_ORDER.slice(i + 1).some((n) => n !== "ready" && n !== "pip" && (T[n].start || T[n].end)) && i > 1;
+            let msg = G.stepMsg[k] || "";
+            if (light && light.label && light.label !== SETUP_DEFAULTS[lightIdx[k]] && (!msg || light.state === "failed")) msg = light.label;
+            if (k === "race") msg = state === "done" ? (st.gpu_label ? `Got ${String(st.gpu_label).split(" · ")[0]}` : "GPU found") : ((G.setup[1] && G.setup[1].label) || "Trying GPUs from your launch order");
+            if (k === "pod") msg = state === "done" ? "Machine is running" : "Machine is starting · billing has started";
+            if (k === "ready") msg = readyNow ? "ComfyUI is ready" : "Waiting for ComfyUI to answer";
+            if (skipped) msg = "already done";
+            if (overlap && (k === "models" || k === "pip")) msg = (msg ? msg + " · " : "") + `ran at the same time as ${k === "models" ? "Python packages" : "Model downloads"}`;
+            let timeTxt = "";
+            if (k === "ready") timeTxt = t.start && t.end && t.end - t.start >= 1 ? fmtDuration(t.end - t.start) : "";
+            else if (state !== "pending") {
+                if (t.start && t.end) timeTxt = fmtDuration(t.end - t.start);
+                else if (t.start && state === "active") timeTxt = fmtDuration(now - t.start);
+                else timeTxt = "—";
+            }
+            if (k === "race" && status === "creating") timeTxt = "";   // the big search clock above already shows it
+            const showFiles = k === "models" && !skipped && state !== "pending" && G.boot && (Number(G.boot.files_total) || podStepFiles().length);
             return `<li class="ah-st ${state}" data-step="${k}"><span class="ah-st-dot">${state === "done" ? "✓" : state === "failed" ? "✕" : ""}</span>` +
                 `<div class="ah-st-body"><div class="ah-st-head"><span class="ah-st-lbl">${esc(SETUP_LABEL[k])}</span><span class="ah-st-time">${esc(timeTxt)}</span></div>` +
                 (msg && state !== "pending" ? `<div class="ah-st-msg">${esc(msg)}</div>` : "") +
                 (showFiles ? setupFileRowsHtml() : "") + `</div></li>`;
         }).join("");
+        const list = `<ol class="ah-setup-steps">${li}</ol>`;
+        if (readyNow) {
+            const at = T.ready.end || T.ready.start || T.launch.end;
+            const took = at && Number(st.billing_started_at) > 0 && at > st.billing_started_at ? ` · ready ${fmtDuration(at - st.billing_started_at)} after billing started` : "";
+            const nFail = G.boot && Array.isArray(G.boot.failed_files) ? G.boot.failed_files.length : 0;
+            return `<div class="ah-setup done"><button type="button" class="ah-sec-head" data-ah-pod-act="toggle-setup" aria-expanded="${G.setupOpen}">` +
+                `<span class="ah-sec-title">Pod setup</span><span class="ah-sec-sum">${esc("Complete" + took + (nFail ? ` · ${nFail} model${nFail === 1 ? "" : "s"} failed` : ""))}</span><span class="ah-sec-chev">${G.setupOpen ? "▾" : "▸"}</span></button>` +
+                (G.setupOpen ? list : "") + `</div>`;
+        }
         const b = G.boot;
         const caption = (b && (b.detail || b.stage)) ? String(b.detail || b.stage) : ((G.setup[1] && G.setup[1].label) || "Starting");
-        let stall = "";
-        if (G.stall) {
-            stall = `<div class="ah-pod-stall"><span>${esc(G.stall.text)}</span><div class="ah-pod-stall-btns">` +
-                `<button type="button" class="ah-b ah-outline" data-ah-pod-act="retry">Retry the launch</button>` +
-                `<button type="button" class="ah-b ah-outline" data-ah-pod-act="stop">Stop the pod</button></div></div>`;
+        return `<div class="ah-setup"><div class="ah-sec-head static"><span class="ah-sec-title">Pod setup</span></div>` + list +
+            `<div class="ah-setup-caption"><i></i><span>${esc(caption)}</span></div></div>`;
+    }
+
+    function stallHtml() {
+        if (!G.stall) return "";
+        return `<div class="ah-pod-stall" role="alert"><span>${esc(G.stall.text)}</span><div class="ah-pod-stall-btns">` +
+            `<button type="button" class="ah-b ah-outline" data-ah-pod-act="retry">Retry the launch</button>` +
+            `<button type="button" class="ah-b ah-outline" data-ah-pod-act="stop">Stop the pod</button></div></div>`;
+    }
+
+    // What the pod is working on right now (the old card's "Current job" column).
+    function currentJobHtml(st, P, active, pending, jobs, ready, finished) {
+        let stage = "", text = "", rate = "", node = "", bar = null, prev = "";
+        const job = active[0];
+        if (!ready) { stage = "Waiting for ComfyUI"; text = pending.length ? `${pending.length} in the queue` : "Starts when the pod is set up"; }
+        else if (job) {
+            const d = liveDetail(job);
+            stage = d.stage || "Submitting"; text = d.text || "Submitting the workflow"; rate = d.rate;
+            const f = G.job;
+            if (f && f.node) node = `Running node ${f.node}${f.nodeClass ? ` (${f.nodeClass})` : ""}`;
+            if (f && f.max > 0 && f.step > 0) bar = Math.min(100, Math.round((f.step / f.max) * 100));
+            else bar = d.pct;
+            if (P.preview && job.prompt_id) prev = `/api/preview/latest?prompt_id=${encodeURIComponent(job.prompt_id)}&t=${Math.floor(Date.now() / 2000)}`;
+        } else if (pending.length) { stage = "Searching the queue"; text = `Next of ${pending.length} waiting job${pending.length === 1 ? "" : "s"} starting`; }
+        else if (finished) {
+            const last = jobs[jobs.length - 1];
+            const bad = last && /fail|error/i.test(String(last.status || ""));
+            stage = bad ? "Generation failed" : "Queue finished"; text = bad ? String(last.error || "See the logs") : "All generations are complete";
+        } else { stage = "Waiting to generate"; text = "Ready for a job"; }
+        return `<div class="ah-job${job && ready ? " live" : ""}"><div class="ah-sec-head static"><span class="ah-sec-title">Current job</span><span class="ah-sec-sum">${esc(stage)}</span></div>` +
+            `<div class="ah-job-row">` + (prev ? `<img class="ah-job-prev ah-hid-img" src="${esc(prev)}" alt="Live preview" onload="this.style.visibility='visible'" onerror="this.style.visibility='hidden'">` : "") +
+            `<div class="ah-job-txt"><span>${esc(text)}</span>${rate ? `<span class="ah-job-dim">${esc(rate)}</span>` : ""}${node ? `<span class="ah-job-dim">${esc(node)}</span>` : ""}</div></div>` +
+            (bar != null ? `<div class="ah-bar live"><i style="width:${bar}%"></i></div>` : "") + `</div>`;
+    }
+
+    // The whole queue with the old queue panel's details; its buttons press that (hidden) panel's own buttons.
+    function queueSectionHtml(jobs) {
+        if (!jobs.length) return "";
+        const n = (re) => jobs.filter((j) => re.test(String(j.status || "pending"))).length;
+        const sum = [[n(/^(preparing|generating)$/), "running"], [n(/^pending$/), "waiting"], [n(/^done$/), "done"], [n(/^(failed|error)$/), "failed"], [n(/^cancelled$/), "cancelled"]]
+            .filter((x) => x[0]).map((x) => `${x[0]} ${x[1]}`).join(" · ");
+        let body = "";
+        if (G.queueOpen) {
+            const btn = (act, j, label, tip) => `<button type="button" class="ah-b" data-ah-pod-act="job" data-job-act="${act}" data-job-id="${esc(j.job_id)}" title="${esc(tip)}">${esc(label)}</button>`;
+            body = jobs.map((j, idx) => {
+                const status = String(j.status || "pending");
+                const running = status === "preparing" || status === "generating";
+                const source = j.source === "experiment" ? "Experiment" : j.source === "ai" ? "AI" : j.source === "nano_banana" ? "Nano Banana" : "You";
+                const p = j.params || {};
+                const size = j.resolution || (p.width || p.height ? `${p.width || "?"}×${p.height || "?"}` : "");
+                const vram = typeof window.jobVramEstimate === "function" ? window.jobVramEstimate(j) : 0;
+                const count = Array.isArray(j.models) ? j.models.length : 0;
+                const meta = [`${count} model${count === 1 ? "" : "s"}`, vram > 0 ? `~${vram} GB VRAM` : "", size, j.recipe_id ? `recipe: ${j.recipe_id}` : ""].filter(Boolean).join(" · ");
+                const outs = Array.isArray(j.output_files) ? j.output_files.map((f) => baseName(f)).join(", ") : "";
+                const acts = status === "pending" ? btn("cancel", j, "Cancel", "Cancel this job") + btn("remove", j, "Remove", "Remove from the queue") + (idx > 0 ? btn("up", j, "▲ Move up", "Move up") : "")
+                    : running ? btn("cancel", j, "Cancel", "Cancel this job") : btn("remove", j, "Remove", "Remove from the list");
+                return `<div class="ah-q-job ${esc(status)}"><div class="ah-q-head"><span>#${idx + 1} · ${esc(source)}</span><span class="ah-q-status">${esc(status)}</span></div>` +
+                    `<div class="ah-q-prompt">${esc(String(p.prompt || "").slice(0, 120) || "(no prompt)")}</div><div class="ah-q-meta">${esc(meta)}</div>` +
+                    (j.error ? `<div class="ah-q-err">⚠ ${esc(j.error)}</div>` : "") + (outs ? `<div class="ah-q-meta">✓ ${esc(outs)}</div>` : "") +
+                    (running ? `<div class="ah-bar live"><i style="width:${Number(j.progress_pct) || 0}%"></i></div>` : "") +
+                    `<div class="ah-q-acts">${acts}</div></div>`;
+            }).join("");
+            const note = ($("queue-gpu-note") && $("queue-gpu-note").textContent) || "";
+            body = `<div class="ah-q-list">${body}</div>` + (note ? `<div class="ah-q-meta">${esc(note)}</div>` : "") +
+                `<div class="ah-q-acts"><button type="button" class="ah-b ah-outline" data-ah-pod-act="queue-cancel-all">Cancel all</button><button type="button" class="ah-b ah-outline" data-ah-pod-act="queue-clear">Clear finished</button></div>`;
         }
-        return `<div class="ah-setup"><div class="ah-pod-prog-top"><span>Setting up the pod</span><span>${esc(fmtDuration((now - t0) / 1000))} since the GPU race started</span></div>` +
-            `<ol class="ah-setup-steps">${li}</ol>` +
-            `<div class="ah-setup-caption"><i></i><span>${esc(caption)}</span></div></div>` + stall;
+        return `<div class="ah-queue"><button type="button" class="ah-sec-head" data-ah-pod-act="toggle-queue" aria-expanded="${G.queueOpen}"><span class="ah-sec-title">Queue</span><span class="ah-sec-sum">${esc(sum)}</span><span class="ah-sec-chev">${G.queueOpen ? "▾" : "▸"}</span></button>${body}</div>`;
     }
 
     // Update the card in place (matching elements are kept and only their text / classes / widths change), so bars glide.
@@ -2054,29 +2158,38 @@
             const rows = startupRows(P, st);
             const cur = rows.find((r) => r.state !== "done");
             title = "Starting the pod";   // the checklist below shows which step it is on (no repeat in the title)
-            sub = status === "creating" ? "Billing has not started yet" : (st.estimated_cost != null && Number(st.estimated_cost) > 0
-                ? `$${Number(st.estimated_cost).toFixed(2)} so far${st.cost_per_hr ? ` · $${Number(st.cost_per_hr).toFixed(2)}/hr` : ""}` : "Billing is running");
+            sub = status === "creating" ? "Looking for a machine" : "The pod is setting up";
         } else if (isReady) {
             dotCls += " live";
-            // NO REPETITION (user request 2026-12-18): the title is the state only (the GPU name is the button
-            // below); the money spent and the hourly price appear once, here in the subtitle.
-            const money = st.estimated_cost != null ? `$${Number(st.estimated_cost).toFixed(2)} so far${st.cost_per_hr ? ` · $${Number(st.cost_per_hr).toFixed(2)}/hr` : ""}` : "";
+            // the title is the state only; time, money and price are in the clock strip below
             if (finished && S.autoTerminate) {
                 title = "Done · stopping the pod…";
-                sub = money || "The pod stops by itself";
+                sub = "The pod stops by itself";
             } else if (finished) {
                 title = "Done";
-                sub = (money ? money + " · " : "") + "the pod stays running";
+                sub = "The pod stays running";
             } else {
                 title = activeJobs.length ? "Generating" : "Ready";
-                sub = money || "Ready for generation";
+                sub = "Ready for generation";
             }
         }
 
         let bodyHtml = "";
-        const useTimeline = isBooting && provKey === "runpod_pod";
+        const runpod = provKey === "runpod_pod";
+        const useTimeline = isBooting && runpod;
+        const hasPod = isBooting || isReady || isStopping;
+        const T = stepTimes(st);
+        if (hasPod || (isError && Number(st.billing_started_at) > 0)) bodyHtml += clockStripHtml(st, T);
+        // While the pod shuts down its gauges only showed dashes, so they are left out (2026-12-18).
+        if (isReady || (isBooting && status !== "creating")) {
+            bodyHtml += gaugesHtml(st, P);
+            if (!S.gpu && S.gpuNote) bodyHtml += `<div class="ah-pod-hint">${esc(S.gpuNote)}</div>`;
+        }
+        if (isBooting || isStopping || isError) bodyHtml += stallHtml();
+        const reopen = $("btn-stall-reopen");
+        if (reopen && !reopen.hidden) bodyHtml += `<button type="button" class="ah-b ah-outline ah-stall-reopen" data-ah-pod-act="stall-actions">⚠ Stall actions</button>`;
         if (useTimeline) {
-            bodyHtml = setupTimelineHtml(st);
+            bodyHtml += setupTimelineHtml(st);
         } else if (isBooting) {
             const rows = startupRows(P, st);
             const n = rows.length;
@@ -2085,9 +2198,8 @@
             if (curIdx < 0) curIdx = n - 1;
             const dlPct = G.boot && /downloading models/i.test(String(G.boot.stage || "")) ? (Number(G.boot.overall_percent) || 0) / 100 : 0;
             const pct = Math.min(98, Math.max(6, Math.round(((doneN + (rows[curIdx] && rows[curIdx].state === "active" ? (dlPct || 0.35) : 0)) / n) * 100)));
-            const elapsed = fmtDuration(st.runtime_seconds || 0);
             bodyHtml += `<div class="ah-pod-prog">` +
-                `<div class="ah-pod-prog-top"><span>Startup · step ${curIdx + 1} of ${n}</span><span>${esc(elapsed)}</span></div>` +
+                `<div class="ah-pod-prog-top"><span>Startup · step ${curIdx + 1} of ${n}</span></div>` +
                 `<div class="ah-bar live"><i style="width:${pct}%"></i></div></div>`;
             bodyHtml += `<ol class="ah-pod-steps">` + rows.map((r, idx) => {
                 const cls = r.state === "done" ? "done" : r.state === "failed" ? "fail" : (idx === curIdx || r.state === "active") ? "cur" : "pend";
@@ -2096,34 +2208,16 @@
                 return `<li class="${cls}"><span class="ah-pod-step-mark">${mark}</span><span class="ah-pod-step-lbl">${esc(r.label)}</span>${msg}</li>`;
             }).join("") + `</ol>`;
             bodyHtml += downloadsHtml();
-            if (G.stall) {
-                bodyHtml += `<div class="ah-pod-stall"><span>${esc(G.stall.text)}</span><div class="ah-pod-stall-btns">` +
-                    `<button type="button" class="ah-b ah-outline" data-ah-pod-act="retry">Retry the launch</button>` +
-                    `<button type="button" class="ah-b ah-outline" data-ah-pod-act="stop">Stop the pod</button></div></div>`;
-            }
-        } else if (isReady || isStopping) {
-            const g = S.gpu;
-            const busyLbl = g ? `${Math.round(g.util_pct)}%` : "—";
-            const busyPct = g ? Math.min(100, Math.round(g.util_pct)) : 0;
-            const tempLbl = g ? `${Math.round(g.temp_c)} °C` : "—";
-            const tempPct = g ? Math.min(100, Math.round(g.temp_c)) : 0;
-            const vramLbl = g ? `${(g.vram_used_mb / 1024).toFixed(1)} / ${(g.vram_total_mb / 1024).toFixed(1)} GB` : "—";
-            const vramPct = g ? Math.min(100, Math.round(g.vram_pct)) : 0;
-            const diskTotal = Number(st.disk_total_gb || 0);
-            const diskUsed = Number(st.disk_used_gb || 0);
-            const memLbl = diskTotal > 0 ? `${diskUsed.toFixed(1)} / ${diskTotal.toFixed(0)} GB` : "—";
-            const memPct = diskTotal > 0 ? Math.min(100, Math.round((diskUsed / diskTotal) * 100)) : 0;
-            // While the pod shuts down its meters only showed dashes and "Reading the GPU numbers…" (2026-12-18).
-            if (!isStopping) bodyHtml += `<div class="ah-pod-meters">` +
-                `<div class="ah-pod-meter"><div class="ah-pod-meter-top"><span>GPU busy</span><span data-m="util">${esc(busyLbl)}</span></div><div class="ah-bar"><i style="width:${busyPct}%"></i></div></div>` +
-                `<div class="ah-pod-meter"><div class="ah-pod-meter-top"><span>Temperature</span><span data-m="temp">${esc(tempLbl)}</span></div><div class="ah-bar"><i style="width:${tempPct}%"></i></div></div>` +
-                `<div class="ah-pod-meter"><div class="ah-pod-meter-top"><span>GPU memory</span><span data-m="vram">${esc(vramLbl)}</span></div><div class="ah-bar"><i style="width:${vramPct}%"></i></div></div>` +
-                `<div class="ah-pod-meter"><div class="ah-pod-meter-top"><span>Disk</span><span>${esc(memLbl)}</span></div><div class="ah-bar"><i style="width:${memPct}%"></i></div></div>` +
-                `</div>`;
-            if (!g && !isStopping) bodyHtml += `<div class="ah-pod-hint">${esc(S.gpuNote || "Reading the GPU numbers…")}</div>`;
-            // Cost, hourly price and auto-stop are not repeated here (the subtitle and the switch below carry them).
+        } else if (isReady && runpod) {
+            bodyHtml += setupTimelineHtml(st);
+        }
+        if (isReady) bodyHtml += downloadsHtml();   // models added for a later job
+        if (hasPod && !isStopping) bodyHtml += currentJobHtml(st, P, activeJobs, pendingJobs, jobsAll, isReady, finished);
+        bodyHtml += queueSectionHtml(jobsAll);
+        if (isReady || isStopping) {
+            // the billed clock above replaces "up N min" whenever billing start is known
             const chips = [];
-            if (st.runtime_minutes != null) chips.push(`up ${st.runtime_minutes} min`);
+            if (st.runtime_minutes != null && !(Number(st.billing_started_at) > 0)) chips.push(`up ${st.runtime_minutes} min`);
             const idleMin = Number(st.idle_minutes || 0);
             if (idleMin > 0) chips.push(`idle ${idleMin} min`);
             if (!P.preview) chips.push("no live preview on Serverless");
@@ -3125,16 +3219,14 @@
         if (st.first_s != null) cell("Request to first image", fmtStatDur(st.first_s));
         if (st.avg_s != null) cell("Average per image", fmtStatDur(st.avg_s));
         if (st.ai_cost != null) cell("AI chat cost", `$${Number(st.ai_cost).toFixed(4)}`);
-        try {
-            const names = { tools: "Tools", source: "ComfyUI download", models: "Models", pip: "Python packages", nodes: "Custom nodes", launch: "Launch" };
-            // The pod records when each step ENDED, so a step's own time is its end minus the end of the step before it
-            // (the old text showed the running total: "Custom nodes 8 min 57 s" meant 8 min 57 s since the start).
-            const stp = Object.keys(names).map((k) => ({ k, t: (rec.setup || {})[k] })).filter((x) => x.t && x.t.start && x.t.end && x.t.end >= x.t.start);
-            stp.sort((a, b) => a.t.end - b.t.end);
-            let prevEnd = stp.length ? Math.min(...stp.map((x) => x.t.start)) : 0;
-            const parts = stp.map((x) => { const took = Math.max(0, Math.round((x.t.end - Math.max(prevEnd, 0)) / 1000)); prevEnd = x.t.end; return `${names[x.k]} took ${fmtStatDur(took)}`; });
-            if (parts.length) cell("Start-up steps (each step's own time)", parts.join(" · "), "wrap");
-        } catch (_) { /* older pod records have no step times */ }
+        // each step's own end minus start, from the backend; an unknown start or end shows a dash
+        const T = rec.step_times;
+        if (T) {
+            const names = { race: "Finding a GPU", pod: "Pod starting", tools: "Tools", source: "ComfyUI download", models: "Models", pip: "Python packages", nodes: "Custom nodes", launch: "Launch" };
+            const parts = Object.keys(names).filter((k) => T[k] && (T[k].start || T[k].end))
+                .map((k) => `${names[k]} ${T[k].start && T[k].end ? "took " + fmtStatDur(T[k].end - T[k].start) : "—"}`);
+            if (parts.length) cell("Start-up steps (each step's own time)", parts.join(" · ") + (stepsOverlap(T, Infinity) ? " · Models and Python packages ran at the same time" : ""), "wrap");
+        }
         const gpu = st.gpu ? String(st.gpu).split(" · ")[0] : "";
         const tag = st.cloud ? String(st.cloud).toLowerCase() : "";
         const sub = [st.rate != null ? `$${Number(st.rate).toFixed(2)}/hr` : "", rec.t_end ? new Date(rec.t_end * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : ""].filter(Boolean).join(" · ");
@@ -6667,6 +6759,16 @@
                 clog(`Pod card button "${act}" pressed by ${window.__crdActor === "harness" ? "harness" : (window.__crdRecentInput && window.__crdRecentInput() ? "user" : "app (automatic)")}.`);
                 if (act === "gpu-order" && typeof window.openGpuOrderWindow === "function") window.openGpuOrderWindow();
                 else if (act === "logs" && typeof window.openDiagnostics === "function") window.openDiagnostics("app");
+                else if (act === "toggle-setup") { G.setupOpen = !G.setupOpen; renderPodCard(); }
+                else if (act === "toggle-queue") { G.queueOpen = !G.queueOpen; renderPodCard(); }
+                else if (act === "stall-actions") $("btn-stall-reopen")?.click();
+                else if (act === "queue-cancel-all") $("btn-queue-cancel-all")?.click();
+                else if (act === "queue-clear") $("btn-queue-clear")?.click();
+                else if (act === "job") {
+                    const b = Array.from(document.querySelectorAll("#queue-list button[data-act]")).find((x) => x.dataset.act === podAct.dataset.jobAct && x.dataset.id === podAct.dataset.jobId);
+                    if (b) b.click();
+                    else { clog(`Queue action "${podAct.dataset.jobAct}" for job ${podAct.dataset.jobId}: no matching button in the queue list.`); AH.toast("The queue changed. Try again in a moment.", "error"); }
+                }
                 else if (act === "retry") { const b = $("btn-stall-retry"); if (b) b.click(); else if (typeof window.retryFailedLaunch === "function") window.retryFailedLaunch(); }
                 else if (act === "stop") { const b = $("btn-stall-terminate"); if (b) b.click(); else if (typeof window.terminatePod === "function") window.terminatePod(); }
                 return;
@@ -7067,7 +7169,7 @@
             const st = S.podStatus || window.__lastPodStatus || {};
             const busy = (!["offline", "idle"].includes(String(st.status || "offline").toLowerCase())) || (S.queueJobs || []).some((j) => JOB_LIVE.includes(String(j.status || "").toLowerCase()));
             const stN = String(st.status || "offline").toLowerCase();
-            if (stN === "creating" || stN === "starting" || (stN === "running" && !st.comfy_ready)) renderPodCard();   // elapsed timers tick every second while setting up
+            if (stN === "creating" || stN === "starting" || stN === "running" || stN === "terminating") renderPodCard();   // search / billed clocks tick every second
             if (Date.now() - lastPoll >= (busy ? 2500 : 8000)) {
                 lastPoll = Date.now();
                 refreshOutputsData();
