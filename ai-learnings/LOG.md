@@ -1029,3 +1029,19 @@ Main chat [gemini-4-neon-low]: ~22 API steps, ~57k avg context, 85% cache hit. 5
 - What went well: Batched initial reads + MST read-only reference + live RunPod check; planned and stopped for approval; delegated all 3 file edits + unit tests + live read-only check to a single fast Gemini Hydrogen (Low) helper; left running app and live pod completely untouched.
 - Misses: None (pre-tool hook matched the script filename inside a git show command; switched to git show --stat).
 - Next time: Use git show --stat when reviewing commits that touch the exe build script.
+
+## 2026-12-29 — Antigravity — Experiment UI redesign, 10-star ratings, refusal guard & manual-stop fix
+
+- **Task:** Experiment UI redesign (10-star ratings, per-round grouping/feedback, all jobs/stills shown), refusal-history guard, manual pod-stop fix, and context-truncation report.
+- **Numbers:** 8 main API steps, avg 33.8k context/step (82% cache hit), 0 foreground waits >60s, 0 identical re-reads; 3 parallel research helpers + 2 parallel implementer helpers + 1 build/commit helper (all Gemini Hydrogen Low).
+- **What went well:** Parallelized investigation and implementation cleanly; caught the After Hours Experiment UI (`ah_create.js`) immediately; one rebuild (`2m7s`, `ALL MARKERS IN BUNDLE`) and clean push (`e9b4fac`).
+- **Misses:** First research helper checked Classic `app.js` instead of `ah_create.js` for the Experiment UI, costing 2 quick follow-up lookups in main chat.
+- **Next time:** Include `frontend/ah/` explicitly in UI research briefs so helpers don't stop at Classic `frontend/app.js`.
+
+## 2026-12-29 — Antigravity — Video reports (live preview, Civitai video upload) + assistant NameError fix
+
+- Task: Video reports (Live preview for videos, Automated Civitai video upload, H3 interpolation research) + Experiment-plan NameError crash fix.
+- Numbers: Main 35 API steps (avg 61k, 93% cache hit); 7 Hydrogen Low helpers (5-18 steps, 25k-47k avg); 54% batched; 0 foreground waits >60s; 0 main-model builds/polling/log-reads.
+- What went well: Parallel 3-way research at start; caught and fixed `_looks_like_refusal` NameError immediately; recorded live Civitai Red flow and built full one-click Playwright/CDP uploader reusing `dist/crd-chrome-profile`.
+- Misses: Main chat had a 3-step run of single look-only steps; second exe rebuild was blocked by active RunPod pod (left for user to trigger once pod stops).
+- Next time: Batch adjacent single file/grep lookups in main chat into one turn.
