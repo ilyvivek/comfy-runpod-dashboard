@@ -196,3 +196,4 @@ helper** — the user never has to switch the main chat's model or thinking leve
 67. - When the user approves a plan with 4+ workstreams and the main chat is already near 100k context, hand off to a new chat BEFORE launching the helpers (repeat miss: bloated chat/helper). (Claude Code, 2026-12-30)
 68. Every parallel helper brief names its own scratch subfolder and says "never start python without a script or -c": a shared folder let one helper overwrite another's script, and stray python prompts hung. (Claude Code, 2026-12-30)
 69. A UI helper gets at most 4 items, and nothing is added to it mid-run (repeat miss: 7-item helpers averaged 127-150k context). (Claude Code, 2026-12-30)
+70. - When correcting an old action name in the AI's instructions, check the code that applies the action too; the steps around the old name may describe something the app rejects. (Claude Code, 2026-12-30)

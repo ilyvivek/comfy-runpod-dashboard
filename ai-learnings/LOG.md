@@ -1107,3 +1107,11 @@ Real misses: main chat passed 100k average by step 12, mostly from reading a who
 False flags: "build 1" and "app-log reads 1" in the main chat were the pod/app-state check, no build ran.
 Went well: file ownership per helper, no edit collisions across five parallel implementers; investigations ran while code was written.
 Next time: at most 4 items per UI helper; own scratch subfolder per helper; diffs over 20 KB go to the reviewing helper.
+
+## 2026-12-30 — Claude Code — Screen fixes, crash reload and AI manual corrections
+
+Numbers: main 19 steps, avg 103k context; 4 helpers (27 steps/133k, 27/134k, 21/122k, 11/88k). Chat about 15 min.
+Good: live pod check first (explicit API answer, not the silent banner); four independent helpers in parallel; no file conflicts; main chat fixed the AI manual while waiting.
+Misses: main context jumped to 111k by step 11 (long hand-off plus wide code prints of the manual, memory_edit and main.py). Three helpers passed 100k average. The scorecard's "build 4" are read-only pre_build_check/py_compile calls, no build ran.
+Found: renaming a retired command in the manual was not enough; the surrounding steps told the AI to do things the app always rejects.
+Next time: hand AI-manual corrections to a text helper; print only the lines needed.
