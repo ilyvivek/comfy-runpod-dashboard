@@ -422,7 +422,6 @@
         grid: null,
     };
     function saveComments() { try { localStorage.setItem("ahExpComments", JSON.stringify(expStore.comments)); } catch (e) { /* ignore */ } }
-    function cellKey(c) { return `${c.date || ""}|${c.filename}`; }
     // One shared 10-star score (kept by ah_gallery.js).
     function readRating(c) {
         return AH.getImageRating ? AH.getImageRating({ name: c.filename, date: c.date }) : 0;
