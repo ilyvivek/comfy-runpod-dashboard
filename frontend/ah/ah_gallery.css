@@ -1292,7 +1292,6 @@ html.ah #ah-viewer .ah-v-ambient img { position: absolute; left: -8%; top: -8%; 
 html.ah #ah-viewer .ah-v-ambient img:not([src]) { display: none; }
 html.ah #ah-viewer .ah-v-main { position: relative; z-index: 1; flex: 1 1 0; display: flex; flex-direction: row; min-height: 0; }
 html.ah #ah-viewer .ah-v-stage { flex: 1 1 0; min-width: 0; min-height: 0; padding: 14px; position: relative; overflow: hidden; display: flex; flex-direction: column; align-items: stretch; }
-html.ah #ah-viewer .ah-v-stage:has(.ahp:not([hidden])) { padding-bottom: var(--ahp-h, 96px); }
 html.ah #ah-viewer .ah-v-view { position: relative; flex: 1 1 0; min-height: 0; }
 html.ah #ah-viewer .ah-v-media { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: contain; border-radius: 0; box-shadow: none; max-width: none; max-height: none; }
 /* once sized to the picture: a small curve and a soft edge shadow (divided by the zoom so they never grow) */
@@ -1362,6 +1361,28 @@ html.ah #ah-viewer .ah-v-dock .ah-v-btn.fav-on, html.ah #ah-viewer .ah-v-dock .a
 html.ah #ah-viewer .ah-v-dock .ah-v-btn.fav-on svg { fill: var(--accent); }
 html.ah #ah-viewer .ah-v-dock .ah-v-btn.del { color: var(--danger); }
 html.ah #ah-viewer .ah-v-dock .ah-v-btn.published { color: #6ee7b7; background: rgba(110, 231, 183, .14); }
+html.ah #ah-viewer .ah-v-dock .ah-v-btn[hidden] { display: none; }
+/* videos: the player controls, the clips strip and the bottom menu are ONE bar, shown and hidden exactly like
+   the dock (same show-b). For images the shell is not there and the dock is as before. */
+html.ah #ah-viewer .ah-v-shell { display: contents; }
+html.ah #ah-viewer .ah-v-shell.video {
+    display: flex; flex-direction: column; align-items: center; gap: 2px; box-sizing: border-box; width: 100%; max-width: 980px; min-width: 0;
+    padding: 4px 6px 6px; border-radius: 22px; pointer-events: none; visibility: hidden; transform: translateY(14px);
+    background: var(--glass2); color: var(--text); border: 1px solid rgba(var(--accent-rgb), .3);
+    box-shadow: 0 18px 50px rgba(0, 0, 0, .42), inset 0 1px 0 var(--ah-hl);
+    -webkit-backdrop-filter: blur(var(--blur, 24px)) saturate(1.4); backdrop-filter: blur(var(--blur, 24px)) saturate(1.4);
+    transition: transform .2s var(--ease), visibility 0s linear .2s;
+}
+html.ah #ah-viewer .ah-v-shell.video > * { opacity: 0; transition: opacity .2s var(--ease); }
+html.ah #ah-viewer.show-b .ah-v-shell.video { visibility: visible; pointer-events: auto; transform: none; transition: transform .2s var(--ease), visibility 0s; }
+html.ah #ah-viewer.show-b .ah-v-shell.video > * { opacity: 1; }
+html.ah #ah-viewer .ah-v-shell.video .ah-v-dock {
+    transform: none; transition: none; background: transparent; border: 0; box-shadow: none; padding: 0;
+    -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+html.ah #ah-viewer:not(.show-b) .ah-v-shell.video,
+html.ah #ah-viewer:has(#ah-v-more-menu:not([hidden])) .ah-v-shell.video,
+html.ah #ah-viewer:has(#ah-v-subpanel:not([hidden])) .ah-v-shell.video { -webkit-backdrop-filter: none; backdrop-filter: none; }
 html.ah #ah-viewer #ah-v-more-menu, html.ah #ah-viewer #ah-v-subpanel {
     pointer-events: auto; background: var(--glass2); color: var(--text); border: 1px solid rgba(var(--accent-rgb), .3);
     -webkit-backdrop-filter: blur(var(--blur, 24px)) saturate(1.4); backdrop-filter: blur(var(--blur, 24px)) saturate(1.4);
@@ -1385,7 +1406,7 @@ html.ah .ah-v-thumb { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; borde
 html.ah .ah-v-thumb.active { border-color: var(--accent); }
 @media (max-width: 720px) { html.ah #ah-viewer .ah-v-strip { display: none; } }
 @media (prefers-reduced-motion: reduce) {
-    html.ah #ah-viewer .ah-v-pill, html.ah #ah-viewer .ah-v-dock, html.ah #ah-viewer .ah-v-exp, html.ah .ah-pop { transition: none !important; animation: none !important; }
+    html.ah #ah-viewer .ah-v-pill, html.ah #ah-viewer .ah-v-dock, html.ah #ah-viewer .ah-v-shell, html.ah #ah-viewer .ah-v-shell > *, html.ah #ah-viewer .ah-v-exp, html.ah .ah-pop { transition: none !important; animation: none !important; }
 }
 
 /* ============================================================
@@ -1499,11 +1520,10 @@ html.ah .ah-tile-pieces {
   backdrop-filter: blur(8px); pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
-/* film clips row: its own band under the picture/player (never over it); the picture area shrinks while it shows */
+/* film clips row: the top part of the combined video bar, shown by its "Clips (N)" button */
 html.ah #ah-viewer #ah-v-clips {
-    position: relative; flex: 0 0 84px; margin: 0 14px 84px; height: 84px; z-index: 11; box-sizing: border-box;
-    display: flex; flex-direction: column; gap: 4px; padding: 6px 10px; border-radius: 20px; min-width: 0;
-    background: var(--glass2); border: 1px solid rgba(var(--accent-rgb), .3); color: var(--text);
+    flex: 0 0 auto; width: 100%; height: 84px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;
+    padding: 4px 8px 6px; min-width: 0; border-bottom: 1px solid var(--line); color: var(--text);
     font: 500 12px/1.1 Jost, system-ui, sans-serif;
 }
 html.ah #ah-viewer #ah-v-clips[hidden] { display: none; }
@@ -1589,7 +1609,7 @@ html.ah #ah-viewer .ah-v-exp.enter { animation: ahVPaneIn var(--dur, 240ms) var(
 }
 /* ---------- viewer: full screen keeps only the picture and the video controls ---------- */
 html.ah #ah-viewer.is-full :is(.ah-v-ambient, .ah-v-pill, .ah-v-dock, #ah-v-clips, .ah-v-strip, .ah-v-resizer, .ah-v-details, .ah-v-exp) { display: none; }
-html.ah #ah-viewer.is-full .ah-v-dock-wrap { position: absolute; left: 0; right: 0; bottom: 0; padding: 0; }
+html.ah #ah-viewer.is-full .ah-v-dock-wrap { position: absolute; left: 0 !important; right: 0; bottom: 0; padding: 0 12px 12px; }
 html.ah #ah-viewer.is-full .ah-v-stage.ah-v-stage { padding: 0; }
 html.ah #ah-viewer.is-full .ah-v-media.ah-v-media { border-radius: 0; box-shadow: none; }
 /* Details asked for in full screen (I): beside the picture, and the video controls stop short of it */

@@ -2,13 +2,17 @@
  *
  * Replaces the native <video controls> in the gallery viewer and Quick Review.
  * Usage:
- *   const p = AHPlayer.attach(videoEl, { host, getFps, getName, onFullscreen, isFullscreen, onAmbient, reserved, bottomClass });
+ *   const p = AHPlayer.attach(videoEl, { host, getFps, getName, onFullscreen, isFullscreen, onAmbient, reserved, bottomClass,
+ *                                     barSlot, popAbove, onBusyChange });
  *   p.open(src)   -> sets the source, starts playback with sound on, shows the controls
  *   p.close()     -> pauses, releases the source and the frame-preview video, hides the controls
  *   p.handleKey(e)-> true when the key was a player key (the caller then stops)
  *   p.destroy()   -> removes every listener and the controls (full detach)
  * The control bar is a SIBLING of the video (inside `host`), so the viewer's zoom/pan transforms on the
  * video never scale the controls. All log lines start with [AHPlayer].
+ * barSlot (the viewer): the control bar is placed in that element instead, and the HOST page shows and hides it
+ * (no idle hide of its own). popAbove = the element the popovers open above; onBusyChange = a popover or a
+ * timeline drag started or ended (ask p.isBusy()).
  */
 (function () {
     "use strict";
@@ -127,6 +131,7 @@
             '<button type="button" class="ahp-b ahp-fs" data-tip="Full screen · F11">' + I.full + '</button>' +
             '</div></div></div>';
         host.appendChild(root);
+        const slot = opts.barSlot || null; // an element of the host page that holds the control bar
         const q = (s) => root.querySelector(s);
         const el = {
             pulse: q(".ahp-pulse"), msg: q(".ahp-msg"), sound: q(".ahp-sound"), info: q(".ahp-info"), speedMenu: q(".ahp-speedmenu"),
@@ -147,6 +152,11 @@
             el.help.innerHTML = "<span>Keys</span>";
         }
         if (opts.hideInfo) setHidden(el.infoBtn, true);
+        if (slot) {
+            slot.className = "ahp ahp-slot " + (opts.bottomClass || "");
+            slot.appendChild(el.bar);
+            setHidden(slot, true);
+        }
         pvCanvas = el.bubble.querySelector("canvas");
         const bubbleTxt = el.bubble.querySelector("span");
         el.sheet.innerHTML = '<div class="ahp-sheet-h">Video shortcuts</div>' +
@@ -164,7 +174,7 @@
         function setHidden(node, hide) { node.hidden = !!hide; node.style.display = hide ? "none" : ""; }
         // Anchor a popover above its own button, kept inside the stage (2026-12-20).
         function placePop(pop, btn) {
-            const rr = root.getBoundingClientRect(), br = btn.getBoundingClientRect(), bar = el.bar.getBoundingClientRect();
+            const rr = root.getBoundingClientRect(), br = btn.getBoundingClientRect(), bar = (opts.popAbove || el.bar).getBoundingClientRect();
             const pw = pop.offsetWidth || 160;
             const cx = br.left + br.width / 2 - rr.left;
             pop.style.left = `${clamp(cx - pw / 2, 8, Math.max(8, rr.width - pw - 8))}px`;
@@ -172,25 +182,7 @@
             pop.style.bottom = `${Math.max(8, rr.bottom - bar.top + 10)}px`;
         }
         // Keep the bar inside the picture itself (Quick Review): compute the rendered picture box (object-fit: contain).
-        // belowMedia: put the bar right under the picture, in space the host reserves with --ahp-h.
-        function fitBelow() {
-            if (!isOpen) return;
-            const barH = el.bar.offsetHeight;
-            if (!barH) return;
-            const gap = opts.dockGap ? opts.dockGap() : 0; // space the host's hiding bottom menu needs
-            const reserve = `${barH + 8 + gap}px`;
-            if (host.style.getPropertyValue("--ahp-h") !== reserve) host.style.setProperty("--ahp-h", reserve);
-            const full = !!(opts.isFullscreen && opts.isFullscreen());
-            let bottom = full ? 12 : 4 + gap;
-            if (!full && video.videoWidth && !(opts.barDocked && opts.barDocked())) {
-                const rr = root.getBoundingClientRect(), view = video.parentNode.getBoundingClientRect();
-                const h = Math.min(view.height, view.width * video.videoHeight / video.videoWidth);
-                bottom = Math.max(4 + gap, rr.bottom - (view.top + (view.height + h) / 2) - barH);
-            }
-            root.style.setProperty("--ahp-bottom", `${bottom}px`);
-        }
         function fitBar() {
-            if (opts.belowMedia) { fitBelow(); return; }
             if (!opts.fitToMedia || !isOpen || !video.videoWidth) return;
             const rr = root.getBoundingClientRect(), vr = video.getBoundingClientRect();
             if (!rr.width || !vr.width) return;
@@ -202,6 +194,8 @@
             root.style.setProperty("--ahp-bottom", `${Math.max(6, rr.bottom - bottom + inset)}px`);
             el.bar.style.maxWidth = `${Math.max(240, w - inset * 2)}px`;
         }
+        // deferred: the popover being opened is only unhidden after closePops() returns
+        function busyChanged() { if (opts.onBusyChange) setTimeout(() => { try { opts.onBusyChange(); } catch (err) { warn("onBusyChange failed:", err && err.message || err); } }, 0); }
         function allPopsClosed() { return el.info.hidden && el.speedMenu.hidden && el.gradeMenu.hidden && el.sheet.hidden; }
         function closePops(except) {
             [el.info, el.speedMenu, el.gradeMenu, el.sheet].forEach((p) => { if (p !== except) setHidden(p, true); });
@@ -209,6 +203,7 @@
             el.speed.setAttribute("aria-expanded", String(except === el.speedMenu));
             el.grade.setAttribute("aria-expanded", String(except === el.gradeMenu));
             el.help.setAttribute("aria-expanded", String(except === el.sheet));
+            busyChanged();
         }
         function showMsg(text) {
             el.msg.textContent = text; setHidden(el.msg, !text);
@@ -574,7 +569,13 @@
         on(window, "resize", fitBar);
         on(el.sound, "click", () => { setMuted(false); if (video.volume === 0) setVolume(0.8); log("The user turned the sound on with the 'Tap for sound' chip."); });
         // dismiss popovers when clicking elsewhere on the controls' host
-        on(host, "click", (e) => { if (!e.target.closest(".ahp-pop,.ahp-infobtn,.ahp-speed,.ahp-grade,.ahp-help")) closePops(null); });
+        const dismissPops = (e) => { if (!e.target.closest(".ahp-pop,.ahp-infobtn,.ahp-speed,.ahp-grade,.ahp-help")) closePops(null); };
+        on(host, "click", dismissPops);
+        // a bar placed outside the host no longer bubbles through root / host: give it the same two rules
+        if (slot) {
+            on(slot, "click", dismissPops);
+            on(slot, "mousedown", (e) => { if (e.target.closest("button,.ahp-tl")) e.preventDefault(); });
+        }
 
         // timeline: click / drag to seek, hover bubble with a frame preview, keyboard
         on(el.tl, "pointerdown", (e) => {
@@ -596,6 +597,7 @@
             try { el.tl.releasePointerCapture(e.pointerId); } catch (_) { /* already released */ }
             if (wasPlayingScrub) { const pr = video.play(); if (pr && pr.catch) pr.catch(() => {}); }
             wake();
+            busyChanged();
         };
         on(el.tl, "pointerup", endScrub);
         on(el.tl, "pointercancel", endScrub);
@@ -653,6 +655,7 @@
             video.style.cursor = "";
             pvRelease();
             setHidden(root, false);
+            if (slot) setHidden(slot, false);
             video.controls = false; video.removeAttribute("controls");
             const savedVol = parseFloat(lsGet(LS.vol, "0.8"));
             video.volume = (isFinite(savedVol) && savedVol > 0) ? clamp(savedVol, 0, 1) : 0.8;  // a saved 0 would be a silent "sound on"
@@ -688,21 +691,24 @@
             closePops(null); setHidden(el.sound, true); setHidden(el.bubble, true); showMsg("");
             video.style.cursor = "";
             setHidden(root, true);
+            if (slot) setHidden(slot, true);
             scrubbing = false;
         };
         this.isOpen = () => isOpen;
+        this.isBusy = () => isOpen && (scrubbing || !allPopsClosed()); // a popover is open or the timeline is being dragged
         this.togglePlay = toggle;
         this.wake = wake;
         this.layout = fitBar;
         this.videoInfo = () => (isOpen ? infoRows() : []);
-        if (opts.belowMedia && window.ResizeObserver) {
-            const ro = new ResizeObserver(() => fitBar());
-            [host, video, el.bar].forEach((n) => ro.observe(n));
-        }
+        // the slotted bar changes width with the page: put the timeline knob back where it belongs
+        const barRo = (slot && window.ResizeObserver) ? new ResizeObserver(() => { if (isOpen) syncTime(); }) : null;
+        if (barRo) barRo.observe(el.bar);
         this.destroy = function () {
             this.close();
             L.forEach(([t, ty, fn, o]) => { try { t.removeEventListener(ty, fn, o); } catch (_) { /* already removed */ } });
             L.length = 0;
+            if (barRo) barRo.disconnect();
+            if (slot) el.bar.remove(); // the slot itself (and the host's other buttons) stay
             root.remove();
             instances.delete(video);
         };

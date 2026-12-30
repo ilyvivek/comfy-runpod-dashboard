@@ -14,6 +14,15 @@ html.ah .ahp.ahp-host-v .ahp-grp { flex-wrap: wrap; }
 html.ah .ahp.ahp-host-v .ahp-row > .ahp-grp:last-child { margin-left: auto; justify-content: flex-end; }
 html.ah .ahp.ahp-host-qr { --ahp-bottom: 12px; }
 
+/* viewer: the bar sits inside the page's own combined bar (#ah-v-shell), which gives it the glass and hides it */
+html.ah #ah-viewer .ahp.ahp-slot { position: static; inset: auto; width: 100%; overflow: visible; pointer-events: inherit; }
+html.ah #ah-viewer .ahp.ahp-slot[hidden] { display: none; }
+html.ah #ah-viewer .ahp.ahp-slot .ahp-bar {
+    position: static; width: 100%; max-width: none; margin: 0; box-sizing: border-box; padding: 2px 8px 4px;
+    visibility: inherit; pointer-events: inherit; background: transparent; border: 0; border-radius: 0; box-shadow: none;
+    -webkit-backdrop-filter: none; backdrop-filter: none; transition: none;
+}
+
 /* centre play/pause pulse */
 html.ah .ahp-pulse {
     position: absolute; left: 50%; top: 50%; width: 76px; height: 76px; margin: -38px 0 0 -38px; border-radius: 50%;

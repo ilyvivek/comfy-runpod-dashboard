@@ -1,7 +1,8 @@
 /* Film clips strip for the gallery video viewer.
-   When the viewer shows a film's FINAL video, a row "Clips in this film" appears with one button per shot.
+   When the viewer shows a film's FINAL video with 2 or more shots, a "Clips (N)" button appears in the viewer's
+   bar. It shows / hides a row with one button per shot (hidden by default, and again on every other item).
    Clicking a shot plays that clip in the same viewer and shows a "Back to final film" button.
-   Styles live in ah_gallery.css (.ah-v-clips). Called from ah_gallery.js (loadCurrentViewerMedia) via window.AHFilmClips.onMedia(item, api). Never throws into the viewer. */
+   Styles live in ah_gallery.css (#ah-v-clips). Called from ah_gallery.js (loadCurrentViewerMedia) via window.AHFilmClips.onMedia(item, api). Never throws into the viewer. */
 (function () {
     "use strict";
     const LOG = "[FilmClips]";
@@ -9,23 +10,49 @@
     let token = 0;
     let rowEl = null;
 
+    let open = false;   // the user opened the strip for the current item
+    let curRel = null;  // the item "open" belongs to
+    let total = 0;      // shots of the current item (0 = no Clips button)
+
     function ensureRow() {
         if (rowEl && rowEl.isConnected) return rowEl;
-        const host = document.getElementById("ah-viewer");
+        const host = document.getElementById("ah-v-shell"); // the viewer's combined bar
         if (!host) return null;
         rowEl = document.createElement("div");
         rowEl.id = "ah-v-clips";
         rowEl.hidden = true;
         rowEl.setAttribute("aria-label", "Clips in this film");
-        host.appendChild(rowEl);
+        host.prepend(rowEl);
         return rowEl;
     }
 
-    function hide() {
-        if (rowEl) { rowEl.hidden = true; rowEl.innerHTML = ""; }
-        const host = document.getElementById("ah-viewer");
-        if (host) host.classList.remove("has-clips");
+    function sync() {
+        const has = total >= 2;
+        const btn = document.getElementById("ah-v-clips-btn");
+        if (btn) {
+            btn.hidden = !has;
+            btn.textContent = has ? `Clips (${total})` : "Clips";
+            btn.setAttribute("aria-expanded", String(has && open));
+            btn.classList.toggle("on", has && open);
+        }
+        if (rowEl) rowEl.hidden = !(has && open);
     }
+
+    function hide() {
+        total = 0;
+        if (rowEl) rowEl.innerHTML = "";
+        sync();
+    }
+
+    function toggle() {
+        if (total < 2) return;
+        open = !open;
+        sync();
+        console.debug(LOG, `Clips strip ${open ? "shown" : "hidden"} (${total} clips).`);
+    }
+
+    // the viewer closed: forget the open state and drop any lookup still on its way
+    function reset() { token++; curRel = null; open = false; hide(); }
 
     async function loadFilm(rel) {
         if (cache.has(rel)) return cache.get(rel);
@@ -99,14 +126,15 @@
             tiles.appendChild(b);
         }
         row.appendChild(tiles);
-        row.hidden = false;
-        const host = document.getElementById("ah-viewer");
-        if (host) host.classList.add("has-clips");
+        total = shots.length;
+        sync();
     }
 
     async function onMedia(it, api) {
         const my = ++token;
         try {
+            const key = it ? norm(it.date ? `${it.date}/${it.name}` : it.name) : null;
+            if (key !== curRel) { curRel = key; open = false; } // another item: closed again
             hide();
             if (!it || !api || !/\.(mp4|webm|mov|mkv)$/i.test(String(it.name || ""))) return;
             const rel = norm(it.date ? `${it.date}/${it.name}` : it.name);
@@ -114,10 +142,11 @@
             if (my !== token || !rec) return;
             const finals = [norm(rec.final_file), norm(rec.ungraded_file)].filter(Boolean);
             if (!finals.includes(rel)) { console.debug(LOG, `${rel} is not the final video of film ${rec.group} (final ${rec.final_file}).`); return; }
-            console.debug(LOG, `Showing ${(rec.shots || []).length} clip(s) of film ${rec.group} under the viewer.`);
+            if ((rec.shots || []).length < 2) return; // one clip: nothing to switch between
+            console.debug(LOG, `Film ${rec.group}: offering its ${rec.shots.length} clip(s) behind the Clips button.`);
             render(rec, api, 0);
         } catch (err) { console.warn(LOG, "clips strip skipped:", err); }
     }
 
-    window.AHFilmClips = { onMedia, hide, invalidate: () => cache.clear() };
+    window.AHFilmClips = { onMedia, hide, toggle, reset, isOpen: () => open && total >= 2, invalidate: () => cache.clear() };
 })();

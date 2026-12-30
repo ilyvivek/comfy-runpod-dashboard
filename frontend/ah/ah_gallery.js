@@ -2321,16 +2321,12 @@
         state.vPlayer = window.AHPlayer.attach(vid, {
             host: $("ah-v-stage"),
             bottomClass: "ahp-host-v",
-            belowMedia: true,       // controls sit on the video's own bottom edge, never over it
+            barSlot: $("ah-v-pslot"),   // the controls share ONE bar with the bottom menu (#ah-v-shell)
+            popAbove: $("ah-v-shell"),
+            onBusyChange: () => { if (state.vOpen) applyZones(); },
             wordLabels: true,       // unusual buttons are named in words
             hideInfo: true,         // the clip facts live in Details
-            // room under the video controls for the bottom menu (the film-clips row already leaves it)
-            dockGap: () => {
-                const v = $("ah-viewer"), d = $("ah-v-dock");
-                return (!d || state.vFull || v.classList.contains("has-clips")) ? 0 : d.offsetHeight + 24;
-            },
-            barDocked: () => state.vZoom > 1.001 || !!(state.vRotation % 360),
-            idleMode: () => (state.vFull ? "always" : "never"), // fade only in full screen
+            idleMode: () => (state.vFull ? "always" : "never"), // full screen: the mouse cursor fades
             getFps: () => fpsForItem(currentViewerItem()),
             getName: () => (currentViewerItem() || {}).name || "video",
             onFullscreen: toggleViewerFullscreen,
@@ -2460,17 +2456,20 @@
             '<button type="button" class="ah-gal-btn accent" id="ah-v-edit-go">Submit</button></div></div></div>' +
             '<div class="ah-v-dock-wrap" id="ah-v-dock-wrap">' +
             '<div id="ah-v-more-menu" role="menu" aria-label="More actions" hidden></div>' +
+            // images: the shell is not there at all (display:contents); videos: player controls + clips + menu, one bar
+            '<div class="ah-v-shell" id="ah-v-shell"><div id="ah-v-pslot" hidden></div>' +
             '<div class="ah-v-dock" id="ah-v-dock" role="toolbar" aria-label="Image actions">' +
             `<button type="button" class="ah-v-btn" id="ah-v-prev" aria-label="Previous" data-tip="Previous · ←" style="padding:0 14px">${SVG.left}Previous</button>` +
             `<button type="button" class="ah-v-btn" id="ah-v-fav" data-tip="Favorite · F">${SVG.heart}Favorite</button>` +
             `<button type="button" class="ah-v-btn" id="ah-v-details-btn" aria-pressed="false" data-tip="Show the full generation recipe · I">${SVG.info}Details</button>` +
+            '<button type="button" class="ah-v-btn" id="ah-v-clips-btn" aria-controls="ah-v-clips" aria-expanded="false" data-tip="Show or hide the clips of this video" hidden>Clips</button>' +
             `<button type="button" class="ah-v-btn" id="ah-v-edit" aria-expanded="false" data-tip="Ask the agent to change or fix this picture">${SVG.edit || SVG.info}Edit image</button>` +
             `<button type="button" class="ah-v-btn" id="ah-v-pub" data-tip="Publish to Civitai · P">${SVG.upload}Publish</button>` +
             `<button type="button" class="ah-v-btn del" id="ah-v-del" data-tip="Delete · Del · undo for 8 s">${SVG.trash}Delete</button>` +
             `<button type="button" class="ah-v-btn" id="ah-v-more" aria-haspopup="menu" aria-expanded="false" data-tip="More actions · M">${SVG.more}More</button>` +
             `<button type="button" class="ah-v-btn" id="ah-v-full" aria-pressed="false" aria-label="Full screen" data-tip="Full screen · F11">${SVG.full}</button>` +
             `<button type="button" class="ah-v-btn" id="ah-v-next" aria-label="Next" data-tip="Next · →" style="padding:0 14px">Next${SVG.right}</button>` +
-            "</div>" +
+            "</div></div>" +
             "</div>";
         document.body.appendChild(v);
 
@@ -2484,6 +2483,7 @@
             syncViewerChrome();
         });
         $("ah-v-details-btn").addEventListener("click", () => toggleViewerDetails());
+        $("ah-v-clips-btn").addEventListener("click", () => { if (window.AHFilmClips) { window.AHFilmClips.toggle(); applyZones(); } });
         $("ah-v-dcopy").addEventListener("click", copyViewerPrompt);
         $("ah-v-dcopyall").addEventListener("click", copyViewerRecipe);
         $("ah-v-pub").addEventListener("click", () => openSubpanel("publish"));
@@ -2664,7 +2664,8 @@
         const w = innerWidth, h = innerHeight;
         const left = pointInRectPad(x, y, $("ah-v-pill-l"), 60) || (y < 120 && x < Math.max(520, ($("ah-v-pill-l") ? $("ah-v-pill-l").getBoundingClientRect().right : 0) + 80));
         const right = pointInRectPad(x, y, $("ah-v-pill-r"), 60) || (y < 120 && x > w - 360);
-        const dock = $("ah-v-dock");
+        const shell = $("ah-v-shell"); // the combined video bar; images have only the dock
+        const dock = shell && shell.classList.contains("video") ? shell : $("ah-v-dock");
         const dr = dock ? dock.getBoundingClientRect() : null;
         const bottom = !!dr && dr.width > 0 && y > Math.min(h - 150, dr.top - 40) && x >= dr.left - ZONE_PAD && x <= dr.right + ZONE_PAD;
         return { left, right, bottom, any: left || right || bottom };
@@ -2673,7 +2674,10 @@
         // Keyboard focus keeps the bars up; a button that was only clicked with the mouse does not.
         const a = document.activeElement;
         const inBars = !!(kbFocus && a && a.closest && a.closest("#ah-viewer .ah-v-pill, #ah-viewer .ah-v-dock-wrap"));
-        return state.vMoreOpen || !!state.vSubpanel || state.vEditOpen || inBars || Date.now() < zoneHold;
+        // a player popover, a timeline drag or the open clips strip holds the bar like an open menu
+        const playerBusy = !!(state.vPlayer && state.vPlayer.isBusy && state.vPlayer.isBusy());
+        const clipsOpen = !state.vFull && !!(window.AHFilmClips && window.AHFilmClips.isOpen && window.AHFilmClips.isOpen());
+        return state.vMoreOpen || !!state.vSubpanel || state.vEditOpen || inBars || playerBusy || clipsOpen || Date.now() < zoneHold;
     }
     function setBars(l, r, b) {
         const v = $("ah-viewer");
@@ -3070,6 +3074,7 @@
         const vid = $("ah-v-video");
         if (state.vPlayer) state.vPlayer.close();
         else if (vid && !vid.paused) vid.pause();
+        if (window.AHFilmClips && window.AHFilmClips.reset) window.AHFilmClips.reset();
         const finish = () => { if (v && !state.vOpen) v.hidden = true; };
         if (v && closing) {
             try { animateViewerClose(closing, v, finish); } catch (err) { glog(`Viewer close animation skipped: ${err && err.message || err}`, "warn"); finish(); }
@@ -3215,6 +3220,8 @@
         const editBtn = $("ah-v-edit");
         if (editBtn) editBtn.style.display = vidMode ? "none" : "";
         if (vidMode && state.vEditOpen) toggleEditPopover(false);
+        const shell = $("ah-v-shell"); // set before the player opens, so it can measure its bar
+        if (shell) shell.classList.toggle("video", vidMode && !!state.vPlayer);
         // Ambient layer source: the picture itself, or a video's poster frame; none = the solid floor only.
         const amb = $("ah-v-amb-img");
         if (amb) {
