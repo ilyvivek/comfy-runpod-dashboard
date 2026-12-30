@@ -50,6 +50,7 @@
         expRatingsScale: 5,
         expRatingsMigrated: false,
         expNotes: {},   // output file name -> string
+        expNoteTs: {},  // output file name -> when that note was last written (seconds)
         expPinned: [],  // up to 2 output file names picked to compare
         expSent: {},    // output file name -> the score|note already sent to the agent
         expGeneralNote: "",
@@ -219,8 +220,26 @@
         const box = $("view-chat");
         const W = box ? box.clientWidth : 0;
         if (!W) return null;
+        closeSavedOutputsGap(W);
         const base = S.layoutFrac ? S.layoutFrac.map((f) => Math.round(f * W)) : defaultLayoutEdges(W);
         return normaliseEdges(base, W);
+    }
+
+    // Older versions could save an empty gap between the chat and the Outputs panel. It is closed once
+    // per screen size; a gap dragged open after that is the user's own and stays.
+    function closeSavedOutputsGap(W) {
+        if (W < 900 || !createHandles.length) return;
+        const done = layoutKey() + ":outputs-gap-closed";
+        try {
+            if (localStorage.getItem(done)) return;
+            localStorage.setItem(done, "1");
+        } catch (e) { return; }
+        if (!S.layoutFrac) return;
+        const E = normaliseEdges(S.layoutFrac.map((v) => Math.round(v * W)), W);
+        if (E[4] - E[3] <= LAYOUT_GAP) return;
+        clog(`Closed a saved ${E[4] - E[3]} px gap left of the Outputs panel.`);
+        E[4] = E[3] + LAYOUT_GAP;
+        saveLayoutEdges(E);
     }
 
     function applyLayout() {
@@ -417,9 +436,18 @@
         }
     }
 
+    const isUnnamed = (s) => s.title === "New session" || s.title === "New experiment";
+    // An unnamed row shows what was first asked in it; the saved name is untouched.
+    function sessionRowName(s) { return (isUnnamed(s) && s.first_message) || s.title; }
+    // Same rule as the server's first_message field.
+    function firstUserText(msgs) {
+        const m = (msgs || []).find((x) => x.role === "user" && x.text && !x.text.startsWith("[FEEDBACK EPISODE"));
+        return m ? m.text.replace(/\s+/g, " ").trim().slice(0, 80) : "";
+    }
+
     // Start time for sessions still carrying the default name, so those rows can be told apart. The saved name is untouched.
     function sessionWhen(s, groupLabel) {
-        if (s.title !== "New session" && s.title !== "New experiment") return "";
+        if (!isUnnamed(s)) return "";
         const ts = Number(s.created_at || 0);
         if (!ts) return "";
         const d = new Date(ts * 1000);
@@ -437,7 +465,7 @@
         const groups = S.groups.length ? S.groups : [{ label: "Tonight", sessions: S.sessions }];
         const rowsHtml = [];
         for (const g of groups) {
-            const matches = (g.sessions || []).filter((s) => !q || String(s.title || "").toLowerCase().includes(q));
+            const matches = (g.sessions || []).filter((s) => !q || `${s.title || ""} ${s.first_message || ""}`.toLowerCase().includes(q));
             if (!matches.length) continue;
             rowsHtml.push(`<div class="ah-ses-group">${esc(g.label)}</div>`);
             for (const s of matches) {
@@ -462,7 +490,7 @@
                     `<button type="button" class="ah-ses-row${isAct ? " active" : ""}" data-ses-id="${esc(s.id)}">` +
                     `<span class="ah-ses-row-top">` +
                     (s.is_experiment ? `<span class="ah-ses-flask" title="Experiment session">${ICONS.flask}</span>` : "") +
-                    `<span class="ah-ses-name">${esc(s.title)}</span>` +
+                    `<span class="ah-ses-name">${esc(sessionRowName(s))}</span>` +
                     (when ? `<span class="ah-ses-when">${esc(when)}</span>` : "") +
                     indsHtml +
                     `<span class="ah-ses-del" data-ses-del="${esc(s.id)}" title="Delete this session" role="button" tabindex="-1">✕</span>` +
@@ -494,7 +522,7 @@
         const slimHtml = S.sessions.slice(0, 7).map((s) => {
             const isAct = s.id === S.activeId;
             const thumb = (s.thumbs && s.thumbs[0]) || "";
-            return `<button type="button" class="ah-tile ah-ses-dot-tile${isAct ? " active" : ""}" data-ses-id="${esc(s.id)}" aria-label="${esc(s.title)}" data-tip="${esc([s.title, sessionWhen(s, "")].filter(Boolean).join(" · "))}">` +
+            return `<button type="button" class="ah-tile ah-ses-dot-tile${isAct ? " active" : ""}" data-ses-id="${esc(s.id)}" aria-label="${esc(sessionRowName(s))}" data-tip="${esc([sessionRowName(s), sessionWhen(s, "")].filter(Boolean).join(" · "))}">` +
                 (thumb
                     ? railThumbHtml(thumb, "ah-hid-img")
                     : `<span class="ah-ses-dot-tile-empty">${esc((s.title || "S").slice(0, 2).toUpperCase())}</span>`) +
@@ -752,7 +780,7 @@
             thumbs,
             image_count: doneImages().length,
             nb_cards: Array.isArray(S.nbCards) ? S.nbCards : [],
-            experiment_state: { ratings: S.expRatings, ratings_scale: S.expRatingsScale, ratings_migrated: S.expRatingsMigrated, notes: S.expNotes, pinned: S.expPinned, sent: S.expSent, general: S.expGeneralNote, exp_ids: S.expIds },
+            experiment_state: { ratings: S.expRatings, ratings_scale: S.expRatingsScale, ratings_migrated: S.expRatingsMigrated, notes: S.expNotes, notes_ts: S.expNoteTs, pinned: S.expPinned, sent: S.expSent, general: S.expGeneralNote, exp_ids: S.expIds },
         };
         if (cs) {
             payload.history = cs.history;
@@ -802,6 +830,11 @@
                 cur.thumbs = payload.thumbs; cur.image_count = payload.image_count; cur.video_count = Number(payload.video_count) || 0; cur.messages_count = payload.messages_count;
                 cur.owned_keys = S.outputs.concat(S.pods).map((r) => r.k);
                 if (payload.cost_usd) cur.cost_usd = payload.cost_usd;
+                const first = firstUserText(payload.messages);
+                if (first !== (cur.first_message || "")) {
+                    for (const s of [cur].concat(...S.groups.map((g) => g.sessions || []))) if (s.id === id) s.first_message = first;
+                    renderSessionsRail();
+                }
             }
         } catch (e) {
             S.dirty = true;
@@ -902,6 +935,7 @@
         const ex = ses.experiment_state || {};
         S.expRatings = Object.assign({}, ex.ratings || {});
         S.expNotes = Object.assign({}, ex.notes || {});
+        S.expNoteTs = Object.assign({}, ex.notes_ts || {});
         S.expPinned = Array.isArray(ex.pinned) ? ex.pinned.slice(0, 2) : [];
         S.expGeneralNote = ex.general || "";
         if (ex.exp_ids) Object.assign(S.expIds, ex.exp_ids);
@@ -916,6 +950,7 @@
         S.expandedCards = {};
         const tl = $("ah-outputs-timeline");
         if (tl) tl.dataset.structSig = "";
+        loadTrackedNotes().then(refreshExpCards);
         // Chat and outputs cross-fade on a switch (inner, non-glass elements only).
         for (const el of [$("assistant-messages"), tl]) {
             if (!el) continue;
@@ -3426,6 +3461,7 @@
 
     // Which of the listed jobs are experiment items, grouped into rounds (one plan run = one round).
     function collectExperimentModel(allJobs) {
+        mergeTrackedNotes();   // results that arrived since the notes were loaded
         if (!allJobs) allJobs = collectTimelineGroups().allJobs;
         const found = [];
         for (const j of allJobs) {
@@ -3608,11 +3644,10 @@
         if (typeof AH.openCompare !== "function") { AH.toast("The compare window is not available right now.", "error"); return; }
         AH.openCompare(sides, {
             onNote: (side, text) => {
-                S.expNotes[side.name] = text;
+                writeNote(side.name, text, true);
                 const tl = $("ah-outputs-timeline");
                 if (tl) hydrateExpCards(tl);
                 updateExpBottomBar();
-                scheduleSave("experiment note");
             },
         });
         clog(`Opened compare for ${sides[0].name} and ${sides[1].name}.`);
@@ -5928,12 +5963,94 @@
         return list;
     }
 
-    // Score and note for one experiment result: the card and the viewer share these.
+    // ---- one saved note per image, shared with the Experiments page ----------
+    // The image's tracking record holds it for every page; the session that made the image keeps a copy.
+    // An empty saved note means "cleared", which is not the same as never written.
+    const trackedNotes = new Map();   // file name -> { note, ts, shared }
+    const pendingNotes = new Map();   // file name -> { note, timer } not sent yet
+    const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+    const sessionOwnsResult = (name) => S.outputs.some((r) => r.name === name && !r.carried);
+
+    // Is the tracked note newer than this session's copy? A copy from an older version has no time:
+    // it is kept unless the tracked note was written by this version ("shared").
+    function trackedWins(name) {
+        const t = trackedNotes.get(name);
+        if (!t) return false;
+        if (!hasOwn(S.expNotes, name)) return true;
+        const ts = Number(S.expNoteTs[name]) || 0;
+        return ts ? t.ts > ts : t.shared;
+    }
+
+    function mergeTrackedNotes() {
+        for (const r of S.outputs) {
+            if (!r.name || r.carried || !trackedWins(r.name)) continue;
+            const t = trackedNotes.get(r.name);
+            if (!t.note && !hasOwn(S.expNotes, r.name)) continue;
+            S.expNotes[r.name] = t.note;
+            S.expNoteTs[r.name] = t.ts;
+        }
+    }
+
+    async function loadTrackedNotes() {
+        try {
+            const data = await apiJson("/api/tracking/notes");
+            for (const [name, t] of Object.entries(data.notes || {})) {
+                const had = trackedNotes.get(name);
+                const ts = Number(t.ts) || 0;
+                if (!had || ts >= had.ts) trackedNotes.set(name, { note: String(t.note || ""), ts, shared: !!t.shared });
+            }
+            mergeTrackedNotes();
+        } catch (e) {
+            clog("Could not load the saved image notes: " + (e && e.message || e), "warn");
+        }
+    }
+
+    async function postTrackedNote(name, note) {
+        pendingNotes.delete(name);
+        try {
+            await apiJson("/api/tracking/feedback", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ output: name, note }) });
+            const g = (typeof galleryItems !== "undefined" && Array.isArray(galleryItems)) ? galleryItems.find((x) => x.name === name) : null;
+            if (g) g.feedback = { note, ts: Math.floor(Date.now() / 1000) };
+            clog(`Saved the note for ${name} (${note.length} characters).`);
+        } catch (e) {
+            AH.toast("Could not save the note: " + (e && e.message || e), "error");
+        }
+    }
+
+    // ownSession: also keep it in the open session (only when that session made the image).
+    // now: send at once instead of waiting for the typing to pause.
+    function writeNote(name, text, ownSession, now) {
+        const ts = Date.now() / 1000;
+        if (ownSession) {
+            S.expNotes[name] = text;
+            S.expNoteTs[name] = ts;
+            scheduleSave("experiment note");
+        }
+        const note = String(text || "").trim();
+        trackedNotes.set(name, { note, ts, shared: true });
+        clearTimeout((pendingNotes.get(name) || {}).timer);
+        if (now) return postTrackedNote(name, note);
+        pendingNotes.set(name, { note, timer: setTimeout(() => postTrackedNote(name, note), 1500) });
+        return Promise.resolve();
+    }
+
+    window.addEventListener("pagehide", () => {
+        for (const [name, p] of pendingNotes) {
+            clearTimeout(p.timer);
+            if (navigator.sendBeacon) navigator.sendBeacon("/api/tracking/feedback", new Blob([JSON.stringify({ output: name, note: p.note })], { type: "application/json" }));
+        }
+        pendingNotes.clear();
+    });
+
+    // Score and note for one experiment result: the card, the viewer and the Experiments page share these.
     const experimentFeedback = {
         getScore: (name, date) => xpScore(name, date),
-        getNote: (name) => S.expNotes[name] || "",
+        hasNote: (name) => hasOwn(S.expNotes, name) || trackedNotes.has(name),
+        getNote: (name) => (trackedWins(name) ? trackedNotes.get(name).note : (S.expNotes[name] || "")),
         setScore(name, date, n) { xpSetScore(name, date, n); refreshExpCards(); },
-        setNote(name, text) { S.expNotes[name] = text; refreshExpCards(); scheduleSave("experiment note"); },
+        setNote(name, text) { writeNote(name, text, sessionOwnsResult(name)); refreshExpCards(); },
+        saveNote(name, text) { const sent = writeNote(name, text, sessionOwnsResult(name), true); refreshExpCards(); return sent; },
+        loadNotes: loadTrackedNotes,
     };
     function refreshExpCards() {
         const tl = $("ah-outputs-timeline");
@@ -6756,9 +6873,8 @@
         $("ah-outputs-timeline")?.addEventListener("input", (e) => {
             const noteInp = e.target.closest("[data-xp-note]");
             if (noteInp) {
-                S.expNotes[noteInp.dataset.xpNote] = noteInp.value;
+                writeNote(noteInp.dataset.xpNote, noteInp.value, true);
                 updateExpBottomBar();
-                scheduleSave("experiment note");
             }
         });
 

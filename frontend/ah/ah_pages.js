@@ -305,6 +305,13 @@
         return s.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
     }
 
+    // "3 images", "1 video", or "4 results" when the list holds both.
+    function countResults(names, n) {
+        const vids = names.filter((x) => isVideoFile(String(x || ""))).length;
+        const word = !vids ? "image" : vids === names.length ? "video" : "result";
+        return `${n} ${word}${n === 1 ? "" : "s"}`;
+    }
+
     function saveWinners() {
         try { localStorage.setItem("ahExpWinners", JSON.stringify(expState.winners)); } catch (e) { /* ignore */ }
     }
@@ -357,7 +364,7 @@
             btn.className = "ah-exp-item" + (gid === expState.selectedId ? " active" : "");
             btn.innerHTML =
                 `<span class="ah-exp-item-title">${esc(prettyVarTitle(g.variable, gid))}</span>` +
-                `<span class="ah-exp-item-meta">${imgs.length} image${imgs.length === 1 ? "" : "s"} \u00b7 ${runs.size} run${runs.size === 1 ? "" : "s"}${winnerId ? " \u00b7 " + esc(winnerId) + " picked" : ""}</span>`;
+                `<span class="ah-exp-item-meta">${countResults(imgs.map((i) => i && i.filename), imgs.length)} \u00b7 ${runs.size} run${runs.size === 1 ? "" : "s"}${winnerId ? " \u00b7 " + esc(winnerId) + " picked" : ""}</span>`;
             btn.addEventListener("click", () => {
                 expState.selectedId = gid;
                 expState.selectedRun = "";
@@ -421,15 +428,13 @@
             },
             setNote(name, text) {
                 const c = cellFor(name);
-                shareNote(c, text);
+                const cr = createFeedback();
+                if (cr) cr.setNote(name, text);
                 document.querySelectorAll("#ah-exp-grid .ah-xc[data-id]").forEach((card) => {
                     const hit = cellById(card.dataset.id);
                     if (hit && hit.cell.filename === name) syncNoteBox(card.querySelector(".ah-xc-note"), text);
                 });
                 updateExpBar(gid);
-                // saved to the tracking record once the typing pauses
-                clearTimeout(noteTimers.get(name));
-                noteTimers.set(name, setTimeout(() => { noteTimers.delete(name); postNote(c, text.trim()); }, 1500));
             },
         };
     }
@@ -490,23 +495,14 @@
             if (hit) AH.paintRatingStars(card.querySelector(".ah-stars10"), readRating(hit.cell));
         });
     });
-    // Notes are shared with the Create page's experiment cards and viewer (AHCreate.experimentFeedback, kept per chat
-    // session) and saved to the image's tracking record, which keeps them when another session is open.
-    const noteCache = new Map();    // file name -> note typed on this page or in the viewer opened from it
-    const noteTimers = new Map();
+    // One saved note per image, shared with the Create page's experiment cards and viewer
+    // (AHCreate.experimentFeedback). An empty saved note means "cleared".
     function createFeedback() { return (window.AHCreate && window.AHCreate.experimentFeedback) || null; }
     function readNote(c) {
         const cr = createFeedback();
-        const shared = cr ? cr.getNote(c.filename) : "";
-        if (shared) return shared;
-        if (noteCache.has(c.filename)) return noteCache.get(c.filename);
+        if (cr && cr.hasNote(c.filename)) return cr.getNote(c.filename);
         const g = galleryItemFor(c.filename, c.date);
         return (g && g.feedback && g.feedback.note) ? String(g.feedback.note) : "";
-    }
-    function shareNote(c, note) {
-        noteCache.set(c.filename, note);
-        const cr = createFeedback();
-        if (cr) cr.setNote(c.filename, note);
     }
     // A note box takes a newly stored note unless the user is typing in it.
     function syncNoteBox(ta, stored) {
@@ -517,24 +513,10 @@
         ta._stored = stored;
     }
     function saveNote(c, note) {
-        clearTimeout(noteTimers.get(c.filename));
-        noteTimers.delete(c.filename);
-        shareNote(c, note);
-        return postNote(c, note);
-    }
-    async function postNote(c, note) {
-        try {
-            await fetchJson("/api/tracking/feedback", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ output: c.filename, note }),
-            });
-            const g = galleryItemFor(c.filename, c.date);
-            if (g) g.feedback = { note, ts: Math.floor(Date.now() / 1000) };
-            plog(`Saved the note for ${c.image_id || c.filename} (${note.length} characters).`);
-        } catch (err) {
-            AH.toast("Could not save the note: " + (err && err.message || err), "error");
-        }
+        const cr = createFeedback();
+        if (cr) return cr.saveNote(c.filename, note);
+        AH.toast("Could not save the note: the Create page is not ready", "error");
+        return Promise.resolve();
     }
 
     function cellById(id) {
@@ -545,7 +527,7 @@
     }
 
     function cellHtml(c, row, seed, winnerId) {
-        if (!c) return `<div class="ah-xc ah-xc-empty" aria-hidden="true"><span>No image for this combination</span></div>`;
+        if (!c) return `<div class="ah-xc ah-xc-empty" aria-hidden="true"><span>No result for this combination</span></div>`;
         const r = readRating(c);
         const pinned = expStore.pinned.includes(c.image_id);
         const won = winnerId && winnerId === c.image_id;
@@ -565,7 +547,11 @@
     }
 
     async function loadGrid(gid, run) {
-        const res = await fetchJson(`/api/ah/experiment-grid?group_id=${encodeURIComponent(gid)}&run=${encodeURIComponent(run || "")}`);
+        const cr = createFeedback();
+        const [res] = await Promise.all([
+            fetchJson(`/api/ah/experiment-grid?group_id=${encodeURIComponent(gid)}&run=${encodeURIComponent(run || "")}`),
+            cr ? cr.loadNotes() : null,
+        ]);
         return res.grid;
     }
 
@@ -626,13 +612,13 @@
         const act = document.activeElement;
         const typing = act && detailEl.dataset.xgid === gid && detailEl.contains(act) && act.matches("textarea")
             ? { id: act.id, card: act.closest(".ah-xc") ? act.closest(".ah-xc").dataset.id : "", value: act.value, a: act.selectionStart, b: act.selectionEnd } : null;
-        const summary = `${grid.total} image${grid.total === 1 ? "" : "s"} in this run: ${grid.rows.length} tested value${grid.rows.length === 1 ? "" : "s"} \u00d7 ${nSeeds} seed${nSeeds === 1 ? "" : "s"}.`;
+        const summary = `${countResults(allCells.map((c) => c.filename), grid.total)} in this run: ${grid.rows.length} tested value${grid.rows.length === 1 ? "" : "s"} \u00d7 ${nSeeds} seed${nSeeds === 1 ? "" : "s"}.`;
 
         let h =
             '<div class="ah-exp-head">' +
             '  <div class="ah-exp-title-wrap">' +
             `    <h1 class="ah-serif ah-exp-title">${esc(prettyVarTitle(group.variable, gid))}</h1>` +
-            `    <p class="ah-exp-sub">Group <b>${esc(gid)}</b> \u00b7 ${(group.images || []).length} total image${(group.images || []).length === 1 ? "" : "s"} \u00b7 ${runs.length} run${runs.length === 1 ? "" : "s"}</p>` +
+            `    <p class="ah-exp-sub">Group <b>${esc(gid)}</b> \u00b7 ${countResults((group.images || []).map((i) => i && i.filename), (group.images || []).length)} \u00b7 ${runs.length} run${runs.length === 1 ? "" : "s"}</p>` +
             '  </div>' +
             '  <div class="ah-exp-actions">' +
             '    <button type="button" class="ah-pill-btn primary" id="ah-exp-apply" data-tip="Open the winner (or the first image) as a recipe to save">Apply winner to recipe</button>' +
@@ -640,7 +626,7 @@
             '</div>' +
             '<div class="ah-gs-card ah-exp-verdict">' +
             `  <span class="ah-exp-verdict-icon">${ICON.brain}</span>` +
-            `  <div class="ah-exp-verdict-text"><b>Summary:</b> ${esc(summary)} Rows are the value being tested, columns are seeds.</div>` +
+            `  <div class="ah-exp-verdict-text">${esc(summary)} Rows are the value being tested, columns are seeds.</div>` +
             `  <span class="ah-exp-verdict-meta">${winnerId ? "Winner: " + esc(winnerId) : "No winner picked yet"}</span>` +
             '</div>';
         if (runs.length > 1) {

@@ -214,11 +214,24 @@ def _clean_thumbs_and_count(s: dict[str, Any]) -> tuple[list[str], int, int]:
     return deduped[:4], int(s.get("image_count") or 0), int(s.get("video_count") or 0)
 
 
+def _first_user_message(s: dict[str, Any]) -> str:
+    """Short one-line first request, shown on rows that still carry the default name."""
+    if s.get("title") not in ("New session", "New experiment"):
+        return ""
+    for m in s.get("messages") or []:
+        if isinstance(m, dict) and m.get("role") == "user":
+            text = str(m.get("text") or "")
+            if text and not text.startswith("[FEEDBACK EPISODE"):
+                return " ".join(text[:400].split())[:80]
+    return ""
+
+
 def _public_session(s: dict[str, Any]) -> dict[str, Any]:
     thumbs, img_count, vid_count = _clean_thumbs_and_count(s)
     return {
         "id": s["id"],
         "title": str(s.get("title") or "New session"),
+        "first_message": _first_user_message(s),
         "named_by_ai": bool(s.get("named_by_ai", False)),
         "created_at": float(s.get("created_at") or time.time()),
         "updated_at": float(s.get("updated_at") or s.get("created_at") or time.time()),

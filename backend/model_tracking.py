@@ -162,7 +162,8 @@ def record_feedback(
     data = load_tracking()
     gens = data.setdefault("generations", [])
     matched = False
-    feedback: dict[str, Any] = {"note": note, "ts": time.time()}
+    # "shared": written since the Create and Experiments pages share one note per image.
+    feedback: dict[str, Any] = {"note": note, "ts": time.time(), "shared": True}
     # Match by BASENAME so a feedback sent with just the filename (as the
     # frontend does) attaches to the generation record that stores the full
     # path.
@@ -189,12 +190,20 @@ def record_feedback(
             matched_path = str(g.get("output") or "")
             break
     if not matched:
-        # No matching generation record — store feedback standalone.
-        data.setdefault("feedback", []).append({
+        # No matching generation record — store feedback standalone, one entry per
+        # image: the newest earlier entry is updated so autosaves do not pile up.
+        entry = {
             "output": output, "note": note,
-            "model": model, "workflow": workflow, "ts": time.time(),
-            "distilled": False,
-        })
+            "model": model, "workflow": workflow, "ts": feedback["ts"],
+            "distilled": False, "shared": True,
+        }
+        rows = data.setdefault("feedback", [])
+        older = [f for f in rows if _basename(f.get("output")) == target]
+        if older:
+            newest = max(older, key=lambda f: f.get("ts") or 0)
+            newest.update({k: v for k, v in entry.items() if v != "" or k == "note"})
+        else:
+            rows.append(entry)
     # Also embed the feedback into the PNG itself so the image, its recipe,
     # and the user's feedback stay together forever (user mandate 2026-08-25).
     if matched_path:
@@ -210,6 +219,22 @@ def record_feedback(
         output, note or "no note",
     )
     return {"ok": True, "matched": matched}
+
+
+def get_notes() -> dict[str, dict[str, Any]]:
+    """File name -> the newest saved note for that image."""
+    data = load_tracking()
+    rows = [(g.get("output"), g.get("feedback")) for g in data.get("generations", [])]
+    rows += [(f.get("output"), f) for f in data.get("feedback", [])]
+    notes: dict[str, dict[str, Any]] = {}
+    for output, fb in rows:
+        if not fb:
+            continue
+        name = str(output).replace("\\", "/").rsplit("/", 1)[-1]
+        ts = fb.get("ts") or 0
+        if name not in notes or ts >= notes[name]["ts"]:
+            notes[name] = {"note": fb.get("note") or "", "ts": ts, "shared": bool(fb.get("shared"))}
+    return notes
 
 
 def update_preferences(prefs: dict[str, Any]) -> dict[str, Any]:
@@ -233,12 +258,14 @@ def get_summary() -> dict[str, Any]:
     notes: list[dict[str, Any]] = []
     for g in gens:
         fb = g.get("feedback")
-        if fb:
+        if fb and fb.get("note"):
             notes.append({
                 "output": g.get("output"), "model": g.get("checkpoint"),
                 "note": fb.get("note") or "", "ts": fb.get("ts") or g.get("ts", 0),
             })
     for fb in feedback:
+        if not fb.get("note"):
+            continue
         notes.append({
             "output": fb.get("output"), "model": fb.get("model"),
             "note": fb.get("note") or "", "ts": fb.get("ts", 0),
@@ -307,8 +334,8 @@ def get_episode(output: str) -> dict[str, Any] | None:
 
     # No generation record — rebuild from PNG-embedded metadata plus any
     # standalone feedback entry (old images from before the tracking fix).
-    fb = next((f for f in data.get("feedback", [])
-               if _basename(f.get("output")) == target), None)
+    fb = max((f for f in data.get("feedback", []) if _basename(f.get("output")) == target),
+             key=lambda f: f.get("ts") or 0, default=None)
     recipe = _recipe_from_png(target)
     if not fb and not recipe:
         return None

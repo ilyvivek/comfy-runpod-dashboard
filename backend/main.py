@@ -7972,6 +7972,14 @@ async def tracking_feedback(req: TrackingFeedbackRequest) -> dict[str, Any]:
     )
 
 
+@app.get("/api/tracking/notes")
+async def tracking_notes() -> dict[str, Any]:
+    """The saved note of every image that has one (an empty note means the user cleared it)."""
+    from backend.model_tracking import get_notes
+
+    return {"ok": True, "notes": get_notes()}
+
+
 @app.get("/api/tracking/episode/{filename}")
 async def tracking_episode(filename: str) -> dict[str, Any]:
     """Return ONE episode (full recipe + the user's reaction) for an image.
