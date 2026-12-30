@@ -1839,17 +1839,24 @@ def _salvage_step_objects(raw: str) -> list[dict[str, Any]]:
 
 
 def _merge_salvaged_steps(obj: Any, salvaged: list[dict[str, Any]]) -> Any:
-    """Append salvaged step objects the parser dropped, keyed by step number."""
+    """Append salvaged step objects the parser dropped, keyed by step number.
+
+    Steps WITHOUT a number are matched by position: the parser keeps the leading
+    steps in order, so only the salvaged ones beyond that count were lost.
+    Without this every unnumbered step was added a second time (2026-12-30),
+    which would have generated everything twice.
+    """
     steps = _plan_step_list(obj)
     if steps is None:
         return obj
     seen: set[int] = set()
+    unnumbered_kept = 0
     for step in steps:
         if isinstance(step, dict):
             try:
                 seen.add(int(step.get("step")))
             except (TypeError, ValueError):
-                pass
+                unnumbered_kept += 1
     added = 0
     for step in salvaged:
         try:
@@ -1857,6 +1864,9 @@ def _merge_salvaged_steps(obj: Any, salvaged: list[dict[str, Any]]) -> Any:
         except (TypeError, ValueError):
             num = None
         if num is not None and num in seen:
+            continue
+        if num is None and unnumbered_kept > 0:
+            unnumbered_kept -= 1
             continue
         steps.append(step)
         if num is not None:
