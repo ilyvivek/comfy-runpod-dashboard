@@ -2052,7 +2052,6 @@ html.ah body > .experiment-overlay[hidden]:not(#ah-bg):not(#ah-reveal-catch):not
 /* ---------- Confirm modal (recipe delete, user mandate 2026-08-31) ---------- */
 .confirm-modal { width: min(440px, 92vw); }
 .confirm-body { padding: 20px 22px; }
-.confirm-message { font-size: 13.5px; line-height: 1.55; color: var(--text-1); }
 
 /* ---------- AI auto-completion notes (user mandate 2026-08-28) ---------- */
 .recipe-auto-notes {

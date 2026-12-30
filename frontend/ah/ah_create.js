@@ -2273,34 +2273,55 @@
         return { date, name };
     }
 
-    // Session-rail thumbnails (2026-12-20): the server has no thumbnail for .mp4/.webm (404), so a video's stored
-    // thumb URL renders the clip's first frame as a muted <video> instead of a broken <img>.
-    function railThumbHtml(u, cls) {
-        const m = /[?&]date=([^&]*)&name=([^&]*)/.exec(String(u || ""));
-        if (m) {
-            let nm = m[2];
-            try { nm = decodeURIComponent(m[2]); } catch (_) { /* keep raw */ }
-            if (/\.(mp4|webm)$/i.test(nm)) {
-                return `<video class="${cls} ah-ses-vid" muted playsinline preload="metadata" src="/outputs/${m[1]}/${m[2]}#t=0.1"></video>`;
-            }
-        }
-        return `<img class="${cls}" src="${esc(u)}" alt="" loading="lazy">`;
+    // Video or picture, a thumbnail is always a still <img>: /api/outputs/thumb returns a JPEG first frame for
+    // .mp4/.webm, so no video file is loaded just to show one. draggable="false" on a video's still keeps it
+    // undraggable, and a still that cannot be made hides itself instead of showing a broken-image icon.
+    function isVideoThumb(u) {
+        const m = /[?&]date=[^&]*&name=([^&]*)/.exec(String(u || ""));
+        if (!m) return false;
+        let nm = m[1];
+        try { nm = decodeURIComponent(m[1]); } catch (_) { /* keep raw */ }
+        return /\.(mp4|webm)$/i.test(nm);
     }
 
-    // Plan-card thumbnails (2026-12-20): a finished VIDEO has no server thumbnail (404), so it shows the clip's first
-    // frame as a muted <video> (like the session rail); a picture whose thumbnail fails to load hides itself
-    // instead of showing the browser's broken-image icon.
-    function planThumbHtml(u) {
-        const m = /[?&]date=([^&]*)&name=([^&]*)/.exec(String(u || ""));
-        if (m) {
-            let nm = m[2];
-            try { nm = decodeURIComponent(m[2]); } catch (_) { /* keep raw */ }
-            if (/\.(mp4|webm)$/i.test(nm)) {
-                return `<video class="ah-ps-vid" muted playsinline preload="metadata" src="/outputs/${m[1]}/${m[2]}#t=0.1" onerror="this.style.visibility='hidden'"></video>`;
-            }
-        }
-        return `<img src="${esc(u)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`;
+    // Session-rail thumbnails.
+    function railThumbHtml(u, cls) {
+        const vid = isVideoThumb(u) ? ` draggable="false" onerror="this.style.visibility='hidden'"` : "";
+        return `<img class="${cls}" src="${esc(u)}" alt="" loading="lazy"${vid}>`;
     }
+
+    // Plan-card thumbnails.
+    function planThumbHtml(u) {
+        const vid = isVideoThumb(u) ? ` draggable="false"` : "";
+        return `<img src="${esc(u)}" alt="" loading="lazy"${vid} onerror="this.style.visibility='hidden'">`;
+    }
+
+    // A finished card whose picture failed tries again after 10, 30, 60 and 120 seconds, then stops (the file may
+    // simply not have arrived yet). One timer per picture; a removed card gets no new one; a rebuilt card starts afresh.
+    const PIC_RETRY_MS = [10000, 30000, 60000, 120000];
+    function retryPicture(img) {
+        const n = img.__tries || 0;
+        if (img.__retryT || n >= PIC_RETRY_MS.length || !img.isConnected || img.dataset.live === "1") return;
+        if (!img.__src) {
+            img.__src = img.dataset.ahSrc || img.getAttribute("src");
+            img.addEventListener("load", () => {
+                clearTimeout(img.__retryT);
+                img.__retryT = 0;
+                img.classList.add("loaded");
+                const ph = img.previousElementSibling;
+                if (ph) { ph.classList.remove("missing"); ph.textContent = "Loading\u2026"; }
+            });
+        }
+        img.__retryT = setTimeout(() => {
+            img.__retryT = 0;
+            if (!img.isConnected) return;
+            img.__tries = n + 1;
+            img.dataset.fbTried = "";   // a picture tries its full file again too
+            img.style.display = "";     // film tiles hide a failed picture
+            img.src = img.__src + (img.__src.indexOf("?") < 0 ? "?" : "&") + "r=" + Date.now();
+        }, PIC_RETRY_MS[n]);
+    }
+    AH.retryPicture = retryPicture;
 
     function buildOutputUrls(raw, fallbackDate, fallbackTs) {
         const { date, name } = parseOutputDateName(raw, fallbackDate, fallbackTs);
@@ -3172,7 +3193,7 @@
     function filmTileHtml(label, title, imgUrl, attrs, statusText) {
         return `<article class="ah-gs ah-out-card ah-out-film-tile"><div class="ah-out-card-main">` +
             `<button type="button" class="ah-tile ah-out-thumb" ${attrs} aria-label="${esc(title)}"><div class="ah-out-thumb-placeholder">&hellip;</div>` +
-            `<img class="ah-hid-img" style="position:relative;z-index:1" src="${esc(imgUrl)}" alt="${esc(title)}" onload="this.classList.add('loaded')" onerror="var p=this.previousElementSibling;if(p){p.textContent='File missing';p.classList.add('missing');}this.style.display='none'"></button>` +
+            `<img class="ah-hid-img" style="position:relative;z-index:1" src="${esc(imgUrl)}" alt="${esc(title)}" onload="this.classList.add('loaded')" onerror="var p=this.previousElementSibling;if(p){p.textContent='File missing';p.classList.add('missing');}this.style.display='none';window.AH.retryPicture(this)"></button>` +
             `<div class="ah-out-body"><div class="ah-out-title-row"><span class="ah-out-title" title="${esc(title)}">${esc(title)}</span><span class="ah-out-badge">${esc(label)}</span></div>` +
             (statusText ? `<span class="ah-out-state">${esc(statusText)}</span>` : "") + `</div></div></article>`;
     }
@@ -3333,16 +3354,15 @@
                 // both fail shows the calm "File missing" state.
                 const onErr = "(function(i){var ph=i.previousElementSibling;if(i.dataset.live==='1'){i.classList.remove('loaded');if(ph){ph.textContent='Rendering\\u2026';ph.classList.add('shimmer');}return;}" +
                     "if(i.dataset.fbTried!=='1'&&i.dataset.fallbackSrc){i.dataset.fbTried='1';i.src=i.dataset.fallbackSrc;return;}" +
-                    "i.classList.remove('loaded');if(ph){ph.textContent='File missing';ph.classList.remove('shimmer');ph.classList.add('missing');}})(this)";
-                // VIDEO OUTPUTS (2026-12-20): the backend has no thumbnail for .mp4/.webm, so an <img> always showed
-                // "File missing". Render the clip itself as a muted first-frame <video> with a play badge + duration;
-                // hovering the tile plays a muted preview.
+                    "i.classList.remove('loaded');if(ph){ph.textContent='File missing';ph.classList.remove('shimmer');ph.classList.add('missing');}window.AH.retryPicture(i);})(this)";
+                // VIDEO OUTPUTS: the card shows a still picture with a play badge + duration; hovering the tile plays a
+                // muted preview.
                 const isVidOut = vidFileOut && !!fallbackUrl;
                 // Finished video cards ALWAYS show the first-frame JPEG (/api/outputs/thumb). The <video> is only created while the
                 // mouse is over the card and removed again on leave; a video error just falls back to the picture.
                 // The graded file replaces the original ~53 s after the render finishes, so a failed thumb is retried once after 3 s.
                 const vidImgErr = "(function(i){var ph=i.previousElementSibling;if(i.dataset.retried!=='1'){i.dataset.retried='1';var u=i.dataset.ahSrc;setTimeout(function(){i.src=u+(u.indexOf('?')<0?'?':'&')+'r='+Date.now();},3000);return;}" +
-                    "i.classList.remove('loaded');if(ph){ph.textContent='File missing';ph.classList.remove('shimmer');ph.classList.add('missing');}})(this)";
+                    "i.classList.remove('loaded');if(ph){ph.textContent='File missing';ph.classList.remove('shimmer');ph.classList.add('missing');}window.AH.retryPicture(i);})(this)";
                 const vidHoverOn = "(function(b){if(b.querySelector('video'))return;var u=b.dataset.vidSrc;if(!u)return;var v=document.createElement('video');v.className='ah-out-vid loaded';v.muted=true;v.loop=true;v.playsInline=true;v.setAttribute('playsinline','');" +
                     "v.style.cssText='position:absolute;left:0;top:0;z-index:2;';v.onerror=function(){if(v.parentNode)v.parentNode.removeChild(v);};" +
                     "v.onloadedmetadata=function(){var d=b.querySelector('.ah-out-vid-dur');if(d&&isFinite(v.duration)){var s=Math.round(v.duration),m=Math.floor(s/60);d.textContent=m+':'+('0'+(s%60)).slice(-2);}if(v.videoWidth>0&&v.videoHeight>0){var c=b.closest('.ah-out-card');if(c)c.classList.toggle('land',v.videoWidth>v.videoHeight);b.style.aspectRatio=v.videoWidth+' / '+v.videoHeight;}};v.src=u;b.insertBefore(v,b.firstChild);var pr=v.play();if(pr&&pr.catch)pr.catch(function(){});})(this)";

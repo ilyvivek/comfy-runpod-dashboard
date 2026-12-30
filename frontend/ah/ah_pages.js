@@ -331,7 +331,7 @@
                 expState.selectedRun = "";
             }
             renderExperimentsList();
-            renderExperimentDetail();
+            renderExperimentDetail(forceToast);   // forceToast = the user pressed Refresh
             if (forceToast) AH.toast("Experiments refreshed");
             // Saved notes and thumbnails come from the outputs list; load it once if no other page has yet.
             if (typeof galleryItems !== "undefined" && !galleryItems.length && typeof refreshGallery === "function") {
@@ -556,7 +556,29 @@
     }
 
     let _gridSeq = 0;
-    async function renderExperimentDetail() {
+    // Pressing Refresh with unchanged data keeps the cards, so only the broken thumbnails are asked for again.
+    function retryBrokenThumbs(detailEl) {
+        detailEl.querySelectorAll(".ah-xc[data-id]").forEach((card) => {
+            const hit = cellById(card.dataset.id);
+            const open = card.querySelector(".ah-xc-open");
+            if (!hit || !open) return;
+            const still = open.querySelector("img");
+            const vid = open.querySelector("video");   // the last-resort stand-in for a missing still
+            if (still ? (!still.complete || still.naturalWidth) : !vid) return;
+            const url = thumbUrlFor(hit.cell.filename, hit.cell.date);
+            const img = still || new Image();
+            img.addEventListener("load", () => {
+                const media = open.closest(".ah-xc-media");
+                if (media && img.naturalWidth) media.style.setProperty("--ar", `${img.naturalWidth} / ${img.naturalHeight}`);
+                if (!still && vid.isConnected) vid.replaceWith(img);   // swapped only once the still really loads
+            }, { once: true });
+            if (still) still.dataset.fb = "";
+            else img.alt = hit.cell.filename;
+            img.src = url + (url.indexOf("?") < 0 ? "?" : "&") + "r=" + Date.now();
+        });
+    }
+
+    async function renderExperimentDetail(userRefresh) {
         const detailEl = $("ah-exp-detail");
         if (!detailEl) return;
         const group = expState.groups.find((g) => String(g.group_id || "") === expState.selectedId);
@@ -606,6 +628,7 @@
             grid.rows.map((r) => [r.label, r.role, r.cells.map((c) => (c ? [c.image_id, c.filename, c.date, c.intent, c.seed] : null))])]);
         if (detailEl.dataset.xkey === key && $("ah-exp-grid")) {
             patchExperimentDetail(detailEl, gid, winnerId);
+            if (userRefresh) retryBrokenThumbs(detailEl);
             return;
         }
         const keepTop = detailEl.dataset.xgid === gid ? detailEl.scrollTop : 0;
