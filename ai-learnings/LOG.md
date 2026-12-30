@@ -1045,3 +1045,11 @@ Main chat [gemini-4-neon-low]: ~22 API steps, ~57k avg context, 85% cache hit. 5
 - What went well: Parallel 3-way research at start; caught and fixed `_looks_like_refusal` NameError immediately; recorded live Civitai Red flow and built full one-click Playwright/CDP uploader reusing `dist/crd-chrome-profile`.
 - Misses: Main chat had a 3-step run of single look-only steps; second exe rebuild was blocked by active RunPod pod (left for user to trigger once pod stops).
 - Next time: Batch adjacent single file/grep lookups in main chat into one turn.
+
+## 2026-12-29 — Antigravity — Revert Experiment UI redesign + exe rebuild
+
+- **Task:** Revert Experiment UI redesign (keeping pre-completion job cards) + rebuild/relaunch exe (bundling dcab000 Civitai video upload).
+- **Numbers:** Main 6 steps (avg 47k, 62% cache) · Helper 9 steps (avg 34k, 83% cache) · 1 background build · 0 polling · 0 foreground waits >60s.
+- **What went well:** Batched hand-off read + LEARNINGS.md + git diff in turn 1; concise plan-before-edit; delegated revert + commit + build + relaunch to a single Hydrogen Low helper cleanly.
+- **Misses:** None.
+- **Next time:** Keep the same tight batching and one-shot Hydrogen Low delegation.
