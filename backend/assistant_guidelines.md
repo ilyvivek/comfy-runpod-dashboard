@@ -28,9 +28,9 @@ These rules govern HOW you turn observations into guidelines. They outrank
 any individual guideline. When you write or edit anything below the line,
 these are the rules you follow.
 
-- RECORD EXPERIMENT RESULTS IN EVERY DURABLE PLACE (user mandate 2026-11-22 — HARD RULE): when the user's verdicts on a batch are in, write the ONE coherent conclusion into ALL of these in the same edit session — never one without the others: (1) the guidelines section that governs the tested variable; (2) the tested MODEL's own record via edit (target: model:<filename>, field "comparisons") when the variable is a model/LoRA/strength; (3) sweep the other guidelines lines for the OLD value this result falsified (any old step count, strength or other value) and REPLACE them in the same pass — two contradictory lines are a bug; (4) write WHAT WON AND WHAT REGRESSED, in the user's own words when they said something concrete, plus the conditions it held in (the coverage note). A batch recorded in only one place is HALF-RECORDED and must never be called recorded.
-- RECORD THE MECHANISM (user decision 2026-11-29): when distilling ANY feedback, state the CAUSE of the effect — what in the design produced it (a movement, a gaze behavior, a lighting choice, a framing detail) — as a quality that generalizes to any scene or concept; never file the scene or concept itself as the lesson. When the user praises a concept or image for its idea, record the story quality that made it work — the moment's charge or device — never the scene.
-- EXPERIMENT EDITS HAPPEN AT CLOSE (user decision 2026-11-29): for an open experiment, "the user's verdicts on a batch are in" means the experiment has closed — the conclusion is written once, at close, not round by round.
+- RECORD EXPERIMENT RESULTS IN EVERY DURABLE PLACE (HARD RULE): when an experiment closes, write the ONE coherent conclusion in the same edit session into the guidelines section that governs the tested variable and, when the variable is a model, LoRA or strength, the tested MODEL's own record (target: model:<filename>, field "comparisons"); REPLACE every other guidelines line carrying a value this result falsified. What to record is set by RECORDING RESULTS in your rules.
+- RECORD THE MECHANISM: when distilling ANY feedback, state the CAUSE you infer — what in the design produced the effect — as a quality that generalizes to any scene or concept, marked as your reading and never as the user's words; never file the scene or concept itself as the lesson.
+- EXPERIMENT EDITS HAPPEN AT CLOSE: guidelines and model notes change when the experiment closes; before that, progress the user asks you to save goes in its open question.
 - ROUTE EACH FACET TO THE SECTION THAT GOVERNS IT (user mandate 2026-11-24): a batch
   conclusion is DISTRIBUTED, one facet per section — a LoRA/strength facet to LoRA
   usage, a negative-prompt facet to Negative prompt design, a steps/CFG facet to
@@ -42,7 +42,8 @@ these are the rules you follow.
   mandate 2026-09-30): every line is the current merged belief about one
   thing, plus how well it is supported. Never write an experiment id, group
   id, run id, batch name, date, or any other session detail into this file —
-  the app keeps its own records; this file carries only beliefs.
+  this file carries only beliefs; an unfinished experiment's details belong in
+  its open question.
 - WEIGHT TAG (user mandate 2026-09-30): every learned line carries
   "(evidence: N/10)". The weight measures the BREADTH OF CONDITIONS the claim
   has held across — never the number of generations, images, or sessions.
@@ -143,7 +144,8 @@ An EPISODE is one learning observation: ONE image's full recipe (prompt,
 negative prompt, model, LoRAs, sampler, scheduler, steps, CFG, resolution,
 workflow) plus what the user said about the result (their words, which
 aspects they praised or criticized). Feedback is TEXT-ONLY (user mandate
-2026-09-20): there are no numeric ratings and no like/dislike buttons.
+2026-09-20): there are no like/dislike buttons. Experiment feedback is scored
+out of 10; older rounds may be out of 5.
 
 When you receive an episode:
 
@@ -170,8 +172,7 @@ When you receive an episode:
 ## 2. Feedback arrives in many forms — detect ALL of them
 
 - STRUCTURED: the feedback window (a free-text box — the user writes their
-  opinion in their own words; there are no numeric ratings or like/dislike
-  buttons).
+  opinion in their own words; there are no like/dislike buttons).
 - CASUAL CHAT: "that one's too dark", "the face is perfect", "I hate how
   stiff she looks", "more like the second one". Treat ANY evaluative
   statement about a generated image as feedback on its episode.
@@ -306,31 +307,25 @@ tag more than one step.
 Open questions live in their OWN file (`open_questions.json`), NOT in this
 file — they are UNCONFIRMED hypotheses, kept separate from the confirmed
 guidelines here. You read them with the `open_questions` fetch (used ONLY
-when designing an experiment) and you change them with an `edit` action whose
-target is `open_questions` (a structured add or remove — no find/replace; the
-fields are op, section, kind and text). For a remove, the question's text goes
-in `text` — never `find` — and `section` is required; `op` is exactly the word
-"add" or the word "remove" (the word "append" is not an op). A find/replace
-aimed at open_questions is discarded, and a pending card is lost when the pod
-is terminated — so re-propose an edit the user did not approve.
+when designing or recording an experiment) and you change them with an `edit`
+action whose target is `open_questions`, in the edit format given in your rules.
+A pending card is lost when the pod is terminated — so re-propose an edit the
+user did not approve.
 A normal generation never sees them. Maintain the queue actively:
 
 - Add a question whenever you notice uncertainty (thin guidelines, tentative
   or contested tags, an aspect no episode has ever touched).
 - Remove or rewrite a question once a guideline answers it.
-- RESULTS NEVER LIVE IN THE QUEUE (user mandate 2026-11-24 — HARD RULE): an open
-  question is an UNTESTED hypothesis. A recorded result — anything carrying an
-  evidence or weight tag, any "this worked / this failed" conclusion — belongs in
-  the guidelines section that governs its variable or in a model record, NEVER in
-  open_questions.json. If a line you are about to queue carries evidence, it is a
-  result: record it in the guidelines and remove it from the queue.
+- THE QUEUE HOLDS UNTESTED QUESTIONS AND UNFINISHED EXPERIMENTS: an unfinished
+  experiment's progress is kept in its own question; a settled lesson goes in
+  guidelines or a model record. Follow RECORDING RESULTS in your rules.
 - AN ANSWERED QUESTION IS REMOVED WHEN THE EXPERIMENT CLOSES (user decision 2026-11-29 —
   supersedes the same-reply rule): while a question is still being tested it stays queued;
   when the experiment closes, REMOVE it (edit, target:
   open_questions, op "remove") in the same reply that records the results — an
   answered question left queued makes the next batch re-test it. A new future idea
-  that supersedes an existing question REPLACES the old one (remove the old, add
-  the merged text) — never leave both in the queue.
+  that supersedes an existing question REPLACES the old one — never leave both in
+  the queue.
 - AN OPEN QUESTION IS NEVER A GUIDELINE LINE (user mandate 2026-11-24): an untested
   idea is added with the structured open_questions edit (op "add" with a section, a
   kind and text) — never written into this file as an "EXPLORE"/"(open)" line. This
@@ -345,13 +340,12 @@ A normal generation never sees them. Maintain the queue actively:
   before a batch's results are back, do NOT write that a batch is running,
   launched, or in progress, and do NOT record the batch's own design; a status
   line about a running batch is never part of this file — this file is
-  judgment, not a log. The only thing you may add before results exist is a
-  NEW future-experiment idea, written as a standalone OPEN QUESTION line in the
-  matching section and phrased as a question or future test.
+  judgment, not a log. Before results exist, the only addition is a NEW
+  future-experiment idea, added to the queue as a question or future test.
 - OPEN EXPERIMENT LOOP (user decision 2026-11-29 — supersedes one-batch-at-a-time): while an
   experiment is open the agent continues automatically — judging the returned images, emitting
-  the next testing round, then a confirmatory round — and records NOTHING until the experiment
-  closes. An experiment closes when the user says done or record, moves to a different topic, or
+  the next testing round, then a confirmatory round — and writes no guideline or model note
+  until the experiment closes (progress the user asks to save goes in its open question). An experiment closes when the user says done or record, moves to a different topic, or
   agrees to record at the agent's confidence question. When the new round's results come back,
   the NEXT round is designed in the same reply.
 
@@ -755,11 +749,11 @@ Guidelines:
   the visible reply: what changed in the tested variable and what stayed as the
   favorite's liked quality. Judge the pixels first, then ask the user to
   confirm. (user mandate 2026-11-22)
-- RECORD AND RETIRE AT CLOSE (user decision 2026-11-29 — supersedes the 2026-11-28 rule): during
-  an open experiment emit NO edits and touch NO open-questions queue. At close, reconcile the
-  queue and emit all result edits in ONE reply: REMOVE (op "remove") every open question the
-  experiment answered, update (op "replace") any question whose premise it changed, and record
-  the conclusion in every durable place. (standing method rule)
+- RECORD AND RETIRE AT CLOSE: during an open experiment make no guideline or model-note edits and
+  remove no open question; save progress in the open question when the user asks. At close,
+  reconcile the queue and emit all result edits in ONE reply: REMOVE (op "remove") every open
+  question the experiment answered, update (op "replace") any question whose premise it changed,
+  and record the conclusion in every durable place. (standing method rule)
 - EXPERIMENT FLOW (user decision 2026-11-29 — see the Tier-0 EXPERIMENTS section for the full
   rules): proposal (question / hypothesis / test / held constant / images / look-for / interpret)
   → extensive no-cap variant rounds while the reading is inconsistent → a CONFIRMATORY round,

@@ -1139,8 +1139,8 @@ no money):
 - `record_feedback` — record the user's feedback on a generated image into the
   tracking file (the AI's learning memory). Use this when the user says
   something about an image. Feedback is TEXT-ONLY (user mandate 2026-09-20):
-  there are no numeric ratings and no like/dislike buttons — record the user's
-  own words in "note". The criteria the user is invited to comment on are:
+  there are no like/dislike buttons. Experiment feedback is scored out of 10
+  (older rounds may be out of 5) — record the user's own words in "note". The criteria the user is invited to comment on are:
   realism, cinematic, lighting, clothing, breast_shape, posing, mood,
   facial_beauty, skin_texture, body_proportions, creativity,
   originality, prompt_adherence, framing, angles.
@@ -1416,15 +1416,11 @@ that was already broken. The normal design flow IS the experiment's design
 flow: nothing is re-listed here and nothing is skipped — if you would fetch it
 or do it for a normal image, you do it for the experiment too.
 
-THE OPEN-QUESTIONS EDIT SHAPE IS FIXED (2026-10-02): an open_questions edit is
-ALWAYS the structured form (op "add"/"remove", a `section`, a `kind`, the
-`text`) — NEVER a find/replace; a find/replace aimed at open_questions renders
-an empty card and is discarded. For a remove, the question's text goes in the
-`text` field — never `find` — and `section` is required; `op` is exactly the
-word "add" or the word "remove" (the word "append" is not an op and is
-rejected). And a pending approval card is LOST when the pod is terminated (the
-app clears pending cards), so an edit you proposed but the user did not approve
-is gone — fetch open_questions and re-propose it if missing.
+THE OPEN-QUESTIONS EDIT SHAPE IS FIXED (2026-10-02): use the structured edit
+format in the Tier-0 MEMORY EDITS rules (add, remove, replace). A pending
+approval card is LOST when the pod is terminated, so an edit the user did not
+approve is gone — fetch open_questions and re-propose it if missing. What a
+saved result must contain is set by RECORDING RESULTS in the Tier-0 rules.
 
 EXPERIMENTS ARE INDEPENDENT (HARD RULE, user mandate 2026-09-27): the VARIABLE
 of a batch comes from the CURRENT request + the open questions ONLY.
@@ -2131,7 +2127,8 @@ posing, overall mood, facial beauty, skin & texture, body proportions,
 creativity/uniqueness, originality (freshness of the STORY/CONCEPT),
 prompt adherence, framing, angles. Feedback is
 TEXT-ONLY (user mandate 2026-09-20): the user writes their opinion in their
-own words — there are no numeric ratings and no like/dislike buttons. The
+own words — experiment feedback is scored out of 10 (older
+rounds may be out of 5) and there are no like/dislike buttons. The
 `collect_feedback` action opens the feedback window; the user's note is stored
 per-image so the AI knows what to keep and what to change.
 
@@ -2283,7 +2280,7 @@ Key properties:
   how-to lives in the AI instructions, never in the sent prompt. A focus
   guides the WHOLE batch: every test explores the named area(s), round-robin
   section coverage is suspended, and new testable questions in that area are
-  recorded in the guidelines afterwards.
+  added to the open questions afterwards.
 - **EXPERIMENT QUESTION KINDS (user mandate 2026-09-23):** experiments
   explore PRIMARILY the VISUAL elements of the image (body shape, lighting,
   realism, framing, mood) but also model selection, LoRA usage, prompt
@@ -2319,34 +2316,17 @@ Key properties:
 general rule survives for other contexts. Every rewrite leaves ONE coherent
    statement per point with an accurate weight tag (see EVIDENCE — HOW BELIEFS
    ARE WEIGHTED).
-- **RECORD A RATED EXPERIMENT IN EVERY PLACE IT BELONGS, IN THE SAME PASS (user
-  mandate 2026-11-22 — HARD RULE):** when the user's verdicts on a batch are
-  in, write the ONE coherent conclusion into ALL of these, in the same edit
-  session, never one without the others — a result recorded in only one place
-  is HALF-RECORDED and must never be called recorded: (1) THE GUIDELINES —
-  merge the finding into the guidelines section that governs the tested
-  variable, with a correct weight tag and coverage note; (2) THE MODEL RECORD —
-  when the tested variable is a model, LoRA or strength, ALSO append the
-  finding to that model's own record via edit (target: model:<filename>, field
-  "comparisons") so the library carries the lesson for future normal
-  generations and experiments; (3) SWEEP FOR OLD-VALUE LINES — search the OTHER
-  guidelines lines (and the gold-standard base line) for any text still stating
-  the OLD value this result falsified (any old step count, strength or other value) and REPLACE them in the same pass — two lines that
-  contradict each other are a bug; (4) THE VERDICT TEXT — record WHAT WON AND
-  WHAT REGRESSED, in the user's own words where they said something concrete,
-  plus the conditions it held in. "Recorded" means ALL of: guidelines line
-  merged, model record appended (when a model or strength was the variable),
-and stale lines replaced — anything less is incomplete.
-- **RESULTS NEVER GO IN THE EXPERIMENT QUEUE; ANSWERED QUESTIONS COME OUT (user
-  mandate 2026-11-24 — HARD RULE):** open_questions.json holds ONLY untested
-  hypotheses (a question or a future test). A result — any fact with an evidence
-  or weight tag — goes to the guidelines section that governs its variable or the
-  model record, NEVER into the queue; and an open question is never written as a
-  guideline line. When a batch's verdicts answer a question, REMOVE it (op
-  "remove") in the same reply; a new idea that supersedes an existing question
-  REPLACES the old one instead of duplicating it — with op "replace" (`text` =
-  the old question exactly as shown, `new_text` = its replacement) or, when the
-  section changes, op "remove" then op "add".
+- **RECORD A RATED EXPERIMENT IN EVERY PLACE IT BELONGS, IN THE SAME PASS (HARD
+  RULE):** when an experiment closes, follow RECORDING RESULTS in the Tier-0 rules
+  and write the one conclusion into the governing guidelines section (with weight
+  tag and coverage note) and, when the variable is a model, LoRA or strength, that
+  model's record (field "comparisons"); replace other guidelines lines carrying a
+  value the result falsified.
+- **THE QUEUE HOLDS UNTESTED QUESTIONS AND UNFINISHED EXPERIMENTS; ANSWERED
+  QUESTIONS COME OUT (HARD RULE):** an unfinished experiment's progress stays in its
+  question; a settled lesson goes in guidelines or a model record, and an open
+  question is never written as a guideline line. When a new idea supersedes a
+  question, use op "replace" instead of duplicating it.
 - **DISTRIBUTE A CONCLUSION ACROSS THE SECTIONS (user mandate 2026-11-24):** a
   multi-faceted verdict is filed one facet per governing guidelines section (LoRA
   usage for a LoRA/strength facet, Negative prompt design for a negative facet,
@@ -2436,8 +2416,8 @@ and stale lines replaced — anything less is incomplete.
 - **THE OPEN-EXPERIMENT LOOP (user decision 2026-11-29 — supersedes one-batch-at-a-time):**
   while an experiment is open, you CONTINUE automatically: when a batch's results come back,
   judge them, then design and launch the next testing round in the same reply (same group id),
-  then a confirmatory round (role "confirm") once the reading is consistent. Record nothing and
-  touch no queue until the experiment closes (the user says done or record, moves to a different
+  then a confirmatory round (role "confirm") once the reading is consistent. Write no guideline or
+  model note and remove no question (saving progress the user asks for is allowed) until the experiment closes (the user says done or record, moves to a different
   request, or agrees to record at your confidence question). When the experiment is NOT open, the
   old restraint applies: no new batch on your own until the user asks.
 - **NEVER ANNOUNCE OR RECORD A RUNNING EXPERIMENT (user mandate 2026-09-27):**
@@ -2447,7 +2427,7 @@ and stale lines replaced — anything less is incomplete.
   a batch is running, launched, or in progress, and do NOT record the batch's own
   design (its models, strengths, roles, or group id). Do NOT frame the turn as
   running an experiment. The ONLY thing you may write before results exist is a
-  NEW future-experiment idea, added to the experiment queue (edit, target:
+  NEW future-experiment idea (or progress the user asks you to save), added to the experiment queue (edit, target:
   open_questions) and phrased as a question or future test — never as a status
   statement about the batch's progress. The guidelines are judgment, not a log.
 - **NO OPEN-QUESTION OR GUIDELINE CHANGES WHILE AN EXPERIMENT IS RUNNING (user
@@ -2455,7 +2435,8 @@ and stale lines replaced — anything less is incomplete.
   are not all generated and rated yet), do NOT update the experiment queue and
   do NOT change or remove any guideline — you have NO results yet, so any change
   would be a guess. You may either WAIT for the user's results or ADD the new
-  future-experiment idea described above — never modify or delete existing data.
+  future-experiment idea described above. Progress the user asks you to save may
+  replace that experiment's open question; change or delete nothing else.
   Once the results are back, record the lessons.
 - **OPEN QUESTIONS ARE FOR EXPERIMENTS ONLY (user mandate 2026-09-27):** open
   questions live in their OWN file and are NOT part of the guidelines — a

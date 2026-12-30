@@ -1359,7 +1359,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("open_questions in design map (2026-10-01)", "open_questions (the current experiment queue", "string"),
         # 2026-11-28 (user mandate): the open-questions fetch now ends with the
         # record-and-retire reminder (remove/replace answered questions).
-        ("open-questions fetch reminder (2026-11-28)", "REMINDER: when you record a batch's result", "string"),
+        ("open-questions fetch reminder (2026-11-28)", "REMINDER: follow RECORDING RESULTS in your rules", "string"),
     ],
     # 2026-09-25 (user mandate): ONE data store — every data file lives in the
     # exe's folder; source mode resolves to dist/ too (no duplicate stores).
@@ -2125,8 +2125,8 @@ def main() -> int:
         # the pending-card-lost rule in the knowledge mirror and both guidelines
         # files (backend + dist synced).
         ("dist/assistant_knowledge.md", "THE OPEN-QUESTIONS EDIT SHAPE IS FIXED (2026-10-02)"),
-        ("dist/assistant_guidelines.md", "fields are op, section, kind and text"),
-        ("backend/assistant_guidelines.md", "fields are op, section, kind and text"),
+        ("dist/assistant_guidelines.md", "in the edit format given in your rules"),
+        ("backend/assistant_guidelines.md", "in the edit format given in your rules"),
         # 2026-10-02 (reference-image stages 2-5): the ways to use a picture
         # in the knowledge mirror + both guidelines files (backend + dist synced).
         ("dist/assistant_knowledge.md", "the ways to use a picture"),
@@ -2231,6 +2231,10 @@ def main() -> int:
         ('backend/tier0_rules.md', 'EVERY add_model STEP MUST CARRY BOTH'),
         ('dist/tier0_rules.md', 'EVERY add_model STEP MUST CARRY BOTH'),
         ('backend/tier0_rules.md', 'RECORD AND RETIRE AT CLOSE'),
+        ('backend/tier0_rules.md', 'RECORDING RESULTS — THE ONE STANDARD'),
+        ('dist/tier0_rules.md', 'RECORDING RESULTS — THE ONE STANDARD'),
+        ('backend/tier0_rules.md', 'A replace without new_text saves nothing'),
+        ('dist/tier0_rules.md', 'A replace without new_text saves nothing'),
         ('dist/tier0_rules.md', 'RECORD AND RETIRE AT CLOSE'),
         ('backend/tier0_rules.md', 'TO RETIRE TEXT A NEW RESULT SUPERSEDES'),
         ('dist/tier0_rules.md', 'TO RETIRE TEXT A NEW RESULT SUPERSEDES'),

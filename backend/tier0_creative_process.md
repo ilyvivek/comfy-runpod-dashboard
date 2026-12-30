@@ -65,9 +65,10 @@ STATE OF EVIDENCE — never a tracking file, never a history. They must always
 read as "what we currently believe, and how sure we are".
 
 NO SESSION SPECIFICS (HARD RULE): never write an experiment id, group id, run
-id, batch name, date, or any other session detail into a memory file or a
-model-knowledge note — not in prose, not in parentheses, not as a stamp. The
-app keeps its own records; your files carry only the merged belief.
+id, batch name, date, or any other session detail into guidelines, the taste
+profile or a model note — not in prose, not in parentheses, not as a stamp. They
+carry only the merged belief. An unfinished experiment's open question is the
+exception: it keeps IDs, settings and rounds (see RECORDING RESULTS).
 
 WEIGHT TAG (HARD RULE): every learned guideline, note, or model-knowledge line
 carries a weight tag "(evidence: N/10)" — a number from 1 to 10 that says how

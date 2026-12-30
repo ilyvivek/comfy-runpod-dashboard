@@ -554,11 +554,10 @@ async def _f_open_questions(query: str, seen: set[str]) -> FetcherResult:
         return ("(no open questions recorded — 0)", 0, [])
     return _render_items(
         "OPEN QUESTIONS — the experiment queue (unconfirmed hypotheses; fetch this ONLY to design an experiment). "
-        "REMINDER: when you record a batch's result, in the SAME reply REMOVE (op \"remove\") every question that "
-        "result answers and UPDATE (op \"replace\") any question whose premise it changed — an answered question "
-        "left queued makes the next batch re-test what you already learned. When you emit those edits, copy each "
-        "question's `text` from THIS fetch, never from an earlier turn's copy — the queue may have changed since "
-        "you last looked, and a stale `text` fails with 'that open question was not found':",
+        "REMINDER: follow RECORDING RESULTS in your rules. Unfinished experiments keep their progress here. "
+        "When an experiment closes, remove (op \"remove\") each question it answered and replace (op \"replace\") "
+        "any whose premise it changed. Copy each question's `text` from THIS fetch, never from an earlier turn's "
+        "copy; a stale `text` fails with 'that open question was not found':",
         items, seen,
     )
 
