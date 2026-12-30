@@ -12397,9 +12397,10 @@ async function init() {
         // re-attach that message's own files when this app session still has them
         const numbers = Array.from(msg.querySelectorAll(":scope > .attach-tray .attach-num")).map((n) => Number(n.textContent));
         const found = (state.chatAttachments || []).filter((a) => numbers.includes(a.number));
+        // the unsent draft's own files wait in revertEdit and come back on Cancel
+        state.attachments = found.slice();
+        renderAttachTray();
         if (numbers.length) {
-            state.attachments = found.slice();
-            renderAttachTray();
             if (found.length < numbers.length) toast("Some attached pictures of that message are no longer available. Add them again if needed.", "warn");
         }
 
@@ -12473,7 +12474,10 @@ async function init() {
         }
         // a job that is still running keeps its live progress card
         const live = activeProgressCard && activeProgressCard.root;
-        for (const n of nodes) if (!(live && n !== msg && n.contains(live))) n.remove();
+        for (const n of nodes) {
+            if (live && n !== msg && n.contains(live)) n.classList.remove("msg-revert-dim");
+            else n.remove();
+        }
         updateActionBar();
 
         const dropped = assistantHistory.length - found.cut;

@@ -3562,9 +3562,14 @@
             AH.toast("The agent is still replying. Send this once it has finished.", "error");
             return;
         }
+        const draft = inp.value;
         inp.value = lines.join("\n");
         inp.dispatchEvent(new Event("input", { bubbles: true }));
         send.click();
+        if (draft.trim() && !inp.value) {   // keep what was half-typed in the chat box
+            inp.value = draft;
+            inp.dispatchEvent(new Event("input", { bubbles: true }));
+        }
         for (const it of picked) S.expSent[it.name] = xpFeedbackSig(it);
         S.expGeneralNote = "";
         const gEl = $("ah-exp-general-note");
@@ -3665,7 +3670,7 @@
             let node = n;
             if (old && old.id === "ah-pod-card") node = old;
             else if (old && old.dataset.xpGrid) { morphChildren(old, n); node = old; }
-            else if (old && (old.__xpSig === sig || old.contains(document.activeElement))) node = old;
+            else if (old && old.__xpSig === sig) node = old;   // a changed card is always replaced (morphTimeline puts a half-typed note's cursor back)
             if (node === n) {
                 n.__xpSig = sig;
                 n.querySelectorAll("[data-xp-grid] > *").forEach((c) => { c.__xpSig = c.outerHTML; });
