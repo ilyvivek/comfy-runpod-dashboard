@@ -275,7 +275,10 @@ def _apply_patch(found: dict[str, Any], req: "SessionPatchRequest") -> None:
         hist: list[dict[str, Any]] = []
         for h in list(req.history)[-MAX_HISTORY:]:
             if isinstance(h, dict) and h.get("role") in ("user", "assistant"):
-                hist.append({"role": h["role"], "content": str(h.get("content") or "")[:MAX_HISTORY_CHARS]})
+                entry = {"role": h["role"], "content": str(h.get("content") or "")[:MAX_HISTORY_CHARS]}
+                if h.get("mid"):  # ties the entry to its chat message (Revert button)
+                    entry["mid"] = str(h["mid"])[:80]
+                hist.append(entry)
         found["history"] = hist
     if req.transcript is not None:
         found["transcript"] = [str(t)[:MAX_HISTORY_CHARS] for t in list(req.transcript)[-MAX_TRANSCRIPT:]]

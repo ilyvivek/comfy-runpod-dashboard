@@ -6801,7 +6801,7 @@ async def _chat_stream_inner(
                             if _state_override:
                                 logger.info("[ContextFetch] the round carried pod_state/queue_state — executed even though an earlier round added nothing new.")
                             logger.info("[ContextFetch] round %d/8: executed %d fetch(es); feeding results back to the model.", _fetch_rounds, len(_fetches))
-                            yield {"type": "fetch", "receipts": receipts}
+                            yield {"type": "fetch", "receipts": receipts, "results": results}
                             messages.append({"role": "assistant", "content": reply})
                             _prompt_labels.append(f"AI reply — before fetch (round {_fetch_rounds})")
                             messages.append({"role": "user", "content": _fetch_results_message(results)})
@@ -7301,7 +7301,7 @@ async def _chat_stream_inner(
                                         _pw_fetch_rounds += 1
                                         _pw_fetch_res, _pw_receipts = await _run_context_fetches(_pw_fetches, _sent_items)
                                         logger.info("[Assistant] Plan-Writer: Stage 2 context-fetch round %d/2 (%d fetch(es)).", _pw_fetch_rounds, len(_pw_fetches))
-                                        yield {"type": "fetch", "receipts": _pw_receipts}
+                                        yield {"type": "fetch", "receipts": _pw_receipts, "results": _pw_fetch_res}
                                         _pw_messages.append({"role": "assistant", "content": _pw_reply})
                                         _pw_messages.append({"role": "user", "content": _fetch_results_message(_pw_fetch_res)})
                                         continue
