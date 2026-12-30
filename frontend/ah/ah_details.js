@@ -188,11 +188,6 @@
         } else {
             facts.push(fact("Steps", has(n.settings.steps) ? String(n.settings.steps) : null, ""));
         }
-        const gpu = n.machine.gpu;
-        if (!api || gpu) {
-            const vram = num(n.machine.vram_gb);
-            facts.push(fact("Graphics card", gpu ? String(gpu) : null, vram !== null ? `${vram} GB memory` : "", facts.length % 2 === 0, true));
-        }
         if (facts.length % 2) facts[facts.length - 1] = facts[facts.length - 1].replace('class="ahd-fact"', 'class="ahd-fact wide"');
         return { html: `<div class="ahd-facts">${facts.join("")}</div>` + (cost.note ? `<p class="ahd-note">Cost: ${esc(cost.note)}</p>` : ""), mainShown };
     }
@@ -270,13 +265,17 @@
 
     function machineSection(n) {
         const m = n.machine;
-        if (n.kind === "api_image") return "";   // no rented machine behind a Google picture
+        if (n.kind === "api_image" && !m.gpu) return "";   // no rented machine behind a Google picture
+        const vram = num(m.vram_gb);
+        if (![m.gpu, m.provider, m.cloud, m.cost_per_hr].some(has) && vram === null) {
+            return section("machine", "Machine", muted("Machine details were not recorded for this file."));
+        }
+        const card = textLine("Graphics card", m.gpu) + (vram !== null ? textLine("Graphics memory", `${vram} GB`) : "");
         if (![m.provider, m.cloud, m.cost_per_hr].some(has)) {
-            // the graphics card and its memory are already in the key facts above
-            return section("machine", "Machine", muted(m.gpu ? "Nothing more about the machine was recorded." : "Machine details were not recorded for this file."));
+            return section("machine", "Machine", card + muted("Nothing more about the machine was recorded."));
         }
         const price = money(m.cost_per_hr);
-        return section("machine", "Machine", textLine("Provider", m.provider) + textLine("Cloud type", m.cloud) + line("Price per hour", price === null ? NR : esc(price)));
+        return section("machine", "Machine", card + textLine("Provider", m.provider) + textLine("Cloud type", m.cloud) + line("Price per hour", price === null ? NR : esc(price)));
     }
 
     function experimentSection(n) {
