@@ -3296,3 +3296,21 @@ html.ah .ah-idle-pod { flex-shrink: 0; display: flex; flex-direction: column; ga
 html.ah .ah-idle-pod .ah-pod-titles { flex: 1; min-width: 0; }
 html.ah .ah-idle-models { display: flex; flex-direction: column; gap: 6px; overflow-wrap: anywhere; }
 html.ah .ah-idle-pod .ah-pp-del { align-self: flex-end; margin: 0; }
+
+/* ---- While the Outputs panel is scrolling, the endless pulses and sheens pause (they resume right after). ----
+   Each running loop redraws the screen 60 times a second and every redraw re-blurs the glass: scrolling stuttered. */
+html.ah.ah-scrolling .ah-bar.live > i::after,
+html.ah.ah-scrolling .ah-pod-dot,
+html.ah.ah-scrolling .ah-dot,
+html.ah.ah-scrolling .ah-ses-ind-agent,
+html.ah.ah-scrolling .ah-ses-ind-pod,
+html.ah.ah-scrolling .ah-st.active .ah-st-dot,
+html.ah.ah-scrolling .ah-setup-caption > i,
+html.ah.ah-scrolling .ah-out-thumb-placeholder.shimmer,
+html.ah.ah-scrolling .ah-ps-pulse,
+html.ah.ah-scrolling #assistant-messages .assistant-thinking.streaming .thinking-label,
+html.ah.ah-scrolling #assistant-messages .agent-activity-transient.streaming::before,
+html.ah.ah-scrolling #assistant-messages .agent-req-line .agent-req-dot { animation-play-state: paused !important; }
+/* Gauges and bars glide after each update; while scrolling they step straight to the new value (same reason). */
+html.ah.ah-scrolling .ah-bar > i,
+html.ah.ah-scrolling .ah-gauge * { transition: none !important; }

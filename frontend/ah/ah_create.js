@@ -2118,8 +2118,9 @@
     // What the pod is working on right now (the old card's "Current job" column).
     function currentJobHtml(st, P, active, pending, jobs, ready, finished) {
         let stage = "", text = "", rate = "", node = "", bar = null, prev = "";
-        const job = active[0];
-        if (!ready) { stage = "Waiting for ComfyUI"; text = pending.length ? `${pending.length} in the queue` : "Starts when the pod is set up"; }
+        // a Nano Banana job runs without the pod, so while the pod boots it still shows its own status
+        const job = ready ? active[0] : active.find((j) => j.source === "nano_banana");
+        if (!ready && !job) { stage = "Waiting for ComfyUI"; text = pending.length ? `${pending.length} in the queue` : "Starts when the pod is set up"; }
         else if (job) {
             const d = liveDetail(job);
             stage = d.stage || "Submitting"; text = d.text || "Submitting the workflow"; rate = d.rate;
@@ -7334,12 +7335,27 @@
         ]);
     }
 
+    // While the Outputs panel is being scrolled, the endless pulses and sheens hold still (ah_create.css, .ah-scrolling).
+    // Each one forces a new picture 60 times a second, and every picture re-blurs the glass panels: that made scrolling stutter.
+    function pauseLoopsWhileScrolling() {
+        const sc = $("ah-outputs-scroll");
+        if (!sc) return;
+        const html = document.documentElement;
+        let timer = 0;
+        sc.addEventListener("scroll", () => {
+            if (!timer) html.classList.add("ah-scrolling");
+            clearTimeout(timer);
+            timer = setTimeout(() => { timer = 0; html.classList.remove("ah-scrolling"); }, 180);
+        }, { passive: true });
+    }
+
     // ------------------------------------------------------------------ Init
     function init() {
         window.__ahGetActiveSessionId = () => S.activeId || "";
         window.addEventListener("ah-agent-busy-changed", () => renderSessionsRail());
         buildCreateDom();
         wireEvents();
+        pauseLoopsWhileScrolling();
         loadSessions().then(() => createNewSession(false));
         refreshOutputsData();
         if (!window.__civitaiPublishedLoaded) {
