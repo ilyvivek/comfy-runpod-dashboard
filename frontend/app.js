@@ -6753,10 +6753,11 @@ async function attachOutputToChat(name) {
     }
 }
 
-/* UPLOAD TO CIVITAI (user decision 2026-11-24): publish one image as a public
-   Civitai post. The image file already carries its models/settings metadata
-   (the app embeds it when it saves each image), so Civitai's own parser fills
-   the post; the app only uploads and supplies the AI's title. */
+/* UPLOAD TO CIVITAI (user decision 2026-11-24): publish one image or video as a
+   public Civitai post. An image file already carries its models/settings metadata,
+   so Civitai's own parser fills the post. For a video the server reads the saved
+   recipe and fills the prompt, settings and models through a browser upload, which
+   can take minutes (no time limit here). */
 const civitaiPublishing = new Set();
 window.__civitaiPublished = window.__civitaiPublished || new Map();
 window.markCivitaiPublished = function (name, info) {
@@ -6783,32 +6784,71 @@ window.addEventListener("civitai-published-changed", () => {
         btn.title = isPub ? "Already published to Civitai — click to publish again" : "Upload to Civitai (creates a public post)";
     });
 });
-async function publishToCivitai(name) {
+window.isCivitaiPublishing = (name) => civitaiPublishing.has(name);
+/* The one publish path for every button. Never throws; returns
+   {ok, post_url, error, needsLogin, busy, unknown, draft_url, warnings, alreadyRunning}.
+   opts.quiet: no toasts (the batch window shows the result itself). */
+async function publishToCivitai(name, opts) {
+    const quiet = !!(opts && opts.quiet);
+    const say = (message, kind) => { if (!quiet) toast(message, kind); };
+    const out = {
+        ok: false, post_url: "", error: "", needsLogin: false, busy: false,
+        unknown: false, draft_url: "", warnings: [], alreadyRunning: false,
+    };
     if (civitaiPublishing.has(name)) {
         log(`[Dashboard] ${name} is already being published to Civitai — waiting for that upload.`);
-        return;
+        say(`${name} is already being published to Civitai.`);
+        out.alreadyRunning = true;
+        out.error = "This file is already being published.";
+        return out;
     }
+    const isVideo = /\.(mp4|webm|mov)$/i.test(name);
+    const changed = () => window.dispatchEvent(new CustomEvent("civitai-publishing-changed", { detail: { name } }));
     civitaiPublishing.add(name);
-    toast(`Uploading ${name} to Civitai…`);
-    log(`[Dashboard] Publishing ${name} to Civitai as a public post (its metadata supplies the models and settings).`);
+    changed();
+    say(`Uploading ${name} to Civitai…`);
+    log(`[Dashboard] Publishing ${name} to Civitai as a public post (${isVideo ? "video upload, this can take minutes" : "its metadata supplies the models and settings"}).`);
     try {
-        const res = await api("/api/civitai/publish", {
+        const res = await api(isVideo ? "/api/civitai/publish-video" : "/api/civitai/publish", {
             method: "POST",
-            body: JSON.stringify({ name }),
+            body: JSON.stringify(isVideo ? { filename: name } : { name }),
         });
-        if (res && res.ok) {
-            window.markCivitaiPublished(name, { post_url: res.post_url || "", post_id: res.post_id || "" });
-            toast(`Published on Civitai: ${res.post_url || "(no link returned)"}`);
-            log(`[Dashboard] Civitai post for ${name} published: ${res.post_url || "(no link)"} — ${(res.resources || []).length} model resource(s) from the image metadata.`, "ok");
+        out.ok = !!(res && res.ok);
+        out.post_url = (res && res.post_url) || "";
+        out.warnings = (isVideo && res && res.warnings) || [];
+        if (out.ok) {
+            window.markCivitaiPublished(name, { post_url: out.post_url, post_id: res.post_id || "" });
+            say(`Published on Civitai: ${out.post_url || "(no link returned)"}`);
+            log(`[Dashboard] Civitai post for ${name} published: ${out.post_url || "(no link)"} — ${(res.resources || []).length} model resource(s) attached.`, "ok");
+            if (out.warnings.length) {
+                say(`Published, but note: ${out.warnings.join(" ")}`, "error");
+                log(`[Dashboard] Civitai publish warnings for ${name}: ${out.warnings.join(" | ")}`, "err");
+            }
         } else {
-            toast(`Civitai upload failed: ${(res && res.error) || "unknown error"}`, "error");
+            out.needsLogin = !!(res && res.needsLogin);
+            out.busy = !!(res && res.busy);
+            out.unknown = !!(res && res.unknown);
+            out.draft_url = (res && res.draft_url) || "";
+            out.error = (res && res.error) || "unknown error";
         }
     } catch (err) {
-        toast(`Civitai upload failed: ${err?.message || String(err)}`, "error");
-        log(`[Dashboard] Civitai upload failed for ${name}: ${err?.message || err}`, "err");
+        out.error = err?.message || String(err);
+        // A dropped connection during a video upload leaves the outcome unknown.
+        out.unknown = isVideo && err instanceof TypeError;
     } finally {
         civitaiPublishing.delete(name);
+        changed();
     }
+    if (!out.ok) {
+        const draft = out.draft_url ? ` A draft was left on Civitai: ${out.draft_url}` : "";
+        let message = `Civitai upload failed: ${out.error}${draft}`;
+        if (out.needsLogin) message = "Please sign in to Civitai Red in the Chrome window, then publish again.";
+        else if (out.unknown) message = `Civitai may have published it: check your Civitai profile before trying again.${draft}`;
+        else if (out.busy) message = `Another upload is running: ${out.error}`;
+        say(message, "error");
+        log(`[Dashboard] Civitai publish for ${name} did not complete (${out.unknown ? "result unknown" : "not published"}): ${out.error}${draft}`, "err");
+    }
+    return out;
 }
 
 async function saveOutputCopy(name) {
@@ -10956,51 +10996,26 @@ function appendInlineImageCards(files, imageIds, postTitle, nbBatchId, nbPlanInd
         });
         menu.appendChild(starBtn);
         // UPLOAD TO CIVITAI (report "Menu for images in current generations",
-        // 2026-11-25): replaces the File Explorer button. Shown for images AND
-        // videos; Civitai cannot publish videos yet, so a video click says so
-        // plainly instead of firing a doomed upload.
+        // 2026-11-25): replaces the File Explorer button. Images and videos
+        // behave the same: it asks first, then publishToCivitai.
         const isPub = !!(window.__civitaiPublished && window.__civitaiPublished.has(name));
         const civitaiBtn = document.createElement("button");
         civitaiBtn.type = "button";
         civitaiBtn.className = "msg-image-menu-btn civitai-pub-btn" + (isPub ? " published" : "");
         civitaiBtn.dataset.pubName = name;
+        // Lets the cards' confirm window treat a second click here as its confirm.
+        civitaiBtn.dataset.hv = "publish";
         civitaiBtn.textContent = isPub ? "⬆ ✓" : "⬆";
         civitaiBtn.title = isPub
             ? "Already published to Civitai — click to publish again"
-            : (isVideo ? "Publish video to Civitai (one-click)" : "Upload to Civitai (creates a public post)");
+            : "Upload to Civitai (creates a public post)";
         civitaiBtn.addEventListener("click", async () => {
-            if (isVideo) {
-                civitaiBtn.disabled = true;
-                toast("Publishing video to Civitai…");
-                try {
-                    const resp = await fetch("/api/civitai/publish-video", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ filename: name }),
-                    });
-                    const res = await resp.json();
-                    if (!resp.ok) throw new Error(res.detail || "Civitai video upload failed");
-                    if (res.ok) {
-                        if (typeof window.markCivitaiPublished === "function") {
-                            window.markCivitaiPublished(name);
-                        } else if (window.__civitaiPublished) {
-                            window.__civitaiPublished.add(name);
-                        }
-                        civitaiBtn.classList.add("published");
-                        civitaiBtn.textContent = "⬆ ✓";
-                        toast(`Published on Civitai: ${res.post_url || "done"}`, "ok");
-                    } else if (res.needsLogin) {
-                        toast("Please sign in to Civitai Red in the Chrome window, then click Publish again.", "error");
-                    } else {
-                        toast(res.error || "Civitai video upload failed", "error");
-                    }
-                } catch (err) {
-                    toast(`Civitai video upload failed: ${err && err.message || err}`, "error");
-                } finally {
-                    civitaiBtn.disabled = false;
-                }
+            // Same confirm window as the image and video cards.
+            if (window.AH && AH.isOn && AH.isOn() && typeof window.confirmCivitaiPublish === "function") {
+                window.confirmCivitaiPublish(name, civitaiBtn);
                 return;
             }
+            if (!(await askUser({ title: "Publish to Civitai?", text: `${name} will be uploaded as a public post.`, confirmLabel: "Publish" }))) return;
             publishToCivitai(name);
         });
         menu.appendChild(civitaiBtn);

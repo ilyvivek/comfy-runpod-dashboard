@@ -3266,17 +3266,6 @@
         return !!(window.__civitaiPublished && window.__civitaiPublished.has(name));
     }
 
-    function markCivitaiPublishedLocal(name, info) {
-        if (!name) return;
-        if (typeof window.markCivitaiPublished === "function") {
-            window.markCivitaiPublished(name, info);
-            return;
-        }
-        window.__civitaiPublished = window.__civitaiPublished || new Map();
-        window.__civitaiPublished.set(name, info || { published_at: Date.now() / 1000 });
-        window.dispatchEvent(new CustomEvent("civitai-published-changed", { detail: { name, info } }));
-    }
-
     async function loadCivitaiPublished() {
         if (window.__civitaiPublishedLoaded) return;
         try {
@@ -3286,6 +3275,10 @@
             for (const [k, v] of Object.entries(pub)) window.__civitaiPublished.set(k, v);
             window.__civitaiPublishedLoaded = true;
         } catch (_) { /* ignore */ }
+    }
+
+    function isCivitaiPublishing(name) {
+        return !!(window.isCivitaiPublishing && window.isCivitaiPublishing(name));
     }
 
     function syncViewerChrome() {
@@ -3301,9 +3294,11 @@
         if (favBtn) favBtn.classList.toggle("fav-on", state.favorites.has(it.name));
         const pubBtn = $("ah-v-pub");
         if (pubBtn) {
-            const pub = !isVideo(it.name) && isCivitaiPublished(it.name);
+            const pub = isCivitaiPublished(it.name);
+            const busy = isCivitaiPublishing(it.name);
+            pubBtn.disabled = busy; // recomputed for every item shown
             pubBtn.classList.toggle("published", pub);
-            pubBtn.innerHTML = `${SVG.upload}${pub ? "Published ✓" : "Publish"}`;
+            pubBtn.innerHTML = `${SVG.upload}${busy ? "Publishing…" : pub ? "Published ✓" : "Publish"}`;
             pubBtn.setAttribute("data-tip", pub ? "Already published to Civitai — click or press P to publish again" : "Publish to Civitai · P");
         }
         if (state.vDetailsOpen) renderViewerDetails();
@@ -3556,9 +3551,12 @@
         const box = $("ah-v-subpanel");
         const it = currentViewerItem();
         if (!box || !it) return;
+        if (kind === "publish" && isCivitaiPublishing(it.name)) {
+            gtoast(`${it.name} is already being published to Civitai.`);
+            return;
+        }
         if (state.vSubpanel === kind) {
-            const pubBtn = $("ah-v-pub");
-            if (kind === "publish" && !isVideo(it.name) && !(pubBtn && pubBtn.disabled)) {
+            if (kind === "publish") {
                 const goBtn = $("ah-v-pub-go");
                 if (goBtn) { goBtn.click(); return; }
             }
@@ -3631,58 +3629,20 @@
             });
         } else if (kind === "publish") {
             box.classList.add("ah-v-subpanel-pub");
-            if (isVideo(it.name)) {
+            box.innerHTML =
+                '<div class="ah-v-sub-head"><h3 class="ah-v-sub-title">Publish to Civitai?</h3>' +
+                '<button type="button" class="ah-v-btn" id="ah-v-sub-x">Close</button></div>' +
+                `<p style="margin:0;opacity:.84;font-size:13.5px;line-height:1.5">Uploads <strong>${esc(it.name)}</strong> as a public Civitai post. Press <strong>P</strong> or click <strong>Publish</strong> again to confirm.</p>` +
+                '<div class="ah-v-sub-actions">' +
+                '<button type="button" class="ah-gal-btn" id="ah-v-pub-cancel">Cancel</button>' +
+                '<button type="button" class="ah-gal-btn accent" id="ah-v-pub-go">Confirm &amp; publish</button>' +
+                "</div>";
+            $("ah-v-sub-x").addEventListener("click", closeSubpanel);
+            $("ah-v-pub-cancel").addEventListener("click", closeSubpanel);
+            $("ah-v-pub-go").addEventListener("click", () => {
                 closeSubpanel();
-                const pubBtn = $("ah-v-pub");
-                if (pubBtn) pubBtn.disabled = true;
-                gtoast("Publishing video to Civitai…");
-                (async () => {
-                    try {
-                        const res = await apiJson("/api/civitai/publish-video", {
-                            method: "POST",
-                            body: JSON.stringify({ filename: it.name }),
-                        });
-                        if (res && res.ok) {
-                            markCivitaiPublishedLocal(it.name, { post_url: res.post_url || "", post_id: res.post_id || "" });
-                            gtoast(`Published on Civitai: ${res.post_url || "done"}`, "success");
-                        } else if (res && res.needsLogin) {
-                            gtoast("Please sign in to Civitai Red in the Chrome window, then click Publish again.", "error");
-                        } else {
-                            gtoast((res && res.error) || "Civitai video upload failed", "error");
-                        }
-                    } catch (err) {
-                        gtoast(`Civitai video upload failed: ${err && err.message || err}`, "error");
-                    } finally {
-                        if (pubBtn) pubBtn.disabled = false;
-                    }
-                })();
-                return;
-            } else {
-                box.innerHTML =
-                    '<div class="ah-v-sub-head"><h3 class="ah-v-sub-title">Publish to Civitai?</h3>' +
-                    '<button type="button" class="ah-v-btn" id="ah-v-sub-x">Close</button></div>' +
-                    `<p style="margin:0;opacity:.84;font-size:13.5px;line-height:1.5">Uploads <strong>${esc(it.name)}</strong> as a public Civitai post. Press <strong>P</strong> or click <strong>Publish</strong> again to confirm.</p>` +
-                    '<div class="ah-v-sub-actions">' +
-                    '<button type="button" class="ah-gal-btn" id="ah-v-pub-cancel">Cancel</button>' +
-                    '<button type="button" class="ah-gal-btn accent" id="ah-v-pub-go">Confirm &amp; publish</button>' +
-                    "</div>";
-                $("ah-v-sub-x").addEventListener("click", closeSubpanel);
-                $("ah-v-pub-cancel").addEventListener("click", closeSubpanel);
-                $("ah-v-pub-go").addEventListener("click", async () => {
-                    closeSubpanel();
-                    if (typeof publishToCivitai === "function") await publishToCivitai(it.name);
-                    else {
-                        gtoast(`Publishing ${it.name} to Civitai…`);
-                        try {
-                            const res = await apiJson("/api/civitai/publish", { method: "POST", body: JSON.stringify({ name: it.name }) });
-                            if (res && res.ok) markCivitaiPublishedLocal(it.name, { post_url: res.post_url || "", post_id: res.post_id || "" });
-                            gtoast(res && res.ok ? `Published on Civitai: ${res.post_url || "done"}` : "Civitai upload failed", res && res.ok ? "success" : "error");
-                        } catch (err) {
-                            gtoast(`Civitai upload failed: ${err && err.message || err}`, "error");
-                        }
-                    }
-                });
-            }
+                publishToCivitai(it.name);
+            });
             const pubBtn = $("ah-v-pub");
             if (pubBtn) {
                 const r = pubBtn.getBoundingClientRect();
@@ -3692,7 +3652,6 @@
                 box.style.left = Math.round(left) + "px";
                 box.style.bottom = bottom + "px";
             }
-            if (isVideo(it.name)) return;
         } else if (kind === "ask") {
             box.innerHTML =
                 '<div class="ah-v-sub-head"><h3 class="ah-v-sub-title">Ask about this image</h3>' +
@@ -4096,6 +4055,8 @@
         $("ah-bp-confirm").addEventListener("click", runBatchPublish);
     }
 
+    function isPublishable(it) { return /\.(png|mp4|webm|mov)$/i.test(it.name); }
+
     function openBatchPublishModal() {
         buildBatchPublishDom();
         const chosen = state.items.filter((it) => state.selected.has(K(it)) && !state.pendingDeletes.has(K(it)));
@@ -4103,24 +4064,31 @@
         state.bpItems = chosen;
         state.bpOpen = true;
         state.bpRunning = false;
-        const pngs = chosen.filter((it) => /\.png$/i.test(it.name));
-        const skipped = chosen.length - pngs.length;
-        $("ah-bp-title").textContent = `Publish ${pngs.length} image${pngs.length === 1 ? "" : "s"} to Civitai?`;
+        const files = chosen.filter(isPublishable);
+        const skipped = chosen.filter((it) => !isPublishable(it));
+        const vids = files.filter((it) => /\.(mp4|webm|mov)$/i.test(it.name)).length;
+        const imgs = files.length - vids;
+        const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+        const parts = [];
+        if (imgs || !vids) parts.push(plural(imgs, "image"));
+        if (vids) parts.push(plural(vids, "video"));
+        $("ah-bp-title").textContent = `Publish ${parts.join(" and ")} to Civitai?`;
         $("ah-bp-desc").textContent =
-            `Each PNG will be uploaded as a public Civitai post with its embedded models and settings.` +
-            (skipped > 0 ? ` (${skipped} non-PNG file${skipped === 1 ? "" : "s"} will be skipped.)` : "");
+            `Each file will be uploaded as a public Civitai post with its models and settings, one at a time.` +
+            (skipped.length ? ` Skipped (only PNG images and videos can be published): ${skipped.map((it) => it.name).join(", ")}.` : "");
         const thumbs = $("ah-bp-thumbs");
         thumbs.hidden = false;
-        thumbs.innerHTML = pngs.map((it) => {
-            const u = it.thumb ? `${it.thumb}&v=${it.mtime || 0}` : `${it.url}?v=${it.mtime || 0}`;
-            return `<div class="ah-bp-thumb"><img src="${u}" alt="${esc(it.name)}"></div>`;
+        thumbs.innerHTML = files.map((it) => {
+            const u = it.thumb ? `${it.thumb}&v=${it.mtime || 0}` : (/\.png$/i.test(it.name) ? `${it.url}?v=${it.mtime || 0}` : "");
+            return `<div class="ah-bp-thumb">${u ? `<img src="${u}" alt="${esc(it.name)}">` : "<span>Video</span>"}</div>`;
         }).join("");
+        thumbs.querySelectorAll("img").forEach((img) => img.addEventListener("error", () => { img.replaceWith("Video"); }));
         const prog = $("ah-bp-progress");
         prog.hidden = true;
         prog.innerHTML = "";
         const confirmBtn = $("ah-bp-confirm");
         confirmBtn.hidden = false;
-        confirmBtn.disabled = pngs.length === 0;
+        confirmBtn.disabled = files.length === 0;
         $("ah-bp-cancel").disabled = false;
         $("ah-bp-cancel").textContent = "Cancel";
         $("ah-batch-pub-modal").hidden = false;
@@ -4134,8 +4102,8 @@
     }
 
     async function runBatchPublish() {
-        const pngs = state.bpItems.filter((it) => /\.png$/i.test(it.name));
-        if (!pngs.length || state.bpRunning) return;
+        const files = state.bpItems.filter(isPublishable);
+        if (!files.length || state.bpRunning) return;
         state.bpRunning = true;
         const confirmBtn = $("ah-bp-confirm");
         const cancelBtn = $("ah-bp-cancel");
@@ -4143,36 +4111,46 @@
         cancelBtn.disabled = true;
         const prog = $("ah-bp-progress");
         prog.hidden = false;
-        prog.innerHTML = pngs.map((it, idx) =>
-            `<div class="ah-bp-row" id="ah-bp-row-${idx}"><span class="ah-bp-row-name">${esc(it.name)}</span><span class="ah-bp-row-status">Queued</span></div>`
+        prog.innerHTML = files.map((it, idx) =>
+            `<div class="ah-bp-row" id="ah-bp-row-${idx}"><span class="ah-bp-row-name">${esc(it.name)}</span><span class="ah-bp-row-status" style="white-space:normal;min-width:0;max-width:65%;text-align:right;overflow-wrap:anywhere">Queued</span></div>`
         ).join("");
+        const setRow = (idx, text, cls) => {
+            const el = document.querySelector(`#ah-bp-row-${idx} .ah-bp-row-status`);
+            if (!el) return;
+            el.textContent = text;
+            if (cls) el.classList.add(cls);
+        };
 
         let okCount = 0;
-        for (let i = 0; i < pngs.length; i += 1) {
-            const it = pngs[i];
-            const stEl = document.querySelector(`#ah-bp-row-${i} .ah-bp-row-status`);
-            if (stEl) stEl.textContent = "Publishing…";
-            try {
-                const res = await apiJson("/api/civitai/publish", {
-                    method: "POST",
-                    body: JSON.stringify({ name: it.name }),
-                });
-                if (res && res.ok) {
-                    okCount += 1;
-                    if (stEl) { stEl.textContent = "Published ✓"; stEl.classList.add("ok"); }
-                } else {
-                    if (stEl) { stEl.textContent = (res && res.error) || "Failed"; stEl.classList.add("err"); }
-                }
-            } catch (err) {
-                if (stEl) { stEl.textContent = err && err.message || "Error"; stEl.classList.add("err"); }
+        let signIn = false;
+        for (let i = 0; i < files.length; i += 1) {
+            if (signIn) { setRow(i, "Not sent: sign in to Civitai first", "err"); continue; }
+            setRow(i, "Publishing…");
+            const res = await publishToCivitai(files[i].name, { quiet: true });
+            const draft = res.draft_url ? ` Draft left on Civitai: ${res.draft_url}` : "";
+            if (res.ok) {
+                okCount += 1;
+                setRow(i, res.warnings.length ? `Published ✓ Note: ${res.warnings.join(" ")}` : "Published ✓", "ok");
+            } else if (res.needsLogin) {
+                signIn = true;
+                setRow(i, "Sign in needed", "err");
+            } else if (res.unknown) {
+                setRow(i, `Unknown: Civitai may have published it. Check your Civitai profile before trying again.${draft}`, "err");
+            } else if (res.alreadyRunning) {
+                setRow(i, "Already being published", "err");
+            } else if (res.busy) {
+                setRow(i, `Another upload is running: ${res.error}`, "err");
+            } else {
+                setRow(i, `${res.error || "Failed"}${draft}`, "err");
             }
         }
         state.bpRunning = false;
         cancelBtn.disabled = false;
         cancelBtn.textContent = "Done";
         confirmBtn.hidden = true;
-        glog(`Batch Civitai publish finished: ${okCount}/${pngs.length} published.`);
-        gtoast(`Batch publish finished: ${okCount} of ${pngs.length} published.`, okCount === pngs.length ? "success" : "error");
+        if (signIn) $("ah-bp-desc").textContent = "Stopped: please sign in to Civitai Red in the Chrome window, then publish the remaining files again.";
+        glog(`Batch Civitai publish finished: ${okCount}/${files.length} published${signIn ? " (stopped, sign-in needed)" : ""}.`);
+        gtoast(`Batch publish finished: ${okCount} of ${files.length} published.`, okCount === files.length ? "success" : "error");
     }
 
     // --------------------------------------------------- KEYBOARD SHORTCUTS
@@ -4418,6 +4396,7 @@
         hookExistingApp();
         loadCivitaiPublished().then(() => { if (state.vOpen) syncViewerChrome(); });
         window.addEventListener("civitai-published-changed", () => { if (state.vOpen) syncViewerChrome(); });
+        window.addEventListener("civitai-publishing-changed", () => { if (state.vOpen) syncViewerChrome(); });
         window.addEventListener("keydown", onKeyDown, true);
         const gv = $("view-gallery");
         if (isAhOn() && gv && gv.classList.contains("active")) {

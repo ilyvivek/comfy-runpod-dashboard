@@ -6108,6 +6108,7 @@
         }
         clog(`Civitai publish asked for ${name}; waiting for confirmation.`);
     }
+    window.confirmCivitaiPublish = confirmCivitaiPublish; // the chat-image menu in app.js uses the same window
 
     function ensureHoverBar() {
         if (HV.bar) return HV.bar;
