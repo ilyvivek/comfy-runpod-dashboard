@@ -726,16 +726,6 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-12-13: cache-stable stepped history window + the system_rules edit target.
         ("stepped history window (2026-12-13)", "_stepped_history_window", "name"),
         ("early pod turn-end hook (2026-12-13)", "_early_pod_turn_end_safe", "name"),
-        # 2026-11-29 (puppy-pose verdict edit rejected 9x): the LIVE Tier-0 prompt
-        # now states the edit `target` is exactly one plain token — the section
-        # name never goes inside `target` (a colon-appended target is skipped as
-        # "unknown target" and silently drops the whole edit).
-        # 2026-11-27 (graph-as-data, Layer 1): the inline graph field + the new
-        # video fetchers are documented in the live Tier-0 prompt.
-        ("inline graph field doc (2026-11-27)", "INLINE GRAPH FIELD (2026-11-27)", "string"),
-        # 2026-11-27 (seen live 16:14): the Tier-0 carve-out allowing a stored
-        # video GRAPH to be reused (the recipe rule is about prompts/scenes).
-        ("stored video graph reuse rule (2026-11-27)", "REUSING A STORED VIDEO GRAPH IS ALLOWED — VIDEO JOBS ONLY", "string"),
         # 2026-11-28: the Tier-0 RECORD-AND-RETIRE rule now also requires fetching the
         # open-question queue FRESH in the same reply before composing an edit (a stale
         # copy from an earlier turn failed live with "that open question was not found").
@@ -749,42 +739,15 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # counts as no-progress (logs_tail always reports new lines, so the
         # all-zero-receipts check alone let a model burn all 8 rounds).
         ("no-progress same-fetcher check (2026-11-23)", "logs_tail ALWAYS returns", "string"),
-        # 2026-11-23 (video first-try fix): the Tier 0 VIDEO PACK REQUIREMENT now
-        # states the app always installs the pack and gives the exact self-correct
-        # action (add_custom_node + launch_pod + STOP) for a reused pod.
-        ("tier0 video pack requirement (2026-11-23)", "VIDEO PACK REQUIREMENT (HARD RULE):", "string"),
-        # 2026-11-24 (opening-image rule): the LIVE Tier 0 tail now requires the
-        # opening image step first and fails the video when no opening image exists.
-        # 2026-10-02 ("images with other people"): the LIVE Tier 0 now teaches the
-        # four ways a picture can be used plus the multi-person rule. These are
-        # markers for the Tier 0 text specifically (NOT the dead legacy strings).
-        ("people-list action field (2026-10-02)", "face_identities", "string"),
         # 2026-11-24: the guideline write-time validator logs a CONFUSION when an
         # approved guideline edit writes an untagged taste line, a run-on line, or
         # a duplicate; the LIVE Tier 0 now requires a tier tag on every taste line.
         ("guideline write validator (2026-11-24)", "a taste line was recorded with NO tier tag", "string"),
-        ("taste-line tier rule in Tier 0 (2026-11-24)", "WRITING A NEW TASTE LINE", "string"),
         ("usage accumulate (2026-10-02)", "_add_usage", "name"),
         ("stream usage request (2026-10-02)", "include_usage", "string"),
         # 2026-10-02 (Mods_to_make.md line 25): opt-in thinking history.
         ("thinking history store (2026-10-02)", "record_thinking", "name"),
         ("thinking history clear (2026-10-02)", "clear_thinking_history", "name"),
-        # 2026-10-02 (Mods_to_make.md lines 3/5): app/pod state must be the FINAL
-        # fetch; re-fetch it if anything follows.
-        # 2026-10-02 (Stage 5 gap fix): the create_character / create_body_type
-        # action shapes now list the reference-image fields.
-        ("create_character face_reference shape (2026-10-02)", "optional stored reference picture filename whose face is swapped onto every image", "string"),
-        ("create_body_type reference_image shape (2026-10-02)", "optional stored reference picture filename showing this physique", "string"),
-        # 2026-09-30 (Approve-All failure, seen live 16:57): the AI anchored a
-        # model-knowledge edit's `find` on the head-line `url:` segment — the
-        # head line (filename | url | strength | loader) is app plumbing and
-        # NOT editable; the new Tier 0 hard rule says so.
-        ("model head line not editable rule (2026-09-30)", "THE MODEL'S HEAD LINE IS NOT EDITABLE", "string"),
-        # 2026-09-30 session 223 (edits failed AGAIN, seen live 19:21-20:15): the
-        # detailed edit rules previously lived ONLY in the dead legacy
-        # ACTION_INSTRUCTIONS string — the LIVE Tier 0 now carries the MEMORY
-        # EDITS block (structured append + re-fetch-on-rejection).
-        ("never resend the same find (2026-09-30)", "NEVER RESEND THE SAME TEXT", "string"),
         # 2026-11-26 (seen live 19:13): the AI removed 26 open questions with a
         # find/replace shape, so every card was malformed and nothing saved. The
         # LIVE Tier 0 now carries the open-questions shape (op/section/kind/text)
@@ -795,23 +758,6 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # failed. The LIVE Tier 0 now states VERBATIM includes punctuation, and
         # _apply_md_edit gained a trailing-punctuation-tolerant fallback.
         ("trailing-punctuation-tolerant fallback (2026-10-01)", "trailing-punctuation-tolerant match at char", "string"),
-        # 2026-10-01 (user decision): open questions live in their own file; the
-        # reproducibility test + the confirmed-model-name exception.
-        ("open questions own file rule (2026-10-01)", "open questions live in their OWN file", "string"),
-        ("confirmed model name exception (2026-10-01)", "CONFIRMED, user-verified model choice", "string"),
-        # 2026-10-01 (seen live 14:03): the AI added open_questions to a NORMAL
-        # create-image fetch block — the rule now says DO NOT FETCH it.
-        ("open questions not fetched for normal gen (2026-10-01)", "DO NOT FETCH the open questions for a normal", "string"),
-        # 2026-10-01 (user mandate, seen live 08:01-08:06): the AI emitted an
-        # edit_body_type card in the SAME reply as the test generation — the
-        # permanent change landed before any image at the new size existed. The
-        # LIVE Tier 0 now carries the prove-it-with-images rule.
-        # 2026-10-02 (seen live 08:45-08:47): the AI's open_questions edit
-        # retry used a find/replace shape (renders an empty card) and a pending
-        # card was lost when the pod was terminated. The LIVE Tier 0 now fixes
-        # the open-questions edit shape and adds the re-propose rule.
-        ("open-questions edit shape fixed (2026-10-02)", "THE OPEN-QUESTIONS EDIT SHAPE IS FIXED", "string"),
-        ("pending card lost on pod terminate (2026-10-02)", "A PENDING CARD IS LOST WHEN THE POD IS TERMINATED", "string"),
         # 2026-09-28 (Mods_to_make.md line 7): characters/body types are NEVER
         # used unless the user explicitly asks.
         # 2026-09-30 (user mandate): the two-layer knowledge design — quality
@@ -826,15 +772,6 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # message names both common causes.
         ("unbalanced plan recovery (2026-09-28)", "Plan block was UNBALANCED (missing a closing brace)", "string"),
         ("retry names both JSON causes (2026-09-28)", "TWO COMMON CAUSES", "string"),
-        # 2026-09-25 (regression fix, seen live run ag_68886e79ba86): the AI
-        # emitted add_model with only a url, so the LoRAs typed as checkpoints.
-        # The instruction now requires filename + model_type on every add_model.
-        # 2026-11-28 (user mandate): recording an experiment result must remove
-        # the open question it answers in the SAME reply (ordering prerequisite),
-        # and a superseded model claim is retired rather than stacked.
-        # 2026-09-27 (Mods_to_make.md lines 3 + 7): the discard now uses the
-        # same most-unique/creative criterion; a question gets a prose answer.
-        ("discard least unique (2026-09-27)", "DISCARD THE LEAST UNIQUE", "string"),
         # 2026-09-28 (Mods_to_make.md line 15): fetch pod/queue state before
         # planning and never add launch_pod when a pod is already running.
         # 2026-11-27 (user mandate): a pod/billing plan MUST be built on a
@@ -845,62 +782,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-27 (Mods_to_make.md line 11): the CHARACTERS & BODY TYPES
         # instruction section + the create/edit actions.
         ("create_character action reference (2026-09-27)", "create_character", "string"),
-        # 2026-09-27 (physique-LoRA feature): the locked physique-LoRA rules +
-        # the "refine the character, not the taste profile" rule.
-        # 2026-09-27 (user decision): a body type uses the physique-only
-        # attribute set (name/label + gender + the EIGHT physique attributes).
-        # 2026-09-27 (Mods_to_make.md line 3): the AI must ASK the user for the
-        # customization options before creating a character/body type, and must
-        # fill in EVERY attribute (never leave one blank).
-        ("character creation never-ask exception (2026-09-27)", "CHARACTER-CREATION EXCEPTION", "string"),
-        # 2026-09-27 (user mandate): the create action shape (definition under
-        # "character"/"body_type", never "changes"), the name-fits-attributes
-        # rule, and the gold-standard base-family rule.
-        # 2026-09-27 (Mods_to_make.md line 9 + the Approve-All failure): model
-        # knowledge edits must use a RECOGNIZED field label (never an invented
-        # one like USER-VERIFIED/NOTES), and the author-vs-AI separation is
-        # spelled out.
-        ("recognized model-knowledge field labels (2026-09-27)", "MODEL-KNOWLEDGE EDITS USE A RECOGNIZED FIELD LABEL", "string"),
-        ("author vs your notes (2026-09-27)", "AUTHOR NOTES vs YOUR NOTES", "string"),
-        # 2026-09-29 (seen live 23:54): the writable-labels list wrongly INCLUDED
-        # `author says`, so the AI appended to the author's civitai_summary and the
-        # app rejected it. `author says` is now explicitly READ-ONLY.
-        ("author-says is read-only (2026-09-29)", "READ-ONLY — NEVER edit it, never append to it", "string"),
-        # 2026-09-27 (Mods_to_make.md line 5): no open-question/guideline changes
-        # while an experiment is still running.
-        ("no open-question changes while running (2026-09-27)", "NO OPEN-QUESTION OR GUIDELINE CHANGES WHILE AN EXPERIMENT IS RUNNING", "string"),
         # 2026-09-27 (Mods_to_make.md line 3): the done event carries the AI's
         # FULL raw output so the frontend can store it in the chat history.
         ("raw reply in done event (2026-09-27)", "raw_reply", "string"),
-        # 2026-09-27 (Approve-All failure): record_feedback requires the output.
-        ("record_feedback output required (2026-09-27)", "The \"output\" field is REQUIRED", "string"),
-        # 2026-09-27 (user mandate): an answered open question is removed from
-        # the guidelines once the experiment results are back; open questions
-        # are experiment-only and never steer a normal generation.
-        ("answered open question removed (2026-09-27)", "AN ANSWERED OPEN QUESTION IS REMOVED", "string"),
-        ("open questions experiment-only (2026-09-27)", "OPEN QUESTIONS ARE FOR EXPERIMENTS ONLY", "string"),
-        # 2026-09-27 (user request): a character carries ONE locked appearance
-        # block — the AI copies it VERBATIM and appends the scene (the redundant
-        # prompt_template field was removed).
-        # 2026-09-27 (user mandate): refining a character/body type is LoRA-FIRST
-        # (re-tune attached LoRAs, then search the library for more, then prose).
-        # 2026-09-25 (regression fix, seen live): the plan's final step must be
-        # enqueue_generation (the queue returns instantly); the legacy `generate`
-        # blocks the whole run. Per-LoRA strengths must ride in the enqueue
-        # params; and a single final image should use the model's BEST preset.
-        # 2026-09-26 (user clarification): never invent numeric settings — fetch
-        # settings_library or use the model's documented settings.
-        # 2026-10-01 (user decision): the old "resolution is app-owned" mandate
-        # was REPLACED by the resolution-follows-framing rule (marker above).
-        # 2026-09-26 (user mandate): read the chosen models' full records before
-        # finalizing a generation plan.
-        # 2026-09-26 (user mandate): cut redundant output tokens — write each
-        # thing once, the plan's steps carry actions only, and search efficiently.
-        # 2026-09-26 (user mandate): cut output tokens — the app labels steps
-        # automatically (no note field), the thinking stays brief, and searches
-        # are planned together.
-        ("thinking-brevity rule (2026-09-26)", "Keep your thinking brief", "string"),
-        ("no step note field (2026-09-26)", "pauses there for the user to choose; the app labels the step automatically", "string"),
         # 2026-09-25 (instruction fix, seen live runs ag_545a556d35ec + ag_c137823b512d):
         # the AI omitted the settings from the enqueue params (the queue rebuilt with
         # Flux-era defaults) and emitted add_model as separate cards beside a plan
@@ -941,35 +825,16 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # on its own line.
         ("per-action full-fidelity proposal log (2026-09-25)", "Proposed action %d/%d: %s", "string"),
         ("per-action full-fidelity behavior log (2026-09-25)", "AI ACTION %d/%d: %s", "string"),
-        ("future-experiment ideas instruction (2026-09-25)", "FUTURE-EXPERIMENT IDEAS MUST BE SAVED", "string"),
-        # 2026-09-27 (user report: the AI stopped proposing future-experiment
-        # ideas after the fetch upgrade): the instruction now REQUIRES fetching
-        # guidelines_open_questions first, because the guidelines are no longer
-        # pre-loaded.
-        ("future-experiment fetch requirement (2026-09-27)", "experiment batch is to fetch open_questions", "string"),
-        ("visibility over cinematics rule (2026-09-25)", "VISIBILITY OVER CINEMATICS", "string"),
-        # 2026-09-25 (Mods_to_make.md "Now" line 3): the PROMPT SKELETON hard
-        # rule is KEPT, but the visible self-check line was REMOVED 2026-09-28
-        # (the skeleton is now a silent design floor); blinding removal texts in
-        # the comparison-tags instructions.
-        ("prompt skeleton hard rule (2026-09-25)", "PROMPT SKELETON — EVERY CATEGORY, EVERY GENERATION", "string"),
-        # 2026-09-28: the skeleton is a silent DESIGN FLOOR (no printed line) and
-        # the "Request type" phase-1 line was removed from the AI's output.
-        ("skeleton silent design floor (2026-09-28)", "The skeleton is a DESIGN FLOOR", "string"),
         # 2026-09-27 (user decision): design against the grading criteria; the
         # analysis must record the per-criterion round and never cite the
         # tested variable as a reason.
-        ("design against grading criteria (2026-09-27)", "DESIGN AGAINST THE GRADING", "string"),
         ("round object required in analysis edit (2026-09-27)", "carry a round object with a match/partial/miss prediction", "string"),
         ("never cite the tested variable (2026-09-27)", "NEVER cite the tested variable", "string"),
-        ("blinding removed from comparison tags (2026-09-25)", "BLINDING REMOVED (user decision 2026-09-25)", "string"),
         # NEGATIVE CHECK: the old greedy end-of-reply regex (which deleted all
         # trailing prose and made the plan win over the actions) must be ABSENT.
         ("old greedy end-of-reply regex REMOVED (2026-09-25)", "app-actions\\s*(\\{.*\\})[^}]*$", "absent"),
         # 2026-09-24 (Mods_to_make.md "Now"): comparison-tag instructions —
         # intent stays mandatory and unchanged; the tags are IN ADDITION.
-        ("comparison tags instruction (2026-09-24)", "COMPARISON TAGS ARE MANDATORY", "string"),
-        ("comparison tags action doc (2026-09-24)", "COMPARISON EXPERIMENTS (user request 2026-09-24)", "string"),
         ("no-double-quotes retry instruction (2026-09-21)", "contains NO double-quote characters at all", "string"),
         # SESSION 94 (2026-09-22): the model sometimes wraps a GOOD plan in an
         # INVENTED dict schema (app_plan / launch_pod / model_queue_downloads /
@@ -991,11 +856,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # it where unsupported) and a SPEED FACT line tells the AI its thinking
         # time directly delays the user's image.
         ("reasoning effort low for ALL models (2026-09-23)", "EXTENDED 2026-09-23 to ALL models", "string"),
-        ("speed-fact prompt line (2026-09-23)", "SPEED FACT (user mandate 2026-09-23)", "string"),
         # 2026-09-23 (Mods_to_make.md "Now"): per-image independent design —
         # the AI must NOT reuse the pod's loaded/queued models for a new image.
         ("independent per-image design rule (2026-09-23)", "EVERY IMAGE IS DESIGNED FROM SCRATCH", "string"),
-        ("no-duplicate-work rule (2026-09-23)", "NO DUPLICATE WORK (user mandate 2026-09-23", "string"),
         # 2026-09-24 (Mods_to_make.md "Now"): the queued-model list is BLINDED
         # (count only, no filenames/URLs) + the prompt box is labelled as the
         # PREVIOUS design.
@@ -1004,64 +867,30 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-24 (user-approved): DIVERGE-THEN-SEASON creative process +
         # the no-combination-is-proven rule + the checklist contradiction fixes.
         ("diverge-then-season process (2026-09-24)", "DIVERGE-THEN-SEASON", "string"),
-        # 2026-09-28: the CONCEPT TRAIL line was replaced by a clean
-        # "Selected concept" block emitted before the model search.
-        ("selected-concept block (2026-09-28)", "Selected concept:", "string"),
-        # 2026-11-25 (user mandate): the concept pass names each concept's VIBE
-        # (the feeling the image should leave in the viewer) and the seasoning
-        # pass applies a preference ONLY where it fits that vibe.
-        ("concept vibe in round-1 (2026-11-25)", "single feeling the image should leave in the viewer", "string"),
-        ("seasoning vibe-fit gate (2026-11-25)", "FIT TO THE VIBE COMES FIRST", "string"),
         # 2026-11-25 (user mandate): the Broad themes list is fetched in ROUND 1
         # and steers the concept pass as broad territory, never a menu.
-        ("broad themes in concept pass (2026-11-25)", "BROAD THEMES (user mandate 2026-11-25)", "string"),
-        ("broad themes wander-outside rule (2026-11-25)", "roam freely OUTSIDE it", "string"),
-        ("recorded-evidence-is-valid rule (2026-09-26)", "RECORDED EVIDENCE IS VALID JUSTIFICATION", "string"),
-        ("always add_model rule (2026-09-24)", "add_model for an already-present file is FREE", "string"),
         ("model-library snapshot line (2026-09-24)", "MODEL LIBRARY: ", "string"),
-        ("unknown-purpose-is-legitimate rule (2026-09-24)", "UNKNOWN PURPOSE IS NOT A DISQUALIFIER", "string"),
-        ("use_recipe-forbidden rule (2026-09-24)", "Never emit use_recipe", "string"),
         ("recipes-hidden snapshot how-to line (2026-09-24)", "HOW TO SELECT", "string"),
-        ("originality feedback criterion (2026-09-24)", "originality", "string"),
-        # 2026-09-27 (Mods_to_make.md "Now" lines 19 + 27): concept-selection
-        # wording, the plan non-ASCII ban, and the form-fill-actions-in-plan rule.
-        ("concept-selection wording (2026-09-27)", "most unique, creative, interesting story", "string"),
-        ("plan non-ASCII ban (2026-09-27)", "ALSO FORBIDDEN inside every plan string", "string"),
-        ("form-fill-actions-in-plan rule (2026-09-27)", "NEVER emit the form-fill actions", "string"),
         # 2026-09-23 (user-approved plan): model knowledge in the snapshot +
         # the model_info web tool + comparison-verdict instructions.
         # NOTE: _knowledge_lines is a NESTED function (referenced via LOAD_FAST),
         # so its name never appears in co_names — the marker is the UNKNOWN
         # string constant inside it instead (walker lesson 2026-09-22).
-        ("model knowledge snapshot lines (2026-09-23)", "purpose: UNKNOWN", "string"),
         ("model_info web tool (2026-09-23)", "_model_info_lookup", "name"),
         ("model_info parser key (2026-09-23)", "model_info", "string"),
-        ("comparison verdicts instruction (2026-09-23)", "COMPARISON VERDICTS ON THE MODEL", "string"),
-        ("model knowledge lookup instruction (2026-09-23)", "MODEL KNOWLEDGE + LOOKUP ROUTING", "string"),
         # 2026-09-23 (user-approved AI-search policy): generation-only selection
         # scope + research-is-different wording + edit_model_notes url field.
         ("AI-search policy reword (2026-09-23)", "RESEARCH IS DIFFERENT", "string"),
         ("model_info research pointer (2026-09-23)", "knowledge section 13.5", "string"),
-        # 2026-09-23 (live confusion fix): model_info is Civitai-link-only —
-        # the lookup instruction + snapshot UNKNOWN line now route by URL type.
-        ("lookup routing by URL type (2026-09-23)", "ROUTED BY THE MODEL'S URL TYPE", "string"),
         # 2026-09-23 (Mods_to_make.md "Now"): model-selection rules (KEPT) — but
         # the printed per-model rationale was REMOVED 2026-09-28 (the plan card
         # now shows the model set); + the ask-AI image attachment (multimodal).
-        ("model-selection rule (2026-09-23)", "MODEL SELECTION (user mandate 2026-09-23", "string"),
-        ("rationale no-longer-printed rule (2026-09-28)", "NO LONGER written into the reply", "string"),
         ("ask-AI multimodal content builder (2026-09-23)", "_build_user_content", "name"),
-        # 2026-09-24 (user mandate): BOTH reply-form guards (plan-or-actions +
-        # prose-without-plan) DELETED — they swallowed approval cards. The
-        # marker is the AI-facing criteria list line (comments never reach the
-        # compiled bundle — lesson 2026-09-24).
-        ("guards removed + color_grading prompt line (2026-09-24)", "framing, angles, color_grading.", "string"),
         # 2026-09-24 (user mandate — anti-repetition): per-run SHUFFLE of the
         # building-blocks lists + the NO-EXAMPLES rule (the fixed scene list
         # in DIVERGE-THEN-SEASON anchored the AI to laundromat/greenhouse).
         ("per-run building-blocks shuffle (2026-09-24)", "LIST ORDER IS RANDOM", "string"),
         ("read-every-model rule (2026-09-24)", "READ EVERY ENTRY", "string"),
-        ("no-examples rule in prompt (2026-09-24)", "NO EXAMPLES RULE", "string"),
         # NOTE: the knowledge-file rule ("NO EXAMPLES IN THE INSTRUCTIONS") is
         # verified as a DATA-FILE marker at the bottom of main() —
         # assistant_knowledge.md is bundled data, not compiled code, so it can
@@ -1088,7 +917,6 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # must be ABSENT from the bundled module (a stale .pyc would still carry
         # it, so this absence IS the freshness proof).
         ("silent-agreement rule REMOVED (2026-09-28)", "SILENT AGREEMENT", "absent"),
-        ("edits-before-save-claim rule (2026-09-25)", "EDITS ARE MANDATORY BEFORE ANY SAVE CLAIM", "string"),
         # 2026-09-25 (Mods_to_make.md "Now" line 15): an image-analysis reply
         # may ONLY propose approval cards — never an app-plan block or a
         # generation offer. Generation belongs to the user, in the AI panel.
@@ -1134,19 +962,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # image (multiples of 16, >= 2 MP, no hard cap).
         # 2026-10-02 (user decision): the resolution-follows-framing rule is
         # REMOVED — the canvas size has NO connection to framing.
-        ("tier0 canvas-size rule (2026-10-02)", "CANVAS SIZE (user decision 2026-10-02)", "string"),
         ("resolution-follows-framing rule REMOVED (2026-10-02)", "RESOLUTION FOLLOWS THE FRAMING", "absent"),
-        # 2026-10-01 (user decision): the AI learns WHERE each kind of knowledge
-        # is recorded (general lessons -> guidelines; model-specific -> model
-        # record) instead of a "check both files" rule.
-        ("tier0 form-fill canonical rule (2026-09-25)", "FORM-FILL CANONICAL RULE", "string"),
         # 2026-11-24 (plan-first fix): the prompt/negative text must ride in the
         # action's "value" field, named explicitly so the model stops renaming it.
         ("payload-size log line (2026-09-25)", "Payload assembled: %d chars", "string"),
-        ("unified edit target list (2026-09-25)", "taste_profile | model:<filename>", "string"),
         # 2026-09-25 (user mandate): the six legacy edit actions are RETIRED in
         # favour of ONE `edit` action; a typeless action is dropped loudly.
-        ("unified edit action doc (2026-09-25)", "THE ONE MEMORY-EDIT ACTION", "string"),
         ("typeless-action guard (2026-09-25)", "Dropping a TYPELESS action", "string"),
         ("legacy edit normalization (2026-09-25)", "normalized to edit (target=", "string"),
         ("request_visual_log action doc (2026-09-25)", "request_visual_log", "string"),
@@ -1157,37 +978,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # INSIDE the intent text, so the images were never tagged): the
         # comparison tags are now a HARD RULE with a mandatory self-check, and
         # the visual-analysis protocol compares attached experiment images.
-        ("experiment tags are top-level fields (2026-09-27)", "TOP-LEVEL keys on the action object", "string"),
-        ("experiment self-check rule (2026-09-27)", "EXPERIMENT SELF-CHECK", "string"),
         ("experiment analysis from attached images (2026-09-27)", "belong to an EXPERIMENT", "string"),
-        # 2026-09-27 (user mandate): experiment THOROUGHNESS (no cap) + the
-        # character LoRA-stack-at-creation rule + the source-priority rule.
-        ("experiment thoroughness rule (2026-09-27)", "THOROUGHNESS OVER BREVITY", "string"),
-        ("source priority rule (2026-09-27)", "SOURCE PRIORITY — THE USER AND YOUR OWN NOTES OUTWEIGH OUTSIDE CLAIMS", "string"),
-        # 2026-09-27 (user mandate): the character LoRA stack must be PROVEN +
-        # user-PREFERRED only — never a LoRA chosen from the author's notes.
-        # 2026-09-27 (user mandate): new creations are INDEPENDENT of past
-        # creations, and an experiment is designed from the current request +
-        # the open questions only (comparability is within-batch).
-        ("experiment is independent (2026-09-27)", "AN EXPERIMENT IS INDEPENDENT", "string"),
-        # 2026-09-27 (user mandate): an experiment's BASELINE is the user's
-        # preferred image (the preferences are held constant and only the tested
-        # variable changes), a test is a TWO-PART check (target effect AND no
-        # preference damage), the reply prints a "Held constant this batch:"
-        # line, and preference-regression lessons are recorded after rating.
-        ("experiment two-part check (2026-09-27)", "A TEST IS A TWO-PART CHECK", "string"),
-        ("held-constant-this-batch line (2026-09-27)", "Held constant this batch:", "string"),
-        ("preference-regression lesson (2026-09-27)", "PREFERENCE-REGRESSION LESSON", "string"),
         # 2026-09-27 (user request): when the plan parser rejects an app-plan
         # block, it now logs a plain-English diagnosis (quote/brace balance) plus
         # the FULL raw block, so the exact break is visible in dashboard.log.
         ("rejected plan block diagnosis (2026-09-27)", "REJECTED PLAN BLOCK — diagnosis:", "string"),
-        # 2026-09-27 (Mods_to_make.md lines 3/5/7/11): the experiment-announcement
-        # ban, the running-average guidance refinement, one-batch-at-a-time, and
-        # the check-history-before-fetching rule (backend + dist copies synced).
-        ("never announce a running experiment (2026-09-27)", "NEVER ANNOUNCE OR RECORD A RUNNING EXPERIMENT", "string"),
-        ("new results refine the guidance (2026-09-27, reworded 2026-09-30)", "NEW RESULTS REFINE THE GUIDANCE", "string"),
-        ("one batch at a time rule (2026-09-27)", "ONE BATCH AT A TIME", "string"),
         # 2026-09-30 (user mandate): the evidence-weight system (updated state of
         # evidence, weight tags, coverage, movement rules, hypotheses-not-mandates).
         # 2026-09-30 (user mandate, after the 11:22 degeneration + the auto-analysis
@@ -1201,12 +996,6 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # to classify its own memory rules; analysis targets the most recent
         # image turn only.
         ("which images to analyze rule (2026-09-30)", "WHICH IMAGES TO ANALYZE (direct action)", "string"),
-        # 2026-10-02 (reference-image stages 2-5): the Tier 0 block teaching the
-        # AI the ways to use a picture + the user-only training rule.
-        ("reference pictures block (2026-10-02)", "REFERENCE PICTURES (user request 2026-10-02)", "string"),
-        ("face-swap mode (2026-10-02)", "SWAP THIS FACE (ReActor)", "string"),
-        ("pose-control mode (2026-10-02)", "MATCH THIS POSE (Krea-2 pose ControlNet)", "string"),
-        ("LoRA creation by the agent (2026-11-26)", "CREATING A LoRA (user decision 2026-11-26)", "string"),
     ],
     "backend.graph_validate": [
         # 2026-11-27 (graph pre-flight, Layer 2): the new module that checks a
@@ -2385,6 +2174,137 @@ def main() -> int:
         ('backend/tier0_rules.md', 'default for all video models that support it (MiniMax H3, WanH3 Hybrid, and Wan 2.2)'),
         ('dist/tier0_rules.md', 'default for all video models that support it (MiniMax H3, WanH3 Hybrid, and Wan 2.2)'),
         ('backend/assistant.py', 'handoff-plan-writer'),
+        # 2026-12-30: these rules were only matched inside the never-sent prompt text
+        # deleted from assistant.py; they are checked in the live file that states them.
+        ('backend/assistant_knowledge.md', 'under the key "_inline_graph"'),
+        ('dist/assistant_knowledge.md', 'under the key "_inline_graph"'),
+        ('backend/tier0_rules.md', 'VIDEO GRAPH EXCEPTION (user decision'),
+        ('dist/tier0_rules.md', 'VIDEO GRAPH EXCEPTION (user decision'),
+        ('backend/assistant_knowledge.md', 'The VideoHelperSuite pack (HARD RULE, 2026-11-23)'),
+        ('dist/assistant_knowledge.md', 'The VideoHelperSuite pack (HARD RULE, 2026-11-23)'),
+        ('backend/tier0_rules.md', 'face_identities'),
+        ('dist/tier0_rules.md', 'face_identities'),
+        ('backend/assistant_guidelines.md', 'EVERY TASTE LINE CARRIES A TIER TAG'),
+        ('dist/assistant_guidelines.md', 'EVERY TASTE LINE CARRIES A TIER TAG'),
+        ('backend/tier0_rules.md', '"face_reference" for one swapped face'),
+        ('dist/tier0_rules.md', '"face_reference" for one swapped face'),
+        ('backend/assistant_knowledge.md', 'A BODY TYPE may carry a `reference_image`'),
+        ('dist/assistant_knowledge.md', 'A BODY TYPE may carry a `reference_image`'),
+        ('backend/assistant_knowledge.md', "THE MODEL'S HEAD LINE IS NOT EDITABLE"),
+        ('backend/tier0_rules.md', 'NEVER RESEND THE SAME TEXT'),
+        ('dist/tier0_rules.md', 'NEVER RESEND THE SAME TEXT'),
+        ('backend/assistant_knowledge.md', 'open questions live in their OWN file'),
+        ('backend/assistant_guidelines.md', 'any CONFIRMED, user-verified model'),
+        ('dist/assistant_guidelines.md', 'any CONFIRMED, user-verified model'),
+        ('backend/assistant_knowledge.md', 'FETCH the open questions for a normal generation'),
+        ('backend/assistant_knowledge.md', 'THE OPEN-QUESTIONS EDIT SHAPE IS FIXED'),
+        ('dist/assistant_knowledge.md', 'THE OPEN-QUESTIONS EDIT SHAPE IS FIXED'),
+        ('backend/assistant_knowledge.md', 'approval card is LOST when the pod is terminated'),
+        ('dist/assistant_knowledge.md', 'approval card is LOST when the pod is terminated'),
+        ('backend/assistant_knowledge.md', 'DISCARD THE LEAST UNIQUE'),
+        ('dist/assistant_knowledge.md', 'DISCARD THE LEAST UNIQUE'),
+        ('backend/tier0_creative_process.md', 'ASK BEFORE YOU CREATE (HARD RULE, user mandate 2026-09-27)'),
+        ('dist/tier0_creative_process.md', 'ASK BEFORE YOU CREATE (HARD RULE, user mandate 2026-09-27)'),
+        ('backend/assistant_knowledge.md', 'RECOGNIZED FIELD LABELS ONLY (user mandate 2026-09-27'),
+        ('dist/assistant_knowledge.md', 'RECOGNIZED FIELD LABELS ONLY (user mandate 2026-09-27'),
+        ('backend/assistant_knowledge.md', 'AUTHOR vs YOUR NOTES (user mandate 2026-09-27)'),
+        ('dist/assistant_knowledge.md', 'AUTHOR vs YOUR NOTES (user mandate 2026-09-27)'),
+        ('backend/assistant_knowledge.md', 'READ-ONLY — NEVER edit it, never append to it'),
+        ('dist/assistant_knowledge.md', 'READ-ONLY — NEVER edit it, never append to it'),
+        ('backend/assistant_knowledge.md', 'NO OPEN-QUESTION OR GUIDELINE CHANGES WHILE AN EXPERIMENT IS RUNNING'),
+        ('backend/assistant_knowledge.md', 'AN ANSWERED OPEN QUESTION IS REMOVED'),
+        ('backend/assistant_knowledge.md', 'OPEN QUESTIONS ARE FOR EXPERIMENTS ONLY'),
+        ('backend/assistant_knowledge.md', 'pauses there for the user to choose; the app labels the step automatically'),
+        ('backend/assistant_knowledge.md', 'see the FUTURE-EXPERIMENT IDEAS rule'),
+        ('dist/assistant_knowledge.md', 'see the FUTURE-EXPERIMENT IDEAS rule'),
+        ('backend/assistant_knowledge.md', 'you MUST fetch `open_questions`'),
+        ('dist/assistant_knowledge.md', 'you MUST fetch `open_questions`'),
+        ('backend/assistant_knowledge.md', 'PROMPT SKELETON (user mandate 2026-09-25, HARD RULE'),
+        ('dist/assistant_knowledge.md', 'PROMPT SKELETON (user mandate 2026-09-25, HARD RULE'),
+        ('backend/assistant_knowledge.md', 'The skeleton is a silent DESIGN'),
+        ('dist/assistant_knowledge.md', 'The skeleton is a silent DESIGN'),
+        ('backend/assistant_knowledge.md', 'DESIGN AGAINST THE GRADING'),
+        ('backend/assistant_knowledge.md', 'NO DUPLICATE GENERATIONS (HARD RULE, user mandate 2026-09-23)'),
+        ('dist/assistant_knowledge.md', 'NO DUPLICATE GENERATIONS (HARD RULE, user mandate 2026-09-23)'),
+        ('dist/assistant_knowledge.md', 'DESIGN AGAINST THE GRADING'),
+        ('backend/assistant_knowledge.md', 'BLINDING REMOVED (user decision 2026-09-25)'),
+        ('backend/tier0_rules.md', 'Every experiment enqueue_generation step carries the'),
+        ('dist/tier0_rules.md', 'Every experiment enqueue_generation step carries the'),
+        ('backend/assistant_knowledge.md', 'COMPARISON VARIANTS ALWAYS SHARE THE SEED'),
+        ('dist/assistant_knowledge.md', 'COMPARISON VARIANTS ALWAYS SHARE THE SEED'),
+        ('backend/tier0_creative_process.md', 'The 5-minute generation budget is shared between'),
+        ('dist/tier0_creative_process.md', 'The 5-minute generation budget is shared between'),
+        ('backend/tier0_creative_process.md', 'Selected concept:'),
+        ('dist/tier0_creative_process.md', 'Selected concept:'),
+        ('backend/tier0_creative_process.md', 'the feeling the image should leave in the viewer'),
+        ('dist/tier0_creative_process.md', 'the feeling the image should leave in the viewer'),
+        ('backend/assistant_knowledge.md', 'FIT TO THE VIBE COMES FIRST'),
+        ('backend/tier0_creative_process.md', 'steer them toward the Broad themes'),
+        ('dist/tier0_creative_process.md', 'steer them toward the Broad themes'),
+        ('backend/assistant_guidelines.md', 'roam freely OUTSIDE it'),
+        ('dist/assistant_guidelines.md', 'roam freely OUTSIDE it'),
+        ('backend/assistant_guidelines.md', 'RECORDED EVIDENCE IS VALID JUSTIFICATION'),
+        ('dist/assistant_guidelines.md', 'RECORDED EVIDENCE IS VALID JUSTIFICATION'),
+        ('backend/assistant_knowledge.md', 'add_model for a file already on the pod is free'),
+        ('dist/assistant_knowledge.md', 'add_model for a file already on the pod is free'),
+        ('backend/assistant_knowledge.md', 'A model with purpose UNKNOWN is a legitimate candidate'),
+        ('dist/assistant_knowledge.md', 'A model with purpose UNKNOWN is a legitimate candidate'),
+        ('backend/assistant_knowledge.md', '`use_recipe` — FORBIDDEN for IMAGE generation'),
+        ('dist/assistant_knowledge.md', '`use_recipe` — FORBIDDEN for IMAGE generation'),
+        ('backend/tier0_creative_process.md', 'originality'),
+        ('dist/tier0_creative_process.md', 'originality'),
+        ('backend/tier0_creative_process.md', 'most unique, creative, interesting story'),
+        ('dist/tier0_creative_process.md', 'most unique, creative, interesting story'),
+        ('backend/assistant_knowledge.md', 'non-ASCII character (em dash, curly quote, ellipsis, multiplication sign'),
+        ('dist/assistant_knowledge.md', 'non-ASCII character (em dash, curly quote, ellipsis, multiplication sign'),
+        ('backend/assistant_knowledge.md', 'NEVER emit the form-fill actions'),
+        ('dist/assistant_knowledge.md', 'NEVER emit the form-fill actions'),
+        ('backend/assistant_knowledge.md', 'purpose: UNKNOWN'),
+        ('dist/assistant_knowledge.md', 'purpose: UNKNOWN'),
+        ('backend/assistant_knowledge.md', 'propose the verdict via `edit` with target model:<filename>'),
+        ('dist/assistant_knowledge.md', 'propose the verdict via `edit` with target model:<filename>'),
+        ('backend/assistant_knowledge.md', 'model_info WEB TOOL (user-approved plan 2026-09-23)'),
+        ('dist/assistant_knowledge.md', 'model_info WEB TOOL (user-approved plan 2026-09-23)'),
+        ('backend/assistant_knowledge.md', 'Route by URL type: civitai.com link'),
+        ('dist/assistant_knowledge.md', 'Route by URL type: civitai.com link'),
+        ('backend/assistant_knowledge.md', 'MODEL-SELECTION IS SILENT (HARD RULE'),
+        ('dist/assistant_knowledge.md', 'MODEL-SELECTION IS SILENT (HARD RULE'),
+        ('backend/assistant_knowledge.md', 'print a rationale, a model list, or a model set'),
+        ('dist/assistant_knowledge.md', 'print a rationale, a model list, or a model set'),
+        ('backend/assistant_knowledge.md', 'NO EXAMPLES IN THE INSTRUCTIONS'),
+        ('backend/assistant_knowledge.md', 'EDITS BEFORE ANY SAVE CLAIM (user mandate 2026-09-25'),
+        ('dist/assistant_knowledge.md', 'EDITS BEFORE ANY SAVE CLAIM (user mandate 2026-09-25'),
+        ('backend/tier0_rules.md', 'CANVAS SIZE (user decision 2026-10-02)'),
+        ('dist/tier0_rules.md', 'CANVAS SIZE (user decision 2026-10-02)'),
+        ('backend/tier0_rules.md', 'FORM-FILL CANONICAL RULE'),
+        ('dist/tier0_rules.md', 'FORM-FILL CANONICAL RULE'),
+        ('backend/tier0_rules.md', 'edit (target: guidelines|knowledge|taste_profile'),
+        ('dist/tier0_rules.md', 'edit (target: guidelines|knowledge|taste_profile'),
+        ('backend/assistant_knowledge.md', 'THE ONE MEMORY-EDIT ACTION'),
+        ('backend/assistant_knowledge.md', 'TOP-LEVEL keys on the action object'),
+        ('dist/assistant_knowledge.md', 'TOP-LEVEL keys on the action object'),
+        ('backend/tier0_rules.md', 'SELF-CHECK before ending: every open question'),
+        ('dist/tier0_rules.md', 'SELF-CHECK before ending: every open question'),
+        ('backend/assistant_guidelines.md', 'Design experiment batches THOROUGHLY'),
+        ('backend/assistant_guidelines.md', 'SOURCE PRIORITY — THE USER AND YOUR OWN NOTES OUTWEIGH OUTSIDE CLAIMS'),
+        ('backend/assistant_knowledge.md', 'EXPERIMENTS ARE INDEPENDENT (HARD RULE'),
+        ('dist/assistant_knowledge.md', 'EXPERIMENTS ARE INDEPENDENT (HARD RULE'),
+        ('backend/tier0_rules.md', 'A TEST IS A TWO-PART CHECK'),
+        ('dist/tier0_rules.md', 'A TEST IS A TWO-PART CHECK'),
+        ('backend/tier0_rules.md', 'Held constant this batch:'),
+        ('dist/tier0_rules.md', 'Held constant this batch:'),
+        ('backend/tier0_rules.md', 'PREFERENCE-REGRESSION LESSON'),
+        ('dist/tier0_rules.md', 'PREFERENCE-REGRESSION LESSON'),
+        ('backend/assistant_knowledge.md', 'NEVER ANNOUNCE OR RECORD A RUNNING EXPERIMENT'),
+        ('backend/assistant_knowledge.md', 'NEW RESULTS REFINE THE GUIDANCE'),
+        ('backend/assistant_knowledge.md', 'no new batch on your own until the user asks'),
+        ('dist/assistant_knowledge.md', 'no new batch on your own until the user asks'),
+        ('backend/tier0_rules.md', 'TO USE A DIFFERENT STORED PICTURE FOR ONE JOB ONLY'),
+        ('dist/tier0_rules.md', 'TO USE A DIFFERENT STORED PICTURE FOR ONE JOB ONLY'),
+        ('backend/assistant_knowledge.md', 'SWAP THIS FACE (ReActor)'),
+        ('backend/assistant_knowledge.md', 'MATCH THIS POSE (Krea-2 pose ControlNet)'),
+        ('backend/tier0_creative_process.md', 'LoRA-creation workflow (fetch knowledge_section'),
+        ('dist/tier0_creative_process.md', 'LoRA-creation workflow (fetch knowledge_section'),
     ]
     # FRESH-INSTALL FALLBACK (2026-09-30, user-requested AI-memory reset): the
     # user deleted dist/assistant_guidelines.md + dist/assistant_knowledge.md

@@ -2251,19 +2251,8 @@ Key properties:
   (`open_questions.json`), NOT in the guidelines — read them with the
   `open_questions` fetch and change them with an `edit` action (target:
   open_questions).
-- **User-approved application (user mandate 2026-09-22):** guideline changes
-  are PROPOSED with the `edit_guidelines` action as a standalone ```app-actions
-  card (`POST /api/assistant/guidelines/apply`, same verbatim find/replace
-  engine) and applied only after the USER approves the red/green diff —
-  guideline edits are the ONE action that still needs approval; everything
-  else is autonomous. NEVER put edit_guidelines inside a generation app-plan
-  (the agent engine refuses it). The action may carry an `episodes` list
-  naming the output files the edit distills; those episodes are marked
-  consumed on approval and stop being fed to the AI.
-- **Feedback detection:** casual chat feedback ("too dark", "perfect face")
-  counts as an episode and must trigger an edit_guidelines proposal in the
-  SAME reply. Feedback can arrive for ANY image, however old — the episode is
-  rebuilt from the image's stored metadata.
+- **User-approved application (user mandate 2026-09-22):** guideline changes are PROPOSED with the `edit` action (target: guidelines) and applied only after the USER approves the red/green comparison. NEVER put a guideline edit inside a generation app-plan (the agent engine refuses it). The action may carry an `episodes` list naming the output files the edit distills; those episodes are marked consumed on approval and stop being fed to the AI.
+- **Feedback detection:** casual chat feedback counts as an episode. Discuss it first, as DISCUSS BEFORE YOU EDIT in your rules says; propose the guideline edit only after that discussion. Feedback can arrive for ANY image, however old — the episode is rebuilt from the image's stored metadata.
 - **Experimentation:** manual (🧪 Experiment button → the AI proposes a
   THOROUGH app-plan of test generations — as many as the variable supports,
   with NO cap, each answering ONE open question from ONE section, each built
@@ -2457,7 +2446,7 @@ general rule survives for other contexts. Every rewrite leaves ONE coherent
   (baseline vs baseline + one LoRA, same seed) teach what each model/LoRA
   contributes. COMPARISON VARIANTS ALWAYS SHARE THE SEED so the only
   difference is the tested variable. After the user rates, the verdict is
-  routed to BOTH: edit_guidelines (the taste lesson) AND edit_model_notes
+  routed to BOTH: `edit` with target guidelines (the taste lesson) AND `edit` with target model:<filename>
   (the fact lesson — what the model/LoRA does), proposed as separate
   user-approved actions. RECORD A PREFERENCE REGRESSION TOO (user mandate
   2026-09-27): if a variant won on its target quality but weakened a liked
@@ -2824,9 +2813,9 @@ recipe's model combination wholesale (you never see recipes anyway).
   and the guidelines do not already settle it: pick one for today's image
   (always decide — no hedging), say the other candidate exists, and propose a
   showdown test (same prompt + seed + settings, one generation per candidate).
-  After the user rates, propose the verdict via edit_model_notes as a
+  After the user rates, propose the verdict via `edit` with target model:<filename> as a
   "comparisons" entry on BOTH models; the taste lesson goes to
-  edit_guidelines as usual. NEVER re-deliberate a comparison that is already
+  `edit` with target guidelines as usual. NEVER re-deliberate a comparison that is already
   recorded on the models — the recorded verdict decides instantly.
 - **NO GENERATION HISTORY (user mandate 2026-09-23):** the snapshot contains
   NO generation history and no recent outputs. On REGULAR requests it also
@@ -3482,7 +3471,7 @@ generations only. When queuing a video model, queue its matching video VAE.
   meaning must not) with the seed identical. The skeleton is a silent DESIGN
   FLOOR — check the categories in your own reasoning; NEVER write a visible
   SKELETON self-check line into the reply. Your own prompting lessons live in
-  the guidelines Prompting notes section (propose via edit_guidelines).
+  the guidelines Prompting notes section (propose via `edit` with target guidelines).
 - **DESIGN AGAINST THE GRADING CRITERIA (user decision 2026-09-27):** fetch
   `prompt_blueprint` — it returns the skeleton categories AND the per-criterion
   list the user's feedback window grades against, in two separate sections.

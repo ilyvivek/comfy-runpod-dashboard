@@ -65,7 +65,7 @@ state). Conditional messages that can appear mid-turn are appended at the end, l
 
 
 def main() -> None:
-    system = assistant.SYSTEM_PROMPT + assistant.load_guidelines() + assistant.load_knowledge()
+    system = assistant.build_system_prompt()  # the live Tier-0 prompt the app sends
     try:
         snapshot = asyncio.run(assistant._build_state_snapshot(None))
     except Exception as exc:  # best effort — the dump must never fail hard
