@@ -1053,3 +1053,11 @@ Main chat [gemini-4-neon-low]: ~22 API steps, ~57k avg context, 85% cache hit. 5
 - **What went well:** Batched hand-off read + LEARNINGS.md + git diff in turn 1; concise plan-before-edit; delegated revert + commit + build + relaunch to a single Hydrogen Low helper cleanly.
 - **Misses:** None.
 - **Next time:** Keep the same tight batching and one-shot Hydrogen Low delegation.
+
+## 2026-12-29 — Claude Code — Gemini rules port, experiment view, ratings, compare and chat fixes
+
+- **Task:** Port Gemini rules and checks to Claude; experiment view on normal cards; 10-star ratings; video comparison; chat stop, line breaks, copy, revert. Build, full review and push handed to the next chat.
+- **Numbers:** Main 16 steps at 193k average context; 5 Sonnet implementers (9-24 steps, 107k-134k average) and 1 web-fetch; 0 builds, 0 polling.
+- **What went well:** Causes found in code before the plan; five helpers with separate files and a fixed shared API ran in parallel with no clashes.
+- **Misses:** The first look printed whole hooks, skills and log lines into the main chat, so it passed the 150k limit by step 5. All five implementers went over 100k average context.
+- **Next time:** Let an investigator compare large rule and hook sets and return only the differences.

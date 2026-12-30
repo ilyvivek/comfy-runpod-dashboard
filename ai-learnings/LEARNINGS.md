@@ -95,7 +95,7 @@ helper** — the user never has to switch the main chat's model or thinking leve
    "Claude Haiku"); the coder's own cheapest only if that one hit its limit. A refusal over sexual
    content → retry the same config in a NEW session; 3 refusals in a row (first try + 2 retries, user decision 2026-12-22) → next higher model
    (other subscription first, then the coder's: Hydrogen → Carbon → Haiku → Sonnet), same rule;
-   OpenRouter only after all refuse. Test prompts are ALWAYS explicit. Teardown restores the config.
+   OpenRouter only after all refuse. Test prompts are ALWAYS explicit, except video cases, which use plain prompts (user decision 2026-12-25). Teardown restores the config.
    **Exception (user decision 2026-12-22, updated):** Hydrogen and Haiku refuse explicit prompts, so
    explicit generation cases start at "Claude Sonnet" (Claude Code) / "Gemini Neon" (Antigravity);
    skip configs that do not exist.
@@ -186,3 +186,4 @@ helper** — the user never has to switch the main chat's model or thinking leve
 57. - A harness auto-retry that presses an app button must first check the button's side effects (e.g. Retry terminates the pod) and only fire on a whole-launch failure, never on one rejected race leg. (Claude Code, 2026-12-24) (Claude Code, 2026-12-24)
 58. Before any non-AI harness pod launch, verify the recipe_id exists with a workflow graph in live GET /api/recipes and confirm the launched GPU meets the model's VRAM floor (>=48 GB for H3); never guess API fields or reuse sidecar recipe IDs. (Antigravity, 2026-12-26)
 59. Implementer helpers must wait for a background build_exe.bat completion notification and include its RESULT: line before reporting back — never return while a build is still running. (Antigravity, 2026-12-28)
+60. - When a request means comparing whole rule, hook or skill folders, an investigator reads them and returns only the differences; the main chat never prints them (one such look passed the 150k limit by step 5). (Claude Code, 2026-12-29)
