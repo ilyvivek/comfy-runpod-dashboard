@@ -1131,3 +1131,11 @@ Numbers: main 25 API steps at 116k avg context (over the 100k limit); helpers 10
 Good: field names fixed up front between backend and UI helpers; helpers never shared a file; review caught left-out model names being truncated; the publish check compared the live post with an image post and found missing details.
 Misses: main context jumped about 60k from printing whole publish code, the upload driver and a full diff in the main chat; helpers with 5-6 items ran at 137-155k average; five diffs left unreviewed for the next chat.
 Next time: an investigator traces a feature end to end; the main chat reads only the deciding hunks.
+
+## 2026-12-30 — Claude Code — Details panel, video publishing, review
+
+Task: review of yesterday's unreviewed diffs, video publishing like images, facts store (GPU, times, cost), Details panel redesign. 7 Sonnet helpers, 7 commits, no build (handed on).
+Numbers: main 23 steps at 103k avg context; helpers 10-19 steps at 83k-128k avg. No re-reads, no polling, app left alone. About 25 min.
+Good: three read-only checks ran in parallel first; one written data format let backend and UI helpers work at the same time; a review caught a stale build marker before the build; a helper's side finding (repair doubled unnumbered plan steps) was reproduced and fixed.
+Misses: the chat started near 75k context and passed the cutoff before the build; briefs with 6-8 items ran at 113-128k average.
+Next time: keep the build and final review for a chat of their own when a hand-off already holds three workstreams.
