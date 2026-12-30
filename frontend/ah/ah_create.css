@@ -1377,84 +1377,39 @@ html.ah .ah-exp-wrap {
     flex-direction: column;
     gap: 10px;
 }
-html.ah .ah-exp-round-head {
-    grid-column: 1 / -1;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    flex-wrap: wrap;
-    padding: 4px 2px 0;
-}
-html.ah .ah-exp-round-title-wrap {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-    flex-wrap: wrap;
-}
-html.ah .ah-exp-sent-badge {
-    font-size: 11px;
-    font-weight: 600;
-    padding: 2px 8px;
-    border-radius: 999px;
-    background: rgba(var(--accent-rgb), .18);
-    color: var(--accent);
-    border: 1px solid rgba(var(--accent-rgb), .35);
-}
-html.ah .ah-exp-round-send {
-    font-size: 11.5px;
-    padding: 5px 11px;
-    border-radius: 999px;
-}
-html.ah .ah-exp-stills {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-}
-html.ah .ah-exp-still-card {
-    all: unset;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    padding: 5px 10px 5px 5px;
-    border-radius: 12px;
-    background: var(--ah-card);
-    border: 1px solid var(--ah-card-border);
-    box-shadow: inset 0 1px 0 var(--ah-hl);
-    transition: border-color .15s;
-}
-html.ah .ah-exp-still-card:hover { border-color: rgba(var(--accent-rgb), .45); }
-html.ah .ah-exp-still-thumb {
-    width: 44px;
-    height: 44px;
-    border-radius: 8px;
-    overflow: hidden;
-    background: var(--field);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex: none;
-}
-html.ah .ah-exp-still-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-html.ah .ah-exp-still-ph { font-size: 10px; color: var(--dim); }
-html.ah .ah-exp-still-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-html.ah .ah-exp-still-tag { font-size: 11.5px; font-weight: 600; color: var(--text); }
-html.ah .ah-exp-still-sub { font-size: 11px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
-
-html.ah .ah-exp-cards {
+html.ah .ah-exp-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
-    gap: 12px;
+    gap: 10px;
     align-items: start;
+}
+html.ah .ah-exp-seed-head {
+    font-size: 11.5px;
+    color: var(--dim);
+    text-align: center;
+    padding-bottom: 2px;
+}
+html.ah .ah-exp-row-head {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-top: 6px;
+}
+html.ah .ah-exp-row-lbl { font-size: 13px; font-weight: 500; }
+html.ah .ah-exp-row-diff {
+    font-size: 11px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: var(--field);
+    color: var(--dim);
+    align-self: flex-start;
 }
 html.ah .ah-exp-cell.ah-gs,
 html.ah .ah-exp-cell {
     border-radius: 16px;
-    padding: 10px;
+    padding: 6px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 6px;
     min-width: 0;
     background: var(--ah-card);
     border: 1px solid var(--ah-card-border);
@@ -1465,64 +1420,6 @@ html.ah .ah-exp-cell {
 html.ah .ah-exp-cell.pinned {
     box-shadow: 0 0 0 2px var(--accent);
 }
-html.ah .ah-exp-card-top {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-}
-html.ah .ah-exp-id-pill {
-    font: 600 11px Jost, sans-serif;
-    letter-spacing: .06em;
-    padding: 3px 8px;
-    border-radius: 999px;
-    background: var(--glass2);
-    color: var(--text);
-    flex: none;
-}
-html.ah .ah-exp-role-pill {
-    font-size: 11px;
-    font-weight: 500;
-    padding: 3px 8px;
-    border-radius: 999px;
-    background: var(--field);
-    color: var(--text);
-    flex: none;
-}
-html.ah .ah-exp-seed-tag {
-    font-size: 11px;
-    color: var(--dim);
-    margin-left: auto;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-html.ah .ah-pin {
-    all: unset;
-    cursor: pointer;
-    width: 24px;
-    height: 24px;
-    border-radius: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: var(--glass2);
-    color: var(--text);
-    font: 600 12px Jost, sans-serif;
-    flex: none;
-    transition: transform .15s, background .15s;
-}
-html.ah .ah-pin:hover { transform: scale(1.08); }
-html.ah .ah-pin.on {
-    background: var(--accent);
-    color: var(--accentText);
-}
-html.ah .ah-exp-diff {
-    font-size: 12px;
-    line-height: 1.4;
-    color: var(--dim);
-    word-break: break-word;
-}
 html.ah .ah-exp-cell-media { position: relative; }
 html.ah .ah-exp-cell-tile {
     width: 100%;
@@ -1530,16 +1427,38 @@ html.ah .ah-exp-cell-tile {
     border-radius: 12px;
 }
 html.ah .ah-exp-cell-tile.land { aspect-ratio: 16 / 9; }
-html.ah .ah-exp-vid-badge {
+html.ah .ah-exp-id-pill {
     position: absolute;
-    left: 8px;
-    top: 8px;
-    font: 600 10px Jost, sans-serif;
-    letter-spacing: .07em;
-    padding: 2px 7px;
+    left: 6px;
+    top: 6px;
+    font: 600 11px Jost, sans-serif;
+    letter-spacing: .06em;
+    padding: 3px 7px;
     border-radius: 999px;
     background: var(--glass2);
     color: var(--text);
+}
+html.ah .ah-pin {
+    all: unset;
+    cursor: pointer;
+    position: absolute;
+    right: 6px;
+    top: 6px;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--glass2);
+    color: var(--text);
+    font: 600 12px Jost, sans-serif;
+    transition: transform .15s, background .15s;
+}
+html.ah .ah-pin:hover { transform: scale(1.08); }
+html.ah .ah-pin.on {
+    background: var(--accent);
+    color: var(--accentText);
 }
 html.ah .ah-exp-live-bar {
     position: absolute;
@@ -1555,37 +1474,22 @@ html.ah .ah-exp-live-bar {
     flex-direction: column;
     gap: 4px;
 }
-html.ah .ah-stars-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-}
 html.ah .ah-stars {
     display: flex;
     gap: 1px;
-    justify-content: flex-start;
-    flex-wrap: nowrap;
+    justify-content: center;
 }
 html.ah .ah-star-btn {
     all: unset;
     cursor: pointer;
-    font-size: 13.5px;
+    font-size: 15px;
     line-height: 1;
-    padding: 1.5px;
+    padding: 2px;
     color: var(--dim2);
     transition: transform .12s, color .12s;
 }
 html.ah .ah-star-btn.on { color: var(--accent); }
 html.ah .ah-star-btn:hover { transform: scale(1.18); color: var(--accent); }
-html.ah .ah-star-val {
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--dim);
-    min-width: 28px;
-    text-align: right;
-    flex: none;
-}
 
 html.ah .ah-exp-note {
     min-width: 0;
@@ -1597,11 +1501,7 @@ html.ah .ah-exp-note {
     padding: 7px 9px;
     background: var(--field);
     color: var(--text);
-    font-family: inherit;
     font-size: 12px;
-    line-height: 1.4;
-    resize: vertical;
-    min-height: 46px;
 }
 html.ah .ah-exp-note:focus { box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), .55); }
 

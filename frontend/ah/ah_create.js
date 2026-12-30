@@ -46,11 +46,10 @@
         experiments: [],
         characters: [],
         expandedCards: {},
-        expRatings: {}, // id -> 1..10
+        expRatings: {}, // id -> 1..5
         expNotes: {},   // id -> string
         expPinned: [],  // up to 2 ids
         expGeneralNote: "",
-        expSentRounds: {}, // roundKey -> true
         compareOpen: false,
         compareMode: "side", // side | swipe | flicker
         compareSyncZoom: true,
@@ -739,7 +738,7 @@
             thumbs,
             image_count: doneImages().length,
             nb_cards: Array.isArray(S.nbCards) ? S.nbCards : [],
-            experiment_state: { ratings: S.expRatings, notes: S.expNotes, pinned: S.expPinned, general: S.expGeneralNote, exp_ids: S.expIds, sent_rounds: S.expSentRounds },
+            experiment_state: { ratings: S.expRatings, notes: S.expNotes, pinned: S.expPinned, general: S.expGeneralNote, exp_ids: S.expIds },
         };
         if (cs) {
             payload.history = cs.history;
@@ -891,7 +890,6 @@
         S.expNotes = Object.assign({}, ex.notes || {});
         S.expPinned = Array.isArray(ex.pinned) ? ex.pinned.slice(0, 2) : [];
         S.expGeneralNote = ex.general || "";
-        S.expSentRounds = Object.assign({}, ex.sent_rounds || {});
         if (ex.exp_ids) Object.assign(S.expIds, ex.exp_ids);
         const gEl = $("ah-exp-general-note");
         if (gEl) gEl.value = S.expGeneralNote;
@@ -2941,8 +2939,7 @@
                 updateExpBottomBar();
             }
             const cells = collectExperimentModel();
-            const sentSig = Object.keys(S.expSentRounds).filter((k) => S.expSentRounds[k]).sort().join(",");
-            const expSig = "EXP::" + S.activeId + "::" + approvalSig + "::" + sentSig + "::" + cells.map((c) =>
+            const expSig = "EXP::" + S.activeId + "::" + approvalSig + "::" + cells.map((c) =>
                 `${c.id}:${c.running ? 1 : 0}:${c.pct}:${c.status}:${c.outputName}:${S.expPinned.indexOf(c.id)}:${S.expRatings[c.id] || 0}:${c.seed}:${c.variant}:${c.diff}`
             ).join("|");
             const focusedInExp = document.activeElement && container.contains(document.activeElement) && document.activeElement.matches(".ah-exp-note");
@@ -3407,17 +3404,11 @@
             const seed = applied.seed != null ? applied.seed : p.seed;
             const running = j.status === "generating" || j.status === "preparing" || j.status === "pending";
             const ld = running ? liveDetail(j) : { pct: 0, text: "" };
-            const isVideo = isVideoJob(j);
-            const titleHint = String(j.job_name || j.post_title || p.post_title || p.variant_label || "");
-            const explicitStill = !isVideo && (j.role === "still" || p.role === "still" || /opening\s*still|first\s*frame/i.test(titleHint));
-            const roundKey = String(j.run_id || (found && found.grp && (found.grp.run_id || found.grp.variable)) || p.run_id || "default");
-            const variable = (found && found.grp && found.grp.variable) || p.variable || j.post_title || p.post_title || "Experiment round";
             cells.push({
                 id: eid || ("J" + String(j.job_id || idx).replace(/[^A-Za-z0-9]/g, "").slice(-3).toUpperCase()),
-                roundKey,
-                variable,
-                variant: explicitStill ? "still" : (found ? String(found.img.role || "variant") : String(p.variant_label || p.role || "variant")),
-                diff: found ? String(found.img.intent || "") : String(p.diff_label || p.variable_value || j.job_name || ""),
+                variable: (found && found.grp.variable) || "",
+                variant: found ? String(found.img.role || "variant") : String(p.variant_label || "variant"),
+                diff: found ? String(found.img.intent || "") : String(p.diff_label || p.variable_value || ""),
                 seed: seed != null && seed !== "" ? String(seed) : "—",
                 src: urls.thumbUrl || j._thumbUrl || (j.prompt_id && running ? `/api/preview/latest?prompt_id=${encodeURIComponent(j.prompt_id)}` : ""),
                 fullSrc: urls.fullUrl || j._fullUrl || "",
@@ -3426,51 +3417,10 @@
                 status: String(j.status || ""),
                 pct: ld.pct || 0,
                 liveText: ld.text || (j.status === "pending" ? "Queued" : j.status === "preparing" ? "Preparing…" : "Rendering…"),
-                isVideo,
-                isStill: explicitStill,
                 land: jobAspect(j),
             });
         });
         return cells;
-    }
-
-    function groupExperimentRounds(cells) {
-        const byRound = new Map();
-        for (const c of cells) {
-            const k = c.roundKey || "default";
-            if (!byRound.has(k)) byRound.set(k, { key: k, variable: c.variable || "Experiment round", items: [] });
-            byRound.get(k).items.push(c);
-        }
-        const ROLE_ORDER = { still: -1, baseline: 0, variant: 1, confirm: 2 };
-        const rounds = [];
-        let num = 0;
-        for (const r of byRound.values()) {
-            num += 1;
-            const hasVideo = r.items.some((c) => c.isVideo);
-            const stills = [];
-            const variants = [];
-            for (const c of r.items) {
-                const treatAsStill = c.isStill || (hasVideo && !c.isVideo && c.variant !== "baseline" && c.variant !== "confirm");
-                if (treatAsStill) {
-                    c.isStill = true;
-                    c.variant = "still";
-                    stills.push(c);
-                } else {
-                    variants.push(c);
-                }
-            }
-            variants.sort((a, b) => (ROLE_ORDER[a.variant] ?? 9) - (ROLE_ORDER[b.variant] ?? 9));
-            rounds.push({ key: r.key, num, variable: r.variable, items: r.items, stills, variants });
-        }
-        return rounds;
-    }
-
-    function targetExperimentRound(rounds) {
-        if (!rounds.length) return null;
-        for (let i = rounds.length - 1; i >= 0; i--) {
-            if (!S.expSentRounds[rounds[i].key]) return rounds[i];
-        }
-        return rounds[rounds.length - 1];
     }
 
     function renderExperimentSectionHtml(cells) {
@@ -3478,76 +3428,62 @@
         if (!cells.length) {
             return `<div class="ah-out-empty">No experiment in this session — start one with the flask button in the Sessions header.</div>`;
         }
-        const rounds = groupExperimentRounds(cells);
+        const byVar = new Map();
+        for (const c of cells) {
+            const k = c.variable || "Experiment round";
+            if (!byVar.has(k)) byVar.set(k, []);
+            byVar.get(k).push(c);
+        }
+        const ROLE_ORDER = { baseline: 0, variant: 1, confirm: 2 };
         const sections = [];
-        for (const round of rounds) {
-            const nImg = round.items.filter((c) => !c.isVideo).length;
-            const nVid = round.items.filter((c) => c.isVideo).length;
-            const countStr = mediaCountText(nImg, nVid);
+        for (const [variable, list] of byVar) {
             const seeds = [];
-            for (const c of round.variants) {
-                if (c.seed && c.seed !== "—" && !seeds.includes(c.seed)) seeds.push(c.seed);
+            const rowsMap = new Map();
+            for (const c of list) {
+                if (!seeds.includes(c.seed)) seeds.push(c.seed);
+                const rKey = `${c.variant}::${c.diff}`;
+                if (!rowsMap.has(rKey)) rowsMap.set(rKey, { label: c.variant, diff: c.diff, map: new Map() });
+                rowsMap.get(rKey).map.set(c.seed, c);
             }
-            const sent = !!S.expSentRounds[round.key];
-            const titleText = round.variable && round.variable !== "Experiment round"
-                ? `Round ${round.num} · ${round.variable}`
-                : `Round ${round.num}`;
-
-            const stillsHtml = round.stills.length ? (
-                `<div class="ah-exp-stills">` +
-                round.stills.map((c) =>
-                    `<button type="button" class="ah-gs ah-exp-still-card" data-ah-open-output="${esc(c.outputName)}" title="Open still ${esc(c.id)}">` +
-                    `<div class="ah-exp-still-thumb">${c.src ? `<img src="${esc(c.src)}" alt="${esc(c.id)}" loading="lazy">` : `<span class="ah-exp-still-ph">${c.running ? "…" : "Still"}</span>`}</div>` +
-                    `<div class="ah-exp-still-info">` +
-                    `<span class="ah-exp-still-tag">Opening Still · ${esc(c.id)}</span>` +
-                    `<span class="ah-exp-still-sub">${c.running ? esc(c.liveText) : (c.diff ? esc(c.diff) : (c.status === "failed" ? "Failed" : "Ready"))}</span>` +
-                    `</div>` +
-                    `</button>`
-                ).join("") +
-                `</div>`
-            ) : "";
-
-            const cardsHtml = round.variants.map((c) => {
-                const pinIdx = S.expPinned.indexOf(c.id);
-                const rating = S.expRatings[c.id] || 0;
-                const note = S.expNotes[c.id] || "";
-                const roleLbl = c.variant ? c.variant.charAt(0).toUpperCase() + c.variant.slice(1) : "Variant";
-                const starsHtml = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) =>
-                    `<button type="button" class="ah-star-btn${n <= rating ? " on" : ""}" data-ah-star="${esc(c.id)}" data-val="${n}" aria-label="Rate ${esc(c.id)} ${n} of 10">${n <= rating ? "★" : "☆"}</button>`
-                ).join("");
-                const phText = c.running ? c.liveText : (c.status === "failed" ? "Failed" : "Pending");
-                return (
-                    `<div class="ah-gs ah-exp-cell${pinIdx >= 0 ? " pinned" : ""}" data-exp-id="${esc(c.id)}">` +
-                    `<div class="ah-exp-card-top">` +
-                    `<span class="ah-exp-id-pill">${esc(c.id)}</span>` +
-                    `<span class="ah-exp-role-pill">${esc(roleLbl)}</span>` +
-                    `<span class="ah-exp-seed-tag">seed ${esc(c.seed)}</span>` +
-                    `<button type="button" class="ah-pin${pinIdx >= 0 ? " on" : ""}" data-ah-pin="${esc(c.id)}" aria-pressed="${pinIdx >= 0 ? "true" : "false"}" title="Pick to compare side by side">${pinIdx >= 0 ? String(pinIdx + 1) : "+"}</button>` +
-                    `</div>` +
-                    (c.diff ? `<div class="ah-exp-diff">${esc(c.diff)}</div>` : "") +
-                    `<div class="ah-exp-cell-media">` +
-                    `<button type="button" class="ah-tile ah-exp-cell-tile${c.land ? " land" : ""}" data-ah-open-output="${esc(c.outputName)}" aria-label="${c.isVideo ? "Video" : "Image"} ${esc(c.id)}">` +
-                    (c.src ? `<img class="ah-hid-img" src="${esc(c.src)}" alt="${esc(c.id)}" loading="lazy" onload="var t=this.closest('.ah-exp-cell-tile');if(t)t.classList.toggle('land',this.naturalWidth>this.naturalHeight)">` : `<div class="ah-out-thumb-placeholder">${esc(phText)}</div>`) +
-                    (c.isVideo ? `<span class="ah-exp-vid-badge">VIDEO</span>` : "") +
-                    (c.running ? `<div class="ah-exp-live-bar"><span>${esc(c.liveText)}</span><div class="ah-bar live"><i style="width:${Math.max(8, c.pct)}%"></i></div></div>` : "") +
-                    `</button>` +
-                    `</div>` +
-                    `<div class="ah-stars-row"><div class="ah-stars">${starsHtml}</div><span class="ah-star-val">${rating > 0 ? `${rating}/10` : "—"}</span></div>` +
-                    `<textarea class="ah-exp-note" rows="2" data-ah-note="${esc(c.id)}" aria-label="Your note on ${esc(c.id)}" placeholder="${c.running ? "Rendering…" : "Your note…"}">${esc(note)}</textarea>` +
-                    `</div>`
-                );
-            }).join("");
-
-            const grp = S.experiments.find((g) => g.variable === round.variable);
+            const rows = Array.from(rowsMap.values()).sort((a, b) => (ROLE_ORDER[a.label] ?? 9) - (ROLE_ORDER[b.label] ?? 9));
+            const colsCss = `104px repeat(${Math.max(1, seeds.length)}, minmax(0, 1fr))`;
+            const cellsHtml = [`<span></span>` + seeds.map((sd) => `<span class="ah-exp-seed-head">seed ${esc(sd)}</span>`).join("")];
+            for (const row of rows) {
+                const roleLbl = row.label ? row.label.charAt(0).toUpperCase() + row.label.slice(1) : "Variant";
+                cellsHtml.push(`<div class="ah-exp-row-head"><span class="ah-exp-row-lbl">${esc(roleLbl)}</span><span class="ah-exp-row-diff">${esc(row.diff)}</span></div>`);
+                for (const sd of seeds) {
+                    const c = row.map.get(sd);
+                    if (!c) {
+                        cellsHtml.push(`<div class="ah-gs ah-exp-cell" style="opacity:.4;min-height:110px;justify-content:center;align-items:center;font-size:12px;color:var(--dim)">—</div>`);
+                        continue;
+                    }
+                    const pinIdx = S.expPinned.indexOf(c.id);
+                    const rating = S.expRatings[c.id] || 0;
+                    const note = S.expNotes[c.id] || "";
+                    const starsHtml = [1, 2, 3, 4, 5].map((n) =>
+                        `<button type="button" class="ah-star-btn${n <= rating ? " on" : ""}" data-ah-star="${esc(c.id)}" data-val="${n}" aria-label="Rate ${esc(c.id)} ${n} stars">${n <= rating ? "★" : "☆"}</button>`
+                    ).join("");
+                    cellsHtml.push(
+                        `<div class="ah-gs ah-exp-cell${pinIdx >= 0 ? " pinned" : ""}" data-exp-id="${esc(c.id)}">` +
+                        `<div class="ah-exp-cell-media">` +
+                        `<button type="button" class="ah-tile ah-exp-cell-tile${c.land ? " land" : ""}" data-ah-open-output="${esc(c.outputName)}" aria-label="Image ${esc(c.id)}">` +
+                        (c.src ? `<img class="ah-hid-img" src="${esc(c.src)}" alt="${esc(c.id)}" loading="lazy" onload="var t=this.closest('.ah-exp-cell-tile');if(t)t.classList.toggle('land',this.naturalWidth>this.naturalHeight)">` : `<div class="ah-out-thumb-placeholder">${c.running ? esc(c.liveText) : (c.status === "failed" ? "Failed" : "Pending")}</div>`) +
+                        `<span class="ah-exp-id-pill">${esc(c.id)}</span>` +
+                        (c.running ? `<div class="ah-exp-live-bar">${esc(c.liveText)}<div class="ah-bar live"><i style="width:${Math.max(8, c.pct)}%"></i></div></div>` : "") +
+                        `</button>` +
+                        `<button type="button" class="ah-pin${pinIdx >= 0 ? " on" : ""}" data-ah-pin="${esc(c.id)}" aria-pressed="${pinIdx >= 0 ? "true" : "false"}" title="Pick to compare side by side">${pinIdx >= 0 ? String(pinIdx + 1) : "+"}</button>` +
+                        `</div>` +
+                        `<div class="ah-stars">${starsHtml}</div>` +
+                        `<input class="ah-exp-note" data-ah-note="${esc(c.id)}" aria-label="Your note on ${esc(c.id)}" placeholder="${c.running ? "Rendering…" : "Your note…"}" value="${esc(note)}">` +
+                        `</div>`
+                    );
+                }
+            }
+            const grp = S.experiments.find((g) => g.variable === variable);
             const findings = (grp && grp.summary) || "";
             sections.push(
-                `<div class="ah-exp-round-head">` +
-                `<div class="ah-exp-round-title-wrap"><span class="ah-serif ah-out-plan-title">${esc(titleText)}</span>` +
-                (sent ? `<span class="ah-exp-sent-badge">Sent ✓</span>` : "") +
-                `<span class="ah-out-plan-meta">${esc(countStr)}${seeds.length ? ` · ${seeds.length} seed${seeds.length === 1 ? "" : "s"}` : ""}</span></div>` +
-                `<button type="button" class="ah-btn ah-exp-round-send" data-ah-send-round="${esc(round.key)}">${sent ? `Re-send Round ${round.num}` : `Send Round ${round.num} feedback`}</button>` +
-                `</div>` +
-                `<div class="ah-exp-wrap">${stillsHtml}<div class="ah-exp-cards">${cardsHtml}</div>` +
+                `<div class="ah-out-plan-head"><span class="ah-serif ah-out-plan-title">${esc(variable)}</span><span class="ah-out-plan-meta">${list.length} images · ${seeds.length} seed${seeds.length === 1 ? "" : "s"}</span></div>` +
+                `<div class="ah-exp-wrap"><div class="ah-exp-grid" style="grid-template-columns:${colsCss}">${cellsHtml.join("")}</div>` +
                 (findings ? `<div class="ah-gs ah-exp-findings"><h3 class="ah-serif">Findings so far</h3><p>${esc(findings)}</p></div>` : "") +
                 `</div>`
             );
@@ -3559,15 +3495,10 @@
         const sumEl = $("ah-exp-summary");
         const cmpBtn = $("ah-exp-compare-btn");
         const cells = collectExperimentModel();
-        const rounds = groupExperimentRounds(cells);
-        const target = targetExperimentRound(rounds);
-        const targetList = target ? target.variants : [];
-        const ratedN = targetList.filter((c) => (S.expRatings[c.id] || 0) > 0 || (S.expNotes[c.id] || "").trim()).length;
+        const ratedN = cells.filter((c) => (S.expRatings[c.id] || 0) > 0 || (S.expNotes[c.id] || "").trim()).length;
         const pinN = S.expPinned.length;
         if (sumEl) {
-            sumEl.textContent = target
-                ? `Round ${target.num} · ${ratedN} of ${targetList.length} rated/noted · ${pinN} of 2 pinned`
-                : `0 of 0 rated/noted · ${pinN} of 2 pinned`;
+            sumEl.textContent = `${ratedN} of ${cells.length} rated/noted · ${pinN} of 2 pinned to compare`;
         }
         if (cmpBtn) {
             cmpBtn.disabled = pinN !== 2;
@@ -3575,29 +3506,20 @@
         }
     }
 
-    function sendExperimentFeedbackToAgent(roundKey) {
+    function sendExperimentFeedbackToAgent() {
         const cells = collectExperimentModel();
-        const rounds = groupExperimentRounds(cells);
-        const round = roundKey
-            ? rounds.find((r) => r.key === roundKey)
-            : targetExperimentRound(rounds);
-        if (!round) {
-            AH.toast("No experiment round to send yet.", "error");
-            return;
-        }
-        const lines = [`Experiment Round ${round.num} feedback (${round.variable}):`];
-        for (const c of round.items) {
+        const lines = ["Experiment round feedback:"];
+        for (const c of cells) {
             const r = S.expRatings[c.id] || 0;
             const n = (S.expNotes[c.id] || "").trim();
             if (r > 0 || n) {
-                const roleLbl = c.variant ? c.variant.charAt(0).toUpperCase() + c.variant.slice(1) : "Variant";
-                lines.push(`- ${c.id} [${roleLbl}] (${c.diff || "—"}, seed ${c.seed}): ${r > 0 ? `${r}/10 stars` : "unrated"}${n ? ` — "${n}"` : ""}`);
+                lines.push(`- ${c.id} (${c.diff}, seed ${c.seed}): ${r > 0 ? `${r}/5 stars` : "unrated"}${n ? ` — "${n}"` : ""}`);
             }
         }
         const gen = (S.expGeneralNote || "").trim();
         if (gen) lines.push(`General comments: ${gen}`);
         if (lines.length === 1) {
-            AH.toast(`Rate or add a note on at least one item in Round ${round.num} first.`, "error");
+            AH.toast("Rate or add a note on at least one image first.", "error");
             return;
         }
         const inp = $("assistant-input");
@@ -3606,13 +3528,10 @@
             inp.value = lines.join("\n");
             inp.dispatchEvent(new Event("input", { bubbles: true }));
             send.click();
-            S.expSentRounds[round.key] = true;
             S.expGeneralNote = "";
             const gEl = $("ah-exp-general-note");
             if (gEl) gEl.value = "";
-            scheduleSave("experiment feedback sent");
-            renderOutputsTimeline();
-            clog(`Sent Round ${round.num} experiment ratings & notes to the agent.`);
+            clog("Sent experiment ratings & notes to the agent.");
         }
     }
 
@@ -3666,7 +3585,7 @@
             stage.className = "ah-cmp-stage";
             stage.innerHTML = pair.map((c) => {
                 const r = S.expRatings[c.id] || 0;
-                const stars = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) =>
+                const stars = [1, 2, 3, 4, 5].map((n) =>
                     `<button type="button" class="ah-star-btn${n <= r ? " on" : ""}" data-ah-star="${esc(c.id)}" data-val="${n}">${n <= r ? "★" : "☆"}</button>`
                 ).join("");
                 return (
@@ -6497,7 +6416,7 @@
             clog(`Experiment mode ${S.expOverride ? "ON" : "OFF"}.`);
         });
         $("ah-exp-compare-btn")?.addEventListener("click", openCompareModal);
-        $("ah-exp-send-btn")?.addEventListener("click", () => sendExperimentFeedbackToAgent());
+        $("ah-exp-send-btn")?.addEventListener("click", sendExperimentFeedbackToAgent);
         $("ah-exp-general-note")?.addEventListener("input", (e) => { S.expGeneralNote = e.target.value; scheduleSave("experiment comments"); });
 
         // Pod card clicks (auto-stop switch, stray stop)
@@ -6721,11 +6640,6 @@
                 renderOutputsTimeline();
                 return;
             }
-            const sendRoundBtn = e.target.closest("[data-ah-send-round]");
-            if (sendRoundBtn) {
-                sendExperimentFeedbackToAgent(sendRoundBtn.dataset.ahSendRound);
-                return;
-            }
             const starBtn = e.target.closest("[data-ah-star]");
             if (starBtn) {
                 const id = starBtn.dataset.ahStar;
@@ -6760,12 +6674,7 @@
                     renderCompareModal();
                     return;
                 }
-                const sendRoundBtn = e.target.closest("[data-ah-send-round]");
-            if (sendRoundBtn) {
-                sendExperimentFeedbackToAgent(sendRoundBtn.dataset.ahSendRound);
-                return;
-            }
-            const starBtn = e.target.closest("[data-ah-star]");
+                const starBtn = e.target.closest("[data-ah-star]");
                 if (starBtn) {
                     const id = starBtn.dataset.ahStar;
                     const val = Number(starBtn.dataset.val || 0);
