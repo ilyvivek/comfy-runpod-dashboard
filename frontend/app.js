@@ -5740,6 +5740,7 @@ async function refreshCharacters() {
         const box = $("characters-list");
         const empty = $("characters-empty");
         if (!box) return;
+        closeRowMenu();
         box.innerHTML = "";
         if (!list.length) { if (empty) empty.hidden = false; return; }
         if (empty) empty.hidden = true;
@@ -5747,6 +5748,99 @@ async function refreshCharacters() {
     } catch (err) {
         log(`Could not load characters: ${err?.message || err}`, "error");
     }
+}
+
+/* ---------- "More" menu for list rows (characters, body types) ----------
+   The menu hangs on <body> with position:fixed, so no scrolling or clipped card can cut
+   it off. It closes on an outside click, Escape, Tab, scroll, resize or a list redraw. */
+let rowMenuClose = null;
+
+function closeRowMenu(refocus) {
+    if (rowMenuClose) rowMenuClose(refocus);
+}
+
+// items: [{ label, title, run, danger }]; a danger item is set apart from the rest.
+function openRowMenu(anchor, items) {
+    closeRowMenu();
+    const menu = document.createElement("div");
+    menu.className = "ah-pop row-menu";
+    menu.setAttribute("role", "menu");
+    for (const it of items) {
+        if (it.danger) {
+            const sep = document.createElement("div");
+            sep.className = "row-menu-sep";
+            sep.setAttribute("role", "separator");
+            menu.appendChild(sep);
+        }
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "ah-pop-row-btn" + (it.danger ? " danger" : "");
+        b.setAttribute("role", "menuitem");
+        b.textContent = it.label;
+        if (it.title) b.title = it.title;
+        b.addEventListener("click", () => { closeRowMenu(true); it.run(); });
+        menu.appendChild(b);
+    }
+    document.body.appendChild(menu);
+    anchor.setAttribute("aria-expanded", "true");
+
+    const a = anchor.getBoundingClientRect();
+    const w = menu.offsetWidth, h = menu.offsetHeight;
+    const below = a.bottom + 6;
+    const top = below + h <= window.innerHeight - 8 ? below : Math.max(8, a.top - h - 6);
+    menu.style.left = `${Math.max(8, Math.min(a.right - w, window.innerWidth - w - 8))}px`;
+    menu.style.top = `${top}px`;
+
+    const rows = [...menu.querySelectorAll('[role="menuitem"]')];
+    const onDown = (e) => { if (!menu.contains(e.target) && !anchor.contains(e.target)) closeRowMenu(); };
+    const onScroll = (e) => { if (!menu.contains(e.target)) closeRowMenu(); };
+    const onResize = () => closeRowMenu();
+    const onKey = (e) => {
+        if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); closeRowMenu(true); return; }
+        if (e.key === "Tab") { closeRowMenu(true); return; }
+        const at = rows.indexOf(document.activeElement);
+        let next = null;
+        if (e.key === "ArrowDown") next = (at + 1) % rows.length;
+        else if (e.key === "ArrowUp") next = (at <= 0 ? rows.length : at) - 1;
+        else if (e.key === "Home") next = 0;
+        else if (e.key === "End") next = rows.length - 1;
+        if (next === null) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        rows[next].focus();
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", onResize);
+    window.addEventListener("keydown", onKey, true);
+    rowMenuClose = (refocus) => {
+        rowMenuClose = null;
+        document.removeEventListener("pointerdown", onDown, true);
+        document.removeEventListener("scroll", onScroll, true);
+        window.removeEventListener("resize", onResize);
+        window.removeEventListener("keydown", onKey, true);
+        menu.remove();
+        anchor.setAttribute("aria-expanded", "false");
+        if (refocus && anchor.isConnected) anchor.focus({ preventScroll: true });
+    };
+    rowMenuClose.anchor = anchor;
+    if (rows.length) rows[0].focus({ preventScroll: true });
+}
+
+function rowMoreButton(name, items) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "btn btn-ghost btn-small row-more-btn";
+    b.textContent = "More ▾";
+    b.title = "More actions";
+    b.setAttribute("aria-label", `More actions for ${name}`);
+    b.setAttribute("aria-haspopup", "menu");
+    b.setAttribute("aria-expanded", "false");
+    b.addEventListener("click", () => {
+        if (rowMenuClose && rowMenuClose.anchor === b) closeRowMenu(true);
+        else openRowMenu(b, items);
+    });
+    return b;
 }
 
 function renderCharacterCard(c) {
@@ -5794,21 +5888,23 @@ function renderCharacterCard(c) {
     const isActive = c.id === activeCharacterId;
     actions.appendChild(mkBtn(isActive ? "★ Active" : "Set active", () => setActiveCharacter(isActive ? null : c.id), "Apply this character by default"));
     actions.appendChild(mkBtn("Generate", () => generateWithCharacter(c), "Pre-fill the chat to generate with this character"));
-    actions.appendChild(mkBtn("Refine", () => refineCharacter(c), "Design a refinement experiment"));
-    actions.appendChild(mkBtn("Check", () => checkCharacterConsistency(c), "Compare a new image to the reference (vision)"));
-    actions.appendChild(mkBtn("Add ref", () => addCharacterReference(c), "Add a gallery image as a reference"));
-    actions.appendChild(mkBtn("Revert", () => revertCharacter(c), "Revert to the previous version"));
-    actions.appendChild(mkBtn("Export", () => exportCharacter(c), "Download this character as JSON"));
     actions.appendChild(mkBtn("Edit", () => openCharacterModal(c)));
-    actions.appendChild(mkBtn("Duplicate", async () => {
-        await api(`/api/characters/${c.id}/duplicate`, { method: "POST" });
-        await refreshCharacters();
-    }));
-    actions.appendChild(mkBtn("Delete", async () => {
-        if (!(await askUser({ title: `Delete character "${c.name}"?`, confirmLabel: "Delete", danger: true }))) return;
-        await api(`/api/characters/${c.id}`, { method: "DELETE" });
-        await refreshCharacters();
-    }));
+    actions.appendChild(rowMoreButton(c.name || "(unnamed)", [
+        { label: "Refine", title: "Design a refinement experiment", run: () => refineCharacter(c) },
+        { label: "Check", title: "Compare a new image to the reference (vision)", run: () => checkCharacterConsistency(c) },
+        { label: "Add ref", title: "Add a gallery image as a reference", run: () => addCharacterReference(c) },
+        { label: "Revert", title: "Revert to the previous version", run: () => revertCharacter(c) },
+        { label: "Export", title: "Download this character as JSON", run: () => exportCharacter(c) },
+        { label: "Duplicate", run: async () => {
+            await api(`/api/characters/${c.id}/duplicate`, { method: "POST" });
+            await refreshCharacters();
+        } },
+        { label: "Delete", danger: true, run: async () => {
+            if (!(await askUser({ title: `Delete character "${c.name}"?`, confirmLabel: "Delete", danger: true }))) return;
+            await api(`/api/characters/${c.id}`, { method: "DELETE" });
+            await refreshCharacters();
+        } },
+    ]));
     card.appendChild(thumb);
     card.appendChild(info);
     card.appendChild(actions);
@@ -5943,6 +6039,7 @@ async function refreshBodyTypes() {
         const box = $("body-types-list");
         const empty = $("body-types-empty");
         if (!box) return;
+        closeRowMenu();
         box.innerHTML = "";
         if (!list.length) { if (empty) empty.hidden = false; return; }
         if (empty) empty.hidden = true;
@@ -5999,19 +6096,21 @@ function renderBodyTypeCard(b) {
     const isActive = b.id === activeBodyTypeId;
     actions.appendChild(mkBtn(isActive ? "★ Active" : "Set active", () => setActiveBodyType(isActive ? null : b.id), "Apply this body type by default"));
     actions.appendChild(mkBtn("Generate", () => generateWithBodyType(b), "Pre-fill the chat to generate with this body type"));
-    actions.appendChild(mkBtn("Refine", () => refineBodyType(b), "Design a refinement experiment"));
-    actions.appendChild(mkBtn("Revert", () => revertBodyType(b), "Revert to the previous version"));
-    actions.appendChild(mkBtn("Export", () => exportBodyType(b), "Download this body type as JSON"));
     actions.appendChild(mkBtn("Edit", () => openBodyTypeModal(b)));
-    actions.appendChild(mkBtn("Duplicate", async () => {
-        await api(`/api/body-types/${b.id}/duplicate`, { method: "POST" });
-        await refreshBodyTypes();
-    }));
-    actions.appendChild(mkBtn("Delete", async () => {
-        if (!(await askUser({ title: `Delete body type "${b.name}"?`, confirmLabel: "Delete", danger: true }))) return;
-        await api(`/api/body-types/${b.id}`, { method: "DELETE" });
-        await refreshBodyTypes();
-    }));
+    actions.appendChild(rowMoreButton(b.name || "(unnamed)", [
+        { label: "Refine", title: "Design a refinement experiment", run: () => refineBodyType(b) },
+        { label: "Revert", title: "Revert to the previous version", run: () => revertBodyType(b) },
+        { label: "Export", title: "Download this body type as JSON", run: () => exportBodyType(b) },
+        { label: "Duplicate", run: async () => {
+            await api(`/api/body-types/${b.id}/duplicate`, { method: "POST" });
+            await refreshBodyTypes();
+        } },
+        { label: "Delete", danger: true, run: async () => {
+            if (!(await askUser({ title: `Delete body type "${b.name}"?`, confirmLabel: "Delete", danger: true }))) return;
+            await api(`/api/body-types/${b.id}`, { method: "DELETE" });
+            await refreshBodyTypes();
+        } },
+    ]));
     card.appendChild(thumb);
     card.appendChild(info);
     card.appendChild(actions);
@@ -10292,6 +10391,7 @@ function switchView(name) {
         if (on) found = true;
     });
     if (!found) return;
+    closeRowMenu();
     document.querySelectorAll(".rail-btn[data-view]").forEach((b) => {
         b.classList.toggle("active", b.dataset.view === name);
     });
@@ -17188,11 +17288,10 @@ async function refreshCustomNodes() {
         }
         for (const [pack, url] of entries) {
             const row = document.createElement("div");
-            row.className = "recipe-model-row";
-            row.style.gridTemplateColumns = "minmax(180px, 1.2fr) 1fr auto";
+            row.className = "recipe-model-row custom-node-row";
             row.innerHTML = `
                 <span class="model-name" title="${escapeHtml(pack)}">${escapeHtml(pack)}</span>
-                <input class="input model-url" value="${escapeHtml(url)}" readonly style="background: rgba(255,255,255,0.03);">
+                <input class="input model-url" value="${escapeHtml(url)}" title="${escapeHtml(url)}" aria-label="Git address for ${escapeHtml(pack)}" readonly>
                 <button class="btn btn-ghost btn-small" title="Remove this pack from the registry">✕</button>
             `;
             row.querySelector("button").addEventListener("click", async () => {
@@ -17538,7 +17637,7 @@ function reportItemHtml(r) {
         <button class="report-item-head" type="button" data-action="toggle" aria-expanded="false" title="Open or close this report">
             <span class="report-status-chip st-${key}">${reportEsc(r.status || "OPEN")}</span>
             <span class="report-item-main">
-                <span class="report-item-title">${reportEsc(title)}</span>
+                <span class="report-item-title" title="${reportEsc(title)}">${reportEsc(title)}</span>
                 <span class="report-item-meta">${meta}</span>
             </span>
             <span class="report-item-caret">&#9660;</span>

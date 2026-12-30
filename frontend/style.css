@@ -1709,6 +1709,20 @@ html.ah body > .experiment-overlay[hidden]:not(#ah-bg):not(#ah-reveal-catch):not
     align-self: end;
 }
 
+/* One pack per row: name on its own line, its git address below, remove button at the side. */
+#custom-nodes-list .custom-node-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "name remove" "url remove";
+    gap: 4px 10px;
+    padding: 10px 12px;
+    margin-bottom: 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+}
+#custom-nodes-list .custom-node-row .model-name { grid-area: name; font-size: 13px; font-weight: 600; color: var(--text-0); cursor: text; }
+#custom-nodes-list .custom-node-row .model-url { grid-area: url; width: 100%; min-width: 0; padding: 6px 9px; color: var(--text-2); }
+#custom-nodes-list .custom-node-row .btn { grid-area: remove; }
+
 /* ---------- Recipe Library ---------- */
 .recipe-item {
     padding: 10px 12px;
@@ -4426,6 +4440,20 @@ html.ah body > .experiment-overlay[hidden]:not(#ah-bg):not(#ah-reveal-catch):not
 /* The action row holds up to 10 buttons; WRAP them (and right-align) so a
    character card never overflows horizontally on a normal window width. */
 .character-actions-row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; flex: 0 0 auto; max-width: 60%; }
+/* Narrow windows: the buttons drop under the name instead of squeezing it. */
+#characters-list .character-card, #body-types-list .character-card { flex-wrap: wrap; }
+#characters-list .character-info, #body-types-list .character-info { flex-basis: 180px; overflow-wrap: anywhere; }
+#characters-list .character-actions-row, #body-types-list .character-actions-row { max-width: 100%; margin-left: auto; }
+/* The "More" menu (openRowMenu in app.js). In the After Hours look it takes .ah-pop's surface. */
+.row-menu {
+    position: fixed; z-index: 2600; min-width: 180px; max-height: calc(100vh - 16px); overflow-y: auto; padding: 8px;
+    display: flex; flex-direction: column; gap: 2px;
+    background: var(--bg-1); border: 1px solid var(--border-bright); border-radius: var(--radius-sm);
+}
+.row-menu button { flex-shrink: 0; text-align: left; }
+.row-menu-sep { height: 1px; flex-shrink: 0; margin: 6px 4px; background: var(--border-bright); }
+html.ah .row-menu { min-width: 180px; }
+
 .character-modal {
     max-width: 640px;
     width: min(92vw, 640px);
@@ -4857,7 +4885,22 @@ html.app-hidden *::after {
 .report-item-main { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .report-item-title {
     font-size: 13px; font-weight: 600; color: var(--text-0);
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+    overflow: hidden; overflow-wrap: anywhere;
+}
+/* A long status ("Pending verification") wraps instead of squeezing the title. */
+.report-item-head .report-status-chip { white-space: normal; max-width: 112px; text-align: center; }
+/* The list scrolls by itself: the search box and filters above it stay put.
+   Items never shrink, or the capped column would squash them. */
+.reports-list { overflow-y: auto; overscroll-behavior: contain; max-height: 70vh; }
+.reports-list .report-item { flex-shrink: 0; }
+@media (min-width: 1181px) and (min-height: 620px) {
+    #view-reports .reports-layout { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+    #view-reports .reports-card { max-height: 100%; min-height: 0; }
+    #view-reports #reports-form-card { overflow-y: auto; }
+    #view-reports .reports-list-card { display: flex; flex-direction: column; }
+    #view-reports .reports-list-card > * { flex-shrink: 0; }
+    #view-reports .reports-list-card > .reports-list { flex: 0 1 auto; min-height: 0; max-height: none; }
 }
 .report-item-meta {
     font-size: 11px; color: var(--text-2);
