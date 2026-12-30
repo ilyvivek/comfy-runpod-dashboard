@@ -1146,3 +1146,11 @@ Final review of the Details panel and publishing batch. 15 main steps at 114k av
 Good: review helper ran in parallel with an offline join test using REAL backend replies; found a caching bug, a long-video crash risk and misleading Nano Banana rows; all fixed, tested and pushed in one commit.
 Misses: the main chat hit the 150k cutoff before the build because it printed whole modules and long search results; one page test failed twice because the wait condition named a function.
 Next time: keep whole-file prints out of the main chat; the new chat only runs the build.
+
+## 2026-12-30 — Claude Code — Final rebuild of the Details panel batch
+
+Task: one rebuild of the finished cards/viewer/gauges/publishing/Details batch, plus one small viewer fix (Edit image hidden for videos, where the upload always refuses them).
+Numbers: main 7 steps (57% batched), avg 86k context; one implementer 11 steps, avg 76k; one build, all markers present, 7c5bce3 pushed.
+Misses: the build helper used one sleep 5 for the startup check and batched only 18% of its steps. Main chat printed long code and report excerpts in one step.
+Good: the button was checked before the build, so one build was enough. A dead Civitai link found in the log was traced; several candidates, so left for the user to pick.
+Next time: the build brief gives the startup check as one single command.
