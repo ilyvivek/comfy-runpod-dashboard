@@ -23,6 +23,8 @@ paths:
 # The built-in AI assistant and the text it reads
 
 ## How to fix the assistant's behaviour
+- **Read its thinking first (2026-12-26 / 27):** read the in-app AI's reasoning blocks for the
+  turn that went wrong (`dist\dashboard.log` or session history) before changing instructions.
 - **Instructions first.** For wrong plans, bad model picks, loops, refusals or missing
   info, fix the AI's instructions first: the Tier-0 rules, which live in two LIVE files
   (`backend/tier0_rules.md` base rules + `backend/tier0_creative_process.md` tail, loaded by
@@ -44,8 +46,9 @@ paths:
 - A gate requiring a live-state fetch must accept it anywhere in the turn, not only last.
 
 ## Wording rules for AI-facing text (Tier-0, fetchers, knowledge, guidelines, template)
-- **NO EXAMPLES of anything** — no sample scenes, values, model choices, and no JSON/format
-  samples. State every requirement as a rule in prose. (The user's own taste seeds in the
+- **NO EXAMPLES of anything** — no sample scenes, palettes, lighting, values, job-name options,
+  model choices, and no JSON/format samples, in these files or in prompt text in code. State
+  every requirement as a rule in prose (technical facts such as model filenames are fine). (The user's own taste seeds in the
   guidelines are user data and stay, minus illustrative parentheticals.)
 - **NO invented abstract terms.** Name the actual things in plain concrete words and give
   a direct action line. Abstract coinages cause word-salad. Never "fix" a degeneration by
@@ -53,8 +56,9 @@ paths:
 - When asked for a generalizable rule, state the process principle — never a list of
   content options and never a quota.
 - No version history or changelog in these files; delete rules that no longer apply.
-- When you reword a line, check `scripts/verify_built_exe.py` for a marker quoting it and
-  update the marker in the same pass (markers sit in their OWN module's block, must be one
+- When you reword a line, update BOTH the backend template and the live `dist\` copy, grep
+  `scripts/verify_built_exe.py` for a marker quoting the old text and update it in the same
+  commit (markers sit in their OWN module's block, must be one
   contiguous source-line substring).
 
 ## Live data

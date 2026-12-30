@@ -15,6 +15,9 @@ before. **Every change to how Claude works goes ONLY into Claude's own files:** 
 around that block (no shell writes, scripts or helpers). The one shared place is
 `ai-learnings/` (shared with Antigravity, user decision 2026-12-19).
 
+**ANTIGRAVITY'S FILES ARE OFF-LIMITS TOO:** never edit, move or delete `GEMINI.md` or
+`.agents/` (they are Antigravity's rulebook; read them only when the user asks).
+
 **USAGE-LIMIT RULES (shared with Antigravity, loaded every chat — follow them):**
 @ai-learnings/LEARNINGS.md
 
@@ -43,6 +46,7 @@ without a one-line explanation. Cite a file as a clickable link only when it hel
    **Then STOP and wait for the user's yes — ALWAYS, even for a one-line fix.** This applies
    in every permission mode, including Auto. Plan mode's own private plan file is fine, but
    the full plan must also be in the chat. Never write a plan file inside the repo.
+   When the user's own message says to implement or proceed, start at once; never re-ask or stall.
    Not gated: answering a question, a read-only investigation, or a step the user has
    explicitly told you to just do in the same message.
 4. **Do** — implement the approved plan in one pass, then rebuild (§6), then commit and push (§7).
@@ -62,8 +66,10 @@ without a one-line explanation. Cite a file as a clickable link only when it hel
    Continue a helper (SendMessage) for follow-up work on the same topic instead of starting
    a new one — but ONLY while it is under ~35 steps and ~100k average context; past that (or
    when it hands back a "size limit" summary) start a fresh helper with that summary as its
-   brief. Opus plans, diagnoses, reviews by diff and talks to the user — it never
-   babysits a build, harness or log.
+   brief. Split a brief into parallel helpers when it is over ~25 expected turns, has 3+
+   unrelated items, or mixes AI-instruction text with code. Opus plans, diagnoses, reviews by
+   diff and talks to the user — it never runs a build or the harness itself and never
+   polls or babysits one.
 5. **Done** — the closing message (§8).
 
 **Fix what you find — always (user mandate 2026-12-20):** any issue you notice during ANY task
@@ -73,8 +79,8 @@ harness's "fix what it finds"). No separate plan gate for these: fold them into 
 work (or a follow-up helper run), and list each one in the closing message (what, why, fix).
 Still ask first for: user-owned thresholds (stall/boot timeouts, VRAM or price limits), money/
 billing, hiding or blacklisting a model, and unsettled product choices — name the issue and
-your recommendation in the same question round. Never: Kilo files, `Mods_to_make.md`, the
-read-only MST folder, or anything else §3 forbids.
+your recommendation in the same question round. Never: Kilo or Antigravity
+files, `Mods_to_make.md`, the read-only folders, or anything else §3 forbids.
 
 ## 2a. Speed: background and parallel (user mandate 2026-12-13)
 
@@ -102,6 +108,10 @@ user-visible behaviour is only added after the user approved it in a plan.
   off it terminates as before. Pods that failed to boot, can't be parked, or are LoRA training
   pods are terminated (user decision 2026-12-21). Anything that could leave a pod running
   unattended is a bug.
+  Parking (2026-12-21 / 23): respect the park setting (never force it on). When on, a pod with
+  no AI plan or a drained queue finishes setting up, then parks (never deleted). Too-small,
+  broken-after-wake and 3-minute-boot-failure pods are deleted. The 60-minute parked timer
+  stays; only small refinements to parking; ask before touching the 9pm time-lock.
 - **Money is read-only.** No code that adds funds, changes billing or touches payment on
   any service. Balance is display-only.
 - **Stall thresholds belong to the user.** Never change, add or remove a stall/boot
@@ -122,8 +132,24 @@ user-visible behaviour is only added after the user approved it in a plan.
   billing with no way to control it, a money/safety rule is at risk). Every harness-runner
   brief says "recover in the same run; stop only if unrecoverable", never "stop at the first
   sign of trouble".
+- **Live pod check on resume (2026-12-23):** after any crash, idle gap or "I'm back", the
+  FIRST action is a live RunPod pod check (account API; backup endpoint if DNS fails); delete
+  own test pods if no run is live.
+- **Stopping a paid run (2026-12-23):** stop the runner/background task AND delete its pods
+  directly at once; never rely on a queued SendMessage.
+- **Harness fix loop:** during a requested run, investigate, fix, rebuild and re-run until
+  completely clean; stop only for a user-owned threshold, money, hiding a model or an
+  unsettled product choice. One pod is reused for multi-generation runs.
+- **Non-AI harness tests bypass the app AI (2026-12-26):** when a test is not about the app's
+  AI, do not ask it for a plan; create the plan and drive the app directly (its API/UI).
+- **Drop ignored or shelved items at once (2026-12-23):** out of every later plan, message
+  and run.
+- **Verify claims:** never say a fallback or safety mechanism exists until it is wired in code
+  or config (a line in a helper brief is not a mechanism). Check hand-off claims against code
+  or logs before acting; answer "info first" requests with their own verified message.
 - **Leave the app alone.** The build script opens the app on purpose for the user — never
   close or kill it to commit, verify or tidy up. Only the harness restarts it (by design).
+  Leave it open after every rebuild or run; re-launch it if it was closed (2026-12-21).
 - **Never close or kill the running app while a pod is up** — its exit failsafe
   terminates the paid session. `scripts\build_exe.bat` kills the app, so check first.
 - **Secrets never get committed or logged.** Never commit `.env`; only `.env.example`. Pass
@@ -143,9 +169,9 @@ user-visible behaviour is only added after the user approved it in a plan.
   `backend.reports_store.parse_reports` and confirm the count did not drop and no "â€" appears.
   Every helper brief that touches a `dist\` text file repeats this rule.
 - **`Mods_to_make.md` is the user's only.** Read it, never edit it.
-- **`C:\Users\epicv\Documents\MST` is READ-ONLY** (user decision 2026-12-17): read it as a
-  reference when useful; never edit, write, move or delete anything there (settings.json
-  blocks Edit/Write).
+- **`C:\Users\epicv\Documents\MST` and `C:\Users\Public\Downloads\Gemini\AutoMIG_Code` are
+  READ-ONLY** (user decisions 2026-12-17 / 24 / 27): read them as references when useful;
+  never edit, write, move or delete anything there.
 - **Commit only your own files** — stage explicit paths, never `git add -A` / `git add .`;
   other sessions or the user may have uncommitted work in the same files. If a file you
   must commit holds someone else's uncommitted change, ask before committing it.
@@ -164,6 +190,10 @@ user-visible behaviour is only added after the user approved it in a plan.
 - The built-in AI logs its uncertainties to `dist\ai_confusions.jsonl` and
   `[Assistant] CONFUSION:` log lines; when a task touches the AI's behaviour, check them
   and propose fixes for what you find.
+- **Read the app AI's thinking (2026-12-26 / 27):** when a fix or request involves its
+  behaviour (and in weekly audits), read its thinking/reasoning blocks (`dist\dashboard.log`,
+  `===== AI BEHAVIOR (turn) =====`, or session history) for the ambiguity or contradiction
+  that caused the wrong or slow decision.
 - New code logs thoroughly in plain English with the component prefix (`[PodManager]`,
   `[ComfyClient]`...), actual values, and BOTH sides of every comparison ("expected X,
   found Y"). Repeating polls log only on change.
@@ -205,6 +235,7 @@ The user runs the packaged exe, not the source. After ANY change to `backend/`,
 `frontend/`, `workflows/` or anything bundled, rebuild ONCE, after the last edit, and say
 the result in the closing message. Use the `/build` procedure (`.claude/commands/build.md`).
 Rule-file-only changes (this file, `.claude/`, `AGENTS.md`, `.gitignore`) need no rebuild.
+The build runs in a helper (`implementer` or `harness-runner`), never in the main chat.
 
 ## 7. Commit and push
 
@@ -213,6 +244,9 @@ After every change: stage the explicit paths you changed, check nothing secret i
 line, and `git push origin main`. Remote: `https://github.com/VivekIly/comfy-runpod-dashboard.git`.
 Never stage `Mods_to_make.md` or anything in `dist\`. If the user has not verified the
 change yet, say "pending user verification" in the message. Report a push failure plainly.
+**Flip shipped reports at once:** the task that ships a fix for a report in
+`dist\Reports_to_make.md` changes its `Status:` from `OPEN` to `PENDING VERIFICATION` (or
+`TRACKING` when `Track After Fix: yes`) before closing.
 
 ## 8. The closing message
 
@@ -227,7 +261,8 @@ Short and plain:
   **Test the finished app (user mandate 2026-12-22):** every test suggested after a fix or
   change — to the user or in the harness — covers ALL the features and changes in as few tests
   as possible, all working together the way the finished app uses them; never one test per
-  feature for features that run together in real use.
+  feature for features that run together in real use. Never add baseline or A/B comparison
+  runs unless asked.
   **Test prompts (user mandate 2026-12-21):** use the FEWEST prompts possible (one prompt may
   test several features) and make each as short and minimal as possible — no extra detail.
   Give each prompt word-for-word in its own code block (easy to copy), then list everything
@@ -236,8 +271,8 @@ Short and plain:
   the change touches generation, the prompts are explicit adult prompts that test adult
   generation — never generic, non-sexual ones** (user mandate 2026-12-22; only when relevant). List separately only checks that cannot come
   from any test prompt or its results;
-- an offer to run the harness on this conversation's changes (never run it unasked; when
-  the user says yes, run it immediately per `/harness`).
+- **manual test steps only — do NOT offer the harness** (user decision 2026-12-25). If the
+  user explicitly asks for a run, that is the approval (§3): run `/harness`.
 - **"How this chat went"** — when the task changed any file, a short self-review (5–8 plain
   lines) made with the `/retro` procedure: run `node .claude/tools/retro_scorecard.js`, judge
   the numbers, name real misses, and RECORD the analysis and any new rules automatically with
@@ -262,19 +297,23 @@ No token ledger, no cost report, no opening confirmation sentence.
   the paragraph).
 
 If the user uses the matching words without the slash ("check the mods file", "check my
-reports"), follow the same command file. **"New Chat"** typed without the slash (or "new
+reports", "pending verification"), follow the same command file. **"New Chat"** typed without the slash (or "new
 chat", "start a new chat", or an unmistakable equivalent) always runs `/newchat` at once.
 **Starting from a hand-off (user mandate 2026-12-24):** the FIRST message after reading a
 hand-off restates its whole Decisions checklist as a numbered list (one line each, with its
 owner) before any work, so the user can catch anything missing; the closing message marks
 every item done / running / handed on (with its Suggested task). Nothing is dropped silently.
+Read the hand-off file, delete it, and confirm in one line.
 **Claude may start the hand-off itself** (user mandate 2026-12-22): at a natural junction
 (item committed and pushed), on the size warning, or when context grows large, write the
 hand-off paragraph + file + Suggested task (always all three; using them is the user's choice) unprompted — see `/newchat` step 3d. The
 user can still keep going in this chat.
-**Chat size warning:** a hook warns (to you and the user) once this chat passes 50 AI steps,
-~150k context on one step or ~100k average. Say so in one line, finish the current task, and
-recommend New Chat — never start another task in the same chat.
+**Chat size limits (user mandate 2026-12-28):**
+- **30 steps or ~85k average context:** a quiet heads-up. Start wrapping up and keep working;
+  do not suggest a new chat yet.
+- **40 steps, ~100k average or ~150k on the latest step (hard cutoff):** finish the current
+  reply and any running helper, then run the full `/newchat` hand-off automatically
+  (paragraph + file + Suggested task). Start no other task in this chat.
 **"Switch coders"** (or "switch to Antigravity", or an unmistakable equivalent) always runs
 `/switchcoders` at once.
 
@@ -286,3 +325,20 @@ back to defaults; (2) was the design good; (3) did the AI analyse the results we
 were the results tracked properly and thoroughly; (5) will the tracked results make the
 future agent design prompts and images that match the finding; plus whether the overall
 goal was met — a valid, recorded, usable finding.
+
+## 11. Automatic checks (`.claude/hooks/`, wired in `.claude/settings.json`)
+
+Small scripts Claude Code runs on certain events. Obey what they say; never work around one.
+- `chat_size_warn` — chat-size heads-up and hard cutoff (§9), on the user's message.
+- the read-streak nudge — after a batch of tool calls, reminds to batch single look-ups.
+- `protect_files` — blocks edits to off-limits files and folders.
+- `usage_guards` — before a tool call: stops wasteful usage (polling, repeated reads, builds
+  or harness in the main chat, oversized or wrong-model helpers).
+- `stop_guard` — at the end of a reply: keeps the app open, catches a forgotten rebuild or commit.
+- `pod_billing_banner` — at chat start, shows live pods (information only; never terminates).
+- `session_learnings_digest` — at chat start, injects the core usage rules.
+- `weekly_usage_audit` — prompts the weekly review of how usage was spent.
+- `usage_burn_watchdog` — warns when recent token use is unusually heavy.
+- `check_syntax` — syntax check after every `.py`/`.js` edit.
+There is NO hook before every AI step, and hooks cannot see subscription percentages; do not
+assume a check happened just because none complained.

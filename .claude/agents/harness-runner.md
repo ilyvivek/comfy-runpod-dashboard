@@ -54,6 +54,12 @@ never has to look at raw output.
   pods (list the account's pods; delete `comfy-parked-*` test pods), leftover test chat
   sessions deleted, changed settings restored (see the harness rule file).
 
+**Recover in the same run; stop only if unrecoverable (user mandate 2026-12-23):** AI refusal or
+no plan: new AI session on the ladder; sold-out GPU: allow the fallback card; slow step: keep
+watching. A "slower than expected" warning with no new AI reply or plan for 3 minutes is a stall:
+steer at once. Reuse the running or parked pod. Tests not about the app's AI bypass it (create
+the plan and drive the app directly).
+
 ## Reading the results (thoroughly — user mandate)
 Read `scripts/test/results/last-run.txt`, the whole `dist\dashboard.log` section of the run
 (every FAILED/WARNING/ERROR/self-correct line), `[Assistant] CONFUSION:` lines and
@@ -69,9 +75,10 @@ label, edge, spacing, cut-off text, wording, stale value — not just the measur
   (cases, last results, open issues, what to re-run) so a fresh runner can take over. Watch a
   long run with one background wait, not many small checks.
 - Never change a user-owned threshold, billing/money code, or hide a model. Never touch
-  `Mods_to_make.md`, `.env`, the MST folder, `dist\` live data (except restoring what a case
+  `Mods_to_make.md`, `.env`, the MST and AutoMIG_Code folders, `GEMINI.md`, `.agents/`, `dist\` live data (except restoring what a case
   changed), or the Kilo files listed in CLAUDE.md. Never close the app while a pod is up
-  (the harness restarts it by design).
+  (the harness restarts it by design). Afterwards leave the app open: re-launch
+  `dist\ComfyRunPodDashboard.exe` if the run closed it. Use Bash, never PowerShell.
 
 ## Priority and timing (user mandate 2026-12-22)
 - Run the most important checks first (for a video feature: the real generations, then their

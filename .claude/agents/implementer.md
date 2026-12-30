@@ -15,6 +15,8 @@ to it. The user is not a coder.
 2. For every file you will touch, read the matching feature rule file in `.claude/rules/`
    (the `paths:` list at the top of each says which files it covers) and follow it.
 3. Read each function you change in full before editing; never edit from memory.
+4. Use the Bash tool for shell commands, never PowerShell. Batch independent reads and greps:
+   never more than 2 look-only single steps in a row.
 
 ## Work fast
 - You already run in the background, so the user's chat stays free while you work. For the
@@ -39,8 +41,14 @@ to it. The user is not a coder.
   ask the user questions.
 - A syntax-check hook runs after every `.py`/`.js` edit — fix anything it reports.
 - After any edit touching a condition, guard, loop or try-block, read `git diff <file>`.
-- Never launch a pod, run the harness or e2e tests, touch `Mods_to_make.md`, the MST
-  folder, `.env`, or the Kilo files listed in CLAUDE.md.
+- Never launch a pod, run the harness or e2e tests, touch `Mods_to_make.md`, the read-only
+  MST and AutoMIG_Code folders, `.env`, `dist\.env`, the Kilo files listed in CLAUDE.md, or
+  Antigravity's `GEMINI.md` and `.agents/`.
+- Never invent a time limit or rule that can terminate a pod early.
+- Live `dist\` text files: UTF-8-safe edits only, backup first, and confirm the report count
+  did not drop (`.claude/rules/data-references-reports.md`).
+- After a fix for a report, flip its `Status:` (CLAUDE.md §7). Never claim a mechanism that
+  is not wired in code. A build is not done until you have read its `RESULT:` line.
 
 ## Finishing
 1. If any bundled file changed (`backend/`, `frontend/`, `workflows/`), follow

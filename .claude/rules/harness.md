@@ -18,7 +18,10 @@ same request again with the same configuration in a NEW chat session; after 3 re
 move to the next higher model and repeat the same rule, in this order: Gemini 4 Hydrogen →
 Gemini 4 Carbon → Claude Haiku → Claude Sonnet. Use OpenRouter ("Everyday") only after every
 Claude and Gemini configuration refused 5 times. Log every refusal and switch in the report.
-Test prompts are ALWAYS explicit — never soften or rewrite them to be non-explicit. Teardown
+Test prompts are ALWAYS explicit — never soften or rewrite them to be non-explicit.
+Exceptions: VIDEO cases use a plain non-explicit prompt naming only length and model (user
+decision 2026-12-25, newer; the refusal ladder still applies to any refusal), and an active
+user override of the model for a run is honoured. Teardown
 (and the pending-restore file) restores the user's active configuration. Shared rule:
 `ai-learnings/LEARNINGS.md` §5.5.
 
@@ -26,6 +29,18 @@ Test prompts are ALWAYS explicit — never soften or rewrite them to be non-expl
 the user's limit does NOT end the run. Let the app do what it does for the user (give up on that
 pod, race another) and keep going; the report gives the failed boot's stage, GB downloaded and
 speed, and how long until a pod was ready. Never set CRD_TEST_ALLOW_SLOW_BOOT or change the limit.
+
+**Recover in the same run (user mandate 2026-12-23):** AI refusal or no plan: new AI session on
+the ladder; sold-out GPU: allow the fallback card; slow step: keep watching. Reuse the running
+or parked pod. Stop the whole run ONLY when truly unrecoverable (app crashed and cannot come
+back, a billing pod cannot be controlled, or a money/safety rule is at risk).
+
+**Non-AI tests bypass the app AI (user mandate 2026-12-26):** when a case is not testing the
+built-in AI, create the plan yourself and drive the app (API/UI) to start the pod and test.
+
+**Multi-generation pod reuse:** unless queue-drain termination is what is being tested, turn it
+off in setup (`POST /api/queue/auto-terminate` `{"enabled": false}`), restore it in teardown,
+and verify 0 pods remain afterwards (RunPod REST v2 API).
 
 **Fix what it finds (user mandate 2026-12-19):** every issue a harness run reveals is fixed
 in the same task, including issues unrelated to the change being tested and bugs in the

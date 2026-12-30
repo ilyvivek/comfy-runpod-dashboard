@@ -6,6 +6,9 @@ description: Rebuild the packaged exe and verify the bundle is fresh (required a
 
 Run this ONCE, after the LAST edit of the task. Never edit a bundled file while a build runs.
 
+**The main chat never runs a build:** hand this procedure to the `implementer` (or the
+`harness-runner` for build-then-test) and review its `RESULT:` line.
+
 1. **Pre-flight (one batched check):**
    - Is the app running? If `dist\dashboard.log` shows a pod still up, STOP and ask the user
      to close the app first — `build_exe.bat` kills the app, and that terminates a paid pod.
@@ -21,7 +24,9 @@ Run this ONCE, after the LAST edit of the task. Never edit a bundled file while 
    `RESULT: ALL MARKERS IN BUNDLE`. The script then launches the app **for the user — leave
    it running. Never close or kill it** to commit, verify or clean up; committing does not
    need the app closed. (Builds are fast now: the custom hook in `scripts/pyinstaller_hooks/`
-   bundles only the S3 part of botocore, and Windows Defender skips the build folders.)
+   bundles only the S3 part of botocore, and Windows Defender skips the build folders.) If the
+   app is not running when the build finishes, launch `dist\ComfyRunPodDashboard.exe`.
+   A helper waits for the build to finish and quotes its `RESULT:` line before reporting.
 5. **If it failed:**
    - `N MARKER(S) MISSING` → usually a stale marker, not a stale build: grep the current
      source for each failing string, fix the marker, re-run

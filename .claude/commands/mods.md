@@ -26,6 +26,7 @@ three sections: `Now:` (implement), `To verify:` (already implemented, check onl
    `needs test`, or `brainstorm only`. Then one short block per item you will change (the
    issue, the cause with evidence, the fix, anything the user must know), one file list,
    and the questions.
-5. After approval: implement all approved items, `/build` once, commit, push.
+5. After approval: implement all approved items (through the `implementer` when more than a
+   couple of small edits in one file), `/build` once, commit, push.
 6. Close by naming exactly which items were implemented (with line numbers) and asking the
    user to move them to `To verify:`, plus a simple in-app test for each.

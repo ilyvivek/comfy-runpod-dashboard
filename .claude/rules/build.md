@@ -37,3 +37,5 @@ The full rebuild procedure is `.claude/commands/build.md` (`/build`). Facts behi
 - A Pylance warning that contradicts a clean `py_compile`/run is a false positive.
 - A fix that changes startup behaviour (caches, warm-ups, first-launch work) is proven only
   by a harness run that RESTARTS the app; the build's own launch is the cold first start.
+- A build runs in a helper, never in the main chat. `CRD_BUILD_THEN_TEST="case1 case2"` runs
+  those harness cases right after a successful bundle check (`/build` step 5a).

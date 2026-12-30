@@ -25,3 +25,8 @@ Load-bearing points, in case of doubt:
    in the log and the data; otherwise it stays `PENDING VERIFICATION`.
 3. Only reports present at your FIRST read and in the approved plan are in scope; the file
    can change under you — never touch a block whose status changed meanwhile.
+4. **Open-reports round: diagnose and plan at once** (never just list them and ask which).
+   Investigate every in-scope `OPEN` report with evidence (skip `Brainstorm` ones with one
+   line; treat `Refine` like bugs), post ONE plan with a short block per report, then stop.
+5. Edit the file UTF-8-safe only and keep long-form tracking in sync (rule file
+   `data-references-reports.md`).

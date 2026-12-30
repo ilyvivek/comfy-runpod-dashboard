@@ -18,7 +18,13 @@ fixes — goes to the `harness-runner` helper with a complete brief (the table, 
 filters, which runs are paid, the Co-Authored-By line). For step 5, Opus diagnoses each app
 issue from the runner's report, sends the fixes to the `implementer` (edit + one `/build` +
 commit), then CONTINUES the same harness-runner (SendMessage) to re-run only the unverified
-checks. Loop until completely clean. Opus never polls the run itself.
+checks (only while it is under ~35 steps / ~100k average context; else a fresh runner). Loop
+until completely clean. Opus never runs or polls the run itself. A paid run expected to pass
+~45 minutes is split into two runners (one launches and stops at done, a fresh one analyses);
+a runner that must start a second run hands back first. Every brief says "recover in the same
+run; stop only if unrecoverable" and carries the table, GPU to try, the LoRA stack and the
+prompt style (GPU ladder, stats table and LoRA rules: `.claude/rules/active-preferences.md`).
+To stop a paid run, stop the runner AND delete its pods at once.
 
 **One helper can build AND test:** when the changes also need a rebuild, the harness-runner (or
 implementer) can start the build with `CRD_BUILD_THEN_TEST="<case names>"` (see `.claude/commands/build.md`
@@ -42,6 +48,11 @@ A long paid case sets its own time caps (`case_timeout_s` / `check_timeout_s` in
      the change can only be proven with a real pod / real generation — and then ONE paid case
      that covers all pod-dependent changes together.
    - Post a short table: change → case/check that tests it → free or paid.
+2-pre. **Offline pre-run checks before any paid run:** no report or recent chat shelved the
+   case's model/path and the case name matches the report's test name; every prompt drives the
+   intended model/path; total render time fits the case time cap; clip length x resolution fits
+   the pinned and fallback cards' VRAM floor; the last pod boot was within the 3-minute limit;
+   every fix serving the feature's goal is already in.
 2a. **Run only what is still unverified (user mandate 2026-12-18).** A check that already
    PASSED in this conversation is NOT run again unless its feature code or its test code
    changed after that pass. Before every run (first or re-run) list each check as
@@ -109,5 +120,8 @@ A long paid case sets its own time caps (`case_timeout_s` / `check_timeout_s` in
    `dist\sessions.json` and `[Assistant] Streaming chat ... user message:` lines in
    `dist\dashboard.log`) and copy that style and length. Where past use does not reach a
    changed feature, add only the minimum wording needed to reach it.
-6. If the user closed the app mid-run: say so plainly, read the log for what went wrong
-   before the close, and report it.
+6. If the user closed the app mid-run: say so plainly, classify the close (user vs
+   crash/failsafe/time-lock vs harness), read the minutes before it, fix the root cause and
+   continue. Never block or undo the user's clicks during a run.
+7. **A test that does not need the app's AI bypasses it (2026-12-26):** create the plan and
+   drive the app directly. Multi-generation runs reuse one pod (harness rule file).

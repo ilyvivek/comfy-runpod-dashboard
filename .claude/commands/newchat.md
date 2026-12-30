@@ -34,7 +34,8 @@ or an unmistakable equivalent, at any point in the conversation.
    `Done` (commit ids, files, functions, how verified) · `Verified facts` (file:line, node
    names, identifiers checked against source) · `UNVERIFIED assumptions` (say plainly what
    was NOT checked, so the next chat checks it before planning on it) · `Not to do / do not
-   raise` (things the user already dismissed) · `Next steps, in order` · `Open questions for
+   raise` (things the user already dismissed) · `Next steps, in order` · `Pending verification
+   and testing` · `Open questions for
    the user` · `Uncommitted files` · `First action`.
    **Every decision gets a home (user mandate 2026-12-24):** the file starts with a numbered
    `Decisions checklist` — every plan item and decision the user made this chat, close to their
@@ -42,6 +43,9 @@ or an unmistakable equivalent, at any point in the conversation.
    starts it" (write that extra Suggested task too). "A later chat" with no owner is forbidden.
    Only include items you have checked are true and still matter; never pass on a concern the
    user has not seen or has already dismissed as if it were an open issue.
+   `Pending verification and testing` is MANDATORY: carry over everything still to implement,
+   check or test. For every unconfirmed fix give what it did and where, the manual test steps,
+   what a working result looks like, and what failures to watch for.
 3b. **Also create a Suggested task (user mandate 2026-12-21)** with the
    `mcp__claude-vscode__suggestSession` tool, right after the code block: a short `title`,
    and as `prompt` the paragraph from step 3 condensed to fit 1500 characters, ENDING with:
@@ -58,11 +62,14 @@ or an unmistakable equivalent, at any point in the conversation.
 3c. **Feature series:** when a chat is one step of a multi-chat feature (e.g. the long-form
    video reports), do steps 3-3b at the END of every implementation chat even without
    "New Chat" being typed.
-3d. **Claude decides on its own (user mandate 2026-12-22):** Claude may run this hand-off
+3d. **Hard cutoff is automatic (user mandate 2026-12-28):** at 40 steps / ~100k average /
+   ~150k latest (CLAUDE.md §9), finish the current reply and any helper, then run this hand-off
+   without being asked. At 30 steps / ~85k only wrap up; do not suggest a new chat.
+3e. **Claude decides on its own (user mandate 2026-12-22):** Claude may run this hand-off
    (file, Suggested task, and optionally the paragraph) WITHOUT being asked, whenever it
    judges a fresh chat would save usage limits: at a natural junction (an item committed and
    pushed, before an unrelated next item), when the chat-size warning fires, or when context
-   is getting large. Finish and commit the current item first, then say in one line why a new
+   is getting large (not at the quiet heads-up). Finish and commit the current item first, then say in one line why a new
    chat is recommended now. In this self-started case step 6 does not apply: the user may
    simply keep going in this chat (a "continue" carries on normally), or press the Suggested
    task to switch; nothing is lost either way. ALWAYS output all three: the paragraph (step

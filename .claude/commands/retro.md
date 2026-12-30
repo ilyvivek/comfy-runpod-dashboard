@@ -11,8 +11,8 @@ Write it for a NON-CODER: plain words, short lines, no jargon.
 1. **Measure** (one command):
    `node .claude/tools/retro_scorecard.js` (add `--since <time the task started>` when the chat
    held several tasks), then `node .claude/tools/retro_scorecard.js --window 24h` for the
-   rolling 24-hour picture (flags main chats over 50 steps / 100k average context and helpers
-   over 40 steps / 100k). It reports batching, background use, foreground waits, builds,
+   rolling 24-hour picture (judge main chats against 40 steps / 100k average context and helpers
+   against 35 steps / 100k). It reports batching, background use, foreground waits, builds,
    re-reading, the app, Kilo files, commits, harness runs, usage per model (Opus vs helpers,
    average context per step) and main-model jobs a helper should have done.
 2. **Judge what the numbers cannot show** (follow `ai-learnings/LEARNINGS.md` §6):
@@ -20,8 +20,8 @@ Write it for a NON-CODER: plain words, short lines, no jargon.
    - Did Opus do anything a helper should have (harness, builds, log digging, broad searches,
      big implementations)? Were helper briefs complete, reports short, helpers continued
      instead of restarted?
-   - Was the chat too long — main chat over 50 steps or 100k average context (one task per
-     chat; fresh chat early)? Did any helper pass 40 steps or 100k average context, or run
+   - Was the chat too long — main chat over 40 steps, 100k average or 150k latest context (one
+     task per chat; fresh chat early)? Did any helper pass 35 steps or 100k average context, or run
      more than 3 sleep/wait/check calls instead of one background stall watcher?
    - Did I hand the user only what truly needed a human? Was the closing test right?
    - Did the harness test exactly this chat's changes?

@@ -37,3 +37,11 @@ paths:
   a numeric suffix on a tie). The procedure for working reports is `/reports`.
 - A persisted selection (model, endpoint, settings) must be stored server-side and loaded
   at startup, never only in memory.
+- **UTF-8 safe edits only (2026-12-22):** edit `dist\Reports_to_make.md` and other live
+  `dist\` text files only with the Edit tool or Python reading AND writing UTF-8, never
+  PowerShell text cmdlets. Back up to `dist\reports-backups\` first; insert a new report
+  before `\n### Report — ` (with the dash), never the bare `### Report`; afterwards
+  `backend.reports_store.parse_reports` must show no drop in count and no `â€`.
+- **Long-form tracking sync (2026-12-22):** any addition, decision or status change on a
+  long-form video/film report also updates `"Long-form video and films: overall tracking"`
+  (`ALL ASPECTS` / `STATUS`) in the same pass.
