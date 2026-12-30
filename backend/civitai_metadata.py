@@ -181,6 +181,7 @@ async def enrich_resources(resources: list[dict[str, Any]]) -> list[dict[str, An
                         "type": _TYPE_MAP.get(str(model.get("type") or "").lower(), str(model.get("type") or "").lower() or "checkpoint"),
                         "modelName": str(model.get("name") or ""),
                         "modelVersionName": str(data.get("name") or ""),
+                        "modelId": data.get("modelId"),
                     }
                 except Exception as exc:
                     logger.info("[CivitaiMeta] Version %s lookup failed (%s) — keeping the library's type.", vid, exc)
@@ -198,6 +199,11 @@ async def enrich_resources(resources: list[dict[str, Any]]) -> list[dict[str, An
         merged["modelVersionId"] = vid
         out.append(merged)
     return out
+
+
+def model_id_for_version(version_id: int) -> int | None:
+    """The model id of a version already looked up by enrich_resources (or None)."""
+    return (_VERSION_INFO_CACHE.get(int(version_id)) or {}).get("modelId")
 
 
 def _num(value: Any) -> str:
