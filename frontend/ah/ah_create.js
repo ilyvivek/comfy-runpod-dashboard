@@ -591,6 +591,24 @@
     function aliasRun(id) { id = String(id || ""); return Object.prototype.hasOwnProperty.call(S.runAlias, id) ? S.runAlias[id] : id; }
     try { Object.assign(S.runAlias, JSON.parse(localStorage.getItem("ahRunAlias") || "{}")); } catch (e) { /* none saved */ }
 
+    // ------------------------------------------------------------------ Job times (2026-12-30): a card's time is GENERATION only.
+    // exec_* are ComfyUI's own times (unix s, 0 = unknown). Unknown shows nothing rather than a wrong number.
+    function genSecs(j) {
+        if (!j) return 0;
+        let s = Number(j.exec_secs) || 0;
+        if (!s && Number(j.exec_started_at) > 0 && Number(j.exec_finished_at) > 0) s = j.exec_finished_at - j.exec_started_at;
+        // Nano Banana runs in the browser: there is no queue or pod, so its own start to finish IS the generation.
+        if (!s && j.source === "nano_banana" && j.started_at && j.finished_at) s = j.finished_at - j.started_at;
+        return s > 0 ? Math.max(1, Math.round(s)) : 0;
+    }
+    // Waited in queue / getting ready / generating / saving, each null when unknown.
+    function jobTimes(j) {
+        if (j._stored) return j._tm || {};
+        const gap = (a, b) => (Number(a) > 0 && Number(b) >= Number(a)) ? Math.round(b - a) : null;
+        const nb = j.source === "nano_banana";
+        return { q: nb ? null : gap(j.created_at, j.started_at), r: gap(j.started_at, j.exec_started_at), g: genSecs(j) || null, s: gap(j.exec_finished_at, j.finished_at) };
+    }
+
     function recordFromJob(j) {
         const p = j.params || {};
         const rawOut = (j.output_files && j.output_files[0]) ? String(j.output_files[0]) : "";
@@ -608,12 +626,12 @@
             ts: Number(j.created_at || 0),
             fin: Number(j.finished_at || 0),
             pod_k: S.jobPod[j.job_id] || "",
-            dur: (j.finished_at && j.started_at) ? Math.max(1, Math.round(j.finished_at - j.started_at)) : 0,
+            dur: genSecs(j), gen: genSecs(j) ? 1 : 0, tm: jobTimes(j),   // generation only (2026-12-30)
             exp_id: S.expIds[u.name] || "",
             is_video: isVideoJob(j),
             p: {
                 post_title: p.post_title || "", job_name: p.job_name || "", plan_title: p.plan_title || "", seed: p.seed, width: p.width, height: p.height,
-                steps: p.steps, cfg: p.cfg, sampler: p.sampler,
+                steps: p.steps, cfg: p.cfg, sampler: p.sampler, scheduler: p.scheduler,
                 prompt: String(p.prompt || "").slice(0, 600), negative_prompt: String(p.negative_prompt || "").slice(0, 300),
                 ...Object.fromEntries(["experiment_group", "experiment_role", "experiment_variable", "intent"].filter((k) => p[k]).map((k) => [k, String(p[k]).slice(0, 300)])),
             },
@@ -1750,7 +1768,7 @@
         const failed = mine.filter((r) => r.status === "failed");
         const reqTs = Math.min(rec.t_launch || now, ...mine.map((r) => Number(r.ts) || Infinity));
         const fins = done.map((r) => Number(r.fin) || 0).filter(Boolean);
-        const durs = done.map((r) => Number(r.dur) || 0).filter(Boolean);
+        const durs = done.map((r) => (r.gen ? Number(r.dur) || 0 : 0)).filter(Boolean);
         const c1 = chatCostNow();
         const aiCost = (rec.chat0 != null && c1 != null) ? Math.max(0, c1 - rec.chat0) : null;
         // no pod id was ever reported for this launch: nothing was created, so nothing is billed and no old pod numbers may appear
@@ -2077,7 +2095,9 @@
                     `<div class="ah-q-acts">${acts}</div></div>`;
             }).join("");
             const note = ($("queue-gpu-note") && $("queue-gpu-note").textContent) || "";
+            const rc = $("queue-reclaim");
             body = `<div class="ah-q-list">${body}</div>` + (note ? `<div class="ah-q-meta">${esc(note)}</div>` : "") +
+                `<label class="ah-q-reclaim"><input type="checkbox" data-ah-reclaim${!rc || rc.checked ? " checked" : ""}> Free pod disk space when a download needs room</label>` +
                 `<div class="ah-q-acts"><button type="button" class="ah-b ah-outline" data-ah-pod-act="queue-cancel-all">Cancel all</button><button type="button" class="ah-b ah-outline" data-ah-pod-act="queue-clear">Clear finished</button></div>`;
         }
         return `<div class="ah-queue"><button type="button" class="ah-sec-head" data-ah-pod-act="toggle-queue" aria-expanded="${G.queueOpen}"><span class="ah-sec-title">Queue</span><span class="ah-sec-sum">${esc(sum)}</span><span class="ah-sec-chev">${G.queueOpen ? "▾" : "▸"}</span></button>${body}</div>`;
@@ -2256,6 +2276,10 @@
                 host._swapT = setTimeout(() => host.classList.remove("ah-pod-swap"), 300);
             }
         }
+        const reclaim = host.querySelector("[data-ah-reclaim]"), reclaimSrc = $("queue-reclaim");
+        if (reclaim && reclaimSrc) reclaim.checked = reclaimSrc.checked;
+        // The empty Outputs panel says it better than an idle pod card. Anything live, an error or a warning keeps the card.
+        host.classList.toggle("ah-idle-hide", isOffline && !queueBusy && !strayHtml && !(reopen && !reopen.hidden) && !!document.querySelector("#ah-outputs-timeline .ah-idle"));
     }
 
     async function toggleAutoTerminate() {
@@ -2484,6 +2508,8 @@
             created_at: r.ts,
             started_at: r.ts,
             finished_at: r.dur ? r.ts + r.dur : 0,
+            exec_secs: r.gen ? r.dur : 0,   // records saved before 2026-12-30 held queue + setup time: show none
+            _tm: r.tm || null,
             _thumbUrl: r.name ? u.thumbUrl : "",
             _fullUrl: r.name ? u.fullUrl : "",
             _stored: true,
@@ -2647,12 +2673,13 @@
         const isDone = st === "done";
         const p = j.params || {};
         const live = liveDetail(j);
-        const dur = (j.finished_at && j.started_at) ? `${Math.max(1, Math.round(j.finished_at - j.started_at))} s` : "";
+        const secs = genSecs(j);
+        const dur = secs ? fmtStatDur(secs) : "";
         // NO REPETITION (2026-12-18): a finished card says "Saved" once (no extra "done"; the size is a chip);
         // a running card shows its stage only as the highlighted pill and its step only in the progress line.
-        const badge = isDone ? dur : isRunning ? `${live.pct}%` : isLoading ? "loading" : isFailed ? "failed" : "queued";
+        const badge = isDone ? "" : isRunning ? `${live.pct}%` : isLoading ? "loading" : isFailed ? "failed" : "queued";
         const stateText = isDone
-            ? "Saved"
+            ? "✓ Saved to gallery"
             : (isRunning || isLoading) ? ""
             : isFailed ? (j.error || "Generation failed")
             : "Waiting in queue";
@@ -2673,6 +2700,8 @@
                 }
                 const badgeEl = card.querySelector(".ah-out-badge");
                 if (badgeEl && badgeEl.textContent !== t.badge) badgeEl.textContent = t.badge;
+                const factsEl = card.querySelector(".ah-out-facts");
+                if (factsEl) { const f = cardFactsHtml(j, t); if (factsEl.innerHTML !== f) factsEl.innerHTML = f; }
                 const stateEl = card.querySelector(".ah-out-state");
                 if (stateEl && stateEl.textContent !== t.stateText) stateEl.textContent = t.stateText;
                 if (t.isRunning || t.isLoading) {
@@ -3115,7 +3144,7 @@
         const nbFailSig = nbFailList.map((f) => `${f.nb_batch_id}:${f.nb_plan_index}:${f.ts}`).join("|");
         const nbCardsSig = _nbList().map((c) => `${c.job_id}:${c.batch_id}:${c.plan_index}:${c.stage}:${c.status}:${c.backend || ""}:${(c.files || []).length}:${c.error ? 1 : 0}`).join("|");
         const stdSig = "STD::" + S.activeId + "::" + approvalSig + "::NBFAIL::" + nbFailSig + "::NBCARDS::" + nbCardsSig + "::" + (
-            !allJobs.length ? "EMPTY" : groups.map((g, gi) => g.jobs.map((j, ji) => {
+            !allJobs.length ? "EMPTY" + idleSig() : groups.map((g, gi) => g.jobs.map((j, ji) => {
                 const key = j.job_id || `${gi}_${ji}`;
                 const st = String(j.status || "pending").toLowerCase();
                 const outName0 = buildOutputUrls(j.output_files && j.output_files[0] ? String(j.output_files[0]) : "", j.date, j.finished_at || j.created_at).name;
@@ -3126,7 +3155,7 @@
         ) + "::FILMS::" + filmIndex().sig + "::PODS::" + S.pods.map((pp) => `${pp.k}:${pp.open ? 1 : 0}:${pp.t_end || 0}`).join("|") + "::" + (sections || []).map((sec) => (sec.pod ? sec.pod.k : "-") + ">" + sec.jobs.length).join(",") + xpSig;
 
         if (container.dataset.structSig === stdSig) {
-            if (!allJobs.length || patchStandardTimelineInPlace(container, groups)) { if (xp) hydrateExpCards(container); return; }
+            if (!allJobs.length || patchStandardTimelineInPlace(container, groups)) { if (xp) hydrateExpCards(container); syncCardActs(); return; }
         }
         container.dataset.structSig = stdSig;
         const markup = planApprovalHtml(pendingPlans) + renderStandardTimelineHtml(allJobs, groups, sections, xp);
@@ -3142,6 +3171,8 @@
         }
         if (S.flipPod) { const k = S.flipPod; setTimeout(() => { if (S.flipPod === k) S.flipPod = ""; }, 900); }
         if (xp) hydrateExpCards(container);
+        syncCardActs();
+        renderPodCard();   // the empty state hides the idle pod card
         markNewCards(container);
     }
 
@@ -3246,6 +3277,119 @@
             `<div class="ah-pod-titles"><span class="ah-pod-title">${esc(gpu || "Pod")}${tag ? `<span class="ah-pod-tag" style="margin-left:8px">${esc(tag)}</span>` : ""}</span>` +
             `<span class="ah-pod-sub">${esc(rec.failed_boot ? "The pod never became ready" : (parkedNow ? "Pod parked · wakes for your next request" : "Pod finished"))}${sub ? " · " + esc(sub) : ""}</span></div></div>` +
             (cells.length ? `<div class="ah-pod-stats">${cells.join("")}</div>` : "") + `</section>`;
+    }
+
+    // ------------------------------------------------------------------ Card: key facts, actions, details (2026-12-30)
+    function cardFactsHtml(j, t) {
+        const p = j.params || {};
+        const parts = [];
+        if (t.isDone && t.dur) parts.push(`<span class="ah-out-time">Generated in ${esc(t.dur)}</span>`);
+        else if ((t.isRunning || t.isLoading) && Number(j.exec_started_at) > 0) {
+            parts.push(Number(j.exec_finished_at) > 0 ? `<span class="ah-out-time">Saving to gallery</span>`
+                : `<span class="ah-out-time">Generating <span data-exec-start="${Number(j.exec_started_at)}">${esc(fmtDuration(serverNow(S.podStatus) - j.exec_started_at))}</span></span>`);
+        }
+        const size = (p.width && p.height) ? `${p.width} × ${p.height}` : String(j.resolution || "");
+        if (size) parts.push(`<span>${esc(size)}</span>`);
+        if (p.steps) parts.push(`<span>${esc(p.steps)} steps</span>`);
+        const n = (j.models || []).filter((m) => m && m.filename).length;
+        if (n) parts.push(`<span>${n} model${n === 1 ? "" : "s"}</span>`);
+        return parts.join("");
+    }
+
+    function cardActionsHtml(name) {
+        const still = !/\.(mp4|webm|mov|mkv|gif)$/i.test(name);
+        const btn = (act, icon, tip, cls) => `<button type="button" class="ah-cact${cls || ""}" data-hv="${act}" aria-label="${tip}" title="${tip}">${icon}</button>`;
+        return `<div class="ah-cacts" role="group" aria-label="Actions">` +
+            (still ? btn("attach", HV_ICONS.attach, "Attach to chat") : "") +
+            btn("fav", HV_ICONS.heart, "Favourite") +
+            btn("publish", HV_ICONS.publish, "Publish to Civitai") +
+            btn("save", HV_ICONS.save, "Save a copy") +
+            (still ? btn("animate", HV_ICONS.animate, "Animate") : "") +
+            btn("delete", HV_ICONS.trash, "Delete", " danger") +
+            `</div>`;
+    }
+
+    // Favourite and published marks live only on the buttons, so a card's markup changes only when the card does.
+    function syncCardActs() {
+        const tl = $("ah-outputs-timeline");
+        if (!tl) return;
+        const btns = tl.querySelectorAll(".ah-cact[data-hv]");
+        if (btns.length && !HV.favs && !HV.favsAsked) { HV.favsAsked = true; loadFavs(false).then(syncCardActs).catch(() => {}); }
+        btns.forEach((b) => {
+            const card = b.closest(".ah-out-card");
+            const name = card ? card.dataset.outName : "";
+            if (b.dataset.hv === "fav") {
+                const on = !!(HV.favs && HV.favs.has(name));
+                b.classList.toggle("on", on);
+                b.title = on ? "Remove from favourites" : "Add to favourites";
+                b.setAttribute("aria-label", b.title);
+            } else if (b.dataset.hv === "publish") {
+                const on = !!(window.__civitaiPublished && window.__civitaiPublished.has(name));
+                b.classList.toggle("published", on);
+                b.title = on ? "Already published to Civitai — click to publish again" : "Publish to Civitai";
+                b.setAttribute("aria-label", b.title);
+            }
+        });
+    }
+    window.addEventListener("civitai-published-changed", syncCardActs);
+
+    function cardDetailsHtml(j, xpIt, name) {
+        const p = j.params || {};
+        const eid = String((xpIt && xpIt.eid) || j._expId || S.expIds[name] || "");
+        const made = Number(j.finished_at || j.created_at) || 0;
+        const note = String(S.expNotes[name] || p.feedback || "").trim();
+        const tm = jobTimes(j);
+        const took = (v) => (v == null ? "—" : fmtStatDur(v));
+        const grid = (rows) => `<div class="ah-out-details-grid">` + rows.filter((r) => r[1] !== "" && r[1] != null)
+            .map((r) => `<span class="ah-out-details-k">${esc(r[0])}</span><span>${esc(r[1])}</span>`).join("") + `</div>`;
+        const size = (p.width && p.height) ? `${p.width} × ${p.height}` : String(j.resolution || "");
+        return grid([["File", name], ["ID", eid], ["Intent", p.intent || ""], ["Variable", p.experiment_variable || ""], ["Role", p.experiment_role || ""],
+                ["Feedback", note], ["Made", made && j.status === "done" ? new Date(made * 1000).toLocaleString() : ""]]) +
+            (p.prompt ? `<div><span class="ah-out-details-k">Prompt · </span>${esc(p.prompt)}</div>` : "") +
+            (p.negative_prompt ? `<div><span class="ah-out-details-k">Avoid · </span>${esc(p.negative_prompt)}</div>` : "") +
+            `<div class="ah-out-details-sec">Models</div>` + modelsDetailHtml(j.models) +
+            `<div class="ah-out-details-sec">Settings</div>` +
+            grid([["Resolution", size || "Default"], ["Steps", p.steps || "Default"], ["CFG", p.cfg != null ? p.cfg : "Default"],
+                ["Sampler", p.sampler || "Default"], ["Scheduler", p.scheduler || "Default"], ["Seed", p.seed != null ? p.seed : "random"]]) +
+            `<div class="ah-out-details-sec">Time</div>` +
+            grid([["Waited in queue", took(tm.q)], ["Getting ready", took(tm.r)], ["Generating", took(tm.g)], ["Saving to gallery", took(tm.s)]]);
+    }
+
+    // ------------------------------------------------------------------ Empty Outputs panel (2026-12-30): this session only
+    function idleSig() {
+        return ((S.parked && S.parked.parked_pods) || []).filter(Boolean).map((x) =>
+            [x.pod_id, Math.round(Number(x.idle_delete_at) || 0), x.hourly_storage_usd, x.compute_per_hr, (x.models || []).length,
+                PP.armed[x.pod_id] > Date.now() ? 1 : 0, PP.busy[x.pod_id] ? 1 : 0].join(":")).join(",");
+    }
+
+    function idleCardHtml(p) {
+        const id = String(p.pod_id || "");
+        const armed = PP.armed[id] && PP.armed[id] > Date.now();
+        const busy = !!PP.busy[id];
+        const models = (p.models || []).map((m) => String((m && m.filename) || m || "").replace(/^.*[\\/]/, "").replace(/\.(safetensors|ckpt|pt|pth|gguf|bin)$/i, "")).filter(Boolean);
+        const del = Number(p.idle_delete_at) || 0;
+        const cell = (k, v) => `<div class="ah-pod-stat"><span class="ah-pod-stat-k">${k}</span><span class="ah-pod-stat-v">${v}</span></div>`;
+        const cells = [];
+        if (Number(p.vram_gb) > 0) cells.push(cell("GPU memory", `${Number(p.vram_gb)} GB`));
+        if (Number(p.disk_gb) > 0) cells.push(cell("Disk", `${Number(p.disk_gb)} GB`));
+        cells.push(cell("Storage cost now", esc(fmtParkedRate(p.hourly_storage_usd))));
+        if (Number(p.compute_per_hr) > 0) cells.push(cell("Rate if woken", `$${Number(p.compute_per_hr).toFixed(2)}/hr`));
+        if (del > 0) cells.push(cell("Auto-delete in", `<span data-delete-at="${del}">${esc(fmtMin(del - Date.now() / 1000))}</span>`));
+        return `<section class="ah-gs ah-idle-pod"><div class="ah-pod-top"><span class="ah-pod-dot done"></span>` +
+            `<div class="ah-pod-titles"><span class="ah-pod-title">${esc(p.gpu || "GPU pod")}</span><span class="ah-pod-sub">Parked · wakes for your next request</span></div>` +
+            `${purposePill(p.purpose)}</div>` +
+            `<div class="ah-pod-stats">${cells.join("")}</div>` +
+            `<div class="ah-idle-models"><span class="ah-pod-stat-k">Models ready${models.length ? ` · ${models.length}` : ""}</span>` +
+            (models.length ? `<div class="ah-out-chips">${models.map((m) => `<span class="ah-out-chip">${esc(m)}</span>`).join("")}</div>` : `<span class="ah-out-detail-txt">None listed</span>`) + `</div>` +
+            `<button type="button" class="ah-pp-del${armed ? " armed" : ""}" data-pp-del="${esc(id)}"${busy ? " disabled" : ""}>${busy ? "Deleting…" : (armed ? "Sure? Delete" : "Delete")}</button></section>`;
+    }
+
+    function idleHtml() {
+        const pods = ((S.parked && S.parked.parked_pods) || []).filter((x) => x && typeof x === "object");
+        const art = `<div class="ah-idle-art" aria-hidden="true"><i></i><i></i><i></i></div>`;
+        return `<div class="ah-idle${pods.length ? " has-pods" : ""}">` + (pods.length ? "" : art) +
+            `<h3 class="ah-serif">Nothing running right now</h3><p>New pictures and videos will appear here.</p></div>` +
+            pods.map(idleCardHtml).join("");
     }
 
     // ------------------------------------------------------------------ Outputs panel sections (2026-12-23)
@@ -3364,7 +3508,7 @@
             if (_nbList().length > 0) {
                 return `<div id="ah-pod-slot"></div>${nanoBananaCardsHtml(currentSessionObj())}`;
             }
-            return `<div id="ah-pod-slot"></div><div class="ah-out-empty">No outputs in this session yet. Describe an image in the chat or approve a plan to start generating.</div>`;
+            return `<div id="ah-pod-slot"></div>${idleHtml()}`;
         }
 
         const out = [];
@@ -3393,10 +3537,11 @@
                 const { isRunning, isLoading, isFailed, isDone, live, p } = t;
                 const isWaiting = t.st === "pending";
                 const land = jobAspect(j);
-                const title = p.job_name || p.post_title || (p.prompt ? String(p.prompt).slice(0, 42) : `Image ${ji + 1}`);
                 const rawOut = (j.output_files && j.output_files[0]) ? String(j.output_files[0]) : "";
                 const outUrls = buildOutputUrls(rawOut, j.date, j.finished_at || j.created_at);
                 const firstOut = outUrls.name;
+                // same priority as the chat card: the title the job carries, else the file name, else the prompt
+                const title = p.job_name || p.post_title || (isDone && firstOut) || (p.prompt ? String(p.prompt).slice(0, 42) : `Image ${ji + 1}`);
                 const thumbUrl = j._thumbUrl || outUrls.thumbUrl;
                 const fallbackUrl = j._fullUrl || outUrls.fullUrl;
                 const liveUrl = (isRunning && j.prompt_id && providerProfile((S.podStatus || {}).provider).preview)
@@ -3430,7 +3575,7 @@
                     actHtml += `<button type="button" class="ah-b ah-outline" data-ah-nb-signin="1">Sign in to Gemini</button>`;
                 }
                 if (isDone) {
-                    actHtml += `<button type="button" class="ah-b" data-ah-more-like="${esc(key)}">More like this</button>`;
+                    if (firstOut) actHtml = cardActionsHtml(firstOut) + actHtml;
                 } else if (isFailed && !j._stored) {
                     actHtml += `<button type="button" class="ah-b ah-outline" data-ah-retry-job="${esc(j.job_id)}">Retry</button>`;
                 } else if (isWaiting || isRunning || isLoading) {
@@ -3470,14 +3615,8 @@
 
                 const detailsHtml =
                     `<div class="ah-out-details-wrap${exp ? " open" : ""}"${exp ? "" : " inert"}><div class="ah-out-details-clip"><div class="ah-out-details">` +
-                    (p.prompt ? `<div><span class="ah-out-details-k">Prompt · </span>${esc(p.prompt)}</div>` : "") +
-                    (p.negative_prompt ? `<div><span class="ah-out-details-k">Avoid · </span>${esc(p.negative_prompt)}</div>` : "") +
-                    `<div class="ah-out-details-sec">Models</div>` + modelsDetailHtml(j.models) +
-                    `<div class="ah-out-details-grid">` +
-                    `<span class="ah-out-details-k">Settings</span><span>${esc([p.steps ? `${p.steps} steps` : "", p.cfg != null ? `CFG ${p.cfg}` : "", p.sampler || "", p.width && p.height ? `${p.width} × ${p.height}` : ""].filter(Boolean).join(" · ") || "Default")}</span>` +
-                    `<span class="ah-out-details-k">Seed</span><span>${esc(p.seed != null ? p.seed : "random")}</span>` +
-                    `<span class="ah-out-details-k">Render</span><span>${esc(t.dur || "—")}</span>` +
-                    `</div></div></div></div>`;
+                    cardDetailsHtml(j, xpIt, firstOut) +
+                    `</div></div></div>`;
 
                 out.push(
                     `<article class="ah-gs ah-out-card${land ? " land" : ""}" data-job-key="${esc(key)}" data-out-name="${esc(firstOut)}" data-out-date="${esc(outUrls.date)}">` +
@@ -3491,6 +3630,7 @@
                     `<div class="ah-out-body">` +
                     `<div class="ah-out-title-row"><span class="ah-out-title" title="${esc(title)}">${esc(title)}</span>${nbBackendBadge}${nbRefusedBadge}<span class="ah-out-badge${stateCls}">${esc(t.badge)}</span></div>` +
                     xpLabelHtml(xpIt) +
+                    `<div class="ah-out-facts">${cardFactsHtml(j, t)}</div>` +
                     `<span class="ah-out-state${stateCls}">${esc(t.stateText)}</span>` +
                     (j._carried ? `<span class="ah-out-detail-txt">Carried in from another chat — not made in this session</span>` : "") +
                     ((isRunning || isLoading) ? `<div class="ah-bar live"><i style="width:${live.pct}%"></i></div><span class="ah-out-detail-txt">${esc(isNb && (j.nb_message || j.nb_stage) ? (j.nb_message || _nbStageLabel(j.nb_stage)) : live.text)}</span><span class="ah-out-rate">${esc(live.rate)}</span>` : "") +
@@ -5535,7 +5675,7 @@
         const r = { name: it.name, size: it.size, landscape: it.landscape, st: "none", text: "", pct: 0, thumb: "", file: "", date: "", dur: 0, error: "" };
         if (!job) { r.st = alive ? "queued" : "none"; r.text = alive ? "Queued" : "Not run"; return r; }
         const st = String(job.status || "").toLowerCase();
-        const dur = (job.finished_at && job.started_at) ? Math.max(1, Math.round(job.finished_at - job.started_at)) : 0;
+        const dur = genSecs(job);
         if (st === "done") {
             r.st = "done"; r.dur = dur; r.text = dur ? `Done · ${dur} s` : "Done";
             const f = job.output_files && job.output_files[0] ? String(job.output_files[0]) : "";
@@ -5746,9 +5886,9 @@
         const dones = jobs.filter((j) => String(j.status || "").toLowerCase() === "done");
         let totalSecs = 0;
         if (dones.length) {
-            const t0 = Math.min.apply(null, dones.map((j) => j.started_at || j.created_at || Infinity));
-            const t1 = Math.max.apply(null, dones.map((j) => j.finished_at || 0));
-            if (isFinite(t0) && t1 > t0) totalSecs = t1 - t0;
+            // generation time only, and only when every finished result has one (a partial sum would be wrong)
+            const each = dones.map(genSecs);
+            if (each.every(Boolean)) totalSecs = each.reduce((a, b) => a + b, 0);
         } else if (snap && snap.total) totalSecs = snap.total;
         const _snapModel = snap && snap.model && !/[\[\]@]/.test(String(snap.model)) ? String(snap.model) : "";
         const model = sheetModelName(items) || _snapModel;
@@ -5879,6 +6019,8 @@
         similar: '<svg viewBox="0 0 24 24"><path d="M16 3h5v5M21 3l-7 7M8 21H3v-5M3 21l7-7M16 21h5v-5M21 21l-7-7M8 3H3v5M3 3l7 7"/></svg>',
         trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
         publish: '<svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg>',
+        save: '<svg viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M4 20h16"/></svg>',
+        animate: '<svg viewBox="0 0 24 24"><path d="M4 6h11v12H4zM15 10l5-3v10l-5-3"/></svg>',
         more: '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></svg>',
     };
 
@@ -5894,7 +6036,7 @@
     // Publishing makes a PUBLIC Civitai post, so it always asks first. The upload itself is the app's existing
     // publishToCivitai() (the same one the viewer / chat-image menu uses).
     function confirmCivitaiPublish(name, anchorEl) {
-        if (/\.(mp4|webm|mov|mkv|gif)$/i.test(name)) { AH.toast("Civitai does not support video posts yet — only still images can be published."); return; }
+        if (!/\.(png|jpe?g|webp|mp4|webm|mov)$/i.test(name)) { AH.toast("Only PNG, JPG and WEBP pictures or MP4, WEBM and MOV videos can be published to Civitai."); return; }
         let dlg = $("ah-civitai-confirm");
         if (dlg && dlg.classList.contains("on") && dlg.dataset.name === name) {
             dlg.classList.remove("on");
@@ -6295,7 +6437,11 @@
                 const res = await apiJson("/api/gallery/favorites/toggle", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
                 await loadFavs(true);
                 AH.toast(res && res.favorited ? `Added ${name} to favourites` : `Removed ${name} from favourites`);
+                syncCardActs();
                 showHoverBar(card);
+            } else if (act === "save") {
+                if (typeof window.saveOutputCopy === "function") await window.saveOutputCopy(name);
+                else AH.toast("Saving a copy is not available right now", "error");
             } else if (act === "attach") {
                 if (/\.(mp4|webm|mov|mkv|gif)$/i.test(String(name || ""))) {
                     // A video cannot be a reference picture: skip quietly (no failed upload, no red toast).
@@ -6865,6 +7011,14 @@
                 renderOutputsTimeline();
                 return;
             }
+            const cardAct = e.target.closest(".ah-cact[data-hv]");
+            if (cardAct) { HV.card = cardAct.closest(".ah-out-card"); onHoverBarClick(e); return; }
+            if (e.target.closest(".ah-idle-pod [data-pp-del]")) {   // the same two-step delete as the parked panel
+                onParkedPanelClick(e);
+                renderOutputsPanel();
+                setTimeout(renderOutputsPanel, 3600);
+                return;
+            }
             const detBtn = e.target.closest("[data-ah-toggle-details]");
             if (detBtn) {
                 const k = detBtn.dataset.ahToggleDetails;
@@ -6942,22 +7096,6 @@
                             await refreshOutputsData();
                         }
                     } catch (err) { AH.toast("Retry failed: " + (err && err.message || err), "error"); }
-                }
-                return;
-            }
-            const moreBtn = e.target.closest("[data-ah-more-like]");
-            if (moreBtn) {
-                const job = S.queueJobs.find((x) => x.job_id === moreBtn.dataset.ahMoreLike);
-                const inp = $("assistant-input");
-                if (inp) {
-                    const p = (job && job.params) || {};
-                    const label = p.post_title || (p.prompt ? String(p.prompt).slice(0, 60) : "that result");
-                    const seedNote = p.seed != null ? ` (keeping light & vibe near seed ${p.seed})` : "";
-                    const card = moreBtn.closest(".ah-out-card");
-                    const isVid = isVideoName(card && card.dataset.outName);
-                    inp.value = `2 more ${isVid ? "videos" : "images"} like "${label}"${seedNote}: `;
-                    inp.dispatchEvent(new Event("input", { bubbles: true }));
-                    inp.focus();
                 }
                 return;
             }
@@ -7158,6 +7296,13 @@
             }).observe(viewsEl, { childList: true });
         }
         applyLayout();
+        document.addEventListener("change", (e) => {
+            const box = e.target && e.target.matches && e.target.matches("[data-ah-reclaim]") ? e.target : null;
+            const src = $("queue-reclaim");
+            if (!box || !src) return;
+            src.checked = box.checked;
+            src.dispatchEvent(new Event("change", { bubbles: true }));
+        });
         // One light timer: fast while something is happening, slow when idle, silent when the Create page is not on screen.
         let lastPoll = Date.now();
         setInterval(() => {
@@ -7166,6 +7311,8 @@
             // background boots change without a push: re-read the pool every ~6 s while any are running
             if (activeBootsList().length > 0 && !PP.open && (Date.now() - (PP.lastPoll || 0)) > 6000) { PP.lastPoll = Date.now(); refreshParkedPods(); }
             if (!createVisible()) return;
+            document.querySelectorAll("#ah-outputs-timeline [data-exec-start]").forEach((el) => { el.textContent = fmtDuration(serverNow(S.podStatus) - Number(el.dataset.execStart)); });
+            document.querySelectorAll("#ah-outputs-timeline [data-delete-at]").forEach((el) => { el.textContent = fmtMin(Number(el.dataset.deleteAt) - Date.now() / 1000); });
             const st = S.podStatus || window.__lastPodStatus || {};
             const busy = (!["offline", "idle"].includes(String(st.status || "offline").toLowerCase())) || (S.queueJobs || []).some((j) => JOB_LIVE.includes(String(j.status || "").toLowerCase()));
             const stN = String(st.status || "offline").toLowerCase();

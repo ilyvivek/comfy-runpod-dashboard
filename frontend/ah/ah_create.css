@@ -3275,3 +3275,41 @@ html.ah body #ah-cmp .ah-cmp-side[data-side="0"] .ah-cmp-side-head::before { con
 html.ah body #ah-cmp .ah-cmp-side[data-side="1"] .ah-cmp-side-head::before { content: "B"; font-size: 12.5px; }
 html.ah body #ah-cmp:has(.ah-cmp-stage.swipe) .ah-cmp-hint::before { content: "Swipe: drag the line to uncover one result over the other. "; color: var(--text); }
 html.ah body #ah-cmp:has(.ah-cmp-stage.flicker) .ah-cmp-hint::before { content: "Flicker: click or press Space to flip between the two in the same spot. "; color: var(--text); }
+
+/* card key facts, actions, details (2026-12-30) */
+html.ah .ah-out-facts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 0; font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
+html.ah .ah-out-facts:empty { display: none; }
+html.ah .ah-out-facts > span:not(:last-child)::after { content: "·"; margin: 0 6px; opacity: .6; }
+html.ah .ah-out-facts .ah-out-time { color: var(--text); }
+html.ah .ah-out-actions { align-items: center; row-gap: 6px; }
+html.ah .ah-cacts { display: flex; flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: 16px; background: var(--field); border: 1px solid var(--line); }
+html.ah .ah-cact { all: unset; box-sizing: border-box; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 999px; cursor: pointer; color: var(--dim); position: relative; }
+html.ah .ah-cact svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+html.ah .ah-cact:hover { background: var(--glass2); color: var(--text); }
+html.ah .ah-cact:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+html.ah .ah-cact.on { color: var(--accent); }
+html.ah .ah-cact.on svg { fill: currentColor; }
+html.ah .ah-cact.danger:hover { color: var(--danger); }
+html.ah .ah-cact.published::after { content: "✓"; position: absolute; right: 2px; bottom: 0; font-size: 10px; font-weight: 700; color: var(--accent); }
+html.ah .ah-out-details .ah-out-details-grid { grid-template-columns: 108px minmax(0, 1fr); overflow-wrap: anywhere; }
+@media (pointer: coarse) { html.ah .ah-cact { width: 36px; height: 36px; } }
+html.ah .ah-q-reclaim { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--dim); cursor: pointer; }
+html.ah .ah-q-reclaim input { accent-color: var(--accent); margin: 0; }
+
+/* empty Outputs panel */
+html.ah #ah-pod-card.ah-idle-hide { display: none !important; }
+html.ah .ah-idle { flex-shrink: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: max(56px, 16vh) 20px 40px; text-align: center; }
+html.ah .ah-idle.has-pods { padding: 18px 16px 6px; }
+html.ah .ah-idle h3 { margin: 0; font-size: 24px; font-weight: 400; line-height: 1.2; }
+html.ah .ah-idle p { margin: 0; font-size: 13px; color: var(--dim); }
+html.ah .ah-idle-art { position: relative; width: 132px; height: 96px; margin-bottom: 18px; }
+html.ah .ah-idle-art i { position: absolute; top: 8px; left: 36px; width: 60px; height: 80px; border-radius: 14px; border: 1px solid var(--line); background: var(--field); }
+html.ah .ah-idle-art i:nth-child(1) { transform: translateX(-40px) rotate(-10deg); }
+html.ah .ah-idle-art i:nth-child(2) { transform: translateX(40px) rotate(10deg); }
+html.ah .ah-idle-art i:nth-child(3) { top: 2px; border-color: var(--accent); background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 30%, transparent), transparent 70%), var(--glass2); box-shadow: 0 10px 28px rgba(0, 0, 0, .28); }
+html.ah .ah-idle-pod { flex-shrink: 0; display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 20px; background: var(--ah-card); border: 1px solid var(--ah-card-border); -webkit-backdrop-filter: none; backdrop-filter: none; }
+html.ah .ah-idle-pod .ah-pod-titles { flex: 1; min-width: 0; }
+html.ah .ah-idle-models { display: flex; flex-direction: column; gap: 6px; overflow-wrap: anywhere; }
+html.ah .ah-idle-pod .ah-pp-del { align-self: flex-end; margin: 0; }
+
+html.ah [data-xp-grid] .ah-cact, html.ah #ah-outputs-panel[data-cols="2"] .ah-out-grid .ah-cact { width: 24px; height: 28px; }
