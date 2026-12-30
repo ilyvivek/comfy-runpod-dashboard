@@ -1,0 +1,51 @@
+{
+  "key": "civitai-video-upload",
+  "label": "Civitai Red — Upload video post (file upload, title, metadata, publish)",
+  "scriptKey": "civitai-video-upload",
+  "summary": "Record the full Civitai Red video upload workflow at https://civitai.red/posts/create?video=true: upload an MP4 video file, wait for processing, fill in title/tags/resources if needed, and click Publish.",
+  "tabs": [
+    {
+      "id": "civitai",
+      "label": "Civitai Red Video Upload",
+      "url": "https://civitai.red/posts/create?video=true",
+      "match": "civitai\\.red",
+      "manualSendGate": false,
+      "note": "manualSendGate=false: automation is allowed to click Publish automatically in this flow."
+    }
+  ],
+  "setup": [
+    {
+      "id": "sign-in-civitai",
+      "tab": "civitai",
+      "short": "Sign in to Civitai Red if needed",
+      "instruction": "Wait for https://civitai.red/posts/create?video=true to load. If you are not signed in, sign in to your Civitai account so the video post creation page is ready. Then press Start Recording.",
+      "expectedOutcome": "You are on civitai.red/posts/create?video=true with the video upload dropzone visible."
+    }
+  ],
+  "steps": [
+    {
+      "id": "upload-video-file",
+      "tab": "civitai",
+      "short": "Select / drop an MP4 video file",
+      "instruction": "Click the upload dropzone (or drag/select a generated MP4 video from outputs/) and wait for Civitai to finish uploading and processing the video.",
+      "expectedOutcome": "The uploaded video preview appears on the post creation page."
+    },
+    {
+      "id": "fill-title-and-details",
+      "tab": "civitai",
+      "short": "Fill title / details (if you normally do)",
+      "instruction": "Fill in the post title (and any other fields you want automated, like tags or mature content rating).",
+      "expectedOutcome": "Title and desired post details are filled in."
+    },
+    {
+      "id": "publish-post",
+      "tab": "civitai",
+      "short": "Click Publish",
+      "instruction": "Click the Publish button and wait until the post is published (URL changes or published confirmation appears).",
+      "expectedOutcome": "The video post is published on Civitai Red."
+    }
+  ],
+  "notes": [
+    "After recording, check scripts/recorder/out/ for recording.md and recording.json."
+  ]
+}
