@@ -139,6 +139,10 @@ def record_generation(entry: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True, "count": len(data["generations"])}
 
 
+# Saves closer together than this are one edit of the same note (it autosaves while typing).
+NOTE_EDIT_GAP_SECONDS = 120
+
+
 def record_feedback(
     output: str,
     note: str = "",
@@ -178,7 +182,12 @@ def record_feedback(
             # the AI sees how the user CHANGED their mind, not just the end
             # state (user mandate 2026-08-25).
             prior = g.get("feedback")
-            if prior:
+            if prior and prior.get("shared") and feedback["ts"] - (prior.get("ts") or 0) < NOTE_EDIT_GAP_SECONDS:
+                # Autosave while the user is still typing: keep the note from
+                # before this edit, not the half-typed text saved a moment ago.
+                if prior.get("previous_feedback"):
+                    feedback["previous_feedback"] = prior["previous_feedback"]
+            elif prior:
                 feedback["previous_feedback"] = {
                     "note": prior.get("note") or "",
                 }
