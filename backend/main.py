@@ -7775,6 +7775,59 @@ class CivitaiPrepareVideoRequest(BaseModel):
     filename: str = Field(..., description="Video filename in outputs/ to prepare for Civitai upload")
 
 
+class CivitaiPublishVideoRequest(BaseModel):
+    filename: str = Field(..., description="Video filename in outputs/ to publish to Civitai")
+    title: str = Field(default="", description="Optional title override; otherwise the video's own post_title")
+
+
+@app.post("/api/civitai/publish-video")
+async def civitai_publish_video(req: CivitaiPublishVideoRequest) -> dict[str, Any]:
+    """Publish one generated video to Civitai Red via automated Chrome CDP."""
+    from backend import civitai_video_upload
+    from backend.civitai_published import mark_published
+    from backend.image_metadata import recipe_for_path
+
+    path = _resolve_output_file(req.filename)
+    if path.suffix.lower() not in {".mp4", ".webm", ".mov"}:
+        raise HTTPException(
+            status_code=400,
+            detail=f"'{req.filename}' is not a supported video file (.mp4, .webm, .mov).",
+        )
+    summary = recipe_for_path(path) or {}
+    title = str(req.title or "").strip() or str(summary.get("post_title") or path.stem).strip()
+    meta: dict[str, Any] = {
+        "title": title,
+        "prompt": str(summary.get("positive_prompt") or summary.get("prompt") or "").strip(),
+        "negative_prompt": str(summary.get("negative_prompt") or "").strip(),
+        "cfg": summary.get("cfg"),
+        "steps": summary.get("steps"),
+        "sampler": summary.get("sampler_name") or summary.get("sampler") or "",
+        "seed": summary.get("seed"),
+    }
+    res = await civitai_video_upload.publish_video(path, meta)
+    if res.get("ok"):
+        post_url = str(res.get("post_url") or "")
+        post_id = str(res.get("post_id") or "")
+        mark_published(path.name, post_url=post_url, post_id=post_id)
+        return {
+            "ok": True,
+            "name": path.name,
+            "post_url": post_url,
+            "post_id": post_id,
+            "title": title,
+        }
+    if res.get("needsLogin"):
+        return {
+            "ok": False,
+            "needsLogin": True,
+            "error": str(res.get("error") or "Please sign in to Civitai Red in the Chrome window, then click Publish again."),
+        }
+    raise HTTPException(
+        status_code=502,
+        detail=str(res.get("error") or "Civitai video upload failed."),
+    )
+
+
 @app.post("/api/civitai/prepare-video-upload")
 async def civitai_prepare_video_upload(req: CivitaiPrepareVideoRequest) -> dict[str, Any]:
     """Prepare a generated video for browser-assisted Civitai upload."""

@@ -10743,32 +10743,45 @@ function appendInlineImageCards(files, imageIds, postTitle, nbBatchId, nbPlanInd
         // 2026-11-25): replaces the File Explorer button. Shown for images AND
         // videos; Civitai cannot publish videos yet, so a video click says so
         // plainly instead of firing a doomed upload.
-        const isPub = !isVideo && !!(window.__civitaiPublished && window.__civitaiPublished.has(name));
+        const isPub = !!(window.__civitaiPublished && window.__civitaiPublished.has(name));
         const civitaiBtn = document.createElement("button");
         civitaiBtn.type = "button";
-        civitaiBtn.className = "msg-image-menu-btn" + (isVideo ? "" : " civitai-pub-btn") + (isPub ? " published" : "");
-        if (!isVideo) civitaiBtn.dataset.pubName = name;
+        civitaiBtn.className = "msg-image-menu-btn civitai-pub-btn" + (isPub ? " published" : "");
+        civitaiBtn.dataset.pubName = name;
         civitaiBtn.textContent = isPub ? "⬆ ✓" : "⬆";
-        civitaiBtn.title = isVideo
-            ? "Upload video to Civitai (opens upload page & reveals file)"
-            : (isPub ? "Already published to Civitai — click to publish again" : "Upload to Civitai (creates a public post)");
+        civitaiBtn.title = isPub
+            ? "Already published to Civitai — click to publish again"
+            : (isVideo ? "Publish video to Civitai (one-click)" : "Upload to Civitai (creates a public post)");
         civitaiBtn.addEventListener("click", async () => {
             if (isVideo) {
+                civitaiBtn.disabled = true;
+                toast("Publishing video to Civitai…");
                 try {
-                    const resp = await fetch("/api/civitai/prepare-video-upload", {
+                    const resp = await fetch("/api/civitai/publish-video", {
                         method: "POST",
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify({ filename: name }),
                     });
                     const res = await resp.json();
-                    if (!resp.ok || !res.ok) throw new Error(res.detail || "Failed to prepare video upload");
-                    if (res.clipboard_text && navigator.clipboard && navigator.clipboard.writeText) {
-                        try { await navigator.clipboard.writeText(res.clipboard_text); } catch {}
+                    if (!resp.ok) throw new Error(res.detail || "Civitai video upload failed");
+                    if (res.ok) {
+                        if (typeof window.markCivitaiPublished === "function") {
+                            window.markCivitaiPublished(name);
+                        } else if (window.__civitaiPublished) {
+                            window.__civitaiPublished.add(name);
+                        }
+                        civitaiBtn.classList.add("published");
+                        civitaiBtn.textContent = "⬆ ✓";
+                        toast(`Published on Civitai: ${res.post_url || "done"}`, "ok");
+                    } else if (res.needsLogin) {
+                        toast("Please sign in to Civitai Red in the Chrome window, then click Publish again.", "error");
+                    } else {
+                        toast(res.error || "Civitai video upload failed", "error");
                     }
-                    window.open(res.upload_url || "https://civitai.red/posts/create?video=true", "_blank", "noopener");
-                    toast("Opened Civitai video upload & revealed MP4 in Explorer — drag the file in (details copied to clipboard).", "ok");
                 } catch (err) {
-                    toast(`Could not prepare Civitai video upload: ${err && err.message || err}`, "error");
+                    toast(`Civitai video upload failed: ${err && err.message || err}`, "error");
+                } finally {
+                    civitaiBtn.disabled = false;
                 }
                 return;
             }

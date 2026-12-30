@@ -3196,20 +3196,27 @@
             box.classList.add("ah-v-subpanel-pub");
             if (isVideo(it.name)) {
                 closeSubpanel();
-                gtoast(`Preparing ${it.name} for Civitai video upload…`);
+                const pubBtn = $("ah-v-pub");
+                if (pubBtn) pubBtn.disabled = true;
+                gtoast("Publishing video to Civitai…");
                 (async () => {
                     try {
-                        const res = await apiJson("/api/civitai/prepare-video-upload", {
+                        const res = await apiJson("/api/civitai/publish-video", {
                             method: "POST",
                             body: JSON.stringify({ filename: it.name }),
                         });
-                        if (res && res.clipboard_text && navigator.clipboard && navigator.clipboard.writeText) {
-                            try { await navigator.clipboard.writeText(res.clipboard_text); } catch {}
+                        if (res && res.ok) {
+                            markCivitaiPublishedLocal(it.name, { post_url: res.post_url || "", post_id: res.post_id || "" });
+                            gtoast(`Published on Civitai: ${res.post_url || "done"}`, "success");
+                        } else if (res && res.needsLogin) {
+                            gtoast("Please sign in to Civitai Red in the Chrome window, then click Publish again.", "error");
+                        } else {
+                            gtoast((res && res.error) || "Civitai video upload failed", "error");
                         }
-                        window.open((res && res.upload_url) || "https://civitai.red/posts/create?video=true", "_blank", "noopener");
-                        gtoast("Opened Civitai video upload & revealed MP4 in Explorer — drag the file in (details copied to clipboard).", "success");
                     } catch (err) {
-                        gtoast(`Could not prepare Civitai video upload: ${err && err.message || err}`, "error");
+                        gtoast(`Civitai video upload failed: ${err && err.message || err}`, "error");
+                    } finally {
+                        if (pubBtn) pubBtn.disabled = false;
                     }
                 })();
                 return;
