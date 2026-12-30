@@ -198,3 +198,4 @@ helper** — the user never has to switch the main chat's model or thinking leve
 69. A UI helper gets at most 4 items, and nothing is added to it mid-run (repeat miss: 7-item helpers averaged 127-150k context). (Claude Code, 2026-12-30)
 70. - When correcting an old action name in the AI's instructions, check the code that applies the action too; the steps around the old name may describe something the app rejects. (Claude Code, 2026-12-30)
 71. - Before starting a build, check that every data-file marker in scripts/verify_built_exe.py is still found in its backend/dist text file; an outdated marker fails the whole build script (repeat of rule 38). (Claude Code, 2026-12-30) (Claude Code, 2026-12-30)
+72. - When the user asks "did X actually work", an investigator traces it end to end (log, code, live result) and returns under 40 lines; the main chat never prints whole endpoints, drivers or diffs (one such batch added ~60k context). (Claude Code, 2026-12-30)

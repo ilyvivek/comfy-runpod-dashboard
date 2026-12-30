@@ -1123,3 +1123,11 @@ Numbers: main 17 steps, 127k avg context; 2 Sonnet helpers (15 steps/105k, 12 st
 Good: review before build, edit and build in separate helpers, live pod check before the build, one build only. Idle load behind other windows 26% -> 4.3% of one core.
 Misses: main context jumped to about 100k by step 3 because two whole diffs plus wide code prints were read in one go. An outdated bundle check failed the build script: commit 6097e8c reworded the AI manual without updating its marker (repeat of rule 38), and the pre-build step did not look for it.
 Next time: run the marker search against source before building; send diffs over 20 KB to a reviewing helper.
+
+## 2026-12-30 — Claude Code — Cards, viewer, timings, AI lookups, video upload
+
+Task: UI corrections, pod/image cards, true timings, viewer restore, AI lookup loop, Civitai video upload. 7 Sonnet helpers, 7 commits, no build (handed on).
+Numbers: main 25 API steps at 116k avg context (over the 100k limit); helpers 10-26 steps at 100k-155k avg. No re-reads, no polling by the main chat, no app closed.
+Good: field names fixed up front between backend and UI helpers; helpers never shared a file; review caught left-out model names being truncated; the publish check compared the live post with an image post and found missing details.
+Misses: main context jumped about 60k from printing whole publish code, the upload driver and a full diff in the main chat; helpers with 5-6 items ran at 137-155k average; five diffs left unreviewed for the next chat.
+Next time: an investigator traces a feature end to end; the main chat reads only the deciding hunks.
