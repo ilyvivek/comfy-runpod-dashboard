@@ -492,6 +492,8 @@ async def ah_outputs_delete(req: Ref) -> dict[str, Any]:
     except OSError as exc:
         logger.warning("[AH Gallery] Could not delete %s/%s: %s", req.date, req.name, exc)
         raise HTTPException(status_code=500, detail=f"Could not delete the file: {exc}")
+    from backend.generation_facts import delete_output
+    delete_output(path)  # title + recipe sidecars and the facts entry
     try:
         from backend.image_metadata import forget_cached
         forget_cached(path)

@@ -2795,6 +2795,7 @@ async def _adapt_pseudo_refine_pack(workflow: dict[str, Any]) -> dict[str, Any]:
 async def generate(req: GenerateRequest) -> dict[str, Any]:
     """Submit a workflow to the pod's ComfyUI and stream progress over /api/ws/progress."""
     global _active_client, _generation_task
+    _requested_at = time.time()
 
     # REQUEST ATTRIBUTION (user mandate 2026-08-31): log WHO is generating and
     # with WHICH workflow/recipe at the very start, so a "wrong workflow was
@@ -3746,6 +3747,10 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 pass
             raise HTTPException(status_code=502, detail=f"ComfyUI rejected the workflow: {_describe_submit_error(exc)}")
 
+    # GENERATION FACTS: the machine that accepted THIS job (never whichever pod is current later).
+    from backend import generation_facts
+    _facts_machine = generation_facts.pod_snapshot(runpod_manager.state)
+
     async def _run_generation() -> None:
         global _active_client
         assert _active_client is not None
@@ -3934,6 +3939,8 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                         )
                 except Exception as exc:
                     logger.warning("[Server] Could not record the experiment comparison: %s", exc)
+            # GENERATION FACTS (GPU, times, cost) for the Details panel; never raises.
+            generation_facts.record_render(saved, prompt_id, _facts_machine, params, _requested_at)
             # Warm the metadata cache + both thumbnail sizes on a background
             # thread so the new picture is instant in the gallery and viewer.
             _start_warm_new_outputs(saved)
@@ -7626,11 +7633,8 @@ async def outputs_delete(req: OutputActionRequest) -> dict[str, Any]:
     path = _resolve_output_file(req.name)
     try:
         path.unlink()
-        if path.suffix.lower() in _VIDEO_SIDECAR_EXTS:
-            try:
-                _video_sidecar_path(path).unlink(missing_ok=True)
-            except OSError as exc:
-                logger.warning("[Server] Could not delete the title sidecar of %s: %s", req.name, exc)
+        from backend.generation_facts import delete_output
+        delete_output(path)  # title + recipe sidecars and the facts entry
         _OUTPUT_INDEX.pop(req.name, None)
         try:
             from backend.image_metadata import forget_cached
@@ -7687,7 +7691,13 @@ async def outputs_details(name: str, date: str = "") -> dict[str, Any]:
                 path = None
         if path is None:
             path = _resolve_output_file(name)
-        return details_row(path, True)
+        row = details_row(path, True)
+        try:
+            from backend.generation_facts import build_details
+            row["details"] = build_details(path, row)
+        except Exception as exc:
+            logger.warning("[Server] Could not build the full details of %s: %s", name, exc, exc_info=True)
+        return row
 
     return await asyncio.to_thread(_work)
 

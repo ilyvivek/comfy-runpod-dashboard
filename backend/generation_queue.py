@@ -515,6 +515,9 @@ class GenerationQueue:
             finished_at=now,
         )
         self._jobs.append(job)
+        if source == "nano_banana":
+            from backend.generation_facts import record_api_image
+            record_api_image(job.output_files)
         logger.info("[GenQueue] Recorded external completed job %s (%d file(s)).", job.job_id, len(job.output_files))
         return job.to_dict()
 
@@ -584,6 +587,9 @@ class GenerationQueue:
             for k, v in updates.items():
                 if hasattr(target, k):
                     setattr(target, k, v)
+            if target.source == "nano_banana" and target.status == "done" and target.output_files:
+                from backend.generation_facts import record_api_image
+                record_api_image(target.output_files, target.created_at, target.started_at)
         await self._broadcast_queue()
         return target
 
@@ -1507,6 +1513,8 @@ class GenerationQueue:
                 )
         except Exception as _gt_exc:
             logger.debug("[GenQueue] Generation timing record skipped: %s", _gt_exc)
+        from backend.generation_facts import record_job
+        record_job(job)  # when the job was asked for; never raises
         logger.info(
             "[GenQueue] Job %s DONE — %d output file(s): %s",
             job.job_id, len(job.output_files), ", ".join(job.output_files) or "(none)",

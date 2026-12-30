@@ -614,6 +614,8 @@ def _join_blocking(rec: dict[str, Any], new_shots: dict[int, dict[str, str]] | N
         if src.resolve() != dst.resolve():
             where, moved = _move_clip_safely(src, dst, f"shot {n} clip {src.name}")
             if moved:
+                from backend.generation_facts import rename as move_facts
+                move_facts(src, dst)  # recipe, title and facts travel with the clip
                 moved_names.append(src.name)
                 entry = {"clip_file": to_rel(dst), "orig_clip": to_rel(src)}
                 logger.info("[Film] Moved shot %d clip %s -> %s (kept, hidden from the gallery).", n, src.name, to_rel(dst))
@@ -729,6 +731,10 @@ async def join_film(group: str, reason: str = "") -> dict[str, Any]:
             rec["ungraded_file"] = res.get("ungraded_file") or ""
             rec["day_dir"] = res.get("day_dir") or rec.get("day_dir") or ""
         save_film(rec)
+        _joined = to_abs(res["final_file"])
+        if _joined:
+            from backend.generation_facts import record_film
+            await asyncio.to_thread(record_film, copy.deepcopy(rec), _joined)
         logger.info("[Film] Film '%s' joined: %s (ungraded copy: %s). All %d shot clip(s) kept in %s.", group,
                     res["final_file"], res.get("ungraded_file") or "none", len(rec["shots"]), to_rel(shots_dir(group)))
         await _emit(rec)
