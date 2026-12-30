@@ -93,10 +93,29 @@ for _noisy in ("httpx", "httpcore"):
 for _uv in ("uvicorn", "uvicorn.error", "uvicorn.access"):
     logging.getLogger(_uv).propagate = True
     logging.getLogger(_uv).setLevel(logging.INFO)
+
+
+class _QuietRoutineRequests(logging.Filter):
+    """Drop successful GET/HEAD access lines (the screen's own polling filled most of the log).
+    Errors (400 and up), every other kind of request and any unexpected record are kept."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            # uvicorn: (client_addr, method, full_path, http_version, status_code)
+            args = record.args
+            if not isinstance(args, tuple) or len(args) != 5:
+                return True
+            return not (args[1] in ("GET", "HEAD") and int(args[4]) < 400)
+        except Exception:
+            return True
+
+
+logging.getLogger("uvicorn.access").addFilter(_QuietRoutineRequests())
 logger = logging.getLogger("DesktopApp")
 logger.info("[DesktopApp] ===== Dashboard starting — log file: %s =====", LOG_PATH)
 logger.info("[DesktopApp] WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=%s", os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", ""))
 logger.info("[DesktopApp] Logs rotate daily at midnight: today is dashboard.log, finished days are kept as dashboard.log.YYYY-MM-DD (nothing is deleted).")
+logger.info("[DesktopApp] Log filter on: successful page requests (GET/HEAD answered below 400) are not written; errors and all other requests still are.")
 
 # Backend imports happen AFTER logging is configured (see order note above).
 from backend.main import app  # static import: guarantees PyInstaller bundles it
@@ -568,107 +587,6 @@ def _find_main_hwnd():
     return user32.FindWindowW(None, APP_WINDOW_TITLE)
 
 
-_flash_diag_lock = threading.Lock()
-_flash_diag_end_time = 0.0
-_flash_diag_running = False
-
-
-def start_flash_diag_watcher(duration_s: Optional[float] = None) -> None:
-    """Spawn a 25ms daemon watcher that logs [FlashDiag] on foreground or own-window changes."""
-    global _flash_diag_end_time, _flash_diag_running
-    try:
-        now = time.monotonic()
-        with _flash_diag_lock:
-            if duration_s is None or float(duration_s) <= 0:
-                _flash_diag_end_time = float("inf")
-            else:
-                _flash_diag_end_time = max(_flash_diag_end_time, now + float(duration_s))
-            if _flash_diag_running:
-                return
-            _flash_diag_running = True
-
-        def _watch():
-            global _flash_diag_running
-            try:
-                from ctypes import wintypes
-                user32 = ctypes.windll.user32
-                own_pid = os.getpid()
-                last_fg = None
-                last_own_hwnds = None
-
-                def _win_info(hwnd):
-                    if not hwnd:
-                        return (0, 0, "", "")
-                    pid = wintypes.DWORD(0)
-                    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-                    tbuf = ctypes.create_unicode_buffer(256)
-                    cbuf = ctypes.create_unicode_buffer(128)
-                    user32.GetWindowTextW(hwnd, tbuf, 256)
-                    user32.GetClassNameW(hwnd, cbuf, 128)
-                    return (int(hwnd), int(pid.value), tbuf.value, cbuf.value)
-
-                def _enum_own_visible():
-                    found = {}
-                    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-                    def _cb(hwnd, _lp):
-                        if user32.IsWindowVisible(hwnd):
-                            pid = wintypes.DWORD(0)
-                            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-                            if int(pid.value) == own_pid:
-                                tbuf = ctypes.create_unicode_buffer(256)
-                                cbuf = ctypes.create_unicode_buffer(128)
-                                user32.GetWindowTextW(hwnd, tbuf, 256)
-                                user32.GetClassNameW(hwnd, cbuf, 128)
-                                rect = wintypes.RECT()
-                                user32.GetWindowRect(hwnd, ctypes.byref(rect))
-                                found[int(hwnd)] = (
-                                    tbuf.value,
-                                    cbuf.value,
-                                    (rect.left, rect.top, rect.right, rect.bottom),
-                                )
-                        return True
-                    user32.EnumWindows(_cb, 0)
-                    return found
-
-                while True:
-                    with _flash_diag_lock:
-                        if _flash_diag_end_time != float("inf") and time.monotonic() >= _flash_diag_end_time:
-                            _flash_diag_running = False
-                            break
-                    fg = user32.GetForegroundWindow()
-                    fg_int = int(fg) if fg else 0
-                    if fg_int != last_fg:
-                        h, p, title, cls = _win_info(fg)
-                        logger.info(
-                            "[FlashDiag] ForegroundWindow changed: hwnd=0x%x pid=%d title=%r class=%r",
-                            h, p, title, cls,
-                        )
-                        last_fg = fg_int
-                    own_now = _enum_own_visible()
-                    own_keys = set(own_now.keys())
-                    if last_own_hwnds is None:
-                        last_own_hwnds = own_keys
-                    elif own_keys != last_own_hwnds:
-                        for h in sorted(own_keys - last_own_hwnds):
-                            t, c, r = own_now[h]
-                            logger.info(
-                                "[FlashDiag] Own visible window ADDED: hwnd=0x%x title=%r class=%r rect=%s",
-                                h, t, c, r,
-                            )
-                        for h in sorted(last_own_hwnds - own_keys):
-                            logger.info("[FlashDiag] Own visible window REMOVED: hwnd=0x%x", h)
-                        last_own_hwnds = own_keys
-                    time.sleep(0.025)
-            except Exception as exc:
-                logger.warning("[FlashDiag] Watcher error: %s", exc)
-                with _flash_diag_lock:
-                    _flash_diag_running = False
-
-        threading.Thread(target=_watch, name="flash-diag-watcher", daemon=True).start()
-    except Exception as exc:
-        logger.warning("[FlashDiag] Failed to start watcher: %s", exc)
-
-
 def _set_taskbar_progress(fraction) -> bool:
     """ITaskbarList3 through ctypes (no extra package): SetProgressState + SetProgressValue
     on the main window's taskbar button. Never raises; logs only when the state changes."""
@@ -683,8 +601,6 @@ def _set_taskbar_progress(fraction) -> bool:
         key = (state, value // 100)
         if key == _last_taskbar_state:
             return True
-        if state == 2:
-            start_flash_diag_watcher(15.0)
         user32 = ctypes.windll.user32
         fg_before = user32.GetForegroundWindow()
         fg_buf = ctypes.create_unicode_buffer(256)
@@ -1333,6 +1249,83 @@ def _single_instance_guard() -> bool:
         return True
 
 
+def _make_process_failed_hook(window, reload_url: str):
+    """Return a `loaded` handler that hooks WebView2's ProcessFailed (the blank-screen crash signal).
+
+    pywebview runs `loaded` handlers on a worker thread, but CoreWebView2 may only be touched on the
+    window's UI thread, so the whole attach is posted there with BeginInvoke (does not block start-up).
+    Attaches once; if anything is not ready, the next `loaded` retries. Never closes the window or app
+    (closing the app terminates the pods)."""
+    state = {"done": False, "handler": None, "attach": None, "last_hang_log": 0.0}
+    reloads: list = []
+
+    def _on_process_failed(_sender, args):
+        try:
+            kind = str(args.ProcessFailedKind)
+            if kind == "RenderProcessUnresponsive":
+                # Raised again every few seconds while the page is busy: log at most twice a minute.
+                now = time.monotonic()
+                if now - state["last_hang_log"] < 30.0:
+                    return
+                state["last_hang_log"] = now
+            logger.warning(
+                "[FlashDiag] WebView2 ProcessFailed: kind=%s reason=%s exit_code=%s",
+                kind, getattr(args, "Reason", None), getattr(args, "ExitCode", None),
+            )
+            if kind == "RenderProcessExited":
+                now = time.monotonic()
+                reloads[:] = [t for t in reloads if now - t < 60.0]
+                if len(reloads) >= 3:
+                    logger.warning("[FlashDiag] WebView2 ProcessFailed: reload rate-limit reached (3/60s).")
+                    return
+                reloads.append(now)
+                logger.info("[FlashDiag] WebView2 ProcessFailed: the page process died, auto-reloading dashboard...")
+                try:
+                    _sender.Reload()
+                except Exception as exc:
+                    logger.warning("[FlashDiag] WebView2 reload failed (%s), opening the dashboard address again.", exc)
+                    _sender.Navigate(reload_url)
+            elif kind == "RenderProcessUnresponsive":
+                logger.info("[FlashDiag] WebView2 ProcessFailed: the page is not responding. Not reloading (it may recover, and a reload would lose typed text).")
+            elif kind == "BrowserProcessExited":
+                logger.error("[FlashDiag] WebView2 ProcessFailed: the whole web engine exited, so this window stays blank and a reload cannot work. Restart the app by hand when no pod work is running (closing it terminates the pods).")
+            else:
+                logger.info("[FlashDiag] WebView2 ProcessFailed: helper process exit (%s). No reload; WebView2 recovers it itself.", kind)
+        except Exception as exc:
+            logger.warning("[FlashDiag] WebView2 ProcessFailed handler error: %s", exc)
+
+    def _attach_on_ui_thread():
+        if state["done"]:
+            return
+        try:
+            core = window.native.webview.CoreWebView2
+            if core is None:
+                logger.info("[FlashDiag] WebView2 ProcessFailed hook not attached: CoreWebView2 not ready.")
+                return
+            core.ProcessFailed += _on_process_failed
+            state["handler"] = _on_process_failed  # keep a reference for the life of the window
+            state["done"] = True
+            logger.info("[FlashDiag] WebView2 ProcessFailed hook attached.")
+        except Exception as exc:
+            logger.warning("[FlashDiag] WebView2 ProcessFailed hook failed: %s", exc)
+
+    def _on_loaded():
+        if state["done"]:
+            return
+        try:
+            form = getattr(window, "native", None)
+            if form is None:
+                logger.info("[FlashDiag] WebView2 ProcessFailed hook not attached: window not ready.")
+                return
+            from System import Action  # pythonnet; loaded by pywebview by now
+            state["attach"] = Action(_attach_on_ui_thread)
+            form.BeginInvoke(state["attach"])
+        except Exception as exc:
+            logger.warning("[FlashDiag] WebView2 ProcessFailed hook could not reach the UI thread: %s", exc)
+
+    return _on_loaded
+
+
 def main() -> None:
     logger.info("[DesktopApp] Launching Comfy RunPod Dashboard...")
     if not _single_instance_guard():
@@ -1438,55 +1431,9 @@ def main() -> None:
     except Exception as exc:
         logger.warning("[DesktopApp] App icon/tray setup failed (the app runs without them): %s", exc)
 
-    # Start continuous [FlashDiag] watcher from app startup
-    start_flash_diag_watcher(None)
-
     # Hook WebView2 ProcessFailed to log renderer crashes and auto-reload (rate-limited)
-    _process_failed_hooked = {"done": False}
-    _process_failed_reloads = []
-
-    def _attach_process_failed_hook():
-        if _process_failed_hooked["done"]:
-            return
-        try:
-            native_form = getattr(_main_window, "native", None)
-            wv = getattr(native_form, "webview", None) if native_form is not None else None
-            core = getattr(wv, "CoreWebView2", None) if wv is not None else None
-            if core is None:
-                logger.info("[FlashDiag] WebView2 ProcessFailed hook not attached: CoreWebView2 not ready.")
-                return
-
-            def _on_process_failed(_sender, args):
-                try:
-                    kind = getattr(args, "ProcessFailedKind", None)
-                    reason = getattr(args, "Reason", None)
-                    exit_code = getattr(args, "ExitCode", None)
-                    logger.warning(
-                        "[FlashDiag] WebView2 ProcessFailed: kind=%s reason=%s exit_code=%s",
-                        kind, reason, exit_code,
-                    )
-                    now = time.monotonic()
-                    _process_failed_reloads[:] = [t for t in _process_failed_reloads if now - t < 60.0]
-                    if len(_process_failed_reloads) < 3:
-                        _process_failed_reloads.append(now)
-                        logger.info("[FlashDiag] WebView2 ProcessFailed: auto-reloading dashboard...")
-                        try:
-                            core.Reload()
-                        except Exception:
-                            _main_window.load_url(f"http://{APP_HOST}:{APP_PORT}/?build={_build_stamp}")
-                    else:
-                        logger.warning("[FlashDiag] WebView2 ProcessFailed: reload rate-limit reached (3/60s).")
-                except Exception as exc:
-                    logger.warning("[FlashDiag] WebView2 ProcessFailed handler error: %s", exc)
-
-            core.ProcessFailed += _on_process_failed
-            _process_failed_hooked["done"] = True
-            logger.info("[FlashDiag] WebView2 ProcessFailed hook attached.")
-        except Exception as exc:
-            logger.warning("[FlashDiag] WebView2 ProcessFailed hook failed: %s", exc)
-
     try:
-        _main_window.events.loaded += _attach_process_failed_hook
+        _main_window.events.loaded += _make_process_failed_hook(_main_window, f"http://{APP_HOST}:{APP_PORT}/?build={_build_stamp}")
     except Exception as exc:
         logger.warning("[FlashDiag] Could not subscribe to loaded for ProcessFailed hook: %s", exc)
 
