@@ -1291,12 +1291,6 @@
         return local + (G.skew || 0);
     }
 
-    // models and Python packages run side by side on the pod: say so when their real times overlap
-    function stepsOverlap(T, now) {
-        const a = T.models, b = T.pip;
-        return !!(a && b && a.start && b.start && a.start < (b.end || now) && b.start < (a.end || now));
-    }
-
     function onBootProgress(d) {
         G.boot = d;
         G.bootAt = Date.now();
@@ -1367,12 +1361,19 @@
                 G.lastRunErr = "";
                 G.job = null;
                 G.lastDone = null;
+                G.race = null; G.raceOpen = false; G.filesOpen = false;
                 S.lastLaunchSid = S.activeId;
                 const prevPod = openPod();
                 if (prevPod) closePodRecord(prevPod, "a new launch started");
                 openPodRecord("pod launch started");
             } else if (type === "boot_stage") {
                 const st = d.stage || 0;
+                if (Array.isArray(d.race_results) && d.race_results.length) {
+                    // a launch can race several batches: keep adding until one batch has a winner
+                    const sid = S.lastLaunchSid || S.activeId;
+                    const before = G.race && !G.race.won && G.race.sid === sid ? G.race.rows : [];
+                    G.race = { sid, rows: before.concat(d.race_results), won: d.race_results.some((x) => /^SELECTED/.test(String(x && x.outcome))) };
+                }
                 if (st <= 1) setLight(1, d.status === "failed" ? "failed" : "active", d.label || "Launching pod...");
                 else if (st === 2) setLight(1, d.status === "failed" ? "failed" : "done", "Pod is running");
                 else if (st === 3) { if (d.status === "failed") setLight(4, "failed", d.label || "ComfyUI did not come online"); }
@@ -1890,10 +1891,12 @@
         const rows = podStepFiles();
         const out = [];
         const n = Number(b.files_total) || rows.length;
+        const allIn = Number(b.files_total) > 0 && Number(b.files_done) === Number(b.files_total);
+        if (allIn) rows.forEach((r) => { if (r.state === "active" || r.state === "waiting") r.state = "done"; });
         if (n || rows.length) {
-            const pct = Math.max(0, Math.min(100, Math.round(b.overall_percent || 0)));
+            const pct = allIn ? 100 : Math.max(0, Math.min(100, Math.round(b.overall_percent || 0)));
             out.push(`<div class="ah-st-filesum"><span>${n ? `${Number(b.files_done) || rows.filter((r) => r.state === "done").length} of ${n} models` : "Models"}</span><span>${pct}%</span></div>` +
-                `<div class="ah-bar${b.overall_percent < 100 ? " live" : ""}"><i style="width:${pct}%"></i></div>`);
+                `<div class="ah-bar${pct < 100 ? " live" : ""}"><i style="width:${pct}%"></i></div>`);
         }
         const stateText = { waiting: "waiting", active: "downloading", done: "done", failed: "failed", skipped: "already on the pod" };
         for (const r of rows) {
@@ -1908,6 +1911,35 @@
                 `<span class="ah-st-file-info">${esc(bits.join(" · ") || (r.state === "waiting" ? "queued to download" : ""))}</span></div>`);
         }
         return `<div class="ah-st-files">${out.join("")}</div>`;
+    }
+
+    // Finished downloads: the per-model list folds away. The open state lives in G, so a refresh keeps it.
+    function filesFoldHtml(total) {
+        const n = total || podStepFiles().length;
+        const label = `Model list (${total || n})`;
+        return `<button type="button" class="ah-st-more" data-ah-pod-act="toggle-files" aria-expanded="${!!G.filesOpen}"><span>${esc(label)}</span><span class="ah-sec-chev">${G.filesOpen ? "▾" : "▸"}</span></button>` +
+            (G.filesOpen ? setupFileRowsHtml() : "");
+    }
+
+    function raceOutcomeText(o) {
+        const s = String(o || "");
+        if (/^SELECTED/.test(s)) return "Chosen: the best score of those that accepted";
+        if (/a higher-scoring pod accepted/.test(s)) return "Not used: a GPU with a better score also accepted";
+        return s ? "Not used: " + s.replace(/^not selected\s*—\s*/i, "") : "—";
+    }
+
+    // Who took part in the GPU race, only for the session whose launch it was. Nothing known = no dropdown.
+    function raceResultsHtml() {
+        const r = G.race;
+        if (!r || r.sid !== S.activeId || !r.rows.length) return "";
+        const rows = !G.raceOpen ? "" : `<div class="ah-st-files">` + r.rows.map((x) => {
+            const cloud = /community/i.test(x.cloud) ? "Community" : /secure/i.test(x.cloud) ? "Secure" : String(x.cloud || "—");
+            const bits = [Number(x.vram_gb) > 0 ? `${Number(x.vram_gb)} GB` : "—", cloud, Number(x.price) > 0 ? `$${Number(x.price).toFixed(2)}/h` : "—",
+                x.corrected != null ? `score ${Number(x.corrected).toFixed(3)}` : "score —"];
+            return `<div class="ah-st-file${/^SELECTED/.test(String(x.outcome || "")) ? " done" : ""}"><div class="ah-st-file-head"><span class="ah-st-file-name">${esc(x.name || "—")}</span></div>` +
+                `<span class="ah-st-file-info">${esc(bits.join(" · "))}</span><span class="ah-st-file-state ah-race-out">${esc(raceOutcomeText(x.outcome))}</span></div>`;
+        }).join("") + `</div>`;
+        return `<button type="button" class="ah-st-more" data-ah-pod-act="toggle-race" aria-expanded="${!!G.raceOpen}"><span>Race results</span><span class="ah-sec-chev">${G.raceOpen ? "▾" : "▸"}</span></button>` + rows;
     }
 
     // ---- speedometer gauges (display only: no warnings or actions hang off them) ----
@@ -1984,13 +2016,15 @@
         let reached = status === "creating" ? 0 : status === "starting" ? 1 : SETUP_ORDER.indexOf(stageKey || "pod");
         SETUP_ORDER.forEach((k, i) => { if (k !== "ready" && (T[k].start || T[k].end)) reached = Math.max(reached, i); });
         const lightIdx = { race: 1, models: 2, nodes: 3, launch: 4 };
-        const overlap = stepsOverlap(T, now);
-        const li = SETUP_ORDER.map((k, i) => {
+        // every file is on the pod, even though the pod's "Models downloaded" stamp waits for the installs too (display only)
+        const nDone = Number(G.boot && G.boot.files_done) || 0, nTotal = Number(G.boot && G.boot.files_total) || 0;
+        const filesIn = nTotal > 0 && nDone === nTotal;
+        // the "ready" step has no row of its own: the list turns into "Pod setup · Complete" instead
+        const li = SETUP_ORDER.filter((k) => k !== "ready").map((k, i) => {
             const t = T[k];
             const light = lightIdx[k] ? G.setup[lightIdx[k]] : null;
             let state;
-            if (k === "ready") state = readyNow ? "done" : "pending";
-            else if (t.end) state = "done";
+            if (t.end || (k === "models" && filesIn)) state = "done";
             else if (t.start) state = readyNow ? "done" : "active";
             else if (readyNow || i < reached) state = "done";
             else if (i === reached || (light && light.state === "active")) state = "active";
@@ -2003,22 +2037,21 @@
             if (light && light.label && light.label !== SETUP_DEFAULTS[lightIdx[k]] && (!msg || light.state === "failed")) msg = light.label;
             if (k === "race") msg = state === "done" ? (st.gpu_label ? `Got ${String(st.gpu_label).split(" · ")[0]}` : "GPU found") : ((G.setup[1] && G.setup[1].label) || "Trying GPUs from your launch order");
             if (k === "pod") msg = state === "done" ? "Machine is running" : "Machine is starting · billing has started";
-            if (k === "ready") msg = readyNow ? "ComfyUI is ready" : "Waiting for ComfyUI to answer";
             if (skipped) msg = "already done";
-            if (overlap && (k === "models" || k === "pip")) msg = (msg ? msg + " · " : "") + `ran at the same time as ${k === "models" ? "Python packages" : "Model downloads"}`;
+            if (k === "models" && filesIn && state === "done" && !skipped) msg = `All ${nTotal} models downloaded`;
             let timeTxt = "";
-            if (k === "ready") timeTxt = t.start && t.end && t.end - t.start >= 1 ? fmtDuration(t.end - t.start) : "";
-            else if (state !== "pending") {
+            if (state !== "pending") {
                 if (t.start && t.end) timeTxt = fmtDuration(t.end - t.start);
                 else if (t.start && state === "active") timeTxt = fmtDuration(now - t.start);
-                else timeTxt = "—";
+                else timeTxt = k === "models" && filesIn ? "" : "—";
             }
             if (k === "race" && status === "creating") timeTxt = "";   // the big search clock above already shows it
             const showFiles = k === "models" && !skipped && state !== "pending" && G.boot && (Number(G.boot.files_total) || podStepFiles().length);
             return `<li class="ah-st ${state}" data-step="${k}"><span class="ah-st-dot">${state === "done" ? "✓" : state === "failed" ? "✕" : ""}</span>` +
                 `<div class="ah-st-body"><div class="ah-st-head"><span class="ah-st-lbl">${esc(SETUP_LABEL[k])}</span><span class="ah-st-time">${esc(timeTxt)}</span></div>` +
                 (msg && state !== "pending" ? `<div class="ah-st-msg">${esc(msg)}</div>` : "") +
-                (showFiles ? setupFileRowsHtml() : "") + `</div></li>`;
+                (showFiles ? (state === "done" ? filesFoldHtml(nTotal) : setupFileRowsHtml()) : "") +
+                (k === "race" ? raceResultsHtml() : "") + `</div></li>`;
         }).join("");
         const list = `<ol class="ah-setup-steps">${li}</ol>`;
         if (readyNow) {
@@ -2104,7 +2137,7 @@
     }
 
     // Update the card in place (matching elements are kept and only their text / classes / widths change), so bars glide.
-    function morphChildren(a, b) {
+    function morphCardNodes(a, b) {
         const an = Array.from(a.childNodes);
         const bn = Array.from(b.childNodes);
         const n = Math.max(an.length, bn.length);
@@ -2118,13 +2151,13 @@
             const keepStyle = x.classList.contains("ah-job-prev");
             for (const at of Array.from(x.attributes)) if (!y.hasAttribute(at.name) && !(keepStyle && at.name === "style")) x.removeAttribute(at.name);
             for (const at of Array.from(y.attributes)) if (x.getAttribute(at.name) !== at.value) x.setAttribute(at.name, at.value);
-            morphChildren(x, y);
+            morphCardNodes(x, y);
         }
     }
     function morphHtml(host, html) {
         const tpl = document.createElement("template");
         tpl.innerHTML = html;
-        morphChildren(host, tpl.content);
+        morphCardNodes(host, tpl.content);
     }
 
     function renderPodCard() {
@@ -3258,7 +3291,7 @@
             const names = { race: "Finding a GPU", pod: "Pod starting", tools: "Tools", source: "ComfyUI download", models: "Models", pip: "Python packages", nodes: "Custom nodes", launch: "Launch" };
             const parts = Object.keys(names).filter((k) => T[k] && (T[k].start || T[k].end))
                 .map((k) => `${names[k]} ${T[k].start && T[k].end ? "took " + fmtStatDur(T[k].end - T[k].start) : "—"}`);
-            if (parts.length) cell("Start-up steps (each step's own time)", parts.join(" · ") + (stepsOverlap(T, Infinity) ? " · Models and Python packages ran at the same time" : ""), "wrap");
+            if (parts.length) cell("Start-up steps (each step's own time)", parts.join(" · "), "wrap");
         }
         const gpu = st.gpu ? String(st.gpu).split(" · ")[0] : "";
         const tag = st.cloud ? String(st.cloud).toLowerCase() : "";
@@ -6930,6 +6963,8 @@
                 if (act === "gpu-order" && typeof window.openGpuOrderWindow === "function") window.openGpuOrderWindow();
                 else if (act === "logs" && typeof window.openDiagnostics === "function") window.openDiagnostics("app");
                 else if (act === "toggle-setup") { G.setupOpen = !G.setupOpen; renderPodCard(); }
+                else if (act === "toggle-files") { G.filesOpen = !G.filesOpen; renderPodCard(); }
+                else if (act === "toggle-race") { G.raceOpen = !G.raceOpen; renderPodCard(); }
                 else if (act === "toggle-queue") { G.queueOpen = !G.queueOpen; renderPodCard(); }
                 else if (act === "stall-actions") $("btn-stall-reopen")?.click();
                 else if (act === "queue-cancel-all") $("btn-queue-cancel-all")?.click();

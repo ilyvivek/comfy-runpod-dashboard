@@ -1976,6 +1976,9 @@ html.ah .ah-st-file.failed .ah-st-file-state { color: var(--danger); }
 html.ah .ah-st-file.done .ah-st-file-state { color: var(--ah-ok, var(--accent)); }
 html.ah .ah-st-file.waiting { opacity: .7; }
 html.ah .ah-st-file-info { font-size: 11px; color: var(--dim); min-height: 1em; font-variant-numeric: tabular-nums; }
+html.ah .ah-st-more { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; margin-top: 4px; padding: 6px 9px; border: 0; border-radius: 12px; background: var(--field); color: var(--dim); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+html.ah .ah-st-more:hover { color: var(--text); }
+html.ah .ah-st-file-state.ah-race-out { white-space: normal; font-size: 11.5px; }
 html.ah .ah-setup-caption { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--dim); padding-top: 4px; border-top: 1px solid var(--line); }
 html.ah .ah-setup-caption > i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: ahCreateBreathe 1.4s ease-in-out infinite; }
 html.ah .ah-setup-caption > span { min-width: 0; overflow-wrap: anywhere; }
