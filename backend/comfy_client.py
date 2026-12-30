@@ -71,6 +71,102 @@ _OBJECT_INFO_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 # prompt finishes. Binary frames never touch the stall watchdogs.
 _LATEST_PREVIEWS: dict[str, dict[str, Any]] = {}
 
+# PER-PROMPT TIMES (measuring only): when ComfyUI accepted the prompt, when it started executing it
+# and when it finished - unix seconds on this computer's clock, 0 = not known (never guessed).
+# pod_start / pod_end are ComfyUI's own message timestamps (seconds on the POD's clock).
+_PROMPT_TIMES: dict[str, dict[str, float]] = {}
+_PROMPT_ALIAS: dict[str, str] = {}  # resubmitted prompt id -> the id the caller knows
+_TIMES_LISTENER: Optional[Callable[[str], None]] = None
+
+
+def set_prompt_times_listener(listener: Optional[Callable[[str], None]]) -> None:
+    global _TIMES_LISTENER
+    _TIMES_LISTENER = listener
+
+
+def _times_record(prompt_id: str) -> dict[str, float]:
+    key = _PROMPT_ALIAS.get(str(prompt_id), str(prompt_id))
+    rec = _PROMPT_TIMES.get(key)
+    if rec is None:
+        rec = _PROMPT_TIMES[key] = {"accepted": 0.0, "start": 0.0, "end": 0.0, "pod_start": 0.0, "pod_end": 0.0}
+        while len(_PROMPT_TIMES) > 200:
+            _PROMPT_TIMES.pop(next(iter(_PROMPT_TIMES)))
+    return rec
+
+
+def _notify_times(prompt_id: str) -> None:
+    if _TIMES_LISTENER is not None:
+        try:
+            _TIMES_LISTENER(_PROMPT_ALIAS.get(str(prompt_id), str(prompt_id)))
+        except Exception as exc:
+            logger.debug("[ComfyClient] Prompt-times listener failed: %s", exc)
+
+
+def note_prompt_event(prompt_id: str, which: str, data: Any = None, seen_ts: float = 0.0) -> None:
+    """Record 'accepted', 'start' or 'end' of a prompt (first sighting wins). seen_ts is this
+    computer's time when the event was watched happening (0 = read afterwards)."""
+    rec = _times_record(prompt_id)
+    changed = False
+    stamp = data.get("timestamp") if isinstance(data, dict) else None
+    if which != "accepted" and isinstance(stamp, (int, float)) and not rec["pod_" + which]:
+        rec["pod_" + which] = float(stamp) / 1000.0  # ComfyUI stamps in milliseconds
+    if seen_ts and not rec[which]:
+        rec[which] = seen_ts
+        changed = True
+    if changed:
+        _notify_times(prompt_id)
+
+
+def alias_prompt(new_id: str, original_id: str) -> None:
+    """A failed prompt was resubmitted: the caller keeps the original id, the times start over."""
+    fresh = _PROMPT_TIMES.pop(str(new_id), None)
+    _PROMPT_ALIAS[str(new_id)] = str(original_id)
+    rec = _times_record(original_id)
+    rec.update(fresh or {"accepted": 0.0, "start": 0.0, "end": 0.0, "pod_start": 0.0, "pod_end": 0.0})
+    _notify_times(original_id)
+
+
+def get_prompt_times(prompt_id: str) -> dict[str, float]:
+    """{"accepted_at", "exec_started_at", "exec_finished_at", "exec_secs"} (0 = unknown)."""
+    rec = _PROMPT_TIMES.get(str(prompt_id))
+    if not rec:
+        return {"accepted_at": 0.0, "exec_started_at": 0.0, "exec_finished_at": 0.0, "exec_secs": 0.0}
+    start, end = rec["start"], rec["end"]
+    pod_start, pod_end = rec["pod_start"], rec["pod_end"]
+    duration = pod_end - pod_start if pod_start and pod_end and pod_end >= pod_start else 0.0
+    if not (start and end) and (pod_start or pod_end):
+        try:
+            from backend.runpod_manager import boot_clock_offset
+            offset = boot_clock_offset()
+        except Exception:
+            offset = None
+        if not start:
+            if end and duration:
+                start = end - duration
+            elif offset is not None and pod_start:
+                start = pod_start + offset
+        if not end:
+            if start and duration:
+                end = start + duration
+            elif offset is not None and pod_end:
+                end = pod_end + offset
+    if not duration and start and end >= start:
+        duration = end - start
+    return {"accepted_at": rec["accepted"], "exec_started_at": start,
+            "exec_finished_at": end, "exec_secs": round(duration, 3)}
+
+
+def _note_history_times(prompt_id: str, entry: Any) -> None:
+    """Fill times missed on the live stream from /history's status messages."""
+    try:
+        for name, data in ((entry or {}).get("status") or {}).get("messages") or []:
+            if name == "execution_start":
+                note_prompt_event(prompt_id, "start", data)
+            elif name == "execution_success":
+                note_prompt_event(prompt_id, "end", data)
+    except (TypeError, ValueError, AttributeError) as exc:
+        logger.debug("[ComfyClient] Could not read the run times from /history for %s: %s", prompt_id, exc)
+
 
 def parse_preview_frame(raw: bytes) -> Optional[tuple[str, bytes]]:
     """Return (mime, image_bytes) for a preview frame, or None for anything else.
@@ -1105,6 +1201,7 @@ class ComfyClient:
             logger.error("[ComfyClient] /prompt response had no prompt_id. Full response: %s", data)
             raise RuntimeError("ComfyUI did not return a prompt_id")
         logger.info("[ComfyClient] Workflow submitted. prompt_id=%s, %d node(s) in graph.", prompt_id, len(workflow))
+        note_prompt_event(prompt_id, "accepted", seen_ts=time.time())
         # POD-SIDE LOG ARCHIVE (2026-09-01, user mandate): record the prompt_id
         # in the archive's meta.json so a postmortem can correlate the
         # submitted graph with the pod's logs.
@@ -1430,6 +1527,12 @@ class ComfyClient:
                                         "[ComfyClient] Interim segment download skipped (%s) — the end-of-run download still fetches every piece.",
                                         _pf_exc,
                                     )
+
+                            if data.get("prompt_id") == prompt_id:
+                                if mtype == "execution_start":
+                                    note_prompt_event(prompt_id, "start", data, time.time())
+                                elif mtype == "execution_success" or (mtype == "executing" and data.get("node") is None):
+                                    note_prompt_event(prompt_id, "end", data, time.time())
 
                             if mtype == "progress" and data.get("prompt_id") in (None, prompt_id):
                                 # ComfyUI's progress frames carry "value"/"max" (verified
@@ -1946,7 +2049,8 @@ class ComfyClient:
             # ComfyUI announces execution_success BEFORE it files the prompt in /history, so a fetch a
             # fraction of a second later can return {}. Wait for the entry before giving up.
             history = await self._wait_for_history_entry(prompt_id, history)
-            outputs = history.get("outputs", {})
+            _note_history_times(prompt_id, history)
+        outputs = history.get("outputs", {})
         if not outputs:
             logger.warning("[ComfyClient] History for prompt %s contained 0 outputs (expected at least one). Full history keys: %s", prompt_id, list(history.keys()))
             return await self._salvage_segment_outputs(prompt_id, "the pod reported no outputs")

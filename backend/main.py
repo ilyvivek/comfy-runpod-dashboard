@@ -3773,6 +3773,8 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 if _fallback_graph is None:
                     raise
                 _exec_prompt_id = await _active_client.submit_workflow(_fallback_graph)
+                from backend.comfy_client import alias_prompt
+                alias_prompt(_exec_prompt_id, prompt_id)  # the run times belong to the job's prompt id
                 injected = _fallback_graph
                 logger.warning(
                     "[Server] The pod rejected the reference-conditioned video graph at EXECUTION time (%s) — "

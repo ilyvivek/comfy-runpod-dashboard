@@ -290,6 +290,111 @@ def _pod_status_helper_source() -> str:
     return (Path(__file__).resolve().parent / "pod_status_helper.py").read_text(encoding="utf-8")
 
 
+class _BootClock:
+    """MEASURED BOOT STEP TIMES (display + diagnostics only; nothing decides from these).
+
+    One per launch. Every step keeps its OWN measured start and end (unix seconds on THIS
+    computer's clock); an unseen one stays None and is never guessed from a neighbour. The pod's
+    stage times are moved onto this computer's clock with one offset, measured once per pod."""
+
+    STEPS = ("race", "pod", "tools", "source", "models", "pip", "nodes", "launch", "ready")
+    # step -> (pod label that marks its start, pod label that marks its end)
+    POD_STEPS = {
+        "tools": ("Preparing pod (installing download tools)", "Download tools ready"),
+        "source": ("ComfyUI source started", "ComfyUI source ready"),
+        "models": ("Downloading models", "Models downloaded"),
+        "pip": ("Python packages started", "Python packages installed"),
+        "nodes": ("Installing custom nodes", "Custom nodes installed"),
+        "launch": ("Launching ComfyUI", "ComfyUI answering"),
+    }
+    # Labels recorded only for step_times (kept out of the older stage_secs field).
+    EXTRA_LABELS = ("Download tools ready", "Custom nodes finished", "ComfyUI answering")
+
+    def __init__(self, launch_t0: float) -> None:
+        self.launch_t0 = float(launch_t0)
+        self.pod_id: Optional[str] = None
+        self.race_end: Optional[float] = None
+        self._reset_pod()
+
+    def _reset_pod(self) -> None:
+        self.pod_start: Optional[float] = None
+        self.pod_end: Optional[float] = None
+        self.ready_at: Optional[float] = None
+        self.offset: Optional[float] = None  # this computer's clock minus the pod's clock
+        self.pod_times: dict[str, float] = {}
+
+    def attach(self, pod_id: str, chosen_ts: float, created_ts: Optional[float] = None) -> None:
+        """A pod was chosen for this launch (a different pod forgets the earlier pod's times)."""
+        if pod_id != self.pod_id:
+            self._reset_pod()
+        self.pod_id = pod_id
+        self.race_end = chosen_ts
+        self.pod_start = created_ts if created_ts is not None else chosen_ts
+
+    def forget_pod(self) -> None:
+        self.pod_id = None
+        self.race_end = None
+        self._reset_pod()
+
+    def running(self, pod_id: Optional[str], ts: float) -> None:
+        if pod_id and pod_id == self.pod_id and self.pod_end is None:
+            self.pod_end = ts
+
+    def report(self, pod_id: Optional[str], progress: Any, sent_ts: float, recv_ts: float) -> None:
+        if not isinstance(progress, dict) or not pod_id or pod_id != self.pod_id:
+            return
+        self.running(pod_id, recv_ts)
+        pod_now = progress.get("pod_now")
+        if self.offset is None and isinstance(pod_now, (int, float)):
+            self.offset = (sent_ts + recv_ts) / 2.0 - float(pod_now)
+            logger.info("[PodManager] Boot clock: pod %s clock differs from this computer by %.2f s (round trip %.2f s).",
+                        pod_id, self.offset, recv_ts - sent_ts)
+        stage_times = progress.get("stage_times")
+        if isinstance(stage_times, dict):
+            self.pod_times.update({k: float(v) for k, v in stage_times.items() if isinstance(v, (int, float))})
+
+    def ready(self, pod_id: Optional[str], ts: float) -> None:
+        if pod_id and pod_id == self.pod_id and self.ready_at is None:
+            self.ready_at = ts
+
+    def _local(self, label: str) -> Optional[float]:
+        if self.offset is None or label not in self.pod_times:
+            return None
+        value = self.pod_times[label] + self.offset
+        if value < self.launch_t0 - 30.0:  # left over from an earlier boot of the same pod
+            return None
+        return value
+
+    def snapshot(self) -> dict[str, dict[str, Optional[float]]]:
+        out: dict[str, list[Optional[float]]] = {k: [None, None] for k in self.STEPS}
+        out["race"] = [self.launch_t0, self.race_end]
+        out["pod"] = [self.pod_start, self.pod_end]
+        for step, (start_label, end_label) in self.POD_STEPS.items():
+            out[step] = [self._local(start_label), self._local(end_label)]
+        # Custom nodes finish on their own; the "installed" stage is only reported after the Python
+        # packages too, so prefer the pod's own finish mark once every install has ended.
+        if out["nodes"][1] is not None and self._local("Custom nodes finished") is not None:
+            out["nodes"][1] = self._local("Custom nodes finished")
+        if self.ready_at is not None:
+            launch_end = out["launch"][1]
+            out["ready"] = [min(launch_end, self.ready_at) if launch_end is not None else self.ready_at, self.ready_at]
+        result: dict[str, dict[str, Optional[float]]] = {}
+        for step, (start, end) in out.items():
+            if start is not None and end is not None and end < start:
+                end = start
+            result[step] = {"start": None if start is None else round(start, 2),
+                            "end": None if end is None else round(end, 2)}
+        return result
+
+
+_BOOT_CLOCK: Optional[_BootClock] = None  # the current launch's clock (None until a launch starts)
+
+
+def boot_clock_offset() -> Optional[float]:
+    """This computer's clock minus the current pod's clock, or None when it was not measured."""
+    return _BOOT_CLOCK.offset if _BOOT_CLOCK is not None else None
+
+
 @dataclass
 class PodState:
     """Everything the dashboard needs to know about the current pod session."""
@@ -363,7 +468,19 @@ class PodState:
         runtime_hours = 0.0
         if self.running_since:
             runtime_hours = max(0.0, (now - self.running_since) / 3600)
+        # The launch clock belongs to this state only while it is the same pod (or the GPU search
+        # that has no pod yet). A pod this app did not launch itself has none: 0 / empty.
+        clock = _BOOT_CLOCK
+        if clock is not None and not (
+            (self.pod_id and clock.pod_id == self.pod_id)
+            or (not self.pod_id and clock.pod_id is None and self.status in ("creating", "starting"))
+        ):
+            clock = None
         return {
+            "billing_started_at": self.running_since or 0,
+            "server_now": now,
+            "launch_started_at": clock.launch_t0 if clock else 0,
+            "step_times": clock.snapshot() if clock else {},
             "pod_id": self.pod_id,
             "status": self.status,
             "gpu_label": self.gpu_label,
@@ -1756,6 +1873,7 @@ class RunPodManager:
             # invisible and got billed to the "tarball" time. Log it separately
             # so the boot-time split is exact.
             'echo "[bootstrap] TIMING: download tools (apt) ready at $(( $(date +%s) - BOOT_T0 )) s"',
+            'python3 /tmp/pod_status.py mark "Download tools ready" 2>/dev/null || true',
             'if [ -z "$SRC_PREFETCH_PID" ] && command -v curl >/dev/null 2>&1; then start_comfy_prefetch; fi',
             # FAST-BOOT VOLUME (2026-11-29): /workspace is the network volume when
             # FAST_BOOT=1 (absent otherwise). A ready marker means this pod mounts
@@ -2179,6 +2297,8 @@ class RunPodManager:
             logger.info("[PodManager] Bootstrap will clone custom node %s from %s.", name, node_url)
             node_bg_lines.append(f'python3 /tmp/pod_status.py detail "Installing custom node {name} (backgrounded)" 2>/dev/null || true')
             node_bg_lines.append("( ")
+            # Step time only: the LAST pack to finish wins. An EXIT trap keeps the subshell's exit status.
+            node_bg_lines.append("trap 'python3 /tmp/pod_status.py marklast \"Custom nodes finished\" >/dev/null 2>&1 || true' EXIT")
             node_bg_lines.append(f'echo "[bootstrap] Installing custom node {name}..."')
             node_bg_lines.append(f'if [ -d {_cdir}/custom_nodes/{shlex.quote(name)} ]; then rm -rf {_cdir}/custom_nodes/{shlex.quote(name)}; fi')
             node_bg_lines.append(f"timeout 180 git clone --depth 1 {shlex.quote(node_url)} {_cdir}/custom_nodes/{shlex.quote(name)} || {{ echo \"[bootstrap] WARNING: clone FAILED for {name} — its nodes will be missing\"; echo \"{name} (git clone)\" >> /tmp/node_failed.txt; }}")
@@ -2342,6 +2462,8 @@ class RunPodManager:
             f'echo "[bootstrap] Launching ComfyUI on port {COMFYUI_PORT}"',
             f'( cd {_cdir} && mkdir -p /tmp/comfy-output && "$PY_BIN" main.py --listen 0.0.0.0 --port {COMFYUI_PORT} --disable-smart-memory $SAGE_FLAG $SPEED_FLAGS --preview-method auto --output-directory /tmp/comfy-output 2>&1 | tee /tmp/comfyui.log ) &',
             'COMFY_PID=$!',
+            # Step time only: note when ComfyUI first answers on the pod itself (ends by itself after 15 minutes).
+            f'( for _i in $(seq 1 900); do if curl -sf -m 2 -o /dev/null http://127.0.0.1:{COMFYUI_PORT}/system_stats; then python3 /tmp/pod_status.py mark "ComfyUI answering"; break; fi; sleep 1; done ) >/dev/null 2>&1 &',
             'echo "[bootstrap] TIMING: ComfyUI launched in background (overlapped with model downloads) at $(( $(date +%s) - BOOT_T0 )) s"',
             "",
             "# ---- Wait for all parallel downloads ----",
@@ -2697,6 +2819,8 @@ class RunPodManager:
         except Exception as _svi_exc:
             logger.info("[PodManager] Stable Video Infinity pack check skipped (%s).", _svi_exc)
         self._creating = True
+        global _BOOT_CLOCK
+        _BOOT_CLOCK = _BootClock(time.time())  # boot step times: the GPU search starts now
         self._race_cancel_reason = ""   # a new launch starts with the cancel flag cleared
         self._race_batches_run = 0
         # CONCURRENT-ADD MERGE (fix 2026-09-24, seen live 23:41 run): models can
@@ -4046,6 +4170,8 @@ class RunPodManager:
                 # FAST-BOOT DC TRACKING (2026-11-29): the FIRST pod of a burst is
                 # the FILL pod (it pays the one-time ~21 GB setup); every later
                 # pod mounts the ready volume (~30-60 s).
+                if _BOOT_CLOCK is not None:
+                    _BOOT_CLOCK.attach(pod["id"], time.time())
                 self._session_pod_count += 1
                 self._record_dc_accepted(gpu, cloud_type)
                 logger.info("[PodManager] Pod created on attempt %d: cloud=%s, gpu=%s, id=%s, actual cost $%.4f/hr, ComfyUI will be at %s (session pods so far: %d).",
@@ -4148,6 +4274,8 @@ class RunPodManager:
                 parkable=_park_persist,
             )
             self.state.pod_id = _wpid
+            if _BOOT_CLOCK is not None:
+                _BOOT_CLOCK.attach(_wpid, time.time(), _waccepted_ts)
             self.state.proxy_base_url = _wproxy
             self.state.gpu_id = _wgpu.get("id", "")
             self.state.cloud_type = _wcloud
@@ -4506,6 +4634,8 @@ class RunPodManager:
             boot_via_live=(provider_key == "runpod_serverless" or (res.detail or {}).get("runs_bootstrap") is False),
         )
         self.state.pod_id = handle
+        if _BOOT_CLOCK is not None:
+            _BOOT_CLOCK.attach(handle, time.time(), _container_start)
         self.state.proxy_base_url = str(res.comfy_url or "").rstrip("/")
         self._session_pod_count += 1
         if cloud_tag:
@@ -4593,6 +4723,8 @@ class RunPodManager:
                                 except (ValueError, TypeError):
                                     pass
                         self.state.running_since = running_since
+                        if _BOOT_CLOCK is not None:
+                            _BOOT_CLOCK.running(self.state.pod_id, time.time())
                         logger.info("[PodManager] Pod %s is RUNNING. Billing is active at $%.4f/hr.", self.state.pod_id, self.state.cost_per_hr)
                 elif desired in ("EXITED", "FAILED", "ERROR", "TERMINATED"):
                     logger.error("[PodManager] Pod %s reports status=%s (expected RUNNING) — marking error.", self.state.pod_id, desired)
@@ -4631,6 +4763,8 @@ class RunPodManager:
                 self.state.status = "running"
                 if not self.state.running_since:
                     self.state.running_since = time.time()
+                if _BOOT_CLOCK is not None:
+                    _BOOT_CLOCK.running(self.state.pod_id, time.time())
                 logger.info("[PodManager] %s session %s is RUNNING. Billing is active at about $%.4f/hr.", label, handle, self.state.cost_per_hr)
         elif st == "gone":
             logger.warning("[PodManager] %s session %s no longer exists (expected after termination) — marking offline.", label, handle)
@@ -5349,6 +5483,7 @@ class RunPodManager:
                 "parked_at": p.get("parked_at", 0.0),
                 "cloud_type": p.get("cloud_type", ""),
                 "hourly_storage_usd": p.get("hourly_storage_usd", 0.0),
+                "compute_per_hr": float(p.get("cost_per_hr") or 0.0),  # display only
             }
             for p in self._parked_pods
         ]
@@ -5964,6 +6099,7 @@ class RunPodManager:
                     await on_boot(1, f"Resuming parked pod {entry.get('gpu_label') or pid}…", "active")
                 except Exception:
                     pass
+            _wake_req_ts = time.time()
             try:
                 async with httpx.AsyncClient(timeout=20.0) as client:
                     resp = await client.post(
@@ -6077,6 +6213,9 @@ class RunPodManager:
                 boot_via_live=bool(missing_from_pod) and not already_on_pod,
                 parkable=True,
             )
+            if _BOOT_CLOCK is not None:
+                _BOOT_CLOCK.attach(pid, time.time(), _wake_req_ts)
+                _BOOT_CLOCK.running(pid, time.time())
             self._current_pod_models = list(existing_models_list)
             self._pod_purpose = str(entry.get("purpose") or purpose or "image")
             self._last_park_activity_ts = time.time()
@@ -6138,6 +6277,8 @@ class RunPodManager:
                 await self._broadcast_event({"type": "pod_status", "data": self.state.to_dict()})
                 await self._broadcast_parked_updated()
                 self._creating = True
+                if _BOOT_CLOCK is not None:
+                    _BOOT_CLOCK.forget_pod()  # the woken pod is gone: the GPU search goes on
                 continue
             if missing_from_pod:
                 try:
@@ -6765,11 +6906,16 @@ class RunPodManager:
         url = f"{self.status_base()}/progress.json"
         try:
             async with httpx.AsyncClient(timeout=8.0, headers=self.state.auth_headers or None) as client:
+                _sent = time.time()
                 resp = await client.get(url)
+                _recv = time.time()
             if resp.status_code != 200:
                 logger.debug("[PodManager] Boot-progress endpoint returned HTTP %d (expected 200).", resp.status_code)
                 return None
-            return resp.json()
+            data = resp.json()
+            if _BOOT_CLOCK is not None:
+                _BOOT_CLOCK.report(self.state.pod_id, data, _sent, _recv)
+            return data
         except Exception as exc:
             logger.debug("[PodManager] Boot-progress fetch failed (reporter may not be up yet): %s", exc)
             return None
@@ -6859,7 +7005,9 @@ class RunPodManager:
         # TRUE STEP TIMES (2026-12-19): seconds since the FIRST recorded stage,
         # measured on the pod's own clock (offset-free), keyed by stage label.
         _st = progress.get("stage_times") if isinstance(progress.get("stage_times"), dict) else {}
-        _st = {k: v for k, v in _st.items() if isinstance(v, (int, float))}
+        _st = {k: v for k, v in _st.items() if isinstance(v, (int, float)) and k not in _BootClock.EXTRA_LABELS}
+        if _BOOT_CLOCK is not None and _BOOT_CLOCK.pod_id and _BOOT_CLOCK.pod_id == self.state.pod_id:
+            event["step_times"] = _BOOT_CLOCK.snapshot()
         if _st:
             _base = min(_st.values())
             event["stage_secs"] = {k: round(v - _base, 1) for k, v in sorted(_st.items(), key=lambda kv: kv[1])}
@@ -6885,7 +7033,7 @@ class RunPodManager:
         if event.get("stage_secs") and event["stage_secs"] != getattr(self, "_boot_last_stage_secs", None):
             self._boot_last_stage_secs = event["stage_secs"]
             logger.info("[PodManager] Pod step times (seconds after the first step, pod clock): %s", event["stage_secs"])
-        sig = (event["stage"], event["detail"], event["current_file"], pct, stalled, terminating, tuple(event["failed_files"]), tuple(event["stalled_files"]))
+        sig = (event["stage"], event["detail"], event["current_file"], pct, stalled, terminating, tuple(event["failed_files"]), tuple(event["stalled_files"]), str(event.get("step_times") or ""))
         if sig == self._boot_last_sig:
             return None  # nothing changed — do NOT spam the websocket
         self._boot_last_sig = sig
@@ -6896,6 +7044,16 @@ class RunPodManager:
                 event["current_file"] or "the download", event["stall_minutes"], event["stage"] or "(none reported)",
             )
         return event
+
+    async def _finish_boot_clock(self) -> None:
+        """Read the pod's last step marks once and send the finished step times (never blocks readiness)."""
+        try:
+            await self._poll_boot_progress()
+            data = self.state.to_dict()
+            logger.info("[PodManager] Boot step times (unix seconds, null = not seen): %s", data.get("step_times"))
+            await self._broadcast_event({"type": "pod_status", "data": data})
+        except Exception as exc:
+            logger.debug("[PodManager] Could not send the final boot step times: %s", exc)
 
     async def wait_until_comfy_ready(
         self,
@@ -7190,6 +7348,9 @@ class RunPodManager:
                             await asyncio.sleep(2.0)
                             continue
                     self.state.comfy_ready = True
+                    if _BOOT_CLOCK is not None and _BOOT_CLOCK.ready_at is None:
+                        _BOOT_CLOCK.ready(self.state.pod_id, time.time())
+                        self._boot_clock_task = asyncio.create_task(self._finish_boot_clock())
                     # CLEAR BOOT-COMPLETE MARKER (user request 2026-08-26): this
                     # is the ONE unambiguous line that means ComfyUI is fully
                     # booted and answering HTTP. It fires ONLY when the health

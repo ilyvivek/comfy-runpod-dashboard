@@ -191,6 +191,12 @@ class GenerationJob:
     created_at: float = field(default_factory=time.time)
     started_at: float = 0.0
     finished_at: float = 0.0
+    # Measured by ComfyUI for this job's prompt (unix seconds, 0 = unknown). exec_secs is the
+    # render time only: no queueing, warm-up or download.
+    accepted_at: float = 0.0
+    exec_started_at: float = 0.0
+    exec_finished_at: float = 0.0
+    exec_secs: float = 0.0
     run_id: str = ""                 # agent run that enqueued it (attribution)
     # REFERENCE IMAGE (user request 2026-10-02): the stored filename of a
     # reference picture to start from (img2img). "" = normal text2img.
@@ -239,6 +245,10 @@ class GenerationJob:
             "created_at": self.created_at,
             "started_at": self.started_at,
             "finished_at": self.finished_at,
+            "accepted_at": self.accepted_at,
+            "exec_started_at": self.exec_started_at,
+            "exec_finished_at": self.exec_finished_at,
+            "exec_secs": self.exec_secs,
             "run_id": self.run_id,
             "reference_image": self.reference_image,
             "face_reference": self.face_reference,
@@ -898,6 +908,7 @@ class GenerationQueue:
                             job.error = ""
                             job.prompt_id = ""
                             job.finished_at = 0.0
+                            self._clear_exec_times(job)
                             logger.info(
                                 "[GenQueue] Job %s AI self-correct applied (%d fix action(s)) — retrying.",
                                 job.job_id, len(fix.get("actions") or []),
@@ -932,6 +943,30 @@ class GenerationQueue:
                 await self._broadcast({"type": "queue_drained", "data": {"jobs": self.list_jobs()}})
                 await self._maybe_auto_terminate()
 
+    @staticmethod
+    def _clear_exec_times(job: GenerationJob) -> None:
+        job.accepted_at = job.exec_started_at = job.exec_finished_at = job.exec_secs = 0.0
+
+    @staticmethod
+    def _apply_exec_times(job: GenerationJob) -> bool:
+        """Copy ComfyUI's measured times for the job's prompt onto the job; True when they changed."""
+        if not job.prompt_id:
+            return False
+        from backend.comfy_client import get_prompt_times
+        changed = False
+        for key, value in get_prompt_times(job.prompt_id).items():
+            if value and getattr(job, key) != value:
+                setattr(job, key, value)
+                changed = True
+        return changed
+
+    def _on_prompt_times(self, prompt_id: str) -> None:
+        """The running job's prompt was accepted, started or finished: tell the dashboard at once."""
+        for job in self._jobs:
+            if job.prompt_id == prompt_id and job.status in ("preparing", "generating"):
+                if self._apply_exec_times(job):
+                    self._times_task = asyncio.create_task(self._broadcast_queue())
+
     async def _next_pending(self) -> GenerationJob | None:
         async with self._lock:
             for j in self._jobs:
@@ -953,6 +988,7 @@ class GenerationQueue:
 
         job.status = "preparing"
         job.started_at = time.time()
+        self._clear_exec_times(job)
         await self._broadcast_queue()
         logger.info("[GenQueue] Job %s starting (source=%s, prompt=%.60s).", job.job_id, job.source, str(job.params.get("prompt") or ""))
 
@@ -1281,10 +1317,14 @@ class GenerationQueue:
             "skip_model_presence_check": True,  # queue just verified visibility
         }
         req = GenerateRequest(**payload)
+        from backend.comfy_client import set_prompt_times_listener
+        set_prompt_times_listener(self._on_prompt_times)
         result = await generate_endpoint(req)
         job.prompt_id = str(result.get("prompt_id") or "")
         if not job.prompt_id:
             raise RuntimeError("ComfyUI did not return a prompt_id for the job.")
+        if self._apply_exec_times(job):
+            await self._broadcast_queue()
 
         # 6) WAIT for THIS job's exact prompt to finish (per-prompt event, not
         #    the fragile newest-file heuristic).
@@ -1318,10 +1358,12 @@ class GenerationQueue:
                 {((m.get("filename") or "").strip() or (m.get("url") or "").rsplit("/", 1)[-1]).lower() for m in job.models} - {""},
                 job.job_id,
             )
+            self._clear_exec_times(job)
             result = await generate_endpoint(GenerateRequest(**payload))
             job.prompt_id = str(result.get("prompt_id") or "")
             if not job.prompt_id:
                 raise RuntimeError("ComfyUI did not return a prompt_id for the retried job.")
+            self._apply_exec_times(job)
             outcome = await wait_for_generation(job.prompt_id, timeout=_wait_s)
         if not outcome.get("ok"):
             raise RuntimeError(str(outcome.get("error") or "Generation failed."))
@@ -1364,6 +1406,10 @@ class GenerationQueue:
                 logger.error("[VideoGrade] Job %s: grade step failed (%s) - the ungraded video is delivered.", job.job_id, _grade_exc)
         job.status = "done"
         job.finished_at = time.time()
+        self._apply_exec_times(job)
+        # Render time for the timing records: ComfyUI's own run time when known, else the old
+        # submit-to-saved time.
+        _gen_secs = job.exec_secs if job.exec_secs > 0 else job.finished_at - _gen_t0
         try:
             from backend.gpu_stats import record_generation_timing
             _frames_n = int((job.params or {}).get("frames") or 0)
@@ -1405,7 +1451,7 @@ class GenerationQueue:
                 record_generation_timing(
                     runpod_manager.state.gpu_id,
                     runpod_manager.state.cloud_type,
-                    job.finished_at - _gen_t0,
+                    _gen_secs,
                     media=_media_kind,
                     is_first=(_prior_cnt == 0),
                     steps=_steps_n,
@@ -1444,7 +1490,7 @@ class GenerationQueue:
                     pass
             if _frames_n > 0:
                 # Diagnostics only: one plain-English line per finished video job.
-                _vsecs = job.finished_at - _gen_t0
+                _vsecs = _gen_secs
                 _vckpt = ", ".join(
                     str(m.get("filename") or "") for m in (job.models or [])
                     if str(m.get("type") or "").strip().lower() in ("checkpoints", "diffusion_models", "unet") and m.get("filename")

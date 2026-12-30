@@ -138,6 +138,14 @@ def cmd_stage(label):
         _write(d)
 
 
+def cmd_mark_last(label):
+    """Like cmd_mark, but the LAST call wins (several installs finishing one after another)."""
+    with _StatusLock():
+        d = _read()
+        d.setdefault("stage_times", {})[label] = time.time()
+        _write(d)
+
+
 def cmd_mark(label):
     """Record WHEN a background step began/ended (TRUE STEP TIMES, 2026-12-19) without
     changing the displayed stage — for steps that overlap others (ComfyUI source,
@@ -1068,6 +1076,13 @@ def cmd_server():
                 data = open(STATUS_FILE, "rb").read()
             except Exception:
                 data = b'{"stage":"starting"}'
+            # The pod's clock right now, so the app can place the stage times on its own clock.
+            try:
+                d = json.loads(data)
+                d["pod_now"] = time.time()
+                data = json.dumps(d).encode()
+            except Exception:
+                pass
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
@@ -1207,6 +1222,8 @@ if __name__ == "__main__":
     cmd = sys.argv[1]
     if cmd == "server":
         cmd_server()
+    elif cmd == "marklast" and len(sys.argv) > 2:
+        cmd_mark_last(sys.argv[2])
     elif cmd == "heartbeat":
         cmd_heartbeat()
     elif cmd == "stage":
