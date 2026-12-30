@@ -12736,7 +12736,9 @@ async function init() {
         const parts = (tokens, keep) => {
             const out = [];
             tokens.forEach((t, i) => {
-                const changed = !keep[i] && t.trim() !== "";
+                // a space between two changed words is marked too, so neighbours read as ONE run
+                const word = (k) => k >= 0 && k < tokens.length && !keep[k] && tokens[k].trim() !== "";
+                const changed = t.trim() !== "" ? !keep[i] : word(i - 1) && word(i + 1);
                 const last = out[out.length - 1];
                 if (last && last.changed === changed) last.text += t;
                 else out.push({ text: t, changed });
@@ -12808,13 +12810,39 @@ async function init() {
         modal.setAttribute("role", "dialog");
         modal.setAttribute("aria-modal", "true");
         const head = mk("div", "edit-modal-head");
+        const card = sec.closest(".action-card");
         const badge = sec.querySelector(".edit-badge");
         const title = sec.querySelector(".edit-sec-title");
-        const heading = mk("span", "edit-sec-title", title ? title.textContent : "Proposed change");
+        const cardTitle = card && card.querySelector(":scope > .action-title > span:last-child");
+        const heading = mk("span", "edit-sec-title", cardTitle ? cardTitle.textContent : (title ? title.textContent : "Proposed change"));
+        const badgeEl = mk("span", "edit-badge", badge ? badge.textContent : "Change");
+        const stateEl = mk("span", "edit-sec-state");
+        const chip = sec.querySelector(".edit-sec-state .action-status");
+        if (chip) stateEl.appendChild(mk("span", chip.className, chip.textContent));
         const closeBtn = mk("button", "btn btn-ghost btn-small", "Close");
         closeBtn.type = "button";
-        head.append(mk("span", "edit-badge", badge ? badge.textContent : "Change"), heading, closeBtn);
+        head.append(badgeEl, heading, stateEl, closeBtn);
         modal.setAttribute("aria-label", heading.textContent);
+        // Everything else the card says: file, why, section, extra fields, notes and the outcome.
+        const info = mk("div", "edit-modal-info");
+        const line = (cls, text) => { if (String(text || "").trim()) info.appendChild(mk("div", cls, text)); };
+        let fieldName = "";
+        for (const child of (card ? Array.from(card.children) : [])) {
+            if (child.matches(".action-title, .edit-sec, .action-buttons, .action-status, .edit-stale-note")) continue;
+            if (child.matches(".diff-edit-label")) { fieldName = child.textContent.replace(/\s*\(editable\)/, ""); continue; }
+            if (child.matches("select, input")) { line("edit-modal-line", `${fieldName || "Value"}: ${child.value}`); fieldName = ""; continue; }
+            line("edit-modal-line", child.textContent.trim());
+        }
+        if (title && title.textContent !== heading.textContent) line("edit-modal-line", title.textContent);
+        const confBox = sec.querySelector(":scope > .edit-confirm");
+        if (confBox) {
+            const said = Array.from(confBox.querySelectorAll(".edit-confirm-word, .edit-confirm-head, .edit-confirm-sub")).map((el) => el.textContent);
+            line(`edit-modal-line${confBox.classList.contains("fail") ? " fail" : ""}`, said.join(" \u00b7 "));
+        }
+        sec.querySelectorAll(".edit-lost-note").forEach((n) => line("edit-modal-line", n.textContent));
+        const removeSrc = sec.querySelector(".edit-remove-note");
+        const removeLine = mk("div", "edit-modal-line", removeSrc ? removeSrc.textContent : "");
+        info.appendChild(removeLine);
         const compare = mk("div", "edit-compare");
         let delEl = null;
         let area = null;
@@ -12828,7 +12856,9 @@ async function init() {
             col.append(mk("div", "diff-edit-label del", lbl ? lbl.textContent : "Currently says"), scroll);
             compare.appendChild(col);
         }
-        if (srcArea && srcAddBlock && !srcAddBlock.hidden) {
+        let addCol = null;
+        let addLabel = null;
+        if (srcArea && srcAddBlock) {
             const col = mk("div", "edit-block add");
             const lbl = srcAddBlock.querySelector(".diff-edit-label");
             const scroll = mk("div", "edit-scroll");
@@ -12842,11 +12872,26 @@ async function init() {
             area.setAttribute("aria-label", "New text");
             stack.append(mirror, area);
             scroll.appendChild(stack);
-            col.append(mk("div", "diff-edit-label add", lbl ? lbl.textContent : "New text"), scroll);
+            addCol = col;
+            addLabel = mk("div", "diff-edit-label add", lbl ? lbl.textContent : "New text");
+            col.append(addLabel, scroll);
             compare.appendChild(col);
         }
-        compare.classList.toggle("single", compare.children.length < 2);
-        const repaint = () => paintDiff(delEl, mirror, srcDel ? srcDel.textContent : "", area ? area.value : "");
+        // Mirrors the card's own state: what is hidden there is hidden here, same labels and badge.
+        const repaint = () => {
+            const removed = !!(srcAddBlock && srcAddBlock.hidden);
+            const removing = !!delEl && (removed || sec.dataset.mode === "remove");
+            if (addCol) {
+                addCol.hidden = removed;
+                addLabel.textContent = srcAddBlock.querySelector(".diff-edit-label").textContent;
+            }
+            compare.classList.toggle("single", !delEl || !addCol || removed);
+            removeLine.hidden = !removeSrc || removeSrc.hidden;
+            badgeEl.textContent = badge ? badge.textContent : "Change";
+            modal.dataset.mode = sec.dataset.mode || "change";
+            paintDiff(delEl, mirror, srcDel ? srcDel.textContent : "", removing ? "" : (area ? area.value : ""));
+            if (removing && area) paintDiff(null, mirror, "", area.value);
+        };
         repaint();
         if (area) {
             area.addEventListener("input", () => {
@@ -12865,14 +12910,22 @@ async function init() {
             approve.type = deny.type = "button";
             approve.disabled = cardApprove.disabled;
             deny.disabled = cardDeny.disabled;
+            const cardEdit = sec.querySelector(".edit-buttons .edit-edit-btn");
+            let edit = null;
+            if (cardEdit && area && !area.readOnly) {
+                edit = mk("button", "btn btn-small edit-edit-btn", "Edit");
+                edit.type = "button";
+                edit.disabled = cardEdit.disabled;
+                edit.addEventListener("click", () => { cardEdit.click(); repaint(); area.focus(); });
+            }
             approve.addEventListener("click", () => { approve.disabled = deny.disabled = true; cardApprove.click(); close(); });
             deny.addEventListener("click", () => { approve.disabled = deny.disabled = true; cardDeny.click(); close(); });
-            foot.append(approve, deny);
+            foot.append(...[approve, edit, deny].filter(Boolean));
         } else {
             const stale = sec.closest(".action-card")?.querySelector(".edit-stale-note");
             foot.appendChild(mk("span", "edit-modal-note", decided ? "This change has already been decided." : (stale ? stale.textContent : "This change cannot be approved right now.")));
         }
-        modal.append(head, compare, foot);
+        modal.append(head, info, compare, foot);
         overlay.appendChild(modal);
         const onKey = (e) => {
             if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); return; }
@@ -13491,10 +13544,11 @@ async function init() {
             };
         };
 
-        if (action.reason) {
+        const whyText = _editMeta ? _editMeta.why : action.reason;
+        if (whyText) {
             const reason = document.createElement("div");
             reason.className = _editMeta ? "action-note edit-why" : "action-note";
-            reason.textContent = _editMeta ? `Why: ${action.reason}` : `Reason: ${action.reason}`;
+            reason.textContent = _editMeta ? `Why: ${whyText}` : `Reason: ${whyText}`;
             card.appendChild(reason);
         }
 

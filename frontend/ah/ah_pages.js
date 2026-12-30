@@ -158,6 +158,13 @@
                 '      <button type="button" class="ah-pill-btn" id="ah-open-model-browser">Browse models &amp; configurations\u2026</button>' +
                 '    </div>' +
                 '    <div class="ah-engines-chips" id="ah-engines-chips"></div>' +
+                '    <div class="ah-engines-head ah-engines-sub">' +
+                '      <div>' +
+                '        <div class="ah-settings-row-title">Subagents</div>' +
+                '        <div class="ah-settings-row-sub">Helper models that take over part of the work, such as writing the final plan and prompts.</div>' +
+                '      </div>' +
+                '      <button type="button" class="ah-pill-btn" id="ah-open-subagents">Subagent settings\u2026</button>' +
+                '    </div>' +
                 '  </div>' +
                 '  <div id="ah-settings-nb-host"></div>' +
                 '  <details class="ah-settings-advanced" id="ah-settings-advanced">' +
@@ -1033,6 +1040,14 @@
                     const fallbackBtn = $("ai-open-browser-btn");
                     if (fallbackBtn) fallbackBtn.click();
                 }
+            });
+        }
+
+        const subBtn = $("ah-open-subagents");
+        if (subBtn) {
+            subBtn.addEventListener("click", () => {
+                if (window.aiConfigUI && typeof window.aiConfigUI.openBrowser === "function") window.aiConfigUI.openBrowser("subagents");
+                else AH.toast("The model window is still loading. Try again in a moment.", "error");
             });
         }
 

@@ -579,21 +579,20 @@
         if (/^(success|ok|done)$/.test(k)) return "success";
         return "info";
     }
-    // Bottom-right corner. When a button row or the composer sits there, the stack is lifted above it.
-    const TOAST_KEEP_CLEAR = "#assistant-send, #assistant-input, .viewer-details-actions, .ah-v-dock, .ah-bp-actions, .ah-ab-foot, .ah-ask-actions";
     function placeToasts() {
         const box = $("ah-toasts");
         if (!box) return;
-        const W = window.innerWidth, H = window.innerHeight;
-        const left = W - 20 - Math.min(360, W - 32);
-        let bottom = 20;
-        const rects = Array.from(document.querySelectorAll(TOAST_KEEP_CLEAR))
-            .filter((e) => !e.closest("[hidden]") && getComputedStyle(e).visibility !== "hidden")
-            .map((e) => e.getBoundingClientRect())
-            .filter((r) => r.width > 0 && r.height > 0 && r.right > left && r.left < W && r.top > H / 2 && r.top < H)
-            .sort((x, y) => y.bottom - x.bottom);
-        rects.forEach((r) => { if (r.bottom > H - bottom - 70) bottom = Math.max(bottom, Math.round(H - r.top + 10)); });
-        box.style.bottom = Math.min(bottom, Math.round(H / 2)) + "px";
+        const pill = $("ah-search");
+        if (pill) {
+            const r = pill.getBoundingClientRect();
+            if (r.width > 0 && r.bottom > 0) {
+                box.style.top = Math.round(r.bottom + 10) + "px";
+                box.style.left = Math.round(r.left + r.width / 2) + "px";
+                box.style.transform = "translateX(-50%)";
+                return;
+            }
+        }
+        box.style.left = ""; box.style.top = ""; box.style.transform = "";
     }
     function dismissToast(el, why) {
         if (!el || el.dataset.gone) return;

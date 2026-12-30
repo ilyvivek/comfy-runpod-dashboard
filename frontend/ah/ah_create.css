@@ -749,11 +749,11 @@ html.ah #assistant-panel #assistant-input {
     padding: 8px 4px;
     font-size: 14px;
     line-height: 1.38;
-    max-height: 160px;
+    max-height: 200px;
     overflow-y: auto;
-    scrollbar-width: none;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(var(--accent-rgb), .45) transparent;
 }
-html.ah #assistant-panel #assistant-input::-webkit-scrollbar { display: none; }
 html.ah #assistant-panel #assistant-send {
     border-radius: 999px;
     min-height: 40px;
@@ -2386,7 +2386,7 @@ html.ah #assistant-panel .attach-tray .attach-thumb .attach-x {
 }
 html.ah #assistant-panel .attach-tray .attach-thumb .attach-x:hover { background: var(--hover); color: var(--text); }
 html.ah #assistant-panel #assistant-input {
-    width: 100%; box-sizing: border-box; min-height: 46px; max-height: 180px; padding: 2px 4px 4px; margin: 0;
+    flex: none; width: 100%; box-sizing: border-box; min-height: 46px; max-height: 200px; padding: 2px 4px 4px; margin: 0;
     background: transparent; border: 0; box-shadow: none; outline: 0; resize: none;
     font: 400 15px/1.5 Jost, system-ui, sans-serif; color: var(--text);
 }

@@ -1067,7 +1067,7 @@
         }
     }
 
-    function openBrowser() {
+    function openBrowser(panel) {   // panel "subagents" opens straight on that tab
         setPopovers(false, false);
         const cur = activeConfigObj();
         state.editingId = "";
@@ -1080,8 +1080,8 @@
             };
             state.same = rolesEqual(cur.thinking, cur.looking);
         }
-        state.panel = "config";
-        state.activeRole = "thinking";
+        state.panel = panel === "subagents" ? "subagents" : "config";
+        state.activeRole = state.panel === "subagents" ? "plan_writer" : "thinking";
         state.sub.dirty = false;
         // Never show or save the values from an earlier opening: locked until the fresh ones arrive.
         state.sub.loaded = false;
