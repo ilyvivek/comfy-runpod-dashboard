@@ -1098,3 +1098,12 @@ Next time: run a changed refresh function twice in a headless page before buildi
 - Good: plan before edits, no harness/build in the main chat, helpers owned separate files so parallel commits did not clash.
 - Misses: main chat passed the cutoff because implementation of 6 workstreams started at ~110k context; two UI/feature briefs were too big; one helper's headless check hung 11 minutes without a time limit; the first UI review captured unhidden media and was stopped by a safety check.
 - Next time: hand off right after the user approves a big plan if context is already near 100k; give each headless check a hard timeout; hide media before any screenshot.
+
+## 2026-12-30 — Claude Code — UI and AI-rules batch part 2, flashing and load investigations
+
+Task: UI / AI-rules batch part 2 (IDs, Compare, Experiments rating, confirm boxes, dead AI rules) plus two read-only investigations (flashing, load). No rebuild yet.
+Numbers: main 18 steps, 112k avg context; 8 Sonnet helpers, 8-27 steps each, avg 66k-150k; 23% of steps batched.
+Real misses: main chat passed 100k average by step 12, mostly from reading a whole 29 KB diff itself and long briefs; the Create page helper had 7 items (150k avg) and the Experiments helper 7 items plus 2 added mid-run (127k); parallel helpers shared one scratch folder and one overwrote another's script; two helpers left a stray python prompt running (one wrote a 148 MB junk file).
+False flags: "build 1" and "app-log reads 1" in the main chat were the pod/app-state check, no build ran.
+Went well: file ownership per helper, no edit collisions across five parallel implementers; investigations ran while code was written.
+Next time: at most 4 items per UI helper; own scratch subfolder per helper; diffs over 20 KB go to the reviewing helper.
