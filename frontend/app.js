@@ -15614,7 +15614,7 @@ const summary = document.createElement("summary");
                     : "[The user stopped this reply before any of it arrived.")
                 + (unfinished ? " A block that was still being written was discarded and did not run." : "")
                 + "]";
-            if (fetchResultsText) historyContent += "\n\n[FETCH RESULTS ALREADY RECEIVED THIS CONVERSATION — reuse these, do not fetch them again]\n" + fetchResultsText;
+            if (fetchResultsText) historyContent += "\n\n[FETCH RESULTS ALREADY RECEIVED — lookups made in this earlier turn; contents not kept, fetch again if needed]\n" + fetchResultsText;
             else if (fetched) historyContent += `\n\n[Fetches that ran before the stop: ${fetched}]`;
             assistantHistory.push({ role: "user", content: text, mid: messageId });
             assistantHistory.push({ role: "assistant", content: historyContent, mid: messageId });
@@ -16393,7 +16393,7 @@ const summary = document.createElement("summary");
             // fetched and stops re-fetching the same info on later turns.
             const historyContent = (rawReply || replyText)
                 + (fetchResultsText
-                    ? "\n\n[FETCH RESULTS ALREADY RECEIVED THIS CONVERSATION — reuse these, do not fetch them again]\n" + fetchResultsText
+                    ? "\n\n[FETCH RESULTS ALREADY RECEIVED — lookups made in this earlier turn; contents not kept, fetch again if needed]\n" + fetchResultsText
                     : "");
             assistantHistory.push({ role: "assistant", content: historyContent, mid: messageId });
             try { window.dispatchEvent(new CustomEvent("ah-chat-turn")); } catch (e) { /* Sessions autosave hook */ }
