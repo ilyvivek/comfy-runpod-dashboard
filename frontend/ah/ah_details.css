@@ -1,0 +1,77 @@
+/* The Details panel content (ah_details.js), shared by both viewers. */
+.ahd { font: 400 13px/1.45 Jost, "Segoe UI", system-ui, sans-serif; color: var(--text); user-select: text; -webkit-user-select: text; min-width: 0; overflow-wrap: anywhere; padding-bottom: 4px; }
+.ahd * { box-sizing: border-box; min-width: 0; }
+.ahd p { margin: 0; }
+.ahd-nr, .ahd-muted { color: var(--dim2); }
+.ahd .ahd-nr { font-weight: 400; font-style: normal; }
+
+.ahd-head { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin-bottom: 12px; }
+.ahd-kind { padding: 2px 10px; border-radius: 999px; background: rgba(var(--accent-rgb), .16); color: var(--accent); font-size: 11px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; }
+html.ah-day .ahd-kind { color: var(--text); }
+.ahd .ahd-title { margin: 2px 0 0; font: italic 600 21px/1.2 "Cormorant Garamond", Georgia, serif; }
+.ahd-date { color: var(--dim2); font-size: 12px; }
+.ahd-intent { display: flex; flex-direction: column; gap: 3px; margin: 0 0 12px; padding: 2px 0 2px 11px; border-left: 2px solid var(--accent); }
+
+.ahd-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.ahd-fact { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; background: var(--glass2); }
+.ahd-fact.wide { grid-column: 1 / -1; }
+.ahd-flabel { color: var(--dim2); font-size: 10.5px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; }
+.ahd-fval { font-size: 17px; font-weight: 500; line-height: 1.3; }
+.ahd-fval.small { font-size: 14px; }
+.ahd-fval .ahd-nr { font-size: 13px; }
+.ahd-fsub { color: var(--dim2); font-size: 11.5px; line-height: 1.35; }
+.ahd .ahd-note { margin: 6px 2px 0; color: var(--dim2); font-size: 11.5px; }
+
+.ahd-sec { border-bottom: 1px solid var(--line); }
+.ahd-facts + .ahd-sec, .ahd-note + .ahd-sec { margin-top: 6px; }
+.ahd-sec:last-child { border-bottom: 0; }
+.ahd-sec > summary { display: flex; align-items: center; justify-content: space-between; padding: 11px 2px 9px; cursor: pointer; list-style: none; user-select: none; -webkit-user-select: none; font: italic 600 18px/1.2 "Cormorant Garamond", Georgia, serif; }
+.ahd summary::-webkit-details-marker { display: none; }
+.ahd-sec > summary::after { content: ""; width: 7px; height: 7px; margin-right: 4px; border-right: 1.5px solid var(--dim2); border-bottom: 1.5px solid var(--dim2); transform: rotate(-45deg); transition: transform .16s ease; }
+.ahd-sec[open] > summary::after { transform: rotate(45deg); }
+.ahd-sec > summary:hover { color: var(--accent); }
+.ahd-body { padding: 0 2px 12px; }
+
+.ahd-line { display: grid; grid-template-columns: minmax(0, 40%) minmax(0, 1fr); gap: 10px; align-items: baseline; padding: 3px 0; }
+.ahd-k { color: var(--dim2); font-size: 12px; }
+.ahd-v { text-align: right; }
+.ahd-sub { margin: 10px 0 4px; color: var(--dim2); font-size: 10.5px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; }
+.ahd-lora { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 3px 0; }
+.ahd-strength { flex: 0 0 auto; font-variant-numeric: tabular-nums; text-align: right; }
+.ahd-strength small { color: var(--dim2); margin-left: 4px; }
+
+.ahd-text { white-space: pre-wrap; line-height: 1.55; }
+.ahd-text.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; }
+.ahd .ahd-copy, .ahd .ahd-more, .ahd .ahd-retry { font: 500 11.5px/1 Jost, "Segoe UI", sans-serif; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 999px; padding: 5px 11px; margin: 6px 6px 0 0; cursor: pointer; user-select: none; -webkit-user-select: none; }
+.ahd .ahd-copy:hover, .ahd .ahd-more:hover, .ahd .ahd-retry:hover { background: var(--hover); border-color: rgba(var(--accent-rgb), .5); }
+.ahd .ahd-v .ahd-copy { margin: 0 0 0 8px; padding: 3px 9px; }
+
+.ahd-bar { display: flex; gap: 2px; height: 8px; margin: 2px 0 8px; border-radius: 999px; overflow: hidden; }
+.ahd-bar i { flex-basis: 0; min-width: 3px; }
+.ahd-seg0 { background: var(--dim2); }
+.ahd-seg1 { background: var(--accent2); }
+.ahd-seg2 { background: var(--accent); }
+.ahd-seg3 { background: rgba(var(--accent-rgb), .45); }
+.ahd-trow { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 3px 0; font-variant-numeric: tabular-nums; }
+.ahd-dot { width: 8px; height: 8px; border-radius: 50%; }
+.ahd-trow.total { margin-top: 4px; padding-top: 7px; border-top: 1px solid var(--line); font-weight: 500; }
+
+.ahd-clip { padding: 8px 0; border-top: 1px solid var(--line); }
+.ahd-clip:first-child { border-top: 0; padding-top: 0; }
+.ahd-clip-top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; }
+.ahd-clip-top b { font-weight: 500; }
+.ahd-clip-top span, .ahd-clip-more { font-size: 12px; color: var(--dim2); }
+.ahd-clip-prompt > summary { display: inline-block; margin-top: 3px; cursor: pointer; color: var(--accent); font-size: 12px; user-select: none; }
+html.ah-day .ahd-clip-prompt > summary { color: var(--text); text-decoration: underline; }
+.ahd-clip-prompt[open] > .ahd-text { margin-top: 4px; }
+
+.ahd-quote { padding: 4px 0; font-style: italic; white-space: pre-wrap; }
+.ahd-pub { display: flex; flex-direction: column; gap: 2px; }
+.ahd-link { color: var(--accent); }
+html.ah-day .ahd-link { color: var(--text); }
+.ahd .ahd-raw { max-height: 260px; overflow: auto; margin: 0; padding: 8px 10px; border-radius: 10px; background: var(--field); font: 400 10.5px/1.4 "Cascadia Code", Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
+
+.ahd-state { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 40px 10px; text-align: center; color: var(--dim); }
+.ahd-spin { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); animation: ahdSpin .9s linear infinite; }
+@keyframes ahdSpin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ahd-spin { animation: none; } }

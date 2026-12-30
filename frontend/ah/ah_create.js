@@ -6507,7 +6507,8 @@
                 let text = p.prompt || "";
                 if (!text) {
                     const row = await apiJson(`/api/outputs/details?name=${encodeURIComponent(name)}&date=${encodeURIComponent(date)}`).catch(() => null);
-                    text = (row && (row.prompt || (row.metadata && row.metadata.prompt))) || "";
+                    const d = row && row.details && row.details.prompts;
+                    text = (d && d.positive) || (row && row.summary && row.summary.positive) || "";
                 }
                 if (!text) { AH.toast("This image has no saved prompt", "error"); return; }
                 await navigator.clipboard.writeText(text);

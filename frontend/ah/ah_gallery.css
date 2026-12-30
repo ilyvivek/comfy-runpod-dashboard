@@ -1592,6 +1592,9 @@ html.ah #ah-viewer.is-full :is(.ah-v-ambient, .ah-v-pill, .ah-v-dock, #ah-v-clip
 html.ah #ah-viewer.is-full .ah-v-dock-wrap { position: absolute; left: 0; right: 0; bottom: 0; padding: 0; }
 html.ah #ah-viewer.is-full .ah-v-stage.ah-v-stage { padding: 0; }
 html.ah #ah-viewer.is-full .ah-v-media.ah-v-media { border-radius: 0; box-shadow: none; }
+/* Details asked for in full screen (I): beside the picture, and the video controls stop short of it */
+html.ah #ah-viewer.is-full.full-details.has-details #ah-v-details.ah-v-details:not([hidden]) { display: flex; }
+html.ah #ah-viewer.is-full.full-details.has-details .ah-v-dock-wrap { right: var(--ahv-pane); }
 /* ---------- viewer: Hide images uses a strong fixed blur, whatever the Appearance slider says ---------- */
 html.ah.ah-hide-img #ah-viewer .ah-v-media, html.ah.ah-hide-img #ah-viewer img, html.ah.ah-hide-img #ah-viewer video,
 html.ah.ah-hide-img #ah-viewer canvas, html.ah.ah-hide-img img.ah-v-ghost { filter: blur(32px) saturate(.4) brightness(.7); }

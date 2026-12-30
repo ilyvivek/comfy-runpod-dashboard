@@ -202,6 +202,7 @@
         vRotation: 0,
         vDetailsOpen: false,
         vFull: false,
+        vFullDetails: false, // Details panel asked for while in full screen
         vFullOwn: false, // full screen was turned on by the viewer itself
         vStripHidden: false,
         vExp: null,      // name -> experiment result, only when opened from an experiment
@@ -312,10 +313,10 @@
         if (!item) return {};
         const name = item.name;
         const key = K(item);
-        const det = state.detailsByFile.get(key);
+        const det = detailsRowFor(key);
         const tr = state.trackingByFile.get(key) || (state.nameCounts.get(name) > 1 ? null : state.trackingByName.get(name)) || {};
         const sum = (det && det.summary) || {};
-        const prompt = sum.positive || tr.prompt || item.post_title || "";
+        const prompt = sum.positive || (det && det.details && det.details.prompts && det.details.prompts.positive) || tr.prompt || item.post_title || "";
         const model = sum.checkpoint || tr.checkpoint || "";
         const recipeId = tr.recipe_id || "";
         const recipe = state.recipeNames.get(recipeId) || tr.workflow || "";
@@ -561,20 +562,36 @@
         return _refreshPromise;
     }
 
+    // Only a reply with something in it is cached. An empty one is kept just for drawing
+    // (and asked for again next time); a failed one shows Retry.
+    const detailsEmpty = new Map(), detailsFailed = new Set(), detailsPending = new Map();
+    function detailsRowFor(key) { return state.detailsByFile.get(key) || detailsEmpty.get(key); }
     async function fetchDetailsFor(item) {
         if (!item || !item.name) return null;
         const dkey = K(item);
         if (state.detailsByFile.has(dkey)) return state.detailsByFile.get(dkey);
-        try {
-            const row = await apiJson(`/api/outputs/details?name=${encodeURIComponent(item.name)}&date=${encodeURIComponent(item.date || "")}`);
-            if (row && typeof row === "object") {
-                state.detailsByFile.set(dkey, row);
-                return row;
+        if (detailsPending.has(dkey)) return detailsPending.get(dkey);
+        detailsFailed.delete(dkey);
+        const ask = (async () => {
+            try {
+                const row = await apiJson(`/api/outputs/details?name=${encodeURIComponent(item.name)}&date=${encodeURIComponent(item.date || "")}`);
+                if (row && typeof row === "object") {
+                    if (window.AHDetails && window.AHDetails.isEmpty(row)) detailsEmpty.set(dkey, row);
+                    else { state.detailsByFile.set(dkey, row); detailsEmpty.delete(dkey); }
+                    return row;
+                }
+                detailsFailed.add(dkey);
+                glog(`Details load for ${item.name} returned no data.`, "warn");
+            } catch (err) {
+                detailsFailed.add(dkey);
+                glog(`Details load failed for ${item.name}: ${err && err.message || err}`, "warn");
+            } finally {
+                detailsPending.delete(dkey);
             }
-        } catch (err) {
-            glog(`Details load failed for ${item.name}: ${err && err.message || err}`, "warn");
-        }
-        return null;
+            return null;
+        })();
+        detailsPending.set(dkey, ask);
+        return ask;
     }
 
     // --------------------------------------------------------- DOM scaffolding
@@ -2704,7 +2721,11 @@
     }
     function applyFullscreenLayout() {
         const v = $("ah-viewer");
-        if (v) v.classList.toggle("is-full", !!state.vFull);
+        if (!state.vFull) state.vFullDetails = false;
+        if (v) {
+            v.classList.toggle("is-full", !!state.vFull);
+            v.classList.toggle("full-details", !!state.vFullDetails);
+        }
         if (state.vPlayer && state.vPlayer.layout) { state.vPlayer.layout(); state.vPlayer.wake(); }
     }
 
@@ -3103,53 +3124,32 @@
         if (!body) return;
         const it = currentViewerItem();
         if (!it) { body.innerHTML = ""; return; }
-        const meta = state.detailsByFile.get(K(it));
-        const s = (meta && meta.summary) || {};
-        const fb = (it.feedback && typeof it.feedback === "object") ? it.feedback : null;
-        const rows = [];
-        const clip = (isVideo(it.name) && state.vPlayer && state.vPlayer.videoInfo) ? state.vPlayer.videoInfo() : [];
-        rows.push(...clip);
-        if (!meta) {
-            body.innerHTML = clip.map(([k, v]) => `<div class="ah-v-drow"><span class="ah-v-dkey">${esc(k)}</span><span class="ah-v-dval">${esc(v)}</span></div>`).join("") + '<p class="ah-v-hint">Reading the recipe…</p>';
-            return;
+        if (!window.AHDetails) return;
+        const key = K(it);
+        const row = detailsRowFor(key) || null;
+        // what the video player itself can see, for files with nothing recorded
+        const measured = {};
+        const vid = $("ah-v-video");
+        if (isVideo(it.name) && vid && vid.videoWidth) {
+            measured.width = vid.videoWidth;
+            measured.height = vid.videoHeight;
+            if (isFinite(vid.duration) && vid.duration > 0) measured.seconds = vid.duration;
+            const info = state.vPlayer && state.vPlayer.videoInfo ? state.vPlayer.videoInfo() : [];
+            const audio = (info.find((r) => r[0] === "Audio") || [])[1];
+            if (audio === "Yes") measured.has_audio = true;
+            else if (audio === "No sound track") measured.has_audio = false;
         }
-        if (s.intent) rows.push(["🧪 Test intent", s.intent]);
-        const exp = (s.experiment && typeof s.experiment === "object") ? s.experiment : null;
-        if (exp && exp.group) {
-            rows.push(["Image ID", String(exp.image_id || "?")]);
-            rows.push(["Experiment", String(exp.group)]);
-            if (exp.variable) rows.push(["Variable tested", String(exp.variable)]);
-            if (exp.role) rows.push(["Role", exp.role === "baseline" ? "baseline" : "variant"]);
-        }
-        if (fb && fb.note) rows.push(["Your feedback", `"${fb.note}"`]);
-        if (meta.generated_at) rows.push(["Generated", meta.generated_at]);
-        if (s.positive) rows.push(["Prompt", s.positive]);
-        if (s.negative) rows.push(["Negative prompt", s.negative]);
-        const models = Array.isArray(s.models) ? s.models.slice() : [];
-        if (s.checkpoint && !models.length) models.push({ type: "checkpoint", name: s.checkpoint });
-        for (const m of models) {
-            const label = m.type ? `${String(m.type)[0].toUpperCase()}${String(m.type).slice(1)}` : "Model";
-            rows.push([label, m.name]);
-        }
-        for (const l of (Array.isArray(s.loras) ? s.loras : [])) {
-            const st = (l.strength !== undefined && l.strength !== null) ? ` — strength ${l.strength}` : "";
-            rows.push(["LoRA", `${l.name}${st}`]);
-        }
-        if (s.resolution) rows.push(["Resolution", s.resolution]);
-        if (s.steps !== undefined && s.steps !== null) rows.push(["Steps", String(s.steps)]);
-        if (s.cfg !== undefined && s.cfg !== null) rows.push(["CFG", String(s.cfg)]);
-        if (s.sampler) rows.push(["Sampler", `${s.sampler}${s.scheduler ? ` / ${s.scheduler}` : ""}`]);
-        if (s.seed !== undefined && s.seed !== null) rows.push(["Seed", String(s.seed)]);
-        if (!rows.length) rows.push(["", "No recipe metadata found for this image."]);
-        let raw = "";
-        if (meta.graph) {
-            let txt = "";
-            try { txt = JSON.stringify(meta.graph, null, 2); } catch { txt = String(meta.graph); }
-            raw = `<details class="ah-v-raw"><summary>Raw workflow JSON</summary><pre>${esc(txt)}</pre></details>`;
-        }
-        body.innerHTML = rows.map(([k, v]) => k
-            ? `<div class="ah-v-drow"><span class="ah-v-dkey">${esc(k)}</span><span class="ah-v-dval">${esc(v)}</span></div>`
-            : `<p class="ah-v-hint">${esc(v)}</p>`).join("") + raw;
+        window.AHDetails.paint(body, {
+            key, item: it, row, measured,
+            status: row ? "ok" : (detailsFailed.has(key) ? "error" : "loading"),
+            rating: getRating(it),
+            published: (window.__civitaiPublished && window.__civitaiPublished.get(it.name)) || isCivitaiPublished(it.name),
+            onRetry: () => {
+                detailsFailed.delete(key);
+                fetchDetailsFor(it).then(() => { if (state.vDetailsOpen && currentViewerItem() === it) renderViewerDetails(); });
+                renderViewerDetails();
+            },
+        });
     }
 
     // ---- filmstrip (windowed: only a handful of previews either side of the current image)
@@ -3387,17 +3387,9 @@
         const it = currentViewerItem();
         if (!it) return;
         await fetchDetailsFor(it);
-        const meta = state.detailsByFile.get(K(it));
-        const s = (meta && meta.summary) || {};
-        const lines = [
-            `Image: ${it.name}`,
-            `Prompt: ${s.positive || "(unknown)"}`,
-            `Negative prompt: ${s.negative || "(none)"}`,
-            `Model: ${s.checkpoint || "?"}`,
-            `Steps: ${s.steps ?? "?"} | CFG: ${s.cfg ?? "?"} | Sampler: ${s.sampler || "?"}${s.scheduler ? ` / ${s.scheduler}` : ""} | Seed: ${s.seed ?? "?"}`,
-        ];
-        if (typeof copyToClipboard === "function") await copyToClipboard(lines.join("\n"));
-        else if (navigator.clipboard) await navigator.clipboard.writeText(lines.join("\n"));
+        const text = window.AHDetails.recipeText(it.name, detailsRowFor(K(it)));
+        if (typeof copyToClipboard === "function") await copyToClipboard(text);
+        else if (navigator.clipboard) await navigator.clipboard.writeText(text);
         gtoast("Recipe copied to the clipboard.");
     }
 
@@ -3576,7 +3568,7 @@
             const prev = state.vOpenFeedback || it.feedback || null;
             const curNote = (prev && prev.note) || "";
             const isVid = isVideo(it.name);
-            const meta0 = state.detailsByFile.get(K(it));
+            const meta0 = detailsRowFor(K(it));
             const sum0 = (meta0 && meta0.summary) || {};
             const expI = sum0.experiment || null;
             const intent = sum0.intent ? `🧪 ${expI && expI.image_id ? `[ID ${expI.image_id}] ` : ""}${sum0.intent}` : "";
@@ -4228,7 +4220,11 @@
             else if (k === "ArrowRight") { e.preventDefault(); stepAhViewer(1); }
             else if (k === "ArrowUp") { e.preventDefault(); stepAhViewer(-1); }
             else if (k === "ArrowDown") { e.preventDefault(); stepAhViewer(1); }
-            else if (kl === "i") { e.preventDefault(); if (state.vFull) { toggleViewerFullscreen(); setViewerDetails(true); } else toggleViewerDetails(); }
+            else if (kl === "i") {
+                e.preventDefault();
+                if (state.vFull) { state.vFullDetails = !state.vFullDetails; setViewerDetails(state.vFullDetails); applyFullscreenLayout(); }
+                else toggleViewerDetails();
+            }
             else if (kl === "f") { e.preventDefault(); $("ah-v-fav").click(); }
             else if (kl === "c") { e.preventDefault(); runMoreAction("copy_prompt"); }
             else if (kl === "p") { e.preventDefault(); openSubpanel("publish"); }

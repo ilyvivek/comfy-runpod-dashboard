@@ -1684,6 +1684,9 @@ def main() -> int:
         ("frontend/app.js", "Make a video from this image"),
         # 2026-12-20: custom video player, video tile previews, video boot limit, H3 2K default.
         ("frontend/ah/ah_player.js", "[AHPlayer]"),
+        # 2026-12-30: the shared Details panel for every generation type
+        ("frontend/ah/ah_details.js", "window.AHDetails"),
+        ("frontend/ah/ah_details.css", ".ahd-facts"),
         ("frontend/ah/ah_shell.js", "ah-btn-park"),
         ("frontend/ah/ah_player.css", ".ahp-bar"),
         ("frontend/ah/ah_gallery.js", "attachViewerPlayer"),

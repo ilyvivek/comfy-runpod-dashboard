@@ -6939,6 +6939,7 @@ let expAnalyzeImages = [];       // data URLs re-attached on every analysis turn
 let viewerStripHidden = false;   // persisted in localStorage
 let viewerMetaCache = [];        // per-picture details rows (fetched one picture at a time from /api/outputs/details)
 const viewerMetaInflight = new Map();  // picture name -> the details request in flight (no duplicate requests)
+const viewerMetaFailed = new Set(); // names whose details could not be read (shows Retry)
 let viewerMetaRefreshedFor = ""; // image name we last force-refreshed metadata for (loop guard)
 let viewerRateOutput = "";       // which image the rate pane saves against
 let viewerDragging = false;
@@ -8483,18 +8484,20 @@ async function ensureViewerMeta(force = false) {
     const item = viewerList()[viewerIndex];
     if (!item || !item.name) return viewerMetaCache;
     const name = item.name;
-    if (!force && viewerMetaCache.some((m) => m.name === name)) return viewerMetaCache;
+    if (!force && viewerMetaCache.some((m) => m.name === name && !m.empty)) return viewerMetaCache;
+    viewerMetaFailed.delete(name);
     let pending = viewerMetaInflight.get(name);
     if (!pending) {
         pending = (async () => {
             try {
                 const row = await api(`/api/outputs/details?name=${encodeURIComponent(name)}&date=${encodeURIComponent(item.date || "")}`);
                 if (row && typeof row === "object") {
-                    const entry = { name, summary: row.summary || {}, graph: row.graph || null, generated_at: row.generated_at, date: row.date, url: row.url };
+                    const entry = { ...row, name, summary: row.summary || {}, graph: row.graph || null, empty: !!(window.AHDetails && window.AHDetails.isEmpty(row)) };
                     const at = viewerMetaCache.findIndex((m) => m.name === name);
                     if (at >= 0) viewerMetaCache[at] = entry; else viewerMetaCache.push(entry);
                 }
             } catch (err) {
+                viewerMetaFailed.add(name);
                 log(`[Dashboard] Could not load the details of ${name}: ${err?.message || err}`, "warn");
             } finally {
                 viewerMetaInflight.delete(name);
@@ -8537,10 +8540,10 @@ async function ensureAttachmentRecipe(name) {
         if (res && res.found && res.summary) {
             viewerMetaCache.push({ name, summary: res.summary, graph: res.graph || null });
         } else {
-            viewerMetaCache.push({ name, summary: {}, graph: null });
+            viewerMetaCache.push({ name, summary: {}, graph: null, empty: true });
         }
     } catch (err) {
-        viewerMetaCache.push({ name, summary: {}, graph: null });
+        viewerMetaFailed.add(name); // not cached: Retry asks again
         log(`[Dashboard] Could not read the attached image's recipe: ${err?.message || err}`, "warn");
     }
 }
@@ -8550,80 +8553,31 @@ function renderViewerDetails() {
     if (!body) return;
     const item = viewerList()[viewerIndex];
     if (!item) { body.innerHTML = ""; return; }
-    const fb = (item.feedback && typeof item.feedback === "object") ? item.feedback : null;
     const meta = (viewerMetaCache || []).find((m) => m.name === item.name);
+    const failed = !meta && viewerMetaFailed.has(item.name);
     // ATTACHMENTS (user report 2026-11-27): the recipe is read from the attached
-    // file itself; show a hint until it arrives, then re-render.
+    // file itself; show the loading state until it arrives, then re-render.
     if (viewerSource === "attachment") {
-        if (!meta) {
-            body.innerHTML = '<p class="hint">Reading the attached image\u2019s recipe\u2026</p>';
-            ensureAttachmentRecipe(item.name).then(() => renderViewerDetails());
-            return;
-        }
-    } else if (!meta && viewerMetaRefreshedFor !== item.name) {
-        // METADATA REFRESH (fix 2026-09-21, seen live in the 18:46 experiment):
-        // if the current image is NOT in the cache, the cache is stale (it was
-        // fetched before this image existed). Force a fresh fetch ONCE per image
-        // (viewerMetaRefreshedFor guards against a loop for images that genuinely
-        // have no embedded metadata) and re-render.
+        if (!meta && !failed) ensureAttachmentRecipe(item.name).then(() => renderViewerDetails());
+    } else if (meta && !meta.empty) {
+        viewerMetaRefreshedFor = "";
+    } else if (!failed && viewerMetaRefreshedFor !== item.name) {
+        // METADATA REFRESH (fix 2026-09-21): a missing or empty entry is fetched again,
+        // ONCE per visit (viewerMetaRefreshedFor guards against a loop).
         viewerMetaRefreshedFor = item.name;
         ensureViewerMeta(true).then(() => renderViewerDetails());
     }
-    const s = (meta && meta.summary) || {};
-    const rows = [];
-    // EXPERIMENT TEST INTENT (user mandate 2026-09-20): the AI's experiment
-    // plan puts a 1-2 sentence "intent" on each test image (what THIS test
-    // changes and what to look for). Show it FIRST so it is never missed.
-    if (s.intent) rows.push(["🧪 Test intent", s.intent]);
-    // EXPERIMENT COMPARISON LINK (user request 2026-09-24): the image's short
-    // ID + its comparison group. BLINDING REMOVED (user decision 2026-09-25):
-    // the role is ALWAYS shown — no blinding state exists anymore.
-    const exp = (s.experiment && typeof s.experiment === "object") ? s.experiment : null;
-    if (exp && exp.group) {
-        rows.push(["Image ID", String(exp.image_id || "?")]);
-        rows.push(["Experiment", String(exp.group)]);
-        if (exp.variable) rows.push(["Variable tested", String(exp.variable)]);
-        if (exp.role) rows.push(["Role", exp.role === "baseline" ? "baseline" : "variant"]);
-    }
-    if (fb && fb.note) rows.push(["Your feedback", `"${fb.note}"`]);
-    // GENERATION DATE/TIME (fix 2026-09-20, user request): show when the image
-    // was generated, not just the date folder.
-    if (meta && meta.generated_at) rows.push(["Generated", meta.generated_at]);
-    if (s.positive) rows.push(["Prompt", s.positive]);
-    if (s.negative) rows.push(["Negative prompt", s.negative]);
-    // EVERY MODEL (fix 2026-09-20, user request): the old code showed only the
-    // first checkpoint. Now list every loader the graph used — checkpoint,
-    // diffusion model, text encoder, vae.
-    const models = Array.isArray(s.models) ? s.models.slice() : [];
-    if (s.checkpoint && !models.length) models.push({ type: "checkpoint", name: s.checkpoint });
-    for (const m of models) {
-        const label = m.type ? `${String(m.type)[0].toUpperCase()}${String(m.type).slice(1)}` : "Model";
-        rows.push([label, m.name]);
-    }
-    // EVERY LoRA with its strength (fix 2026-09-20, user request).
-    const loras = Array.isArray(s.loras) ? s.loras : [];
-    for (const l of loras) {
-        const st = (l.strength !== undefined && l.strength !== null) ? ` — strength ${l.strength}` : "";
-        rows.push(["LoRA", `${l.name}${st}`]);
-    }
-    if (s.resolution) rows.push(["Resolution", s.resolution]);
-    if (s.steps !== undefined && s.steps !== null) rows.push(["Steps", String(s.steps)]);
-    if (s.cfg !== undefined && s.cfg !== null) rows.push(["CFG", String(s.cfg)]);
-    if (s.sampler) rows.push(["Sampler", `${s.sampler}${s.scheduler ? ` / ${s.scheduler}` : ""}`]);
-    if (s.seed !== undefined && s.seed !== null) rows.push(["Seed", String(s.seed)]);
-    if (!rows.length) rows.push(["", "No recipe metadata found for this image."]);
-    // RAW WORKFLOW (fix 2026-09-20, user request): a collapsible section with
-    // the full embedded ComfyUI graph so nothing about the recipe is hidden.
-    let rawHtml = "";
-    if (meta && meta.graph) {
-        let rawText = "";
-        try { rawText = JSON.stringify(meta.graph, null, 2); } catch { rawText = String(meta.graph); }
-        rawHtml = `<details class="viewer-detail-raw"><summary>Raw workflow JSON</summary><pre class="viewer-detail-raw-pre">${escapeHtml(rawText)}</pre></details>`;
-    }
-    body.innerHTML = rows.map(([k, v]) =>
-        k ? `<div class="viewer-detail-row"><span class="viewer-detail-key">${escapeHtml(k)}</span><span class="viewer-detail-val">${escapeHtml(v)}</span></div>`
-           : `<p class="hint">${escapeHtml(v)}</p>`
-    ).join("") + rawHtml;
+    if (!window.AHDetails) return;
+    window.AHDetails.paint(body, {
+        key: `${viewerSource}:${item.name}`, item, row: meta || null,
+        status: meta ? "ok" : (failed ? "error" : "loading"),
+        published: !!(window.__civitaiPublished && window.__civitaiPublished.has(item.name)),
+        onRetry: () => {
+            viewerMetaFailed.delete(item.name);
+            viewerMetaRefreshedFor = "";
+            renderViewerDetails();
+        },
+    });
 }
 
 function viewerToggleDetails() {
@@ -8681,7 +8635,7 @@ function viewerToggleFullscreen() {
 
 function viewerCopyPrompt() {
     const meta = (viewerMetaCache || []).find((m) => m.name === (viewerList()[viewerIndex] || {}).name);
-    const prompt = (meta && meta.summary && meta.summary.positive) || "";
+    const prompt = (meta && window.AHDetails.normalise(meta, meta.name).prompts.positive) || "";
     if (!prompt) { toast("No prompt found for this image.", "error"); return; }
     copyToClipboard(prompt);
     toast("Prompt copied to the clipboard.", "success");
@@ -8690,15 +8644,7 @@ function viewerCopyPrompt() {
 function viewerCopyAll() {
     const item = viewerList()[viewerIndex];
     const meta = (viewerMetaCache || []).find((m) => m.name === (item || {}).name);
-    const s = (meta && meta.summary) || {};
-    const lines = [
-        `Image: ${item ? item.name : "?"}`,
-        `Prompt: ${s.positive || "(unknown)"}`,
-        `Negative prompt: ${s.negative || "(none)"}`,
-        `Model: ${s.checkpoint || "?"}`,
-        `Steps: ${s.steps ?? "?"} | CFG: ${s.cfg ?? "?"} | Sampler: ${s.sampler || "?"}${s.scheduler ? ` / ${s.scheduler}` : ""} | Seed: ${s.seed ?? "?"}`,
-    ];
-    copyToClipboard(lines.join("\n"));
+    copyToClipboard(window.AHDetails.recipeText(item ? item.name : "?", meta));
     toast("Recipe copied to the clipboard.", "success");
 }
 
