@@ -1061,3 +1061,9 @@ Main chat [gemini-4-neon-low]: ~22 API steps, ~57k avg context, 85% cache hit. 5
 - **What went well:** Causes found in code before the plan; five helpers with separate files and a fixed shared API ran in parallel with no clashes.
 - **Misses:** The first look printed whole hooks, skills and log lines into the main chat, so it passed the 150k limit by step 5. All five implementers went over 100k average context.
 - **Next time:** Let an investigator compare large rule and hook sets and return only the differences.
+
+## 2026-12-30 — Claude Code — Review of experiment cards, ratings, chat revert; rebuild blocked
+
+Main 11 steps, avg 147k context; implementer 17 steps, avg 74k. Review found and fixed 4 frontend problems (0788d0e). Rebuild did not happen: pre-build check blocked it (app reports pod status "offline", counted as active) - no force used, app untouched.
+Misses: read about 130 KB of diffs plus all hooks in one step, so the chat hit the size cutoff by step 10; the build brief did not run the pre-build check first, and the build procedure deletes the exe before that check.
+Next time: review large diffs one commit per chat stage or via a read-only helper that returns suspect hunks; run scripts/pre_build_check.py before promising a rebuild.
