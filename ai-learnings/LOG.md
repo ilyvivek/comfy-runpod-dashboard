@@ -1115,3 +1115,11 @@ Good: live pod check first (explicit API answer, not the silent banner); four in
 Misses: main context jumped to 111k by step 11 (long hand-off plus wide code prints of the manual, memory_edit and main.py). Three helpers passed 100k average. The scorecard's "build 4" are read-only pre_build_check/py_compile calls, no build ran.
 Found: renaming a retired command in the manual was not enough; the surrounding steps told the AI to do things the app always rejects.
 Next time: hand AI-manual corrections to a text helper; print only the lines needed.
+
+## 2026-12-30 — Claude Code — Still video thumbnails, note autosave fix and rebuild
+
+Task: review two commits, still pictures for video thumbnails, picture retry glitches, note autosave fix, one rebuild, findings on load behind other windows.
+Numbers: main 17 steps, 127k avg context; 2 Sonnet helpers (15 steps/105k, 12 steps/62k). About 20 min.
+Good: review before build, edit and build in separate helpers, live pod check before the build, one build only. Idle load behind other windows 26% -> 4.3% of one core.
+Misses: main context jumped to about 100k by step 3 because two whole diffs plus wide code prints were read in one go. An outdated bundle check failed the build script: commit 6097e8c reworded the AI manual without updating its marker (repeat of rule 38), and the pre-build step did not look for it.
+Next time: run the marker search against source before building; send diffs over 20 KB to a reviewing helper.

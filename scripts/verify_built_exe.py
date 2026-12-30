@@ -1756,8 +1756,8 @@ def main() -> int:
         # 2026-09-25 (Approve-All failure follow-up): the PURPOSE card sent
         # find="UNKNOWN" for an EMPTY field (the card DISPLAYS UNKNOWN for
         # empty) — the knowledge rule now says the display text is not the
-        # stored value; empty field => find must be "".
-        ("dist/assistant_knowledge.md", "display text is NOT the stored value"),
+        # stored value; an empty field is filled with append, never an empty find.
+        ("dist/assistant_knowledge.md", "a field that is empty or displays UNKNOWN is filled with"),
         # 2026-09-25 (Mods_to_make.md "Now" line 15): the no-plan rule is also
         # in the knowledge file (backend + dist copies kept in sync).
         ("dist/assistant_knowledge.md", "NO GENERATION PLANS FROM AN ANALYSIS"),
