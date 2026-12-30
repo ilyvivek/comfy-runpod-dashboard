@@ -1075,3 +1075,10 @@ Numbers: main 11 API steps at 82k average context; one Sonnet helper, 9 steps at
 Good: the check was tested against five pod states before use; timing the endpoint found the second cause of the block (3 s timeout against a cold Nano Banana status check).
 Misses: the build brief told the helper to look for "Ratings migration" in dashboard.log without checking where the frontend writes that line.
 Next time: confirm where a log line is written before asking a helper to find it.
+
+## 2026-12-30 — Antigravity — Add plan safety guard for missing launch_pod and default models
+
+- **Task:** Diagnose why plans sometimes queue jobs without starting a pod, and add an automatic plan safety guard (`_ensure_plan_launches_pod`) in `backend/agent_loop.py`.
+- **Numbers:** Main (Neon Low) 14 steps (avg 56.7k, 89% cache); Investigator (Hydrogen Low) 7 steps (avg 93.3k); Implementer (Hydrogen Low) 12 steps (avg 34.4k). 62% batched, 0 polling/timers, 1 background build (`RESULT: ALL MARKERS IN BUNDLE`), 8m 28s total.
+- **Misses:** The read-only investigator (`EnableWriteTools: false`) lacked shell access to grep the 9k-line log, so the main chat ran 4 quick PowerShell searches on `dashboard.log` / `dashboard.log.2026-12-29` (1 had a minor PowerShell piping syntax error).
+- **Next time:** Keep log searches batched into 1 PowerShell command when the read-only investigator hits a large rotated log.
