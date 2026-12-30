@@ -115,7 +115,8 @@
         bootAt: 0,
         liveDl: { active: [], done: [], failed: [] },
         stall: null,          // {text, kind}
-        job: null,            // the image rendering right now
+        feeds: {},            // prompt id -> what ComfyUI reported for THAT job (never shared between jobs)
+        lastPid: "", resubPid: "", alias: {},   // events without an id; a graph ComfyUI was sent a second time
         lastDone: null,
         queueDrained: false,
         podRunning: false,
@@ -127,9 +128,36 @@
     const PIECES = {};
     function piecesFor(promptId) { return (promptId && PIECES[promptId]) || null; }
 
-    function newJobFeed(promptId) {
-        return { promptId: promptId || "", submittedAt: Date.now(), accepted: false, node: "", nodeClass: "",
-            step: 0, max: 0, stepAt: 0, stepSecs: [], lastStepTs: 0, firstStepTs: 0, decode: false, saved: false, downloading: false, done: false, ok: null };
+    // phase: "" (nothing ran yet) -> "load" -> "render" -> "decode" -> "save" -> "gallery"
+    function newJobFeed() {
+        return { accepted: false, phase: "", node: "", nodeClass: "", step: 0, max: 0, stepSecs: [], lastStepTs: 0 };
+    }
+    function feedFor(job) { return (job && job.prompt_id && G.feeds[job.prompt_id]) || null; }
+    // The feed an event belongs to, by the event's own prompt id.
+    function eventFeed(d) {
+        let pid = String(d.prompt_id || G.lastPid || "");
+        if (!pid) return null;
+        pid = G.alias[pid] || pid;
+        if (!G.feeds[pid] && G.resubPid && !(S.queueJobs || []).some((j) => j.prompt_id === pid)) {
+            G.alias[pid] = G.resubPid;
+            pid = G.resubPid;
+        }
+        if (d.prompt_id) G.lastPid = pid;
+        if (!G.feeds[pid]) {
+            G.feeds[pid] = newJobFeed();
+            const keys = Object.keys(G.feeds);
+            if (keys.length > 50) delete G.feeds[keys[0]];
+        }
+        return G.feeds[pid];
+    }
+    function podIsReady() {
+        const st = S.podStatus || window.__lastPodStatus || {};
+        return String(st.status || "").toLowerCase() === "running" && !!st.comfy_ready;
+    }
+    // Queued for the user: not started, or waiting for a pod that is not ready yet (Nano Banana has no pod).
+    function isWaitingJob(j) {
+        const st = String((j && j.status) || "pending").toLowerCase();
+        return st === "pending" || (st === "preparing" && j.source !== "nano_banana" && !podIsReady());
     }
 
     function esc(s) {
@@ -1359,7 +1387,7 @@
                 resetFeedForLaunch();
                 resetPodGlobals("a new launch started");
                 G.lastRunErr = "";
-                G.job = null;
+                G.feeds = {}; G.alias = {}; G.lastPid = ""; G.resubPid = "";
                 G.lastDone = null;
                 G.race = null; G.raceOpen = false; G.filesOpen = false;
                 S.lastLaunchSid = S.activeId;
@@ -1396,58 +1424,64 @@
                 if (jobs) {
                     S.queueJobs = jobs;
                     renderSessionsRail();
-                    const running = jobs.find((j) => j.status === "generating");
-                    if (running && (!G.job || G.jobId !== running.job_id)) { G.jobId = running.job_id; G.job = newJobFeed(running.prompt_id); }
+                    // a job that went back to waiting starts over
+                    for (const j of jobs) if ((j.status === "pending" || j.status === "preparing") && j.prompt_id) delete G.feeds[j.prompt_id];
                     if (jobs.some((j) => JOB_LIVE.includes(String(j.status || "").toLowerCase()))) G.queueDrained = false;
                     syncOutputsRecords();
                 }
                 if (type === "queue_drained") {
                     G.queueDrained = true;
                     G.podDoneAt = Date.now();
-                    G.job = null;
                     clog("The queue finished — the pod card now says Done.");
                 }
             } else if (type === "workflow_accepted") {
-                if (G.job) G.job.accepted = true;
+                const f = eventFeed(d);
+                if (f) {
+                    // accepted a second time for one job = ComfyUI was sent the graph again
+                    if (f.accepted) { G.resubPid = G.alias[d.prompt_id] || d.prompt_id || ""; Object.assign(f, newJobFeed()); }
+                    f.accepted = true;
+                }
             } else if (type === "executing") {
-                if (G.job) {
-                    if (d.node) {
-                        G.job.node = String(d.node);
-                        G.job.nodeClass = String(d.node_class || "");
-                        if (/VAEDecode/i.test(G.job.nodeClass)) G.job.decode = true;
-                        if (/Save|Preview/i.test(G.job.nodeClass)) G.job.saved = true;
-                    } else {
-                        G.job.node = "";
-                        G.job.nodeClass = "";
-                    }
+                const f = d.node ? eventFeed(d) : null;
+                if (f) {
+                    f.node = String(d.node);
+                    f.nodeClass = String(d.node_class || "");
+                    if (/Decode/i.test(f.nodeClass)) f.phase = "decode";
+                    else if (/Save|Preview|VideoCombine/i.test(f.nodeClass)) f.phase = "save";
+                    else if (!f.phase) f.phase = "load";   // never back from rendering or later
                 }
             } else if (type === "progress") {
-                if (!G.job) G.job = newJobFeed(d.prompt_id || "");
-                const j = G.job;
-                const step = Number(d.step ?? d.value ?? 0);
-                const max = Number(d.max_step ?? d.max ?? 0);
-                const now = Date.now();
-                if (step !== j.step) {
-                    if (j.lastStepTs && step > j.step && j.step > 0) {
-                        const secs = ((now - j.lastStepTs) / 1000) / Math.max(1, step - j.step);
-                        if (secs > 0 && secs < 600) { j.stepSecs.push(secs); if (j.stepSecs.length > 8) j.stepSecs.shift(); }
+                const j = eventFeed(d);
+                if (j) {
+                    const step = Number(d.step ?? d.value ?? 0);
+                    const max = Number(d.max_step ?? d.max ?? 0);
+                    const now = Date.now();
+                    if (step !== j.step) {
+                        if (j.lastStepTs && step > j.step && j.step > 0) {
+                            const secs = ((now - j.lastStepTs) / 1000) / Math.max(1, step - j.step);
+                            if (secs > 0 && secs < 600) { j.stepSecs.push(secs); if (j.stepSecs.length > 8) j.stepSecs.shift(); }
+                        }
+                        j.lastStepTs = now;
+                        j.step = step;
                     }
-                    j.lastStepTs = now;
-                    j.step = step;
+                    j.max = max;
+                    j.accepted = true;
+                    // a tiled decode reports progress too; a different node means sampling again (or a missed event)
+                    const inDecode = j.phase === "decode" && (!d.node || String(d.node) === j.node);
+                    if (!inDecode && j.phase !== "gallery") j.phase = "render";
                 }
-                j.max = max;
-                j.accepted = true;
-                j.decode = false;
             } else if (type === "gallery_download_started") {
-                if (G.job) { G.job.downloading = true; G.job.saved = true; }
+                const f = eventFeed(d);
+                if (f) f.phase = "gallery";
+                G.resubPid = "";   // that run is over
             } else if (type === "execution_success") {
-                if (G.job) G.job.decode = true;
+                const f = eventFeed(d);
+                if (f && f.phase !== "gallery") f.phase = "save";
             } else if (type === "generation_done") {
                 G.lastDone = d;
                 const files = Array.isArray(d.files) ? d.files : [];
                 const ids = Array.isArray(d.experiment_image_ids) ? d.experiment_image_ids : [];
                 files.forEach((f, i) => { if (ids[i]) S.expIds[baseName(f)] = String(ids[i]).toUpperCase(); });
-                if (G.job) { G.job.done = true; G.job.ok = true; }
                 const isNanoBanana = d.source === "nano_banana" ||
                     String(d.job_id || "").startsWith("nano_banana_") ||
                     String(d.prompt_id || "").startsWith("nano_banana_");
@@ -1480,7 +1514,7 @@
                 nbCardHandleStatus(d);
                 render = false;
             } else if (type === "generation_error") {
-                if (G.job) { G.job.done = true; G.job.ok = false; }
+                G.resubPid = "";
                 scheduleSave("a generation failed");
             } else if (type === "nano_banana_job_failed") {
                 nbCardHandleFailed(d);
@@ -2089,7 +2123,7 @@
         else if (job) {
             const d = liveDetail(job);
             stage = d.stage || "Submitting"; text = d.text || "Submitting the workflow"; rate = d.rate;
-            const f = G.job;
+            const f = feedFor(job);
             if (f && f.node) node = `Running node ${f.node}${f.nodeClass ? ` (${f.nodeClass})` : ""}`;
             if (f && f.max > 0 && f.step > 0) bar = Math.min(100, Math.round((f.step / f.max) * 100));
             else bar = d.pct;
@@ -2110,7 +2144,8 @@
     function queueSectionHtml(jobs) {
         if (!jobs.length) return "";
         const n = (re) => jobs.filter((j) => re.test(String(j.status || "pending"))).length;
-        const sum = [[n(/^(preparing|generating)$/), "running"], [n(/^pending$/), "waiting"], [n(/^done$/), "done"], [n(/^(failed|error)$/), "failed"], [n(/^cancelled$/), "cancelled"]]
+        const waiting = jobs.filter(isWaitingJob).length;
+        const sum = [[n(/^(pending|preparing|generating)$/) - waiting, "running"], [waiting, "waiting"], [n(/^done$/), "done"], [n(/^(failed|error)$/), "failed"], [n(/^cancelled$/), "cancelled"]]
             .filter((x) => x[0]).map((x) => `${x[0]} ${x[1]}`).join(" · ");
         let body = "";
         if (G.queueOpen) {
@@ -2127,10 +2162,10 @@
                 const outs = Array.isArray(j.output_files) ? j.output_files.map((f) => baseName(f)).join(", ") : "";
                 const acts = status === "pending" ? btn("cancel", j, "Cancel", "Cancel this job") + btn("remove", j, "Remove", "Remove from the queue") + (idx > 0 ? btn("up", j, "▲ Move up", "Move up") : "")
                     : running ? btn("cancel", j, "Cancel", "Cancel this job") : btn("remove", j, "Remove", "Remove from the list");
-                return `<div class="ah-q-job ${esc(status)}"><div class="ah-q-head"><span>#${idx + 1} · ${esc(source)}</span><span class="ah-q-status">${esc(status)}</span></div>` +
+                return `<div class="ah-q-job ${esc(status)}"><div class="ah-q-head"><span>#${idx + 1} · ${esc(source)}</span><span class="ah-q-status">${esc(running && isWaitingJob(j) ? "pending" : status)}</span></div>` +
                     `<div class="ah-q-prompt">${esc(String(p.prompt || "").slice(0, 120) || "(no prompt)")}</div><div class="ah-q-meta">${esc(meta)}</div>` +
                     (j.error ? `<div class="ah-q-err">⚠ ${esc(j.error)}</div>` : "") + (outs ? `<div class="ah-q-meta">✓ ${esc(outs)}</div>` : "") +
-                    (running ? `<div class="ah-bar live"><i style="width:${Number(j.progress_pct) || 0}%"></i></div>` : "") +
+                    (running && !isWaitingJob(j) ? `<div class="ah-bar live"><i style="width:${Number(j.progress_pct) || 0}%"></i></div>` : "") +
                     `<div class="ah-q-acts">${acts}</div></div>`;
             }).join("");
             const note = ($("queue-gpu-note") && $("queue-gpu-note").textContent) || "";
@@ -2354,25 +2389,35 @@
     // rate is "0.9 s/step · about 8 s left".
     function liveDetail(job) {
         const st = String((job && job.status) || "").toLowerCase();
-        if (st === "preparing") return { pct: 14, stageIdx: 0, stage: "Loading the model", text: "Loading the model and LoRAs onto the GPU", rate: "" };
-        if (st !== "generating") return { pct: 0, stageIdx: -1, stage: "", text: "", rate: "" };
-        const f = G.job;
-        if (!f) return { pct: 8, stageIdx: 1, stage: "Submitted", text: "Sent to ComfyUI · waiting for it to start", rate: "" };
-        const node = f.node ? `node ${f.node}${f.nodeClass ? " · " + f.nodeClass : ""}` : "";
-        let rate = "";
-        if (f.stepSecs.length && f.max > 0) {
-            const avg = f.stepSecs.reduce((a, b) => a + b, 0) / f.stepSecs.length;
-            const left = Math.max(0, f.max - f.step) * avg;
-            rate = `${avg.toFixed(avg < 10 ? 2 : 1)} s/step${f.step < f.max ? ` · about ${fmtSecsShort(left)} left` : ""}`;
+        const say = (pct, stageIdx, stage, text, rate) => ({ pct, stageIdx, stage, text: text || stage, rate: rate || "" });
+        if (st !== "preparing" && st !== "generating") return { pct: 0, stageIdx: -1, stage: "", text: "", rate: "" };
+        if (job.source === "nano_banana") {   // runs in the browser: no pod, no ComfyUI stages
+            const msg = job.nb_message || (job.nb_stage ? _nbStageLabel(job.nb_stage) : "");
+            return say(8, -1, "Working", msg || (st === "preparing" ? "Getting ready" : "Generating with Nano Banana"));
         }
-        if (f.downloading) return { pct: 99, stageIdx: 6, stage: "Downloading", text: "Downloading the finished image to your gallery", rate: "" };
-        if (f.saved) return { pct: 98, stageIdx: 5, stage: "Saving", text: "Saving the image on the pod", rate: "" };
-        if (f.decode && f.max > 0 && f.step >= f.max) return { pct: 96, stageIdx: 4, stage: "Decoding", text: "Turning the result into a picture" + (node ? ` · ${node}` : ""), rate: "" };
-        if (f.step > 0 && f.max > 0) {
-            return { pct: Math.max(5, Math.min(95, Math.round((f.step / f.max) * 100))), stageIdx: 3, stage: "Sampling", text: `Step ${f.step} of ${f.max}`, rate };
+        if (st === "preparing") {
+            if (!podIsReady()) return Object.assign(say(0, -1, "Queued", "Waiting for the pod"), { waiting: true });
+            return say(14, -1, "Getting ready");
         }
-        if (f.accepted) return { pct: 12, stageIdx: 2, stage: "Reading your prompt", text: node || "ComfyUI accepted the workflow", rate: "" };
-        return { pct: 8, stageIdx: 1, stage: "Submitted", text: "Sent to ComfyUI · waiting for it to start", rate: "" };
+        const f = feedFor(job);
+        const phase = (Number(job.exec_finished_at) > 0 || (f && f.phase === "gallery")) ? "gallery" : (f ? f.phase : "");
+        if (phase === "gallery") return say(99, 6, "Saving to your gallery");
+        if (phase === "save") return say(98, 5, "Saving");
+        if (phase === "decode") return say(96, 4, "Decoding");
+        if (phase === "render") {
+            let rate = "";
+            if (f.stepSecs.length && f.max > 0) {
+                const avg = f.stepSecs.reduce((a, b) => a + b, 0) / f.stepSecs.length;
+                const left = Math.max(0, f.max - f.step) * avg;
+                rate = `${avg.toFixed(avg < 10 ? 2 : 1)} s/step${f.step < f.max ? ` · about ${fmtSecsShort(left)} left` : ""}`;
+            }
+            const pct = f.max > 0 ? Math.max(5, Math.min(95, Math.round((f.step / f.max) * 100))) : 12;
+            return Object.assign(say(pct, 3, "Rendering", f.max > 0 ? `Rendering, step ${f.step} of ${f.max}` : "", rate), { step: f.max > 0 ? `${f.step}/${f.max}` : "" });
+        }
+        if (phase === "load") return say(12, 0, "Loading the model");
+        // the page was reloaded mid-render: the pod has started, its next message says where it is
+        if (Number(job.exec_started_at) > 0) return say(10, -1, "Running on the pod");
+        return say(8, -1, "Sent, waiting to start");
     }
 
     function jobStageIndex(job) {
@@ -2384,7 +2429,7 @@
 
     function jobLiveDetail(job) {
         const d = liveDetail(job || { status: "generating" });
-        return { pct: d.pct, text: d.stage ? `${d.stage} · ${d.text}` : d.text };
+        return { pct: d.pct, text: d.text };
     }
 
     function jobAspect(job) {
@@ -2400,7 +2445,7 @@
         return false;
     }
 
-    function buildStagePipsHtml(activeIdx, extra) {
+    function buildStagePipsHtml(activeIdx) {
         return `<div class="ah-stage-pips">` + STAGE_PIPS.map((lbl, idx) => {
             const cls = idx < activeIdx ? "ah-pip done" : idx === activeIdx ? "ah-pip cur" : "ah-pip";
             const text = lbl;   // the step count is in the progress line (no repetition, 2026-12-18)
@@ -2711,8 +2756,9 @@
 
     function jobTexts(j) {
         const st = String(j.status || "pending").toLowerCase();
+        const isWaiting = isWaitingJob(j);
         const isRunning = st === "generating";
-        const isLoading = st === "preparing";
+        const isLoading = st === "preparing" && !isWaiting;
         const isFailed = st === "failed" || st === "error";
         const isDone = st === "done";
         const p = j.params || {};
@@ -2721,13 +2767,13 @@
         const dur = secs ? fmtStatDur(secs) : "";
         // NO REPETITION (2026-12-18): a finished card says "Saved" once (no extra "done"; the size is a chip);
         // a running card shows its stage only as the highlighted pill and its step only in the progress line.
-        const badge = isDone ? "" : isRunning ? `${live.pct}%` : isLoading ? "loading" : isFailed ? "failed" : "queued";
+        const badge = isWaiting ? "queued" : (isRunning && live.step) ? `${live.pct}%` : isFailed ? "failed" : "";
         const stateText = isDone
             ? "✓ Saved to gallery"
-            : (isRunning || isLoading) ? ""
             : isFailed ? (j.error || "Generation failed")
-            : "Waiting in queue";
-        return { st, isRunning, isLoading, isFailed, isDone, live, dur, badge, stateText, p };
+            : (isWaiting && st === "preparing") ? live.text
+            : "";
+        return { st, isWaiting, isRunning, isLoading, isFailed, isDone, live, dur, badge, stateText, p };
     }
 
     function patchStandardTimelineInPlace(container, groups) {
@@ -2752,12 +2798,10 @@
                     const barFill = card.querySelector(".ah-bar > i");
                     if (barFill) { const w = `${t.live.pct}%`; if (barFill.style.width !== w) barFill.style.width = w; }
                     const detailEl = card.querySelector(".ah-out-detail-txt");
-                    const _nbDetail = (j.source === "nano_banana" && (j.nb_message || j.nb_stage)) ? (j.nb_message || _nbStageLabel(j.nb_stage)) : t.live.text;
-                    if (detailEl && detailEl.textContent !== _nbDetail) detailEl.textContent = _nbDetail;
+                    if (detailEl && detailEl.textContent !== t.live.text) detailEl.textContent = t.live.text;
                     const rateEl = card.querySelector(".ah-out-rate");
                     if (rateEl && rateEl.textContent !== t.live.rate) rateEl.textContent = t.live.rate;
                     const stageIdx = t.live.stageIdx;
-                    const extra = t.live.stage === "Sampling" ? t.live.text.replace(/^Step\s+/i, "").replace(/\s+of\s+/i, "/") : "";
                     const pipsEl = card.querySelector(".ah-stage-pips");
                     if (pipsEl) {
                         const innerPips = STAGE_PIPS.map((lbl, idx) => {
@@ -3194,12 +3238,12 @@
                 const outName0 = buildOutputUrls(j.output_files && j.output_files[0] ? String(j.output_files[0]) : "", j.date, j.finished_at || j.created_at).name;
                 const hasLive = (st === "generating" && j.prompt_id && hasPreviewCap) ? 1 : 0;
                 const land = jobAspect(j) ? 1 : 0;
-                return `${key}:${st}:${outName0}:${(j.output_files || []).length}:${hasLive}:${land}`;   // (Details open/closed is animated in place, not rebuilt)
+                return `${key}:${st}:${isWaitingJob(j) ? 1 : 0}:${outName0}:${(j.output_files || []).length}:${hasLive}:${land}`;   // (Details open/closed is animated in place, not rebuilt)
             }).join(",")).join(";")
         ) + "::FILMS::" + filmIndex().sig + "::PODS::" + S.pods.map((pp) => `${pp.k}:${pp.open ? 1 : 0}:${pp.t_end || 0}`).join("|") + "::" + (sections || []).map((sec) => (sec.pod ? sec.pod.k : "-") + ">" + sec.jobs.length).join(",") + xpSig;
 
         if (container.dataset.structSig === stdSig) {
-            if (!allJobs.length || patchStandardTimelineInPlace(container, groups)) { if (xp) hydrateExpCards(container); syncCardActs(); return; }
+            if (!allJobs.length || patchStandardTimelineInPlace(container, groups)) { if (xp) hydrateExpCards(container); return; }
         }
         container.dataset.structSig = stdSig;
         const markup = planApprovalHtml(pendingPlans) + renderStandardTimelineHtml(allJobs, groups, sections, xp);
@@ -3215,7 +3259,6 @@
         }
         if (S.flipPod) { const k = S.flipPod; setTimeout(() => { if (S.flipPod === k) S.flipPod = ""; }, 900); }
         if (xp) hydrateExpCards(container);
-        syncCardActs();
         renderPodCard();   // the empty state hides the idle pod card
         markNewCards(container);
     }
@@ -3325,54 +3368,13 @@
         const p = j.params || {};
         const parts = [];
         if (t.isDone && t.dur) parts.push(`<span class="ah-out-time">Generated in ${esc(t.dur)}</span>`);
-        else if ((t.isRunning || t.isLoading) && Number(j.exec_started_at) > 0) {
-            parts.push(Number(j.exec_finished_at) > 0 ? `<span class="ah-out-time">Saving to gallery</span>`
-                : `<span class="ah-out-time">Generating <span data-exec-start="${Number(j.exec_started_at)}">${esc(fmtDuration(serverNow(S.podStatus) - j.exec_started_at))}</span></span>`);
+        else if (t.isRunning && Number(j.exec_started_at) > 0 && !(Number(j.exec_finished_at) > 0)) {
+            parts.push(`<span class="ah-out-time">Running for <span data-exec-start="${Number(j.exec_started_at)}">${esc(fmtDuration(serverNow(S.podStatus) - j.exec_started_at))}</span></span>`);
         }
         const size = (p.width && p.height) ? `${p.width} × ${p.height}` : String(j.resolution || "");
         if (size) parts.push(`<span>${esc(size)}</span>`);
-        if (p.steps) parts.push(`<span>${esc(p.steps)} steps</span>`);
-        const n = (j.models || []).filter((m) => m && m.filename).length;
-        if (n) parts.push(`<span>${n} model${n === 1 ? "" : "s"}</span>`);
         return parts.join("");
     }
-
-    function cardActionsHtml(name) {
-        const still = !/\.(mp4|webm|mov|mkv|gif)$/i.test(name);
-        const btn = (act, icon, tip, cls) => `<button type="button" class="ah-cact${cls || ""}" data-hv="${act}" aria-label="${tip}" title="${tip}">${icon}</button>`;
-        return `<div class="ah-cacts" role="group" aria-label="Actions">` +
-            (still ? btn("attach", HV_ICONS.attach, "Attach to chat") : "") +
-            btn("fav", HV_ICONS.heart, "Favourite") +
-            btn("publish", HV_ICONS.publish, "Publish to Civitai") +
-            btn("save", HV_ICONS.save, "Save a copy") +
-            (still ? btn("animate", HV_ICONS.animate, "Animate") : "") +
-            btn("delete", HV_ICONS.trash, "Delete", " danger") +
-            `</div>`;
-    }
-
-    // Favourite and published marks live only on the buttons, so a card's markup changes only when the card does.
-    function syncCardActs() {
-        const tl = $("ah-outputs-timeline");
-        if (!tl) return;
-        const btns = tl.querySelectorAll(".ah-cact[data-hv]");
-        if (btns.length && !HV.favs && !HV.favsAsked) { HV.favsAsked = true; loadFavs(false).then(syncCardActs).catch(() => {}); }
-        btns.forEach((b) => {
-            const card = b.closest(".ah-out-card");
-            const name = card ? card.dataset.outName : "";
-            if (b.dataset.hv === "fav") {
-                const on = !!(HV.favs && HV.favs.has(name));
-                b.classList.toggle("on", on);
-                b.title = on ? "Remove from favourites" : "Add to favourites";
-                b.setAttribute("aria-label", b.title);
-            } else if (b.dataset.hv === "publish") {
-                const on = !!(window.__civitaiPublished && window.__civitaiPublished.has(name));
-                b.classList.toggle("published", on);
-                b.title = on ? "Already published to Civitai — click to publish again" : "Publish to Civitai";
-                b.setAttribute("aria-label", b.title);
-            }
-        });
-    }
-    window.addEventListener("civitai-published-changed", syncCardActs);
 
     // The viewers and the Gallery send no "favourites changed" event, so the hearts are read again
     // when a viewer closes or the Create view comes back.
@@ -3380,7 +3382,7 @@
         let timer = 0;
         const refresh = () => {
             clearTimeout(timer);
-            timer = setTimeout(() => { if (createVisible()) loadFavs(true).then(syncCardActs).catch(() => {}); }, 150);
+            timer = setTimeout(() => { if (createVisible()) loadFavs(true).catch(() => {}); }, 150);
         };
         new MutationObserver((list) => {
             if (list.some((m) => (m.target.id === "ah-viewer" || m.target.id === "viewer-overlay") && m.target.hidden)) refresh();
@@ -3594,8 +3596,7 @@
                 const key = j.job_id || `${gi}_${ji}`;
                 const t = jobTexts(j);
                 const xpIt = xp ? xp.items.get(j) : null;
-                const { isRunning, isLoading, isFailed, isDone, live, p } = t;
-                const isWaiting = t.st === "pending";
+                const { isWaiting, isRunning, isLoading, isFailed, isDone, live, p } = t;
                 const land = jobAspect(j);
                 const rawOut = (j.output_files && j.output_files[0]) ? String(j.output_files[0]) : "";
                 const outUrls = buildOutputUrls(rawOut, j.date, j.finished_at || j.created_at);
@@ -3634,22 +3635,19 @@
                 if (isNb && /sign\s*in/i.test(String(j.error || ""))) {
                     actHtml += `<button type="button" class="ah-b ah-outline" data-ah-nb-signin="1">Sign in to Gemini</button>`;
                 }
-                if (isDone) {
-                    if (firstOut) actHtml = cardActionsHtml(firstOut) + actHtml;
-                } else if (isFailed && !j._stored) {
+                if (isFailed && !j._stored) {
                     actHtml += `<button type="button" class="ah-b ah-outline" data-ah-retry-job="${esc(j.job_id)}">Retry</button>`;
                 } else if (isWaiting || isRunning || isLoading) {
                     actHtml += `<button type="button" class="ah-b" data-ah-cancel-job="${esc(j.job_id)}" style="color:var(--dim)">Cancel</button>`;
                 }
 
-                const extra = live.stage === "Sampling" ? live.text.replace(/^Step\s+/i, "").replace(/\s+of\s+/i, "/") : "";
-                const pipsHtml = (isRunning || isLoading) ? buildStagePipsHtml(live.stageIdx, extra) : "";
+                const pipsHtml = (isRunning || isLoading) && !isNb ? buildStagePipsHtml(live.stageIdx) : "";
                 const phCls = (isRunning || isLoading) ? " shimmer" : "";
-                const placeholder = `<div class="ah-out-thumb-placeholder${phCls}">${isWaiting ? "Queued" : isFailed ? "Failed" : isDone ? "Loading…" : "Rendering…"}</div>`;
+                const placeholder = `<div class="ah-out-thumb-placeholder${phCls}">${isWaiting ? "Queued" : isFailed ? "Failed" : isDone ? "Loading…" : "Working…"}</div>`;
                 // A live preview has no picture until the first preview frame exists: that is NOT an error, it keeps the
                 // soft "Rendering…" placeholder and the next tick tries again. Only a finished image whose file AND fallback
                 // both fail shows the calm "File missing" state.
-                const onErr = "(function(i){var ph=i.previousElementSibling;if(i.dataset.live==='1'){i.classList.remove('loaded');if(ph){ph.textContent='Rendering\\u2026';ph.classList.add('shimmer');}return;}" +
+                const onErr = "(function(i){var ph=i.previousElementSibling;if(i.dataset.live==='1'){i.classList.remove('loaded');if(ph){ph.textContent='Working\\u2026';ph.classList.add('shimmer');}return;}" +
                     "if(i.dataset.fbTried!=='1'&&i.dataset.fallbackSrc){i.dataset.fbTried='1';i.src=i.dataset.fallbackSrc;return;}" +
                     "i.classList.remove('loaded');if(ph){ph.textContent='File missing';ph.classList.remove('shimmer');ph.classList.add('missing');}window.AH.retryPicture(i);})(this)";
                 // VIDEO OUTPUTS: the card shows a still picture with a play badge + duration; hovering the tile plays a
@@ -3693,7 +3691,7 @@
                     `<div class="ah-out-facts">${cardFactsHtml(j, t)}</div>` +
                     `<span class="ah-out-state${stateCls}">${esc(t.stateText)}</span>` +
                     (j._carried ? `<span class="ah-out-detail-txt">Carried in from another chat — not made in this session</span>` : "") +
-                    ((isRunning || isLoading) ? `<div class="ah-bar live"><i style="width:${live.pct}%"></i></div><span class="ah-out-detail-txt">${esc(isNb && (j.nb_message || j.nb_stage) ? (j.nb_message || _nbStageLabel(j.nb_stage)) : live.text)}</span><span class="ah-out-rate">${esc(live.rate)}</span>` : "") +
+                    ((isRunning || isLoading) ? `<div class="ah-bar live"><i style="width:${live.pct}%"></i></div><span class="ah-out-detail-txt">${esc(live.text)}</span><span class="ah-out-rate">${esc(live.rate)}</span>` : "") +
                     pipsHtml +
                     piecesHtml(j, isRunning || isLoading) +
                     extraFilesHtml(j) +
@@ -3806,11 +3804,12 @@
             const diff = [img.intent, p.intent, p.diff_label, p.variable_value].find((v) => typeof v === "string" && v.trim()) || "";
             const applied = img.applied || {};
             const seed = applied.seed != null ? applied.seed : p.seed;
-            it.label = [
+            const about = [
                 ["baseline", "variant", "confirm"].includes(role) ? role.charAt(0).toUpperCase() + role.slice(1) : "",
                 diff.trim(),
-                seed != null && seed !== "" ? `seed ${seed}` : "",
-            ].filter(Boolean).join(" · ");
+            ];
+            it.cardLabel = about.filter(Boolean).join(" · ");   // the seed stays in Details
+            it.label = about.concat(seed != null && seed !== "" ? `seed ${seed}` : "").filter(Boolean).join(" · ");
             if (!byKey.has(it.roundKey)) byKey.set(it.roundKey, { key: it.roundKey, n: byKey.size + 1, variable: "", findings: "", total: 0, done: 0, generating: 0, items: [] });
             const r = byKey.get(it.roundKey);
             r.items.push(it);
@@ -3827,8 +3826,8 @@
 
     // The four-character experiment ID sits in front of the label; an item without one just shows its label.
     function xpLabelHtml(it) {
-        if (!it || !(it.eid || it.label)) return "";
-        return `<div class="ah-xp-label">${it.eid ? `<span class="ah-xp-id">${esc(it.eid)}</span>` : ""}${it.label ? esc(it.label) : ""}</div>`;
+        if (!it || !(it.eid || it.cardLabel)) return "";
+        return `<div class="ah-xp-label">${it.eid ? `<span class="ah-xp-id">${esc(it.eid)}</span>` : ""}${it.cardLabel ? esc(it.cardLabel) : ""}</div>`;
     }
 
     // Deliberately holds no score, note or pick: hydrateExpCards fills those in, so a card's markup only changes when the card does.
@@ -5741,11 +5740,11 @@
             const f = job.output_files && job.output_files[0] ? String(job.output_files[0]) : "";
             const u = buildOutputUrls(f, job.date, job.finished_at || job.created_at);
             r.thumb = job._thumbUrl || u.thumbUrl; r.file = u.name; r.date = u.date;
-        } else if (st === "generating") {
+        } else if (st === "generating" || (st === "preparing" && !isWaitingJob(job))) {
             const d = liveDetail(job);
             r.st = "live"; r.pct = d.pct;
-            r.text = d.stage === "Sampling" ? d.text.replace(/^Step\s+(\d+)\s+of\s+(\d+)/i, "Step $1/$2") : (d.stage || "Working");
-        } else if (st === "preparing") { r.st = "live"; r.pct = 14; r.text = "Loading the model"; }
+            r.text = d.step ? `Step ${d.step}` : (d.stage || "Working");
+        }
         else if (st === "failed" || st === "error" || st === "cancelled") {
             // stopped on purpose (the pod was shut down) is neutral, not a red failure
             const calm = st === "cancelled" || /^cancelled\b/i.test(String(job.error || ""));
@@ -5889,6 +5888,7 @@
                     return {
                         job_id: c.job_id || ("nb_" + c.plan_index),
                         run_id: c.run_id,
+                        source: "nano_banana",
                         status: mappedStatus,
                         output_files: files,
                         started_at: c.started_at ? c.started_at / 1000 : 0,
@@ -6170,9 +6170,15 @@
         more.setAttribute("role", "menu");
         const mi = (act, label) => `<button type="button" role="menuitem" class="ah-hv-item" data-hv="${act}">${label}</button>`;
         more.innerHTML =
-            mi("similar", "More like this") + mi("rerun", "Re-run with a new seed") + mi("animate", "Animate") + mi("background", "Set as background") +
+            mi("save", "Save a copy") + mi("similar", "More like this") + mi("rerun", "Re-run with a new seed") + mi("animate", "Animate") + mi("background", "Set as background") +
             mi("copy", "Copy prompt") + mi("details", "Details") + mi("folder", "Show in folder");
         more.addEventListener("click", onHoverBarClick);
+        more.addEventListener("keydown", (e) => {
+            if (e.key !== "Escape") return;
+            more.hidden = true;
+            const b = bar.querySelector('[data-hv="more"]');
+            if (b) b.focus();
+        });
         document.body.appendChild(more);
         HV.more = more;
         return bar;
@@ -6490,6 +6496,8 @@
                 // open below the button, or above it when the window has no room below (it ran off the bottom)
                 const mh = more.offsetHeight;
                 more.style.top = (r.bottom + 6 + mh <= window.innerHeight - 8 ? r.bottom + 6 : Math.max(8, r.top - mh - 6)) + "px";
+                // opened from the keyboard: move into the menu (it sits at the end of the page, out of tab reach)
+                if (e.detail === 0) more.querySelector(".ah-hv-item").focus();
                 return;
             }
             closeMore();
@@ -6498,7 +6506,6 @@
                 const res = await apiJson("/api/gallery/favorites/toggle", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
                 await loadFavs(true);
                 AH.toast(res && res.favorited ? `Added ${name} to favourites` : `Removed ${name} from favourites`);
-                syncCardActs();
                 showHoverBar(card);
             } else if (act === "save") {
                 if (typeof window.saveOutputCopy === "function") await window.saveOutputCopy(name);
@@ -7075,8 +7082,6 @@
                 renderOutputsTimeline();
                 return;
             }
-            const cardAct = e.target.closest(".ah-cact[data-hv]");
-            if (cardAct) { HV.card = cardAct.closest(".ah-out-card"); onHoverBarClick(e); return; }
             if (e.target.closest(".ah-idle-pod [data-pp-del]")) {   // the same two-step delete as the parked panel
                 onParkedPanelClick(e);
                 renderOutputsPanel();
