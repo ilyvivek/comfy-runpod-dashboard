@@ -505,6 +505,7 @@ html.ah .ah-spend-grid {
     font-size: 13.5px;
     align-items: center;
 }
+html.ah .ah-spend-state { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 12px 0; color: var(--dim); font-size: 13.5px; }
 html.ah .ah-spend-col-h { font-size: 12px; color: var(--dim); }
 html.ah .ah-spend-num { text-align: right; font-variant-numeric: tabular-nums; }
 html.ah .ah-spend-num.tot { font-weight: 600; }

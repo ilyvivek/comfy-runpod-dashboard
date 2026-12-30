@@ -221,8 +221,8 @@
         {
             id: "models",
             icon: "layers",
-            title: "Models & LoRAs",
-            text: "Everything pods download, with repair tools for broken links.",
+            title: "Add-ons & pod image",
+            text: "The ComfyUI add-on packs pods install, and the pre-built pod image.",
             open() {
                 callSwitchView("library");
                 setTimeout(() => {
@@ -326,8 +326,13 @@
             renderExperimentsList();
             renderExperimentDetail();
             if (forceToast) AH.toast("Experiments refreshed");
+            // Saved notes and thumbnails come from the outputs list; load it once if no other page has yet.
+            if (typeof galleryItems !== "undefined" && !galleryItems.length && typeof refreshGallery === "function") {
+                refreshGallery().then(() => renderExperimentDetail()).catch(() => {});
+            }
             plog(`Loaded ${expState.groups.length} experiment group(s).`);
         } catch (err) {
+            detailEl.dataset.xkey = "";
             detailEl.innerHTML = `<div class="ah-exp-empty"><h2 class="ah-serif">Could not load experiments</h2><p>${esc(err && err.message || err)}</p></div>`;
             plog("Could not load experiments: " + (err && err.message || err), "warn");
         }
@@ -336,6 +341,7 @@
     function renderExperimentsList() {
         const listEl = $("ah-exp-list");
         if (!listEl) return;
+        const listTop = listEl.scrollTop;
         listEl.innerHTML = "";
         if (!expState.groups.length) {
             listEl.innerHTML = '<div style="padding:12px 14px;font-size:13px;color:var(--dim)">No comparison runs recorded yet.</div>';
@@ -360,6 +366,7 @@
             });
             listEl.appendChild(btn);
         });
+        listEl.scrollTop = listTop;
     }
 
     // Match gallery images by DATE + NAME (the same file name can exist on two days).
@@ -379,6 +386,52 @@
                 if (i2 >= 0 && typeof openViewer === "function") openViewer(i2);
             }).catch(() => {});
         }
+    }
+
+    // The viewer opened from this page: previous / next stays within the shown experiment run and it offers the
+    // same rating panel as from Create. It reads and saves through the same stores as the cards here.
+    function openCellInViewer(cell, gid) {
+        const cells = [];
+        if (expStore.grid) expStore.grid.rows.forEach((row) => row.cells.forEach((c) => { if (c && c.filename) cells.push({ c, row }); }));
+        const at = cells.findIndex((x) => x.c.image_id === cell.image_id);
+        if (at >= 0 && window.AHG && typeof window.AHG.openViewerWithList === "function") {
+            const byName = new Map(cells.map((x) => [x.c.filename, x.c]));
+            const opts = {
+                experiment: cells.map((x) => ({ name: x.c.filename, date: x.c.date, eid: x.c.image_id, label: [x.row.label, x.c.seed ? `seed ${x.c.seed}` : ""].filter(Boolean).join(" \u00b7 ") })),
+                feedback: viewerFeedback(byName, gid),
+            };
+            if (window.AHG.openViewerWithList(cells.map((x) => ({ name: x.c.filename, date: x.c.date })), at, opts)) {
+                plog(`Opened ${cell.image_id} in the viewer with this experiment run's ${cells.length} result(s).`);
+                return;
+            }
+        }
+        plog(`Could not open ${cell.image_id} with the experiment's own list; using the gallery viewer.`, "warn");
+        openImageInAppViewer(cell.filename, cell.date);
+    }
+
+    function viewerFeedback(byName, gid) {
+        const cellFor = (name) => byName.get(name) || { filename: name, date: "" };
+        return {
+            getScore: (name, date) => readRating({ filename: name, date }),
+            getNote: (name) => readNote(cellFor(name)),
+            setScore(name, date, n) {
+                const cr = createFeedback();
+                if (cr) cr.setScore(name, date, n); else writeRating({ filename: name, date }, n);
+                updateExpBar(gid);
+            },
+            setNote(name, text) {
+                const c = cellFor(name);
+                shareNote(c, text);
+                document.querySelectorAll("#ah-exp-grid .ah-xc[data-id]").forEach((card) => {
+                    const hit = cellById(card.dataset.id);
+                    if (hit && hit.cell.filename === name) syncNoteBox(card.querySelector(".ah-xc-note"), text);
+                });
+                updateExpBar(gid);
+                // saved to the tracking record once the typing pauses
+                clearTimeout(noteTimers.get(name));
+                noteTimers.set(name, setTimeout(() => { noteTimers.delete(name); postNote(c, text.trim()); }, 1500));
+            },
+        };
     }
 
     async function applyWinnerToRecipe(group, shown) {
@@ -437,11 +490,39 @@
             if (hit) AH.paintRatingStars(card.querySelector(".ah-stars10"), readRating(hit.cell));
         });
     });
+    // Notes are shared with the Create page's experiment cards and viewer (AHCreate.experimentFeedback, kept per chat
+    // session) and saved to the image's tracking record, which keeps them when another session is open.
+    const noteCache = new Map();    // file name -> note typed on this page or in the viewer opened from it
+    const noteTimers = new Map();
+    function createFeedback() { return (window.AHCreate && window.AHCreate.experimentFeedback) || null; }
     function readNote(c) {
+        const cr = createFeedback();
+        const shared = cr ? cr.getNote(c.filename) : "";
+        if (shared) return shared;
+        if (noteCache.has(c.filename)) return noteCache.get(c.filename);
         const g = galleryItemFor(c.filename, c.date);
         return (g && g.feedback && g.feedback.note) ? String(g.feedback.note) : "";
     }
-    async function saveNote(c, note) {
+    function shareNote(c, note) {
+        noteCache.set(c.filename, note);
+        const cr = createFeedback();
+        if (cr) cr.setNote(c.filename, note);
+    }
+    // A note box takes a newly stored note unless the user is typing in it.
+    function syncNoteBox(ta, stored) {
+        if (!ta || ta === document.activeElement) return;
+        if (ta._stored === undefined) ta._stored = ta.defaultValue;
+        if (ta._stored === stored) return;
+        ta.value = stored;
+        ta._stored = stored;
+    }
+    function saveNote(c, note) {
+        clearTimeout(noteTimers.get(c.filename));
+        noteTimers.delete(c.filename);
+        shareNote(c, note);
+        return postNote(c, note);
+    }
+    async function postNote(c, note) {
         try {
             await fetchJson("/api/tracking/feedback", {
                 method: "POST",
@@ -494,6 +575,8 @@
         if (!detailEl) return;
         const group = expState.groups.find((g) => String(g.group_id || "") === expState.selectedId);
         if (!group) {
+            ++_gridSeq;
+            detailEl.dataset.xkey = "";
             detailEl.innerHTML =
                 '<div class="ah-exp-empty">' +
                 '  <h2 class="ah-serif">No experiments yet</h2>' +
@@ -516,6 +599,8 @@
         try {
             grid = await loadGrid(gid, expState.selectedRun);
         } catch (err) {
+            if (seq !== _gridSeq) return;
+            detailEl.dataset.xkey = "";
             detailEl.innerHTML = `<div class="ah-exp-empty"><h2 class="ah-serif">Could not load this experiment</h2><p>${esc(err && err.message || err)}</p></div>`;
             plog("Could not load the experiment grid: " + (err && err.message || err), "warn");
             return;
@@ -530,6 +615,17 @@
         grid.rows.forEach((r) => r.cells.forEach((c) => { if (c) allCells.push(c); }));
         const runs = grid.runs || [];
         const nSeeds = grid.seeds.length;
+        // Same cards as on screen: update only what changes, so scroll, typed notes and cards stay put.
+        const key = JSON.stringify([gid, grid.run, group.variable, (group.images || []).length, runs.map((r) => [r.run_id, r.count]), grid.seeds, grid.total,
+            grid.rows.map((r) => [r.label, r.role, r.cells.map((c) => (c ? [c.image_id, c.filename, c.date, c.intent, c.seed] : null))])]);
+        if (detailEl.dataset.xkey === key && $("ah-exp-grid")) {
+            patchExperimentDetail(detailEl, gid, winnerId);
+            return;
+        }
+        const keepTop = detailEl.dataset.xgid === gid ? detailEl.scrollTop : 0;
+        const act = document.activeElement;
+        const typing = act && detailEl.dataset.xgid === gid && detailEl.contains(act) && act.matches("textarea")
+            ? { id: act.id, card: act.closest(".ah-xc") ? act.closest(".ah-xc").dataset.id : "", value: act.value, a: act.selectionStart, b: act.selectionEnd } : null;
         const summary = `${grid.total} image${grid.total === 1 ? "" : "s"} in this run: ${grid.rows.length} tested value${grid.rows.length === 1 ? "" : "s"} \u00d7 ${nSeeds} seed${nSeeds === 1 ? "" : "s"}.`;
 
         let h =
@@ -577,10 +673,39 @@
             `  <textarea class="ah-xbar-text" id="ah-exp-general" rows="2" placeholder="General comments on this experiment\u2026 (saved)" aria-label="General comments">${esc(comment)}</textarea>` +
             '</div>';
         detailEl.innerHTML = h;
+        detailEl.dataset.xkey = key;
+        detailEl.dataset.xgid = gid;
 
         updateExpBar(gid);
         bindExperimentDetail(detailEl, group, grid, gid);
+        detailEl.scrollTop = keepTop;
+        if (typing) {
+            const card = Array.from(detailEl.querySelectorAll(".ah-xc[data-id]")).find((el) => el.dataset.id === typing.card);
+            const again = typing.card ? card && card.querySelector(".ah-xc-note") : (typing.id ? $(typing.id) : null);
+            if (again) { again.value = typing.value; again.focus({ preventScroll: true }); again.setSelectionRange(typing.a, typing.b); }
+        }
         plog(`Showing '${gid}' run ${grid.run}: ${grid.rows.length} row(s) x ${nSeeds} seed(s), ${allCells.length} image(s), ${grid.missing_cells} empty cell(s).`);
+    }
+
+    function patchExperimentDetail(detailEl, gid, winnerId) {
+        const meta = detailEl.querySelector(".ah-exp-verdict-meta");
+        const metaText = winnerId ? "Winner: " + winnerId : "No winner picked yet";
+        if (meta && meta.textContent !== metaText) meta.textContent = metaText;
+        detailEl.querySelectorAll(".ah-xc[data-id]").forEach((card) => {
+            const hit = cellById(card.dataset.id);
+            if (!hit) return;
+            const won = !!winnerId && winnerId === card.dataset.id;
+            const pinned = expStore.pinned.includes(card.dataset.id);
+            card.classList.toggle("winner", won);
+            card.classList.toggle("pinned", pinned);
+            const wb = card.querySelector("[data-win]");
+            if (wb) { wb.classList.toggle("on", won); wb.textContent = won ? "\u2605 Winner" : "Winner"; wb.setAttribute("aria-pressed", won ? "true" : "false"); }
+            const pb = card.querySelector("[data-pin]");
+            if (pb) { pb.classList.toggle("on", pinned); pb.textContent = pinned ? "Pinned" : "Pin"; pb.setAttribute("aria-pressed", pinned ? "true" : "false"); }
+            if (AH.paintRatingStars) AH.paintRatingStars(card.querySelector(".ah-stars10"), readRating(hit.cell));
+            syncNoteBox(card.querySelector(".ah-xc-note"), readNote(hit.cell));
+        });
+        updateExpBar(gid);
     }
 
     function updateExpBar(gid) {
@@ -649,7 +774,7 @@
                     updateExpBar(gid);
                     return;
                 }
-                if (e.target.closest(".ah-xc-open")) openImageInAppViewer(c.filename, c.date);
+                if (e.target.closest(".ah-xc-open")) openCellInViewer(c, gid);
             });
             gridEl.addEventListener("focusout", (e) => {
                 const ta = e.target.closest && e.target.closest(".ah-xc-note");
@@ -658,6 +783,7 @@
                 const hit = card && cellById(card.dataset.id);
                 if (!hit) return;
                 const note = ta.value.trim();
+                ta._stored = note;
                 if (note !== readNote(hit.cell).trim()) saveNote(hit.cell, note).then(() => updateExpBar(gid));
             });
             gridEl.querySelectorAll(".ah-xc-open img").forEach((img) => {
@@ -681,8 +807,8 @@
                             const media = vid.closest(".ah-xc-media");
                             if (media && vid.videoWidth) media.style.setProperty("--ar", `${vid.videoWidth} / ${vid.videoHeight}`);
                         });
-                        vid.src = full + "#t=0.1";
                         img.replaceWith(vid);
+                        if (AH.lazyStill) AH.lazyStill(vid, full + "#t=0.1"); else vid.src = full + "#t=0.1";
                     }
                 });
             });
@@ -769,6 +895,9 @@
         const noteEl = $("ah-spend-note");
         if (!tilesEl || !rowsEl) return;
 
+        // Figures already on screen stay there while they refresh.
+        if (!rowsEl.dataset.loaded) rowsEl.innerHTML = '<span class="ah-spend-state" role="status">Loading spending\u2026</span>';
+
         try {
             const data = await fetchJson("/api/spending/summary");
             const t = data.tiles || {};
@@ -811,10 +940,16 @@
                 }).join("");
             }
             rowsEl.innerHTML = gridHtml;
+            rowsEl.dataset.loaded = "1";
             if (noteEl) noteEl.textContent = data.note || "";
             plog(`Spending summary loaded (${sessions.length} session row(s)).`);
         } catch (err) {
-            rowsEl.innerHTML = `<span style="grid-column:1/-1;color:var(--dim)">Could not load spending summary (${esc(err && err.message || err)}).</span>`;
+            delete rowsEl.dataset.loaded;
+            tilesEl.innerHTML = "";
+            if (noteEl) noteEl.textContent = "";
+            rowsEl.innerHTML = `<span class="ah-spend-state" role="alert">Could not load your spending (${esc(err && err.message || err)}). <button type="button" class="ah-pill-btn" id="ah-spend-retry">Try again</button></span>`;
+            const retry = $("ah-spend-retry");
+            if (retry) retry.addEventListener("click", loadSpending);
             plog("Spending load failed: " + (err && err.message || err), "warn");
         }
     }

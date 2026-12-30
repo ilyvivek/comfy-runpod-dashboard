@@ -451,6 +451,11 @@ html.ah .ah-gal-empty {
     font-size: 14.5px;
 }
 
+/* gallery still loading: still placeholder tiles (nothing keeps animating) */
+html.ah .ah-gal-loading { padding-top: 24px; }
+html.ah .ah-gal-loading .ah-gal-grid { margin-top: 18px; }
+html.ah .ah-gal-ghost { aspect-ratio: 3 / 4; border-radius: 14px; background: var(--field); border: 1px solid var(--line); }
+
 html.ah .ah-gal-more-wrap {
     display: flex;
     justify-content: center;
@@ -1257,9 +1262,6 @@ html.ah .ah-pop-stars .ah-v-star { min-height: 38px; padding: 0 8px; color: var(
 html.ah .ah-pop-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px; }
 html.ah .ah-pop-chip { all: unset; box-sizing: border-box; cursor: pointer; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--field); font: 500 12px Jost, sans-serif; color: var(--text); }
 html.ah .ah-pop-chip:hover { border-color: var(--danger); color: var(--danger); }
-#ah-confirm { position: fixed; inset: 0; z-index: 2700; display: flex; align-items: center; justify-content: center; background: var(--glass2); }
-html.ah .ah-confirm-body { font-size: 13.5px; color: var(--dim); line-height: 1.5; }
-html.ah #ah-confirm .ah-bp-dialog { background: var(--glass2); color: var(--text); -webkit-backdrop-filter: blur(var(--blur, 24px)); backdrop-filter: blur(var(--blur, 24px)); border: 1px solid rgba(var(--accent-rgb), .3); }
 
 /* ---------- compare (shared with the Experiments page) ---------- */
 #ah-cmp[hidden] { display: none !important; }
@@ -1377,11 +1379,10 @@ html.ah .ah-pop.leaving { animation: ahGPopOut var(--dur-fast, 160ms) var(--ease
 html.ah .ah-pop { animation-duration: var(--dur, 240ms); animation-timing-function: var(--ease-out, cubic-bezier(.25, 1, .5, 1)); }
 html.ah .ah-sel-bar:not([hidden]) { animation: ahGSel var(--dur, 240ms) var(--ease-out, cubic-bezier(.25, 1, .5, 1)) both; }
 @keyframes ahGSel { from { transform: translateX(-50%) translateY(14px); } to { transform: translateX(-50%); } }
-html.ah #ah-confirm .ah-bp-dialog { animation: ahGPopC var(--dur, 240ms) var(--ease-out, cubic-bezier(.25, 1, .5, 1)) both; }
 html.ah #ah-cmp:not([hidden]) .ah-cmp-stage { animation: ahXFade var(--dur, 240ms) var(--ease-out, cubic-bezier(.25, 1, .5, 1)) both; }
 @keyframes ahXFade { from { transform: scale(.985); } to { transform: none; } }
 @media (prefers-reduced-motion: reduce) {
-    html.ah .ah-pop.leaving, html.ah .ah-sel-bar, html.ah #ah-confirm .ah-bp-dialog, html.ah #ah-cmp .ah-cmp-stage { animation: none !important; }
+    html.ah .ah-pop.leaving, html.ah .ah-sel-bar, html.ah #ah-cmp .ah-cmp-stage { animation: none !important; }
 }
 
 /* ---------- touch: gestures need the browser to leave touch alone on these surfaces ---------- */

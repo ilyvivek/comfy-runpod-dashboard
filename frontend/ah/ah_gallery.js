@@ -202,8 +202,10 @@
         vRotation: 0,
         vDetailsOpen: false,
         vFull: false,
+        vFullOwn: false, // full screen was turned on by the viewer itself
         vStripHidden: false,
         vExp: null,      // name -> experiment result, only when opened from an experiment
+        vExpApi: null,   // score / note store brought by the opening page
         usageServer: {},
         usageLoaded: false,
         vVisionBusy: false,
@@ -465,6 +467,8 @@
         _refreshPromise = (async () => {
             const prevSig = state.loadedOnce ? _galleryRenderSig() : null;
             state.loading = true;
+            state.loadError = "";
+            if (!state.items.length) renderGallery();   // show the loading placeholder
             const t0 = performance.now();
             try {
                 const outputsPromise = (typeof fetchOutputsList === "function")
@@ -481,6 +485,10 @@
                     apiJson("/api/ah/collections"),
                 ]);
 
+                if (outputs.status === "rejected") {
+                    state.loadError = String(outputs.reason && outputs.reason.message || outputs.reason);
+                    glog(`Gallery outputs list failed: ${state.loadError}`, "error");
+                }
                 if (outputs.status === "fulfilled" && Array.isArray(outputs.value)) {
                     // Long-form 12: shot clips and stills live under films/ and never show in the gallery; only the final film does.
                     const noFilmParts = outputs.value.filter((it) => !(it && (/(^|\/)films\//i.test(String(it.url || "")) || /^films(\/|$)/i.test(String(it.date || "")) || it.film_part === true)));
@@ -537,6 +545,7 @@
                 state.loadedOnce = true;
                 glog(`Loaded ${state.items.length} output(s), ${state.favorites.size} favorite(s) in ${Math.round(performance.now() - t0)} ms.`);
             } catch (err) {
+                state.loadError = String(err && err.message || err);
                 glog(`Gallery load failed: ${err && err.message || err}`, "error");
             } finally {
                 state.loading = false;
@@ -901,6 +910,28 @@
     }
 
     // ---------------------------------------------------------------- render
+    // A <video> standing in for a missing thumbnail loads only near the screen and lets go again when far off.
+    let _stillObserver = null;
+    function lazyStill(video, src) {
+        video.preload = "metadata";
+        if (typeof IntersectionObserver !== "function") { video.src = src; return; }
+        if (!_stillObserver) {
+            _stillObserver = new IntersectionObserver((entries) => {
+                for (const e of entries) {
+                    const v = e.target;
+                    if (e.isIntersecting) {
+                        if (!v.getAttribute("src")) v.src = v.dataset.still;
+                    } else if (v.getAttribute("src")) {
+                        v.removeAttribute("src");
+                        v.load();
+                    }
+                }
+            }, { rootMargin: "300px" });
+        }
+        video.dataset.still = src;
+        _stillObserver.observe(video);
+    }
+
     function renderGallery() {
         if (!isAhOn()) return;
         const view = $("view-gallery");
@@ -918,7 +949,14 @@
             if (state.hoverBar) state.hoverBar.remove();
             state.hoverTile = null;
             const inCol = state.tab.startsWith("col:");
-            body.innerHTML = `<div class="ah-gal-empty">${state.loading ? "Loading gallery…" : (state.query ? "No images match your search." : (inCol ? "This collection is empty. Select images and use “Collection” to add them." : "No outputs yet — generated images and videos will appear here."))}</div>`;
+            if (state.loading && !state.items.length) {
+                body.innerHTML = `<div class="ah-gal-empty ah-gal-loading" role="status">Loading gallery…<div class="ah-gal-grid" aria-hidden="true">${'<span class="ah-gal-ghost"></span>'.repeat(8)}</div></div>`;
+            } else if (state.loadError && !state.items.length) {
+                body.innerHTML = `<div class="ah-gal-empty" role="alert">Could not load the gallery (${esc(state.loadError)}). <button type="button" class="ah-gal-btn" id="ah-gal-retry">Try again</button></div>`;
+                $("ah-gal-retry").addEventListener("click", () => refreshData(true));
+            } else {
+                body.innerHTML = `<div class="ah-gal-empty">${state.query ? "No images match your search." : (inCol ? "This collection is empty. Select images and use “Collection” to add them." : "No outputs yet — generated images and videos will appear here.")}</div>`;
+            }
             return;
         }
 
@@ -969,8 +1007,8 @@
                         fb.preload = "metadata";
                         fb.muted = true;
                         fb.playsInline = true;
-                        fb.src = bustUrl;
                         img.replaceWith(fb);
+                        lazyStill(fb, bustUrl);
                     }, { once: true });
                     tile.appendChild(img);
                     // Muted hover preview (2026-12-21): create <video> lazily on hover and destroy on leave
@@ -1145,31 +1183,18 @@
         return p;
     }
 
-    function confirmDialog(o) {
-        let m = $("ah-confirm");
-        if (m) m.remove();
-        m = document.createElement("div");
-        m.id = "ah-confirm";
-        m.setAttribute("role", "dialog");
-        m.setAttribute("aria-label", o.title);
+    // The app's shared confirm box (ah_shell.js). onOk runs only after an explicit yes.
+    async function confirmDialog(o) {
+        if (typeof window.AHConfirm !== "function") {
+            gtoast("The confirm window is not available, so nothing was changed.", "error");
+            glog(`Confirm box unavailable for "${o.title}"; nothing was done.`, "error");
+            return;
+        }
+        const answer = window.AHConfirm({ title: o.title, text: o.body || "", confirmLabel: o.cta || "OK", danger: !!o.danger });
         const thumbs = (o.items || []).slice(0, 8).map((it) => `<div class="ah-bp-thumb"><img src="${it.thumb ? `${it.thumb}&v=${it.mtime || 0}` : `${it.url}?v=${it.mtime || 0}`}" alt="${esc(it.name)}"></div>`).join("");
-        m.innerHTML =
-            '<div class="ah-bp-dialog">' +
-            `<h2 class="ah-bp-title">${esc(o.title)}</h2>` +
-            `<div class="ah-confirm-body">${esc(o.body || "")}</div>` +
-            (thumbs ? `<div class="ah-bp-thumbs">${thumbs}</div>` : "") +
-            '<div class="ah-bp-actions">' +
-            '<button type="button" class="ah-gal-btn" id="ah-confirm-cancel">Cancel</button>' +
-            `<button type="button" class="ah-gal-btn ${o.danger ? "danger-fill" : "accent"}" id="ah-confirm-ok">${esc(o.cta || "OK")}</button>` +
-            "</div></div>";
-        document.body.appendChild(m);
-        const close = () => { m.remove(); document.removeEventListener("keydown", onKey, true); };
-        const onKey = (e) => { if (e.key === "Escape") { e.stopImmediatePropagation(); e.preventDefault(); close(); } };
-        document.addEventListener("keydown", onKey, true);
-        m.addEventListener("click", (e) => { if (e.target === m) close(); });
-        $("ah-confirm-cancel").addEventListener("click", close);
-        $("ah-confirm-ok").addEventListener("click", () => { close(); o.onOk(); });
-        $("ah-confirm-cancel").focus();
+        const boxes = document.querySelectorAll(".ah-ask .ah-ask-actions");
+        if (thumbs && boxes.length) boxes[boxes.length - 1].insertAdjacentHTML("beforebegin", `<div class="ah-bp-thumbs">${thumbs}</div>`);
+        if (await answer) o.onOk();
     }
 
     // --------------------------------------------------- favorites & soft-delete
@@ -2603,7 +2628,8 @@
 
     // ---- experiment results: score and note, using the experiment card's own storage and functions
     function expEntry(it) { return (state.vExp && it && state.vExp.get(it.name)) || null; }
-    function expApi() { const c = window.AHCreate; return (c && c.experimentFeedback) || null; }
+    // The page that opened the viewer may bring its own store (Experiments page); otherwise the Create page's.
+    function expApi() { const c = window.AHCreate; return state.vExpApi || (c && c.experimentFeedback) || null; }
     function renderExpPanel() {
         const pane = $("ah-v-exp");
         if (!pane) return;
@@ -2668,6 +2694,7 @@
             gtoast("Could not switch full screen.", "error");
             return;
         }
+        state.vFullOwn = state.vFull;
         syncFullscreenBtn();
         applyFullscreenLayout();
         if (state.vFull && state.vOpen) gtoast("Full screen. Press Esc or F11 to leave.");
@@ -2681,7 +2708,7 @@
         b.setAttribute("aria-label", state.vFull ? "Leave full screen" : "Full screen");
         b.innerHTML = state.vFull ? SVG.fullExit : SVG.full;
     }
-    document.addEventListener("fullscreenchange", () => { state.vFull = !!document.fullscreenElement; syncFullscreenBtn(); applyFullscreenLayout(); });
+    document.addEventListener("fullscreenchange", () => { state.vFull = !!document.fullscreenElement; if (!state.vFull) state.vFullOwn = false; syncFullscreenBtn(); applyFullscreenLayout(); });
 
     function viewerResetView() {
         state.vZoom = 1; state.vPanX = 0; state.vPanY = 0;
@@ -2845,6 +2872,7 @@
         $("ah-v-compare").hidden = true;
         state.vOpenFeedback = opts.existingFeedback || null;
         state.vExp = Array.isArray(opts.experiment) ? new Map(opts.experiment.map((x) => [x.name, x])) : null;
+        state.vExpApi = (state.vExp && opts.feedback) || null;
         applyFullscreenLayout();
         setViewerDetails(!!opts.openDetails, true);
         loadCurrentViewerMedia();
@@ -2905,6 +2933,8 @@
         if (state.vEditOpen) toggleEditPopover(false);
         const closing = currentViewerItem();
         state.vOpen = false;
+        // no key leaves full screen once the viewer is gone
+        if (state.vFull && state.vFullOwn) toggleViewerFullscreen();
         state.vMoreOpen = false;
         state.vSubpanel = "";
         state.vCompareOpen = false;
@@ -4055,7 +4085,7 @@
         const k = e.key;
         const typing = isTypingTarget(e.target);
 
-        if ($("ah-confirm")) return; // the confirmation dialog handles its own keys
+        if (document.querySelector(".ah-ask")) return; // the confirmation dialog handles its own keys
         if (state.bpOpen) {
             if (k === "Escape" && !state.bpRunning) { e.preventDefault(); closeBatchPublishModal(); }
             return;
@@ -4266,6 +4296,7 @@
 
     function init() {
         registerShared();
+        if (window.AH) window.AH.lazyStill = lazyStill;   // the Experiments page uses it too
         window.addEventListener("ah-ratings-changed", () => { if (state.vOpen) syncViewerChrome(); });
         // The Create page's Outputs panel opens the viewer with ONLY the pictures it shows (not the whole gallery).
         window.AHG = {
