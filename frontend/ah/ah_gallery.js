@@ -3211,6 +3211,10 @@
         const vidMode = isVideo(it.name);
         img.hidden = vidMode;
         vid.hidden = !vidMode;
+        // "Edit image" hands a picture to the chat; a video is refused there, so the button is for pictures only.
+        const editBtn = $("ah-v-edit");
+        if (editBtn) editBtn.style.display = vidMode ? "none" : "";
+        if (vidMode && state.vEditOpen) toggleEditPopover(false);
         // Ambient layer source: the picture itself, or a video's poster frame; none = the solid floor only.
         const amb = $("ah-v-amb-img");
         if (amb) {
