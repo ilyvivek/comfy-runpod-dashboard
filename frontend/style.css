@@ -5272,3 +5272,52 @@ html.app-hidden *::after {
 .nb-model-submenu-wrap.open > .nb-model-submenu {
     display: block;
 }
+
+/* ---------- User messages: line breaks, Copy / Revert, editing an earlier one ---------- */
+.msg-user-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+#assistant-messages > .msg-user { position: relative; }
+.msg-user-tools {
+    position: absolute;
+    right: 100%;
+    top: 50%;
+    transform: translateY(-50%);
+    display: flex;
+    gap: 2px;
+    padding-right: 6px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.15s ease;
+}
+.msg-user:hover > .msg-user-tools,
+.msg-user:focus-within > .msg-user-tools { opacity: 1; pointer-events: auto; }
+@media (hover: none) { .msg-user-tools { opacity: 1; pointer-events: auto; } }
+.msg-user-tools button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--text-1, #cfd3da);
+    cursor: pointer;
+}
+html.ah .msg-user-tools button { border-color: var(--line); background: var(--field); color: var(--text); }
+.msg-user-tools button:hover { background: rgba(var(--accent-rgb, 52, 211, 153), 0.22); }
+.msg-user-tools button:focus-visible { outline: 2px solid rgba(var(--accent-rgb, 52, 211, 153), 0.6); outline-offset: 1px; }
+.msg-user-tools button[aria-disabled="true"] { opacity: 0.4; cursor: not-allowed; }
+.msg-revert-dim { opacity: 0.38 !important; }
+.msg-edit-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin: 0 0 8px;
+    padding: 8px 12px;
+    border-radius: 12px;
+    border: 1px solid rgba(var(--accent-rgb, 52, 211, 153), 0.45);
+    background: rgba(var(--accent-rgb, 52, 211, 153), 0.12);
+    font-size: 12.5px;
+}

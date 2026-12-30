@@ -1486,6 +1486,7 @@ function currentChatSessionId() {
 }
 
 function syncAssistantSendButton() {
+    syncUserMessageTools();
     const btn = $("assistant-send");
     if (btn) {
         if (btn.dataset.origHtml === undefined) {
@@ -10391,6 +10392,92 @@ async function openViewerByFilename(name) {
    SSE "done" event (prompt_parts) and are stashed on the message element. */
 let promptViewerParts = [];
 
+/* ---------- Copy / Revert on user messages ----------
+   The buttons live inside the message but carry only SVG icons (no text), and
+   clicks are delegated from #assistant-messages, so they keep working after a
+   session is restored from saved HTML. */
+const MSG_ICON_COPY = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+const MSG_ICON_REVERT = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7v6h6"/><path d="M3.5 13a9 9 0 1 0 2.2-8.4L3 7"/></svg>';
+
+function newMessageId() {
+    return (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : `m-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+/* The exact text the user typed: never the pill, attachment or button labels. */
+function userMessageText(el) {
+    const span = el.querySelector(":scope > .msg-user-text");
+    if (span) return span.textContent;
+    const copy = el.cloneNode(true);
+    copy.querySelectorAll(".ah-msg-lock-pills, .attach-tray, .msg-user-tools").forEach((n) => n.remove());
+    return copy.textContent;
+}
+
+function decorateUserMessage(el) {
+    if (!el.querySelector(":scope > .msg-user-text")) {
+        const first = el.firstChild;
+        if (first && first.nodeType === 3) {
+            const span = document.createElement("span");
+            span.className = "msg-user-text";
+            el.replaceChild(span, first);
+            span.appendChild(first);
+        }
+    }
+    if (el.querySelector(":scope > .msg-user-tools")) return;
+    const tools = document.createElement("span");
+    tools.className = "msg-user-tools";
+    tools.innerHTML = `<button type="button" data-msg-act="copy" aria-label="Copy this message" title="Copy this message">${MSG_ICON_COPY}</button>`
+        + `<button type="button" data-msg-act="revert" aria-label="Edit from here" title="Edit from here (replaces the conversation after this message)">${MSG_ICON_REVERT}</button>`;
+    el.appendChild(tools);
+}
+
+/* Which history entry does a message on screen belong to?
+   history: [{role, content, mid?}]. users: every user message on screen in order,
+   [{mid, text, recorded}] (recorded=false: the turn errored or never got a reply,
+   so it is not in the AI's memory). Returns {cut} = the number of history entries
+   to KEEP, or null when no safe match can be made. */
+function findRevertCut(history, users, target) {
+    if (!history.length) return { cut: 0 };
+    const userIdx = [];
+    history.forEach((h, i) => { if (h.role === "user") userIdx.push(i); });
+    const match = users.map(() => -1);
+    let p = userIdx.length - 1;
+    for (let i = users.length - 1; i >= 0 && p >= 0; i--) {
+        const u = users[i];
+        let k = -1;
+        if (u.mid) {
+            for (let x = p; x >= 0; x--) if (history[userIdx[x]].mid === u.mid) { k = x; break; }
+        }
+        if (k < 0 && u.recorded) {
+            for (let x = p; x >= 0; x--) {
+                const h = history[userIdx[x]];
+                if (h.mid && u.mid) continue;
+                if (h.content === u.text || h.content === u.text.slice(0, 60000)) { k = x; break; }
+            }
+        }
+        if (k >= 0) { match[i] = userIdx[k]; p = k - 1; }
+    }
+    let first = -1;
+    for (let i = target; i < users.length; i++) {
+        if (match[i] >= 0) { if (first < 0) first = match[i]; }
+        else if (users[i].recorded) return null;
+    }
+    const cut = first >= 0 ? first : history.length;
+    const removed = userIdx.filter((i) => i >= cut).length;
+    const matched = match.slice(target).filter((m) => m >= 0).length;
+    return removed === matched ? { cut } : null;
+}
+
+function syncUserMessageTools() {
+    const box = $("assistant-messages");
+    if (!box) return;
+    const busy = activeChatRuns.has(currentChatSessionId());
+    box.querySelectorAll('[data-msg-act="revert"]').forEach((b) => {
+        b.setAttribute("aria-disabled", busy ? "true" : "false");
+        b.title = busy ? "Stop the agent or wait for its reply before editing an earlier message"
+            : "Edit from here (replaces the conversation after this message)";
+    });
+}
+
 function makeUserMessageClickable(el) {
     if (!el) return;
     el.classList.add("msg-user-clickable");
@@ -10405,8 +10492,12 @@ function makeUserMessageClickable(el) {
         }
         openPromptViewer(parts, el._promptModel || "");
     };
-    el.addEventListener("click", open);
+    el.addEventListener("click", (e) => {
+        if (e.target.closest(".msg-user-tools")) return;  // Copy / Revert are not "show the prompt"
+        open();
+    });
     el.addEventListener("keydown", (e) => {
+        if (e.target !== el) return;
         if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); }
     });
 }
@@ -12150,6 +12241,7 @@ async function init() {
 
     // ---- Clear chat button (2026-09-21): wipe the conversation and start fresh ----
     $("assistant-clear")?.addEventListener("click", () => {
+        cancelRevert("chat cleared or session changed");
         // Mods_to_make.md line 19 (2026-09-28): STOP the in-flight AI connection.
         // Abort the current stream and bump the generation so any late event from
         // the aborted request is ignored (never streamed, never added to history).
@@ -12225,7 +12317,7 @@ async function init() {
         get() {
             const box = $("assistant-messages");
             return {
-                history: assistantHistory.map((h) => ({ role: h.role, content: typeof h.content === "string" ? h.content : JSON.stringify(h.content) })),
+                history: assistantHistory.map((h) => ({ role: h.role, content: typeof h.content === "string" ? h.content : JSON.stringify(h.content), ...(h.mid ? { mid: h.mid } : {}) })),
                 transcript: transcriptLines.slice(),
                 html: box ? box.innerHTML : "",
                 inline: conversationInlineImages.map((x) => ({ name: x.name, url: x.url })),
@@ -12242,7 +12334,7 @@ async function init() {
             _chatStateReset();
             s = s || {};
             for (const h of (Array.isArray(s.history) ? s.history : [])) {
-                if (h && (h.role === "user" || h.role === "assistant")) assistantHistory.push({ role: h.role, content: String(h.content || "") });
+                if (h && (h.role === "user" || h.role === "assistant")) assistantHistory.push({ role: h.role, content: String(h.content || ""), ...(h.mid ? { mid: String(h.mid) } : {}) });
             }
             for (const t of (Array.isArray(s.transcript) ? s.transcript : [])) transcriptLines.push(String(t));
             for (const x of (Array.isArray(s.inline) ? s.inline : [])) {
@@ -12251,6 +12343,8 @@ async function init() {
             const box = $("assistant-messages");
             if (box && s.html) {
                 box.innerHTML = s.html;
+                // saved while editing an earlier message: nothing was deleted, so drop the dimming
+                box.querySelectorAll(".msg-revert-dim").forEach((el) => el.classList.remove("msg-revert-dim"));
                 // A restored card is a faithful READ-ONLY copy: its old buttons belonged to a
                 // page that no longer exists, so they must never fire.
                 box.querySelectorAll(".action-card").forEach((c) => c.classList.add("agent-readonly"));
@@ -12266,6 +12360,182 @@ async function init() {
             log(`[Sessions] Restored a conversation: ${assistantHistory.length} AI-memory entries, ${transcriptLines.length} transcript lines, ${conversationInlineImages.length} images.`, "ok");
         },
     };
+    /* ---- Copy / Revert: nothing is deleted until the edited message is SENT ---- */
+    let revertEdit = null;   // { msg, draft, attachments }
+
+    const boxUserMessages = () => Array.from($("assistant-messages").querySelectorAll(":scope > .msg-user"));
+
+    function setChatInput(value) {
+        const inp = $("assistant-input");
+        inp.value = value;
+        inp.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+
+    function cancelRevert(why, opts) {
+        if (!revertEdit) return;
+        const { draft, attachments } = revertEdit;
+        revertEdit = null;
+        $("assistant-messages").querySelectorAll(".msg-revert-dim").forEach((el) => el.classList.remove("msg-revert-dim"));
+        document.querySelector(".msg-edit-bar")?.remove();
+        if (!(opts && opts.keepInput)) setChatInput(draft);
+        state.attachments = attachments;
+        renderAttachTray();
+        log(`[Chat] Editing an earlier message cancelled (${why}) - nothing was deleted.`);
+    }
+
+    function startRevert(msg) {
+        if (activeChatRuns.has(currentChatSessionId())) {
+            toast("Stop the agent or wait for its reply before editing an earlier message.", "warn");
+            return;
+        }
+        const draft = revertEdit ? revertEdit.draft : $("assistant-input").value;
+        const attachments = revertEdit ? revertEdit.attachments : state.attachments.slice();
+        if (revertEdit) cancelRevert("another message picked");
+        revertEdit = { msg, draft, attachments };
+        for (let n = msg; n; n = n.nextElementSibling) n.classList.add("msg-revert-dim");
+
+        // re-attach that message's own files when this app session still has them
+        const numbers = Array.from(msg.querySelectorAll(":scope > .attach-tray .attach-num")).map((n) => Number(n.textContent));
+        const found = (state.chatAttachments || []).filter((a) => numbers.includes(a.number));
+        if (numbers.length) {
+            state.attachments = found.slice();
+            renderAttachTray();
+            if (found.length < numbers.length) toast("Some attached pictures of that message are no longer available. Add them again if needed.", "warn");
+        }
+
+        const bar = document.createElement("div");
+        bar.id = "msg-edit-bar";
+        bar.className = "msg-edit-bar";
+        bar.setAttribute("role", "status");
+        const label = document.createElement("span");
+        label.textContent = "Editing an earlier message. Sending replaces everything from that point.";
+        const cancel = document.createElement("button");
+        cancel.type = "button";
+        cancel.className = "btn btn-ghost btn-small";
+        cancel.textContent = "Cancel";
+        cancel.addEventListener("click", () => cancelRevert("Cancel button"));
+        bar.append(label, cancel);
+        const row = document.querySelector("#assistant-panel .assistant-input-row");
+        if (row) row.parentElement.insertBefore(bar, row);
+        setChatInput(userMessageText(msg));
+        $("assistant-input").focus();
+        log(`[Chat] Editing an earlier message (message ${boxUserMessages().indexOf(msg) + 1} of ${boxUserMessages().length}); nothing is deleted until Send.`);
+    }
+
+    /* Remove the edited message and everything after it. False = nothing changed. */
+    function commitRevert() {
+        const msg = revertEdit.msg;
+        if (!msg.isConnected) { cancelRevert("the message is no longer on screen", { keepInput: true }); return false; }
+        const all = boxUserMessages();
+        const users = all.map((el) => {
+            let answered = false;
+            let errored = false;
+            for (let n = el.nextElementSibling; n && !n.classList.contains("msg-user"); n = n.nextElementSibling) {
+                if (n.classList.contains("msg-err")) errored = true;
+                else if (n.matches(".msg-ai, .msg-stopped, .agent-activity-fetch, .action-card, .action-group, .gen-block")) answered = true;
+            }
+            return { mid: el.dataset.mid || "", text: userMessageText(el), recorded: answered && !errored };
+        });
+        const target = all.indexOf(msg);
+        const found = findRevertCut(assistantHistory, users, target);
+        if (!found) {
+            toast("Could not safely match that message to the AI's memory, so nothing was changed.", "error");
+            log(`[Chat] Revert refused: no safe match for message ${target + 1} of ${users.length} (${assistantHistory.length} AI-memory entries).`, "warn");
+            return false;
+        }
+
+        const nodes = [];
+        for (let n = msg; n; n = n.nextElementSibling) nodes.push(n);
+        const prev = msg.previousElementSibling;
+        if (prev && prev.classList.contains("ah-day-div")) nodes.push(prev);
+        const goneMids = new Set(all.slice(target).map((el) => el.dataset.mid).filter(Boolean));
+
+        // Plan / approval cards from the removed messages must not stay approvable,
+        // including the ones shown in the side panel.
+        const cards = [];
+        for (const n of nodes) {
+            if (n.matches(".action-card")) cards.push(n);
+            cards.push(...n.querySelectorAll(".action-card"));
+        }
+        for (const n of Array.from($("chat-gen-list")?.children || [])) {
+            if (!goneMids.has(n.dataset.turnMid)) continue;
+            if (n.matches(".action-card")) cards.push(n);
+            cards.push(...n.querySelectorAll(".action-card"));
+        }
+        let denied = 0;
+        for (const card of cards) {
+            pendingCards.delete(card);
+            if (card.dataset.approvalId && !card.classList.contains("agent-readonly")) {
+                const deny = Array.from(card.querySelectorAll("button")).find((b) => /deny|cancel/i.test(b.textContent || "") && !b.disabled);
+                if (deny) { deny.click(); denied += 1; }
+                card.remove();
+            }
+        }
+        // a job that is still running keeps its live progress card
+        const live = activeProgressCard && activeProgressCard.root;
+        for (const n of nodes) if (!(live && n !== msg && n.contains(live))) n.remove();
+        updateActionBar();
+
+        const dropped = assistantHistory.length - found.cut;
+        assistantHistory.length = found.cut;
+        let left = all.length - target;
+        for (let i = transcriptLines.length - 1; i >= 0 && left > 0; i--) {
+            if (!transcriptLines[i].startsWith("You: ")) continue;
+            left -= 1;
+            if (left === 0) {
+                if (transcriptLines[i] === `You: ${users[target].text}`) transcriptLines.length = i;
+                else log("[Chat] Revert: the transcript copy did not line up with the message; it was left as it was.", "warn");
+            }
+        }
+        // files sent only in the removed messages are no longer part of this chat
+        const goneNumbers = new Set(nodes.flatMap((n) => Array.from(n.querySelectorAll(".attach-num")).map((x) => Number(x.textContent))));
+        state.chatAttachments = (state.chatAttachments || []).filter((a) => !goneNumbers.has(a.number));
+        state.lastSentAttachments = [];
+
+        revertEdit = null;
+        document.querySelector(".msg-edit-bar")?.remove();
+        log(`[Chat] Reverted: removed ${all.length - target} message turn(s) and ${dropped} AI-memory entries (${found.cut} kept), ${denied} waiting approval(s) denied.`, "ok");
+        try { window.dispatchEvent(new CustomEvent("ah-chat-turn")); } catch (e) { /* Sessions autosave hook */ }
+        return true;
+    }
+
+    (function wireUserMessageTools() {
+        const box = $("assistant-messages");
+        if (!box) return;
+        const decorateAll = () => {
+            box.querySelectorAll(":scope > .msg-user").forEach(decorateUserMessage);
+            syncUserMessageTools();
+        };
+        // every path that adds a message (send, session restore) goes through here
+        new MutationObserver(decorateAll).observe(box, { childList: true });
+        decorateAll();
+        box.addEventListener("click", async (e) => {
+            const btn = e.target.closest("[data-msg-act]");
+            const msg = btn && btn.closest(".msg-user");
+            if (!msg) return;
+            if (btn.dataset.msgAct === "copy") {
+                const text = userMessageText(msg);
+                const ok = await copyToClipboard(text);
+                toast(ok ? "Message copied." : "Copy failed - the clipboard is unavailable.", ok ? "success" : "error");
+                log(`[Chat] Copy message: ${ok ? "copied" : "FAILED"} (${text.length} characters).`, ok ? undefined : "err");
+            } else {
+                startRevert(msg);
+            }
+        });
+        // remember which message each side-panel card was created under
+        const genList = $("chat-gen-list");
+        if (genList) {
+            new MutationObserver((records) => {
+                const users = boxUserMessages();
+                const mid = users.length ? users[users.length - 1].dataset.mid : "";
+                if (!mid) return;
+                for (const r of records) for (const n of r.addedNodes) {
+                    if (n.nodeType === 1 && !n.dataset.turnMid) n.dataset.turnMid = mid;
+                }
+            }).observe(genList, { childList: true });
+        }
+    })();
+
     window.dispatchEvent(new CustomEvent("ah-chat-state-ready"));
 
     // ---- Clear Current Generations button (report 2026-11-24) ----
@@ -14481,7 +14751,7 @@ const summary = document.createElement("summary");
         }
     };
 
-    async function sendAssistantMessage() {
+    async function sendAssistantMessage(sendEvent) {
         const runSessionId = currentChatSessionId();
         if (activeChatRuns.has(runSessionId)) {
             const ctrl = activeChatRuns.get(runSessionId);
@@ -14494,6 +14764,13 @@ const summary = document.createElement("summary");
         const input = $("assistant-input");
         const text = input.value.trim();
         if (!text) return;
+        if (revertEdit) {
+            // only the user's own Send replaces the conversation; an app-driven send
+            // (experiment ratings, image edit) just leaves edit mode and appends
+            if (sendEvent && sendEvent.isTrusted) { if (!commitRevert()) return; }
+            else cancelRevert("the app sent a message", { keepInput: true });
+        }
+        const messageId = newMessageId();
         // Mods_to_make.md line 19 (2026-09-28): capture the abort generation so a
         // Clear during this stream makes the catch ignore the aborted request.
         const myGen = chatAbortGen;
@@ -14514,7 +14791,11 @@ const summary = document.createElement("summary");
         activeGenBlock = null;
         const userMsg = document.createElement("div");
         userMsg.className = "msg msg-user";
-        userMsg.textContent = text;
+        userMsg.dataset.mid = messageId;
+        const textSpan = document.createElement("span");
+        textSpan.className = "msg-user-text";
+        textSpan.textContent = text;
+        userMsg.appendChild(textSpan);
         const lockedPayload = (window.__ahControls && typeof window.__ahControls.getPayload === "function") ? window.__ahControls.getPayload() : {};
         const lockedPills = (window.__ahControls && typeof window.__ahControls.getSummaryPills === "function") ? window.__ahControls.getSummaryPills() : [];
         if (lockedPills.length > 0) {
@@ -14738,6 +15019,82 @@ const summary = document.createElement("summary");
         // This request's own abort controller (cleared in the finally below so
         // window.__chatState.busy() is false once the reply has finished).
         let thisChatController = null;
+        // Declared outside the try so a user STOP can still keep what arrived.
+        let replyText = "";
+        let rawReply = "";
+        let reasoningText = "";
+        // Mods_to_make.md line 5 (2026-09-27): the raw TEXT of every fetch
+        // round this turn — persisted into the conversation history below so
+        // the AI can see results it already received and stop re-fetching.
+        let fetchResultsText = "";
+        let fetchReceipts = [];
+        let priorText = "";   // text shown before a plan restart reset replyText
+        let done = false;
+
+        // USER STOP: keep everything shown so far, in its finished form, and
+        // remember the turn. Half-written plan / edit blocks never run or show.
+        const keepStoppedReply = () => {
+            streamFinalized = true;
+            if (replyText) renderStream(replyText);
+            settleReq("stopped");
+            for (const t of thinkingBlocks) {
+                t.toggle.classList.remove("streaming");
+                if (!t.body.textContent.trim()) t.toggle.remove();
+            }
+            const keepBlock = (s) => (s.type === "fence" && s.closed && (s.fenceType === "concepts" || s.fenceType === "design"))
+                ? `\n\n\`\`\`${s.fenceType}${s.content}\`\`\`\n\n` : "";
+            const parts = splitByFences(replyText);
+            const shown = (priorText + parts.map((s) => (s.type === "prose" ? s.text : keepBlock(s))).join(""))
+                .replace(/\n`{1,3}[a-z-]*$/i, "").replace(/\n{3,}/g, "\n\n").trim();
+            const unfinished = parts.some((s) => s.type === "fence" && !s.closed);
+            streamSegs.forEach((s, i) => {
+                if (s.type !== "fence" || s.fenceType === "context-fetch" || s.rendered) return;
+                if (s.fenceType === "concepts" || s.fenceType === "design") {
+                    const note = createTransientActivity(s.fenceType);
+                    finalizeTransientNote(note);
+                    s.el.replaceWith(note);
+                    s.el = note;
+                } else {
+                    finalizeTransientNote(s.el);
+                }
+                const lb = s.el.querySelector(".agent-activity-label");
+                if (lb) lb.textContent = `${lb.textContent} (stopped)`;
+            });
+            for (const card of pendingFetchCards) {
+                card.classList.remove("streaming");
+                card.open = false;
+                card.querySelector(".agent-activity-spinner")?.remove();
+                const lb = card.querySelector(".agent-activity-label");
+                if (lb) lb.textContent = "Fetch stopped";
+            }
+            pendingFetchCards.length = 0;
+            for (let n = userMsg.nextElementSibling; n; n = n.nextElementSibling) {
+                if (!n.classList.contains("pw-card")) continue;
+                n.querySelectorAll(".pw-spinner-row").forEach((el) => el.remove());
+                const st = n.querySelector(".pw-status.is-working");
+                if (st) { st.className = "pw-status"; st.textContent = "Stopped"; }
+            }
+            const chip = document.createElement("div");
+            chip.className = "action-status msg-stopped";
+            chip.textContent = "Stopped";
+            box.appendChild(chip);
+
+            const fetched = fetchReceipts.map((r) => `${(r && r.fetcher) || "fetch"}${r && r.query ? ` "${r.query}"` : ""}`).join(", ");
+            let historyContent = (shown ? `${shown}\n\n` : "")
+                + (shown ? "[The user stopped this reply here. It is incomplete."
+                    : "[The user stopped this reply before any of it arrived.")
+                + (unfinished ? " A block that was still being written was discarded and did not run." : "")
+                + "]";
+            if (fetchResultsText) historyContent += "\n\n[FETCH RESULTS ALREADY RECEIVED THIS CONVERSATION — reuse these, do not fetch them again]\n" + fetchResultsText;
+            else if (fetched) historyContent += `\n\n[Fetches that ran before the stop: ${fetched}]`;
+            assistantHistory.push({ role: "user", content: text, mid: messageId });
+            assistantHistory.push({ role: "assistant", content: historyContent, mid: messageId });
+            if (reasoningText) transcriptLines.push(`   [Thinking]\n${reasoningText}`);
+            if (shown) transcriptLines.push(`Assistant: ${shown}`);
+            transcriptLines.push("   [Stopped by the user]");
+            try { window.dispatchEvent(new CustomEvent("ah-chat-turn")); } catch (e) { /* Sessions autosave hook */ }
+            log(`[Chat] Reply stopped by the user: kept ${shown.length} reply characters, ${reasoningText.length} thinking characters, ${fetchReceipts.length} fetch receipt(s).`);
+        };
         try {
             // Sanitize history: the API requires every content to be a plain string.
             const safeHistory = assistantHistory.map((h) => ({
@@ -14837,13 +15194,6 @@ const summary = document.createElement("summary");
             const reader = resp.body.getReader();
             const decoder = new TextDecoder();
             let buffer = "";
-            let replyText = "";
-            let rawReply = "";
-            let reasoningText = "";
-            // Mods_to_make.md line 5 (2026-09-27): the raw TEXT of every fetch
-            // round this turn — persisted into the conversation history below so
-            // the AI can see results it already received and stop re-fetching.
-            let fetchResultsText = "";
             let actions = [];
             let plan = [];
             // CONCEPT NAMES (user request 2026-09-28): captured from the AI's
@@ -14855,8 +15205,6 @@ const summary = document.createElement("summary");
             let planError = "";
             let planBlocked = false;
             let planBlockedReason = "";
-            let fetchReceipts = [];
-            let done = false;
             let renderPending = false;   // one renderStream per animation frame (app-freeze fix)
             let turnUsage = null;   // Mods_to_make.md line 23 (2026-10-02): exact tokens for this turn
             let pwCard = null;
@@ -15143,6 +15491,9 @@ const summary = document.createElement("summary");
                         // CONTEXT-FETCH RECEIPT (context-fetch redesign, user
                         // request 2026-09-25): the AI fetched local app data this
                         // round — populate the matching activity card.
+                        if (typeof evt.results === "string" && evt.results.trim()) {
+                            fetchResultsText += (fetchResultsText ? "\n\n" : "") + evt.results;
+                        }
                         if (Array.isArray(evt.receipts)) {
                             fetchReceipts.push(...evt.receipts);
                             let card = pendingFetchCards.shift();
@@ -15174,6 +15525,7 @@ const summary = document.createElement("summary");
                             finalizeTransientNote(s.el);
                         }
                         streamSegs.length = 0;
+                        priorText += splitByFences(replyText).map((s) => (s.type === "prose" ? s.text : "")).join("") + "\n\n";
                         replyText = "";
                         settleReq("answered");
                         if (currentThinking) { currentThinking.toggle.classList.remove("streaming"); currentThinking = null; }
@@ -15380,6 +15732,8 @@ const summary = document.createElement("summary");
                 }
                 if (done) break;
             }
+            // an aborted stream can also just END: treat it the same as the abort error
+            if (!done && controller.signal.aborted) throw new DOMException("Chat stream aborted", "AbortError");
 
             streamFinalized = true;
             // FINALIZE (user decision 2026-11-29 — everything persists): the
@@ -15501,7 +15855,7 @@ const summary = document.createElement("summary");
                 log("[Dashboard] The AI's plan was withheld — it did not re-read the live pod and queue state first.", "err");
             }
 
-            assistantHistory.push({ role: "user", content: text });
+            assistantHistory.push({ role: "user", content: text, mid: messageId });
             // Mods_to_make.md line 3 (2026-09-27): store the AI's FULL raw output
             // (prose + any context-fetch / app-plan / app-actions blocks) so the
             // AI sees all of its own previous outputs as context on later turns.
@@ -15512,7 +15866,7 @@ const summary = document.createElement("summary");
                 + (fetchResultsText
                     ? "\n\n[FETCH RESULTS ALREADY RECEIVED THIS CONVERSATION — reuse these, do not fetch them again]\n" + fetchResultsText
                     : "");
-            assistantHistory.push({ role: "assistant", content: historyContent });
+            assistantHistory.push({ role: "assistant", content: historyContent, mid: messageId });
             try { window.dispatchEvent(new CustomEvent("ah-chat-turn")); } catch (e) { /* Sessions autosave hook */ }
             console.log(`[Dashboard] Assistant replied (${replyText.length} chars, ${actions.length} proposed action(s), ${plan.length} plan step(s), ${reasoningText.length} reasoning chars).`);
             // Include the thinking block in the transcript copy (user request).
@@ -15656,7 +16010,7 @@ const summary = document.createElement("summary");
                     const agentPayload = {
                         goal: goalText,
                         plan,
-                        messages: assistantHistory.slice(-12),
+                        messages: assistantHistory.slice(-12).map((h) => ({ role: h.role, content: h.content })),
                         user_gpu_id: userGpuId,
                         use_baked_image: useBakedImage,
                         strict_gpu: strictGpu,
@@ -15837,6 +16191,14 @@ const summary = document.createElement("summary");
             }
         } catch (err) {
             const msg = err?.message || String(err);
+            // The user pressed Stop (Clear bumps chatAbortGen and is handled below).
+            if (myGen === chatAbortGen && !done && (err?.name === "AbortError" || thisChatController?.signal.aborted)) {
+                const here = currentChatSessionId();
+                if (userMsg.isConnected && (here === runSessionId || runSessionId === "default")) keepStoppedReply();
+                else log("[Chat] Reply stopped, but its session is no longer on screen - nothing was added.", "warn");
+                box.scrollTop = box.scrollHeight;
+                return;
+            }
             const _wasAborted = myGen !== chatAbortGen || (err && err.name === "AbortError");
             if (_wasAborted) { for (const r of reqLines) r.el.remove(); curReq = null; }
             else { settleReq("stopped"); for (const r of reqLines) if (r.el.dataset.state === "waiting" || r.el.dataset.state === "thinking") { r.el.dataset.state = "stopped"; reqSetText(r, `Request ${r.n} · stopped`); } }
@@ -15904,7 +16266,7 @@ const summary = document.createElement("summary");
     chatInput.addEventListener("keydown", (e) => {
         if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
-            sendAssistantMessage();
+            sendAssistantMessage(e);
         }
     });
 
