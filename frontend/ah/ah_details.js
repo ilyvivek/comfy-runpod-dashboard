@@ -83,6 +83,7 @@
             settings: {
                 seed: pick("seed"), steps: pick("steps"), cfg: pick("cfg"), sampler: pick("sampler"), scheduler: pick("scheduler"),
                 denoise: pick("denoise"), quality: pick("quality"), render_width: set.render_width, render_height: set.render_height,
+                aspect_ratio: set.aspect_ratio, resolution: set.resolution,
             },
             models,
             loras: list(d.loras).length ? list(d.loras) : list(s.loras),
@@ -102,6 +103,8 @@
     function isEmpty(row) {
         if (!row || typeof row !== "object") return true;
         const n = normalise(row, "");
+        // the machine, times and cost are written a moment after the file: ask again until they are there
+        if (row.details) return !n.facts_recorded && n.kind !== "api_image";
         if (n.prompts.positive || n.prompts.negative || n.models.length || n.loras.length) return false;
         if (n.facts_recorded || n.cost) return false;
         return !Object.values(n.times).concat(Object.values(n.machine)).some(has);
@@ -112,7 +115,7 @@
         const q = (v) => (has(v) ? v : "?");
         const main = n.models.find((m) => m.role === "Main model") || n.models[0];
         return [
-            `Image: ${name || "?"}`,
+            `${n.kind === "video" || n.kind === "long_video" ? "Video" : "Image"}: ${name || "?"}`,
             `Prompt: ${n.prompts.positive || "(unknown)"}`,
             `Negative prompt: ${n.prompts.negative || "(none)"}`,
             `Model: ${main ? main.name : "?"}`,
@@ -214,7 +217,7 @@
         const core = [["Seed", s.seed], ["Steps", s.steps], ["CFG (prompt strength)", s.cfg], ["Sampler", s.sampler], ["Scheduler", s.scheduler]];
         const stepsAbove = n.kind === "image" || n.kind === "other";
         const shown = core.filter((r) => !(stepsAbove && r[0] === "Steps"));
-        const known = shown.concat([["Denoise", s.denoise], ["Quality", s.quality]]).some((r) => has(r[1]));
+        const known = shown.concat([["Denoise", s.denoise], ["Quality", s.quality], ["Shape", s.aspect_ratio], ["Size asked for", s.resolution]]).some((r) => has(r[1]));
         if (!known) return api ? "" : section("settings", "Settings", muted("The settings were not recorded for this file."));
         for (const [label, v] of shown) {
             if (api && !has(v)) continue;
@@ -222,6 +225,8 @@
         }
         if (has(s.denoise)) rows.push(textLine("Denoise", s.denoise));
         if (has(s.quality)) rows.push(textLine("Quality", s.quality));
+        if (has(s.aspect_ratio)) rows.push(textLine("Shape", s.aspect_ratio));
+        if (has(s.resolution)) rows.push(textLine("Size asked for", s.resolution));
         return section("settings", "Settings", rows.join(""));
     }
 
@@ -256,14 +261,16 @@
         if (!parts.concat([["", t.total_secs]]).some((p) => num(p[1]) !== null)) return section("time", "Time", muted("Timings were not recorded for this file."));
         const known = parts.map((p, i) => [i, num(p[1])]).filter((p) => p[1] !== null && p[1] > 0);
         const bar = known.length > 1 ? `<div class="ahd-bar" aria-hidden="true">${known.map(([i, s]) => `<i class="ahd-seg${i}" style="flex-grow:${s}"></i>`).join("")}</div>` : "";
-        const rows = parts.map((p, i) => `<div class="ahd-trow"><span class="ahd-dot ahd-seg${i}"></span><span class="ahd-k">${p[0]}</span><span>${duration(p[1]) === null ? NR : esc(duration(p[1]))}</span></div>`).join("");
-        const total = `<div class="ahd-trow total"><span></span><span class="ahd-k">Total</span><span>${duration(t.total_secs) === null ? NR : esc(duration(t.total_secs))}</span></div>`;
+        // these steps are never measured for a Google picture or a joined video, so an empty one is left out
+        const skipEmpty = n.kind === "api_image" || n.kind === "long_video";
+        const rows = parts.map((p, i) => skipEmpty && duration(p[1]) === null ? "" : `<div class="ahd-trow"><span class="ahd-dot ahd-seg${i}"></span><span class="ahd-k">${p[0]}</span><span>${duration(p[1]) === null ? NR : esc(duration(p[1]))}</span></div>`).join("");
+        const total = skipEmpty && duration(t.total_secs) === null ? "" : `<div class="ahd-trow total"><span></span><span class="ahd-k">Total</span><span>${duration(t.total_secs) === null ? NR : esc(duration(t.total_secs))}</span></div>`;
         return section("time", "Time", bar + rows + total);
     }
 
     function machineSection(n) {
         const m = n.machine;
-        if (n.kind === "api_image" && !Object.values(m).some(has)) return "";
+        if (n.kind === "api_image") return "";   // no rented machine behind a Google picture
         if (![m.provider, m.cloud, m.cost_per_hr].some(has)) {
             // the graphics card and its memory are already in the key facts above
             return section("machine", "Machine", muted(m.gpu ? "Nothing more about the machine was recorded." : "Machine details were not recorded for this file."));

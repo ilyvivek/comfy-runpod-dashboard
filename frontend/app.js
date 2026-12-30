@@ -8495,6 +8495,9 @@ async function ensureViewerMeta(force = false) {
                     const entry = { ...row, name, summary: row.summary || {}, graph: row.graph || null, empty: !!(window.AHDetails && window.AHDetails.isEmpty(row)) };
                     const at = viewerMetaCache.findIndex((m) => m.name === name);
                     if (at >= 0) viewerMetaCache[at] = entry; else viewerMetaCache.push(entry);
+                } else {
+                    viewerMetaFailed.add(name);
+                    log(`[Dashboard] The details of ${name} came back empty.`, "warn");
                 }
             } catch (err) {
                 viewerMetaFailed.add(name);

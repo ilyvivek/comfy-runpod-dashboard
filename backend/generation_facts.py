@@ -471,7 +471,8 @@ def _times(f: dict[str, Any]) -> dict[str, Any]:
 
 
 def _combine(values: list[Any]) -> Any:
-    found = list(dict.fromkeys(v for v in values if v is not None))
+    # a wired workflow input arrives as a list: it is not a value to show
+    found = list(dict.fromkeys(v for v in values if v is not None and not isinstance(v, (list, dict))))
     if not found:
         return None
     return found[0] if len(found) == 1 else ", ".join(str(v) for v in found)
