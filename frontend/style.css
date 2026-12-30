@@ -1234,6 +1234,12 @@ body.resizing .topbar { transition: none; }
    modal is always visible on startup with a broken image and cannot be
    closed (bug found 2026-08-25). */
 .feedback-overlay[hidden] { display: none; }
+/* The new look's dialog fade-out (ah.css) is overridden there by the wider "body > *" opacity rule, so dialogs
+   vanished at once. This restates it with enough weight; .hidden still takes effect immediately. */
+html.ah body > .feedback-overlay:not(#ah-bg):not(#ah-reveal-catch):not(#ah-reveal-hint),
+html.ah body > .experiment-overlay:not(#ah-bg):not(#ah-reveal-catch):not(#ah-reveal-hint) { transition: opacity var(--dur-fast, .14s) ease-in, display var(--dur-fast, .14s) allow-discrete; }
+html.ah body > .feedback-overlay[hidden]:not(#ah-bg):not(#ah-reveal-catch):not(#ah-reveal-hint),
+html.ah body > .experiment-overlay[hidden]:not(#ah-bg):not(#ah-reveal-catch):not(#ah-reveal-hint) { opacity: 0; }
 .feedback-modal {
     /* Width hugs the content: the image pane is sized exactly to the image
        (by JS after load) and the feedback panel keeps a guaranteed width. */

@@ -1278,6 +1278,10 @@ async function browseGalleryForTraining() {
     const picked = new Set();
     const ov = document.createElement("div");
     ov.className = "feedback-overlay";
+    const closePicker = () => {
+        if (window.AHMotion) window.AHMotion.closeWithMotion(ov, () => ov.remove(), "ah-fade-out");
+        else ov.remove();
+    };
     const modal = document.createElement("div");
     modal.className = "feedback-modal glass training-modal";
     const head = document.createElement("div");
@@ -1336,19 +1340,19 @@ async function browseGalleryForTraining() {
         await loadReferenceImages();
         renderTrainingGrid();
         toast(`Added ${added} gallery image(s) to the training photos.`, "ok");
-        ov.remove();
+        closePicker();
     });
     const cancelBtn = document.createElement("button");
     cancelBtn.className = "btn btn-ghost";
     cancelBtn.textContent = "Close";
-    cancelBtn.addEventListener("click", () => ov.remove());
+    cancelBtn.addEventListener("click", () => closePicker());
     actions.appendChild(addBtn);
     actions.appendChild(cancelBtn);
     main.appendChild(actions);
     modal.appendChild(main);
     ov.appendChild(modal);
-    closeBtn.addEventListener("click", () => ov.remove());
-    ov.addEventListener("click", (ev) => { if (ev.target === ov) ov.remove(); });
+    closeBtn.addEventListener("click", () => closePicker());
+    ov.addEventListener("click", (ev) => { if (ev.target === ov) closePicker(); });
     document.body.appendChild(ov);
 }
 
@@ -5801,7 +5805,7 @@ function renderCharacterCard(c) {
         await refreshCharacters();
     }));
     actions.appendChild(mkBtn("Delete", async () => {
-        if (!confirm(`Delete character "${c.name}"?`)) return;
+        if (!(await askUser({ title: `Delete character "${c.name}"?`, confirmLabel: "Delete", danger: true }))) return;
         await api(`/api/characters/${c.id}`, { method: "DELETE" });
         await refreshCharacters();
     }));
@@ -6004,7 +6008,7 @@ function renderBodyTypeCard(b) {
         await refreshBodyTypes();
     }));
     actions.appendChild(mkBtn("Delete", async () => {
-        if (!confirm(`Delete body type "${b.name}"?`)) return;
+        if (!(await askUser({ title: `Delete body type "${b.name}"?`, confirmLabel: "Delete", danger: true }))) return;
         await api(`/api/body-types/${b.id}`, { method: "DELETE" });
         await refreshBodyTypes();
     }));
@@ -6075,7 +6079,11 @@ async function revertCharacter(c) {
     const hist = c.history || [];
     if (!hist.length) { toast("No previous versions to revert to.", "error"); return; }
     const last = hist[hist.length - 1];
-    if (!confirm(`Revert "${c.name}" to version ${last.version}?`)) return;
+    if (!(await askUser({ title: `Revert "${c.name}" to version ${last.version}?`, confirmLabel: "Revert" }))) return;
+    // The list may have redrawn while the box was open: never revert to a version that was not shown.
+    const now = charactersCache.find((x) => x.id === c.id);
+    const nowLast = now && (now.history || []).slice(-1)[0];
+    if (!nowLast || nowLast.version !== last.version) { toast("This character changed while the box was open. Nothing was reverted.", "error"); return; }
     const res = await api(`/api/characters/${c.id}/revert`, { method: "POST", body: JSON.stringify({}) });
     if (res && res.ok) { log(`Reverted ${c.name} to v${last.version}.`, "ok"); refreshCharacters(); }
     else toast(`Revert failed: ${(res && res.error) || "unknown"}`, "error");
@@ -6120,7 +6128,11 @@ async function revertBodyType(b) {
     const hist = b.history || [];
     if (!hist.length) { toast("No previous versions to revert to.", "error"); return; }
     const last = hist[hist.length - 1];
-    if (!confirm(`Revert "${b.name}" to version ${last.version}?`)) return;
+    if (!(await askUser({ title: `Revert "${b.name}" to version ${last.version}?`, confirmLabel: "Revert" }))) return;
+    // The list may have redrawn while the box was open: never revert to a version that was not shown.
+    const now = bodyTypesCache.find((x) => x.id === b.id);
+    const nowLast = now && (now.history || []).slice(-1)[0];
+    if (!nowLast || nowLast.version !== last.version) { toast("This body type changed while the box was open. Nothing was reverted.", "error"); return; }
     const res = await api(`/api/body-types/${b.id}/revert`, { method: "POST", body: JSON.stringify({}) });
     if (res && res.ok) { log(`Reverted ${b.name} to v${last.version}.`, "ok"); refreshBodyTypes(); }
     else toast(`Revert failed: ${(res && res.error) || "unknown"}`, "error");
@@ -6743,7 +6755,7 @@ async function saveOutputCopy(name) {
 }
 
 async function deleteOutput(name, rowEl) {
-    if (!confirm(`Delete "${name}" from local storage? This cannot be undone.`)) return;
+    if (!(await askUser({ title: `Delete "${name}" from local storage?`, text: "This cannot be undone.", confirmLabel: "Delete", danger: true }))) return;
     try {
         await api("/api/outputs", { method: "DELETE", body: JSON.stringify({ name }) });
         toast(`Deleted ${name}`);
@@ -8621,28 +8633,41 @@ function recipeKindOf(filename) {
     return /\.(mp4|mov|m4v)$/i.test(filename || "") ? "video" : "image";
 }
 
-/* Generic styled confirmation modal (user mandate 2026-08-31): shows a message
-   with Cancel / <okLabel> buttons. `onConfirm` runs only when the user clicks
-   the confirm button. Used for recipe deletion so nothing is ever deleted
-   without an explicit confirmation. */
-function confirmAction(message, onConfirm, okLabel = "Confirm") {
-    const overlay = $("confirm-overlay");
-    if (!overlay) return;
-    $("confirm-message").textContent = message;
-    const okBtn = $("confirm-ok");
-    okBtn.textContent = okLabel;
-    // One-shot handlers: re-wire on every open so a stale closure can never
-    // fire the previous action.
-    const close = () => { overlay.hidden = true; };
-    const onOk = async () => {
-        close();
-        try { await onConfirm(); } catch (err) { /* caller handles */ }
-    };
-    okBtn.onclick = onOk;
-    $("confirm-cancel").onclick = close;
-    $("confirm-close").onclick = close;
-    overlay.onclick = (e) => { if (e.target === overlay) close(); };
-    overlay.hidden = false;
+/* Every yes/no question goes through the app's own box (window.AHConfirm, ah_shell.js).
+   Only an explicit click on the confirm button returns true: a cancelled, dismissed,
+   unavailable or failed box means NO. One box at a time, so a double click cannot ask
+   twice, and the second click of a double click is ignored inside the box. */
+let askOpen = false;
+async function askUser(opts) {
+    if (askOpen) return false;
+    if (typeof window.AHConfirm !== "function") {
+        log(`[Dashboard] The confirm box is not available, so nothing was done for "${opts.title}".`, "err");
+        return false;
+    }
+    askOpen = true;
+    try {
+        const answer = window.AHConfirm(opts);
+        const box = [...document.querySelectorAll(".ah-ask:not(.ah-fade-out)")].pop();
+        if (box) {
+            box.addEventListener("click", (e) => { if (e.detail > 1) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+            const cancel = box.querySelector(".ah-ask-cancel");
+            if (cancel) cancel.focus(); // a held or repeated Enter cancels instead of confirming
+        }
+        return (await answer) === true;
+    } catch (err) {
+        log(`[Dashboard] The confirm box failed, so nothing was done for "${opts.title}": ${err?.message || err}`, "err");
+        return false;
+    } finally {
+        askOpen = false;
+    }
+}
+
+/* Recipe deletion is never run without an explicit confirmation (user mandate 2026-08-31):
+   `onConfirm` runs only when the user clicks the confirm button. */
+async function confirmAction(message, onConfirm, okLabel = "Confirm") {
+    const [title, ...rest] = String(message).split("\n\n");
+    if (!(await askUser({ title, text: rest.join("\n\n"), confirmLabel: okLabel, danger: true }))) return;
+    try { await onConfirm(); } catch (err) { /* caller handles */ }
 }
 
 async function refreshRecipes() {
@@ -11670,6 +11695,7 @@ async function init() {
     // behind the viewer can no longer scroll when the viewer is open.
     window.addEventListener("keydown", (e) => {
         if ($("viewer-overlay").hidden) return;
+        if (document.querySelector(".ah-ask:not(.ah-fade-out)")) return; // the confirm box owns the keys
         const t = e.target;
         const tag = (t && t.tagName) ? String(t.tagName).toUpperCase() : "";
         const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (t && t.isContentEditable);
@@ -11866,7 +11892,12 @@ async function init() {
     const resetBtn = $("btn-gpu-reset");
     if (resetBtn) {
         resetBtn.addEventListener("click", async () => {
-            if (!window.confirm("Reset ALL GPU performance data? This clears every GPU's reliability stats and cooldowns (both are backed up first). Auto-selection will start fresh, exploring cheapest-first.")) return;
+            if (!(await askUser({
+                title: "Reset ALL GPU performance data?",
+                text: "This clears every GPU's reliability stats and cooldowns (both are backed up first). Auto-selection will start fresh, exploring cheapest-first.",
+                confirmLabel: "Reset",
+                danger: true,
+            }))) return;
             try {
                 const res = await api("/api/gpu/stats/reset", { method: "POST" });
                 if (!res || res.ok === false) {
@@ -17165,13 +17196,15 @@ async function refreshCustomNodes() {
                 <button class="btn btn-ghost btn-small" title="Remove this pack from the registry">✕</button>
             `;
             row.querySelector("button").addEventListener("click", async () => {
-                if (!confirm(`Remove "${pack}" from the custom node registry?`)) return;
+                if (!(await askUser({ title: `Remove "${pack}" from the custom node registry?`, text: "This removes it from the list shown here. The saved entry stays.", confirmLabel: "Remove", danger: true }))) return;
                 try {
                     // We don't have a DELETE endpoint, but we can add with empty URL to effectively remove
                     // Actually, let's just remove from the local display and the user can re-add
                     // For now, we'll just remove from the UI and the backend registry will keep it
                     // A proper DELETE endpoint would be better but this works for now
-                    row.remove();
+                    // The list may have redrawn while the box was open: remove the row shown now.
+                    const shown = [...box.children].find((r) => r.querySelector(".model-name")?.title === pack);
+                    if (shown) shown.remove();
                     log(`[Dashboard] Removed "${pack}" from registry display (backend entry persists until proper DELETE endpoint).`);
                     toast(`Removed "${pack}" from display.`, "success");
                 } catch (err) {
@@ -17228,7 +17261,7 @@ async function refreshListeners() {
             del.textContent = "✕";
             del.title = "Remove this listener";
             del.addEventListener("click", async () => {
-                if (!confirm(`Remove this listener (when ${eventLabel})?`)) return;
+                if (!(await askUser({ title: `Remove this listener (when ${eventLabel})?`, confirmLabel: "Remove", danger: true }))) return;
                 try {
                     await api(`/api/listeners/${encodeURIComponent(l.id)}`, { method: "DELETE" });
                     refreshListeners();
@@ -17574,8 +17607,7 @@ function beginEditReport(heading) {
 
 async function deleteReportItem(heading) {
     if (!heading) return;
-    const ok = window.confirm ? window.confirm(`Delete "${heading}" from the reports file?`) : true;
-    if (!ok) return;
+    if (!(await askUser({ title: `Delete "${heading}" from the reports file?`, confirmLabel: "Delete", danger: true }))) return;
     try {
         await api("/api/reports/delete", { method: "POST", body: JSON.stringify({ heading }) });
         toast("Report deleted.", "ok");
