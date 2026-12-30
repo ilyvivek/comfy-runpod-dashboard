@@ -1162,3 +1162,11 @@ Next time: the build brief gives the startup check as one single command.
 - **What went well:** Parallel Hydrogen Low investigators gathered all 4 evidence-backed answers in ~2 minutes; 1-line fix committed and pushed cleanly (e40338) without touching rontend/ or overlapping Claude Code's build.
 - **Misses:** One initial dist\dashboard.log scan ran in the main chat (could have been delegated entirely to the investigators).
 - **Next time:** Keep even the first log scan inside the parallel investigator helpers when launching them on turn 1.
+
+## 2026-12-30 — Claude Code — UI round: pod cards, job cards, viewer bar, scrolling
+
+- Task: 21-item UI round (pod cards, job cards, viewer, laggy scrolling), 5 implementers plus 1 build helper.
+- Numbers: main 23 steps, avg 104k; helpers 14-21 steps each but avg 109-161k context.
+- Good: helpers split by file ownership, no edit clashes; lag measured before/after (frame avg about 35 to 23 ms headless); one rebuild after the last edit; no look-only streaks.
+- Misses: every helper passed 100k average context within 21 steps, mainly from ah_create.js / ah_gallery.js reads; main chat printed the /newchat file, a whole test script and a long diff; one 90 s page check ran in the foreground.
+- Next time: tell helpers to read functions by grep + short ranges, and review diffs by suspect hunks only.
