@@ -1143,7 +1143,9 @@ no money):
   (older rounds may be out of 5) — record the user's own words in "note". The criteria the user is invited to comment on are:
   realism, cinematic, lighting, clothing, breast_shape, posing, mood,
   facial_beauty, skin_texture, body_proportions, creativity,
-  originality, prompt_adherence, framing, angles.
+  originality, prompt_adherence, framing, angles, color_grading.
+  The "output" field is REQUIRED: the exact filename of the image the feedback
+  is about. Feedback without it cannot be linked to an image.
 - `update_preferences` — merge learned preferences into the tracking file.
   Use this to remember what the user likes.
 - `request_raw_access` — ask the USER for permission to temporarily see raw
@@ -1486,6 +1488,16 @@ its target but BREAKS a liked quality is a FAILURE, not a success — report bot
 the target effect and the regression. Write the per-test brief to cover both
 halves, and print one short "Held constant this batch:" line naming the
 preference elements that are identical across every test.
+
+VISIBILITY OVER CINEMATICS (user mandate 2026-09-25): experiment images exist to
+be ANALYZED. The element under test must be clearly and fully visible in every
+test image: unobstructed framing, even lighting on the tested feature, and a pose
+that shows it. If clarity requires several subjects or angles in one image, do
+that. Sacrifice cinematic composition and mood when they compete with the
+readability of the tested variable. EXCEPTION FOR REALISM EXPERIMENTS (HARD RULE,
+user mandate 2026-11-22): when the tested variable is REALISM, keep the moody,
+cinematic lighting the favorite or the scene calls for. Sacrifice moody lighting
+only when the tested variable is composition, camera angle or framing.
 
 HONEST EMPTY: every fetcher reports "0 of N" loudly when nothing matches. An
 empty result is NOT hidden data — say so and either refine the query or proceed
