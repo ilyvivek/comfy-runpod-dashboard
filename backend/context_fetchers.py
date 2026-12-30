@@ -30,6 +30,7 @@ duplicated here — they keep their existing ```web-tool block machinery.
 """
 from __future__ import annotations
 
+import contextvars
 import logging
 import re
 from pathlib import Path
@@ -42,6 +43,23 @@ logger = logging.getLogger("ContextFetch")
 # section titles, recipe ids, ...). The fetch loop accumulates them per fetcher
 # so a repeated fetch never re-sends an item already sent this turn (dedupe).
 FetcherResult = tuple[str, int, list[str]]
+
+# SIZE SAFEGUARD (all models and providers). Measured real results: everything
+# except the two full-library lists stays under 48k characters, and 99 turns in
+# 100 stay under 280k in total, so normal lookups are never touched.
+RESULT_CHAR_LIMIT = 60_000
+TURN_CHAR_LIMIT = 320_000
+_MIN_RESULT_CHARS = 4_000
+_REPEAT_NOTE = "(already answered this turn - the full result is above in this conversation; it is not sent again)"
+# Must-have knowledge and live state: never refused by the per-turn total.
+_ALWAYS_SENT = {"pod_state", "queue_state", "guidelines_essential", "prompt_blueprint", "prompt_template", "system_rules"}
+# Log-like results: the newest lines are at the end, so a cut keeps the end.
+_KEEP_END = {"logs_tail", "pod_logs", "thinking_history"}
+_BUDGET: contextvars.ContextVar[int] = contextvars.ContextVar("fetch_budget", default=RESULT_CHAR_LIMIT)
+_TURN_KEY = "\0turn"
+# Data that can change while a turn is running. Everything else is read-only
+# within a turn, so a repeat of it is answered with a short note.
+_LIVE = {"pod_state", "queue_state", "logs_tail", "pod_logs", "training_pods", "images_recent", "stall_history", "env_status"}
 Fetcher = Callable[[str, set[str]], Awaitable[FetcherResult]]
 
 # The PROMPT SKELETON categories (user mandate 2026-09-25) — the coverage
@@ -98,10 +116,46 @@ def _render_items(
             f"turn; their full content is ABOVE — read it there and continue. Do NOT request "
             f"them again.)"
         )
+    # Cut at item boundaries when the result would be too large.
+    budget = _BUDGET.get()
     lines = [header]
-    for _k, ls in new:
+    used = len(header)
+    shown: list[str] = []
+    omitted: list[str] = []
+    for key, ls in new:
+        size = sum(len(x) + 1 for x in ls)
+        if used + size > budget:
+            if shown:
+                omitted.append(key)
+                continue
+            ls = _cut_lines("\n".join(ls), budget - used).split("\n")
+            ls.append("  (this item is too large to send whole; the rest was left out)")
+            size = sum(len(x) + 1 for x in ls)
         lines.extend(ls)
-    return "\n".join(lines), len(new), [k for k, _ in new]
+        used += size
+        shown.append(key)
+    if omitted:
+        names = ", ".join(omitted)
+        if len(names) > 3000:
+            names = names[:3000].rsplit(", ", 1)[0] + ", ..."
+        lines.append(
+            f"\nLEFT OUT because of the size limit: {len(omitted)} of {len(new)} item(s): {names}\n"
+            "Ask for the ones you need by name (a narrower query, or the matching search or "
+            "single-item lookup in the FETCHER CATALOG)."
+        )
+        logger.warning("[ContextFetch] size limit: sent %d item(s), left out %d (limit %d characters).", len(shown), len(omitted), budget)
+    return "\n".join(lines), len(shown), shown
+
+
+def _cut_lines(text: str, limit: int, keep_end: bool = False) -> str:
+    """Cut text to about `limit` characters at a line boundary."""
+    if len(text) <= limit:
+        return text
+    if keep_end:
+        part = text[-limit:]
+        return part[part.find("\n") + 1:]
+    part = text[:limit]
+    return part[:part.rfind("\n")] if "\n" in part else part
 
 
 # --------------------------------------------------------------------------
@@ -870,6 +924,10 @@ def _style_clauses_from_prompt(prompt: str) -> list[str]:
 async def _f_favorites_recipes(query: str, seen: set[str]) -> FetcherResult:
     """The user's FAVORITED images as TOOL KNOWLEDGE ONLY (user mandate 2026-09-30).
 
+    With no query: a compact summary of what recurs. With a query (a number of
+    newest favorites, or part of a file name, date or model name): the details of
+    just those.
+
     Reads gallery_favorites.json, locates each favorited PNG under the outputs
     folder, and renders the embedded generation metadata as a model / strength /
     settings view. Prompts and negative prompts are WITHHELD — the favorites'
@@ -893,6 +951,10 @@ async def _f_favorites_recipes(query: str, seen: set[str]) -> FetcherResult:
     missing: list[str] = []
     lora_counts: dict[str, int] = {}
     strength_samples: dict[str, list[float]] = {}
+    base_counts: dict[str, int] = {}
+    other_counts: dict[str, int] = {}
+    settings_counts: dict[str, int] = {}
+    style_counts: dict[str, int] = {}
     for name in names:
         matches: list[Path] = []
         for root in roots:
@@ -910,10 +972,14 @@ async def _f_favorites_recipes(query: str, seen: set[str]) -> FetcherResult:
         summary = summarize_graph(info["graph"]) if info else {}
         lines = [f"  date: {f.parent.name}"]
         if summary.get("checkpoint"):
+            base = str(summary.get("checkpoint"))
+            base_counts[base] = base_counts.get(base, 0) + 1
             lines.append(f"  base: {summary.get('checkpoint')}")
         for m in summary.get("models") or []:
             if m.get("type") in ("text encoder", "vae"):
                 lines.append(f"  {m.get('type')}: {m.get('name')}")
+                other = f"{m.get('type')}: {m.get('name')}"
+                other_counts[other] = other_counts.get(other, 0) + 1
         for l in summary.get("loras") or []:
             st = l.get("strength")
             lines.append(f"  lora: {l.get('name')} strength={st}")
@@ -923,30 +989,67 @@ async def _f_favorites_recipes(query: str, seen: set[str]) -> FetcherResult:
                 strength_samples.setdefault(nm, []).append(float(st))
             except (TypeError, ValueError):
                 pass
-        lines.append(
-            f"  settings: steps={summary.get('steps')} cfg={summary.get('cfg')} "
+        settings = (
+            f"steps={summary.get('steps')} cfg={summary.get('cfg')} "
             f"sampler={summary.get('sampler')} scheduler={summary.get('scheduler')} "
             f"resolution={summary.get('resolution')}"
         )
+        settings_counts[settings] = settings_counts.get(settings, 0) + 1
+        lines.append(f"  settings: {settings}")
         style = _style_clauses_from_prompt(str(summary.get("positive") or ""))
         if style:
             lines.append("  style wording from this favorite (lighting / camera / surface realism only):")
             for clause in style:
+                style_counts[clause] = style_counts.get(clause, 0) + 1
                 lines.append(f"    {clause}")
         lines.append("  (subject, scene and seed WITHHELD — only the style wording above is shared; the design is never copied)")
         items.append((name, lines))
-    header = f"{len(items)} favorited image(s) — TOOL KNOWLEDGE ONLY (designs withheld):"
-    text, count, keys = _render_items(header, items, seen)
+    def _top(counts: dict[str, int], limit: int) -> list[str]:
+        ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        out = [f"  {key}: in {c} favorite(s)" for key, c in ranked[:limit]]
+        if len(ranked) > limit:
+            out.append(f"  ({len(ranked) - limit} rarer one(s) left out)")
+        return out
+
+    # Newest first (the day folder is part of each item's first line).
+    items.sort(key=lambda it: it[1][0], reverse=True)
+    wanted = query.strip().lower()
+    if wanted:
+        if wanted.isdigit():
+            picked = items[:int(wanted)]
+        else:
+            picked = [(n, ls) for n, ls in items if wanted in n.lower() or wanted in "\n".join(ls).lower()]
+        header = f"{len(picked)} of {len(items)} favorited image(s) matching '{query}' - TOOL KNOWLEDGE ONLY (designs withheld):"
+        return _render_items(header, picked, seen)
+    out = [f"{len(items)} favorited image(s) - SUMMARY, TOOL KNOWLEDGE ONLY (designs withheld)."]
+    for title, counts, limit in (
+        ("BASE MODELS", base_counts, 15),
+        ("TEXT ENCODERS AND VAE", other_counts, 10),
+    ):
+        if counts:
+            out += ["", f"{title}:"] + _top(counts, limit)
     if lora_counts:
-        agg = ["", "RECURRENCE ACROSS FAVORITES (tool knowledge — which models the user's liked images share):"]
-        for nm, c in sorted(lora_counts.items(), key=lambda kv: (-kv[1], kv[0])):
+        out += ["", "LORAS (tool knowledge - which models the user's liked images share):"]
+        ranked = sorted(lora_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        for nm, c in ranked[:40]:
             vals = strength_samples.get(nm) or []
-            rng = f" strengths seen: {min(vals):g}-{max(vals):g}" if vals else ""
-            agg.append(f"  {nm}: in {c} favorite(s){rng}")
-        text += "\n" + "\n".join(agg)
+            rng = f" strengths seen: {min(vals):g} to {max(vals):g}" if vals else ""
+            out.append(f"  {nm}: in {c} favorite(s){rng}")
+        if len(ranked) > 40:
+            out.append(f"  ({len(ranked) - 40} rarer one(s) left out)")
+    if settings_counts:
+        out += ["", "SETTINGS:"] + _top(settings_counts, 12)
+    if style_counts:
+        out += ["", "STYLE WORDING (lighting / camera / surface realism only):"] + _top(style_counts, 30)
+    out += ["", "NEWEST FAVORITES: " + ", ".join(n for n, _ in items[:15])]
+    out.append(
+        "For the details of chosen favorites, fetch favorites_recipes again with a query: a number "
+        "(that many newest ones), or part of a file name, date or model name."
+    )
     if missing:
-        text += f"\n({len(missing)} favorited file(s) not found on disk: {', '.join(missing[:10])})"
-    return text, count, keys
+        out.append(f"({len(missing)} favorited file(s) not found on disk)")
+    text = "\n".join(out)
+    return text, len(items), []
 
 
 async def _f_queue_state(query: str, seen: set[str]) -> FetcherResult:
@@ -1693,7 +1796,7 @@ CATALOG_LINES: list[str] = [
     "recipes_list — recipe ids/names only [repeat: no — complete set]",
     "recipe_get — one recipe's TOOL KNOWLEDGE by id/name: model stack + strengths + settings + the user's notes (prompt/negative/seed WITHHELD — knowledge, never a template) [repeat: yes — new recipe]",
     "recipes_search — fuzzy search of recipe NAMES; each match's model stack + strengths + settings + notes (prompt/negative/seed WITHHELD) [repeat: yes — new query]",
-    "favorites_recipes — the user's FAVORITED images as tool knowledge only: base, LoRAs + strengths, settings, recurrence across favorites, plus the STYLE wording only (lighting/camera/surface realism); subject, scene and seed are WITHHELD — designs are never shown [repeat: no — complete set]",
+    "favorites_recipes — the user's FAVORITED images as tool knowledge only. With no query: a summary of what recurs (base models, LoRAs + strengths, settings, STYLE wording for lighting/camera/surface realism, counts). With a query (a number of newest favorites, or part of a file name, date or model name): the details of those. Subject, scene and seed are WITHHELD — designs are never shown [repeat: only with a different query]",
     "queue_state — generation queue jobs [repeat: yes — live data]",
     "training_pods — the LoRA training pods (running + recently finished): name · state · GPU · elapsed · cost · progress · last log line. You can SEE them and report on them, and you can START one with the train_lora action (the LoRA-creation conversation is the consent); you can NEVER cancel or control a running training — only the user can [repeat: yes — live data]",
     "logs_tail — recent app log lines (your own prior turns are filtered out) [repeat: yes — live data]",
@@ -1833,7 +1936,7 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "- video experiment design: fetch guidelines_section \"Video generation\", guidelines_section \"Video parameters\", video_settings, video_loras, video_workflows, open_questions, and guidelines_section Experimentation strategy. Test ONE motion variable at a time (the video LoRA stack and strengths, the text-encoder or checkpoint, the steps / sampler, a quality stage such as hold_identity / refine / interpolate, the prompt's motion and lock wording, or the reference conditioning) with the SAME seed AND the SAME starting image held constant across the whole batch (for image-to-video, make ONE opening still and start every clip in the batch from it). Keep each clip SHORT so the batch stays affordable, and judge the WHOLE clip, not its first frame. Run a baseline plus AS MANY variant clips as the question needs — never cap the batch at two. Every clip is a normal-quality video (six-section prompt, the user's standing video preferences held constant) with the per-clip intent and the experiment_group / experiment_role / experiment_variable tags on every enqueue_generation.",
     "- feedback episode: guidelines_section (META-GUIDELINES), taste_profile",
     "- reproduce a named recipe: recipe_get, pod_state (recipe_get returns TOOL KNOWLEDGE only — the design is still built fresh from the request; never copy a stored prompt/seed)",
-    "- learn from my favorites: favorites_recipes (the model stack, strengths, settings and STYLE wording of the user's starred images — never the design, subject or seed). Propose model-knowledge notes + quality guidelines from it; never copy a favorite's scene or prompt.",
+    "- learn from my favorites: favorites_recipes (a summary of the model stack, strengths, settings and STYLE wording that recur across the user's starred images, with details by query — never the design, subject or seed). Propose model-knowledge notes + quality guidelines from it; never copy a favorite's scene or prompt.",
     "- physique-focused design / body type: recipes_search (physique/body recipes — tool knowledge only), guidelines_section \"Subject & anatomy priorities\", guidelines_section \"LoRA usage\", models_search",
     "- training pods (\"how is my training going\", \"are my LoRAs ready\", \"what is the training doing\"): training_pods. You can SEE every LoRA training run (its state, GPU, cost, progress and last log line) and report on it, and you can START a training with the train_lora action; you can NEVER cancel or control a running training — only the user can",
     "- create a LoRA / train a character or body-type LoRA (\"make a lora\", \"train a character lora\", \"create a body-type lora\"): knowledge_section \"LoRA creation\" (the FULL workflow), guidelines_section \"Reference images — the ways to use a picture\" (how attachments are used), models_search (the model you would use for a normal generation). ALWAYS fetch the LoRA-creation section before you start.",
@@ -1871,6 +1974,7 @@ async def run_fetches(
     receipts: list[dict[str, Any]] = []
     if sent_items is None:
         sent_items = {}
+    turn = sent_items.setdefault(_TURN_KEY, {"chars": 0, "answers": {}})
     for item in fetches:
         if not isinstance(item, dict) or not item:
             continue
@@ -1878,18 +1982,49 @@ async def run_fetches(
         query = str(item.get(name) or "")
         fn = FETCHERS.get(name)
         keys: list[str] = []
-        if fn is None:
+        signature = (name, query.strip().lower())
+        earlier = turn["answers"].get(signature)
+        room = TURN_CHAR_LIMIT - turn["chars"]
+        if fn is not None and earlier is not None and name not in _LIVE:
+            text = _REPEAT_NOTE
+            count = 0
+            logger.info('[ContextFetch] %s query="%s" was already answered this turn - sending a short note.', name, query)
+        elif fn is None:
             text = (f"(unknown fetcher '{name}' — 0. Fetch knowledge_section 'Context fetch' or see the "
                     f"FETCHER CATALOG in your instructions for the valid names.)")
             count = 0
+        elif room <= 0 and name not in _ALWAYS_SENT:
+            text = (f"(NOT SENT: this turn's lookups already reached the size limit of {TURN_CHAR_LIMIT} "
+                    "characters. Answer from what you have; this lookup can be made in a later turn.)")
+            count = 0
+            logger.warning("[ContextFetch] %s refused: this turn's lookups already total %d characters (limit %d).", name, turn["chars"], TURN_CHAR_LIMIT)
         else:
+            budget = RESULT_CHAR_LIMIT if name in _ALWAYS_SENT else max(_MIN_RESULT_CHARS, min(RESULT_CHAR_LIMIT, room))
+            token = _BUDGET.set(budget)
             try:
-                text, count, keys = await fn(query, sent_items.get(name, set()))
+                # A repeat of live data is run again, to see whether it changed.
+                text, count, keys = await fn(query, set() if earlier is not None else sent_items.get(name, set()))
+                if len(text) > budget + _MIN_RESULT_CHARS:
+                    full = len(text)
+                    text = _cut_lines(text, budget, keep_end=name in _KEEP_END)
+                    text += (f"\n(LEFT OUT because of the size limit: {full - len(text)} of {full} characters. "
+                             "Ask with a narrower query for what is missing.)")
+                    keys = []
+                    logger.warning("[ContextFetch] %s cut from %d to %d characters (size limit %d).", name, full, len(text), budget)
+                if earlier is not None and hash(text) == earlier:
+                    text = _REPEAT_NOTE
+                    count, keys = 0, []
+                    logger.info('[ContextFetch] %s query="%s" was already answered this turn - sending a short note.', name, query)
+                else:
+                    turn["answers"][signature] = hash(text)
+                    turn["chars"] += len(text)
             except Exception as exc:  # never let a fetcher break the turn
                 logger.warning("[ContextFetch] fetcher %s failed: %s", name, exc)
                 text = f"(fetcher '{name}' failed: {exc})"
                 count = 0
                 keys = []
+            finally:
+                _BUDGET.reset(token)
         if keys:
             sent_items.setdefault(name, set()).update(keys)
         chars = len(text)

@@ -46,6 +46,7 @@ from typing import Any
 
 import httpx
 
+from backend import turn_guard
 from backend.face_identity import normalize_identities
 
 logger = logging.getLogger("AgentLoop")
@@ -326,6 +327,8 @@ async def approve(run_id: str, approval_id: str, approved: bool) -> dict[str, An
     if session.approval_pending.get("approval_id") != approval_id:
         return {"ok": False, "error": "Approval id mismatch — the card may be stale."}
     session.approval_pending["approved"] = bool(approved)
+    if not approved:
+        turn_guard.run_status(run_id, "denied")
     session.approval_event.set()
     logger.info("[AgentLoop] Run %s approval %s %s.", run_id, approval_id, "APPROVED" if approved else "DENIED")
     return {"ok": True}
@@ -341,6 +344,7 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
     """
     from backend.assistant import (
         _active_model,
+        _attached_app_state,
         _extract_actions,
         _extract_context_fetches,
         _extract_web_tools,
@@ -395,7 +399,7 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
     # rules only; app data is fetched by the model via ```context-fetch blocks
     # (loop below). Shared assembly so the agent loop can never drift from chat.
     system = build_system_prompt()
-    messages = [{"role": "system", "content": system}, *session.messages, {"role": "user", "content": user_text}]
+    messages = [{"role": "system", "content": system}, *turn_guard.slim_history(session.messages), {"role": "user", "content": user_text}]
     # Sanitize the FULL payload right before the httpx call (seen live
     # 2026-09-01 18:29: ag_54ca22cb8813 step 15 launch_pod failed, then
     # the model call here crashed with "Object of type function is not JSON
@@ -414,6 +418,7 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
 
     web_calls = 0
     fetch_rounds = 0
+    _size_track: dict[str, int] = {}
     _fetch_no_progress = False        # set when a fetch round added nothing new
     _fetch_finalize_forced = False    # set once a final, fetch-free answer was forced
     _prev_fetch_keys: set[str] = set()  # fetcher names the previous round requested (fix 2026-11-23)
@@ -426,6 +431,9 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
             _attempt = 0
             while _attempt < 3:
                 _attempt += 1
+                # The payload is a sanitized COPY: refresh it, or lookup results and
+                # the final-answer instruction added below never reach the model.
+                payload["messages"] = _sanitize(messages)
                 resp = await client.post(
                     OPENROUTER_URL,
                     json=payload,
@@ -436,6 +444,7 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
                 data = resp.json()
                 if "error" in data:
                     return {"error": str(data.get("error"))}
+                turn_guard.note_call_size(_size_track, messages, data.get("usage"), _active_model)
                 try:
                     _msg = data["choices"][0]["message"]
                     reply = _msg.get("content") or ""
@@ -454,7 +463,7 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
                 _reply_wo_fetch, fetches = _extract_context_fetches(reply)
                 if fetches:
                     _fetch_keys = {next(iter(f.keys())) for f in fetches if isinstance(f, dict)}
-                    if fetch_rounds < 8 and not _fetch_no_progress:
+                    if not _fetch_finalize_forced and fetch_rounds < 8 and not _fetch_no_progress:
                         fetch_rounds += 1
                         results, _receipts = await _run_context_fetches(fetches, _sent_items)
                         # Fix 2026-11-23 (seen live): logs_tail ALWAYS returns new
@@ -485,15 +494,20 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
                                 else "you have used all 8 fetch rounds")
                         logger.warning("[ContextFetch] agent: forcing a final answer (%s) — the reply had no fix actions/plan.", _why)
                         messages.append({"role": "assistant", "content": reply})
+                        # The live state goes up front, so nothing has to reopen lookups.
+                        _final_state = await _attached_app_state()
+                        if _final_state:
+                            _turn_fetch_keys |= {"pod_state", "queue_state"}
                         messages.append({"role": "user", "content": (
                             f"You may NOT fetch again ({_why}). Give your FINAL answer NOW — emit the "
                             "app-actions (or app-plan) block with the fix step(s) to continue, or the "
                             "text 'give up'. Do NOT emit another ```context-fetch block."
+                            + ("\n\nLIVE APP STATE (read just now):\n" + _final_state if _final_state else "")
                         )})
                         _attempt -= 1
                         continue
                 # Read-only web-tool loop (research may loop until confident).
-                if web_calls < 6:
+                if web_calls < 6 and not _fetch_finalize_forced:
                     _clean, tools = _extract_web_tools(reply)
                     if tools:
                         web_calls += 1
@@ -1070,6 +1084,7 @@ async def _lf_gate(session: AgentSession) -> bool:
         })
         if not ok:
             logger.info("[Agent] Long-form plan NOT approved (cancelled/denied) - stopping run %s before any pod is rented.", session.run_id)
+            turn_guard.run_status(session.run_id, "denied")
             return False
         logger.info("[Agent] Long-form plan approved for run %s - continuing to the pod launch.", session.run_id)
         return True
@@ -4592,6 +4607,7 @@ async def start_agent_run(
         except Exception as exc:
             logger.warning("[Agent] Could not read the plan's script/shot list (%s) - the long-form card is skipped.", exc)
     await register_session(session)
+    turn_guard.run_started(session.goal, session.plan, run_id)
     asyncio.create_task(_run_agent(session))
     logger.info(
         "[AgentLoop] Run %s started (goal=%.80s, %d plan step(s), user GPU: %s, pre-built image: %s).",
@@ -5113,6 +5129,7 @@ async def _run_agent(session: AgentSession) -> None:
                     )
             except Exception as exc:
                 logger.error("[AgentLoop] Run %s could not auto-terminate its pod: %s", session.run_id, exc)
+        turn_guard.run_status(session.run_id, session.status)
         session.done_event.set()
         await drop_session(run_id=session.run_id)
         # RUN-END SUMMARY (user mandate 2026-08-31): log the final status AND

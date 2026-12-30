@@ -37,6 +37,7 @@ try:
 except Exception:  # pragma: no cover - app still works without the optional dep
     _repair_json = None
 
+from backend import turn_guard
 from backend.config import CIVITAI_API_KEY, HF_TOKEN, OPENROUTER_MODEL
 from backend.config import openrouter_api_key as _openrouter_api_key  # FRESH re-read of dist\.env (fix 2026-09-24)
 from backend.runpod_manager import runpod_manager
@@ -3051,6 +3052,11 @@ def _plan_refresh_instruction() -> str:
     )
 
 
+_LOOKUP_LOOP_NOTE = (
+    "The AI kept asking for more lookups instead of answering. Nothing was run. Send your request again."
+)
+
+
 def _fetch_results_message(results_text: str) -> str:
     """The user-message wrapper appended after a context-fetch round."""
     return (
@@ -3676,10 +3682,11 @@ async def _chat_inner(
     _subagents_note = _subagents_runtime_note(_pw_rc, _nb_cfg)
     if _subagents_note:
         user_text = user_text + _subagents_note
+    _hist = turn_guard.slim_history(_stepped_history_window(history))
     _state_text = await _attached_app_state()
     if _state_text:
         user_text = user_text + "\n\nLIVE APP STATE (attached by the app at the start of this turn; do NOT fetch pod_state or queue_state):\n" + _state_text
-    _hist = _stepped_history_window(history)
+    user_text = user_text + turn_guard.plan_states_note(_hist)
     messages = [
         {"role": "system", "content": system},
         *_hist,
@@ -3735,6 +3742,7 @@ async def _chat_inner(
     _sent_items: dict[str, set[str]] = {}  # per-fetcher item keys already sent (dedupe)
     _fetch_finalize_forced = False       # set once we have forced a final, fetch-free answer
     _fetch_no_progress = False           # set when a fetch round added nothing new (stop fetching)
+    _size_track: dict[str, int] = {}     # previous call size, for the cut-off warning
     _all_receipts: list[dict[str, Any]] = []
     # Mods_to_make.md line 5 (2026-09-27): the raw TEXT of each fetch round, so the
     # caller can persist the RESULTS into the conversation history for later turns.
@@ -3798,6 +3806,7 @@ async def _chat_inner(
                     await asyncio.sleep(2 * attempt)
                 continue
             _apply_usage_meta(_last_usage, data, _selection_info)
+            turn_guard.note_call_size(_size_track, messages, data.get("usage"), _active_model)
             _record_call_usage(data, _selection_info, attempt=attempt, turn_id=_turn_id, latency_ms=latency_ms, stream=False, image_count=_image_count)
             try:
                 msg = data["choices"][0]["message"]
@@ -3834,7 +3843,7 @@ async def _chat_inner(
             if _fetches:
                 _round_keys = _fetch_keys_of(_fetches)
                 _state_override = bool(_round_keys & _PLAN_REFRESH_KEYS)
-                if _fetch_rounds < 8 and (not _fetch_no_progress or _state_override):
+                if not _fetch_finalize_forced and _fetch_rounds < 8 and (not _fetch_no_progress or _state_override):
                     _fetch_rounds += 1
                     results, receipts = await _run_context_fetches(_fetches, _sent_items)
                     _all_receipts.extend(receipts)
@@ -3862,20 +3871,28 @@ async def _chat_inner(
                     logger.warning("[ContextFetch] forcing a final answer (%s) — the reply had no plan/actions.", _why)
                     messages.append({"role": "assistant", "content": _reply_wo_fetch})
                     _prompt_labels.append("AI reply — fetch cap reached")
+                    # The live state goes up front, so nothing has to reopen lookups.
+                    _final_state = await _attached_app_state()
+                    if _final_state:
+                        _turn_fetch_keys |= _PLAN_REFRESH_KEYS
                     messages.append({"role": "user", "content": (
                         f"You may NOT fetch again ({_why}). Give your FINAL answer NOW — include "
                         "the app-plan (or app-actions) block if you propose changes. Do NOT emit "
                         "another ```context-fetch block."
+                        + ("\n\nLIVE APP STATE (read just now):\n" + _final_state if _final_state else "")
                     )})
                     _prompt_labels.append("Instruction — final answer, no more fetches")
                     attempt -= 1
                     continue
+                if _fetch_finalize_forced and not actions and not plan and not clean_reply.strip():
+                    logger.warning("[ContextFetch] the AI asked for lookups again after its final-answer instruction - ending the turn.")
+                    reply = clean_reply = _LOOKUP_LOOP_NOTE
             # READ-ONLY WEB-TOOL LOOP (2026-08-27): if the model emitted a
             # ```web-tool block, execute it server-side (NO approval — read-only
             # lookups only), append the results as a user message, and re-call
             # the model. Capped at 3 tool calls per turn to bound cost/latency.
             # State-changing actions still go through app-actions + approval.
-            if _web_tool_calls < 3:
+            if _web_tool_calls < 3 and not _fetch_finalize_forced:
                 _clean, tools = _extract_web_tools(reply)
                 if tools:
                     _web_tool_calls += 1
@@ -3984,6 +4001,7 @@ async def _chat_inner(
             _log_ai_behavior(clean_reply, reasoning, actions, plan)
             _scan_reply_for_confusion(clean_reply)
             record_thinking(reasoning, clean_reply)
+            turn_guard.record_plan(message, plan)
             result: dict[str, Any] = {
                 "reply": clean_reply,
                 "actions": actions,
@@ -3998,7 +4016,7 @@ async def _chat_inner(
                 # round this turn, so the frontend can persist the RESULTS (not just
                 # the receipts) into the conversation history — the AI then sees the
                 # data it already received on later turns and does not re-fetch it.
-                "fetch_results": _fetch_results_texts,
+                "fetch_results": [turn_guard.lookup_notes(t) for t in _fetch_results_texts],
                 # PROMPT VIEWER (user request 2026-09-26): the exact prompt sent
                 # to the model on the FINAL call of this turn, as labeled,
                 # collapsible pieces. `model` names the model used.
@@ -4271,10 +4289,11 @@ async def _chat_stream_inner(
     _subagents_note = _subagents_runtime_note(_pw_rc, _nb_cfg)
     if _subagents_note:
         user_text = user_text + _subagents_note
+    _hist = turn_guard.slim_history(_stepped_history_window(history))
     _state_text = await _attached_app_state()
     if _state_text:
         user_text = user_text + "\n\nLIVE APP STATE (attached by the app at the start of this turn; do NOT fetch pod_state or queue_state):\n" + _state_text
-    _hist = _stepped_history_window(history)
+    user_text = user_text + turn_guard.plan_states_note(_hist)
     messages = [
         {"role": "system", "content": system},
         *_hist,
@@ -4334,6 +4353,7 @@ async def _chat_stream_inner(
     _sent_items: dict[str, set[str]] = {}  # per-fetcher item keys already sent (dedupe)
     _fetch_finalize_forced = False       # set once we have forced a final, fetch-free answer
     _fetch_no_progress = False           # set when a fetch round added nothing new (stop fetching)
+    _size_track: dict[str, int] = {}     # previous call size, for the cut-off warning
     _all_receipts: list[dict[str, Any]] = []
     # Mods_to_make.md line 5 (2026-09-27): the raw TEXT of each fetch round, so the
     # caller can persist the RESULTS into the conversation history for later turns.
@@ -4557,6 +4577,7 @@ async def _chat_stream_inner(
                         )
                     _call_data = {"id": _stream_meta.get("id"), "model": _stream_meta.get("model"), "provider": _stream_meta.get("provider"), "usage": _last_call_usage}
                     _apply_usage_meta(_last_usage, _call_data, _selection_info)
+                    turn_guard.note_call_size(_size_track, messages, _last_call_usage, _active_model)
                     _record_call_usage(_call_data, _selection_info, attempt=attempt, turn_id=_turn_id, latency_ms=latency_ms, stream=True, image_count=_image_count)
                     clean_reply, actions, invalid_block, json_error, plan, _raw_plan = _extract_actions(reply)
                     logger.info("[Assistant] Streamed reply received (%d characters, %d proposed action(s), %d plan step(s), %d reasoning chars) on attempt %d.", len(clean_reply), len(actions), len(plan), len(reasoning), attempt)
@@ -4576,7 +4597,7 @@ async def _chat_stream_inner(
                     if _fetches:
                         _round_keys = _fetch_keys_of(_fetches)
                         _state_override = bool(_round_keys & _PLAN_REFRESH_KEYS)
-                        if _fetch_rounds < 8 and (not _fetch_no_progress or _state_override):
+                        if not _fetch_finalize_forced and _fetch_rounds < 8 and (not _fetch_no_progress or _state_override):
                             _fetch_rounds += 1
                             results, receipts = await _run_context_fetches(_fetches, _sent_items)
                             _all_receipts.extend(receipts)
@@ -4590,7 +4611,7 @@ async def _chat_stream_inner(
                             if _state_override:
                                 logger.info("[ContextFetch] the round carried pod_state/queue_state — executed even though an earlier round added nothing new.")
                             logger.info("[ContextFetch] round %d/8: executed %d fetch(es); feeding results back to the model.", _fetch_rounds, len(_fetches))
-                            yield {"type": "fetch", "receipts": receipts, "results": results}
+                            yield {"type": "fetch", "receipts": receipts, "results": turn_guard.lookup_notes(results)}
                             messages.append({"role": "assistant", "content": reply})
                             _prompt_labels.append(f"AI reply — before fetch (round {_fetch_rounds})")
                             messages.append({"role": "user", "content": _fetch_results_message(results)})
@@ -4609,18 +4630,26 @@ async def _chat_stream_inner(
                             logger.warning("[ContextFetch] forcing a final answer (%s) — the reply had no plan/actions.", _why)
                             messages.append({"role": "assistant", "content": _reply_wo_fetch})
                             _prompt_labels.append("AI reply — fetch cap reached")
+                            # The live state goes up front, so nothing has to reopen lookups.
+                            _final_state = await _attached_app_state()
+                            if _final_state:
+                                _turn_fetch_keys |= _PLAN_REFRESH_KEYS
                             messages.append({"role": "user", "content": (
                                 f"You may NOT fetch again ({_why}). Give your FINAL answer NOW — include "
                                 "the app-plan (or app-actions) block if you propose changes. Do NOT emit "
                                 "another ```context-fetch block."
+                                + ("\n\nLIVE APP STATE (read just now):\n" + _final_state if _final_state else "")
                             )})
                             _prompt_labels.append("Instruction — final answer, no more fetches")
                             attempt -= 1
                             continue
+                        if _fetch_finalize_forced and not actions and not plan and not clean_reply.strip():
+                            logger.warning("[ContextFetch] the AI asked for lookups again after its final-answer instruction - ending the turn.")
+                            reply = clean_reply = _LOOKUP_LOOP_NOTE
                     # READ-ONLY WEB-TOOL LOOP (2026-08-27): same as chat() — if
                     # the model emitted a ```web-tool block, execute it (NO
                     # approval, read-only), feed results back, and re-call.
-                    if _web_tool_calls < 3:
+                    if _web_tool_calls < 3 and not _fetch_finalize_forced:
                         _clean, tools = _extract_web_tools(reply)
                         if tools:
                             _web_tool_calls += 1
@@ -5086,11 +5115,11 @@ async def _chat_stream_inner(
                                     _pw_reply = _pw_msg.get("content") or ""
                                     _pw_reasoning = _pw_msg.get("reasoning") or _pw_msg.get("reasoning_content") or ""
                                     _pw_wo_fetch, _pw_fetches = _extract_context_fetches(_pw_reply)
-                                    if _pw_fetches and _pw_fetch_rounds < 2:
+                                    if _pw_fetches and _pw_fetch_rounds < 2 and not _fetch_finalize_forced:
                                         _pw_fetch_rounds += 1
                                         _pw_fetch_res, _pw_receipts = await _run_context_fetches(_pw_fetches, _sent_items)
                                         logger.info("[Assistant] Plan-Writer: Stage 2 context-fetch round %d/2 (%d fetch(es)).", _pw_fetch_rounds, len(_pw_fetches))
-                                        yield {"type": "fetch", "receipts": _pw_receipts, "results": _pw_fetch_res}
+                                        yield {"type": "fetch", "receipts": _pw_receipts, "results": turn_guard.lookup_notes(_pw_fetch_res)}
                                         _pw_messages.append({"role": "assistant", "content": _pw_reply})
                                         _pw_messages.append({"role": "user", "content": _fetch_results_message(_pw_fetch_res)})
                                         continue
@@ -5212,6 +5241,7 @@ async def _chat_stream_inner(
                             "[Assistant] Stripped refusal text from raw_reply before history storage (%d -> %d chars).",
                             len(reply), len(_safe_raw_reply),
                         )
+                    turn_guard.record_plan(message, plan)
                     done_event: dict[str, Any] = {
                         "type": "done",
                         "reply": clean_reply,
@@ -5234,7 +5264,7 @@ async def _chat_stream_inner(
                         # fetch round this turn, so the frontend can persist the
                         # RESULTS (not just the receipts) into the conversation
                         # history — the AI then sees that data on later turns.
-                        "fetch_results": _fetch_results_texts,
+                        "fetch_results": [turn_guard.lookup_notes(t) for t in _fetch_results_texts],
                         # PROMPT VIEWER (user request 2026-09-26): the exact prompt
                         # sent to the model on the FINAL call of this turn, as
                         # labeled, collapsible pieces (system prompt split into its
