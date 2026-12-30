@@ -244,7 +244,7 @@ async def resolve_final_download_url(download_url: str) -> str:
                 if resp.status_code in (301, 302, 303, 307, 308):
                     final_url = resp.headers.get("Location")
                     if final_url:
-                        logger.info("[Civitai] Resolved download URL redirect: %s -> %s", download_url[:80], final_url[:80])
+                        logger.info("[Civitai] Resolved download URL redirect: %s -> %s", download_url.split('?')[0][:80], final_url.split('?')[0][:80])
                         return final_url
                 last_err = f"HTTP {resp.status_code}"
         except Exception as exc:
@@ -252,7 +252,7 @@ async def resolve_final_download_url(download_url: str) -> str:
         if attempt < 2:
             await asyncio.sleep(2)
 
-    logger.warning("[Civitai] Could not resolve final download URL for %s after 3 attempts: %s (using original)", download_url[:80], last_err)
+    logger.warning("[Civitai] Could not resolve final download URL for %s after 3 attempts: %s (using original)", download_url.split('?')[0][:80], last_err)
     return download_url
 
 
