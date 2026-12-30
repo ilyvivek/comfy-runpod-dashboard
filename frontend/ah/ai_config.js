@@ -842,7 +842,7 @@
             show(false, err.message || String(err));
         } finally {
             state.saving = false;
-            els.subSave.disabled = false;
+            els.subSave.disabled = !state.sub.loaded;
         }
     }
 
@@ -949,7 +949,7 @@
         els.tabConfig.setAttribute("aria-selected", isSub ? "false" : "true");
         els.tabSub.setAttribute("aria-selected", isSub ? "true" : "false");
         if (isSub) els.draftTitle.textContent = "Subagents";
-        els.pwToggle.checked = !!state.sub.enabled;
+        els.pwToggle.checked = !!(state.sub.loaded && state.sub.enabled);
         els.pwToggle.disabled = !state.sub.loaded;
         els.rolePlanWriter.hidden = !state.sub.loaded || !state.sub.enabled;
         els.subSave.disabled = !state.sub.loaded || state.saving;
@@ -1083,6 +1083,9 @@
         state.panel = "config";
         state.activeRole = "thinking";
         state.sub.dirty = false;
+        // Never show or save the values from an earlier opening: locked until the fresh ones arrive.
+        state.sub.loaded = false;
+        state.sub.error = "";
         state.browserOpen = true;
         els.testResult.hidden = true;
         els.browserOverlay.hidden = false;

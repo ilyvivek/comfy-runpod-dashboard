@@ -11,6 +11,8 @@ import time
 import uuid
 from typing import Any, Optional
 
+from fastapi import HTTPException
+
 from backend.data_paths import data_file
 
 logger = logging.getLogger("AIEngine")
@@ -18,6 +20,15 @@ logger = logging.getLogger("AIEngine")
 FILE = "ai_configurations.json"
 _LOCK = threading.RLock()
 ENGINES = ("openrouter", "claude_cli", "antigravity_cli", "gemini_web")
+
+
+class SettingsUnreadable(HTTPException):
+    """Saving was refused; the API answers with this plain-English message."""
+
+    def __init__(self) -> None:
+        super().__init__(status_code=409, detail=(
+            f"Not saved: your AI settings file ({FILE}) exists but cannot be read, and saving would "
+            "overwrite it. The file was left untouched. Repair or rename it, then try again."))
 
 
 def default_role(engine: str, model: str, effort: str = "", temperature: Optional[float] = None, max_tokens: int = 0, cheapest: bool = True) -> dict:
@@ -183,12 +194,33 @@ def set_plan_writer(body: dict) -> dict:
     if enabled and not role["model"]:
         raise ValueError("Pick a model for the Plan Writer first.")
     with _LOCK:
-        d = load()
+        d = _load_for_save()
         d["plan_writer"] = {"enabled": enabled, "explicit": True, **role}
         _write(d)
         logger.info("[AIEngine] Saved the Plan Writer setting: enabled=%s %s/%s (effort '%s').",
                     enabled, role["engine"], role["model"], role["effort"])
         return d["plan_writer"]
+
+
+def _read_file(path) -> dict:
+    """The saved file; raises when it cannot be read or is not in the expected shape."""
+    d = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(d, dict) and isinstance(d.get("configs"), list) and d["configs"]:
+        return d
+    raise ValueError("it is empty or not in the expected shape")
+
+
+def _load_for_save() -> dict:
+    """load() for callers about to write: refuses instead of saving the starter set over the user's file."""
+    with _LOCK:
+        path = data_file(FILE)
+        if path.exists():
+            try:
+                _read_file(path)
+            except Exception as exc:
+                logger.warning("[AIEngine] Refused to save: could not read %s (%s); the file is left untouched.", FILE, exc)
+                raise SettingsUnreadable() from exc
+        return load()
 
 
 def load() -> dict:
@@ -197,17 +229,14 @@ def load() -> dict:
         path = data_file(FILE)
         if path.exists():
             try:
-                d = json.loads(path.read_text(encoding="utf-8"))
-                if isinstance(d, dict) and isinstance(d.get("configs"), list) and d["configs"]:
-                    if not isinstance(d.get("plan_writer"), dict):
-                        d["plan_writer"] = _initial_plan_writer(d)
-                        try:
-                            _write(d)
-                        except Exception as exc:
-                            logger.warning("[AIEngine] Could not save the Plan Writer setting to %s: %s", FILE, exc)
-                    return d
-                logger.warning("[AIEngine] %s is empty or unreadable in shape; using the starter set in memory only (file kept as is).", FILE)
-                return _seed()
+                d = _read_file(path)
+                if not isinstance(d.get("plan_writer"), dict):
+                    d["plan_writer"] = _initial_plan_writer(d)
+                    try:
+                        _write(d)
+                    except Exception as exc:
+                        logger.warning("[AIEngine] Could not save the Plan Writer setting to %s: %s", FILE, exc)
+                return d
             except Exception as exc:
                 logger.warning("[AIEngine] Could not read %s (%s); using the starter set in memory only (file kept as is).", FILE, exc)
                 return _seed()
@@ -248,7 +277,7 @@ def active() -> dict:
 
 def set_active(cid: str) -> dict:
     with _LOCK:
-        d = load()
+        d = _load_for_save()
         if not any(c.get("id") == cid for c in d["configs"]):
             raise KeyError(cid)
         d["active"] = cid
@@ -259,7 +288,7 @@ def set_active(cid: str) -> dict:
 
 def upsert(c: dict) -> dict:
     with _LOCK:
-        d = load()
+        d = _load_for_save()
         ids = {x["id"] for x in d["configs"]}
         norm = normalize_config(c, ids - {str(c.get("id") or "")})
         for i, x in enumerate(d["configs"]):
@@ -279,7 +308,7 @@ def upsert(c: dict) -> dict:
 
 def delete(cid: str) -> None:
     with _LOCK:
-        d = load()
+        d = _load_for_save()
         if len(d["configs"]) <= 1:
             raise ValueError("Keep at least one configuration.")
         d["configs"] = [c for c in d["configs"] if c["id"] != cid]

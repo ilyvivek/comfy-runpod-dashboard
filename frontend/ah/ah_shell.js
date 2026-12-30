@@ -580,7 +580,7 @@
         return "info";
     }
     // Bottom-right corner. When a button row or the composer sits there, the stack is lifted above it.
-    const TOAST_KEEP_CLEAR = "#assistant-send, #assistant-input, .viewer-details-actions, .ah-v-bar, .ah-v-actions, .ah-bp-actions, .ah-ab-foot, .ah-ask-actions";
+    const TOAST_KEEP_CLEAR = "#assistant-send, #assistant-input, .viewer-details-actions, .ah-v-dock, .ah-bp-actions, .ah-ab-foot, .ah-ask-actions";
     function placeToasts() {
         const box = $("ah-toasts");
         if (!box) return;
@@ -694,6 +694,25 @@
         events.forEach((n) => el.addEventListener(n, end));
         const t = setTimeout(end, ms);
     }
+    function runDone(fn) {
+        try { if (fn) fn(); } catch (e) { AH.log("Step after animation failed: " + (e && e.message || e), "warn"); }
+    }
+    // A new expand/collapse first runs the interrupted call's done (without its cleanup),
+    // so the newer call's state is applied last and the old timer is ignored.
+    function interrupt(el) {
+        el._ahMove = (el._ahMove || 0) + 1;
+        while (el._ahDone) { const d = el._ahDone; el._ahDone = null; runDone(d); }
+    }
+    function restStyles(el) { el.classList.remove("ah-expand"); el.style.height = ""; el.style.opacity = ""; }
+    function whenMoved(el, done, apply) {
+        const token = el._ahMove = (el._ahMove || 0) + 1;
+        el._ahDone = done || null;
+        once(el, ["transitionend"], 400, () => {
+            if (el._ahMove !== token) return;
+            const d = el._ahDone; el._ahDone = null;
+            apply(); runDone(d);
+        });
+    }
     window.AHMotion = {
         closeWithMotion(el, done, cls) {
             const finish = () => { try { if (done) done(); } catch (e) { AH.log("Close after animation failed: " + (e && e.message || e), "warn"); } };
@@ -704,24 +723,24 @@
         },
         expand(el, done) {
             if (!el) return;
+            interrupt(el);
             el.hidden = false;
-            if (still()) { if (done) done(); return; }
+            if (still()) { restStyles(el); runDone(done); return; }
             el.classList.add("ah-expand");
             el.style.height = "auto";
             const h = el.scrollHeight;
             el.style.height = "0px"; el.style.opacity = "0"; void el.offsetHeight;
             el.style.height = h + "px"; el.style.opacity = "1";
-            const token = el._ahMove = (el._ahMove || 0) + 1;
-            once(el, ["transitionend"], 400, () => { if (el._ahMove !== token) return; el.classList.remove("ah-expand"); el.style.height = ""; el.style.opacity = ""; if (done) done(); });
+            whenMoved(el, done, () => restStyles(el));
         },
         collapse(el, done) {
             if (!el) return;
-            const finish = () => { el.hidden = true; el.classList.remove("ah-expand"); el.style.height = ""; el.style.opacity = ""; if (done) done(); };
-            if (still() || el.hidden) { finish(); return; }
+            interrupt(el);
+            const rest = () => { el.hidden = true; restStyles(el); };
+            if (still() || el.hidden) { rest(); runDone(done); return; }
             el.style.height = el.offsetHeight + "px"; el.classList.add("ah-expand"); void el.offsetHeight;
             el.style.height = "0px"; el.style.opacity = "0";
-            const token = el._ahMove = (el._ahMove || 0) + 1;
-            once(el, ["transitionend"], 400, () => { if (el._ahMove === token) finish(); });
+            whenMoved(el, done, rest);
         },
     };
 
@@ -759,6 +778,8 @@
             };
             const onAskKey = (e) => {
                 e.stopImmediatePropagation();
+                // A key still held from opening the box must not answer it (or click the focused button).
+                if (e.repeat) { e.preventDefault(); return; }
                 if (e.key === "Escape") { e.preventDefault(); close(false); }
                 else if (e.key === "Tab") { e.preventDefault(); (document.activeElement === ok ? cancel : ok).focus(); }
                 else if (e.key === "Enter") { e.preventDefault(); close(document.activeElement === ok); }
