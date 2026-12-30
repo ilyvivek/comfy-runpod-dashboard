@@ -2049,7 +2049,7 @@ class ComfyClient:
             # ComfyUI announces execution_success BEFORE it files the prompt in /history, so a fetch a
             # fraction of a second later can return {}. Wait for the entry before giving up.
             history = await self._wait_for_history_entry(prompt_id, history)
-            _note_history_times(prompt_id, history)
+        _note_history_times(prompt_id, history)
         outputs = history.get("outputs", {})
         if not outputs:
             logger.warning("[ComfyClient] History for prompt %s contained 0 outputs (expected at least one). Full history keys: %s", prompt_id, list(history.keys()))
