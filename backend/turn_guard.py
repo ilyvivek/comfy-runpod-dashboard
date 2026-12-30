@@ -113,6 +113,40 @@ def _plan_types(plan: list[Any]) -> list[str]:
     return out
 
 
+def _history_plan_types(block: str) -> list[str]:
+    """The step action types of one stored app-plan block (the same ones record_plan keeps).
+
+    A "type" elsewhere in the plan (a model's type, a cast entry) is not a step.
+    """
+    text = str(block or "").strip()
+    try:
+        parsed: Any = json.loads(text)
+    except ValueError:
+        try:
+            from backend.assistant import _repair_actions_json
+            parsed = _repair_actions_json(text)
+        except Exception as exc:
+            logger.warning("[TurnGuard] Could not repair a stored plan block (%s).", exc)
+            parsed = None
+    steps = parsed.get("plan") if isinstance(parsed, dict) else parsed
+    if not isinstance(steps, list):
+        logger.info("[TurnGuard] A stored plan block is not readable JSON - taking every \"type\" in its text instead.")
+        return _TYPE_RE.findall(text)
+    out = []
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        # The same step shapes the plan normaliser accepts.
+        nested = step.get("action", step.get("step"))
+        if isinstance(nested, dict):
+            out.append(str(nested.get("type") or ""))
+        elif isinstance(nested, str) and "action" not in step:
+            out.append(nested.strip())
+        elif step.get("type"):
+            out.append(str(step.get("type")))
+    return out
+
+
 def _norm(text: str) -> str:
     return " ".join(str(text or "").split())[:200]
 
@@ -230,10 +264,10 @@ def plan_states_note(history: list[dict[str, Any]]) -> str:
         if h.get("role") == "user":
             request = h["content"]
             continue
-        for block in _PLAN_BLOCK_RE.findall(slim_content(h["content"])):
-            types = _TYPE_RE.findall(block)
-            if types:
-                seen.append((_norm(request), types))
+        # One reply is one recorded plan, even when it carries several app-plan blocks.
+        types = [t for block in _PLAN_BLOCK_RE.findall(slim_content(h["content"])) for t in _history_plan_types(block)]
+        if types:
+            seen.append((_norm(request), types))
     if not seen:
         return ""
     with _LOCK:

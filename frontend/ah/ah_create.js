@@ -2114,7 +2114,9 @@
             if (!x) { a.appendChild(y.cloneNode(true)); continue; }
             if (x.nodeType !== y.nodeType || x.nodeName !== y.nodeName) { a.replaceChild(y.cloneNode(true), x); continue; }
             if (x.nodeType !== 1) { if (x.nodeValue !== y.nodeValue) x.nodeValue = y.nodeValue; continue; }
-            for (const at of Array.from(x.attributes)) if (!y.hasAttribute(at.name)) x.removeAttribute(at.name);
+            // the live preview's own load / error handlers set its visibility: a redraw must not undo that
+            const keepStyle = x.classList.contains("ah-job-prev");
+            for (const at of Array.from(x.attributes)) if (!y.hasAttribute(at.name) && !(keepStyle && at.name === "style")) x.removeAttribute(at.name);
             for (const at of Array.from(y.attributes)) if (x.getAttribute(at.name) !== at.value) x.setAttribute(at.name, at.value);
             morphChildren(x, y);
         }
@@ -2507,7 +2509,7 @@
             source: r.source,
             created_at: r.ts,
             started_at: r.ts,
-            finished_at: r.dur ? r.ts + r.dur : 0,
+            finished_at: Number(r.fin) || 0,   // dur is generation time only; no stored finish time = none shown
             exec_secs: r.gen ? r.dur : 0,   // records saved before 2026-12-30 held queue + setup time: show none
             _tm: r.tm || null,
             _thumbUrl: r.name ? u.thumbUrl : "",
@@ -3333,10 +3335,30 @@
     }
     window.addEventListener("civitai-published-changed", syncCardActs);
 
+    // The viewers and the Gallery send no "favourites changed" event, so the hearts are read again
+    // when a viewer closes or the Create view comes back.
+    function watchFavChanges() {
+        let timer = 0;
+        const refresh = () => {
+            clearTimeout(timer);
+            timer = setTimeout(() => { if (createVisible()) loadFavs(true).then(syncCardActs).catch(() => {}); }, 150);
+        };
+        new MutationObserver((list) => {
+            if (list.some((m) => (m.target.id === "ah-viewer" || m.target.id === "viewer-overlay") && m.target.hidden)) refresh();
+        }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["hidden"] });
+        const root = document.documentElement;
+        let onCreate = root.classList.contains("ah-on-create");
+        new MutationObserver(() => {
+            const now = root.classList.contains("ah-on-create");
+            if (now && !onCreate) refresh();
+            onCreate = now;
+        }).observe(root, { attributes: true, attributeFilter: ["class"] });
+    }
+
     function cardDetailsHtml(j, xpIt, name) {
         const p = j.params || {};
         const eid = String((xpIt && xpIt.eid) || j._expId || S.expIds[name] || "");
-        const made = Number(j.finished_at || j.created_at) || 0;
+        const made = Number(j._stored ? j.finished_at : (j.finished_at || j.created_at)) || 0;
         const note = String(S.expNotes[name] || p.feedback || "").trim();
         const tm = jobTimes(j);
         const took = (v) => (v == null ? "—" : fmtStatDur(v));
@@ -7217,6 +7239,7 @@
         window.addEventListener("beforeunload", saveOnUnload);
         document.addEventListener("visibilitychange", () => { if (document.hidden) saveOnUnload(); });
         wireHoverBar();
+        watchFavChanges();
         window.addEventListener("ah-plan-retry", (e) => onPlanRetry((e && e.detail) || {}));
         // The gallery viewer deleted an image that is in this session: it leaves the Outputs panel too.
         window.addEventListener("ah:output-deleted", (e) => {

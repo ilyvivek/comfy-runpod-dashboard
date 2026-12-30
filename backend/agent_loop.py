@@ -348,6 +348,7 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
         _extract_actions,
         _extract_context_fetches,
         _extract_web_tools,
+        _strip_unrun_web_tools,
         _fetch_results_message,
         _fetch_round_had_no_progress,
         _reasoning_effort_payload,
@@ -550,6 +551,7 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
                         "plan": [],
                         "error": "The AI kept requesting context fetches after being told to stop — reply carried no fix actions.",
                     }
+                clean = _strip_unrun_web_tools(clean, actions, plan)   # a block left here is not going to be run
                 return {"reply": clean, "actions": actions, "plan": plan, "turn_fetch_keys": set(_turn_fetch_keys)}
     except Exception as exc:
         logger.warning("[AgentLoop] Model call failed: %s", exc)

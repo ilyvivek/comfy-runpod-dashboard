@@ -299,7 +299,7 @@ def title_for(path: Path) -> str:
     from backend.image_metadata import read_post_title_metadata, recipe_for_path
 
     path = Path(path)
-    if path.suffix.lower() in (".mp4", ".webm"):
+    if path.suffix.lower() in (".mp4", ".webm", ".mov"):
         try:
             import json as _json
             side = path.with_name(path.name + ".json")

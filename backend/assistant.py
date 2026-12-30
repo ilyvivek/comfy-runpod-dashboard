@@ -3057,6 +3057,15 @@ _LOOKUP_LOOP_NOTE = (
 )
 
 
+def _strip_unrun_web_tools(clean_reply: str, actions: list, plan: list) -> str:
+    """Remove web-tool blocks that will not be run, so the user never sees the raw block."""
+    if not _WEBTOOL_RE.search(clean_reply or ""):
+        return clean_reply
+    logger.warning("[Assistant] the reply still asks for a web lookup after lookups were closed - removing the block.")
+    stripped = _WEBTOOL_RE.sub("", clean_reply).strip()
+    return stripped if (stripped or actions or plan) else _LOOKUP_LOOP_NOTE
+
+
 def _fetch_results_message(results_text: str) -> str:
     """The user-message wrapper appended after a context-fetch round."""
     return (
@@ -3910,6 +3919,9 @@ async def _chat_inner(
                     _prompt_labels.append("Web-tool results")
                     attempt -= 1
                     continue
+            # Whatever web-tool block is left here is not going to be run.
+            clean_reply = _strip_unrun_web_tools(clean_reply, actions, plan)
+            reply = _strip_unrun_web_tools(reply, actions, plan)
             if invalid_block and _invalid_retries < 2:
                 # Up to TWO polite retries: tell the model what was wrong and ask
                 # it to resend the SAME proposals corrected.
@@ -4667,6 +4679,9 @@ async def _chat_stream_inner(
                             _prompt_labels.append("Web-tool results")
                             attempt -= 1
                             continue
+                    # Whatever web-tool block is left here is not going to be run.
+                    clean_reply = _strip_unrun_web_tools(clean_reply, actions, plan)
+                    reply = _strip_unrun_web_tools(reply, actions, plan)
                     if invalid_block and _invalid_retries < 2:
                         _invalid_retries += 1
                         _is_job_check = str(json_error or "").startswith(PLAN_JOB_CHECK_MARKER)
