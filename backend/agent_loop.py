@@ -2059,14 +2059,6 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         retry_count = int(action.get("retry_count") or 0)
         queue_job_id = str(action.get("_nb_queue_job_id") or "")
         logger.info("[FlashDiag] generate_nano_banana start: backend=%s job_id=%s", nb_backend, queue_job_id)
-        try:
-            import sys as _sys
-            _main_mod = _sys.modules.get("__main__")
-            _watcher = getattr(_main_mod, "start_flash_diag_watcher", None)
-            if callable(_watcher):
-                _watcher(15.0)
-        except Exception:
-            pass
 
         loop = asyncio.get_running_loop()
         done_ev = asyncio.Event()
