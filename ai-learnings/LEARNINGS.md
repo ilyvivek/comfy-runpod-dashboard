@@ -191,3 +191,6 @@ helper** — the user never has to switch the main chat's model or thinking leve
 62. - Before a brief asks a helper to confirm a log line, grep where that line is written (browser console or dashboard.log). (Claude Code, 2026-12-30)
 63. - When one UI view replaces another, list every element the old one showed and confirm each is kept or was dropped by the user's choice. (Claude Code, 2026-12-30)
 64. - Before building a changed screen-refresh function, run it at least twice in a headless page; the first draw can be right and the second wrong. (Claude Code, 2026-12-30)
+65. - Every brief with a headless page check says: run it in the foreground with a hard `timeout` and wait_until "domcontentloaded" (never networkidle: the app's websocket/polling keeps it busy). (Claude Code, 2026-12-30)
+66. - Every UI screenshot brief hides or greys all user media before the first capture and verifies it by script before opening a picture. (Claude Code, 2026-12-30)
+67. - When the user approves a plan with 4+ workstreams and the main chat is already near 100k context, hand off to a new chat BEFORE launching the helpers (repeat miss: bloated chat/helper). (Claude Code, 2026-12-30)

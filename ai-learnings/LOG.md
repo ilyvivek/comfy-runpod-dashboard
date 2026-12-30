@@ -1090,3 +1090,11 @@ Cause: the experiment refresh keeps the card in place, and the next line hid the
 Second regression reported: the four-character image ID badge was dropped when the experiment cards were replaced by the normal cards.
 Misses: the earlier review read the refresh code but never ran it for two refreshes, and nobody listed what the old experiment card showed before replacing it.
 Next time: run a changed refresh function twice in a headless page before building, and compare the old and new element lists.
+
+## 2026-12-30 — Claude Code — UI review and approved fix batch (part 1)
+
+- Task: 11-item UI/AI-rules batch: investigation, plan, then six implementation commits (1e77c69, eeccf3b, 37004d6, 354bb45, ed07e22, 1ebc2f0, e43faa1). No build yet.
+- Numbers: main 36 steps, 124k avg; 11 helpers, 6 over 100k avg (worst: viewer 179k, 22 turns).
+- Good: plan before edits, no harness/build in the main chat, helpers owned separate files so parallel commits did not clash.
+- Misses: main chat passed the cutoff because implementation of 6 workstreams started at ~110k context; two UI/feature briefs were too big; one helper's headless check hung 11 minutes without a time limit; the first UI review captured unhidden media and was stopped by a safety check.
+- Next time: hand off right after the user approves a big plan if context is already near 100k; give each headless check a hard timeout; hide media before any screenshot.
