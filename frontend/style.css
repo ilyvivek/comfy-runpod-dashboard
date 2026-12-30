@@ -2049,9 +2049,6 @@ html.ah body > .experiment-overlay[hidden]:not(#ah-bg):not(#ah-reveal-catch):not
     background: rgba(0, 0, 0, 0.3);
 }
 
-/* ---------- Confirm modal (recipe delete, user mandate 2026-08-31) ---------- */
-.confirm-modal { width: min(440px, 92vw); }
-.confirm-body { padding: 20px 22px; }
 
 /* ---------- AI auto-completion notes (user mandate 2026-08-28) ---------- */
 .recipe-auto-notes {
