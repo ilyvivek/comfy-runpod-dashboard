@@ -12098,7 +12098,7 @@ async function init() {
             const card = renderActionCard(action);
             if (!card) continue;  // no-change proposal — skipped
             box.appendChild(card);
-            paneCards.push(card);
+            if (!card.classList.contains("edit-blocked")) paneCards.push(card);
             transcriptLines.push(`   [Proposed: ${card._summary || describeAction(action)}]`);
             log(`[Frontend] Action card shown in chat: ${action.type} - ${card._summary || describeAction(action)}`);
         }
@@ -12319,7 +12319,7 @@ async function init() {
             return {
                 history: assistantHistory.map((h) => ({ role: h.role, content: typeof h.content === "string" ? h.content : JSON.stringify(h.content), ...(h.mid ? { mid: h.mid } : {}) })),
                 transcript: transcriptLines.slice(),
-                html: box ? box.innerHTML : "",
+                html: box ? chatHtmlForSave(box) : "",
                 inline: conversationInlineImages.map((x) => ({ name: x.name, url: x.url })),
                 meta: {
                     conversation_id: state.conversationId || "",
@@ -12349,6 +12349,7 @@ async function init() {
                 // page that no longer exists, so they must never fire.
                 box.querySelectorAll(".action-card").forEach((c) => c.classList.add("agent-readonly"));
                 box.querySelectorAll(".action-buttons button, .action-card button").forEach((b) => { b.disabled = true; });
+                restoreEditCards(box);   // view-only buttons stay usable
                 if (!box.children.length) box.appendChild(chatEmptyEl());
                 box.scrollTop = box.scrollHeight;
             }
@@ -12571,22 +12572,287 @@ async function init() {
     const DIFF_MAX_HEIGHT = 360;  // ~20 lines; beyond this the box scrolls
     const pendingCards = new Set();  // cards awaiting Approve/Deny
 
-    /* AUTO-GROW GREEN BOX (user request 2026-09-27): the editable "New text"
-       box grows to fit its content, up to 10 lines tall; beyond that it
-       scrolls. Must run AFTER the card is in the DOM (scrollHeight needs
-       layout), so callers defer it one animation frame. */
-    const DIFF_ADD_MAX_LINES = 10;
-    function autoGrowDiffArea(el) {
-        if (!el) return;
-        const cs = getComputedStyle(el);
-        const line = parseFloat(cs.lineHeight) || 18.4;
-        const pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
-        const border = (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
-        const maxH = Math.ceil(line * DIFF_ADD_MAX_LINES + pad + border);
-        el.style.height = "auto";
-        const needed = el.scrollHeight + border;
-        el.style.height = Math.min(needed, maxH) + "px";
-        el.style.overflowY = needed > maxH ? "auto" : "hidden";
+    /* SIDE-BY-SIDE TEXT EDITS (2026-12-30): old text left, new editable text right, changed words
+       marked. A textarea cannot colour words, so a hidden-text copy ("mirror") sits behind it and
+       carries the marks; the mirror also gives the box its height, so no script sizing is needed. */
+    function diffWordParts(oldText, newText) {
+        const a = String(oldText).split(/(\s+)/).filter(Boolean);
+        const b = String(newText).split(/(\s+)/).filter(Boolean);
+        const keepA = new Array(a.length).fill(false);
+        const keepB = new Array(b.length).fill(false);
+        let start = 0;
+        while (start < a.length && start < b.length && a[start] === b[start]) { keepA[start] = keepB[start] = true; start++; }
+        let endA = a.length;
+        let endB = b.length;
+        while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) { endA--; endB--; keepA[endA] = keepB[endB] = true; }
+        const n = endA - start;
+        const m = endB - start;
+        // Very large rewrites are left fully marked rather than compared word by word.
+        if (n > 0 && m > 0 && n * m <= 4000000) {
+            const w = m + 1;
+            const L = new Uint16Array((n + 1) * w);
+            for (let i = n - 1; i >= 0; i--) {
+                for (let j = m - 1; j >= 0; j--) {
+                    L[i * w + j] = a[start + i] === b[start + j] ? L[(i + 1) * w + j + 1] + 1 : Math.max(L[(i + 1) * w + j], L[i * w + j + 1]);
+                }
+            }
+            for (let i = 0, j = 0; i < n && j < m;) {
+                if (a[start + i] === b[start + j]) { keepA[start + i] = keepB[start + j] = true; i++; j++; }
+                else if (L[(i + 1) * w + j] >= L[i * w + j + 1]) i++;
+                else j++;
+            }
+        }
+        const parts = (tokens, keep) => {
+            const out = [];
+            tokens.forEach((t, i) => {
+                const changed = !keep[i] && t.trim() !== "";
+                const last = out[out.length - 1];
+                if (last && last.changed === changed) last.text += t;
+                else out.push({ text: t, changed });
+            });
+            return out;
+        };
+        return { a: parts(a, keepA), b: parts(b, keepB) };
+    }
+
+    function paintDiff(delEl, mirrorEl, oldText, newText) {
+        const both = !!delEl && oldText.trim() !== "" && newText.trim() !== "";
+        const d = both ? diffWordParts(oldText, newText) : null;
+        const fill = (el, parts, plain) => {
+            if (!el) return;
+            el.textContent = "";
+            for (const p of (parts || [{ text: plain, changed: false }])) {
+                if (!p.changed) { el.appendChild(document.createTextNode(p.text)); continue; }
+                const mark = document.createElement("mark");
+                mark.className = "diff-mark";
+                mark.textContent = p.text;
+                el.appendChild(mark);
+            }
+        };
+        fill(delEl, d && d.a, oldText);
+        fill(mirrorEl, d && d.b, newText);
+        // a trailing line break needs a character after it, or the mirror is one line short
+        if (mirrorEl) mirrorEl.appendChild(document.createTextNode("\u200b"));
+    }
+
+    /* Buttons that only LOOK (Show details / Show all / Expand) carry data-edit-view and are served
+       by one delegated listener, so they also work on a reopened (saved as HTML) chat. */
+    const reducedMotion = () => !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+
+    function toggleEditDetails(sec, btn) {
+        const body = sec.querySelector(".edit-sec-body");
+        const opening = !sec.classList.contains("open");
+        btn.textContent = opening ? "Hide details" : "Show details";
+        btn.setAttribute("aria-expanded", String(opening));
+        if (body && body._anim) body._anim.cancel();
+        if (!body || reducedMotion() || !body.animate) { sec.classList.toggle("open", opening); return; }
+        if (opening) sec.classList.add("open");
+        const full = body.scrollHeight;
+        const shut = { height: "0px", opacity: 0, paddingTop: "0px", paddingBottom: "0px" };
+        const open = { height: `${full}px`, opacity: 1 };
+        body.style.overflow = "hidden";
+        const anim = body.animate(opening ? [shut, open] : [open, shut], { duration: 220, easing: "ease" });
+        body._anim = anim;
+        anim.onfinish = () => { body.style.overflow = ""; body._anim = null; if (!opening) sec.classList.remove("open"); };
+        anim.oncancel = () => { body.style.overflow = ""; };
+    }
+
+    /* The large comparison window. It edits the card's OWN text box and presses the card's OWN
+       Approve / Reject buttons, so there is exactly one apply path. */
+    let closeEditModal = null;
+    function openEditModal(sec, opener) {
+        if (closeEditModal) return;
+        const srcDel = sec.querySelector(".edit-text");
+        const srcArea = sec.querySelector("textarea.diff-edit-area.add");
+        const srcAddBlock = srcArea && srcArea.closest(".edit-block");
+        const mk = (tag, cls, text) => {
+            const el = document.createElement(tag);
+            if (cls) el.className = cls;
+            if (text !== undefined) el.textContent = text;
+            return el;
+        };
+        const overlay = mk("div", "edit-modal-overlay");
+        const modal = mk("div", "edit-modal edit-sec");
+        modal.dataset.mode = sec.dataset.mode || "change";
+        modal.setAttribute("role", "dialog");
+        modal.setAttribute("aria-modal", "true");
+        const head = mk("div", "edit-modal-head");
+        const badge = sec.querySelector(".edit-badge");
+        const title = sec.querySelector(".edit-sec-title");
+        const heading = mk("span", "edit-sec-title", title ? title.textContent : "Proposed change");
+        const closeBtn = mk("button", "btn btn-ghost btn-small", "Close");
+        closeBtn.type = "button";
+        head.append(mk("span", "edit-badge", badge ? badge.textContent : "Change"), heading, closeBtn);
+        modal.setAttribute("aria-label", heading.textContent);
+        const compare = mk("div", "edit-compare");
+        let delEl = null;
+        let area = null;
+        let mirror = null;
+        if (srcDel) {
+            const col = mk("div", "edit-block del");
+            const lbl = srcDel.closest(".edit-block").querySelector(".diff-edit-label");
+            const scroll = mk("div", "edit-scroll");
+            delEl = mk("div", "diff-edit-area del edit-text");
+            scroll.appendChild(delEl);
+            col.append(mk("div", "diff-edit-label del", lbl ? lbl.textContent : "Currently says"), scroll);
+            compare.appendChild(col);
+        }
+        if (srcArea && srcAddBlock && !srcAddBlock.hidden) {
+            const col = mk("div", "edit-block add");
+            const lbl = srcAddBlock.querySelector(".diff-edit-label");
+            const scroll = mk("div", "edit-scroll");
+            const stack = mk("div", "edit-stack");
+            mirror = mk("div", "diff-edit-area add edit-mirror");
+            mirror.setAttribute("aria-hidden", "true");
+            area = mk("textarea", "diff-edit-area add");
+            area.rows = 1;
+            area.value = srcArea.value;
+            area.readOnly = srcArea.readOnly || srcArea.disabled;
+            area.setAttribute("aria-label", "New text");
+            stack.append(mirror, area);
+            scroll.appendChild(stack);
+            col.append(mk("div", "diff-edit-label add", lbl ? lbl.textContent : "New text"), scroll);
+            compare.appendChild(col);
+        }
+        compare.classList.toggle("single", compare.children.length < 2);
+        const repaint = () => paintDiff(delEl, mirror, srcDel ? srcDel.textContent : "", area ? area.value : "");
+        repaint();
+        if (area) {
+            area.addEventListener("input", () => {
+                srcArea.value = area.value;
+                srcArea.dispatchEvent(new Event("input", { bubbles: true }));
+                repaint();
+            });
+        }
+        const foot = mk("div", "edit-modal-foot");
+        const cardApprove = sec.querySelector(".edit-buttons .btn-primary");
+        const cardDeny = sec.querySelector(".edit-buttons .btn-ghost");
+        const decided = sec.classList.contains("resolved");
+        if (!decided && cardApprove && cardDeny && !(cardApprove.disabled && cardDeny.disabled)) {
+            const approve = mk("button", "btn btn-primary btn-small", "Approve");
+            const deny = mk("button", "btn btn-ghost btn-small", "Reject");
+            approve.type = deny.type = "button";
+            approve.disabled = cardApprove.disabled;
+            deny.disabled = cardDeny.disabled;
+            approve.addEventListener("click", () => { approve.disabled = deny.disabled = true; cardApprove.click(); close(); });
+            deny.addEventListener("click", () => { approve.disabled = deny.disabled = true; cardDeny.click(); close(); });
+            foot.append(approve, deny);
+        } else {
+            const stale = sec.closest(".action-card")?.querySelector(".edit-stale-note");
+            foot.appendChild(mk("span", "edit-modal-note", decided ? "This change has already been decided." : (stale ? stale.textContent : "This change cannot be approved right now.")));
+        }
+        modal.append(head, compare, foot);
+        overlay.appendChild(modal);
+        const onKey = (e) => {
+            if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); return; }
+            if (e.key !== "Tab") return;
+            const stops = Array.from(modal.querySelectorAll("button, textarea")).filter((el) => !el.disabled);
+            if (!stops.length) return;
+            const first = stops[0];
+            const last = stops[stops.length - 1];
+            if (!modal.contains(document.activeElement) || (e.shiftKey && document.activeElement === first)) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
+            else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+        };
+        const close = () => {
+            if (!closeEditModal) return;
+            closeEditModal = null;
+            document.removeEventListener("keydown", onKey, true);
+            overlay.classList.remove("show");
+            setTimeout(() => overlay.remove(), reducedMotion() ? 0 : 200);
+            if (opener && opener.isConnected && opener.offsetParent) opener.focus({ preventScroll: true });
+        };
+        closeEditModal = close;
+        closeBtn.addEventListener("click", close);
+        overlay.addEventListener("mousedown", (e) => { if (e.target === overlay) close(); });
+        document.addEventListener("keydown", onKey, true);
+        document.body.appendChild(overlay);
+        overlay.offsetHeight;   // lets the fade-in run
+        overlay.classList.add("show");
+        (area && !area.readOnly ? area : closeBtn).focus({ preventScroll: true });
+        log(`[EditCard] Comparison window opened: "${heading.textContent}".`);
+    }
+
+    document.addEventListener("click", (e) => {
+        const btn = e.target.closest && e.target.closest("[data-edit-view]");
+        if (!btn) return;
+        const sec = btn.closest(".edit-sec");
+        if (!sec) return;
+        const what = btn.dataset.editView;
+        if (what === "details") toggleEditDetails(sec, btn);
+        else if (what === "expand") openEditModal(sec, btn);
+        else if (what === "fold") {
+            // older saved chats fold the red box itself
+            const old = !sec.querySelector(".edit-compare") && btn.parentElement.querySelector(".edit-text");
+            const open = old ? !old.classList.toggle("folded") : sec.querySelector(".edit-compare").classList.toggle("expanded");
+            if (open) btn.dataset.fold = btn.textContent;
+            btn.textContent = open ? "Show less" : (btn.dataset.fold || "Show all");
+        }
+    });
+    // the two sides of a comparison scroll together
+    document.addEventListener("scroll", (e) => {
+        const from = e.target;
+        if (!from || !from.classList || !from.classList.contains("edit-scroll")) return;
+        if (from._synced) { from._synced = false; return; }
+        const range = from.scrollHeight - from.clientHeight;
+        if (range <= 0) return;
+        for (const to of from.closest(".edit-compare").querySelectorAll(".edit-scroll")) {
+            if (to === from) continue;
+            const top = Math.round((from.scrollTop / range) * (to.scrollHeight - to.clientHeight));
+            if (Math.abs(to.scrollTop - top) > 1) { to._synced = true; to.scrollTop = top; }
+        }
+    }, true);
+
+    /* SAVING A CHAT (2026-12-30): innerHTML drops whatever was typed into text boxes, so a saved
+       card came back with an empty new-text box. Write the live values into an inert copy first;
+       serialising that copy also keeps the text escaped. */
+    function chatHtmlForSave(box) {
+        const copy = document.implementation.createHTMLDocument("").importNode(box, true);
+        const live = box.querySelectorAll(".action-card textarea, .action-card input, .action-card select");
+        const dup = copy.querySelectorAll(".action-card textarea, .action-card input, .action-card select");
+        live.forEach((el, i) => {
+            const out = dup[i];
+            if (!out) return;
+            if (el.tagName === "TEXTAREA") {
+                // the HTML parser swallows one leading line break, so give it a spare
+                out.textContent = (el.value.startsWith("\n") ? "\n" : "") + el.value;
+                out.dataset.saved = "1";
+            } else if (el.tagName === "SELECT") {
+                Array.from(out.options).forEach((o, k) => o.toggleAttribute("selected", k === el.selectedIndex));
+            } else if (el.type === "checkbox" || el.type === "radio") {
+                out.toggleAttribute("checked", el.checked);
+            } else if (el.type !== "file" && el.type !== "password") {
+                out.setAttribute("value", el.value);
+            }
+        });
+        return copy.innerHTML;
+    }
+
+    function restoreEditCards(box) {
+        // chats saved before 2026-12-30: mark their view buttons so the delegated listener finds them
+        box.querySelectorAll(".edit-confirm-acts .edit-fold-toggle:not([data-edit-view])").forEach((b) => { b.dataset.editView = "details"; });
+        box.querySelectorAll(".edit-block > .edit-fold-toggle:not([data-edit-view])").forEach((b) => { b.dataset.editView = "fold"; });
+        box.querySelectorAll("[data-edit-view]").forEach((b) => { b.disabled = false; });
+        box.querySelectorAll(".edit-sec textarea.diff-edit-area.add").forEach((area) => {
+            area.readOnly = true;
+            const block = area.closest(".edit-block");
+            if (area.dataset.saved || area.value || !block || block.hidden || block.querySelector(".edit-lost-note")) return;
+            const note = document.createElement("div");
+            note.className = "edit-lost-note";
+            note.textContent = "The new text was not saved with this older chat.";
+            block.appendChild(note);
+        });
+        box.querySelectorAll(".action-card:not(.plan-card):not(.plan-dropped-card)").forEach((card) => {
+            const secs = Array.from(card.querySelectorAll(".edit-sec"));
+            const row = card.querySelector(".action-buttons");
+            const undecided = secs.length
+                ? secs.some((sc) => !sc.classList.contains("resolved"))
+                : (!!row && row.style.display !== "none" && !card.querySelector(".action-status.ok, .action-status.no"));
+            if (!undecided || card.querySelector(".edit-stale-note")) return;
+            const note = document.createElement("div");
+            note.className = "edit-stale-note";
+            note.textContent = "This is from an earlier visit, so its buttons are switched off. Ask the AI to propose it again.";
+            card.appendChild(note);
+        });
     }
 
     /* GROUP BAR STATE (user request 2026-09-27): when every card in a reply's
@@ -12616,6 +12882,8 @@ async function init() {
        not given: no current text = add, empty new text = remove, otherwise change. */
     function addEditableDiff(card, edits, key, currentLabel, currentValue, newLabel, newValue, applyPair, multiline = true, opts = {}) {
         card._remaining = (card._remaining || 0) + 1;
+        // the proposal behind this card (the click handlers below name it in their log lines)
+        const action = card._action || { type: "edit" };
         const curText = String(currentValue ?? "");
         const newText = String(newValue ?? "");
         const hasCur = curText.trim() !== "";
@@ -12648,7 +12916,27 @@ async function init() {
         body.className = "edit-sec-body";
         sec.appendChild(body);
 
-        // --- removed text (red, read-only, folded when long) ---
+        // --- comparison: old text left on red, new editable text right on green ---
+        const tools = document.createElement("div");
+        tools.className = "edit-tools";
+        const expand = document.createElement("button");
+        expand.type = "button";
+        expand.className = "edit-fold-toggle edit-expand";
+        expand.dataset.editView = "expand";
+        expand.textContent = "\u2922 Expand";
+        expand.title = "Open this comparison in a large window";
+        tools.appendChild(expand);
+        body.appendChild(tools);
+        const compare = document.createElement("div");
+        compare.className = "edit-compare";
+        body.appendChild(compare);
+        const scroller = (el) => {
+            const sc = document.createElement("div");
+            sc.className = "edit-scroll";
+            sc.appendChild(el);
+            return sc;
+        };
+
         let delBox = null;
         if (hasCur) {
             const wrapDel = document.createElement("div");
@@ -12660,35 +12948,39 @@ async function init() {
             delBox.className = "diff-edit-area del edit-text";
             delBox.textContent = curText;
             wrapDel.appendChild(labelDel);
-            wrapDel.appendChild(delBox);
-            const nLines = curText.split("\n").length;
-            if (nLines > 6 || curText.length > 480) {
-                delBox.classList.add("folded");
-                const more = document.createElement("button");
-                more.type = "button";
-                more.className = "edit-fold-toggle";
-                more.textContent = `Show all (${nLines > 6 ? nLines + " lines" : curText.length + " characters"})`;
-                more.addEventListener("click", () => {
-                    const open = delBox.classList.toggle("folded") === false;
-                    more.textContent = open ? "Show less" : `Show all (${nLines > 6 ? nLines + " lines" : curText.length + " characters"})`;
-                });
-                wrapDel.appendChild(more);
-            }
-            body.appendChild(wrapDel);
+            wrapDel.appendChild(scroller(delBox));
+            compare.appendChild(wrapDel);
         }
 
-        // --- new text (green, editable in place) ---
         const wrapAdd = document.createElement("div");
         wrapAdd.className = "edit-block add";
         const labelAdd = document.createElement("div");
         labelAdd.className = "diff-edit-label add";
+        const stack = document.createElement("div");
+        stack.className = "edit-stack";
+        const mirror = document.createElement("div");
+        mirror.className = "diff-edit-area add edit-mirror";
+        mirror.setAttribute("aria-hidden", "true");
         const addArea = document.createElement("textarea");
         addArea.className = "diff-edit-area add";
         addArea.value = newText;
-        if (!multiline) addArea.rows = 1;
+        addArea.rows = 1;
+        addArea.setAttribute("aria-label", newLabel || "New text");
+        stack.appendChild(mirror);
+        stack.appendChild(addArea);
         wrapAdd.appendChild(labelAdd);
-        wrapAdd.appendChild(addArea);
-        body.appendChild(wrapAdd);
+        wrapAdd.appendChild(scroller(stack));
+        compare.appendChild(wrapAdd);
+        const nLines = Math.max(curText.split("\n").length, newText.split("\n").length);
+        const nChars = Math.max(curText.length, newText.length);
+        if (nLines > 6 || nChars > 480) {
+            const more = document.createElement("button");
+            more.type = "button";
+            more.className = "edit-fold-toggle";
+            more.dataset.editView = "fold";
+            more.textContent = `Show all (${nLines > 6 ? nLines + " lines" : nChars + " characters"})`;
+            body.appendChild(more);
+        }
         const removeNote = document.createElement("div");
         removeNote.className = "edit-remove-note";
         removeNote.textContent = opts.fixedMode === "remove"
@@ -12700,17 +12992,17 @@ async function init() {
             const removing = hasCur && (emptyNew || opts.fixedMode === "remove") && !sec._editing;
             wrapAdd.hidden = removing;
             removeNote.hidden = !removing;
+            // one column for a pure add, a pure removal and short one-line values
+            const short = !multiline && curText.length <= 60 && addArea.value.length <= 60;
+            compare.classList.toggle("single", !hasCur || removing || short);
             labelAdd.textContent = opts.fixedMode === "remove" ? "Exact text to remove (you can edit it)" : ((hasCur ? "Will say instead" : "New text") + " (you can edit it)");
             if (!opts.fixedMode) setHead(!hasCur ? "add" : (emptyNew ? "remove" : "change"));
-            if (!wrapAdd.hidden && multiline) requestAnimationFrame(() => autoGrowDiffArea(addArea));
+            // a removal shows nothing to compare against, so no word marks there
+            paintDiff(delBox, mirror, curText, (removing || opts.fixedMode === "remove") ? "" : addArea.value);
+            if (opts.fixedMode === "remove") paintDiff(null, mirror, "", addArea.value);
         };
         syncAddVisibility();
-        addArea.addEventListener("input", () => {
-            if (multiline) autoGrowDiffArea(addArea);
-            syncAddVisibility();
-        });
-        // AUTO-GROW (user request 2026-09-27): the green box fits its text, up to 10 lines.
-        if (multiline) requestAnimationFrame(() => autoGrowDiffArea(addArea));
+        addArea.addEventListener("input", syncAddVisibility);
         edits[key] = () => addArea.value;
 
         // --- buttons: Approve / Edit / Reject ---
@@ -12758,7 +13050,7 @@ async function init() {
         const fileLbl = (card._editMeta && card._editMeta.fileLabel) || opts.title || newLabel || currentLabel || "your notes";
         const confHeadline = (kind) => {
             const mode = sec.dataset.mode;
-            if (kind === "no") return "Rejected — nothing changed";
+            if (kind === "no") return `Nothing changed in ${fileLbl}`;
             if (kind === "fail") return "Could not apply this change";
             if (!card._editMeta) return `Applied: ${fileLbl}`;
             return mode === "remove" ? `Removed from ${fileLbl}` : (mode === "add" ? `Added to ${fileLbl}` : `Changed in ${fileLbl}`);
@@ -12772,12 +13064,17 @@ async function init() {
             conf.textContent = "";
             const ico = document.createElement("span");
             ico.className = "edit-confirm-ico";
-            ico.textContent = kind === "ok" ? "✓" : (kind === "fail" ? "!" : "–");
+            ico.setAttribute("aria-hidden", "true");
+            ico.textContent = kind === "ok" ? "\u2713" : (kind === "fail" ? "!" : "\u2715");
             const col = document.createElement("div");
             col.className = "edit-confirm-col";
+            const word = document.createElement("div");
+            word.className = "edit-confirm-word";
+            word.textContent = kind === "ok" ? "Approved" : (kind === "fail" ? "Failed" : "Rejected");
             const hl = document.createElement("div");
             hl.className = "edit-confirm-head";
             hl.textContent = confHeadline(kind);
+            col.appendChild(word);
             col.appendChild(hl);
             const sub = kind === "fail" ? (reason || "") : firstLine(sec.dataset.mode === "remove" ? curText : (addArea.value || curText));
             if (sub) {
@@ -12799,13 +13096,16 @@ async function init() {
             const tog = document.createElement("button");
             tog.type = "button";
             tog.className = "edit-fold-toggle";
-            const syncTog = () => { tog.textContent = sec.classList.contains("open") ? "Hide details" : "Show details"; };
-            syncTog();
-            tog.addEventListener("click", () => { sec.classList.toggle("open"); syncTog(); });
-            acts.appendChild(tog);
+            tog.dataset.editView = "details";
+            const isOpen = sec.classList.contains("open");
+            tog.textContent = sec.classList.contains("open") ? "Hide details" : "Show details";
+            tog.setAttribute("aria-expanded", String(isOpen));
+            // a failed card keeps its comparison on screen, so it needs no toggle
+            if (kind !== "fail") acts.appendChild(tog);
             col.appendChild(acts);
             conf.appendChild(ico);
             conf.appendChild(col);
+            if (!reducedMotion() && conf.animate) conf.animate([{ opacity: 0, transform: "translateY(-6px)" }, { opacity: 1, transform: "none" }], { duration: 240, easing: "ease-out" });
             log(`[EditCard] Confirmation note drawn (${kind}): "${confHeadline(kind)}" for ${fileLbl}.`);
         };
         const collapseTo = (kind, text) => {
@@ -12982,6 +13282,7 @@ async function init() {
         const card = document.createElement("div");
         card.className = "action-card";
         card._actionKey = actionKey;
+        card._action = action;
         // BUTTON BUG FIX (seen live 2026-09-25): _remaining was only set by
         // addEditableDiff, so non-editable card types (update_visual_taste,
         // request_visual_log) never reached the `card._remaining === 0` check
@@ -13050,7 +13351,7 @@ async function init() {
                     card.appendChild(status);
                     status.offsetHeight;
                 }
-                for (const b of card.querySelectorAll("button")) b.disabled = true;
+                for (const b of card.querySelectorAll("button:not([data-edit-view])")) b.disabled = true;
                 for (const row of card.querySelectorAll(".action-buttons")) row.style.display = "none";
                 transcriptLines.push(`   [APPROVED: ${card._summary || describeAction(action)}]`);
                 log(`[Frontend] Action card APPROVED by the user: ${action.type} - ${card._summary || describeAction(action)}`);
@@ -13239,6 +13540,30 @@ async function init() {
                     // exactly as shown (the one being replaced) and `new_text`
                     // is its replacement.
                     const newText = String(action.new_text || "");
+                    // INCOMPLETE REPLACE (2026-12-30): with no new_text (or the same text again)
+                    // there is nothing to apply, so no Approve button and no place in a batch.
+                    if (!newText.trim() || newText.trim() === text.trim()) {
+                        const same = !!newText.trim();
+                        const info = document.createElement("div");
+                        info.className = "diff-box edit-blocked-note";
+                        info.textContent = `\u26a0 The AI did not include the new text${same ? " (it repeated the old text)" : ""}, so nothing was saved. Ask the AI to propose this change again.`;
+                        const got = document.createElement("details");
+                        got.className = "edit-received";
+                        const sum = document.createElement("summary");
+                        sum.textContent = "Show the text that was received";
+                        const txt = document.createElement("div");
+                        txt.textContent = text;
+                        got.append(sum, txt);
+                        card.append(info, got);
+                        card.classList.add("edit-blocked");
+                        const why = same ? "the 'new_text' field repeated 'text' unchanged" : "the required 'new_text' field was missing or blank";
+                        card._summary = `open-question replace in '${section}' NOT saved: ${why} ('text' holds only the old question, 'new_text' the replacement)`;
+                        // tell the AI on its next turn, not only the user
+                        const lastReply = assistantHistory[assistantHistory.length - 1];
+                        if (lastReply && lastReply.role === "assistant") lastReply.content += `\n\n[APP NOTE: your ${card._summary}. Nothing was changed.]`;
+                        log(`[Dashboard] Edit card BLOCKED (open question replace): section=${section}, expected a non-blank new_text different from text, found new_text=${newText.length} chars, text=${text.length} chars (${why}).`, "warn");
+                        return card;
+                    }
                     card._summary = `update an open question in '${section}'`;
                     addEditableDiff(card, edits, "new_text",
                         `Experiment idea to change in '${section}'`, text,
@@ -16087,8 +16412,10 @@ const summary = document.createElement("summary");
                 const card = renderActionCard(action);
                 if (!card) continue;  // no-change proposal — skipped
                 actionGroup.appendChild(card);
-                actionGroup._cards.push(card);
-                card._group = actionGroup;
+                if (!card.classList.contains("edit-blocked")) {
+                    actionGroup._cards.push(card);
+                    card._group = actionGroup;
+                }
                 transcriptLines.push(`   [Proposed: ${card._summary || describeAction(action)}]`);
                 log(`[Frontend] Action card shown in chat: ${action.type} - ${card._summary || describeAction(action)}`);
                 // Model URLs are verified automatically so a dead link can
@@ -16172,7 +16499,7 @@ const summary = document.createElement("summary");
                             _secs.forEach((sc) => { if (sc._markDecided) sc._markDecided("no"); });
                             card._remaining = 0;
                             card.classList.add("edit-done");
-                            for (const b of card.querySelectorAll("button")) b.disabled = true;
+                            for (const b of card.querySelectorAll("button:not([data-edit-view])")) b.disabled = true;
                             for (const row of card.querySelectorAll(".action-buttons")) row.style.display = "none";
                             transcriptLines.push(`   [DENIED: ${card._summary || "edit"}]`);
                             log(`[Frontend] Action card DENIED by the user: ${card._summary || "edit"}`);
@@ -16192,6 +16519,8 @@ const summary = document.createElement("summary");
                 // card in this reply is resolved (user request 2026-09-27).
                 actionGroup._bar = { bar: groupBar, approveAll: groupApproveAll, denyAll: groupDenyAll, label: groupLabel };
                 box.appendChild(actionGroup);
+            } else if (actionGroup.children.length) {
+                box.appendChild(actionGroup);   // only blocked cards: shown, with no batch bar
             }
         } catch (err) {
             const msg = err?.message || String(err);

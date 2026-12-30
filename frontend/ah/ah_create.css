@@ -2969,11 +2969,68 @@ html.ah .edit-sec .diff-edit-area.add {
 html.ah.ah-day .edit-sec .diff-edit-area.add { background: rgba(22, 101, 52, .08); border-color: rgba(22, 101, 52, .3); border-left-color: var(--ah-ok); }
 html.ah.ah-day .edit-sec .diff-edit-area.del { background: rgba(179, 38, 63, .08); border-color: rgba(179, 38, 63, .3); border-left-color: var(--danger); }
 html.ah .edit-sec .diff-edit-area.add:focus { border-color: rgba(94, 224, 160, .6); }
-html.ah .edit-sec .diff-edit-area.del.folded {
-    max-height: 9.6em;
-    overflow: hidden;
-    -webkit-mask-image: linear-gradient(180deg, #000 62%, transparent);
-    mask-image: linear-gradient(180deg, #000 62%, transparent);
+
+/* Side-by-side comparison: two equal columns, stacked when the panel is narrow. */
+html.ah .edit-sec-body { container-type: inline-size; }
+html.ah .edit-sec .edit-tools { display: flex; justify-content: flex-end; margin-bottom: -6px; }
+html.ah .edit-sec .edit-expand { align-self: auto; }
+html.ah .edit-compare { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: start; }
+html.ah .edit-compare.single { grid-template-columns: minmax(0, 1fr); }
+@container (max-width: 500px) { html.ah .edit-compare { grid-template-columns: minmax(0, 1fr); } }
+html.ah .edit-compare .edit-block { min-width: 0; }
+html.ah .edit-scroll { max-height: 220px; overflow-y: auto; border-radius: 10px; }
+html.ah .edit-compare.expanded .edit-scroll { max-height: none; }
+html.ah .edit-stack { display: grid; }
+html.ah .edit-stack > * { grid-area: 1 / 1; min-width: 0; }
+html.ah .edit-sec .edit-compare .diff-edit-area {
+    display: block; box-sizing: border-box; width: 100%; margin: 0;
+    font-family: inherit; font-size: 13px; line-height: 1.6; letter-spacing: normal;
+    white-space: pre-wrap; overflow-wrap: break-word; word-break: break-word; text-align: left;
+}
+html.ah .edit-sec .edit-compare .diff-edit-area.del { text-decoration: none; color: var(--dim); }
+html.ah .edit-sec .edit-compare .diff-edit-area.add.edit-mirror { color: transparent; user-select: none; pointer-events: none; }
+html.ah .edit-sec .edit-compare textarea.diff-edit-area.add {
+    height: 100%; resize: none; overflow: hidden; background: transparent; color: var(--text);
+}
+html.ah .diff-mark { color: inherit; border-radius: 3px; background: rgba(94, 224, 160, .32); }
+html.ah .del .diff-mark { background: rgba(255, 138, 154, .34); color: var(--text); }
+html.ah .edit-mirror .diff-mark { color: transparent; }
+html.ah .edit-lost-note, html.ah .edit-stale-note {
+    padding: 8px 12px; border-radius: 10px; border: 1px dashed var(--line);
+    color: var(--dim); font-size: 12px; line-height: 1.5;
+}
+html.ah .action-card .edit-blocked-note {
+    background: var(--danger-dim); border: 1px solid var(--danger); border-radius: 10px;
+    color: var(--text); padding: 10px 12px; font-size: 13px; line-height: 1.5;
+}
+html.ah .edit-received { font-size: 12px; color: var(--dim); }
+html.ah .edit-received summary { cursor: pointer; font-weight: 600; color: var(--accent); }
+html.ah .edit-received div { margin-top: 6px; max-height: 180px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: break-word; }
+
+/* The large comparison window. */
+html.ah .edit-modal-overlay {
+    position: fixed; inset: 0; z-index: 8500; display: flex; align-items: center; justify-content: center;
+    padding: 24px; background: var(--ah-scrim); opacity: 0; transition: opacity .2s ease;
+}
+html.ah .edit-modal-overlay.show { opacity: 1; }
+html.ah .edit-modal-overlay .edit-modal {
+    display: flex; flex-direction: column; width: min(1200px, 100%); max-height: 100%;
+    background: var(--ah-base); border: 1px solid var(--ah-card-border); border-radius: 18px;
+    box-shadow: 0 24px 70px rgba(0, 0, 0, .45); color: var(--text);
+    transform: translateY(10px) scale(.985); transition: transform .2s ease;
+}
+html.ah.ah-day .edit-modal-overlay .edit-modal { background: var(--bg-0, #fff6f0); }
+html.ah .edit-modal-overlay.show .edit-modal { transform: none; }
+html.ah .edit-modal-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+html.ah .edit-modal .edit-compare { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 14px 16px; align-content: start; }
+html.ah .edit-modal .edit-block { min-height: 0; }
+html.ah .edit-modal .edit-scroll { max-height: 66vh; }
+@media (max-width: 760px) { html.ah .edit-modal .edit-compare { grid-template-columns: minmax(0, 1fr); } html.ah .edit-modal .edit-scroll { max-height: 32vh; } }
+html.ah .edit-modal-foot { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
+html.ah .edit-modal-foot .btn { padding: 7px 20px; border-radius: 999px; }
+html.ah .edit-modal-note { font-size: 12.5px; color: var(--dim); }
+@media (prefers-reduced-motion: reduce) {
+    html.ah .edit-modal-overlay, html.ah .edit-modal-overlay .edit-modal { transition: none; }
 }
 html.ah .edit-sec .edit-fold-toggle {
     align-self: flex-start;
@@ -3030,6 +3087,11 @@ html.ah .edit-confirm-ico {
 html.ah .edit-confirm.no .edit-confirm-ico { background: var(--dim); color: var(--bg, #111); }
 html.ah .edit-confirm.fail .edit-confirm-ico { background: var(--danger); color: #fff; }
 html.ah .edit-confirm-col { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 3px; }
+html.ah .edit-confirm-word {
+    font-size: 11px; font-weight: 800; letter-spacing: .6px; text-transform: uppercase; color: var(--ah-ok);
+}
+html.ah .edit-confirm.no .edit-confirm-word { color: var(--dim); }
+html.ah .edit-confirm.fail .edit-confirm-word { color: var(--danger); }
 html.ah .edit-confirm-head { font-size: 13.5px; font-weight: 700; color: var(--text); }
 html.ah .edit-confirm-sub {
     font-size: 12.5px; color: var(--dim); line-height: 1.45;
