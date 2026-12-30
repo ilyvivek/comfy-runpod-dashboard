@@ -70,3 +70,6 @@ scripts/token-usage.jsonl
 scripts/token-usage.jsonl.bak-*
 scripts/ledger-backups/
 
+
+# Claude Code hook state (machine-local)
+.claude/state/

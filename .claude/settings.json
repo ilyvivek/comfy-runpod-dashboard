@@ -24,7 +24,13 @@
       "Edit(/scripts/finish-retrospective.js)",
       "Edit(/scripts/_verify_rules_size.js)",
       "Edit(/scripts/model-probe.js)",
-      "Edit(/scripts/token-usage.jsonl)"
+      "Edit(/scripts/token-usage.jsonl)",
+      "Edit(/GEMINI.md)",
+      "Edit(/.agents/**)",
+      "Edit(//C:/Users/Public/Downloads/Gemini/AutoMIG_Code/**)",
+      "Edit(//c/Users/Public/Downloads/Gemini/AutoMIG_Code/**)",
+      "Write(//C:/Users/Public/Downloads/Gemini/AutoMIG_Code/**)",
+      "Write(//c/Users/Public/Downloads/Gemini/AutoMIG_Code/**)"
     ],
     "ask": [
       "Edit(/dist/assistant_guidelines.md)",
@@ -43,10 +49,68 @@
     ]
   },
   "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/session_learnings_digest.js\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "startup|resume|clear",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/pod_billing_banner.js\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "startup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/weekly_usage_audit.js\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "UserPromptSubmit": [
       {
         "hooks": [
-          { "type": "command", "command": "node .claude/hooks/chat_size_warn.js", "timeout": 10 }
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/chat_size_warn.js\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/protect_files.js\"",
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "Agent|Task|SendMessage|Bash|PowerShell|Read|TaskOutput",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/usage_guards.js\"",
+            "timeout": 10
+          }
         ]
       }
     ],
@@ -54,7 +118,38 @@
       {
         "matcher": "Edit|Write|MultiEdit",
         "hooks": [
-          { "type": "command", "command": "node .claude/hooks/check_syntax.js", "timeout": 30 }
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/check_syntax.js\"",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PostToolBatch": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/batch_nudge.js\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/stop_guard.js\"",
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/usage_burn_watchdog.js\"",
+            "timeout": 15
+          }
         ]
       }
     ]
