@@ -177,14 +177,15 @@
             if (!isOpen) return;
             const barH = el.bar.offsetHeight;
             if (!barH) return;
-            const reserve = `${barH + 8}px`;
+            const gap = opts.dockGap ? opts.dockGap() : 0; // space the host's hiding bottom menu needs
+            const reserve = `${barH + 8 + gap}px`;
             if (host.style.getPropertyValue("--ahp-h") !== reserve) host.style.setProperty("--ahp-h", reserve);
             const full = !!(opts.isFullscreen && opts.isFullscreen());
-            let bottom = full ? 12 : 4;
+            let bottom = full ? 12 : 4 + gap;
             if (!full && video.videoWidth && !(opts.barDocked && opts.barDocked())) {
                 const rr = root.getBoundingClientRect(), view = video.parentNode.getBoundingClientRect();
                 const h = Math.min(view.height, view.width * video.videoHeight / video.videoWidth);
-                bottom = Math.max(4, rr.bottom - (view.top + (view.height + h) / 2) - barH);
+                bottom = Math.max(4 + gap, rr.bottom - (view.top + (view.height + h) / 2) - barH);
             }
             root.style.setProperty("--ahp-bottom", `${bottom}px`);
         }
