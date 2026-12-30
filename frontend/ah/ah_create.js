@@ -1374,7 +1374,7 @@
                     const before = G.race && !G.race.won && G.race.sid === sid ? G.race.rows : [];
                     G.race = { sid, rows: before.concat(d.race_results), won: d.race_results.some((x) => /^SELECTED/.test(String(x && x.outcome))) };
                 }
-                if (st <= 1) setLight(1, d.status === "failed" ? "failed" : "active", d.label || "Launching pod...");
+                if (st <= 1) setLight(1, d.status === "failed" ? "failed" : "active", String(d.label || "Launching pod...").replace(/\s*—\s*kept .*$/, ""));
                 else if (st === 2) setLight(1, d.status === "failed" ? "failed" : "done", "Pod is running");
                 else if (st === 3) { if (d.status === "failed") setLight(4, "failed", d.label || "ComfyUI did not come online"); }
                 else if (st === 4) setLight(2, d.status === "failed" ? "failed" : "done", d.status === "failed" ? (d.label || "Models missing") : "All models downloaded");
@@ -1705,30 +1705,31 @@
         return `<div class="ah-pod-dls">${out.join("")}</div>`;
     }
 
-    function gpuLineHtml(st) {
-        const label = String(st.gpu_label || "");
+    // The ONE place a pod card states its GPU facts: name, VRAM, Secure/Community, price and provider.
+    // Every card type (booting, live, parked, finished, never ready) puts it right under the card's header.
+    // An unknown fact is left out. `live` adds the card's two buttons (GPU launch order, logs);
+    // `searching` = no GPU has been found yet, so only the buttons show.
+    function gpuBlockHtml(g, opts) {
+        const o = opts || {};
+        const label = String(g.label || "");
         if (!label) return "";
         const name = label.split(" · ")[0].trim() || label;
-        const vram = (label.match(/(\d+(?:\.\d+)?)\s*GB/i) || [])[1];
+        const vram = Number(g.vram) > 0 ? Number(g.vram) : Number((label.match(/(\d+(?:\.\d+)?)\s*GB/i) || [])[1]) || 0;
+        const cloud = String(g.cloud || "").toLowerCase();
+        const runpod = !g.provider || g.provider === "runpod_pod";
+        const tag = runpod && (cloud === "secure" || cloud === "community") ? cloud : "";
         const specs = [];
-        if (vram) specs.push(`${vram} GB VRAM`);   // the price is in the subtitle only (no repetition)
-        const cloud = String(st.cloud_type || "").toLowerCase();
-        const prov = String(st.provider || "runpod_pod");
-        const tag = prov !== "runpod_pod" ? (st.provider_label || "") : (cloud === "secure" || cloud === "community" ? cloud : "");
-        return `<div class="ah-pod-gpuline">` +
-            `<button type="button" class="ah-pod-gpu-btn" data-ah-pod-act="gpu-order" data-tip="Open the GPU launch order">${esc(name)}</button>` +
-            (tag ? `<span class="ah-pod-tag">${esc(tag)}</span>` : "") +
-            (specs.length ? `<span class="ah-pod-gpu-specs">${esc(specs.join(" · "))}</span>` : "") +
-            `<button type="button" class="ah-pod-logs-btn" data-ah-pod-act="logs" data-tip="Open the live logs">Logs</button>` +
+        if (vram) specs.push(`${vram} GB VRAM`);
+        if (Number(g.rate) > 0) specs.push(`$${Number(g.rate).toFixed(2)}/hr${o.rateNote ? " " + o.rateNote : ""}`);
+        if (g.providerLabel) specs.push(String(g.providerLabel));
+        const btn = (text) => `<button type="button" class="ah-pod-gpu-btn" data-ah-pod-act="gpu-order" data-tip="Open the GPU launch order">${esc(text)}</button>`;
+        const facts = o.searching ? btn("GPU order")
+            : (o.live ? btn(name) : `<span class="ah-pod-gpu-name">${esc(name)}</span>`) +
+              (tag ? `<span class="ah-pod-tag">${esc(tag)}</span>` : "") +
+              (specs.length ? `<span class="ah-pod-gpu-specs">${esc(specs.join(" · "))}</span>` : "");
+        return `<div class="ah-pod-gpuline">` + facts +
+            (o.live ? `<button type="button" class="ah-pod-logs-btn" data-ah-pod-act="logs" data-tip="Open the live logs">Logs</button>` : "") +
             `</div>`;
-    }
-
-    // The provider badge on the pod card repeats the "Where to generate" selector beside the chat; show it
-    // only when the pod runs somewhere other than what that selector says (no repetition, 2026-12-18).
-    function provDiffers(provKey) {
-        const sel = document.getElementById("compute-provider-select");
-        if (!sel || !sel.value) return false;
-        return String(sel.value) !== String(provKey || "runpod_pod");
     }
 
     // ------------------------------------------------------------------ Pod cards in the session timeline
@@ -1767,25 +1768,33 @@
         const mine = S.outputs.filter((r) => r.pod_k === rec.k);
         const done = mine.filter((r) => r.status === "done" && r.name);
         const failed = mine.filter((r) => r.status === "failed");
-        const reqTs = Math.min(rec.t_launch || now, ...mine.map((r) => Number(r.ts) || Infinity));
-        const fins = done.map((r) => Number(r.fin) || 0).filter(Boolean);
-        const durs = done.map((r) => (r.gen ? Number(r.dur) || 0 : 0)).filter(Boolean);
+        // Time to first result and average generation time: only from this pod's own results (Nano Banana runs
+        // in the browser, not on the pod). Videos stand in only when the pod made no image.
+        const podDone = done.filter((r) => r.source !== "nano_banana");
+        const timed = podDone.some((r) => !r.is_video) ? podDone.filter((r) => !r.is_video) : podDone;
+        const fins = timed.map((r) => Number(r.fin) || 0).filter(Boolean);
+        const durs = timed.map((r) => (r.gen ? Number(r.dur) || 0 : 0)).filter(Boolean);
+        // A card opened long after the pod started billing (a pod that was already running) cannot say this.
+        const basis = rec.billing_at || rec.launch_at || 0;
+        const basisOk = basis > 0 && basis >= (rec.t_launch || 0) - 30 && fins.length && Math.min(...fins) >= basis;
         const c1 = chatCostNow();
         const aiCost = (rec.chat0 != null && c1 != null) ? Math.max(0, c1 - rec.chat0) : null;
         // no pod id was ever reported for this launch: nothing was created, so nothing is billed and no old pod numbers may appear
         const refused = !rec.pod_id;
-        if (refused) { rec.gpu = null; rec.cloud = null; rec.rate = null; rec.cost = null; rec.run_s = 0; rec.t_ready = 0; }
+        if (refused) { rec.gpu = null; rec.cloud = null; rec.rate = null; rec.cost = null; rec.run_s = 0; rec.t_ready = 0; rec.provider = ""; rec.provider_label = ""; }
         const gb = refused ? null : G.boot;
         const st = {
-            gpu: rec.gpu || null, cloud: rec.cloud || null, rate: rec.rate != null ? rec.rate : null,
+            gpu: rec.gpu || null, cloud: rec.cloud || null, provider: rec.provider || "", provider_label: rec.provider_label || "", rate: rec.rate != null ? rec.rate : null,
             start_s: rec.t_ready ? Math.max(0, Math.round(rec.t_ready - rec.t_launch)) : null,
             run_s: rec.run_s ? Math.round(rec.run_s) : null,
             cost: rec.cost != null ? rec.cost : null,
             done_n: done.length, fail_n: failed.length,
             img_done: done.filter((r) => !r.is_video).length, vid_done: done.filter((r) => r.is_video).length,
             img_fail: failed.filter((r) => !r.is_video).length, vid_fail: failed.filter((r) => r.is_video).length,
-            first_s: fins.length && isFinite(reqTs) ? Math.max(0, Math.round(Math.min(...fins) - reqTs)) : null,
-            avg_s: durs.length ? Math.round(durs.reduce((a, b) => a + b, 0) / durs.length) : null,
+            first_result_s: basisOk ? Math.round(Math.min(...fins) - basis) : null,
+            first_basis: basisOk ? (rec.billing_at ? "billing" : "launch") : "",
+            avg_gen_s: durs.length ? Math.round(durs.reduce((a, b) => a + b, 0) / durs.length) : null,
+            timed_video: timed.length > 0 && !!timed[0].is_video,
             ai_cost: aiCost && aiCost > 0 ? aiCost : null,
             // model downloads, measured on the pod's own clock (2026-12-19)
             dl_mbs: (gb && gb.download_avg_mbs != null) ? Number(gb.download_avg_mbs) : null,
@@ -1796,7 +1805,6 @@
         if (refused) { rec.reason = G.lastRunErr || S.sessErr || rec.reason || ""; clog(`Pod card closed as a refused launch (${why}); no pod id was reported. Reason: ${rec.reason || "none given"}.`); }
         rec.failed_boot = !refused && !rec.t_ready;
         rec.stats = st;
-        if (refused) rec.step_times = null;
         S.flipPod = rec.k;
         const missing = Object.keys(st).filter((k) => st[k] == null);
         clog(`Pod card turned into a summary (${why}): ${done.length} image(s) finished, ${failed.length} failed.${missing.length ? " Not available, so left out: " + missing.join(", ") + "." : ""}`);
@@ -1824,12 +1832,13 @@
                 op.pod_id = st.pod_id;
                 if (st.gpu_label) op.gpu = st.gpu_label;
                 if (st.cloud_type) op.cloud = st.cloud_type;
+                if (st.provider) op.provider = st.provider;
+                if (st.provider_label) op.provider_label = st.provider_label;
                 if (Number(st.cost_per_hr) > 0) op.rate = Number(st.cost_per_hr);
                 const c = Number(st.estimated_cost || 0); if (c > (op.cost || 0)) op.cost = c;
                 const rs = Number(st.runtime_seconds || 0); if (rs > (op.run_s || 0)) op.run_s = rs;
             }
-            const times = stepTimes(st);
-            if (SETUP_ORDER.some((k) => times[k].start || times[k].end)) op.step_times = times;
+            if (Number(st.launch_started_at) > 0 && !op.launch_at) op.launch_at = Number(st.launch_started_at);
             if (Number(st.billing_started_at) > 0 && !op.billing_at) {
                 op.billing_at = Number(st.billing_started_at);
                 clog(`Pod billing started at ${new Date(op.billing_at * 1000).toLocaleTimeString()} (launch started ${Number(st.launch_started_at) > 0 ? new Date(st.launch_started_at * 1000).toLocaleTimeString() : "not reported"}).`);
@@ -1984,23 +1993,20 @@
     }
 
     // Before billing: the GPU search clock. From billing start: the clock restarts and sits beside cost and price.
-    function clockStripHtml(st, T) {
+    function clockStripHtml(st) {
         const now = serverNow(st);
         const billAt = Number(st.billing_started_at) || 0, launchAt = Number(st.launch_started_at) || 0;
         const status = String(st.status || "").toLowerCase();
-        const rate = Number(st.cost_per_hr) > 0 ? `$${Number(st.cost_per_hr).toFixed(2)}` : "—";
         const cell = (k, v, label, cls) => `<div class="ah-clock${cls ? " " + cls : ""}" data-clock="${k}"><span class="ah-clock-v">${esc(v)}</span><span class="ah-clock-k">${esc(label)}</span></div>`;
         if (!billAt && status === "creating") {
             return `<div class="ah-clocks search">` + (launchAt ? cell("search", fmtDuration(now - launchAt), "Finding a GPU", "big") : "") +
                 `<span class="ah-clocks-note">Billing has not started yet</span></div>`;
         }
         if (!billAt && st.estimated_cost == null) return "";
-        const found = T.race.start && T.race.end ? `Found a GPU in ${fmtDuration(T.race.end - T.race.start)}` : "";
         return `<div class="ah-clocks">` +
             (billAt ? cell("billed", fmtDuration(now - billAt), "Billed time", "big") : "") +
             cell("cost", st.estimated_cost != null ? `$${Number(st.estimated_cost).toFixed(2)}` : "—", "Cost so far", "accent") +
-            cell("rate", rate, "Per hour") +
-            (found ? `<span class="ah-clocks-note">${esc(found)}</span>` : "") + `</div>`;
+            `</div>`;
     }
 
     // ---- the setup timeline ----
@@ -2035,7 +2041,7 @@
             const skipped = !t.start && !t.end && SETUP_ORDER.slice(i + 1).some((n) => n !== "ready" && n !== "pip" && (T[n].start || T[n].end)) && i > 1;
             let msg = G.stepMsg[k] || "";
             if (light && light.label && light.label !== SETUP_DEFAULTS[lightIdx[k]] && (!msg || light.state === "failed")) msg = light.label;
-            if (k === "race") msg = state === "done" ? (st.gpu_label ? `Got ${String(st.gpu_label).split(" · ")[0]}` : "GPU found") : ((G.setup[1] && G.setup[1].label) || "Trying GPUs from your launch order");
+            if (k === "race") msg = state === "done" ? "GPU found" : ((G.setup[1] && G.setup[1].label) || "Trying GPUs from your launch order");
             if (k === "pod") msg = state === "done" ? "Machine is running" : "Machine is starting · billing has started";
             if (skipped) msg = "already done";
             if (k === "models" && filesIn && state === "done" && !skipped) msg = `All ${nTotal} models downloaded`;
@@ -2170,7 +2176,6 @@
         if (!launchHere && (status === "creating" || status === "starting" || (status === "running" && !st.comfy_ready))) { st = { status: "offline" }; status = "offline"; }
         const provKey = st.provider || "runpod_pod";
         const P = providerProfile(provKey);
-        const provBadge = st.provider_label || P.label;
         const jobsAll = S.queueJobs || [];
         // a job whose agent run already ended with an error is not "generating" any more (stale job record)
         const runDead = (j) => runEndedEarly(aliasRun(j.run_id));
@@ -2233,8 +2238,7 @@
         const runpod = provKey === "runpod_pod";
         const useTimeline = isBooting && runpod;
         const hasPod = isBooting || isReady || isStopping;
-        const T = stepTimes(st);
-        if (hasPod || (isError && Number(st.billing_started_at) > 0)) bodyHtml += clockStripHtml(st, T);
+        if (hasPod || (isError && Number(st.billing_started_at) > 0)) bodyHtml += clockStripHtml(st);
         // While the pod shuts down its gauges only showed dashes, so they are left out (2026-12-18).
         if (isReady || (isBooting && status !== "creating")) {
             bodyHtml += gaugesHtml(st, P);
@@ -2291,13 +2295,18 @@
             strayHtml = `<div class="ah-stray-banner"><span>⚠ Other running pods detected on your account.</span><button type="button" class="ah-b ah-outline" id="ah-stray-stop-btn" style="min-height:30px;padding:0 12px;font-size:12px">Stop all stray</button></div>`;
         }
 
+        // While the pod is still being searched for, the label is only the card being tried, so it is not shown.
+        const searching = status === "creating" && !(Number(st.billing_started_at) > 0);
+        const gpuHtml = (hasPod || (isError && Number(st.billing_started_at) > 0))
+            ? gpuBlockHtml({ label: st.gpu_label, cloud: st.cloud_type, rate: st.cost_per_hr, provider: provKey, providerLabel: st.provider_label }, { live: true, searching })
+            : "";
+
         const nextHtml =
             `<div class="ah-pod-top">` +
             `<span class="${dotCls}"></span>` +
             `<div class="ah-pod-titles"><span class="ah-pod-title">${esc(title)}</span><span class="ah-pod-sub">${esc(sub)}</span></div>` +
-            (provDiffers(provKey) ? `<span class="ah-pod-prov">${esc(provBadge)}</span>` : "") +
             `</div>` +
-            ((isBooting || isReady || isStopping) ? gpuLineHtml(st) : "") +
+            gpuHtml +
             bodyHtml +
             strayHtml;
         if (host._lastHtml !== nextHtml) {
@@ -3282,20 +3291,14 @@
             kindCell("Videos", st.vid_done || 0, st.vid_fail || 0);
             if (!st.img_done && !st.img_fail && !st.vid_done && !st.vid_fail) cell("Images", "0 finished", "wrap");
         } else if (st.done_n != null) cell("Images", `${st.done_n} finished${st.fail_n ? ` · ${st.fail_n} failed` : ""}`, "wrap");
-        if (st.first_s != null) cell("Request to first image", fmtStatDur(st.first_s));
-        if (st.avg_s != null) cell("Average per image", fmtStatDur(st.avg_s));
-        if (st.ai_cost != null) cell("AI chat cost", `$${Number(st.ai_cost).toFixed(4)}`);
-        // each step's own end minus start, from the backend; an unknown start or end shows a dash
-        const T = rec.step_times;
-        if (T) {
-            const names = { race: "Finding a GPU", pod: "Pod starting", tools: "Tools", source: "ComfyUI download", models: "Models", pip: "Python packages", nodes: "Custom nodes", launch: "Launch" };
-            const parts = Object.keys(names).filter((k) => T[k] && (T[k].start || T[k].end))
-                .map((k) => `${names[k]} ${T[k].start && T[k].end ? "took " + fmtStatDur(T[k].end - T[k].start) : "—"}`);
-            if (parts.length) cell("Start-up steps (each step's own time)", parts.join(" · "), "wrap");
+        const word = st.timed_video ? "video" : "image";
+        if (st.first_result_s != null) {
+            const from = st.first_basis === "billing" ? "when the pod started billing" : "when the launch started";
+            cells.push(`<div class="ah-pod-stat" title="${esc(`From ${from} to the first saved ${word}`)}"><span class="ah-pod-stat-k">Time to first ${word}</span><span class="ah-pod-stat-v">${esc(fmtStatDur(st.first_result_s))}</span></div>`);
         }
-        const gpu = st.gpu ? String(st.gpu).split(" · ")[0] : "";
-        const tag = st.cloud ? String(st.cloud).toLowerCase() : "";
-        const sub = [st.rate != null ? `$${Number(st.rate).toFixed(2)}/hr` : "", rec.t_end ? new Date(rec.t_end * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : ""].filter(Boolean).join(" · ");
+        if (st.avg_gen_s > 0) cell(`Average per ${word}`, fmtStatDur(st.avg_gen_s));
+        if (st.ai_cost != null) cell("AI chat cost", `$${Number(st.ai_cost).toFixed(4)}`);
+        const ended = rec.t_end ? new Date(rec.t_end * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
         const flip = S.flipPod === rec.k ? " flip" : "";
         if (rec.refused) {
             const why = rec.reason || G.lastRunErr || S.sessErr || "";
@@ -3307,10 +3310,13 @@
         }
         // A parked pod is not "finished" (harness 2026-12-19): say so while it sits in the parked pool.
         const parkedNow = !!rec.pod_id && ((S.parked && S.parked.parked_pods) || []).some((p) => p && p.pod_id === rec.pod_id);
+        const title = rec.failed_boot ? "The pod never became ready" : (parkedNow ? "Pod parked" : "Pod finished");
+        const sub = [!rec.failed_boot && parkedNow ? "Wakes for your next request" : "", ended].filter(Boolean).join(" · ");
         return `<section class="ah-gs ah-pod-sum${flip}" data-pod-key="${esc(rec.k)}">` +
             `<div class="ah-pod-top"><span class="ah-pod-dot done"></span>` +
-            `<div class="ah-pod-titles"><span class="ah-pod-title">${esc(gpu || "Pod")}${tag ? `<span class="ah-pod-tag" style="margin-left:8px">${esc(tag)}</span>` : ""}</span>` +
-            `<span class="ah-pod-sub">${esc(rec.failed_boot ? "The pod never became ready" : (parkedNow ? "Pod parked · wakes for your next request" : "Pod finished"))}${sub ? " · " + esc(sub) : ""}</span></div></div>` +
+            `<div class="ah-pod-titles"><span class="ah-pod-title">${esc(title)}</span>` +
+            (sub ? `<span class="ah-pod-sub">${esc(sub)}</span>` : "") + `</div></div>` +
+            gpuBlockHtml({ label: st.gpu, cloud: st.cloud, rate: st.rate, provider: st.provider, providerLabel: st.provider_label }) +
             (cells.length ? `<div class="ah-pod-stats">${cells.join("")}</div>` : "") + `</section>`;
     }
 
@@ -3425,14 +3431,13 @@
         const del = Number(p.idle_delete_at) || 0;
         const cell = (k, v) => `<div class="ah-pod-stat"><span class="ah-pod-stat-k">${k}</span><span class="ah-pod-stat-v">${v}</span></div>`;
         const cells = [];
-        if (Number(p.vram_gb) > 0) cells.push(cell("GPU memory", `${Number(p.vram_gb)} GB`));
         if (Number(p.disk_gb) > 0) cells.push(cell("Disk", `${Number(p.disk_gb)} GB`));
         cells.push(cell("Storage cost now", esc(fmtParkedRate(p.hourly_storage_usd))));
-        if (Number(p.compute_per_hr) > 0) cells.push(cell("Rate if woken", `$${Number(p.compute_per_hr).toFixed(2)}/hr`));
         if (del > 0) cells.push(cell("Auto-delete in", `<span data-delete-at="${del}">${esc(fmtMin(del - Date.now() / 1000))}</span>`));
         return `<section class="ah-gs ah-idle-pod"><div class="ah-pod-top"><span class="ah-pod-dot done"></span>` +
-            `<div class="ah-pod-titles"><span class="ah-pod-title">${esc(p.gpu || "GPU pod")}</span><span class="ah-pod-sub">Parked · wakes for your next request</span></div>` +
+            `<div class="ah-pod-titles"><span class="ah-pod-title">Parked pod</span><span class="ah-pod-sub">Wakes for your next request</span></div>` +
             `${purposePill(p.purpose)}</div>` +
+            gpuBlockHtml({ label: p.gpu || "GPU pod", vram: p.vram_gb, cloud: p.cloud_type, rate: p.compute_per_hr }, { rateNote: "if woken" }) +
             `<div class="ah-pod-stats">${cells.join("")}</div>` +
             `<div class="ah-idle-models"><span class="ah-pod-stat-k">Models ready${models.length ? ` · ${models.length}` : ""}</span>` +
             (models.length ? `<div class="ah-out-chips">${models.map((m) => `<span class="ah-out-chip">${esc(m)}</span>`).join("")}</div>` : `<span class="ah-out-detail-txt">None listed</span>`) + `</div>` +
