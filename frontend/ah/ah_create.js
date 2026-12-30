@@ -2970,7 +2970,9 @@
         const host = $("ah-pod-card");
         const hasNbOnly = allJobs.length > 0 && allJobs.every((j) => j.source === "nano_banana");
         if (host) {
-            if (slot && !(hasNbOnly && !openPod())) { host.style.display = ""; slot.replaceWith(host); }
+            // The experiment view keeps the card in place on a refresh, so there is no empty slot to fill then.
+            const inPlace = !slot && container.contains(host);
+            if ((slot || inPlace) && !(hasNbOnly && !openPod())) { host.style.display = ""; if (slot) slot.replaceWith(host); }
             else host.style.display = "none";
         }
         if (S.flipPod) { const k = S.flipPod; setTimeout(() => { if (S.flipPod === k) S.flipPod = ""; }, 900); }
