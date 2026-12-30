@@ -221,6 +221,7 @@
         const rb = $("ah-btn-reports");
         if (rb) rb.classList.toggle("on", mapped === "reports");
         moveIndicator();
+        setTimeout(() => ensureSettingsNav(/^(ah-)?settings$/.test(activeView())), 0);
         html.classList.toggle("ah-on-create", mapped === "create");
         syncPod();
     }
@@ -540,6 +541,7 @@
     function onKey(e) {
         try {
             if (!AH.isOn()) return;
+            if (document.querySelector(".ah-ask")) return; // the confirm dialog owns the keyboard
             const k = e.key;
             const typing = isTyping(e.target);
             if ((e.ctrlKey || e.metaKey) && !e.altKey && String(k).toLowerCase() === "k") {
@@ -577,20 +579,21 @@
         if (/^(success|ok|done)$/.test(k)) return "success";
         return "info";
     }
+    // Bottom-right corner. When a button row or the composer sits there, the stack is lifted above it.
+    const TOAST_KEEP_CLEAR = "#assistant-send, #assistant-input, .viewer-details-actions, .ah-v-bar, .ah-v-actions, .ah-bp-actions, .ah-ab-foot, .ah-ask-actions";
     function placeToasts() {
         const box = $("ah-toasts");
         if (!box) return;
-        const pill = $("ah-search");
-        if (pill) {
-            const r = pill.getBoundingClientRect();
-            if (r.width > 0 && r.bottom > 0) {
-                box.style.top = Math.round(r.bottom + 10) + "px";
-                box.style.left = Math.round(r.left + r.width / 2) + "px";
-                box.style.transform = "translateX(-50%)";
-                return;
-            }
-        }
-        box.style.left = ""; box.style.top = ""; box.style.transform = "";
+        const W = window.innerWidth, H = window.innerHeight;
+        const left = W - 20 - Math.min(360, W - 32);
+        let bottom = 20;
+        const rects = Array.from(document.querySelectorAll(TOAST_KEEP_CLEAR))
+            .filter((e) => !e.closest("[hidden]") && getComputedStyle(e).visibility !== "hidden")
+            .map((e) => e.getBoundingClientRect())
+            .filter((r) => r.width > 0 && r.height > 0 && r.right > left && r.left < W && r.top > H / 2 && r.top < H)
+            .sort((x, y) => y.bottom - x.bottom);
+        rects.forEach((r) => { if (r.bottom > H - bottom - 70) bottom = Math.max(bottom, Math.round(H - r.top + 10)); });
+        box.style.bottom = Math.min(bottom, Math.round(H / 2)) + "px";
     }
     function dismissToast(el, why) {
         if (!el || el.dataset.gone) return;
@@ -675,6 +678,148 @@
         } catch (e) { /* ignore */ }
         return Promise.resolve(false);
     };
+
+    // ------------------------------------------------------------- shared motion
+    // window.AHMotion: closeWithMotion(el, done, cls?), expand(el, done?), collapse(el, done?).
+    // Every call ALWAYS finishes (timer fallback) and is instant under prefers-reduced-motion.
+    const still = () => !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    function once(el, events, ms, fn) {
+        let ran = false;
+        const end = (e) => {
+            if (ran || (e && e.target !== el)) return;
+            ran = true; clearTimeout(t);
+            events.forEach((n) => el.removeEventListener(n, end));
+            fn();
+        };
+        events.forEach((n) => el.addEventListener(n, end));
+        const t = setTimeout(end, ms);
+    }
+    window.AHMotion = {
+        closeWithMotion(el, done, cls) {
+            const finish = () => { try { if (done) done(); } catch (e) { AH.log("Close after animation failed: " + (e && e.message || e), "warn"); } };
+            if (!el || still() || !el.isConnected) { finish(); return; }
+            const c = cls || "ah-exit";
+            el.classList.add(c);
+            once(el, ["animationend", "animationcancel"], 320, () => { finish(); el.classList.remove(c); });
+        },
+        expand(el, done) {
+            if (!el) return;
+            el.hidden = false;
+            if (still()) { if (done) done(); return; }
+            el.classList.add("ah-expand");
+            el.style.height = "auto";
+            const h = el.scrollHeight;
+            el.style.height = "0px"; el.style.opacity = "0"; void el.offsetHeight;
+            el.style.height = h + "px"; el.style.opacity = "1";
+            const token = el._ahMove = (el._ahMove || 0) + 1;
+            once(el, ["transitionend"], 400, () => { if (el._ahMove !== token) return; el.classList.remove("ah-expand"); el.style.height = ""; el.style.opacity = ""; if (done) done(); });
+        },
+        collapse(el, done) {
+            if (!el) return;
+            const finish = () => { el.hidden = true; el.classList.remove("ah-expand"); el.style.height = ""; el.style.opacity = ""; if (done) done(); };
+            if (still() || el.hidden) { finish(); return; }
+            el.style.height = el.offsetHeight + "px"; el.classList.add("ah-expand"); void el.offsetHeight;
+            el.style.height = "0px"; el.style.opacity = "0";
+            const token = el._ahMove = (el._ahMove || 0) + 1;
+            once(el, ["transitionend"], 400, () => { if (el._ahMove === token) finish(); });
+        },
+    };
+
+    // ------------------------------------------------------- shared confirm box
+    // window.AHConfirm({ title, text, confirmLabel, danger }) -> Promise<boolean>. Esc, the
+    // backdrop and Cancel = false. A second call while one is open cancels the first.
+    let askCancel = null;
+    window.AHConfirm = function (o) {
+        o = o || {};
+        if (askCancel) askCancel();
+        return new Promise((resolve) => {
+            const before = document.activeElement;
+            const root = document.createElement("div");
+            root.className = "ah-ask ah-fade-in";
+            root.innerHTML = '<div class="ah-ask-dialog ah-enter" role="alertdialog" aria-modal="true">' +
+                '<h2 class="ah-ask-title"></h2><div class="ah-ask-text"></div>' +
+                '<div class="ah-ask-actions"><button type="button" class="ah-ask-cancel">Cancel</button><button type="button" class="ah-ask-ok"></button></div></div>';
+            const title = o.title || "Are you sure?";
+            root.querySelector(".ah-ask-title").textContent = title;
+            root.querySelector(".ah-ask-text").textContent = o.text || "";
+            root.firstChild.setAttribute("aria-label", title);
+            const cancel = root.querySelector(".ah-ask-cancel"), ok = root.querySelector(".ah-ask-ok");
+            ok.textContent = o.confirmLabel || "OK";
+            if (o.danger) ok.classList.add("danger");
+            let done = false;
+            const close = (yes) => {
+                if (done) return;
+                done = true; askCancel = null;
+                window.removeEventListener("keydown", onAskKey, true);
+                root.classList.remove("ah-fade-in");
+                window.AHMotion.closeWithMotion(root, () => root.remove(), "ah-fade-out");
+                try { if (before && before.isConnected) before.focus(); } catch (e) { /* ignore */ }
+                AH.log(`Confirm box "${clean(title, 60)}": ${yes ? "confirmed" : "cancelled"}.`);
+                resolve(yes);
+            };
+            const onAskKey = (e) => {
+                e.stopImmediatePropagation();
+                if (e.key === "Escape") { e.preventDefault(); close(false); }
+                else if (e.key === "Tab") { e.preventDefault(); (document.activeElement === ok ? cancel : ok).focus(); }
+                else if (e.key === "Enter") { e.preventDefault(); close(document.activeElement === ok); }
+                else if (e.key !== " ") e.preventDefault();
+            };
+            askCancel = () => close(false);
+            window.addEventListener("keydown", onAskKey, true);
+            cancel.addEventListener("click", () => close(false));
+            ok.addEventListener("click", () => close(true));
+            root.addEventListener("click", (e) => { if (e.target === root) close(false); });
+            document.body.appendChild(root);
+            (o.danger ? cancel : ok).focus();
+        });
+    };
+
+    // ------------------------------------------------------- Settings side list
+    // The Settings page is built by ah_pages.js; this only adds a list that jumps to each
+    // section (nothing is moved or hidden) and remembers the last one used.
+    const SET_SECTIONS = [
+        ["appearance", "Appearance", () => $("ah-settings-appearance-host")],
+        ["generation", "Generation", () => $("ah-generation-card")],
+        ["notifications", "Notifications", () => $("ah-notif-toggle") && $("ah-notif-toggle").closest(".ah-settings-row")],
+        ["icon", "App icon & window", () => $("ah-settings-icon-host")],
+        ["engines", "AI engines", () => $("ah-engines-active") && $("ah-engines-active").closest(".ah-engines-box")],
+        ["gemini", "Gemini (Nano Banana)", () => $("ah-settings-nb-host")],
+        ["advanced", "Advanced & system", () => $("ah-settings-advanced")],
+    ];
+    let wasSettings = false;
+    function markSection(key) {
+        document.querySelectorAll(".ah-set-nav button").forEach((b) => { const on = b.dataset.sec === key; b.classList.toggle("on", on); if (on) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current"); });
+        try { localStorage.setItem("ahSettingsSection", key); } catch (e) { /* ignore */ }
+    }
+    function goSection(key, smooth) {
+        const view = $("ah-view-settings"), def = SET_SECTIONS.find((x) => x[0] === key);
+        const el = view && def && def[2]();
+        if (!el) return;
+        if (key === "advanced") el.open = true;
+        const top = key === SET_SECTIONS[0][0] ? 0 : el.getBoundingClientRect().top - view.getBoundingClientRect().top + view.scrollTop - (window.innerWidth <= 1100 ? 110 : 12);
+        view.scrollTo({ top: Math.max(0, top), behavior: smooth && !still() ? "smooth" : "auto" });
+        markSection(key);
+    }
+    function ensureSettingsNav(isSettings) {
+        const entered = isSettings && !wasSettings;
+        wasSettings = isSettings;
+        const view = $("ah-view-settings");
+        if (!view) return;
+        if (!view.querySelector(":scope > .ah-set-nav")) {
+            const nav = document.createElement("nav");
+            nav.className = "ah-set-nav";
+            nav.setAttribute("aria-label", "Settings sections");
+            nav.innerHTML = SET_SECTIONS.map((x) => `<button type="button" data-sec="${x[0]}">${x[1].replace("&", "&amp;")}</button>`).join("");
+            nav.addEventListener("click", (e) => { const b = e.target.closest("button[data-sec]"); if (b) goSection(b.dataset.sec, true); });
+            view.insertBefore(nav, view.firstChild);
+            view.classList.add("ah-has-setnav");
+        }
+        if (!entered) return;
+        let key = SET_SECTIONS[0][0];
+        try { key = localStorage.getItem("ahSettingsSection") || key; } catch (e) { /* ignore */ }
+        // wait for ah_pages.js to move the cards in
+        setTimeout(() => goSection(key, false), 350);
+    }
 
     // -------------------------------------------------------------------- init
     function init() {

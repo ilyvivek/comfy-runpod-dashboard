@@ -123,12 +123,12 @@ body {
     border: 1px solid var(--border);
     font-size: 12.5px; font-weight: 600; letter-spacing: 1px;
     color: var(--text-1);
-    transition: all 0.3s ease;
+    transition: all var(--dur, .22s) ease;
 }
 .status-dot {
     width: 9px; height: 9px; border-radius: 50%;
     background: var(--text-2);
-    transition: all 0.3s ease;
+    transition: all var(--dur, .22s) ease;
 }
 .status-pill.running { color: var(--accent); border-color: rgba(var(--accent-rgb, 52, 211, 153), 0.45); background: var(--accent-dim); }
 .status-pill.running .status-dot { background: var(--accent); box-shadow: 0 0 10px var(--accent); animation: pulse 1.6s infinite; }
@@ -358,7 +358,7 @@ body {
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     cursor: pointer;
-    transition: border-color 0.2s, background 0.2s;
+    transition: border-color var(--dur, .22s), background var(--dur, .22s);
     user-select: none;
 }
 .toggle-row:hover { border-color: var(--border-bright); background: rgba(255, 255, 255, 0.07); }
@@ -372,7 +372,7 @@ body {
     position: relative;
     cursor: pointer;
     flex-shrink: 0;
-    transition: background 0.2s, border-color 0.2s;
+    transition: background var(--dur, .22s), border-color var(--dur, .22s);
 }
 .toggle-row input[type="checkbox"]::after {
     content: "";
@@ -381,7 +381,7 @@ body {
     width: 14px; height: 14px;
     border-radius: 50%;
     background: var(--text-1);
-    transition: transform 0.2s, background 0.2s;
+    transition: transform var(--dur, .22s), background var(--dur, .22s);
 }
 .toggle-row input[type="checkbox"]:checked {
     background: var(--accent-dim);
@@ -408,7 +408,7 @@ body {
     font-size: 13.5px;
     font-family: inherit;
     outline: none;
-    transition: border-color 0.2s, background 0.2s;
+    transition: border-color var(--dur, .22s), background var(--dur, .22s);
 }
 .input:focus { border-color: rgba(var(--accent-rgb, 52, 211, 153), 0.5); background: rgba(255, 255, 255, 0.07); }
 .input::placeholder { color: var(--text-2); }
@@ -474,7 +474,7 @@ textarea.input { resize: vertical; min-height: 38px; }
     font-size: 13.5px; font-weight: 600;
     font-family: inherit;
     cursor: pointer;
-    transition: all 0.2s ease;
+    transition: all var(--dur, .22s) ease;
 }
 .btn:hover:not(:disabled) { background: var(--glass-strong); border-color: var(--border-bright); transform: translateY(-1px); }
 .btn:active:not(:disabled) { transform: translateY(0); }
@@ -588,7 +588,7 @@ textarea.input { resize: vertical; min-height: 38px; }
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);
     cursor: pointer;
-    transition: border-color 0.2s ease;
+    transition: border-color var(--dur, .22s) ease;
     background: rgba(0, 0, 0, 0.3);
     /* SCROLL LATENCY FIX (user mandate 2026-09-24, Mods_to_make.md line 23):
        the gallery grid can hold dozens of full images; the browser was
@@ -620,7 +620,7 @@ textarea.input { resize: vertical; min-height: 38px; }
     -webkit-backdrop-filter: blur(12px);
     opacity: 0;
     transform: translateY(-4px);
-    transition: opacity 0.18s ease, transform 0.18s ease;
+    transition: opacity var(--dur, .22s) ease, transform var(--dur, .22s) ease;
     z-index: 2;
 }
 .gallery-item:hover .gallery-actions { opacity: 1; transform: translateY(0); }
@@ -637,7 +637,7 @@ textarea.input { resize: vertical; min-height: 38px; }
     border: 1px solid var(--border);
     border-radius: 6px;
     cursor: pointer;
-    transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+    transition: background var(--dur-fast, .14s) ease, border-color var(--dur-fast, .14s) ease, transform var(--dur-fast, .14s) ease;
 }
 .gallery-action-btn:hover { background: rgba(255, 255, 255, 0.14); border-color: var(--border-bright); transform: scale(1.08); }
 .gallery-action-btn:active { transform: scale(0.95); }
@@ -672,7 +672,7 @@ textarea.input { resize: vertical; min-height: 38px; }
     font-weight: 600;
     cursor: pointer;
     border-bottom: 2px solid transparent;
-    transition: color 0.15s ease, border-color 0.15s ease;
+    transition: color var(--dur-fast, .14s) ease, border-color var(--dur-fast, .14s) ease;
 }
 .gallery-tab:hover { color: var(--text-1); }
 .gallery-tab.active {
@@ -798,7 +798,7 @@ body.resizing .topbar { transition: none; }
     gap: 10px;
     font-size: 12.5px;
     color: var(--text-2);
-    transition: color 0.3s ease;
+    transition: color var(--dur, .22s) ease;
 }
 .boot-dot {
     width: 9px; height: 9px;
@@ -806,7 +806,7 @@ body.resizing .topbar { transition: none; }
     border: 1px solid var(--border-bright);
     background: transparent;
     flex-shrink: 0;
-    transition: all 0.3s ease;
+    transition: all var(--dur, .22s) ease;
 }
 .boot-stage.active { color: var(--warn); }
 .boot-stage.active .boot-dot { background: var(--warn); border-color: var(--warn); box-shadow: 0 0 8px rgba(251, 191, 36, 0.45); animation: pulse 1.2s infinite; }
@@ -976,7 +976,7 @@ body.resizing .topbar { transition: none; }
     display: flex;
     align-items: center;
     gap: 7px;
-    transition: color 0.18s ease;
+    transition: color var(--dur, .22s) ease;
 }
 .assistant-thinking summary::-webkit-details-marker { display: none; }
 .assistant-thinking summary::before {
@@ -985,7 +985,7 @@ body.resizing .topbar { transition: none; }
        the block is actively streaming (matching the green "Thinking" text);
        once the thinking finishes it turns grey like the rest of the header. */
     color: var(--text-2);
-    transition: transform 0.18s cubic-bezier(0.2, 0.9, 0.3, 1), color 0.18s ease;
+    transition: transform var(--dur, .22s) var(--ease, cubic-bezier(.22,.9,.24,1)), color var(--dur, .22s) ease;
 }
 .assistant-thinking.streaming summary::before { color: var(--accent); }
 .assistant-thinking[open] summary::before { transform: rotate(90deg); }
@@ -1012,7 +1012,7 @@ body.resizing .topbar { transition: none; }
     line-height: 1;
     padding: 3px 7px;
     cursor: pointer;
-    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    transition: background var(--dur-fast, .14s) ease, color var(--dur-fast, .14s) ease, border-color var(--dur-fast, .14s) ease;
 }
 .assistant-thinking:not([open]) .thinking-copy-btn { display: none; }
 .thinking-copy-btn:hover {
@@ -1028,7 +1028,7 @@ body.resizing .topbar { transition: none; }
     padding: 14px 2px;
     /* OPEN ANIMATION (user request 2026-09-28): the body fades + slides in
        when the block is expanded instead of snapping open. */
-    animation: detailsReveal 0.22s cubic-bezier(0.2, 0.9, 0.3, 1);
+    animation: detailsReveal var(--dur, .22s) var(--ease, cubic-bezier(.22,.9,.24,1));
     /* SCROLL CONTAINMENT (user report 2026-08-25): without this, scrolling
        up inside the thinking pane chained into the chat box behind it, which
        the auto-follow then yanked back down — the pane felt "stuck pulling
@@ -1169,10 +1169,10 @@ body.resizing .topbar { transition: none; }
     color: var(--danger);
     margin-right: 6px;
     display: inline-block;
-    transition: transform 0.15s ease;
+    transition: transform var(--dur-fast, .14s) ease;
 }
 .plan-dropped-details[open] > summary::before { transform: rotate(90deg); }
-.plan-dropped-details[open] .plan-dropped-raw { animation: detailsReveal 0.22s cubic-bezier(0.2, 0.9, 0.3, 1); }
+.plan-dropped-details[open] .plan-dropped-raw { animation: detailsReveal var(--dur, .22s) var(--ease, cubic-bezier(.22,.9,.24,1)); }
 
 /* Permanent decision stamp on a proposal card (approved/denied/failed).
    Cards are kept — not removed — so decisions survive a transcript copy. */
@@ -1795,7 +1795,7 @@ body.resizing .topbar { transition: none; }
     border-radius: var(--radius-sm);
     background: rgba(255, 255, 255, 0.025);
     cursor: pointer;
-    transition: border-color 0.15s ease, background 0.15s ease;
+    transition: border-color var(--dur-fast, .14s) ease, background var(--dur-fast, .14s) ease;
 }
 /* The `hidden` attribute MUST win over `display: flex` above — otherwise the
    drop box stays visible once the details window shows. */
@@ -1859,7 +1859,7 @@ body.resizing .topbar { transition: none; }
     font-size: 12px; color: var(--text-1); word-break: break-all; line-height: 1.35;
     user-select: text; -webkit-user-select: text;
     cursor: pointer;
-    transition: color 0.15s ease;
+    transition: color var(--dur-fast, .14s) ease;
 }
 .recipe-model-row .model-name:hover { color: var(--accent); }
 .recipe-model-row .model-type {
@@ -2091,7 +2091,7 @@ body.resizing .topbar { transition: none; }
     background: rgba(0, 0, 0, 0.35);
     border: 1px solid rgba(255, 255, 255, 0.08);
     cursor: text;
-    transition: border-color 0.2s, background 0.2s;
+    transition: border-color var(--dur, .22s), background var(--dur, .22s);
 }
 .stall-selectable:hover { border-color: rgba(var(--accent-rgb, 52, 211, 153), 0.4); background: rgba(0, 0, 0, 0.5); }
 
@@ -2105,7 +2105,7 @@ body.resizing .topbar { transition: none; }
     border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: var(--radius-sm);
     padding: 10px 12px;
-    transition: border-color 0.2s, background 0.2s;
+    transition: border-color var(--dur, .22s), background var(--dur, .22s);
 }
 .queue-job.running { border-color: rgba(var(--accent-rgb, 52, 211, 153), 0.35); background: rgba(var(--accent-rgb, 52, 211, 153), 0.06); }
 .queue-job.failed { border-color: rgba(248, 113, 113, 0.35); background: rgba(248, 113, 113, 0.06); }
@@ -2296,7 +2296,7 @@ body.resizing .topbar { transition: none; }
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);
     background: rgba(255, 255, 255, 0.03);
-    transition: border-color 0.15s ease;
+    transition: border-color var(--dur-fast, .14s) ease;
 }
 .exp-tile:hover { border-color: var(--border-bright); }
 .exp-tile-img {
@@ -2432,7 +2432,7 @@ body.resizing .topbar { transition: none; }
     border-radius: 8px;
     border: 1px solid var(--border);
     cursor: pointer;
-    transition: transform 0.15s ease, border-color 0.15s ease;
+    transition: transform var(--dur-fast, .14s) ease, border-color var(--dur-fast, .14s) ease;
 }
 .experiment-thumb img:hover { transform: scale(1.04); border-color: var(--border-bright); }
 .experiment-thumb-id {
@@ -2503,8 +2503,8 @@ body.resizing .topbar { transition: none; }
     border-radius: 14px;
     cursor: pointer;
     position: relative;
-    transition: background 0.22s ease, color 0.22s ease, border-color 0.22s ease,
-                transform 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+    transition: background var(--dur, .22s) ease, color var(--dur, .22s) ease, border-color var(--dur, .22s) ease,
+                transform var(--dur, .22s) cubic-bezier(0.2, 0.9, 0.3, 1.2);
 }
 .rail-btn:hover {
     background: rgba(255, 255, 255, 0.07);
@@ -2530,7 +2530,7 @@ body.resizing .topbar { transition: none; }
     border-radius: 2px;
     background: linear-gradient(180deg, var(--accent), #0ea5e9);
     transform: translateY(-50%);
-    animation: railBarIn 0.28s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+    animation: railBarIn var(--dur, .22s) cubic-bezier(0.2, 0.9, 0.3, 1.2);
 }
 @keyframes railBarIn {
     from { height: 0; opacity: 0; }
@@ -2546,7 +2546,7 @@ body.resizing .topbar { transition: none; }
     border-radius: 50%;
     background: var(--accent);
     box-shadow: 0 0 8px var(--accent);
-    animation: dotPop 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.4);
+    animation: dotPop var(--dur, .22s) cubic-bezier(0.2, 0.9, 0.3, 1.4);
 }
 @keyframes dotPop {
     from { transform: scale(0); }
@@ -2572,7 +2572,7 @@ body.resizing .topbar { transition: none; }
     opacity: 0;
     transform: translateY(10px) scale(0.995);
     pointer-events: none;
-    transition: opacity 0.26s ease, transform 0.26s cubic-bezier(0.2, 0.9, 0.3, 1);
+    transition: opacity var(--dur, .22s) ease, transform var(--dur, .22s) var(--ease, cubic-bezier(.22,.9,.24,1));
 }
 .view.active {
     opacity: 1;
@@ -2581,7 +2581,7 @@ body.resizing .topbar { transition: none; }
 }
 /* Staggered card entrance when a view becomes active. */
 .view.active .card {
-    animation: cardIn 0.34s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+    animation: cardIn var(--dur, .22s) var(--ease, cubic-bezier(.22,.9,.24,1)) both;
 }
 .view.active .card:nth-child(2) { animation-delay: 0.05s; }
 .view.active .card:nth-child(3) { animation-delay: 0.1s; }
@@ -2615,8 +2615,8 @@ body.resizing .topbar { transition: none; }
     opacity: 0;
     transform: translateX(6px);
     pointer-events: none;
-    transition: opacity 0.26s ease,
-                transform 0.26s cubic-bezier(0.2, 0.9, 0.3, 1);
+    transition: opacity var(--dur, .22s) ease,
+                transform var(--dur, .22s) var(--ease, cubic-bezier(.22,.9,.24,1));
 }
 .chat-gen-panel.open {
     opacity: 1;
@@ -2762,8 +2762,8 @@ body.resizing .topbar { transition: none; }
     pointer-events: none;
     /* Matches the app's side-pane entrance (paneIn): 0.26s with the shared
        cubic-bezier(0.2, 0.9, 0.3, 1) curve — opposite direction, very subtle. */
-    transition: opacity 0.26s ease,
-                transform 0.26s cubic-bezier(0.2, 0.9, 0.3, 1);
+    transition: opacity var(--dur, .22s) ease,
+                transform var(--dur, .22s) var(--ease, cubic-bezier(.22,.9,.24,1));
 }
 .chat-queue-panel.open {
     opacity: 1;
@@ -2877,8 +2877,8 @@ body.resizing .topbar { transition: none; }
     opacity: 0;
     transform: translateY(8px);
     pointer-events: none;
-    transition: opacity 0.26s ease,
-                transform 0.26s cubic-bezier(0.2, 0.9, 0.3, 1);
+    transition: opacity var(--dur, .22s) ease,
+                transform var(--dur, .22s) var(--ease, cubic-bezier(.22,.9,.24,1));
 }
 .chat-stray-panel.open {
     opacity: 1;
@@ -2938,7 +2938,7 @@ body.resizing .topbar { transition: none; }
     font-weight: 700;
     line-height: 16px;
     text-align: center;
-    animation: dotPop 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.4);
+    animation: dotPop var(--dur, .22s) cubic-bezier(0.2, 0.9, 0.3, 1.4);
 }
 /* Alerts float BELOW the bar so appearing text never shifts the layout. */
 .topbar-alerts {
@@ -2954,7 +2954,7 @@ body.resizing .topbar { transition: none; }
     z-index: 5;
 }
 .topbar-alerts > * { pointer-events: auto; }
-.topbar-alerts .boot-stall-banner { margin: 0; animation: alertIn 0.28s cubic-bezier(0.2, 0.9, 0.3, 1); }
+.topbar-alerts .boot-stall-banner { margin: 0; animation: alertIn var(--dur, .22s) var(--ease, cubic-bezier(.22,.9,.24,1)); }
 @keyframes alertIn {
     from { opacity: 0; transform: translateY(-8px); }
     to { opacity: 1; transform: none; }
@@ -2972,7 +2972,7 @@ body.resizing .topbar { transition: none; }
     background: rgba(12, 16, 26, 0.92);
     z-index: 200;
     overflow: hidden;
-    transition: transform 0.34s cubic-bezier(0.2, 0.9, 0.3, 1), opacity 0.28s ease;
+    transition: transform var(--dur, .22s) var(--ease, cubic-bezier(.22,.9,.24,1)), opacity var(--dur, .22s) ease;
 }
 .drawer[hidden] { display: none; }
 .drawer-left { left: 14px; transform: translateX(calc(-100% - 24px)); }
@@ -3008,7 +3008,7 @@ body.resizing .topbar { transition: none; }
        unclickable after the first drawer open. It only captures clicks while
        .show is applied. */
     pointer-events: none;
-    transition: opacity 0.3s ease;
+    transition: opacity var(--dur, .22s) ease;
 }
 .drawer-backdrop.show { opacity: 1; pointer-events: auto; }
 
@@ -3056,8 +3056,8 @@ body.resizing .topbar { transition: none; }
     border: 1px solid var(--border);
     border-radius: 999px;
     cursor: pointer;
-    transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease,
-                transform 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+    transition: background var(--dur, .22s) ease, color var(--dur, .22s) ease, border-color var(--dur, .22s) ease,
+                transform var(--dur, .22s) cubic-bezier(0.2, 0.9, 0.3, 1.2);
 }
 .chip-quick:hover {
     color: var(--accent);
@@ -3076,7 +3076,7 @@ body.resizing .topbar { transition: none; }
     border-radius: 16px;
     background: rgba(255, 255, 255, 0.05);
     border: 1px solid var(--border);
-    animation: cardIn 0.4s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+    animation: cardIn 0.4s var(--ease, cubic-bezier(.22,.9,.24,1)) both;
 }
 .msg-image img {
     display: block;
@@ -3085,7 +3085,7 @@ body.resizing .topbar { transition: none; }
     border-radius: 12px;
     border: 1px solid var(--border);
     cursor: zoom-in;
-    transition: transform 0.25s cubic-bezier(0.2, 0.9, 0.3, 1), border-color 0.25s ease;
+    transition: transform var(--dur, .22s) var(--ease, cubic-bezier(.22,.9,.24,1)), border-color var(--dur, .22s) ease;
 }
 .msg-image img:hover { transform: scale(1.015); border-color: var(--border-bright); }
 .msg-image video {
@@ -3123,7 +3123,7 @@ body.resizing .topbar { transition: none; }
     background: rgba(12, 16, 26, 0.94);
     z-index: 300;
     overflow: hidden;
-    animation: alertIn 0.26s cubic-bezier(0.2, 0.9, 0.3, 1);
+    animation: alertIn var(--dur, .22s) var(--ease, cubic-bezier(.22,.9,.24,1));
 }
 .notification-panel[hidden] { display: none; }
 .notification-head {
@@ -3151,7 +3151,7 @@ body.resizing .topbar { transition: none; }
     font-size: 12px;
     line-height: 1.45;
     color: var(--text-1);
-    animation: cardIn 0.28s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+    animation: cardIn var(--dur, .22s) var(--ease, cubic-bezier(.22,.9,.24,1)) both;
 }
 .notification-item .notif-time { color: var(--text-2); font-size: 10.5px; margin-right: 6px; }
 .notification-item.success { border-color: rgba(var(--accent-rgb, 52, 211, 153), 0.35); }
@@ -3169,7 +3169,7 @@ body.resizing .topbar { transition: none; }
     display: flex;
     flex-direction: column;
     gap: 10px;
-    animation: modalIn 0.26s cubic-bezier(0.2, 0.9, 0.3, 1);
+    animation: modalIn var(--dur, .22s) var(--ease, cubic-bezier(.22,.9,.24,1));
 }
 .palette-input { font-size: 15px; }
 .palette-list {
@@ -3192,7 +3192,7 @@ body.resizing .topbar { transition: none; }
     font-size: 13px;
     cursor: pointer;
     text-align: left;
-    transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+    transition: background var(--dur-fast, .14s) ease, color var(--dur-fast, .14s) ease, border-color var(--dur-fast, .14s) ease;
 }
 .palette-item:hover, .palette-item.sel {
     background: rgba(255, 255, 255, 0.07);
@@ -3207,13 +3207,13 @@ body.resizing .topbar { transition: none; }
    instead of snapping. */
 .feedback-overlay:not([hidden]) .feedback-modal,
 .experiment-overlay:not([hidden]) .experiment-window {
-    animation: modalIn 0.3s cubic-bezier(0.2, 0.9, 0.3, 1);
+    animation: modalIn var(--dur, .22s) var(--ease, cubic-bezier(.22,.9,.24,1));
 }
 @keyframes modalIn {
     from { opacity: 0; transform: translateY(14px) scale(0.985); }
     to { opacity: 1; transform: none; }
 }
-.feedback-overlay:not([hidden]) { animation: overlayIn 0.24s ease; }
+.feedback-overlay:not([hidden]) { animation: overlayIn var(--dur, .22s) ease; }
 @keyframes overlayIn {
     from { opacity: 0; }
     to { opacity: 1; }
@@ -3221,7 +3221,7 @@ body.resizing .topbar { transition: none; }
 /* Viewer panes ease in when opened. */
 .viewer-details-pane:not([hidden]),
 .viewer-rate-pane:not([hidden]) {
-    animation: paneIn 0.26s cubic-bezier(0.2, 0.9, 0.3, 1);
+    animation: paneIn var(--dur, .22s) var(--ease, cubic-bezier(.22,.9,.24,1));
 }
 @keyframes paneIn {
     from { opacity: 0; transform: translateX(14px); }
@@ -3231,10 +3231,10 @@ body.resizing .topbar { transition: none; }
 .assistant-messages .msg,
 .assistant-messages .action-card,
 .assistant-messages .assistant-thinking {
-    animation: cardIn 0.3s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+    animation: cardIn var(--dur, .22s) var(--ease, cubic-bezier(.22,.9,.24,1)) both;
 }
 /* Gallery tiles ease in. */
-.gallery-item { animation: cardIn 0.3s cubic-bezier(0.2, 0.9, 0.3, 1) both; }
+.gallery-item { animation: cardIn var(--dur, .22s) var(--ease, cubic-bezier(.22,.9,.24,1)) both; }
 /* PAGED GALLERY (fix 2026-11-25): the "Show more" button spans the grid row. */
 .gallery-show-more {
     grid-column: 1 / -1;
@@ -3246,7 +3246,7 @@ body.resizing .topbar { transition: none; }
     color: var(--text-1);
     font-size: 12.5px;
     cursor: pointer;
-    transition: background 0.15s ease;
+    transition: background var(--dur-fast, .14s) ease;
 }
 .gallery-show-more:hover { background: rgba(255, 255, 255, 0.12); }
 
@@ -3296,7 +3296,7 @@ body.resizing .topbar { transition: none; }
     border-radius: 16px;
     background: none;
     border: none;
-    animation: cardIn 0.3s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+    animation: cardIn var(--dur, .22s) var(--ease, cubic-bezier(.22,.9,.24,1)) both;
 }
 
 /* ---------- Per-generation progress card (inline) ---------- */
@@ -3448,7 +3448,7 @@ body.resizing .topbar { transition: none; }
     color: var(--text-2);
     font-variant-numeric: tabular-nums;
     cursor: pointer;
-    transition: color 0.18s ease;
+    transition: color var(--dur, .22s) ease;
 }
 .open-logs-btn:hover { color: var(--accent); text-decoration: underline; }
 
@@ -3486,7 +3486,7 @@ body.resizing .topbar { transition: none; }
     gap: 9px;
     font-size: 12.5px;
     color: var(--text-2);
-    transition: color 0.3s ease;
+    transition: color var(--dur, .22s) ease;
 }
 .light-dot {
     width: 9px; height: 9px;
@@ -3494,7 +3494,7 @@ body.resizing .topbar { transition: none; }
     border: 1px solid var(--border-bright);
     background: transparent;
     flex-shrink: 0;
-    transition: all 0.3s ease;
+    transition: all var(--dur, .22s) ease;
 }
 .setup-light.active, .job-light.active { color: var(--warn); }
 .setup-light.active .light-dot, .job-light.active .light-dot {
@@ -3699,7 +3699,7 @@ body.resizing .topbar { transition: none; }
     color: var(--accent);
     margin-right: 6px;
     display: inline-block;
-    transition: transform 0.15s ease;
+    transition: transform var(--dur-fast, .14s) ease;
 }
 .plan-card .plan-steps[open] > summary::before { transform: rotate(90deg); }
 .plan-list { margin: 6px 0 6px 18px; padding: 0; font-size: 12.5px; line-height: 1.6; }
@@ -3709,7 +3709,7 @@ body.resizing .topbar { transition: none; }
    actions list fade + slide in when expanded instead of snapping open. */
 .plan-card .plan-steps[open] .plan-list,
 .plan-card .agent-actions[open] .agent-actions-body {
-    animation: detailsReveal 0.22s cubic-bezier(0.2, 0.9, 0.3, 1);
+    animation: detailsReveal var(--dur, .22s) var(--ease, cubic-bezier(.22,.9,.24,1));
 }
 
 /* Agent actions dropdown (user request 2026-09-26): the agent's live step
@@ -3730,7 +3730,7 @@ body.resizing .topbar { transition: none; }
     color: var(--accent);
     margin-right: 6px;
     display: inline-block;
-    transition: transform 0.15s ease;
+    transition: transform var(--dur-fast, .14s) ease;
 }
 .plan-card .agent-actions[open] > summary::before { transform: rotate(90deg); }
 .agent-actions-body {
@@ -3759,7 +3759,7 @@ body.resizing .topbar { transition: none; }
     display: flex;
     align-items: center;
     gap: 7px;
-    transition: color 0.15s ease;
+    transition: color var(--dur-fast, .14s) ease;
 }
 .plan-card .plan-image > summary:hover { color: var(--text-0); }
 .plan-card .plan-image > summary::-webkit-details-marker { display: none; }
@@ -3767,7 +3767,7 @@ body.resizing .topbar { transition: none; }
     content: "▸";
     color: var(--accent);
     display: inline-block;
-    transition: transform 0.15s cubic-bezier(0.2, 0.9, 0.3, 1);
+    transition: transform var(--dur-fast, .14s) var(--ease, cubic-bezier(.22,.9,.24,1));
 }
 .plan-card .plan-image[open] > summary::before { transform: rotate(90deg); }
 .plan-image-icon { flex: 0 0 auto; opacity: 0.85; }
@@ -3780,7 +3780,7 @@ body.resizing .topbar { transition: none; }
     padding: 0;
 }
 .plan-card .plan-image[open] .plan-image-body {
-    animation: detailsReveal 0.22s cubic-bezier(0.2, 0.9, 0.3, 1);
+    animation: detailsReveal var(--dur, .22s) var(--ease, cubic-bezier(.22,.9,.24,1));
 }
 .plan-image-row { display: flex; flex-direction: column; gap: 2px; }
 /* MISSING-SETTINGS WARNING (fix 2026-11-25): a job the AI gave no settings. */
@@ -3811,7 +3811,7 @@ body.resizing .topbar { transition: none; }
     font-size: 12px;
     font-weight: 500;
     letter-spacing: 0.2px;
-    transition: color 0.2s ease;
+    transition: color var(--dur, .22s) ease;
 }
 .plan-status .plan-status-icon {
     flex: 0 0 auto;
@@ -3896,7 +3896,7 @@ body.resizing .topbar { transition: none; }
     display: flex;
     align-items: center;
     gap: 7px;
-    transition: color 0.18s ease;
+    transition: color var(--dur, .22s) ease;
 }
 .assistant-thinking.streaming summary { color: var(--accent); }
 /* (The streaming "…" is now a dedicated .thinking-dots span right after the
@@ -3919,7 +3919,7 @@ body.resizing .topbar { transition: none; }
     backdrop-filter: blur(8px);
     -webkit-backdrop-filter: blur(8px);
     overflow: hidden;
-    animation: cardIn 0.3s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+    animation: cardIn var(--dur, .22s) var(--ease, cubic-bezier(.22,.9,.24,1)) both;
 }
 .agent-activity summary {
     cursor: pointer;
@@ -3931,7 +3931,7 @@ body.resizing .topbar { transition: none; }
     display: flex;
     align-items: center;
     gap: 8px;
-    transition: color 0.18s ease;
+    transition: color var(--dur, .22s) ease;
 }
 .agent-activity summary::-webkit-details-marker { display: none; }
 .agent-activity summary:hover { color: var(--text-0); }
@@ -3961,7 +3961,7 @@ body.resizing .topbar { transition: none; }
     flex-direction: column;
     gap: 4px;
     /* OPEN ANIMATION (user request 2026-09-28). */
-    animation: detailsReveal 0.22s cubic-bezier(0.2, 0.9, 0.3, 1);
+    animation: detailsReveal var(--dur, .22s) var(--ease, cubic-bezier(.22,.9,.24,1));
 }
 .agent-activity-item { display: flex; align-items: baseline; gap: 8px; font-size: 11.5px; color: var(--text-1); }
 .agent-activity-fetcher { font-family: "Cascadia Code", Consolas, monospace; color: var(--text-0); }
@@ -4063,7 +4063,7 @@ body.resizing .topbar { transition: none; }
     backdrop-filter: blur(8px);
     -webkit-backdrop-filter: blur(8px);
     overflow: hidden;
-    animation: cardIn 0.3s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+    animation: cardIn var(--dur, .22s) var(--ease, cubic-bezier(.22,.9,.24,1)) both;
 }
 .design-card-title {
     display: flex;
@@ -4104,7 +4104,7 @@ body.resizing .topbar { transition: none; }
     border-radius: 10px;
     border: 1px solid var(--border);
     cursor: pointer;
-    transition: transform 0.2s ease, border-color 0.2s ease;
+    transition: transform var(--dur, .22s) ease, border-color var(--dur, .22s) ease;
 }
 .msg-image img:hover { transform: scale(1.012); border-color: var(--border-bright); }
 .msg-image .msg-image-caption {
@@ -4151,7 +4151,7 @@ body.resizing .topbar { transition: none; }
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    transition: background var(--dur-fast, .14s) ease, border-color var(--dur-fast, .14s) ease, color var(--dur-fast, .14s) ease;
 }
 .msg-image-menu-btn:hover { background: rgba(255, 255, 255, 0.10); border-color: rgba(255, 255, 255, 0.20); }
 .msg-image-menu-btn.starred { color: #fbbf24; border-color: rgba(251, 191, 36, 0.4); }
@@ -4212,7 +4212,7 @@ body.resizing .topbar { transition: none; }
     transform: translateY(-8px) scale(0.97);
     transform-origin: top right;
     pointer-events: none;
-    transition: opacity 0.18s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.18s;
+    transition: opacity var(--dur, .22s) ease, transform var(--dur, .22s) cubic-bezier(0.22, 1, 0.36, 1), visibility var(--dur, .22s);
 }
 /* HOVER BRIDGE (user request 2026-09-27): a 15px invisible zone around the
    dropdown (which also spans the gap up to the button) so the menu stays open
@@ -4244,7 +4244,7 @@ body.resizing .topbar { transition: none; }
     font-size: 12.5px;
     text-align: left;
     cursor: pointer;
-    transition: background 0.15s ease, color 0.15s ease;
+    transition: background var(--dur-fast, .14s) ease, color var(--dur-fast, .14s) ease;
 }
 .assistant-menu-item:hover { background: rgba(255, 255, 255, 0.08); color: var(--text-0); }
 .assistant-menu-check { cursor: pointer; }
@@ -4270,7 +4270,7 @@ body.resizing .topbar { transition: none; }
    the AI for that turn, as collapsible, named pieces. */
 .msg-user.msg-user-clickable {
     cursor: pointer;
-    transition: border-color 0.18s ease, background 0.18s ease, transform 0.18s ease;
+    transition: border-color var(--dur, .22s) ease, background var(--dur, .22s) ease, transform var(--dur, .22s) ease;
 }
 .msg-user.msg-user-clickable:hover {
     border-color: rgba(var(--accent-rgb, 52, 211, 153), 0.6);
@@ -4360,7 +4360,7 @@ body.resizing .topbar { transition: none; }
 .prompt-part summary::before {
     content: "▸";
     color: var(--accent);
-    transition: transform 0.15s ease;
+    transition: transform var(--dur-fast, .14s) ease;
 }
 .prompt-part[open] summary::before { transform: rotate(90deg); }
 .prompt-part summary:hover { color: var(--text-0); }
@@ -4475,7 +4475,7 @@ html.app-hidden *::after {
 .plan-dropped-details::details-content {
     height: 0;
     overflow: hidden;
-    transition: height 0.3s cubic-bezier(0.2, 0.9, 0.3, 1), content-visibility 0.3s;
+    transition: height var(--dur, .22s) var(--ease, cubic-bezier(.22,.9,.24,1)), content-visibility var(--dur, .22s);
     transition-behavior: allow-discrete;
 }
 .assistant-thinking[open]::details-content,
@@ -4507,7 +4507,7 @@ html.app-hidden *::after {
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
     backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px);
-    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    transition: border-color var(--dur, .22s) ease, box-shadow var(--dur, .22s) ease;
 }
 .assistant-input-row:focus-within {
     border-color: rgba(var(--accent-rgb, 52, 211, 153), 0.45);
@@ -4746,7 +4746,7 @@ html.app-hidden *::after {
     font-size: 12px; font-weight: 600;
     font-family: inherit;
     cursor: pointer;
-    transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+    transition: background var(--dur, .22s) ease, color var(--dur, .22s) ease, border-color var(--dur, .22s) ease;
 }
 .report-bubble:hover { color: var(--text-0); border-color: var(--border-bright); background: rgba(255, 255, 255, 0.07); }
 .report-bubble.on {
@@ -4803,7 +4803,7 @@ html.app-hidden *::after {
     font-size: 11px; font-weight: 600;
     font-family: inherit;
     cursor: pointer;
-    transition: color 0.2s ease, background 0.2s ease, border-color 0.2s ease;
+    transition: color var(--dur, .22s) ease, background var(--dur, .22s) ease, border-color var(--dur, .22s) ease;
 }
 .report-filter-chip:hover { color: var(--text-0); border-color: var(--border-bright); }
 .report-filter-chip.on { color: var(--text-0); background: rgba(255, 255, 255, 0.09); border-color: var(--border-bright); }
@@ -4831,7 +4831,7 @@ html.app-hidden *::after {
     border-radius: var(--radius-sm);
     background: rgba(255, 255, 255, 0.035);
     overflow: hidden;
-    transition: border-color 0.2s ease, background 0.2s ease;
+    transition: border-color var(--dur, .22s) ease, background var(--dur, .22s) ease;
 }
 .report-item:hover { border-color: var(--border-bright); }
 .report-item-head {
@@ -4857,7 +4857,7 @@ html.app-hidden *::after {
     font-size: 11px; color: var(--text-2);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.report-item-caret { color: var(--text-2); font-size: 11px; transition: transform 0.2s ease; }
+.report-item-caret { color: var(--text-2); font-size: 11px; transition: transform var(--dur, .22s) ease; }
 .report-item.open .report-item-caret { transform: rotate(180deg); }
 .report-item-body { display: none; padding: 0 14px 14px; }
 .report-item.open .report-item-body { display: block; }
@@ -4980,7 +4980,7 @@ html.app-hidden *::after {
     backdrop-filter: blur(8px);
     -webkit-backdrop-filter: blur(8px);
     overflow: hidden;
-    animation: cardIn 0.3s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+    animation: cardIn var(--dur, .22s) var(--ease, cubic-bezier(.22,.9,.24,1)) both;
 }
 .pw-header {
     display: flex;
@@ -4992,7 +4992,7 @@ html.app-hidden *::after {
     border-bottom: 1px solid rgba(255, 255, 255, 0.07);
     cursor: pointer;
     user-select: none;
-    transition: background 0.18s ease;
+    transition: background var(--dur, .22s) ease;
 }
 .pw-header:hover { background: rgba(255, 255, 255, 0.055); }
 .pw-card.is-collapsed .pw-header { border-bottom: none; }
@@ -5066,9 +5066,9 @@ html.app-hidden *::after {
     background: rgba(255, 255, 255, 0.025);
     font-size: 11.5px;
     color: var(--text-1);
-    transition: border-color 0.18s ease;
+    transition: border-color var(--dur, .22s) ease;
 }
-.pw-thinking summary { cursor: pointer; user-select: none; color: var(--text-1); transition: color 0.18s ease; }
+.pw-thinking summary { cursor: pointer; user-select: none; color: var(--text-1); transition: color var(--dur, .22s) ease; }
 .pw-thinking summary:hover { color: var(--text-0); }
 .pw-thinking-body {
     margin-top: 6px;
@@ -5108,7 +5108,7 @@ html.app-hidden *::after {
     font-size: 11.5px;
     font-weight: 600;
     cursor: pointer;
-    transition: background 0.18s ease, border-color 0.18s ease;
+    transition: background var(--dur, .22s) ease, border-color var(--dur, .22s) ease;
 }
 .pw-run-btn:hover:not(:disabled) {
     background: rgba(var(--accent-rgb, 52, 211, 153), 0.24);
@@ -5131,7 +5131,7 @@ html.app-hidden *::after {
     padding: 7px 10px;
     color: var(--text-0);
     font-size: 12.5px;
-    transition: border-color 0.18s ease, background 0.18s ease;
+    transition: border-color var(--dur, .22s) ease, background var(--dur, .22s) ease;
 }
 .pw-input:focus {
     outline: none;
@@ -5147,7 +5147,7 @@ html.app-hidden *::after {
     font-size: 12px;
     font-weight: 600;
     cursor: pointer;
-    transition: background 0.18s ease, border-color 0.18s ease;
+    transition: background var(--dur, .22s) ease, border-color var(--dur, .22s) ease;
 }
 .pw-send:hover:not(:disabled) {
     background: rgba(255, 255, 255, 0.12);
@@ -5227,7 +5227,7 @@ html.app-hidden *::after {
     font-size: 12.5px;
     text-align: left;
     cursor: pointer;
-    transition: background 0.14s ease, color 0.14s ease;
+    transition: background var(--dur-fast, .14s) ease, color var(--dur-fast, .14s) ease;
 }
 .nb-model-item:hover,
 .nb-model-item:focus-visible {
@@ -5286,7 +5286,7 @@ html.app-hidden *::after {
     padding-right: 6px;
     opacity: 0;
     pointer-events: none;
-    transition: opacity 0.15s ease;
+    transition: opacity var(--dur-fast, .14s) ease;
 }
 .msg-user:hover > .msg-user-tools,
 .msg-user:focus-within > .msg-user-tools { opacity: 1; pointer-events: auto; }

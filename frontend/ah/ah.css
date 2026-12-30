@@ -19,12 +19,13 @@ html.ah {
     --dur-fast: .14s;                              /* closing, hover */
     --dur: .22s;                                   /* opening menus, popovers, modals */
     --dur-page: .45s;                              /* page change */
+    --ah-veil: rgba(20, 5, 12, .24);              /* wash between the background and the panels, keeps text readable */
     --glass: rgba(30, 8, 18, .32);
     --glass2: rgba(26, 6, 15, .62);
     --line: rgba(255, 214, 200, .16);
     --text: #FBEFEA;
-    --dim: rgba(251, 239, 234, .74);
-    --dim2: rgba(251, 239, 234, .5);
+    --dim: rgba(251, 239, 234, .82);
+    --dim2: rgba(251, 239, 234, .66);
     --hover: rgba(255, 220, 210, .09);
     --field: rgba(255, 228, 218, .08);
     --accent: #F4A9B8;
@@ -50,7 +51,7 @@ html.ah {
     --text-1: var(--dim);
     --text-2: var(--dim2);
     --accent-dim: rgba(var(--accent-rgb), .16);
-    --danger: #ff8a9a;
+    --danger: #ffbac4;
     --danger-dim: rgba(255, 138, 154, .14);
     --warn: #f2c28c;
     --radius: 24px;
@@ -63,8 +64,8 @@ html.ah.ah-day {
     --glass2: rgba(255, 248, 244, .78);
     --line: rgba(110, 30, 55, .13);
     --text: #2A0E18;
-    --dim: rgba(42, 14, 24, .72);
-    --dim2: rgba(42, 14, 24, .5);
+    --dim: rgba(42, 14, 24, .84);
+    --dim2: rgba(42, 14, 24, .72);
     --hover: rgba(110, 30, 55, .07);
     --field: rgba(110, 30, 55, .06);
     --accentText: #FFF6F2;
@@ -74,13 +75,14 @@ html.ah.ah-day {
     --ah-card-border: rgba(110, 30, 55, 0.16);
     --ah-hl: rgba(255, 255, 255, .45);
     --ah-scrim: rgba(60, 20, 35, .28);
-    --ah-ok: #166534;
+    --ah-veil: rgba(255, 248, 244, .6);
+    --ah-ok: #0f4d27;
     --bg-0: #fff6f0;
     --bg-1: #fff1ea;
     --glass-strong: rgba(110, 30, 55, .1);
     --border-bright: rgba(110, 30, 55, .28);
-    --danger: #b3263f;
-    --warn: #9a5a12;
+    --danger: #8f1830;
+    --warn: #6e3f08;
     color-scheme: light;
 }
 
@@ -95,6 +97,7 @@ html.ah .bg-glow { display: none; }
 html.ah #ah-bg { display: block; position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; background: var(--ah-base); }
 .ah-bglayer { position: absolute; inset: 0; opacity: 0; transition: opacity 1.2s ease; background-size: cover; background-position: center; background-repeat: no-repeat; }
 .ah-bglayer.on { opacity: 1; }
+html.ah #ah-bg::after { content: ""; position: absolute; inset: 0; z-index: 2; background: var(--ah-veil); transition: background-color .6s var(--ease); }
 .ah-bglayer svg { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; }
 .ah-bokeh { position: absolute; border-radius: 50%; pointer-events: none; z-index: 1; }
 
@@ -332,9 +335,25 @@ html.ah #ah-header > * { pointer-events: auto; }
 .ah-dot.run { background: var(--ah-ok); box-shadow: 0 0 12px var(--ah-ok); animation: ahBreathe 2.4s ease-in-out infinite; }
 .ah-dot.busy { background: var(--warn); box-shadow: 0 0 12px var(--warn); animation: ahBreathe 1.6s ease-in-out infinite; }
 .ah-dot.err { background: var(--danger); box-shadow: 0 0 12px var(--danger); }
+/* One row down to ~900 px wide: tighter pills and a search button that shrinks to its icon. */
 @media (max-width: 1599px) {
+    html.ah #ah-header { grid-template-columns: auto minmax(46px, 1fr) auto; gap: 8px; left: 12px; right: 12px; }
+    html.ah #ah-search { max-width: 340px; justify-self: center; overflow: hidden; }
+    html.ah #ah-search span.ah-grow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+@media (max-width: 1280px) {
+    html.ah #ah-search { max-width: 46px; justify-content: center; padding: 0; }
+    html.ah #ah-search span.ah-grow, html.ah #ah-search .ah-kbd, html.ah .ah-brand { display: none; }
+    html.ah #ah-left { padding-left: 16px; }
+    html.ah #ah-left .ah-b { padding: 0 9px; font-size: 13px; }
+    html.ah #ah-right .ah-b.ah-icon { padding: 0 9px; }
+    html.ah #ah-right .ah-b.ah-stop, html.ah #ah-right .ah-b.ah-park { padding: 0 11px; }
+    html.ah .ah-podinfo { padding: 0 4px 0 8px; gap: 7px; font-size: 12.5px; }
+    html.ah #ah-pod-text { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+}
+@media (max-width: 1060px) { html.ah #ah-pod-text { max-width: 96px; } }
+@media (max-width: 899px) {
     html.ah #ah-header { display: flex; flex-wrap: wrap; justify-content: space-between; }
-    html.ah #ah-search { width: 340px; }
     html.ah body { padding-top: 150px; }
 }
 
@@ -349,7 +368,7 @@ html.ah.ah-reveal #ah-reveal-hint {
 }
 html.ah.ah-hide-img img:not(#ah-app-icon):not(.ah-nohide), html.ah.ah-hide-img video, html.ah.ah-hide-img canvas, html.ah.ah-hide-img .gallery-item,
 html.ah.ah-hide-img .viewer-stage {
-    filter: blur(18px) saturate(.4) brightness(.8);
+    filter: blur(28px) saturate(.4) brightness(.8);
     transition: filter .3s var(--ease);
 }
 html.ah.ah-hide-img .gallery-item img, html.ah.ah-hide-img .gallery-item video { filter: none; }
@@ -512,14 +531,13 @@ html.ah .plan-image-status-ok { color: var(--accent); }
 html.ah .plan-image-status-fail { color: var(--danger); }
 
 /* ============================================================
-   Notifications (toasts): glass cards that slide down under the search pill.
-   #ah-toasts is placed by ah_shell.js from the pill's real position.
+   Notifications (toasts): glass cards in the bottom-right corner, away from titles, tabs and
+   the composer. ah_shell.js lifts the box above any button row that sits in that corner.
    ============================================================ */
 #ah-toasts {
-    /* top-middle, centered right under the search pill */
-    position: fixed; z-index: 100000; left: 50%; top: 76px; right: auto; bottom: auto;
-    transform: translateX(-50%);
-    width: min(400px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 10px;
+    position: fixed; z-index: 100000; right: 20px; bottom: 20px; left: auto; top: auto;
+    width: min(360px, calc(100vw - 32px)); max-height: calc(100vh - 40px);
+    display: flex; flex-direction: column; justify-content: flex-end; gap: 10px;
     pointer-events: none;
 }
 .ah-toast {
@@ -552,8 +570,8 @@ html.ah .plan-image-status-fail { color: var(--danger); }
     transform-origin: left center; animation: ahToastBar 4s linear both; opacity: .85;
 }
 .ah-toast.hold .ah-toast-bar { animation-play-state: paused; }
-@keyframes ahToastIn { from { transform: translateY(-18px) scale(.97); } to { transform: none; } }
-@keyframes ahToastOut { to { transform: translateY(-18px) scale(.97); } }
+@keyframes ahToastIn { from { transform: translateX(24px) scale(.97); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes ahToastOut { to { transform: translateX(24px) scale(.97); opacity: 0; } }
 .ah-toast-count { flex: none; min-width: 22px; padding: 0 7px; border-radius: 999px; background: var(--hover); color: var(--dim); font-size: 12px; line-height: 22px; text-align: center; }
 @keyframes ahToastBump { 50% { transform: scale(1.025); } }
 @keyframes ahToastBar { from { transform: scaleX(1); } to { transform: scaleX(0); } }
@@ -793,3 +811,63 @@ html.ah .gpu-stat-row { display: grid; grid-template-columns: minmax(0, 1fr) aut
 html.ah .gpu-stat-row > div:first-child { grid-column: 1 / -1; }
 html.ah .gpu-stat-row > .gpu-stat-nums { grid-column: 1; min-width: 0; }
 html.ah .gpu-stat-row > .gpu-stat-actions { grid-column: 2; justify-self: end; }
+
+/* ============================================================
+   SHARED MOTION: reusable enter / exit / fade / expand classes (timings = the tokens above).
+   window.AHMotion (ah_shell.js) drives the closing ones and always finishes.
+   ============================================================ */
+.ah-enter { animation: ahUiIn var(--dur, .22s) var(--ease-out, ease-out) both; }
+.ah-exit { animation: ahUiOut var(--dur-fast, .14s) ease-in both !important; pointer-events: none !important; }
+.ah-fade-in { animation: ahUiFadeIn var(--dur, .22s) ease-out both; }
+.ah-fade-out { animation: ahUiFadeOut var(--dur-fast, .14s) ease-in both !important; pointer-events: none !important; }
+.ah-expand { overflow: hidden; transition: height var(--dur, .22s) var(--ease, ease), opacity var(--dur, .22s) var(--ease, ease); }
+@keyframes ahUiIn { from { opacity: 0; transform: translateY(6px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes ahUiOut { to { opacity: 0; transform: translateY(4px) scale(.98); } }
+@keyframes ahUiFadeIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ahUiFadeOut { to { opacity: 0; } }
+/* dialogs closed with [hidden] fade out too; .hidden stays true at once, so code that checks it is unaffected */
+html.ah .feedback-overlay, html.ah .experiment-overlay { transition: opacity var(--dur-fast) ease-in, display var(--dur-fast) allow-discrete; }
+html.ah .feedback-overlay[hidden], html.ah .experiment-overlay[hidden] { opacity: 0; pointer-events: none; }
+
+/* ---------- shared confirm dialog: window.AHConfirm (ah_shell.js) ---------- */
+.ah-ask { position: fixed; inset: 0; z-index: 100002; display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--ah-scrim, rgba(10, 0, 6, .55)); }
+.ah-ask-dialog { width: 520px; max-width: 100%; max-height: min(84vh, 720px); overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: 24px 26px; border-radius: 28px; box-sizing: border-box;
+    background: var(--glass2, #1c0a13); color: var(--text, #fbefea); border: 1px solid rgba(var(--accent-rgb, 244, 169, 184), .3); box-shadow: 0 30px 80px var(--ah-shadow, rgba(0, 0, 0, .4));
+    -webkit-backdrop-filter: blur(24px) saturate(1.4); backdrop-filter: blur(24px) saturate(1.4); }
+.ah-ask-title { margin: 0; font: italic 600 26px/1.15 "Cormorant Garamond", Georgia, serif; }
+.ah-ask-text { font: 400 14px/1.5 Jost, system-ui, sans-serif; color: var(--dim, #ddd); white-space: pre-line; overflow-wrap: anywhere; }
+.ah-ask-actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+.ah-ask-actions button { all: unset; box-sizing: border-box; cursor: pointer; min-height: 42px; padding: 0 18px; border-radius: 999px; border: 1px solid var(--line, rgba(255, 255, 255, .2)); font: 500 13.5px/1 Jost, system-ui, sans-serif; display: inline-flex; align-items: center; justify-content: center; }
+.ah-ask-actions button:hover { filter: brightness(1.1); background: var(--hover, rgba(255, 255, 255, .08)); }
+.ah-ask-actions button:focus-visible { outline: 2px solid var(--accent, #f4a9b8); outline-offset: 2px; }
+.ah-ask-actions .ah-ask-ok, .ah-ask-actions .ah-ask-ok:hover { background: var(--accent, #f4a9b8); color: var(--accentText, #2a0e18); border-color: transparent; }
+.ah-ask-actions .ah-ask-ok.danger, .ah-ask-actions .ah-ask-ok.danger:hover { background: #c43a4e; color: #fff; }
+
+/* ---------- readability, small placeholders ---------- */
+html.ah .btn:disabled, html.ah .ah-gal-btn:disabled { opacity: .68; }
+html.ah .ah-icon-tile img { background: var(--field); border-radius: 12px; min-width: 44px; min-height: 44px; }
+
+/* ---------- Settings side list (built by ah_shell.js) ---------- */
+html.ah .ah-set-nav { display: flex; flex-direction: column; gap: 4px; padding: 10px; border-radius: 22px; position: sticky; top: 0; z-index: 5; box-sizing: border-box; background: var(--glass2); border: 1px solid var(--line); }
+html.ah .ah-set-nav button { all: unset; box-sizing: border-box; cursor: pointer; min-height: 40px; padding: 0 14px; border-radius: 999px; display: flex; align-items: center; font: 500 13.5px/1.2 Jost, sans-serif; color: var(--dim); transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease); }
+html.ah .ah-set-nav button:hover { background: var(--hover); color: var(--text); }
+html.ah .ah-set-nav button.on { background: rgba(var(--accent-rgb), .22); color: var(--text); }
+html.ah .ah-set-nav button:focus-visible { outline: 2px solid var(--accent); }
+html.ah #ah-view-settings.ah-has-setnav .ah-settings-card { max-width: 1000px; margin-left: auto; margin-right: auto; }
+@media (min-width: 1101px) {
+    html.ah #ah-view-settings.ah-has-setnav.active, html.ah #ah-view-settings.ah-has-setnav.ah-leaving { display: grid; grid-template-columns: 210px minmax(0, 1000px); column-gap: 16px; justify-content: center; align-content: start; align-items: start; }
+    html.ah #ah-view-settings.ah-has-setnav > * { grid-column: 2; min-width: 0; }
+    html.ah #ah-view-settings.ah-has-setnav > .ah-set-nav { grid-column: 1; grid-row: 1 / span 6; }
+}
+@media (max-width: 1100px) {
+    html.ah .ah-set-nav { flex-direction: row; flex-wrap: wrap; margin: 0 auto 12px; max-width: 1000px; width: 100%; background: var(--bg-1); }
+}
+
+/* Hide images: a strong fixed minimum blur, however low the panel blur slider is (also the album pictures). */
+html.ah.ah-hide-img .ah-exp-tile img, html.ah.ah-hide-img .ah-flicker-img, html.ah.ah-hide-img .ah-xc-open img, html.ah.ah-hide-img .ah-hid-img,
+html.ah.ah-hide-img .ah-tile-media, html.ah.ah-hide-img .ah-v-cmp-slot img, html.ah.ah-hide-img .ah-qr-media, html.ah.ah-hide-img .ah-bp-thumb img,
+html.ah.ah-hide-img .ah-sw[data-album], html.ah.ah-hide-img .ah-sw[data-file] { filter: blur(max(32px, var(--blur, 24px))) saturate(.4) brightness(.75) !important; }
+
+/* ---------- wider Spending and Library pages ---------- */
+html.ah body .ah-spend-wrap { max-width: 1120px; }
+html.ah body .ah-lib-grid { max-width: 1320px; margin-left: auto; margin-right: auto; }

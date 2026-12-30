@@ -137,15 +137,21 @@
     function palette(theme, h) {
         const c = (hh, ss, ll, aa) => { const [r, g, b] = hslToRgb(((hh % 1) + 1) % 1, ss, ll); return aa == null ? rgbToHex(r, g, b) : `rgba(${Math.round(r)},${Math.round(g)},${Math.round(b)},${aa})`; };
         if (theme === "dark") {
-            return { "--glass": c(h, .58, .075, .32), "--glass2": c(h, .63, .06, .62), "--line": c(h, 1, .88, .16), "--text": c(h, .7, .95), "--dim": c(h, .7, .95, .74), "--dim2": c(h, .7, .95, .5), "--hover": c(h, 1, .9, .09), "--field": c(h, 1, .92, .08),
+            return { "--glass": c(h, .58, .075, .32), "--glass2": c(h, .63, .06, .62), "--line": c(h, 1, .88, .16), "--text": c(h, .7, .95), "--dim": c(h, .7, .95, .82), "--dim2": c(h, .7, .95, .66), "--hover": c(h, 1, .9, .09), "--field": c(h, 1, .92, .08),
                 "--ah-base": c(h, .6, .05), "--ah-shadow": c(h, 1, .02, .26), "--bg-0": c(h, .6, .05), "--bg-1": c(h, .55, .075), "--glass-strong": c(h, 1, .9, .13), "--border-bright": c(h, 1, .88, .3),
                 "--ah-card": c(h, .6, .28, .28), "--ah-card-hi": c(h, .58, .4, .36), "--ah-card-border": c(h, 1, .88, .2), "--ah-hl": c(h, 1, .93, .08), "--ah-scrim": c(h, 1, .02, .46),
-                "--danger": "#ff8a9a", "--warn": "#f2c28c", "--ah-ok": "#5ee0a0" };
+                "--danger": "#ffbac4", "--warn": "#f2c28c", "--ah-ok": "#5ee0a0" };
         }
-        return { "--glass": c(h, 1, .97, .42), "--glass2": c(h, 1, .975, .78), "--line": c(h, .6, .27, .13), "--text": c(h, .6, .1), "--dim": c(h, .6, .1, .72), "--dim2": c(h, .6, .1, .5), "--hover": c(h, .6, .27, .07), "--field": c(h, .6, .27, .06),
+        return { "--glass": c(h, 1, .97, .42), "--glass2": c(h, 1, .975, .78), "--line": c(h, .6, .27, .13), "--text": c(h, .6, .1), "--dim": c(h, .6, .1, .84), "--dim2": c(h, .6, .1, .72), "--hover": c(h, .6, .27, .07), "--field": c(h, .6, .27, .06),
             "--ah-base": c(h, .5, .89), "--ah-shadow": c(h, .6, .2, .14), "--bg-0": c(h, 1, .97), "--bg-1": c(h, 1, .955), "--glass-strong": c(h, .6, .27, .1), "--border-bright": c(h, .6, .27, .28),
             "--ah-card": c(h, 1, .98, .56), "--ah-card-hi": c(h, 1, .97, .76), "--ah-card-border": c(h, .6, .27, .16), "--ah-hl": "rgba(255,255,255,0.45)", "--ah-scrim": c(h, .5, .15, .28),
-            "--danger": "#b3263f", "--warn": "#9a5a12", "--ah-ok": "#166534" };
+            "--danger": "#8f1830", "--warn": "#6e3f08", "--ah-ok": "#0f4d27" };
+    }
+    // A light wash between the background and the panels so text stays readable on ANY background or
+    // picture; the chosen background itself is never replaced. lum = 0 (black) .. 1 (white).
+    function veil(theme, lum) {
+        if (theme === "light") return `rgba(255,248,244,${lum > 0.55 ? 0.45 : 0.6})`;
+        return `rgba(16,4,10,${Math.max(0.24, Math.min(0.62, 0.24 + (lum - 0.25))).toFixed(2)})`;
     }
     async function applyTheme(reason) {
         const a = part();
@@ -167,7 +173,7 @@
         const accent2 = preset && accent.toLowerCase() === preset.accent.toLowerCase() ? preset.accent2 : rgbToHex(...hslToRgb((h + 0.07) % 1, s, Math.min(0.85, Math.max(0.3, l + (theme === "dark" ? 0.08 : -0.04)))));
         const textOnAccent = contrast(rgb, [42, 14, 24]) >= contrast(rgb, [255, 246, 242]) ? "#2A0E18" : "#FFF6F2";
         const T = palette(theme, h);
-        const vars = Object.assign({}, T, { "--accent": accent, "--accent2": accent2, "--accent-rgb": rgb.join(", "), "--accentText": textOnAccent, "--accent-dim": `rgba(${rgb.join(",")},0.16)`, "--danger-dim": theme === "dark" ? "rgba(255,138,154,0.14)" : "rgba(179,38,63,0.1)", "--blur": blurPx() + "px" });
+        const vars = Object.assign({}, T, { "--accent": accent, "--accent2": accent2, "--accent-rgb": rgb.join(", "), "--accentText": textOnAccent, "--accent-dim": `rgba(${rgb.join(",")},0.16)`, "--danger-dim": theme === "dark" ? "rgba(255,138,154,0.14)" : "rgba(179,38,63,0.1)", "--blur": blurPx() + "px", "--ah-veil": veil(theme, preset ? (preset.theme === "light" ? 0.8 : 0.2) : lum) });
         for (const k in vars) html.style.setProperty(k, vars[k]);
         html.classList.toggle("ah-day", theme === "light");
         html.style.colorScheme = theme === "light" ? "light" : "dark";
@@ -524,7 +530,11 @@
             '<div class="ah-ab-grid" id="ah-ab-grid" role="listbox" aria-label="Gallery pictures"><div class="ah-ab-load">Loading your gallery\u2026</div></div>' +
             '<div class="ah-ab-foot"><button type="button" class="btn" id="ah-ab-cancel">Cancel</button><button type="button" class="btn btn-primary" id="ah-ab-create" disabled>Create album</button></div></div>';
         document.body.appendChild(root);
-        const close = () => root.remove();
+        // ids are dropped first so the builder can be reopened while the old one is still fading out
+        const close = () => {
+            root.removeAttribute("id"); root.querySelectorAll("[id]").forEach((n) => n.removeAttribute("id"));
+            if (window.AHMotion) window.AHMotion.closeWithMotion(root, () => root.remove(), "ah-fade-out"); else root.remove();
+        };
         const count = () => {
             const n = picked.length + files.length;
             $("ah-ab-count").textContent = n ? `${n} picture${n === 1 ? "" : "s"} chosen (${picked.length} from the gallery, ${files.length} from files).` : "Pick pictures from your gallery below.";
