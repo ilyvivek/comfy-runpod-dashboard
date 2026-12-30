@@ -778,11 +778,9 @@ html.ah .ah-xc-pin {
     background: var(--glass2); color: var(--text); border: 1px solid var(--hover);
 }
 html.ah .ah-xc-pin.on { background: var(--accent); color: var(--accentText); border-color: transparent; }
-html.ah .ah-xc-stars { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; }
-html.ah .ah-xc-star { all: unset; cursor: pointer; font-size: 19px; line-height: 1; padding: 3px; color: var(--dim); transition: color var(--dur-fast, 160ms) ease-out, transform var(--dur-fast, 160ms) ease-out; }
-html.ah .ah-xc-star.on { color: var(--accent); }
-html.ah .ah-xc-star:hover { color: var(--accent); transform: scale(1.15); }
-html.ah .ah-xc-star:focus-visible, html.ah .ah-xc-win:focus-visible { outline: 2px solid var(--accent); border-radius: 6px; }
+html.ah .ah-xc-stars { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+html.ah .ah-xc-stars .ah-s10 { font-size: 16px; }
+html.ah .ah-xc-win:focus-visible { outline: 2px solid var(--accent); border-radius: 6px; }
 html.ah .ah-xc-win { all: unset; cursor: pointer; margin-left: auto; font-size: 11.5px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); color: var(--dim); }
 html.ah .ah-xc-win.on { background: var(--accent); color: var(--accentText); border-color: transparent; }
 html.ah .ah-xc-note { box-sizing: border-box; width: 100%; resize: vertical; min-height: 44px; border-radius: 12px; border: 1px solid var(--line); background: var(--field); color: var(--text); font: 400 13px/1.4 Jost, system-ui, sans-serif; padding: 7px 10px; outline: none; }
@@ -801,7 +799,6 @@ html.ah .ah-xbar-text:focus { border-color: rgba(var(--accent-rgb), .6); }
     html.ah .ah-xhead .ah-xlabel { display: none; }
 }
 @media (pointer: coarse) {
-    html.ah .ah-xc-star { font-size: 26px; padding: 7px; }
     html.ah .ah-xc-pin, html.ah .ah-xc-win { min-height: 40px; display: inline-flex; align-items: center; padding: 0 14px; }
     html.ah .ah-pill-btn, html.ah #view-reports .btn, html.ah #view-reports .report-bubble, html.ah #view-reports .report-filter-chip { min-height: 44px; }
 }

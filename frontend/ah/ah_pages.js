@@ -60,12 +60,14 @@
         return j || {};
     }
 
+    function isVideoFile(name) { return /\.(mp4|webm)$/i.test(String(name || "")); }
+
     function thumbUrlFor(filename, date) {
         const item = (typeof galleryItems !== "undefined" && Array.isArray(galleryItems))
             ? galleryItems.find((g) => g.name === filename && (!date || (g.date || "") === date))
             : null;
         if (item && item.thumb) return item.thumb + "&size=480&v=" + (item.mtime || 0);
-        if (item && item.url) return item.url + "?v=" + (item.mtime || 0);
+        if (item && item.url && !isVideoFile(filename)) return item.url + "?v=" + (item.mtime || 0);
         return "/api/outputs/thumb?date=" + encodeURIComponent(date || "") + "&name=" + encodeURIComponent(filename) + "&size=480";
     }
 
@@ -421,21 +423,21 @@
     };
     function saveComments() { try { localStorage.setItem("ahExpComments", JSON.stringify(expStore.comments)); } catch (e) { /* ignore */ } }
     function cellKey(c) { return `${c.date || ""}|${c.filename}`; }
+    // One shared 10-star score (kept by ah_gallery.js).
     function readRating(c) {
-        try {
-            const m = JSON.parse(localStorage.getItem("ahImageRatings") || "{}") || {};
-            const v = Number(m[cellKey(c)] || 0);
-            return v >= 1 && v <= 5 ? v : 0;
-        } catch (e) { return 0; }
+        return AH.getImageRating ? AH.getImageRating({ name: c.filename, date: c.date }) : 0;
     }
     function writeRating(c, n) {
-        if (AH.setImageRating) { AH.setImageRating({ name: c.filename, date: c.date }, n); return; }
-        try {
-            const m = JSON.parse(localStorage.getItem("ahImageRatings") || "{}") || {};
-            if (n) m[cellKey(c)] = n; else delete m[cellKey(c)];
-            localStorage.setItem("ahImageRatings", JSON.stringify(m));
-        } catch (e) { /* ignore */ }
+        if (AH.setImageRating) AH.setImageRating({ name: c.filename, date: c.date }, n);
     }
+    window.addEventListener("ah-ratings-changed", () => {
+        const g = expStore.grid;
+        if (!g || !AH.paintRatingStars) return;
+        document.querySelectorAll("#ah-exp-grid .ah-xc[data-id]").forEach((card) => {
+            const hit = cellById(card.dataset.id);
+            if (hit) AH.paintRatingStars(card.querySelector(".ah-stars10"), readRating(hit.cell));
+        });
+    });
     function readNote(c) {
         const g = galleryItemFor(c.filename, c.date);
         return (g && g.feedback && g.feedback.note) ? String(g.feedback.note) : "";
@@ -467,14 +469,14 @@
         const r = readRating(c);
         const pinned = expStore.pinned.includes(c.image_id);
         const won = winnerId && winnerId === c.image_id;
-        const stars = [1, 2, 3, 4, 5].map((n) => `<button type="button" class="ah-xc-star${n <= r ? " on" : ""}" data-star="${n}" aria-label="${n} star${n === 1 ? "" : "s"}">\u2605</button>`).join("");
+        const stars = AH.ratingStarsHtml ? AH.ratingStarsHtml(r) : "";
         return (
             `<div class="ah-xc${pinned ? " pinned" : ""}${won ? " winner" : ""}" data-id="${esc(c.image_id)}">` +
             `<div class="ah-xc-media">` +
             `<button type="button" class="ah-xc-open" aria-label="Open ${esc(c.image_id)} in the viewer" data-tip="Open in the viewer">` +
             `<img loading="lazy" src="${esc(thumbUrlFor(c.filename, c.date))}" alt="${esc(c.filename)}"></button>` +
             `<span class="ah-xc-id" data-tip="${esc(c.intent || "")}">${esc(c.image_id)}</span>` +
-            `<button type="button" class="ah-xc-pin${pinned ? " on" : ""}" data-pin="1" aria-pressed="${pinned}" data-tip="Pin two images, then press Compare">${pinned ? "Pinned" : "Pin"}</button>` +
+            `<button type="button" class="ah-xc-pin${pinned ? " on" : ""}" data-pin="1" aria-pressed="${pinned}" data-tip="Pin two, then press Compare">${pinned ? "Pinned" : "Pin"}</button>` +
             `</div>` +
             `<div class="ah-xc-stars" role="group" aria-label="Rating">${stars}<button type="button" class="ah-xc-win${won ? " on" : ""}" data-win="1" aria-pressed="${!!won}" data-tip="Mark as the winner of this experiment">${won ? "\u2605 Winner" : "Winner"}</button></div>` +
             `<textarea class="ah-xc-note" rows="2" maxlength="1200" placeholder="Note on ${esc(c.image_id)}\u2026" aria-label="Note for ${esc(c.image_id)}">${esc(readNote(c))}</textarea>` +
@@ -570,7 +572,7 @@
             '<div class="ah-xbar" id="ah-xbar">' +
             '  <div class="ah-xbar-top"><span class="ah-xbar-sum" id="ah-xbar-sum"></span>' +
             '  <span class="ah-xbar-btns">' +
-            '    <button type="button" class="ah-pill-btn" id="ah-exp-compare" data-tip="Compare the two pinned images side by side, with a swipe divider, or flicker">Compare A and B (pin 2)</button>' +
+            '    <button type="button" class="ah-pill-btn" id="ah-exp-compare" data-tip="Compare the two pinned results side by side, with a swipe divider, or flicker">Compare A and B (pin 2)</button>' +
             '    <button type="button" class="ah-pill-btn primary" id="ah-exp-send" data-tip="Send your stars, notes and comments to the agent in Create">Send to the agent</button>' +
             '  </span></div>' +
             `  <textarea class="ah-xbar-text" id="ah-exp-general" rows="2" placeholder="General comments on this experiment\u2026 (saved)" aria-label="General comments">${esc(comment)}</textarea>` +
@@ -624,8 +626,7 @@
                     const n = Number(star.dataset.star);
                     const next = readRating(c) === n ? 0 : n;
                     writeRating(c, next);
-                    card.querySelectorAll(".ah-xc-star").forEach((b) => b.classList.toggle("on", Number(b.dataset.star) <= next));
-                    plog(`Rated ${c.image_id} (${c.date}|${c.filename}): ${next} star(s).`);
+                    plog(`Rated ${c.image_id} (${c.date}|${c.filename}): ${next}/10.`);
                     updateExpBar(gid);
                     return;
                 }
@@ -669,7 +670,20 @@
                     if (!img.dataset.fb) {
                         const card = img.closest(".ah-xc[data-id]");
                         const hit = card && cellById(card.dataset.id);
-                        if (hit) { img.dataset.fb = "1"; img.src = fullUrlFor(hit.cell.filename, hit.cell.date); }
+                        if (!hit) return;
+                        img.dataset.fb = "1";
+                        const full = fullUrlFor(hit.cell.filename, hit.cell.date);
+                        if (!isVideoFile(hit.cell.filename)) { img.src = full; return; }
+                        // No still frame available: show the video's first frame instead of a broken <img>.
+                        const vid = document.createElement("video");
+                        vid.muted = true; vid.playsInline = true; vid.preload = "metadata";
+                        vid.style.cssText = "width:100%;height:100%;object-fit:cover;display:block";
+                        vid.addEventListener("loadedmetadata", () => {
+                            const media = vid.closest(".ah-xc-media");
+                            if (media && vid.videoWidth) media.style.setProperty("--ar", `${vid.videoWidth} / ${vid.videoHeight}`);
+                        });
+                        vid.src = full + "#t=0.1";
+                        img.replaceWith(vid);
                     }
                 });
             });
@@ -682,9 +696,22 @@
             const sides = expStore.pinned.map((id) => {
                 const hit = cellById(id);
                 const c = hit.cell;
-                return { src: fullUrlFor(c.filename, c.date), label: `${c.image_id} \u00b7 ${hit.row.label}`, sub: c.seed ? `seed ${c.seed}` : "" };
+                const vid = isVideoFile(c.filename);
+                return {
+                    src: fullUrlFor(c.filename, c.date), label: `${c.image_id} \u00b7 ${hit.row.label}`, sub: c.seed ? `seed ${c.seed}` : "",
+                    name: c.filename, date: c.date, isVideo: vid, poster: vid ? thumbUrlFor(c.filename, c.date) : "",
+                    note: readNote(c), id: c.image_id,
+                };
             });
-            if (AH.openCompare) AH.openCompare(sides);
+            const onNote = (side, text) => {
+                const hit = cellById(side.id);
+                if (!hit) return;
+                const card = Array.from(document.querySelectorAll("#ah-exp-grid .ah-xc[data-id]")).find((el) => el.dataset.id === side.id);
+                const ta = card && card.querySelector(".ah-xc-note");
+                if (ta) ta.value = text;
+                saveNote(hit.cell, text).then(() => updateExpBar(gid));
+            };
+            if (AH.openCompare) AH.openCompare(sides, { onNote });
             else AH.toast("Compare is not available yet.", "error");
         });
         const send = $("ah-exp-send");
@@ -697,7 +724,7 @@
             if (!c) return;
             const r = readRating(c);
             const n = readNote(c).trim();
-            if (r > 0 || n) lines.push(`- ${c.image_id} (${row.label}, seed ${c.seed || "?"}): ${r > 0 ? `${r}/5 stars` : "unrated"}${n ? ` \u2014 "${n}"` : ""}`);
+            if (r > 0 || n) lines.push(`- ${c.image_id} (${row.label}, seed ${c.seed || "?"}): ${r > 0 ? `${r}/10 stars` : "unrated"}${n ? ` \u2014 "${n}"` : ""}`);
         }));
         const gen = (expStore.comments[gid] || "").trim();
         if (gen) lines.push(`General comments: ${gen}`);

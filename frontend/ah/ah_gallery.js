@@ -120,7 +120,43 @@
     const LOAD_STEP = 48;   // infinite scroll: each automatic load adds this many pictures
     const VIEWER_PREVIEW_SIZE = 1280;
     const STORAGE_RATINGS = "ahImageRatings";
+    const STORAGE_RATINGS_BACKUP = "ahImageRatings_backup5";
+    const STORAGE_RATINGS_SCALE = "ahRatingsScale";
     const STORAGE_MORE_USAGE = "ahMoreUsage";
+
+    // ONE 10-STAR SCORE (2026-12-29): older saves are 1-5. Keep the raw old value as a backup, then double
+    // every score once. Always computed from the backup, so an interrupted run can never double twice.
+    function migrateRatings() {
+        try {
+            if (localStorage.getItem(STORAGE_RATINGS_SCALE) === "10") return true;
+            let old = localStorage.getItem(STORAGE_RATINGS_BACKUP);
+            if (old === null) {
+                old = localStorage.getItem(STORAGE_RATINGS);
+                if (old !== null) localStorage.setItem(STORAGE_RATINGS_BACKUP, old);
+            }
+            if (old !== null) {
+                let map = null;
+                try { map = JSON.parse(old); } catch (e) { map = null; }
+                const out = {};
+                if (map && typeof map === "object" && !Array.isArray(map)) {
+                    Object.keys(map).forEach((k) => {
+                        const v = Math.round(Number(map[k]));
+                        if (v >= 1) out[k] = Math.min(5, v) * 2;
+                    });
+                } else {
+                    glog(`Ratings migration: the saved value was unreadable; it is kept in ${STORAGE_RATINGS_BACKUP}.`, "warn");
+                }
+                localStorage.setItem(STORAGE_RATINGS, JSON.stringify(out));
+                glog(`Ratings migration: ${Object.keys(out).length} score(s) doubled to the 10-star scale.`);
+            }
+            localStorage.setItem(STORAGE_RATINGS_SCALE, "10");
+            return true;
+        } catch (e) {
+            glog(`Ratings migration failed (${e && e.message || e}); ratings stay hidden and unsaved until it succeeds.`, "error");
+            return false;
+        }
+    }
+    let ratingsReady = migrateRatings();
 
     const state = {
         items: [],
@@ -134,7 +170,7 @@
         recipeNames: new Map(),
         characterNames: [],
         detailsByFile: new Map(),
-        ratings: loadJsonMap(STORAGE_RATINGS),
+        ratings: ratingsReady ? loadJsonMap(STORAGE_RATINGS) : {},
         moreUsage: loadJsonMap(STORAGE_MORE_USAGE),
         tab: "all",
         query: "",
@@ -209,22 +245,62 @@
     }
     function refOf(it) { return { date: it.date || "", name: it.name }; }
 
-    // Ratings are saved under "date|name"; older saves under the bare name are still read.
+    // Ratings are saved under "date|name" (0-10); older saves under the bare name are still read.
+    function sameNameItems(name) {
+        const list = state.items.length ? state.items
+            : ((typeof galleryItems !== "undefined" && Array.isArray(galleryItems)) ? galleryItems : []);
+        return list.filter((x) => x && x.name === name);
+    }
+    function nameCount(name) { return state.nameCounts.get(name) || sameNameItems(name).length; }
+    function ratingKey(it) {
+        if (it.date) return K(it);
+        const same = sameNameItems(it.name);
+        if (same.length === 1) return K(same[0]);
+        const saved = Object.keys(state.ratings).filter((k) => k.endsWith(`|${it.name}`));
+        return saved.length === 1 ? saved[0] : K(it);
+    }
     function getRating(x) {
         const it = typeof x === "string" ? { name: x, date: "" } : x;
-        if (!it) return 0;
-        const v = Number(state.ratings[K(it)] || (state.nameCounts.get(it.name) > 1 ? 0 : state.ratings[it.name]) || 0);
-        return v >= 1 && v <= 5 ? v : 0;
+        if (!it || !it.name) return 0;
+        const single = !(nameCount(it.name) > 1);
+        const v = Number(state.ratings[ratingKey(it)] || (single ? state.ratings[`|${it.name}`] || state.ratings[it.name] : 0) || 0);
+        return v >= 1 && v <= 10 ? v : 0;
     }
     function setRating(x, stars) {
         const it = typeof x === "string" ? { name: x, date: "" } : x;
         if (!it || !it.name) return;
-        const n = Math.max(0, Math.min(5, Number(stars) || 0));
-        const key = K(it);
-        if (n === 0) { delete state.ratings[key]; if (!(state.nameCounts.get(it.name) > 1)) delete state.ratings[it.name]; }
-        else state.ratings[key] = n;
+        if (!ratingsReady) {
+            ratingsReady = migrateRatings();
+            if (!ratingsReady) { gtoast("Could not save the rating (browser storage problem).", "error"); return; }
+            state.ratings = loadJsonMap(STORAGE_RATINGS);
+        }
+        const n = Math.max(0, Math.min(10, Math.round(Number(stars) || 0)));
+        const key = ratingKey(it);
+        if (n === 0) {
+            delete state.ratings[key];
+            if (!(nameCount(it.name) > 1)) { delete state.ratings[it.name]; delete state.ratings[`|${it.name}`]; }
+        } else state.ratings[key] = n;
         saveJsonMap(STORAGE_RATINGS, state.ratings);
-        glog(`Rated ${key}: ${n} star(s).`);
+        glog(`Rated ${key}: ${n}/10.`);
+        window.dispatchEvent(new CustomEvent("ah-ratings-changed", { detail: { name: it.name, date: it.date || "", rating: n } }));
+    }
+    // Pressing the score an item already has clears it.
+    function toggleRating(it, n) { setRating(it, getRating(it) === n ? 0 : n); }
+    function starsHtml(r) {
+        let h = '<div class="ah-stars10" role="group" aria-label="Rating out of 10">';
+        for (let n = 1; n <= 10; n += 1) {
+            h += `<button type="button" class="ah-s10${n <= r ? " on" : ""}" data-star="${n}" aria-label="${n} of 10" aria-pressed="${n === r}">\u2605</button>`;
+        }
+        return h + `<span class="ah-s10-val">${r ? `${r}/10` : "\u2013/10"}</span></div>`;
+    }
+    function paintStars(box, r) {
+        if (!box) return;
+        box.querySelectorAll(".ah-s10").forEach((b) => {
+            b.classList.toggle("on", Number(b.dataset.star) <= r);
+            b.setAttribute("aria-pressed", Number(b.dataset.star) === r ? "true" : "false");
+        });
+        const val = box.querySelector(".ah-s10-val");
+        if (val) val.textContent = r ? `${r}/10` : "\u2013/10";
     }
     function tagsOf(it) { return Array.isArray(state.tags[K(it)]) ? state.tags[K(it)] : []; }
 
@@ -314,7 +390,7 @@
                 add(m.model || "Unknown model", it);
             } else if (mode === "rating") {
                 const r = getRating(it);
-                add(r ? `${"★".repeat(r)}${"☆".repeat(5 - r)} (${r}/5)` : "Unrated", it);
+                add(r ? `★ ${r}/10` : "Unrated", it);
             } else {
                 add(sessionLabelFor(it), it);
             }
@@ -322,8 +398,8 @@
         const groups = Array.from(map.entries()).map(([label, list]) => ({ label, items: list }));
         if (mode === "rating") {
             groups.sort((a, b) => {
-                const ra = a.label.startsWith("Unrated") ? 0 : (a.label.match(/★/g) || []).length;
-                const rb = b.label.startsWith("Unrated") ? 0 : (b.label.match(/★/g) || []).length;
+                const ra = Number((a.label.match(/(\d+)\/10/) || [0, 0])[1]);
+                const rb = Number((b.label.match(/(\d+)\/10/) || [0, 0])[1]);
                 return rb - ra;
             });
         } else if (mode === "day") {
@@ -948,7 +1024,7 @@
                 if (isVideo(it.name) || rating > 0) {
                     const badge = document.createElement("span");
                     badge.className = "ah-tile-badge";
-                    badge.textContent = isVideo(it.name) ? (rating > 0 ? `Video · ★ ${rating}` : "Video") : `★ ${rating}`;
+                    badge.textContent = isVideo(it.name) ? (rating > 0 ? `Video · ★ ${rating}/10` : "Video") : `★ ${rating}/10`;
                     tile.appendChild(badge);
                 }
 
@@ -1454,7 +1530,7 @@
         { id: "animate", icon: "video", label: "Animate", tip: "Turn the selection into video(s)" },
         { id: "character", icon: "user", label: "To a character", tip: "Use as reference photos for a saved character" },
         { id: "training", icon: "brain", label: "To training set", tip: "Add to the photos used to train a person's LoRA" },
-        { id: "compare", icon: "compare", label: "Compare", tip: "Compare two selected images side by side" },
+        { id: "compare", icon: "compare", label: "Compare", tip: "Compare two selected items side by side" },
         { id: "review", icon: "eye", label: "Quick review", tip: "Review just the selected images" },
         { id: "copyprompts", icon: "copy", label: "Copy prompts", tip: "Copy every selected prompt to the clipboard" },
         { id: "download", icon: "download", label: "Download", tip: "Copy to a folder or save as a .zip" },
@@ -1495,7 +1571,7 @@
             const id = b.dataset.sel;
             if (id === "compare") b.disabled = n !== 2;
             else if (id === "fav") b.querySelector("span").textContent = allFav ? "Unfavourite" : "Favourite";
-            if (id === "compare") b.dataset.tip = n === 2 ? "Compare the two selected images" : "Select exactly 2 images to compare";
+            if (id === "compare") b.dataset.tip = n === 2 ? "Compare the two selected items" : "Select exactly 2 items to compare";
         });
         bar.classList.toggle("on-heart", allFav);
     }
@@ -1535,7 +1611,7 @@
             } else if (id === "training") {
                 await addToTraining(items);
             } else if (id === "compare") {
-                if (items.length !== 2) { gtoast("Select exactly 2 images to compare.", "error"); return; }
+                if (items.length !== 2) { gtoast("Select exactly 2 items to compare.", "error"); return; }
                 openCompare([cmpSide(items[0]), cmpSide(items[1])]);
             } else if (id === "review") {
                 await openQuickReview(`Selection (${items.length})`, items);
@@ -1629,8 +1705,8 @@
 
     function openRatePopup(anchor, items) {
         const p = openPopup(anchor,
-            `<div class="ah-pop-title">Rate ${items.length} image${items.length === 1 ? "" : "s"}</div>` +
-            '<div class="ah-pop-stars">' + [1, 2, 3, 4, 5].map((n) => `<button type="button" class="ah-v-star" data-star="${n}">★ ${n}</button>`).join("") + "</div>" +
+            `<div class="ah-pop-title">Rate ${items.length} item${items.length === 1 ? "" : "s"}</div>` +
+            starsHtml(0) +
             '<div class="ah-pop-row"><button type="button" class="ah-gal-btn" data-star="0">Clear rating</button></div>');
         p.addEventListener("click", (e) => {
             const b = e.target.closest("[data-star]");
@@ -1638,7 +1714,7 @@
             const n = Number(b.dataset.star);
             items.forEach((it) => setRating(it, n));
             closePopup();
-            gtoast(n ? `Rated ${items.length} image(s) ${n} star${n === 1 ? "" : "s"}.` : "Cleared the ratings.");
+            gtoast(n ? `Rated ${items.length} item(s) ${n}/10.` : "Cleared the ratings.");
             renderGallery();
         });
     }
@@ -1778,35 +1854,100 @@
     }
 
     // ------------------------------------------------------- COMPARE (shared with the Experiments page)
-    // sides: [{src, label, sub}], synced zoom + pan, side-by-side / swipe / flicker.
-    const CMP = { open: false, sides: [], mode: "side", zoom: 1, px: 0, py: 0, swipe: 50, flick: 0, timer: 0 };
+    // sides: [{src, poster, isVideo, label, sub, name, date, note}], opts.onNote(side, text).
+    // Images and videos; synced zoom + pan, side-by-side / swipe / flicker. The two media elements are built
+    // once per opening, so switching style or flipping keeps the playback position.
+    const CMP = {
+        open: false, sides: [], opts: {}, mode: "side", zoom: 1, px: 0, py: 0, swipe: 50, flick: 0, timer: 0,
+        videos: [], pending: 0, playing: false, scrubbing: false, sound: "off", token: 0, resume: [], dragged: false,
+    };
+    const VIDEO_SRC = /\.(mp4|webm)(\?|#|$)/i;
     function cmpSide(it) {
-        return { src: `${it.url}?v=${it.mtime || 0}`, label: it.name, sub: it.date || "" };
+        return {
+            src: `${it.url}?v=${it.mtime || 0}`, label: it.name, sub: it.date || "", name: it.name, date: it.date || "",
+            isVideo: isVideo(it.name), poster: it.thumb ? `${it.thumb}&size=${VIEWER_PREVIEW_SIZE}&v=${it.mtime || 0}` : "",
+        };
     }
+    function cmpFileName(s) {
+        if (s.name) return s.name;
+        try { return decodeURIComponent(String(s.src || "").split(/[?#]/)[0].split("/").pop()) || String(s.label || "the file"); } catch { return String(s.label || "the file"); }
+    }
+    function cmpResetView() { CMP.zoom = 1; CMP.px = 0; CMP.py = 0; applyCompareTransform(); }
     function buildCompareDom() {
         if ($("ah-cmp")) return;
         const c = document.createElement("div");
         c.id = "ah-cmp";
         c.setAttribute("role", "dialog");
-        c.setAttribute("aria-label", "Compare two images");
+        c.setAttribute("aria-label", "Compare");
+        c.tabIndex = -1;
         c.hidden = true;
         c.innerHTML =
             '<div class="ah-cmp-bar">' +
             '<button type="button" class="ah-v-btn" id="ah-cmp-close">' + SVG.left + 'Back</button>' +
             '<div class="ah-cmp-modes" role="tablist" aria-label="Compare style">' +
-            '<button type="button" class="ah-cmp-mode on" data-cmode="side" data-tip="Both images next to each other (stacked if the window is narrow)">Side by side</button>' +
-            '<button type="button" class="ah-cmp-mode" data-cmode="swipe" data-tip="Drag the divider to reveal one image over the other">Swipe</button>' +
-            '<button type="button" class="ah-cmp-mode" data-cmode="flicker" data-tip="Flip between the two images in the same spot · Space">Flicker</button>' +
+            '<button type="button" class="ah-cmp-mode on" data-cmode="side" data-tip="Both next to each other (stacked if the window is narrow)">Side by side</button>' +
+            '<button type="button" class="ah-cmp-mode" data-cmode="swipe" data-tip="Drag the divider to reveal one over the other">Swipe</button>' +
+            '<button type="button" class="ah-cmp-mode" data-cmode="flicker" data-tip="Flip between the two in the same spot · Space">Flicker</button>' +
             "</div>" +
-            '<span class="ah-cmp-hint" id="ah-gcmp-hint">Scroll to zoom · drag to move · double-click to reset (both images move together)</span>' +
+            '<span class="ah-cmp-hint" id="ah-gcmp-hint">Scroll to zoom · drag to move · double-click to reset (both move together)</span>' +
             '<button type="button" class="ah-v-btn" id="ah-cmp-reset" data-tip="Reset zoom and position">Reset</button>' +
             "</div>" +
-            '<div class="ah-cmp-stage" id="ah-gcmp-stage"></div>';
+            '<div class="ah-cmp-stage side" id="ah-gcmp-stage">' +
+            '<div class="ah-cmp-cell under" id="ah-cmp-a"></div><div class="ah-cmp-cell over" id="ah-cmp-b"></div>' +
+            '<div class="ah-cmp-handle" id="ah-cmp-handle" role="slider" aria-label="Divider" tabindex="0" hidden></div>' +
+            "</div>" +
+            '<div class="ah-cmp-ctl" id="ah-cmp-ctl" hidden>' +
+            '<button type="button" class="ah-cmp-btn" id="ah-cmp-play">Play</button>' +
+            '<input type="range" id="ah-cmp-time" min="0" max="1000" step="1" value="0" aria-label="Timeline for both">' +
+            '<span class="ah-cmp-clock" id="ah-cmp-clock"></span>' +
+            '<span class="ah-cmp-sound" role="group" aria-label="Sound"><span>Sound</span>' +
+            '<button type="button" class="ah-cmp-btn" data-sound="off">Off</button>' +
+            '<button type="button" class="ah-cmp-btn" data-sound="0">A</button>' +
+            '<button type="button" class="ah-cmp-btn" data-sound="1">B</button></span>' +
+            "</div>" +
+            '<div class="ah-cmp-sides" id="ah-cmp-sides"></div>';
         document.body.appendChild(c);
         $("ah-cmp-close").addEventListener("click", closeCompare);
-        $("ah-cmp-reset").addEventListener("click", () => { CMP.zoom = 1; CMP.px = 0; CMP.py = 0; applyCompareTransform(); });
+        $("ah-cmp-reset").addEventListener("click", cmpResetView);
         c.querySelectorAll("[data-cmode]").forEach((b) => b.addEventListener("click", () => { CMP.mode = b.dataset.cmode; renderCompare(); }));
+        $("ah-cmp-play").addEventListener("click", () => cmpPlay(!CMP.playing));
+        const time = $("ah-cmp-time");
+        time.addEventListener("input", () => { CMP.scrubbing = true; cmpSeek((Number(time.value) / 1000) * cmpDuration()); });
+        time.addEventListener("change", () => { CMP.scrubbing = false; });
+        c.querySelectorAll("[data-sound]").forEach((b) => b.addEventListener("click", () => {
+            CMP.sound = b.dataset.sound === "off" ? "off" : Number(b.dataset.sound);
+            cmpApplySound();
+        }));
+        const sides = $("ah-cmp-sides");
+        sides.addEventListener("click", (e) => {
+            const star = e.target.closest("[data-star]");
+            const col = star && star.closest("[data-side]");
+            if (!col) return;
+            const s = CMP.sides[Number(col.dataset.side)];
+            const it = { name: s.name, date: s.date || "" };
+            const n = Number(star.dataset.star);
+            setRating(it, getRating(it) === n ? 0 : n);
+            paintStars(col.querySelector(".ah-stars10"), getRating(it));
+            if (isAhOn() && state.loadedOnce) renderGallery();
+        });
+        sides.addEventListener("change", (e) => { if (e.target.closest(".ah-cmp-note")) cmpFlushNotes(); });
+        window.addEventListener("ah-ratings-changed", () => {
+            if (!CMP.open) return;
+            sides.querySelectorAll("[data-side]").forEach((col) => {
+                const s = CMP.sides[Number(col.dataset.side)];
+                if (s && s.name) paintStars(col.querySelector(".ah-stars10"), getRating({ name: s.name, date: s.date || "" }));
+            });
+        });
+
         const stage = $("ah-gcmp-stage");
+        const h = $("ah-cmp-handle");
+        h.addEventListener("pointerdown", (e) => {
+            e.preventDefault(); e.stopPropagation();
+            try { h.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+            const mv = (ev) => { const r = stage.getBoundingClientRect(); cmpSetSwipe(((ev.clientX - r.left) / r.width) * 100); };
+            const up = () => { h.removeEventListener("pointermove", mv); h.removeEventListener("pointerup", up); h.removeEventListener("pointercancel", up); };
+            h.addEventListener("pointermove", mv); h.addEventListener("pointerup", up); h.addEventListener("pointercancel", up);
+        });
         let drag = null;
         stage.addEventListener("wheel", (e) => {
             e.preventDefault();
@@ -1814,7 +1955,7 @@
             if (CMP.zoom <= 1.01) { CMP.zoom = 1; CMP.px = 0; CMP.py = 0; }
             applyCompareTransform();
         }, { passive: false });
-        // Touch: one finger pans, two fingers pinch (both images move together).
+        // Touch: one finger pans, two fingers pinch (both move together).
         {
             const tp = new Map(); let base = null;
             const d2 = () => { const a = [...tp.values()]; return Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y) || 1; };
@@ -1840,74 +1981,234 @@
         stage.addEventListener("mousedown", (e) => {
             if (e.button !== 0 || e.target.closest(".ah-cmp-handle")) return;
             drag = { x: e.clientX, y: e.clientY, px: CMP.px, py: CMP.py };
+            CMP.dragged = false;
             e.preventDefault();
         });
         window.addEventListener("mousemove", (e) => {
             if (!drag) return;
+            if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 4) CMP.dragged = true;
             CMP.px = drag.px + (e.clientX - drag.x);
             CMP.py = drag.py + (e.clientY - drag.y);
             applyCompareTransform();
         });
         window.addEventListener("mouseup", () => { drag = null; });
-        stage.addEventListener("dblclick", () => { CMP.zoom = 1; CMP.px = 0; CMP.py = 0; applyCompareTransform(); });
-        stage.addEventListener("click", (e) => { if (CMP.mode === "flicker" && !e.target.closest(".ah-cmp-handle")) { CMP.flick = 1 - CMP.flick; renderCompare(); } });
+        stage.addEventListener("dblclick", cmpResetView);
+        stage.addEventListener("click", (e) => { if (CMP.mode === "flicker" && !CMP.dragged && !e.target.closest(".ah-cmp-handle")) { CMP.flick = 1 - CMP.flick; renderCompare(); } });
     }
     function applyCompareTransform() {
         const t = `translate(${CMP.px}px, ${CMP.py}px) scale(${CMP.zoom})`;
         document.querySelectorAll("#ah-cmp .ah-cmp-img").forEach((i) => { i.style.transform = t; });
     }
+    function cmpSetSwipe(pct) {
+        CMP.swipe = Math.max(2, Math.min(98, pct));
+        const over = $("ah-cmp-b"), h = $("ah-cmp-handle");
+        if (over) over.style.clipPath = CMP.mode === "swipe" ? `inset(0 0 0 ${CMP.swipe}%)` : "";
+        if (h) h.style.left = `${CMP.swipe}%`;
+    }
+    // Applies the style only; never rebuilds the media.
     function renderCompare() {
         const stage = $("ah-gcmp-stage");
         if (!stage) return;
         document.querySelectorAll("#ah-cmp [data-cmode]").forEach((b) => b.classList.toggle("on", b.dataset.cmode === CMP.mode));
-        const [A, B] = CMP.sides;
-        const cell = (s, cls) => `<div class="ah-cmp-cell ${cls || ""}"><img class="ah-cmp-img" src="${esc(s.src)}" alt="${esc(s.label)}" draggable="false"><span class="ah-cmp-cap">${esc(s.label)}${s.sub ? ` · ${esc(s.sub)}` : ""}</span></div>`;
-        clearInterval(CMP.timer);
-        if (CMP.mode === "side") {
-            stage.className = "ah-cmp-stage side";
-            stage.innerHTML = cell(A) + cell(B);
-        } else if (CMP.mode === "swipe") {
-            stage.className = "ah-cmp-stage swipe";
-            stage.innerHTML = cell(A, "under") + cell(B, "over") + '<div class="ah-cmp-handle" id="ah-cmp-handle" role="slider" aria-label="Divider" tabindex="0"></div>';
-            const setSwipe = (pct) => {
-                CMP.swipe = Math.max(2, Math.min(98, pct));
-                const over = stage.querySelector(".over");
-                if (over) over.style.clipPath = `inset(0 0 0 ${CMP.swipe}%)`;
-                const h = $("ah-cmp-handle");
-                if (h) h.style.left = `${CMP.swipe}%`;
-            };
-            setSwipe(CMP.swipe);
-            const h = $("ah-cmp-handle");
-            const move = (e) => { const r = stage.getBoundingClientRect(); setSwipe(((e.clientX - r.left) / r.width) * 100); };
-            h.addEventListener("pointerdown", (e) => {
-                e.preventDefault(); e.stopPropagation();
-                try { h.setPointerCapture(e.pointerId); } catch { /* ignore */ }
-                const mv = (ev) => move(ev);
-                const up = () => { h.removeEventListener("pointermove", mv); h.removeEventListener("pointerup", up); h.removeEventListener("pointercancel", up); };
-                h.addEventListener("pointermove", mv); h.addEventListener("pointerup", up); h.addEventListener("pointercancel", up);
-            });
-        } else {
-            stage.className = "ah-cmp-stage flicker";
-            stage.innerHTML = cell(CMP.flick ? B : A, "single");
-            const cap = stage.querySelector(".ah-cmp-cap");
-            if (cap) cap.textContent = `${CMP.flick ? "B" : "A"} · ${cap.textContent}`;
-        }
+        stage.className = `ah-cmp-stage ${CMP.mode}`;
+        [$("ah-cmp-a"), $("ah-cmp-b")].forEach((cell, i) => {
+            const s = CMP.sides[i];
+            cell.style.visibility = CMP.mode === "flicker" && i !== CMP.flick ? "hidden" : "";
+            const cap = cell.querySelector(".ah-cmp-cap");
+            if (cap && s) cap.textContent = `${i ? "B" : "A"} · ${s.label}${s.sub ? ` · ${s.sub}` : ""}`;
+        });
+        $("ah-cmp-handle").hidden = CMP.mode !== "swipe";
+        cmpSetSwipe(CMP.swipe);
         applyCompareTransform();
     }
-    function openCompare(sides) {
-        if (!sides || sides.length < 2) { gtoast("Need two images to compare.", "error"); return; }
+    function cmpFillCell(cell, s, token) {
+        const vid = s.isVideo != null ? !!s.isVideo : (VIDEO_SRC.test(s.src || "") || VIDEO_SRC.test(s.name || ""));
+        const media = document.createElement(vid ? "video" : "img");
+        media.className = "ah-cmp-img";
+        media.draggable = false;
+        const cap = document.createElement("span");
+        cap.className = "ah-cmp-cap";
+        cell.replaceChildren(media, cap);
+        let settled = false;
+        const settle = () => {
+            if (settled || token !== CMP.token) return;
+            settled = true;
+            CMP.pending -= 1;
+            if (CMP.pending <= 0 && CMP.videos.length) cmpPlay(true);
+        };
+        media.addEventListener("error", () => {
+            if (token !== CMP.token) return;
+            const msg = document.createElement("div");
+            msg.className = "ah-cmp-fail";
+            msg.textContent = `Could not load ${cmpFileName(s)}. The file may be missing or damaged.`;
+            media.replaceWith(msg);
+            CMP.videos = CMP.videos.filter((v) => v !== media);
+            glog(`Compare could not load ${cmpFileName(s)}.`, "warn");
+            settle();
+            cmpSyncControls();
+        });
+        if (vid) {
+            media.muted = true;
+            media.playsInline = true;
+            media.preload = "auto";
+            media.dataset.side = cell.id === "ah-cmp-a" ? "0" : "1";
+            media.setAttribute("aria-label", s.label || cmpFileName(s));
+            if (s.poster) media.poster = s.poster;
+            CMP.videos.push(media);
+            CMP.pending += 1;
+            media.addEventListener("loadeddata", settle, { once: true });
+            media.addEventListener("loadedmetadata", cmpSyncControls);
+            media.addEventListener("ended", () => { if (token === CMP.token && CMP.playing && media === cmpMaster()) cmpRestart(); });
+        } else {
+            media.alt = s.label || "";
+        }
+        media.src = s.src || "";
+    }
+    function cmpLength(v) { return Number.isFinite(v.duration) ? v.duration : 0; }
+    function cmpMaster() { return CMP.videos.reduce((m, v) => (!m || cmpLength(v) > cmpLength(m) ? v : m), null); }
+    function cmpDuration() { const m = cmpMaster(); return m ? cmpLength(m) : 0; }
+    function cmpStart(v) {
+        const p = v.play();
+        if (p && p.catch) p.catch((err) => {
+            if (!CMP.open || !err || err.name === "AbortError") return;
+            glog(`Compare could not play: ${err.message || err}`, "warn");
+            CMP.playing = false;
+            cmpSyncControls();
+        });
+    }
+    function cmpPlay(on) {
+        const m = cmpMaster();
+        CMP.playing = !!on && !!m;
+        if (CMP.playing) {
+            if (m.ended) { cmpRestart(); return; }
+            CMP.videos.forEach((v) => { if (v === m || m.currentTime < cmpLength(v) - 0.1) cmpStart(v); });
+        } else {
+            CMP.videos.forEach((v) => v.pause());
+            if (m) CMP.videos.forEach((v) => { if (v !== m) v.currentTime = Math.min(m.currentTime, cmpLength(v)); });   // same frame when paused
+        }
+        cmpSyncControls();
+    }
+    function cmpRestart() {
+        CMP.videos.forEach((v) => { v.currentTime = 0; v.playbackRate = 1; });
+        if (CMP.playing) CMP.videos.forEach(cmpStart);
+        cmpSyncControls();
+    }
+    function cmpSeek(t) {
+        CMP.videos.forEach((v) => { v.currentTime = Math.max(0, Math.min(t, cmpLength(v) - 0.03)); });
+        cmpSyncControls();
+    }
+    // Every 100 ms: the longest video leads; the other follows with small speed changes, a seek only if far off.
+    function cmpTick() {
+        const m = cmpMaster();
+        if (!CMP.open || !m) return;
+        cmpSyncControls();
+        if (!CMP.playing || CMP.scrubbing || m.seeking) return;
+        if (m.ended) { cmpRestart(); return; }
+        CMP.videos.forEach((v) => {
+            if (v === m || v.seeking) return;
+            const len = cmpLength(v);
+            if (!len || m.currentTime >= len - 0.05) return;   // the shorter one holds its last frame
+            const diff = v.currentTime - m.currentTime;
+            if (v.paused) {
+                if (Math.abs(diff) > 0.05) v.currentTime = m.currentTime;
+                cmpStart(v);
+            } else if (Math.abs(diff) > 0.25) v.currentTime = m.currentTime;
+            else v.playbackRate = Math.abs(diff) > 0.04 ? (diff > 0 ? 0.92 : 1.08) : 1;
+        });
+    }
+    function cmpApplySound() {
+        CMP.videos.forEach((v) => { v.muted = CMP.sound !== Number(v.dataset.side); });
+        cmpSyncControls();
+    }
+    function cmpSyncControls() {
+        const bar = $("ah-cmp-ctl");
+        if (!bar) return;
+        const m = cmpMaster();
+        bar.hidden = !m;
+        if (!m) return;
+        $("ah-cmp-play").textContent = CMP.playing ? "Pause" : "Play";
+        const len = cmpLength(m);
+        if (!CMP.scrubbing) $("ah-cmp-time").value = String(len ? Math.round((m.currentTime / len) * 1000) : 0);
+        $("ah-cmp-clock").textContent = `${m.currentTime.toFixed(1)} / ${len.toFixed(1)} s`;
+        bar.querySelectorAll("[data-sound]").forEach((b) => {
+            const key = b.dataset.sound === "off" ? "off" : Number(b.dataset.sound);
+            b.classList.toggle("on", key === CMP.sound);
+            b.disabled = key !== "off" && !CMP.videos.some((v) => Number(v.dataset.side) === key);
+        });
+    }
+    function cmpBuildSides() {
+        const box = $("ah-cmp-sides");
+        const onNote = typeof CMP.opts.onNote === "function";
+        box.hidden = !onNote && !CMP.sides.some((s) => s.name);
+        box.innerHTML = box.hidden ? "" : CMP.sides.map((s, i) =>
+            `<div class="ah-cmp-side" data-side="${i}"><div class="ah-cmp-side-head">${i ? "B" : "A"} · ${esc(s.label)}</div>` +
+            (s.name ? starsHtml(getRating({ name: s.name, date: s.date || "" })) : "") +
+            (onNote ? `<textarea class="ah-cmp-note" rows="2" maxlength="1200" placeholder="Note on ${i ? "B" : "A"}…" aria-label="Note for ${i ? "B" : "A"}">${esc(s.note || "")}</textarea>` : "") +
+            "</div>").join("");
+    }
+    function cmpFlushNotes() {
+        if (typeof CMP.opts.onNote !== "function") return;
+        document.querySelectorAll("#ah-cmp .ah-cmp-side").forEach((col) => {
+            const ta = col.querySelector(".ah-cmp-note");
+            const s = CMP.sides[Number(col.dataset.side)];
+            if (!ta || !s) return;
+            const text = ta.value.trim();
+            if (text === String(s.note || "").trim()) return;
+            s.note = text;
+            try { CMP.opts.onNote(s, text); } catch (e) { glog(`Compare note was not saved: ${e && e.message || e}`, "error"); }
+        });
+    }
+    // Stops playback and releases the video files.
+    function cmpRelease() {
+        CMP.token += 1;
+        clearInterval(CMP.timer);
+        CMP.videos.forEach((v) => { v.pause(); v.removeAttribute("src"); v.removeAttribute("poster"); v.load(); });
+        CMP.videos = []; CMP.pending = 0; CMP.playing = false; CMP.scrubbing = false;
+        [$("ah-cmp-a"), $("ah-cmp-b")].forEach((cell) => { if (cell) cell.replaceChildren(); });
+    }
+    function openCompare(sides, opts) {
+        if (!sides || sides.length < 2) { gtoast("Need two items to compare.", "error"); return; }
         buildCompareDom();
-        CMP.sides = sides.slice(0, 2);
-        CMP.open = true; CMP.zoom = 1; CMP.px = 0; CMP.py = 0; CMP.flick = 0;
+        if (CMP.open) cmpFlushNotes(); else {
+            // Anything playing underneath is paused while comparing and resumed on close.
+            CMP.resume = Array.from(document.querySelectorAll("video")).filter((v) => !v.paused && !v.closest("#ah-cmp"));
+            CMP.resume.forEach((v) => v.pause());
+        }
+        cmpRelease();
+        CMP.sides = sides.slice(0, 2).map((s) => ({ ...s }));
+        CMP.opts = opts || {};
+        CMP.open = true; CMP.zoom = 1; CMP.px = 0; CMP.py = 0; CMP.flick = 0; CMP.sound = "off";
         $("ah-cmp").hidden = false;
+        const token = CMP.token;
+        cmpFillCell($("ah-cmp-a"), CMP.sides[0], token);
+        cmpFillCell($("ah-cmp-b"), CMP.sides[1], token);
+        cmpBuildSides();
         renderCompare();
-        glog(`Compare opened: ${CMP.sides[0].label} vs ${CMP.sides[1].label}.`);
+        cmpSyncControls();
+        CMP.timer = setInterval(cmpTick, 100);
+        $("ah-cmp").focus({ preventScroll: true });
+        glog(`Compare opened: ${CMP.sides[0].label} vs ${CMP.sides[1].label} (${CMP.videos.length} video(s)).`);
     }
     function closeCompare() {
+        if (!CMP.open) return;
+        cmpFlushNotes();
         CMP.open = false;
-        clearInterval(CMP.timer);
+        cmpRelease();
         const c = $("ah-cmp");
         if (c) c.hidden = true;
+        CMP.resume.forEach((v) => { if (v.isConnected) v.play().catch(() => {}); });
+        CMP.resume = [];
+    }
+    // While open, keys belong to the comparison only (nothing underneath reacts).
+    function compareKey(e, typing) {
+        if (e.key === "Tab" || e.ctrlKey || e.metaKey || e.altKey) return;
+        e.stopImmediatePropagation();
+        if (e.key === "Escape") { e.preventDefault(); closeCompare(); return; }
+        if (typing || e.key !== " ") return;
+        e.preventDefault();
+        if (e.repeat) return;
+        if (CMP.mode === "flicker") { CMP.flick = 1 - CMP.flick; renderCompare(); }
+        else cmpPlay(!CMP.playing);
     }
 
     // --------------------------------------------------- FULL-SCREEN VIEWER
@@ -1923,7 +2224,7 @@
         { id: "more_like_this", icon: "shuffle", label: "More like this", key: "X" },
         { id: "vision", icon: "eye", label: "Analyze with AI Vision", key: "Shift A" },
         { id: "set_bg", icon: "image", label: "Set as background", key: "B" },
-        { id: "rate", icon: "star", label: "Rate and give feedback", key: "1 – 5" },
+        { id: "rate", icon: "star", label: "Rate and give feedback", key: "1–9, 0" },
         { id: "save_recipe", icon: "book", label: "Save as a recipe", key: "Shift S" },
         { id: "save_copy", icon: "download", label: "Save a copy…", key: "Ctrl S" },
         { id: "compare_next", icon: "compare", label: "Compare with next", key: "K" },
@@ -2871,7 +3172,7 @@
         const rc = $("ah-v-rate-chip");
         if (rc) {
             rc.hidden = r === 0;
-            if (r > 0) rc.textContent = "★".repeat(r) + "☆".repeat(5 - r);
+            if (r > 0) rc.textContent = `★ ${r}/10`;
         }
     }
 
@@ -3104,11 +3405,10 @@
     function openCompareWithNext() {
         const cur = currentViewerItem();
         if (!cur || state.vList.length < 2) {
-            gtoast("Need at least two images to compare.", "error");
+            gtoast("Need at least two items to compare.", "error");
             return;
         }
         const next = state.vList[(state.vIndex + 1) % state.vList.length];
-        if (isVideo(cur.name) || isVideo(next.name)) { gtoast("Compare works on images only.", "error"); return; }
         openCompare([cmpSide(cur), cmpSide(next)]);
     }
 
@@ -3149,9 +3449,7 @@
                 '<button type="button" class="ah-v-btn" id="ah-v-sub-x">Close</button></div>' +
                 `<div class="ah-v-sub-target">${esc(it.name)}</div>` +
                 (intent ? `<div class="ah-v-sub-intent">${esc(intent)}</div>` : "") +
-                '<div class="ah-v-stars">' +
-                [1, 2, 3, 4, 5].map((n) => `<button type="button" class="ah-v-star${curRating === n ? " on" : ""}" data-star="${n}">★ ${n}</button>`).join("") +
-                "</div>" +
+                starsHtml(curRating) +
                 (crit.length ? `<div class="ah-v-sub-guide">Ideas for your feedback: ${crit.map((c) => esc(c.label || c.key || "?")).join(" · ")}</div>` : "") +
                 `<textarea class="ah-v-textarea" id="ah-v-rate-note" rows="4" placeholder="What did you like or want changed? e.g. I love the lighting but the pose feels stiff.">${esc(curNote)}</textarea>` +
                 `<label class="ah-v-check"><input type="checkbox" id="ah-v-rate-img" ${isVid ? "disabled" : ""}>Include the picture so the AI can look at it</label>` +
@@ -3161,15 +3459,14 @@
                 "</div>";
             $("ah-v-sub-x").addEventListener("click", closeSubpanel);
             box.querySelectorAll("[data-star]").forEach((b) => b.addEventListener("click", () => {
-                const n = Number(b.dataset.star);
-                setRating(it, n);
-                box.querySelectorAll("[data-star]").forEach((x) => x.classList.toggle("on", Number(x.dataset.star) === n));
+                toggleRating(it, Number(b.dataset.star));
+                paintStars(box.querySelector(".ah-stars10"), getRating(it));
                 syncViewerChrome();
                 renderGallery();
             }));
             $("ah-v-rate-clear").addEventListener("click", () => {
                 setRating(it, 0);
-                box.querySelectorAll("[data-star]").forEach((x) => x.classList.remove("on"));
+                paintStars(box.querySelector(".ah-stars10"), 0);
                 syncViewerChrome();
                 renderGallery();
             });
@@ -3494,7 +3791,7 @@
             '<button type="button" class="ah-qr-pill keep" id="ah-qr-keep">Keep <span class="ah-v-kbd" style="color:inherit">→</span></button>' +
             '<button type="button" class="ah-qr-pill fav" id="ah-qr-fav">Favorite <span class="ah-v-kbd" style="color:inherit;border-color:currentColor">F</span></button>' +
             "</div>" +
-            '<span class="ah-qr-hint">← back · 1–5 rate · P publish · Z undo last</span>';
+            '<span class="ah-qr-hint">← back · 1–9 rate, 0 = 10 · P publish · Z undo last</span>';
         document.body.appendChild(qr);
 
         $("ah-qr-done").addEventListener("click", closeQuickReview);
@@ -3562,7 +3859,7 @@
         const it = state.qrList[state.qrIndex];
         const r = getRating(it);
         if (stats) {
-            const rateTxt = r > 0 ? ` · ★ ${r}` : "";
+            const rateTxt = r > 0 ? ` · ★ ${r}/10` : "";
             stats.textContent = `${state.qrIndex + 1} of ${state.qrList.length}${rateTxt} · ${state.qrKept} kept · ${state.qrLoved} loved · ${state.qrDeleted} deleted`;
         }
         const img = $("ah-qr-img");
@@ -3753,8 +4050,7 @@
         }
 
         if (CMP.open) {
-            if (k === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); closeCompare(); }
-            else if (k === " " && CMP.mode === "flicker" && !typing) { e.preventDefault(); CMP.flick = 1 - CMP.flick; renderCompare(); }
+            compareKey(e, typing);
             return;
         }
 
@@ -3777,10 +4073,10 @@
                     openAhViewer(state.qrList, state.qrIndex);
                     openSubpanel("publish");
                 }
-            } else if (/^[1-5]$/.test(k)) {
+            } else if (/^[0-9]$/.test(k)) {
                 e.preventDefault();
                 const it = state.qrList[state.qrIndex];
-                if (it) { setRating(it, Number(k)); renderQuickReview(); }
+                if (it) { toggleRating(it, k === "0" ? 10 : Number(k)); renderQuickReview(); }
             }
             return;
         }
@@ -3828,10 +4124,15 @@
             else if (kl === "a") { e.preventDefault(); runMoreAction("ask_ai"); }
             else if (kl === "x") { e.preventDefault(); runMoreAction("more_like_this"); }
             else if (kl === "k") { e.preventDefault(); runMoreAction("compare_next"); }
-            else if (/^[1-5]$/.test(k)) {
+            else if (/^[0-9]$/.test(k)) {
                 e.preventDefault();
                 const it = currentViewerItem();
-                if (it) { setRating(it, Number(k)); syncViewerChrome(); renderGallery(); }
+                if (it) {
+                    toggleRating(it, k === "0" ? 10 : Number(k));
+                    const panel = $("ah-v-subpanel");
+                    if (panel && state.vSubpanel === "rate") paintStars(panel.querySelector(".ah-stars10"), getRating(it));
+                    syncViewerChrome(); renderGallery();
+                }
             }
             return;
         }
@@ -3937,11 +4238,21 @@
         }
     }
 
+    // Shared with the Experiments page and the Outputs panel; usable before the Gallery was ever opened.
+    function registerShared() {
+        const a = AH();
+        if (!a) return;
+        a.openCompare = (sides, opts) => openCompare(sides, opts);   // side by side / swipe / flicker, images and videos
+        a.getImageRating = (it) => getRating(it);
+        a.setImageRating = (it, n) => { setRating(it, n); if (isAhOn() && $("view-gallery") && state.loadedOnce) renderGallery(); };
+        a.ratingStarsHtml = starsHtml;
+        a.paintRatingStars = paintStars;
+    }
+    registerShared();
+
     function init() {
-        if (AH()) {
-            AH().openCompare = (sides) => openCompare(sides);          // shared compare view (side by side / swipe / flicker)
-            AH().setImageRating = (it, n) => { setRating(it, n); if (isAhOn()) renderGallery(); };
-        }
+        registerShared();
+        window.addEventListener("ah-ratings-changed", () => { if (state.vOpen) syncViewerChrome(); });
         // The Create page's Outputs panel opens the viewer with ONLY the pictures it shows (not the whole gallery).
         window.AHG = {
             // Attached pictures (reference files) in the new viewer, view-only.

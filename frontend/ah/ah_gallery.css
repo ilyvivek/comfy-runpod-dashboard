@@ -1513,3 +1513,35 @@ html.ah #ah-v-clips .afc-tile img { display: block; width: 100%; height: 34px; o
 html.ah #ah-v-clips .afc-tile span { display: block; padding: 1px 0; font-size: 11px; }
 html.ah #ah-v-clips .afc-tile.missing { cursor: default; opacity: .6; }
 html.ah #ah-v-clips .afc-tile .afc-miss { display: flex; align-items: center; justify-content: center; height: 34px; font-size: 9px; padding: 0 4px; color: var(--dim); }
+
+/* ---------- 10-star score (gallery, viewer, compare, experiments) ---------- */
+html.ah .ah-stars10 { display: flex; align-items: center; min-width: 0; width: 100%; max-width: 340px; }
+html.ah .ah-s10 { all: unset; box-sizing: border-box; flex: 1 1 0; min-width: 0; text-align: center; cursor: pointer; font-size: 18px; line-height: 1.6; color: var(--dim); transition: color .16s ease-out; }
+html.ah .ah-s10.on, html.ah .ah-s10:hover { color: var(--accent); }
+html.ah .ah-s10:focus-visible { outline: 2px solid var(--accent); border-radius: 6px; }
+html.ah .ah-s10-val { flex: 0 0 auto; min-width: 38px; text-align: right; font: 500 12px Jost, sans-serif; color: var(--text); }
+html.ah #ah-viewer .ah-v-subpanel .ah-stars10, html.ah #ah-v-subpanel .ah-stars10 { margin: 8px 0 12px; }
+html.ah .ah-pop .ah-stars10 { min-width: 260px; padding: 4px; box-sizing: border-box; }
+@media (pointer: coarse) { html.ah .ah-s10 { line-height: 40px; font-size: 20px; } }
+
+/* ---------- compare: videos, shared controls, per-side score and note ---------- */
+html.ah #ah-cmp:focus { outline: none; }
+html.ah .ah-cmp-cell .ah-cmp-img { width: 100%; height: 100%; }
+html.ah .ah-cmp-handle[hidden], html.ah .ah-cmp-ctl[hidden], html.ah .ah-cmp-sides[hidden] { display: none; }
+html.ah .ah-cmp-stage.swipe .ah-cmp-cell.over .ah-cmp-cap { left: auto; right: 10px; }
+html.ah .ah-cmp-fail { max-width: 80%; padding: 14px 18px; border-radius: 14px; border: 1px solid var(--danger); background: var(--glass2); color: var(--text); font: 400 13.5px/1.5 Jost, sans-serif; text-align: center; overflow-wrap: anywhere; }
+html.ah .ah-cmp-ctl { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 4px 16px; flex-shrink: 0; }
+html.ah .ah-cmp-ctl input[type="range"] { flex: 1 1 160px; min-width: 0; accent-color: var(--accent); }
+html.ah .ah-cmp-clock { font: 500 12px Jost, sans-serif; color: var(--dim); min-width: 84px; }
+html.ah .ah-cmp-sound { display: inline-flex; align-items: center; gap: 4px; font: 500 12px Jost, sans-serif; color: var(--dim); }
+html.ah .ah-cmp-btn { all: unset; box-sizing: border-box; cursor: pointer; min-height: 32px; min-width: 36px; padding: 0 12px; text-align: center; border-radius: 999px; border: 1px solid var(--line); background: var(--glass2); color: var(--text); font: 500 12.5px/30px Jost, sans-serif; }
+html.ah .ah-cmp-btn.on { background: var(--accent); color: var(--accentText); border-color: transparent; }
+html.ah .ah-cmp-btn:disabled { opacity: .4; cursor: default; }
+html.ah .ah-cmp-btn:focus-visible { outline: 2px solid var(--accent); }
+html.ah .ah-cmp-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 6px 16px 12px; flex-shrink: 0; max-height: 34vh; overflow-y: auto; }
+html.ah .ah-cmp-side { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+html.ah .ah-cmp-side-head { font: 500 12px Jost, sans-serif; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+html.ah .ah-cmp-note { box-sizing: border-box; width: 100%; resize: vertical; min-height: 44px; max-height: 120px; border-radius: 12px; border: 1px solid var(--line); background: var(--field); color: var(--text); font: 400 13px/1.4 Jost, system-ui, sans-serif; padding: 7px 10px; outline: none; }
+html.ah .ah-cmp-note:focus { border-color: rgba(var(--accent-rgb), .6); }
+@media (max-width: 560px) { html.ah .ah-cmp-sides { grid-template-columns: minmax(0, 1fr); } html.ah .ah-cmp-hint { display: none; } }
+@media (pointer: coarse) { html.ah .ah-cmp-btn { min-height: 44px; line-height: 42px; } }
