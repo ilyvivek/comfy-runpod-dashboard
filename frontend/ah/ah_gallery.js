@@ -3104,14 +3104,22 @@
     function setViewerDetails(on, quiet) {
         state.vDetailsOpen = !!on;
         const pane = $("ah-v-details"), rz = $("ah-v-resizer"), btn = $("ah-v-details-btn");
-        if (pane) {
-            clearTimeout(pane._t);
-            if (on) { pane.hidden = false; pane.classList.remove("leaving"); pane.classList.remove("enter"); void pane.offsetWidth; if (!quiet) pane.classList.add("enter"); }
-            else if (quiet || pane.hidden) pane.hidden = true;
-            else { pane.classList.add("leaving"); pane._t = setTimeout(() => { if (!state.vDetailsOpen) { pane.hidden = true; pane.classList.remove("leaving"); } }, 190); }
-        }
-        if (rz) rz.hidden = !on;
         const vv = $("ah-viewer");
+        // The pane's place in the row opens / closes smoothly, so the picture glides with it (its size follows the stage).
+        // "away" = parked past the right edge; transitions run only while "details-moving" is set, so dragging the divider stays direct.
+        const settle = () => {
+            if (vv) vv.classList.remove("details-moving");
+            if (pane) { pane.hidden = !state.vDetailsOpen; pane.classList.remove("away"); }
+            if (rz) rz.hidden = !state.vDetailsOpen;
+        };
+        if (pane) clearTimeout(pane._t);
+        if (quiet || !pane || !vv || reducedMotion() || (!on && pane.hidden)) settle();
+        else {
+            if (on && pane.hidden) { pane.classList.add("away"); pane.hidden = false; if (rz) rz.hidden = false; void pane.offsetWidth; }
+            vv.classList.add("details-moving");
+            pane.classList.toggle("away", !on);
+            pane._t = setTimeout(settle, 340);
+        }
         if (vv) vv.classList.toggle("has-details", !!on);
         if (btn) {
             btn.classList.toggle("on", !!on);
