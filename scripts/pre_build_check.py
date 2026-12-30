@@ -254,7 +254,8 @@ def main(argv: list[str] | None = None) -> int:
         state["runpod_unreadable"] = pods is None
 
     if _is_app_running():
-        code, data = _http_get_json("/api/pre-build-state")
+        # The first call can wait on a cold Nano Banana status check (up to ~20 s).
+        code, data = _http_get_json("/api/pre-build-state", timeout=30.0)
         if code == 200 and isinstance(data, dict):
             state.update(data)
         elif code == 404:
