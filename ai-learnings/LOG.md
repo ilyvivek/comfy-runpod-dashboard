@@ -1170,3 +1170,11 @@ Next time: the build brief gives the startup check as one single command.
 - Good: helpers split by file ownership, no edit clashes; lag measured before/after (frame avg about 35 to 23 ms headless); one rebuild after the last edit; no look-only streaks.
 - Misses: every helper passed 100k average context within 21 steps, mainly from ah_create.js / ah_gallery.js reads; main chat printed the /newchat file, a whole test script and a long diff; one 90 s page check ran in the foreground.
 - Next time: tell helpers to read functions by grep + short ranges, and review diffs by suspect hunks only.
+
+## 2026-12-30 — Claude Code — UI rebuild and first real-run check
+
+Task: final rebuild of the UI round, check of the user's first real run, one pod-card fix (deleted images dropped out of the figures), second rebuild.
+Numbers: main about 20 steps at about 87k avg context (latest 117k); two implementers, one build each; no polling.
+Good: the build waited for the parked pod; the user's own run was used as evidence; the saved pod record was compared with the log, which exposed the wrong first-image time; the fix was tested on the real functions.
+Misses: long log excerpts were printed in the main chat; four look-up rounds where an investigator could have traced the run; a second build was needed.
+Next time: an investigator compares each saved card figure with the log after a real run.
