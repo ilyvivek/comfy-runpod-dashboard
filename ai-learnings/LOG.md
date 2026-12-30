@@ -1154,3 +1154,11 @@ Numbers: main 7 steps (57% batched), avg 86k context; one implementer 11 steps, 
 Misses: the build helper used one sleep 5 for the startup check and batched only 18% of its steps. Main chat printed long code and report excerpts in one step.
 Good: the button was checked before the build, so one build was enough. A dead Civitai link found in the log was traced; several candidates, so left for the user to pick.
 Next time: the build brief gives the startup check as one single command.
+
+## 2026-12-30 — Antigravity — Non-UI investigations & generation facts timing fix
+
+- **Task:** 4 non-UI investigations (pod boot failures, failed still, missing generation time/cost, broken Civitai LoRA) + fix for _note_history_times in ackend/comfy_client.py.
+- **Numbers:** Main 8 API steps (avg 52k/step, 80% batched); 2 parallel Gemini Hydrogen (Low) investigators (13 steps / 40k avg, 5 steps / 33k avg); 0 polling, 0 foreground waits >60s.
+- **What went well:** Parallel Hydrogen Low investigators gathered all 4 evidence-backed answers in ~2 minutes; 1-line fix committed and pushed cleanly (e40338) without touching rontend/ or overlapping Claude Code's build.
+- **Misses:** One initial dist\dashboard.log scan ran in the main chat (could have been delegated entirely to the investigators).
+- **Next time:** Keep even the first log scan inside the parallel investigator helpers when launching them on turn 1.
