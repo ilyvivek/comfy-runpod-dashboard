@@ -1326,7 +1326,11 @@ async def pre_build_state() -> dict[str, Any]:
     try:
         st = runpod_manager.state.to_dict()
         status_str = str(st.get("status") or "idle").lower()
-        pod_active = status_str not in ("idle", "stopped", "terminated", "error", "failed", "")
+        # "offline" is the app's normal no-pod state; it only counts as active if a
+        # pod id is still attached.
+        pod_active = status_str not in ("offline", "idle", "stopped", "terminated", "error", "failed", "")
+        if status_str == "offline" and st.get("pod_id"):
+            pod_active = True
         pod_info = {
             "active": pod_active,
             "status": status_str,

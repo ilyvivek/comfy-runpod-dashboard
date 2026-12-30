@@ -42,6 +42,9 @@ def evaluate(state: dict[str, Any]) -> dict[str, list[str]]:
         gpu_part = f" ({gpu})" if gpu else ""
         blockers.append(f"Active RunPod pod {pod_id}{gpu_part} is {status}.")
 
+    if state.get("runpod_unreadable"):
+        warnings.append("RunPod could not be reached, so live pods on the account were NOT checked.")
+
     runpod_pods = state.get("runpod_pods") or []
     for rp in runpod_pods:
         rp_id = rp.get("id") or "unknown"
@@ -123,7 +126,8 @@ def _load_runpod_api_key() -> str:
     return ""
 
 
-def _fetch_runpod_pods(api_key: str) -> list[dict[str, Any]]:
+def _fetch_runpod_pods(api_key: str) -> list[dict[str, Any]] | None:
+    """Live pods on the account; None when RunPod could not be read (not the same as zero)."""
     if not api_key:
         return []
     gql_url = f"https://api.runpod.io/graphql?api_key={api_key}"
@@ -157,7 +161,7 @@ def _fetch_runpod_pods(api_key: str) -> list[dict[str, Any]]:
                 return data["pods"]
     except Exception:
         pass
-    return []
+    return None
 
 
 def _http_get_json(path: str, timeout: float = 3.0) -> tuple[int, dict[str, Any] | None]:
@@ -183,7 +187,11 @@ def _fetch_legacy_app_state() -> dict[str, Any] | None:
     _, training = _http_get_json("/api/training/status")
 
     pod_status_str = str((pod_st or {}).get("status") or "idle").lower()
-    pod_active = pod_status_str not in ("idle", "stopped", "terminated", "error", "failed", "")
+    # "offline" is the app's normal no-pod state; it only counts as active if a
+    # pod id is still attached.
+    pod_active = pod_status_str not in ("offline", "idle", "stopped", "terminated", "error", "failed", "")
+    if pod_status_str == "offline" and (pod_st or {}).get("pod_id"):
+        pod_active = True
 
     parked_list = (parked or {}).get("parked") or (parked or {}).get("pods") or []
     parked_ids = [str(p.get("pod_id") or p.get("id")) for p in parked_list if isinstance(p, dict) and (p.get("pod_id") or p.get("id"))]
@@ -241,7 +249,9 @@ def main(argv: list[str] | None = None) -> int:
     state: dict[str, Any] = {}
     api_key = _load_runpod_api_key()
     if api_key:
-        state["runpod_pods"] = _fetch_runpod_pods(api_key)
+        pods = _fetch_runpod_pods(api_key)
+        state["runpod_pods"] = pods or []
+        state["runpod_unreadable"] = pods is None
 
     if _is_app_running():
         code, data = _http_get_json("/api/pre-build-state")
@@ -258,6 +268,8 @@ def main(argv: list[str] | None = None) -> int:
 
     result = evaluate(state)
     blockers = result["blockers"]
+    for w in result["warnings"]:
+        print(f"WARNING: {w}")
 
     if blockers:
         if force:

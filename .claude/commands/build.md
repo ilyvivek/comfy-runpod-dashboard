@@ -16,7 +16,11 @@ Run this ONCE, after the LAST edit of the task. Never edit a bundled file while 
    - `py_compile` every changed `.py`, `node --check` every changed `.js`.
    - For every line you reworded, grep `scripts/verify_built_exe.py` for a marker quoting it
      and update the marker now.
-2. **Delete only `dist\ComfyRunPodDashboard.exe`** — never the `dist\` folder (live data).
+   - **Run the safety check BEFORE deleting anything:**
+     `.\venv\Scripts\python.exe scripts\pre_build_check.py`. If it prints `STOP`, do not go
+     on to step 2: report its reasons (a blocked build after the delete leaves the user with
+     no app). Never use `--force` or `CRD_FORCE_BUILD=1` without the user's explicit go-ahead.
+2. **Only after the check printed `OK`, delete only `dist\ComfyRunPodDashboard.exe`** — never the `dist\` folder (live data).
 3. **Start the build in the background** (`run_in_background: true`), from the project root:
    `cmd /c scripts\build_exe.bat > build_report.log 2>&1` (clear/overwrite the log first so an
    old RESULT line cannot be read). Wait for the completion notification; do not poll or sleep.
