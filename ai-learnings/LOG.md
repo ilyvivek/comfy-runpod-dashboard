@@ -1082,3 +1082,11 @@ Next time: confirm where a log line is written before asking a helper to find it
 - **Numbers:** Main (Neon Low) 14 steps (avg 56.7k, 89% cache); Investigator (Hydrogen Low) 7 steps (avg 93.3k); Implementer (Hydrogen Low) 12 steps (avg 34.4k). 62% batched, 0 polling/timers, 1 background build (`RESULT: ALL MARKERS IN BUNDLE`), 8m 28s total.
 - **Misses:** The read-only investigator (`EnableWriteTools: false`) lacked shell access to grep the 9k-line log, so the main chat ran 4 quick PowerShell searches on `dashboard.log` / `dashboard.log.2026-12-29` (1 had a minor PowerShell piping syntax error).
 - **Next time:** Keep log searches batched into 1 PowerShell command when the read-only investigator hits a large rotated log.
+
+## 2026-12-30 — Claude Code — Pod card regression fix and hand-off
+
+After the rebuild the user reported the pod card missing in the experiment view: a regression from the experiment-cards work.
+Cause: the experiment refresh keeps the card in place, and the next line hid the card because no empty slot was left. Reproduced with the app's own functions in a headless page, fixed in ah_create.js (ddfa1d2), not rebuilt.
+Second regression reported: the four-character image ID badge was dropped when the experiment cards were replaced by the normal cards.
+Misses: the earlier review read the refresh code but never ran it for two refreshes, and nobody listed what the old experiment card showed before replacing it.
+Next time: run a changed refresh function twice in a headless page before building, and compare the old and new element lists.
