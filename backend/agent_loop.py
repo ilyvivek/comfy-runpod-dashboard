@@ -1430,6 +1430,89 @@ def _image_default_job_set(action: dict) -> list[dict[str, Any]]:
         return []
 
 
+def _ensure_plan_launches_pod(plan: list) -> tuple[list, list[str]]:
+    """Safety guard: if a plan queues ComfyUI generation jobs without a launch_pod
+    step or without the top-level default model-queuing steps referenced by its jobs,
+    insert them before the first generation step (or before launch_pod for models).
+    """
+    if not isinstance(plan, list) or not plan:
+        return plan, []
+
+    first_gen_idx: int | None = None
+    for idx, step in enumerate(plan):
+        act = (step or {}).get("action") if isinstance(step, dict) else None
+        if isinstance(act, dict) and act.get("type") in ("enqueue_generation", "generate"):
+            first_gen_idx = idx
+            break
+
+    if first_gen_idx is None:
+        return plan, []
+
+    launch_pod_idx: int | None = None
+    has_use_default = False
+    existing_video_choices: set[str] = set()
+
+    for idx in range(first_gen_idx):
+        step = plan[idx]
+        act = (step or {}).get("action") if isinstance(step, dict) else None
+        if not isinstance(act, dict):
+            continue
+        atype = act.get("type")
+        if atype == "launch_pod" and launch_pod_idx is None:
+            launch_pod_idx = idx
+        elif atype == "use_default_models":
+            has_use_default = True
+        elif atype == "use_video_default_models":
+            mc = str(act.get("model_choice") or "").strip() or "minimax"
+            existing_video_choices.add(mc.lower())
+
+    missing_model_steps: list[dict] = []
+    injected_descriptions: list[str] = []
+    need_image_default = False
+    needed_video_choices: list[str] = []
+    seen_video_choices: set[str] = set()
+
+    for step in plan:
+        act = (step or {}).get("action") if isinstance(step, dict) else None
+        if not isinstance(act, dict) or act.get("type") not in ("enqueue_generation", "generate"):
+            continue
+        params = act.get("params") if isinstance(act.get("params"), dict) else {}
+        if (act.get("use_default_models") or params.get("use_default_models")) and not has_use_default:
+            need_image_default = True
+        if act.get("use_video_default_models") or params.get("use_video_default_models"):
+            mc = str(act.get("model_choice") or params.get("model_choice") or "").strip() or "minimax"
+            mc_low = mc.lower()
+            if mc_low not in existing_video_choices and mc_low not in seen_video_choices:
+                seen_video_choices.add(mc_low)
+                needed_video_choices.append(mc)
+
+    if need_image_default:
+        missing_model_steps.append({"step": 0, "action": {"type": "use_default_models"}})
+        injected_descriptions.append("use_default_models")
+
+    for mc in needed_video_choices:
+        missing_model_steps.append({"step": 0, "action": {"type": "use_video_default_models", "model_choice": mc}})
+        injected_descriptions.append(f"use_video_default_models({mc})")
+
+    if launch_pod_idx is None:
+        to_insert = list(missing_model_steps) + [{"step": 0, "action": {"type": "launch_pod"}}]
+        injected_descriptions.append("launch_pod")
+        insert_at = first_gen_idx
+    elif missing_model_steps:
+        to_insert = list(missing_model_steps)
+        insert_at = launch_pod_idx
+    else:
+        return plan, []
+
+    new_plan = [dict(s) if isinstance(s, dict) else s for s in plan]
+    new_plan[insert_at:insert_at] = to_insert
+    for i, s in enumerate(new_plan, start=1):
+        if isinstance(s, dict):
+            s["step"] = i
+
+    return new_plan, injected_descriptions
+
+
 async def _plan_largest_floor_gb() -> tuple[float, str]:
     """Read-only: the VRAM floor (GB) of the LARGEST single enqueue job in the active run's
     plan, with a short description of which job. (0.0, "") when there is no plan."""
@@ -4622,6 +4705,11 @@ async def _run_agent(session: AgentSession) -> None:
             await _broadcast({"type": "agent_run_done", "data": {**session.to_dict(), "outcome": "cancelled"}})
             return
         session.status = "running"
+
+        _guarded_plan, _injected = _ensure_plan_launches_pod(session.plan or [])
+        if _injected:
+            session.plan = _guarded_plan
+            logger.warning("[AgentLoop] Safety guard: plan had generation job(s) without launch_pod/models — auto-inserted %s before queuing.", ", ".join(_injected))
 
         # PARALLEL MODEL-URL PRE-CHECK (user request 2026-11-30): verify every
         # add_model link in the plan at the same time BEFORE the step loop, so

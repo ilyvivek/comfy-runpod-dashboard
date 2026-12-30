@@ -460,6 +460,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("civitai redirect resolve 3-attempt retry (2026-12-15)", "after 3 attempts:", "string"),
     ],
     "backend.agent_loop": [
+        ("plan safety guard for missing launch_pod/models (2026-12-30)", "Safety guard: plan had generation job(s) without launch_pod/models", "string"),
         # 2026-12-13 (AI-controlled early pod start): start_pod fetcher backend, the
         # reuse of an already-starting pod, and the turn-end stop rule.
         ("early pod start (2026-12-13)", "start_pod_early", "name"),
