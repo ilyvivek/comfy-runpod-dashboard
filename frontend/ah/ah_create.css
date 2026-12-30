@@ -10,7 +10,6 @@
 /* Hidden completely in Classic mode */
 #ah-sessions-panel,
 #ah-outputs-panel,
-#ah-compare-modal,
 #ah-drop-modal,
 #ah-drop-halo,
 #ah-char-popover,
@@ -1022,17 +1021,6 @@ html.ah .ah-stray-banner {
 html.ah .ah-stray-banner > span { flex: 1; }
 
 /* Experiment banner */
-html.ah .ah-exp-banner {
-    flex-shrink: 0;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 10px 14px;
-    border-radius: 16px;
-    background: var(--field);
-    font-size: 12.5px;
-}
-html.ah .ah-exp-banner svg { width: 15px; height: 15px; stroke: var(--accent); fill: none; stroke-width: 1.8; flex: none; }
 
 /* Plan approval card inside Outputs */
 html.ah .ah-plan-approval.ah-gs,
@@ -1370,140 +1358,45 @@ html.ah .ah-out-empty {
     box-shadow: inset 0 1px 0 var(--ah-hl);
 }
 
-/* ---------- Experiment Grid & Bottom Bar ---------- */
-html.ah .ah-exp-wrap {
-    grid-column: 1 / -1;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-}
-html.ah .ah-exp-grid {
-    display: grid;
-    gap: 10px;
-    align-items: start;
-}
-html.ah .ah-exp-seed-head {
-    font-size: 11.5px;
-    color: var(--dim);
+/* ---------- Experiment additions on the normal cards + bottom bar ---------- */
+html.ah .ah-xp-label { font-size: 12px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+html.ah .ah-out-plan-head.ah-xp-head { flex-wrap: wrap; }
+html.ah .ah-xp-head .ah-out-plan-title { min-width: 0; overflow-wrap: anywhere; }
+html.ah .ah-xp-rate { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+html.ah .ah-xp-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+html.ah .ah-xp-stars { display: flex; flex: 1 1 200px; max-width: 260px; min-width: 0; }
+html.ah .ah-xp-star {
+    all: unset;
+    cursor: pointer;
+    flex: 1 1 0;
+    min-width: 0;
     text-align: center;
-    padding-bottom: 2px;
-}
-html.ah .ah-exp-row-head {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding-top: 6px;
-}
-html.ah .ah-exp-row-lbl { font-size: 13px; font-weight: 500; }
-html.ah .ah-exp-row-diff {
-    font-size: 11px;
-    padding: 3px 8px;
-    border-radius: 999px;
-    background: var(--field);
+    font-size: 19px;
+    line-height: 26px;
     color: var(--dim);
-    align-self: flex-start;
 }
-html.ah .ah-exp-cell.ah-gs,
-html.ah .ah-exp-cell {
-    border-radius: 16px;
-    padding: 6px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    min-width: 0;
-    background: var(--ah-card);
-    border: 1px solid var(--ah-card-border);
-    box-shadow: inset 0 1px 0 var(--ah-hl);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-}
-html.ah .ah-exp-cell.pinned {
-    box-shadow: 0 0 0 2px var(--accent);
-}
-html.ah .ah-exp-cell-media { position: relative; }
-html.ah .ah-exp-cell-tile {
-    width: 100%;
-    aspect-ratio: 3 / 4;
-    border-radius: 12px;
-}
-html.ah .ah-exp-cell-tile.land { aspect-ratio: 16 / 9; }
-html.ah .ah-exp-id-pill {
-    position: absolute;
-    left: 6px;
-    top: 6px;
-    font: 600 11px Jost, sans-serif;
-    letter-spacing: .06em;
-    padding: 3px 7px;
-    border-radius: 999px;
-    background: var(--glass2);
-    color: var(--text);
-}
-html.ah .ah-pin {
-    all: unset;
-    cursor: pointer;
-    position: absolute;
-    right: 6px;
-    top: 6px;
-    width: 26px;
-    height: 26px;
-    border-radius: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: var(--glass2);
-    color: var(--text);
-    font: 600 12px Jost, sans-serif;
-    transition: transform .15s, background .15s;
-}
-html.ah .ah-pin:hover { transform: scale(1.08); }
-html.ah .ah-pin.on {
-    background: var(--accent);
-    color: var(--accentText);
-}
-html.ah .ah-exp-live-bar {
-    position: absolute;
-    left: 6px;
-    right: 6px;
-    bottom: 6px;
-    padding: 6px 8px;
-    border-radius: 10px;
-    background: var(--glass2);
-    color: var(--text);
-    font-size: 10.5px;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-}
-html.ah .ah-stars {
-    display: flex;
-    gap: 1px;
-    justify-content: center;
-}
-html.ah .ah-star-btn {
-    all: unset;
-    cursor: pointer;
-    font-size: 15px;
-    line-height: 1;
-    padding: 2px;
-    color: var(--dim2);
-    transition: transform .12s, color .12s;
-}
-html.ah .ah-star-btn.on { color: var(--accent); }
-html.ah .ah-star-btn:hover { transform: scale(1.18); color: var(--accent); }
-
-html.ah .ah-exp-note {
-    min-width: 0;
+html.ah .ah-xp-star.on, html.ah .ah-xp-star:hover { color: var(--accent); }
+html.ah .ah-xp-star:focus-visible { outline: 2px solid var(--accent); border-radius: 6px; }
+html.ah .ah-xp-score { font-size: 12.5px; font-weight: 600; min-width: 38px; }
+html.ah .ah-b.ah-xp-pin { margin-left: auto; min-height: 28px; padding: 0 10px; border-radius: 10px; font-size: 12px; background: var(--field); }
+html.ah .ah-b.ah-xp-pin.on { background: var(--accent); color: var(--accentText); }
+html.ah .ah-xp-note {
     width: 100%;
     box-sizing: border-box;
+    min-height: 46px;
+    resize: vertical;
     border: 0;
     outline: 0;
     border-radius: 10px;
     padding: 7px 9px;
     background: var(--field);
     color: var(--text);
-    font-size: 12px;
+    font: inherit;
+    font-size: 12.5px;
+    line-height: 1.4;
 }
-html.ah .ah-exp-note:focus { box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), .55); }
+html.ah .ah-xp-note:focus { box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), .55); }
+
 
 html.ah .ah-exp-findings.ah-gs,
 html.ah .ah-exp-findings {
@@ -1549,11 +1442,13 @@ html.ah .ah-exp-bar-top {
 html.ah .ah-exp-bar-top > span { flex: 1; }
 html.ah .ah-exp-bar-row {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     align-items: flex-end;
     gap: 8px;
 }
 html.ah #ah-exp-general-note {
-    flex: 1;
+    flex: 1 1 200px;
     min-width: 0;
     resize: none;
     border: 0;
@@ -1566,171 +1461,8 @@ html.ah #ah-exp-general-note {
 }
 
 /* ---------- 4. Compare Two Images Modal ---------- */
-html.ah #ah-compare-modal {
-    position: fixed;
-    inset: 0;
-    z-index: 2100;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    padding: 18px 22px;
-    background: color-mix(in srgb, var(--ah-base) 86%, transparent);
-    -webkit-backdrop-filter: blur(var(--blur, 30px));
-    backdrop-filter: blur(var(--blur, 30px));
-    color: var(--text);
-    animation: ahCreateRise .35s var(--ease) both;
-}
-html.ah #ah-compare-modal[hidden] { display: none !important; }
-html.ah .ah-cmp-head {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    flex-wrap: wrap;
-}
-html.ah .ah-cmp-title { font-size: 24px; flex: 1; }
-html.ah .ah-cmp-seg {
-    display: flex;
-    gap: 2px;
-    padding: 4px;
-    border-radius: 999px;
-    background: var(--field);
-}
-html.ah .ah-cmp-seg .ah-b { min-height: 34px; color: var(--text); }
-html.ah .ah-cmp-seg .ah-b.on { background: rgba(255, 255, 255, .16); box-shadow: 0 2px 10px rgba(0, 0, 0, .2); }
-html.ah .ah-cmp-head-btn {
-    color: var(--text);
-    border: 1px solid var(--border-bright);
-    min-height: 36px;
-}
-html.ah .ah-cmp-stage {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    gap: 14px;
-    position: relative;
-}
-html.ah .ah-cmp-stage.col { flex-direction: column; }
-html.ah .ah-cmp-fig {
-    margin: 0;
-    flex: 1;
-    min-width: 0;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-}
-html.ah .ah-cmp-stage.col .ah-cmp-fig { flex-direction: row; }
-html.ah .ah-cmp-viewport {
-    flex: 1;
-    min-width: 0;
-    min-height: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    overflow: hidden;
-    position: relative;
-    border-radius: 12px;
-    background: rgba(0, 0, 0, .28);
-    cursor: grab;
-    user-select: none;
-}
-html.ah .ah-cmp-viewport:active { cursor: grabbing; }
-html.ah .ah-cmp-viewport img {
-    max-width: 100%;
-    max-height: 100%;
-    object-fit: contain;
-    border-radius: 6px;
-    box-shadow: 0 24px 70px rgba(0, 0, 0, .55);
-    transform-origin: center center;
-    will-change: transform;
-    pointer-events: none;
-}
-html.ah .ah-cmp-cap {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    font-size: 13px;
-}
-html.ah .ah-cmp-stage.col .ah-cmp-cap { width: 220px; flex-shrink: 0; }
-html.ah .ah-cmp-cap input {
-    border: 0;
-    outline: 0;
-    border-radius: 10px;
-    padding: 8px 10px;
-    background: var(--field);
-    color: var(--text);
-    font-size: 13px;
-}
 
 /* Swipe & Flicker stage */
-html.ah .ah-cmp-swipe-box {
-    flex: 1;
-    min-height: 0;
-    position: relative;
-    overflow: hidden;
-    border-radius: 14px;
-    background: rgba(0, 0, 0, .3);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    cursor: ew-resize;
-    user-select: none;
-}
-html.ah .ah-cmp-swipe-layer {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-html.ah .ah-cmp-swipe-layer img {
-    max-width: 100%;
-    max-height: 100%;
-    object-fit: contain;
-    pointer-events: none;
-}
-html.ah .ah-cmp-swipe-div {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    width: 2px;
-    background: var(--accent);
-    box-shadow: 0 0 14px rgba(0, 0, 0, .7);
-    z-index: 4;
-    pointer-events: none;
-}
-html.ah .ah-cmp-swipe-knob {
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    width: 34px;
-    height: 34px;
-    border-radius: 50%;
-    background: var(--accent);
-    color: var(--accentText);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font: 700 13px Jost, sans-serif;
-    box-shadow: 0 6px 20px rgba(0, 0, 0, .45);
-}
-html.ah .ah-cmp-tag {
-    position: absolute;
-    top: 12px;
-    padding: 5px 12px;
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--ah-base) 72%, transparent);
-    color: var(--text);
-    font-size: 12px;
-    font-weight: 600;
-    z-index: 5;
-}
-html.ah .ah-cmp-hint {
-    text-align: center;
-    font-size: 12.5px;
-    opacity: .75;
-}
 
 /* ---------- 5. Drag-and-Drop Modal & Halo ---------- */
 html.ah #ah-drop-halo {
@@ -1840,14 +1572,9 @@ html.ah .ah-drop-char-pick {
 }
 
 /* Day mode adjustments */
-html.ah.ah-day .ah-out-live-badge,
-html.ah.ah-day .ah-exp-id-pill,
-html.ah.ah-day .ah-pin {
+html.ah.ah-day .ah-out-live-badge {
     background: color-mix(in srgb, var(--ah-base) 75%, transparent);
     color: var(--text);
-}
-html.ah.ah-day .ah-exp-live-bar {
-    background: color-mix(in srgb, var(--ah-base) 82%, transparent);
 }
 
 /* ============================================================
@@ -2036,7 +1763,6 @@ html.ah .ah-ses-row.enter { animation: ahCreateRise var(--dur, 240ms) var(--ease
 html.ah .ah-ses-row.leaving { transform: translateX(-14px); opacity: 0; transition: transform var(--dur-fast, 160ms), opacity var(--dur-fast, 160ms); pointer-events: none; }
 html.ah .ah-xfade { animation: ahCreateFade var(--dur, 240ms) var(--ease-out, cubic-bezier(0.25,1,0.5,1)) both; }
 html.ah .ah-out-card.enter { animation: ahCreateRise var(--dur, 240ms) var(--ease-out, cubic-bezier(0.25,1,0.5,1)) both; }
-html.ah .ah-exp-wrap { animation: ahCreateRise var(--dur, 240ms) var(--ease-out, cubic-bezier(0.25,1,0.5,1)) both; }
 html.ah .ah-pip { transition: background var(--dur, 240ms) var(--ease-out, cubic-bezier(0.25,1,0.5,1)), color var(--dur, 240ms), opacity var(--dur, 240ms), border-color var(--dur, 240ms); }
 html.ah .ah-bar > i { transition: width .5s var(--ease-out, cubic-bezier(0.25,1,0.5,1)); }
 html.ah .ah-pod-swap > * { animation: ahCreateFade var(--dur, 240ms) var(--ease-out, cubic-bezier(0.25,1,0.5,1)) both; }
@@ -2049,8 +1775,15 @@ html.ah .ah-hv-btn:active, html.ah .ah-b.ah-ses-ibtn:active { transform: scale(.
 @media (prefers-reduced-motion: reduce) {
     html.ah .ah-ses-row, html.ah .ah-ses-searchbar, html.ah .ah-bar > i, html.ah .ah-pip, html.ah .ah-hv-btn,
     html.ah .ah-ses-head h2, html.ah .ah-ses-head-btns, html.ah .ah-pod-steps li { transition-duration: .001ms !important; }
-    html.ah .ah-ses-row, html.ah .ah-xfade, html.ah .ah-out-card, html.ah .ah-exp-wrap, html.ah .ah-pod-swap > *,
-    html.ah #ah-hover-bar, html.ah #ah-hover-more, html.ah #ah-create-undo, html.ah .attach-menu, html.ah .attach-submenu { animation-duration: .001ms !important; }
+    html.ah .ah-ses-row,
+    html.ah .ah-xfade,
+    html.ah .ah-out-card,
+    html.ah .ah-pod-swap > *,
+    html.ah #ah-hover-bar,
+    html.ah #ah-hover-more,
+    html.ah #ah-create-undo,
+    html.ah .attach-menu,
+    html.ah .attach-submenu { animation-duration: .001ms !important; }
 }
 
 /* ---- Touch screens ---- */
@@ -2069,7 +1802,6 @@ html.ah #ah-ses-ctx[hidden] { display: none; }
     html.ah #ah-hover-bar { width: auto; max-width: calc(100% - 12px); }
     html.ah .ah-hv-item, html.ah #assistant-panel .attach-item, html.ah #assistant-panel .attach-subitem { min-height: 44px; display: flex; align-items: center; }
     html.ah .ah-ses-del { min-width: 40px; min-height: 40px; display: inline-flex; align-items: center; justify-content: center; }
-    html.ah .ah-star-btn, html.ah .ah-pin { min-width: 40px; min-height: 40px; }
     html.ah .ah-b { min-height: 40px; }
     html.ah #view-chat > .ah-create-hdl { width: 36px; margin-left: -18px; }
     html.ah #view-chat > .ah-create-hdl > span { opacity: .55; }

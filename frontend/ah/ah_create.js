@@ -46,17 +46,13 @@
         experiments: [],
         characters: [],
         expandedCards: {},
-        expRatings: {}, // id -> 1..5
-        expNotes: {},   // id -> string
-        expPinned: [],  // up to 2 ids
+        expRatings: {}, // old saved scores by image id not yet moved to the shared rating store
+        expRatingsScale: 5,
+        expRatingsMigrated: false,
+        expNotes: {},   // output file name -> string
+        expPinned: [],  // up to 2 output file names picked to compare
+        expSent: {},    // output file name -> the score|note already sent to the agent
         expGeneralNote: "",
-        compareOpen: false,
-        compareMode: "side", // side | swipe | flicker
-        compareSyncZoom: true,
-        compareZoom: 1,
-        comparePan: { x: 0, y: 0 },
-        compareSwipePct: 50,
-        compareFlickerIdx: 0,
         dropFile: null,
         dropUrl: "",
         dropDims: "",
@@ -169,10 +165,7 @@
         if (S.expOverride !== null) return !!S.expOverride;
         const cur = S.sessions.find((s) => s.id === S.activeId);
         if (cur && cur.is_experiment) return true;
-        if (S.queueJobs.some((j) => j.source === "experiment" && jobOwner(j) === S.activeId && (j.status === "pending" || j.status === "preparing" || j.status === "generating"))) {
-            return true;
-        }
-        return false;
+        return hasExpItems();
     }
 
     // ------------------------------------------------------------------ 6-Edge Resizable Layout
@@ -572,6 +565,7 @@
                 post_title: p.post_title || "", job_name: p.job_name || "", plan_title: p.plan_title || "", seed: p.seed, width: p.width, height: p.height,
                 steps: p.steps, cfg: p.cfg, sampler: p.sampler,
                 prompt: String(p.prompt || "").slice(0, 600), negative_prompt: String(p.negative_prompt || "").slice(0, 300),
+                ...Object.fromEntries(["experiment_group", "experiment_role", "experiment_variable", "intent"].filter((k) => p[k]).map((k) => [k, String(p[k]).slice(0, 300)])),
             },
             models: (j.models || []).slice(0, 12).map((m) => ({ type: m.type, filename: m.filename, strength: m.strength })),
         };
@@ -738,7 +732,7 @@
             thumbs,
             image_count: doneImages().length,
             nb_cards: Array.isArray(S.nbCards) ? S.nbCards : [],
-            experiment_state: { ratings: S.expRatings, notes: S.expNotes, pinned: S.expPinned, general: S.expGeneralNote, exp_ids: S.expIds },
+            experiment_state: { ratings: S.expRatings, ratings_scale: S.expRatingsScale, ratings_migrated: S.expRatingsMigrated, notes: S.expNotes, pinned: S.expPinned, sent: S.expSent, general: S.expGeneralNote, exp_ids: S.expIds },
         };
         if (cs) {
             payload.history = cs.history;
@@ -891,6 +885,11 @@
         S.expPinned = Array.isArray(ex.pinned) ? ex.pinned.slice(0, 2) : [];
         S.expGeneralNote = ex.general || "";
         if (ex.exp_ids) Object.assign(S.expIds, ex.exp_ids);
+        S.expSent = Object.assign({}, ex.sent || {});
+        S.expRatingsMigrated = !!ex.ratings_migrated;
+        // Scores saved during the reverted 2026-12-29 redesign are already out of 10 (it saved "sent_rounds").
+        S.expRatingsScale = Number(ex.ratings_scale) || (("sent_rounds" in ex) || Object.values(S.expRatings).some((v) => Number(v) > 5) ? 10 : 5);
+        migrateExpState();
         const gEl = $("ah-exp-general-note");
         if (gEl) gEl.value = S.expGeneralNote;
         S.expOverride = null;
@@ -2931,31 +2930,15 @@
         }).join("|");
 
         const { allJobs, groups, sections } = collectTimelineGroups();
-        const hasNbJobs = _nbList().length > 0 || allJobs.some((j) => j.source === "nano_banana");
 
-        if (expOn && !hasNbJobs) {
-            if (expBar) {
-                expBar.hidden = false;
-                updateExpBottomBar();
-            }
-            const cells = collectExperimentModel();
-            const expSig = "EXP::" + S.activeId + "::" + approvalSig + "::" + cells.map((c) =>
-                `${c.id}:${c.running ? 1 : 0}:${c.pct}:${c.status}:${c.outputName}:${S.expPinned.indexOf(c.id)}:${S.expRatings[c.id] || 0}:${c.seed}:${c.variant}:${c.diff}`
-            ).join("|");
-            const focusedInExp = document.activeElement && container.contains(document.activeElement) && document.activeElement.matches(".ah-exp-note");
-            if (focusedInExp || container.dataset.structSig === expSig) return;
-            container.dataset.structSig = expSig;
-            parkPodHost(container);
-            container.innerHTML = planApprovalHtml(pendingPlans) +
-                (cells.length ? `<div class="ah-exp-banner">${ICONS.flask}<span style="flex:1">Experiment — rows are the values being tested, columns are seeds. Rate, note and pin two images to compare them.</span></div>` : "") +
-                renderExperimentSectionHtml(cells);
-            // the live pod card (or the idle one when no pod was ever used) stays at the top of the experiment grid
-            const hostX = $("ah-pod-card");
-            if (hostX && (openPod() || !S.pods.length)) { hostX.style.display = ""; container.insertBefore(hostX, container.firstChild); }
-            return;
+        if (Object.keys(S.expRatings).length) migrateExpState();
+        // Experiments use the normal cards; xp says which jobs get the experiment additions (null = an ordinary view).
+        const xp = expOn ? collectExperimentModel(allJobs) : null;
+        if (expBar) {
+            expBar.hidden = !xp;
+            if (xp) updateExpBottomBar(xp);
         }
-
-        if (expBar) expBar.hidden = true;
+        const xpSig = xp ? "::XP::" + JSON.stringify(xp.rounds.map((r) => [r.n, r.variable, r.findings, r.done, r.total, r.items.map((it) => [it.j.job_id, it.label, it.finished])])) : "";
         const hasPreviewCap = providerProfile((S.podStatus || {}).provider).preview;
         const sesNow = currentSessionObj();
         const nbFailList = (sesNow && Array.isArray(sesNow.nb_failures)) ? sesNow.nb_failures : [];
@@ -2970,14 +2953,19 @@
                 const land = jobAspect(j) ? 1 : 0;
                 return `${key}:${st}:${outName0}:${(j.output_files || []).length}:${hasLive}:${land}`;   // (Details open/closed is animated in place, not rebuilt)
             }).join(",")).join(";")
-        ) + "::FILMS::" + filmIndex().sig + "::PODS::" + S.pods.map((pp) => `${pp.k}:${pp.open ? 1 : 0}:${pp.t_end || 0}`).join("|") + "::" + (sections || []).map((sec) => (sec.pod ? sec.pod.k : "-") + ">" + sec.jobs.length).join(",");
+        ) + "::FILMS::" + filmIndex().sig + "::PODS::" + S.pods.map((pp) => `${pp.k}:${pp.open ? 1 : 0}:${pp.t_end || 0}`).join("|") + "::" + (sections || []).map((sec) => (sec.pod ? sec.pod.k : "-") + ">" + sec.jobs.length).join(",") + xpSig;
 
         if (container.dataset.structSig === stdSig) {
-            if (!allJobs.length || patchStandardTimelineInPlace(container, groups)) return;
+            if (!allJobs.length || patchStandardTimelineInPlace(container, groups)) { if (xp) hydrateExpCards(container); return; }
         }
         container.dataset.structSig = stdSig;
-        parkPodHost(container);   // the live pod card survives the rebuild and is put back in its slot
-        container.innerHTML = planApprovalHtml(pendingPlans) + renderStandardTimelineHtml(allJobs, groups, sections);
+        const markup = planApprovalHtml(pendingPlans) + renderStandardTimelineHtml(allJobs, groups, sections, xp);
+        if (xp) {
+            morphTimeline(container, markup);
+        } else {
+            parkPodHost(container);   // the live pod card survives the rebuild and is put back in its slot
+            container.innerHTML = markup;
+        }
         const slot = container.querySelector("#ah-pod-slot");
         const host = $("ah-pod-card");
         const hasNbOnly = allJobs.length > 0 && allJobs.every((j) => j.source === "nano_banana");
@@ -2986,6 +2974,7 @@
             else host.style.display = "none";
         }
         if (S.flipPod) { const k = S.flipPod; setTimeout(() => { if (S.flipPod === k) S.flipPod = ""; }, 900); }
+        if (xp) hydrateExpCards(container);
         markNewCards(container);
     }
 
@@ -3198,7 +3187,7 @@
         return bk;
     }
 
-    function renderStandardTimelineHtml(allJobs, groups, sections) {
+    function renderStandardTimelineHtml(allJobs, groups, sections, xp) {
         if (!allJobs) {
             const collected = collectTimelineGroups();
             allJobs = collected.allJobs;
@@ -3218,6 +3207,7 @@
         const fidx = filmIndex();
         const shownFilms = new Set();
         let gi = -1;
+        const shownFindings = new Set();
         (sections || [{ pod: null, groups }]).forEach((sec) => {
             if (sec.pod) out.push(sec.pod.open ? `<div id="ah-pod-slot"></div>` : podSummaryHtml(sec.pod));
             sec.groups.forEach((g) => {
@@ -3226,10 +3216,15 @@
             const doneN = g.jobs.filter((x) => x.status === "done").length;
             const nVidG = g.jobs.filter(isVideoJob).length;
             const meta = `${mediaCountText(g.jobs.length - nVidG, nVidG)}${doneN ? ` · ${doneN} saved` : ""}`;
-            out.push(`<div class="ah-out-plan-head"><span class="ah-serif ah-out-plan-title">${esc(planTitle)}</span><span class="ah-out-plan-meta">${esc(meta)}</span></div>`);
+            const xpItem = xp && g.jobs.map((j) => xp.items.get(j)).find(Boolean);
+            const round = xpItem ? xpItem.round : null;
+            const headTitle = round ? `Round ${round.n}${round.variable ? ` · Testing: ${round.variable}` : ""}` : planTitle;
+            const headMeta = round ? `${round.done} of ${round.total} finished` : meta;
+            out.push(`<div class="ah-out-plan-head${round ? " ah-xp-head" : ""}"><span class="ah-serif ah-out-plan-title">${esc(headTitle)}</span><span class="ah-out-plan-meta">${esc(headMeta)}</span></div>`);
             const renderCard = (j, ji) => {
                 const key = j.job_id || `${gi}_${ji}`;
                 const t = jobTexts(j);
+                const xpIt = xp ? xp.items.get(j) : null;
                 const { isRunning, isLoading, isFailed, isDone, live, p } = t;
                 const isWaiting = t.st === "pending";
                 const land = jobAspect(j);
@@ -3331,6 +3326,7 @@
                     `</button>` +
                     `<div class="ah-out-body">` +
                     `<div class="ah-out-title-row"><span class="ah-out-title" title="${esc(title)}">${esc(title)}</span>${nbBackendBadge}${nbRefusedBadge}<span class="ah-out-badge${stateCls}">${esc(t.badge)}</span></div>` +
+                    xpLabelHtml(xpIt) +
                     `<span class="ah-out-state${stateCls}">${esc(t.stateText)}</span>` +
                     (j._carried ? `<span class="ah-out-detail-txt">Carried in from another chat — not made in this session</span>` : "") +
                     ((isRunning || isLoading) ? `<div class="ah-bar live"><i style="width:${live.pct}%"></i></div><span class="ah-out-detail-txt">${esc(isNb && (j.nb_message || j.nb_stage) ? (j.nb_message || _nbStageLabel(j.nb_stage)) : live.text)}</span><span class="ah-out-rate">${esc(live.rate)}</span>` : "") +
@@ -3341,6 +3337,7 @@
                     `<div class="ah-out-actions">${actHtml}</div>` +
                     `</div></div>` +
                     detailsHtml +
+                    xpRateHtml(xpIt) +
                     `</article>`
                 );
             };
@@ -3349,7 +3346,7 @@
             const emit = (title, note, items, extra) => {
                 if (!items.length && !extra) return;
                 out.push(`<div class="ah-out-sec-head"><span class="ah-out-sec-title">${esc(title)}</span><span class="ah-out-sec-note">${esc(note)}</span></div>`);
-                out.push(`<div class="ah-out-grid">`);
+                out.push(xp ? `<div class="ah-out-grid" data-xp-grid="${esc(`${sec.pod ? sec.pod.k : "-"}:${g.key}:${title}`)}">` : `<div class="ah-out-grid">`);
                 items.forEach((it) => { if (it.j) renderCard(it.j, g.jobs.indexOf(it.j)); else out.push(it.html); });
                 out.push(`</div>`);
                 if (extra) out.push(`<div class="ah-out-sec-empty">${esc(extra)}</div>`);
@@ -3357,12 +3354,18 @@
             emit("Stills", `${bk.stills.length} in plan order`, bk.stills);
             emit("Individual clips (before joining)", `${bk.clips.length} in shot order`, bk.clips);
             emit("Final output", bk.finals.length ? `${bk.finals.length}` : "waiting", bk.finals, bk.finals.length ? "" : bk.filmNote);
+            if (round && round.findings && !shownFindings.has(round.key)) {
+                shownFindings.add(round.key);
+                out.push(`<div class="ah-gs ah-exp-findings"><h3 class="ah-serif">Findings so far</h3><p>${esc(round.findings)}</p></div>`);
+            }
             });
         });
         return out.join("");
     }
 
     // ------------------------------------------------------------------ Experiments (this session only)
+    // An experiment is shown on the NORMAL output cards. These helpers only add to them: a round heading, a label line and,
+    // once a file is finished, a score out of 10 (AH's shared rating store), a note and a compare pick.
     function findExpImage(id) {
         const want = String(id || "").toUpperCase();
         if (!want) return null;
@@ -3374,9 +3377,20 @@
         return null;
     }
 
-    function sessionExperimentJobs() {
-        const { allJobs } = collectTimelineGroups();
-        return allJobs;
+    function findExpByFile(name, date) {
+        if (!name) return null;
+        for (const grp of S.experiments) {
+            for (const img of (grp.images || [])) {
+                if (baseName(img.filename || "") === name && (!date || !img.date || String(img.date) === date)) return { grp, img };
+            }
+        }
+        return null;
+    }
+
+    // Does this session hold any experiment work? Read from the saved records too, so it stays true after it finishes and after a restart.
+    function hasExpItems() {
+        if (S.queueJobs.some((j) => jobOwner(j) === S.activeId && (j.source === "experiment" || (j.params && j.params.experiment_group) || S.expIds[outName(j)]))) return true;
+        return S.outputs.some((r) => r.source === "experiment" || r.exp_id || (r.p && r.p.experiment_group) || (r.name && S.expIds[r.name]));
     }
 
     let expFetchAt = 0;
@@ -3392,235 +3406,273 @@
         } catch (e) { /* keep the last list */ }
     }
 
-    function collectExperimentModel() {
-        const cells = [];
-        sessionExperimentJobs().forEach((j, idx) => {
+    // Which of the listed jobs are experiment items, grouped into rounds (one plan run = one round).
+    function collectExperimentModel(allJobs) {
+        if (!allJobs) allJobs = collectTimelineGroups().allJobs;
+        const found = [];
+        for (const j of allJobs) {
             const p = j.params || {};
-            const name = outName(j);
-            const eid = String(j._expId || S.expIds[name] || "").toUpperCase();
-            const found = findExpImage(eid);
-            const urls = buildOutputUrls(j.output_files && j.output_files[0] ? String(j.output_files[0]) : "", j.date, j.finished_at || j.created_at);
-            const applied = (found && found.img.applied) || {};
-            const seed = applied.seed != null ? applied.seed : p.seed;
-            const running = j.status === "generating" || j.status === "preparing" || j.status === "pending";
-            const ld = running ? liveDetail(j) : { pct: 0, text: "" };
-            cells.push({
-                id: eid || ("J" + String(j.job_id || idx).replace(/[^A-Za-z0-9]/g, "").slice(-3).toUpperCase()),
-                variable: (found && found.grp.variable) || "",
-                variant: found ? String(found.img.role || "variant") : String(p.variant_label || "variant"),
-                diff: found ? String(found.img.intent || "") : String(p.diff_label || p.variable_value || ""),
-                seed: seed != null && seed !== "" ? String(seed) : "—",
-                src: urls.thumbUrl || j._thumbUrl || (j.prompt_id && running ? `/api/preview/latest?prompt_id=${encodeURIComponent(j.prompt_id)}` : ""),
-                fullSrc: urls.fullUrl || j._fullUrl || "",
-                outputName: name,
-                running,
-                status: String(j.status || ""),
-                pct: ld.pct || 0,
-                liveText: ld.text || (j.status === "pending" ? "Queued" : j.status === "preparing" ? "Preparing…" : "Rendering…"),
-                land: jobAspect(j),
+            const rawOut = (j.output_files && j.output_files[0]) ? String(j.output_files[0]) : "";
+            const urls = buildOutputUrls(rawOut, j.date, j.finished_at || j.created_at);
+            const eid = String(j._expId || S.expIds[urls.name] || "").toUpperCase();
+            const hit = findExpImage(eid) || findExpByFile(urls.name, urls.date);
+            if (!(j.source === "experiment" || p.experiment_group || eid || hit)) continue;
+            const st = String(j.status || "pending").toLowerCase();
+            found.push({
+                j, p, hit, eid: eid || String((hit && hit.img.image_id) || "").toUpperCase(),
+                name: urls.name, date: urls.date, src: urls.fullUrl || j._fullUrl || "", poster: urls.thumbUrl || j._thumbUrl || "",
+                isVideo: !!(isVideoJob(j) || (j._stored && S.outputs.some((r) => r.is_video && r.job_id === j.job_id))), finished: st === "done" && !!urls.name,
+                generating: st === "pending" || st === "preparing" || st === "generating",
+                roundKey: j.run_id || "current",
             });
+        }
+        // Opening stills made for a video experiment are not test results: they stay ordinary cards.
+        const videoRounds = new Set(found.filter((x) => x.isVideo).map((x) => x.roundKey));
+        const list = found.filter((x) => x.isVideo || !videoRounds.has(x.roundKey))
+            .sort((a, b) => (a.j.created_at || 0) - (b.j.created_at || 0));
+        const items = new Map();
+        const byKey = new Map();
+        for (const it of list) {
+            const p = it.p;
+            const img = (it.hit && it.hit.img) || {};
+            const grp = (it.hit && it.hit.grp) || S.experiments.find((g) => p.experiment_group && g.group_id === p.experiment_group) || {};
+            const role = String(img.role || p.experiment_role || p.variant_label || "").toLowerCase();
+            const diff = [img.intent, p.intent, p.diff_label, p.variable_value].find((v) => typeof v === "string" && v.trim()) || "";
+            const applied = img.applied || {};
+            const seed = applied.seed != null ? applied.seed : p.seed;
+            it.label = [
+                ["baseline", "variant", "confirm"].includes(role) ? role.charAt(0).toUpperCase() + role.slice(1) : "",
+                diff.trim(),
+                seed != null && seed !== "" ? `seed ${seed}` : "",
+            ].filter(Boolean).join(" · ");
+            if (!byKey.has(it.roundKey)) byKey.set(it.roundKey, { key: it.roundKey, n: byKey.size + 1, variable: "", findings: "", total: 0, done: 0, generating: 0, items: [] });
+            const r = byKey.get(it.roundKey);
+            r.items.push(it);
+            r.total++;
+            if (it.finished) r.done++;
+            if (it.generating) r.generating++;
+            if (!r.variable) r.variable = String(p.experiment_variable || grp.variable || "");
+            if (!r.findings) r.findings = String(grp.summary || "");
+            it.round = r;
+            items.set(it.j, it);
+        }
+        return { items, list, rounds: Array.from(byKey.values()) };
+    }
+
+    function xpLabelHtml(it) {
+        return it && it.label ? `<div class="ah-xp-label">${esc(it.label)}</div>` : "";
+    }
+
+    // Deliberately holds no score, note or pick: hydrateExpCards fills those in, so a card's markup only changes when the card does.
+    function xpRateHtml(it) {
+        if (!it || !it.finished) return "";
+        const stars = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) =>
+            `<button type="button" class="ah-xp-star" data-xp-star="${n}" aria-label="Score ${n} out of 10">☆</button>`).join("");
+        return `<div class="ah-xp-rate" data-xp-name="${esc(it.name)}" data-xp-date="${esc(it.date)}">` +
+            `<div class="ah-xp-row"><div class="ah-xp-stars" role="group" aria-label="Score out of 10">${stars}</div><span class="ah-xp-score"></span>` +
+            `<button type="button" class="ah-b ah-xp-pin" data-xp-pin="${esc(it.name)}">Compare</button></div>` +
+            `<textarea class="ah-xp-note" rows="2" data-xp-note="${esc(it.name)}" aria-label="Your note on ${esc(it.name)}" placeholder="Your note…"></textarea>` +
+            `</div>`;
+    }
+
+    function xpScore(name, date) {
+        try { return typeof AH.getImageRating === "function" ? Number(AH.getImageRating({ name, date })) || 0 : 0; }
+        catch (e) { return 0; }
+    }
+
+    function xpSetScore(name, date, n) {
+        if (typeof AH.setImageRating !== "function") { AH.toast("Scores are not available right now.", "error"); return; }
+        AH.setImageRating({ name, date }, n);
+    }
+
+    function hydrateExpCards(container) {
+        container.querySelectorAll(".ah-xp-rate").forEach((box) => {
+            const name = box.dataset.xpName;
+            const score = xpScore(name, box.dataset.xpDate);
+            box.querySelectorAll("[data-xp-star]").forEach((b) => {
+                const on = Number(b.dataset.xpStar) <= score;
+                b.classList.toggle("on", on);
+                b.textContent = on ? "★" : "☆";
+            });
+            const sc = box.querySelector(".ah-xp-score");
+            if (sc) sc.textContent = score ? `${score}/10` : "–/10";
+            const note = box.querySelector(".ah-xp-note");
+            if (note && note !== document.activeElement && note.value !== (S.expNotes[name] || "")) note.value = S.expNotes[name] || "";
+            const pin = box.querySelector(".ah-xp-pin");
+            const at = S.expPinned.indexOf(name);
+            if (pin) {
+                pin.classList.toggle("on", at >= 0);
+                pin.setAttribute("aria-pressed", at >= 0 ? "true" : "false");
+                pin.textContent = at >= 0 ? `Compare ${at + 1}` : "Compare";
+            }
         });
-        return cells;
     }
 
-    function renderExperimentSectionHtml(cells) {
-        if (!cells) cells = collectExperimentModel();
-        if (!cells.length) {
-            return `<div class="ah-out-empty">No experiment in this session — start one with the flask button in the Sessions header.</div>`;
-        }
-        const byVar = new Map();
-        for (const c of cells) {
-            const k = c.variable || "Experiment round";
-            if (!byVar.has(k)) byVar.set(k, []);
-            byVar.get(k).push(c);
-        }
-        const ROLE_ORDER = { baseline: 0, variant: 1, confirm: 2 };
-        const sections = [];
-        for (const [variable, list] of byVar) {
-            const seeds = [];
-            const rowsMap = new Map();
-            for (const c of list) {
-                if (!seeds.includes(c.seed)) seeds.push(c.seed);
-                const rKey = `${c.variant}::${c.diff}`;
-                if (!rowsMap.has(rKey)) rowsMap.set(rKey, { label: c.variant, diff: c.diff, map: new Map() });
-                rowsMap.get(rKey).map.set(c.seed, c);
-            }
-            const rows = Array.from(rowsMap.values()).sort((a, b) => (ROLE_ORDER[a.label] ?? 9) - (ROLE_ORDER[b.label] ?? 9));
-            const colsCss = `104px repeat(${Math.max(1, seeds.length)}, minmax(0, 1fr))`;
-            const cellsHtml = [`<span></span>` + seeds.map((sd) => `<span class="ah-exp-seed-head">seed ${esc(sd)}</span>`).join("")];
-            for (const row of rows) {
-                const roleLbl = row.label ? row.label.charAt(0).toUpperCase() + row.label.slice(1) : "Variant";
-                cellsHtml.push(`<div class="ah-exp-row-head"><span class="ah-exp-row-lbl">${esc(roleLbl)}</span><span class="ah-exp-row-diff">${esc(row.diff)}</span></div>`);
-                for (const sd of seeds) {
-                    const c = row.map.get(sd);
-                    if (!c) {
-                        cellsHtml.push(`<div class="ah-gs ah-exp-cell" style="opacity:.4;min-height:110px;justify-content:center;align-items:center;font-size:12px;color:var(--dim)">—</div>`);
-                        continue;
-                    }
-                    const pinIdx = S.expPinned.indexOf(c.id);
-                    const rating = S.expRatings[c.id] || 0;
-                    const note = S.expNotes[c.id] || "";
-                    const starsHtml = [1, 2, 3, 4, 5].map((n) =>
-                        `<button type="button" class="ah-star-btn${n <= rating ? " on" : ""}" data-ah-star="${esc(c.id)}" data-val="${n}" aria-label="Rate ${esc(c.id)} ${n} stars">${n <= rating ? "★" : "☆"}</button>`
-                    ).join("");
-                    cellsHtml.push(
-                        `<div class="ah-gs ah-exp-cell${pinIdx >= 0 ? " pinned" : ""}" data-exp-id="${esc(c.id)}">` +
-                        `<div class="ah-exp-cell-media">` +
-                        `<button type="button" class="ah-tile ah-exp-cell-tile${c.land ? " land" : ""}" data-ah-open-output="${esc(c.outputName)}" aria-label="Image ${esc(c.id)}">` +
-                        (c.src ? `<img class="ah-hid-img" src="${esc(c.src)}" alt="${esc(c.id)}" loading="lazy" onload="var t=this.closest('.ah-exp-cell-tile');if(t)t.classList.toggle('land',this.naturalWidth>this.naturalHeight)">` : `<div class="ah-out-thumb-placeholder">${c.running ? esc(c.liveText) : (c.status === "failed" ? "Failed" : "Pending")}</div>`) +
-                        `<span class="ah-exp-id-pill">${esc(c.id)}</span>` +
-                        (c.running ? `<div class="ah-exp-live-bar">${esc(c.liveText)}<div class="ah-bar live"><i style="width:${Math.max(8, c.pct)}%"></i></div></div>` : "") +
-                        `</button>` +
-                        `<button type="button" class="ah-pin${pinIdx >= 0 ? " on" : ""}" data-ah-pin="${esc(c.id)}" aria-pressed="${pinIdx >= 0 ? "true" : "false"}" title="Pick to compare side by side">${pinIdx >= 0 ? String(pinIdx + 1) : "+"}</button>` +
-                        `</div>` +
-                        `<div class="ah-stars">${starsHtml}</div>` +
-                        `<input class="ah-exp-note" data-ah-note="${esc(c.id)}" aria-label="Your note on ${esc(c.id)}" placeholder="${c.running ? "Rendering…" : "Your note…"}" value="${esc(note)}">` +
-                        `</div>`
-                    );
-                }
-            }
-            const grp = S.experiments.find((g) => g.variable === variable);
-            const findings = (grp && grp.summary) || "";
-            sections.push(
-                `<div class="ah-out-plan-head"><span class="ah-serif ah-out-plan-title">${esc(variable)}</span><span class="ah-out-plan-meta">${list.length} images · ${seeds.length} seed${seeds.length === 1 ? "" : "s"}</span></div>` +
-                `<div class="ah-exp-wrap"><div class="ah-exp-grid" style="grid-template-columns:${colsCss}">${cellsHtml.join("")}</div>` +
-                (findings ? `<div class="ah-gs ah-exp-findings"><h3 class="ah-serif">Findings so far</h3><p>${esc(findings)}</p></div>` : "") +
-                `</div>`
-            );
-        }
-        return sections.join("");
+    function xpFeedbackSig(it) { return `${xpScore(it.name, it.date)}|${(S.expNotes[it.name] || "").trim()}`; }
+    function xpUnsent(it) { const sig = xpFeedbackSig(it); return it.finished && sig !== "0|" && S.expSent[it.name] !== sig; }
+
+    // The round "Send to agent" covers: the newest one with feedback not sent yet, else the newest one.
+    function targetExperimentRound(rounds) {
+        for (let i = rounds.length - 1; i >= 0; i--) if (rounds[i].items.some(xpUnsent)) return rounds[i];
+        return rounds[rounds.length - 1] || null;
     }
 
-    function updateExpBottomBar() {
+    function updateExpBottomBar(model) {
         const sumEl = $("ah-exp-summary");
         const cmpBtn = $("ah-exp-compare-btn");
-        const cells = collectExperimentModel();
-        const ratedN = cells.filter((c) => (S.expRatings[c.id] || 0) > 0 || (S.expNotes[c.id] || "").trim()).length;
-        const pinN = S.expPinned.length;
+        const sendBtn = $("ah-exp-send-btn");
+        const xp = model || collectExperimentModel();
+        const round = targetExperimentRound(xp.rounds);
         if (sumEl) {
-            sumEl.textContent = `${ratedN} of ${cells.length} rated/noted · ${pinN} of 2 pinned to compare`;
+            const rated = round ? round.items.filter((it) => xpScore(it.name, it.date) || (S.expNotes[it.name] || "").trim()).length : 0;
+            sumEl.textContent = round ? `Round ${round.n}: ${round.done} of ${round.total} finished · ${rated} rated or noted` : "No experiment results yet";
+        }
+        if (sendBtn) {
+            const lbl = round ? `Send Round ${round.n} to agent` : "Send to agent";
+            if (sendBtn.dataset.lbl !== lbl) { sendBtn.dataset.lbl = lbl; sendBtn.innerHTML = ICONS.send + esc(lbl); }
         }
         if (cmpBtn) {
-            cmpBtn.disabled = pinN !== 2;
-            cmpBtn.textContent = pinN === 2 ? `Compare ${S.expPinned[0]} and ${S.expPinned[1]}` : "Compare A and B (pin 2)";
+            const n = S.expPinned.filter((name) => xp.list.some((it) => it.name === name)).length;
+            cmpBtn.disabled = n !== 2;
+            cmpBtn.textContent = n === 2 ? "Compare the 2 picked" : `Compare (pick 2 · ${n} picked)`;
         }
     }
 
     function sendExperimentFeedbackToAgent() {
-        const cells = collectExperimentModel();
-        const lines = ["Experiment round feedback:"];
-        for (const c of cells) {
-            const r = S.expRatings[c.id] || 0;
-            const n = (S.expNotes[c.id] || "").trim();
-            if (r > 0 || n) {
-                lines.push(`- ${c.id} (${c.diff}, seed ${c.seed}): ${r > 0 ? `${r}/5 stars` : "unrated"}${n ? ` — "${n}"` : ""}`);
-            }
-        }
+        const xp = collectExperimentModel();
+        const round = targetExperimentRound(xp.rounds);
         const gen = (S.expGeneralNote || "").trim();
-        if (gen) lines.push(`General comments: ${gen}`);
-        if (lines.length === 1) {
-            AH.toast("Rate or add a note on at least one image first.", "error");
+        const picked = round ? round.items.filter(xpUnsent) : [];
+        if (!picked.length && !gen) {
+            AH.toast(round && round.items.some((it) => S.expSent[it.name]) ? `Nothing new to send for Round ${round.n}.` : "Score or note a result, or write a general comment first.", "error");
             return;
         }
+        const lines = [round ? `Experiment feedback — Round ${round.n}${round.variable ? ` (testing: ${round.variable})` : ""}:` : "Experiment feedback:"];
+        for (const it of picked) {
+            const r = xpScore(it.name, it.date);
+            const n = (S.expNotes[it.name] || "").trim().replace(/\s*\n+\s*/g, " / ");
+            lines.push(`- ${it.name}${it.eid ? ` (ID ${it.eid})` : ""}${it.label ? ` — ${it.label}` : ""}: ${r ? `${r}/10` : "not scored"}${n ? ` — "${n}"` : ""}`);
+        }
+        if (gen) lines.push(`General comments: ${gen}`);
+        if (round && round.generating) lines.push(`${round.generating} of ${round.total} results in this round are still generating.`);
         const inp = $("assistant-input");
         const send = $("assistant-send");
-        if (inp && send) {
-            inp.value = lines.join("\n");
-            inp.dispatchEvent(new Event("input", { bubbles: true }));
-            send.click();
-            S.expGeneralNote = "";
-            const gEl = $("ah-exp-general-note");
-            if (gEl) gEl.value = "";
-            clog("Sent experiment ratings & notes to the agent.");
-        }
-    }
-
-    // ------------------------------------------------------------------ Compare Two Images Modal
-    function openCompareModal() {
-        if (S.expPinned.length !== 2) return;
-        S.compareOpen = true;
-        S.compareZoom = 1;
-        S.comparePan = { x: 0, y: 0 };
-        S.compareSwipePct = 50;
-        S.compareFlickerIdx = 0;
-        renderCompareModal();
-        clog(`Opened Compare modal for ${S.expPinned[0]} and ${S.expPinned[1]}.`);
-    }
-
-    function closeCompareModal() {
-        const modal = $("ah-compare-modal");
-        if (!modal || modal.hidden) return;
-        S.compareOpen = false;
-        modal.hidden = true;
-    }
-
-    function renderCompareModal() {
-        const modal = $("ah-compare-modal");
-        if (!modal) return;
-        if (!S.compareOpen || S.expPinned.length !== 2) {
-            modal.hidden = true;
+        if (!inp || !send) return;
+        if (send.classList.contains("is-stop")) {   // pressing Send now would stop the agent
+            AH.toast("The agent is still replying. Send this once it has finished.", "error");
             return;
         }
-        modal.hidden = false;
-        const cells = collectExperimentModel();
-        const pair = S.expPinned.map((id) => cells.find((c) => c.id === id) || { id, diff: "—", seed: "—", src: "", fullSrc: "" });
-        const [A, B] = pair;
-        const tEl = $("ah-cmp-title");
-        if (tEl) tEl.textContent = `Compare ${A.id} and ${B.id}`;
-        const zBtn = $("ah-cmp-zoom-btn");
-        if (zBtn) zBtn.textContent = `Sync zoom: ${S.compareSyncZoom ? "on" : "off"}`;
+        inp.value = lines.join("\n");
+        inp.dispatchEvent(new Event("input", { bubbles: true }));
+        send.click();
+        for (const it of picked) S.expSent[it.name] = xpFeedbackSig(it);
+        S.expGeneralNote = "";
+        const gEl = $("ah-exp-general-note");
+        if (gEl) gEl.value = "";
+        scheduleSave("experiment feedback sent");
+        updateExpBottomBar(xp);
+        clog(`Sent experiment feedback to the agent: ${round ? `round ${round.n}, ${picked.length} result(s)` : "general comment only"}.`);
+    }
 
-        modal.querySelectorAll("[data-cmp-mode]").forEach((b) => {
-            const on = b.dataset.cmpMode === S.compareMode;
-            b.classList.toggle("on", on);
-            b.setAttribute("aria-pressed", on ? "true" : "false");
+    function openExperimentCompare() {
+        const xp = collectExperimentModel();
+        const sides = S.expPinned.map((name) => xp.list.find((it) => it.name === name)).filter(Boolean).map((it) => ({
+            src: it.src, poster: it.poster, isVideo: it.isVideo, label: it.name, sub: it.label, name: it.name, date: it.date, note: S.expNotes[it.name] || "",
+        }));
+        if (sides.length !== 2) return;
+        if (typeof AH.openCompare !== "function") { AH.toast("The compare window is not available right now.", "error"); return; }
+        AH.openCompare(sides, {
+            onNote: (side, text) => {
+                S.expNotes[side.name] = text;
+                const tl = $("ah-outputs-timeline");
+                if (tl) hydrateExpCards(tl);
+                updateExpBottomBar();
+                scheduleSave("experiment note");
+            },
         });
+        clog(`Opened compare for ${sides[0].name} and ${sides[1].name}.`);
+    }
 
-        const stage = $("ah-cmp-stage");
-        const hint = $("ah-cmp-hint");
-        if (!stage) return;
-        const tr = `transform:translate(${S.comparePan.x}px, ${S.comparePan.y}px) scale(${S.compareZoom})`;
+    // Sessions saved before this version keyed notes, pins and scores by image id (scores out of 5). Move them to file names;
+    // scores go to the shared rating store where it has none. Anything that cannot be matched to a file stays in the session.
+    function migrateExpState() {
+        const idToName = {};
+        for (const [name, id] of Object.entries(S.expIds)) idToName[String(id).toUpperCase()] = name;
+        for (const r of S.outputs) if (r.exp_id && r.name) idToName[String(r.exp_id).toUpperCase()] = r.name;
+        let moved = 0;
+        for (const key of Object.keys(S.expNotes)) {
+            const name = idToName[key];
+            if (!name || name === key) continue;
+            if (!S.expNotes[name]) S.expNotes[name] = S.expNotes[key];
+            delete S.expNotes[key];
+            moved++;
+        }
+        S.expPinned = S.expPinned.map((p) => idToName[p] || p);
+        if (typeof AH.getImageRating === "function" && typeof AH.setImageRating === "function") {
+            for (const key of Object.keys(S.expRatings)) {
+                const name = idToName[key];
+                const rec = name && S.outputs.find((r) => r.name === name);
+                const date = rec ? buildOutputUrls(rec.name, rec.date, rec.ts).date : "";
+                if (!date) continue;
+                const val = Number(S.expRatings[key]) || 0;
+                delete S.expRatings[key];   // first, so a re-render triggered by the store does not move it twice
+                if (val > 0 && !xpScore(name, date)) xpSetScore(name, date, Math.min(10, val * (S.expRatingsScale === 10 ? 1 : 2)));
+                moved++;
+            }
+            S.expRatingsMigrated = true;
+        }
+        if (moved) { clog(`Moved ${moved} saved experiment score(s) / note(s) from image ids to file names.`); scheduleSave("experiment feedback migrated"); }
+    }
 
-        if (S.compareMode === "side") {
-            stage.className = "ah-cmp-stage";
-            stage.innerHTML = pair.map((c) => {
-                const r = S.expRatings[c.id] || 0;
-                const stars = [1, 2, 3, 4, 5].map((n) =>
-                    `<button type="button" class="ah-star-btn${n <= r ? " on" : ""}" data-ah-star="${esc(c.id)}" data-val="${n}">${n <= r ? "★" : "☆"}</button>`
-                ).join("");
-                return (
-                    `<figure class="ah-cmp-fig">` +
-                    `<div class="ah-cmp-viewport" data-cmp-pan="1">` +
-                    `<img src="${esc(c.fullSrc || c.src)}" alt="Image ${esc(c.id)}" style="${tr}">` +
-                    `</div>` +
-                    `<figcaption class="ah-cmp-cap">` +
-                    `<span style="font:600 13px Jost,sans-serif;letter-spacing:.06em">${esc(c.id)} · ${esc(c.diff)} · seed ${esc(c.seed)}</span>` +
-                    `<div class="ah-stars" style="justify-content:flex-start">${stars}</div>` +
-                    `<input data-ah-note="${esc(c.id)}" value="${esc(S.expNotes[c.id] || "")}" placeholder="Your note…">` +
-                    `</figcaption></figure>`
-                );
-            }).join("");
-            if (hint) hint.textContent = "Scroll to zoom · drag to pan · double-click to reset zoom";
-        } else if (S.compareMode === "swipe") {
-            stage.className = "ah-cmp-stage";
-            stage.innerHTML =
-                `<div class="ah-cmp-swipe-box" id="ah-cmp-swipe-box">` +
-                `<div class="ah-cmp-swipe-layer"><img src="${esc(B.fullSrc || B.src)}" alt="${esc(B.id)}" style="${tr}"></div>` +
-                `<div class="ah-cmp-swipe-layer" style="clip-path:inset(0 ${100 - S.compareSwipePct}% 0 0)"><img src="${esc(A.fullSrc || A.src)}" alt="${esc(A.id)}" style="${tr}"></div>` +
-                `<span class="ah-cmp-tag" style="left:14px">${esc(A.id)} · ${esc(A.diff)}</span>` +
-                `<span class="ah-cmp-tag" style="right:14px">${esc(B.id)} · ${esc(B.diff)}</span>` +
-                `<div class="ah-cmp-swipe-div" style="left:${S.compareSwipePct}%"><div class="ah-cmp-swipe-knob">↔</div></div>` +
-                `</div>`;
-            if (hint) hint.textContent = "Drag across the image to swipe between A and B · scroll to zoom";
-        } else {
-            const cur = pair[S.compareFlickerIdx % 2];
-            stage.className = "ah-cmp-stage";
-            stage.innerHTML =
-                `<div class="ah-cmp-viewport" id="ah-cmp-flicker-box" data-cmp-pan="1" style="cursor:pointer">` +
-                `<img src="${esc(cur.fullSrc || cur.src)}" alt="${esc(cur.id)}" style="${tr}">` +
-                `<span class="ah-cmp-tag" style="left:14px">${esc(cur.id)} · ${esc(cur.diff)} (click or press Space to flip)</span>` +
-                `</div>`;
-            if (hint) hint.textContent = "Press Space or click the image to flicker between A and B";
+    // Rebuild the timeline by keeping every node that did not change, so a note being typed, the scroll position and a
+    // playing video survive live updates.
+    function morphTimeline(container, markup) {
+        const tpl = document.createElement("template");
+        tpl.innerHTML = markup;
+        const act = document.activeElement;
+        const typing = act && container.contains(act) && act.matches(".ah-xp-note") ? { name: act.dataset.xpNote, a: act.selectionStart, b: act.selectionEnd } : null;
+        const scroller = $("ah-outputs-scroll");
+        const top = scroller ? scroller.scrollTop : 0;
+        if (!tpl.content.querySelector("#ah-pod-slot")) parkPodHost(container);
+        morphChildren(container, tpl.content);
+        if (typing && document.activeElement !== act) {
+            const again = Array.from(container.querySelectorAll(".ah-xp-note")).find((el) => el.dataset.xpNote === typing.name);
+            if (again) { again.value = S.expNotes[typing.name] || ""; again.focus({ preventScroll: true }); again.setSelectionRange(typing.a, typing.b); }
+        }
+        if (scroller && scroller.scrollTop !== top) scroller.scrollTop = top;
+    }
+
+    function morphChildren(parent, fresh) {
+        const keyOf = (el) => {
+            if (el.id === "ah-pod-card" || el.id === "ah-pod-slot") return "pod";
+            if (el.dataset.jobKey) return "card:" + el.dataset.jobKey;
+            if (el.dataset.xpGrid) return "grid:" + el.dataset.xpGrid;
+            return el.tagName + "|" + el.className;
+        };
+        const olds = Array.from(parent.children);
+        const used = new Set();
+        const plan = Array.from(fresh.children).map((n) => {
+            const key = keyOf(n);
+            const sig = n.outerHTML;
+            const keyed = key === "pod" || !!(n.dataset.jobKey || n.dataset.xpGrid);
+            const old = olds.find((o) => !used.has(o) && keyOf(o) === key && (keyed || o.__xpSig === sig));
+            if (old) used.add(old);
+            return { n, old, sig };
+        });
+        olds.forEach((o) => { if (!used.has(o)) o.remove(); });
+        let ref = parent.firstElementChild;
+        for (const { n, old, sig } of plan) {
+            let node = n;
+            if (old && old.id === "ah-pod-card") node = old;
+            else if (old && old.dataset.xpGrid) { morphChildren(old, n); node = old; }
+            else if (old && (old.__xpSig === sig || old.contains(document.activeElement))) node = old;
+            if (node === n) {
+                n.__xpSig = sig;
+                n.querySelectorAll("[data-xp-grid] > *").forEach((c) => { c.__xpSig = c.outerHTML; });
+                if (old) { if (old === ref) ref = ref.nextElementSibling; old.remove(); }
+            }
+            if (node === ref) ref = ref.nextElementSibling;
+            else parent.insertBefore(node, ref);
         }
     }
 
@@ -6150,7 +6202,7 @@
             out.innerHTML =
                 `<div class="ah-out-head">` +
                 `<h2 class="ah-serif">Outputs</h2>` +
-                `<button type="button" class="ah-b ah-out-head-btn" id="ah-exp-toggle-btn" aria-pressed="false" data-tip="Show this session's experiment grid">${ICONS.flask}Experiment</button>` +
+                `<button type="button" class="ah-b ah-out-head-btn" id="ah-exp-toggle-btn" aria-pressed="false" data-tip="Show experiment labels, scores and notes">${ICONS.flask}Experiment</button>` +
                 `<button type="button" class="ah-b ah-out-head-btn" id="ah-review-btn" data-tip="Quick review of this session's images · R">Review</button>` +
                 `<button type="button" class="ah-b" id="ah-out-close-btn" aria-label="Close outputs" data-tip="Close the outputs panel">${ICONS.close}</button>` +
                 `</div>` +
@@ -6160,37 +6212,14 @@
                 `</div>` +
                 `<div class="ah-gs" id="ah-exp-bar" hidden>` +
                 `<div class="ah-exp-bar-top">` +
-                `<span id="ah-exp-summary">0 rated · 0 pinned</span>` +
-                `<button type="button" class="ah-b ah-outline" id="ah-exp-compare-btn" disabled style="min-height:32px;padding:0 12px;font-size:12.5px">Compare A and B</button>` +
+                `<span id="ah-exp-summary">No experiment results yet</span>` +
+                `<button type="button" class="ah-b ah-outline" id="ah-exp-compare-btn" disabled style="min-height:32px;padding:0 12px;font-size:12.5px">Compare (pick 2)</button>` +
                 `</div>` +
                 `<div class="ah-exp-bar-row">` +
-                `<textarea id="ah-exp-general-note" rows="2" aria-label="General comments on this round" placeholder="General comments on this round — anything that isn't about one image"></textarea>` +
-                `<button type="button" class="ah-b ah-accent" id="ah-exp-send-btn">${ICONS.send}Send to the agent</button>` +
+                `<textarea id="ah-exp-general-note" rows="2" aria-label="General feedback on this round" placeholder="General feedback on this round — anything that isn't about one result"></textarea>` +
+                `<button type="button" class="ah-b ah-accent" id="ah-exp-send-btn">${ICONS.send}Send to agent</button>` +
                 `</div></div>`;
             view.appendChild(out);
-        }
-
-        // 4. Compare Two Images Modal
-        if (!$("ah-compare-modal")) {
-            const cmp = document.createElement("div");
-            cmp.id = "ah-compare-modal";
-            cmp.setAttribute("role", "dialog");
-            cmp.setAttribute("aria-label", "Compare two images");
-            cmp.hidden = true;
-            cmp.innerHTML =
-                `<div class="ah-cmp-head">` +
-                `<span class="ah-serif ah-cmp-title" id="ah-cmp-title">Compare A and B</span>` +
-                `<div class="ah-cmp-seg" role="group" aria-label="Compare mode">` +
-                `<button type="button" class="ah-b on" data-cmp-mode="side" aria-pressed="true">Side by side</button>` +
-                `<button type="button" class="ah-b" data-cmp-mode="swipe" aria-pressed="false">Swipe</button>` +
-                `<button type="button" class="ah-b" data-cmp-mode="flicker" aria-pressed="false">Flicker</button>` +
-                `</div>` +
-                `<button type="button" class="ah-b ah-cmp-head-btn" id="ah-cmp-zoom-btn">Sync zoom: on</button>` +
-                `<button type="button" class="ah-b ah-cmp-head-btn" id="ah-cmp-close-btn">Done <span class="ah-kbd" style="color:var(--dim)">Esc</span></button>` +
-                `</div>` +
-                `<div class="ah-cmp-stage" id="ah-cmp-stage"></div>` +
-                `<span class="ah-cmp-hint" id="ah-cmp-hint"></span>`;
-            document.body.appendChild(cmp);
         }
 
         // 5. Drag & Drop Halo + Modal
@@ -6415,9 +6444,15 @@
             renderOutputsPanel();
             clog(`Experiment mode ${S.expOverride ? "ON" : "OFF"}.`);
         });
-        $("ah-exp-compare-btn")?.addEventListener("click", openCompareModal);
+        $("ah-exp-compare-btn")?.addEventListener("click", openExperimentCompare);
         $("ah-exp-send-btn")?.addEventListener("click", sendExperimentFeedbackToAgent);
         $("ah-exp-general-note")?.addEventListener("input", (e) => { S.expGeneralNote = e.target.value; scheduleSave("experiment comments"); });
+        window.addEventListener("ah-ratings-changed", () => {
+            const tl = $("ah-outputs-timeline");
+            if (!tl || !isExpMode()) return;
+            hydrateExpCards(tl);
+            updateExpBottomBar();
+        });
 
         // Pod card clicks (auto-stop switch, stray stop)
         $("ah-pod-card")?.addEventListener("click", (e) => {
@@ -6630,120 +6665,36 @@
                 if (name) openOutputInViewer(name).catch(() => {});
                 return;
             }
-            const pinBtn = e.target.closest("[data-ah-pin]");
+            const pinBtn = e.target.closest("[data-xp-pin]");
             if (pinBtn) {
-                const id = pinBtn.dataset.ahPin;
-                S.expPinned = S.expPinned.includes(id)
-                    ? S.expPinned.filter((x) => x !== id)
-                    : S.expPinned.concat(id).slice(-2);
+                const name = pinBtn.dataset.xpPin;
+                S.expPinned = S.expPinned.includes(name)
+                    ? S.expPinned.filter((x) => x !== name)
+                    : S.expPinned.concat(name).slice(-2);
                 scheduleSave("experiment pins");
-                renderOutputsTimeline();
+                hydrateExpCards(e.currentTarget);
+                updateExpBottomBar();
                 return;
             }
-            const starBtn = e.target.closest("[data-ah-star]");
+            const starBtn = e.target.closest("[data-xp-star]");
             if (starBtn) {
-                const id = starBtn.dataset.ahStar;
-                const val = Number(starBtn.dataset.val || 0);
-                S.expRatings[id] = S.expRatings[id] === val ? 0 : val;
-                scheduleSave("experiment rating");
-                renderOutputsTimeline();
+                const box = starBtn.closest(".ah-xp-rate");
+                const tl = e.currentTarget;
+                const val = Number(starBtn.dataset.xpStar);
+                const name = box.dataset.xpName, date = box.dataset.xpDate;
+                xpSetScore(name, date, xpScore(name, date) === val ? 0 : val);   // same star again clears it
+                hydrateExpCards(tl);
+                updateExpBottomBar();
             }
         });
         $("ah-outputs-timeline")?.addEventListener("input", (e) => {
-            const noteInp = e.target.closest("[data-ah-note]");
+            const noteInp = e.target.closest("[data-xp-note]");
             if (noteInp) {
-                S.expNotes[noteInp.dataset.ahNote] = noteInp.value;
+                S.expNotes[noteInp.dataset.xpNote] = noteInp.value;
                 updateExpBottomBar();
                 scheduleSave("experiment note");
             }
         });
-
-        // Compare modal events
-        const cmpModal = $("ah-compare-modal");
-        if (cmpModal) {
-            cmpModal.addEventListener("click", (e) => {
-                if (e.target.closest("#ah-cmp-close-btn")) { closeCompareModal(); return; }
-                const modeBtn = e.target.closest("[data-cmp-mode]");
-                if (modeBtn) {
-                    S.compareMode = modeBtn.dataset.cmpMode;
-                    renderCompareModal();
-                    return;
-                }
-                if (e.target.closest("#ah-cmp-zoom-btn")) {
-                    S.compareSyncZoom = !S.compareSyncZoom;
-                    renderCompareModal();
-                    return;
-                }
-                const starBtn = e.target.closest("[data-ah-star]");
-                if (starBtn) {
-                    const id = starBtn.dataset.ahStar;
-                    const val = Number(starBtn.dataset.val || 0);
-                    S.expRatings[id] = S.expRatings[id] === val ? 0 : val;
-                    renderCompareModal();
-                    renderOutputsTimeline();
-                    return;
-                }
-                if (S.compareMode === "flicker" && e.target.closest("#ah-cmp-flicker-box")) {
-                    S.compareFlickerIdx = (S.compareFlickerIdx + 1) % 2;
-                    renderCompareModal();
-                }
-            });
-            cmpModal.addEventListener("input", (e) => {
-                const noteInp = e.target.closest("[data-ah-note]");
-                if (noteInp) {
-                    S.expNotes[noteInp.dataset.ahNote] = noteInp.value;
-                    updateExpBottomBar();
-                }
-            });
-            cmpModal.addEventListener("wheel", (e) => {
-                if (!e.target.closest(".ah-cmp-viewport, .ah-cmp-swipe-box")) return;
-                e.preventDefault();
-                const delta = e.deltaY < 0 ? 0.2 : -0.2;
-                S.compareZoom = Math.max(1, Math.min(5, Math.round((S.compareZoom + delta) * 10) / 10));
-                if (S.compareZoom === 1) S.comparePan = { x: 0, y: 0 };
-                cmpModal.querySelectorAll(".ah-cmp-viewport img, .ah-cmp-swipe-layer img").forEach((im) => {
-                    im.style.transform = `translate(${S.comparePan.x}px, ${S.comparePan.y}px) scale(${S.compareZoom})`;
-                });
-            }, { passive: false });
-            cmpModal.addEventListener("dblclick", (e) => {
-                if (!e.target.closest(".ah-cmp-viewport, .ah-cmp-swipe-box")) return;
-                S.compareZoom = 1;
-                S.comparePan = { x: 0, y: 0 };
-                renderCompareModal();
-            });
-            cmpModal.addEventListener("pointerdown", (e) => {
-                const swipeBox = e.target.closest("#ah-cmp-swipe-box");
-                if (swipeBox) {
-                    const upd = (ev) => {
-                        const r = swipeBox.getBoundingClientRect();
-                        S.compareSwipePct = Math.max(5, Math.min(95, ((ev.clientX - r.left) / Math.max(1, r.width)) * 100));
-                        const div = swipeBox.querySelector(".ah-cmp-swipe-div");
-                        const topLayer = swipeBox.querySelectorAll(".ah-cmp-swipe-layer")[1];
-                        if (div) div.style.left = `${S.compareSwipePct}%`;
-                        if (topLayer) topLayer.style.clipPath = `inset(0 ${100 - S.compareSwipePct}% 0 0)`;
-                    };
-                    upd(e);
-                    const up = () => { window.removeEventListener("pointermove", upd); window.removeEventListener("pointerup", up); };
-                    window.addEventListener("pointermove", upd);
-                    window.addEventListener("pointerup", up);
-                    return;
-                }
-                const vp = e.target.closest("[data-cmp-pan]");
-                if (vp && S.compareZoom > 1) {
-                    const x0 = e.clientX - S.comparePan.x;
-                    const y0 = e.clientY - S.comparePan.y;
-                    const mv = (ev) => {
-                        S.comparePan = { x: ev.clientX - x0, y: ev.clientY - y0 };
-                        cmpModal.querySelectorAll(".ah-cmp-viewport img").forEach((im) => {
-                            im.style.transform = `translate(${S.comparePan.x}px, ${S.comparePan.y}px) scale(${S.compareZoom})`;
-                        });
-                    };
-                    const up = () => { window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); };
-                    window.addEventListener("pointermove", mv);
-                    window.addEventListener("pointerup", up);
-                }
-            });
-        }
 
         // Drag and Drop modal & window file drag
         $("ah-drop-backdrop")?.addEventListener("click", closeDropModal);
@@ -6793,20 +6744,10 @@
         window.addEventListener("keydown", (e) => {
             if (!AH.isOn()) return;
             if (e.key === "Escape") {
-                if (S.compareOpen) { e.preventDefault(); closeCompareModal(); return; }
                 const dm = $("ah-drop-modal");
                 if (dm && !dm.hidden) { e.preventDefault(); closeDropModal(); return; }
                 const pop = $("ah-char-popover");
                 if (pop && !pop.hidden) { e.preventDefault(); pop.hidden = true; return; }
-            }
-            if (S.compareOpen && S.compareMode === "flicker" && e.code === "Space") {
-                const tag = (e.target && e.target.tagName) || "";
-                if (tag !== "INPUT" && tag !== "TEXTAREA") {
-                    e.preventDefault();
-                    S.compareFlickerIdx = (S.compareFlickerIdx + 1) % 2;
-                    renderCompareModal();
-                    return;
-                }
             }
             if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
                 const k = String(e.key || "").toLowerCase();
