@@ -136,8 +136,7 @@ def _render_items(
         shown.append(key)
     if omitted:
         names = ", ".join(omitted)
-        if len(names) > 3000:
-            names = names[:3000].rsplit(", ", 1)[0] + ", ..."
+        # Every left-out name is always listed, so no model or item becomes invisible to the AI.
         lines.append(
             f"\nLEFT OUT because of the size limit: {len(omitted)} of {len(new)} item(s): {names}\n"
             "Ask for the ones you need by name (a narrower query, or the matching search or "
