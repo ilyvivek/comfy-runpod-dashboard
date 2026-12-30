@@ -324,7 +324,11 @@
                 let unsub = () => {};
                 const mv = (x) => {
                     const E = E0.slice();
-                    E[k] = clampEdge(E0, k, E0[k] + (x - x0), W);
+                    if (k === 3) {
+                        // The chat's right edge carries Outputs with it, so a narrower chat gives Outputs the freed space.
+                        E[3] = Math.round(Math.max(layoutLo(E0, 3), Math.min(E0[5] - LAYOUT_MIN[2] - LAYOUT_GAP, E0[3] + (x - x0))));
+                        E[4] = E[3] + LAYOUT_GAP;
+                    } else E[k] = clampEdge(E0, k, E0[k] + (x - x0), W);
                     last = E;
                     saveLayoutEdges(E);
                     applyLayout();
@@ -413,6 +417,17 @@
         }
     }
 
+    // Start time for sessions still carrying the default name, so those rows can be told apart. The saved name is untouched.
+    function sessionWhen(s, groupLabel) {
+        if (s.title !== "New session" && s.title !== "New experiment") return "";
+        const ts = Number(s.created_at || 0);
+        if (!ts) return "";
+        const d = new Date(ts * 1000);
+        const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+        // "Tonight", "Yesterday" and dated groups already name the day
+        return groupLabel && groupLabel !== "Earlier" ? time : `${d.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
+    }
+
     function renderSessionsRail() {
         const list = $("ah-ses-list");
         const slim = $("ah-ses-slim-dots");
@@ -442,11 +457,13 @@
                       (podBusy ? `<span class="ah-ses-ind ah-ses-ind-pod" title="Pod active"></span>` : "") +
                       `</span>`
                     : "";
+                const when = sessionWhen(s, g.label);
                 rowsHtml.push(
                     `<button type="button" class="ah-ses-row${isAct ? " active" : ""}" data-ses-id="${esc(s.id)}">` +
                     `<span class="ah-ses-row-top">` +
                     (s.is_experiment ? `<span class="ah-ses-flask" title="Experiment session">${ICONS.flask}</span>` : "") +
                     `<span class="ah-ses-name">${esc(s.title)}</span>` +
+                    (when ? `<span class="ah-ses-when">${esc(when)}</span>` : "") +
                     indsHtml +
                     `<span class="ah-ses-del" data-ses-del="${esc(s.id)}" title="Delete this session" role="button" tabindex="-1">✕</span>` +
                     `</span>` +
@@ -458,7 +475,9 @@
         if (!rowsHtml.length) {
             rowsHtml.push(`<div style="padding:18px 12px;font-size:12.5px;color:var(--dim);text-align:center">No matching sessions</div>`);
         }
-        list.innerHTML = rowsHtml.join("");
+        // An unchanged list is left alone so its thumbnails do not blink.
+        const listHtml = rowsHtml.join("");
+        if (list.__ahHtml !== listHtml || list.querySelector(".leaving")) { list.__ahHtml = listHtml; list.innerHTML = listHtml; }
         // Newly appeared sessions glide in (transform-only); the first render just records the rows.
         if (!S.seenSes) S.seenSes = new Set();
         const firstPaint = !S.sesPrimed;
@@ -472,15 +491,16 @@
         S.sesPrimed = true;
 
         // Collapsed slim rail thumbnails (up to 7)
-        slim.innerHTML = S.sessions.slice(0, 7).map((s) => {
+        const slimHtml = S.sessions.slice(0, 7).map((s) => {
             const isAct = s.id === S.activeId;
             const thumb = (s.thumbs && s.thumbs[0]) || "";
-            return `<button type="button" class="ah-tile ah-ses-dot-tile${isAct ? " active" : ""}" data-ses-id="${esc(s.id)}" aria-label="${esc(s.title)}" data-tip="${esc(s.title)}">` +
+            return `<button type="button" class="ah-tile ah-ses-dot-tile${isAct ? " active" : ""}" data-ses-id="${esc(s.id)}" aria-label="${esc(s.title)}" data-tip="${esc([s.title, sessionWhen(s, "")].filter(Boolean).join(" · "))}">` +
                 (thumb
                     ? railThumbHtml(thumb, "ah-hid-img")
                     : `<span class="ah-ses-dot-tile-empty">${esc((s.title || "S").slice(0, 2).toUpperCase())}</span>`) +
                 `</button>`;
         }).join("");
+        if (slim.__ahHtml !== slimHtml) { slim.__ahHtml = slimHtml; slim.innerHTML = slimHtml; }
 
         updateChatSessionHeader();
         applyLayout();
@@ -2938,7 +2958,7 @@
             expBar.hidden = !xp;
             if (xp) updateExpBottomBar(xp);
         }
-        const xpSig = xp ? "::XP::" + JSON.stringify(xp.rounds.map((r) => [r.n, r.variable, r.findings, r.done, r.total, r.items.map((it) => [it.j.job_id, it.label, it.finished])])) : "";
+        const xpSig = xp ? "::XP::" + JSON.stringify(xp.rounds.map((r) => [r.n, r.variable, r.findings, r.done, r.total, r.items.map((it) => [it.j.job_id, it.eid, it.label, it.finished])])) : "";
         const hasPreviewCap = providerProfile((S.podStatus || {}).provider).preview;
         const sesNow = currentSessionObj();
         const nbFailList = (sesNow && Array.isArray(sesNow.nb_failures)) ? sesNow.nb_failures : [];
@@ -2960,17 +2980,12 @@
         }
         container.dataset.structSig = stdSig;
         const markup = planApprovalHtml(pendingPlans) + renderStandardTimelineHtml(allJobs, groups, sections, xp);
-        if (xp) {
-            morphTimeline(container, markup);
-        } else {
-            parkPodHost(container);   // the live pod card survives the rebuild and is put back in its slot
-            container.innerHTML = markup;
-        }
+        morphTimeline(container, markup);   // unchanged cards and pictures stay put, so nothing blinks
         const slot = container.querySelector("#ah-pod-slot");
         const host = $("ah-pod-card");
         const hasNbOnly = allJobs.length > 0 && allJobs.every((j) => j.source === "nano_banana");
         if (host) {
-            // The experiment view keeps the card in place on a refresh, so there is no empty slot to fill then.
+            // A refresh keeps the card in place, so there is no empty slot to fill then.
             const inPlace = !slot && container.contains(host);
             if ((slot || inPlace) && !(hasNbOnly && !openPod())) { host.style.display = ""; if (slot) slot.replaceWith(host); }
             else host.style.display = "none";
@@ -3348,7 +3363,8 @@
             const emit = (title, note, items, extra) => {
                 if (!items.length && !extra) return;
                 out.push(`<div class="ah-out-sec-head"><span class="ah-out-sec-title">${esc(title)}</span><span class="ah-out-sec-note">${esc(note)}</span></div>`);
-                out.push(xp ? `<div class="ah-out-grid" data-xp-grid="${esc(`${sec.pod ? sec.pod.k : "-"}:${g.key}:${title}`)}">` : `<div class="ah-out-grid">`);
+                const gridKey = esc(`${sec.pod ? sec.pod.k : "-"}:${g.key}:${title}`);
+                out.push(`<div class="ah-out-grid" data-grid="${gridKey}"${xp ? " data-xp-grid" : ""}>`);
                 items.forEach((it) => { if (it.j) renderCard(it.j, g.jobs.indexOf(it.j)); else out.push(it.html); });
                 out.push(`</div>`);
                 if (extra) out.push(`<div class="ah-out-sec-empty">${esc(extra)}</div>`);
@@ -3461,8 +3477,10 @@
         return { items, list, rounds: Array.from(byKey.values()) };
     }
 
+    // The four-character experiment ID sits in front of the label; an item without one just shows its label.
     function xpLabelHtml(it) {
-        return it && it.label ? `<div class="ah-xp-label">${esc(it.label)}</div>` : "";
+        if (!it || !(it.eid || it.label)) return "";
+        return `<div class="ah-xp-label">${it.eid ? `<span class="ah-xp-id">${esc(it.eid)}</span>` : ""}${it.label ? esc(it.label) : ""}</div>`;
     }
 
     // Deliberately holds no score, note or pick: hydrateExpCards fills those in, so a card's markup only changes when the card does.
@@ -3536,7 +3554,7 @@
         if (cmpBtn) {
             const n = S.expPinned.filter((name) => xp.list.some((it) => it.name === name)).length;
             cmpBtn.disabled = n !== 2;
-            cmpBtn.textContent = n === 2 ? "Compare the 2 picked" : `Compare (pick 2 · ${n} picked)`;
+            cmpBtn.textContent = n === 2 ? "Compare the 2 picked" : `Tick 2 results to compare${n ? ` · ${n} ticked` : ""}`;
         }
     }
 
@@ -3584,7 +3602,7 @@
     function openExperimentCompare() {
         const xp = collectExperimentModel();
         const sides = S.expPinned.map((name) => xp.list.find((it) => it.name === name)).filter(Boolean).map((it) => ({
-            src: it.src, poster: it.poster, isVideo: it.isVideo, label: it.name, sub: it.label, name: it.name, date: it.date, note: S.expNotes[it.name] || "",
+            src: it.src, poster: it.poster, isVideo: it.isVideo, label: it.eid ? `${it.eid} · ${it.name}` : it.name, sub: it.label, name: it.name, date: it.date, note: S.expNotes[it.name] || "",
         }));
         if (sides.length !== 2) return;
         if (typeof AH.openCompare !== "function") { AH.toast("The compare window is not available right now.", "error"); return; }
@@ -3653,7 +3671,7 @@
         const keyOf = (el) => {
             if (el.id === "ah-pod-card" || el.id === "ah-pod-slot") return "pod";
             if (el.dataset.jobKey) return "card:" + el.dataset.jobKey;
-            if (el.dataset.xpGrid) return "grid:" + el.dataset.xpGrid;
+            if (el.dataset.grid) return "grid:" + el.dataset.grid;
             return el.tagName + "|" + el.className;
         };
         const olds = Array.from(parent.children);
@@ -3661,7 +3679,7 @@
         const plan = Array.from(fresh.children).map((n) => {
             const key = keyOf(n);
             const sig = n.outerHTML;
-            const keyed = key === "pod" || !!(n.dataset.jobKey || n.dataset.xpGrid);
+            const keyed = key === "pod" || !!(n.dataset.jobKey || n.dataset.grid);
             const old = olds.find((o) => !used.has(o) && keyOf(o) === key && (keyed || o.__xpSig === sig));
             if (old) used.add(old);
             return { n, old, sig };
@@ -3671,11 +3689,16 @@
         for (const { n, old, sig } of plan) {
             let node = n;
             if (old && old.id === "ah-pod-card") node = old;
-            else if (old && old.dataset.xpGrid) { morphChildren(old, n); node = old; }
+            else if (old && old.dataset.grid) { old.toggleAttribute("data-xp-grid", n.hasAttribute("data-xp-grid")); morphChildren(old, n); node = old; }
             else if (old && old.__xpSig === sig) node = old;   // a changed card is always replaced (morphTimeline puts a half-typed note's cursor back)
             if (node === n) {
                 n.__xpSig = sig;
-                n.querySelectorAll("[data-xp-grid] > *").forEach((c) => { c.__xpSig = c.outerHTML; });
+                n.querySelectorAll("[data-grid] > *").forEach((c) => { c.__xpSig = c.outerHTML; });
+                // Remember each picture's markup before it loads; a replaced card takes over the old picture if that is unchanged.
+                n.querySelectorAll(".ah-out-thumb").forEach((t) => { t.__ahThumb = t.outerHTML; });
+                const had = old && old.querySelector(".ah-out-thumb");
+                const now = had && n.querySelector(".ah-out-thumb");
+                if (now && had.__ahThumb === now.outerHTML) now.replaceWith(had);
                 if (old) { if (old === ref) ref = ref.nextElementSibling; old.remove(); }
             }
             if (node === ref) ref = ref.nextElementSibling;
@@ -6055,7 +6078,7 @@
                 }
             } else if (act === "similar") {
                 const seedNote = p.seed != null ? ` (keeping light & vibe near seed ${p.seed})` : "";
-                prefillChat(`2 more images like "${title}"${seedNote}: `);
+                prefillChat(`2 more ${isVideoName(name) ? "videos" : "images"} like "${title}"${seedNote}: `);
             } else if (act === "publish") {
                 confirmCivitaiPublish(name, btn);
             } else if (act === "delete") {
@@ -6235,7 +6258,7 @@
                 `<div class="ah-out-head">` +
                 `<h2 class="ah-serif">Outputs</h2>` +
                 `<button type="button" class="ah-b ah-out-head-btn" id="ah-exp-toggle-btn" aria-pressed="false" data-tip="Show experiment labels, scores and notes">${ICONS.flask}Experiment</button>` +
-                `<button type="button" class="ah-b ah-out-head-btn" id="ah-review-btn" data-tip="Quick review of this session's images · R">Review</button>` +
+                `<button type="button" class="ah-b ah-out-head-btn" id="ah-review-btn" data-tip="Quick review of this session's results · R">Review</button>` +
                 `<button type="button" class="ah-b" id="ah-out-close-btn" aria-label="Close outputs" data-tip="Close the outputs panel">${ICONS.close}</button>` +
                 `</div>` +
                 `<div class="ah-scroll" id="ah-outputs-scroll">` +
@@ -6245,7 +6268,8 @@
                 `<div class="ah-gs" id="ah-exp-bar" hidden>` +
                 `<div class="ah-exp-bar-top">` +
                 `<span id="ah-exp-summary">No experiment results yet</span>` +
-                `<button type="button" class="ah-b ah-outline" id="ah-exp-compare-btn" disabled style="min-height:32px;padding:0 12px;font-size:12.5px">Compare (pick 2)</button>` +
+                `<button type="button" class="ah-b ah-outline" id="ah-exp-compare-btn" disabled style="min-height:32px;padding:0 12px;font-size:12.5px">Tick 2 results to compare</button>` +
+                `<button type="button" class="ah-b" id="ah-exp-fold-btn" aria-expanded="true" style="min-height:32px;padding:0 10px;font-size:12.5px;color:var(--dim)">Hide feedback</button>` +
                 `</div>` +
                 `<div class="ah-exp-bar-row">` +
                 `<textarea id="ah-exp-general-note" rows="2" aria-label="General feedback on this round" placeholder="General feedback on this round — anything that isn't about one result"></textarea>` +
@@ -6464,8 +6488,8 @@
         $("ah-review-btn")?.addEventListener("click", () => {
             const cur = currentSessionObj();
             const items = S.outputs.filter((r) => r.status === "done" && r.name && !S.pendingDelete[r.name]).map((r) => ({ name: r.name, date: r.date }));
-            clog(`Opened Quick Review over this session's ${items.length} image(s).`);
-            if (!items.length) { AH.toast("This session has no images to review yet.", "error"); return; }
+            clog(`Opened Quick Review over this session's ${items.length} result(s).`);
+            if (!items.length) { AH.toast("This session has no results to review yet.", "error"); return; }
             window.dispatchEvent(new CustomEvent("ah-open-review", { detail: { items, label: (cur && cur.title) || "This session" } }));
         });
         $("ah-exp-toggle-btn")?.addEventListener("click", () => {
@@ -6477,6 +6501,14 @@
             clog(`Experiment mode ${S.expOverride ? "ON" : "OFF"}.`);
         });
         $("ah-exp-compare-btn")?.addEventListener("click", openExperimentCompare);
+        // Folding only hides the comment box and Send button, so anything typed stays in place. Not saved.
+        $("ah-exp-fold-btn")?.addEventListener("click", (e) => {
+            const bar = $("ah-exp-bar");
+            const closed = bar.classList.toggle("closed");
+            const draft = !!($("ah-exp-general-note")?.value || "").trim();
+            e.currentTarget.textContent = closed ? (draft ? "Show feedback (draft kept)" : "Show feedback") : "Hide feedback";
+            e.currentTarget.setAttribute("aria-expanded", closed ? "false" : "true");
+        });
         $("ah-exp-send-btn")?.addEventListener("click", sendExperimentFeedbackToAgent);
         $("ah-exp-general-note")?.addEventListener("input", (e) => { S.expGeneralNote = e.target.value; scheduleSave("experiment comments"); });
         window.addEventListener("ah-ratings-changed", () => {
@@ -6680,9 +6712,11 @@
                 const inp = $("assistant-input");
                 if (inp) {
                     const p = (job && job.params) || {};
-                    const label = p.post_title || (p.prompt ? String(p.prompt).slice(0, 60) : "that image");
+                    const label = p.post_title || (p.prompt ? String(p.prompt).slice(0, 60) : "that result");
                     const seedNote = p.seed != null ? ` (keeping light & vibe near seed ${p.seed})` : "";
-                    inp.value = `2 more images like "${label}"${seedNote}: `;
+                    const card = moreBtn.closest(".ah-out-card");
+                    const isVid = isVideoName(card && card.dataset.outName);
+                    inp.value = `2 more ${isVid ? "videos" : "images"} like "${label}"${seedNote}: `;
                     inp.dispatchEvent(new Event("input", { bubbles: true }));
                     inp.focus();
                 }
