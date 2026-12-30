@@ -188,7 +188,7 @@ def _apply_model_knowledge(
                 f"(one of: {', '.join(_APPENDABLE_KNOWLEDGE_FIELDS)})."
             )}
         if field == "url":
-            return {"ok": False, "error": "A url cannot be appended to — propose the full new url as the `replace` value of a find/replace edit."}
+            return {"ok": False, "error": "A model's url is not editable by any action — give the user the exact filename and the verified link in chat instead."}
         if field not in _APPENDABLE_KNOWLEDGE_FIELDS:
             return {"ok": False, "error": (
                 f"Field '{field}' cannot be appended to. Writable append fields: "

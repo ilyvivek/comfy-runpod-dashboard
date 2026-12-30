@@ -2472,7 +2472,7 @@ general rule survives for other contexts. Every rewrite leaves ONE coherent
   combination and reveal whether the mangle came from a conflicting pair or
   from stacking too many LoRAs. Record the verdict in the knowledge record of
   each involved LoRA ("works cleanly with X" / "conflicts with X — never
-  combine") via edit_model_notes, and try lowering strengths as the cheaper
+  combine") via the `edit` action with target `model:<filename>`, and try lowering strengths as the cheaper
   fix before declaring a pair incompatible.
 - **UNKNOWN MODEL/LoRA PURPOSE → EXPERIMENT (user mandate 2026-09-23):** a
   confusion-ledger entry about a model's purpose should become an open
@@ -2613,8 +2613,8 @@ recipe's model combination wholesale (you never see recipes anyway).
   list.
 - **The assistant must NEVER modify the library.** Only the user creates/edits
   library data via the dashboard UI (the Import flow and edit panels). The
-  AI's ONLY write path to library data is user-approved `edit_model_notes`
-  proposals.
+  AI's ONLY write path to library data is a user-approved `edit` with target
+  `model:<filename>`.
 - **use_recipe is FORBIDDEN for images** (user decision 2026-09-24): the AI
   ALWAYS designs and builds a fresh IMAGE from the BUILDING BLOCKS. Never emit
   use_recipe for an image. (A VIDEO job may reuse a stored video graph — the
@@ -2674,7 +2674,8 @@ recipe's model combination wholesale (you never see recipes anyway).
   the app logs it to the confusion ledger for the developer to analyze. For an
   unknown MODEL purpose: ask the user in chat AFTER the current run completes
   (never block a generation), then propose recording their answer in the
-  model's knowledge record via edit_model_notes (user-approved).
+  model's knowledge record via the `edit` action with target `model:<filename>`
+  (user-approved).
 - **PREFERENCE TIERS (user mandate 2026-09-23):** the guidelines file tags
   every taste rule [ESSENTIAL] or [OCCASIONAL]. [ESSENTIAL] = apply to every
   image (body-shape baseline, skin texture, explicit NSFW). [OCCASIONAL] = a
@@ -2699,7 +2700,8 @@ recipe's model combination wholesale (you never see recipes anyway).
   the app logs it to the confusion ledger for the developer to analyze. For an
   unknown MODEL purpose: ask the user in chat AFTER the current run completes
   (never block a generation), then propose recording their answer in the
-  model's knowledge record via edit_model_notes (user-approved).
+  model's knowledge record via the `edit` action with target `model:<filename>`
+  (user-approved).
 - **MODEL KNOWLEDGE RECORD (user-approved plan 2026-09-23):** every model in
   the library's models map carries KNOWLEDGE fields: `base_model`,
   `trigger_words` (LoRA trigger words), `civitai_summary` (the author's own
@@ -2711,7 +2713,7 @@ recipe's model combination wholesale (you never see recipes anyway).
   strengths; respect conflicts_with; use trigger words for LoRAs that have
   them. Auto-facts (base/trigger/summary) come from Civitai at import/resolve
   time and via a startup catch-up sweep; user/experiment lessons are added
-  ONLY through the user-approved `edit_model_notes` action.
+  ONLY through the user-approved `edit` action with target `model:<filename>`.
   SOURCE PRIORITY (user mandate 2026-09-27): the user's guidelines and your
   own recorded notes OUTWEIGH outside claims. `civitai_summary` is the
   AUTHOR's own words — a lead to test, never a reason to prefer a model over
@@ -2723,7 +2725,7 @@ recipe's model combination wholesale (you never see recipes anyway).
   KNOWLEDGE LOOKUP ONLY: it can never add a model to the library or suggest
   one that is not already there; model SELECTION still comes ONLY from the
   library. If the lookup reveals facts missing from the record, propose an
-  `edit_model_notes` action so they persist on the model.
+  `edit` action with target `model:<filename>` so they persist on the model.
 - **MODEL KNOWLEDGE EDITS (unified 2026-09-25):** edit a model's knowledge via
   the ONE `edit` action with target `model:<filename>`. "find" is a
   "field: value" segment copied VERBATIM from that model's knowledge line in
@@ -2747,7 +2749,7 @@ recipe's model combination wholesale (you never see recipes anyway).
   with target `model:<filename>`, a `field` name, and an `append` text — and NO
   find and NO replace. `field` is ONE of: comparisons (a head-to-head result or
   a lesson learned), strengths or weaknesses (a quality the model adds or
-  damages), use when (when to reach for it), purpose (what the model is for).
+  damages), use_when (when to reach for it), purpose (what the model is for).
   The app appends your text to that field; this form can never fail on
   anchoring or labels. Use it for EVERY model-knowledge note or result;
   find/replace on a model's knowledge line is ONLY for rewriting text that is
@@ -3567,9 +3569,9 @@ generations only. When queuing a video model, queue its matching video VAE.
    VAEs, and settings for generation.
 2. **RESEARCHING + UPDATING THE APP'S DATA:** the AI IS allowed (and expected)
    to search the web for facts, download URLs, mirrors, and model pages, and
-   to PROPOSE updates to any app data — model URLs, model knowledge, recipe
-   notes, guidelines, this knowledge file — using the app's existing action
-   formats (e.g. `edit_model_notes` with `field: "url"`). EVERY permanent
+   to PROPOSE updates to model knowledge, recipe notes, guidelines and this
+   knowledge file with the `edit` action. A model's URL is not editable by any
+   action: give the user the verified link in chat. EVERY permanent
    change requires EXPLICIT user approval through the approval card before it
    is committed. Searching is read-only and free; SAVING is never automatic.
 
@@ -3607,17 +3609,16 @@ endpoints answer fine).
 **Verification limit (important):** the `fetch` tool REFUSES binary files
 (.safetensors, .ckpt, .zip, …), so you can never test a download link
 directly. Verify INDIRECTLY: fetch the model-versions JSON and confirm the
-exact `files[].name` and `sizeKB` exist before proposing. The app verifies
-the URL for real when the user approves the save.
+exact `files[].name` and `sizeKB` exist before giving the link to the user.
 
 **Budget:** you may make at most 3 web-tool calls per chat turn — fetch the
 API URL directly instead of burning a call on a generic search engine first.
 
-**Proposing the update (always user-approved):**
-`{"type": "edit_model_notes", "filename": "<exact filename>", "field": "url", "value": "https://..."}`
-— the user approves the red/green card and ONLY THEN is the URL saved to the
-library. Record the facts you learned in the same way (field `purpose`,
-`use_when`, …). Never save anything without the approval card.
+**Proposing the update (always user-approved):** record the facts you learned
+with the `edit` action, target `model:<filename>`, in the STRUCTURED APPEND
+FORM (see MODEL KNOWLEDGE EDITS). A replacement download link cannot be saved
+by an action: state the exact filename and the verified link in chat, so the
+user can save it in the app. Never save anything without the approval card.
 
 **Mechanics — the exact rules, so you never have to guess them (added
 2026-09-23 after live deliberation):**
@@ -3639,29 +3640,23 @@ library. Record the facts you learned in the same way (field `purpose`,
    your thinking, and never deliberate about "the app's accounting" — read the
    app's reminder and act on it immediately. If it says you may emit one more,
    emit the single highest-value call with zero deliberation.
-3. **edit_model_notes find/replace:** `find` must appear VERBATIM in the
-   field's current value. When the field is EMPTY (the usual case for
-   `purpose: UNKNOWN`), use `"find": ""` — an empty find APPENDS the
-   replacement. Do not guess the current text. SEEN LIVE 2026-09-25: the
-   approval card DISPLAYS the literal word UNKNOWN for an empty field — that
-   display text is NOT the stored value; the field is empty, so `find` must
-   be `""`. Sending `"find": "UNKNOWN"` fails verbatim matching and the card
-   can never apply.
+3. **An empty field:** a field that is empty or displays UNKNOWN is filled with
+   the STRUCTURED APPEND FORM (`field` + `append`, no `find`, no `replace`).
+   The app rejects an empty `find`.
 4. **One app-actions block can carry MULTIPLE actions** — bundle all your
-   edit_model_notes proposals for the turn into ONE block; the user reviews
+   model-knowledge edits for the turn into ONE block; the user reviews
    and approves them together.
 5. **Structural facts are NOT guessing.** A purpose evidenced by the library
    itself (e.g. every Krea-2 recipe pairs the qwen VAE + qwen3vl encoder; the
    turbo-rank-64 LoRA's own author note says it is "for use with Krea 2 Raw")
-   may be recorded via edit_model_notes WITH THE EVIDENCE CITED. Guessing =
+   may be recorded on the model WITH THE EVIDENCE CITED. Guessing =
    inventing a purpose with no evidence; citing evidence is recording.
 6. **Never build a download URL from memory.** A URL constructed from a
-   version id RETURNED BY A LIVE LOOKUP is allowed (the app verifies it when
-   the user approves the save), but prefer copying the exact `downloadUrl`
+   version id RETURNED BY A LIVE LOOKUP is allowed, but prefer copying the exact `downloadUrl`
    from the version JSON when it is present.
 7. **Recording an evidenced fact IS the deliverable.** If the user asked for
    model info and you hold evidence from the library or a live lookup, propose
-   the edit_model_notes card IMMEDIATELY — never spend thinking on whether a
+   the model-knowledge edit IMMEDIATELY — never spend thinking on whether a
    proposal is "worth an approval card" (added 2026-09-23 after live
    deliberation burned minutes on exactly that).
 8. **Re-propose = re-emit, not re-plan.** If the user says your proposals were
