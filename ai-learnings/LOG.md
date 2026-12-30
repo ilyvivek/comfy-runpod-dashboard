@@ -1139,3 +1139,10 @@ Numbers: main 23 steps at 103k avg context; helpers 10-19 steps at 83k-128k avg.
 Good: three read-only checks ran in parallel first; one written data format let backend and UI helpers work at the same time; a review caught a stale build marker before the build; a helper's side finding (repair doubled unnumbered plan steps) was reproduced and fixed.
 Misses: the chat started near 75k context and passed the cutoff before the build; briefs with 6-8 items ran at 113-128k average.
 Next time: keep the build and final review for a chat of their own when a hand-off already holds three workstreams.
+
+## 2026-12-30 — Claude Code — Final review of Details panel batch
+
+Final review of the Details panel and publishing batch. 15 main steps at 114k avg context, 1 investigator (14 steps, 103k avg), under 5 minutes.
+Good: review helper ran in parallel with an offline join test using REAL backend replies; found a caching bug, a long-video crash risk and misleading Nano Banana rows; all fixed, tested and pushed in one commit.
+Misses: the main chat hit the 150k cutoff before the build because it printed whole modules and long search results; one page test failed twice because the wait condition named a function.
+Next time: keep whole-file prints out of the main chat; the new chat only runs the build.
