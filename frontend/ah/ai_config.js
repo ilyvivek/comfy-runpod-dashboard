@@ -33,10 +33,10 @@
     ];
 
     const CAP_FILTERS = [
-        { id: "vision", label: "Vision" },
-        { id: "reasoning", label: "Reasoning" },
-        { id: "tools", label: "Tools" },
-        { id: "long_context", label: "Long context (200k+)" },
+        { id: "vision", label: "Reads images" },
+        { id: "reasoning", label: "Thinks before answering" },
+        { id: "tools", label: "Can use app tools" },
+        { id: "long_context", label: "Very long memory (200k+)" },
     ];
 
     const EFFORTS = [
@@ -54,6 +54,13 @@
         catalog: [],
         catalogNote: "",
         catalogLoaded: false,
+        catalogLoading: false,
+        catalogError: "",
+        panel: "config",     // right column: "config" (model configurations) or "subagents"
+        sub: {               // the ONE Plan Writer setting, shared by every configuration
+            loaded: false, loading: false, error: "", dirty: false, enabled: false,
+            role: { engine: "openrouter", model: "", effort: "low", temperature: null, max_tokens: 0, cheapest_provider: true, _efforts: [], _effort_in_id: false },
+        },
         cfgOpen: false,
         usageOpen: false,
         browserOpen: false,
@@ -72,8 +79,6 @@
             name: "My configuration",
             thinking: { engine: "claude_cli", model: "sonnet", effort: "medium", temperature: null, max_tokens: 0, cheapest_provider: true, _efforts: ["low", "medium", "high"], _effort_in_id: false },
             looking: { engine: "claude_cli", model: "sonnet", effort: "low", temperature: null, max_tokens: 0, cheapest_provider: true, _efforts: ["low", "medium", "high"], _effort_in_id: false },
-            planWriterEnabled: false,
-            plan_writer: { engine: "openrouter", model: "", effort: "low", temperature: null, max_tokens: 0, cheapest_provider: true, _efforts: [], _effort_in_id: false },
             fallback: { mode: "config", config_id: "everyday" },
         },
     };
@@ -261,12 +266,10 @@
             row.setAttribute("role", "menuitemradio");
             row.setAttribute("aria-checked", isOn ? "true" : "false");
             row.dataset.configId = c.id;
-            const isTwoStage = !!(c.plan_writer && c.plan_writer.model);
             row.innerHTML =
                 `<span class="ai-cfg-item-top">` +
                 `<span class="ai-cfg-dot" style="background:${engineDotColor(eng)}"></span>` +
                 `<span class="ai-cfg-item-name">${esc(c.name)}</span>` +
-                (isTwoStage ? `<span class="ai-cfg-item-eng" style="opacity:0.85;">Two-Stage</span>` : "") +
                 `<span class="ai-cfg-item-eng">${esc(shortEngineLabel(c))}</span>` +
                 (canDelete ? `<span class="ai-cfg-item-del" title="Remove configuration" data-tip="Remove this configuration" data-del-id="${esc(c.id)}">✕</span>` : "") +
                 `</span>` +
@@ -304,7 +307,7 @@
         if (win > 0) {
             const pct = Math.min(100, Math.round((used / win) * 100));
             bars.push({
-                label: "Context used",
+                label: "Chat memory used",
                 value: `${used.toLocaleString()} of ${win.toLocaleString()} tokens`,
                 pct,
             });
@@ -346,16 +349,16 @@
 
         const st = state.engines[eng];
         if (eng !== "openrouter" && st) {
-            if (!st.installed) facts.push(["Status", "CLI program not found"]);
+            if (!st.installed) facts.push(["Status", "Program not found"]);
             else if (!st.signed_in) facts.push(["Status", "Not signed in yet"]);
             else if (st.account) facts.push(["Account", st.account]);
         }
 
         const last = live.last;
         if (last) {
-            facts.push(["Tokens in / out", `${Number(last.input_tokens || 0).toLocaleString()} / ${Number(last.output_tokens || 0).toLocaleString()}`]);
+            facts.push(["Tokens sent / received", `${Number(last.input_tokens || 0).toLocaleString()} / ${Number(last.output_tokens || 0).toLocaleString()}`]);
             if (last.thinking_tokens || last.cached_tokens) {
-                facts.push(["Thinking / cached", `${Number(last.thinking_tokens || 0).toLocaleString()} / ${Number(last.cached_tokens || 0).toLocaleString()}`]);
+                facts.push(["Thinking / reused tokens", `${Number(last.thinking_tokens || 0).toLocaleString()} / ${Number(last.cached_tokens || 0).toLocaleString()}`]);
             }
             if (last.served_by) facts.push(["Served by", last.served_by]);
             if (last.seconds != null) facts.push(["Last reply", `${last.seconds} s`]);
@@ -570,8 +573,8 @@
         const el = document.getElementById("ai-session-note"); if (!el) return;
         const a = state.session;
         el.textContent = a && a.sessions
-            ? `\u2248 per session uses your real average: ${fmtK(a.input)} tokens in (${fmtK(a.cached)} cached), ${fmtK(a.output)} out, over ${a.sessions} chat${a.sessions === 1 ? "" : "s"}. Prices are from each model's cheapest provider.`
-            : "\u2248 per session appears after you have had a few chats (it uses your real average token use).";
+            ? `\u2248 per chat uses your real average: ${fmtK(a.input)} tokens sent (${fmtK(a.cached)} of them repeats), ${fmtK(a.output)} received, over ${a.sessions} chat${a.sessions === 1 ? "" : "s"}. A token is about three quarters of a word. Prices are from each model's cheapest provider.`
+            : "\u2248 per chat appears after you have had a few chats (it uses your real average use).";
     }
 
     function renderEngFilters() {
@@ -582,7 +585,7 @@
             btn.type = "button";
             btn.className = "ai-eng-btn" + (state.engFilter === f.id ? " active" : "");
             btn.dataset.engFilter = f.id;
-            btn.innerHTML = `<span class="ai-eng-btn-label">${esc(f.label)}</span><span class="ai-eng-btn-count">${count}</span>`;
+            btn.innerHTML = `<span class="ai-eng-btn-label">${esc(f.label)}</span><span class="ai-eng-btn-count">${state.catalogLoaded ? count : "…"}</span>`;
             btn.addEventListener("click", () => {
                 state.engFilter = f.id;
                 renderBrowser();
@@ -593,7 +596,7 @@
 
     function renderModelsTable() {
         const q = state.searchQuery.trim().toLowerCase();
-        const roleObj = state.draft[state.activeRole] || state.draft.thinking;
+        const roleObj = roleRef();
         const selectedBase = catalogModelBaseId(roleObj.model, roleObj.engine);
 
         const filtered = state.catalog.filter((m) =>
@@ -621,98 +624,22 @@
             els.browserNote.textContent = "";
         }
 
+        if (!state.catalogLoaded) {
+            if (state.catalogError && !state.catalogLoading) {
+                els.modelRows.innerHTML = `<div class="ai-model-empty"><div>${esc(state.catalogError)}</div><button type="button" class="ai-btn ai-btn-ghost ai-btn-mini ai-model-retry">Try again</button></div>`;
+                els.modelRows.querySelector(".ai-model-retry").addEventListener("click", () => loadCatalog(false));
+            } else {
+                els.modelRows.innerHTML = `<div class="ai-model-empty">Loading models…</div>`;
+            }
+            return;
+        }
+
         if (!filtered.length) {
             els.modelRows.innerHTML = `<div class="ai-model-empty">No models match this filter. Try clearing a checkbox or search word.</div>`;
             return;
         }
 
         els.modelRows.innerHTML = "";
-        if (SHOW_GEMINI_WEB_AI_CONFIG && state.engFilter === "gemini_web") {
-            const nbEng = state.engines.gemini_web || {};
-            const nbSt = nbEng.status || {};
-            const nbModel = nbEng.detected_model || nbSt.detected_model || nbSt.model || "Not detected yet";
-            const nbReady = !!(nbEng.signed_in || nbSt.ok || nbSt.ready || nbSt.signed_in);
-            const availModels = Array.isArray(nbEng.available_models) ? nbEng.available_models
-                : (Array.isArray(nbSt.available_models) ? nbSt.available_models : []);
-            const currentNbModel = (state.draft.thinking && state.draft.thinking.engine === "gemini_web" && state.draft.thinking.model) || "";
-            const panel = document.createElement("div");
-            panel.className = "ai-ex-row";
-            panel.style.marginBottom = "8px";
-            panel.innerHTML =
-                `<span class="ai-ex-main">` +
-                `<span class="ai-ex-name">Gemini Web (Nano Banana) · ${nbReady ? "Ready" : "Not ready"}</span>` +
-                `<span class="ai-ex-sub">Detected model: ${esc(nbModel)} · Chrome opens, arms Create image mode, and closes automatically when switching to/from this config.</span>` +
-                (availModels.length
-                    ? `<span class="ai-ex-btns" style="margin-top:6px;flex-wrap:wrap;gap:4px;">` +
-                      availModels.map((opt) => {
-                          const active = currentNbModel === opt;
-                          return `<button type="button" class="ai-btn ${active ? "ai-btn-primary" : "ai-btn-ghost"} ai-btn-mini" data-nb-model="${esc(opt)}">${esc(opt)}</button>`;
-                      }).join("") +
-                      `</span>`
-                    : "") +
-                `</span>` +
-                `<span class="ai-ex-btns">` +
-                `<button type="button" class="ai-btn ai-btn-ghost ai-btn-mini" data-nb-act="open">Open Gemini Browser</button>` +
-                `<button type="button" class="ai-btn ai-btn-ghost ai-btn-mini" data-nb-act="refresh">Refresh / Detect Model</button>` +
-                `</span>`;
-            panel.querySelectorAll("[data-nb-model]").forEach((mBtn) => {
-                mBtn.addEventListener("click", () => {
-                    const chosen = mBtn.dataset.nbModel;
-                    if (!state.draft.thinking) state.draft.thinking = {};
-                    if (!state.draft.looking) state.draft.looking = {};
-                    state.draft.thinking.engine = "gemini_web";
-                    state.draft.thinking.model = chosen;
-                    state.draft.looking.engine = "gemini_web";
-                    state.draft.looking.model = chosen;
-                    els.testResult.hidden = true;
-                    renderBrowserRight();
-                    renderModelsTable();
-                });
-            });
-            const openBtn = panel.querySelector('[data-nb-act="open"]');
-            const refBtn = panel.querySelector('[data-nb-act="refresh"]');
-            openBtn.addEventListener("click", async () => {
-                openBtn.disabled = true;
-                openBtn.textContent = "Opening Chrome…";
-                try {
-                    const res = await apiJson("/api/nano-banana/open", { method: "POST" });
-                    if (res && res.ok === false) {
-                        if (typeof window.toast === "function") window.toast(res.error || "Could not open Gemini browser", "error");
-                    } else {
-                        if (typeof window.toast === "function") window.toast("Opened Gemini Web browser", "success");
-                    }
-                } catch (err) {
-                    if (typeof window.toast === "function") window.toast(err.message || "Could not open Gemini browser", "error");
-                } finally {
-                    openBtn.disabled = false;
-                    openBtn.textContent = "Open Gemini Browser";
-                }
-            });
-            refBtn.addEventListener("click", async () => {
-                refBtn.disabled = true;
-                refBtn.textContent = "Checking…";
-                try {
-                    const st = await apiJson("/api/nano-banana/status?force=1");
-                    state.engines.gemini_web = {
-                        ...(state.engines.gemini_web || {}),
-                        engine: "gemini_web",
-                        signed_in: !!(st.ok || st.ready || st.signed_in || st.logged_in),
-                        detected_model: st.detected_model || st.model || "",
-                        status: st,
-                    };
-                    if (st && st.ok === false && st.error) {
-                        if (typeof window.toast === "function") window.toast(st.error, "error");
-                    }
-                    renderModelsTable();
-                } catch (err) {
-                    if (typeof window.toast === "function") window.toast(err.message || "Could not check Gemini Web status", "error");
-                } finally {
-                    refBtn.disabled = false;
-                    refBtn.textContent = "Refresh / Detect Model";
-                }
-            });
-            els.modelRows.appendChild(panel);
-        }
         const frag = document.createDocumentFragment();
         for (const m of filtered.slice(0, 250)) {
             const isSel = m.engine === roleObj.engine && m.id === selectedBase;
@@ -737,8 +664,98 @@
         schedulePricing();
     }
 
+    function renderNanoBanana() {
+        if (!els.nanoBox) return;
+        const nbEng = state.engines.gemini_web || {};
+        const nbSt = nbEng.status || {};
+        const nbModel = nbEng.detected_model || nbSt.detected_model || nbSt.model || "Not detected yet";
+        const nbReady = !!(nbEng.signed_in || nbSt.ok || nbSt.ready || nbSt.signed_in);
+        const availModels = Array.isArray(nbEng.available_models) ? nbEng.available_models
+            : (Array.isArray(nbSt.available_models) ? nbSt.available_models : []);
+        const currentNbModel = (state.draft.thinking && state.draft.thinking.engine === "gemini_web" && state.draft.thinking.model) || "";
+        const panel = document.createElement("div");
+        panel.className = "ai-ex-row";
+        panel.innerHTML =
+            `<span class="ai-ex-main">` +
+            `<span class="ai-ex-name">Gemini Web (Nano Banana) · ${nbReady ? "Ready" : "Not ready"}</span>` +
+            `<span class="ai-ex-sub">Gemini model found: ${esc(nbModel)} · Makes images through the Gemini website. Open the browser to sign in or watch it.</span>` +
+            (SHOW_GEMINI_WEB_AI_CONFIG && availModels.length
+                ? `<span class="ai-ex-btns" style="margin-top:6px;flex-wrap:wrap;gap:4px;">` +
+                  availModels.map((opt) => {
+                      const active = currentNbModel === opt;
+                      return `<button type="button" class="ai-btn ${active ? "ai-btn-primary" : "ai-btn-ghost"} ai-btn-mini" data-nb-model="${esc(opt)}">${esc(opt)}</button>`;
+                  }).join("") +
+                  `</span>`
+                : "") +
+            `</span>` +
+            `<span class="ai-ex-btns">` +
+            `<button type="button" class="ai-btn ai-btn-ghost ai-btn-mini" data-nb-act="open">Open Gemini Browser</button>` +
+            `<button type="button" class="ai-btn ai-btn-ghost ai-btn-mini" data-nb-act="refresh">Check again</button>` +
+            `</span>`;
+        panel.querySelectorAll("[data-nb-model]").forEach((mBtn) => {
+            mBtn.addEventListener("click", () => {
+                const chosen = mBtn.dataset.nbModel;
+                if (!state.draft.thinking) state.draft.thinking = {};
+                if (!state.draft.looking) state.draft.looking = {};
+                state.draft.thinking.engine = "gemini_web";
+                state.draft.thinking.model = chosen;
+                state.draft.looking.engine = "gemini_web";
+                state.draft.looking.model = chosen;
+                els.testResult.hidden = true;
+                state.panel = "config";
+                state.activeRole = "thinking";
+                renderBrowser();
+            });
+        });
+        const openBtn = panel.querySelector('[data-nb-act="open"]');
+        const refBtn = panel.querySelector('[data-nb-act="refresh"]');
+        openBtn.addEventListener("click", async () => {
+            openBtn.disabled = true;
+            openBtn.textContent = "Opening Chrome…";
+            try {
+                const res = await apiJson("/api/nano-banana/open", { method: "POST" });
+                if (res && res.ok === false) {
+                    if (typeof window.toast === "function") window.toast(res.error || "Could not open Gemini browser", "error");
+                } else {
+                    if (typeof window.toast === "function") window.toast("Opened Gemini Web browser", "success");
+                }
+            } catch (err) {
+                if (typeof window.toast === "function") window.toast(err.message || "Could not open Gemini browser", "error");
+            } finally {
+                openBtn.disabled = false;
+                openBtn.textContent = "Open Gemini Browser";
+            }
+        });
+        refBtn.addEventListener("click", async () => {
+            refBtn.disabled = true;
+            refBtn.textContent = "Checking…";
+            try {
+                const st = await apiJson("/api/nano-banana/status?force=1");
+                state.engines.gemini_web = {
+                    ...(state.engines.gemini_web || {}),
+                    engine: "gemini_web",
+                    signed_in: !!(st.ok || st.ready || st.signed_in || st.logged_in),
+                    detected_model: st.detected_model || st.model || "",
+                    status: st,
+                };
+                if (st && st.ok === false && st.error) {
+                    if (typeof window.toast === "function") window.toast(st.error, "error");
+                }
+                renderNanoBanana();
+            } catch (err) {
+                if (typeof window.toast === "function") window.toast(err.message || "Could not check Gemini Web status", "error");
+            } finally {
+                refBtn.disabled = false;
+                refBtn.textContent = "Check again";
+            }
+        });
+        els.nanoBox.innerHTML = "";
+        els.nanoBox.appendChild(panel);
+    }
+
     function pickModelForActiveRole(m) {
-        const r = state.draft[state.activeRole];
+        if (state.activeRole === "plan_writer" && !state.sub.loaded) return;
+        const r = roleRef();
         const prevEng = r.engine;
         const resolved = resolveModelIdForRole(m, r.effort);
         r.engine = m.engine;
@@ -747,6 +764,14 @@
         r._efforts = Array.isArray(m.efforts) ? m.efforts : ["low", "medium", "high"];
         r._effort_in_id = !!m.effort_in_id;
         r._base_id = m.id;
+        if (state.activeRole === "plan_writer") {
+            state.sub.enabled = true;
+            state.sub.dirty = true;
+            els.subResult.hidden = true;
+            renderBrowserRight();
+            renderModelsTable();
+            return;
+        }
         // If user hasn't edited Looking yet or both were same engine/model before, keep Looking synced if Thinking changed and Looking was empty
         if (state.activeRole === "thinking" && !state.draft.looking.model) {
             state.draft.looking = { ...r };
@@ -759,6 +784,66 @@
         els.testResult.hidden = true;
         renderBrowserRight();
         renderModelsTable();
+    }
+
+    // The model settings the right column is editing now.
+    function roleRef() {
+        if (state.activeRole === "plan_writer") return state.sub.role;
+        return state.draft[state.activeRole] || state.draft.thinking;
+    }
+
+    function showPanel(panel) {
+        state.panel = panel;
+        state.activeRole = panel === "subagents" ? "plan_writer" : "thinking";
+        renderBrowser();
+    }
+
+    async function loadSubagents() {
+        if (state.sub.loading) return;
+        state.sub.loading = true;
+        state.sub.error = "";
+        if (state.browserOpen) renderBrowserRight();
+        try {
+            const res = await apiJson("/api/ai/subagents/plan-writer");
+            const pw = res.plan_writer || {};
+            if (!state.sub.dirty) {
+                state.sub.enabled = !!pw.enabled;
+                state.sub.role = enrichRole({ engine: pw.engine || "openrouter", model: pw.model || "", effort: pw.effort || "", temperature: pw.temperature ?? null, max_tokens: pw.max_tokens || 0, cheapest_provider: pw.cheapest_provider !== false });
+            }
+            state.sub.loaded = true;
+        } catch (err) {
+            state.sub.error = `Could not load the Plan Writer setting: ${err.message || err}`;
+        } finally {
+            state.sub.loading = false;
+            if (state.browserOpen) renderBrowser();
+        }
+    }
+
+    async function savePlanWriter() {
+        if (!state.sub.loaded || state.saving) return;
+        const show = (ok, text) => {
+            els.subResult.hidden = false;
+            els.subResult.className = "ai-test-result " + (ok ? "ok" : "fail");
+            els.subResult.textContent = text;
+        };
+        if (state.sub.enabled && !state.sub.role.model) { show(false, "Pick a model for the Plan Writer first."); return; }
+        state.saving = true;
+        els.subSave.disabled = true;
+        try {
+            await apiJson("/api/ai/subagents/plan-writer", {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ enabled: state.sub.enabled, ...cleanRole(state.sub.role) }),
+            });
+            state.sub.dirty = false;
+            show(true, state.sub.enabled ? "Saved. The Plan Writer is on for every configuration." : "Saved. The Plan Writer is off.");
+            console.log(`[AIConfig] Plan Writer saved: enabled=${state.sub.enabled}, ${state.sub.role.engine}/${state.sub.role.model}.`);
+        } catch (err) {
+            show(false, err.message || String(err));
+        } finally {
+            state.saving = false;
+            els.subSave.disabled = false;
+        }
     }
 
     function syncSame() {
@@ -782,13 +867,10 @@
     }
 
     function loadDraftFrom(c, asCopy) {
-        const hasPw = !!(c.plan_writer && c.plan_writer.model);
         state.draft = {
             name: asCopy ? `${c.name} copy` : c.name,
             thinking: enrichRole({ ...c.thinking }),
             looking: enrichRole({ ...(c.looking || c.thinking) }),
-            planWriterEnabled: hasPw,
-            plan_writer: enrichRole({ ...(c.plan_writer || { engine: "openrouter", model: "", effort: "low", temperature: null, max_tokens: 0, cheapest_provider: true }) }),
             fallback: { ...(c.fallback || { mode: "stop", config_id: "" }) },
         };
         state.editingId = asCopy ? "" : c.id;
@@ -808,7 +890,7 @@
             row.className = "ai-ex-row" + (isEdit ? " editing" : "");
             const t = c.thinking || {};
             row.innerHTML =
-                `<span class="ai-ex-main"><span class="ai-ex-name">${esc(c.name)}${c.id === state.activeId ? ' <em>in use</em>' : ""}${c.plan_writer && c.plan_writer.model ? ' <em>Two-Stage</em>' : ""}</span>` +
+                `<span class="ai-ex-main"><span class="ai-ex-name">${esc(c.name)}${c.id === state.activeId ? ' <em>in use</em>' : ""}</span>` +
                 `<span class="ai-ex-sub">${esc(shortEngineLabel(c))} · ${esc(t.model || "default")}</span></span>` +
                 `<span class="ai-ex-btns"><button type="button" class="ai-btn ai-btn-ghost ai-btn-mini" data-act="edit" data-tip="Load this configuration into the editor below">Edit</button>` +
                 `<button type="button" class="ai-btn ai-btn-ghost ai-btn-mini" data-act="dup" data-tip="Make a copy to change">Duplicate</button>` +
@@ -827,8 +909,8 @@
 
     async function duplicateConfig(c) {
         try {
-            const payload = { name: `${c.name} copy`, thinking: { ...c.thinking }, looking: { ...(c.looking || c.thinking) }, plan_writer: c.plan_writer ? { ...c.plan_writer } : null, fallback: { ...(c.fallback || { mode: "stop", config_id: "" }) } };
-            for (const k of ["thinking", "looking", "plan_writer"]) { if (payload[k]) for (const f of Object.keys(payload[k])) if (f.startsWith("_")) delete payload[k][f]; }
+            const payload = { name: `${c.name} copy`, thinking: { ...c.thinking }, looking: { ...(c.looking || c.thinking) }, fallback: { ...(c.fallback || { mode: "stop", config_id: "" }) } };
+            for (const k of ["thinking", "looking"]) { if (payload[k]) for (const f of Object.keys(payload[k])) if (f.startsWith("_")) delete payload[k][f]; }
             const res = await apiJson("/api/ai/configs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
             await refreshAll();
             console.log(`[AIConfig] Duplicated '${c.name}' as '${res.config && res.config.name}'.`);
@@ -842,7 +924,7 @@
         const cur = activeConfigObj();
         state.editingId = "";
         if (cur) {
-            state.draft = { name: `${cur.name} 2`, thinking: enrichRole({ ...cur.thinking }), looking: enrichRole({ ...cur.looking }), planWriterEnabled: false, plan_writer: enrichRole({ engine: "openrouter", model: "", effort: "low", temperature: null, max_tokens: 0, cheapest_provider: true }), fallback: { ...(cur.fallback || { mode: "stop", config_id: "" }) } };
+            state.draft = { name: `${cur.name} 2`, thinking: enrichRole({ ...cur.thinking }), looking: enrichRole({ ...cur.looking }), fallback: { ...(cur.fallback || { mode: "stop", config_id: "" }) } };
             state.same = rolesEqual(cur.thinking, cur.looking);
         }
         state.activeRole = "thinking";
@@ -858,17 +940,32 @@
         els.draftSave.textContent = state.editingId ? "Save changes" : "Save configuration";
         els.sameToggle.checked = !!state.same;
         els.roleLooking.hidden = !!state.same;
-        if (els.pwToggle) els.pwToggle.checked = !!d.planWriterEnabled;
-        if (els.rolePlanWriter) els.rolePlanWriter.hidden = !d.planWriterEnabled;
-        if (!d.planWriterEnabled && state.activeRole === "plan_writer") state.activeRole = "thinking";
         renderExisting();
 
+        const isSub = state.panel === "subagents";
+        els.right.classList.toggle("show-sub", isSub);
+        els.tabConfig.classList.toggle("active", !isSub);
+        els.tabSub.classList.toggle("active", isSub);
+        els.tabConfig.setAttribute("aria-selected", isSub ? "false" : "true");
+        els.tabSub.setAttribute("aria-selected", isSub ? "true" : "false");
+        if (isSub) els.draftTitle.textContent = "Subagents";
+        els.pwToggle.checked = !!state.sub.enabled;
+        els.pwToggle.disabled = !state.sub.loaded;
+        els.rolePlanWriter.hidden = !state.sub.loaded || !state.sub.enabled;
+        els.subSave.disabled = !state.sub.loaded || state.saving;
+        els.subStatus.hidden = state.sub.loaded && !state.sub.error;
+        els.subStatusText.textContent = state.sub.error || "Loading the Plan Writer setting…";
+        els.subRetry.hidden = !state.sub.error;
+        els.effortField.hidden = isSub && (!state.sub.loaded || !state.sub.enabled);
+        els.moreSettings.hidden = els.effortField.hidden;
+        if (isSub) renderNanoBanana();
+
         const renderCard = (cardEl, roleKey, label, hint) => {
-            const r = d[roleKey] || { engine: "openrouter", model: "", effort: "" };
+            const r = (roleKey === "plan_writer" ? state.sub.role : d[roleKey]) || { engine: "openrouter", model: "", effort: "" };
             const isAct = state.activeRole === roleKey;
-            cardEl.className = "ai-role-card" + (isAct ? " active" : "");
+            cardEl.classList.toggle("active", isAct);   // keep the panel classes (ai-cfg-only / ai-sub-only)
             const engLabel = ENGINE_LABELS[r.engine] || r.engine;
-            const effLabel = r.effort ? `effort ${r.effort}` : "effort off";
+            const effLabel = r.effort ? `thinking ${r.effort}` : "thinking off";
             cardEl.innerHTML =
                 `<span class="ai-role-top"><span>${esc(label)}</span><span>${esc(hint)}</span></span>` +
                 `<span class="ai-role-model">${esc(r.model || "Pick a model on the left")}</span>` +
@@ -876,12 +973,11 @@
         };
         renderCard(els.roleThinking, "thinking", state.same ? "Thinking and Looking" : "Thinking", state.same ? "chat, plans and reading images" : "chat, plans, prompts");
         renderCard(els.roleLooking, "looking", "Looking", "reading images");
-        if (els.rolePlanWriter) renderCard(els.rolePlanWriter, "plan_writer", "Plan-Writer (Stage 2)", "writes the final plan");
+        renderCard(els.rolePlanWriter, "plan_writer", "Plan Writer", "writes the final plan");
 
-        const actRole = d[state.activeRole] || d.thinking;
-        els.effortHeading.textContent = state.activeRole === "plan_writer"
-            ? "Thinking effort (Plan-Writer)"
-            : (state.same ? "Thinking effort (both)" : `Thinking effort (${state.activeRole === "thinking" ? "Thinking" : "Looking"})`);
+        const actRole = roleRef();
+        const roleName = isSub ? "Plan Writer" : (state.same ? "both" : (state.activeRole === "thinking" ? "Thinking" : "Looking"));
+        els.effortHeading.textContent = `How hard it thinks (${roleName})`;
         const extraEffs = (actRole._efforts || []).includes("xhigh") ? [...EFFORTS, { id: "xhigh", label: "XHigh" }] : EFFORTS;
         els.effortGroup.innerHTML = "";
         for (const ef of extraEffs) {
@@ -898,6 +994,7 @@
                 } else {
                     actRole.effort = ef.id;
                 }
+                if (isSub) { state.sub.dirty = true; els.subResult.hidden = true; }
                 renderBrowserRight();
             });
             els.effortGroup.appendChild(b);
@@ -925,7 +1022,7 @@
 
         // Note
         if (d.thinking.engine === "openrouter") {
-            els.draftNote.textContent = "Pay per message through OpenRouter. Context and chat cost show under the chat title.";
+            els.draftNote.textContent = "Pay per message through OpenRouter. Memory use and chat cost show under the chat title.";
         } else if (d.thinking.engine === "claude_cli") {
             els.draftNote.textContent = "Uses your Claude subscription: $0 per message, counted against your 5-hour and weekly Claude limits.";
         } else {
@@ -940,15 +1037,19 @@
     }
 
     async function loadCatalog(force = false) {
+        if (state.catalogLoading) return;
+        state.catalogLoading = true;
+        state.catalogError = "";
+        if (state.browserOpen) renderBrowser();
         try {
             const res = await apiJson(`/api/ai/catalog${force ? "?force=1" : ""}`);
             state.catalog = Array.isArray(res.models) ? res.models : [];
             state.catalogNote = res.note || "";
             if (res.session) state.session = res.session;
             state.catalogLoaded = true;
+            state.catalogLoading = false;
             // Enrich draft metadata if model is already in catalog
-            for (const rk of ["thinking", "looking"]) {
-                const r = state.draft[rk];
+            for (const r of [state.draft.thinking, state.draft.looking, state.sub.role]) {
                 const base = catalogModelBaseId(r.model, r.engine);
                 const found = state.catalog.find((m) => m.engine === r.engine && m.id === base);
                 if (found) {
@@ -959,7 +1060,9 @@
             }
             if (state.browserOpen) renderBrowser();
         } catch (err) {
-            state.catalogNote = `Could not load model catalog: ${err.message || err}`;
+            state.catalogError = `Could not load the model list: ${err.message || err}`;
+            if (state.catalogLoaded) state.catalogNote = state.catalogError;
+            state.catalogLoading = false;
             if (state.browserOpen) renderBrowser();
         }
     }
@@ -973,20 +1076,22 @@
                 name: `${cur.name} 2`,
                 thinking: enrichRole({ ...cur.thinking }),
                 looking: enrichRole({ ...cur.looking }),
-                planWriterEnabled: false,
-                plan_writer: enrichRole({ engine: "openrouter", model: "", effort: "low", temperature: null, max_tokens: 0, cheapest_provider: true }),
                 fallback: { ...(cur.fallback || { mode: "stop", config_id: "" }) },
             };
             state.same = rolesEqual(cur.thinking, cur.looking);
         }
+        state.panel = "config";
         state.activeRole = "thinking";
+        state.sub.dirty = false;
         state.browserOpen = true;
         els.testResult.hidden = true;
         els.browserOverlay.hidden = false;
         applySavedSize();
         renderBrowser();
         renderSessionNote();
-        refreshAll();
+        els.subResult.hidden = true;
+        loadSubagents();
+        refreshAll().then(() => { if (state.browserOpen && state.panel === "subagents") renderNanoBanana(); });
         if (!state.catalogLoaded) loadCatalog(false);
         setTimeout(() => els.browserSearch && els.browserSearch.focus(), 40);
     }
@@ -996,23 +1101,23 @@
         els.browserOverlay.hidden = true;
     }
 
-    function cleanDraftPayload() {
-        const cleanRole = (r) => ({
+    function cleanRole(r) {
+        return {
             engine: r.engine || "openrouter",
             model: r.model || "",
             effort: r.effort || "",
             temperature: r.temperature === "" ? null : r.temperature,
             max_tokens: Number(r.max_tokens || 0),
             cheapest_provider: r.cheapest_provider !== false,
-        });
+        };
+    }
+
+    function cleanDraftPayload() {
         syncSame();
         const out = {
             name: (els.draftName.value || state.draft.name || "My configuration").trim(),
             thinking: cleanRole(state.draft.thinking),
             looking: cleanRole(state.draft.looking),
-            plan_writer: (state.draft.planWriterEnabled && state.draft.plan_writer && state.draft.plan_writer.model)
-                ? cleanRole(state.draft.plan_writer)
-                : null,
             fallback: { ...state.draft.fallback },
         };
         if (state.editingId) out.id = state.editingId;
@@ -1165,7 +1270,7 @@
                 <svg class="ai-cfg-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
             </button>
             <button type="button" class="ai-cfg-pill ai-usage-pill" id="ai-usage-pill" aria-expanded="false" title="Usage details">
-                <span class="ai-ctx-wrap">Context <span class="ai-ctx-track"><span class="ai-ctx-fill" id="ai-ctx-fill"></span></span> <span id="ai-ctx-text">—</span></span>
+                <span class="ai-ctx-wrap" title="How much of the chat model's memory this chat is using">Memory <span class="ai-ctx-track"><span class="ai-ctx-fill" id="ai-ctx-fill"></span></span> <span id="ai-ctx-text">—</span></span>
                 <span id="ai-usage-meter"></span>
             </button>
             <div class="ai-cfg-pop ai-cfg-menu" id="ai-cfg-popover" role="menu" aria-label="AI configurations" hidden>
@@ -1209,7 +1314,7 @@
                         <input id="ai-browser-search" aria-label="Search models" placeholder="Search by name, maker or ability">
                     </label>
                     <div class="ai-browser-note" id="ai-browser-note" hidden></div>
-                    <div class="ai-model-thead"><span>Model</span><span>Context</span><span data-tip="Per 1M tokens, from the cheapest provider for that model">Price in / out</span><span data-tip="Cached-input prices per 1M tokens (read / write)">Cache read / write</span><span data-tip="What one average session of yours would cost">\u2248 per session</span></div>
+                    <div class="ai-model-thead"><span>Model</span><span data-tip="How much text the model can keep in mind at once">Memory</span><span data-tip="Price per million tokens for what you send and what it replies (a token is about three quarters of a word), from the cheapest provider">Price send / reply</span><span data-tip="Price per million tokens for text sent again: the price to reuse it / the price to save it for reuse">Repeat reuse / save</span><span data-tip="What one of your average chats would cost">\u2248 per chat</span></div>
                     <div class="ai-model-rows" id="ai-model-rows"></div>
                     <div class="ai-session-note" id="ai-session-note"></div>
                 </div>
@@ -1218,41 +1323,55 @@
                         <h3 class="ai-browser-title" id="ai-draft-title" style="padding:0">New configuration</h3>
                         <button type="button" class="ai-browser-close" id="ai-browser-close" title="Close" data-tip="Close this window">✕</button>
                     </div>
-                    <div class="ai-existing" id="ai-existing">
+                    <div class="ai-effort-bar ai-panel-tabs" role="tablist">
+                        <button type="button" class="ai-effort-btn active" id="ai-tab-config" role="tab">Configurations</button>
+                        <button type="button" class="ai-effort-btn" id="ai-tab-sub" role="tab">Subagents</button>
+                    </div>
+                    <div class="ai-draft-note ai-sub-only">Subagents are helper models. These settings apply whichever model configuration is in use.</div>
+                    <div class="ai-existing ai-cfg-only" id="ai-existing">
                         <div class="ai-existing-head"><span class="ai-field-lbl">Your Configurations</span><button type="button" class="ai-btn ai-btn-ghost ai-btn-mini" id="ai-new-config" data-tip="Start a blank new configuration">+ New</button></div>
                         <div class="ai-existing-list" id="ai-existing-list"></div>
                     </div>
-                    <label class="ai-field">
+                    <label class="ai-field ai-cfg-only">
                         <span class="ai-field-lbl">Name</span>
                         <input class="ai-field-input" id="ai-draft-name" value="My configuration">
                     </label>
-                    <label class="ai-same-row" for="ai-same-toggle" data-tip="One model and one set of settings reads text and looks at pictures"><input type="checkbox" id="ai-same-toggle"><span>Use the same model and settings for both Thinking and Looking</span></label>
-                    <button type="button" class="ai-role-card active" id="ai-role-thinking"></button>
-                    <button type="button" class="ai-role-card" id="ai-role-looking"></button>
-                    <label class="ai-same-row" for="ai-pw-toggle" data-tip="Use a second model to write the final plan after Thinking"><input type="checkbox" id="ai-pw-toggle"><span>Plan-Writer (Two-Stage)</span></label>
-                    <button type="button" class="ai-role-card" id="ai-role-plan-writer" hidden></button>
-                    <div class="ai-field">
+                    <label class="ai-same-row ai-cfg-only" for="ai-same-toggle" data-tip="One model and one set of settings reads text and looks at pictures"><input type="checkbox" id="ai-same-toggle"><span>Use the same model and settings for both Thinking and Looking</span></label>
+                    <button type="button" class="ai-role-card active ai-cfg-only" id="ai-role-thinking"></button>
+                    <button type="button" class="ai-role-card ai-cfg-only" id="ai-role-looking"></button>
+                    <div class="ai-test-result ai-sub-only" id="ai-sub-status"><span id="ai-sub-status-text"></span> <button type="button" class="ai-btn ai-btn-ghost ai-btn-mini" id="ai-sub-retry" hidden>Try again</button></div>
+                    <label class="ai-same-row ai-sub-only" for="ai-pw-toggle"><input type="checkbox" id="ai-pw-toggle"><span>Plan Writer: let a second model write the final plan and prompts when the chat model hands over</span></label>
+                    <button type="button" class="ai-role-card ai-sub-only" id="ai-role-plan-writer" hidden></button>
+                    <div class="ai-field" id="ai-effort-field">
                         <span class="ai-field-lbl" id="ai-effort-heading">Thinking effort (Thinking)</span>
                         <div class="ai-effort-bar" id="ai-effort-group"></div>
                     </div>
                     <details class="ai-more-settings" id="ai-more-settings">
-                        <summary>More settings: temperature, output limit, cheapest provider, backup</summary>
+                        <summary>More settings</summary>
                         <div class="ai-more-grid">
-                            <span>Temperature</span>
+                            <span data-tip="Temperature: higher gives more varied replies">Creativity</span>
                             <input class="ai-mini-input" id="ai-draft-temp" type="number" step="0.1" min="0" max="2" placeholder="model default">
-                            <span>Output limit</span>
+                            <span data-tip="Most tokens one reply may use">Longest reply</span>
                             <input class="ai-mini-input" id="ai-draft-max-tokens" type="number" step="256" min="0" placeholder="model default">
                             <span>Use the cheapest provider</span>
                             <label style="text-align:right;cursor:pointer"><input type="checkbox" id="ai-draft-cheapest" checked></label>
-                            <span>If unavailable or out of limit</span>
-                            <select class="ai-mini-select" id="ai-draft-fallback"></select>
+                            <span class="ai-cfg-only">If unavailable or out of limit</span>
+                            <select class="ai-mini-select ai-cfg-only" id="ai-draft-fallback"></select>
                         </div>
                     </details>
-                    <div class="ai-draft-note" id="ai-draft-note"></div>
-                    <div class="ai-test-result" id="ai-test-result" hidden></div>
-                    <div class="ai-right-actions">
+                    <div class="ai-draft-note ai-cfg-only" id="ai-draft-note"></div>
+                    <div class="ai-test-result ai-cfg-only" id="ai-test-result" hidden></div>
+                    <div class="ai-right-actions ai-cfg-only">
                         <button type="button" class="ai-btn ai-btn-ghost" id="ai-draft-test">Test it</button>
                         <button type="button" class="ai-btn ai-btn-primary" id="ai-draft-save">Save configuration</button>
+                    </div>
+                    <div class="ai-test-result ai-sub-only" id="ai-sub-result" hidden></div>
+                    <div class="ai-right-actions ai-sub-only ai-sub-actions">
+                        <button type="button" class="ai-btn ai-btn-primary" id="ai-sub-save">Save Plan Writer</button>
+                    </div>
+                    <div class="ai-sub-only ai-nano-section">
+                        <div class="ai-field-lbl">Nano Banana (image maker)</div>
+                        <div id="ai-nano-box"></div>
                     </div>
                 </div>
                 <span class="ai-rs ai-rs-r" data-rs="r" data-tip="Drag to make the window wider"></span>
@@ -1295,6 +1414,17 @@
         els.roleLooking = document.getElementById("ai-role-looking");
         els.pwToggle = document.getElementById("ai-pw-toggle");
         els.rolePlanWriter = document.getElementById("ai-role-plan-writer");
+        els.right = overlay.querySelector(".ai-browser-right");
+        els.tabConfig = document.getElementById("ai-tab-config");
+        els.tabSub = document.getElementById("ai-tab-sub");
+        els.subStatus = document.getElementById("ai-sub-status");
+        els.subStatusText = document.getElementById("ai-sub-status-text");
+        els.subRetry = document.getElementById("ai-sub-retry");
+        els.subResult = document.getElementById("ai-sub-result");
+        els.subSave = document.getElementById("ai-sub-save");
+        els.nanoBox = document.getElementById("ai-nano-box");
+        els.effortField = document.getElementById("ai-effort-field");
+        els.moreSettings = document.getElementById("ai-more-settings");
         els.effortHeading = document.getElementById("ai-effort-heading");
         els.effortGroup = document.getElementById("ai-effort-group");
         els.draftTemp = document.getElementById("ai-draft-temp");
@@ -1353,33 +1483,33 @@
             state.activeRole = "looking";
             renderBrowser();
         });
-        if (els.pwToggle) {
-            els.pwToggle.addEventListener("change", () => {
-                state.draft.planWriterEnabled = !!els.pwToggle.checked;
-                if (state.draft.planWriterEnabled) {
-                    state.activeRole = "plan_writer";
-                } else if (state.activeRole === "plan_writer") {
-                    state.activeRole = "thinking";
-                }
-                renderBrowser();
-            });
-        }
-        if (els.rolePlanWriter) {
-            els.rolePlanWriter.addEventListener("click", () => {
-                state.activeRole = "plan_writer";
-                renderBrowser();
-            });
-        }
+        els.pwToggle.addEventListener("change", () => {
+            state.sub.enabled = !!els.pwToggle.checked;
+            state.sub.dirty = true;
+            els.subResult.hidden = true;
+            renderBrowser();
+        });
+        els.rolePlanWriter.addEventListener("click", () => {
+            state.activeRole = "plan_writer";
+            renderBrowser();
+        });
+        els.tabConfig.addEventListener("click", () => showPanel("config"));
+        els.tabSub.addEventListener("click", () => showPanel("subagents"));
+        els.subRetry.addEventListener("click", loadSubagents);
+        els.subSave.addEventListener("click", savePlanWriter);
         els.draftTemp.addEventListener("change", () => {
             const v = els.draftTemp.value.trim();
-            state.draft[state.activeRole].temperature = v === "" ? null : Number(v);
+            roleRef().temperature = v === "" ? null : Number(v);
+            if (state.panel === "subagents") state.sub.dirty = true;
         });
         els.draftMaxTok.addEventListener("change", () => {
             const v = parseInt(els.draftMaxTok.value || "0", 10);
-            state.draft[state.activeRole].max_tokens = Number.isNaN(v) ? 0 : Math.max(0, v);
+            roleRef().max_tokens = Number.isNaN(v) ? 0 : Math.max(0, v);
+            if (state.panel === "subagents") state.sub.dirty = true;
         });
         els.draftCheapest.addEventListener("change", () => {
-            state.draft[state.activeRole].cheapest_provider = !!els.draftCheapest.checked;
+            roleRef().cheapest_provider = !!els.draftCheapest.checked;
+            if (state.panel === "subagents") state.sub.dirty = true;
         });
         els.draftFallback.addEventListener("change", () => {
             const val = els.draftFallback.value;

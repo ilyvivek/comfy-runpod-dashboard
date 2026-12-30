@@ -125,6 +125,72 @@ def normalize_config(c: dict, existing_ids: Optional[set] = None) -> dict:
             "fallback": {"mode": mode, "config_id": str(fb.get("config_id") or "")}, "created": c.get("created") or time.strftime("%Y-%m-%dT%H:%M:%S%z")}
 
 
+# ---------------- subagents: ONE Plan Writer setting for every configuration ----------------
+# Stored next to the configurations as the top-level "plan_writer" key:
+# {enabled, explicit, engine, model, effort, temperature, max_tokens, cheapest_provider}.
+# "explicit" = a Plan Writer somebody actually chose (not the built-in default); the assistant
+# hands over to it more readily then. The old per-configuration "plan_writer" fields stay in
+# the file untouched but are no longer read after this one-time migration.
+
+def _has_model(r: Any) -> bool:
+    return isinstance(r, dict) and bool(r.get("engine")) and bool(r.get("model"))
+
+
+def _initial_plan_writer(d: dict) -> dict:
+    """The single setting equivalent to what the old per-configuration lookup resolved to."""
+    configs = [c for c in (d.get("configs") or []) if isinstance(c, dict)]
+    act = next((c for c in configs if c.get("id") == d.get("active")), configs[0] if configs else {})
+    role, explicit, source = None, False, "none"
+    if _has_model(act.get("plan_writer")):
+        role, explicit, source = act["plan_writer"], True, f"the configuration in use ('{act.get('id')}')"
+    if role is None:
+        for c in configs:
+            if _has_model(c.get("plan_writer")):
+                role, source = c["plan_writer"], f"configuration '{c.get('id')}'"
+                break
+    if role is None:
+        for c in configs:
+            if c.get("id") == "everyday" and _has_model(c.get("thinking")):
+                role, source = c["thinking"], "the thinking model of 'everyday'"
+                break
+    if role is None:
+        for c in configs:
+            if _has_model(c.get("thinking")) and c["thinking"].get("engine") == "openrouter":
+                role, source = c["thinking"], f"the OpenRouter thinking model of '{c.get('id')}'"
+                break
+    out = {"enabled": role is not None, "explicit": explicit, **_normalize_role(role)}
+    logger.info("[AIEngine] Plan Writer is now one setting for all configurations; started from %s: enabled=%s %s/%s.",
+                source, out["enabled"], out["engine"], out["model"])
+    return out
+
+
+def get_plan_writer() -> dict:
+    d = load()
+    pw = d.get("plan_writer")
+    if not isinstance(pw, dict):
+        return _initial_plan_writer(d)
+    return {"enabled": bool(pw.get("enabled")), "explicit": bool(pw.get("explicit")), **_normalize_role(pw)}
+
+
+def set_plan_writer(body: dict) -> dict:
+    """Save the single Plan Writer setting (chosen by the user, so explicit)."""
+    body = body if isinstance(body, dict) else {}
+    engine = str(body.get("engine") or "").strip()
+    enabled = bool(body.get("enabled"))
+    if engine not in ENGINES:
+        raise ValueError("Pick a model for the Plan Writer first.")
+    role = _normalize_role(body)
+    if enabled and not role["model"]:
+        raise ValueError("Pick a model for the Plan Writer first.")
+    with _LOCK:
+        d = load()
+        d["plan_writer"] = {"enabled": enabled, "explicit": True, **role}
+        _write(d)
+        logger.info("[AIEngine] Saved the Plan Writer setting: enabled=%s %s/%s (effort '%s').",
+                    enabled, role["engine"], role["model"], role["effort"])
+        return d["plan_writer"]
+
+
 def load() -> dict:
     """The whole file (creating the starter set on first run)."""
     with _LOCK:
@@ -133,6 +199,12 @@ def load() -> dict:
             try:
                 d = json.loads(path.read_text(encoding="utf-8"))
                 if isinstance(d, dict) and isinstance(d.get("configs"), list) and d["configs"]:
+                    if not isinstance(d.get("plan_writer"), dict):
+                        d["plan_writer"] = _initial_plan_writer(d)
+                        try:
+                            _write(d)
+                        except Exception as exc:
+                            logger.warning("[AIEngine] Could not save the Plan Writer setting to %s: %s", FILE, exc)
                     return d
                 logger.warning("[AIEngine] %s is empty or unreadable in shape; using the starter set in memory only (file kept as is).", FILE)
                 return _seed()
@@ -140,6 +212,7 @@ def load() -> dict:
                 logger.warning("[AIEngine] Could not read %s (%s); using the starter set in memory only (file kept as is).", FILE, exc)
                 return _seed()
         d = _seed()
+        d["plan_writer"] = _initial_plan_writer(d)
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(d, indent=2), encoding="utf-8")
@@ -192,6 +265,8 @@ def upsert(c: dict) -> dict:
         for i, x in enumerate(d["configs"]):
             if x["id"] == norm["id"]:
                 norm["created"] = x.get("created") or norm["created"]
+                if norm.get("plan_writer") is None:
+                    norm["plan_writer"] = x.get("plan_writer")  # unused legacy value: keep, never drop
                 d["configs"][i] = norm
                 break
         else:

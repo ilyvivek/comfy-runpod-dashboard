@@ -6254,34 +6254,16 @@ def _find_nano_banana_config() -> Optional[dict]:
 
 
 def _resolve_plan_writer() -> tuple[bool, Optional[dict], bool]:
+    """(on, role, chosen_by_user) from the ONE Plan Writer setting shared by all configurations."""
     try:
-        active_cfg = _ai_router.active_config()
-        pw_rc = active_cfg.get("plan_writer")
-        if isinstance(pw_rc, dict) and pw_rc.get("engine") and pw_rc.get("model"):
-            return True, pw_rc, True
         from backend.ai_engines import store as _ai_store
-        configs = _ai_store.load().get("configs") or []
-        for cfg in configs:
-            if not isinstance(cfg, dict):
-                continue
-            other_pw = cfg.get("plan_writer")
-            if isinstance(other_pw, dict) and other_pw.get("engine") and other_pw.get("model"):
-                return True, other_pw, False
-        for cfg in configs:
-            if not isinstance(cfg, dict):
-                continue
-            if cfg.get("id") == "everyday":
-                rc = cfg.get("thinking")
-                if isinstance(rc, dict) and rc.get("engine") and rc.get("model"):
-                    return True, rc, False
-        for cfg in configs:
-            if not isinstance(cfg, dict):
-                continue
-            rc = cfg.get("thinking")
-            if isinstance(rc, dict) and rc.get("engine") == "openrouter" and rc.get("model"):
-                return True, rc, False
+        pw = _ai_store.get_plan_writer()
+        explicit = bool(pw.pop("explicit", False))
+        if pw.pop("enabled", False) and pw.get("engine") and pw.get("model"):
+            return True, pw, explicit
         return False, None, False
-    except Exception:
+    except Exception as exc:
+        logger.warning("[Assistant] Plan-Writer: could not read the setting, running without it: %s", exc)
         return False, None, False
 
 

@@ -118,6 +118,30 @@ async def configs_activate(cid: str) -> dict[str, Any]:
     return {"ok": True, "active": cid, "config": cfg}
 
 
+class PlanWriterBody(BaseModel):
+    enabled: bool = True
+    engine: str = ""
+    model: str = ""
+    effort: str = ""
+    temperature: Optional[float] = None
+    max_tokens: int = 0
+    cheapest_provider: bool = True
+
+
+@router.get("/subagents/plan-writer")
+async def plan_writer_get() -> dict[str, Any]:
+    return {"ok": True, "plan_writer": store.get_plan_writer()}
+
+
+@router.put("/subagents/plan-writer")
+async def plan_writer_save(body: PlanWriterBody) -> dict[str, Any]:
+    try:
+        saved = store.set_plan_writer(body.model_dump() if hasattr(body, "model_dump") else body.dict())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"ok": True, "plan_writer": saved}
+
+
 @router.get("/engines")
 async def engines_status(force: int = 0) -> dict[str, Any]:
     from backend.ai_engines import discovery
