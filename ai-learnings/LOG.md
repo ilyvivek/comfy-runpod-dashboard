@@ -1067,3 +1067,11 @@ Main chat [gemini-4-neon-low]: ~22 API steps, ~57k avg context, 85% cache hit. 5
 Main 11 steps, avg 147k context; implementer 17 steps, avg 74k. Review found and fixed 4 frontend problems (0788d0e). Rebuild did not happen: pre-build check blocked it (app reports pod status "offline", counted as active) - no force used, app untouched.
 Misses: read about 130 KB of diffs plus all hooks in one step, so the chat hit the size cutoff by step 10; the build brief did not run the pre-build check first, and the build procedure deletes the exe before that check.
 Next time: review large diffs one commit per chat stage or via a read-only helper that returns suspect hunks; run scripts/pre_build_check.py before promising a rebuild.
+
+## 2026-12-30 — Claude Code — Pre-build check fix, rebuild and push
+
+Finished the blocked rebuild: "offline" counted as an active pod in the pre-build check; fixed, committed, rebuilt once by a helper (all markers present), pushed.
+Numbers: main 11 API steps at 82k average context; one Sonnet helper, 9 steps at 60k; 6 minutes in total; one build.
+Good: the check was tested against five pod states before use; timing the endpoint found the second cause of the block (3 s timeout against a cold Nano Banana status check).
+Misses: the build brief told the helper to look for "Ratings migration" in dashboard.log without checking where the frontend writes that line.
+Next time: confirm where a log line is written before asking a helper to find it.

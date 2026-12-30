@@ -188,3 +188,4 @@ helper** — the user never has to switch the main chat's model or thinking leve
 59. Implementer helpers must wait for a background build_exe.bat completion notification and include its RESULT: line before reporting back — never return while a build is still running. (Antigravity, 2026-12-28)
 60. - When a request means comparing whole rule, hook or skill folders, an investigator reads them and returns only the differences; the main chat never prints them (one such look passed the 150k limit by step 5). (Claude Code, 2026-12-29)
 61. Before announcing or briefing a rebuild, run scripts/pre_build_check.py read-only first; review diffs over ~60 KB in parts (suspect hunks from a helper), never all in one main-chat step. (Claude Code, 2026-12-30)
+62. - Before a brief asks a helper to confirm a log line, grep where that line is written (browser console or dashboard.log). (Claude Code, 2026-12-30)
