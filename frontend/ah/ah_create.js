@@ -1800,7 +1800,7 @@
         rec.open = false;
         rec.t_end = now;
         const mine = S.outputs.filter((r) => r.pod_k === rec.k);
-        const done = mine.filter((r) => r.status === "done" && r.name);
+        const done = mine.filter((r) => r.status === "done" && r.name).concat(rec.gone || []);   // results deleted meanwhile were still made by this pod
         const failed = mine.filter((r) => r.status === "failed");
         // Time to first result and average generation time: only from this pod's own results (Nano Banana runs
         // in the browser, not on the pod). Videos stand in only when the pod made no image.
@@ -6448,6 +6448,14 @@
     // An image the user deleted never comes back: not from the queue job, a chat card, the rail thumbnails or the count.
     function forgetOutput(name) {
         S.deleted.add(name);
+        // the pod card still counts what the pod made: keep the deleted result's timing on its open pod record
+        // (seen 2026-12-30: deleting the first image made "Time to first image" use the second one)
+        const goneRec = S.outputs.find((r) => r.name === name && r.status === "done");
+        const gonePod = goneRec && goneRec.pod_k ? S.pods.find((p) => p.open && p.k === goneRec.pod_k) : null;
+        if (gonePod) {
+            gonePod.gone = (gonePod.gone || []).concat([{ name, status: "done", is_video: !!goneRec.is_video, source: goneRec.source || "", fin: goneRec.fin || 0, gen: !!goneRec.gen, dur: goneRec.dur || 0 }]);
+            clog(`Kept the timing of deleted ${name} for its pod card (finished at ${goneRec.fin || "unknown"}, took ${goneRec.dur || "unknown"} s).`);
+        }
         S.outputs = S.outputs.filter((r) => r.name !== name);
         refreshRailRow();
         scheduleSave("an image was deleted");

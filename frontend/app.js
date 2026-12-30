@@ -2394,7 +2394,7 @@ function updatePodUi(status) {
             const el = $(id);
             if (el) el.value = "";
         }
-        log("[Dashboard] Pod terminated — form + model rows reset to a fresh state.", "ok");
+        log("[Dashboard] Pod parked or ended — form + model rows reset to a fresh state.", "ok");
         // Also reset the server-side agent context (form state, workflow,
         // recipe) so nothing stale leaks into the next run.
         try { api("/api/assistant/clear-context", { method: "POST" }); } catch (e) { /* best-effort */ }
