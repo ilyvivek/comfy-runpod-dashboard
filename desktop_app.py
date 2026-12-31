@@ -1348,7 +1348,11 @@ def main() -> None:
         if not time_lock.LOCK_ENABLED:
             logger.info("[DesktopApp] Time-lock disabled (LOCK_ENABLED=False).")
         else:
-            st = _asyncio.run(time_lock.status(force=True))
+            try:
+                st = _asyncio.run(_asyncio.wait_for(time_lock.status(force=True), timeout=1.5))
+            except _asyncio.TimeoutError:
+                logger.warning("[DesktopApp] Time-lock check timed out after 1.5s — using cached status.")
+                st = time_lock.cached_status()
             logger.info(
                 "[DesktopApp] Time-lock check: %s (source=%s, window=%s).",
                 "LOCKED" if st.get("locked") else "unlocked", st.get("source"), st.get("window"),

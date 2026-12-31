@@ -878,6 +878,11 @@ def _torch_variant_for_gpu(gpu_id: str) -> str:
     return "cu13" if "blackwell" in str(gpu_id or "").lower() else "cu128"
 
 
+def _allowed_cuda_versions_for_gpu(gpu_id: str) -> list[str]:
+    """Require CUDA 12.8+ hosts (13.0 for Blackwell) so RunPod never assigns an outdated driver."""
+    return ["13.0"] if _torch_variant_for_gpu(gpu_id) == "cu13" else ["12.8", "12.9", "13.0"]
+
+
 # USER DECISION 2026-12-19 ("Let's do your recommended 3 min"): a WOKEN parked pod
 # (its disk already holds ComfyUI + the models) must be ready within 3 minutes or it
 # is terminated. Fresh pods keep the normal 900 s default of wait_until_comfy_ready.
@@ -3799,6 +3804,7 @@ class RunPodManager:
                         # Blackwell winner boots with cu13 and an Ada winner
                         # with cu128 — the env travels with the pod.
                         "env": {**env_map, "TORCH_VARIANT": _torch_variant_for_gpu(str(gpu.get("id") or ""))},
+                        "allowedCudaVersions": _allowed_cuda_versions_for_gpu(str(gpu.get("id") or "")),
                         "startJupyter": False,
                     }
                     # FAST-BOOT (2026-11-29): pin the pod to the volume's data
@@ -3811,6 +3817,10 @@ class RunPodManager:
                         _body["mounts"] = {"persistent": {"size": max(10, int(disk_gb)), "path": "/workspace"}}
                     async with httpx.AsyncClient(timeout=RACE_REQUEST_TIMEOUT_S) as client:
                         resp = await client.post(f"{REST_URL}/pods", json=_sanitize_payload(_body), headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
+                        if resp.status_code == 400 and "allowedcudaversions" in resp.text.lower():
+                            logger.warning("[PodManager] RACE: RunPod rejected allowedCudaVersions (%s) — retrying without it.", _redact(resp.text[:200]))
+                            _body_fallback = {k: v for k, v in _body.items() if k != "allowedCudaVersions"}
+                            resp = await client.post(f"{REST_URL}/pods", json=_sanitize_payload(_body_fallback), headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
                     if resp.status_code >= 400:
                         logger.info("[PodManager] RACE: %s @%s rejected (HTTP %d): %s", gpu["label"], cloud_type, resp.status_code, _redact(resp.text[:300]))
                         _race_reasons[(gpu["label"], cloud_type)] = f"rejected by RunPod (HTTP {resp.status_code})"
@@ -4115,6 +4125,7 @@ class RunPodManager:
                 "disk": disk_gb,
                 "ports": [f"{COMFYUI_PORT}/http", f"{STATUS_PORT}/http"],
                 "env": {**env_map, "TORCH_VARIANT": _torch_variant_for_gpu(str(gpu.get("id") or ""))},
+                "allowedCudaVersions": _allowed_cuda_versions_for_gpu(str(gpu.get("id") or "")),
                 "startJupyter": False,
             }
             # FAST-BOOT (2026-11-29): pin to the volume's data center + mount the
@@ -4156,6 +4167,10 @@ class RunPodManager:
                 # session 67: same defensive _sanitize as the templates-API above (httpx json= has no default hook).
                 async with httpx.AsyncClient(timeout=30.0) as client:
                     resp = await client.post(f"{REST_URL}/pods", json=_sanitize_payload(body), headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
+                    if resp.status_code == 400 and "allowedcudaversions" in resp.text.lower():
+                        logger.warning("[PodManager] RunPod rejected allowedCudaVersions (%s) — retrying without it.", _redact(resp.text[:200]))
+                        _body_fallback = {k: v for k, v in body.items() if k != "allowedCudaVersions"}
+                        resp = await client.post(f"{REST_URL}/pods", json=_sanitize_payload(_body_fallback), headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
                 if resp.status_code >= 400:
                     # FULL ERROR CAPTURE (fix 2026-09-01, seen live 08:50 run):
                     # the old [:300] truncation cut off RunPod's "problems" detail

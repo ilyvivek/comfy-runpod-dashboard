@@ -749,9 +749,14 @@ async def on_startup() -> None:
     # idle watchdog auto-deletes the volume after the configured quiet time.
     # Both are best-effort and NEVER touch pods (AGENTS.md 5a).
     try:
-        await runpod_manager.fast_boot_startup_sweep()
+        async def _fast_boot_sweep_bg() -> None:
+            try:
+                await runpod_manager.fast_boot_startup_sweep()
+            except Exception as exc:
+                logger.warning("[Server] Fast-boot startup sweep failed (%s).", exc)
+        asyncio.create_task(_fast_boot_sweep_bg())
     except Exception as exc:
-        logger.warning("[Server] Fast-boot startup sweep failed (%s).", exc)
+        logger.warning("[Server] Fast-boot startup sweep could not start (%s).", exc)
     # SESSION-OPEN MARKER (2026-12-23): a marker file left over from the previous session means that
     # session never closed cleanly (hard kill / crash) and its exit failsafe never ran - end every
     # leftover pod now, in the background (startup never waits). Then mark this session as open.
@@ -770,9 +775,14 @@ async def on_startup() -> None:
     except Exception as exc:
         logger.warning("[Server] Session marker check failed (%s).", exc)
     try:
-        await runpod_manager.sweep_leftover_parked_pods()
+        async def _parked_pod_sweep_bg() -> None:
+            try:
+                await runpod_manager.sweep_leftover_parked_pods()
+            except Exception as exc:
+                logger.warning("[Server] Leftover parked-pod startup sweep failed (%s).", exc)
+        asyncio.create_task(_parked_pod_sweep_bg())
     except Exception as exc:
-        logger.warning("[Server] Leftover parked-pod startup sweep failed (%s).", exc)
+        logger.warning("[Server] Leftover parked-pod startup sweep could not start (%s).", exc)
     # WHERE-TO-GENERATE (2026-12-15): $0-idle startup sweep for the NON-RunPod
     # providers too — stop anything this app left on Modal / Vast / RunPod
     # Serverless from a crashed previous session (each in its own try + timeout).

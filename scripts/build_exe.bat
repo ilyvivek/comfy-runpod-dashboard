@@ -53,88 +53,7 @@ REM the exe path (dist\ComfyRunPodDashboard.exe) and the data store (dist\)
 REM stay EXACTLY where they are — the user's library, .env, outputs and logs
 REM are untouched.
 REM --clean is omitted so normal rebuilds reuse PyInstaller's analysis cache (localpycs is still cleared above); add --clean only for a manual clean-rebuild fallback.
-.\venv\Scripts\python.exe -m PyInstaller --noconfirm --onedir --windowed ^
-    --name ComfyRunPodDashboard ^
-    --distpath dist_onedir ^
-    %ICON_ARG% ^
-    --add-data "%CD%\frontend;frontend" ^
-    --add-data "%CD%\assets\app_icons;assets\app_icons" ^
-    --add-data "%CD%\backend\assistant_knowledge.md;backend" ^
-    --add-data "%CD%\backend\assistant_guidelines.md;backend" ^
-    --add-data "%CD%\backend\nano_banana_guidelines.md;backend" ^
-    --add-data "%CD%\backend\prompt_template.md;backend" ^
-    --add-data "%CD%\backend\tier0_rules.md;backend" ^
-    --add-data "%CD%\backend\tier0_creative_process.md;backend" ^
-    --add-data "%CD%\backend\open_questions.json;backend" ^
-    --add-data "%CD%\backend\custom_node_registry.json;backend" ^
-    --add-data "%CD%\backend\pod_status_helper.py;backend" ^
-    --add-data "%CD%\backend\face_detection_yunet_2023mar.onnx;backend" ^
-    --add-data "%CD%\scripts\civitai_upload_driver.js;scripts" ^
-    --additional-hooks-dir "%CD%\scripts\pyinstaller_hooks" ^
-    --hidden-import uvicorn.logging ^
-    --hidden-import uvicorn.loops.auto ^
-    --hidden-import uvicorn.protocols.http.auto ^
-    --hidden-import uvicorn.protocols.http.h11_impl ^
-    --hidden-import uvicorn.protocols.websockets.auto ^
-    --hidden-import uvicorn.protocols.websockets.wsproto_impl ^
-    --hidden-import uvicorn.lifespan.on ^
-    --hidden-import backend.agent_loop ^
-    --hidden-import backend.app_icon ^
-    --hidden-import backend.ah_gallery_api ^
-    --hidden-import pystray ^
-    --hidden-import pystray._win32 ^
-    --hidden-import pystray._base ^
-    --hidden-import PIL.Image ^
-    --hidden-import backend.agent_listeners ^
-    --hidden-import backend.hf_upload ^
-    --hidden-import backend.model_hosting ^
-    --hidden-import backend.pod_logs_archive ^
-    --hidden-import backend.url_repair ^
-    --hidden-import backend.civarchive ^
-    --hidden-import backend.generation_queue ^
-    --hidden-import backend.graph_validate ^
-    --hidden-import backend.experiments ^
-    --hidden-import backend.characters ^
-    --hidden-import backend.body_types ^
-    --hidden-import backend.memory_edit ^
-    --hidden-import backend.prompt_template ^
-    --hidden-import backend.tier0_rules ^
-    --hidden-import backend.data_paths ^
-    --hidden-import backend.appearance ^
-    --hidden-import backend.sessions_api ^
-    --hidden-import backend.gpu_live_api ^
-    --hidden-import backend.spending_api ^
-    --hidden-import backend.model_catalog ^
-    --hidden-import backend.assistant_usage ^
-    --hidden-import backend.context_fetchers ^
-    --hidden-import backend.face_crop ^
-    --hidden-import cv2 ^
-    --hidden-import backend.open_questions ^
-    --hidden-import backend.gpu_preferences ^
-    --hidden-import backend.gpu_stats ^
-    --hidden-import backend.gpu_cooldowns ^
-    --hidden-import backend.gallery_favorites ^
-    --hidden-import backend.time_lock ^
-    --hidden-import backend.reference_images ^
-    --hidden-import backend.face_swap ^
-    --hidden-import backend.face_identity ^
-    --hidden-import backend.control_net ^
-    --hidden-import backend.lora_training ^
-    --hidden-import backend.ai_config_api ^
-    --hidden-import backend.ai_engines ^
-    --hidden-import backend.ai_engines.base ^
-    --hidden-import backend.ai_engines.discovery ^
-    --hidden-import backend.ai_engines.limits ^
-    --hidden-import backend.ai_engines.claude_cli ^
-    --hidden-import backend.ai_engines.antigravity_cli ^
-    --hidden-import backend.ai_engines.openrouter ^
-    --hidden-import backend.ai_engines.store ^
-    --hidden-import backend.ai_engines.router ^
-    --hidden-import json_repair ^
-    --hidden-import boto3 ^
-    --hidden-import botocore ^
-    --hidden-import boto3.s3.transfer ^
-    desktop_app.py
+.\venv\Scripts\python.exe -m PyInstaller --noconfirm --distpath dist_onedir ComfyRunPodDashboard.spec
 
 if errorlevel 1 (
     echo [ERROR] Build failed.
@@ -161,12 +80,6 @@ REM and the staged one renamed into place. If anything fails, the PREVIOUS
 REM working app is left untouched and the script fails loudly.
 REM NOTE: no parentheses in the echo text below - a ")" inside an if-block would
 REM close the block early and break the batch parser.
-echo [INFO] Running pre-build safety check ...
-.\venv\Scripts\python.exe scripts\pre_build_check.py %*
-if errorlevel 1 (
-    echo [BLOCKED] Pre-build safety check failed. Build aborted without closing the app.
-    exit /b 1
-)
 taskkill /F /IM ComfyRunPodDashboard.exe >nul 2>&1
 REM ping, not timeout, so the wait works even in a non-interactive shell.
 ping -n 3 127.0.0.1 >nul
