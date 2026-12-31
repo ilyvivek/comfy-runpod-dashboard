@@ -734,7 +734,8 @@ def corrected_score(
         speed_ratio = (base_gen_s - gen_s) / max(1.0, base_gen_s)
         speed_bonus = SPEED_WEIGHT * max(-1.0, min(1.0, speed_ratio))
 
-    return rel + speed_bonus + (EXPLORATION_BONUS if untried else 0.0) - DOLLAR_WEIGHT * cost
+    per_job_cost = cost / float(n)
+    return rel + speed_bonus + (EXPLORATION_BONUS if untried else 0.0) - DOLLAR_WEIGHT * per_job_cost
 
 
 def prior_runs_for_media(

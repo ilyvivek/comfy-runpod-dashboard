@@ -2820,7 +2820,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
     # readiness wait below could run, so the wait never got a chance. Now a pod
     # that is running/creating/starting WAITS for ComfyUI (up to 15 min) instead
     # of rejecting; only a genuinely absent pod hard-fails.
-    if runpod_manager.state.status not in ("running", "creating", "starting") or not runpod_manager.state.proxy_base_url:
+    if runpod_manager.state.status not in ("running", "creating", "starting", "ready") or not runpod_manager.state.proxy_base_url:
         raise HTTPException(status_code=409, detail=f"Pod is not running (status: {runpod_manager.state.status}). Start a pod first.")
 
     if _generation_task and not _generation_task.done():
@@ -5774,7 +5774,7 @@ async def models_download(req: ModelsDownloadRequest) -> dict[str, Any]:
     that are not queued". Now every model downloaded here is ALSO added to the
     server queue, so the generate-time workflow↔model validation sees it.
     """
-    if runpod_manager.state.status not in ("running", "starting", "creating"):
+    if runpod_manager.state.status not in ("running", "starting", "creating", "ready"):
         raise HTTPException(status_code=409, detail=f"Pod is not available for downloads (status: {runpod_manager.state.status}). Start a pod first.")
     result = await runpod_manager.download_models_live([m for m in (req.models or []) if isinstance(m, dict)])
     # APPEND THE DOWNLOADED MODELS TO THE SERVER QUEUE (fix 2026-08-31).

@@ -111,6 +111,17 @@ def _duration_for_level(level: int) -> float:
     return min(duration, float(MAX_COOLDOWN_S))
 
 
+def recent_failure_streak(gpu_id: str, cloud: str) -> int:
+    """Return consecutive boot-failure count for this GPU+cloud pair (0 if none)."""
+    if not str(cloud or "").strip():
+        return 0
+    data = load()
+    p = (data.get("pairs") or {}).get(_key(gpu_id, cloud))
+    if not isinstance(p, dict):
+        return 0
+    return int(p.get("streak") or 0)
+
+
 def record_outcome(gpu_id: str, cloud: str, ok: bool, reason: str = "") -> None:
     """Record one boot outcome for this GPU+cloud pair and run the cooldown
     state machine (streaks, escalation, resets — see the module docstring)."""

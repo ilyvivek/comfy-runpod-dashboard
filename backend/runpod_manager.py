@@ -3348,6 +3348,14 @@ class RunPodManager:
                         rest_options,
                         key=lambda p: _rank_key(p[0].get("id", ""), p[1], _pair_price(*p), media=_rp_media, queue_size=_rp_qsize, explore_new_gpus=_explore_new),
                     )
+                    try:
+                        from backend.gpu_cooldowns import recent_failure_streak as _cd_streak
+                        _demoted = [p for p in rest_options if _cd_streak(p[0].get("id", ""), p[1]) > 0]
+                        if _demoted:
+                            rest_options = [p for p in rest_options if _cd_streak(p[0].get("id", ""), p[1]) == 0] + _demoted
+                            logger.info("[PodManager] Demoted %d recently failed GPU+cloud pair(s) to end of retry ladder: %s", len(_demoted), ", ".join(f"{g['label']} @{c}" for g, c in _demoted))
+                    except Exception:
+                        pass
                     logger.info(
                         "[PodManager] GPU performance order (after your manual pick): %s — then the rest.",
                         [_fmt_option(g, c) for g, c in rest_options[:6]] + (["..."] if len(rest_options) > 6 else []),
@@ -3357,6 +3365,14 @@ class RunPodManager:
                         options,
                         key=lambda p: _rank_key(p[0].get("id", ""), p[1], _pair_price(*p), media=_rp_media, queue_size=_rp_qsize, explore_new_gpus=_explore_new),
                     )
+                    try:
+                        from backend.gpu_cooldowns import recent_failure_streak as _cd_streak
+                        _demoted = [p for p in options if _cd_streak(p[0].get("id", ""), p[1]) > 0]
+                        if _demoted:
+                            options = [p for p in options if _cd_streak(p[0].get("id", ""), p[1]) == 0] + _demoted
+                            logger.info("[PodManager] Demoted %d recently failed GPU+cloud pair(s) to end of ladder: %s", len(_demoted), ", ".join(f"{g['label']} @{c}" for g, c in _demoted))
+                    except Exception:
+                        pass
                     logger.info(
                         "[PodManager] GPU performance order (auto — all pairs ranked by score): %s — then the rest.",
                         [_fmt_option(g, c) for g, c in options[:6]] + (["..."] if len(options) > 6 else []),
