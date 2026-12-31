@@ -1194,3 +1194,11 @@ Next time: an investigator compares each saved card figure with the log after a 
 - **What went well:** Diagnosed the invisible RACE SWAP UI bug and double-billing bug immediately, fixed both cleanly in 122c800, verified RESULT: ALL MARKERS IN BUNDLE, and handed off cleanly at the 40-step cutoff.
 - **Misses:** Final implementer hit the 35-step cap right at its final send_message (still completed all edits, commit, push, and build cleanly).
 - **Next time:** Keep helper briefs tight so implementers stay under 25 steps.
+
+## 2026-12-30 — Antigravity — Fix wait_for_comfyui _fail_pod_id UnboundLocalError and early pod start rule
+
+- **Tool:** Antigravity
+- **Task:** Diagnose and fix `wait_for_comfyui` `_fail_pod_id` UnboundLocalError and clarify `EARLY POD START` rule for concept-approval / follow-up turns
+- **Numbers:** Main 12 API steps (avg 54k/step, 72% cache hit); 1 Implementer helper on Gemini Hydrogen (Low) 12 API steps (avg 39k/step, 87% cache hit); 1 background build; 0 foreground waits >60s; 0 polling/timers; longest single look-only run = 1.
+- **What went well:** Found both root causes from `dist\dashboard.log` (including the AI's own thinking block) in 3 batched lookup turns, got plan approval before editing, delegated both edits + rebuild + commit/push cleanly to a single compact Hydrogen Low helper.
+- **Misses / next time:** None significant; keep keeping main-chat log queries compact and delegating edits + builds to Hydrogen Low helpers.
