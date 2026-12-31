@@ -564,6 +564,7 @@ html.ah #assistant-messages .design-cards {
 html.ah #assistant-messages .design-card,
 html.ah #assistant-messages .agent-activity,
 html.ah #assistant-messages .action-card,
+html.ah #edit-modal-body .action-card,
 html.ah #assistant-messages .assistant-thinking,
 html.ah #assistant-messages .msg-image,
 html.ah #assistant-messages .fetch-receipt {
@@ -677,7 +678,8 @@ html.ah #assistant-messages .plan-status {
 }
 html.ah #assistant-messages .plan-status.started .plan-status-text,
 html.ah #assistant-messages .plan-status.finished .plan-status-text { color: var(--dim); }
-html.ah #assistant-messages .action-card::before {
+html.ah #assistant-messages .action-card::before,
+html.ah #edit-modal-body .action-card::before {
     background: var(--accent);
     opacity: 0.55;
 }
@@ -3048,7 +3050,9 @@ html.ah .edit-received { font-size: 12px; color: var(--dim); }
 html.ah .edit-received summary { cursor: pointer; font-weight: 600; color: var(--accent); }
 html.ah .edit-received div { margin-top: 6px; max-height: 180px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: break-word; }
 
-/* The large comparison window. */
+/* The large window: the chat card itself moves in here (app.js openEditModal). */
+html.edit-modal-open, html.edit-modal-open body { overflow: hidden; }
+html.ah .edit-card-home { flex: none; align-self: stretch; }
 html.ah .edit-modal-overlay {
     position: fixed; inset: 0; z-index: 8500; display: flex; align-items: center; justify-content: center;
     padding: 24px; background: var(--ah-scrim); opacity: 0; transition: opacity .2s ease;
@@ -3056,20 +3060,31 @@ html.ah .edit-modal-overlay {
 html.ah .edit-modal-overlay.show { opacity: 1; }
 html.ah .edit-modal-overlay .edit-modal {
     display: flex; flex-direction: column; width: min(1200px, 100%); max-height: 100%;
-    background: var(--ah-base); border: 1px solid var(--ah-card-border); border-radius: 18px;
+    background: var(--ah-base); border: 1px solid var(--ah-card-border); border-radius: 20px;
     box-shadow: 0 24px 70px rgba(0, 0, 0, .45); color: var(--text);
     transform: translateY(10px) scale(.985); transition: transform .2s ease;
 }
 html.ah.ah-day .edit-modal-overlay .edit-modal { background: var(--bg-0, #fff6f0); }
 html.ah .edit-modal-overlay.show .edit-modal { transform: none; }
-html.ah .edit-modal-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
-html.ah .edit-modal .edit-compare { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 14px 16px; align-content: start; }
-html.ah .edit-modal .edit-block { min-height: 0; }
-html.ah .edit-modal .edit-scroll { max-height: 66vh; }
-@media (max-width: 760px) { html.ah .edit-modal .edit-compare { grid-template-columns: minmax(0, 1fr); } html.ah .edit-modal .edit-scroll { max-height: 32vh; } }
-html.ah .edit-modal-foot { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
-html.ah .edit-modal-foot .btn { padding: 7px 20px; border-radius: 999px; }
-html.ah .edit-modal-note { font-size: 12.5px; color: var(--dim); }
+html.ah .edit-modal-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+html.ah .edit-modal-title { font-size: 14px; font-weight: 500; color: var(--dim); }
+html.ah .edit-modal-close { all: unset; cursor: pointer; width: 32px; height: 32px; border-radius: 50%; text-align: center; line-height: 32px; font-size: 15px; color: var(--dim); }
+html.ah .edit-modal-close:hover { background: var(--hover); color: var(--text); }
+html.ah .edit-modal-close:focus-visible { outline: 2px solid var(--accent); }
+html.ah .edit-modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px; }
+/* clip, not hidden: hidden would stop the buttons from sticking to the bottom of the window */
+html.ah .edit-modal .action-card, html.ah .edit-modal .action-card .edit-sec { overflow: clip; }
+html.ah .edit-modal .edit-expand { display: none; }
+html.ah .edit-modal .action-card { max-width: 100%; width: 100%; }
+html.ah .edit-modal .edit-scroll { max-height: 52vh; }
+html.ah .edit-modal .edit-compare.expanded .edit-scroll { max-height: none; }
+html.ah .edit-modal .edit-sec .edit-compare .diff-edit-area { font-size: 14px; min-height: min(34vh, 320px); }
+html.ah .edit-modal .edit-sec .edit-buttons {
+    position: sticky; bottom: -16px; z-index: 2; margin: 0 -2px; padding: 10px 2px;
+    background: var(--ah-base); border-top: 1px solid var(--line);
+}
+html.ah.ah-day .edit-modal .edit-sec .edit-buttons { background: var(--bg-0, #fff6f0); }
+@media (max-width: 760px) { html.ah .edit-modal-overlay { padding: 10px; } html.ah .edit-modal .edit-scroll { max-height: 34vh; } }
 @media (prefers-reduced-motion: reduce) {
     html.ah .edit-modal-overlay, html.ah .edit-modal-overlay .edit-modal { transition: none; }
 }

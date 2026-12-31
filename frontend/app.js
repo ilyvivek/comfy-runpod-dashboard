@@ -12302,7 +12302,8 @@ async function init() {
     function buildLiveTranscript() {
         const parts = [];
         const box = $("assistant-messages");
-        for (const el of Array.from(box.children || [])) {
+        for (const node of Array.from(box.children || [])) {
+            const el = node._card || node;   // a card open in the large window leaves a placeholder
             if (el.classList.contains("msg-user")) {
                 const t = (el.textContent || "").trim();
                 if (t) parts.push(`You: ${t}`);
@@ -12338,6 +12339,7 @@ async function init() {
     // ---- Clear chat button (2026-09-21): wipe the conversation and start fresh ----
     $("assistant-clear")?.addEventListener("click", () => {
         cancelRevert("chat cleared or session changed");
+        if (closeEditModal) closeEditModal("chat cleared");
         // Mods_to_make.md line 19 (2026-09-28): STOP the in-flight AI connection.
         // Abort the current stream and bump the generation so any late event from
         // the aborted request is ignored (never streamed, never added to history).
@@ -12401,6 +12403,7 @@ async function init() {
        exactly where it stopped. get() reads, set() restores, reset() starts empty, busy() says
        whether the agent is still streaming a reply (a switch must wait for it). */
     function _chatStateReset() {
+        if (closeEditModal) closeEditModal("chat reset or session switch");
         const clr = $("assistant-clear");
         window.__chatSilentClear = true;
         try { if (clr) clr.click(); } finally { window.__chatSilentClear = false; }
@@ -12755,170 +12758,126 @@ async function init() {
         anim.oncancel = () => { body.style.overflow = ""; };
     }
 
-    /* The large comparison window. It edits the card's OWN text box and presses the card's OWN
-       Approve / Reject buttons, so there is exactly one apply path. */
+    /* THE LARGE WINDOW (2026-12-31). The card itself moves into the window (same node, same
+       buttons, same live state); a same-height placeholder holds its place in the chat and the card
+       goes back there on close. Nothing is copied or redrawn. */
     let closeEditModal = null;
+    /* Moving a node loses its scroll positions and keyboard focus: remember them, then put back. */
+    function keepCardView(card) {
+        const scrolls = Array.from(card.querySelectorAll("*")).filter((el) => el.scrollTop || el.scrollLeft || (el.clientHeight && el.scrollHeight > el.clientHeight + 1))
+            .map((el) => [el, el.scrollTop, el.scrollLeft]);
+        const active = card.contains(document.activeElement) ? document.activeElement : null;
+        return () => {
+            scrolls.forEach(([el, top, left]) => { el.scrollTop = top; el.scrollLeft = left; });
+            if (active) active.focus({ preventScroll: true });
+        };
+    }
+
     function openEditModal(sec, opener) {
         if (closeEditModal) return;
-        const srcDel = sec.querySelector(".edit-text");
-        const srcArea = sec.querySelector("textarea.diff-edit-area.add");
-        const srcAddBlock = srcArea && srcArea.closest(".edit-block");
+        const card = sec.closest(".action-card");
+        if (!card || !card.parentNode) return;
         const mk = (tag, cls, text) => {
             const el = document.createElement(tag);
             if (cls) el.className = cls;
             if (text !== undefined) el.textContent = text;
             return el;
         };
+        const cardTitle = card.querySelector(":scope > .action-title > span:last-child");
+        const name = cardTitle ? cardTitle.textContent : "Proposed change";
         const overlay = mk("div", "edit-modal-overlay");
-        const modal = mk("div", "edit-modal edit-sec");
-        modal.dataset.mode = sec.dataset.mode || "change";
+        const modal = mk("div", "edit-modal");
         modal.setAttribute("role", "dialog");
         modal.setAttribute("aria-modal", "true");
+        modal.setAttribute("aria-label", name);
         const head = mk("div", "edit-modal-head");
-        const card = sec.closest(".action-card");
-        const badge = sec.querySelector(".edit-badge");
-        const title = sec.querySelector(".edit-sec-title");
-        const cardTitle = card && card.querySelector(":scope > .action-title > span:last-child");
-        const heading = mk("span", "edit-sec-title", cardTitle ? cardTitle.textContent : (title ? title.textContent : "Proposed change"));
-        const badgeEl = mk("span", "edit-badge", badge ? badge.textContent : "Change");
-        const stateEl = mk("span", "edit-sec-state");
-        const chip = sec.querySelector(".edit-sec-state .action-status");
-        if (chip) stateEl.appendChild(mk("span", chip.className, chip.textContent));
-        const closeBtn = mk("button", "btn btn-ghost btn-small", "Close");
+        const closeBtn = mk("button", "edit-modal-close", "\u2715");
         closeBtn.type = "button";
-        head.append(badgeEl, heading, stateEl, closeBtn);
-        modal.setAttribute("aria-label", heading.textContent);
-        // Everything else the card says: file, why, section, extra fields, notes and the outcome.
-        const info = mk("div", "edit-modal-info");
-        const line = (cls, text) => { if (String(text || "").trim()) info.appendChild(mk("div", cls, text)); };
-        let fieldName = "";
-        for (const child of (card ? Array.from(card.children) : [])) {
-            if (child.matches(".action-title, .edit-sec, .action-buttons, .action-status, .edit-stale-note")) continue;
-            if (child.matches(".diff-edit-label")) { fieldName = child.textContent.replace(/\s*\(editable\)/, ""); continue; }
-            if (child.matches("select, input")) { line("edit-modal-line", `${fieldName || "Value"}: ${child.value}`); fieldName = ""; continue; }
-            line("edit-modal-line", child.textContent.trim());
-        }
-        if (title && title.textContent !== heading.textContent) line("edit-modal-line", title.textContent);
-        const confBox = sec.querySelector(":scope > .edit-confirm");
-        if (confBox) {
-            const said = Array.from(confBox.querySelectorAll(".edit-confirm-word, .edit-confirm-head, .edit-confirm-sub")).map((el) => el.textContent);
-            line(`edit-modal-line${confBox.classList.contains("fail") ? " fail" : ""}`, said.join(" \u00b7 "));
-        }
-        sec.querySelectorAll(".edit-lost-note").forEach((n) => line("edit-modal-line", n.textContent));
-        const removeSrc = sec.querySelector(".edit-remove-note");
-        const removeLine = mk("div", "edit-modal-line", removeSrc ? removeSrc.textContent : "");
-        info.appendChild(removeLine);
-        const compare = mk("div", "edit-compare");
-        let delEl = null;
-        let area = null;
-        let mirror = null;
-        if (srcDel) {
-            const col = mk("div", "edit-block del");
-            const lbl = srcDel.closest(".edit-block").querySelector(".diff-edit-label");
-            const scroll = mk("div", "edit-scroll");
-            delEl = mk("div", "diff-edit-area del edit-text");
-            scroll.appendChild(delEl);
-            col.append(mk("div", "diff-edit-label del", lbl ? lbl.textContent : "Currently says"), scroll);
-            compare.appendChild(col);
-        }
-        let addCol = null;
-        let addLabel = null;
-        if (srcArea && srcAddBlock) {
-            const col = mk("div", "edit-block add");
-            const lbl = srcAddBlock.querySelector(".diff-edit-label");
-            const scroll = mk("div", "edit-scroll");
-            const stack = mk("div", "edit-stack");
-            mirror = mk("div", "diff-edit-area add edit-mirror");
-            mirror.setAttribute("aria-hidden", "true");
-            area = mk("textarea", "diff-edit-area add");
-            area.rows = 1;
-            area.value = srcArea.value;
-            area.readOnly = srcArea.readOnly || srcArea.disabled;
-            area.setAttribute("aria-label", "New text");
-            stack.append(mirror, area);
-            scroll.appendChild(stack);
-            addCol = col;
-            addLabel = mk("div", "diff-edit-label add", lbl ? lbl.textContent : "New text");
-            col.append(addLabel, scroll);
-            compare.appendChild(col);
-        }
-        // Mirrors the card's own state: what is hidden there is hidden here, same labels and badge.
-        const repaint = () => {
-            const removed = !!(srcAddBlock && srcAddBlock.hidden);
-            const removing = !!delEl && (removed || sec.dataset.mode === "remove");
-            if (addCol) {
-                addCol.hidden = removed;
-                addLabel.textContent = srcAddBlock.querySelector(".diff-edit-label").textContent;
-            }
-            compare.classList.toggle("single", !delEl || !addCol || removed);
-            removeLine.hidden = !removeSrc || removeSrc.hidden;
-            badgeEl.textContent = badge ? badge.textContent : "Change";
-            modal.dataset.mode = sec.dataset.mode || "change";
-            paintDiff(delEl, mirror, srcDel ? srcDel.textContent : "", removing ? "" : (area ? area.value : ""));
-            if (removing && area) paintDiff(null, mirror, "", area.value);
-        };
-        repaint();
-        if (area) {
-            area.addEventListener("input", () => {
-                srcArea.value = area.value;
-                srcArea.dispatchEvent(new Event("input", { bubbles: true }));
-                repaint();
-            });
-        }
-        const foot = mk("div", "edit-modal-foot");
-        const cardApprove = sec.querySelector(".edit-buttons .btn-primary");
-        const cardDeny = sec.querySelector(".edit-buttons .btn-ghost");
-        const decided = sec.classList.contains("resolved");
-        if (!decided && cardApprove && cardDeny && !(cardApprove.disabled && cardDeny.disabled)) {
-            const approve = mk("button", "btn btn-primary btn-small", "Approve");
-            const deny = mk("button", "btn btn-ghost btn-small", "Reject");
-            approve.type = deny.type = "button";
-            approve.disabled = cardApprove.disabled;
-            deny.disabled = cardDeny.disabled;
-            const cardEdit = sec.querySelector(".edit-buttons .edit-edit-btn");
-            let edit = null;
-            if (cardEdit && area && !area.readOnly) {
-                edit = mk("button", "btn btn-small edit-edit-btn", "Edit");
-                edit.type = "button";
-                edit.disabled = cardEdit.disabled;
-                edit.addEventListener("click", () => { cardEdit.click(); repaint(); area.focus(); });
-            }
-            approve.addEventListener("click", () => { approve.disabled = deny.disabled = true; cardApprove.click(); close(); });
-            deny.addEventListener("click", () => { approve.disabled = deny.disabled = true; cardDeny.click(); close(); });
-            foot.append(...[approve, edit, deny].filter(Boolean));
-        } else {
-            const stale = sec.closest(".action-card")?.querySelector(".edit-stale-note");
-            foot.appendChild(mk("span", "edit-modal-note", decided ? "This change has already been decided." : (stale ? stale.textContent : "This change cannot be approved right now.")));
-        }
-        modal.append(head, info, compare, foot);
+        closeBtn.title = "Close (Esc)";
+        closeBtn.setAttribute("aria-label", "Close");
+        head.append(mk("span", "edit-modal-title", "Expanded view"), closeBtn);
+        const body = mk("div", "edit-modal-body");
+        // a chat card keeps its chat look (ah_create.css); a card from the side panel keeps its own
+        if (card.closest("#assistant-messages")) body.id = "edit-modal-body";
+        modal.append(head, body);
         overlay.appendChild(modal);
+
+        const home = mk("div", "edit-card-home");
+        home._card = card;   // chatHtmlForSave and the transcript read the card through this
+        home.style.height = `${card.offsetHeight}px`;
+        home.style.margin = getComputedStyle(card).margin;
+        if (card.dataset.ahT !== undefined) home.dataset.ahT = card.dataset.ahT;
+        const restoreView = keepCardView(card);
+        document.body.appendChild(overlay);
+        card.before(home);
+        body.appendChild(card);
+        document.documentElement.classList.add("edit-modal-open");
+        restoreView();
+
+        const secs = Array.from(card.querySelectorAll(".edit-sec"));
+        const decidedAtOpen = new Set(secs.filter((s) => s.classList.contains("resolved")));
+        let shownFail = null;
+        // Closes by itself only when a decision really lands; a failed apply keeps the window open.
+        const cardWatch = new MutationObserver(() => {
+            const fresh = secs.filter((s) => s.classList.contains("resolved") && !decidedAtOpen.has(s));
+            if (fresh.length && (fresh.includes(sec) || secs.every((s) => s.classList.contains("resolved")))) {
+                close(`decided: ${fresh.map((s) => s.dataset.decision).join(", ")}`);
+                return;
+            }
+            const fail = card.querySelector(".edit-confirm.fail");
+            const why = fail ? fail.textContent : null;
+            if (fail && why !== shownFail) {
+                fail.scrollIntoView({ block: "nearest" });
+                log(`[EditCard] The change failed; the window stays open with Retry: "${name}".`);
+            }
+            shownFail = why;
+        });
+        // The chat was switched, cleared or redrawn under the window: its place is gone.
+        const homeWatch = new MutationObserver(() => { if (!home.isConnected) close("the chat was replaced"); });
+
         const onKey = (e) => {
-            if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); return; }
+            if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close("Esc"); return; }
             if (e.key !== "Tab") return;
-            const stops = Array.from(modal.querySelectorAll("button, textarea")).filter((el) => !el.disabled);
+            const stops = Array.from(modal.querySelectorAll("button, textarea, input, select, summary, a[href]"))
+                .filter((el) => !el.disabled && el.getClientRects().length);
             if (!stops.length) return;
             const first = stops[0];
             const last = stops[stops.length - 1];
             if (!modal.contains(document.activeElement) || (e.shiftKey && document.activeElement === first)) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
             else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
         };
-        const close = () => {
+        const close = (why) => {
             if (!closeEditModal) return;
             closeEditModal = null;
+            cardWatch.disconnect();
+            homeWatch.disconnect();
             document.removeEventListener("keydown", onKey, true);
-            overlay.classList.remove("show");
-            setTimeout(() => overlay.remove(), reducedMotion() ? 0 : 200);
-            if (opener && opener.isConnected && opener.offsetParent) opener.focus({ preventScroll: true });
+            document.documentElement.classList.remove("edit-modal-open");
+            if (home.isConnected) {
+                const restore = keepCardView(card);
+                home.replaceWith(card);
+                restoreView();   // boxes too tall to scroll in the window get their old position back
+                restore();       // anything scrolled in the window keeps that position
+                // back to Expand; after a decision that button is folded away, so use the note's button
+                const back = opener.getClientRects().length ? opener : card.querySelector(".edit-confirm button");
+                if (back && back.offsetParent) back.focus({ preventScroll: true });
+            } else {
+                card.remove();   // the chat it belonged to is gone
+            }
+            overlay.remove();
+            log(`[EditCard] Large window closed (${why || "asked"}): "${name}".`);
         };
         closeEditModal = close;
-        closeBtn.addEventListener("click", close);
-        overlay.addEventListener("mousedown", (e) => { if (e.target === overlay) close(); });
+        closeBtn.addEventListener("click", () => close("close button"));
+        overlay.addEventListener("mousedown", (e) => { if (e.target === overlay) close("backdrop"); });
         document.addEventListener("keydown", onKey, true);
-        document.body.appendChild(overlay);
+        cardWatch.observe(card, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+        homeWatch.observe(document.body, { childList: true, subtree: true });
         overlay.offsetHeight;   // lets the fade-in run
         overlay.classList.add("show");
-        (area && !area.readOnly ? area : closeBtn).focus({ preventScroll: true });
-        log(`[EditCard] Comparison window opened: "${heading.textContent}".`);
+        const area = sec.querySelector("textarea.diff-edit-area.add");
+        (area && !area.readOnly && !area.disabled && area.getClientRects().length ? area : closeBtn).focus({ preventScroll: true });
+        log(`[EditCard] Large window opened with the real card: "${name}".`);
     }
 
     document.addEventListener("click", (e) => {
@@ -12955,7 +12914,21 @@ async function init() {
        card came back with an empty new-text box. Write the live values into an inert copy first;
        serialising that copy also keeps the text escaped. */
     function chatHtmlForSave(box) {
-        const copy = document.implementation.createHTMLDocument("").importNode(box, true);
+        const inert = document.implementation.createHTMLDocument("");
+        const copy = inert.importNode(box, true);
+        writeFieldValues(box, copy);
+        // a card shown in the large window is saved in its own place in the chat, not the placeholder
+        const spots = copy.querySelectorAll(".edit-card-home");
+        box.querySelectorAll(".edit-card-home").forEach((home, i) => {
+            if (!home._card) return;
+            const card = inert.importNode(home._card, true);
+            writeFieldValues(home._card, card);
+            spots[i].replaceWith(card);
+        });
+        return copy.innerHTML;
+    }
+
+    function writeFieldValues(box, copy) {
         const live = box.querySelectorAll(".action-card textarea, .action-card input, .action-card select");
         const dup = copy.querySelectorAll(".action-card textarea, .action-card input, .action-card select");
         live.forEach((el, i) => {
@@ -12973,7 +12946,6 @@ async function init() {
                 out.setAttribute("value", el.value);
             }
         });
-        return copy.innerHTML;
     }
 
     function restoreEditCards(box) {
@@ -13073,7 +13045,7 @@ async function init() {
         expand.className = "edit-fold-toggle edit-expand";
         expand.dataset.editView = "expand";
         expand.textContent = "\u2922 Expand";
-        expand.title = "Open this comparison in a large window";
+        expand.title = "Open this card in a large window";
         tools.appendChild(expand);
         body.appendChild(tools);
         const compare = document.createElement("div");

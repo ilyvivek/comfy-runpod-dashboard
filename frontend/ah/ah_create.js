@@ -5425,7 +5425,7 @@
     // Agent header rows, time dividers, "Thought for N s", the plan sheet and the boot-failure notice are all built here
     // from the chat that app.js already renders. Nothing here changes what is sent to the AI.
     const CHAT = { obs: null, timer: 0, busy: false };
-    const AI_SEL = ".msg-ai, .agent-activity, .assistant-thinking, .design-cards, .ah-plan-sheet, .msg-image, .action-group, .fetch-receipt, .ah-boot-note, .action-card, .agent-req-line";
+    const AI_SEL = ".msg-ai, .agent-activity, .assistant-thinking, .design-cards, .ah-plan-sheet, .msg-image, .action-group, .fetch-receipt, .ah-boot-note, .action-card, .agent-req-line, .edit-card-home";
     const OBS_OPTS = { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "hidden", "open"] };
 
     function fmtClock(ts) {

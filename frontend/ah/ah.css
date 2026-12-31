@@ -873,10 +873,5 @@ html.ah.ah-hide-img .ah-sw[data-album], html.ah.ah-hide-img .ah-sw[data-file] { 
 html.ah body .ah-spend-wrap { max-width: 1120px; }
 html.ah body .ah-lib-grid { max-width: 1320px; margin-left: auto; margin-right: auto; }
 
-/* expanded edit window: the card's file, why and notes above the comparison (ah_create.css) */
-html.ah .edit-modal-info { flex: none; max-height: 22vh; overflow-y: auto; padding: 10px 16px 0; display: flex; flex-direction: column; gap: 4px; }
-html.ah .edit-modal-line { font-size: 12.5px; line-height: 1.45; color: var(--dim); white-space: pre-wrap; overflow-wrap: anywhere; }
-html.ah .edit-modal-line.fail { color: var(--danger); }
-html.ah .edit-modal-line[hidden], html.ah .edit-modal .edit-block[hidden] { display: none; }
 /* Settings: the Subagents row inside the AI engines box */
 html.ah .ah-engines-sub { padding-top: 10px; border-top: 1px solid var(--line); }
