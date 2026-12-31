@@ -1202,6 +1202,17 @@ def _plan_job_video_fields(
         m = re.match(r"^\s*(\d+)\s*[xX]\s*(\d+)\s*$", str(pick("resolution", "size") or ""))
         if m:
             w, h = int(m.group(1)), int(m.group(2))
+    # Image-only stacks (no video checkpoint/diffusion_model/unet) must never inherit video frames from
+    # another step in a mixed still+video plan.
+    if models:
+        try:
+            from backend.recipe_library import _detect_video_family
+            _m_names = [str(m.get("filename") or "") for m in models
+                        if str(m.get("type") or "").lower() in ("checkpoints", "diffusion_models", "unet")]
+            if not (_m_names and _detect_video_family(_m_names)):
+                return w, h, 0, ""
+        except Exception:
+            pass
     fr = _lenient_int(pick("frames"))
     how = "params.frames" if _lenient_int(p.get("frames")) > 0 else "action.frames"
     if fr <= 0:
