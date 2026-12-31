@@ -716,7 +716,7 @@ def corrected_score(
     boot_rel = _score_for(s, f)
     if gen_ok + gen_bad > 0:
         gen_rel = _score_for(gen_ok, gen_bad)
-        rel = 0.5 * boot_rel + 0.5 * gen_rel
+        rel = boot_rel * gen_rel
     else:
         rel = boot_rel
 

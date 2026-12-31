@@ -5666,6 +5666,34 @@ class RunPodManager:
                 _SESSION_POD_IDS.discard(pid)
                 self._bg_boot_set(pid, stage="deleted", result_text=f"Not ready after {_el:.0f} s (limit {_limit_s:.0f} s) - deleted")
                 return
+            if (self.state.pod_id and self.state.pod_id != pid
+                    and not self.state.comfy_ready
+                    and self.state.status in ("starting", "running", "creating", "booting")):
+                logger.info(
+                    "[PodManager] RACE SWAP: runner-up %s (%s @%s) became ready first in %.0f s while %s was still %s — promoting to active pod.",
+                    pid, label, cloud_type, _el, self.state.pod_id, self.state.status,
+                )
+                self.state.pod_id = pid
+                self.state.gpu_id = gpu.get("id")
+                self.state.gpu_label = label
+                self.state.cloud_type = cloud_type
+                self.state.cost_per_hr = cost
+                self.state.proxy_base_url = proxy
+                self.state.status = "ready"
+                self.state.comfy_ready = True
+                self.state.vram_gb = self._infer_vram_gb(str(gpu.get("id") or ""), label)
+                self._all_pod_ids.add(pid)
+                self._boot_recorded_pod_ids.add(pid)
+                try:
+                    from backend.gpu_stats import record_boot
+                    from backend.gpu_cooldowns import record_outcome
+                    record_boot(gpu.get("id"), cloud_type, _el, media=purpose or "image")
+                    record_outcome(gpu.get("id"), cloud_type, ok=True,
+                                   reason=f"runner-up promoted: ready in {_el:.0f} s")
+                except Exception as _gs_exc:
+                    logger.info("[PodManager] Promoted runner-up gpu_stats record failed (%s) — stats only.", _gs_exc)
+                self._bg_boot_set(pid, stage="promoted", result_text=f"Promoted to active pod (ready in {_el:.0f} s)")
+                return
             self._bg_boot_set(pid, stage="parking", result_text=f"Ready after {_el:.0f} s - parking it")
             logger.info("[PodManager] RACE RUNNER-UP %s (%s): ComfyUI ready after %.0f s (limit %.0f s) — parking it.", pid, label, _el, _limit_s)
             # PRE-PARK GUARD: custom-node installation must be complete; the runner-up window still applies.
@@ -7231,6 +7259,14 @@ class RunPodManager:
                         })
                     except Exception as exc:
                         logger.warning("[PodManager] Slow-boot callback failed: %s", exc)
+            if self.state.pod_id and _fail_pod_id and self.state.pod_id != _fail_pod_id:
+                logger.info(
+                    "[PodManager] Original race winner %s was superseded by promoted runner-up %s — terminating superseded pod without touching active pod.",
+                    _fail_pod_id, self.state.pod_id,
+                )
+                self._all_pod_ids.discard(_fail_pod_id)
+                asyncio.create_task(self._delete_one_pod(_fail_pod_id))
+                return True
             if self.state.status not in ("starting", "running", "creating"):
                 if self.state.terminate_requested or self.state.status == "terminating":
                     logger.info("[PodManager] Health check stopped — pod was deliberately terminated (status=%s).", self.state.status)
