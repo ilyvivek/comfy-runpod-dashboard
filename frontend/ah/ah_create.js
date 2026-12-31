@@ -1377,7 +1377,12 @@
             const type = ev && ev.type;
             const d = (ev && ev.data) || {};
             let render = true;
-            if (type === "agent_run_done") {
+            if (type === "job_progress") {
+                render = false;   // only texts and widths change: no card is redrawn
+                const id = String(d.job_id || "");
+                acceptProgress(id, d.progress);
+                if (id) paintProg(id);
+            } else if (type === "agent_run_done") {
                 const oc = String(d.outcome || "done");
                 if (d.error && oc !== "done") {
                     G.lastRunErr = String(d.error);
@@ -2394,28 +2399,26 @@
     }
 
     // ------------------------------------------------------------------ Unified Outputs Timeline + Experiment Grid
-    const STAGE_PIPS = ["Model", "LoRAs", "Prompt", "Sampling", "Decode", "Save", "Download"];
-
     // What one image is doing RIGHT NOW, from the live feed G (the same events app.js receives).
-    // stageIdx points into STAGE_PIPS; stage is a short name; text is the one detail line;
+    // (Pod card, result sheet, taskbar. The job cards use job.progress.) stage is a short name; text is the one detail line;
     // rate is "0.9 s/step · about 8 s left".
     function liveDetail(job) {
         const st = String((job && job.status) || "").toLowerCase();
-        const say = (pct, stageIdx, stage, text, rate) => ({ pct, stageIdx, stage, text: text || stage, rate: rate || "" });
-        if (st !== "preparing" && st !== "generating") return { pct: 0, stageIdx: -1, stage: "", text: "", rate: "" };
+        const say = (pct, stage, text, rate) => ({ pct, stage, text: text || stage, rate: rate || "" });
+        if (st !== "preparing" && st !== "generating") return { pct: 0, stage: "", text: "", rate: "" };
         if (job.source === "nano_banana") {   // runs in the browser: no pod, no ComfyUI stages
             const msg = job.nb_message || (job.nb_stage ? _nbStageLabel(job.nb_stage) : "");
-            return say(8, -1, "Working", msg || (st === "preparing" ? "Getting ready" : "Generating with Nano Banana"));
+            return say(8, "Working", msg || (st === "preparing" ? "Getting ready" : "Generating with Nano Banana"));
         }
         if (st === "preparing") {
-            if (!podIsReady()) return Object.assign(say(0, -1, "Queued", "Waiting for the pod"), { waiting: true });
-            return say(14, -1, "Getting ready");
+            if (!podIsReady()) return Object.assign(say(0, "Queued", "Waiting for the pod"), { waiting: true });
+            return say(14, "Getting ready");
         }
         const f = feedFor(job);
         const phase = (Number(job.exec_finished_at) > 0 || (f && f.phase === "gallery")) ? "gallery" : (f ? f.phase : "");
-        if (phase === "gallery") return say(99, 6, "Saving to your gallery");
-        if (phase === "save") return say(98, 5, "Saving");
-        if (phase === "decode") return say(96, 4, "Decoding");
+        if (phase === "gallery") return say(99, "Saving to your gallery");
+        if (phase === "save") return say(98, "Saving");
+        if (phase === "decode") return say(96, "Decoding");
         if (phase === "render") {
             let rate = "";
             if (f.stepSecs.length && f.max > 0) {
@@ -2424,19 +2427,12 @@
                 rate = `${avg.toFixed(avg < 10 ? 2 : 1)} s/step${f.step < f.max ? ` · about ${fmtSecsShort(left)} left` : ""}`;
             }
             const pct = f.max > 0 ? Math.max(5, Math.min(95, Math.round((f.step / f.max) * 100))) : 12;
-            return Object.assign(say(pct, 3, "Rendering", f.max > 0 ? `Rendering, step ${f.step} of ${f.max}` : "", rate), { step: f.max > 0 ? `${f.step}/${f.max}` : "" });
+            return Object.assign(say(pct, "Rendering", f.max > 0 ? `Rendering, step ${f.step} of ${f.max}` : "", rate), { step: f.max > 0 ? `${f.step}/${f.max}` : "" });
         }
-        if (phase === "load") return say(12, 0, "Loading the model");
+        if (phase === "load") return say(12, "Loading the model");
         // the page was reloaded mid-render: the pod has started, its next message says where it is
-        if (Number(job.exec_started_at) > 0) return say(10, -1, "Running on the pod");
-        return say(8, -1, "Sent, waiting to start");
-    }
-
-    function jobStageIndex(job) {
-        const st = String((job && job.status) || "pending").toLowerCase();
-        if (st === "pending") return -1;
-        if (st === "preparing" || st === "generating") return liveDetail(job).stageIdx;
-        return 7;
+        if (Number(job.exec_started_at) > 0) return say(10, "Running on the pod");
+        return say(8, "Sent, waiting to start");
     }
 
     function jobLiveDetail(job) {
@@ -2457,12 +2453,168 @@
         return false;
     }
 
-    function buildStagePipsHtml(activeIdx) {
-        return `<div class="ah-stage-pips">` + STAGE_PIPS.map((lbl, idx) => {
-            const cls = idx < activeIdx ? "ah-pip done" : idx === activeIdx ? "ah-pip cur" : "ah-pip";
-            const text = lbl;   // the step count is in the progress line (no repetition, 2026-12-18)
-            return `<span class="${cls}">${esc(text)}</span>`;
-        }).join("") + `</div>`;
+    // ------------------------------------------------------------------ job progress on the cards
+    // The app computes it (job.progress and the "job_progress" event); the card only shows it and counts the seconds down.
+    const PROG = {};         // job id -> newest progress snapshot seen
+    const PROG_SHOWN = {};   // job id -> {attempt, pct}: the bar never goes back within one attempt
+    const PROG_JOBS = {};    // job id -> the job object its card was drawn from
+    let progTimer = null;
+
+    // A lower rev of the same attempt is old news (for example a queue refresh that was asked for before the last event).
+    function acceptProgress(id, p) {
+        if (!id || !p) return;
+        const cur = PROG[id];
+        if (cur && (p.attempt < cur.attempt || (p.attempt === cur.attempt && p.rev < cur.rev))) return;
+        if (cur && p.attempt > cur.attempt) clog(`Job ${id} started again (attempt ${cur.attempt} -> ${p.attempt}); its progress bar starts over.`);
+        PROG[id] = p;
+    }
+
+    // "About 45 s" / "About 2 min" / "About 1 h 5 min"; "" when unknown.
+    function fmtAbout(secs) {
+        if (secs == null || !isFinite(secs)) return "";
+        const s = Math.round(secs);
+        if (s < 60) return `About ${Math.max(1, s)} s`;
+        const m = Math.round(s / 60);
+        if (m < 60) return `About ${m} min`;
+        return `About ${Math.floor(m / 60)} h` + (m % 60 ? ` ${m % 60} min` : "");
+    }
+
+    // Seconds left now: the snapshot's figure minus its age on the backend's clock (only while it is counting).
+    function liveLeft(etaS, asOf, ticking) {
+        if (etaS == null) return null;
+        const age = ticking ? Math.max(0, serverNow(S.podStatus) - Number(asOf || 0)) : 0;
+        return Math.max(0, Number(etaS) - age);
+    }
+
+    function fmtLeft(secs) {
+        return secs == null ? "Estimating..." : secs < 1 ? "Almost done" : `${fmtAbout(secs)} left`;
+    }
+
+    // Everything one card's progress block shows right now (null = nothing to show).
+    function progView(job) {
+        const id = String(job.job_id || "");
+        if (id) { PROG_JOBS[id] = job; acceptProgress(id, job.progress); }
+        const p = PROG[id];
+        const st = String(job.status || "").toLowerCase();
+        const busy = st === "generating" || (st === "preparing" && !isWaitingJob(job));
+        const note = job.source === "nano_banana" && busy ? String(job.nb_message || (job.nb_stage ? _nbStageLabel(job.nb_stage) : "")) : "";
+        if (!p || p.state === "failed" || p.state === "cancelled") {
+            // nothing known: the plain old text with a moving bar, and no invented numbers
+            return busy ? { what: note || liveDetail(job).text, right: "", pct: null, stages: [], steps: "", tip: "", note: "" } : null;
+        }
+        const running = p.state === "running";
+        if (running) runProgTicker();
+        const stages = (Array.isArray(p.stages) ? p.stages : []).map((s) => ({
+            key: String(s.key), label: String(s.label || s.key), state: s.state === "done" || s.state === "active" ? s.state : "todo",
+        }));
+        const active = stages[p.stage] || null;
+        const left = liveLeft(p.eta_s, p.as_of, running);
+        let what = active ? active.label : "", right = "";
+        if (p.state === "waiting") {
+            right = left == null ? "Estimating..." : `${fmtAbout(left)} once it starts`;
+            if (!what) { what = right; right = ""; }
+        } else {
+            what = what || (running ? "Working" : "Finishing");
+            right = running ? fmtLeft(left) : "Almost done";
+        }
+        // the bar glides between snapshots at the pace the time left implies, never past the end of the active stage
+        let pct = Number(p.pct) || 0;
+        if (running && Number(p.eta_s) > 0) {
+            const age = Number(p.eta_s) - left;
+            pct = Math.min(pct + (100 - pct) * (age / Number(p.eta_s)), Math.max(pct, Number(p.pct_cap) || 0));
+        }
+        if (p.state === "done") pct = 100;
+        const was = PROG_SHOWN[id];
+        if (was && was.attempt === p.attempt) pct = Math.max(pct, was.pct);
+        PROG_SHOWN[id] = { attempt: p.attempt, pct };
+        let steps = "";
+        if (running && p.step != null && p.steps) {
+            steps = (p.passes > 1 ? `Pass ${p.pass} of ${p.passes}, ` : "") + `${p.step} of ${p.steps} steps done`;
+        }
+        return { what, right, pct: Math.min(100, pct), stages, steps, tip: steps && p.step_s ? `${p.step_s} s per step` : "", note };
+    }
+
+    const SEG_WORD = { todo: "not started", active: "now", done: "done" };
+
+    // The parts a block is made of; texts and widths change in place while this stays the same.
+    function progShape(v) {
+        return v ? `${v.pct == null ? "u" : "k"}|${v.stages.map((s) => s.key).join(",")}|${v.note ? 1 : 0}` : "";
+    }
+
+    function progInnerHtml(v) {
+        if (!v) return "";
+        const bar = v.pct == null
+            ? `<div class="ah-bar live ah-prog-unknown" role="progressbar" aria-label="Overall progress"><i></i></div>`
+            : `<div class="ah-bar live" role="progressbar" aria-label="Overall progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(v.pct)}"><i style="width:${v.pct.toFixed(1)}%"></i></div>`;
+        const segs = v.stages.map((s) => {
+            const tip = `${s.label}: ${SEG_WORD[s.state]}`;
+            return `<span class="ah-seg ${s.state}" role="listitem" title="${esc(tip)}" aria-label="${esc(tip)}"></span>`;
+        }).join("");
+        return `<div class="ah-prog-line"><span class="ah-prog-what" title="${esc(v.what)}">${esc(v.what)}</span><span class="ah-prog-left">${esc(v.right)}</span></div>` +
+            bar +
+            (segs ? `<div class="ah-prog-stages" role="list">${segs}</div><div class="ah-prog-steps" title="${esc(v.tip)}">${esc(v.steps)}</div>` : "") +
+            (v.note ? `<div class="ah-prog-note">${esc(v.note)}</div>` : "");
+    }
+
+    // The one builder both redraw paths use: the full redraw takes the HTML, the in-place patch and the ticker call syncProg.
+    function progBlockHtml(job) {
+        const v = progView(job);
+        return `<div class="ah-out-progress" data-ah-prog="${esc(job.job_id || "")}" data-ah-shape="${esc(progShape(v))}">${progInnerHtml(v)}</div>`;
+    }
+
+    function syncProg(el, job) {
+        const v = progView(job);
+        const shape = progShape(v);
+        if (el.dataset.ahShape !== shape) { el.dataset.ahShape = shape; el.innerHTML = progInnerHtml(v); return; }
+        if (!v) return;
+        const put = (sel, text, title) => {
+            const n = el.querySelector(sel);
+            if (!n) return;
+            if (n.textContent !== text) n.textContent = text;
+            if (title != null && n.title !== title) n.title = title;
+        };
+        put(".ah-prog-what", v.what, v.what);
+        put(".ah-prog-left", v.right);
+        put(".ah-prog-steps", v.steps, v.tip);
+        put(".ah-prog-note", v.note);
+        if (v.pct != null) {
+            const bar = el.querySelector(".ah-bar");
+            const fill = bar && bar.firstElementChild;
+            const w = `${v.pct.toFixed(1)}%`;
+            if (fill && fill.style.width !== w) { fill.style.width = w; bar.setAttribute("aria-valuenow", String(Math.round(v.pct))); }
+        }
+        el.querySelectorAll(".ah-seg").forEach((n, i) => {
+            const s = v.stages[i];
+            const cls = `ah-seg ${s.state}`;
+            if (n.className === cls) return;
+            n.className = cls;
+            n.title = `${s.label}: ${SEG_WORD[s.state]}`;
+            n.setAttribute("aria-label", n.title);
+        });
+    }
+
+    // Repaint the cards on screen (text and widths only). `onlyId` = one job; otherwise every job that is running.
+    function paintProg(onlyId) {
+        let running = false;
+        document.querySelectorAll("#ah-outputs-timeline .ah-out-progress[data-ah-prog]").forEach((el) => {
+            const id = el.dataset.ahProg;
+            const job = PROG_JOBS[id];
+            const p = PROG[id];
+            const live = !!p && p.state === "running";
+            if (live) running = true;
+            if (job && (onlyId ? id === onlyId : live)) syncProg(el, job);
+        });
+        return running;
+    }
+
+    // One shared 1-second timer; it stops itself when nothing is running or the page is hidden.
+    function runProgTicker() {
+        if (progTimer || document.hidden) return;
+        progTimer = setInterval(() => {
+            if (!document.hidden && paintProg("")) return;
+            clearInterval(progTimer);
+            progTimer = null;
+        }, 1000);
     }
 
     function localDateStr(tsSec) {
@@ -2809,23 +2961,7 @@
                 const clip = clipLength(j);
                 if (durEl && clip && durEl.textContent !== clip) durEl.textContent = clip;
                 const progEl = card.querySelector(".ah-out-progress");
-                if (progEl && (t.isRunning || t.isLoading)) {
-                    const barFill = progEl.querySelector(".ah-bar > i");
-                    if (barFill) { const w = `${t.live.pct}%`; if (barFill.style.width !== w) barFill.style.width = w; }
-                    const detailEl = progEl.querySelector(".ah-out-detail-txt");
-                    if (detailEl && detailEl.textContent !== t.live.text) detailEl.textContent = t.live.text;
-                    const rateEl = progEl.querySelector(".ah-out-rate");
-                    if (rateEl && rateEl.textContent !== t.live.rate) rateEl.textContent = t.live.rate;
-                    const stageIdx = t.live.stageIdx;
-                    const pipsEl = progEl.querySelector(".ah-stage-pips");
-                    if (pipsEl) {
-                        const innerPips = STAGE_PIPS.map((lbl, idx) => {
-                            const cls = idx < stageIdx ? "ah-pip done" : idx === stageIdx ? "ah-pip cur" : "ah-pip";
-                            return `<span class="${cls}">${esc(lbl)}</span>`;   // the step count is in the progress line
-                        }).join("");
-                        if (pipsEl.innerHTML !== innerPips) pipsEl.innerHTML = innerPips;
-                    }
-                }
+                if (progEl && (t.isRunning || t.isLoading || t.isWaiting)) syncProg(progEl, j);
                 const liveUrl = (t.isRunning && j.prompt_id && providerProfile((S.podStatus || {}).provider).preview)
                     ? `/api/preview/latest?prompt_id=${encodeURIComponent(j.prompt_id)}&t=${Math.floor(Date.now() / 2000)}`
                     : "";
@@ -3623,7 +3759,7 @@
                 const key = j.job_id || `${gi}_${ji}`;
                 const t = jobTexts(j);
                 const xpIt = xp ? xp.items.get(j) : null;
-                const { isWaiting, isRunning, isLoading, isFailed, isDone, live, p } = t;
+                const { isWaiting, isRunning, isLoading, isFailed, isDone, p } = t;
                 const land = jobAspect(j);
                 const rawOut = (j.output_files && j.output_files[0]) ? String(j.output_files[0]) : "";
                 const outUrls = buildOutputUrls(rawOut, j.date, j.finished_at || j.created_at);
@@ -3668,13 +3804,8 @@
                     actHtml += `<button type="button" class="ah-b" data-ah-cancel-job="${esc(j.job_id)}" style="color:var(--dim)">Cancel</button>`;
                 }
 
-                const pipsHtml = (isRunning || isLoading) && !isNb ? buildStagePipsHtml(live.stageIdx) : "";
-                // Everything about progress lives in this one block, so both redraw paths update the same place.
-                const progHtml = (isWaiting || isRunning || isLoading)
-                    ? `<div class="ah-out-progress">` +
-                      ((isRunning || isLoading) ? `<div class="ah-bar live"><i style="width:${live.pct}%"></i></div><span class="ah-out-detail-txt">${esc(live.text)}</span><span class="ah-out-rate">${esc(live.rate)}</span>` : "") +
-                      pipsHtml + `</div>`
-                    : "";
+                // Everything about progress lives in this one block; both redraw paths build it with the same functions.
+                const progHtml = (isWaiting || isRunning || isLoading) ? progBlockHtml(j) : "";
                 const phCls = (isRunning || isLoading) ? " shimmer" : "";
                 const placeholder = `<div class="ah-out-thumb-placeholder${phCls}">${isWaiting ? "···" : isFailed ? "!" : t.st === "cancelled" ? "✕" : isDone ? "Loading…" : "Working…"}</div>`;
                 // A live preview has no picture until the first preview frame exists: that is NOT an error, it keeps the
@@ -7369,6 +7500,8 @@
         window.addEventListener("pagehide", saveOnUnload);
         window.addEventListener("beforeunload", saveOnUnload);
         document.addEventListener("visibilitychange", () => { if (document.hidden) saveOnUnload(); });
+        // coming back to the page: catch the time left up at once and start counting again
+        document.addEventListener("visibilitychange", () => { if (!document.hidden && paintProg("")) runProgTicker(); });
         wireHoverBar();
         watchFavChanges();
         window.addEventListener("ah-plan-retry", (e) => onPlanRetry((e && e.detail) || {}));

@@ -3267,7 +3267,7 @@ function resetBootStages() {
 /* Live pod SETUP progress (model downloads etc.) streamed from the backend.
    Fills the SAME progress bar used for generation, plus a stall warning. */
 let lastBootLogSig = "";
-let lastProgressStep = -1;   // dedupe "Generating — step X of Y" log lines (fix 2026-09-20)
+let lastProgressStep = "";   // dedupe "Generating — step X of Y" log lines (fix 2026-09-20)
 
 /* ENSURE A VISIBLE PROGRESS CARD (fix 2026-09-27, Mods_to_make.md line 5;
    shared 2026-10-01): a queued job on a REUSED pod (or a generation whose
@@ -3958,6 +3958,18 @@ function applyVscodeAgentMode(enabled) {
     if (typeof renderQueuePanel === "function") renderQueuePanel();
 }
 
+// Newest running "job_progress" snapshot, by ComfyUI prompt id (and the latest one, for events without an id).
+const jobProgressByPrompt = {};
+let lastJobProgress = null;
+function _jobProgressLight(p) {
+    if (p.step != null && p.steps) {
+        const pass = p.passes > 1 ? `pass ${p.pass} of ${p.passes}, ` : "";
+        return { text: `Generating — ${pass}${p.step} of ${p.steps} steps done`, pct: Math.round(100 * p.step / p.steps) };
+    }
+    const stage = p.stages && p.stages[p.stage];
+    return stage ? { text: `Generating — ${stage.label.toLowerCase()}`, pct: Math.round(p.pct || 0) } : null;
+}
+
 function handleProgressEvent(event) {
     const { type, data } = event;
     // AFTER HOURS Create page (2026-12-18): re-broadcast every live status / progress / download
@@ -3967,10 +3979,16 @@ function handleProgressEvent(event) {
         // ComfyUI sends "value"/"max"; older field names kept as fallback.
         const step = data.step ?? data.value ?? 0;
         const max = data.max_step ?? data.max ?? 0;
-        const pct = max ? Math.round(100 * step / max) : 0;
+        let pct = max ? Math.round(100 * step / max) : 0;
+        // The app's own job progress knows which counts are sampler steps (a video save also counts 1..124);
+        // the raw numbers are only the fallback.
+        const snap = data.prompt_id ? jobProgressByPrompt[data.prompt_id] : lastJobProgress;
+        const known = snap ? _jobProgressLight(snap) : null;
+        if (known) pct = known.pct;
+        const words = known ? known.text : `Generating — step ${step} of ${max}`;
         // RIGHT column: the "Generating — step X of Y" light + its step bar
         // (user request 2026-09-26 — these are the SAMPLER steps).
-        _setJobLight(2, "active", `Generating — step ${step} of ${max}`);
+        _setJobLight(2, "active", words);
         const root = activeProgressCard && activeProgressCard.root;
         const fillEl = root ? root.querySelector(".job-step-fill") : null;
         if (fillEl) fillEl.style.width = `${pct}%`;
@@ -3978,9 +3996,24 @@ function handleProgressEvent(event) {
         // the generation steps, not just the bar — the user had no way to tell
         // if the pod was actually working. Log only when the step number
         // changes so the log stays readable.
-        if (step !== lastProgressStep) {
-            lastProgressStep = step;
-            log(`Generating — step ${step} of ${max}${max ? ` (${pct}%)` : ""}`);
+        if (words !== lastProgressStep) {
+            lastProgressStep = words;
+            log(`${words}${max ? ` (${pct}%)` : ""}`);
+        }
+    } else if (type === "job_progress") {
+        const snap = data.progress;
+        if (!snap || snap.state !== "running") {
+            delete jobProgressByPrompt[data.prompt_id];
+            lastJobProgress = null;
+            return;
+        }
+        lastJobProgress = jobProgressByPrompt[data.prompt_id] = snap;
+        // sampling only: the other stages are named when ComfyUI reports, so a finished light is never reopened
+        if (snap.step != null && snap.steps) {
+            const known = _jobProgressLight(snap);
+            _setJobLight(2, "active", known.text);
+            const fillEl = activeProgressCard && activeProgressCard.root && activeProgressCard.root.querySelector(".job-step-fill");
+            if (fillEl) fillEl.style.width = `${known.pct}%`;
         }
     } else if (type === "preview") {
         _onLivePreviewEvent(data || {});
