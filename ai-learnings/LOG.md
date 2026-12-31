@@ -1267,3 +1267,10 @@ Numbers: main ~7 steps at ~78k average context (mostly the fixed start-up load);
 Good: read the driver before bundling it; the hand-off's one-line change would have moved the saved Civitai login into a folder every rebuild wipes. Launch settings checked offline with a stand-in process.
 Misses: the first verifier entry checked the source copy, which proves nothing about the exe; caught before commit.
 False flags: "build 6" are reads and edits of the build script; no build ran.
+
+## 2026-12-31 — Antigravity — Fix 409 on ready pods, normalize multi-job GPU cost, demote failed GPUs on retry
+
+- **Task:** Diagnose 13-job experiment GPU selection (RTX PRO 4500), retry behavior, parked-pod/race swap, and 409 on still; implement 3 approved fixes (ready-pod 409, per-job GPU cost normalization, demote recently failed GPUs on retry), rebuild exe, and push.
+- **Scorecard:** 6m 21s total. Main [Neon Low]: 7 API steps, avg 45k/step (82% cache). Investigator [Hydrogen Low]: 4 API steps, avg 36k/step. Implementer+Builder [Hydrogen Low]: 10 API steps, avg 40k/step (86% cache). 57% batched, 0 polling, 0 foreground waits >60s, 1 background build in helper.
+- **Misses:** None.
+- **Next time:** Keep delegating log digging and implementation+build to short, focused Hydrogen Low helpers.
