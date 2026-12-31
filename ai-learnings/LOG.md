@@ -1226,3 +1226,11 @@ Task: Apply Round 3 open_questions update, add unambiguous title-prefix fallback
 Numbers: Main chat 8 API steps (avg 59k/step), Hydrogen Low helper 12 API steps (avg 35.6k/step, 84% cache hit), 1 background build, 0 foreground waits >60s, 0 main-model builds/harness/polling.
 Misses: One PowerShell quoting typo on the resume pod check; otherwise clean.
 Strategy: Keep delegating code+build to Hydrogen Low with tight line-range briefs.
+
+## 2026-12-31 — Antigravity — Clarify open_questions replace rule in tier0_rules
+
+Tool: Antigravity
+Task: Clarify open_questions replace rule in backend/tier0_rules.md and dist/tier0_rules.md so text holds only old text.
+Numbers: Follow-up delegated cleanly to fresh Hydrogen Low helper; 1 background build; 0 main-model builds/harness/polling.
+Misses: Helper did not relaunch ComfyRunPodDashboard.exe when Get-Process returned empty; fixed immediately in main.
+Strategy: Keep reminding build helpers to relaunch dist\ComfyRunPodDashboard.exe if not running after build.
