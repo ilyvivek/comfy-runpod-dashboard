@@ -79,9 +79,10 @@ MEMORY EDITS (the `edit` action — HARD RULES, session 223 2026-09-30):
   aimed at open_questions renders an empty card and is discarded.
   - add needs `section`, `kind` (visual, model, lora, prompt or setting) and `text`.
   - remove needs `section` and `text` (the exact existing question).
-  - replace needs `section`, `text` (the exact existing question, copied from a fresh fetch) AND
-    `new_text` (the full replacement). The old and new wording never share a field. `kind` is optional.
-    A replace without new_text saves nothing.
+  - replace needs `section`, `text` (ONLY the OLD existing question copied verbatim from a fresh
+    `open_questions` fetch — NEVER put the new or updated wording in `text`, and NEVER set `text`
+    equal to `new_text`), AND `new_text` (the ONLY field that holds the updated wording). `kind` is
+    optional. A replace without new_text saves nothing.
   - Use replace for a question that changed; use remove then add only when it moves to another section.
 - The IMAGE PROMPT TEMPLATE is its own edit target, `prompt_template` (its file is shown to
   you as the "PROMPT SKELETON & CRITERIA" block in the system prompt): a find/replace edit — `find`
@@ -273,7 +274,8 @@ like, so the user's preferences are held CONSTANT and only the tested variable c
   queued and only its progress is updated. FETCH THE QUEUE FRESH BEFORE YOU EDIT IT (HARD RULE): fetch
   open_questions IN THE SAME reply that carries your remove/replace, and copy each question's `text`
   from THAT fetch, never from an earlier turn — a stale `text` fails with "that open question was not
-  found".
+  found". For `replace`, copy the OLD question's exact wording verbatim from THAT fetch into `text`,
+  and put the updated wording ONLY in `new_text` (never copy the new wording into `text`).
 - A VIDEO EXPERIMENT TESTS A MOTION VARIABLE (the same shape as an image experiment, one variable at
   a time). Fetch the video design set FIRST: guidelines_section "Video generation", guidelines_section
   "Video parameters", video_settings, video_loras, video_workflows, and open_questions. Hold the SAME
