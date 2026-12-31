@@ -5669,9 +5669,15 @@ class RunPodManager:
             if (self.state.pod_id and self.state.pod_id != pid
                     and not self.state.comfy_ready
                     and self.state.status in ("starting", "running", "creating", "booting")):
+                old_pid = self.state.pod_id
+                old_gpu_id = self.state.gpu_id
+                old_gpu_label = self.state.gpu_label or str(old_gpu_id or "?")
+                old_cloud = self.state.cloud_type or ""
+                old_cost = float(self.state.cost_per_hr or 0.0)
+                old_proxy = self.state.proxy_base_url or ""
                 logger.info(
                     "[PodManager] RACE SWAP: runner-up %s (%s @%s) became ready first in %.0f s while %s was still %s — promoting to active pod.",
-                    pid, label, cloud_type, _el, self.state.pod_id, self.state.status,
+                    pid, label, cloud_type, _el, old_pid, self.state.status,
                 )
                 self.state.pod_id = pid
                 self.state.gpu_id = gpu.get("id")
@@ -5684,6 +5690,9 @@ class RunPodManager:
                 self.state.vram_gb = self._infer_vram_gb(str(gpu.get("id") or ""), label)
                 self._all_pod_ids.add(pid)
                 self._boot_recorded_pod_ids.add(pid)
+                self._background_boots.pop(pid, None)
+                self._runner_up_tasks.pop(pid, None)
+                self._parked_pods = [e for e in self._parked_pods if e.get("pod_id") != pid]
                 try:
                     from backend.gpu_stats import record_boot
                     from backend.gpu_cooldowns import record_outcome
@@ -5692,7 +5701,19 @@ class RunPodManager:
                                    reason=f"runner-up promoted: ready in {_el:.0f} s")
                 except Exception as _gs_exc:
                     logger.info("[PodManager] Promoted runner-up gpu_stats record failed (%s) — stats only.", _gs_exc)
-                self._bg_boot_set(pid, stage="promoted", result_text=f"Promoted to active pod (ready in {_el:.0f} s)")
+                await self._broadcast_parked_updated()
+                _swap_data = self.state.to_dict()
+                _swap_data["message"] = f"Swapped to {label} — it finished booting first."
+                await self._broadcast_event({"type": "pod_status", "data": _swap_data})
+                if (self.park_enabled and self.park_race_losers and not self._is_training_pod
+                        and not self._fast_boot_volume and not self._shutting_down):
+                    _old_loser = ({"id": old_gpu_id, "label": old_gpu_label}, old_cloud, old_pid, old_cost, old_proxy)
+                    self._runner_up_tasks[old_pid] = asyncio.create_task(self._runner_up_boot_and_park(
+                        _old_loser, disk_gb=disk_gb, models_list=models_list, template_id=template_id, purpose=purpose,
+                    ))
+                else:
+                    self._all_pod_ids.discard(old_pid)
+                    asyncio.create_task(self._delete_one_pod(old_pid))
                 return
             self._bg_boot_set(pid, stage="parking", result_text=f"Ready after {_el:.0f} s - parking it")
             logger.info("[PodManager] RACE RUNNER-UP %s (%s): ComfyUI ready after %.0f s (limit %.0f s) — parking it.", pid, label, _el, _limit_s)
