@@ -46,6 +46,7 @@ from typing import Any
 
 import httpx
 
+from backend import job_estimates
 from backend import turn_guard
 from backend.face_identity import normalize_identities
 
@@ -287,6 +288,8 @@ async def _wait_for_approval(session: AgentSession, approval: dict[str, Any]) ->
             "auto_approve_s": approval.get("auto_approve_s"),
         },
     })
+    for event in job_estimates.run_events([session.run_id]):
+        await _broadcast(event)
     # Wait for the user's answer OR a cancellation (OR the optional auto-approve timer).
     waiters = {
         asyncio.create_task(session.approval_event.wait()),
@@ -5115,6 +5118,8 @@ async def _run_agent(session: AgentSession) -> None:
             except Exception as exc:
                 logger.error("[AgentLoop] Run %s could not auto-terminate its pod: %s", session.run_id, exc)
         turn_guard.run_status(session.run_id, session.status)
+        for event in job_estimates.run_events([session.run_id]):
+            await _broadcast(event)
         session.done_event.set()
         await drop_session(run_id=session.run_id)
         # RUN-END SUMMARY (user mandate 2026-08-31): log the final status AND

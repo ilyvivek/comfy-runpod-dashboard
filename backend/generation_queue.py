@@ -37,6 +37,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from backend import job_estimates
 from backend.face_identity import normalize_identities
 
 logger = logging.getLogger("GenQueue")
@@ -264,6 +265,8 @@ class GenerationJob:
             "nb_resolution": self.nb_resolution,
             "nb_retry_count": self.nb_retry_count,
             "nb_job_id": self.nb_job_id,
+            "progress": job_estimates.snapshot_for(self),
+            "output_seconds": job_estimates.output_seconds(self),
         }
 
 
@@ -1323,6 +1326,7 @@ class GenerationQueue:
             "skip_model_presence_check": True,  # queue just verified visibility
         }
         req = GenerateRequest(**payload)
+        job_estimates.CURRENT_JOB.set(job)  # generate() registers this job's own graph for its progress
         from backend.comfy_client import set_prompt_times_listener
         set_prompt_times_listener(self._on_prompt_times)
         result = await generate_endpoint(req)
@@ -1412,6 +1416,7 @@ class GenerationQueue:
                 logger.error("[VideoGrade] Job %s: grade step failed (%s) - the ungraded video is delivered.", job.job_id, _grade_exc)
         job.status = "done"
         job.finished_at = time.time()
+        job_estimates.finish(job)
         self._apply_exec_times(job)
         # Render time for the timing records: ComfyUI's own run time when known, else the old
         # submit-to-saved time.
@@ -2469,6 +2474,8 @@ class GenerationQueue:
         try:
             from backend.main import broadcast
             await broadcast({"type": "queue_updated", "data": {"jobs": self.list_jobs()}})
+            for event in job_estimates.run_events():
+                await broadcast(event)
         except Exception as exc:
             logger.warning("[GenQueue] Could not broadcast queue_updated: %s", exc)
 

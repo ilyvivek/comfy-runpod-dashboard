@@ -25,6 +25,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from backend import job_estimates
 from backend.config import APP_HOST, APP_PORT, OUTPUT_DIR, missing_secrets
 from backend.comfy_client import ComfyClient
 from backend.face_identity import normalize_identities
@@ -363,6 +364,7 @@ async def _relay_boot_progress(data: dict[str, Any]) -> None:
     # the slow-download window that produced `stalled_files` is gone, so there is
     # no per-model stall to relay to a popup. The boot-progress event is still
     # broadcast (progress, stage, and the 5-minute zero-byte warn/terminate).
+    job_estimates.note_downloads("boot", data.get("eta_seconds"))
     await broadcast({"type": "boot_progress", "data": data})
 
 
@@ -458,6 +460,9 @@ async def _relay_live_download(data: dict[str, Any]) -> None:
     active = data.get("active") or []
     done = data.get("done") or []
     failed = data.get("failed") or []
+    job_estimates.note_downloads("live", max(
+        [max(0.0, float(a.get("total_mb") or 0) - float(a.get("downloaded_mb") or 0)) / float(a["speed_mbs"])
+         for a in active if a.get("speed_mbs")] + [0.0]))
     if active:
         for a in active:
             logger.info(
@@ -3691,6 +3696,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
 
     try:
         prompt_id = await _active_client.submit_workflow(injected)
+        job_estimates.bind(prompt_id, injected)
         # A successful submission means the previous error (if any) is resolved.
         try:
             from backend.assistant import set_last_generation_error
@@ -3715,6 +3721,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
         if _fallback_graph is not None:
             try:
                 prompt_id = await _active_client.submit_workflow(_fallback_graph)
+                job_estimates.bind(prompt_id, _fallback_graph)
                 logger.warning(
                     "[Server] The pod rejected the reference-conditioned video graph (%s) — resubmitted the "
                     "first_frame fallback graph; the clip still starts on the attached still.",
@@ -3760,9 +3767,16 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
         nonlocal injected
         _exec_prompt_id = prompt_id
         _outcome: dict[str, Any] = {"ok": False, "error": "generation ended without a result"}
+
+        def _on_stream_event(e: dict[str, Any]) -> None:
+            asyncio.create_task(broadcast(e))
+            _progress = job_estimates.feed(prompt_id, e)
+            if _progress:
+                asyncio.create_task(broadcast(_progress))
+
         try:
             try:
-                await _active_client.listen_progress(_exec_prompt_id, on_event=lambda e: asyncio.create_task(broadcast(e)))
+                await _active_client.listen_progress(_exec_prompt_id, on_event=_on_stream_event)
             except Exception as _exec_exc:
                 # EXECUTION-TIME H3 FALLBACK (seen live 2026-11-27): ComfyUI
                 # accepts /prompt shallowly and rejects a node input seconds
@@ -3780,6 +3794,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 _exec_prompt_id = await _active_client.submit_workflow(_fallback_graph)
                 from backend.comfy_client import alias_prompt
                 alias_prompt(_exec_prompt_id, prompt_id)  # the run times belong to the job's prompt id
+                job_estimates.bind(prompt_id, _fallback_graph, exec_id=_exec_prompt_id)
                 injected = _fallback_graph
                 logger.warning(
                     "[Server] The pod rejected the reference-conditioned video graph at EXECUTION time (%s) — "
@@ -3787,10 +3802,13 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                     _exec_exc, _exec_prompt_id,
                 )
                 await broadcast({"type": "workflow_accepted", "data": {"prompt_id": prompt_id}})
-                await _active_client.listen_progress(_exec_prompt_id, on_event=lambda e: asyncio.create_task(broadcast(e)))
+                await _active_client.listen_progress(_exec_prompt_id, on_event=_on_stream_event)
             # GALLERY DOWNLOAD STARTED (user request 2026-09-26): the image is
             # about to be fetched from the pod to the local gallery.
             await broadcast({"type": "gallery_download_started", "data": {"prompt_id": prompt_id}})
+            _progress = job_estimates.saving(prompt_id)
+            if _progress:
+                await broadcast(_progress)
             saved = await _active_client.download_outputs(_exec_prompt_id)
             # VIDEO / NON-PNG RECIPE (user request 2026-11-24): an MP4 cannot carry
             # a PNG text chunk, so the recipe is written in a sidecar JSON beside
@@ -4151,6 +4169,12 @@ async def preview_latest(prompt_id: str = ""):
     if not item:
         return Response(status_code=204, headers={"Cache-Control": "no-store"})
     return Response(content=item["bytes"], media_type=item["mime"], headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/estimates/run/{run_id}")
+async def estimate_run(run_id: str) -> dict[str, Any]:
+    """Time left for one whole agent plan (display only)."""
+    return job_estimates.run_estimate(run_id)
 
 
 @app.get("/api/queue")

@@ -22,6 +22,7 @@ from typing import Any, Callable, Optional
 import httpx
 import websockets
 
+from backend import job_estimates
 from backend.config import OUTPUT_DIR
 from backend.video_stitch import segment_index, stitch_segments
 
@@ -2151,6 +2152,7 @@ class ComfyClient:
         if len(segments) >= 2:
             segments.sort(key=lambda pair: pair[0])
             joined = await self._join_segments(segments)
+            job_estimates.joined(prompt_id)
             if joined is not None:
                 segment_paths = {path for _, path in segments}
                 saved = [path for path in saved if path not in segment_paths]
