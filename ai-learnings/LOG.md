@@ -1259,3 +1259,11 @@ Good: independent checks ran in parallel; look judged from one combined picture;
 Real misses: D2 passed 100k average although it had one item (large reads of ah_create.js); a quoting mistake in a patched test script cost one repeat run; the full 500-line diff was printed in the main chat.
 False flags: "build 4" are greps and the pre-build check, no build ran in the main chat.
 Next time: give a UI helper the exact line ranges to read; judge a progress design by which words belong to which bar.
+
+## 2026-12-31 — Claude Code — Bundle the Civitai upload driver
+
+Task: bundle the Civitai upload driver in the exe (344c153). No build (goes in the next one), no upload.
+Numbers: main ~7 steps at ~78k average context (mostly the fixed start-up load); no helpers, builds or harness.
+Good: read the driver before bundling it; the hand-off's one-line change would have moved the saved Civitai login into a folder every rebuild wipes. Launch settings checked offline with a stand-in process.
+Misses: the first verifier entry checked the source copy, which proves nothing about the exe; caught before commit.
+False flags: "build 6" are reads and edits of the build script; no build ran.
