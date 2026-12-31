@@ -1281,3 +1281,10 @@ False flags: "build 6" are reads and edits of the build script; no build ran.
 - **Scorecard:** 32m 49s cumulative (2 user tasks). Main [Neon Low]: 18 API steps, avg 54.5k/step (91% cache). 5 Hydrogen Low helpers: 4–13 steps each, avg 31k–50k. 56% batched, 0 polling, 0 foreground waits >60s, 1 background build per task (in helper).
 - **Misses:** None.
 - **Next time:** Keep delegating log digging and implementation+build to short, focused Hydrogen Low helpers.
+
+## 2026-12-31 — Antigravity — Do not stamp video frames onto image-only jobs during launch_pod pre-scan
+
+- **Task:** Diagnose why opening still `qj_2a4c8fc9b3e7` was rejected as a video job (`_plan_job_video_fields` stamped `frames: 107` and `_video_segment_frames: 39` onto image-only job during `launch_pod` pre-scan); fix `_plan_job_video_fields` in `backend/agent_loop.py`, rebuild exe, and push (`3420893`).
+- **Scorecard:** 43m 43s cumulative (3 user tasks). Main [Neon Low]: 31 API steps, avg 63k/step (94% cache). 8 Hydrogen Low helpers: 4–13 steps each, avg 25k–50k. 0 polling, 0 foreground waits >60s, 1 background build per task (in helper).
+- **Misses:** None.
+- **Next time:** Keep delegating log digging and implementation+build to short, focused Hydrogen Low helpers.
