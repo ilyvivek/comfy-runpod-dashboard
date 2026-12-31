@@ -35,7 +35,6 @@ for _flag in ("--disable-backgrounding-occluded-windows", "--disable-renderer-ba
         _wv2_args = f"{_wv2_args} {_flag}".strip()
 os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = _wv2_args
 
-import uvicorn
 import webview
 
 # ------------------------------------------------------------------ File logging (MUST run before backend imports)
@@ -118,7 +117,11 @@ logger.info("[DesktopApp] Logs rotate daily at midnight: today is dashboard.log,
 logger.info("[DesktopApp] Log filter on: successful page requests (GET/HEAD answered below 400) are not written; errors and all other requests still are.")
 
 # Backend imports happen AFTER logging is configured (see order note above).
-from backend.main import app  # static import: guarantees PyInstaller bundles it
+# Keep a static-analysis hint for PyInstaller while lazy-importing inside _start_server()
+# so main() / time-lock / pod-guard start immediately without waiting for FastAPI.
+if False:
+    import uvicorn  # noqa: F401
+    from backend.main import app  # noqa: F401
 from backend.config import APP_HOST, APP_PORT
 
 
@@ -130,7 +133,10 @@ def _start_server() -> None:
     startup/access/error lines land in the SAME unified log file as everything
     else, each tagged with its logger name (uvicorn / uvicorn.access / ...).
     """
-    logger.info("[DesktopApp] Starting backend server on http://%s:%d/", APP_HOST, APP_PORT)
+    t0 = time.perf_counter()
+    import uvicorn
+    from backend.main import app
+    logger.info("[DesktopApp] Backend + uvicorn imported in %.2fs; starting server on http://%s:%d/", time.perf_counter() - t0, APP_HOST, APP_PORT)
     uvicorn.run(app, host=APP_HOST, port=APP_PORT, log_level="info", log_config=None)
 
 

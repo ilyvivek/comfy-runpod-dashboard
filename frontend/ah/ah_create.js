@@ -1850,10 +1850,19 @@
         const st = S.podStatus || window.__lastPodStatus;
         if (!st) return;
         const status = String(st.status || "offline").toLowerCase();
-        const live = ["creating", "starting", "running", "terminating"].includes(status);
+        const live = ["creating", "starting", "running", "ready", "terminating"].includes(status);
         const now = Date.now() / 1000;
         let op = openPod();
-        if (op && live && st.pod_id && op.pod_id && op.pod_id !== st.pod_id) { closePodRecord(op, "a different pod took over"); op = null; }
+        const isSwap = /^Swapped to /i.test(String(st.message || ""));
+        if (op && live && st.pod_id && op.pod_id && op.pod_id !== st.pod_id) {
+            if (isSwap || !op.t_ready) {
+                clog(`Pod card swapped in-place (${op.pod_id} -> ${st.pod_id}: ${st.gpu_label || "new GPU"}).`);
+                op.pod_id = st.pod_id;
+            } else {
+                closePodRecord(op, "a different pod took over");
+                op = null;
+            }
+        }
         if (!op && live) {
             const mine = S.lastLaunchSid === S.activeId || (S.queueJobs || []).some((j) => jobOwner(j) === S.activeId && JOB_LIVE.includes(String(j.status || "").toLowerCase()));
             if (mine) { openPodRecord("the pod is " + status); op = openPod(); }
@@ -1878,7 +1887,7 @@
                 clog(`Pod billing started at ${new Date(op.billing_at * 1000).toLocaleTimeString()} (launch started ${Number(st.launch_started_at) > 0 ? new Date(st.launch_started_at * 1000).toLocaleTimeString() : "not reported"}).`);
                 scheduleSave("billing started");
             }
-            if (st.pod_id && status === "running" && st.comfy_ready && !op.t_ready) { op.t_ready = now; clog(`Pod ready ${Math.round(now - op.t_launch)} s after the GPU race started.`); scheduleSave("the pod became ready"); }
+            if (st.pod_id && (status === "ready" || (status === "running" && st.comfy_ready)) && !op.t_ready) { op.t_ready = now; clog(`Pod ready ${Math.round(now - op.t_launch)} s after the GPU race started.`); scheduleSave("the pod became ready"); }
         } else if (op.seen_live || now - op.t_launch > 90) {
             closePodRecord(op, "the pod is " + status);
         }
