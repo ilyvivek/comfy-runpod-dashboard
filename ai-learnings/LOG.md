@@ -1178,3 +1178,11 @@ Numbers: main about 20 steps at about 87k avg context (latest 117k); two impleme
 Good: the build waited for the parked pod; the user's own run was used as evidence; the saved pod record was compared with the log, which exposed the wrong first-image time; the fix was tested on the real functions.
 Misses: long log excerpts were printed in the main chat; four look-up rounds where an investigator could have traced the run; a second build was needed.
 Next time: an investigator compares each saved card figure with the log after a real run.
+
+## 2026-12-30 — Antigravity — Agent form-ack timeout, GPU reliability formula & race runner-up promotion
+
+- **Task:** Follow-up H3 video LoRA experiment + retry + GPU scoring/race-swap investigations, fixes (ackend/agent_loop.py, ackend/gpu_stats.py, ackend/runpod_manager.py), and single clean exe rebuild.
+- **Numbers:** Main 29 API steps (avg 70k/step, 91% cache hit); 5 Gemini Hydrogen (Low) helpers (5–13 steps each, 33k–48k avg); 1 background build in helper; 0 polling, 0 foreground waits >60s.
+- **What went well:** Every helper stayed tiny and fast; all 4 backend fixes bundled into ONE clean exe rebuild (ebc0e35, RESULT: ALL MARKERS IN BUNDLE).
+- **Misses:** None significant (had 2 short stop-guard pauses while intentionally waiting for user approval before rebuilding).
+- **Next time:** Keep delegating all multi-file investigations and builds to short Hydrogen Low helpers.
