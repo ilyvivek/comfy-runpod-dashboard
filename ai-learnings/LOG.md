@@ -1274,3 +1274,10 @@ False flags: "build 6" are reads and edits of the build script; no build ran.
 - **Scorecard:** 6m 21s total. Main [Neon Low]: 7 API steps, avg 45k/step (82% cache). Investigator [Hydrogen Low]: 4 API steps, avg 36k/step. Implementer+Builder [Hydrogen Low]: 10 API steps, avg 40k/step (86% cache). 57% batched, 0 polling, 0 foreground waits >60s, 1 background build in helper.
 - **Misses:** None.
 - **Next time:** Keep delegating log digging and implementation+build to short, focused Hydrogen Low helpers.
+
+## 2026-12-31 — Antigravity — Include all plan job models in pod boot, fix 20s live-download timeout, sync race-swap timings
+
+- **Task:** Diagnose why 13-job run failed (Krea2 still models left out of boot downloads + 20s live-download ReadTimeout), explain GPU race scores (A40 vs RTX 6000 Ada) and race-swap UI accuracy; implement all 3 fixes (merge all `per_job_sets` models into pod boot, raise live-download timeout 20s -> 120s, sync `created_at`/`running_since` on race swap), rebuild exe, and push (`d805cd9`).
+- **Scorecard:** 32m 49s cumulative (2 user tasks). Main [Neon Low]: 18 API steps, avg 54.5k/step (91% cache). 5 Hydrogen Low helpers: 4–13 steps each, avg 31k–50k. 56% batched, 0 polling, 0 foreground waits >60s, 1 background build per task (in helper).
+- **Misses:** None.
+- **Next time:** Keep delegating log digging and implementation+build to short, focused Hydrogen Low helpers.
