@@ -1186,3 +1186,11 @@ Next time: an investigator compares each saved card figure with the log after a 
 - **What went well:** Every helper stayed tiny and fast; all 4 backend fixes bundled into ONE clean exe rebuild (ebc0e35, RESULT: ALL MARKERS IN BUNDLE).
 - **Misses:** None significant (had 2 short stop-guard pauses while intentionally waiting for user approval before rebuilding).
 - **Next time:** Keep delegating all multi-file investigations and builds to short Hydrogen Low helpers.
+
+## 2026-12-30 — Antigravity — RACE SWAP UI broadcast & superseded-winner cleanup + hard-cutoff hand-off
+
+- **Task:** Final RACE SWAP UI broadcast + superseded-winner cleanup (122c800) and clean exe rebuild, followed by automatic 40-step hard-cutoff /newchat hand-off.
+- **Numbers:** Main ~44 API steps (avg 80k/step); 7 Hydrogen (Low) helpers total (all short, 5–13 steps except final implementer which hit 35-step hook right after finishing); 2 builds total (both in helpers).
+- **What went well:** Diagnosed the invisible RACE SWAP UI bug and double-billing bug immediately, fixed both cleanly in 122c800, verified RESULT: ALL MARKERS IN BUNDLE, and handed off cleanly at the 40-step cutoff.
+- **Misses:** Final implementer hit the 35-step cap right at its final send_message (still completed all edits, commit, push, and build cleanly).
+- **Next time:** Keep helper briefs tight so implementers stay under 25 steps.
