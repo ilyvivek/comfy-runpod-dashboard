@@ -559,10 +559,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
     ],
     # 2026-12-31: overall job progress, time left and the whole-plan estimate.
     "backend.job_progress": [
-        "Saving to your PC",
+        ("job progress stages", "Saving to your PC", "string"),
     ],
     "backend.job_estimates": [
-        "[Progress] Could not estimate run %s: %s",
+        ("whole-plan estimate", "[Progress] Could not estimate run %s: %s", "string"),
     ],
     "backend.stall_history": [
         # 2026-09-26 (user mandate): the stall history was REDESIGNED — a URL is
