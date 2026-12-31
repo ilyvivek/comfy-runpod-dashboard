@@ -7213,6 +7213,7 @@ class RunPodManager:
         if self._is_training_pod:
             _fail_threshold_s = max(float(_fail_threshold_s), 300.0)
         _failure_recorded = False
+        _orig_pod_id = self.state.pod_id or ""
         _fill_log_last = 0.0  # throttle: the fill "still setting up" line once per 60 s
         while time.time() < deadline:
             # Watchdog: cross the threshold while still booting -> ONE failure.
@@ -7280,13 +7281,13 @@ class RunPodManager:
                         })
                     except Exception as exc:
                         logger.warning("[PodManager] Slow-boot callback failed: %s", exc)
-            if self.state.pod_id and _fail_pod_id and self.state.pod_id != _fail_pod_id:
+            if self.state.pod_id and _orig_pod_id and self.state.pod_id != _orig_pod_id:
                 logger.info(
                     "[PodManager] Original race winner %s was superseded by promoted runner-up %s — terminating superseded pod without touching active pod.",
-                    _fail_pod_id, self.state.pod_id,
+                    _orig_pod_id, self.state.pod_id,
                 )
-                self._all_pod_ids.discard(_fail_pod_id)
-                asyncio.create_task(self._delete_one_pod(_fail_pod_id))
+                self._all_pod_ids.discard(_orig_pod_id)
+                asyncio.create_task(self._delete_one_pod(_orig_pod_id))
                 return True
             if self.state.status not in ("starting", "running", "creating"):
                 if self.state.terminate_requested or self.state.status == "terminating":

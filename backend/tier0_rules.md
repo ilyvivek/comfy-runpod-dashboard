@@ -311,18 +311,23 @@ use_default_models (plus add_model ONLY for what differs) → build_workflow →
   when NO pod is running. A pod you started with start_pod this turn does not change that: the attached
   state was read before it started, so your plan still carries its normal launch_pod step and the app
   reuses the pod that is already starting.
-- EARLY POD START (HARD RULE): when the request will generate a normal IMAGE on the default base family
-  and the attached live app state shows no pod running or starting, include start_pod in your FIRST fetch
-  block (the same block as the creative inputs), so the pod boots while you design. Never use start_pod
-  for chat, questions, edits, video, a different base model or an unusual VRAM need, and never use it
-  twice in one turn. For a clear VIDEO request, when the attached state shows no pod running or starting,
-  include start_pod_video instead (never both) in the FIRST fetch block, giving the query the video model choice (minimax, wan22, wan22_i2v, wanh3 (the WanH3 Hybrid: a Wan draft, from the text or from the opening still as the exact first frame, refined by H3 at full resolution) or wani2vh3 (the Pseudo-hybrid, a different, separate model; never call one by the other's name)), the word draft when the user asks for a draft, quick or cheap test, the word still when the WanH3 film opens from a still (the pod then boots the Wan I2V pair instead of the T2V pair, so the still job needs no second download; never for a film without a still), and the clip length in seconds as a number followed by s when the length is known (a missing length is treated as 5 seconds; an unknown or missing choice is the default video model): it
+- EARLY POD START (HARD RULE): on any clear image or video generation request — including experiments or
+  requests where the user asks for concept approval first — still include start_pod or start_pod_video in
+  your FIRST fetch block (the same block as the creative inputs) when the attached live app state shows no
+  pod running or starting, so the pod boots while you design and while the user reviews (when pod parking is
+  ON, a pod from a turn that ends without a plan finishes booting and parks ready for the next turn rather
+  than being wasted). On a follow-up turn where the user approves a concept or says to proceed, if the
+  attached live app state still shows no pod running or starting, include start_pod or start_pod_video in
+  your FIRST fetch block. When the request will generate a normal IMAGE on the default base family, use
+  start_pod. Never use start_pod for chat, questions, edits, video, a different base model or an unusual VRAM
+  need, and never use it twice in one turn. For a clear VIDEO request, when the attached state shows no pod
+  running or starting, include start_pod_video instead (never both) in the FIRST fetch block, giving the query the video model choice (minimax, wan22, wan22_i2v, wanh3 (the WanH3 Hybrid: a Wan draft, from the text or from the opening still as the exact first frame, refined by H3 at full resolution) or wani2vh3 (the Pseudo-hybrid, a different, separate model; never call one by the other's name)), the word draft when the user asks for a draft, quick or cheap test, the word still when the WanH3 film opens from a still (the pod then boots the Wan I2V pair instead of the T2V pair, so the still job needs no second download; never for a film without a still), and the clip length in seconds as a number followed by s when the length is known (a missing length is treated as 5 seconds; an unknown or missing choice is the default video model): it
   boots the pod with the default image stack for the opening still AND the saved default video set of that model choice, with the GPU sized for one piece of that length.
   Never use start_pod_video for chat, questions or edits, and never twice in one turn. start_pod runs in the background: it answers at once, and you keep designing
   without waiting for the pod to be chosen or to boot. start_pod boots the pod with the default model stack; any model beyond that stack
   reaches the booting pod through your plan's add_model steps. If start_pod answers that a pod is already
   starting or running, or that it was refused, carry on with the normal plan. If your turn ends without a
-  generation plan, the app terminates the pod it started for you.
+  generation plan, the app terminates the pod it started for you (unless pod parking is ON, in which case it finishes booting and parks ready for the next turn).
 - use_default_models (and add_model) MUST come BEFORE launch_pod: models are queued WITHOUT a pod;
   launch_pod boots the pod WITH the queued models. A pod launched while the queue is empty is REFUSED.
 - The plan MUST END with enqueue_generation — the GENERATION QUEUE. The app returns INSTANTLY and
