@@ -1288,3 +1288,10 @@ False flags: "build 6" are reads and edits of the build script; no build ran.
 - **Scorecard:** 43m 43s cumulative (3 user tasks). Main [Neon Low]: 31 API steps, avg 63k/step (94% cache). 8 Hydrogen Low helpers: 4–13 steps each, avg 25k–50k. 0 polling, 0 foreground waits >60s, 1 background build per task (in helper).
 - **Misses:** None.
 - **Next time:** Keep delegating log digging and implementation+build to short, focused Hydrogen Low helpers.
+
+## 2026-12-31 — Antigravity — Require CUDA 12.8+ RunPod hosts, build from .spec, background startup sweeps
+
+- **Task:** Fix RunPod CUDA driver mismatch (`allowedCudaVersions`), speed up exe rebuilds (`.spec` build + `upx=False` + drop duplicate `pre_build_check.py`), and speed up app startup (background startup sweeps + fast `time_lock` check), rebuild exe (`113.7s`), push (`f795ffd`), and auto-handoff at 41-step hard cutoff.
+- **Scorecard:** 1h 4m cumulative (4 user tasks). Main [Neon Low]: 42 API steps, avg 70k/step (95% cache). 11 Hydrogen Low helpers: 4–15 steps each, avg 25k–50k. 0 polling, 0 foreground waits >60s, 4 background builds (1 per task, all in helpers).
+- **Misses:** None.
+- **Next time:** Keep delegating log digging and implementation+build to short, focused Hydrogen Low helpers, and hand off cleanly at the 40-step cutoff.
