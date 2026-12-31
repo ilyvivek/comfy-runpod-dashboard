@@ -1250,3 +1250,12 @@ Numbers: main 20 steps, 139k average context; helper C 28 steps at 141k; helper 
 Went well: the main model judged the redesign from its own screenshots and fixed it in one pass; four page checks ran in parallel.
 Misses: main context jumped by printing a whole diff, the full style sections and ten tall screenshots; a repeated test difference was first called a timing blip and was only traced (to the mock's empty pod status) after it came back.
 Next time: open cropped or downsized screenshots; trace any test difference before calling it noise.
+
+## 2026-12-31 — Claude Code — Progress bar review, plan card time left, rebuild
+
+Task: reviewed and restyled the job-card progress bars, added whole-plan time left to the plan card, one rebuild.
+Numbers: main ~14 steps at ~105k average context (hand-off, full diff and pictures loaded early); helper D2 19 steps at 117k average; one build, in a helper; mock checks 25/25 passed.
+Good: independent checks ran in parallel; look judged from one combined picture; both new backend modules added to the exe verifier.
+Real misses: D2 passed 100k average although it had one item (large reads of ah_create.js); a quoting mistake in a patched test script cost one repeat run; the full 500-line diff was printed in the main chat.
+False flags: "build 4" are greps and the pre-build check, no build ran in the main chat.
+Next time: give a UI helper the exact line ranges to read; judge a progress design by which words belong to which bar.
