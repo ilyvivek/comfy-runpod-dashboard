@@ -2777,12 +2777,11 @@
         const live = liveDetail(j);
         const secs = genSecs(j);
         const dur = secs ? fmtStatDur(secs) : "";
-        // NO REPETITION (2026-12-18): a finished card says "Saved" once (no extra "done"; the size is a chip);
-        // a running card shows its stage only as the highlighted pill and its step only in the progress line.
-        const badge = isWaiting ? "queued" : (isRunning && live.step) ? `${live.pct}%` : isFailed ? "failed" : "";
-        const stateText = isDone
-            ? "✓ Saved to gallery"
-            : isFailed ? (j.error || "Generation failed")
+        // NO REPETITION: every card says its status once, as the pill beside the title (2026-12-31).
+        // The line below the title is only for a reason: why it failed, or what it is waiting for.
+        const badge = isWaiting ? "Queued" : isLoading ? "Getting ready" : isRunning ? "Generating" : isDone ? "✓ Saved"
+            : isFailed ? "Failed" : st === "cancelled" ? "Cancelled" : "";
+        const stateText = isFailed ? (j.error || "Generation failed")
             : (isWaiting && st === "preparing") ? live.text
             : "";
         return { st, isWaiting, isRunning, isLoading, isFailed, isDone, live, dur, badge, stateText, p };
@@ -3677,7 +3676,7 @@
                       pipsHtml + `</div>`
                     : "";
                 const phCls = (isRunning || isLoading) ? " shimmer" : "";
-                const placeholder = `<div class="ah-out-thumb-placeholder${phCls}">${isWaiting ? "Queued" : isFailed ? "Failed" : t.st === "cancelled" ? "Cancelled" : isDone ? "Loading…" : "Working…"}</div>`;
+                const placeholder = `<div class="ah-out-thumb-placeholder${phCls}">${isWaiting ? "···" : isFailed ? "!" : t.st === "cancelled" ? "✕" : isDone ? "Loading…" : "Working…"}</div>`;
                 // A live preview has no picture until the first preview frame exists: that is NOT an error, it keeps the
                 // soft "Rendering…" placeholder and the next tick tries again. Only a finished image whose file AND fallback
                 // both fail shows the calm "File missing" state.
@@ -3710,8 +3709,10 @@
                     cardDetailsHtml(j, xpIt, firstOut) +
                     `</div></div></div>`;
 
+                const xpBox = xpBoxHtml(xpIt, key);
+                const footHtml = `<div class="ah-out-actions ah-out-foot">${actHtml}</div>`;
                 out.push(
-                    `<article class="ah-gs ah-out-card${land ? " land" : ""}" data-job-key="${esc(key)}" data-out-name="${esc(firstOut)}" data-out-date="${esc(outUrls.date)}">` +
+                    `<article class="ah-gs ah-out-card${land ? " land" : ""}${(!imgSrc && !isVidOut && !isRunning && !isLoading) ? " nopic" : ""}" data-job-key="${esc(key)}" data-out-name="${esc(firstOut)}" data-out-date="${esc(outUrls.date)}">` +
                     `<div class="ah-out-card-main">` +
                     `<button type="button" class="ah-tile ah-out-thumb" data-ah-open-output="${esc(firstOut)}" aria-label="${esc(title)}"${isVidOut ? ` data-vid-src="${esc(fallbackUrl)}" onmouseenter="${esc(vidHoverOn)}" onmouseleave="${esc(vidHoverOff)}"` : ""}>` +
                     thumbInner +
@@ -3728,9 +3729,8 @@
                     piecesHtml(j, isRunning || isLoading) +
                     extraFilesHtml(j) +
                     (window.AHTimeline ? window.AHTimeline.cardHtml(j, firstOut) : "") +
-                    `</div></div>` +
-                    xpBoxHtml(xpIt, key) +
-                    `<div class="ah-out-actions ah-out-foot">${actHtml}</div>` +
+                    // Buttons come last: beside the picture on a normal card, under the intent box on an experiment card.
+                    (xpBox ? `</div></div>${xpBox}${footHtml}` : `${footHtml}</div></div>`) +
                     detailsHtml +
                     `</article>`
                 );
@@ -3890,7 +3890,7 @@
         return `<div class="ah-xp-rate" data-xp-name="${esc(it.name)}" data-xp-date="${esc(it.date)}">` +
             `<div class="ah-xp-row"><div class="ah-xp-stars" role="group" aria-label="Score out of 10">${stars}</div><span class="ah-xp-score"></span>` +
             `<button type="button" class="ah-b ah-xp-pin" data-xp-pin="${esc(it.name)}">Compare</button></div>` +
-            `<textarea class="ah-xp-note" rows="2" data-xp-note="${esc(it.name)}" aria-label="Your note on ${esc(it.name)}" placeholder="Your note…"></textarea>` +
+            `<textarea class="ah-xp-note" rows="1" data-xp-note="${esc(it.name)}" aria-label="Your note on ${esc(it.name)}" placeholder="Your note…"></textarea>` +
             `</div>`;
     }
 

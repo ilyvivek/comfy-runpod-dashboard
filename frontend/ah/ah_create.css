@@ -1276,8 +1276,8 @@ html.ah .ah-out-live-badge {
     font-size: 10.5px;
     padding: 3px 7px;
     border-radius: 999px;
-    background: var(--glass2);
-    color: var(--text);
+    background: rgba(0, 0, 0, .6);
+    color: #fff;
 }
 html.ah .ah-out-fav-badge {
     position: absolute;
@@ -1310,8 +1310,10 @@ html.ah .ah-out-title {
     -webkit-box-orient: vertical;
     overflow-wrap: anywhere;
 }
-html.ah .ah-out-badge { font-size: 11.5px; color: var(--dim); white-space: nowrap; }
-html.ah .ah-out-badge.active, html.ah .ah-out-state.active { color: var(--accent); }
+html.ah .ah-out-badge { flex: none; padding: 1px 8px; border-radius: 999px; background: var(--field); border: 1px solid var(--line); font-size: 11px; line-height: 1.5; color: var(--dim); white-space: nowrap; }
+html.ah .ah-out-badge.active { color: var(--text); background: rgba(var(--accent-rgb), .18); border-color: rgba(var(--accent-rgb), .4); }
+html.ah .ah-out-state.active { color: var(--accent); }
+html.ah .ah-out-badge.fail { border-color: currentColor; }
 html.ah .ah-out-badge.fail, html.ah .ah-out-state.fail { color: var(--danger); }
 html.ah .ah-out-state { font-size: 12px; line-height: 1.4; color: var(--dim); }
 html.ah .ah-out-detail-txt { font-size: 11.5px; color: var(--dim); }
@@ -1402,13 +1404,14 @@ html.ah .ah-out-empty {
 /* "Experiment intent" box: a soft accent tint; heading and tags, three lines of intent, then the score and note */
 html.ah .ah-xp-box { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 10px; border-radius: 14px; background: rgba(var(--accent-rgb), .09); border: 1px solid rgba(var(--accent-rgb), .22); }
 html.ah .ah-xp-box-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; min-height: 20px; }
-html.ah .ah-xp-title { font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--dim); }
+html.ah .ah-xp-title { font-size: 12px; font-weight: 600; color: var(--text); }
 html.ah .ah-xp-tags { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 html.ah .ah-xp-role, html.ah .ah-xp-box .ah-xp-id { display: inline-block; margin: 0; padding: 1px 7px; border-radius: 999px; background: var(--field); border: 1px solid var(--line); color: var(--text); font-size: 11px; line-height: 1.5; }
 html.ah .ah-xp-intent { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
 html.ah .ah-xp-text { margin: 0; align-self: stretch; font-size: 12px; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 html.ah .ah-xp-intent.open .ah-xp-text { display: block; }
-html.ah .ah-xp-more { all: unset; cursor: pointer; font-size: 11.5px; font-weight: 500; line-height: 20px; color: var(--accent); }
+html.ah .ah-xp-more { all: unset; cursor: pointer; font-size: 11.5px; font-weight: 500; line-height: 20px; color: var(--dim); text-decoration: underline; text-underline-offset: 3px; }
+html.ah .ah-xp-more:hover { color: var(--text); }
 html.ah .ah-xp-more:focus-visible { outline: 2px solid var(--accent); border-radius: 6px; }
 html.ah .ah-xp-more[hidden] { display: none; }
 html.ah .ah-out-plan-head.ah-xp-head { flex-wrap: wrap; }
@@ -1434,8 +1437,10 @@ html.ah .ah-b.ah-xp-pin.on { background: var(--accent); color: var(--accentText)
 html.ah .ah-xp-note {
     width: 100%;
     box-sizing: border-box;
-    min-height: 46px;
-    resize: vertical;
+    min-height: 32px;
+    max-height: 180px;
+    field-sizing: content;   /* one line until something is typed, then as tall as the note */
+    resize: none;
     border: 0;
     outline: 0;
     border-radius: 10px;
@@ -1623,10 +1628,6 @@ html.ah .ah-drop-char-pick {
 }
 
 /* Day mode adjustments */
-html.ah.ah-day .ah-out-live-badge {
-    background: color-mix(in srgb, var(--ah-base) 75%, transparent);
-    color: var(--text);
-}
 
 /* ============================================================
    2026-12-18 — Create page: Sessions header buttons, search slide-out, chat menu cleanup,
@@ -3223,8 +3224,8 @@ html.ah .edit-confirm-acts .btn { padding: 5px 16px; font-size: 12px; border-rad
     margin-left: 4px;
 }
 .ah-nb-backend-trying {
-    border-color: rgba(124, 156, 255, 0.35);
-    color: var(--accent, #7c9cff);
+    border-color: rgba(var(--accent-rgb), .4);
+    color: var(--text);
 }
 .ah-nb-stage-pill {
     color: var(--accent, #7c9cff);
@@ -3282,9 +3283,9 @@ html.ah .edit-confirm-acts .btn { padding: 5px 16px; font-size: 12px; border-rad
 html.ah .ah-xp-id { display: inline-block; margin-right: 6px; padding: 1px 7px; border-radius: 999px; background: var(--field); border: 1px solid var(--line); color: var(--text); font-size: 11px; font-weight: 600; letter-spacing: .06em; }
 html.ah .ah-ses-when { flex: 0 0 auto; font-size: 11px; color: var(--dim); white-space: nowrap; }
 html.ah #ah-exp-bar.closed .ah-exp-bar-row { display: none; }
-html.ah #ah-outputs-panel .ah-out-grid[data-xp-grid] { grid-template-columns: repeat(auto-fill, minmax(188px, 1fr)); }
+html.ah #ah-outputs-panel .ah-out-grid[data-xp-grid] { grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); }
 html.ah #ah-outputs-panel .ah-out-grid[data-xp-grid] .ah-out-card .ah-out-card-main { flex-direction: column; align-items: stretch; gap: 8px; }
-html.ah #ah-outputs-panel .ah-out-grid[data-xp-grid] .ah-out-card .ah-out-thumb { align-self: center; width: min(100%, 165px); max-height: 220px; }
+html.ah #ah-outputs-panel .ah-out-grid[data-xp-grid] .ah-out-card .ah-out-thumb { width: 100%; max-height: 320px; background: var(--field); }
 html.ah #ah-outputs-panel .ah-out-grid[data-xp-grid] .ah-out-card.land .ah-out-thumb { width: 100%; }
 html.ah #ah-outputs-panel .ah-out-grid[data-xp-grid] .ah-out-thumb img { object-fit: contain; }
 html.ah #ah-outputs-panel .ah-out-grid[data-xp-grid] .ah-xp-star { font-size: 16px; }
@@ -3310,6 +3311,23 @@ html.ah .ah-out-facts:empty { display: none; }
 html.ah .ah-out-facts > span:not(:last-child)::after { content: "·"; margin: 0 6px; opacity: .6; }
 html.ah .ah-out-facts .ah-out-time { color: var(--text); }
 html.ah .ah-out-actions { align-items: center; row-gap: 6px; }
+/* the first text button lines up with the text above it */
+html.ah .ah-out-foot > .ah-b:first-child { margin-left: -10px; }
+html.ah .ah-out-body > .ah-out-foot { padding-top: 4px; }
+/* the text column is as tall as the picture, so its buttons sit level with the picture's lower edge */
+html.ah .ah-out-card .ah-out-card-main { align-items: stretch; }
+html.ah .ah-out-card .ah-out-thumb { align-self: flex-start; }
+html.ah #ah-outputs-panel[data-cols="2"] .ah-out-card .ah-out-card-main { flex: 1 1 auto; }
+html.ah #ah-outputs-panel[data-cols="2"] .ah-out-grid[data-xp-grid] .ah-out-card .ah-out-card-main { flex: none; }
+html.ah #ah-outputs-panel[data-cols="2"] .ah-out-card .ah-out-body, html.ah #ah-outputs-panel[data-tiny="1"] .ah-out-card .ah-out-body { flex: 1 1 auto; }
+html.ah .ah-out-body .ah-out-actions:not(.ah-out-foot) { margin-top: 0; }   /* clip and shot buttons stay under their own line */
+html.ah .ah-out-body .ah-out-actions:not(.ah-out-foot) > .ah-b:first-child:not(.ah-outline) { margin-left: -10px; }
+html.ah .ah-out-card.nopic .ah-out-thumb-placeholder { font-size: 20px; opacity: .75; }
+/* no picture yet: a low box instead of a tall empty one, and the card is not stretched to its neighbour's height */
+html.ah #ah-outputs-panel .ah-out-grid .ah-out-card.nopic { align-self: start; }
+html.ah #ah-outputs-panel .ah-out-grid .ah-out-card.nopic .ah-out-thumb { width: 100%; aspect-ratio: 16 / 9; }
+/* a job without a picture stays a compact row in the one-column list */
+html.ah #ah-outputs-panel:not([data-cols="2"]):not([data-tiny="1"]) .ah-out-grid:not([data-xp-grid]) .ah-out-card.nopic .ah-out-thumb { width: 84px; aspect-ratio: 3 / 4; }
 html.ah .ah-out-details .ah-out-details-grid { grid-template-columns: 108px minmax(0, 1fr); overflow-wrap: anywhere; }
 html.ah .ah-q-reclaim { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--dim); cursor: pointer; }
 html.ah .ah-q-reclaim input { accent-color: var(--accent); margin: 0; }
