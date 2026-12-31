@@ -1234,3 +1234,11 @@ Task: Clarify open_questions replace rule in backend/tier0_rules.md and dist/tie
 Numbers: Follow-up delegated cleanly to fresh Hydrogen Low helper; 1 background build; 0 main-model builds/harness/polling.
 Misses: Helper did not relaunch ComfyRunPodDashboard.exe when Get-Process returned empty; fixed immediately in main.
 Strategy: Keep reminding build helpers to relaunch dist\ComfyRunPodDashboard.exe if not running after build.
+
+## 2026-12-31 — Claude Code — Job progress and edit window, part 1
+
+Job progress batch, part 1 of 2: data format, backend stages/time left (5b966cf, 7ff499d), expanded edit window (876ccf6). No build yet.
+Numbers: main 17 API steps, 107k avg. Helpers: backend 26 steps at 151k avg, edit window 35 steps at 136k avg. No builds, no harness, no foreground waits.
+Good: one written data format before any helper; two helpers with separate files ran in parallel; diff review found that a plan's time left ignored jobs queued ahead, fixed and tested.
+Misses: both helpers passed 100k average; the backend brief held a new module, history, wiring and an endpoint. Main reached the size limit after half the batch (large first look-ups).
+Next time: split a new backend module from its wiring; one item group per UI helper.
