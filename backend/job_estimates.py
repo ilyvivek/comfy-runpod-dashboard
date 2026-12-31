@@ -505,8 +505,9 @@ def plan_jobs(action: dict[str, Any]) -> list[dict[str, Any]]:
 
 def combine_run(run_id: str, session_status: str, jobs: list[dict[str, Any]], planned: list[dict[str, Any]],
                 pod_s: Optional[float], downloads_s: Optional[float], total_steps: int,
-                now: Optional[float] = None) -> dict[str, Any]:
-    """Pure sum for one run. jobs: queue job dicts; planned: [{"eta_s", "basis"}] for steps not queued yet."""
+                now: Optional[float] = None, ahead: Optional[list[dict[str, Any]]] = None) -> dict[str, Any]:
+    """Pure sum for one run. jobs: queue job dicts; planned: [{"eta_s", "basis"}] for steps not queued yet;
+    ahead: other runs' unfinished jobs that go first (their time counts, their number does not)."""
     now = now or time.time()
     live = [j for j in jobs if j.get("status") not in ("done", "failed", "cancelled")]
     ended = [j.get("status") for j in jobs if j not in live]
@@ -523,7 +524,7 @@ def combine_run(run_id: str, session_status: str, jobs: list[dict[str, Any]], pl
     else:
         state = "unknown"
     etas, bases, moving = [], set(), False
-    for j in live:
+    for j in live + ((ahead or []) if left else []):
         p = j.get("progress") or {}
         if p.get("eta_s") is not None:
             eta = p["eta_s"]
@@ -578,7 +579,8 @@ def run_estimate(run_id: str) -> dict[str, Any]:
         from backend import agent_loop
         from backend.generation_queue import generation_queue
         session = agent_loop.get_session(run_id)
-        jobs = [j for j in generation_queue.list_jobs() if run_id and j.get("run_id") == run_id]
+        every = generation_queue.list_jobs()
+        jobs = [j for j in every if run_id and j.get("run_id") == run_id]
         status = str(session.status) if session else ""
         planned, total = [], 0
         if session:
@@ -608,7 +610,15 @@ def run_estimate(run_id: str) -> dict[str, Any]:
             pod_s, _booting = _boot_left(session, now)
             dl = downloads_left(now) - (pod_s or 0.0)  # downloads inside the start-up time are counted once
             downloads_s = round(dl, 1) if dl > 0 else None
-        return combine_run(run_id, status, jobs, planned, pod_s, downloads_s, total, now)
+        # Pod jobs run one after another in queue order: other runs' jobs in front of this run's last one go first.
+        ahead = []
+        if needs_pod:
+            own = [i for i, j in enumerate(every) if j in jobs and j.get("source") != "nano_banana"
+                   and j.get("status") not in ("done", "failed", "cancelled")]
+            last = len(every) if any(p["eta_s"] is not None for p in planned) else max(own, default=0)
+            ahead = [j for j in every[:last] if j not in jobs and j.get("source") != "nano_banana"
+                     and j.get("status") not in ("done", "failed", "cancelled")]
+        return combine_run(run_id, status, jobs, planned, pod_s, downloads_s, total, now, ahead)
     except Exception as exc:
         logger.warning("[Progress] Could not estimate run %s: %s", run_id, exc)
         return {"ok": True, "run_id": run_id, "state": "unknown", "eta_s": None, "ticking": False,
