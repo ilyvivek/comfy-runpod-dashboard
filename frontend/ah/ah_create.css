@@ -1321,21 +1321,18 @@ html.ah .ah-out-detail-txt:empty { display: none; }
 html.ah .ah-out-progress { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin-top: 2px; }
 html.ah .ah-out-progress:empty { display: none; }
 
-/* job progress: one line of words, the overall bar, one thin segment per real stage, the step count */
+/* job progress: time left and percent, the overall bar; below it one thin segment per real stage and what is happening now */
 html.ah .ah-prog-line { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; font-size: 12px; line-height: 1.4; font-variant-numeric: tabular-nums; }
 html.ah .ah-prog-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
-html.ah .ah-prog-left { flex: none; white-space: nowrap; color: var(--dim); }
+html.ah .ah-prog-pct { flex: none; white-space: nowrap; color: var(--dim); }
 html.ah .ah-out-progress .ah-bar { flex: none; }
-/* too narrow for both on one line: always two lines, so nothing jumps when the words change */
-html.ah .ah-out-progress[data-ah-prog] { container-type: inline-size; }
-@container (max-width: 290px) { html.ah .ah-prog-line { flex-direction: column; align-items: stretch; gap: 0; } }
 /* each segment is 9px tall so it can be hovered for its name, and shows as a 3px line */
-html.ah .ah-prog-stages { display: flex; gap: 3px; margin: -4px 0; }
+html.ah .ah-prog-stages { display: flex; gap: 4px; margin: 0 0 -4px; }
 html.ah .ah-seg { flex: 1 1 0; min-width: 0; height: 9px; padding: 3px 0; box-sizing: border-box; border-radius: 4px / 5px; background: var(--field) content-box; }
-html.ah .ah-seg.done { background: var(--accent) content-box; opacity: .7; }
+html.ah .ah-seg.done { background: var(--accent) content-box; opacity: .55; }
 html.ah .ah-seg.active { flex-grow: 2; background: var(--accent2) content-box; animation: ahSegPulse 1.1s ease-in-out infinite alternate; }
 @keyframes ahSegPulse { from { opacity: 1; } to { opacity: .5; } }
-html.ah .ah-prog-steps, html.ah .ah-prog-note { min-height: 1.4em; font-size: 12px; line-height: 1.4; color: var(--dim); font-variant-numeric: tabular-nums; }
+html.ah .ah-prog-now, html.ah .ah-prog-note { min-height: 1.4em; font-size: 12px; line-height: 1.4; color: var(--dim); font-variant-numeric: tabular-nums; }
 html.ah .ah-bar.ah-prog-unknown > i { width: 35%; animation: ahProgSlide 1.6s ease-in-out infinite alternate; }
 @keyframes ahProgSlide { from { transform: translateX(0); } to { transform: translateX(186%); } }
 @media (prefers-reduced-motion: reduce) {
@@ -3356,3 +3353,8 @@ html.ah.ah-scrolling #assistant-messages .agent-req-line .agent-req-dot { animat
 /* Gauges and bars glide after each update; while scrolling they step straight to the new value (same reason). */
 html.ah.ah-scrolling .ah-bar > i,
 html.ah.ah-scrolling .ah-gauge * { transition: none !important; }
+
+/* ---------- whole-plan time left on the plan card ---------- */
+.ah-run-eta { font-size: 12px; line-height: 1.4; color: var(--dim, var(--text-2)); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0 0 6px; }
+.ah-run-eta.wait { color: var(--text, var(--text-0)); }
+html.ah #assistant-messages .ah-plan-sheet .ah-run-eta { margin: -8px 16px 10px; }

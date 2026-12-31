@@ -1377,6 +1377,9 @@
             const type = ev && ev.type;
             const d = (ev && ev.data) || {};
             let render = true;
+            if (type === "run_estimate") { acceptRunEstimate(d); return; }
+            // an approval or a step changes the plan's time without always sending a new estimate: ask again
+            if (/^agent_/.test(String(type || "")) && d.run_id) fetchRunEstimate(aliasRun(d.run_id));
             if (type === "job_progress") {
                 render = false;   // only texts and widths change: no card is redrawn
                 const id = String(d.job_id || "");
@@ -2500,7 +2503,7 @@
         const note = job.source === "nano_banana" && busy ? String(job.nb_message || (job.nb_stage ? _nbStageLabel(job.nb_stage) : "")) : "";
         if (!p || p.state === "failed" || p.state === "cancelled") {
             // nothing known: the plain old text with a moving bar, and no invented numbers
-            return busy ? { what: note || liveDetail(job).text, right: "", pct: null, stages: [], steps: "", tip: "", note: "" } : null;
+            return busy ? { what: note || liveDetail(job).text, right: "", pct: null, idle: false, stages: [], now: "", tip: "", note: "" } : null;
         }
         const running = p.state === "running";
         if (running) runProgTicker();
@@ -2509,14 +2512,8 @@
         }));
         const active = stages[p.stage] || null;
         const left = liveLeft(p.eta_s, p.as_of, running);
-        let what = active ? active.label : "", right = "";
-        if (p.state === "waiting") {
-            right = left == null ? "Estimating..." : `${fmtAbout(left)} once it starts`;
-            if (!what) { what = right; right = ""; }
-        } else {
-            what = what || (running ? "Working" : "Finishing");
-            right = running ? fmtLeft(left) : "Almost done";
-        }
+        const what = p.state === "waiting" ? (left == null ? "Estimating..." : `${fmtAbout(left)} once it starts`)
+            : running ? fmtLeft(left) : "Almost done";
         // the bar glides between snapshots at the pace the time left implies, never past the end of the active stage
         let pct = Number(p.pct) || 0;
         if (running && Number(p.eta_s) > 0) {
@@ -2527,32 +2524,36 @@
         const was = PROG_SHOWN[id];
         if (was && was.attempt === p.attempt) pct = Math.max(pct, was.pct);
         PROG_SHOWN[id] = { attempt: p.attempt, pct };
+        // not started: words only, no empty bars
+        const idle = p.state === "waiting" && !(pct > 0);
         let steps = "";
         if (running && p.step != null && p.steps) {
             steps = (p.passes > 1 ? `Pass ${p.pass} of ${p.passes}, ` : "") + `${p.step} of ${p.steps} steps done`;
         }
-        return { what, right, pct: Math.min(100, pct), stages, steps, tip: steps && p.step_s ? `${p.step_s} s per step` : "", note };
+        pct = Math.min(100, pct);
+        const now = [active ? active.label : running ? "Working" : "", steps].filter(Boolean).join(" · ");
+        return { what, right: idle ? "" : `${Math.floor(pct)}%`, pct, idle, stages: idle ? [] : stages, now, tip: steps && p.step_s ? `${p.step_s} s per step` : "", note };
     }
 
     const SEG_WORD = { todo: "not started", active: "now", done: "done" };
 
     // The parts a block is made of; texts and widths change in place while this stays the same.
     function progShape(v) {
-        return v ? `${v.pct == null ? "u" : "k"}|${v.stages.map((s) => s.key).join(",")}|${v.note ? 1 : 0}` : "";
+        return v ? `${v.idle ? "w" : v.pct == null ? "u" : "k"}|${v.stages.map((s) => s.key).join(",")}|${v.note ? 1 : 0}` : "";
     }
 
     function progInnerHtml(v) {
         if (!v) return "";
-        const bar = v.pct == null
+        const bar = v.idle ? "" : v.pct == null
             ? `<div class="ah-bar live ah-prog-unknown" role="progressbar" aria-label="Overall progress"><i></i></div>`
             : `<div class="ah-bar live" role="progressbar" aria-label="Overall progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(v.pct)}"><i style="width:${v.pct.toFixed(1)}%"></i></div>`;
         const segs = v.stages.map((s) => {
             const tip = `${s.label}: ${SEG_WORD[s.state]}`;
             return `<span class="ah-seg ${s.state}" role="listitem" title="${esc(tip)}" aria-label="${esc(tip)}"></span>`;
         }).join("");
-        return `<div class="ah-prog-line"><span class="ah-prog-what" title="${esc(v.what)}">${esc(v.what)}</span><span class="ah-prog-left">${esc(v.right)}</span></div>` +
+        return `<div class="ah-prog-line"><span class="ah-prog-what" title="${esc(v.what)}">${esc(v.what)}</span><span class="ah-prog-pct">${esc(v.right)}</span></div>` +
             bar +
-            (segs ? `<div class="ah-prog-stages" role="list">${segs}</div><div class="ah-prog-steps" title="${esc(v.tip)}">${esc(v.steps)}</div>` : "") +
+            (segs ? `<div class="ah-prog-stages" role="list">${segs}</div><div class="ah-prog-now" title="${esc(v.tip)}">${esc(v.now)}</div>` : "") +
             (v.note ? `<div class="ah-prog-note">${esc(v.note)}</div>` : "");
     }
 
@@ -2574,8 +2575,8 @@
             if (title != null && n.title !== title) n.title = title;
         };
         put(".ah-prog-what", v.what, v.what);
-        put(".ah-prog-left", v.right);
-        put(".ah-prog-steps", v.steps, v.tip);
+        put(".ah-prog-pct", v.right);
+        put(".ah-prog-now", v.now, v.tip);
         put(".ah-prog-note", v.note);
         if (v.pct != null) {
             const bar = el.querySelector(".ah-bar");
@@ -2607,11 +2608,83 @@
         return running;
     }
 
+    // ---- whole-plan time left: one line on the plan card in the chat (display only, 2026-12-31) ------------------
+    const RUNEST = {};      // run id -> the newest answer from /api/estimates/run or a run_estimate event (null = asked, none yet)
+    const RUNEST_REQ = {};  // run id -> { busy, again }
+
+    function acceptRunEstimate(d) {
+        const id = String((d && d.run_id) || "");
+        if (!id || !d.state) return;
+        const old = RUNEST[id];
+        if (old && Number(d.as_of || 0) < Number(old.as_of || 0)) return;   // an older answer never replaces a newer one
+        RUNEST[id] = d;
+        if (!old || old.state !== d.state) clog(`Plan time for run ${id}: state is now "${d.state}", seconds left ${d.eta_s == null ? "unknown" : d.eta_s}.`);
+        if (paintRunEst()) runProgTicker();
+    }
+
+    async function fetchRunEstimate(id) {
+        const req = RUNEST_REQ[id] || (RUNEST_REQ[id] = { busy: false, again: false });
+        if (req.busy) { req.again = true; return; }
+        req.busy = true;
+        if (!(id in RUNEST)) RUNEST[id] = null;
+        try {
+            acceptRunEstimate(await apiJson(`/api/estimates/run/${encodeURIComponent(id)}`));
+        } catch (e) {
+            if (!req.failed) clog(`Could not get the plan time for run ${id}, so no time line is shown: ${e && e.message || e}`, "warn");
+            req.failed = true;
+        }
+        req.busy = false;
+        if (req.again) { req.again = false; fetchRunEstimate(id); }
+    }
+
+    // "" = no line at all.
+    function runEstText(d) {
+        if (d.state === "needs_approval") return d.eta_s == null ? "Waiting for you" : `Waiting for you, ${fmtAbout(d.eta_s).replace(/^About/, "about")} once approved`;
+        if (d.state === "running") return fmtLeft(liveLeft(d.eta_s, d.as_of, !!d.ticking));
+        return "";
+    }
+
+    // Writes the line on every plan card (After Hours plan sheet, or the classic plan card). true = a time is counting down.
+    function paintRunEst() {
+        let counting = false;
+        document.querySelectorAll("#assistant-messages .ah-plan-sheet, #assistant-messages .plan-card, #chat-gen-list .plan-card").forEach((el) => {
+            const sheet = el.classList.contains("ah-plan-sheet");
+            const id = aliasRun((sheet ? el.dataset.run : el._runId || el.dataset.runId) || "");
+            // not needed: a sheet that already shows how the plan ended, or the hidden classic card behind the sheet
+            const skip = sheet ? /^(finished|failed|denied)$/.test(el.dataset.state || "") : AH.isOn();
+            if (id && !skip && !(id in RUNEST)) fetchRunEstimate(id);
+            const d = id && !skip ? RUNEST[id] : null;
+            const text = d ? runEstText(d) : "";
+            let line = el.querySelector(".ah-run-eta");
+            if (!text) { if (line) line.remove(); return; }
+            if (d.state === "running" && d.ticking && liveLeft(d.eta_s, d.as_of, true) >= 1) counting = true;
+            if (!line) {
+                const head = el.querySelector(sheet ? ".ah-ps-head" : ".action-title");
+                if (!head) return;
+                line = document.createElement("div");
+                line.className = "ah-run-eta";
+                line.textContent = text;
+                head.after(line);
+            }
+            line.classList.toggle("wait", d.state === "needs_approval");
+            // change the text in place: replacing the node every second would wake the chat watchers and re-save the session
+            if (line.firstChild && line.firstChild.data !== text) line.firstChild.data = text;
+        });
+        return counting;
+    }
+
+    // Everything that ticks each second; false = nothing left to count.
+    function tickTimes() {
+        const cards = paintProg("");
+        const plans = paintRunEst();
+        return cards || plans;
+    }
+
     // One shared 1-second timer; it stops itself when nothing is running or the page is hidden.
     function runProgTicker() {
         if (progTimer || document.hidden) return;
         progTimer = setInterval(() => {
-            if (!document.hidden && paintProg("")) return;
+            if (!document.hidden && tickTimes()) return;
             clearInterval(progTimer);
             progTimer = null;
         }, 1000);
@@ -5640,6 +5713,7 @@
         box.querySelectorAll(".plan-status.sending").forEach((el) => { el.classList.remove("sending"); el.classList.add("finished"); });
         // a saved plan sheet is only a snapshot: the next pass re-derives its state from live data
         box.querySelectorAll(".ah-plan-sheet").forEach((el) => { el.dataset.restored = "1"; });
+        box.querySelectorAll(".ah-run-eta").forEach((el) => el.remove());   // a saved time is stale: it is asked for again
         const nConf = box.querySelectorAll(".edit-confirm").length;
         if (nConf) clog(`Restored chat holds ${nConf} edit confirmation note(s) (${box.querySelectorAll(".edit-confirm.no").length} rejected).`);
         if (n) clog(`Restored chat sealed: ${n} saved block(s), spinners cleared; plan sheets will take their state from live data.`);
@@ -5661,6 +5735,7 @@
             decorateThinking(box);
             hideLegacyPlanLines(box);
             syncPlanSheets(box);
+            if (paintRunEst()) runProgTicker();
             syncBootNotice(box);
             stampNewChildren(box);
             decorateTurns(box);
@@ -7486,7 +7561,7 @@
         const watch = (el, fn) => { if (el) new MutationObserver(fn).observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden"] }); };
         watch($("chat-gen-list"), () => {
             clearTimeout(wireEvents._genT);
-            wireEvents._genT = setTimeout(() => { syncOutputsRecords(); if (createVisible()) renderOutputsPanel(); }, 150);
+            wireEvents._genT = setTimeout(() => { syncOutputsRecords(); if (createVisible()) renderOutputsPanel(); if (paintRunEst()) runProgTicker(); }, 150);
         });
         watch($("assistant-messages"), () => {
             clearTimeout(wireEvents._snapT);
@@ -7501,7 +7576,7 @@
         window.addEventListener("beforeunload", saveOnUnload);
         document.addEventListener("visibilitychange", () => { if (document.hidden) saveOnUnload(); });
         // coming back to the page: catch the time left up at once and start counting again
-        document.addEventListener("visibilitychange", () => { if (!document.hidden && paintProg("")) runProgTicker(); });
+        document.addEventListener("visibilitychange", () => { if (!document.hidden && tickTimes()) runProgTicker(); });
         wireHoverBar();
         watchFavChanges();
         window.addEventListener("ah-plan-retry", (e) => onPlanRetry((e && e.detail) || {}));

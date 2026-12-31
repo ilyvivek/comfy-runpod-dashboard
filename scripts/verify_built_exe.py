@@ -557,6 +557,13 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # during a run stops the run instead of burning a self-correct round.
         ("deliberate-stop stops run (2026-11-28)", "the pod was terminated on purpose", "string"),
     ],
+    # 2026-12-31: overall job progress, time left and the whole-plan estimate.
+    "backend.job_progress": [
+        "Saving to your PC",
+    ],
+    "backend.job_estimates": [
+        "[Progress] Could not estimate run %s: %s",
+    ],
     "backend.stall_history": [
         # 2026-09-26 (user mandate): the stall history was REDESIGNED — a URL is
         # never-again only when VERIFIED dead (404/410) OR it stalled on 2
@@ -1714,6 +1721,8 @@ def main() -> int:
         ("frontend/ah/ah_gallery.js", "The file may be missing or damaged."),
         ("frontend/ah/ah_create.js", "ah-xp-rate"),
         ("frontend/ah/ah_create.js", "function morphTimeline"),
+        ("frontend/ah/ah_create.js", "ah-prog-now"),
+        ("frontend/ah/ah_create.js", "function paintRunEst"),
         ("frontend/ah/ah_create.js", "data-xp-star"),
         ("frontend/ah/ah_create.js", "keep what was half-typed in the chat box"),
         ("backend/main.py", "_actor_log_middleware"),
