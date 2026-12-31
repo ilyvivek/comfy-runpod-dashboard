@@ -1242,3 +1242,11 @@ Numbers: main 17 API steps, 107k avg. Helpers: backend 26 steps at 151k avg, edi
 Good: one written data format before any helper; two helpers with separate files ran in parallel; diff review found that a plan's time left ignored jobs queued ahead, fixed and tested.
 Misses: both helpers passed 100k average; the backend brief held a new module, history, wiring and an endpoint. Main reached the size limit after half the batch (large first look-ups).
 Next time: split a new backend module from its wiring; one item group per UI helper.
+
+## 2026-12-31 — Claude Code — Job cards part 2: redesign and progress bars
+
+Task: job cards part 2 (review of the edit window, card redesign, progress bars on cards).
+Numbers: main 20 steps, 139k average context; helper C 28 steps at 141k; helper D1 18 steps at 113k. No builds, no pods, no harness.
+Went well: the main model judged the redesign from its own screenshots and fixed it in one pass; four page checks ran in parallel.
+Misses: main context jumped by printing a whole diff, the full style sections and ten tall screenshots; a repeated test difference was first called a timing blip and was only traced (to the mock's empty pod status) after it came back.
+Next time: open cropped or downsized screenshots; trace any test difference before calling it noise.
