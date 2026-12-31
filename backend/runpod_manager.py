@@ -5712,6 +5712,8 @@ class RunPodManager:
                     "[PodManager] RACE SWAP: runner-up %s (%s @%s) became ready first in %.0f s while %s was still %s — promoting to active pod.",
                     pid, label, cloud_type, _el, old_pid, self.state.status,
                 )
+                _bg_entry = self._background_boots.get(pid) or {}
+                _swap_started = float(_bg_entry.get("started_at") or (time.time() - _el))
                 self.state.pod_id = pid
                 self.state.gpu_id = gpu.get("id")
                 self.state.gpu_label = label
@@ -5720,6 +5722,8 @@ class RunPodManager:
                 self.state.proxy_base_url = proxy
                 self.state.status = "ready"
                 self.state.comfy_ready = True
+                self.state.created_at = _swap_started
+                self.state.running_since = time.time()
                 self.state.vram_gb = self._infer_vram_gb(str(gpu.get("id") or ""), label)
                 self._all_pod_ids.add(pid)
                 self._boot_recorded_pod_ids.add(pid)
@@ -7966,7 +7970,7 @@ class RunPodManager:
             from urllib.parse import urlencode
             dl_url = f"{status_url}/download?{urlencode({'type': mtype, 'name': filename, 'url': url})}"
             try:
-                resp = await self._client.get(dl_url, timeout=20.0, headers=self.state.auth_headers or None)
+                resp = await self._client.get(dl_url, timeout=120.0, headers=self.state.auth_headers or None)
                 # VERIFY THE POD ACTUALLY ACCEPTED THE DOWNLOAD (fix 2026-10-01,
                 # seen live 18:58 run pod 2587nl17iwjrpq): the pod's status
                 # server used to have NO /download route, so this request fell
@@ -8018,7 +8022,7 @@ class RunPodManager:
                 if "timeout" in type(exc).__name__.lower():
                     # A ReadTimeout only means the pod did not ANSWER in time; the pod often
                     # starts the download anyway (seen live 2026-12-20: finished ~70 s later).
-                    _exc_txt = (f"no reply within 20 s ({type(exc).__name__}) - the pod may still be "
+                    _exc_txt = (f"no reply within 120 s ({type(exc).__name__}) - the pod may still be "
                                 f"downloading; watching for the file")
                     r_errors.append(f"{filename}: {_exc_txt}")
                     logger.warning("[PodManager] Live download request for %s: %s", filename, _exc_txt)
