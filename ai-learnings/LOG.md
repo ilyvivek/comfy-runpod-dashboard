@@ -1202,3 +1202,11 @@ Next time: an investigator compares each saved card figure with the log after a 
 - **Numbers:** Main 12 API steps (avg 54k/step, 72% cache hit); 1 Implementer helper on Gemini Hydrogen (Low) 12 API steps (avg 39k/step, 87% cache hit); 1 background build; 0 foreground waits >60s; 0 polling/timers; longest single look-only run = 1.
 - **What went well:** Found both root causes from `dist\dashboard.log` (including the AI's own thinking block) in 3 batched lookup turns, got plan approval before editing, delegated both edits + rebuild + commit/push cleanly to a single compact Hydrogen Low helper.
 - **Misses / next time:** None significant; keep keeping main-chat log queries compact and delegating edits + builds to Hydrogen Low helpers.
+
+## 2026-12-30 — Antigravity — Fix RACE SWAP queue+UI, runner-up boot stats, faster rebuild+launch
+
+- **Tool:** Antigravity
+- **Task:** Fix `RACE SWAP` queue stall (`status=ready`) and pod-card UI false-failure, record runner-up boot success/failure stats, remove `--clean` from normal rebuilds, and defer `desktop_app.py` backend imports
+- **Numbers:** Main 25 API steps (avg 76k/step, 88% cache hit); 2 parallel Hydrogen Low helpers (7 steps / 34k avg; 20 steps / 43k avg); 1 background build per fix batch; 0 foreground waits >60s; 0 polling/timers; longest single look-only run = 1.
+- **What went well:** Split the 5 approved items across 2 parallel Hydrogen Low helpers with disjoint files, then ran a single rebuild + push (`f7c370f` + `c6a6f1f`).
+- **Misses / next time:** None significant; keep splitting multi-layer work into parallel Hydrogen Low helpers.
