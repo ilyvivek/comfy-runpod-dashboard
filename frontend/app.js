@@ -12238,6 +12238,7 @@ async function init() {
                     }
                 }
                 if (failures.length || skipped) {
+                    approveAll.disabled = false;
                     toast(`Approve All: ${applied} applied, ${failures.length} failed, ${skipped} skipped (nothing to apply — fix or deny those cards individually).${failures.length ? ` First error: ${failures[0]}` : ""}`, "error");
                 } else {
                     toast("All proposals applied.", "success");
@@ -13270,6 +13271,11 @@ async function init() {
             if (sec.classList.contains("resolved")) return;
             collapseTo(kind, kind === "ok" ? "✓ Approved and applied" : "✕ Rejected");
         };
+        sec._markFail = (m) => {
+            sec.classList.add("failed");
+            sec.dataset.decision = "fail";
+            drawConfirm("fail", m);
+        };
 
         const resolve = (approved) => {
             approve.disabled = true;
@@ -13485,7 +13491,26 @@ async function init() {
                 for (const key of ["value", "url", "model_type", "find", "replace", "text", "new_text", "append", "op", "section", "kind", "title", "description", "category", "name", "source"]) {
                     if (edits[key]) actionToApply[key] = edits[key]();
                 }
-                const result = await applyAction(actionToApply);
+                let result;
+                try {
+                    result = await applyAction(actionToApply);
+                } catch (err) {
+                    const msg = err?.message || String(err);
+                    const _secs = Array.from(card.querySelectorAll(".edit-sec"));
+                    if (_secs.length) {
+                        _secs.forEach((sc) => { if (sc._markFail) sc._markFail(msg); });
+                    } else {
+                        let status = card.querySelector(".action-status");
+                        if (!status) {
+                            status = document.createElement("div");
+                            card.appendChild(status);
+                        }
+                        status.className = "action-status fail";
+                        status.textContent = `⚠ Apply failed: ${msg} — you can retry or deny.`;
+                        status.offsetHeight;
+                    }
+                    throw err;
+                }
                 pendingCards.delete(card);
                 const _secs = Array.from(card.querySelectorAll(".edit-sec"));
                 if (_secs.length) {
@@ -14012,7 +14037,26 @@ async function init() {
                     for (const key of ["value", "url", "model_type", "find", "replace", "text", "new_text", "append", "op", "section", "kind", "title", "description", "category", "name", "source"]) {
                         if (edits[key]) actionToApply[key] = edits[key]();
                     }
-                    const result = await applyAction(actionToApply);
+                    let result;
+                try {
+                    result = await applyAction(actionToApply);
+                } catch (err) {
+                    const msg = err?.message || String(err);
+                    const _secs = Array.from(card.querySelectorAll(".edit-sec"));
+                    if (_secs.length) {
+                        _secs.forEach((sc) => { if (sc._markFail) sc._markFail(msg); });
+                    } else {
+                        let status = card.querySelector(".action-status");
+                        if (!status) {
+                            status = document.createElement("div");
+                            card.appendChild(status);
+                        }
+                        status.className = "action-status fail";
+                        status.textContent = `⚠ Apply failed: ${msg} — you can retry or deny.`;
+                        status.offsetHeight;
+                    }
+                    throw err;
+                }
                     log(`Assistant action APPROVED and applied: ${action.type} — ${JSON.stringify(action)} — ${result}`, "ok");
                     resolveCard(true);
                 } catch (err) {
@@ -16632,6 +16676,7 @@ const summary = document.createElement("summary");
                         }
                     }
                     if (failures.length || skipped) {
+                        groupApproveAll.disabled = false;
                         toast(`Approve All: ${applied} applied, ${failures.length} failed, ${skipped} skipped (nothing to apply — fix or deny those cards individually).${failures.length ? ` First error: ${failures[0]}` : ""}`, "error");
                     } else {
                         toast("All proposals in this reply applied.", "success");

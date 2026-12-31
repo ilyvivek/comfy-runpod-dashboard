@@ -167,6 +167,14 @@ def remove(section: str, text: str) -> dict[str, Any]:
     return {"ok": True, "message": f"Open question removed from '{section}'."}
 
 
+def _title_prefix(s: str) -> str:
+    n = _norm(s)
+    for sep in (":", "("):
+        if sep in n:
+            n = n.split(sep, 1)[0]
+    return n.strip()
+
+
 def replace(section: str, old_text: str, kind: str, new_text: str) -> dict[str, Any]:
     """Update ONE open question in place (structured, no find/replace anchoring).
 
@@ -191,6 +199,23 @@ def replace(section: str, old_text: str, kind: str, new_text: str) -> dict[str, 
         return {"ok": False, "error": f"No open questions recorded for section '{section}'."}
     norm = _norm(old_text)
     hit = next((q for q in qs if isinstance(q, dict) and _norm(q.get("text")) == norm), None)
+    used_prefix = None
+    if hit is None:
+        for candidate in (old_text, new_text):
+            prefix = _title_prefix(candidate)
+            if len(prefix) < 12:
+                continue
+            matches = [
+                q for q in qs
+                if isinstance(q, dict) and (
+                    _title_prefix(q.get("text") or "") == prefix
+                    or _norm(q.get("text") or "").startswith(prefix)
+                )
+            ]
+            if len(matches) == 1:
+                hit = matches[0]
+                used_prefix = prefix
+                break
     if hit is None:
         return {"ok": False, "error": f"That open question was not found in '{section}' — copy its text exactly as shown."}
     hit["text"] = new_text
@@ -199,7 +224,10 @@ def replace(section: str, old_text: str, kind: str, new_text: str) -> dict[str, 
     hit["updated_ts"] = time.time()
     sections[section] = qs
     save(data)
-    logger.info("[OpenQuestions] Replaced an open question in '%s'.", section)
+    if used_prefix is not None:
+        logger.info("[OpenQuestions] Replaced an open question in '%s' via unambiguous title-prefix fallback ('%s').", section, used_prefix)
+    else:
+        logger.info("[OpenQuestions] Replaced an open question in '%s'.", section)
     return {"ok": True, "message": f"Open question updated in '{section}'."}
 
 
