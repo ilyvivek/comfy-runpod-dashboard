@@ -50,6 +50,7 @@
         expRatingsScale: 5,
         expRatingsMigrated: false,
         expNotes: {},   // output file name -> string
+        xpOpen: new Set(),   // job keys whose experiment intent is opened with "Show more"
         expNoteTs: {},  // output file name -> when that note was last written (seconds)
         expPinned: [],  // up to 2 output file names picked to compare
         expSent: {},    // output file name -> the score|note already sent to the agent
@@ -2805,15 +2806,19 @@
                 if (factsEl) { const f = cardFactsHtml(j, t); if (factsEl.innerHTML !== f) factsEl.innerHTML = f; }
                 const stateEl = card.querySelector(".ah-out-state");
                 if (stateEl && stateEl.textContent !== t.stateText) stateEl.textContent = t.stateText;
-                if (t.isRunning || t.isLoading) {
-                    const barFill = card.querySelector(".ah-bar > i");
+                const durEl = card.querySelector(".ah-out-vid-dur");
+                const clip = clipLength(j);
+                if (durEl && clip && durEl.textContent !== clip) durEl.textContent = clip;
+                const progEl = card.querySelector(".ah-out-progress");
+                if (progEl && (t.isRunning || t.isLoading)) {
+                    const barFill = progEl.querySelector(".ah-bar > i");
                     if (barFill) { const w = `${t.live.pct}%`; if (barFill.style.width !== w) barFill.style.width = w; }
-                    const detailEl = card.querySelector(".ah-out-detail-txt");
+                    const detailEl = progEl.querySelector(".ah-out-detail-txt");
                     if (detailEl && detailEl.textContent !== t.live.text) detailEl.textContent = t.live.text;
-                    const rateEl = card.querySelector(".ah-out-rate");
+                    const rateEl = progEl.querySelector(".ah-out-rate");
                     if (rateEl && rateEl.textContent !== t.live.rate) rateEl.textContent = t.live.rate;
                     const stageIdx = t.live.stageIdx;
-                    const pipsEl = card.querySelector(".ah-stage-pips");
+                    const pipsEl = progEl.querySelector(".ah-stage-pips");
                     if (pipsEl) {
                         const innerPips = STAGE_PIPS.map((lbl, idx) => {
                             const cls = idx < stageIdx ? "ah-pip done" : idx === stageIdx ? "ah-pip cur" : "ah-pip";
@@ -3179,12 +3184,12 @@
             const retryBtn = (isDone || isFailed) ? `<button type="button" class="ah-nb-btn ah-nb-retry-btn" data-nb-job="${esc(c.job_id || "")}" data-nb-batch="${esc(c.batch_id || "")}" data-nb-idx="${num - 1}">Retry</button>` : "";
 
             return `<article class="${cardCls}" data-nb-card="${esc(c.job_id || `${c.batch_id}:${num - 1}`)}" data-nb-started="${c.started_at || 0}" data-nb-running="${isRunning ? 1 : 0}">` +
+                thumbHtml +
                 `<div class="ah-nb-card-head">` +
                     `<span class="ah-nb-card-title">Nano Banana #${num} <span class="ah-nb-model-badge">${esc(modelText)}</span>${backendBadge}</span>` +
                     `<span class="ah-nb-head-right"><span class="${badgeCls}">${esc(stageLabel)}</span><span class="ah-nb-timer">${elapsed}s</span></span>` +
                 `</div>` +
                 `<div class="ah-nb-card-prompt" title="${esc(promptText)}">${esc(promptText || "Generating...")}</div>` +
-                thumbHtml +
                 errHtml +
                 ((viewBtn || signBtn || retryBtn) ? `<div class="ah-nb-card-actions">${viewBtn}${signBtn}${retryBtn}</div>` : "") +
                 `</article>`;
@@ -3375,6 +3380,18 @@
     }
 
     // ------------------------------------------------------------------ Card: key facts, actions, details (2026-12-30)
+    // "m:ss" for the length badge of a video; "" when unknown.
+    function fmtClip(sec) {
+        const s = Math.round(Number(sec));
+        return Number(sec) > 0 && isFinite(s) ? `${Math.floor(s / 60)}:${("0" + (s % 60)).slice(-2)}` : "";
+    }
+
+    // Real length of a job's first file, as the server measured it (job.output_seconds).
+    function clipLength(j) {
+        const f = j.output_files && j.output_files[0];
+        return f ? fmtClip((j.output_seconds || {})[String(f)]) : "";
+    }
+
     function cardFactsHtml(j, t) {
         const p = j.params || {};
         const parts = [];
@@ -3653,8 +3670,14 @@
                 }
 
                 const pipsHtml = (isRunning || isLoading) && !isNb ? buildStagePipsHtml(live.stageIdx) : "";
+                // Everything about progress lives in this one block, so both redraw paths update the same place.
+                const progHtml = (isWaiting || isRunning || isLoading)
+                    ? `<div class="ah-out-progress">` +
+                      ((isRunning || isLoading) ? `<div class="ah-bar live"><i style="width:${live.pct}%"></i></div><span class="ah-out-detail-txt">${esc(live.text)}</span><span class="ah-out-rate">${esc(live.rate)}</span>` : "") +
+                      pipsHtml + `</div>`
+                    : "";
                 const phCls = (isRunning || isLoading) ? " shimmer" : "";
-                const placeholder = `<div class="ah-out-thumb-placeholder${phCls}">${isWaiting ? "Queued" : isFailed ? "Failed" : isDone ? "Loading…" : "Working…"}</div>`;
+                const placeholder = `<div class="ah-out-thumb-placeholder${phCls}">${isWaiting ? "Queued" : isFailed ? "Failed" : t.st === "cancelled" ? "Cancelled" : isDone ? "Loading…" : "Working…"}</div>`;
                 // A live preview has no picture until the first preview frame exists: that is NOT an error, it keeps the
                 // soft "Rendering…" placeholder and the next tick tries again. Only a finished image whose file AND fallback
                 // both fail shows the calm "File missing" state.
@@ -3671,12 +3694,12 @@
                     "i.classList.remove('loaded');if(ph){ph.textContent='File missing';ph.classList.remove('shimmer');ph.classList.add('missing');}window.AH.retryPicture(i);})(this)";
                 const vidHoverOn = "(function(b){if(b.querySelector('video'))return;var u=b.dataset.vidSrc;if(!u)return;var v=document.createElement('video');v.className='ah-out-vid loaded';v.muted=true;v.loop=true;v.playsInline=true;v.setAttribute('playsinline','');" +
                     "v.style.cssText='position:absolute;left:0;top:0;z-index:2;';v.onerror=function(){if(v.parentNode)v.parentNode.removeChild(v);};" +
-                    "v.onloadedmetadata=function(){var d=b.querySelector('.ah-out-vid-dur');if(d&&isFinite(v.duration)){var s=Math.round(v.duration),m=Math.floor(s/60);d.textContent=m+':'+('0'+(s%60)).slice(-2);}if(v.videoWidth>0&&v.videoHeight>0){var c=b.closest('.ah-out-card');if(c)c.classList.toggle('land',v.videoWidth>v.videoHeight);b.style.aspectRatio=v.videoWidth+' / '+v.videoHeight;}};v.src=u;b.insertBefore(v,b.firstChild);var pr=v.play();if(pr&&pr.catch)pr.catch(function(){});})(this)";
+                    "v.onloadedmetadata=function(){var d=b.querySelector('.ah-out-vid-dur');if(d&&!d.textContent&&isFinite(v.duration)){var s=Math.round(v.duration),m=Math.floor(s/60);d.textContent=m+':'+('0'+(s%60)).slice(-2);}if(v.videoWidth>0&&v.videoHeight>0){var c=b.closest('.ah-out-card');if(c)c.classList.toggle('land',v.videoWidth>v.videoHeight);b.style.aspectRatio=v.videoWidth+' / '+v.videoHeight;}};v.src=u;b.insertBefore(v,b.firstChild);var pr=v.play();if(pr&&pr.catch)pr.catch(function(){});})(this)";
                 const vidHoverOff = "(function(b){var v=b.querySelector('video');if(v){v.pause();if(v.parentNode)v.parentNode.removeChild(v);}})(this)";
                 const imgOnLoad = "this.dataset.loaded='1';this.classList.add('loaded');if(this.naturalWidth>0&&this.naturalHeight>0){var c=this.closest('.ah-out-card'),t=this.closest('.ah-out-thumb');if(c)c.classList.toggle('land',this.naturalWidth>this.naturalHeight);if(t)t.style.aspectRatio=this.naturalWidth+' / '+this.naturalHeight;}";
                 const vidInner = isVidOut
                     ? placeholder + `<img class="ah-hid-img" style="position:relative;z-index:1" src="${esc(outUrls.thumbUrl)}" data-ah-src="${esc(outUrls.thumbUrl)}" alt="${esc(title)}" onload="${imgOnLoad}" onerror="${esc(vidImgErr)}">` +
-                      `<span class="ah-out-vid-badge" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" stroke="none"><path d="M8 5.5v13l11-6.5z"/></svg><span class="ah-out-vid-dur"></span></span>`
+                      `<span class="ah-out-vid-badge" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" stroke="none"><path d="M8 5.5v13l11-6.5z"/></svg><span class="ah-out-vid-dur">${clipLength(j)}</span></span>`
                     : "";
                 const thumbInner = isVidOut ? vidInner : imgSrc
                     ? placeholder + `<img class="ah-hid-img" style="position:relative;z-index:1" src="${esc(imgSrc)}" data-ah-src="${esc(imgSrc)}"${isLiveImg ? ` data-live="1"` : ""}${fallbackUrl && !vidFileOut ? ` data-fallback-src="${esc(fallbackUrl)}"` : ""} alt="${esc(title)}" onload="${imgOnLoad}" onerror="${esc(onErr)}">`
@@ -3698,19 +3721,17 @@
                     `</button>` +
                     `<div class="ah-out-body">` +
                     `<div class="ah-out-title-row"><span class="ah-out-title" title="${esc(title)}">${esc(title)}</span>${nbBackendBadge}${nbRefusedBadge}<span class="ah-out-badge${stateCls}">${esc(t.badge)}</span></div>` +
-                    xpLabelHtml(xpIt) +
-                    `<div class="ah-out-facts">${cardFactsHtml(j, t)}</div>` +
                     `<span class="ah-out-state${stateCls}">${esc(t.stateText)}</span>` +
+                    `<div class="ah-out-facts">${cardFactsHtml(j, t)}</div>` +
                     (j._carried ? `<span class="ah-out-detail-txt">Carried in from another chat — not made in this session</span>` : "") +
-                    ((isRunning || isLoading) ? `<div class="ah-bar live"><i style="width:${live.pct}%"></i></div><span class="ah-out-detail-txt">${esc(live.text)}</span><span class="ah-out-rate">${esc(live.rate)}</span>` : "") +
-                    pipsHtml +
+                    progHtml +
                     piecesHtml(j, isRunning || isLoading) +
                     extraFilesHtml(j) +
                     (window.AHTimeline ? window.AHTimeline.cardHtml(j, firstOut) : "") +
-                    `<div class="ah-out-actions">${actHtml}</div>` +
                     `</div></div>` +
+                    xpBoxHtml(xpIt, key) +
+                    `<div class="ah-out-actions ah-out-foot">${actHtml}</div>` +
                     detailsHtml +
-                    xpRateHtml(xpIt) +
                     `</article>`
                 );
             };
@@ -3815,11 +3836,9 @@
             const diff = [img.intent, p.intent, p.diff_label, p.variable_value].find((v) => typeof v === "string" && v.trim()) || "";
             const applied = img.applied || {};
             const seed = applied.seed != null ? applied.seed : p.seed;
-            const about = [
-                ["baseline", "variant", "confirm"].includes(role) ? role.charAt(0).toUpperCase() + role.slice(1) : "",
-                diff.trim(),
-            ];
-            it.cardLabel = about.filter(Boolean).join(" · ");   // the seed stays in Details
+            it.roleTag = ["baseline", "variant", "confirm"].includes(role) ? role.charAt(0).toUpperCase() + role.slice(1) : "";
+            it.intent = diff.trim();
+            const about = [it.roleTag, it.intent];   // the seed stays in Details
             it.label = about.concat(seed != null && seed !== "" ? `seed ${seed}` : "").filter(Boolean).join(" · ");
             if (!byKey.has(it.roundKey)) byKey.set(it.roundKey, { key: it.roundKey, n: byKey.size + 1, variable: "", findings: "", total: 0, done: 0, generating: 0, items: [] });
             const r = byKey.get(it.roundKey);
@@ -3835,11 +3854,33 @@
         return { items, list, rounds: Array.from(byKey.values()) };
     }
 
-    // The four-character experiment ID sits in front of the label; an item without one just shows its label.
-    function xpLabelHtml(it) {
-        if (!it || !(it.eid || it.cardLabel)) return "";
-        return `<div class="ah-xp-label">${it.eid ? `<span class="ah-xp-id">${esc(it.eid)}</span>` : ""}${it.cardLabel ? esc(it.cardLabel) : ""}</div>`;
+    // The "Experiment intent" box: role and four-character ID as small tags, then the intent, then the score and note.
+    function xpBoxHtml(it, key) {
+        if (!it || !(it.eid || it.roleTag || it.intent || it.finished)) return "";
+        const tags = (it.roleTag ? `<span class="ah-xp-role">${esc(it.roleTag)}</span>` : "") +
+            (it.eid ? `<span class="ah-xp-id">${esc(it.eid)}</span>` : "");
+        return `<section class="ah-xp-box" aria-label="Experiment intent">` +
+            `<div class="ah-xp-box-head"><span class="ah-xp-title">Experiment intent</span>${tags ? `<span class="ah-xp-tags">${tags}</span>` : ""}</div>` +
+            (it.intent ? `<div class="ah-xp-intent"><p class="ah-xp-text">${esc(it.intent)}</p>` +
+                `<button type="button" class="ah-xp-more" data-xp-more="${esc(key)}" aria-expanded="false" hidden>Show more</button></div>` : "") +
+            xpRateHtml(it) +
+            `</section>`;
     }
+
+    // "Show more" appears only when the three lines really cut the text off. The opened state is kept in S.xpOpen,
+    // so it survives a card being redrawn. The size watcher re-checks when a card becomes visible or changes width.
+    function fitIntent(wrap) {
+        const text = wrap && wrap.querySelector(".ah-xp-text");
+        const btn = wrap && wrap.querySelector(".ah-xp-more");
+        if (!text || !btn) return;
+        const open = S.xpOpen.has(btn.dataset.xpMore);
+        wrap.classList.toggle("open", open);
+        btn.hidden = !open && !(text.scrollHeight > text.clientHeight + 1);
+        btn.textContent = open ? "Show less" : "Show more";
+        btn.setAttribute("aria-expanded", open ? "true" : "false");
+    }
+
+    const intentSizes = window.ResizeObserver ? new ResizeObserver((entries) => entries.forEach((en) => fitIntent(en.target.parentElement))) : null;
 
     // Deliberately holds no score, note or pick: hydrateExpCards fills those in, so a card's markup only changes when the card does.
     function xpRateHtml(it) {
@@ -3864,6 +3905,10 @@
     }
 
     function hydrateExpCards(container) {
+        container.querySelectorAll(".ah-xp-intent").forEach((wrap) => {
+            fitIntent(wrap);
+            if (intentSizes) intentSizes.observe(wrap.querySelector(".ah-xp-text"));
+        });
         container.querySelectorAll(".ah-xp-rate").forEach((box) => {
             const name = box.dataset.xpName;
             const score = xpScore(name, box.dataset.xpDate);
@@ -6600,27 +6645,30 @@
     function wireHoverBar() {
         const tl = $("ah-outputs-timeline");
         if (!tl) return;
+        // Only the preview opens the menu. The preview, the menu bar on it and the open "More" menu count as one zone.
+        const zoneCard = (el) => { const z = el.closest(".ah-out-thumb, #ah-hover-bar"); return z ? z.closest(".ah-out-card") : null; };
         tl.addEventListener("pointerover", (e) => {
-            const card = e.target.closest(".ah-out-card");
-            if (card && card !== HV.card) showHoverBar(card);
+            const card = zoneCard(e.target);
+            // While "More" is open the bar stays put, so its actions cannot move to another card.
+            if (card && card !== HV.card && !(HV.more && !HV.more.hidden)) showHoverBar(card);
         });
         tl.addEventListener("pointerleave", () => setTimeout(() => { if (HV.sticky) return; if (!(HV.bar && HV.bar.matches(":hover")) && !(HV.more && HV.more.matches(":hover"))) hideHoverBar(); }, 120));
-        tl.addEventListener("focusin", (e) => { const card = e.target.closest(".ah-out-card"); if (card) showHoverBar(card); });
+        tl.addEventListener("focusin", (e) => { const card = zoneCard(e.target); if (card) showHoverBar(card); });
         document.addEventListener("pointerdown", (e) => {
             if (HV.more && !HV.more.hidden && !e.target.closest("#ah-hover-more") && !e.target.closest('[data-hv="more"]')) HV.more.hidden = true;
-            // Touch: tapping a finished card shows its action bar and keeps it until a tap elsewhere.
-            // The first tap on a card only shows its bar (its click must not also open the viewer, or the bar
+            // Touch: tapping a finished card's preview shows its action bar and keeps it until a tap elsewhere.
+            // The first tap on a preview only shows its bar (its click must not also open the viewer, or the bar
             // was never reachable by touch); a second tap on the same card opens the viewer (2026-12-18).
             HV.swallowOpen = false;
             if (e.pointerType === "touch" || e.pointerType === "pen") {
-                const card = e.target.closest("#ah-outputs-timeline .ah-out-card");
+                const thumb = e.target.closest("#ah-outputs-timeline .ah-out-thumb");
+                const card = thumb && thumb.closest(".ah-out-card");
                 if (card) { HV.swallowOpen = !(HV.sticky && card === HV.card); HV.sticky = true; if (card !== HV.card) showHoverBar(card); }
                 else if (!e.target.closest("#ah-hover-bar") && !e.target.closest("#ah-hover-more")) { HV.sticky = false; hideHoverBar(); }
             }
         }, true);
         tl.addEventListener("pointermove", (e) => {
-            const card = e.target.closest(".ah-out-card");
-            if (!card && HV.card && !HV.sticky && !(HV.bar && HV.bar.matches(":hover"))) hideHoverBar();
+            if (!zoneCard(e.target) && HV.card && !HV.sticky && !(HV.bar && HV.bar.matches(":hover"))) hideHoverBar();
         });
     }
 
@@ -7204,6 +7252,13 @@
                 if (HV.swallowOpen) { HV.swallowOpen = false; clog("Touch: first tap on an output shows its action bar; tap again to open the viewer."); return; }
                 const name = openThumb.dataset.ahOpenOutput;
                 if (name) openOutputInViewer(name).catch(() => {});
+                return;
+            }
+            const moreBtn = e.target.closest("[data-xp-more]");
+            if (moreBtn) {
+                const k = moreBtn.dataset.xpMore;
+                if (S.xpOpen.has(k)) S.xpOpen.delete(k); else S.xpOpen.add(k);
+                fitIntent(moreBtn.parentElement);
                 return;
             }
             const pinBtn = e.target.closest("[data-xp-pin]");
