@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import subprocess
 import sys
 import tempfile
@@ -101,11 +102,20 @@ async def _run_driver(video_path: Path, meta: dict[str, Any], timeout: float) ->
             str(meta_path),
         ]
         t0 = time.monotonic()
-        logger.info("[CivitaiVideoUpload] Running driver for %s", video_path.name)
+        env = dict(os.environ)
+        env.setdefault("CRD_CIVITAI_PROFILE_DIR", str(data_dir() / "crd-chrome-profile"))
+        logger.info(
+            "[CivitaiVideoUpload] Running driver for %s (script: %s, Chrome login folder: %s)",
+            video_path.name, script, env["CRD_CIVITAI_PROFILE_DIR"],
+        )
         kwargs: dict[str, Any] = {
             "stdout": asyncio.subprocess.PIPE,
             "stderr": asyncio.subprocess.PIPE,
-            "cwd": str(script.parent.parent),
+            # Never the driver's own folder: in the exe that is dist/_internal, which
+            # every rebuild replaces (it would lose the saved Civitai login, and a
+            # Chrome left open there would lock the folder).
+            "cwd": str(data_dir().parent),
+            "env": env,
             "limit": 4 * 1024 * 1024,
         }
         if sys.platform == "win32":

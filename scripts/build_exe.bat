@@ -69,6 +69,7 @@ REM --clean is omitted so normal rebuilds reuse PyInstaller's analysis cache (lo
     --add-data "%CD%\backend\custom_node_registry.json;backend" ^
     --add-data "%CD%\backend\pod_status_helper.py;backend" ^
     --add-data "%CD%\backend\face_detection_yunet_2023mar.onnx;backend" ^
+    --add-data "%CD%\scripts\civitai_upload_driver.js;scripts" ^
     --additional-hooks-dir "%CD%\scripts\pyinstaller_hooks" ^
     --hidden-import uvicorn.logging ^
     --hidden-import uvicorn.loops.auto ^

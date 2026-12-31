@@ -1725,6 +1725,8 @@ def main() -> int:
         ("frontend/ah/ah_create.js", "function paintRunEst"),
         ("frontend/ah/ah_create.js", "data-xp-star"),
         ("frontend/ah/ah_create.js", "keep what was half-typed in the chat box"),
+        # 2026-12-31: the Civitai upload driver ships inside the exe.
+        ("dist/_internal/scripts/civitai_upload_driver.js", "CRD_CIVITAI_PROFILE_DIR"),
         ("backend/main.py", "_actor_log_middleware"),
         ("backend/main.py", "[Actor] %s %s %s%s"),
         ("backend/gpu_preferences.py", "boot_failure_threshold_video_s"),
