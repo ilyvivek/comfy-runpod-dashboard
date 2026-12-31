@@ -1218,3 +1218,11 @@ Next time: an investigator compares each saved card figure with the log after a 
 - **Numbers:** Main ~34 API steps; 2 parallel Hydrogen (Low) helpers completed all 5 files + single background rebuild (`105.4s`, `RESULT: ALL MARKERS IN BUNDLE`) + commit `0ebc67f`.
 - **What went well:** Clean parallel split (backend + frontend), exact shared API field name (`race_swap_enabled`), single rebuild, fast turnaround (~3 min end-to-end).
 - **Misses / next time:** Earlier audit of `generation_queue.py` only checked `("running", "creating", "starting")` instead of all `state.status` checks; grep `state.status` broadly on the first pass.
+
+## 2026-12-31 — Antigravity — open_questions prefix fallback and Approve All error UI
+
+Tool: Antigravity
+Task: Apply Round 3 open_questions update, add unambiguous title-prefix fallback in backend/open_questions.py, and unify Approve All error handling in frontend/app.js.
+Numbers: Main chat 8 API steps (avg 59k/step), Hydrogen Low helper 12 API steps (avg 35.6k/step, 84% cache hit), 1 background build, 0 foreground waits >60s, 0 main-model builds/harness/polling.
+Misses: One PowerShell quoting typo on the resume pod check; otherwise clean.
+Strategy: Keep delegating code+build to Hydrogen Low with tight line-range briefs.
