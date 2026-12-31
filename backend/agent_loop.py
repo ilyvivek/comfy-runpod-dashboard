@@ -754,10 +754,17 @@ async def _wait_for_form_ack(session: AgentSession, action: dict[str, Any]) -> s
         })
         done, _ = await asyncio.wait(
             {future, cancelled_waiter},
+            timeout=15.0,
             return_when=asyncio.FIRST_COMPLETED,
         )
         if session.cancelled_event.is_set():
             raise RuntimeError("Agent run was cancelled while waiting for the form.")
+        if not done:
+            logger.warning(
+                "[AgentLoop] Timed out after 15 s waiting for frontend form ack on %s (run %s) — continuing.",
+                action.get("type"), session.run_id,
+            )
+            return f"ok (form ack timed out after 15s for {action.get('type')})"
         try:
             return str(future.result())
         except Exception as exc:
