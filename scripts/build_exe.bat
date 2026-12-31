@@ -52,7 +52,8 @@ REM per-launch unpack. The output is then FLATTENED into dist\ (see below) so
 REM the exe path (dist\ComfyRunPodDashboard.exe) and the data store (dist\)
 REM stay EXACTLY where they are — the user's library, .env, outputs and logs
 REM are untouched.
-.\venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --onedir --windowed ^
+REM --clean is omitted so normal rebuilds reuse PyInstaller's analysis cache (localpycs is still cleared above); add --clean only for a manual clean-rebuild fallback.
+.\venv\Scripts\python.exe -m PyInstaller --noconfirm --onedir --windowed ^
     --name ComfyRunPodDashboard ^
     --distpath dist_onedir ^
     %ICON_ARG% ^

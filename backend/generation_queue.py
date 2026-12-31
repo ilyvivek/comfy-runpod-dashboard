@@ -484,7 +484,7 @@ class GenerationQueue:
             from backend.runpod_manager import runpod_manager
             runpod_manager.cancel_keep_warm("new generation job enqueued")
             runpod_manager.touch_activity()
-            if runpod_manager.state.status in ("running", "creating", "starting") and runpod_manager.state.proxy_base_url:
+            if runpod_manager.state.status in ("running", "creating", "starting", "ready") and runpod_manager.state.proxy_base_url:
                 asyncio.create_task(self._prefetch_models([job]))
         except Exception as exc:
             logger.warning("[GenQueue] Prefetch-on-add for job %s failed (non-fatal): %s", job.job_id, exc)
@@ -1006,13 +1006,13 @@ class GenerationQueue:
         # worker now waits INDEFINITELY (no pod = $0.00 idle cost, so waiting
         # is free). A heartbeat every 5 min keeps the wait diagnosable.
         while True:
-            if runpod_manager.state.status not in ("running", "creating", "starting"):
+            if runpod_manager.state.status not in ("running", "creating", "starting", "ready"):
                 logger.info(
                     "[GenQueue] Job %s waiting for a pod to be launched (status=%s) — the queue persists across terminations and will resume the moment a pod is up.",
                     job.job_id, runpod_manager.state.status,
                 )
                 waited = 0.0
-                while runpod_manager.state.status not in ("running", "creating", "starting"):
+                while runpod_manager.state.status not in ("running", "creating", "starting", "ready"):
                     await asyncio.sleep(5)
                     waited += 5.0
                     if waited % 300.0 == 0.0:
@@ -2456,7 +2456,7 @@ class GenerationQueue:
             from backend.runpod_manager import runpod_manager
             if (
                 getattr(runpod_manager.state, "ai_started", False)
-                and runpod_manager.state.status in ("running", "creating", "starting")
+                and runpod_manager.state.status in ("running", "creating", "starting", "ready")
             ):
                 logger.info("[GenQueue] Queue drained and the pod was AI-started — parking/keeping warm pod %s.", runpod_manager.state.pod_id)
                 await runpod_manager.park_or_keep_warm(reason="generation queue drained — pod auto-stopped")

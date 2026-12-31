@@ -5662,6 +5662,15 @@ class RunPodManager:
             _el = time.monotonic() - t0
             if not ready:
                 logger.info("[PodManager] RACE RUNNER-UP %s (%s): ComfyUI not ready after %.0f s (limit %.0f s) — terminating it.", pid, label, _el, _limit_s)
+                if not self._shutting_down:
+                    try:
+                        from backend.gpu_stats import record_boot_failure
+                        from backend.gpu_cooldowns import record_outcome
+                        record_boot_failure(gpu.get("id"), cloud_type, None, media=purpose or "image")
+                        record_outcome(gpu.get("id"), cloud_type, ok=False,
+                                       reason=f"runner-up ComfyUI not ready after {_el:.0f} s")
+                    except Exception as _gs_exc:
+                        logger.info("[PodManager] Runner-up boot-failure gpu_stats record failed (%s) — stats only.", _gs_exc)
                 await self._delete_one_pod(pid)
                 _SESSION_POD_IDS.discard(pid)
                 self._bg_boot_set(pid, stage="deleted", result_text=f"Not ready after {_el:.0f} s (limit {_limit_s:.0f} s) - deleted")
@@ -5717,6 +5726,16 @@ class RunPodManager:
                 return
             self._bg_boot_set(pid, stage="parking", result_text=f"Ready after {_el:.0f} s - parking it")
             logger.info("[PodManager] RACE RUNNER-UP %s (%s): ComfyUI ready after %.0f s (limit %.0f s) — parking it.", pid, label, _el, _limit_s)
+            if pid not in self._boot_recorded_pod_ids:
+                self._boot_recorded_pod_ids.add(pid)
+                try:
+                    from backend.gpu_stats import record_boot
+                    from backend.gpu_cooldowns import record_outcome
+                    record_boot(gpu.get("id"), cloud_type, _el, media=purpose or "image")
+                    record_outcome(gpu.get("id"), cloud_type, ok=True,
+                                   reason=f"runner-up ready in {_el:.0f} s and parked")
+                except Exception as _gs_exc:
+                    logger.info("[PodManager] Runner-up gpu_stats record failed (%s) — stats only.", _gs_exc)
             # PRE-PARK GUARD: custom-node installation must be complete; the runner-up window still applies.
             _setup = await self._wait_setup_complete_before_park(pid, deadline_mono=t0 + _limit_s)
             if _setup == "aborted":
