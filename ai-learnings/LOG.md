@@ -1295,3 +1295,11 @@ False flags: "build 6" are reads and edits of the build script; no build ran.
 - **Scorecard:** 1h 4m cumulative (4 user tasks). Main [Neon Low]: 42 API steps, avg 70k/step (95% cache). 11 Hydrogen Low helpers: 4–15 steps each, avg 25k–50k. 0 polling, 0 foreground waits >60s, 4 background builds (1 per task, all in helpers).
 - **Misses:** None.
 - **Next time:** Keep delegating log digging and implementation+build to short, focused Hydrogen Low helpers, and hand off cleanly at the 40-step cutoff.
+
+## 2026-12-31 — Antigravity — Fix RunPod v2 gpu.minCudaVersion 422
+
+- **Task:** Diagnose HTTP 422 on RunPod v2 pod creation (`allowedCudaVersions`) and move CUDA 12.8+/13.0 floor into `gpu.minCudaVersion` with 400/422 fallback.
+- **Scorecard:** Main 15 API steps (avg 50.6k/step, 84% cache); Hydrogen Low helper 11 API steps (avg 31.9k/step, 85% cache). 0 bloated helpers, 0 polling, 1 build in helper, 0 protected files touched.
+- **What went well:** Verified `CreateGpuConfig.minCudaVersion` directly against live `https://api.runpod.io/v2/openapi.json` before planning; delegated edit + rebuild + commit/push cleanly to a Hydrogen Low helper (11 steps).
+- **Misses:** 2 small PowerShell/OpenAPI one-liner retries (`KeyError: '/pods'` and regex quote escaping) when inspecting the live OpenAPI JSON.
+- **Next time:** Keep OpenAPI inspection queries simple (avoid regex quotes in PowerShell `-c` strings).
