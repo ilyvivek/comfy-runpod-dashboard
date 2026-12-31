@@ -1982,38 +1982,14 @@ async def early_pod_turn_end(turn_started_ts: float, plan: Any, reason: str) -> 
     if has_generation:
         logger.info("[AgentLoop] The AI's turn ended with a generation plan (%d step(s)) — the early-started pod is kept for it.", len(steps))
         return
-    if _early_task_in_flight():
-        _EARLY_POD["doomed"] = True
-        _EARLY_POD["doom_reason"] = f"the AI's turn ended without a generation plan ({reason}); the race had not finished"
-        # WHERE TO GENERATE (2026-12-15): a non-RunPod provider start (serverless /
-        # Modal / Vast) can be cancelled mid-start - stop it NOW instead of letting it
-        # boot for minutes only to be terminated when it lands.
-        try:
-            from backend.runpod_manager import runpod_manager as _rm
-            _dt = getattr(_rm, "_provider_deploy_task", None)
-            if _dt is not None and not _dt.done():
-                logger.warning("[PodManager] The AI's turn ended without a generation plan (%s) while a %s start is in flight — cancelling that start now.", reason, getattr(_rm, "_provider_deploy_key", "provider"))
-                await _rm.terminate_pod(reason="early-started session: the AI's turn ended without a generation plan")
-                return
-        except Exception as exc:
-            logger.warning("[PodManager] Could not cancel the in-flight provider start (%s) — it will be terminated when it lands.", exc)
-        logger.warning("[PodManager] The AI's turn ended without a generation plan (%s) while the early race is still in flight — the pod will be terminated the moment the race lands.", reason)
-        return
-    _EARLY_POD["active"] = False
-    from backend.runpod_manager import runpod_manager
-    logger.warning("[PodManager] The early-started pod is unused: the AI's turn ended without a generation plan (%s).", reason)
-    try:
-        if not bool(getattr(runpod_manager, "park_enabled", False)):
-            # Parking OFF: terminate now, exactly as before (stop the readiness waiter first).
-            try:
-                import backend.main as _main
-                if _main._readiness_task and not _main._readiness_task.done():
-                    _main._readiness_task.cancel()
-            except Exception:
-                pass
-        await _early_pod_release(f"the AI's turn ended without a generation plan ({reason})")
-    except Exception as exc:
-        logger.error("[PodManager] Could not release the early-started pod (%s): %s - terminate it from the Pod panel.", reason, exc)
+    # Keep an early-started active pod ready when a turn ends without a generation plan
+    # (e.g. concept approval) so it stays up until it finishes at least one round of
+    # generations. The existing inactivity timer and app-close failsafe remain untouched.
+    logger.info(
+        "[AgentLoop] The AI's turn ended without a generation plan (%s) — keeping the early-started pod ready until it finishes at least one round of generations.",
+        reason,
+    )
+    return
 
 
 async def _execute_backend_action(action: dict[str, Any]) -> str:

@@ -5233,6 +5233,7 @@ async def assistant_fast_boot_set(req: FastBootToggleRequest) -> dict[str, Any]:
 class ParkedPodSettingsRequest(BaseModel):
     park_enabled: bool | None = None
     park_race_losers: bool | None = None
+    race_swap_enabled: bool | None = None
     keep_warm_enabled: bool | None = None
     keep_warm_minutes: int | None = None
     parked_idle_terminate_minutes: int | None = None
@@ -5277,6 +5278,7 @@ async def pods_parked_settings_set(req: ParkedPodSettingsRequest) -> dict[str, A
     status = runpod_manager.update_parked_settings(
         park_enabled=req.park_enabled,
         park_race_losers=req.park_race_losers,
+        race_swap_enabled=req.race_swap_enabled,
         keep_warm_enabled=req.keep_warm_enabled,
         keep_warm_minutes=req.keep_warm_minutes,
         parked_idle_terminate_minutes=req.parked_idle_terminate_minutes,

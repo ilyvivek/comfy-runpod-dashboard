@@ -1027,7 +1027,7 @@ class GenerationQueue:
                 logger.info("[GenQueue] Job %s waiting for pod creation to finish before readiness check.", job.job_id)
                 while runpod_manager.state.status == "creating" and not runpod_manager.state.proxy_base_url:
                     await asyncio.sleep(1.0)
-            if runpod_manager.state.status in ("running", "starting") or runpod_manager.state.proxy_base_url:
+            if runpod_manager.state.status in ("running", "starting", "ready") or runpod_manager.state.proxy_base_url:
                 break
             await asyncio.sleep(2.0)
 
@@ -1927,7 +1927,7 @@ class GenerationQueue:
         waited = 0.0
         while (
             not runpod_manager.state.pod_id
-            or runpod_manager.state.status not in ("running", "starting", "creating")
+            or runpod_manager.state.status not in ("running", "starting", "creating", "ready")
         ):
             if waited == 0.0:
                 logger.info(
@@ -2101,7 +2101,7 @@ class GenerationQueue:
                     # library (seen live 2026-09-27 10:06: the user terminated
                     # the pod and the app replaced the gold standard's URL, BOTH
                     # companion URLs and four working civitai.com LoRA links).
-                    if runpod_manager.state.status not in ("running", "starting", "creating"):
+                    if runpod_manager.state.status not in ("running", "starting", "creating", "ready"):
                         logger.warning(
                             "[GenQueue] Job %s: %d model(s) never appeared, but no pod is running (status=%s) — "
                             "NOT repairing any URL (a missing file on a gone pod is not a dead link).",
@@ -2372,7 +2372,7 @@ class GenerationQueue:
             return
         try:
             from backend.runpod_manager import runpod_manager, STATUS_PORT
-            if runpod_manager.state.status != "running" or not runpod_manager.state.pod_id:
+            if runpod_manager.state.status not in ("running", "ready") or not runpod_manager.state.pod_id:
                 return
             # Keep-set: every model filename any NON-TERMINAL job references
             # (pending = not started yet; preparing/generating = the job

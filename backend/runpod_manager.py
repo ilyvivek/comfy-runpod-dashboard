@@ -889,6 +889,7 @@ def _load_parked_pod_settings() -> dict[str, Any]:
     defaults: dict[str, Any] = {
         "park_enabled": True,
         "park_race_losers": True,
+        "race_swap_enabled": True,
         "keep_warm_enabled": True,
         "keep_warm_minutes": 5,
         "parked_idle_terminate_minutes": 60,
@@ -904,6 +905,7 @@ def _load_parked_pod_settings() -> dict[str, Any]:
                 return {
                     "park_enabled": bool(raw.get("park_enabled", defaults["park_enabled"])),
                     "park_race_losers": bool(raw.get("park_race_losers", defaults["park_race_losers"])),
+                    "race_swap_enabled": bool(raw.get("race_swap_enabled", defaults["race_swap_enabled"])),
                     "keep_warm_enabled": bool(raw.get("keep_warm_enabled", defaults["keep_warm_enabled"])),
                     "keep_warm_minutes": max(1, min(120, kw_min)),
                     "parked_idle_terminate_minutes": max(5, min(1440, idle_min)),
@@ -1029,6 +1031,7 @@ class RunPodManager:
         _ps = _load_parked_pod_settings()
         self.park_enabled: bool = bool(_ps["park_enabled"])
         self.park_race_losers: bool = bool(_ps.get("park_race_losers", True))
+        self.race_swap_enabled: bool = bool(_ps.get("race_swap_enabled", True))
         self.keep_warm_enabled: bool = bool(_ps["keep_warm_enabled"])
         self.keep_warm_minutes: int = int(_ps["keep_warm_minutes"])
         self.parked_idle_terminate_minutes: int = int(_ps["parked_idle_terminate_minutes"])
@@ -5497,6 +5500,7 @@ class RunPodManager:
             "settings": {
                 "park_enabled": bool(self.park_enabled),
                 "park_race_losers": bool(self.park_race_losers),
+                "race_swap_enabled": bool(self.race_swap_enabled),
                 "keep_warm_enabled": bool(self.keep_warm_enabled),
                 "keep_warm_minutes": int(self.keep_warm_minutes),
                 "parked_idle_terminate_minutes": int(self.parked_idle_terminate_minutes),
@@ -5508,6 +5512,7 @@ class RunPodManager:
         *,
         park_enabled: Optional[bool] = None,
         park_race_losers: Optional[bool] = None,
+        race_swap_enabled: Optional[bool] = None,
         keep_warm_enabled: Optional[bool] = None,
         keep_warm_minutes: Optional[int] = None,
         parked_idle_terminate_minutes: Optional[int] = None,
@@ -5516,6 +5521,8 @@ class RunPodManager:
             self.park_enabled = bool(park_enabled)
         if park_race_losers is not None:
             self.park_race_losers = bool(park_race_losers)
+        if race_swap_enabled is not None:
+            self.race_swap_enabled = bool(race_swap_enabled)
         if keep_warm_enabled is not None:
             self.keep_warm_enabled = bool(keep_warm_enabled)
         if keep_warm_minutes is not None:
@@ -5525,14 +5532,15 @@ class RunPodManager:
         settings = {
             "park_enabled": bool(self.park_enabled),
             "park_race_losers": bool(self.park_race_losers),
+            "race_swap_enabled": bool(self.race_swap_enabled),
             "keep_warm_enabled": bool(self.keep_warm_enabled),
             "keep_warm_minutes": int(self.keep_warm_minutes),
             "parked_idle_terminate_minutes": int(self.parked_idle_terminate_minutes),
         }
         _save_parked_pod_settings(settings)
         logger.info(
-            "[PodManager] Parked-pod settings updated: park=%s, park_race_losers=%s, keep_warm=%s (%d min), parked_idle_terminate=%d min.",
-            self.park_enabled, self.park_race_losers, self.keep_warm_enabled, self.keep_warm_minutes, self.parked_idle_terminate_minutes,
+            "[PodManager] Parked-pod settings updated: park=%s, park_race_losers=%s, race_swap_enabled=%s, keep_warm=%s (%d min), parked_idle_terminate=%d min.",
+            self.park_enabled, self.park_race_losers, self.race_swap_enabled, self.keep_warm_enabled, self.keep_warm_minutes, self.parked_idle_terminate_minutes,
         )
         return self.get_parked_status()
 
@@ -5675,7 +5683,7 @@ class RunPodManager:
                 _SESSION_POD_IDS.discard(pid)
                 self._bg_boot_set(pid, stage="deleted", result_text=f"Not ready after {_el:.0f} s (limit {_limit_s:.0f} s) - deleted")
                 return
-            if (self.state.pod_id and self.state.pod_id != pid
+            if (self.race_swap_enabled and self.state.pod_id and self.state.pod_id != pid
                     and not self.state.comfy_ready
                     and self.state.status in ("starting", "running", "creating", "booting")):
                 old_pid = self.state.pod_id
