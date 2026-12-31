@@ -1210,3 +1210,11 @@ Next time: an investigator compares each saved card figure with the log after a 
 - **Numbers:** Main 25 API steps (avg 76k/step, 88% cache hit); 2 parallel Hydrogen Low helpers (7 steps / 34k avg; 20 steps / 43k avg); 1 background build per fix batch; 0 foreground waits >60s; 0 polling/timers; longest single look-only run = 1.
 - **What went well:** Split the 5 approved items across 2 parallel Hydrogen Low helpers with disjoint files, then ran a single rebuild + push (`f7c370f` + `c6a6f1f`).
 - **Misses / next time:** None significant; keep splitting multi-layer work into parallel Hydrogen Low helpers.
+
+## 2026-12-30 — Antigravity — Fix remaining ready-status checks, race_swap_enabled toggle, keep early-started pods ready
+
+- **Tool:** Antigravity
+- **Task:** Fix remaining `status=ready` checks in `generation_queue.py`, add `race_swap_enabled` Settings toggle, and keep early-started active pods ready across concept-approval turns
+- **Numbers:** Main ~34 API steps; 2 parallel Hydrogen (Low) helpers completed all 5 files + single background rebuild (`105.4s`, `RESULT: ALL MARKERS IN BUNDLE`) + commit `0ebc67f`.
+- **What went well:** Clean parallel split (backend + frontend), exact shared API field name (`race_swap_enabled`), single rebuild, fast turnaround (~3 min end-to-end).
+- **Misses / next time:** Earlier audit of `generation_queue.py` only checked `("running", "creating", "starting")` instead of all `state.status` checks; grep `state.status` broadly on the first pass.
