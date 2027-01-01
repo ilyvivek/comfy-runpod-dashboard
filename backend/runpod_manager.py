@@ -6290,7 +6290,7 @@ class RunPodManager:
                 self.state.status = "ready"
                 self.state.comfy_ready = True
                 self.state.created_at = _swap_started
-                self.state.running_since = time.time()
+                self.state.running_since = _swap_started
                 self.state.vram_gb = self._infer_vram_gb(str(gpu.get("id") or ""), label)
                 self._all_pod_ids.add(pid)
                 self._boot_recorded_pod_ids.add(pid)

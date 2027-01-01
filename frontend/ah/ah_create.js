@@ -3093,7 +3093,6 @@
                 const seen = LEDGER.get(S.activeId) || new Map();
                 for (const [k, e] of seen) if (e.pod_id === op.pod_id) seen.delete(k);
                 op.pod_id = st.pod_id;
-                op.bill_at = 0;
             } else {
                 closePodRecord(op, "a different pod took over");
                 op = null;
@@ -3472,7 +3471,7 @@
         const isOffline = status === "offline" || status === "terminated" || status === "idle";
         const isError = status === "error";
         const isStopping = status === "terminating";
-        const isReady = status === "running" && !!st.comfy_ready;
+        const isReady = status === "ready" || !!st.comfy_ready || activeJobs.length > 0;
         const isBooting = !isOffline && !isError && !isStopping && !isReady;
         const finished = G.queueDrained && !queueBusy;
 
