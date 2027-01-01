@@ -80,6 +80,7 @@
         owner: {},
         outputs: [],          // saved output records of the ACTIVE session (persisted in sessions.json)
         sessionBusy: false,   // a switch / new session is in progress
+        clearing: "",         // session whose chat is being cleared: it is not saved meanwhile
         deleting: false,      // a delete (or its question) is in progress
         saveTimer: 0,
         lastSavedSig: "",
@@ -1034,7 +1035,9 @@
     // Which job / image / plan card belongs to which session (built from every saved session).
     function rebuildOwnerMap() {
         const next = {};
-        for (const s of S.sessions) {
+        // a duplicate holds the same keys as its original: the open session wins
+        const open = S.sessions.filter((s) => s.id === S.activeId);
+        for (const s of S.sessions.concat(open)) {
             for (const k of (s.owned_keys || [])) next[k] = s.id;
         }
         // keep in-memory claims made since the last save (they are not on disk yet)
@@ -1361,7 +1364,7 @@
     async function saveSessionNow(why) {
         clearTimeout(S.saveTimer);
         S.saveTimer = 0;
-        if (!S.restored || !S.activeId) return;
+        if (!S.restored || !S.activeId || S.clearing === S.activeId) return;
         const id = S.activeId;
         const payload = buildSavePayload();
         revealActiveIfUsed(why || "save");
@@ -1370,11 +1373,11 @@
         S.dirty = false;
         if (sig === S.lastSavedSig && why !== "force") return;
         try {
-            const saved = await apiJson(`/api/sessions/${encodeURIComponent(id)}`, {
+            const saved = await trackSave(id, apiJson(`/api/sessions/${encodeURIComponent(id)}`, {
                 method: "PATCH",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(payload),
-            });
+            }));
             S.lastSavedSig = sig;
             if (payload.chat_meta && payload.chat_meta.ai_config_id) savedAiCfg.set(id, payload.chat_meta.ai_config_id);
             clog(`Saved session ${id} (${why || "change"}): ${(payload.history || []).length} AI-memory entries, ${payload.messages.length} chat lines, ${payload.outputs.length} output records.`);
@@ -1396,7 +1399,15 @@
         } catch (e) {
             S.dirty = true;
             clog("Could not save the session: " + (e && e.message || e), "warn");
+            return false;
         }
+    }
+
+    // The save on its way for each session.
+    const SAVING = new Map();
+    function trackSave(id, sent) {
+        SAVING.set(id, sent.then(() => {}, () => {}));
+        return sent;
     }
 
     // Before a chat request: the open session's AI configuration must already be saved on the backend.
@@ -1424,20 +1435,21 @@
     }
 
     async function saveHiddenSession(sid, why) {
-        if (!S.restored || sid === S.activeId) return;
+        if (!S.restored || sid === S.activeId || S.clearing === sid) return;
         const payload = hiddenSavePayload(sid);
         if (!payload) return;
         window.__chatState.markSaved(sid);
         try {
-            await apiJson(`/api/sessions/${encodeURIComponent(sid)}`, {
+            await trackSave(sid, apiJson(`/api/sessions/${encodeURIComponent(sid)}`, {
                 method: "PATCH",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(payload),
-            });
+            }));
             clog(`Saved hidden session ${sid} (${why}): ${payload.history.length} AI-memory entries, ${payload.messages.length} chat lines.`);
         } catch (e) {
             window.__chatState.markUnsaved(payload.box);
             clog(`Could not save hidden session ${sid}: ` + (e && e.message || e), "warn");
+            return false;
         }
     }
 
@@ -1701,7 +1713,7 @@
         return !!(window.__chatState && window.__chatState.busy && window.__chatState.busy());
     }
 
-    async function createNewSession(isExperiment = false) {
+    async function createNewSession(isExperiment = false, like = "") {
         if (S.sessionBusy) return;
         S.sessionBusy = true;
         try {
@@ -1712,10 +1724,11 @@
                 return;
             }
             await saveSessionNow("before new session");
+            if (like && like !== S.activeId) await saveBeforeCopy(like);
             const res = await apiJson("/api/sessions", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ title: isExperiment ? "New experiment" : "New session", is_experiment: !!isExperiment }),
+                body: JSON.stringify(Object.assign({ title: isExperiment ? "New experiment" : "New session", is_experiment: !!isExperiment }, like ? { like } : {})),
             });
             if (res && res.session) {
                 // The server hands back the unused session already open: leave the screen (and half-typed text) as it is.
@@ -1726,7 +1739,9 @@
                 // A new session starts completely empty: chat, AI memory and outputs.
                 if (!stayed) {
                     if (window.__chatState && window.__chatState.dropForm) window.__chatState.dropForm(res.session.id);
-                    applySessionLocal({ id: res.session.id, outputs: [], experiment_state: {} });
+                    applySessionLocal({ id: res.session.id, outputs: [], experiment_state: {}, chat_meta: res.session.chat_meta });
+                } else if (like && res.session.chat_meta && res.session.chat_meta.ai_config_id && typeof window.__activateAiConfigId === "function") {
+                    window.__activateAiConfigId(res.session.chat_meta.ai_config_id);
                 }
                 if (window.__chatState && typeof window.__chatState.syncSendButton === "function") window.__chatState.syncSendButton();
                 await loadSessions();
@@ -1959,6 +1974,200 @@
         const next = otherSession(id);
         if (next) await switchSession(next.id);
         else await createNewSession(false);
+    }
+
+    // ---- copying, details and clearing ---------------------------------------
+    // What is only in this page is saved first, so the server works from the whole session.
+    async function saveBeforeCopy(id) {
+        const cs = window.__chatState;
+        let ok = true;
+        if (id === S.activeId) ok = await saveSessionNow("before copying it");
+        else if (cs && cs.getHidden && ((cs.unsavedHidden && cs.unsavedHidden().includes(id)) || isBusyChat(id))) ok = await saveHiddenSession(id, "before copying it");
+        if (ok === false) throw new Error("the session could not be saved first");
+    }
+
+    async function duplicateSession(id) {
+        try {
+            await saveBeforeCopy(id);
+            const res = await apiJson(`/api/sessions/${encodeURIComponent(id)}/duplicate`, { method: "POST" });
+            await loadSessions();
+            AH.toast(`"${(res.session || {}).title || "The copy"}" was added to the list.`, "success");
+        } catch (err) {
+            AH.toast("Could not duplicate the session: " + (err && err.message || err), "error");
+            clog(`Duplicate of ${id} failed: ${err && err.message || err}`, "warn");
+        }
+    }
+
+    function showSessionPictures(s) {
+        if (typeof window.crdGalleryShowSession !== "function") { AH.toast("The Gallery is not ready yet - try again in a moment.", "error"); return; }
+        window.crdGalleryShowSession({ id: s.id, title: sessionRowName(s), keys: s.owned_keys || [], thumbs: (s.thumbs || []).concat(s.added_thumbs || []) });
+    }
+
+    const CHAT_SEL = ":scope > .msg-user, :scope > .msg-ai:not(.assistant-status), :scope > .pw-card";
+    function chatHasContent(s) {
+        if (s.id === S.activeId) { const box = $("assistant-messages"); return !!(box && box.querySelector(CHAT_SEL)); }
+        return s.messages_count > 0 || isBusyChat(s.id);
+    }
+
+    // The words of one message, without its buttons and with its line breaks.
+    function plainText(el) {
+        const skip = "button, input, textarea, select, script, style, template, .msg-user-tools, .attach-tray, .ah-msg-lock-pills";
+        const walk = (n) => {
+            if (n.nodeType === 3) return n.nodeValue;
+            if (n.nodeType !== 1 || n.matches(skip)) return "";
+            if (n.tagName === "BR") return "\n";
+            const inner = Array.from(n.childNodes).map(walk).join("");
+            return /^(P|DIV|LI|UL|OL|H[1-6]|PRE|TR|TABLE|BLOCKQUOTE)$/.test(n.tagName) ? `\n${inner}\n` : inner;
+        };
+        return Array.from(el.childNodes).map(walk).join("");
+    }
+    // The app's own blocks are never part of the conversation the user reads.
+    const withoutHidden = (text) => String(text || "")
+        .replace(/```(?:context-fetch|app-plan|app-actions|web-tool|concepts|design|card|plan-notes|handoff-plan-writer|handoff-nano-banana)\b[\s\S]*?(?:```|$)/g, "")
+        .replace(/\[\[DECLINED\]\]/g, "")
+        .replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+
+    // [{who, text}] of one session: the live chat when this page has it, else the saved one.
+    async function chatLines(id) {
+        const cs = window.__chatState;
+        const live = id === S.activeId ? { box: $("assistant-messages") } : (cs && cs.getHidden ? cs.getHidden(id) : null);
+        let box = live && live.box, messages = [];
+        if (!box) {
+            const ses = ((await apiJson(`/api/sessions/${encodeURIComponent(id)}`)) || {}).session || {};
+            messages = ses.messages || [];
+            // an inert page: nothing in the saved markup loads or runs
+            if (ses.chat_html) box = new DOMParser().parseFromString(ses.chat_html, "text/html").body;
+        }
+        const out = [];
+        const add = (who, text) => { const t = withoutHidden(text); if (t && !t.startsWith("[FEEDBACK EPISODE")) out.push({ who, text: t }); };
+        if (!box) for (const m of messages) add(m.role === "user" ? "You" : "Assistant", m.text);
+        for (const node of Array.from(box ? box.children : [])) {
+            const el = node._card || node;   // a card open in the large window leaves a placeholder
+            const c = el.classList;
+            if (c.contains("msg-user")) add("You", plainText(el.querySelector(":scope > .msg-user-text") || el));
+            else if (c.contains("pw-card")) el.querySelectorAll(".msg-ai").forEach((m) => add("Plan writer", plainText(m)));
+            else if (c.contains("msg-ai") && !c.contains("assistant-status") && !c.contains("assistant-thinking")) add("Assistant", plainText(el));
+        }
+        return out;
+    }
+
+    async function copyChatText(id) {
+        try {
+            const lines = await chatLines(id);
+            if (!lines.length) { AH.toast("This chat has no text to copy.", "error"); return; }
+            const ok = await copyToClipboard(lines.map((l) => `${l.who}: ${l.text}`).join("\n\n") + "\n");
+            AH.toast(ok ? "Chat text copied." : "Copy failed - the clipboard is not available.", ok ? "success" : "error");
+        } catch (err) {
+            AH.toast("Could not copy the chat: " + (err && err.message || err), "error");
+        }
+    }
+
+    function chatFileName(title) {
+        let name = String(title || "").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80).replace(/[. ]+$/, "").replace(/^\.+/, "");
+        if (/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(name)) name = "chat " + name;
+        return (name || "chat") + ".md";
+    }
+
+    async function saveChatFile(id) {
+        const s = S.sessions.find((x) => x.id === id);
+        if (!s) return;
+        const title = sessionRowName(s), name = chatFileName(title);
+        try {
+            // The desktop window blocks ordinary downloads, so ask for a place with the Save As window (before anything slow).
+            let file = null;
+            if (window.showSaveFilePicker) file = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: "Text", accept: { "text/markdown": [".md"] } }] });
+            else if (window.pywebview) { AH.toast("This window cannot save files - use Copy chat text instead.", "error"); return; }
+            const lines = await chatLines(id);
+            const text = `# ${title}\n\n` + lines.map((l) => `**${l.who}:**\n\n${l.text}`).join("\n\n") + "\n";
+            if (file) {
+                const out = await file.createWritable();
+                await out.write(text);
+                await out.close();
+            } else {
+                const url = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
+                const a = document.createElement("a");
+                a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 2000);
+            }
+            AH.toast(`Chat saved as ${(file && file.name) || name}.`, "success");
+            clog(`Saved the chat of ${id} to a file (${lines.length} messages).`);
+        } catch (err) {
+            if (err && err.name === "AbortError") return;   // the Save As window was closed
+            AH.toast("Could not save the chat: " + (err && err.message || err), "error");
+            clog(`Save chat of ${id} failed: ${err && err.message || err}`, "warn");
+        }
+    }
+
+    async function showSessionDetails(id) {
+        const s = S.sessions.find((x) => x.id === id);
+        if (!s || typeof askUser !== "function") return;
+        const num = (v) => (v == null || v === "" || !Number.isFinite(Number(v)) ? "Unknown" : String(Number(v)));
+        const when = (v) => (Number(v) > 0 ? new Date(Number(v) * 1000).toLocaleString() : "Unknown");
+        const pics = s.image_count == null || s.video_count == null ? null : Math.max(0, Number(s.image_count) - Number(s.video_count));
+        const text = [
+            `Created: ${when(s.created_at)}`,
+            `Last used: ${when(s.updated_at)}`,
+            `Messages: ${num(s.messages_count)}`,
+            `Pictures: ${num(pics)}`,
+            `Videos: ${num(s.video_count)}`,
+            `Cost: ${s.cost_usd > 0 ? `$${Number(s.cost_usd).toFixed(2)}` : "Unknown"}`,
+        ].join("\n");
+        const closed = askUser({ title: sessionRowName(s), text, confirmLabel: "Close" });
+        const box = [...document.querySelectorAll(".ah-ask:not(.ah-fade-out)")].pop();
+        if (box) {
+            box.querySelector(".ah-ask-cancel").hidden = true;
+            box.querySelector(".ah-ask-cancel").style.display = "none";
+            box.querySelector(".ah-ask-ok").focus();
+        }
+        await closed;
+    }
+
+    async function clearSessionChat(id) {
+        const s = S.sessions.find((x) => x.id === id);
+        if (!s || S.clearing || typeof askUser !== "function") return;
+        const text = [`The messages and the AI's memory of this chat are removed. Pictures and videos are kept.`];
+        if (isBusyChat(id)) text.push("The reply being written is stopped first.");
+        if (!(await askUser({ title: `Clear the chat of "${sessionRowName(s)}"?`, text: text.join("\n\n"), confirmLabel: "Clear chat", danger: true }))) return;
+        if (S.sessionBusy || !S.restored) { AH.toast("Another session change is still running - try Clear chat again.", "error"); return; }
+        S.sessionBusy = true;
+        S.clearing = id;   // nothing writes this chat back while it is being cleared
+        let cleared = false;
+        try {
+            const cs = window.__chatState;
+            if (cs && isBusyChat(id)) {
+                if (!cs.stopReply) throw new Error("its reply could not be stopped");
+                cs.stopReply(id);
+                await new Promise((r) => setTimeout(r, 300));   // let the stopped reply finish up
+            }
+            if (id === S.activeId) { clearTimeout(S.saveTimer); S.saveTimer = 0; }
+            clearTimeout(hiddenSaveTimers.get(id)); hiddenSaveTimers.delete(id);
+            await SAVING.get(id);
+            await apiJson(`/api/sessions/${encodeURIComponent(id)}/clear-chat`, { method: "POST" });
+            cleared = true;
+            S.revealed.add(id);   // it stays listed although its chat is now empty
+            if (id === S.activeId) {
+                $("assistant-clear").click();   // the panel's own Clear: screen, memory and the AI's background notes
+                S.lastSavedSig = "";
+            } else {
+                if (cs && cs.drop) cs.drop(id);
+                await apiJson("/api/assistant/clear-context", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ session_id: id }),
+                });
+                AH.toast("Chat cleared. Pictures and videos are kept.", "success");
+            }
+            clog(`Cleared the chat of ${id}${id === S.activeId ? " (open)" : " (background)"}.`);
+        } catch (err) {
+            AH.toast(`${cleared ? "The chat was cleared, but the AI's background notes were not reset" : "Could not clear the chat"}: ${err && err.message || err}`, "error");
+            clog(`Clear chat of ${id} failed: ${err && err.message || err}`, "warn");
+        } finally {
+            S.clearing = "";
+            S.sessionBusy = false;
+            await loadSessions();
+            if (id === S.activeId) scheduleSave("chat cleared");
+            else if (!cleared) saveHiddenSession(id, "the chat was not cleared");
+        }
     }
 
     async function maybeAutonameFromPrompt(prompt) {
@@ -8348,10 +8557,17 @@
         { key: "unpin", label: "Unpin", group: "organise", show: (s) => !!s.pinned, run: (s) => changeSession(s.id, { pinned: false }, "Could not unpin the session") },
         { key: "archive", label: "Archive", group: "organise", show: (s) => !s.archived, run: (s) => archiveSession(s.id) },
         { key: "unarchive", label: "Unarchive", group: "organise", show: (s) => !!s.archived, run: (s) => changeSession(s.id, { archived: false }, "Could not unarchive the session") },
+        { key: "duplicate", label: "Duplicate", group: "copy", run: (s) => duplicateSession(s.id) },
+        { key: "same-setup", label: "Start new with the same AI setup", group: "copy", run: (s) => createNewSession(false, s.id) },
+        { key: "pictures", label: "Show pictures in Gallery", group: "copy", show: (s) => s.image_count > 0 || (s.added_thumbs || []).length > 0, run: (s) => showSessionPictures(s) },
+        { key: "copy-text", label: "Copy chat text", group: "copy", show: (s) => chatHasContent(s), run: (s) => copyChatText(s.id) },
+        { key: "save-file", label: "Save chat to a file", group: "copy", show: (s) => chatHasContent(s), run: (s) => saveChatFile(s.id) },
+        { key: "details", label: "Session details", group: "copy", run: (s) => showSessionDetails(s.id) },
         { key: "stop-reply", label: "Stop the reply", group: "running", show: (s) => sessionActivity(s.id).reply, run: (s) => sessionAction(s.id, "stop-reply") },
         { key: "cancel-jobs", label: "Cancel its jobs", group: "running", show: (s) => !!sessionActivity(s.id).jobs, run: (s) => sessionAction(s.id, "cancel-jobs") },
         { key: "park-pod", label: "Park its pod", group: "running", show: (s) => sessionActivity(s.id).pod, run: (s) => sessionAction(s.id, "park-pod") },
         { key: "stop-pod", label: "Stop its pod", group: "running", show: (s) => sessionActivity(s.id).pod, run: (s) => sessionAction(s.id, "stop-pod") },
+        { key: "clear-chat", label: "Clear chat", group: "remove", show: (s) => chatHasContent(s), run: (s) => clearSessionChat(s.id) },
         { key: "delete", label: "Delete session", group: "remove", danger: true, run: (s) => deleteSession(s.id) },
     ];
 

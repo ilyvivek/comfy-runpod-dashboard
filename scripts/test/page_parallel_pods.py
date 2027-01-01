@@ -253,7 +253,7 @@ with sync_playwright() as pw:
         pg.click("#ah-ses-ctx [data-ctx='%s']" % ctx, timeout=5000); pg.wait_for_timeout(900)
         return [(p, i) for p, i, _ in posts[n:] if p.startswith(("/api/pod/", "/api/queue/"))]
     got = menu("B")
-    check("6 background B with pod and job: its entries", got == ["rename", "pin", "archive", "cancel-jobs", "park-pod", "stop-pod", "delete"], got)
+    check("6 background B with pod and job: its entries", got == ["rename", "pin", "archive", "duplicate", "same-setup", "details", "cancel-jobs", "park-pod", "stop-pod", "delete"], got)
     inside = pg.evaluate("() => { const r = document.getElementById('ah-ses-ctx').getBoundingClientRect(); return r.bottom <= innerHeight && r.right <= innerWidth }")
     check("6 the menu is inside the window", inside)
     mark = pg.evaluate("window.__manualPodStopAt || 0")
@@ -263,11 +263,11 @@ with sync_playwright() as pw:
     check("6 B's Stop never marked the open session as stopped by hand", (pg.evaluate("window.__manualPodStopAt || 0")) == mark)
     check("6 the open session stayed A", pg.evaluate("window.__ahGetActiveSessionId()") == "A")
     got = menu("D")
-    check("6 idle D: no running entries", got == ["rename", "pin", "archive", "delete"], got)
+    check("6 idle D: no running entries", got == ["rename", "pin", "archive", "duplicate", "same-setup", "details", "delete"], got)
     # a reply running in the background (app.js's stop is stubbed)
     pg.evaluate("() => { const c = window.__chatState; window.__stopped = []; window.__wasBusy = c.isSessionBusy; window.__hadStop = c.stopReply; c.isSessionBusy = id => id === 'D'; delete c.stopReply; }")
     got = menu("D")
-    check("6 no background Stop reply without app.js's stopReply", got == ["rename", "pin", "archive", "delete"], got)
+    check("6 no background Stop reply without app.js's stopReply", got == ["rename", "pin", "archive", "duplicate", "same-setup", "copy-text", "save-file", "details", "clear-chat", "delete"], got)
     pg.evaluate("() => { window.__chatState.stopReply = id => window.__stopped.push(id); }")
     got = menu("D"); pick("stop-reply") if "stop-reply" in got else None
     check("6 Stop the reply stops D's only", pg.evaluate("window.__stopped") == ["D"], (got, pg.evaluate("window.__stopped")))

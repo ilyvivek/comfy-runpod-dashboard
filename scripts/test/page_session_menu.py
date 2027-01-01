@@ -29,7 +29,11 @@ def reset():
     mk("C", "New session", 30, messages_count=1, first_message="a lighthouse")
     mk("D", "Delta", 40, messages_count=1, first_message="delta words")
     mk("E", "New session", 50, empty=True)
+def chat(word):
+    return ('<div class="msg msg-user"><span class="msg-user-text">ask %s</span></div>'
+            '<div class="msg msg-ai"><p>answer %s</p>```app-plan\n{"secret": 1}\n``` [[DECLINED]]<button>Btn</button></div>') % (word, word)
 reset()
+CFG = ["cfg1"]
 
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"
@@ -48,6 +52,7 @@ class H(BaseHTTPRequestHandler):
             try: data = open(FE + p[8:], "rb").read()
             except Exception: return self.send({}, 404)
             return self.send(data, ctype=mimetypes.guess_type(p)[0] or "application/octet-stream")
+        if p == "/api/ai/configs": return self.send({"configs": [{"id": "cfg1", "name": "Setup One", "thinking": {}}, {"id": "cfg2", "name": "Setup Two", "thinking": {}}], "active": CFG[0]})
         if p == "/api/appearance": return self.send({"settings": LOOK})
         if p == "/api/sessions":
             rows = sorted(sessions.values(), key=lambda s: -s["created_at"])
@@ -77,12 +82,26 @@ class H(BaseHTTPRequestHandler):
         self.send({"ok": True, "active_id": active[0]})
     def do_POST(self):
         p = urlsplit(self.path).path; b = self.body(); calls.append(("POST", p, "", b))
+        if p.startswith("/api/ai/configs/") and p.endswith("/activate"):
+            CFG[0] = p.split("/")[4]; return self.send({"ok": True, "active": CFG[0]})
+        if p.endswith("/duplicate"):
+            sid = p.split("/")[3]; new = json.loads(json.dumps(sessions[sid])); nid = "Dup" + sid
+            new.update(id=nid, title=new["title"] + " (copy)", created_at=time.time(), updated_at=time.time(), cost_usd=0, pinned=False, archived=False)
+            sessions[nid] = new; return self.send({"ok": True, "session": new})
+        if p.endswith("/clear-chat"):
+            sid = p.split("/")[3]
+            if ("CLEAR", sid) in FAIL: return self.send({"detail": "disk is full"}, 500)
+            sessions[sid].update(messages=[], messages_count=0, history=[], transcript=[], chat_html="", first_message="")
+            return self.send({"ok": True, "session": sessions[sid]})
         if p == "/api/sessions":
+            meta = dict(sessions[b["like"]].get("chat_meta") or {}) if b.get("like") else None
             free = next((s for s in sessions.values() if s["empty"] and not s["archived"] and not s["pinned"]), None)
             if free:   # like the server: an unused session is handed out again
                 active[0] = free["id"]
+                if meta is not None: free["chat_meta"] = meta
                 return self.send({"ok": True, "active_id": free["id"], "session": free, "reused": True})
             sid = "N%d" % len(calls); mk(sid, "New session", -len(calls), empty=True); active[0] = sid
+            if meta is not None: sessions[sid]["chat_meta"] = meta
             return self.send({"ok": True, "active_id": sid, "session": sessions[sid], "reused": False})
         if p.endswith("/activate"):
             sid = p.split("/")[3]; active[0] = sid; return self.send({"ok": True, "active_id": sid, "session": sessions[sid]})
@@ -149,13 +168,13 @@ with sync_playwright() as pw:
     check("Tab from a row reaches its dots", focused() == "B" and opacity("B") > .5, focused())
     pg.keyboard.press("Enter"); wait(200)
     got = keys()
-    base = ["rename", "suggest", "pin", "archive", "delete"]
+    base = ["rename", "suggest", "pin", "archive", "duplicate", "same-setup", "copy-text", "save-file", "details", "clear-chat", "delete"]
     check("Enter opens the menu, idle entries", got == base, got)
     check("opening did not switch session", act() == "A")
     check("first entry focused", focused() == "rename", focused())
     pg.keyboard.press("ArrowDown"); a = focused(); pg.keyboard.press("ArrowUp"); b = focused(); pg.keyboard.press("ArrowUp"); c = focused()
     check("arrow keys move and wrap", (a, b, c) == ("suggest", "rename", "delete"), (a, b, c))
-    check("two groups have one separator", pg.evaluate("document.querySelectorAll('#ah-ses-ctx [role=separator]').length") == 1)
+    check("three groups have two separators", pg.evaluate("document.querySelectorAll('#ah-ses-ctx [role=separator]').length") == 2)
     pg.keyboard.press("Escape")
     check("Escape closes and returns focus to the dots", keys() == [] and focused() == "B", focused())
     menu("B"); pg.mouse.click(900, 500)
@@ -296,10 +315,95 @@ with sync_playwright() as pw:
     made = [c for c in sent("POST", n) if c[1] == "/api/sessions"]
     check("then makes exactly one session", len(made) == 1 and act() == active[0], (len(made), act(), active))
 
+    # ---- duplicate, same AI setup, pictures, copy, save, details, clear ----
+    def fresh():
+        reset(); CFG[0] = "cfg1"; calls.clear()
+        for s, w in (("A", "alpha"), ("B", "beta"), ("D", "delta")):
+            sessions[s].update(chat_html=chat(w), history=[{"role": "user", "content": "ask " + w}], owned_keys=["job:j" + s],
+                               chat_meta={"ai_config_id": "cfg2" if s == "B" else "cfg1"})
+        sessions["D"].update(title='Del<ta>: "x"/?', image_count=3, video_count=1, cost_usd=1.5, thumbs=["/t/1.png"], added_thumbs=["/t/2.png"])
+        load()
+    pg.route("**/static/ah/ah_create.js*", lambda r: r.fulfill(content_type="application/javascript", body=open(FE + "ah/ah_create.js", encoding="utf-8").read().replace("function rebuildOwnerMap() {", "window.__owner = () => S.owner; function rebuildOwnerMap() {", 1)))
+    box = lambda: pg.inner_text("#assistant-messages")
+    old_saves = lambda s, word, n: [c for c in calls[n:] if c[0] == "PATCH" and c[1] == s and word in json.dumps(c[3])]
+    fresh()
+    check("no pictures entry without pictures, one with", "pictures" not in menu("B") and "pictures" in menu("D"), keys())
+    n = len(calls); pick("A", "duplicate", 1500)
+    got = [c[1] for c in sent("POST", n)]
+    check("duplicate lists the copy, does not open it, says so", "/api/sessions/A/duplicate" in got and pg.query_selector(row("DupA")) and act() == "A" and "was added to the list" in pg.inner_text("body"), (got, act()))
+    check("the open session keeps its results after a duplicate", pg.evaluate("window.__owner()['job:jA']") == "A", pg.evaluate("window.__owner()['job:jA']"))
+    pg.click(row("DupA")); wait(1200)
+    check("opening the copy gives the copy the shared results", pg.evaluate("window.__owner()['job:jA']") == "DupA", pg.evaluate("window.__owner()['job:jA']"))
+
+    fresh()
+    n = len(calls); pick("B", "same-setup", 2500)
+    made = [c[3] for c in sent("POST", n) if c[1] == "/api/sessions"]
+    check("same AI setup sends like", len(made) == 1 and made[0].get("like") == "B", made)
+    check("and shows that configuration (reused spare)", act() == "E" and pg.inner_text("#ai-cfg-pill-name") == "Setup Two" and CFG[0] == "cfg2", (act(), pg.inner_text("#ai-cfg-pill-name"), CFG))
+    pick("A", "same-setup", 2500)
+    check("reused session already open also takes the configuration", pg.inner_text("#ai-cfg-pill-name") == "Setup One", (act(), pg.inner_text("#ai-cfg-pill-name")))
+
+    fresh()
+    pg.evaluate("() => { window.__shown = null; window.crdGalleryShowSession = (o) => { window.__shown = o } }")
+    pick("D", "pictures")
+    got = pg.evaluate("window.__shown")
+    check("pictures go to the Gallery filtered", got == {"id": "D", "title": 'Del<ta>: "x"/?', "keys": ["job:jD"], "thumbs": ["/t/1.png", "/t/2.png"]}, got)
+    pg.evaluate("() => { window.copyToClipboard = async (t) => { window.__clip = t; return true } }")
+    clean = lambda t, w: t and "ask " + w in t and "answer " + w in t and not any(x in t for x in ("secret", "app-plan", "DECLINED", "Btn", "```"))
+    pick("A", "copy-text")
+    got = pg.evaluate("window.__clip")
+    check("copy of the open chat: who said what, no hidden blocks", clean(got, "alpha") and got.startswith("You: ask alpha") and "Assistant: answer alpha" in got, got)
+    n = len(calls); pick("D", "copy-text")
+    got = pg.evaluate("window.__clip")
+    check("copy of a saved chat", clean(got, "delta") and act() == "A", got)
+    pg.evaluate("() => { window.showSaveFilePicker = async (o) => { window.__name = o.suggestedName; return { name: o.suggestedName, createWritable: async () => ({ write: async (t) => { window.__file = t }, close: async () => {} }) } } }")
+    pick("D", "save-file", 1200)
+    name, got = pg.evaluate("[window.__name, window.__file]")
+    check("save to a file: safe name, Markdown, no hidden blocks", name == "Del ta x.md" and clean(got, "delta") and "**You:**" in got and "**Assistant:**" in got, (name, got))
+
+    pick("D", "details", 500); q = asks()
+    check("details of a session", q and all(x in q[0] for x in ("Created: ", "Last used: ", "Messages: 1", "Pictures: 2", "Videos: 1", "Cost: $1.50", "Close")) and "Cancel" not in q[0], q)
+    if SHOT: pg.screenshot(path=os.path.join(SHOT, "details_raw.png"))
+    pg.click(".ah-ask .ah-ask-ok"); wait(500)
+    pick("B", "details", 500); q = asks()
+    check("an unknown cost says Unknown", q and "Cost: Unknown" in q[0], q)
+    pg.keyboard.press("Escape"); wait(500)
+
+    # clear the open chat
+    n = len(calls); pick("A", "clear-chat", 500); q = asks()
+    check("clear asks first and keeps pictures", q and "Pictures and videos are kept" in q[0] and not [c for c in sent("POST", n) if "clear" in c[1]], q)
+    pg.click(".ah-ask .ah-ask-cancel"); wait(400)
+    check("cancel leaves the chat", "answer alpha" in box())
+    pick("A", "clear-chat", 500); n = len(calls); pg.click(".ah-ask .ah-ask-ok"); wait(3000)
+    got = [(c[1], c[3]) for c in sent("POST", n) if "clear" in c[1]]
+    check("open chat cleared on server, screen and AI notes", got[0][0] == "/api/sessions/A/clear-chat" and any(c[0] == "/api/assistant/clear-context" and c[1] == {"session_id": "A"} for c in got) and "answer alpha" not in box(), (got, box()))
+    pg.click(row("B")); wait(1000); pg.click(row("A")); wait(1000)
+    check("old chat is not written back after Clear", not old_saves("A", "alpha", n) and "answer alpha" not in box(), old_saves("A", "alpha", n))
+    check("the cleared chat offers no Clear or Copy", not {"clear-chat", "copy-text", "save-file"} & set(menu("A")), keys())
+    pg.keyboard.press("Escape")
+
+    # clear a chat that is live in the background
+    fresh()
+    pg.click(row("B")); wait(900); pg.click(row("A")); wait(900)
+    pg.evaluate("() => { const c = window.__chatState; c.markUnsaved(c.getHidden('B').box) }")
+    FAIL.add(("CLEAR", "B")); pick("B", "clear-chat", 500); pg.click(".ah-ask .ah-ask-ok"); wait(1500); FAIL.clear()
+    check("a failed clear leaves the chat", "Could not clear the chat: disk is full" in pg.inner_text("body") and "answer beta" in (pg.evaluate("window.__chatState.getHidden('B').html") or ""))
+    pick("B", "clear-chat", 500); n = len(calls); pg.click(".ah-ask .ah-ask-ok"); wait(2500)
+    check("a background chat is cleared, the open one is left alone", act() == "A" and "answer alpha" in box() and "/api/sessions/B/clear-chat" in [c[1] for c in sent("POST", n)] and sessions["A"]["chat_html"] != "" and sessions["A"]["history"], (act(), box()))
+    pg.click(row("B")); wait(1000)
+    check("background chat stays cleared", "answer beta" not in box() and not old_saves("B", "beta", n) and sessions["B"]["chat_html"].find("answer beta") < 0, (box(), old_saves("B", "beta", n)))
+
+    # a running reply is stopped before the chat is cleared
+    fresh()
+    pg.evaluate("() => { const c = window.__chatState; window.__busy = c.isSessionBusy; window.__stop = c.stopReply; window.__on = true; c.isSessionBusy = id => id === 'B' && window.__on; c.stopReply = id => { window.__on = false; window.__stopped = id; return true } }")
+    pick("B", "clear-chat", 500); q = asks(); n = len(calls); pg.click(".ah-ask .ah-ask-ok"); wait(1500)
+    check("the reply is mentioned and stopped first", q and "is stopped first" in q[0] and pg.evaluate("window.__stopped") == "B" and "/api/sessions/B/clear-chat" in [c[1] for c in sent("POST", n)], q)
+    pg.evaluate("window.__chatState.isSessionBusy = window.__busy; window.__chatState.stopReply = window.__stop")
+
     # ---- picture ----
     if SHOT:
         reset(); mk("P", "Harbour at dusk", 1, pinned=True, messages_count=3); mk("Q", "Old sketches", 100, archived=True, messages_count=2)
-        sessions.pop("E"); PODS["B"] = {"pod_id": "podB", "status": "running", "comfy_ready": True, "gpu_label": "GPU x", "cost_per_hr": .4, "estimated_cost": .1}
+        sessions.pop("E"); sessions["B"].update(image_count=2, chat_html='<div class="msg msg-user">hello</div><div class="msg msg-ai">hi</div>'); PODS["B"] = {"pod_id": "podB", "status": "running", "comfy_ready": True, "gpu_label": "GPU x", "cost_per_hr": .4, "estimated_cost": .1}
         shots = []
         for light in (False, True):
             if light: LOOK["app"] = {"bg": {"kind": "preset", "preset": 3, "file": ""}}
