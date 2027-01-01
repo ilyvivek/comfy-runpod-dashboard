@@ -1418,3 +1418,11 @@ Numbers: main 14 steps at 112k avg (over the cutoff after 10); 3 parallel helper
 Good: contract file with exact names first; three helpers on separate files needed no follow-up; tests proven able to fail.
 Misses: queue helper bloated (one 2,600-line file, 5 items incl. tests and a second file); main chat printed ~500 lines of queue/main code to write the contract although the map already held it.
 Next time: for a rewrite of one big module use two helpers in sequence (code, then tests); write the contract from the map and open only the unclear functions.
+
+## 2027-01-01 — Claude Code — Parallel sessions stage 4 part 1
+
+Stage 4 of parallel sessions: backend delete, screen requests, events, tags, queue panel (4 implementers + 1 more for side paths, 1 investigator). No build, no pod.
+Numbers: main chat 17 steps, 107k average; helpers 17-23 steps, 103-126k average; 25% of steps batched.
+Worked: a contract with exact request places before launch meant three helpers' work fitted together first time; the main chat reviewed only named functions; all 11 offline sets ran at once.
+Misses: every code helper passed 100k average although each had under 25 steps (4 items each in app.js / ah_create.js); reading the whole hand-off plus map cost the main chat ~25k at the start.
+Next time: 2 items per helper in app.js or ah_create.js.
