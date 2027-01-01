@@ -45,7 +45,7 @@ jobs:
           echo "family=${FAMILY}" >> "$GITHUB_OUTPUT"
           echo "image=ghcr.io/${OWNER}/comfy-${FAMILY}:latest" >> "$GITHUB_OUTPUT"
 
-      - name: Download model(s), split into 7G parts, and generate Dockerfile.family
+      - name: Download model(s), split into 2G parts, and generate Dockerfile.family
         env:
           CIVITAI_API_KEY: ${{ secrets.CIVITAI_API_KEY }}
           FAMILY: ${{ inputs.family }}
@@ -72,7 +72,7 @@ jobs:
             fi
             echo "Downloading ${filename} (${mtype}) with aria2c (16 connections + auto-resume)..."
             aria2c -x 16 -s 16 -k 4M --max-tries=5 --retry-wait=5 --continue=true --summary-interval=15 -d "./baked_models" -o "${filename}" "${dl_url}"
-            split -b 7G -d "${dest}" "${dest}.part_"
+            split -b 2G -d "${dest}" "${dest}.part_"
             rm -f "${dest}"
             ls -lh "${dest}".part_*
           }
@@ -130,8 +130,6 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
-        with:
-          driver: docker
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
@@ -147,3 +145,4 @@ jobs:
           file: ./Dockerfile.family
           push: true
           tags: ${{ steps.meta.outputs.image }}
+          outputs: type=registry,compression=zstd,compression-level=1,force-compression=true,oci-mediatypes=true

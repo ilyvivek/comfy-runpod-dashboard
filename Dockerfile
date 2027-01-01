@@ -22,15 +22,20 @@ RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends aria2 g
 # pip is already done, so a baked pod skips the pip re-run (see
 # runpod_manager.generate_bootstrap_script).
 RUN git clone --depth 1 https://github.com/comfyanonymous/ComfyUI /ComfyUI \
+    && rm -rf /ComfyUI/.git \
     && pip install --no-cache-dir -q -r /ComfyUI/requirements.txt \
     && (pip install --no-cache-dir -q sageattention==1.0.6 || true) \
+    && rm -rf /root/.cache /tmp/* \
     && touch /ComfyUI/requirements.txt.installed
 
 # ---- Core custom-node packs (lean set baked so the pod never clones them) ----
 RUN git clone --depth 1 https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite /ComfyUI/custom_nodes/ComfyUI-VideoHelperSuite \
-    && (if [ -f /ComfyUI/custom_nodes/ComfyUI-VideoHelperSuite/requirements.txt ]; then pip install --no-cache-dir -q -r /ComfyUI/custom_nodes/ComfyUI-VideoHelperSuite/requirements.txt; fi || true)
-RUN git clone --depth 1 https://github.com/rgthree/rgthree-comfy /ComfyUI/custom_nodes/rgthree-comfy \
-    && (if [ -f /ComfyUI/custom_nodes/rgthree-comfy/requirements.txt ]; then pip install --no-cache-dir -q -r /ComfyUI/custom_nodes/rgthree-comfy/requirements.txt; fi || true)
+    && rm -rf /ComfyUI/custom_nodes/ComfyUI-VideoHelperSuite/.git \
+    && (if [ -f /ComfyUI/custom_nodes/ComfyUI-VideoHelperSuite/requirements.txt ]; then pip install --no-cache-dir -q -r /ComfyUI/custom_nodes/ComfyUI-VideoHelperSuite/requirements.txt; fi || true) \
+    && git clone --depth 1 https://github.com/rgthree/rgthree-comfy /ComfyUI/custom_nodes/rgthree-comfy \
+    && rm -rf /ComfyUI/custom_nodes/rgthree-comfy/.git \
+    && (if [ -f /ComfyUI/custom_nodes/rgthree-comfy/requirements.txt ]; then pip install --no-cache-dir -q -r /ComfyUI/custom_nodes/rgthree-comfy/requirements.txt; fi || true) \
+    && rm -rf /root/.cache /tmp/*
 
 # ---- Pod status helper (baked to a known path) ----
 COPY pod_status_helper.py /opt/pod_status_helper.py
