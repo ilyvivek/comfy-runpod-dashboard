@@ -168,8 +168,10 @@ try {
       'The hook could not create the sidebar chat directly (' + reason + '). ' +
       'Immediately create it yourself via run_command using the Antigravity Conversations API ' +
       '($env:ANTIGRAVITY_LS_ADDRESS, $env:ANTIGRAVITY_CSRF_TOKEN, $env:ANTIGRAVITY_PROJECT_ID) ' +
-      'with POST /product.v1.ConversationService/CreateConversation, title "' + title + '", ' +
-      'model "gemini-4-neon-low", and this prompt: ' + JSON.stringify(promptText) + '. ' +
+      'with POST http://$env:ANTIGRAVITY_LS_ADDRESS/product.v1.ConversationService/CreateConversation, ' +
+      'headers {"Content-Type":"application/json","Connect-Protocol-Version":"1","x-antigravity-csrf-token":$env:ANTIGRAVITY_CSRF_TOKEN}, ' +
+      'and JSON body {"projectId":$env:ANTIGRAVITY_PROJECT_ID,"title":"' + title + '","model":"gemini-4-neon-low","prompt":[{"text":' + JSON.stringify(promptText) + '}]} ' +
+      '(MUST use prompt: [{ text: ... }], NEVER initialPrompt, and confirm runState is RUN_STATE_RUNNING). ' +
       'Then print the one-click link [Open ' + title + '](conversation://<new-id>) for the user.';
     const userMsg = '**Weekly limit reset detected (' + rangeLabel + '):** creating the Weekly Usage Audit chat in the sidebar…';
     emit({
