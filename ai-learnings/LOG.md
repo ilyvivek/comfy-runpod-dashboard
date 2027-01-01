@@ -1403,3 +1403,10 @@ Numbers: main 23+ steps at 118k average, latest over 150k; helpers 21/20/9/15 st
 Good: three helpers in parallel from one contract file; tests run side by side; a page check that failed led to a real old bug (escapeHtml did nothing, so HTML in replies ran as page code).
 Misses: main chat passed the cutoff; two whole backend diffs plus the full map, contract and panel code were printed in the main chat; all three implementers passed 100k average.
 Next time: after writing a stage contract, hand off; review only the risky functions by name.
+
+## 2027-01-01 — Claude Code — Parallel sessions stage 2 part B
+
+Numbers: main 18 steps, 121k average; 6 helpers (4 implementers, 2 investigators), three implementers over 100k average (112k, 124k, 142k); no build, no harness; 10 minutes in total.
+Good: one contract file with settled function names let four implementers work at once on separate files; all seven test sets passed together at the end; the next two stages were mapped meanwhile.
+Misses: the main chat listed every caller again although the hand-off already held a map (about 40k of context); the eight-file helper and the safe-exit helper ran over the context limit.
+Next time: brief helpers straight from the hand-off's map; at most four files per helper.
