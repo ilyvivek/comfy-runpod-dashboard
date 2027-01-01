@@ -2150,6 +2150,19 @@ html.ah #ah-parked-pill {
     font-variant-numeric: tabular-nums;
 }
 html.ah #ah-parked-pill[hidden] { display: none; }
+/* The pill has its own row, so the chat title and the "images / cost" line keep the full width. */
+html.ah #assistant-panel .assistant-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+html.ah #assistant-panel .assistant-header > #ah-chat-title-wrap { grid-column: 1; grid-row: 1; }
+html.ah #assistant-panel .assistant-header > .assistant-header-buttons { grid-column: 2; grid-row: 1; }
+html.ah #assistant-panel .assistant-header > #ah-parked-pill { grid-column: 1 / -1; grid-row: 2; justify-self: start; }
+
+/* ---------- Light theme: stronger dim text ---------- */
+/* !important: the accent palette writes these as inline variables on <html>. */
+html.ah.ah-day {
+    --dim: color-mix(in srgb, var(--text) 92%, transparent) !important;
+    --dim2: color-mix(in srgb, var(--text) 82%, transparent) !important;
+}
+html.ah.ah-day #assistant-messages .agent-req-line { opacity: 1; }
 html.ah .ah-parked-dot {
     width: 7px;
     height: 7px;

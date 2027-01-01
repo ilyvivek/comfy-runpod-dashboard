@@ -20,9 +20,10 @@ html.ah #assistant-messages > .msg-ai.agent-card-host { animation: none; }
 .agent-card button:focus-visible, .agent-card .ac-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .agent-card [hidden] { display: none !important; }
 
-.ac-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
-.ac-kind { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
-.ac-title { font-size: 13.5px; font-weight: 600; min-width: 0; }
+/* .pw-header / .pw-badge / .pw-model without an ac- class: plan writers saved in older chats */
+.ac-head, .pw-header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.ac-kind, .pw-badge { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+.ac-title, .pw-model { font-size: 13.5px; font-weight: 600; min-width: 0; }
 .ac-head .ac-tag { margin-left: auto; }
 .ac-body { display: flex; flex-direction: column; gap: 12px; padding: 12px 14px; }
 .ac-lead, .ac-headline { font-size: 14.5px; line-height: 1.45; }

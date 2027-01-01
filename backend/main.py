@@ -7133,12 +7133,18 @@ async def resolve_default_models_endpoint(req: DefaultModelsResolveRequest) -> d
 
 class PlanModelsRequest(BaseModel):
     plan: list[Any] = []
+    session_id: str = ""
 
 
 @app.post("/api/plan/resolve-models")
 async def resolve_plan_models_endpoint(req: PlanModelsRequest) -> dict[str, Any]:
     """Display only: the models each generation step of a proposed plan will use, for the plan card."""
     from backend.agent_loop import resolve_plan_models
+    # the queued models it replays belong to the plan's chat session
+    sid = _session_for_request(req.session_id, "POST /api/plan/resolve-models")
+    if not sid:
+        raise HTTPException(status_code=400, detail="No chat session exists to list this plan's models for.")
+    session_ctx.bind(sid)
     return {"ok": True, "steps": resolve_plan_models(req.plan)}
 
 

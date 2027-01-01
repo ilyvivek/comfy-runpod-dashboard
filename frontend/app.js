@@ -15839,11 +15839,11 @@ const summary = document.createElement("summary");
     // Display only: ask the server which models each job will really use. The
     // answer goes onto the card, never onto the plan that gets run. On any
     // failure the card keeps the models the step itself names.
-    async function fillPlanModels(card, plan, imageJobs) {
+    async function fillPlanModels(card, plan, imageJobs, sid) {
         const slots = Array.from(card.querySelectorAll(":scope > details.plan-image"));
         if (!slots.length) return;
         try {
-            const res = await api("/api/plan/resolve-models", { method: "POST", body: JSON.stringify({ plan }) });
+            const res = await api("/api/plan/resolve-models", { method: "POST", body: JSON.stringify({ plan, session_id: sid }) });
             const steps = (res && res.steps) || [];
             imageJobs.forEach((s, i) => {
                 if (slots[i] && slots[i]._setModels) slots[i]._setModels(steps[plan.indexOf(s)]);
@@ -15870,7 +15870,7 @@ const summary = document.createElement("summary");
         const cc = chatContexts.get(runSessionId) || firstChat();
         const transcriptLines = cc.transcriptLines, assistantHistory = cc.assistantHistory;
         const sent = cc === visibleChat ? state : (cc.saved || {});
-        const planCard = renderPlanCard(plan, { conceptNames });
+        const planCard = renderPlanCard(plan, { conceptNames, sessionId: runSessionId === "default" ? "" : runSessionId });
         planCard._sid = cc.sid;
         // Strip the legacy Approve/Deny buttons (frontend execution is
         // replaced by the server loop — approving here would be wrong).
@@ -16095,7 +16095,7 @@ const summary = document.createElement("summary");
             const name = postTitle || conceptName || `Image ${i + 1}`;
             card.appendChild(buildPlanImageDetails(name, act, plan));
         });
-        fillPlanModels(card, plan, imageJobs);
+        fillPlanModels(card, plan, imageJobs, opts.sessionId || window.crdSessionId());
         // Per-image status bookkeeping (one image per enqueue_job, in plan order).
         card._imageJobs = imageJobs.slice();
         card._imageResolved = 0;
