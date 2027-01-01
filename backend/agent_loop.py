@@ -1958,9 +1958,12 @@ async def start_pod_early(video: bool | None = None, draft: bool = False, model_
         return (f"NO ACTION: a pod is already {st.status}"
                 + (f" ({st.gpu_label})" if st.gpu_label else "")
                 + ". Do not start another; your plan's normal steps will reuse it." + _clip_note)
-    # Another session's pod: say so now, not "started" followed by a failed background launch.
+    # No room under the spending limit: say so now, not "started" followed by a failed background launch.
     from backend.runpod_manager import pod_managers
-    _blocked = pod_managers.launch_block_reason(session_ctx.require())
+    _blocked = pod_managers.launch_block_reason(session_ctx.require()) or await pod_managers.spend_block_reason()
+    # The spending read awaited: another call for this session may have started a pod meanwhile.
+    if _early_task_in_flight() or _pod_is_active():
+        return "NO ACTION: the pod start is already underway. Do not start another; your plan's normal steps will reuse it."
     if _blocked:
         logger.info("[AgentLoop] start_pod REFUSED for session %s: %s", session_ctx.current(), _blocked)
         return f"REFUSED: {_blocked} No pod was started."

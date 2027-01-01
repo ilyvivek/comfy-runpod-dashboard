@@ -122,6 +122,11 @@ async def run() -> None:
     al.httpx.AsyncClient = Http
     generation_queue._ensure_worker = lambda: None
     ma, mb = fake_manager(A), fake_manager(B)
+    room = {"why": ""}
+
+    async def fake_spend_reason():
+        return room["why"]
+    pod_managers.spend_block_reason = fake_spend_reason      # no network
     gate = asyncio.Event()
 
     async def fake_action(action):
@@ -140,14 +145,12 @@ async def run() -> None:
     with session_ctx.use(B):
         check(not al._early_task_in_flight(), "B does not see A's launch")
         al._early_pod_claimed_by_run("run-b")
+        room["why"] = "RunPod's hourly spending limit would be passed."
         out = await al.start_pod_early()
-        check(out.startswith("REFUSED:") and "Another chat session" in out, f"B is refused in plain text: {out}")
+        check(out.startswith("REFUSED:") and "spending limit" in out, f"B is refused in plain text: {out}")
+        room["why"] = ""
         check(not al.S.early_pod["active"] and al.S.early_pod["task"] is None, "B recorded no early pod")
-        try:
-            await mb.create_pod(gpu_id="x", gpu_label="x", cost_per_hr=0, models=[], custom_nodes=[])
-            check(False, "B's launch is refused")
-        except RuntimeError as exc:
-            check("Another chat session" in str(exc), f"refusal is plain text: {exc}")
+        check(pod_managers.launch_block_reason(B) == "", "another session's pod does not block B")
     check(early(A)["active"] and not early(A)["run_id"], "B's run does not claim A's early pod")
 
     # A's launch lands: the readiness waiter runs as A.

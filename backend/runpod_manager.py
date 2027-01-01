@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import functools
 import threading
 import weakref
@@ -27,6 +28,7 @@ from typing import Any, Optional
 import httpx
 
 from backend import session_ctx
+from backend.spend_limit import SpendGate, SpendLimitReached, spend_message
 from backend.config import CIVITAI_API_KEY, HF_TOKEN, RUNPOD_API_KEY
 from backend.civitai import is_civitai_url, resolve_final_download_url
 from backend.agent_loop import _sanitize as _sanitize_payload  # session 67: defense-in-depth for httpx json=
@@ -167,8 +169,8 @@ CAPACITY_RETRY_MIN_SCORE = 0.65
 # terminate, and losers are NEVER recorded as boot failures.
 # USER DECISION 2026-11-30: the race is back to BATCHES (the pre-2026-11-29
 # behavior) instead of firing every candidate at once. RACE_MAX_PODS is the
-# BATCH size: 8 = the account's concurrent-GPU allowance (plan cap), so one
-# batch can never trip RunPod's 409 GPU_CONCURRENCY_EXCEEDED.
+# BATCH size: 8, a plain batch size (there is no account pod cap). A batch is also
+# trimmed to what RunPod's hourly spending limit has room for.
 RACE_MAX_PODS = 8
 RACE_REQUEST_TIMEOUT_S = 10.0
 # BATCH-RACE RETRY BUDGET (user report 2026-11-28, "Failed GPU Race"): when a
@@ -981,6 +983,10 @@ class SharedPods:
         self.parking_pod_ids: set[str] = set()   # session pods being stopped into the pool right now
         self._terminate_all_parked_seq: int = 0
         self._last_park_activity_ts: float = 0.0
+        # HOURLY SPENDING LIMIT: only pod_managers.shared's copies are used (training included).
+        self.spend = SpendGate()
+        # Race pods that bill but are no manager's session pod: pod id -> $/h.
+        self.background_rates: dict[str, float] = {}
         # SHUTDOWN FLAG (2026-11-29, seen live: 7 orphaned volumes): app close /
         # terminate-all sets this; the DC-hop loop checks it before creating a
         # NEW volume, so a shutdown in the middle of a hop cannot spawn another
@@ -1049,6 +1055,41 @@ def _session_bound(fn):
         with self._bound():
             return await fn(self, *args, **kwargs)
     return wrapper
+
+
+# Spending reservations held by the launch running in this context.
+_SPEND_HELD: "contextvars.ContextVar[list[int]]" = contextvars.ContextVar("crd_spend_held")
+
+
+def _spend_scope(fn):
+    """Whatever the wrapped launch step reserves is released however it ends."""
+    @functools.wraps(fn)
+    async def wrapper(*args, **kwargs):
+        token = _SPEND_HELD.set([])
+        try:
+            return await fn(*args, **kwargs)
+        finally:
+            _spend_done()
+            _SPEND_HELD.reset(token)
+    return wrapper
+
+
+def _spend_take(rate: float) -> bool:
+    """Reserve $/h for one request that can start billing. Synchronous; False = no room."""
+    got = pod_managers.shared.spend.reserve(rate, pod_managers.app_spend_rate())
+    if got is None:
+        return False
+    held = _SPEND_HELD.get(None)
+    if held is not None:
+        held.append(got)
+    return True
+
+
+def _spend_done() -> None:
+    """The request was refused, or its pod now counts in the app's own sum."""
+    held = _SPEND_HELD.get(None) or []
+    while held:
+        pod_managers.shared.spend.release(held.pop())
 
 
 STOPPING_MSG = "The app is stopping all pods (closing or Terminate all) — no new pod can be started."
@@ -2815,6 +2856,7 @@ class RunPodManager:
     # ------------------------------------------------------------------ Pod lifecycle
 
     @_session_bound
+    @_spend_scope
     async def create_pod(
         self,
         gpu_id: str,
@@ -2894,7 +2936,7 @@ class RunPodManager:
                            self.state.pod_id, self.state.status, self._creating)
             raise RuntimeError("A pod is already running or launching. Terminate it first — never launch two pods at once (double cost).")
         self._refuse_if_stopping()
-        # ONE POD IN TOTAL: no await may sit between this check and self._creating = True.
+        # DELETED SESSION: no await may sit between this check and self._creating = True.
         if self.session_id:
             _blocked = pod_managers.launch_block_reason(self.session_id)
             if _blocked:
@@ -3893,6 +3935,29 @@ class RunPodManager:
         # pick (the pick is respected, unchanged).
         _race_enabled = (not self._is_training_pod) and not bootstrap_override and len(options) >= 2
 
+        _race_held: dict[tuple[str, str], int] = {}   # (gpu id, cloud) -> spending reservation
+
+        async def _race_take(_sweep: list) -> tuple[list, list]:
+            """The next batch in the existing order, only as many as the spending limit has room
+            for. Returns (batch, candidates still to try in this sweep)."""
+            await self._spend_refresh()
+            gate, app_rate = pod_managers.shared.spend, pod_managers.app_spend_rate()
+            room_before = gate.room(app_rate)
+            batch: list = []
+            later: list = []
+            for _g, _c in _sweep:
+                price = _pair_price(_g, _c)
+                got = gate.reserve(price, app_rate) if len(batch) < RACE_MAX_PODS else None
+                if got is not None:
+                    _race_held[(_g["id"], _c)] = got
+                    batch.append((_g, _c))
+                elif price <= room_before + 1e-9:
+                    later.append((_g, _c))   # fits on its own: next batch
+                else:
+                    logger.info("[PodManager] RACE: %s @%s not tried - needs $%.2f/h, room under the spending limit is $%.2f/h.",
+                                _g["label"], _c, price, max(0.0, room_before))
+            return batch, later
+
         async def _race_batch(_race_candidates: list[tuple[dict[str, Any], str]]) -> Optional[tuple[dict[str, Any], str, str, float, str]]:
             """Race ONE batch of candidates at once; return the cheapest accepted
             winner (terminating every other accepted pod), or None if none accept."""
@@ -3908,6 +3973,8 @@ class RunPodManager:
             # exactly why each GPU was attempted (user report 2026-11-28, "GPU
             # race selection").
             if self._race_cancel_reason:
+                for _g, _c in _race_candidates:
+                    pod_managers.shared.spend.release(_race_held.pop((_g["id"], _c), None))
                 return None
             self._race_batches_run += 1
             from backend.gpu_stats import corrected_score as _race_corr
@@ -3938,6 +4005,13 @@ class RunPodManager:
                     logger.warning("[PodManager] Boot-progress callback failed for the race stage: %s", exc)
 
             async def _race_attempt(gpu: dict[str, Any], cloud_type: str) -> Optional[tuple[dict[str, Any], str, str, float, str]]:
+                try:
+                    return await _race_request(gpu, cloud_type)
+                finally:
+                    # Refused, or accepted and now in background_rates: the reservation is done.
+                    pod_managers.shared.spend.release(_race_held.pop((gpu["id"], cloud_type), None))
+
+            async def _race_request(gpu: dict[str, Any], cloud_type: str) -> Optional[tuple[dict[str, Any], str, str, float, str]]:
                 try:
                     _body = {
                         "name": (f"comfy-parked-{int(time.time())}-{gpu['id'][:8]}" if _park_persist else f"comfy-race-{int(time.time() * 1000)}-{gpu['id'][:8]}"),
@@ -3988,6 +4062,8 @@ class RunPodManager:
                         _SESSION_POD_IDS.add(pid)
                         cost = pod.get("cost") if isinstance(pod.get("cost"), (int, float)) else gpu.get("cost_per_hr", 0)
                         proxy = f"https://{pid}-{COMFYUI_PORT}.proxy.runpod.net"
+                        # Billing from now on; stays in the sum until it is the session pod, parked or deleted.
+                        pod_managers.shared.background_rates[pid] = float(cost or 0) or _pair_price(gpu, cloud_type)
                         if self._stopping():
                             # The reply arrived after stop-everything began: delete it at once.
                             logger.warning("[PodManager] RACE: pod %s was accepted after the app began stopping all pods — deleting it now.", pid)
@@ -4110,6 +4186,8 @@ class RunPodManager:
             # RACE_RETRY_S window closes (Fast Boot keeps its per-DC cycle
             # bound so a DC hop still happens). 8 is the account's concurrent-GPU
             # allowance, so no batch can hit the 409 cap.
+            _spend_blocked = False   # the last batch could not be filled: no room left
+            _spend_need = 0.0
             _fb_hop_dcs: list[str] = []
             _fb_hop_tried: list[str] = []
             if self._fast_boot_volume:
@@ -4133,16 +4211,29 @@ class RunPodManager:
                     if self._fast_boot_volume
                     else time.time() < _race_deadline
                 ):
-                    for _bstart in range(0, len(options), RACE_MAX_PODS):
+                    _sweep = list(options)
+                    while _sweep:
                         if _race_winner is not None or self._race_cancel_reason:
                             break
                         if self._fast_boot_volume and _fb_batches >= _fb_max_batches:
                             break
                         if not self._fast_boot_volume and time.time() >= _race_deadline:
                             break
-                        _race_winner = await _race_batch(options[_bstart:_bstart + RACE_MAX_PODS])
+                        _batch, _sweep = await _race_take(_sweep)
+                        _spend_blocked = False
+                        if not _batch:
+                            _spend_need = min(_pair_price(g, c) for g, c in options)
+                            _gate = pod_managers.shared.spend
+                            if _spend_need > _gate.room(pod_managers.app_spend_rate()) + 1e-9:
+                                if not _gate.in_flight():
+                                    await self._spend_refused(_spend_need, on_boot)
+                                _spend_blocked = True   # held by launches in flight: keep retrying
+                            break
+                        _race_winner = await _race_batch(_batch)
                         _fb_batches += 1
-                    if _race_winner is None and not self._fast_boot_volume and time.time() < _race_deadline:
+                    if _race_winner is None and (_spend_blocked or (not self._fast_boot_volume and time.time() < _race_deadline)):
+                        if _spend_blocked and time.time() >= _race_deadline:
+                            await self._spend_refused(_spend_need, on_boot)
                         # interruptible 2 s pause: a cancel ends it within 0.2 s
                         for _ in range(10):
                             if self._race_cancel_reason:
@@ -4150,6 +4241,8 @@ class RunPodManager:
                             await asyncio.sleep(0.2)
                 if _race_winner is not None or self._race_cancel_reason:
                     break
+                if _spend_blocked:
+                    await self._spend_refused(_spend_need, on_boot)
                 if not self._fast_boot_volume:
                     last_error = "all GPUs within the price cap rejected across every batch"
                     logger.warning("[PodManager] RACE: all %d candidate(s) within the price cap were rejected across %d batch(es) — none accepted.", len(options), _fb_batches)
@@ -4241,6 +4334,7 @@ class RunPodManager:
             raise RuntimeError(f"GPU race stopped by {_why}")
 
         attempt_idx = 0
+        _spend_deadline = 0.0
         while _pending_options and _race_winner is None and not _race_enabled:
             if self._race_cancel_reason:
                 _why2 = self._race_cancel_reason
@@ -4249,6 +4343,23 @@ class RunPodManager:
                 self.state.status = "offline"
                 raise RuntimeError(f"GPU race stopped by {_why2}")
             gpu, cloud_type = _pending_options.pop(0)
+            # SPENDING LIMIT: hold room before this attempt; a dearer card is skipped, cheaper ones still tried.
+            _spend_done()
+            _price = _pair_price(gpu, cloud_type)
+            await self._spend_refresh()
+            if not _spend_take(_price):
+                _gate = pod_managers.shared.spend
+                _room = _gate.room(pod_managers.app_spend_rate())
+                if any(_pair_price(g, c) <= _room + 1e-9 for g, c in _pending_options):
+                    logger.info("[PodManager] %s @%s not tried - needs $%.2f/h, room under the spending limit is $%.2f/h.",
+                                gpu["label"], cloud_type, _price, max(0.0, _room))
+                    continue
+                _spend_deadline = _spend_deadline or time.time() + RACE_RETRY_S
+                if not _gate.in_flight() or time.time() >= _spend_deadline:
+                    await self._spend_refused(min(_pair_price(g, c) for g, c in [(gpu, cloud_type), *_pending_options]), on_boot)
+                _pending_options.insert(0, (gpu, cloud_type))
+                await asyncio.sleep(2.0)
+                continue
             attempt_idx += 1
             # LADDER PROGRESS (fix 2026-09-28, Mods_to_make.md line 3): the boot
             # light used to sit on "Launch template created" for the WHOLE
@@ -4351,6 +4462,7 @@ class RunPodManager:
                 self.state.cost_per_hr = pod.get("cost") if isinstance(pod.get("cost"), (int, float)) else gpu.get("cost_per_hr", 0)
                 self.state.proxy_base_url = f"https://{pod['id']}-{COMFYUI_PORT}.proxy.runpod.net"
                 self.state.status = "starting"
+                _spend_done()
                 # GPU STATS ATTRIBUTION (2026-09-24): remember WHICH GPU type +
                 # cloud actually won so later events (boot, stalls, generation
                 # results) attribute to the right reliability row.
@@ -4394,6 +4506,7 @@ class RunPodManager:
                 self.state.status = "offline"
                 raise
             except RuntimeError as exc:
+                _spend_done()
                 last_error = str(exc)
                 self.state.status = "error"
                 self.state.error = _redact(last_error)
@@ -4478,6 +4591,7 @@ class RunPodManager:
                 parkable=_park_persist,
             )
             self.state.pod_id = _wpid
+            pod_managers.shared.background_rates.pop(_wpid, None)   # counted through the session state now
             if self._boot_clock is not None:
                 self._boot_clock.attach(_wpid, time.time(), _waccepted_ts)
             self.state.proxy_base_url = _wproxy
@@ -4555,6 +4669,25 @@ class RunPodManager:
             raise RuntimeError(friendly)
 
         return self._start_session_tasks(on_live_download)
+
+    async def _spend_refresh(self) -> None:
+        """Read the account's limit and spend, right before a launch decision."""
+        await pod_managers.shared.spend.refresh(self._graphql)
+
+    async def _spend_refused(self, needed: float, on_boot: Optional[Any]) -> None:
+        """End this launch because nothing fits under the hourly spending limit. Always raises."""
+        gate = pod_managers.shared.spend
+        exc = SpendLimitReached(gate.limit, gate.used(pod_managers.app_spend_rate()), needed)
+        logger.warning("[PodManager] Launch REFUSED (session '%s'): %s", self.session_id, exc)
+        self._creating = False
+        self.state.status = "error"
+        self.state.error = str(exc)
+        if on_boot:
+            try:
+                await on_boot(1, str(exc), "failed")
+            except Exception as cb_exc:
+                logger.warning("[PodManager] Boot-progress callback failed for the spending-limit stage: %s", cb_exc)
+        raise exc
 
     def _start_session_tasks(self, on_live_download: Optional[Any]) -> PodState:
         """Common tail of every launch (RunPod pod AND other providers): reset the
@@ -5460,6 +5593,7 @@ class RunPodManager:
                 if resp.status_code in (200, 202, 204):
                     logger.info("[PodManager] Pod %s terminated successfully (HTTP %d). Billing stopped for this pod.", pod_id, resp.status_code)
                     _SESSION_POD_IDS.discard(pod_id)
+                    pod_managers.shared.background_rates.pop(pod_id, None)
                     return True
                 if resp.status_code in (404, 410):
                     logger.info(
@@ -5468,6 +5602,7 @@ class RunPodManager:
                         pod_id, resp.status_code, resp.text[:200],
                     )
                     _SESSION_POD_IDS.discard(pod_id)
+                    pod_managers.shared.background_rates.pop(pod_id, None)
                     return True
                 raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:300]}")
             except Exception as exc:
@@ -5478,6 +5613,7 @@ class RunPodManager:
                         await self._graphql('mutation { podTerminate(input: {podId: "%s"}) }' % pod_id)
                         logger.warning("[PodManager] Pod %s terminated through the GraphQL fallback address (the REST address %s was unreachable). Billing stopped for this pod.", pod_id, REST_URL)
                         _SESSION_POD_IDS.discard(pod_id)
+                        pod_managers.shared.background_rates.pop(pod_id, None)
                         return True
                     except Exception as exc2:
                         logger.error("[PodManager] GraphQL fallback terminate ALSO failed for pod %s: %s", pod_id, exc2)
@@ -5930,6 +6066,9 @@ class RunPodManager:
                     "[PodManager] RACE SWAP: runner-up %s (%s @%s) became ready first in %.0f s while %s was still %s — promoting to active pod.",
                     pid, label, cloud_type, _el, old_pid, self.state.status,
                 )
+                if old_cost:
+                    pod_managers.shared.background_rates[old_pid] = old_cost   # still billing
+                pod_managers.shared.background_rates.pop(pid, None)            # now the session pod
                 _bg_entry = self._background_boots.get(pid) or {}
                 _swap_started = float(_bg_entry.get("started_at") or (time.time() - _el))
                 self.state.pod_id = pid
@@ -6021,6 +6160,7 @@ class RunPodManager:
                                          headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
             if resp.status_code >= 400:
                 raise RuntimeError(f"HTTP {resp.status_code}: {_redact(resp.text[:300])}")
+            pod_managers.shared.background_rates.pop(pid, None)   # stopped: no longer billed for a GPU
             if self._shutting_down or int(getattr(self, "_terminate_all_parked_seq", 0)) != _park_seq_start:
                 logger.info("[PodManager] RACE RUNNER-UP %s: terminate-all ran while it was parking — deleting it.", pid)
                 await self._delete_one_pod(pid)
@@ -6374,6 +6514,14 @@ class RunPodManager:
                 except Exception:
                     pass
             await _stop_if_cleared()
+            # SPENDING LIMIT: a wake-up starts billing too. No room = leave it parked.
+            _spend_done()
+            await self._spend_refresh()
+            _price = float(entry.get("cost_per_hr") or 0.0)
+            if not _spend_take(_price):
+                logger.info("[PodManager] Parked pod %s not woken: it needs $%.2f/h, room under the spending limit is $%.2f/h.",
+                            pid, _price, max(0.0, pod_managers.shared.spend.room(pod_managers.app_spend_rate())))
+                return None
             _wake_req_ts = time.time()
             with self._inflight():
                 try:
@@ -6465,6 +6613,7 @@ class RunPodManager:
             self._shared.release(pid, put_back=True)
 
     @_session_bound
+    @_spend_scope
     async def _try_resume_parked_pod(
         self,
         *,
@@ -6649,6 +6798,7 @@ class RunPodManager:
                 boot_via_live=bool(missing_from_pod) and not already_on_pod,
                 parkable=True,
             )
+            _spend_done()   # the woken pod counts through the session state now
             if self._boot_clock is not None:
                 self._boot_clock.attach(pid, time.time(), _wake_req_ts)
                 self._boot_clock.running(pid, time.time())
@@ -6701,10 +6851,13 @@ class RunPodManager:
                 # wait_until_comfy_ready normally terminates the pod itself on a
                 # timeout; make sure of it so a not-ready pod can never keep billing
                 # while a second pod launches (double billing).
+                _gone = False
                 try:
-                    await self._delete_one_pod(pid)
+                    _gone = await self._delete_one_pod(pid)
                 except Exception as _del_exc:
                     logger.warning("[PodManager] Could not delete not-ready woken pod %s: %s", pid, _del_exc)
+                if _gone is not True:
+                    pod_managers.shared.background_rates[pid] = self.state.cost_per_hr   # may still bill
                 self._all_pod_ids.discard(pid)
                 _SESSION_POD_IDS.discard(pid)
                 self._woken_pod_ids.discard(pid)
@@ -8733,14 +8886,33 @@ class PodManagers:
         _ALL_MANAGERS.discard(mgr)
 
     def launch_block_reason(self, session_id: str) -> str:
-        """"" if this session may launch, else why not. One pod in total for now."""
+        """"" unless the session was deleted. Money is checked by create_pod (spending limit)."""
         if session_id in session_ctx.DELETED:
             return "This chat session was deleted, so no pod is started for it."
-        others = [m for m in self.live() if m.session_id != session_id]
-        if not others:
-            return ""
-        return ("Another chat session already has a pod running or launching. Only one pod can run at a time: "
-                "stop that pod, or wait for it to finish, then try again.")
+        return ""
+
+    def app_spend_rate(self) -> float:
+        """$/h of the RunPod pods the app knows are billing: sessions, training and race extras."""
+        rates = dict(self.shared.background_rates)
+        for m in self._everyone():
+            st = m.state
+            if st.pod_id and st.provider == "runpod_pod" and st.status not in ("offline", "idle"):
+                rates[st.pod_id] = float(st.cost_per_hr or 0.0)
+        return sum(rates.values())
+
+    async def spend_block_reason(self) -> str:
+        """"" while there is any room under the hourly spending limit, else the message.
+        An early notice only: create_pod decides."""
+        try:
+            from backend.providers.registry import get_selected
+            if get_selected() not in ("runpod_pod", "runpod_serverless", ""):
+                return ""
+        except Exception:
+            pass
+        gate = self.shared.spend
+        await gate.refresh(self.app._graphql)
+        app_rate = self.app_spend_rate()
+        return "" if gate.room(app_rate) > 0 else spend_message(gate.limit, gate.used(app_rate))
 
     def _everyone(self) -> list[RunPodManager]:
         """Every manager that can own a pod: the sessions', the app one and the training ones."""

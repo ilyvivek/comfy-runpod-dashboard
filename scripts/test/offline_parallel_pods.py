@@ -264,10 +264,9 @@ async def run_tests():
     except RuntimeError:
         check(True, "drop refused")
 
-    # ---- one pod in total
+    # ---- no one-pod-in-total rule: money is the only limit (offline_parallel_spend.py)
     args = dict(gpu_id="g", gpu_label="G", cost_per_hr=1.0, models=[], custom_nodes=[])
-    _, exc = await outcome(gb.create_pod(**args))
-    check(isinstance(exc, RuntimeError) and "Another chat session" in str(exc), f"B blocked while A is live: {exc!r}")
+    check(pod_managers.launch_block_reason(B) == "", "B is not blocked while A is live")
     _, exc = await outcome(pod_managers.app.create_pod(**args))
     check(isinstance(exc, RuntimeError), "app manager can never launch")
     check(pod_managers.launch_block_reason(A) == "", "A is not blocked by itself")
