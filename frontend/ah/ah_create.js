@@ -2073,26 +2073,13 @@
         if (!s) return;
         const title = sessionRowName(s), name = chatFileName(title);
         try {
-            // The desktop window blocks ordinary downloads, so ask for a place with the Save As window (before anything slow).
-            let file = null;
-            if (window.showSaveFilePicker) file = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: "Text", accept: { "text/markdown": [".md"] } }] });
-            else if (window.pywebview) { AH.toast("This window cannot save files - use Copy chat text instead.", "error"); return; }
             const lines = await chatLines(id);
-            const text = `# ${title}\n\n` + lines.map((l) => `**${l.who}:**\n\n${l.text}`).join("\n\n") + "\n";
-            if (file) {
-                const out = await file.createWritable();
-                await out.write(text);
-                await out.close();
-            } else {
-                const url = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
-                const a = document.createElement("a");
-                a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
-                setTimeout(() => URL.revokeObjectURL(url), 2000);
-            }
-            AH.toast(`Chat saved as ${(file && file.name) || name}.`, "success");
+            if (!lines.length) { AH.toast("This chat has no text to save.", "error"); return; }
+            const saved = await window.crdSaveTextFile(name, `# ${title}\n\n` + lines.map((l) => `**${l.who}:**\n\n${l.text}`).join("\n\n") + "\n");
+            if (!saved) return;   // the Save As window was closed
+            AH.toast(`Chat saved as ${saved}.`, "success");
             clog(`Saved the chat of ${id} to a file (${lines.length} messages).`);
         } catch (err) {
-            if (err && err.name === "AbortError") return;   // the Save As window was closed
             AH.toast("Could not save the chat: " + (err && err.message || err), "error");
             clog(`Save chat of ${id} failed: ${err && err.message || err}`, "warn");
         }

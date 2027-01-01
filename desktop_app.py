@@ -230,7 +230,8 @@ def _terminate_pod_on_exit() -> bool:
     return False
 
 
-import ctypes  # noqa: E402  (used by _OPENFILENAME at module level and the dialogs)
+import ctypes  # noqa: E402
+import ctypes.wintypes  # noqa: E402  (used by _OPENFILENAME at module level and the dialogs)
 
 
 class _OPENFILENAME(ctypes.Structure):
@@ -408,7 +409,7 @@ class ClipboardApi:
                 ofn.nMaxFile = 1024
                 ofn.lpstrInitialDir = str(folder)
                 ofn.lpstrTitle = "Select a recipe image/video to import"
-                ofn.Flags = 0x00001000 | 0x00000004  # OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST
+                ofn.Flags = 0x00001000 | 0x00000004 | 0x8  # OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR
                 if ctypes.windll.comdlg32.GetOpenFileNameW(ctypes.byref(ofn)):
                     path = buf.value
 
@@ -540,7 +541,7 @@ class FilesApi:
                 ofn.nMaxFile = 1024
                 ofn.lpstrDefExt = "png"
                 ofn.lpstrTitle = "Save a copy of the image"
-                ofn.Flags = 0x00000002  # OFN_OVERWRITEPROMPT
+                ofn.Flags = 0x00000002 | 0x8  # OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR
                 if not ctypes.windll.comdlg32.GetSaveFileNameW(ctypes.byref(ofn)):
                     return {"ok": False, "cancelled": True}
                 dest = buf.value
@@ -554,6 +555,39 @@ class FilesApi:
             return {"ok": True, "path": dest}
         except Exception as exc:
             logger.warning("[Files] save_output failed: %s", exc)
+            return {"ok": False, "error": str(exc)}
+
+    def save_text(self, name: str, text: str) -> dict:
+        """Open a native Save As window and write `text` (UTF-8) to the chosen file.
+
+        Returns the same shapes as save_output."""
+        try:
+            import ctypes
+            import re
+
+            safe = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", str(name or "")).strip(" .")[:150] or "file.txt"
+            ext = (safe.rsplit(".", 1)[1] if "." in safe else "txt")[:8]
+            buf = ctypes.create_unicode_buffer(safe, 1024)
+            ofn = _OPENFILENAME()
+            ofn.lStructSize = ctypes.sizeof(_OPENFILENAME)
+            ofn.lpstrFilter = f"{ext.upper()} file\0*.{ext}\0All Files\0*.*\0\0"
+            ofn.lpstrFile = ctypes.cast(buf, ctypes.c_wchar_p)
+            ofn.nMaxFile = 1024
+            ofn.lpstrDefExt = ext
+            ofn.lpstrTitle = "Save as"
+            # OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR (the app's working folder must stay) | OFN_PATHMUSTEXIST
+            ofn.Flags = 0x2 | 0x8 | 0x800
+            if not ctypes.windll.comdlg32.GetSaveFileNameW(ctypes.byref(ofn)):
+                code = ctypes.windll.comdlg32.CommDlgExtendedError()
+                if code:
+                    raise OSError(f"the Save As window could not open (code {code})")
+                return {"ok": False, "cancelled": True}
+            with open(buf.value, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(str(text or ""))
+            logger.info("[Files] Saved a text file (%d characters) -> %s.", len(str(text or "")), buf.value)
+            return {"ok": True, "path": buf.value}
+        except Exception as exc:
+            logger.warning("[Files] save_text failed: %s", exc)
             return {"ok": False, "error": str(exc)}
 
 

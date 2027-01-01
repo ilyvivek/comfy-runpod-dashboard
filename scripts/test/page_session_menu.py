@@ -356,9 +356,10 @@ with sync_playwright() as pw:
     n = len(calls); pick("D", "copy-text")
     got = pg.evaluate("window.__clip")
     check("copy of a saved chat", clean(got, "delta") and act() == "A", got)
-    pg.evaluate("() => { window.showSaveFilePicker = async (o) => { window.__name = o.suggestedName; return { name: o.suggestedName, createWritable: async () => ({ write: async (t) => { window.__file = t }, close: async () => {} }) } } }")
+    pg.evaluate("() => { window.__pw = window.pywebview; window.pywebview = { api: { files: { save_text: async (n, t) => { window.__name = n; window.__file = t; return { ok: true, path: 'C:\\\\x\\\\' + n }; } } } } }")
     pick("D", "save-file", 1200)
     name, got = pg.evaluate("[window.__name, window.__file]")
+    pg.evaluate("() => { window.pywebview = window.__pw }")
     check("save to a file: safe name, Markdown, no hidden blocks", name == "Del ta x.md" and clean(got, "delta") and "**You:**" in got and "**Assistant:**" in got, (name, got))
 
     pick("D", "details", 500); q = asks()

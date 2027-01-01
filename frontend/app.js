@@ -1644,7 +1644,7 @@ function applyFormAction(action, put) {
         case "set_seed": put("seed", action.value); return "Seed updated.";
         case "set_steps": put("steps", action.value); return "Steps updated.";
         case "set_cfg": put("cfg", action.value); return "CFG updated.";
-        case "set_lora_trigger": put("trigger", action.value); return "LoRA trigger updated.";
+        case "set_lora_trigger": put("trigger", String(action.value ?? "")); return "LoRA trigger updated.";
         case "set_lora_strength": put("loraStrength", action.value); return "LoRA strength updated.";
         case "set_sampler": put("sampler", String(action.value || "")); return "Sampler set (used when building a fresh workflow).";
         case "set_scheduler": put("scheduler", String(action.value || "")); return "Scheduler set (used when building a fresh workflow).";
@@ -6826,13 +6826,37 @@ async function revertCharacter(c) {
     else toast(`Revert failed: ${(res && res.error) || "unknown"}`, "error");
 }
 
-function exportCharacter(c) {
-    const blob = new Blob([JSON.stringify(c, null, 2)], { type: "application/json" });
+/* Save text as a file. The desktop window has no ordinary downloads, so the app's own Save As window is used there.
+   Resolves to the saved file's name, or "" when the user closed the window. */
+window.crdSaveTextFile = async function (name, text) {
+    const files = window.pywebview && window.pywebview.api && window.pywebview.api.files;
+    if (files && files.save_text) {
+        const res = await files.save_text(name, text);
+        if (res && res.ok) return String(res.path || name).split(/[\\/]/).pop();
+        if (res && res.cancelled) return "";
+        throw new Error((res && res.error) || "the file could not be written");
+    }
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `${c.id || "character"}.json`;
+    a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+    a.download = name;
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(a.href);
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    return name;
+};
+
+async function exportTextFile(name, text, label) {
+    try {
+        const saved = await window.crdSaveTextFile(name, text);
+        if (saved) toast(`Saved "${label || name}" as ${saved}.`, "success");
+    } catch (err) {
+        toast(`Export failed: ${err?.message || err}`, "error");
+    }
+}
+
+function exportCharacter(c) {
+    exportTextFile(`${c.id || "character"}.json`, JSON.stringify(c, null, 2), c.name);
 }
 
 async function addCharacterReference(c) {
@@ -6876,12 +6900,7 @@ async function revertBodyType(b) {
 }
 
 function exportBodyType(b) {
-    const blob = new Blob([JSON.stringify(b, null, 2)], { type: "application/json" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `${b.id || "body_type"}.json`;
-    a.click();
-    URL.revokeObjectURL(a.href);
+    exportTextFile(`${b.id || "body_type"}.json`, JSON.stringify(b, null, 2), b.name);
 }
 
 function initCharacters() {
@@ -15903,7 +15922,9 @@ const summary = document.createElement("summary");
         planCard.appendChild(actionsDetails);
         planCard._agentActionsBody = actionsBody;
         if (cc === visibleChat) activeAgentActionsBody = actionsBody; else cc.actionsBody = actionsBody;
-        window.__lastPlanCard = planCard;
+        // a plan that arrives for a hidden session is that session's last plan, not the open one's
+        if (cc === visibleChat) window.__lastPlanCard = planCard;
+        else (_bags[cc.sid] || (_bags[cc.sid] = { flags: {}, reopenHidden: true })).flags.__lastPlanCard = planCard;
         transcriptLines.push(`   [Proposed plan: ${plan.length} step(s) — sent to the agent engine]`);
         // Register so agent_run_started / agent_run_done can reach it.
         window.__agentPlanCards = window.__agentPlanCards || new Map();

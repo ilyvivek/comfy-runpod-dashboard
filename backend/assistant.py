@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
-import contextvars
 import difflib
 import itertools
 import json
