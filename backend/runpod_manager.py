@@ -4352,7 +4352,12 @@ class RunPodManager:
                                     await self._spend_refused(_spend_need, on_boot)
                                 _spend_blocked = True   # held by launches in flight: keep retrying
                             break
-                        _race_winner = await _race_batch(_batch)
+                        try:
+                            _race_winner = await _race_batch(_batch)
+                        finally:
+                            # Normally released per request; a batch that ends early must not keep the room.
+                            for _g, _c in _batch:
+                                pod_managers.shared.spend.release(_race_held.pop((_g["id"], _c), None))
                         _fb_batches += 1
                     if _race_winner is None and not _cancel_why() and (_spend_blocked or (not self._fast_boot_volume and time.time() < _race_deadline)):
                         if _spend_blocked and time.time() >= _race_deadline:
@@ -6685,6 +6690,36 @@ class RunPodManager:
                 )
             return resp.status_code
 
+        async def _back_to_sleep() -> None:
+            """Giving up on this pod after the start was sent: make sure it does not keep billing.
+            One that will not stop and really runs cannot be parked, so it is deleted."""
+            why = ""
+            try:
+                code = await _stop_action()
+                if code < 400:
+                    return
+                why = f"HTTP {code}"
+            except Exception as exc:
+                why = str(exc) or type(exc).__name__
+            try:
+                async with httpx.AsyncClient(timeout=15.0) as client:
+                    gresp = await client.get(f"{REST_URL}/pods/{pid}", headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
+                pod = gresp.json() if gresp.status_code < 400 else {}
+                desired = str(pod.get("status") or pod.get("desiredStatus") or "").upper() or f"HTTP {gresp.status_code}"
+            except Exception as exc:
+                desired = f"unknown ({exc})"
+            if desired != "RUNNING":
+                logger.warning("[PodManager] Parked pod %s: the stop was refused (%s); its status is %s (expected: not RUNNING) — kept parked.", pid, why, desired)
+                return
+            logger.warning("[PodManager] Parked pod %s is RUNNING and would not stop (%s) — deleting it so it does not bill.", pid, why)
+            ok = await self._delete_one_pod(pid)
+            if ok is not True:
+                pod_managers.shared.background_rates[pid] = float(entry.get("cost_per_hr") or 0.0)   # may still bill
+            self._shared.release(pid, put_back=ok is not True)
+            if ok is True:
+                _SESSION_POD_IDS.discard(pid)
+            await self._broadcast_parked_updated()
+
         async def _abandon() -> None:
             # Cancelled mid wake-up: stop it again and keep it parked; delete it if it will not stop.
             try:
@@ -6735,6 +6770,8 @@ class RunPodManager:
                 except Exception as exc:
                     logger.warning("[PodManager] Parked pod %s GPU busy — leaving parked and trying next (%s).", pid, exc)
                     await _stop_if_cleared()
+                    if not isinstance(exc, httpx.ConnectError):
+                        await _back_to_sleep()   # RunPod may have started it without replying
                     return None
 
                 if resp.status_code == 404:
@@ -6795,10 +6832,9 @@ class RunPodManager:
                 if zero_gpu_running:
                     logger.warning("[PodManager] Parked pod %s started with 0 GPUs — stopping it back into parked pool.", pid)
                 logger.warning("[PodManager] Parked pod %s GPU busy — leaving parked and trying next.", pid)
-                try:
-                    await _stop_action()
-                except Exception:
-                    pass
+                await _back_to_sleep()
+                if pid not in self._shared.claimed:
+                    return None   # it was deleted
                 await _stop_if_cleared()
                 return None
 

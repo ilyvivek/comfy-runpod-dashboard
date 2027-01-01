@@ -56,6 +56,8 @@ class FakeApi:
         self.gates: dict[str, asyncio.Event] = {}
         self.entered: dict[str, asyncio.Event] = {}
         self.delete_code = 204
+        self.start_error: Exception | None = None   # raised instead of a reply to "start"
+        self.stop_code = 200
         self.bad_deletes: set[str] = set()
         self.account: list[dict] = []          # pods the account listing shows
         self.created: list[str] = []
@@ -90,7 +92,9 @@ class FakeApi:
                 pid = url.split("/pods/")[1].split("/")[0]
                 api.calls.append(("post", pid, json["action"]))
                 await api._pass(json["action"])
-                return FakeResp(200)
+                if json["action"] == "start" and api.start_error:
+                    raise api.start_error
+                return FakeResp(api.stop_code if json["action"] == "stop" else 200)
 
             async def get(self, url, headers=None, params=None):
                 if url.endswith("/pods"):
@@ -396,6 +400,24 @@ def pod(pid):
     return {"id": pid, "name": pid, "desired_status": "RUNNING"}
 
 
+async def wake_timeout_tests():
+    """The start was sent but no reply came: the pod may run, so it must be stopped or deleted."""
+    parked = lambda: [p["pod_id"] for p in pod_managers.shared._parked_pods]   # noqa: E731
+    for what, exc, stop_code, left, deleted in (
+        ("timeout, stop works", rpm.httpx.ReadTimeout("slow"), 200, ["p1"], []),
+        ("timeout, stop refused while running", rpm.httpx.ReadTimeout("slow"), 500, [], ["p1"]),
+        ("never connected", rpm.httpx.ConnectError("down"), 200, ["p1"], []),
+    ):
+        reset("p1")
+        API.start_error, API.stop_code = exc, stop_code
+        check(await resume(A) is None, f"{what}: not adopted")
+        check(parked() == left and API.deleted == deleted, f"{what}: parked {parked()}, deleted {API.deleted}")
+        stops = [c for c in API.calls if c[2] == "stop"]
+        check(len(stops) == (0 if isinstance(exc, rpm.httpx.ConnectError) else 1), f"{what}: {len(stops)} stop call(s)")
+        check(not pod_managers.shared.claimed, f"{what}: claim ended")
+    reset()
+
+
 async def exit_tests(ga, gb):
     everything = pod_managers.terminate_everything
     flag = lambda: pod_managers.shared.shutting_down
@@ -511,5 +533,6 @@ async def exit_tests(ga, gb):
 
 if __name__ == "__main__":
     asyncio.run(asyncio.wait_for(run_tests(), 60))
+    asyncio.run(asyncio.wait_for(wake_timeout_tests(), 60))
     print(f"offline_parallel_pods: {CHECKS - len(FAILS)}/{CHECKS} checks passed" + ("" if not FAILS else " - FAILED"))
     sys.exit(1 if FAILS else 0)

@@ -207,6 +207,8 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("H3 speed: BlockSparseAttention node (2026-12-24)", "BlockSparseAttention", "string"),
     ],
     "backend.runpod_manager": [
+        ("failed launch deletes its template (2027-01-01)", "of the failed launch deleted (HTTP", "string"),
+        ("a pod whose wake-up is given up is stopped or deleted (2027-01-01)", "is RUNNING and would not stop", "string"),
         ("restored venv repair check (2026-12-24)", "checked the restored Python environment against ComfyUI", "string"),
         ("SageAttention launch flag (2026-12-23)", "SAGE: sageattention installed and imports fine", "string"),
         ("pod version log (2026-12-24)", "[bootstrap] VERSIONS:", "string"),
@@ -730,6 +732,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("queued model lora strength fallback (2026-12-14)", "Seeded per-LoRA strength from queued model dict", "string"),
     ],
     "backend.assistant": [
+        ("Antigravity picture replies keep their own session (2027-01-01)", "copy_context", "name"),
         ("Stage 2 Plan-Writer GPU-reported max uncut clip length (2026-12-27)", "GPU-reported max uncut single clip length per MiniMax H3 or WanH3 Hybrid clip", "string"),
         ("content-refusal reroute to the next endpoint (2026-12-19)", "REFUSED the reply as inappropriate content", "string"),
         # 2026-12-13: cache-stable stepped history window + the system_rules edit target.
@@ -1744,6 +1747,11 @@ def main() -> int:
         ("frontend/ah/ah_create.js", "hasOwnOutputRecords"),
         ("frontend/ah/ah_create.js", "three fanned chat bubbles"),
         ("frontend/ah/ah_create.js", "function togglePlanRow"),
+        # 2027-01-01 three-dots session menu, Save As window and the session view of the Gallery
+        ("frontend/ah/ah_create.js", "const SESSION_MENU = ["),
+        ("frontend/ah/ah_create.js", "async function clearSessionChat"),
+        ("frontend/app.js", "window.crdSaveTextFile"),
+        ("frontend/ah/ah_gallery.js", "window.crdGalleryShowSession"),
         ("frontend/ah/ah_create.js", "This result: ${esc(it.value)}"),
         ("frontend/ah/ah_pages.js", "async function savedFacts(c)"),
         ("frontend/ah/ah_gallery.js", "window.__ahSessionRevealed"),
