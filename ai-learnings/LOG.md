@@ -1387,3 +1387,19 @@ Task: stage 1 of parallel chat sessions (backend per-session state, screen per-s
 Good: one shared foundation module and a written contract first, so three helpers ran in parallel with no clash; every part reviewed by diff and tests rerun before each commit; no build, as the user asked.
 Misses: main chat crossed the cutoff at 12 steps because two review steps printed about 600 and 330 diff lines; every helper passed 100k average context (big files, four to six items each); a running helper could not be messaged because the size guard blocks it.
 Next time: see new rules.
+
+## 2027-01-01 — Antigravity — Model-baked GHCR family images & per-GPU image selection
+
+- **Tool:** Antigravity
+- **Task:** Model-baked GHCR family images workflow & evidence-based per-GPU image selection
+- **Numbers:** Main chat 11 API steps (avg 57.9k, 78% cache), 1 Hydrogen-Low helper 17 API steps (avg 44.6k, 90% cache), 55% batched, 0 foreground waits >60s.
+- **Misses:** Ran `verify_built_exe.py` once in main chat to inspect the 1 missing marker (which turned out to be a pre-existing `dist/tier0_rules.md` marker).
+- **Strategy for next time:** Have the implementer helper report the exact failing marker line whenever `verify_built_exe.py` exits non-zero, so the main chat never needs to re-run it.
+
+## 2027-01-01 — Claude Code — Parallel sessions: stage 1 gaps, panel look, stage 2 core
+
+Task: parallel sessions, stage 1 gaps, new look for analysis panels, stage 2 core (pod manager per session).
+Numbers: main 23+ steps at 118k average, latest over 150k; helpers 21/20/9/15 steps at 129k/130k/92k/139k average. No builds, no harness. 4 commits.
+Good: three helpers in parallel from one contract file; tests run side by side; a page check that failed led to a real old bug (escapeHtml did nothing, so HTML in replies ran as page code).
+Misses: main chat passed the cutoff; two whole backend diffs plus the full map, contract and panel code were printed in the main chat; all three implementers passed 100k average.
+Next time: after writing a stage contract, hand off; review only the risky functions by name.
