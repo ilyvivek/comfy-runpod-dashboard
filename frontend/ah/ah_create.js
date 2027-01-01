@@ -83,7 +83,6 @@
         clearing: "",         // session whose chat is being cleared: it is not saved meanwhile
         deleting: false,      // a delete (or its question) is in progress
         saveTimer: 0,
-        lastSavedSig: "",
         searchOpen: false,
         gpu: null,            // newest real GPU sample from /api/pod/gpu-live
         gpuNote: "",
@@ -1045,18 +1044,38 @@
         S.owner = next;
     }
 
+    // Replies to list requests sent before a switch, create or delete, or overtaken by a newer reply, are ignored.
+    let listAsked = 0, listFloor = 0;
+    function dropOlderLists() { listFloor = listAsked; }
+
+    // Only start-up takes the open session from the server: a reload never changes which session is on screen.
     async function loadSessions() {
+        const asked = ++listAsked;
         try {
             const data = await apiJson("/api/sessions");
+            if (asked <= listFloor) { clog("An out-of-date session list was ignored."); return; }
+            listFloor = asked;
             S.sessions = Array.isArray(data.sessions) ? data.sessions : [];
             S.groups = Array.isArray(data.groups) ? data.groups : [];
-            S.activeId = data.active_id || (S.sessions.find((s) => !s.archived) || {}).id || "";
+            if (!S.restored && !S.activeId) S.activeId = data.active_id || (S.sessions.find((s) => !s.archived) || {}).id || "";
+            for (const id of OUTBOX.keys()) noteRow(id, unsent(id));   // newer than what the server has
             sessionChanged();
             rebuildOwnerMap();
             renderSessionsRail();
         } catch (err) {
             clog("Could not load sessions: " + (err && err.message || err), "warn");
         }
+    }
+
+    // A session that was just created is listed at once, before the list is read again.
+    function addRow(row) {
+        const had = S.sessions.findIndex((s) => s.id === row.id);
+        if (had >= 0) S.sessions.splice(had, 1);
+        S.sessions.unshift(row);
+        if (!S.groups.length) return;
+        for (const g of S.groups) g.sessions = (g.sessions || []).filter((s) => s.id !== row.id);
+        if (S.groups[0].label !== "Tonight") S.groups.unshift({ label: "Tonight", sessions: [] });
+        S.groups[0].sessions.unshift(row);
     }
 
     function snapshotCurrentMessages(ofBox) {
@@ -1368,46 +1387,106 @@
         const id = S.activeId;
         const payload = buildSavePayload();
         revealActiveIfUsed(why || "save");
-        // compare the content, not its length: a rating changed from 3 to 4 has the same length (chat markup by length only: it holds running clocks)
-        const sig = id + "|" + (payload.chat_html || "").length + "|" + JSON.stringify(payload, (k, v) => (k === "chat_html" ? undefined : v));
+        const sig = saveSig(id, payload);
         S.dirty = false;
-        if (sig === S.lastSavedSig && why !== "force") return;
-        try {
-            const saved = await trackSave(id, apiJson(`/api/sessions/${encodeURIComponent(id)}`, {
-                method: "PATCH",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(payload),
-            }));
-            S.lastSavedSig = sig;
-            if (payload.chat_meta && payload.chat_meta.ai_config_id) savedAiCfg.set(id, payload.chat_meta.ai_config_id);
-            clog(`Saved session ${id} (${why || "change"}): ${(payload.history || []).length} AI-memory entries, ${payload.messages.length} chat lines, ${payload.outputs.length} output records.`);
-            // keep the rail in step (thumbs, counts) without a full reload
-            const cur = S.sessions.find((s) => s.id === id);
-            if (cur) {
-                if (saved && saved.session && saved.session.added_thumbs) cur.added_thumbs = saved.session.added_thumbs;
-                if (payload.thumbs) setRailMedia(cur, payload.thumbs, payload.image_count, payload.video_count);
-                cur.messages_count = payload.messages_count;
-                cur.owned_keys = S.outputs.concat(S.pods).map((r) => r.k);
-                if (payload.cost_usd) cur.cost_usd = payload.cost_usd;
-                if (cur.empty === true && saved && saved.session && saved.session.empty === false) { cur.empty = false; renderSessionsRail(); }
-                const first = firstUserText(payload.messages);
-                if (first !== (cur.first_message || "")) {
-                    for (const s of [cur].concat(...S.groups.map((g) => g.sessions || []))) if (s.id === id) s.first_message = first;
-                    renderSessionsRail();
-                }
+        // unchanged: nothing new to send, but an earlier save that has not landed yet is still waited for
+        if (sig === SIGS.get(id) && why !== "force") return OUTBOX.has(id) ? flushSave(id) : undefined;
+        SIGS.set(id, sig);
+        noteRow(id, payload);   // the list is right at once, without a reload
+        return queueSave(id, payload, why || "change");
+    }
+
+    // What each session last held when it was sent (or read from disk). Compared by content; only running clocks
+    // in the chat markup are ignored.
+    const SIGS = new Map();
+    const CLOCKS = /\b\d+(?::\d\d)+\b|\b\d+(?:\.\d+)?\s?(?:s|sec|min|m|h)\b/g;
+    function saveSig(id, payload) {
+        return id + "|" + JSON.stringify(payload, (k, v) => (k === "chat_html" ? String(v || "").replace(CLOCKS, "#") : v));
+    }
+
+    // Saves go out one at a time per session, in order. What has not landed stays here until it does.
+    const OUTBOX = new Map();   // session id -> { body: waiting, flying: being sent, run, timer, tries, why }
+    const RETRY_MS = [2000, 5000, 15000, 30000];
+    function unsent(id) {
+        const e = OUTBOX.get(id);
+        return e && (e.flying || e.body) ? Object.assign({}, e.flying, e.body) : null;
+    }
+    // A newer save is laid over an older one that is still waiting, so stale content never follows newer content.
+    function queueSave(id, body, why) {
+        let e = OUTBOX.get(id);
+        if (!e) { e = { body: null, flying: null, run: null, timer: 0, tries: 0, why: "" }; OUTBOX.set(id, e); }
+        e.body = Object.assign({}, e.body, body);
+        e.why = why;
+        return flushSave(id);
+    }
+    // Resolves true once everything waiting for the session is saved, false when a save failed (it is tried again).
+    function flushSave(id) {
+        const e = OUTBOX.get(id);
+        if (!e) return Promise.resolve(true);
+        clearTimeout(e.timer);
+        if (!e.run) e.run = sendSaves(id, e).finally(() => { e.run = null; });
+        return e.run;
+    }
+    async function sendSaves(id, e) {
+        while (e.body && OUTBOX.get(id) === e) {
+            const body = e.body;
+            e.body = null;
+            e.flying = body;
+            try {
+                const saved = await apiJson(`/api/sessions/${encodeURIComponent(id)}`, {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(body),
+                });
+                e.flying = null;
+                e.tries = 0;
+                saveLanded(id, body, saved, e.why);
+            } catch (err) {
+                e.flying = null;
+                if (err && err.status === 404) break;   // the session no longer exists
+                e.body = Object.assign({}, body, e.body);
+                clog(`Could not save session ${id}, it will be tried again: ` + (err && err.message || err), "warn");
+                if (!e.tries) AH.toast("Could not save a session yet - it will be tried again.", "error");
+                e.timer = setTimeout(() => { if (OUTBOX.get(id) === e) flushSave(id); }, RETRY_MS[Math.min(e.tries, RETRY_MS.length - 1)]);
+                e.tries += 1;
+                return false;
             }
-        } catch (e) {
-            S.dirty = true;
-            clog("Could not save the session: " + (e && e.message || e), "warn");
-            return false;
+        }
+        if (OUTBOX.get(id) === e) OUTBOX.delete(id);
+        return true;
+    }
+    function dropSaves(id) {
+        const e = OUTBOX.get(id);
+        if (e) clearTimeout(e.timer);
+        OUTBOX.delete(id);
+        SIGS.delete(id);
+    }
+
+    // The list row follows what is being saved (thumbs, counts, first message), without a full reload.
+    function noteRow(id, payload) {
+        const cur = S.sessions.find((s) => s.id === id);
+        if (!cur || !payload) return;
+        if (payload.thumbs) setRailMedia(cur, payload.thumbs, payload.image_count, payload.video_count);
+        if (payload.messages_count !== undefined) cur.messages_count = payload.messages_count;
+        if (payload.outputs) cur.owned_keys = payload.outputs.map((r) => r.k);
+        if (payload.cost_usd) cur.cost_usd = payload.cost_usd;
+        if (payload.messages) {
+            const first = firstUserText(payload.messages);
+            if (first !== (cur.first_message || "")) {
+                for (const s of [cur].concat(...S.groups.map((g) => g.sessions || []))) if (s.id === id) s.first_message = first;
+                renderSessionsRail();
+            }
         }
     }
 
-    // The save on its way for each session.
-    const SAVING = new Map();
-    function trackSave(id, sent) {
-        SAVING.set(id, sent.then(() => {}, () => {}));
-        return sent;
+    function saveLanded(id, body, saved, why) {
+        if (body.chat_meta && body.chat_meta.ai_config_id) savedAiCfg.set(id, body.chat_meta.ai_config_id);
+        clog(`Saved session ${id} (${why}): ${(body.history || []).length} AI-memory entries, ${(body.messages || []).length} chat lines, ${body.outputs ? body.outputs.length : "unchanged"} output records.`);
+        const cur = S.sessions.find((s) => s.id === id);
+        const row = saved && saved.session;
+        if (!cur || !row) return;
+        if (row.added_thumbs) cur.added_thumbs = row.added_thumbs;
+        if (cur.empty === true && row.empty === false) { cur.empty = false; renderSessionsRail(); }
     }
 
     // Before a chat request: the open session's AI configuration must already be saved on the backend.
@@ -1438,19 +1517,9 @@
         if (!S.restored || sid === S.activeId || S.clearing === sid) return;
         const payload = hiddenSavePayload(sid);
         if (!payload) return;
-        window.__chatState.markSaved(sid);
-        try {
-            await trackSave(sid, apiJson(`/api/sessions/${encodeURIComponent(sid)}`, {
-                method: "PATCH",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(payload),
-            }));
-            clog(`Saved hidden session ${sid} (${why}): ${payload.history.length} AI-memory entries, ${payload.messages.length} chat lines.`);
-        } catch (e) {
-            window.__chatState.markUnsaved(payload.box);
-            clog(`Could not save hidden session ${sid}: ` + (e && e.message || e), "warn");
-            return false;
-        }
+        window.__chatState.markSaved(sid);   // the queued copy is kept until it is saved
+        SIGS.delete(sid);
+        return queueSave(sid, payload, why);
     }
 
     // A hidden chat changed (agent step, approval card): save it within a few seconds.
@@ -1470,12 +1539,18 @@
     function saveOnUnload() {
         if (!S.restored) return;
         const cs = window.__chatState;
+        const out = new Map();   // one save per session, oldest content first
+        const add = (sid, payload) => { if (payload) out.set(sid, Object.assign(out.get(sid) || {}, payload)); };
+        for (const sid of OUTBOX.keys()) add(sid, unsent(sid));   // saves still on their way or waiting to be tried again
         for (const sid of (cs && cs.unsavedHidden ? cs.unsavedHidden() : [])) {
-            const payload = sid === S.activeId ? null : hiddenSavePayload(sid);
-            if (payload && sendOnUnload(sid, payload)) cs.markSaved(sid);
+            if (sid !== S.activeId) add(sid, hiddenSavePayload(sid));
         }
-        if (!S.activeId || S.sessionBusy || !S.dirty) return;
-        if (sendOnUnload(S.activeId, buildSavePayload())) S.dirty = false;
+        if (S.activeId && !S.sessionBusy && S.dirty) add(S.activeId, buildSavePayload());
+        for (const [sid, payload] of out) {
+            if (!sendOnUnload(sid, payload)) continue;
+            if (sid === S.activeId) S.dirty = false;
+            else if (cs && cs.markSaved) cs.markSaved(sid);
+        }
     }
 
     function sendOnUnload(sid, payload) {
@@ -1619,7 +1694,8 @@
         const cs = window.__chatState;
         const sesHas = !!(ses.chat_html || (ses.history && ses.history.length));
         // a chat already live in this page (maybe still replying) is shown as it is, not the stored copy
-        if (!(cs && cs.show(ses.id))) {
+        const live = !!(cs && cs.show(ses.id));
+        if (!live) {
             if (cs && sesHas) {
                 cs.set({ history: ses.history, transcript: ses.transcript, html: ses.chat_html, inline: ses.inline_images, meta: ses.chat_meta });
             } else {
@@ -1671,6 +1747,15 @@
             el.classList.remove("ah-xfade"); void el.offsetWidth; el.classList.add("ah-xfade");
             clearTimeout(el._xfT); el._xfT = setTimeout(() => el.classList.remove("ah-xfade"), 320);
         }
+        // What was just read from disk does not need saving back (unless reading it tidied something up).
+        const fromDisk = !live && sesHas && !OUTBOX.has(ses.id) && S.outputs.length === before;
+        if (fromDisk) setTimeout(() => {
+            const cid = typeof window.__getActiveAiConfigId === "function" ? window.__getActiveAiConfigId() : "";
+            if (S.activeId !== ses.id || S.dirty || (cid || "") !== (savedCid || "")) return;
+            if (cid) savedAiCfg.set(ses.id, cid);
+            runChatSkin();   // its labels are part of the saved markup: add them now, not after this is noted
+            SIGS.set(ses.id, saveSig(ses.id, buildSavePayload()));
+        }, 0);
         // once the session is fully in place: what happened to it while it was in the background
         setTimeout(() => { try { replayBackground(); } catch (e) { clog("Could not apply background events: " + (e && e.message || e), "warn"); } }, 0);
     }
@@ -1723,8 +1808,15 @@
                 AH.toast("The chat is still loading - try New again in a moment.", "error");
                 return;
             }
-            await saveSessionNow("before new session");
-            if (like && like !== S.activeId) await saveBeforeCopy(like);
+            await settleSwitch();
+            const leaving = S.activeId;
+            // The server may hand a session it still takes for unused back as the new one: what is in it must reach it first.
+            const looksUnused = (id) => (S.sessions.find((x) => x.id === id) || {}).empty !== false;
+            for (const id of new Set([leaving, ...OUTBOX.keys()])) {
+                if (!id || !looksUnused(id)) continue;
+                if ((await (id === leaving ? saveSessionNow("before new session") : flushSave(id))) === false) throw new Error("the open session could not be saved first");
+            }
+            if (like) await saveBeforeCopy(like);
             const res = await apiJson("/api/sessions", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
@@ -1733,7 +1825,11 @@
             if (res && res.session) {
                 // The server hands back the unused session already open: leave the screen (and half-typed text) as it is.
                 const stayed = !!res.reused && res.session.id === S.activeId && S.restored;
-                if (res.reused && !stayed) S.revealed.delete(res.session.id);
+                if (res.reused && !stayed) { S.revealed.delete(res.session.id); SIGS.delete(res.session.id); }
+                dropOlderLists();
+                // the session being left is copied now and saved in the background
+                if (!stayed && res.session.id !== S.activeId) saveSessionNow("before new session");
+                addRow(res.session);
                 S.activeId = res.session.id;
                 S.restored = true;
                 // A new session starts completely empty: chat, AI memory and outputs.
@@ -1744,10 +1840,11 @@
                     window.__activateAiConfigId(res.session.chat_meta.ai_config_id);
                 }
                 if (window.__chatState && typeof window.__chatState.syncSendButton === "function") window.__chatState.syncSendButton();
-                await loadSessions();
+                renderSessionsRail();
                 const inp = $("assistant-input");
                 if (inp) inp.focus();
                 renderOutputsPanel();
+                loadSessions();   // quietly, behind the new chat
                 clog(stayed ? `Kept the unused session ${res.session.id} open instead of making another.` : `Started new ${isExperiment ? "experiment " : ""}session "${res.session.title}" (${res.session.id}) — empty chat, empty AI memory, empty outputs.`);
                 if (isExperiment) {
                     // the same experiment flow the old menu item opened: the focus box above the composer
@@ -1765,27 +1862,62 @@
         }
     }
 
-    async function switchSession(id) {
-        if (!id || id === S.activeId || S.sessionBusy) return;
-        S.sessionBusy = true;
+    // Switching: one "open this session" request at a time, and the last click wins.
+    let wantId = "", switching = null;
+    function switchSession(id) {
+        if (!id || S.sessionBusy || (id === S.activeId && !switching)) return Promise.resolve();
+        wantId = id;
+        if (!switching) switching = runSwitches();
+        return switching;
+    }
+    // Before creating, deleting or clearing: a switch still on its way is cancelled and the server put back.
+    async function settleSwitch() {
+        wantId = "";
+        if (switching) await switching;
+    }
+    async function runSwitches() {
+        let server = S.activeId;   // the session the server has as open
+        for (;;) {
+            const id = wantId || S.activeId;   // nothing wanted: the server goes back to the session on screen
+            if (!id || (id === server && id === S.activeId)) break;
+            const held = unsent(id);   // not yet on disk when the request was made
+            try {
+                const res = await apiJson(`/api/sessions/${encodeURIComponent(id)}/activate`, { method: "POST" });
+                server = id;
+                if (id !== wantId) continue;   // a later click or another session action wins
+                wantId = "";
+                if (id !== S.activeId) showSession(id, res.session || {}, held);
+            } catch (err) {
+                clog(`Could not open session ${id}: ` + (err && err.message || err), "warn");
+                if (id === wantId) { wantId = ""; AH.toast("Could not switch session: " + (err && err.message || err), "error"); }
+                else if (!wantId) break;
+            }
+        }
+        wantId = "";
+        switching = null;
+    }
+
+    function showSession(id, saved, held) {
         try {
-            await saveSessionNow("before switching");
-            const res = await apiJson(`/api/sessions/${encodeURIComponent(id)}/activate`, { method: "POST" });
+            // the chat being left is copied now, before anything on screen changes, and saved in the background
+            if (S.activeId) saveSessionNow("before switching");
             S.activeId = id;
-            const ses = res.session || {};
+            S.dirty = false;
+            dropOlderLists();
+            const ses = Object.assign({}, saved, held, unsent(id));   // a save still on its way is newer than the server's copy
             applySessionLocal(ses);
             if (window.__chatState && typeof window.__chatState.syncSendButton === "function") window.__chatState.syncSendButton();
-            await loadSessions();
+            renderSessionsRail();
             renderOutputsPanel();
             // app.js polls on "crd-session-changed"; without that store, fetch the pod numbers here
             if (!window.crdPodBySession && typeof pollStatus === "function") {
                 try { pollStatus(); } catch (e) { /* ignore */ }
             }
             clog(`Switched to session "${ses.title || id}" — ${(ses.history || []).length} AI-memory entries and ${S.outputs.length} outputs restored (${(ses.outputs || []).length} records saved, ${S.outputs.filter((r) => r.carried).length} carried-in).`);
+            loadSessions();   // quietly, behind the new chat
         } catch (err) {
             AH.toast("Could not switch session: " + (err && err.message || err), "error");
-        } finally {
-            S.sessionBusy = false;
+            clog(`Switch to session ${id} failed: ${err && err.message || err}`, "warn");
         }
     }
 
@@ -1824,6 +1956,8 @@
         let locked = true;   // whether sessionBusy is ours to release
         try {
             const url = `/api/sessions/${encodeURIComponent(id)}`;
+            await settleSwitch();
+            await flushSave(id);   // so "nothing ever happened in it" is judged on what is saved
             const ses = S.sessions.find((x) => x.id === id);
             const act = sessionActivity(id), replying = isBusyChat(id);
             const ask = async (busy) => {
@@ -1834,7 +1968,7 @@
                 return true;
             };
             // only a session nothing ever happened in goes without a question
-            const empty = !!ses && ses.empty === true && !replying && !act.jobs && !act.pod && !(id === S.activeId && activeHasContent());
+            const empty = !!ses && ses.empty === true && !OUTBOX.has(id) && !replying && !act.jobs && !act.pod && !(id === S.activeId && activeHasContent());
             let shown = null, res;
             if (!empty) {
                 const by = window.crdPodBySession;
@@ -1842,6 +1976,7 @@
                 shown = { pod: st ? { gpu: st.gpu_label, cost_per_hr: st.cost_per_hr } : null, jobs: act.jobs };
                 if (!(await ask(shown))) return;
             }
+            await settleSwitch();   // a switch may have been started while the question was open
             try {
                 res = await apiJson(url, { method: "DELETE" });
             } catch (err) {
@@ -1852,12 +1987,16 @@
                 res = await apiJson(`${url}?confirm=1`, { method: "DELETE" });
             }
             const wasActive = id === S.activeId;   // the open session may have changed while the question was open
+            dropSaves(id);
+            dropOlderLists();
             const rowEl = document.querySelector(`#ah-ses-list .ah-ses-row[data-ses-id="${CSS.escape(id)}"]`);
             if (rowEl) { rowEl.classList.add("leaving"); await new Promise((r) => setTimeout(r, 170)); }
             if (wasActive && res.active_id) {
                 const got = await apiJson(`/api/sessions/${encodeURIComponent(res.active_id)}/activate`, { method: "POST" });
+                clearTimeout(S.saveTimer);
                 S.activeId = res.active_id;
-                applySessionLocal(got.session || {});
+                S.dirty = false;
+                applySessionLocal(Object.assign({}, got.session, unsent(res.active_id)));
             }
             if (window.__chatState && typeof window.__chatState.drop === "function") window.__chatState.drop(id);
             await loadSessions();
@@ -1983,6 +2122,7 @@
         let ok = true;
         if (id === S.activeId) ok = await saveSessionNow("before copying it");
         else if (cs && cs.getHidden && ((cs.unsavedHidden && cs.unsavedHidden().includes(id)) || isBusyChat(id))) ok = await saveHiddenSession(id, "before copying it");
+        if (ok !== false && id !== S.activeId) ok = await flushSave(id);
         if (ok === false) throw new Error("the session could not be saved first");
     }
 
@@ -2120,6 +2260,7 @@
         S.clearing = id;   // nothing writes this chat back while it is being cleared
         let cleared = false;
         try {
+            await settleSwitch();
             const cs = window.__chatState;
             if (cs && isBusyChat(id)) {
                 if (!cs.stopReply) throw new Error("its reply could not be stopped");
@@ -2128,13 +2269,13 @@
             }
             if (id === S.activeId) { clearTimeout(S.saveTimer); S.saveTimer = 0; }
             clearTimeout(hiddenSaveTimers.get(id)); hiddenSaveTimers.delete(id);
-            await SAVING.get(id);
+            if (!(await flushSave(id))) throw new Error("its last changes could not be saved yet");
             await apiJson(`/api/sessions/${encodeURIComponent(id)}/clear-chat`, { method: "POST" });
             cleared = true;
+            dropSaves(id);
             S.revealed.add(id);   // it stays listed although its chat is now empty
             if (id === S.activeId) {
                 $("assistant-clear").click();   // the panel's own Clear: screen, memory and the AI's background notes
-                S.lastSavedSig = "";
             } else {
                 if (cs && cs.drop) cs.drop(id);
                 await apiJson("/api/assistant/clear-context", {
