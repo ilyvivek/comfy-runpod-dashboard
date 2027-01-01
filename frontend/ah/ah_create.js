@@ -522,15 +522,18 @@
         if (isHiddenSession(S.sessions.find((x) => x.id === S.activeId)) && activeHasContent()) revealSession(S.activeId, why);
     }
 
+    // Made once: building a formatter for every row is slow.
+    const TIME_FMT = new Intl.DateTimeFormat([], { hour: "numeric", minute: "2-digit" });
+    const DAY_FMT = new Intl.DateTimeFormat([], { month: "short", day: "numeric" });
     // Start time of a session. Without `always`, only for sessions still carrying the default name (slim tooltips).
     function sessionWhen(s, groupLabel, always) {
         if (!always && !isUnnamed(s)) return "";
         const ts = Number(s.created_at || 0);
         if (!ts) return "";
         const d = new Date(ts * 1000);
-        const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+        const time = TIME_FMT.format(d);
         // "Tonight", "Yesterday" and dated groups already name the day
-        return groupLabel && groupLabel !== "Earlier" ? time : `${d.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
+        return groupLabel && groupLabel !== "Earlier" ? time : `${DAY_FMT.format(d)}, ${time}`;
     }
 
     // Archived sessions leave the list and the slim rail, but not while a pod, job or reply of theirs is still going.
@@ -663,7 +666,7 @@
         paintSessionTags();
 
         updateChatSessionHeader();
-        applyLayout();
+        scheduleLayout();   // once per frame, however often the list is redrawn
     }
 
     // ---- one status tag per session -------------------------------------------
@@ -3371,6 +3374,7 @@
             if (f && f.node) node = `Running node ${f.node}${f.nodeClass ? ` (${f.nodeClass})` : ""}`;
             if (f && f.max > 0 && f.step > 0) bar = Math.min(100, Math.round((f.step / f.max) * 100));
             else bar = d.pct;
+            if (text === stage) text = "";   // the heading already says it
             if (P.preview && job.prompt_id) prev = `/api/preview/latest?prompt_id=${encodeURIComponent(job.prompt_id)}&t=${Math.floor(Date.now() / 2000)}`;
         } else if (pending.length) { stage = "Searching the queue"; text = `Next of ${pending.length} waiting job${pending.length === 1 ? "" : "s"} starting`; }
         else if (finished) {
@@ -3378,9 +3382,10 @@
             const bad = last && /fail|error/i.test(String(last.status || ""));
             stage = bad ? "Generation failed" : "Queue finished"; text = bad ? String(last.error || "See the logs") : "All generations are complete";
         } else { stage = "Waiting to generate"; text = "Ready for a job"; }
+        const lines = (text ? `<span>${esc(text)}</span>` : "") + (rate ? `<span class="ah-job-dim">${esc(rate)}</span>` : "") + (node ? `<span class="ah-job-dim">${esc(node)}</span>` : "");
         return `<div class="ah-job${job && ready ? " live" : ""}"><div class="ah-sec-head static"><span class="ah-sec-title">Current job</span><span class="ah-sec-sum">${esc(stage)}</span></div>` +
-            `<div class="ah-job-row">` + (prev ? `<img class="ah-job-prev ah-hid-img" src="${esc(prev)}" alt="Live preview" onload="this.style.visibility='visible'" onerror="this.style.visibility='hidden'">` : "") +
-            `<div class="ah-job-txt"><span>${esc(text)}</span>${rate ? `<span class="ah-job-dim">${esc(rate)}</span>` : ""}${node ? `<span class="ah-job-dim">${esc(node)}</span>` : ""}</div></div>` +
+            (!prev && !lines ? "" : `<div class="ah-job-row">` + (prev ? `<img class="ah-job-prev ah-hid-img" src="${esc(prev)}" alt="Live preview" onload="this.style.visibility='visible'" onerror="this.style.visibility='hidden'">` : "") +
+            `<div class="ah-job-txt">${lines}</div></div>`) +
             (bar != null ? `<div class="ah-bar live"><i style="width:${bar}%"></i></div>` : "") + `</div>`;
     }
 
@@ -8720,7 +8725,7 @@
             if (dots) dots.setAttribute("aria-expanded", "false");
             if (refocus && dots) dots.focus({ preventScroll: true });
         };
-        const openAt = (id, x, y, right) => {
+        const openAt = (id, x, y) => {
             const s = S.sessions.find((v) => v.id === id);
             if (!s) return;
             close(false);
@@ -8731,7 +8736,6 @@
                 .join("")).filter(Boolean).join(`<div class="ah-ses-ctx-sep" role="separator"></div>`);
             menu.hidden = false;
             const w = menu.offsetWidth || 180, h = menu.offsetHeight || 96;
-            if (right) x -= w;   // under the dots, right edges lined up
             menu.style.left = Math.max(8, Math.min(x, window.innerWidth - w - 8)) + "px";
             menu.style.top = Math.max(8, Math.min(y, window.innerHeight - h - 8)) + "px";
             const dots = dotsOf(id);
@@ -8767,7 +8771,7 @@
                 const id = dots.dataset.sesMore;
                 if (!menu.hidden && targetId === id) { close(true); return; }
                 const r = dots.getBoundingClientRect();
-                openAt(id, r.right, r.bottom + 4, true);
+                openAt(id, r.left, r.bottom + 4);   // opens to the right, left edges lined up
                 return;
             }
             if (e.target.closest(".ah-ses-row.renaming")) { e.stopPropagation(); return; }
