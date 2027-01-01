@@ -1311,3 +1311,11 @@ False flags: "build 6" are reads and edits of the build script; no build ran.
 - **What went well:** Splitting the 6 items across 3 non-overlapping parallel Hydrogen Low helpers + 1 final build/commit helper kept every implementation helper under 9 steps and <40k avg context, finishing all 6 items + rebuild in ~4 minutes.
 - **Misses:** Defining `investigator` with `EnableWriteTools: false` left it without shell/grep, so it had to read chunks of `dashboard.log` (hitting 112.5k avg) and the main chat had to run 3 targeted log queries.
 - **Next time:** Give log investigators read-only shell/grep capability (or run one compact Python log-summary script first) so they never page through raw logs.
+
+## 2027-01-01 — Claude Code — Time left, cards and experiments, part 1
+
+Task: answers on time-left accuracy, job cards and experiments (3 investigators); approved 8-item batch, part 1: 3 implementers (estimates, experiment ids/canvas/feedback store, job cards); agent intent rule (e776be2); tracking reports. No build yet.
+Numbers: main ~22 steps at ~108k average (cutoff hit). Helpers: investigators 11, 24 and 25 tool calls; implementers 21, 34 and 22 tool calls, final sizes 142-191k tokens.
+Good: one shared format file before three parallel helpers; files split so none collided; a check before writing found another chat had changed the build and already filed two of the planned reports.
+Misses: the approved batch was started at ~111k context although rule 67 says hand off first; the experiment-id brief held four items and ended at 191k tokens; the main chat printed whole report blocks and a long store function.
+Next time: hand off right after the plan is approved when the chat is already near 100k.
