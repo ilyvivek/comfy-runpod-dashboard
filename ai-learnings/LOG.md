@@ -1474,3 +1474,11 @@ Next time: run every code marker against the compiled source before a build, and
 - **Numbers:** Main 32 steps (avg 65k, 85% cache hit); 1 Hydrogen (Low) helper 11 steps (avg 43k, 86% cache hit); 0 foreground waits >60s; 1 background exe rebuild in helper.
 - **Misses:** Asked the user to trigger GitHub Actions manually before automating it via the GitHub API; initially added `force-compression=true` to `build-image.yml` before catching that it changes `runpod/pytorch` layer digests and breaks RunPod host cache reuse.
 - **Strategy for next time:** Always trigger and monitor GitHub Actions workflows via the GitHub API directly in a background script, and avoid `force-compression=true` on images built `FROM runpod/pytorch` so host layer caches stay valid.
+
+## 2027-01-01 — Antigravity — Pod boot speed-ups (uv, hf_transfer, aria2c 16x, HF mirrors) + weekly audit check
+
+- Tool: Antigravity
+- Task: Speed up pod boot & model downloads (uv pip install, hf_transfer, aria2c 16x, HF mirror preference) + add incomplete/unverified work check to weekly usage audit hook
+- Numbers: 12 main steps (avg 62.7k, 80% cache), 1 Hydrogen Low helper (10 steps, avg 42.4k, 86% cache), 6m 17s, 0 polling, 0 foreground waits >60s, 1 background build.
+- Misses: None major. Minor: `.agents/hooks/weekly_usage_audit.js` was edited while waiting for the helper and committed only after the stop guard reminded us.
+- Strategy for next time: Commit small main-chat hook/rule edits immediately after editing instead of waiting for the helper to finish.
