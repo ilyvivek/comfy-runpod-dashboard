@@ -875,7 +875,10 @@ class GenerationQueue:
         if event:
             event.set()
         logger.info("[GenQueue] Scene group '%s' stills APPROVED by the user — the scene video jobs proceed.", group)
-        await self._broadcast({"type": "still_gate", "data": {"group": group, "state": "approved", "reason": "user"}})
+        # The approval click names no session: take the one whose jobs wait on this group.
+        owner = next((j.session_id for j in self._jobs
+                      if j.session_id and str((j.params or {}).get("scene_group") or "").strip() == group), "")
+        await self._broadcast({"type": "still_gate", "data": {"group": group, "state": "approved", "reason": "user", **({"session_id": owner} if owner else {})}})
         return {"ok": True}
 
     async def _wait_still_approval(self, group: str, timeout_s: float = 30.0) -> str:

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import contextvars
 import difflib
 import itertools
 import json
@@ -274,21 +275,58 @@ def _engine_for_log(has_images: bool) -> tuple[str, str]:
         role = cfg.get("looking" if has_images else "thinking") or cfg.get("thinking") or {}
         eng = str(role.get("engine") or "openrouter")
         if eng == "openrouter":
-            return "OpenRouter", str(role.get("model") or _active_model)
+            return "OpenRouter", str(role.get("model") or get_active_model())
         labels = {"claude_cli": "the Claude subscription (claude_cli)", "antigravity_cli": "the Antigravity subscription (antigravity_cli)"}
         return labels.get(eng, eng), str(role.get("model") or "(engine default)")
     except Exception:
-        return "OpenRouter", _active_model
+        return "OpenRouter", get_active_model()
 
 
-def get_active_model() -> str:
-    """Return the currently-selected OpenRouter model id."""
-    return _active_model
+# PER-TURN MODEL (parallel sessions): a turn reads ONE model/endpoint choice from start to
+# end. It is the session's own OpenRouter configuration when that is not the one currently
+# switched on, otherwise the selector's choice. Code running for no session sees the selector.
+_TURN_SELECTION: contextvars.ContextVar[tuple[str, dict[str, Any]] | None] = contextvars.ContextVar("crd_turn_selection", default=None)
+_selection_by_model: dict[str, dict[str, Any]] = {}   # last choice made per model (keeps a pin)
+
+
+def _session_selection() -> dict[str, Any]:
+    """The model+endpoint choice of the running session (the selector's when it has no own one)."""
+    if session_ctx.current():
+        try:
+            from backend.ai_engines import store as _ai_store
+            cfg = _ai_router.active_config()
+            role = cfg.get("thinking") or {}
+            model = str(role.get("model") or "").strip()
+            if (role.get("engine") == "openrouter" and model and model != _active_selection.get("model")
+                    and cfg.get("id") and cfg.get("id") != _ai_store.active().get("id")):
+                return dict(_selection_by_model.get(model) or {
+                    "model": model, "mode": "auto", "provider": None, "quantization": None, "allow_fallbacks": True})
+        except Exception as exc:
+            logger.warning("[Assistant] Could not read this chat's own model choice (%s); using the selector's.", exc)
+    return dict(_active_selection)
+
+
+def begin_turn_selection() -> None:
+    """Fix the model+endpoint choice for the turn that starts now."""
+    sid = session_ctx.current()
+    sel = _session_selection()
+    _TURN_SELECTION.set((sid, sel) if sid else None)
+    if sel.get("model") != _active_model:
+        logger.info("[Assistant] This turn of session '%s' uses its own model %s (the selector shows %s).",
+                    sid, sel.get("model"), _active_model)
 
 
 def get_active_selection() -> dict[str, Any]:
-    """Return a copy of the active model+endpoint selection (safe to mutate)."""
-    return dict(_active_selection)
+    """Return a copy of this turn's model+endpoint selection (safe to mutate)."""
+    turn = _TURN_SELECTION.get()
+    if turn and turn[0] == session_ctx.current():
+        return dict(turn[1])
+    return _session_selection()
+
+
+def get_active_model() -> str:
+    """Return the currently-selected OpenRouter model id (of this turn / session)."""
+    return str(get_active_selection().get("model") or _active_model)
 
 
 def set_active_selection(
@@ -325,6 +363,7 @@ def set_active_selection(
         "[Assistant] Active selection set to: model=%s mode=%s endpoint=%s",
         model, chosen_mode, chosen_provider or "(auto)",
     )
+    _selection_by_model[model] = dict(_active_selection)
     _save_selection()
     return dict(_active_selection)
 
@@ -941,7 +980,7 @@ def build_debug_state(ui_state: dict[str, Any] | None = None) -> dict[str, Any]:
         "comfy_ready": bool(pod.get("comfy_ready")),
         "workflows": workflows,
         "recent_logs": recent_logs,
-        "openrouter_model": _active_model,
+        "openrouter_model": get_active_model(),
         "openrouter_configured": bool(_openrouter_api_key()),
         "hf_token_configured": bool(HF_TOKEN),
         "civitai_token_configured": bool(CIVITAI_API_KEY),
@@ -3256,7 +3295,7 @@ async def autocomplete_recipe(draft: dict[str, Any]) -> dict[str, Any]:
         {"role": "system", "content": "You resolve missing model download URLs for imported image recipes. You use web-tool blocks to search the web. You only resolve the exact models given — never pick different ones. Return ONLY valid JSON."},
         {"role": "user", "content": prompt},
     ]
-    payload = {"model": _active_model, "messages": messages}
+    payload = {"model": get_active_model(), "messages": messages}
     notes: list[dict[str, Any]] = []
     try:
         async with _ai_router.make_client(90.0) as client:
@@ -3448,17 +3487,17 @@ def _apply_usage_meta(usage: dict[str, Any], data: Any, selection_info: dict[str
         resolved_model = data.get("model")
         actual_provider = data.get("provider") or data.get("provider_name")
         generation_id = data.get("id")
-    usage["model"] = _active_model
-    usage["model_resolved"] = resolved_model or _active_model
+    usage["model"] = get_active_model()
+    usage["model_resolved"] = resolved_model or get_active_model()
     if isinstance(data, dict) and data.get("_engine"):
-        usage["model"] = usage["model_resolved"] = resolved_model or _active_model
+        usage["model"] = usage["model_resolved"] = resolved_model or get_active_model()
         usage["engine"] = data.get("_engine")
         usage["cost"] = usage["total_cost"] = 0.0
     usage["provider"] = actual_provider or selection_info.get("provider")
     usage["provider_slug"] = selection_info.get("provider_slug")
     usage["quantization"] = selection_info.get("quantization")
     usage["endpoint"] = selection_info.get("endpoint")
-    usage["selection_mode"] = selection_info.get("mode") or _active_selection.get("mode")
+    usage["selection_mode"] = selection_info.get("mode") or get_active_selection().get("mode")
     usage["expected_cost"] = selection_info.get("expected_cost")
     usage["generation_id"] = generation_id
     if usage.get("total_cost") is None and usage.get("cost") is not None:
@@ -3499,11 +3538,11 @@ async def _resolve_provider_for_request(
             {**sel, "endpoint": provider, "provider_slug": provider.split("/", 1)[0], "quantization": quant, "pricing": {}, "expected_cost": None, "note": "Pinned by user."},
         )
 
-    estimate = estimate_tokens_for_request(messages, image_count, _last_usage_by_model.get(_active_model))
-    last = _last_endpoint_by_model.get(_active_model)
+    estimate = estimate_tokens_for_request(messages, image_count, _last_usage_by_model.get(get_active_model()))
+    last = _last_endpoint_by_model.get(get_active_model())
     if last and (time.time() - float(last.get("ts") or 0)) > ENDPOINT_STICKY_SECONDS:
         last = None
-    _refused = _fresh_refused_endpoints(_active_model)
+    _refused = _fresh_refused_endpoints(get_active_model())
     if last and last.get("slug") in _refused:
         last = None
     if _refused:
@@ -3511,7 +3550,7 @@ async def _resolve_provider_for_request(
                     int(REFUSAL_AVOID_SECONDS // 60), ", ".join(sorted(_refused)))
     try:
         result = await get_catalog().choose_endpoint(
-            _active_model,
+            get_active_model(),
             estimate,
             {"stream": bool(stream), "vision": image_count > 0},
             api_key,
@@ -3580,7 +3619,7 @@ def _record_call_usage(
     logger.info(
         "[Assistant] Turn served by provider %s (model %s, endpoint %s, status %s): prompt tokens %d, cached %d.",
         actual_provider or selection_info.get("provider") or "(unknown)",
-        resolved_model or _active_model, selection_info.get("endpoint") or "(auto)", status,
+        resolved_model or get_active_model(), selection_info.get("endpoint") or "(auto)", status,
         prompt_tokens, cached_tokens,
     )
     row = {
@@ -3593,8 +3632,8 @@ def _record_call_usage(
         "stream": bool(stream),
         "status": status,
         "error": error,
-        "model_requested": _active_model,
-        "model_resolved": resolved_model or _active_model,
+        "model_requested": get_active_model(),
+        "model_resolved": resolved_model or get_active_model(),
         "provider": actual_provider or selection_info.get("provider"),
         "provider_slug": selection_info.get("provider_slug"),
         "provider_source": "response" if actual_provider else "selection",
@@ -3620,10 +3659,10 @@ def _record_call_usage(
     record_usage(row)
     if status == "success":
         if tokens:
-            _last_usage_by_model[resolved_model or _active_model] = dict(tokens)
+            _last_usage_by_model[resolved_model or get_active_model()] = dict(tokens)
         endpoint = selection_info.get("endpoint")
         if endpoint:
-            _last_endpoint_by_model[_active_model] = {"slug": endpoint, "ts": time.time()}
+            _last_endpoint_by_model[get_active_model()] = {"slug": endpoint, "ts": time.time()}
     if status == "success" and generation_id:
         try:
             asyncio.get_running_loop().create_task(reconcile_generation(generation_id, _openrouter_api_key()))
@@ -3736,6 +3775,7 @@ async def chat(
     Wrapper (user request 2026-12-13): if the AI started a pod early this turn and
     the turn ends without a generation plan (no plan, an error, a cancel), that pod
     is terminated at once — see agent_loop.early_pod_turn_end."""
+    begin_turn_selection()
     _turn_started = time.time()
     _plan_out: Any = None
     _why = "the turn ended without a plan"
@@ -3832,7 +3872,7 @@ async def _chat_inner(
         messages, _image_count, stream=False, api_key=_api_key, selection=_selection,
     )
     payload = {
-        "model": _active_model,
+        "model": get_active_model(),
         "messages": messages,
         "temperature": _creative_temperature(),
         "usage": {"include": True},
@@ -3895,7 +3935,7 @@ async def _chat_inner(
                     continue
                 _record_call_usage(None, _selection_info, attempt=attempt, turn_id=_turn_id, latency_ms=int((time.monotonic() - _t0) * 1000), stream=False, image_count=_image_count, status="error", error=last_error)
                 raise RuntimeError(
-                    f"The AI model ({_active_model}) is taking too long to respond ({last_error}). "
+                    f"The AI model ({get_active_model()}) is taking too long to respond ({last_error}). "
                     "Try again in a moment, or pick a different model in the assistant settings."
                 )
             except httpx.HTTPError as exc:
@@ -3923,7 +3963,7 @@ async def _chat_inner(
                     await asyncio.sleep(2 * attempt)
                 continue
             _apply_usage_meta(_last_usage, data, _selection_info)
-            turn_guard.note_call_size(_size_track, messages, data.get("usage"), _active_model)
+            turn_guard.note_call_size(_size_track, messages, data.get("usage"), get_active_model())
             _record_call_usage(data, _selection_info, attempt=attempt, turn_id=_turn_id, latency_ms=latency_ms, stream=False, image_count=_image_count)
             try:
                 msg = data["choices"][0]["message"]
@@ -4149,7 +4189,7 @@ async def _chat_inner(
                 # PROMPT VIEWER (user request 2026-09-26): the exact prompt sent
                 # to the model on the FINAL call of this turn, as labeled,
                 # collapsible pieces. `model` names the model used.
-                "model": _active_model,
+                "model": get_active_model(),
                 "prompt_parts": (
                     [
                         {"label": _lbl, "role": "system", "content": _txt}
@@ -4176,7 +4216,7 @@ async def _chat_inner(
             return result
 
     raise RuntimeError(
-        f"The AI model ({_active_model}) is overloaded or unavailable right now ({last_error}). "
+        f"The AI model ({get_active_model()}) is overloaded or unavailable right now ({last_error}). "
         "Try again in a moment, or pick a different model in the assistant settings."
     )
 
@@ -4309,6 +4349,7 @@ async def chat_stream(
     this turn and the turn ends WITHOUT a generation plan (no plan, a plan without
     generation, an error, a user cancel, an exception), the pod is terminated at
     once. It never fires when a generation plan was handed over."""
+    begin_turn_selection()
     _turn_started = time.time()
     _plan_out: Any = None
     _why = "the turn ended without a plan"
@@ -4467,7 +4508,7 @@ async def _chat_stream_inner(
         messages, _image_count, stream=True, api_key=_api_key, selection=_selection,
     )
     payload = {
-        "model": _active_model,
+        "model": get_active_model(),
         "messages": messages,
         "stream": True,
         # Mods_to_make.md line 23 (2026-10-02): ask OpenRouter to send a final
@@ -4676,9 +4717,9 @@ async def _chat_stream_inner(
                                 logger.info("[Assistant] ===== AI BEHAVIOR (turn) =====")
                                 logger.info("[Assistant] AI THINKING (%d chars, round REFUSED by endpoint %s):\n%s", len(reasoning), _bad_ep, reasoning)
                                 logger.info("[Assistant] ===== END AI THINKING =====")
-                            _refused_endpoints_by_model.setdefault(_active_model, {})[_bad_ep] = time.time()
-                            if (_last_endpoint_by_model.get(_active_model) or {}).get("slug") == _bad_ep:
-                                _last_endpoint_by_model.pop(_active_model, None)
+                            _refused_endpoints_by_model.setdefault(get_active_model(), {})[_bad_ep] = time.time()
+                            if (_last_endpoint_by_model.get(get_active_model()) or {}).get("slug") == _bad_ep:
+                                _last_endpoint_by_model.pop(get_active_model(), None)
                             _provider_obj, _selection_info = await _resolve_provider_for_request(
                                 messages, _image_count, stream=True, api_key=_api_key, selection=_selection,
                             )
@@ -4687,7 +4728,7 @@ async def _chat_stream_inner(
                             else:
                                 # No other priced endpoint qualified: let OpenRouter route, but never back to a refuser.
                                 payload["provider"] = {
-                                    "ignore": sorted({s.split("/", 1)[0] for s in _fresh_refused_endpoints(_active_model)}),
+                                    "ignore": sorted({s.split("/", 1)[0] for s in _fresh_refused_endpoints(get_active_model())}),
                                     "allow_fallbacks": True,
                                 }
                             logger.warning(
@@ -4720,12 +4761,12 @@ async def _chat_stream_inner(
                             continue
                         _record_call_usage({"id": _stream_meta.get("id"), "usage": _last_call_usage}, _selection_info, attempt=attempt, turn_id=_turn_id, latency_ms=latency_ms, stream=True, image_count=_image_count, status="error", error="empty response")
                         raise RuntimeError(
-                            f"The AI model ({_active_model}) returned an empty response ({last_error}). "
+                            f"The AI model ({get_active_model()}) returned an empty response ({last_error}). "
                             "Try again in a moment, or pick a different model in the assistant settings."
                         )
                     _call_data = {"id": _stream_meta.get("id"), "model": _stream_meta.get("model"), "provider": _stream_meta.get("provider"), "usage": _last_call_usage}
                     _apply_usage_meta(_last_usage, _call_data, _selection_info)
-                    turn_guard.note_call_size(_size_track, messages, _last_call_usage, _active_model)
+                    turn_guard.note_call_size(_size_track, messages, _last_call_usage, get_active_model())
                     _record_call_usage(_call_data, _selection_info, attempt=attempt, turn_id=_turn_id, latency_ms=latency_ms, stream=True, image_count=_image_count)
                     clean_reply, actions, invalid_block, json_error, plan, _raw_plan = _extract_actions(reply)
                     logger.info("[Assistant] Streamed reply received (%d characters, %d proposed action(s), %d plan step(s), %d reasoning chars) on attempt %d.", len(clean_reply), len(actions), len(plan), len(reasoning), attempt)
@@ -5432,7 +5473,7 @@ async def _chat_stream_inner(
                         # labeled, collapsible pieces (system prompt split into its
                         # four named parts + history + the user message + every
                         # fetch/web-tool/retry round). `model` names the model used.
-                        "model": _active_model,
+                        "model": get_active_model(),
                         "prompt_parts": (
                             [
                                 {"label": _lbl, "role": "system", "content": _txt}
@@ -5471,7 +5512,7 @@ async def _chat_stream_inner(
                     await asyncio.sleep(2 * attempt)
                     continue
                 _record_call_usage({"id": _stream_meta.get("id"), "usage": _last_call_usage}, _selection_info, attempt=attempt, turn_id=_turn_id, latency_ms=int((time.monotonic() - _t0) * 1000), stream=True, image_count=_image_count, status="error", error=last_error)
-                yield {"type": "error", "message": f"The AI model ({_active_model}) is taking too long to respond ({last_error}). Try again in a moment, or pick a different model in the assistant settings."}
+                yield {"type": "error", "message": f"The AI model ({get_active_model()}) is taking too long to respond ({last_error}). Try again in a moment, or pick a different model in the assistant settings."}
                 return
             except httpx.HTTPError as exc:
                 last_error = f"network error reaching the AI service (attempt {attempt}/3): {exc}"
@@ -5487,7 +5528,7 @@ async def _chat_stream_inner(
                 yield {"type": "error", "message": str(exc)}
                 return
 
-    yield {"type": "error", "message": f"The AI model ({_active_model}) is overloaded or unavailable right now ({last_error}). Try again in a moment, or pick a different model in the assistant settings."}
+    yield {"type": "error", "message": f"The AI model ({get_active_model()}) is overloaded or unavailable right now ({last_error}). Try again in a moment, or pick a different model in the assistant settings."}
 
 
 async def chat_plan_writer_followup(

@@ -36,6 +36,7 @@ All log lines are prefixed [AgentLoop] and written in plain English.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import re
@@ -368,7 +369,8 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
     returns an error dict so the loop can decide.
     """
     from backend.assistant import (
-        _active_model,
+        begin_turn_selection,
+        get_active_model,
         _attached_app_state,
         _extract_actions,
         _extract_context_fetches,
@@ -440,7 +442,8 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
     # came back as "(empty)" (4,864 chars of reasoning filled the whole cap) and
     # later fixes were cut off mid-JSON, so the loop retried the same failed
     # step until the run died. 4000 fits the reasoning PLUS a full fix block.
-    payload = _sanitize({"model": _active_model, "messages": messages, "max_tokens": 4000, **_reasoning_effort_payload()})
+    begin_turn_selection()   # one model from start to end of this call
+    payload = _sanitize({"model": get_active_model(), "messages": messages, "max_tokens": 4000, **_reasoning_effort_payload()})
 
     web_calls = 0
     fetch_rounds = 0
@@ -470,7 +473,7 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
                 data = resp.json()
                 if "error" in data:
                     return {"error": str(data.get("error"))}
-                turn_guard.note_call_size(_size_track, messages, data.get("usage"), _active_model)
+                turn_guard.note_call_size(_size_track, messages, data.get("usage"), get_active_model())
                 try:
                     _msg = data["choices"][0]["message"]
                     reply = _msg.get("content") or ""
@@ -2293,6 +2296,8 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         logger.info("[FlashDiag] generate_nano_banana start: backend=%s job_id=%s", nb_backend, queue_job_id)
 
         loop = asyncio.get_running_loop()
+        # The sub-agent's callbacks can come from threads that belong to no chat session.
+        nb_ctx = contextvars.copy_context()
         done_ev = asyncio.Event()
         outcome: dict[str, Any] = {"ok": False, "error": "", "refused": False, "files": [], "detected_model": ""}
         deadline_ref = [time.monotonic() + 60.0]
@@ -2370,7 +2375,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                         "signed_in": signed_in,
                     },
                 })
-            loop.call_soon_threadsafe(lambda: asyncio.create_task(_push_status()))
+            loop.call_soon_threadsafe(lambda: asyncio.create_task(_push_status()), context=nb_ctx.copy())
 
         async def _handle_done(ev: dict[str, Any]) -> None:
             saved_paths = [
@@ -2434,7 +2439,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             done_ev.set()
 
         def _on_image_done(ev: dict[str, Any]) -> None:
-            loop.call_soon_threadsafe(lambda: asyncio.create_task(_handle_done(ev)))
+            loop.call_soon_threadsafe(lambda: asyncio.create_task(_handle_done(ev)), context=nb_ctx.copy())
 
         def _on_job_failed(ev: dict[str, Any]) -> None:
             err_msg = str(ev.get("error") or "Nano Banana job failed")
@@ -2477,7 +2482,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                     },
                 })
                 done_ev.set()
-            loop.call_soon_threadsafe(lambda: asyncio.create_task(_notify_fail()))
+            loop.call_soon_threadsafe(lambda: asyncio.create_task(_notify_fail()), context=nb_ctx.copy())
 
         logger.info(
             "[NanoBanana] AgentLoop enqueuing generate_nano_banana (batch=%s, plan_index=%d, model=%s, has_ref=%s).",

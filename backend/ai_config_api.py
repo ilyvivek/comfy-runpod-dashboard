@@ -11,6 +11,7 @@ from typing import Any, Optional
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from backend import session_ctx
 from backend.ai_engines import limits as limits_mod
 from backend.ai_engines import store
 from backend.ai_engines import router as eng_router
@@ -399,10 +400,28 @@ def _ledger_tail(n: int = 4000) -> list:
 
 
 @router.get("/live")
-async def live(conversation: str = "") -> dict[str, Any]:
-    """Everything the usage pill and its details panel show."""
+async def live(conversation: str = "", session_id: str = "") -> dict[str, Any]:
+    """Everything the usage pill and its details panel show, for one chat session
+    (the saved active one when none is named)."""
     from backend.ai_engines import router as eng_router
-    cfg = eng_router.active_config()
+    # Polled every few seconds: an empty id is resolved silently, a wrong one is a 404.
+    sid = str(session_id or "").strip()
+    try:
+        if sid:
+            from backend.main import _session_for_request
+            sid = _session_for_request(sid, "GET /api/ai-config/live")
+        else:
+            from backend.sessions_api import known_session_ids
+            sid = known_session_ids()[1]
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("[AIConfig] Live usage: could not read the saved sessions (%s).", exc)
+    if sid:
+        with session_ctx.use(sid):
+            cfg = eng_router.active_config()
+    else:
+        cfg = eng_router.active_config()
     t = cfg.get("thinking") or {}
     engine = t.get("engine") or "openrouter"
     # COST FIX (report "Cost tracking", 2026-12-19): _ledger_tail keeps the NEWEST row per request,
@@ -412,9 +431,8 @@ async def live(conversation: str = "") -> dict[str, Any]:
     try:
         import backend.assistant as _a
         conv = conversation
-        if not conv:
-            from backend.sessions_api import known_session_ids
-            conv = _a.A.peek(known_session_ids()[1], "active_conversation_id") or ""
+        if not conv and sid:
+            conv = _a.A.peek(sid, "active_conversation_id") or ""
     except Exception:
         conv = conversation
     # ONLY numbers that belong to the ACTIVE engine and THIS chat. Without this, a subscription

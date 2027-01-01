@@ -17,6 +17,8 @@ import time
 import uuid
 from typing import Any
 
+from backend import session_ctx
+
 logger = logging.getLogger("TurnGuard")
 
 # ---------------------------------------------------------------- lookup dumps
@@ -152,8 +154,14 @@ def _norm(text: str) -> str:
 
 
 def _new_entry(request: str, types: list[str]) -> dict[str, Any]:
-    return {"request": _norm(request), "types": types, "ts": time.time(), "boot": _BOOT_ID,
+    return {"session_id": session_ctx.current(), "request": _norm(request), "types": types, "ts": time.time(), "boot": _BOOT_ID,
             "run_id": "", "run_status": "not run", "jobs": {}}
+
+
+def _same_session(record: dict[str, Any], session_id: str) -> bool:
+    """False only when both name a session and they differ (old records name none)."""
+    theirs = str(record.get("session_id") or "")
+    return not theirs or not session_id or theirs == session_id
 
 
 def record_plan(request: str, plan: list[Any]) -> None:
@@ -171,7 +179,10 @@ def run_started(goal: str, plan: list[Any], run_id: str) -> None:
     types = _plan_types(plan)
     with _LOCK:
         entries = _load()
-        waiting = [e for e in reversed(entries) if e.get("run_status") == "not run" and e.get("boot") == _BOOT_ID]
+        sid = session_ctx.current()
+        waiting = [e for e in reversed(entries) if e.get("run_status") == "not run" and e.get("boot") == _BOOT_ID
+                   and _same_session(e, sid)]
+        waiting.sort(key=lambda e: str(e.get("session_id") or "") != sid)   # own records before old unnamed ones
         match = next((e for e in waiting if types and e.get("types") == types), None)
         if match is None:
             match = next((e for e in waiting if e.get("request") and _norm(goal).startswith(e["request"])), None)
@@ -210,7 +221,9 @@ def _state_of(entry: dict[str, Any], live: dict[str, list[dict[str, Any]]]) -> s
     if run_state == "not run":
         return "not run"
     jobs = dict(entry.get("jobs") or {})
-    present = {str(j.get("job_id")): str(j.get("status") or "") for j in live.get(entry.get("run_id") or "\0", [])}
+    owner = str(entry.get("session_id") or "")
+    present = {str(j.get("job_id")): str(j.get("status") or "") for j in live.get(entry.get("run_id") or "\0", [])
+               if _same_session(j, owner)}
     jobs.update(present)
     entry["jobs"] = jobs
     same_boot = entry.get("boot") == _BOOT_ID
@@ -273,13 +286,17 @@ def plan_states_note(history: list[dict[str, Any]]) -> str:
     with _LOCK:
         entries = _load()
         live = _live_jobs()
+        sid = session_ctx.current()
         used: set[int] = set()
         lines: list[str] = []
         # Newest first, so repeated identical requests pair with the newest record.
         for number in range(len(seen), 0, -1):
             req, types = seen[number - 1]
-            index = next((i for i in range(len(entries) - 1, -1, -1)
-                          if i not in used and entries[i].get("request") == req and entries[i].get("types") == types), None)
+            matches = [i for i in range(len(entries) - 1, -1, -1)
+                       if i not in used and entries[i].get("request") == req and entries[i].get("types") == types
+                       and _same_session(entries[i], sid)]
+            # This session's own records first, then old records that name no session.
+            index = next((i for i in matches if str(entries[i].get("session_id") or "") == sid), matches[0] if matches else None)
             if index is None:
                 state = "unknown"
             else:

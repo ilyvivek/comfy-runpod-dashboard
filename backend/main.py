@@ -10,6 +10,7 @@ per AGENTS.md.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import re
@@ -227,9 +228,34 @@ _url_import_drafts: dict[str, dict[str, Any]] = {}
 _progress_sockets: set[WebSocket] = set()
 
 
+# Job and pod events a screen must place in the right chat session (account-wide events are not listed).
+_SESSION_EVENTS = frozenset({
+    "nano_banana_job_status", "nano_banana_job_failed", "nano_banana_job_started", "nano_banana_batch_planned",
+    "generation_done", "generation_error", "generation_warning", "generation_self_correct",
+    "still_gate", "vram_warning", "film_update", "film_progress", "scene_film",
+    "pod_launch_started", "pod_ready",
+})
+
+
+def _stamp_session(event: dict[str, Any]) -> dict[str, Any]:
+    """A copy of the event with data.session_id filled in when it is known. Never overwrites."""
+    kind, data = str(event.get("type") or ""), event.get("data")
+    if kind not in _SESSION_EVENTS or not isinstance(data, dict) or data.get("session_id"):
+        return event
+    sid = session_ctx.current()
+    if kind.startswith("pod_"):
+        from backend import agent_loop
+        if kind == "pod_ready":   # the waiter may not be the session that owns the pod
+            sid = agent_loop.POD_OWNER or agent_loop.EARLY_OWNER or sid
+        else:
+            sid = sid or agent_loop.EARLY_OWNER or agent_loop.POD_OWNER
+    return {**event, "data": {**data, "session_id": sid}} if sid else event
+
+
 async def broadcast(event: dict[str, Any]) -> None:
     """Send one progress event to every connected dashboard."""
     dead: list[WebSocket] = []
+    event = _stamp_session(event)
     # SAFE SERIALIZE (fix 2026-08-29): a stray non-serializable value in an
     # event (e.g. a function object that slipped into a plan step) must never
     # crash the broadcast — convert it to its string form instead.
@@ -1506,8 +1532,29 @@ async def pre_build_state() -> dict[str, Any]:
     }
 
 
+def _session_debug_state(sid: str) -> dict[str, Any]:
+    """One chat session's live run and reply state (read-only, no message or prompt text)."""
+    from backend import agent_loop
+    from backend.assistant import A
+    extras = A.peek(sid, "last_plan_extras") or {}
+    error = A.peek(sid, "last_generation_error") or (0, "")
+    return {
+        "id": sid,
+        "active_run_id": agent_loop.S.peek(sid, "active_run_id") or "",
+        "workflow_id": agent_loop.S.peek(sid, "server_workflow_id") or "",
+        "recipe": agent_loop.S.peek(sid, "server_selected_recipe") or "",
+        "expected_queue_size": agent_loop.S.peek(sid, "server_expected_queue_size"),
+        "runs": [{"run_id": r.get("run_id"), "status": r.get("status"), "step_index": r.get("step_index")}
+                 for r in agent_loop.list_sessions() if r.get("session_id") == sid],
+        "conversation_id": A.peek(sid, "active_conversation_id") or "",
+        "thinking_entries": len(A.peek(sid, "thinking_history") or []),
+        "last_plan_extras": sorted(extras),
+        "last_generation_error": error[1],
+    }
+
+
 @app.get("/api/debug/state")
-async def debug_state() -> dict[str, Any]:
+async def debug_state(session_id: str = "") -> dict[str, Any]:
     """Secret-free live snapshot of the whole app for diagnostics.
 
     Contains: pod state, ComfyUI readiness, workflows, outputs, and the last
@@ -1516,10 +1563,16 @@ async def debug_state() -> dict[str, Any]:
     """
     from backend.assistant import build_debug_state
 
-    snap = build_debug_state()
+    if session_id.strip():
+        sid = _session_for_request(session_id, "GET /api/debug/state")
+        with session_ctx.use(sid):
+            snap = build_debug_state()
+        snap["session"] = _session_debug_state(sid)
+    else:
+        snap = build_debug_state()
     logger.info(
-        "[Server] Debug state requested: pod status=%s, comfy_ready=%s, %d output(s), %d recent log line(s).",
-        snap["pod"]["status"], snap["comfy_ready"], snap["outputs_count"], len(snap["recent_logs"]),
+        "[Server] Debug state requested: pod status=%s, comfy_ready=%s, %d recent log line(s).",
+        snap["pod"]["status"], snap["comfy_ready"], len(snap["recent_logs"]),
     )
     return snap
 
@@ -5189,6 +5242,7 @@ async def assistant_plan_writer_chat(req: dict[str, Any]) -> dict[str, Any]:
     context = str(req.get("context") or "")
     stage1_reply = str(req.get("stage1_reply") or "")
     original_request = str(req.get("original_request") or "")
+    session_ctx.bind(_session_for_request(str(req.get("session_id") or ""), "POST /api/assistant/plan-writer/chat"))
     try:
         return await chat_plan_writer_followup(
             message=message,
@@ -9548,6 +9602,14 @@ async def nano_banana_retry(payload: dict[str, Any]) -> dict[str, Any]:
     retry_count = int(data.get("retry_count") or 0) + 1
     queue_job_id = str(data.get("queue_job_id") or "").strip()
 
+    # The retry belongs to the failed job's session; unknown stays unnamed.
+    job_sid = next((str(j.get("session_id") or "") for j in generation_queue.list_jobs()
+                    if queue_job_id and j.get("job_id") == queue_job_id), "")
+    if not job_sid and data.get("session_id"):
+        job_sid = _session_for_request(str(data.get("session_id")), "POST /api/nano-banana/retry")
+    if job_sid:
+        session_ctx.bind(job_sid)
+
     if queue_job_id:
         await generation_queue.update_external_job(
             queue_job_id,
@@ -9558,6 +9620,8 @@ async def nano_banana_retry(payload: dict[str, Any]) -> dict[str, Any]:
         )
 
     loop = asyncio.get_running_loop()
+    # The sub-agent's callbacks can come from threads that belong to no chat session.
+    nb_ctx = contextvars.copy_context()
     subagent = get_nano_banana_subagent()
 
     def _on_status(ev: dict[str, Any]) -> None:
@@ -9593,7 +9657,7 @@ async def nano_banana_retry(payload: dict[str, Any]) -> dict[str, Any]:
                     "signed_in": e.get("signed_in", True),
                 },
             })
-        loop.call_soon_threadsafe(lambda e=dict(ev): asyncio.create_task(_push_status(e)))
+        loop.call_soon_threadsafe(lambda e=dict(ev): asyncio.create_task(_push_status(e)), context=nb_ctx.copy())
 
     def _on_done(ev: dict[str, Any]) -> None:
         saved = [Path(p) for p in (ev.get("files") or ([ev["path"]] if ev.get("path") else [])) if p]
@@ -9642,7 +9706,7 @@ async def nano_banana_retry(payload: dict[str, Any]) -> dict[str, Any]:
                 },
             })
 
-        loop.call_soon_threadsafe(lambda: asyncio.create_task(_finish()))
+        loop.call_soon_threadsafe(lambda: asyncio.create_task(_finish()), context=nb_ctx.copy())
 
     def _on_fail(ev: dict[str, Any]) -> None:
         err_msg = str(ev.get("error") or "Nano Banana retry failed")
@@ -9677,7 +9741,7 @@ async def nano_banana_retry(payload: dict[str, Any]) -> dict[str, Any]:
                     "error": em,
                 },
             })
-        loop.call_soon_threadsafe(lambda e=dict(ev), em=err_msg: asyncio.create_task(_push_fail(e, em)))
+        loop.call_soon_threadsafe(lambda e=dict(ev), em=err_msg: asyncio.create_task(_push_fail(e, em)), context=nb_ctx.copy())
 
     sig = inspect.signature(subagent.enqueue).parameters
     kwargs: dict[str, Any] = {
