@@ -219,3 +219,4 @@ helper** — the user never has to switch the main chat's model or thinking leve
 90. - When AI instructions ask for a new output block the running exe cannot draw, change only the backend templates and keep a tested script that updates the dist copies at rebuild time. (Claude Code, 2027-01-01)
 91. - After the investigations of a 4+ part redesign, write the contract and hand off to a new chat before launching implementers (repeat miss: main chat over cutoff). (Claude Code, 2027-01-01)
 92. - Before changing how the screen reacts to a backend event, read the code that sends it in the step before the edit; its label alone can suggest the wrong meaning. (Claude Code, 2027-01-01) (Claude Code, 2027-01-01)
+93. - The first dashboard.log search also filters "Pod scan", "ui-events" and FlashDiag; the 30-second pod scan alone filled a whole output. (Claude Code, 2027-01-01) (Claude Code, 2027-01-01)

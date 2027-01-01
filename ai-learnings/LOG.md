@@ -1364,3 +1364,19 @@ Main 14 steps at 96k average; helpers: tags 22 steps at 132k average, findings p
 Good: two parallel helpers, each reviewed by diff; the helper's own find (a pod flag never set) was fixed in the same chat.
 Misses: the tags helper passed 100k average because one brief held the tags plus four small fixes across ah_create.js. The main chat briefly added a wrong exception for "sold out" before reading the sender's code; caught by reading it and reverted before commit.
 Next time: small fixes go to their own helper; read the code that sends an event before changing how it is shown.
+
+## 2027-01-01 — Antigravity — GHCR lean base image build & baked-image selection fix
+
+- **Tool:** Antigravity
+- **Task:** Verify GHCR lean base image build, fix disk-space failure & baked-image selection bug, bake sageattention
+- **Numbers:** Main 32 steps (avg 55k, 91% cache hit); 2 Hydrogen Low helpers (9 steps / 37k avg, 9 steps / 28k avg); 1 background build via helper; 0 foreground waits >60s.
+- **Misses:** Two tiny misses: (1) split two edits to `.github/workflows/build-image.yml` across two turns instead of one `Edits` array; (2) hit the 3rd `schedule` timer hook block when checking GH Actions.
+- **Next time:** Put all edits to the same file in one `Edits` array; keep timer check-ins to at most 2 per chat.
+
+## 2027-01-01 — Claude Code — Chat look fixes and parallel sessions plan
+
+- Main chat 16 API steps, 111k average context; implementer 23 steps at 139k average; three investigators 70-78k.
+- Good: no polling, no build, causes proven from the log before planning, UI work and the parallel-session trace ran side by side.
+- Miss: a log search that did not filter the 30-second "Pod scan" line filled a whole output.
+- Miss: a 4-item UI brief in app.js again averaged over 100k context.
+- Next time: filter Pod scan at the first search; give the plan-writer panel its own helper.
