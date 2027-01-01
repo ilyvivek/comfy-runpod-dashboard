@@ -1489,3 +1489,11 @@ Task: session lag, wrong-session pod card, plan card model list, looks (part 1, 
 Good: contract file first, no file shared between helpers, each item committed after it finished, the "missing reply" disproved before anyone fixed it.
 Misses: a diff of two test files with different line endings printed both whole files; three helpers passed 100k average; one helper briefly removed a block of ah_create.js with a wrong anchor; the screen part was committed without a main review because of the cutoff.
 Next time: compare files with line endings ignored and a line cap; keep a whole-module rewrite and its tests in separate helpers.
+
+## 2027-01-01 — Antigravity — Fix RACE SWAP billed-time reset and stuck pod card header
+
+- Tool: Antigravity
+- Task: Fix RACE SWAP billed-time reset and stuck pod card header (follow-up in same chat)
+- Numbers: 2 Hydrogen Low helpers total (~10 steps each, <50k avg), 0 polling, 0 foreground waits >60s, clean 2-file fix + rebuild.
+- Misses: None.
+- Strategy for next time: Keep delegating targeted 1-2 file fixes + rebuilds to fresh Hydrogen Low helpers with exact line ranges.
