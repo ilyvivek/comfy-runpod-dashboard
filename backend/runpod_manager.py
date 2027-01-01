@@ -1773,6 +1773,10 @@ class RunPodManager:
             mtype = m.get("type", "checkpoints")
             url = m.get("url", "")
             filename = m.get("filename") or url.rsplit("/", 1)[-1] or "model.bin"
+            hf_mirror = (m.get("hf_url") or m.get("mirror_url") or "").strip()
+            if hf_mirror and "huggingface.co" in hf_mirror and is_civitai_url(url):
+                logger.info("[PodManager] Preferring HuggingFace mirror over Civitai for %s: %s", filename, hf_mirror[:80])
+                url = hf_mirror
             # KREA-2 RECLASSIFICATION (fix 2026-09-01, seen live 2026-08-31
             # 23:11/23:28): a Krea-2 "checkpoint" is a raw UNET diffusion model.
             # It MUST download to models/diffusion_models/ (UNETLoader reads
@@ -2084,6 +2088,7 @@ class RunPodManager:
             # invisible and got billed to the "tarball" time. Log it separately
             # so the boot-time split is exact.
             'echo "[bootstrap] TIMING: download tools (apt) ready at $(( $(date +%s) - BOOT_T0 )) s"',
+            '(python3 -c "import hf_transfer" 2>/dev/null || python3 -m pip install -q hf_transfer 2>/dev/null || true) &',
             'python3 /tmp/pod_status.py mark "Download tools ready" 2>/dev/null || true',
             'if [ -z "$SRC_PREFETCH_PID" ] && command -v curl >/dev/null 2>&1; then start_comfy_prefetch; fi',
             # FAST-BOOT VOLUME (2026-11-29): /workspace is the network volume when
@@ -2279,8 +2284,11 @@ class RunPodManager:
             f"        echo \"[bootstrap] TORCH: cu130 over the base python - finished in $(( $(date +%s) - T13_T0 )) s via $TORCH_INSTALLER, torch=$(python -c 'import torch;print(torch.__version__)' 2>&1 | tail -n 1)\"; "
             f"      else echo \"[bootstrap] WARNING: cu130 torch install FAILED (expected torch 2.9.0+cu130) - FALLING BACK to the image's cu128 torch. Last lines:\"; tail -n 15 /tmp/pip_torch13.log; "
             f"        timeout 900 pip install torch==2.8.0 torchvision==0.23.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cu128 > /tmp/pip_torch128.log 2>&1 || tail -n 10 /tmp/pip_torch128.log; fi; fi; "
-            f"    timeout 600 pip install -r {_cdir}/requirements.txt > /tmp/pip_requirements.log 2>&1 "
-            f"  || {{ echo \"[bootstrap] WARNING: ComfyUI pip install FAILED - last 30 lines of /tmp/pip_requirements.log:\"; tail -n 30 /tmp/pip_requirements.log; false; }}; }} "
+            f"    if (command -v uv >/dev/null 2>&1 || python3 -m pip install -q uv >/dev/null 2>&1) && timeout 600 env UV_CACHE_DIR=/tmp/uv_cache python3 -m uv pip install --system --no-compile -r {_cdir}/requirements.txt > /tmp/pip_requirements.log 2>&1; then "
+            f"      echo \"[bootstrap] ComfyUI Python dependencies installed via uv\"; "
+            f"    elif timeout 600 pip install --no-compile -r {_cdir}/requirements.txt > /tmp/pip_requirements.log 2>&1; then "
+            f"      echo \"[bootstrap] ComfyUI Python dependencies installed via pip\"; "
+            f"    else echo \"[bootstrap] WARNING: ComfyUI pip install FAILED - last 30 lines of /tmp/pip_requirements.log:\"; tail -n 30 /tmp/pip_requirements.log; false; fi; }} "
             f"  && touch {_cdir}/requirements.txt.installed ) & "
             f"  PIP_PID=$!; fi",
             'echo "[bootstrap] TIMING: ComfyUI deps install STARTED in the background at $(( $(date +%s) - BOOT_T0 )) s (overlapped with the model downloads)"',
@@ -2334,6 +2342,10 @@ class RunPodManager:
             mtype = m.get("type", "checkpoints")
             url = m.get("url", "")
             filename = m.get("filename") or url.rsplit("/", 1)[-1] or "model.bin"
+            hf_mirror = (m.get("hf_url") or m.get("mirror_url") or "").strip()
+            if hf_mirror and "huggingface.co" in hf_mirror and is_civitai_url(url):
+                logger.info("[PodManager] Preferring HuggingFace mirror over Civitai for %s: %s", filename, hf_mirror[:80])
+                url = hf_mirror
             if not url:
                 logger.warning("[PodManager] Skipping model entry with empty URL: type=%s filename=%s", mtype, filename)
                 continue
@@ -2400,13 +2412,26 @@ class RunPodManager:
             # file is created at FULL size instantly, so measuring its size
             # would always show 100%. With none, the file grows as bytes arrive
             # and the watcher reports real progress.
+            aria2_cmd = (
+                f"aria2c -c -x16 -s16 -k4M --lowest-speed-limit=256K --timeout=15 --connect-timeout=10 --max-tries=8 --retry-wait=2 --file-allocation=none --summary-interval=2 {header_str} "
+                f'-d "$(dirname {shlex.quote(dest)})" -o {shlex.quote(filename)} {shlex.quote(url)}'
+            )
+            if m.get("is_hf"):
+                dl_cmd = (
+                    f'( _HF_URL={shlex.quote(url)} _HF_DEST={shlex.quote(dest)} '
+                    f'python3 -c "import os, hf_transfer; tok = os.environ.get(\'HF_TOKEN\', \'\').strip(); '
+                    f'hdrs = {{\'Authorization\': f\'Bearer {{tok}}\'}} if tok else None; '
+                    f'hf_transfer.download(os.environ[\'_HF_URL\'], os.environ[\'_HF_DEST\'], max_files=16, chunk_size=10485760, headers=hdrs)" '
+                    f'|| {aria2_cmd} ) > "$DL_LOG" 2>&1 &'
+                )
+            else:
+                dl_cmd = f'{aria2_cmd} > "$DL_LOG" 2>&1 &'
             dl_lines.append(
                 f'DL_N=$((DL_N+1))\n'
                 f'DL_LOG="/tmp/dl_${{DL_N}}.log"\n'
                 f'DL_DEST={shlex.quote(dest)}\n'
                 f'echo "[bootstrap] Downloading {filename} ({mtype})..."\n'
-                f"aria2c -c -x8 -s8 -k2M --lowest-speed-limit=256K --timeout=15 --connect-timeout=10 --max-tries=8 --retry-wait=2 --file-allocation=none --summary-interval=2 {header_str} "
-                f'-d "$(dirname {shlex.quote(dest)})" -o {shlex.quote(filename)} {shlex.quote(url)} > "$DL_LOG" 2>&1 &\n'
+                f'{dl_cmd}\n'
                 f'DL_PID=$!\n'
                 f'python3 /tmp/pod_status.py watch {shlex.quote(filename)} "$DL_LOG" $DL_PID {shlex.quote(dest)} {shlex.quote(url)} &\n'
                 f'DL_WATCH=$!\n'
@@ -2539,8 +2564,8 @@ class RunPodManager:
             node_pip_lines.append(f'  python3 /tmp/pod_status.py detail "Installing Python deps for custom node {name}" 2>/dev/null || true')
             node_pip_lines.append(f'  echo "[bootstrap] Installing python deps for {name}..."')
             node_pip_lines.append(
-                f'  timeout 300 "$PIP_BIN" install --prefer-binary --no-input -q -r {_cdir}/custom_nodes/{shlex.quote(name)}/requirements.txt '
-                f'|| timeout 300 "$PIP_BIN" install --prefer-binary --no-input -r {_cdir}/custom_nodes/{shlex.quote(name)}/requirements.txt '
+                f'  timeout 300 "$PIP_BIN" install --no-compile --prefer-binary --no-input -q -r {_cdir}/custom_nodes/{shlex.quote(name)}/requirements.txt '
+                f'|| timeout 300 "$PIP_BIN" install --no-compile --prefer-binary --no-input -r {_cdir}/custom_nodes/{shlex.quote(name)}/requirements.txt '
                 f'|| {{ echo "[bootstrap] WARNING: pip install FAILED for {name} — the node may not load"; echo "{name} (pip install)" >> /tmp/node_failed.txt; }}'
             )
             node_pip_lines.append("fi")
@@ -2784,7 +2809,7 @@ class RunPodManager:
             out.append(
                 f'  mkdir -p {shlex.quote(dest_dir)} {_cdir}/models/.upscaler_stage\n'
                 f'  if [ -f {shlex.quote(dest_dir + "/" + fname)} ]; then echo "[bootstrap] UPSCALER: {fname} already present."; else\n'
-                f'    if aria2c -c -x8 -s8 -k2M --max-tries=5 --retry-wait=3 --file-allocation=none ${{UP_AUTH:+"$UP_AUTH"}} -d {_cdir}/models/.upscaler_stage -o {shlex.quote(fname)} {shlex.quote(url)} > /tmp/upscaler_dl.log 2>&1 '
+                f'    if aria2c -c -x16 -s16 -k4M --max-tries=5 --retry-wait=3 --file-allocation=none ${{UP_AUTH:+"$UP_AUTH"}} -d {_cdir}/models/.upscaler_stage -o {shlex.quote(fname)} {shlex.quote(url)} > /tmp/upscaler_dl.log 2>&1 '
                 f'&& mv {_cdir}/models/.upscaler_stage/{shlex.quote(fname)} {shlex.quote(dest_dir + "/" + fname)}; then\n'
                 f'      echo "[bootstrap] UPSCALER: {fname} ready ($(du -h {shlex.quote(dest_dir + "/" + fname)} 2>/dev/null | cut -f1)) at $(( $(date +%s) - BOOT_T0 )) s."\n'
                 f'    else UP_FAIL=1; echo "[bootstrap] WARNING: UPSCALER download of {fname} failed - the upscale node will download it itself when it runs."; tail -n 5 /tmp/upscaler_dl.log 2>/dev/null || true; fi\n'
