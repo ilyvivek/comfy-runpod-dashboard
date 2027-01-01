@@ -200,9 +200,10 @@ async def pods_terminate_all() -> dict[str, Any]:
         logger.error("[Server] Terminate-all failed: %s", exc)
         return {"ok": False, "error": str(exc)}
 
-# Active generation session (one at a time — the pod is a single session).
-_active_client: ComfyClient | None = None
-_generation_task: asyncio.Task | None = None
+# One generation at a time PER CHAT SESSION (each session has its own pod). Session id -> what
+# runs; reserved in generate() with no await between the check and the set.
+_generation_busy: dict[str, str] = {}
+_generation_tasks: set[asyncio.Task] = set()   # strong references to the running generations
 # PER-PROMPT COMPLETION EVENTS (generation queue, 2026-09-21): the queue
 # worker submits a job and must wait for THAT job's exact prompt to finish
 # (the old newest-output-file heuristic is ambiguous with multiple jobs). The
@@ -234,6 +235,8 @@ _SESSION_EVENTS = frozenset({
     "generation_done", "generation_error", "generation_warning", "generation_self_correct",
     "still_gate", "vram_warning", "film_update", "film_progress", "scene_film",
     "pod_launch_started", "pod_ready",
+    "boot_stage", "boot_progress", "live_download", "hosting_progress", "queue_drained", "run_estimate",
+    "workflow_accepted",
 })
 
 
@@ -243,6 +246,9 @@ def _stamp_session(event: dict[str, Any]) -> dict[str, Any]:
     if kind not in _SESSION_EVENTS or not isinstance(data, dict) or data.get("session_id"):
         return event
     sid = session_ctx.current()   # pod events are sent by tasks bound to the pod's session
+    if kind == "run_estimate":    # one session's job progress also refreshes other sessions' plan cards
+        from backend import agent_loop
+        sid = str(getattr(agent_loop.get_session(str(data.get("run_id") or "")), "session_id", "") or "") or sid
     return {**event, "data": {**data, "session_id": sid}} if sid else event
 
 
@@ -399,7 +405,8 @@ async def _relay_boot_progress(data: dict[str, Any]) -> None:
 # identical dashboard UI: four boot lights, Live Progress, stall popup,
 # live-download progress, and the ready toast.
 
-_pod_ready_announced: bool = False
+# Per chat session: each has its own pod and launch, so one must not silence another's.
+_launch_relay = session_ctx.PerSession("main.launch_relay", pod_ready_announced=bool, stall_files=set)
 
 # STALL RELAY DEDUPE (fix 2026-09-27): the pod's boot_status.json keeps the
 # "stalled" flag set for a file, so EVERY poll re-relayed the same stall — the
@@ -408,7 +415,6 @@ _pod_ready_announced: bool = False
 # 40-54 MB/s produced 7 "stall" events on the RTX A5000 pair). Each stalled
 # file is now relayed ONCE per pod session. The stall THRESHOLDS themselves are
 # untouched (AGENTS.md 5a) — this only stops the duplicate relays.
-_relayed_stall_files: set[str] = set()
 
 
 async def _relay_boot_stage(stage: int, label: str, status: str, extra: Optional[dict] = None) -> None:
@@ -418,12 +424,11 @@ async def _relay_boot_stage(stage: int, label: str, status: str, extra: Optional
     race passes {"race_candidates": [...]} so the in-app log can render the
     requested GPUs as a table (report "GPU Race Logging", 2026-11-27).
     """
-    global _pod_ready_announced
     if stage <= 1:
         # A new launch is starting — re-arm the one-shot ready announcement
         # and forget the previous session's already-relayed stalls.
-        _pod_ready_announced = False
-        _relayed_stall_files.clear()
+        _launch_relay.pod_ready_announced = False
+        _launch_relay.stall_files.clear()
     data: dict[str, Any] = {"stage": stage, "total": 4, "label": label, "status": status}
     if isinstance(extra, dict):
         data.update(extra)
@@ -438,9 +443,8 @@ async def _relay_pod_launch_started(source: str) -> None:
     event makes the frontend run the same reset — the lights now track agent
     launches too.
     """
-    global _pod_ready_announced
-    _pod_ready_announced = False
-    _relayed_stall_files.clear()
+    _launch_relay.pod_ready_announced = False
+    _launch_relay.stall_files.clear()
     await broadcast({"type": "pod_launch_started", "data": {"source": source}})
 
 
@@ -453,7 +457,6 @@ async def _relay_pod_ready(ready: bool) -> None:
     the pod-start waiter and an agent generate waiter) observe the same
     readiness moment.
     """
-    global _pod_ready_announced
     if not ready and (
         runpod_manager.state.terminate_requested
         or runpod_manager.state.status in ("terminating", "offline", "idle")
@@ -461,10 +464,10 @@ async def _relay_pod_ready(ready: bool) -> None:
         logger.info("[Server] Skipping pod_ready(False) broadcast — pod was deliberately terminated (not a ComfyUI timeout).")
         return
     if ready:
-        if _pod_ready_announced:
+        if _launch_relay.pod_ready_announced:
             logger.info("[Server] Pod-ready already announced for this launch — skipping duplicate broadcast.")
             return
-        _pod_ready_announced = True
+        _launch_relay.pod_ready_announced = True
     await broadcast({"type": "pod_ready", "data": {"ready": ready, "comfy_url": runpod_manager.state.proxy_base_url}})
 
 
@@ -976,12 +979,7 @@ async def on_shutdown() -> None:
         from backend.generation_queue import generation_queue
 
         async def _cancel_work() -> None:
-            worker = generation_queue._worker_task
-            if worker and not worker.done():
-                worker.cancel()
-            await cancel_all_runs()
-            if worker:
-                await asyncio.gather(worker, return_exceptions=True)
+            await asyncio.gather(generation_queue.stop_workers(5.0), cancel_all_runs())
 
         stopper = asyncio.create_task(_cancel_work())
         done, _ = await asyncio.wait({stopper}, timeout=5.0)
@@ -1517,7 +1515,7 @@ async def pre_build_state() -> dict[str, Any]:
     queue_info: dict[str, Any] = {"active": 0, "pending": 0, "running_job": None}
     try:
         from backend.generation_queue import generation_queue
-        jobs = generation_queue.list_jobs() or []
+        jobs = generation_queue.list_jobs(session_ctx.current()) or []
         active_jobs = [j for j in jobs if str(j.get("status") or "").lower() in ("running", "preparing", "generating")]
         pending_jobs = [j for j in jobs if str(j.get("status") or "").lower() == "pending"]
         running_job = None
@@ -1757,7 +1755,7 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
     per_job_frames: list[int | None] | None = None
     try:
         from backend.generation_queue import generation_queue
-        _jobs = generation_queue.list_jobs()
+        _jobs = generation_queue.list_jobs(session_ctx.current())
         _pending = [j for j in _jobs if j.get("status") in ("pending", "preparing", "generating")]
         if _pending:
             # PER-JOB RESOLUTIONS (user decision 2026-10-01): each job may now
@@ -1921,7 +1919,7 @@ async def studio_launch_pod(req: StudioLaunchPodRequest) -> dict[str, Any]:
         )
 
     from backend.generation_queue import generation_queue
-    jobs = generation_queue.list_jobs()
+    jobs = generation_queue.list_jobs(session_ctx.current())
     pending_jobs = [j for j in jobs if j.get("status") in ("pending", "preparing", "generating")]
 
     # Guard against racing an early-started background pod launch before pod_id is populated.
@@ -2282,7 +2280,7 @@ async def pod_terminate(session_id: str = "") -> dict[str, Any]:
     # (the queue is in-memory and dies with the app).
     try:
         from backend.generation_queue import generation_queue
-        pending = generation_queue.pending_count()
+        pending = generation_queue.pending_count(str(session_id or "").strip())   # "" = all were stopped
         if pending:
             logger.info(
                 "[Server] Pod terminated but the generation queue KEEPS %d pending job(s) — they will run when a new pod is launched (user mandate 2026-09-23: the queue persists across terminations).",
@@ -3019,7 +3017,6 @@ async def _adapt_pseudo_refine_pack(workflow: dict[str, Any]) -> dict[str, Any]:
 @app.post("/api/generate")
 async def generate(req: GenerateRequest) -> dict[str, Any]:
     """Submit a workflow to the pod's ComfyUI and stream progress over /api/ws/progress."""
-    global _active_client, _generation_task
     _requested_at = time.time()
 
     # REQUEST ATTRIBUTION (user mandate 2026-08-31): log WHO is generating and
@@ -3046,9 +3043,23 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
     if runpod_manager.state.status not in ("running", "creating", "starting", "ready") or not runpod_manager.state.proxy_base_url:
         raise HTTPException(status_code=409, detail=f"Pod is not running (status: {runpod_manager.state.status}). Start a pod first.")
 
-    if _generation_task and not _generation_task.done():
+    # Check and reserve for THIS session with no await in between.
+    sid = session_ctx.require()
+    if sid in _generation_busy:
         raise HTTPException(status_code=409, detail="A generation is already in progress. Wait for it to finish.")
+    _generation_busy[sid] = req.recipe_id or req.workflow or "generation"
+    held: dict[str, Any] = {}   # what _generate_reserved created: its ComfyUI client and task
+    try:
+        return await _generate_reserved(req, sid, held, _requested_at)
+    finally:
+        if not held.get("task"):   # no background task took over: release and close here
+            _generation_busy.pop(sid, None)
+            if held.get("client"):
+                await held["client"].close()
 
+
+async def _generate_reserved(req: GenerateRequest, sid: str, held: dict[str, Any], _requested_at: float) -> dict[str, Any]:
+    """The rest of generate(), run while session `sid` holds the generation reservation."""
     # READINESS GUARD (fix 2026-08-25, seen live): the plan executor can reach
     # generate before a freshly-launched pod's ComfyUI is accepting requests —
     # the log showed an HTTP 404 on /prompt (proxy up, API not). Wait here for
@@ -3463,7 +3474,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
         "WanAnimateToVideo", "WanAnimate2ToVideo", "WanFirstLastFrameToVideo", "WanImageToVideoSVIPro",
     }
     _pf_classes = {str(_n.get("class_type") or "") for _n in workflow.values() if isinstance(_n, dict)}
-    _pf_is_video = bool(_pf_classes & _PF_VIDEO_CLASSES) or bool(_p.get("frames"))
+    _pf_is_video = bool(_pf_classes & _PF_VIDEO_CLASSES) or bool((req.params or {}).get("frames"))
     if not _pf_is_video:
         logger.info("[Server] GRAPH PRE-FLIGHT skipped: this is not a video graph (image generation is unchanged).")
     try:
@@ -3475,11 +3486,11 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
         )
         from backend.recipe_library import load_library as _load_lib
         from backend.runpod_manager import runpod_manager as _rpm
-        # CLIENT FALLBACK (fix 2026-11-27, seen live 16:19): _active_client is
-        # None until the generation task starts, so the pre-flight silently never
+        # CLIENT FALLBACK (fix 2026-11-27, seen live 16:19): there is no client
+        # until after the pre-flight, so the pre-flight silently never
         # ran ("AttributeError: 'NoneType' object has no attribute 'object_info'"
         # in the log). Build a short-lived client from the pod URL when needed.
-        _pf_client = _active_client
+        _pf_client = None
         _pf_own_client = False
         _pf_base = getattr(_rpm.state, "proxy_base_url", "") or ""
         if _pf_is_video and _pf_client is None and _pf_base:
@@ -3508,6 +3519,8 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                     from backend.agent_loop import _execute_backend_action as _exec_backend
                     with session_ctx.use(session_ctx.current() or _session_for_request("", "POST /api/generate")):
                         await _exec_backend({"type": "launch_pod"})
+                        held["task"] = True   # the nested call takes its own reservation
+                        _generation_busy.pop(sid, None)
                         return await generate(req)
                 except HTTPException:
                     raise
@@ -3602,7 +3615,8 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 ),
             )
 
-    _active_client = ComfyClient(runpod_manager.state.proxy_base_url)
+    # This generation's own client (other sessions generate at the same time on their own pods).
+    _gen_client = held["client"] = ComfyClient(runpod_manager.state.proxy_base_url)
     runpod_manager.touch_activity()
 
     # Resolve the checkpoint against what the pod ACTUALLY has. The workflow
@@ -3649,7 +3663,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
         "",
     )
     if ckpt_name and ckpt_name.lower() not in {f.lower() for f in queued_by_type.get("checkpoints", [])}:
-        available = await _active_client.list_checkpoints()
+        available = await _gen_client.list_checkpoints()
         if available and ckpt_name not in available:
             params["checkpoint"] = available[0]
             logger.warning(
@@ -3672,7 +3686,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
     if _own_loras and queued_loras:
         logger.info("[Server] This graph wires its own LoRAs (Wan LoRAs on the Wan experts, the rest on the H3 model) - skipping the generic LoRA chain for %d queued LoRA(s).", len(queued_loras))
     if queued_loras and not is_recipe and not _own_loras:
-        available_loras = await _active_client.list_loras()
+        available_loras = await _gen_client.list_loras()
         usable = [n for n in queued_loras if n in available_loras]
         missing = [n for n in queued_loras if n not in available_loras]
         if missing:
@@ -3818,7 +3832,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             if required:
                 _missing: list[str] = []
                 for _mtype, _files in required.items():
-                    _visible = await _active_client.list_models_by_type(_mtype)
+                    _visible = await _gen_client.list_models_by_type(_mtype)
                     _visible_lower = {f.lower() for f in _visible}
                     for _f in _files:
                         if _f.lower() not in _visible_lower:
@@ -3836,7 +3850,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                         await asyncio.sleep(10)
                         _still_missing: list[str] = []
                         for _mtype, _files in required.items():
-                            _visible = await _active_client.list_models_by_type(_mtype)
+                            _visible = await _gen_client.list_models_by_type(_mtype)
                             _visible_lower = {f.lower() for f in _visible}
                             for _f in _files:
                                 if _f.lower() not in _visible_lower:
@@ -3919,7 +3933,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             logger.warning("[Server] Identical-graph watchdog could not run: %s", _exc)
 
     try:
-        prompt_id = await _active_client.submit_workflow(injected)
+        prompt_id = await _gen_client.submit_workflow(injected)
         job_estimates.bind(prompt_id, injected)
         # A successful submission means the previous error (if any) is resolved.
         try:
@@ -3944,7 +3958,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             logger.warning("[Server] Could not prepare the first_frame fallback: %s", _fb_exc)
         if _fallback_graph is not None:
             try:
-                prompt_id = await _active_client.submit_workflow(_fallback_graph)
+                prompt_id = await _gen_client.submit_workflow(_fallback_graph)
                 job_estimates.bind(prompt_id, _fallback_graph)
                 logger.warning(
                     "[Server] The pod rejected the reference-conditioned video graph (%s) — resubmitted the "
@@ -3953,8 +3967,6 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 )
                 await broadcast({"type": "workflow_accepted", "data": {"prompt_id": prompt_id}})
             except Exception as exc2:
-                await _active_client.close()
-                _active_client = None
                 logger.error(
                     "[Server] Workflow submission failed twice (reference graph, then the first_frame fallback): %s / %s",
                     exc, exc2,
@@ -3966,8 +3978,6 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                     pass
                 raise HTTPException(status_code=502, detail=f"ComfyUI rejected the workflow: {_describe_submit_error(exc2)}")
         else:
-            await _active_client.close()
-            _active_client = None
             logger.error("[Server] Workflow submission failed: %s (exception type %s, repr %r)", _describe_submit_error(exc), type(exc).__name__, exc)
             # Record the error so the assistant snapshot can surface it even if the
             # frontend's real-time error hook did not fire (fix 2026-08-27).
@@ -3983,8 +3993,6 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
     _facts_machine = generation_facts.pod_snapshot(runpod_manager.state)
 
     async def _run_generation() -> None:
-        global _active_client
-        assert _active_client is not None
         # PER-PROMPT OUTCOME (generation queue, 2026-09-21): the queue worker
         # awaits this prompt's completion event; the outcome dict is what it
         # reads. Recorded in the finally block below.
@@ -4002,7 +4010,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
 
         try:
             try:
-                await _active_client.listen_progress(_exec_prompt_id, on_event=_on_stream_event)
+                await _gen_client.listen_progress(_exec_prompt_id, on_event=_on_stream_event)
             except Exception as _exec_exc:
                 # EXECUTION-TIME H3 FALLBACK (seen live 2026-11-27): ComfyUI
                 # accepts /prompt shallowly and rejects a node input seconds
@@ -4017,7 +4025,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                     logger.warning("[Server] Could not prepare the execution-time first_frame fallback: %s", _fb_exc)
                 if _fallback_graph is None:
                     raise
-                _exec_prompt_id = await _active_client.submit_workflow(_fallback_graph)
+                _exec_prompt_id = await _gen_client.submit_workflow(_fallback_graph)
                 from backend.comfy_client import alias_prompt
                 alias_prompt(_exec_prompt_id, prompt_id)  # the run times belong to the job's prompt id
                 job_estimates.bind(prompt_id, _fallback_graph, exec_id=_exec_prompt_id)
@@ -4028,7 +4036,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                     _exec_exc, _exec_prompt_id,
                 )
                 await broadcast({"type": "workflow_accepted", "data": {"prompt_id": prompt_id}})
-                await _active_client.listen_progress(_exec_prompt_id, on_event=_on_stream_event)
+                await _gen_client.listen_progress(_exec_prompt_id, on_event=_on_stream_event)
             # GALLERY DOWNLOAD STARTED (user request 2026-09-26): the image is
             # about to be fetched from the pod to the local gallery.
             await broadcast({"type": "gallery_download_started", "data": {"prompt_id": prompt_id}})
@@ -4037,7 +4045,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 await broadcast(_progress)
                 for _plan in job_estimates.progress_run_events():
                     await broadcast(_plan)
-            saved = await _active_client.download_outputs(_exec_prompt_id)
+            saved = await _gen_client.download_outputs(_exec_prompt_id)
             # VIDEO / NON-PNG RECIPE (user request 2026-11-24): an MP4 cannot carry
             # a PNG text chunk, so the recipe is written in a sidecar JSON beside
             # every non-PNG output. The viewer's Details pane then shows the
@@ -4239,6 +4247,9 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             logger.error("[Server] Generation failed for prompt %s: %s", prompt_id, exc)
             await broadcast({"type": "generation_error", "data": {"prompt_id": prompt_id, "error": str(exc)}})
         finally:
+            # Free the session BEFORE the completion event wakes the queue worker (no false 409).
+            held["released"] = True
+            _generation_busy.pop(sid, None)
             # GPU STATS (2026-09-24): count pass/fail against the GPU+cloud pair
             # this pod runs on (diagnostics only — nothing decides from it).
             try:
@@ -4247,8 +4258,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                                   bool(_outcome.get("ok")))
             except Exception as exc:
                 logger.info("[Server] GPU stats generation record failed (%s) — stats only.", exc)
-            await _active_client.close()
-            _active_client = None
+            await _gen_client.close()
             # PER-PROMPT COMPLETION (generation queue, 2026-09-21): record the
             # outcome and wake the queue worker waiting on this prompt_id.
             _generation_results[prompt_id] = _outcome
@@ -4256,7 +4266,24 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             if _ev:
                 _ev.set()
 
-    _generation_task = asyncio.create_task(_run_generation())
+    def _generation_ended(task: asyncio.Task) -> None:
+        _generation_tasks.discard(task)
+        if held.get("released"):
+            return
+        # Cancelled before it began: its finally never ran.
+        logger.warning("[Server] Generation %s of session '%s' was cancelled before it started.", prompt_id, sid)
+        _generation_busy.pop(sid, None)
+        _generation_results[prompt_id] = {"ok": False, "error": "the generation was cancelled before it started"}
+        _ev = _generation_events.get(prompt_id)
+        if _ev:
+            _ev.set()
+        closer = asyncio.create_task(_gen_client.close())
+        _generation_tasks.add(closer)
+        closer.add_done_callback(_generation_tasks.discard)
+
+    held["task"] = task = asyncio.create_task(_run_generation())
+    _generation_tasks.add(task)
+    task.add_done_callback(_generation_ended)
     return {"prompt_id": prompt_id, "status": "submitted"}
 
 
@@ -4293,6 +4320,7 @@ class QueueAddRequest(BaseModel):
     # REFERENCE IMAGE (user request 2026-10-02): stored filename of a reference
     # picture to start from (img2img). "" = normal text2img.
     reference_image: str = ""
+    session_id: str = ""   # the chat session the job belongs to
 
 
 class StillApproveRequest(BaseModel):
@@ -4377,6 +4405,7 @@ async def queue_add(req: QueueAddRequest) -> dict[str, Any]:
     from backend.generation_queue import generation_queue
     if not (req.models or req.recipe_id):
         raise HTTPException(status_code=409, detail="A queued job needs at least one model (or a recipe).")
+    _bind_pod_request(req.session_id, "POST /api/queue")
     job = await generation_queue.add_job(
         source=str(req.source or "user"),
         models=req.models,
@@ -4385,7 +4414,7 @@ async def queue_add(req: QueueAddRequest) -> dict[str, Any]:
         workflow=req.workflow,
         reference_image=req.reference_image,
     )
-    return {"ok": True, "job_id": job.job_id, "position": generation_queue.pending_count()}
+    return {"ok": True, "job_id": job.job_id, "position": generation_queue.pending_count(job.session_id)}
 
 
 @app.get("/api/preview/latest")
@@ -4409,10 +4438,11 @@ async def estimate_run(run_id: str) -> dict[str, Any]:
 
 
 @app.get("/api/queue")
-async def queue_list() -> dict[str, Any]:
-    """Return the full job list for the queue panel."""
+async def queue_list(session_id: str = "") -> dict[str, Any]:
+    """Return the job list for the queue panel (no session id = every session's jobs)."""
     from backend.generation_queue import generation_queue
-    return {"ok": True, "jobs": generation_queue.list_jobs()}
+    sid = _session_for_request(session_id, "GET /api/queue") if str(session_id or "").strip() else ""
+    return {"ok": True, "jobs": generation_queue.list_jobs(sid)}
 
 
 @app.delete("/api/queue/{job_id}")
@@ -4430,16 +4460,17 @@ async def queue_cancel(job_id: str) -> dict[str, Any]:
 
 
 @app.post("/api/queue/clear")
-async def queue_clear() -> dict[str, Any]:
-    """Remove done/failed/cancelled jobs (keep pending/running)."""
+async def queue_clear(session_id: str = "") -> dict[str, Any]:
+    """Remove this session's done/failed/cancelled jobs (keep pending/running)."""
     from backend.generation_queue import generation_queue
-    removed = await generation_queue.clear_finished()
+    sid = _bind_pod_request(session_id, "POST /api/queue/clear")
+    removed = await generation_queue.clear_finished(sid)
     return {"ok": True, "removed": removed}
 
 
 @app.post("/api/queue/cancel-all")
-async def queue_cancel_all() -> dict[str, Any]:
-    """Cancel EVERY pending/preparing/generating job (Mods_to_make.md line 11).
+async def queue_cancel_all(session_id: str = "") -> dict[str, Any]:
+    """Cancel EVERY pending/preparing/generating job of one session (Mods_to_make.md line 11).
 
     The queue panel's "Cancel all" button. Cancels the running job's ComfyUI
     prompt (best-effort) and marks every queued job cancelled. The pod is NOT
@@ -4447,7 +4478,8 @@ async def queue_cancel_all() -> dict[str, Any]:
     auto-terminate fires once nothing is left.
     """
     from backend.generation_queue import generation_queue
-    cancelled = await generation_queue.cancel_all_pending(reason="user pressed Cancel all")
+    sid = _bind_pod_request(session_id, "POST /api/queue/cancel-all")
+    cancelled = await generation_queue.cancel_all_pending(reason="user pressed Cancel all", session_id=sid)
     return {"ok": True, "cancelled": cancelled}
 
 

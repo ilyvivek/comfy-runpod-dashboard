@@ -75,7 +75,7 @@ def waiting(run_id: str) -> bool:
 async def run_tests() -> None:
     main.broadcast = fake_broadcast
     al._call_model = fake_model
-    generation_queue._ensure_worker = lambda: None
+    generation_queue._ensure_worker = lambda sid: None
     A, B = make_sessions()
     ids = [c["id"] for c in store.load()["configs"]]
 
@@ -174,9 +174,10 @@ async def run_tests() -> None:
     generation_queue._process_job, generation_queue._maybe_join_scene_group = fake_process, no_join
     with session_ctx.use(A):   # even when the worker is started from A's turn
         del generation_queue._ensure_worker
-        generation_queue._ensure_worker()
+        for sid in (A, B):
+            generation_queue._ensure_worker(sid)
     await until(lambda: len(ran) == 2, "both jobs")
-    generation_queue._worker_task.cancel()
+    await generation_queue.stop_workers()
     check([(p, s) for p, s, _ in ran] == [("ja", A), ("jb", B)], f"worker runs each job as its session: {ran}")
     check([j["session_id"] for j in generation_queue.list_jobs()][-2:] == [A, B], "job dicts carry session_id")
 

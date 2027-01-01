@@ -79,6 +79,7 @@ _LATEST_PREVIEWS: dict[str, dict[str, Any]] = {}
 _PROMPT_TIMES: dict[str, dict[str, float]] = {}
 _PROMPT_ALIAS: dict[str, str] = {}  # resubmitted prompt id -> the id the caller knows
 _TIMES_LISTENER: Optional[Callable[[str], None]] = None
+_CANCELLED_PROMPTS: set[str] = set()  # cancelled on purpose: listen_progress stops waiting for them
 
 
 def set_prompt_times_listener(listener: Optional[Callable[[str], None]]) -> None:
@@ -1242,21 +1243,42 @@ class ComfyClient:
         return prompt_id
 
     async def cancel_prompt(self, prompt_id: str) -> None:
-        """Ask ComfyUI to cancel a running prompt (generation queue cancel).
+        """Ask ComfyUI to cancel a queued or running prompt (generation queue cancel).
 
-        ComfyUI's /queue endpoint accepts {"delete": [prompt_id]} to remove a
-        queued/running prompt. Best-effort: a failure is logged, never raised —
-        the caller marks the job cancelled regardless (the pod's own
-        termination is the ultimate backstop).
+        POST /queue {"delete": [prompt_id]} removes a WAITING prompt only; a running one needs
+        POST /interrupt. Older ComfyUI ignores the interrupt body and stops whatever runs, so it
+        is sent only when /queue shows OUR prompt is the running one. Best-effort: a failure is
+        logged, never raised — the caller marks the job cancelled regardless.
         """
+        _CANCELLED_PROMPTS.add(str(prompt_id))
+        # A resubmitted prompt runs under a new id (alias_prompt).
+        ids = [str(prompt_id)] + [new for new, orig in _PROMPT_ALIAS.items() if orig == str(prompt_id)]
         try:
-            resp = await self._http.post(f"{self.base_url}/queue", json={"delete": [prompt_id]})
+            resp = await self._http.post(f"{self.base_url}/queue", json={"delete": ids})
             if resp.status_code != 200:
                 logger.warning("[ComfyClient] Cancel prompt %s returned HTTP %d (expected 200). Body: %s", prompt_id, resp.status_code, resp.text[:500])
             else:
                 logger.info("[ComfyClient] Cancel request sent for prompt %s.", prompt_id)
         except Exception as exc:
             logger.warning("[ComfyClient] Cancel prompt %s FAILED: %s", prompt_id, exc)
+        try:
+            resp = await self._http.get(f"{self.base_url}/queue", timeout=10.0)
+            if resp.status_code != 200:
+                logger.warning("[ComfyClient] Could not read the pod queue to stop prompt %s: HTTP %d (expected 200).", prompt_id, resp.status_code)
+                return
+            running = [str(item[1]) for item in (resp.json() or {}).get("queue_running") or []
+                       if isinstance(item, list) and len(item) > 1]
+            ours = next((r for r in running if r in ids), "")
+            if not ours:
+                logger.info("[ComfyClient] Prompt %s is not running on the pod (running: %s) - no interrupt sent.", prompt_id, running or "nothing")
+                return
+            resp = await self._http.post(f"{self.base_url}/interrupt", json={"prompt_id": ours})
+            if resp.status_code != 200:
+                logger.warning("[ComfyClient] Interrupt of prompt %s returned HTTP %d (expected 200).", ours, resp.status_code)
+            else:
+                logger.info("[ComfyClient] Interrupted the running prompt %s.", ours)
+        except Exception as exc:
+            logger.warning("[ComfyClient] Interrupt of prompt %s FAILED: %s", prompt_id, exc)
 
     # ------------------------------------------------------------------ Progress streaming
 
@@ -1412,6 +1434,9 @@ class ComfyClient:
                         logger.info("[ComfyClient] Progress stream connected. Waiting for events for prompt %s ...", prompt_id)
 
                         while True:
+                            if str(prompt_id) in _CANCELLED_PROMPTS or _PROMPT_ALIAS.get(str(prompt_id)) in _CANCELLED_PROMPTS:
+                                logger.info("[ComfyClient] Prompt %s was cancelled - no longer waiting for it.", prompt_id)
+                                raise RuntimeError("The generation was cancelled.")
                             remaining = (deadline - asyncio.get_event_loop().time()) if deadline is not None else 30.0
                             if remaining <= 0:
                                 logger.error("[ComfyClient] Generation timed out after %.0f s for prompt %s.", timeout, prompt_id)

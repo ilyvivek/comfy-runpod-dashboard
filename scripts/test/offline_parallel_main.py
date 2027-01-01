@@ -105,8 +105,7 @@ async def run_tests() -> None:
         return {"ok": True}
 
     def worker_state():
-        t = generation_queue._worker_task
-        return (t is None or t.done(), ("runs cancelled",) in CALLS)
+        return (all(t.done() for t in generation_queue._workers.values()), ("runs cancelled",) in CALLS)
 
     real_everything = pod_managers.terminate_everything
     pod_managers.terminate_everything = terminate_everything
@@ -221,7 +220,7 @@ async def run_tests() -> None:
         CALLS.append(("runs cancelled",))
 
     al.cancel_all_runs = cancel_all_runs
-    generation_queue._worker_task = asyncio.create_task(asyncio.sleep(60))
+    generation_queue._workers[A] = asyncio.create_task(asyncio.sleep(60))
     await main.on_shutdown()
     names = [c[0] for c in CALLS]
     check(names[:2] == ["runs cancelled", "everything"], f"runs and worker stop before the deletes: {names}")

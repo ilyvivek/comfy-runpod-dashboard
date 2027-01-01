@@ -3275,7 +3275,7 @@ class RunPodManager:
             _prov_media = "video" if any((_f or 0) > 0 for _f in (per_job_frames or [])) else "image"
             try:
                 from backend.generation_queue import generation_queue as _gq
-                _pending_q = sum(1 for _j in _gq.list_jobs() if _j.get("status") in ("pending", "preparing", "generating"))
+                _pending_q = sum(1 for _j in _gq.list_jobs(self.session_id) if _j.get("status") in ("pending", "preparing", "generating"))
             except Exception:
                 _pending_q = 0
             _prov_qsize = max(1, len(per_job_sets or []), _pending_q, int(expected_queue_size or 0))
@@ -3471,7 +3471,7 @@ class RunPodManager:
                 _rp_media = "video" if any((_f or 0) > 0 for _f in (per_job_frames or [])) else "image"
                 try:
                     from backend.generation_queue import generation_queue as _gq_rp
-                    _rp_pending_q = sum(1 for _j in _gq_rp.list_jobs() if _j.get("status") in ("pending", "preparing", "generating"))
+                    _rp_pending_q = sum(1 for _j in _gq_rp.list_jobs(self.session_id) if _j.get("status") in ("pending", "preparing", "generating"))
                 except Exception:
                     _rp_pending_q = 0
                 _rp_qsize = max(1, len(per_job_sets or []), _rp_pending_q, int(expected_queue_size or 0))
@@ -5016,7 +5016,7 @@ class RunPodManager:
                 # AI-started pod when the queue drains.
                 try:
                     from backend.generation_queue import generation_queue
-                    if generation_queue.has_pending():
+                    if generation_queue.has_pending(self.session_id):
                         await asyncio.sleep(check_interval)
                         continue
                 except Exception:
@@ -5828,7 +5828,7 @@ class RunPodManager:
                     self._keep_warm_deadline = 0.0
                     try:
                         from backend.generation_queue import generation_queue
-                        if generation_queue.has_pending():
+                        if generation_queue.has_pending(self.session_id):
                             logger.info("[PodManager] Keep-Warm window ended for pod %s, but queue has pending jobs — staying up.", pod_id)
                             await self._broadcast_parked_updated()
                             return

@@ -321,6 +321,8 @@ def _warm_guess(job: Any, model: str) -> tuple[bool, bool]:
         for other in generation_queue._jobs:
             if other.job_id == job.job_id:
                 break
+            if getattr(other, "session_id", "") != getattr(job, "session_id", ""):
+                continue  # another session's job runs on another pod
             if other.source != "nano_banana" and other.status not in ("done", "failed", "cancelled"):
                 prev = features(other.params, other.models)["model"]
     except Exception:
@@ -696,6 +698,9 @@ def run_estimate(run_id: str) -> dict[str, Any]:
         every = generation_queue.list_jobs()
         jobs = [j for j in every if run_id and j.get("run_id") == run_id]
         status = str(session.status) if session else ""
+        # Each session has its own pod and queue: only its jobs set the loaded model or go first.
+        sid = str(getattr(session, "session_id", "") or "") or next((j.get("session_id") or "" for j in jobs), "")
+        mine = [j for j in every if (j.get("session_id") or "") == sid]
         planned, total = [], 0
         if session:
             open_run = status in ("proposing", "awaiting_approval", "running")
@@ -705,7 +710,7 @@ def run_estimate(run_id: str) -> dict[str, Any]:
                 gpu, pod = _gpu_name(), _pod_id()
             nano_batch: list[float] = []
             prev = _LAST_MODEL.get(pod) if pod else None  # the model loaded when the planned steps start
-            for j in every:
+            for j in mine:
                 if j.get("source") != "nano_banana" and j.get("status") not in ("done", "failed", "cancelled"):
                     prev = features(j.get("params") or {}, j.get("models") or [])["model"]
             for index, step in enumerate(session.plan or []):
@@ -732,13 +737,13 @@ def run_estimate(run_id: str) -> dict[str, Any]:
                 pod_s, _booting = _boot_left(session, now)
                 dl = downloads_left(now) - (pod_s or 0.0)  # downloads inside the start-up time are counted once
             downloads_s = round(dl, 1) if dl > 0 else None
-        # Pod jobs run one after another in queue order: other runs' jobs in front of this run's last one go first.
+        # Pod jobs run one after another in queue order: this session's other runs' jobs in front of this run's last one go first.
         ahead = []
         if needs_pod:
-            own = [i for i, j in enumerate(every) if j in jobs and j.get("source") != "nano_banana"
+            own = [i for i, j in enumerate(mine) if j in jobs and j.get("source") != "nano_banana"
                    and j.get("status") not in ("done", "failed", "cancelled")]
-            last = len(every) if any(p["eta_s"] is not None for p in planned) else max(own, default=0)
-            ahead = [j for j in every[:last] if j not in jobs and j.get("source") != "nano_banana"
+            last = len(mine) if any(p["eta_s"] is not None for p in planned) else max(own, default=0)
+            ahead = [j for j in mine[:last] if j not in jobs and j.get("source") != "nano_banana"
                      and j.get("status") not in ("done", "failed", "cancelled")]
         return combine_run(run_id, status, jobs, planned, pod_s, downloads_s, total, now, ahead)
     except Exception as exc:

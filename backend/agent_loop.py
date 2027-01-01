@@ -1111,6 +1111,10 @@ async def _lf_gate(session: AgentSession) -> bool:
             film_group = str(_fa.get("scene_group") or _fp.get("scene_group") or "").strip()
             if film_group:
                 break
+        if film_group:
+            # the same name the queued jobs will get (another session may already own this one)
+            from backend.film_store import session_film_name
+            film_group = session_film_name(film_group, session_ctx.current())
         logger.info("[Agent] Long-form card: film group '%s' (plan %s).", film_group or "(not named in the plan yet)", session.run_id)
         logger.info("[Agent] Long-form gate FIRED for run %s: %d shots, %.1f s - waiting for the user (auto-approves after %d s).",
                     session.run_id, len(shots), total, _LF_AUTO_APPROVE_S)
@@ -2910,7 +2914,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                     return "COMMUNITY"
                 return "SECURE" if sp else str(cls[0])
 
-            _pending_q = sum(1 for _j in generation_queue.list_jobs() if _j.get("status") in ("pending", "preparing", "generating"))
+            _pending_q = sum(1 for _j in generation_queue.list_jobs(session_ctx.current()) if _j.get("status") in ("pending", "preparing", "generating"))
             _al_qsize = max(1, len(per_job_sets or []), _pending_q, int(S.server_expected_queue_size or 1))
             try:
                 from backend.gpu_stats import (
@@ -3031,7 +3035,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # identity generation is just a CHAIN of those swaps, one per person.
         _face_wanted = S.server_plan_needs_face or bool(S.server_face_reference) or bool(S.server_face_identities) or any(
             j.get("face_reference") or j.get("face_identities")
-            for j in generation_queue.list_jobs()
+            for j in generation_queue.list_jobs(session_ctx.current())
         )
         if _face_wanted:
             from backend.face_identity import augment_launch_for_identity
@@ -3039,7 +3043,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # CONTROLNET (Stage 4, 2026-10-02): a run (or pending job) with a pose
         # reference needs the Krea-2 control LoRA + its two node packs at boot.
         _control_wanted = bool(S.server_control_reference) or any(
-            j.get("control_reference") for j in generation_queue.list_jobs()
+            j.get("control_reference") for j in generation_queue.list_jobs(session_ctx.current())
         )
         if _control_wanted:
             from backend.control_net import augment_launch_for_control
@@ -3067,7 +3071,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         _launch_qsize = max(
             1,
             len(per_job_sets or []),
-            sum(1 for _j in generation_queue.list_jobs() if _j.get("status") in ("pending", "preparing", "generating")),
+            sum(1 for _j in generation_queue.list_jobs(session_ctx.current()) if _j.get("status") in ("pending", "preparing", "generating")),
             int(S.server_expected_queue_size or 1),
         )
         state = await runpod_manager.create_pod(
@@ -3682,7 +3686,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                 action.get("face_identities") or S.server_face_identities
             ),
         )
-        return f"Enqueued generation job {job.job_id} (position {generation_queue.pending_count()}) — the pod will generate it when its turn comes."
+        return f"Enqueued generation job {job.job_id} (position {generation_queue.pending_count(session_ctx.current())}) — the pod will generate it when its turn comes."
 
     if action_type == "use_recipe":
         # Queue the recipe's graph-referenced models AND record the selection.
@@ -5242,10 +5246,10 @@ async def _run_agent(session: AgentSession) -> None:
         if session.launched_pod:
             try:
                 from backend.generation_queue import generation_queue
-                if generation_queue.has_pending():
+                if generation_queue.has_pending(session.session_id):
                     logger.info(
                         "[AgentLoop] Run %s finished but the generation queue still has %d job(s) — pod stays up until the queue drains.",
-                        session.run_id, generation_queue.pending_count(),
+                        session.run_id, generation_queue.pending_count(session.session_id),
                     )
                 else:
                     from backend.runpod_manager import runpod_manager

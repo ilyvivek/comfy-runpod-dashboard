@@ -44,6 +44,21 @@ def _need(group: str) -> dict[str, Any]:
     return rec
 
 
+def _queue_session(group: str, session_id: str, where: str) -> str:
+    """The session a film render works for: the request's, else the film's own (if it still exists),
+    else the usual choice for a request without one."""
+    from backend import main
+    if str(session_id or "").strip():
+        return main._session_for_request(session_id, where)
+    own = str((film_store.load_film(group) or {}).get("session_id") or "")
+    if own:
+        from backend.sessions_api import known_session_ids
+        if own in known_session_ids()[0]:
+            return own
+        logger.info("[Film] %s: session '%s' of film '%s' no longer exists.", where, own, group)
+    return main._bind_pod_request("", where)
+
+
 @router.get("/api/films")
 async def films_list() -> dict[str, Any]:
     return {"films": film_store.list_films()}
@@ -114,27 +129,30 @@ async def films_rejoin(group: str) -> dict[str, Any]:
 
 
 @router.post("/api/films/{group}/shots/{shot}/rerender")
-async def films_rerender(group: str, shot: int, req: RerenderRequest) -> dict[str, Any]:
+async def films_rerender(group: str, shot: int, req: RerenderRequest, session_id: str = "") -> dict[str, Any]:
+    sid = _queue_session(group, session_id, "POST /api/films rerender")
     try:
-        job_id = await film_store.queue_shot(group, shot, bool(req.new_seed), req.quality)
+        job_id = await film_store.queue_shot(group, shot, bool(req.new_seed), req.quality, sid)
     except Exception as exc:
         raise _http(exc)
     return {"ok": True, "job_id": job_id}
 
 
 @router.post("/api/films/{group}/draft-all")
-async def films_draft_all(group: str) -> dict[str, Any]:
+async def films_draft_all(group: str, session_id: str = "") -> dict[str, Any]:
+    sid = _queue_session(group, session_id, "POST /api/films draft-all")
     try:
-        ids = await film_store.draft_all(group)
+        ids = await film_store.draft_all(group, sid)
     except Exception as exc:
         raise _http(exc)
     return {"ok": True, "job_ids": ids}
 
 
 @router.post("/api/films/{group}/render-finals")
-async def films_render_finals(group: str, req: RenderFinalsRequest | None = None) -> dict[str, Any]:
+async def films_render_finals(group: str, req: RenderFinalsRequest | None = None, session_id: str = "") -> dict[str, Any]:
+    sid = _queue_session(group, session_id, "POST /api/films render-finals")
     try:
-        ids = await film_store.render_finals(group, (req.shots if req else []) or [])
+        ids = await film_store.render_finals(group, (req.shots if req else []) or [], sid)
     except Exception as exc:
         raise _http(exc)
     return {"ok": True, "job_ids": ids}

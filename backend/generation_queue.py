@@ -63,6 +63,10 @@ logger = logging.getLogger("GenQueue")
 # hopeless job cannot loop forever.
 MAX_JOB_SELF_CORRECT = 2
 
+
+class _JobCancelled(Exception):
+    """The running job was cancelled: stop working on it. Never a failure."""
+
 # AUTOFIX SETTING (user report 2026-11-28, "Disable autofix"): the self-correct
 # loop is OFF by default and the user toggles it in the AI settings menu. The
 # choice is persisted next to the exe so it survives a restart.
@@ -388,13 +392,14 @@ def augment_job_models(
 
 
 class GenerationQueue:
-    """The job list + the single worker that drains it."""
+    """The job list (all sessions) + one worker per session that drains that session's jobs."""
 
     def __init__(self) -> None:
         self._jobs: list[GenerationJob] = []
         self._lock = asyncio.Lock()
-        self._wake = asyncio.Event()
-        self._worker_task: asyncio.Task | None = None
+        self._workers: dict[str, asyncio.Task] = {}  # session id -> its worker
+        self._correcting: set[str] = set()  # failed jobs the AI is fixing right now (still cancellable)
+        self._dl_status_unknown: dict[str, bool] = {}  # per session
         # POD DISK RECLAIM (user mandate 2026-09-21): between jobs, safely
         # delete pod-side model files no pending job needs (default ON; the
         # queue panel has a toggle).
@@ -435,12 +440,12 @@ class GenerationQueue:
         # video render. While it waits the job stays "preparing", so the queue
         # never drains and the pod is never killed — the user must not be forced
         # to relaunch a pod just because the app paused for approval.
-        self._approved_still_groups: set[str] = set()
-        self._still_gate_events: dict[str, asyncio.Event] = {}
+        # Both keyed by (session id, scene group): two sessions may use the same group name.
+        self._approved_still_groups: set[tuple[str, str]] = set()
+        self._still_gate_events: dict[tuple[str, str], asyncio.Event] = {}
         # PER-SESSION TIMING TRACKER (2026-12-15): distinguish first image/video
-        # in a pod session (includes initial VRAM load) from extra items (#2+).
-        self._session_pod_id: str = ""
-        self._session_media_counts: dict[str, int] = {}
+        # in a pod session (includes initial VRAM load) from extra items (#2+). Per pod id.
+        self._pod_media_counts: dict[str, dict[str, int]] = {}
 
     # ------------------------------------------------------------------ Public API
 
@@ -458,7 +463,17 @@ class GenerationQueue:
         control_reference: str = "",
         face_identities: list[str] | None = None,
     ) -> GenerationJob:
-        """Append a job to the queue and wake the worker. Returns the job."""
+        """Append a job to its session's queue and make sure that session's worker runs. Returns the job."""
+        with session_ctx.use(_job_session_id()) as sid:
+            return await self._add_job(
+                sid, source=source, models=models, params=params, recipe_id=recipe_id, workflow=workflow,
+                run_id=run_id, reference_image=reference_image, face_reference=face_reference,
+                control_reference=control_reference, face_identities=face_identities)
+
+    async def _add_job(
+        self, sid: str, *, source: str, models, params, recipe_id, workflow, run_id,
+        reference_image, face_reference, control_reference, face_identities,
+    ) -> GenerationJob:
         job_models = augment_job_models(
             models, params, reference_image=reference_image, face_reference=face_reference,
             control_reference=control_reference, face_identities=face_identities)
@@ -470,7 +485,7 @@ class GenerationQueue:
             recipe_id=str(recipe_id or ""),
             workflow=str(workflow or ""),
             run_id=str(run_id or ""),
-            session_id=_job_session_id(),
+            session_id=sid,
             reference_image=str(reference_image or ""),
             face_reference=str(face_reference or ""),
             control_reference=str(control_reference or ""),
@@ -539,8 +554,8 @@ class GenerationQueue:
             # The job being enqueued right now counts too (bug seen 2026-12-22: the still a re-queued
             # film shot needed was cleared just before that shot was added).
             self._jobs.append(job)
-            _kept_ids = self._stills_needed_by_pending_videos()
-            self._jobs = [j for j in self._jobs if j.status in ("pending", "preparing", "generating") or j.job_id in _kept_ids]
+            _kept_ids = self._stills_needed_by_pending_videos(sid)
+            self._jobs = [j for j in self._jobs if j.session_id != sid or j.status in ("pending", "preparing", "generating") or j.job_id in _kept_ids]
             cleared = before + 1 - len(self._jobs)
         if cleared:
             logger.info("[GenQueue] Auto-cleared %d finished job(s) before enqueuing %s.", cleared, job.job_id)
@@ -557,8 +572,7 @@ class GenerationQueue:
                     await _film_emit(_frec)
             except Exception as _film_exc:
                 logger.warning("[Film] Could not announce the film record for %s: %s", _film_group, _film_exc)
-        self._wake.set()
-        self._ensure_worker()
+        self._ensure_worker(job.session_id)
         # KEEP-WARM CANCEL (2026-12-19): a new generation request arrived —
         # cancel any active Keep-Warm timer and refresh pod activity so the
         # pod stays up for this job.
@@ -573,8 +587,9 @@ class GenerationQueue:
         await self._broadcast_queue()
         return job
 
-    def list_jobs(self) -> list[dict[str, Any]]:
-        return [j.to_dict() for j in self._jobs]
+    def list_jobs(self, session_id: str = "") -> list[dict[str, Any]]:
+        """Job dicts of one session, or of every session ("")."""
+        return [j.to_dict() for j in self._jobs if not session_id or j.session_id == session_id]
 
     def record_external_completed_job(
         self,
@@ -592,7 +607,7 @@ class GenerationQueue:
             status="done",
             params={"prompt": prompt, "job_name": label, "post_title": label},
             output_files=[str(f) for f in files if f],
-            session_id=session_ctx.current(),
+            session_id=_job_session_id(),
             created_at=now,
             started_at=now,
             finished_at=now,
@@ -628,7 +643,7 @@ class GenerationQueue:
             source=source,
             status="queued",
             params=job_params,
-            session_id=session_ctx.current(),
+            session_id=_job_session_id(),
             created_at=now,
             nb_backend=nb_backend,
             nb_stage=nb_stage,
@@ -677,11 +692,12 @@ class GenerationQueue:
         await self._broadcast_queue()
         return target
 
-    def has_pending(self) -> bool:
-        return any(j.status in ("pending", "preparing", "generating") for j in self._jobs)
+    def has_pending(self, session_id: str = "") -> bool:
+        return self.pending_count(session_id) > 0
 
-    def pending_count(self) -> int:
-        return sum(1 for j in self._jobs if j.status in ("pending", "preparing", "generating"))
+    def pending_count(self, session_id: str = "") -> int:
+        return sum(1 for j in self._jobs
+                   if j.status in ("pending", "preparing", "generating") and (not session_id or j.session_id == session_id))
 
     async def remove_job(self, job_id: str) -> dict[str, Any]:
         """Remove a PENDING job (never a running one)."""
@@ -705,38 +721,46 @@ class GenerationQueue:
         if job.status == "pending":
             job.status = "cancelled"
             job.finished_at = time.time()
-            logger.info("[GenQueue] Job %s cancelled while pending.", job_id)
+            logger.info("[GenQueue] Job %s (session %s) cancelled while pending.", job_id, job.session_id)
             await self._broadcast_queue()
             return {"ok": True}
-        if job.status in ("preparing", "generating"):
-            # Ask ComfyUI to cancel the running prompt (best-effort), then mark
-            # the job cancelled. The worker's wait_for_generation will return
-            # and see the cancelled status.
-            if job.prompt_id:
-                try:
-                    from backend.comfy_client import ComfyClient
-                    from backend.runpod_manager import runpod_manager
-                    client = ComfyClient(runpod_manager.state.proxy_base_url)
-                    try:
-                        await client.cancel_prompt(job.prompt_id)
-                    finally:
-                        await client.close()
-                except Exception as exc:
-                    logger.warning("[GenQueue] Could not cancel prompt %s on the pod: %s", job.prompt_id, exc)
+        if job.status in ("preparing", "generating") or job.job_id in self._correcting:
+            was = job.status
+            # Marked FIRST: the worker checks this between its steps and must not overwrite it.
             job.status = "cancelled"
             job.finished_at = time.time()
-            logger.info("[GenQueue] Job %s cancelled while %s.", job_id, "generating" if job.prompt_id else "preparing")
+            logger.info("[GenQueue] Job %s (session %s) cancelled while %s.", job_id, job.session_id, was)
+            await self._cancel_on_pod(job)
             await self._broadcast_queue()
             return {"ok": True}
         return {"ok": False, "error": f"Job {job_id} is {job.status} — cannot cancel."}
 
-    async def cancel_group_pending(self, group: str, reason: str, except_job_id: str = "") -> list[int]:
+    async def _cancel_on_pod(self, job: GenerationJob) -> None:
+        """Best effort: remove/stop the job's prompt on its own session's pod."""
+        if not job.prompt_id:
+            return
+        try:
+            from backend.comfy_client import ComfyClient
+            from backend.runpod_manager import runpod_manager
+            with session_ctx.use(job.session_id):
+                client = ComfyClient(runpod_manager.state.proxy_base_url)
+                try:
+                    await client.cancel_prompt(job.prompt_id)
+                finally:
+                    await client.close()
+        except Exception as exc:
+            logger.warning("[GenQueue] Could not cancel prompt %s on the pod of session %s: %s", job.prompt_id, job.session_id, exc)
+
+    async def cancel_group_pending(self, group: str, reason: str, except_job_id: str = "", session_id: str = "") -> list[int]:
         """Cancel every still-PENDING job of one film (scene group) so it is not run or kept for the
-        next pod. Returns the shot numbers (scene_index) that were cancelled."""
+        next pod. Returns the shot numbers (scene_index) that were cancelled. Only one session's film:
+        the given one, else that of `except_job_id`."""
         stopped: list[int] = []
         async with self._lock:
+            sid = session_id or next((j.session_id for j in self._jobs if except_job_id and j.job_id == except_job_id), "") \
+                or session_ctx.current()
             for j in self._jobs:
-                if j.job_id == except_job_id or j.status != "pending":
+                if j.job_id == except_job_id or j.status != "pending" or (sid and j.session_id != sid):
                     continue
                 if str((j.params or {}).get("scene_group") or "").strip() != group:
                     continue
@@ -753,8 +777,9 @@ class GenerationQueue:
             await self._broadcast_queue()
         return stopped
 
-    async def cancel_all_pending(self, reason: str = "") -> int:
-        """Cancel EVERY pending/preparing/generating job (user mandate 2026-09-21).
+    async def cancel_all_pending(self, reason: str = "", session_id: str = "") -> int:
+        """Cancel EVERY pending/preparing/generating job (user mandate 2026-09-21) of one session,
+        or of every session ("").
 
         Called when the user MANUALLY terminates the pod: their intent to stop
         billing implies they want the queued work stopped too. Without this, the
@@ -763,23 +788,19 @@ class GenerationQueue:
         "waiting for a pod to be launched (status=terminating)"). Returns how
         many jobs were cancelled.
         """
-        jobs = [j for j in self._jobs if j.status in ("pending", "preparing", "generating")]
+        jobs = [j for j in self._jobs
+                if (j.status in ("pending", "preparing", "generating") or j.job_id in self._correcting)
+                and (not session_id or j.session_id == session_id)]
+        # All marked before the first await, so no worker starts the next one meanwhile.
+        running = [j for j in jobs if j.status != "pending" and j.prompt_id]
         for job in jobs:
-            if job.status in ("preparing", "generating") and job.prompt_id:
-                try:
-                    from backend.comfy_client import ComfyClient
-                    from backend.runpod_manager import runpod_manager
-                    client = ComfyClient(runpod_manager.state.proxy_base_url)
-                    try:
-                        await client.cancel_prompt(job.prompt_id)
-                    finally:
-                        await client.close()
-                except Exception as exc:
-                    logger.warning("[GenQueue] Could not cancel prompt %s on the pod: %s", job.prompt_id, exc)
             job.status = "cancelled"
             job.finished_at = time.time()
+        for job in running:
+            await self._cancel_on_pod(job)
         if jobs:
-            logger.info("[GenQueue] Cancelled %d queued job(s) (%s).", len(jobs), reason or "manual pod termination")
+            logger.info("[GenQueue] Cancelled %d queued job(s) of %s (%s).", len(jobs),
+                        f"session {session_id}" if session_id else "every session", reason or "manual pod termination")
             await self._broadcast_queue()
         return len(jobs)
 
@@ -790,7 +811,7 @@ class GenerationQueue:
         _scene_index = int((video.params or {}).get("scene_index") or 0)
         best_job, best_path, best_ts = None, "", -1.0
         for _other in self._jobs:
-            if _other is video or _other.status != "done":
+            if _other is video or _other.status != "done" or _other.session_id != video.session_id:
                 continue
             if _scene_group:
                 if str((_other.params or {}).get("scene_group") or "").strip() != _scene_group \
@@ -808,12 +829,12 @@ class GenerationQueue:
                 best_path = _real
         return best_job, best_path
 
-    def _stills_needed_by_pending_videos(self) -> set[str]:
+    def _stills_needed_by_pending_videos(self, session_id: str = "") -> set[str]:
         """Job ids of finished stills that a still-waiting auto-first-frame video depends on.
         Also remembers the still's saved path on the video job (survives even an explicit clear)."""
         keep: set[str] = set()
         for v in self._jobs:
-            if v.status not in ("pending", "preparing", "generating"):
+            if v.status not in ("pending", "preparing", "generating") or (session_id and v.session_id != session_id):
                 continue
             p = v.params or {}
             if not p.get("auto_first_frame") or v.reference_image:
@@ -835,11 +856,12 @@ class GenerationQueue:
                             still.job_id, v.job_id, path)
         return keep
 
-    async def clear_finished(self) -> int:
-        """Remove done/failed/cancelled jobs. Returns how many were removed."""
+    async def clear_finished(self, session_id: str = "") -> int:
+        """Remove done/failed/cancelled jobs (one session's, or all). Returns how many were removed."""
         async with self._lock:
             before = len(self._jobs)
-            self._jobs = [j for j in self._jobs if j.status in ("pending", "preparing", "generating")]
+            self._jobs = [j for j in self._jobs if j.status in ("pending", "preparing", "generating")
+                          or (session_id and j.session_id != session_id)]
             removed = before - len(self._jobs)
         if removed:
             logger.info("[GenQueue] Cleared %d finished job(s); %d remain.", removed, len(self._jobs))
@@ -847,62 +869,74 @@ class GenerationQueue:
         return removed
 
     async def reorder(self, job_ids: list[str]) -> dict[str, Any]:
-        """Set the FIFO order of PENDING jobs (running/preparing jobs keep their place)."""
+        """Set the FIFO order of the listed PENDING jobs; every other job keeps its place."""
         async with self._lock:
-            pending = [j for j in self._jobs if j.status == "pending"]
-            pending_by_id = {j.job_id: j for j in pending}
-            if set(job_ids) != set(pending_by_id.keys()):
-                return {"ok": False, "error": "job_ids must be exactly the set of pending job ids."}
+            pending_by_id = {j.job_id: j for j in self._jobs if j.status == "pending"}
+            if len(set(job_ids)) != len(job_ids) or not set(job_ids) <= set(pending_by_id):
+                return {"ok": False, "error": "job_ids must all be pending job ids, each listed once."}
             ordered = [pending_by_id[jid] for jid in job_ids]
-            # Rebuild the list: non-pending jobs keep their relative order, and
-            # the pending jobs are spliced in at their first pending position.
-            non_pending = [j for j in self._jobs if j.status != "pending"]
-            first_pending_idx = next((i for i, j in enumerate(self._jobs) if j.status == "pending"), len(self._jobs))
-            self._jobs = non_pending[:first_pending_idx] + ordered + non_pending[first_pending_idx:]
+            listed, queue_order = set(job_ids), iter(ordered)
+            self._jobs = [next(queue_order) if j.job_id in listed else j for j in self._jobs]
         logger.info("[GenQueue] Reordered %d pending job(s).", len(ordered))
         await self._broadcast_queue()
         return {"ok": True}
 
     # ------------------------------------------------------------------ Scene still gate
 
-    async def approve_still_group(self, group: str) -> dict[str, Any]:
+    async def approve_still_group(self, group: str, session_id: str = "") -> dict[str, Any]:
         """The user approved this scene group's stills — its video render may proceed."""
         group = str(group or "").strip()
         if not group:
             return {"ok": False, "error": "no scene-group id was given"}
-        self._approved_still_groups.add(group)
-        event = self._still_gate_events.get(group)
-        if event:
-            event.set()
-        logger.info("[GenQueue] Scene group '%s' stills APPROVED by the user — the scene video jobs proceed.", group)
-        # The approval click names no session: take the one whose jobs wait on this group.
-        owner = next((j.session_id for j in self._jobs
-                      if j.session_id and str((j.params or {}).get("scene_group") or "").strip() == group), "")
-        await self._broadcast({"type": "still_gate", "data": {"group": group, "state": "approved", "reason": "user", **({"session_id": owner} if owner else {})}})
+        # The approval click may name no session: take the ones waiting on this group.
+        sids = [session_id] if session_id else [
+            s for (s, g), ev in self._still_gate_events.items()
+            if g == group and not ev.is_set() and (s, g) not in self._approved_still_groups]
+        if not sids:  # approved before any gate opened: the sessions that have this film queued
+            mine = [j for j in self._jobs if str((j.params or {}).get("scene_group") or "").strip() == group]
+            live = [j for j in mine if j.status in ("pending", "preparing", "generating")]
+            sids = list(dict.fromkeys(j.session_id for j in (live or mine)))
+        for sid in sids or [""]:
+            self._approved_still_groups.add((sid, group))
+            event = self._still_gate_events.get((sid, group))
+            if event:
+                event.set()
+            logger.info("[GenQueue] Scene group '%s' (session %s) stills APPROVED by the user — the scene video jobs proceed.", group, sid)
+            await self._broadcast({"type": "still_gate", "data": {"group": group, "state": "approved", "reason": "user", **({"session_id": sid} if sid else {})}})
         return {"ok": True}
 
-    async def _wait_still_approval(self, group: str, timeout_s: float = 30.0) -> str:
+    async def _wait_still_approval(self, group: str, timeout_s: float = 30.0, job: GenerationJob | None = None) -> str:
         """Wait for the user to approve the group's stills, or auto-approve after
         `timeout_s`. Returns 'user' or 'auto'. The pod is never killed while
         waiting: this job stays 'preparing', so the queue never drains and the
         idle watchdog sees pending work."""
-        if group in self._approved_still_groups:
+        sid = job.session_id if job else session_ctx.current()
+        key = (sid, group)
+        if key in self._approved_still_groups:
             return "user"
-        event = self._still_gate_events.setdefault(group, asyncio.Event())
+        event = self._still_gate_events.setdefault(key, asyncio.Event())
         logger.info(
-            "[GenQueue] Still gate OPEN for scene group '%s' — the video render waits for your approval "
+            "[GenQueue] Still gate OPEN for scene group '%s' (session %s) — the video render waits for your approval "
             "(auto-approves after %.0f s). The pod is held on purpose while you decide; billing continues.",
-            group, timeout_s,
+            group, sid, timeout_s,
         )
-        await self._broadcast({"type": "still_gate", "data": {"group": group, "state": "waiting", "auto_in_s": timeout_s}})
-        try:
-            await asyncio.wait_for(event.wait(), timeout=timeout_s)
-            return "user"
-        except asyncio.TimeoutError:
-            self._approved_still_groups.add(group)
-            logger.info("[GenQueue] Scene group '%s' stills AUTO-APPROVED after %.0f s — proceeding to render.", group, timeout_s)
-            await self._broadcast({"type": "still_gate", "data": {"group": group, "state": "approved", "reason": "auto"}})
-            return "auto"
+        who = {"session_id": sid} if sid else {}
+        await self._broadcast({"type": "still_gate", "data": {"group": group, "state": "waiting", "auto_in_s": timeout_s, **who}})
+        deadline = time.time() + timeout_s
+        while not event.is_set():
+            if job:
+                self._check_cancelled(job)
+            left = deadline - time.time()
+            if left <= 0:
+                self._approved_still_groups.add(key)
+                logger.info("[GenQueue] Scene group '%s' (session %s) stills AUTO-APPROVED after %.0f s — proceeding to render.", group, sid, timeout_s)
+                await self._broadcast({"type": "still_gate", "data": {"group": group, "state": "approved", "reason": "auto", **who}})
+                return "auto"
+            try:
+                await asyncio.wait_for(event.wait(), timeout=min(1.0, left))
+            except asyncio.TimeoutError:
+                pass
+        return "user"
 
     async def _maybe_join_scene_group(self, job: GenerationJob) -> None:
         """After a scene video job finishes, record it in its film and, when every shot of the film is done,
@@ -912,131 +946,197 @@ class GenerationQueue:
         if not group or int((job.params or {}).get("frames") or 0) <= 0:
             return
         from backend.film_store import on_job_done as _film_done
-        handled = await _film_done(job, list(self._jobs))
+        handled = await _film_done(job, [j for j in self._jobs if j.session_id == job.session_id])
         if not handled:
             logger.warning("[Film] Scene group '%s' job %s finished but no film record was found for it - the clip is left as it is (not joined).", group, job.job_id)
 
     # ------------------------------------------------------------------ Worker
 
-    def _ensure_worker(self) -> None:
-        if self._worker_task is None or self._worker_task.done():
+    def _ensure_worker(self, session_id: str) -> None:
+        task = self._workers.get(session_id)
+        if task is None or task.done():
             # An empty context: the worker must not keep the session of whoever enqueued first.
-            self._worker_task = asyncio.create_task(self._worker(), context=contextvars.Context())
+            self._workers[session_id] = asyncio.create_task(self._worker(session_id), context=contextvars.Context())
 
-    async def _worker(self) -> None:
-        """Drain the queue one job at a time. Never dies on a job failure."""
-        logger.info("[GenQueue] Queue worker started.")
-        while True:
-            job = await self._next_pending()
-            if job is None:
-                # Queue empty — wait for a wake (new job) or a shutdown.
-                self._wake.clear()
-                try:
-                    await asyncio.wait_for(self._wake.wait(), timeout=3600)
-                except asyncio.TimeoutError:
-                    pass
-                continue
-            with session_ctx.use(job.session_id or _job_session_id()):
-                try:
-                    if str((job.params or {}).get("scene_group") or "").strip():
-                        from backend.film_store import on_job_start as _film_start
-                        await _film_start(job)
-                    await self._process_job(job)
-                    try:
-                        await self._maybe_join_scene_group(job)
-                    except Exception as exc:
-                        logger.warning("[GenQueue] Scene-film join check failed: %s", exc)
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:
-                    # DELIBERATE STOP (user report 2026-11-28, "Auto fix inappropriately"):
-                    # a pod terminated ON PURPOSE during this job (the user's Terminate
-                    # button, the boot-failure Retry button, the exit failsafe, the idle
-                    # watchdog) must NOT be treated as a generation failure — mark the job
-                    # cancelled and skip the AI self-correct entirely.
-                    from backend.runpod_manager import runpod_manager as _rpm
-                    if getattr(_rpm, "_last_terminate_ts", 0.0) >= (job.started_at or 0.0):
-                        job.status = "cancelled"
-                        job.error = "Cancelled - the pod was shut down on purpose, so this render was stopped (not a failure)."
-                        job.finished_at = time.time()
-                        logger.info(
-                            "[GenQueue] Job %s stopped because the pod was terminated on purpose — marked cancelled; the AI self-correct was skipped.",
-                            job.job_id,
-                        )
-                        if str((job.params or {}).get("scene_group") or "").strip():
-                            from backend.film_store import on_job_failed as _film_failed
-                            await _film_failed(job, job.error)
-                        await self._broadcast_queue()
+    async def _worker(self, session_id: str) -> None:
+        """Drain ONE session's jobs, one at a time, then end. Never dies on a job failure."""
+        logger.info("[GenQueue] Queue worker started for session %s.", session_id)
+        try:
+            with session_ctx.use(session_id):
+                while True:
+                    # No await between "nothing left" and leaving _workers (finally), so a job added now is never stranded.
+                    job = self._next_pending(session_id)
+                    if job is None:
+                        break
+                    if not await self._run_job(job):
                         continue
-                    job.status = "failed"
-                    job.error = str(exc)
-                    job.finished_at = time.time()
-                    logger.error("[GenQueue] Job %s FAILED: %s", job.job_id, exc)
-                    # Record the error for the assistant snapshot too.
-                    try:
-                        from backend.assistant import set_last_generation_error
-                        set_last_generation_error(f"Queued generation {job.job_id} failed: {exc}")
-                    except Exception:
-                        pass
-                    # AI SELF-CORRECT (user mandate 2026-09-22): the generation runs
-                    # HERE, after the agent run that enqueued it has finished — so a
-                    # failure never reached the AI's self-correct loop. Hand it to
-                    # the AI, apply its fix, and RETRY the job (capped).
-                    if self.autofix_enabled and job.source == "ai" and job.self_correct_attempts < MAX_JOB_SELF_CORRECT:
-                        job.self_correct_attempts += 1
-                        try:
-                            from backend.agent_loop import self_correct_generation_failure
-                            logger.info(
-                                "[GenQueue] Job %s failed — asking the AI to fix it (attempt %d/%d).",
-                                job.job_id, job.self_correct_attempts, MAX_JOB_SELF_CORRECT,
-                            )
-                            await self._broadcast({"type": "generation_self_correct", "data": {
-                                "job_id": job.job_id, "error": str(exc), "phase": "asking",
-                            }})
-                            fix = await self_correct_generation_failure(job.to_dict(), str(exc))
-                            if fix.get("ok"):
-                                if fix.get("models"):
-                                    job.models = [dict(m) for m in fix["models"]]
-                                if fix.get("workflow"):
-                                    job.workflow = str(fix["workflow"])
-                                job.status = "pending"
-                                job.error = ""
-                                job.prompt_id = ""
-                                job.finished_at = 0.0
-                                self._clear_exec_times(job)
-                                logger.info(
-                                    "[GenQueue] Job %s AI self-correct applied (%d fix action(s)) — retrying.",
-                                    job.job_id, len(fix.get("actions") or []),
-                                )
-                                await self._broadcast({"type": "generation_self_correct", "data": {
-                                    "job_id": job.job_id, "phase": "retrying",
-                                    "reply": fix.get("reply") or "",
-                                    "actions": [
-                                        str((a.get("action") or {}).get("type") or "?")
-                                        for a in (fix.get("actions") or [])
-                                    ],
-                                }})
-                                await self._broadcast_queue()
-                                continue
-                            logger.warning(
-                                "[GenQueue] Job %s AI self-correct produced no usable fix (%s) — leaving it failed.",
-                                job.job_id, fix.get("error") or fix.get("reply") or "no actions",
-                            )
-                            await self._broadcast({"type": "generation_self_correct", "data": {
-                                "job_id": job.job_id, "phase": "gave_up",
-                                "reply": fix.get("reply") or "", "error": fix.get("error") or "",
-                            }})
-                        except Exception as sce:
-                            logger.warning("[GenQueue] Job %s AI self-correct crashed: %s", job.job_id, sce)
-                    if str((job.params or {}).get("scene_group") or "").strip():
-                        from backend.film_store import on_job_failed as _film_failed
-                        await _film_failed(job, job.error)
-                    await self._broadcast_queue()
-                # After each job, if the queue is now empty, announce it and let the
-                # pod-lifecycle logic decide (AI-started pod auto-terminates).
-                if not self.has_pending():
-                    await self._broadcast({"type": "queue_drained", "data": {"jobs": self.list_jobs()}})
-                    await self._maybe_auto_terminate()
+                    # After each job, if this session has nothing left, announce it and let the
+                    # pod-lifecycle logic decide (AI-started pod auto-terminates).
+                    if not self.has_pending(session_id):
+                        await self._broadcast({"type": "queue_drained", "data": {"session_id": session_id, "jobs": self.list_jobs(session_id)}})
+                        await self._maybe_auto_terminate()
+        finally:
+            if self._workers.get(session_id) is asyncio.current_task():
+                del self._workers[session_id]
+        logger.info("[GenQueue] Queue worker of session %s finished (nothing left).", session_id)
+
+    async def stop_workers(self, timeout: float = 5.0) -> None:
+        """Shutdown only: cancel every session's worker and wait at most `timeout` in total."""
+        tasks = [t for t in self._workers.values() if not t.done()]
+        self._workers.clear()
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            _, late = await asyncio.wait(tasks, timeout=timeout)
+            if late:
+                logger.warning("[GenQueue] %d of %d queue worker(s) did not stop within %.0f s.", len(late), len(tasks), timeout)
+
+    async def stop_session(self, session_id: str, reason: str) -> int:
+        """Cancel one session's jobs and stop its worker. The pod is the caller's business."""
+        if not session_id:
+            return 0
+        task = self._workers.pop(session_id, None)
+        if task:
+            task.cancel()  # before any await: a stopping worker must not drain and park the pod
+        count = await self.cancel_all_pending(reason, session_id)
+        if task:
+            await asyncio.wait({task}, timeout=5.0)
+        logger.info("[GenQueue] Session %s stopped: %d job(s) cancelled (%s).", session_id, count, reason)
+        return count
+
+    @staticmethod
+    def _check_cancelled(job: GenerationJob) -> None:
+        if job.status == "cancelled":
+            raise _JobCancelled(job.job_id)
+
+    def _check_cancelled_id(self, job_id: str) -> None:
+        for job in self._jobs:
+            if job.job_id == job_id:
+                self._check_cancelled(job)
+
+    async def _finish_cancelled(self, job: GenerationJob) -> None:
+        job.status = "cancelled"
+        job.finished_at = job.finished_at or time.time()
+        logger.info("[GenQueue] Job %s (session %s) stopped because it was cancelled.", job.job_id, job.session_id)
+        if str((job.params or {}).get("scene_group") or "").strip():
+            from backend.film_store import on_job_failed as _film_failed
+            await _film_failed(job, job.error or "Cancelled - this render was stopped on purpose (not a failure).")
+        await self._broadcast_queue()
+
+    async def _run_job(self, job: GenerationJob) -> bool:
+        """One job with its failure handling. False = skip the drain check (pod shut down on purpose, or retrying)."""
+        try:
+            if str((job.params or {}).get("scene_group") or "").strip():
+                from backend.film_store import on_job_start as _film_start
+                await _film_start(job)
+            await self._process_job(job)
+            try:
+                await self._maybe_join_scene_group(job)
+            except Exception as exc:
+                logger.warning("[GenQueue] Scene-film join check failed: %s", exc)
+        except asyncio.CancelledError:
+            raise
+        except _JobCancelled:
+            await self._finish_cancelled(job)
+        except Exception as exc:
+            if job.status == "cancelled":
+                logger.info("[GenQueue] Job %s raised after being cancelled (%s) - it stays cancelled.", job.job_id, exc)
+                await self._finish_cancelled(job)
+                return True
+            # DELIBERATE STOP (user report 2026-11-28, "Auto fix inappropriately"):
+            # a pod terminated ON PURPOSE during this job (the user's Terminate
+            # button, the boot-failure Retry button, the exit failsafe, the idle
+            # watchdog) must NOT be treated as a generation failure — mark the job
+            # cancelled and skip the AI self-correct entirely.
+            from backend.runpod_manager import runpod_manager as _rpm
+            if getattr(_rpm, "_last_terminate_ts", 0.0) >= (job.started_at or 0.0):
+                job.status = "cancelled"
+                job.error = "Cancelled - the pod was shut down on purpose, so this render was stopped (not a failure)."
+                job.finished_at = time.time()
+                logger.info(
+                    "[GenQueue] Job %s stopped because the pod was terminated on purpose — marked cancelled; the AI self-correct was skipped.",
+                    job.job_id,
+                )
+                if str((job.params or {}).get("scene_group") or "").strip():
+                    from backend.film_store import on_job_failed as _film_failed
+                    await _film_failed(job, job.error)
+                await self._broadcast_queue()
+                return False
+            job.status = "failed"
+            job.error = str(exc)
+            job.finished_at = time.time()
+            logger.error("[GenQueue] Job %s FAILED: %s", job.job_id, exc)
+            # Record the error for the assistant snapshot too.
+            try:
+                from backend.assistant import set_last_generation_error
+                set_last_generation_error(f"Queued generation {job.job_id} failed: {exc}")
+            except Exception:
+                pass
+            # AI SELF-CORRECT (user mandate 2026-09-22): the generation runs
+            # HERE, after the agent run that enqueued it has finished — so a
+            # failure never reached the AI's self-correct loop. Hand it to
+            # the AI, apply its fix, and RETRY the job (capped).
+            if self.autofix_enabled and job.source == "ai" and job.self_correct_attempts < MAX_JOB_SELF_CORRECT:
+                job.self_correct_attempts += 1
+                self._correcting.add(job.job_id)
+                try:
+                    from backend.agent_loop import self_correct_generation_failure
+                    logger.info(
+                        "[GenQueue] Job %s failed — asking the AI to fix it (attempt %d/%d).",
+                        job.job_id, job.self_correct_attempts, MAX_JOB_SELF_CORRECT,
+                    )
+                    await self._broadcast({"type": "generation_self_correct", "data": {
+                        "job_id": job.job_id, "error": str(exc), "phase": "asking",
+                    }})
+                    fix = await self_correct_generation_failure(job.to_dict(), str(exc))
+                    self._check_cancelled(job)
+                    if fix.get("ok"):
+                        if fix.get("models"):
+                            job.models = [dict(m) for m in fix["models"]]
+                        if fix.get("workflow"):
+                            job.workflow = str(fix["workflow"])
+                        job.status = "pending"
+                        job.error = ""
+                        job.prompt_id = ""
+                        job.finished_at = 0.0
+                        self._clear_exec_times(job)
+                        logger.info(
+                            "[GenQueue] Job %s AI self-correct applied (%d fix action(s)) — retrying.",
+                            job.job_id, len(fix.get("actions") or []),
+                        )
+                        await self._broadcast({"type": "generation_self_correct", "data": {
+                            "job_id": job.job_id, "phase": "retrying",
+                            "reply": fix.get("reply") or "",
+                            "actions": [
+                                str((a.get("action") or {}).get("type") or "?")
+                                for a in (fix.get("actions") or [])
+                            ],
+                        }})
+                        await self._broadcast_queue()
+                        self._ensure_worker(job.session_id)  # back to pending: a worker must be live
+                        return False
+                    logger.warning(
+                        "[GenQueue] Job %s AI self-correct produced no usable fix (%s) — leaving it failed.",
+                        job.job_id, fix.get("error") or fix.get("reply") or "no actions",
+                    )
+                    await self._broadcast({"type": "generation_self_correct", "data": {
+                        "job_id": job.job_id, "phase": "gave_up",
+                        "reply": fix.get("reply") or "", "error": fix.get("error") or "",
+                    }})
+                except _JobCancelled:
+                    pass
+                except Exception as sce:
+                    logger.warning("[GenQueue] Job %s AI self-correct crashed: %s", job.job_id, sce)
+                finally:
+                    self._correcting.discard(job.job_id)
+            if job.status == "cancelled":
+                await self._finish_cancelled(job)
+                return True
+            if str((job.params or {}).get("scene_group") or "").strip():
+                from backend.film_store import on_job_failed as _film_failed
+                await _film_failed(job, job.error)
+            await self._broadcast_queue()
+        return True
 
     @staticmethod
     def _clear_exec_times(job: GenerationJob) -> None:
@@ -1062,11 +1162,10 @@ class GenerationQueue:
                 if self._apply_exec_times(job):
                     self._times_task = asyncio.create_task(self._broadcast_queue())
 
-    async def _next_pending(self) -> GenerationJob | None:
-        async with self._lock:
-            for j in self._jobs:
-                if j.status == "pending" and j.source != "nano_banana":
-                    return j
+    def _next_pending(self, session_id: str) -> GenerationJob | None:
+        for j in self._jobs:
+            if j.session_id == session_id and j.status == "pending" and j.source != "nano_banana":
+                return j
         return None
 
     async def _process_job(self, job: GenerationJob) -> None:
@@ -1081,6 +1180,7 @@ class GenerationQueue:
             _relay_pod_ready,
         )
 
+        self._check_cancelled(job)
         job.status = "preparing"
         job.started_at = time.time()
         self._clear_exec_times(job)
@@ -1103,6 +1203,7 @@ class GenerationQueue:
                 waited = 0.0
                 while runpod_manager.state.status not in ("running", "creating", "starting", "ready"):
                     await asyncio.sleep(5)
+                    self._check_cancelled(job)
                     waited += 5.0
                     if waited % 300.0 == 0.0:
                         logger.info(
@@ -1116,9 +1217,12 @@ class GenerationQueue:
                 logger.info("[GenQueue] Job %s waiting for pod creation to finish before readiness check.", job.job_id)
                 while runpod_manager.state.status == "creating" and not runpod_manager.state.proxy_base_url:
                     await asyncio.sleep(1.0)
+                    self._check_cancelled(job)
+            self._check_cancelled(job)
             if runpod_manager.state.status in ("running", "starting", "ready") or runpod_manager.state.proxy_base_url:
                 break
             await asyncio.sleep(2.0)
+        self._check_cancelled(job)
 
         # 2) WAIT FOR COMFYUI READY (with the boot-progress relay so the stall
         #    popup + Live Progress panel work exactly like the pod-start path).
@@ -1136,6 +1240,7 @@ class GenerationQueue:
             if not ready:
                 raise RuntimeError("ComfyUI did not become ready in time — job cancelled.")
             await _relay_pod_ready(True)
+        self._check_cancelled(job)
 
         # 2c-0) CARD-SIZED PIECES (user mandate 2026-11-24): the launch estimate
         #      sizes pieces for the CHEAPEST card that holds the weights. Once the
@@ -1269,6 +1374,7 @@ class GenerationQueue:
 
         # 4) ENSURE THIS JOB'S MODELS are on the pod (live-download + wait).
         await self._ensure_models(job)
+        self._check_cancelled(job)
 
         # 4a) SCENE STILLS 2+ ARE IMAGE-TO-IMAGE FROM SCENE 1 (user decision
         #     2026-11-24): a still for scene k>1 carries
@@ -1280,7 +1386,7 @@ class GenerationQueue:
             _ref_group = str(job.params.get("scene_group") or "").strip()
             _ref_found = ""
             for _other in self._jobs:
-                if _other is job or _other.status != "done":
+                if _other is job or _other.status != "done" or _other.session_id != job.session_id:
                     continue
                 if _ref_group and str((_other.params or {}).get("scene_group") or "").strip() != _ref_group:
                     continue
@@ -1330,7 +1436,8 @@ class GenerationQueue:
             # stills. The job stays "preparing", so the queue never drains and the
             # pod is never killed.
             if _scene_group and _scene_index == 1:
-                await self._wait_still_approval(_scene_group)
+                await self._wait_still_approval(_scene_group, job=job)
+                self._check_cancelled(job)
             from pathlib import Path as _Path
             _image_exts = (".png", ".jpg", ".jpeg", ".webp")
             _candidate_ts = -1.0
@@ -1342,8 +1449,9 @@ class GenerationQueue:
                         return str(_f)
                 return ""
 
+            _mine = [j for j in self._jobs if j.session_id == job.session_id]  # never another session's pictures
             if _scene_group:
-                for _other in self._jobs:
+                for _other in _mine:
                     if _other is job or _other.status != "done":
                         continue
                     _other_group = str((_other.params or {}).get("scene_group") or "").strip()
@@ -1360,7 +1468,7 @@ class GenerationQueue:
                 # Multi-concept / ungrouped still matching:
                 # 1) Match by scene_index if set
                 if _scene_index > 0:
-                    for _other in self._jobs:
+                    for _other in _mine:
                         if _other is job or _other.status != "done":
                             continue
                         if int((_other.params or {}).get("scene_index") or 0) == _scene_index:
@@ -1389,7 +1497,7 @@ class GenerationQueue:
                     _job_words = {w for w in re.findall(r"[a-z0-9]+", _job_title) if len(w) >= 3 and w not in ("still", "video", "image", "scene", "clip", "opening")}
                     _best_overlap = 0
                     if _job_words:
-                        for _other in self._jobs:
+                        for _other in _mine:
                             if _other is job or _other.status != "done":
                                 continue
                             _img = _first_image_file(_other)
@@ -1404,10 +1512,10 @@ class GenerationQueue:
                 # 3) Nearest preceding done image job in queue order
                 if not _candidate_path:
                     try:
-                        _my_idx = self._jobs.index(job)
+                        _my_idx = _mine.index(job)
                     except ValueError:
-                        _my_idx = len(self._jobs)
-                    for _other in reversed(self._jobs[:_my_idx]):
+                        _my_idx = len(_mine)
+                    for _other in reversed(_mine[:_my_idx]):
                         if _other.status != "done":
                             continue
                         _img = _first_image_file(_other)
@@ -1416,7 +1524,7 @@ class GenerationQueue:
                             break
                 # 4) Single-scene fallback: most recently finished done image job
                 if not _candidate_path:
-                    for _other in self._jobs:
+                    for _other in _mine:
                         if _other is job or _other.status != "done":
                             continue
                         _img = _first_image_file(_other)
@@ -1469,12 +1577,11 @@ class GenerationQueue:
 
         # 5) SUBMIT via the shared generate endpoint (per-job model set).
         _set_planned_canvas(job)  # again: a starting picture attached just above can change an image job's canvas
+        self._check_cancelled(job)
         job.status = "generating"
         await self._broadcast_queue()
         _cur_pod_id = str(runpod_manager.state.pod_id or "")
-        if _cur_pod_id and _cur_pod_id != self._session_pod_id:
-            self._session_pod_id = _cur_pod_id
-            self._session_media_counts = {}
+        _media_counts = self._pod_media_counts.setdefault(_cur_pod_id, {})
         _gen_t0 = time.time()
         payload = {
             "workflow": job.workflow,
@@ -1491,10 +1598,12 @@ class GenerationQueue:
         job_estimates.CURRENT_JOB.set(job)  # generate() registers this job's own graph for its progress
         from backend.comfy_client import set_prompt_times_listener
         set_prompt_times_listener(self._on_prompt_times)
+        self._check_cancelled(job)
         result = await generate_endpoint(req)
         job.prompt_id = str(result.get("prompt_id") or "")
         if not job.prompt_id:
             raise RuntimeError("ComfyUI did not return a prompt_id for the job.")
+        await self._stop_if_cancelled(job, wait_for_generation)
         if self._apply_exec_times(job):
             await self._broadcast_queue()
 
@@ -1514,6 +1623,7 @@ class GenerationQueue:
         except (TypeError, ValueError):
             pass
         outcome = await wait_for_generation(job.prompt_id, timeout=_wait_s)
+        self._check_cancelled(job)
         # TRUNCATED-FILE RETRY (2026-12-23, seen live pod v47afz8204uhcw): ComfyUI read a model file
         # that was still being written ("extends past the end of the file"). Wait until every needed
         # download is finished, then submit the SAME job once more on the same pod (no new pod).
@@ -1531,12 +1641,15 @@ class GenerationQueue:
                 job.job_id,
             )
             self._clear_exec_times(job)
+            self._check_cancelled(job)
             result = await generate_endpoint(GenerateRequest(**payload))
             job.prompt_id = str(result.get("prompt_id") or "")
             if not job.prompt_id:
                 raise RuntimeError("ComfyUI did not return a prompt_id for the retried job.")
+            await self._stop_if_cancelled(job, wait_for_generation)
             self._apply_exec_times(job)
             outcome = await wait_for_generation(job.prompt_id, timeout=_wait_s)
+            self._check_cancelled(job)
         if not outcome.get("ok"):
             raise RuntimeError(str(outcome.get("error") or "Generation failed."))
 
@@ -1578,6 +1691,7 @@ class GenerationQueue:
                         logger.info("[VideoGrade] Job %s: %s -> %s", job.job_id, Path(_gf).name, "graded" if _graded else "left ungraded")
             except Exception as _grade_exc:
                 logger.error("[VideoGrade] Job %s: grade step failed (%s) - the ungraded video is delivered.", job.job_id, _grade_exc)
+        self._check_cancelled(job)
         job.status = "done"
         job.finished_at = time.time()
         job_estimates.finish(job)
@@ -1592,7 +1706,7 @@ class GenerationQueue:
                 (job.params or {}).get("for_video") or (job.params or {}).get("media_purpose") == "video"
             )
             _media_kind = "video" if _frames_n > 0 else "image"
-            _prior_cnt = int(self._session_media_counts.get(_media_kind, 0))
+            _prior_cnt = int(_media_counts.get(_media_kind, 0))
             _steps_n = int((job.params or {}).get("steps") or 12)
             _w_raw = (job.params or {}).get("width")
             _h_raw = (job.params or {}).get("height")
@@ -1636,7 +1750,7 @@ class GenerationQueue:
                     pipeline=_v_pipeline,
                     price_per_hr=float(runpod_manager.state.cost_per_hr or 0.0),
                 )
-                self._session_media_counts[_media_kind] = _prior_cnt + 1
+                _media_counts[_media_kind] = _prior_cnt + 1
             if _frames_n > 0 and _w_n > 0 and _h_n > 0:
                 try:
                     _base_url = str(getattr(runpod_manager.state, "comfy_url", "") or "").rstrip("/")
@@ -1708,6 +1822,15 @@ class GenerationQueue:
         # disk would otherwise fill.
         await self._broadcast_queue()
 
+    async def _stop_if_cancelled(self, job: GenerationJob, wait_for_generation) -> None:
+        """Cancelled while it was being submitted: stop the prompt and let its generation end, then give up."""
+        if job.status != "cancelled":
+            return
+        await self._cancel_on_pod(job)
+        # The session's generate slot is held until that generation ends.
+        await wait_for_generation(job.prompt_id, timeout=120.0)
+        self._check_cancelled(job)
+
     async def _warmup_pod(self, job: GenerationJob) -> None:
         """Preload the job's models into VRAM with a tiny 1-step warmup.
 
@@ -1766,7 +1889,8 @@ class GenerationQueue:
     async def _pending_jobs_except(self, job: GenerationJob) -> list[GenerationJob]:
         """Every pending job EXCEPT the given one (for prefetch)."""
         async with self._lock:
-            return [j for j in self._jobs if j.status == "pending" and j.job_id != job.job_id]
+            return [j for j in self._jobs
+                    if j.status == "pending" and j.job_id != job.job_id and j.session_id == job.session_id]
 
     async def _active_downloads_for(self, needed_lower: set[str]) -> list[dict[str, Any]]:
         """Which of the NEEDED model files are ACTIVELY downloading right now.
@@ -1863,7 +1987,7 @@ class GenerationQueue:
         # status server does not answer (it was busy with big downloads), an empty "active" list
         # used to mean "nothing is downloading" and the job was submitted on a half-written
         # model file. Remember that BOTH stores were unreadable so the settle wait keeps waiting.
-        self._dl_status_unknown = bool(_live_none and _boot_none)
+        self._dl_status_unknown[session_ctx.current()] = bool(_live_none and _boot_none)
 
         # Dedupe by name (a file can appear in both stores).
         seen: set[str] = set()
@@ -2008,6 +2132,7 @@ class GenerationQueue:
         waited = False
         _unknown_logged = False
         while time.time() < dl_deadline:
+            self._check_cancelled_id(job_id)
             failed_needed = await self._failed_downloads_for(needed_lower)
             if failed_needed:
                 _retries_before = len(self._download_retries())
@@ -2034,7 +2159,7 @@ class GenerationQueue:
                 )
             active_needed = await self._active_downloads_for(needed_lower)
             if not active_needed:
-                if getattr(self, "_dl_status_unknown", False):
+                if self._dl_status_unknown.get(session_ctx.current(), False):
                     # The pod could not tell us what is downloading - that is NOT "settled".
                     waited = True
                     if not _unknown_logged:
@@ -2072,7 +2197,7 @@ class GenerationQueue:
                             a.get("downloaded_mb") or 0, a.get("total_mb") or 0, pct, a.get("speed_mbs") or 0,
                         )
         active_needed = await self._active_downloads_for(needed_lower)
-        if active_needed or getattr(self, "_dl_status_unknown", False):
+        if active_needed or self._dl_status_unknown.get(session_ctx.current(), False):
             logger.warning(
                 "[GenQueue] Job %s: model download(s) STILL ACTIVE or unreadable after %.0f s without progress — proceeding anyway (the boot budget rule owns early kills, NOT the queue): %s",
                 job_id, timeout_s, ", ".join(a["name"] for a in active_needed) or "(status unreadable)",
@@ -2104,6 +2229,7 @@ class GenerationQueue:
                     job.job_id, runpod_manager.state.status,
                 )
             await asyncio.sleep(5)
+            self._check_cancelled(job)
             waited += 5.0
             if waited % 300.0 == 0.0:
                 logger.info(
@@ -2246,6 +2372,7 @@ class GenerationQueue:
                 deadline = time.time() + 300
                 while missing and time.time() < deadline:
                     await asyncio.sleep(10)
+                    self._check_cancelled(job)
                     still_missing: list[dict[str, Any]] = []
                     for m in missing:
                         visible = await client.list_models_by_type(m["type"])
@@ -2550,7 +2677,10 @@ class GenerationQueue:
             # exp-breast-size-2 and exp-skislope-size-1 had its models reclaimed
             # the instant it started, so it never generated).
             keep: set[str] = set()
-            for j in self._jobs:
+            # This session's jobs only: its pod is its own (no session bound = all).
+            _sid = session_ctx.current()
+            _mine = [j for j in self._jobs if not _sid or j.session_id == _sid]
+            for j in _mine:
                 if j.status in ("pending", "preparing", "generating"):
                     for m in j.models:
                         fn = (m.get("filename") or "").strip() or (m.get("url") or "").rsplit("/", 1)[-1]
@@ -2560,7 +2690,7 @@ class GenerationQueue:
             # minus the keep-set. Deduped by filename.
             candidates: list[dict[str, Any]] = []
             seen: set[str] = set()
-            for j in self._jobs:
+            for j in _mine:
                 for m in j.models:
                     fn = (m.get("filename") or "").strip() or (m.get("url") or "").rsplit("/", 1)[-1]
                     if not fn or fn.lower() in keep or fn.lower() in seen:

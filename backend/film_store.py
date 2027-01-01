@@ -12,6 +12,7 @@ Every log line here starts with [Film]. Nothing in this module can start, stop o
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import json
 import logging
@@ -24,6 +25,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from backend import session_ctx
 from backend.config import OUTPUT_DIR
 
 logger = logging.getLogger(__name__)
@@ -320,6 +322,33 @@ def _lock_for(group: str) -> asyncio.Lock:
 
 # ------------------------------------------------------------------ registering jobs
 
+# film folder name -> the session that took it first (covers the time before its record exists)
+_name_claims: dict[str, str] = {}
+
+
+def session_film_name(group: str, session_id: str) -> str:
+    """The film name one session uses for `group`. Two sessions can pick the same name, and they must not
+    write into one film folder: the second one gets the name plus a piece of its session id. Same answer
+    every time for the same session, so every shot and still of one plan stays together."""
+    group = str(group or "").strip()
+    sid = str(session_id or "").strip()
+    if not group or not sid:
+        return group
+    name, tail = group, re.sub(r"[^A-Za-z0-9]+", "", sid)[-6:]
+    for _ in range(5):
+        key = _safe_name(name).lower()
+        rec = load_film(name)
+        owner = str((rec or {}).get("session_id") or "") or ("" if rec else _name_claims.get(key, ""))
+        if not owner or owner == sid:
+            _name_claims[key] = sid
+            if name != group:
+                logger.info("[Film] Film name '%s' belongs to another session - session '%s' uses '%s'.", group, sid, name)
+            return name
+        name = f"{name[:72]}-{tail}"   # _safe_name keeps 80 characters
+    logger.warning("[Film] No free film name found for '%s' (session '%s') - using '%s'.", group, sid, name)
+    return name
+
+
 def _has_turbo(models: list[dict[str, Any]]) -> bool:
     return any(str(m.get("filename") or "") == _H3_DRAFT_LORA for m in (models or []))
 
@@ -332,9 +361,15 @@ def register_job(job: Any) -> str:
         p = job.params
         meta = p.pop("_film", None)
         group = str(p.get("scene_group") or "").strip()
+        meta = meta if isinstance(meta, dict) else {}
+        sid = str(getattr(job, "session_id", "") or "")
+        if group and not meta.get("rerender"):
+            # stills too (frames 0): the queue matches them to their video by this name
+            own = session_film_name(group, sid)
+            if own != group:
+                group = p["scene_group"] = own
         if not group or int(p.get("frames") or 0) <= 0:
             return ""
-        meta = meta if isinstance(meta, dict) else {}
         sh = meta.get("shot") if isinstance(meta.get("shot"), dict) else {}
         try:
             idx = int(p.get("scene_index") or 0)
@@ -349,6 +384,8 @@ def register_job(job: Any) -> str:
             logger.info("[Film] New film record '%s' created (title '%s').", group, rec["title"])
         if idx <= 0:
             idx = max([int(s.get("shot") or 0) for s in rec["shots"]] + [0]) + 1
+        if sid and not rec.get("session_id"):
+            rec["session_id"] = sid
         if meta.get("script") and not rec.get("script"):
             rec["script"] = str(meta.get("script"))
         if isinstance(p.get("color_grade"), dict) and p["color_grade"] and not rec.get("grade"):
@@ -475,7 +512,8 @@ async def on_job_failed(job: Any, reason: str = "") -> None:
             why = f"stopped because shot {shot.get('shot')} failed: {shot['error']}"
             if str(getattr(job, "status", "")) == "cancelled":
                 why = f"stopped because shot {shot.get('shot')} was cancelled: {shot['error']}"
-            stopped = await generation_queue.cancel_group_pending(group, why, except_job_id=str(job.job_id))
+            stopped = await generation_queue.cancel_group_pending(
+                group, why, except_job_id=str(job.job_id), session_id=str(getattr(job, "session_id", "") or ""))
             if stopped:
                 rec2 = load_film(group) or rec
                 for s2 in rec2.get("shots") or []:
@@ -926,8 +964,9 @@ def _to_draft(params: dict[str, Any], models: list[dict[str, Any]], group: str, 
                     shot, group, family or "other", steps, params.get("steps"))
 
 
-async def queue_shot(group: str, shot_no: int, new_seed: bool, quality: str) -> str:
-    """Put one shot back in the queue (same seed unless new_seed). Returns the new job id."""
+async def queue_shot(group: str, shot_no: int, new_seed: bool, quality: str, session_id: str = "") -> str:
+    """Put one shot back in the queue (same seed unless new_seed). Returns the new job id.
+    The job belongs to `session_id`, else the film's own session."""
     from backend.generation_queue import generation_queue
     quality = "draft" if str(quality).strip().lower() == "draft" else "final"
     rec = load_film(group)
@@ -963,11 +1002,14 @@ async def queue_shot(group: str, shot_no: int, new_seed: bool, quality: str) -> 
         _to_draft(params, models, group, int(shot_no), str(params.get("_first_frame_still") or ""))
     logger.info("[Film] Re-rendering shot %s of '%s' as %s with seed %s (%s).", shot_no, group, quality, params.get("seed"),
                 "a NEW seed" if new_seed else "the same seed")
-    job = await generation_queue.add_job(
-        source=str(entry.get("source") or "ai"), models=models, params=params, recipe_id=str(entry.get("recipe_id") or ""),
-        workflow=str(entry.get("workflow") or ""), run_id=str(entry.get("run_id") or ""),
-        reference_image=str(entry.get("reference_image") or ""), face_reference=str(entry.get("face_reference") or ""),
-        control_reference=str(entry.get("control_reference") or ""), face_identities=list(entry.get("face_identities") or []))
+    params["_film"] = {"rerender": True}   # keeps this film's name, whichever session asks
+    sid = str(session_id or rec.get("session_id") or session_ctx.current() or "")
+    with session_ctx.use(sid) if sid else contextlib.nullcontext():
+        job = await generation_queue.add_job(
+            source=str(entry.get("source") or "ai"), models=models, params=params, recipe_id=str(entry.get("recipe_id") or ""),
+            workflow=str(entry.get("workflow") or ""), run_id=str(entry.get("run_id") or ""),
+            reference_image=str(entry.get("reference_image") or ""), face_reference=str(entry.get("face_reference") or ""),
+            control_reference=str(entry.get("control_reference") or ""), face_identities=list(entry.get("face_identities") or []))
     rec = load_film(group) or rec
     shot = next((s for s in rec["shots"] if int(s.get("shot") or 0) == int(shot_no)), None)
     if shot is not None:
@@ -986,16 +1028,16 @@ def _refuse_if_busy(rec: dict[str, Any], group: str, action: str) -> None:
         raise ValueError(f"{action} was not started: shot(s) {nums} are still queued or rendering. Wait until every shot has finished, then try again.")
 
 
-async def draft_all(group: str) -> list[str]:
+async def draft_all(group: str, session_id: str = "") -> list[str]:
     rec = load_film(group)
     if not rec:
         raise LookupError(f"no film '{group}'")
     _refuse_if_busy(rec, group, "Draft all")
     logger.info("[Film] Draft-all requested for '%s': re-queueing %d shot(s) as drafts (same seeds).", group, len(rec["shots"]))
-    return [await queue_shot(group, int(s.get("shot") or 0), False, "draft") for s in list(rec["shots"])]
+    return [await queue_shot(group, int(s.get("shot") or 0), False, "draft", session_id) for s in list(rec["shots"])]
 
 
-async def render_finals(group: str, shots: list[Any] | None) -> list[str]:
+async def render_finals(group: str, shots: list[Any] | None, session_id: str = "") -> list[str]:
     rec = load_film(group)
     if not rec:
         raise LookupError(f"no film '{group}'")
@@ -1010,4 +1052,4 @@ async def render_finals(group: str, shots: list[Any] | None) -> list[str]:
         raise ValueError("no shots to render: none were listed and none are approved")
     _refuse_if_busy(rec, group, "Render finals")
     logger.info("[Film] Render-finals requested for '%s': shots %s at full quality (same seeds).", group, want)
-    return [await queue_shot(group, n, False, "final") for n in want]
+    return [await queue_shot(group, n, False, "final", session_id) for n in want]
