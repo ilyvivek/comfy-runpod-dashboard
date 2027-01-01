@@ -1410,3 +1410,11 @@ Numbers: main 18 steps, 121k average; 6 helpers (4 implementers, 2 investigators
 Good: one contract file with settled function names let four implementers work at once on separate files; all seven test sets passed together at the end; the next two stages were mapped meanwhile.
 Misses: the main chat listed every caller again although the hand-off already held a map (about 40k of context); the eight-file helper and the safe-exit helper ran over the context limit.
 Next time: brief helpers straight from the hand-off's map; at most four files per helper.
+
+## 2027-01-01 — Claude Code — Parallel sessions stage 3: queue per session
+
+Parallel sessions stage 3 (queue per session), stage 4 contract written. Not built (user's wish).
+Numbers: main 14 steps at 112k avg (over the cutoff after 10); 3 parallel helpers: films/sizing 12 steps/91k, generate step 22/112k, queue 23/147k. No polling, no build, no rework. 10 test files run side by side.
+Good: contract file with exact names first; three helpers on separate files needed no follow-up; tests proven able to fail.
+Misses: queue helper bloated (one 2,600-line file, 5 items incl. tests and a second file); main chat printed ~500 lines of queue/main code to write the contract although the map already held it.
+Next time: for a rewrite of one big module use two helpers in sequence (code, then tests); write the contract from the map and open only the unclear functions.
