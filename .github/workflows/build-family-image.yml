@@ -61,12 +61,17 @@ jobs:
             local mtype="$2"
             local filename="$3"
             local dest="./baked_models/${filename}"
-            echo "Downloading ${filename} (${mtype}) with aria2c (16 connections + auto-resume)..."
+            echo "Resolving download URL for ${filename} (${mtype})..."
+            local dl_url="${url}"
             if [ -n "${CIVITAI_API_KEY:-}" ]; then
-              aria2c -x 16 -s 16 -k 4M --max-tries=5 --retry-wait=5 --continue=true --summary-interval=15 --header="Authorization: Bearer ${CIVITAI_API_KEY}" -d "./baked_models" -o "${filename}" "${url}"
-            else
-              aria2c -x 16 -s 16 -k 4M --max-tries=5 --retry-wait=5 --continue=true --summary-interval=15 -d "./baked_models" -o "${filename}" "${url}"
+              local redir
+              redir=$(curl -fsSI -H "Authorization: Bearer ${CIVITAI_API_KEY}" -o /dev/null -w '%{redirect_url}' "${url}" || true)
+              if [ -n "${redir}" ]; then
+                dl_url="${redir}"
+              fi
             fi
+            echo "Downloading ${filename} (${mtype}) with aria2c (16 connections + auto-resume)..."
+            aria2c -x 16 -s 16 -k 4M --max-tries=5 --retry-wait=5 --continue=true --summary-interval=15 -d "./baked_models" -o "${filename}" "${dl_url}"
             split -b 7G -d "${dest}" "${dest}.part_"
             rm -f "${dest}"
             ls -lh "${dest}".part_*
