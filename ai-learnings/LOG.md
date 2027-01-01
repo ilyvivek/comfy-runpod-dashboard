@@ -1341,3 +1341,12 @@ Misses: the start context was already large and the main chat printed a whole 30
 Good: backend/UI contract written up front, no clashes; review caught a zeroed video count, wiped Gallery pictures, wrong pod cost, and another chat's save check that compared only data length.
 Another session committed our half-finished ah_create.js and built an exe from it mid-edit.
 Next time: commit our own finished item as soon as its review passes, so a parallel session cannot pick up half of it.
+
+## 2027-01-01 — Claude Code — Plan-card review, leftover fixes and one rebuild
+
+- Task: review of the plan-card commit, mock-page checks, leftover fixes, one rebuild (commit 49c021f).
+- Numbers: main 17 steps at 119k average; three helpers, 14-30 steps at 104-145k average; one build; one commit before this entry.
+- Went well: the review found a frozen parked-pod countdown in another session's commit; fixes and page checks ran side by side; the fixes were page-tested before the build.
+- Misses: the review printed about 35k tokens of code and diffs into the main chat in the second look-up, which set the high average. All three helpers passed 100k average. The computer went idle for about 8 hours in the middle of a helper's check.
+- Next time: review a large diff by function with a helper naming the suspect hunks.
+- Scorecard note: "build 3 in main" is a false hit (read-only pre-build check and file listings); the 7h53m wait was the computer being idle.
