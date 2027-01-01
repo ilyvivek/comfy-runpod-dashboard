@@ -335,6 +335,20 @@ async def restore_ai_config(harness: dict, label: str) -> None:
         print(f"[harness {label}] Could not restore the user's AI configuration '{orig}': {e}", flush=True)
 
 
+async def click_new_session(page, button_id: str = "ah-ses-new-btn") -> tuple[str, bool]:
+    """Press a New button and return (session id, reused). The server may hand back an unused empty
+    session instead of a brand-new id, so the id is read from the reply, not found by comparing lists.
+    A reused id can belong to the user from before the run: cleanup must never delete it."""
+    def _is_create(r) -> bool:
+        return r.request.method == "POST" and r.url.split("?")[0].rstrip("/").endswith("/api/sessions")
+
+    async with page.expect_response(_is_create, timeout=15000) as info:
+        if not await page.evaluate("(id) => { const b = document.getElementById(id); if (!b) return false; b.click(); return true; }", button_id):
+            raise RuntimeError(f"no button #{button_id}")
+    data = await (await info.value).json()
+    return str(data["session"]["id"]), bool(data.get("reused"))
+
+
 async def use_test_session(harness: dict, label: str) -> None:
     """Live cases never chat inside one of the user's sessions: the session list and the open session are
     remembered, the case starts in a fresh session, and standard_teardown deletes every session the run made
@@ -345,11 +359,20 @@ async def use_test_session(harness: dict, label: str) -> None:
         harness["_ses_orig"] = d.get("active_id") or ""
         pending_update(ses_before=harness["_ses_before"], ses_orig=harness["_ses_orig"])
         page = harness["driver"].page
-        made = await page.evaluate("""() => { const b = document.getElementById('ah-ses-new-btn') || document.getElementById('ah-ses-slim-new-btn');
-            if (!b) return false; b.click(); return true; }""")
+        button = await page.evaluate("""() => ['ah-ses-new-btn', 'ah-ses-slim-new-btn'].find((id) => document.getElementById(id)) || ''""")
+        made = ""
+        if button:
+            sid, reused = await click_new_session(page, button)
+            made = f"reused the unused session {sid}" if reused else f"started a fresh session {sid}"
+            if reused:
+                # It held nothing before, so it now belongs to the test: cleanup deletes it with the test's chat in it.
+                harness["_ses_before"] = [x for x in harness["_ses_before"] if x != sid]
+                if harness["_ses_orig"] == sid:
+                    harness["_ses_orig"] = ""
+                pending_update(ses_before=harness["_ses_before"], ses_orig=harness["_ses_orig"])
         await asyncio.sleep(1.5)
         print(f"[harness {label}] Test session: the user's {len(harness['_ses_before'])} session(s) remembered (open: '{harness['_ses_orig']}'); "
-              f"{'started a fresh session for the case' if made else 'no new-session button found, the case runs in the open session'}.", flush=True)
+              f"{made or 'no new-session button found, the case runs in the open session'}.", flush=True)
     except Exception as e:  # noqa: BLE001
         print(f"[harness {label}] Could not remember the user's sessions (non-fatal): {e}", flush=True)
 
@@ -803,7 +826,7 @@ async def send_with_refusal_ladder(harness: dict, label: str, prompt: str, tag: 
             # Race fix (2026-12-22): the new-session reset (session created, pod reset, assistant context cleared) finishes
             # several seconds after the click; a prompt sent before that gets cancelled by the late clear. Wait for
             # "Started new session", then until no reset line has appeared for 5 s (max 40 s).
-            settle_re = ("Started new session", "context cleared", "Chat cleared", "Pod terminated", "Restored chat sealed")
+            settle_re = ("Started new session", "Kept the unused session", "context cleared", "Chat cleared", "Pod terminated", "Restored chat sealed")
             t_s = time.time()
             seen_new = False
             last_reset = time.time()
@@ -813,7 +836,7 @@ async def send_with_refusal_ladder(harness: dict, label: str, prompt: str, tag: 
                 for ln in lines_now[n_seen:]:
                     if any(k in ln for k in settle_re):
                         last_reset = time.time()
-                        if "Started new session" in ln:
+                        if "Started new session" in ln or "Kept the unused session" in ln:
                             seen_new = True
                 n_seen = len(lines_now)
                 if seen_new and time.time() - last_reset >= 5.0:

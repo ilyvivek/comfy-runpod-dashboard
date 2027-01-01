@@ -110,7 +110,7 @@ async def teardown(harness: dict) -> None:
         except Exception:
             pass
         for sid in list(dict.fromkeys(list(st.get("made", [])) + extra)):
-            if sid == st.get("orig_active"):
+            if sid == st.get("orig_active") or sid in set(st.get("before_ids") or []):
                 continue
             try:
                 await api(harness, f"/api/sessions/{sid}", "DELETE")
@@ -139,17 +139,19 @@ async def teardown(harness: dict) -> None:
 
 
 async def _new_session(h: dict, flask: bool = False) -> str:
-    page = h["driver"].page
-    before = {s["id"] for s in (await api(h, "/api/sessions")).get("sessions", [])}
-    await page.evaluate(f"() => document.getElementById('{'ah-ses-exp-btn' if flask else 'ah-ses-new-btn'}').click()")
-    for _ in range(30):
-        await asyncio.sleep(0.4)
-        now = (await api(h, "/api/sessions"))
-        new = [s["id"] for s in now.get("sessions", []) if s["id"] not in before]
-        if new:
-            _s(h)["made"].append(new[0])
-            return new[0]
-    return ""
+    try:
+        sid, _reused = await aflow.click_new_session(h["driver"].page, "ah-ses-exp-btn" if flask else "ah-ses-new-btn")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[harness {LABEL}] could not start a session: {exc}", flush=True)
+        return ""
+    await asyncio.sleep(1.0)  # the page finishes switching
+    st = _s(h)
+    if _reused and sid != st.get("orig_active") and sid in (st.get("before_ids") or []):
+        # It held nothing before, so it now belongs to the test: teardown deletes it with the test's chat in it.
+        st["before_ids"] = [x for x in st["before_ids"] if x != sid]
+    if sid not in set(st.get("before_ids") or []):   # the session open before the run is never deleted
+        st["made"].append(sid)
+    return sid
 
 
 # ----------------------------------------------------------------------------------------------- 1 header

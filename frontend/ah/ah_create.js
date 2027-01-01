@@ -856,14 +856,27 @@
             .map((r) => `/api/outputs/thumb?date=${encodeURIComponent(r.date)}&name=${encodeURIComponent(r.name)}`);
     }
 
+    // a session's card = its own pictures plus the ones added from the Gallery (same merge as the server)
+    function setRailMedia(cur, own, count, videos) {
+        const key = (u) => {
+            const url = new URL(u, location.origin);
+            const name = url.searchParams.get("name");
+            if (name) return `${url.searchParams.get("date") || ""}/${name}`;
+            return url.pathname.split("/").slice(-2).map(decodeURIComponent).join("/");
+        };
+        const mine = new Set((cur.id === S.activeId ? doneImages().map((r) => `${r.date || ""}/${r.name}`) : []).concat(own.map(key)));
+        const extra = (cur.added_thumbs || []).filter((u) => !mine.has(key(u)));
+        cur.thumbs = own.slice(0, 1).concat(extra, own.slice(1)).slice(0, 4);
+        cur.image_count = count + extra.length;
+        cur.video_count = videos;
+    }
+
     // the sessions rail follows what is in the panel right now (no waiting for a reload)
     function refreshRailRow() {
         const cur = S.sessions.find((x) => x.id === S.activeId);
         if (!cur) return;
         if (hasOwnOutputRecords()) {
-            cur.thumbs = sessionThumbs();
-            cur.image_count = doneImages().length;
-            cur.video_count = doneImages().filter((r) => isVideoName(r.name)).length;
+            setRailMedia(cur, sessionThumbs(), doneImages().length, doneImages().filter((r) => isVideoName(r.name)).length);
         }
         revealActiveIfUsed("new output");
         renderSessionsRail();
@@ -938,7 +951,8 @@
             // keep the rail in step (thumbs, counts) without a full reload
             const cur = S.sessions.find((s) => s.id === id);
             if (cur) {
-                if (payload.thumbs) { cur.thumbs = payload.thumbs; cur.image_count = payload.image_count; cur.video_count = payload.video_count; }
+                if (saved && saved.session && saved.session.added_thumbs) cur.added_thumbs = saved.session.added_thumbs;
+                if (payload.thumbs) setRailMedia(cur, payload.thumbs, payload.image_count, payload.video_count);
                 cur.messages_count = payload.messages_count;
                 cur.owned_keys = S.outputs.concat(S.pods).map((r) => r.k);
                 if (payload.cost_usd) cur.cost_usd = payload.cost_usd;
@@ -1044,7 +1058,7 @@
         if (S.outputs.length !== before) clog(`Cleaned the saved outputs of "${ses.title}": ${before} records -> ${S.outputs.length} (duplicates and deleted images removed).`);
         for (const r of S.outputs) { if (r.k) S.owner[r.k] = ses.id || S.activeId; if (r.name && r.exp_id) S.expIds[r.name] = r.exp_id; }
         for (const r of S.pods) S.owner[r.k] = ses.id || S.activeId;
-        if (S.outputs.length !== before) { const cur = S.sessions.find((x) => x.id === ses.id); if (cur) { cur.thumbs = sessionThumbs(); cur.image_count = doneImages().length; } scheduleSave("duplicate image records cleaned"); }
+        if (S.outputs.length !== before) { const cur = S.sessions.find((x) => x.id === ses.id); if (cur) setRailMedia(cur, sessionThumbs(), doneImages().length, doneImages().filter((r) => isVideoName(r.name)).length); scheduleSave("duplicate image records cleaned"); }
         const ex = ses.experiment_state || {};
         S.expRatings = Object.assign({}, ex.ratings || {});
         S.expNotes = Object.assign({}, ex.notes || {});
@@ -8011,8 +8025,12 @@
             if (tl && busy) {
                 tl.querySelectorAll("[data-exec-start]").forEach((el) => { el.textContent = fmtDuration(serverNow(S.podStatus) - Number(el.dataset.execStart)); });
             }
-            if (tl && (S.outputs || []).some((r) => r.delete_at || r.deleteAt)) {
-                tl.querySelectorAll("[data-delete-at]").forEach((el) => { el.textContent = fmtMin(Number(el.dataset.deleteAt) - Date.now() / 1000); });
+            if (tl) {
+                // a parked pod's countdown ticks while idle too (its time lives on the pod, not on an output record)
+                tl.querySelectorAll("[data-delete-at]").forEach((el) => {
+                    const text = fmtMin(Number(el.dataset.deleteAt) - Date.now() / 1000);
+                    if (el.textContent !== text) el.textContent = text;
+                });
             }
             const stN = String(st.status || "offline").toLowerCase();
             if (stN === "creating" || stN === "starting" || stN === "running" || stN === "terminating") renderPodCard();   // search / billed clocks tick every second

@@ -600,10 +600,10 @@ async def check_fresh_outputs_ui(harness: dict) -> dict:
         # chat Plan cards (403f2e8): video rows are muted first-frame <video> tiles, no broken-image icon
         pc = await page.evaluate("""() => { const root = document.getElementById('ah-chat') || document.body;
             const vids = [...root.querySelectorAll('.ah-ps-vid')];
-            const imgs = [...root.querySelectorAll('.ah-ps-th img, .ah-ps-tn img, .ah-plan-strip img, .ah-ps-strip img')];
+            const imgs = [...root.querySelectorAll('.ah-ps-pic img, .ah-plan-strip img, .ah-ps-strip img')];
             const broken = imgs.filter(i => i.complete && i.naturalWidth === 0 && i.style.visibility !== 'hidden' && i.offsetParent !== null).length;
             const hiddenVid = vids.filter(v => v.style.visibility === 'hidden').length;
-            const first = root.querySelector('.ah-ps-vid, .ah-ps-th, .ah-ps-tn'); if (first) first.scrollIntoView({block: 'center'});
+            const first = root.querySelector('.ah-ps-vid, .ah-ps-pic'); if (first) first.scrollIntoView({block: 'center'});
             return { planVideos: vids.length, hiddenVideos: hiddenVid, loadedVideos: vids.filter(v => v.videoWidth > 0).length, imgs: imgs.length, brokenImgs: broken }; }""")
         await asyncio.sleep(1.0)
         await harness["driver"].screenshot(f"{LABEL}_plan_cards_{w}x{hh}")

@@ -2430,7 +2430,7 @@ html.ah .ah-ps-kv { display: flex; gap: 12px; font-size: 12.5px; line-height: 1.
 html.ah .ah-ps-kv .ah-ps-k { width: 64px; flex: none; margin: 0; text-transform: none; letter-spacing: 0; font-size: 12px; }
 html.ah .ah-ps-kv .ah-ps-v { flex: 1; min-width: 0; color: var(--dim); white-space: pre-wrap; overflow-wrap: anywhere; }
 html.ah .ah-ps-item .ah-ps-models { margin: 2px 0; }
-html.ah .ah-ps-designs { padding: 12px 16px 4px; border-top: 1px solid var(--line); }
+html.ah .ah-ps-designs { padding: 12px 16px 16px; border-top: 1px solid var(--line); }
 
 /* boot-failure notice (the old banner, restyled) */
 html.ah #assistant-messages .ah-boot-note {

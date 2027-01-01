@@ -48,7 +48,7 @@ def _req(sa, **kw):
 async def _check_round_trip(harness: dict) -> dict:
     from backend import sessions_api as sa
 
-    created = sa.create_session(sa.SessionCreateRequest(title="New session"))
+    created = await sa.create_session(sa.SessionCreateRequest(title="New session"))
     sid = created["session"]["id"]
     hist = [{"role": "user", "content": "Create image"}, {"role": "assistant", "content": "Here is a plan ```app-plan```"}]
     sa.patch_session(sid, _req(
@@ -89,7 +89,7 @@ async def _check_per_session(harness: dict) -> dict:
     from backend import sessions_api as sa
 
     first = harness["b1218a"]["sid"]
-    second = sa.create_session(sa.SessionCreateRequest(title="Second"))["session"]["id"]
+    second = (await sa.create_session(sa.SessionCreateRequest(title="Second")))["session"]["id"]
     b = sa.get_session(second)["session"]
     a = sa.activate_session(first)["session"]
     ok = (not b["history"] and not b["outputs"] and not b["chat_html"] and len(a["history"]) == 2 and len(a["outputs"]) == 1)
@@ -118,7 +118,7 @@ async def _check_caps_and_atomic(harness: dict) -> dict:
 async def _check_ai_naming(harness: dict) -> dict:
     from backend import sessions_api as sa
 
-    sid = sa.create_session(sa.SessionCreateRequest(title="New session"))["session"]["id"]
+    sid = (await sa.create_session(sa.SessionCreateRequest(title="New session")))["session"]["id"]
     orig = sa._ai_title
     notes = []
     try:
@@ -129,7 +129,7 @@ async def _check_ai_naming(harness: dict) -> dict:
         notes.append(f"AI path -> {r1['title']!r} ({r1['source']})")
         ok1 = r1["title"] == "Velvet Hour" and r1["source"] == "ai"
 
-        sid2 = sa.create_session(sa.SessionCreateRequest(title="New session"))["session"]["id"]
+        sid2 = (await sa.create_session(sa.SessionCreateRequest(title="New session")))["session"]["id"]
 
         async def bad(prompt):
             return ""  # what _ai_title returns on ANY error

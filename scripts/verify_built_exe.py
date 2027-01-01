@@ -1235,6 +1235,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
     ],
     "backend.sessions_api": [
         ("general feedback restore (2027-01-01)", "[Sessions] General feedback restore: restored %d, already stored %d, skipped %d%s.", "string"),
+        ("Gallery pictures kept in their own list (add_thumbs, 2027-01-01)", "[Sessions] Gallery pictures for session %s: %d sent, %d new to it.", "string"),
     ],
     "backend.experiments": [
         # 2026-09-24 (Mods_to_make.md "Now"): comparison-experiment history +
@@ -1743,6 +1744,7 @@ def main() -> int:
         ("frontend/ah/ah_create.js", "This result: ${esc(it.value)}"),
         ("frontend/ah/ah_pages.js", "async function savedFacts(c)"),
         ("frontend/ah/ah_gallery.js", "window.__ahSessionRevealed"),
+        ("frontend/ah/ah_gallery.js", "add_thumbs: urls"),
         ("frontend/ah/ah_create.css", "ah-ses-cover"),
         ("frontend/ah/ah_create.css", "ah-ps-pic"),
         # 2026-12-31: the Civitai upload driver ships inside the exe.

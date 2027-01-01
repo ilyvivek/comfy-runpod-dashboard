@@ -21,7 +21,7 @@ from datetime import datetime
 from html.parser import HTMLParser
 from typing import Any
 
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
@@ -59,6 +59,7 @@ MAX_TRANSCRIPT = 400        # transcript lines
 MAX_CHAT_HTML = 600000      # characters of the rendered chat
 MAX_INLINE_IMAGES = 80
 MAX_OUTPUTS = 400           # per-session image / job records
+MAX_ADDED_THUMBS = 200      # pictures added to a session from the Gallery
 
 
 class SessionCreateRequest(BaseModel):
@@ -71,6 +72,7 @@ class SessionPatchRequest(BaseModel):
     named_by_ai: bool | None = None
     is_experiment: bool | None = None
     thumbs: list[str] | None = None
+    add_thumbs: list[str] | None = None
     image_count: int | None = None
     cost_usd: float | None = None
     messages_count: int | None = None
@@ -177,6 +179,49 @@ def _save_unlocked(data: dict[str, Any]) -> None:
             time.sleep(0.05 * (attempt + 1))
 
 
+def _thumb_key(url: str) -> tuple[str, str]:
+    """(date, name) of a picture address, so the same picture matches whatever its &v= says."""
+    try:
+        parts = urlsplit(url)
+        query = parse_qs(parts.query)
+        if query.get("name"):
+            return (query.get("date") or [""])[0], query["name"][0]
+        path = [unquote(p) for p in parts.path.split("/") if p]
+        if len(path) >= 2:
+            return path[-2], path[-1]
+    except ValueError:
+        pass
+    return "", url
+
+
+def _added_thumbs(s: dict[str, Any]) -> list[str]:
+    """Gallery pictures added to this session: one per picture, files that are gone left out."""
+    stored = s.get("added_thumbs")
+    if not isinstance(stored, list):
+        return []
+    out_root = data_dir() / "outputs"
+    seen: set[tuple[str, str]] = set()
+    added: list[str] = []
+    for u in stored:
+        if not isinstance(u, str) or not u:
+            continue
+        date, name = key = _thumb_key(u)
+        if key in seen:
+            continue
+        seen.add(key)
+        if date and out_root.is_dir() and not (out_root / date / name).is_file():
+            continue
+        added.append(u)
+    return added
+
+
+def _merge_added(s: dict[str, Any], own: list[str], own_keys: set[tuple[str, str]]) -> tuple[list[str], int]:
+    """Preview strip = newest own picture, then added ones, then the other own ones (max 4).
+    Also returns how many added pictures are not already among the session's own."""
+    extra = [u for u in _added_thumbs(s) if _thumb_key(u) not in own_keys]
+    return (own[:1] + extra + own[1:])[:4], len(extra)
+
+
 def _clean_thumbs_and_count(s: dict[str, Any]) -> tuple[list[str], int, int]:
     """Deduplicate session outputs by image name and drop deleted or missing-on-disk files so
     the sessions rail never shows duplicate counts or broken thumbnails for older sessions."""
@@ -202,7 +247,8 @@ def _clean_thumbs_and_count(s: dict[str, Any]) -> tuple[list[str], int, int]:
             for d, n in reversed(live[-4:])
         ]
         _vids = sum(1 for _d, _n in live if _n.lower().endswith((".mp4", ".webm")))
-        return thumbs, len(live), _vids
+        thumbs, extra = _merge_added(s, thumbs, set(live))
+        return thumbs, len(live) + extra, _vids
 
     # Fallback for sessions without outputs array: deduplicate stored thumbs
     deduped: list[str] = []
@@ -213,7 +259,8 @@ def _clean_thumbs_and_count(s: dict[str, Any]) -> tuple[list[str], int, int]:
             continue
         seen_u.add(su)
         deduped.append(su)
-    return deduped[:4], int(s.get("image_count") or 0), int(s.get("video_count") or 0)
+    thumbs, extra = _merge_added(s, deduped, {_thumb_key(u) for u in deduped})
+    return thumbs, int(s.get("image_count") or 0) + extra, int(s.get("video_count") or 0)
 
 
 def _first_user_message(s: dict[str, Any]) -> str:
@@ -285,7 +332,7 @@ def _is_empty_session(s: dict[str, Any]) -> bool:
     # Messages, AI memory, output/job/pod records and pictures (cost_usd is ignored: it is
     # copied from whatever pod happens to be running, not from something done in this session).
     for field in ("messages", "messages_count", "history", "transcript", "inline_images",
-                  "outputs", "outputs_deleted", "thumbs", "image_count", "video_count"):
+                  "outputs", "outputs_deleted", "thumbs", "added_thumbs", "image_count", "video_count"):
         if s.get(field):
             return False
     state = s.get("experiment_state") or {}
@@ -319,6 +366,7 @@ def _public_session(s: dict[str, Any]) -> dict[str, Any]:
         "updated_at": float(s.get("updated_at") or s.get("created_at") or time.time()),
         "is_experiment": bool(s.get("is_experiment", False)),
         "thumbs": thumbs,
+        "added_thumbs": _added_thumbs(s),
         "image_count": img_count,   # all finished outputs (videos included)
         "video_count": vid_count,   # how many of those are videos (2026-12-20)
         "cost_usd": round(float(s.get("cost_usd") or 0.0), 4),
@@ -444,6 +492,13 @@ def _apply_patch(found: dict[str, Any], req: "SessionPatchRequest") -> None:
         found["is_experiment"] = bool(req.is_experiment)
     if req.thumbs is not None:
         found["thumbs"] = [str(u) for u in req.thumbs if u][:8]
+    if req.add_thumbs is not None:
+        stored = found.get("added_thumbs")
+        merged: dict[tuple[str, str], str] = {}
+        for u in [*req.add_thumbs, *(stored if isinstance(stored, list) else [])]:   # new ones first
+            if isinstance(u, str) and u:
+                merged.setdefault(_thumb_key(u), u)
+        found["added_thumbs"] = list(merged.values())[:MAX_ADDED_THUMBS]
     if req.image_count is not None:
         found["image_count"] = max(0, int(req.image_count))
     if req.cost_usd is not None:
@@ -644,14 +699,23 @@ def patch_session(session_id: str, req: SessionPatchRequest) -> dict[str, Any]:
         found = next((s for s in data["sessions"] if s["id"] == session_id), None)
         if not found:
             raise HTTPException(status_code=404, detail=f"Session '{session_id}' was not found.")
+        before = _clean_thumbs_and_count(found)[1] if req.add_thumbs is not None else 0
         _apply_patch(found, req)
         _save_unlocked(data)
+        added_new = None
+        if req.add_thumbs is not None:
+            added_new = max(0, _clean_thumbs_and_count(found)[1] - before)
+            logger.info("[Sessions] Gallery pictures for session %s: %d sent, %d new to it.",
+                        session_id, len(req.add_thumbs), added_new)
         logger.info(
             "[Sessions] Saved session %s: %d chat line(s), %d AI-memory entr(ies), %d output record(s), %d chars of rendered chat.",
             session_id, len(found.get("messages") or []), len(found.get("history") or []),
             len(found.get("outputs") or []), len(found.get("chat_html") or ""),
         )
-        return {"ok": True, "session": _public_session(found)}
+        reply = {"ok": True, "session": _public_session(found)}
+        if added_new is not None:
+            reply["added_new"] = added_new
+        return reply
 
 
 @router.post("/{session_id}/save")

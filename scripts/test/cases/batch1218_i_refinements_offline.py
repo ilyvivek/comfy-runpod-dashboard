@@ -66,9 +66,9 @@ async def check_sessions_order_and_deleted_offline(harness: dict) -> dict:
         orig_df = sessions_api.data_file
         try:
             sessions_api.data_file = lambda _name: sf
-            s1 = sessions_api.create_session(sessions_api.SessionCreateRequest(title="First"))["session"]
+            s1 = (await sessions_api.create_session(sessions_api.SessionCreateRequest(title="First")))["session"]
             await asyncio.sleep(0.05)
-            s2 = sessions_api.create_session(sessions_api.SessionCreateRequest(title="Second"))["session"]
+            s2 = (await sessions_api.create_session(sessions_api.SessionCreateRequest(title="Second")))["session"]
             await asyncio.sleep(0.05)
 
             sessions_api.patch_session(

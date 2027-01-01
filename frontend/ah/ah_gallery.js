@@ -1737,12 +1737,13 @@
             closePopup();
             if (!s) return;
             const urls = items.filter((it) => !isVideo(it.name)).map((it) => it.thumb ? `${it.thumb}&v=${it.mtime || 0}` : `${it.url}?v=${it.mtime || 0}`);
-            const thumbs = Array.from(new Set(urls.concat(s.thumbs || []))).slice(0, 8);
+            if (!urls.length) { gtoast("Only pictures can be added to a session's preview strip, not videos.", "error"); return; }
             try {
-                await apiJson(`/api/sessions/${encodeURIComponent(s.id)}`, { method: "PATCH", body: JSON.stringify({ thumbs, image_count: (s.image_count || 0) + urls.length }) });
-                gtoast(`Added ${urls.length} image(s) to “${s.title}”.`);
+                const reply = await apiJson(`/api/sessions/${encodeURIComponent(s.id)}`, { method: "PATCH", body: JSON.stringify({ add_thumbs: urls }) });
+                const added = Number(reply && reply.added_new) || 0;
+                gtoast(added ? `Added ${added} image(s) to “${s.title}”.` : `Nothing new to add: “${s.title}” already has those pictures.`);
                 window.dispatchEvent(new CustomEvent("ah-sessions-changed"));
-                glog(`Added ${urls.length} image(s) to session '${s.title}' (${s.id}).`);
+                glog(`Sent ${urls.length} image(s) to session '${s.title}' (${s.id}); ${added} were new.`);
             } catch (err) {
                 gtoast(`Could not update the session: ${err && err.message || err}`, "error");
             }
@@ -2755,7 +2756,10 @@
             const fill = x.fill;
             x.fill = null;
             fill().then((more) => { Object.assign(x, more); if (expEntry(currentViewerItem()) === x) renderExpPanel(); })
-                .catch((err) => glog(`Could not load the models and settings of ${x.name}: ${err && err.message || err}`));
+                .catch((err) => {
+                    glog(`Could not load the models and settings of ${x.name}: ${err && err.message || err}`);
+                    if (expEntry(currentViewerItem()) === x) gtoast("Could not load this result's models and settings.", "error");
+                });
         }
         const info = $("ah-v-exp-info"), html = expInfoHtml(x);
         if (info.__html !== html) { info.innerHTML = html; info.__html = html; }   // untouched when nothing changed, so a text selection stays
