@@ -120,6 +120,8 @@ class Api:
                 return Resp(200, {"status": "RUNNING", "gpu": {"count": 1}, "cost": 0.5})
 
             async def delete(self, url, headers=None):
+                if "/templates/" in url:
+                    return Resp(204)          # a failed launch deletes its own template
                 pid = url.split("/")[-1]
                 if pid in api.bad_delete:
                     return Resp(500)

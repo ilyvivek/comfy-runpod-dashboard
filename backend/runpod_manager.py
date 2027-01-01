@@ -987,6 +987,7 @@ class SharedPods:
         self.spend = SpendGate()
         # Race pods that bill but are no manager's session pod: pod id -> $/h.
         self.background_rates: dict[str, float] = {}
+        self.listed_pod_ids: set[str] = set()   # every pod id an account listing has shown
         # SHUTDOWN FLAG (2026-11-29, seen live: 7 orphaned volumes): app close /
         # terminate-all sets this; the DC-hop loop checks it before creating a
         # NEW volume, so a shutdown in the middle of a hop cannot spawn another
@@ -1074,6 +1075,34 @@ def _spend_scope(fn):
     return wrapper
 
 
+# The one-off template made by the launch running in this context.
+_TEMPLATE_HELD: "contextvars.ContextVar[dict]" = contextvars.ContextVar("crd_template_held")
+
+
+def _template_scope(fn):
+    """A launch that ends without a pod (refused, failed, stopped) deletes the template it made."""
+    @functools.wraps(fn)
+    async def wrapper(self, *args, **kwargs):
+        held: dict = {}
+        token = _TEMPLATE_HELD.set(held)
+        try:
+            return await fn(self, *args, **kwargs)
+        except BaseException:
+            if held.get("id"):
+                await asyncio.shield(self._drop_failed_template(held))
+            raise
+        finally:
+            _TEMPLATE_HELD.reset(token)
+    return wrapper
+
+
+def _note_unsure_deploy() -> None:
+    """A deploy request got no reply, so a pod may exist: the launch's template is kept."""
+    held = _TEMPLATE_HELD.get(None)
+    if held is not None:
+        held["unsure"] = True
+
+
 def _spend_take(rate: float) -> bool:
     """Reserve $/h for one request that can start billing. Synchronous; False = no room."""
     got = pod_managers.shared.spend.reserve(rate, pod_managers.app_spend_rate())
@@ -1083,6 +1112,14 @@ def _spend_take(rate: float) -> bool:
     if held is not None:
         held.append(got)
     return True
+
+
+def _forget_gone_pods(candidates: set, listed: set) -> None:
+    """Stop counting extra pods that a full account listing no longer has. Ends nothing."""
+    for pid in candidates - listed:
+        rate = pod_managers.shared.background_rates.pop(pid, None)
+        if rate is not None:
+            logger.info("[PodManager] Pod %s is no longer on the account - its $%.2f/h is no longer counted under the spending limit.", pid, rate)
 
 
 def _spend_done() -> None:
@@ -1499,6 +1536,8 @@ class RunPodManager:
         """
         if not RUNPOD_API_KEY:
             return {"ok": False, "pods": [], "error": "RUNPOD_API_KEY is not set in .env"}
+        before = set(pod_managers.shared.background_rates)   # ids added during the listing stay counted
+        complete = True   # False = some pods may be missing from this listing
         try:
             async with httpx.AsyncClient(timeout=30.0) as client:
                 resp = await client.get(f"{REST_URL}/pods", headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
@@ -1523,8 +1562,11 @@ class RunPodManager:
                         headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"},
                     )
                     if resp.status_code != 200:
+                        complete = False
                         break
                     page_raw = resp.json()
+                else:
+                    complete = False   # page cap reached
                 raw = collected
         except httpx.TransportError as exc:
             # ADDRESS FALLBACK (2026-12-23): the REST address could not be reached at all (DNS /
@@ -1532,7 +1574,9 @@ class RunPodManager:
             logger.warning("[PodManager] Pod list: the REST address %s could not be reached (%s: %s) - trying the GraphQL address %s instead.", REST_URL, type(exc).__name__, exc, GRAPHQL_URL)
             try:
                 _gq = await self._graphql("query { myself { pods { id name desiredStatus costPerHr } } }")
-                raw = ((_gq.get("myself") or {}).get("pods")) or []
+                raw = ((_gq.get("myself") or {}).get("pods"))
+                complete = isinstance(raw, list)
+                raw = raw or []
                 logger.warning("[PodManager] Pod list: the GraphQL fallback worked - %d pod(s) listed.", len(raw))
             except Exception as exc2:
                 logger.warning("[PodManager] Pod list: GraphQL fallback ALSO failed (%s) after the REST failure (%s).", exc2, exc)
@@ -1545,7 +1589,7 @@ class RunPodManager:
             # A non-list means an unexpected shape — log it loudly and return
             # nothing rather than crash.
             logger.warning("[PodManager] Pod list returned an unexpected shape (%s) — expected a list.", type(raw).__name__)
-            return {"ok": True, "pods": [], "error": None}
+            return {"ok": True, "pods": [], "error": None, "complete": False}
         for p in raw:
             if not isinstance(p, dict):
                 continue
@@ -1571,7 +1615,12 @@ class RunPodManager:
             len(pods), len(running),
             ", ".join(sorted(str(m.state.pod_id) for m in self._peers() if m.state.pod_id)) or "none",
         )
-        return {"ok": True, "pods": pods, "error": None}
+        listed = {p["id"] for p in pods}
+        # Normal use: only a pod that an earlier listing showed counts as removed (a new pod can be listed late).
+        if complete:
+            _forget_gone_pods(before & pod_managers.shared.listed_pod_ids, listed)
+        pod_managers.shared.listed_pod_ids |= listed
+        return {"ok": True, "pods": pods, "error": None, "complete": complete}
 
     async def terminate_foreign_pod(self, pod_id: str) -> dict[str, Any]:
         """Terminate ONE pod by id — used by the homepage stray-pod scanner.
@@ -2877,10 +2926,35 @@ class RunPodManager:
         logger.info("[PodManager] Ephemeral template created: %s (deleted automatically when the pod terminates).", template_id)
         return template_id
 
+    async def _drop_failed_template(self, held: dict) -> None:
+        """Delete a failed launch's template, unless a pod may still use it. Never raises."""
+        tid = str(held.get("id") or "")
+        try:
+            shared = pod_managers.shared
+            pods = set(held.get("pods") or ())
+            maybe_alive = (
+                bool(held.get("unsure"))
+                or bool(set(self._all_pod_ids) - set(held.get("before") or ()))
+                or any(p in shared.background_rates or p in self._all_pod_ids for p in pods)
+                or any(m.state.template_id == tid and m.state.pod_id and m.state.status != "offline"
+                       for m in pod_managers._everyone())
+                or any(str(e.get("template_id") or "") == tid
+                       for e in [*shared._parked_pods, *shared.claimed_entries.values()])
+            )
+            if maybe_alive:
+                logger.warning("[PodManager] Keeping ephemeral template %s of the failed launch - a pod may still use it.", tid)
+                return
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                resp = await client.delete(f"{REST_URL}/templates/{tid}", headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
+            logger.info("[PodManager] Ephemeral template %s of the failed launch deleted (HTTP %d).", tid, resp.status_code)
+        except Exception as exc:
+            logger.warning("[PodManager] Could not delete ephemeral template %s of the failed launch: %s (harmless - templates are free).", tid, exc)
+
     # ------------------------------------------------------------------ Pod lifecycle
 
     @_session_bound
     @_spend_scope
+    @_template_scope
     async def create_pod(
         self,
         gpu_id: str,
@@ -3388,6 +3462,10 @@ class RunPodManager:
             self._creating = False
             self.state.status = "error"
             raise
+
+        _template_held = _TEMPLATE_HELD.get(None)
+        if _template_held is not None:
+            _template_held.update(id=template_id, pods=_my_pods, before=set(self._all_pod_ids))
 
         # Boot stage 1 of 4: the launch template now exists.
         if on_boot:
@@ -4111,6 +4189,8 @@ class RunPodManager:
                         logger.info("[PodManager] RACE: %s @%s ACCEPTED — pod id %s ($%.4f/hr).", gpu["label"], cloud_type, pid, float(cost or 0))
                         return (gpu, cloud_type, pid, float(cost or 0), proxy, time.time())
                 except Exception as exc:
+                    if isinstance(exc, httpx.TransportError) and not isinstance(exc, httpx.ConnectError):
+                        _note_unsure_deploy()   # RunPod may have made the pod without replying
                     logger.warning("[PodManager] RACE: %s @%s deploy call failed: %s", gpu["label"], cloud_type, exc)
                     _race_reasons[(gpu["label"], cloud_type)] = f"deploy call failed ({exc})"
                     self._record_dc_rejected(gpu, cloud_type)
@@ -4642,6 +4722,8 @@ class RunPodManager:
                 self._creating = False
                 raise RuntimeError(_redact(last_error))
             except Exception as exc:
+                if isinstance(exc, httpx.TransportError) and not isinstance(exc, httpx.ConnectError):
+                    _note_unsure_deploy()
                 if _cancel_why():
                     logger.warning("[PodManager] Deploy call failed after the launch was stopped (%s) — check the RunPod console if a pod appears.", _redact(str(exc)))
                     _pending_options.insert(0, (gpu, cloud_type))
@@ -4890,6 +4972,26 @@ class RunPodManager:
         logger.info("[PodManager] Modal GPU attempt order (%s, %d job(s)): %s", media, qsize, order_ids)
         return order_ids
 
+    async def _reserve_serverless_spend(self, on_boot: Optional[Any]) -> None:
+        """Hold room under the hourly spending limit for a serverless worker, or refuse the launch."""
+        price, eid = 0.0, ""
+        try:
+            from backend.providers import runpod_serverless as _rps
+            eid = _rps.load_endpoint_id()
+            good, _msg, ep = await _rps.verify_endpoint(eid)
+            if good and ep:
+                price = float(_rps.describe_gpu(ep)[1] or 0.0)
+        except Exception as exc:
+            logger.warning("[PodManager] Spending limit: could not read the serverless endpoint's price (%s).", exc)
+        if any(m.state.pod_id == eid and m.state.provider == "runpod_serverless" and m.state.status not in ("offline", "idle")
+               for m in pod_managers._everyone()):
+            return   # one endpoint with one worker: already counted
+        if not price:
+            logger.warning("[PodManager] Spending limit: no known hourly price for serverless - only an already passed limit refuses it.")
+        await self._spend_refresh()
+        if not _spend_take(price):
+            await self._spend_refused(price, on_boot)
+
     async def _create_on_provider(
         self,
         provider_key: str,
@@ -4973,6 +5075,8 @@ class RunPodManager:
             min_vram_gb=float(min_vram_gb or 0.0), container_disk_gb=disk_gb, env=env_map, on_boot=on_boot,
             gpu_order=gpu_order, media=media, queue_size=max(1, int(queue_size or 1)), strict_gpu=strict_gpu,
         )
+        if provider_key == "runpod_serverless":
+            await self._reserve_serverless_spend(on_boot)
         self._refuse_if_stopping()
         self._provider_owner = f"{self.session_id or 'training'}:{uuid.uuid4().hex[:8]}"
         req.owner = self._provider_owner
@@ -8994,11 +9098,11 @@ class PodManagers:
         return ""
 
     def app_spend_rate(self) -> float:
-        """$/h of the RunPod pods the app knows are billing: sessions, training and race extras."""
+        """$/h the app knows RunPod is billing: sessions, serverless, training and race extras."""
         rates = dict(self.shared.background_rates)
         for m in self._everyone():
             st = m.state
-            if st.pod_id and st.provider == "runpod_pod" and st.status not in ("offline", "idle"):
+            if st.pod_id and st.provider in ("runpod_pod", "runpod_serverless") and st.status not in ("offline", "idle"):
                 rates[st.pod_id] = float(st.cost_per_hr or 0.0)
         return sum(rates.values())
 
@@ -9078,10 +9182,13 @@ class PodManagers:
 
         async def _account() -> None:
             """Delete every other pod on the account, all at once."""
+            counted = set(self.shared.background_rates)
             try:
                 listing = await app.list_all_pods()
             except Exception as exc:
                 listing = {"ok": False, "error": str(exc)}
+            if listing.get("ok") and listing.get("complete", True):
+                _forget_gone_pods(counted, {str(p.get("id") or "") for p in listing.get("pods", [])})
             if not listing.get("ok"):
                 listing_error[0] = str(listing.get("error"))
                 logger.error("[PodManager] terminate_everything: could not list pods: %s", listing_error[0])
