@@ -124,7 +124,6 @@
         lastPid: "", resubPid: "", alias: {},   // events without an id; a graph ComfyUI was sent a second time
         lastDone: null,
         queueDrained: false,
-        podRunning: false,
         stepMsg: {},          // setup timeline: step key -> the pod's last detail text (times come only from the backend's step_times)
         skew: null,           // backend clock minus this browser's clock (seconds), from server_now
         setupOpen: false, queueOpen: false,
@@ -524,10 +523,9 @@
         const groups = S.groups.length ? S.groups : [{ label: "Tonight", sessions: S.sessions }];
         // the group lists are separate copies: draw from S.sessions, which follows what happens between reloads
         const byId = new Map(S.sessions.map((s) => [s.id, s]));
-        const agentBusyFor = (s) => !!(window.__chatState && typeof window.__chatState.isSessionBusy === "function" && window.__chatState.isSessionBusy(s.id));
-        const podBusyFor = (s) => !!(S.podRunning && (S.lastLaunchSid === s.id || (S.queueJobs || []).some((j) => jobOwner(j) === s.id && JOB_LIVE.includes(String(j.status || "").toLowerCase()))));
+        observeSessionTags();
         for (const s of S.sessions) {
-            if (isHiddenSession(s) && (agentBusyFor(s) || podBusyFor(s))) S.revealed.add(s.id);
+            if (isHiddenSession(s) && sessionTag(s.id)) S.revealed.add(s.id);
         }
         const rowsHtml = [];
         for (const g of groups) {
@@ -554,14 +552,6 @@
                 } else if (s.messages_count > 0) metaParts.push(`${s.messages_count} msg`);
                 if (s.cost_usd > 0) metaParts.push(`$${Number(s.cost_usd).toFixed(2)}`);
                 const meta = metaParts.filter(Boolean).map((p) => `<span>${esc(p)}</span>`).join("");
-                const agentBusy = agentBusyFor(s);
-                const podBusy = podBusyFor(s);
-                const indsHtml = (agentBusy || podBusy)
-                    ? `<span class="ah-ses-inds">` +
-                      (agentBusy ? `<span class="ah-ses-badge" title="Agent is replying"><span class="ah-ses-ind ah-ses-ind-agent"></span>Replying</span>` : "") +
-                      (podBusy ? `<span class="ah-ses-badge" title="Pod active"><span class="ah-ses-ind ah-ses-ind-pod"></span>Pod on</span>` : "") +
-                      `</span>`
-                    : "";
                 const name = sessionRowName(s);
                 rowsHtml.push(
                     `<button type="button" class="ah-ses-row${isAct ? " active" : ""}" data-ses-id="${esc(s.id)}"${isAct ? ` aria-current="true"` : ""}>` +
@@ -573,7 +563,8 @@
                     `<span class="ah-ses-del" data-ses-del="${esc(s.id)}" title="Delete this session" role="button" tabindex="-1">✕</span>` +
                     `</span>` +
                     `<span class="ah-ses-meta">${meta}</span>` +
-                    (thumbs || indsHtml ? `<span class="ah-ses-row-bot">${thumbs}${indsHtml}</span>` : "") +
+                    // the status tag is filled after drawing, so a changing percent never rebuilds the thumbnails
+                    `<span class="ah-ses-row-bot"${thumbs ? ` data-thumbs="1"` : " hidden"}>${thumbs}<span class="ah-ses-inds" data-ses-tag="${esc(s.id)}" hidden></span></span>` +
                     `</span>` +
                     `</button>`
                 );
@@ -601,16 +592,253 @@
         const slimHtml = S.sessions.filter((s) => !isHiddenSession(s)).slice(0, 7).map((s) => {
             const isAct = s.id === S.activeId;
             const thumb = (s.thumbs && s.thumbs[0]) || "";
-            return `<button type="button" class="ah-tile ah-ses-dot-tile${isAct ? " active" : ""}" data-ses-id="${esc(s.id)}" aria-label="${esc(sessionRowName(s))}" data-tip="${esc([sessionRowName(s), sessionWhen(s, "")].filter(Boolean).join(" · "))}">` +
+            const tip = [sessionRowName(s), sessionWhen(s, "")].filter(Boolean).join(" · ");
+            return `<button type="button" class="ah-tile ah-ses-dot-tile${isAct ? " active" : ""}" data-ses-id="${esc(s.id)}" aria-label="${esc(sessionRowName(s))}" data-tip="${esc(tip)}" data-tip-base="${esc(tip)}">` +
                 (thumb
                     ? railThumbHtml(thumb, "ah-hid-img")
                     : `<span class="ah-ses-dot-tile-empty">${esc((s.title || "S").slice(0, 2).toUpperCase())}</span>`) +
-                `</button>`;
+                `<span class="ah-ses-dot" hidden></span></button>`;
         }).join("");
         if (slim.__ahHtml !== slimHtml) { slim.__ahHtml = slimHtml; slim.innerHTML = slimHtml; }
+        paintSessionTags();
 
         updateChatSessionHeader();
         applyLayout();
+    }
+
+    // ---- one status tag per session -------------------------------------------
+    // Everything here is read from data the page already has (no requests of its own). First match wins.
+    const NEW_RESULTS_KEY = "ah_new_results";
+    const TAGS = {
+        runSid: {},               // agent run id -> session that started it
+        approvals: new Map(),     // approval id -> run id still waiting for an answer
+        question: new Set(),      // sessions whose latest reply asks a question
+        problem: {},              // session id -> { why, pod }
+        earlyFail: {},            // run id -> why, when the run failed before its session was known
+        jobSeen: new Map(),       // job id -> last status looked at
+        launchSid: "",            // session the current pod launch is tagged to
+        podSid: {},               // pod id -> session that launched or woke it
+        pod: null,                // last known pod status (kept across session switches)
+        waking: false, wakeSeen: false,
+        fresh: new Set(),         // sessions with results not looked at yet
+    };
+    try { TAGS.fresh = new Set(JSON.parse(localStorage.getItem(NEW_RESULTS_KEY) || "[]").map(String)); } catch (e) { /* storage unavailable */ }
+
+    function saveFreshResults() {
+        try { localStorage.setItem(NEW_RESULTS_KEY, JSON.stringify(Array.from(TAGS.fresh))); } catch (e) { /* storage unavailable */ }
+    }
+
+    // The session a job is tagged to: the one whose agent run made it, else its recorded owner. "" when unknown.
+    function tagOwner(j) {
+        const sid = (j && j.run_id && (TAGS.runSid[j.run_id] || TAGS.runSid[aliasRun(j.run_id)])) || jobOwner(j);
+        return sid === "-" ? "" : sid;
+    }
+
+    const isBusyChat = (sid) => !!(window.__chatState && typeof window.__chatState.isSessionBusy === "function" && window.__chatState.isSessionBusy(sid));
+    const liveJob = (j) => JOB_LIVE.includes(String(j.status || "").toLowerCase()) && !runEndedEarly(aliasRun(j.run_id));
+
+    // Sessions the current pod can be tied to: the one that launched it, and any with unfinished jobs.
+    function podSessions() {
+        const out = new Set();
+        const launch = TAGS.launchSid || S.lastLaunchSid;
+        if (launch) out.add(launch);
+        for (const j of (S.queueJobs || [])) if (liveJob(j) && tagOwner(j)) out.add(tagOwner(j));
+        return out;
+    }
+
+    function setProblem(sid, why, pod) {
+        if (sid) TAGS.problem[sid] = { why: String(why || "").replace(/\s+/g, " ").slice(0, 160), pod: !!pod };
+    }
+
+    function observeSessionTags() {
+        // jobs: oldest finished first, unfinished last, so the latest thing that happened wins
+        const at = (j) => (JOB_LIVE.includes(String(j.status || "").toLowerCase()) ? Infinity : Number(j.finished_at || 0));
+        let freshChanged = false;
+        for (const j of (S.queueJobs || []).slice().sort((a, b) => at(a) - at(b) || 0)) {
+            const id = String(j.job_id || "");
+            const st = String(j.status || "").toLowerCase();
+            const prev = TAGS.jobSeen.get(id);
+            if (!id || prev === st) continue;
+            const sid = tagOwner(j);
+            if (!sid) continue;   // not claimed yet: look again next time
+            TAGS.jobSeen.set(id, st);
+            const recent = !Number(j.finished_at || 0) || Number(j.finished_at) >= PAGE_T0;
+            if (JOB_LIVE.includes(st)) {
+                if (!JOB_LIVE.includes(prev)) delete TAGS.problem[sid];   // new work
+            } else if (st === "done") {
+                delete TAGS.problem[sid];
+                if (recent && sid !== S.activeId && !TAGS.fresh.has(sid)) { TAGS.fresh.add(sid); freshChanged = true; }
+            } else if ((st === "failed" || st === "error") && recent) {
+                setProblem(sid, j.error || "a job failed");
+            }
+        }
+        if (S.activeId && TAGS.fresh.delete(S.activeId)) freshChanged = true;
+        if (S.sessions.length) {
+            const known = new Set(S.sessions.map((s) => s.id));
+            for (const sid of Array.from(TAGS.fresh)) if (!known.has(sid)) { TAGS.fresh.delete(sid); freshChanged = true; }
+        }
+        if (freshChanged) saveFreshResults();
+
+        const live = S.podStatus || window.__lastPodStatus;
+        if (live && live.status) TAGS.pod = live;
+        const pod = TAGS.pod || {};
+        const ps = String(pod.status || "offline").toLowerCase();
+        if (pod.pod_id && (ps === "creating" || ps === "starting" || ps === "running") && (TAGS.launchSid || S.lastLaunchSid)) TAGS.podSid[pod.pod_id] = TAGS.launchSid || S.lastLaunchSid;
+        if (ps === "error" && TAGS.lastPs !== "error") for (const sid of podSessions()) setProblem(sid, pod.error || "the pod reported an error", true);
+        TAGS.lastPs = ps;
+        const ready = ps === "running" && !!pod.comfy_ready;
+        if (ready) for (const sid of podSessions()) if (TAGS.problem[sid] && TAGS.problem[sid].pod) delete TAGS.problem[sid];
+        if (TAGS.waking) {
+            if (ready || ps === "error" || ps === "terminating" || (TAGS.wakeSeen && (ps === "offline" || ps === "idle"))) TAGS.waking = false;
+            else if (ps === "starting" || ps === "running") TAGS.wakeSeen = true;
+        }
+    }
+
+    // "Generating 2 of 5 · 43%": count and percent only when they are known.
+    function generatingTag(sid) {
+        const pod = TAGS.pod || {};
+        const booting = /^(creating|starting)$/i.test(String(pod.status || "")) || (String(pod.status || "").toLowerCase() === "running" && !pod.comfy_ready);
+        const jobs = (S.queueJobs || []).filter((j) => tagOwner(j) === sid);
+        const now = jobs.filter((j) => liveJob(j) && (String(j.status).toLowerCase() === "generating" || (String(j.status).toLowerCase() === "preparing" && !booting && !isWaitingJob(j))));
+        if (!now.length) return null;
+        const job = now.find((j) => String(j.status).toLowerCase() === "generating") || now[0];
+        const runs = new Set(jobs.filter(liveJob).map((j) => aliasRun(j.run_id)).filter(Boolean));
+        const batch = runs.has(aliasRun(job.run_id)) ? jobs.filter((j) => runs.has(aliasRun(j.run_id)) && String(j.status || "").toLowerCase() !== "cancelled") : [];
+        const finished = batch.filter((j) => !JOB_LIVE.includes(String(j.status || "").toLowerCase())).length;
+        const v = progView(job);
+        const pct = v && v.pct != null && !v.idle ? Math.floor(v.pct) : null;
+        const count = batch.length > 1 ? ` ${Math.min(batch.length, finished + 1)} of ${batch.length}` : "";
+        const title = "Generating in this session" +
+            (batch.length > 1 ? `: ${finished} of ${batch.length} finished` : "") +
+            (pct != null ? `${batch.length > 1 ? "," : ":"} the current one is ${pct}% done` : "") + ".";
+        return { kind: "gen", text: `Generating${count}${pct != null ? ` · ${pct}%` : ""}`, title };
+    }
+
+    function sessionTag(sid) {
+        const tag = (kind, text, title) => ({ kind, text, title });
+        if (Array.from(TAGS.approvals.values()).some((run) => TAGS.runSid[run] === sid)) return tag("ask", "Needs your answer", "The agent is waiting for your approval in this session.");
+        if (TAGS.question.has(sid)) return tag("ask", "Needs your answer", "The agent asked you a question and is waiting for your answer.");
+        const bad = TAGS.problem[sid];
+        if (bad) return tag("bad", "Problem", (bad.pod ? "The pod did not start properly" : "The last run here failed") + (bad.why ? `: ${bad.why}` : "."));
+        if (isBusyChat(sid)) return tag("reply", "Replying", "The agent is writing its reply.");
+        const gen = generatingTag(sid);
+        if (gen) return gen;
+        const pod = TAGS.pod || {};
+        const ps = String(pod.status || "offline").toLowerCase();
+        const mine = podSessions().has(sid) || (!!pod.pod_id && TAGS.podSid[pod.pod_id] === sid);
+        const ready = ps === "running" && !!pod.comfy_ready;
+        if (mine && !TAGS.waking && (ps === "creating" || ps === "starting" || (ps === "running" && !pod.comfy_ready))) return tag("setup", "Pod setting up", "The pod for this session is starting up.");
+        if (mine && TAGS.waking) return tag("wake", "Waking", "A parked pod is being woken for this session.");
+        if (mine && ready) return tag("on", "Pod active", "The pod used by this session is running.");
+        const parked = ((S.parked && S.parked.parked_pods) || []).some((p) => {
+            if (!p || !p.pod_id) return false;
+            if (TAGS.podSid[p.pod_id]) return TAGS.podSid[p.pod_id] === sid;
+            // only the open session's own pod cards are loaded, so only they can name a pod
+            return sid === S.activeId && S.pods.some((r) => r.pod_id === p.pod_id && S.owner[r.k] === sid);
+        });
+        if (parked) return tag("park", "Parked", "This session's pod is parked and can be woken.");
+        if (TAGS.fresh.has(sid)) return tag("new", "New results", "A result finished here since you last opened this session.");
+        return null;
+    }
+
+    // Writes the tags into the rows and slim tiles already on screen; the DOM is only touched when something changed.
+    function paintSessionTags() {
+        const list = $("ah-ses-list"), slim = $("ah-ses-slim-dots");
+        if (!list || !slim) return;
+        const tags = new Map();
+        const tagFor = (sid) => { if (!tags.has(sid)) tags.set(sid, sessionTag(sid)); return tags.get(sid); };
+        list.querySelectorAll("[data-ses-tag]").forEach((box) => {
+            const t = tagFor(box.dataset.sesTag);
+            const key = t ? `${t.kind}|${t.text}|${t.title}` : "";
+            if ((box.__tag || "") === key) return;
+            box.__tag = key;
+            box.hidden = !t;
+            box.parentElement.hidden = !t && !box.parentElement.dataset.thumbs;
+            if (!t) { box.innerHTML = ""; return; }
+            let badge = box.firstElementChild;
+            if (!badge || badge.dataset.kind !== t.kind) {
+                box.innerHTML = `<span class="ah-ses-badge"><span class="ah-ses-ind ah-ses-ind-${t.kind}"></span><span class="ah-ses-tag-text"></span></span>`;
+                badge = box.firstElementChild;
+                badge.dataset.kind = t.kind;
+            }
+            const text = badge.lastElementChild;
+            if (text.textContent !== t.text) text.textContent = t.text;
+            // the app's tooltip moves "title" aside while the pointer is on it
+            badge.setAttribute(badge.hasAttribute("data-ah-title") ? "data-ah-title" : "title", t.title);
+        });
+        slim.querySelectorAll(".ah-ses-dot-tile").forEach((tile) => {
+            const t = tagFor(tile.dataset.sesId);
+            const dot = tile.querySelector(".ah-ses-dot");
+            if (!dot) return;
+            const cls = t ? `ah-ses-dot ah-ses-ind ah-ses-ind-${t.kind}` : "ah-ses-dot";
+            if (dot.className !== cls) dot.className = cls;
+            if (dot.hidden !== !t) dot.hidden = !t;
+            const tip = [tile.dataset.tipBase, t ? t.text : ""].filter(Boolean).join(" · ");
+            if (tile.getAttribute("data-tip") !== tip) tile.setAttribute("data-tip", tip);
+        });
+    }
+
+    // Called when something changed: redraw the list only if a hidden session now has a status to show.
+    function syncSessionTags() {
+        if (!$("ah-ses-list")) return;
+        observeSessionTags();
+        if (S.sessions.some((s) => isHiddenSession(s) && sessionTag(s.id))) { renderSessionsRail(); return; }
+        paintSessionTags();
+    }
+
+    // Live events that change a session's status.
+    function tagFromEvent(type, d) {
+        if (type === "agent_approval_needed") {
+            if (d.approval_id && d.run_id) TAGS.approvals.set(d.approval_id, d.run_id);
+        } else if (type === "agent_approval_resolved") {
+            TAGS.approvals.delete(d.approval_id);
+        } else if (type === "agent_run_done") {
+            for (const [id, run] of Array.from(TAGS.approvals)) if (run === d.run_id) TAGS.approvals.delete(id);
+            const oc = String(d.outcome || "done");
+            if (!["done", "cancelled", "stopped"].includes(oc)) {
+                const why = String(d.error || d.last_error || oc.replace(/_/g, " "));
+                if (TAGS.runSid[d.run_id]) setProblem(TAGS.runSid[d.run_id], why);
+                else if (d.run_id) TAGS.earlyFail[d.run_id] = why;
+            }
+        } else if (type === "pod_launch_started") {
+            TAGS.pod = null; TAGS.lastPs = ""; TAGS.waking = false;
+            // an AI launch while exactly one other session is replying belongs to that session (tag only)
+            const busy = S.sessions.filter((s) => isBusyChat(s.id)).map((s) => s.id);
+            TAGS.launchSid = /^ai/.test(String(d.source || "")) && busy.length === 1 ? busy[0] : S.activeId;
+            const bad = TAGS.problem[TAGS.launchSid];
+            if (bad) delete TAGS.problem[TAGS.launchSid];
+        } else if (type === "boot_stage") {
+            const label = String(d.label || "");
+            // the launch is moving again after a failed attempt
+            if (d.status !== "failed") for (const sid of podSessions()) if (TAGS.problem[sid] && TAGS.problem[sid].pod) delete TAGS.problem[sid];
+            if (d.status === "failed") {
+                TAGS.waking = false;
+                if (Number(d.stage || 0) !== 2) for (const sid of podSessions()) setProblem(sid, label || "the pod did not start", true);
+            } else if (/^Resuming parked pod/i.test(label)) {
+                TAGS.waking = true; TAGS.wakeSeen = false;
+            } else if (Number(d.stage || 0) <= 1 && !/^Resum/i.test(label)) {
+                TAGS.waking = false;
+            }
+        } else if (type === "pod_ready") {
+            TAGS.waking = false;
+            if (!d.ready) for (const sid of podSessions()) setProblem(sid, "ComfyUI did not respond in time", true);
+        }
+    }
+
+    function onAgentRunMapped(d) {
+        if (!d.runId || !d.sid) return;
+        TAGS.runSid[d.runId] = d.sid;
+        delete TAGS.problem[d.sid];   // new work
+        if (TAGS.earlyFail[d.runId]) { setProblem(d.sid, TAGS.earlyFail[d.runId]); delete TAGS.earlyFail[d.runId]; }
+        syncSessionTags();
+    }
+
+    function onSessionChat(d) {
+        if (!d.sid) return;
+        if (d.what === "sent") { TAGS.question.delete(d.sid); delete TAGS.problem[d.sid]; }
+        else if (d.what === "reply") { if (/```card(?:(?!```)[\s\S])*?"type"\s*:\s*"question"/.test(String(d.text || ""))) TAGS.question.add(d.sid); }
+        else if (d.what === "error") setProblem(d.sid, d.text);
+        syncSessionTags();
     }
 
     // Which job / image / plan card belongs to which session (built from every saved session).
@@ -1003,10 +1231,17 @@
             return;
         }
         for (const m of msgs) {
-            const div = document.createElement("div");
-            div.className = m.role === "user" ? "msg msg-user" : "msg msg-ai";
-            div.textContent = m.text || "";
-            box.appendChild(div);
+            const text = m.text || "";
+            // a saved reply may hold ```card blocks: draw those as cards, keep the rest as plain text
+            const parts = m.role !== "user" && typeof window.buildAgentCardEl === "function" ? text.split(/```card[^\n]*\n([\s\S]*?)```/) : [text];
+            parts.forEach((part, i) => {
+                if (i % 2) { box.appendChild(window.buildAgentCardEl(part)); return; }
+                if (parts.length > 1 && !part.trim()) return;
+                const div = document.createElement("div");
+                div.className = m.role === "user" ? "msg msg-user" : "msg msg-ai";
+                div.textContent = parts.length > 1 ? part.trim() : part;
+                box.appendChild(div);
+            });
         }
         box.scrollTop = box.scrollHeight;
     }
@@ -1023,9 +1258,7 @@
 
     function applySessionLocal(ses) {
         ses = ses || {};
-        if (!S.podRunning) {
-            try { resetPodGlobals("session switched"); } catch (e) { /* ignore */ }
-        }
+        try { resetPodGlobals("session switched"); } catch (e) { /* ignore */ }
         G.lastRunErr = ""; S.sessErr = String(ses.last_error || "");
         const cs = window.__chatState;
         const cached = ses.id ? liveChatCache.get(ses.id) : null;
@@ -1201,7 +1434,8 @@
             if (window.__chatState && typeof window.__chatState.syncSendButton === "function") window.__chatState.syncSendButton();
             await loadSessions();
             renderOutputsPanel();
-            if (S.podRunning && typeof pollStatus === "function") {
+            // the switch cleared the pod numbers: with a pod up, fetch them now instead of waiting for the next poll
+            if (/^(creating|starting|running)$/i.test(String((TAGS.pod || {}).status || "")) && typeof pollStatus === "function") {
                 try { pollStatus(); } catch (e) { /* ignore */ }
             }
             clog(`Switched to session "${ses.title || id}" — ${(ses.history || []).length} AI-memory entries and ${S.outputs.length} outputs restored (${(ses.outputs || []).length} records saved, ${S.outputs.filter((r) => r.carried).length} carried-in).`);
@@ -1461,6 +1695,7 @@
             const d = (ev && ev.data) || {};
             let render = true;
             if (type === "run_estimate") { acceptRunEstimate(d); return; }
+            tagFromEvent(type, d);
             // an approval or a step changes the plan's time without always sending a new estimate: ask again
             if (/^agent_/.test(String(type || "")) && d.run_id) fetchRunEstimate(aliasRun(d.run_id));
             if (type === "job_progress") {
@@ -1650,6 +1885,7 @@
                     }
                 }
             }
+            syncSessionTags();
             if (render) scheduleLiveRender();
         } catch (e) {
             clog("A progress event could not be shown: " + (e && e.message || e), "warn");
@@ -2650,7 +2886,15 @@
         const now = [active ? active.label : running ? "Working" : "", nums, rate].filter(Boolean).join(" · ");
         const nodes = (Array.isArray(p.nodes) ? p.nodes : []).filter(Boolean);
         const node = running && p.node ? p.node : null;
-        return { id, what, right: idle ? "" : `${Math.floor(pct)}%`, pct, idle, stages: idle ? [] : stages, now, node: nodeLine(node, p), nodes: idle ? [] : nodes, note };
+        // no empty lines near the end: say what is true instead of leaving a blank gap (the card keeps its height)
+        const shownStages = idle ? [] : stages;
+        const allNodesDone = nodes.length > 0 && nodes.every((n) => n.state === "done" || n.state === "cached");
+        let nodeText = nodeLine(node, p);
+        if (nodeText === "" && allNodesDone) nodeText = "All nodes finished";
+        else if (nodeText === "" && !running) nodeText = null;
+        const nowText = now || (shownStages.length ? (p.state === "waiting" ? "Waiting" : "Finishing up") : "");
+        const nodeTotal = Math.max(nodes.length, Number(p.node_n) || 0);
+        return { id, what, right: idle ? "" : `${Math.floor(pct)}%`, pct, idle, stages: shownStages, now: nowText, node: nodeText, nodes: idle ? [] : nodes, nodeTotal, note };
     }
 
     // "node title (class)"; the class alone when it has no title of its own.
@@ -2720,7 +2964,7 @@
             `<span class="${segClass(s)}" role="listitem" title="${esc(segTip(s))}" aria-label="${esc(segTip(s))}"><i style="width:${segFill(s)}"></i></span>`).join("");
         const open = !!PROG_OPEN[v.id], lid = `ah-nodes-${v.id}`;
         const all = v.nodes.length
-            ? `<button type="button" class="ah-prog-nodes-btn" data-ah-nodes="${esc(v.id)}" aria-expanded="${open}" aria-controls="${esc(lid)}"><span>All nodes (${v.nodes.length})</span>${PS_CHEV}</button>` +
+            ? `<button type="button" class="ah-prog-nodes-btn" data-ah-nodes="${esc(v.id)}" aria-expanded="${open}" aria-controls="${esc(lid)}"><span>All nodes (${v.nodeTotal})</span>${PS_CHEV}</button>` +
               `<div class="ah-prog-nodes-wrap${open ? " open" : ""}" id="${esc(lid)}"><div class="ah-prog-nodes-clip"><ul class="ah-prog-nodes" data-key="${esc(nodesKey(v))}">${nodeListHtml(v)}</ul></div></div>`
             : "";
         return `<div class="ah-prog-line"><span class="ah-prog-what" title="${esc(v.what)}">${esc(v.what)}</span><span class="ah-prog-pct">${esc(v.right)}</span></div>` +
@@ -2752,6 +2996,7 @@
         put(".ah-prog-pct", v.right);
         put(".ah-prog-now", v.now);
         put(".ah-prog-note", v.note);
+        put(".ah-prog-nodes-btn > span", `All nodes (${v.nodeTotal})`);
         if (v.pct != null) {
             const bar = el.querySelector(".ah-bar");
             const fill = bar && bar.firstElementChild;
@@ -4848,6 +5093,7 @@
 
     function _renderOutputsPanelNow() {
         trackPod();
+        syncSessionTags();
         renderOutputsTimeline();   // puts the live pod card in its slot first
         renderPodCard();
         scheduleChatSkin();        // the plan sheet in the chat follows the same live data
@@ -5487,6 +5733,7 @@
         }
         renderParkedPill();
         syncParkedSettingsUi();
+        syncSessionTags();
         if (parkedPanelOpen()) renderParkedPanel();
         // the Outputs pod card says "Pod parked" only while its pod is in the pool: redraw when the pool changes
         if (idsKey(p.parked_pods) !== idsBefore) { try { renderOutputsPanel(); } catch (_) { /* panel not built yet */ } }
@@ -6185,8 +6432,13 @@
     function modelLabel(t) {
         t = String(t || "").toLowerCase();
         if (/lora/.test(t)) return "LoRA";
-        if (/checkpoint|diffusion|unet|model/.test(t) || !t) return "Base";
-        return t.charAt(0).toUpperCase() + t.slice(1);
+        if (/clip[ _-]?vision/.test(t)) return "Image encoder";
+        if (/text[ _-]?encoder|clip/.test(t)) return "Text encoder";
+        if (/vae/.test(t)) return "VAE";
+        if (/upscale/.test(t)) return "Upscaler";
+        if (/control[ _-]?net/.test(t)) return "ControlNet";
+        if (!t || /checkpoint|diffusion|unet|gguf|^(base( model)?|models?)$/.test(t)) return "Base";
+        return "Other file";
     }
     function parseModelLines(txt) {
         const out = [];
@@ -8054,6 +8306,9 @@
     function init() {
         window.__ahGetActiveSessionId = () => S.activeId || "";
         window.addEventListener("ah-agent-busy-changed", () => renderSessionsRail());
+        window.addEventListener("ah-agent-run", (e) => onAgentRunMapped(e.detail || {}));
+        window.addEventListener("ah-session-chat", (e) => onSessionChat(e.detail || {}));
+        window.addEventListener("ah-approval-done", (e) => { TAGS.approvals.delete((e.detail || {}).approvalId); syncSessionTags(); });
         // Gallery: which empty sessions have come to life here, and "pictures were added to a session".
         window.__ahSessionRevealed = (id) => S.revealed.has(id);
         window.addEventListener("ah-sessions-changed", () => loadSessions());

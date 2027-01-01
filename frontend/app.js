@@ -1489,6 +1489,11 @@ function currentChatSessionId() {
     }
 }
 
+/* Tell the sessions list what happened in one session's chat or agent run (its status tag). */
+function tellSessionTag(name, detail) {
+    try { window.dispatchEvent(new CustomEvent(name, { detail })); } catch (e) { /* ignore */ }
+}
+
 function syncAssistantSendButton() {
     syncUserMessageTools();
     const btn = $("assistant-send");
@@ -3685,6 +3690,7 @@ async function retryFailedLaunch() {
     try {
         const res = await api("/api/agent/start", { method: "POST", body: JSON.stringify(last) });
         if (res && res.run_id) {
+            tellSessionTag("ah-agent-run", { runId: res.run_id, sid: window.__lastAgentRunSid || currentChatSessionId() });
             try { window.dispatchEvent(new CustomEvent("ah-plan-retry", { detail: { phase: "started", runId: res.run_id } })); } catch (e) { /* panel not loaded */ }
             if (preservedCard) {
                 preservedCard._runId = res.run_id;
@@ -4898,6 +4904,7 @@ function handleAgentApproval(data) {
             });
             if (!res.ok) throw new Error(res.error || "Approval failed");
             finish("ok", "✓ Approved — continuing.");
+            tellSessionTag("ah-approval-done", { approvalId });
             // Long-form 12: once the film's group exists this button opens its shot timeline.
             if (kind === "longform" && window.AHTimeline) window.AHTimeline.attachOpenButton(buttons, data);
             // Bind the runId to the plan card (if not already) so its status
@@ -4922,6 +4929,7 @@ function handleAgentApproval(data) {
             });
             if (!res.ok) throw new Error(res.error || "Deny failed");
             finish("no", "✕ Denied.");
+            tellSessionTag("ah-approval-done", { approvalId });
         } catch (err) {
             deny.disabled = false;
             status.textContent = `⚠ ${err?.message || err}`;
@@ -15332,6 +15340,7 @@ const summary = document.createElement("summary");
         // Clear during this stream makes the catch ignore the aborted request.
         const myGen = chatAbortGen;
         input.value = "";
+        tellSessionTag("ah-session-chat", { sid: runSessionId, what: "sent" });
         // Remember the latest user request — the browse_models prereq gate
         // checks that there IS a real user request to base the search on
         // (user mandate 2026-08-25).
@@ -16458,6 +16467,7 @@ const summary = document.createElement("summary");
                     ? "\n\n[FETCH RESULTS ALREADY RECEIVED — lookups made in this earlier turn; contents not kept, fetch again if needed]\n" + fetchResultsText
                     : "");
             assistantHistory.push({ role: "assistant", content: historyContent, mid: messageId });
+            tellSessionTag("ah-session-chat", { sid: runSessionId, what: "reply", text: rawReply || replyText });
             try { window.dispatchEvent(new CustomEvent("ah-chat-turn")); } catch (e) { /* Sessions autosave hook */ }
             console.log(`[Dashboard] Assistant replied (${replyText.length} chars, ${actions.length} proposed action(s), ${plan.length} plan step(s), ${reasoningText.length} reasoning chars).`);
             // Include the thinking block in the transcript copy (user request).
@@ -16623,6 +16633,7 @@ const summary = document.createElement("summary");
                     // keep the EXACT run request so a failed pod launch can be
                     // retried with the same plan and settings.
                     window.__lastAgentRun = agentPayload;
+                    window.__lastAgentRunSid = runSessionId;
                     window.__earlyPodActive = false;   // the plan now owns the pod (Retry re-runs the plan)
                     const res = await api("/api/agent/start", {
                         method: "POST",
@@ -16630,6 +16641,7 @@ const summary = document.createElement("summary");
                     });
                     if (res && res.run_id) {
                         planCard._runId = res.run_id;
+                        tellSessionTag("ah-agent-run", { runId: res.run_id, sid: runSessionId });
                         // AUTONOMOUS EXECUTION (user mandate 2026-09-21): no
                         // approval cards — the agent runs the whole plan on its
                         // own (launch_pod → generate → image), and any pod it
@@ -16807,6 +16819,7 @@ const summary = document.createElement("summary");
                 box.scrollTop = box.scrollHeight;
                 return;
             }
+            tellSessionTag("ah-session-chat", { sid: runSessionId, what: "error", text: msg });
             const errEl = document.createElement("div");
             errEl.className = "msg msg-err";
             errEl.textContent = `Assistant error: ${msg}`;

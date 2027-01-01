@@ -620,16 +620,24 @@ html.ah .plan-image-status-fail { color: var(--danger); }
     display: inline-block;
     flex: none;
 }
-.ah-ses-ind-agent {
-    background: var(--accent);
-    box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 70%, transparent);
-    animation: ahSesPulse 1.4s ease-in-out infinite;
-}
-.ah-ses-ind-pod {
-    background: var(--accent2, #38bdf8);
-    box-shadow: 0 0 8px color-mix(in srgb, var(--accent2, #38bdf8) 70%, transparent);
-    animation: ahSesPulse 1.8s ease-in-out infinite;
-}
+/* One colour per kind of session status; only live states pulse. */
+.ah-ses-inds[hidden], .ah-ses-dot[hidden] { display: none; }
+.ah-ses-inds, .ah-ses-inds .ah-ses-badge { min-width: 0; max-width: 100%; }
+.ah-ses-tag-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ah-ses-ind { --ind: var(--accent); background: var(--ind); box-shadow: 0 0 8px color-mix(in srgb, var(--ind) 70%, transparent); }
+.ah-ses-ind-ask { --ind: var(--warn, #fbbf24); }
+.ah-ses-ind-bad { --ind: #ef4444; }   /* fixed red: the theme's own danger pink looks like the Replying dot */
+.ah-ses-ind-gen { --ind: var(--ok, #34d399); }
+.ah-ses-ind-setup { --ind: #38bdf8; }
+.ah-ses-ind-wake { --ind: #fb923c; }
+.ah-ses-ind-on { --ind: #a78bfa; }
+.ah-ses-ind-park { --ind: #94a3b8; }
+.ah-ses-ind-new { --ind: #f472b6; }
+.ah-ses-ind-reply, .ah-ses-ind-gen { animation: ahSesPulse 1.4s ease-in-out infinite; }
+.ah-ses-ind-setup, .ah-ses-ind-wake { animation: ahSesPulse 1.8s ease-in-out infinite; }
+.ah-ses-ind-ask { animation: ahSesPulse 2.2s ease-in-out infinite; }
+.ah-ses-dot { position: absolute; top: 3px; right: 3px; width: 9px; height: 9px; z-index: 2; border: 1px solid rgba(0, 0, 0, .55); }
+@media (prefers-reduced-motion: reduce) { .ah-ses-ind { animation: none !important; } }
 @keyframes ahSesPulse {
     0%, 100% { opacity: 1; transform: scale(1); }
     50% { opacity: 0.45; transform: scale(0.82); }

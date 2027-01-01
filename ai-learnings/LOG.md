@@ -1357,3 +1357,10 @@ Redesigned agent replies as JSON cards, one-line job stage pills with node list,
 Misses: main chat passed the cutoff because full diffs and five long helper reports came back into it; implementer helpers were again over 100k average.
 Good: one written data contract let five helpers work at the same time without clashing; live AI text was kept out of dist until the rebuild.
 Next time: for a 4+ part redesign, hand off to a new chat right after the investigations.
+
+## 2027-01-01 — Claude Code — Session status tags and findings pictures
+
+Main 14 steps at 96k average; helpers: tags 22 steps at 132k average, findings pictures 7 steps at 82k. No builds, no polling.
+Good: two parallel helpers, each reviewed by diff; the helper's own find (a pod flag never set) was fixed in the same chat.
+Misses: the tags helper passed 100k average because one brief held the tags plus four small fixes across ah_create.js. The main chat briefly added a wrong exception for "sold out" before reading the sender's code; caught by reading it and reverted before commit.
+Next time: small fixes go to their own helper; read the code that sends an event before changing how it is shown.

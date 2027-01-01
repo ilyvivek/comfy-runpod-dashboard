@@ -371,6 +371,7 @@ html.ah .ah-ses-row:hover .ah-ses-del,
 html.ah .ah-ses-del:focus-visible { opacity: .8; }
 html.ah .ah-ses-del:hover { opacity: 1 !important; background: var(--danger-dim); color: var(--danger); }
 
+html.ah .ah-ses-row-bot[hidden] { display: none; }
 html.ah .ah-ses-row-bot {
     display: flex;
     align-items: center;
@@ -428,6 +429,7 @@ html.ah .ah-ses-divider {
     flex: none;
 }
 html.ah .ah-ses-dot-tile {
+    position: relative;
     width: 42px;
     height: 54px;
     border-radius: 12px;
@@ -3429,8 +3431,7 @@ html.ah.ah-scrolling .ah-bar.live > i::after,
 html.ah.ah-scrolling .ah-seg.active.unknown > i,
 html.ah.ah-scrolling .ah-pod-dot,
 html.ah.ah-scrolling .ah-dot,
-html.ah.ah-scrolling .ah-ses-ind-agent,
-html.ah.ah-scrolling .ah-ses-ind-pod,
+html.ah.ah-scrolling .ah-ses-ind,
 html.ah.ah-scrolling .ah-st.active .ah-st-dot,
 html.ah.ah-scrolling .ah-setup-caption > i,
 html.ah.ah-scrolling .ah-out-thumb-placeholder.shimmer,
