@@ -3384,6 +3384,11 @@ generations only. When queuing a video model, queue its matching video VAE.
   sentences saying what THIS test changes and what the user should look for.
   The app saves the intent into the image's own metadata and shows it in the
   Details + Rate panes. NEVER leave intent empty on an experiment enqueue step.
+  This covers baselines (say what the reference is for and what to compare
+  against it), confirm images, later rounds, and the OPENING STILL of an
+  experiment video (say what the still must get right for the video test).
+  The app shows the intent on the job card as soon as the job is queued, so it
+  is the user's only guide to what to rate; an omitted intent cannot be added later.
   INTENT IS EXCLUSIVE TO EXPERIMENTS (user mandate 2026-09-23): NEVER put an
   `intent` field on a REGULAR (non-experiment) enqueue_generation or generate
   step — an intent on a normal generation makes a NON-experiment image display

@@ -213,7 +213,11 @@ like, so the user's preferences are held CONSTANT and only the tested variable c
   "variant" (each changed one), or "confirm" (a confirmatory-round image: keeps the winning design,
   deliberately varies context and seed). Every experiment enqueue_generation step carries the
   per-test "intent" AND the three TOP-LEVEL tags (experiment_group, experiment_role,
-  experiment_variable); ordinary generations carry NO intent. After the user rates at close, record
+  experiment_variable); ordinary generations carry NO intent. INTENT SELF-CHECK (HARD RULE): an
+  experiment step has FOUR top-level fields beside params: intent, experiment_group, experiment_role,
+  experiment_variable. Before sending the plan, go through every enqueue_generation step that carries
+  an experiment_group, in every round, baselines, confirm images and opening stills included, and
+  confirm its own intent is written. A step without one is unfinished. After the user rates at close, record
   a PREFERENCE-REGRESSION LESSON on the variable's model when the variable damaged a liked quality,
   so it is never proposed again as if it were free.
 - GROUPING (HARD RULE): every round of one experiment reuses the SAME experiment_group id; each
