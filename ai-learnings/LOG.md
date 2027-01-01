@@ -1319,3 +1319,10 @@ Numbers: main ~22 steps at ~108k average (cutoff hit). Helpers: investigators 11
 Good: one shared format file before three parallel helpers; files split so none collided; a check before writing found another chat had changed the build and already filed two of the planned reports.
 Misses: the approved batch was started at ~111k context although rule 67 says hand off first; the experiment-id brief held four items and ended at 191k tokens; the main chat printed whole report blocks and a long store function.
 Next time: hand off right after the plan is approved when the chat is already near 100k.
+
+## 2027-01-01 — Claude Code — Viewer rating panel, clear X, sent feedback; plan for sessions panel and plan card
+
+Numbers: main chat 13 steps, 109k average context (9 min); investigator 7 steps at 66k; implementer 28 steps at 126k (3 frontend items). No builds, harness runs or pods.
+Good: review, tests and exe markers were done while the helper worked; new requests got an evidence-based plan and waited for approval; finished batch committed (dc62dd1) before hand-off.
+Misses: the main chat printed whole backend and frontend diffs in one step (about 50k context), so the cutoff came at step 9. The 3-item UI helper passed 100k average because ah_create.js and ah_gallery.js were both in one brief.
+Next time: review large diffs only as suspect hunks, and split a UI brief that touches both ah_create.js and ah_gallery.js.
