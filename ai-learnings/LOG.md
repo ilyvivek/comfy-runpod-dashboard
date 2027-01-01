@@ -1303,3 +1303,11 @@ False flags: "build 6" are reads and edits of the build script; no build ran.
 - **What went well:** Verified `CreateGpuConfig.minCudaVersion` directly against live `https://api.runpod.io/v2/openapi.json` before planning; delegated edit + rebuild + commit/push cleanly to a Hydrogen Low helper (11 steps).
 - **Misses:** 2 small PowerShell/OpenAPI one-liner retries (`KeyError: '/pods'` and regex quote escaping) when inspecting the live OpenAPI JSON.
 - **Next time:** Keep OpenAPI inspection queries simple (avoid regex quotes in PowerShell `-c` strings).
+
+## 2027-01-01 — Antigravity — Fix race-swap UI, multi-concept stills, Civitai upload, experiment rules, resource monitor
+
+- **Task:** Investigate Exp 1 & Exp 2 runs + Civitai upload + guidelines, then implement 6 approved fixes (race-swap boot UI, multi-concept still matching, resource monitor, Civitai upload detection, default within-vs-between-batch experiment rules, 5 tracking reports), rebuild exe, and push (`069df5a`).
+- **Scorecard:** Main 34 API steps (avg 74.5k/step, 90% cache); 4 parallel/sequential Hydrogen Low helpers (5–9 steps each, avg 27k–39k/step); 2 read-only investigators (5–8 steps; `4fbcee20` hit 112.5k avg because `EnableWriteTools: false` had no shell/grep to filter `dashboard.log`). 0 polling, 1 build per fix batch in helper, 0 protected files touched.
+- **What went well:** Splitting the 6 items across 3 non-overlapping parallel Hydrogen Low helpers + 1 final build/commit helper kept every implementation helper under 9 steps and <40k avg context, finishing all 6 items + rebuild in ~4 minutes.
+- **Misses:** Defining `investigator` with `EnableWriteTools: false` left it without shell/grep, so it had to read chunks of `dashboard.log` (hitting 112.5k avg) and the main chat had to run 3 targeted log queries.
+- **Next time:** Give log investigators read-only shell/grep capability (or run one compact Python log-summary script first) so they never page through raw logs.
