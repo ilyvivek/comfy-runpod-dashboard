@@ -923,7 +923,8 @@
         const id = S.activeId;
         const payload = buildSavePayload();
         revealActiveIfUsed(why || "save");
-        const sig = id + "|" + JSON.stringify(payload).length + "|" + (payload.history || []).length + "|" + payload.outputs.length + "|" + (payload.chat_html || "").length;
+        // compare the content, not its length: a rating changed from 3 to 4 has the same length (chat markup by length only: it holds running clocks)
+        const sig = id + "|" + (payload.chat_html || "").length + "|" + JSON.stringify(payload, (k, v) => (k === "chat_html" ? undefined : v));
         S.dirty = false;
         if (sig === S.lastSavedSig && why !== "force") return;
         try {

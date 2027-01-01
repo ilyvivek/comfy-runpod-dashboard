@@ -1333,3 +1333,11 @@ Next time: review large diffs only as suspect hunks, and split a UI brief that t
 - **Numbers:** 8m 22s total. Main chat: 11 API steps, avg 43.6k/step (78% cache hit), 0 main-model builds/log-reads/polling. 3 Hydrogen Low helpers: 4 steps (25.9k avg), 9 steps (27.7k avg), 12 steps (36.6k avg). Total 81% cache hit, 1 background build.
 - **Misses:** None significant — clean delegation, parallel investigation, one-shot implementer brief, and single rebuild.
 - **Strategy for next time:** Keep splitting log verification and code investigation into parallel Hydrogen Low helpers and giving exact line ranges in implementer briefs.
+
+## 2027-01-01 — Claude Code — Session cards, plan card details, empty chat
+
+Session cards, hidden empties, plan card details and placeholders, empty chat, two experiment fixes. Main 24 steps at 113k average (over 100k); helpers 9/14/27 steps, plan-card helper averaged 136k. 7m 37s foreground waits, all headless page tests. No build in this chat: cutoff reached before it.
+Misses: the start context was already large and the main chat printed a whole 30 KB UI diff plus full screenshots; the plan-card helper took two items plus a matching investigation in one brief.
+Good: backend/UI contract written up front, no clashes; review caught a zeroed video count, wiped Gallery pictures, wrong pod cost, and another chat's save check that compared only data length.
+Another session committed our half-finished ah_create.js and built an exe from it mid-edit.
+Next time: commit our own finished item as soon as its review passes, so a parallel session cannot pick up half of it.
