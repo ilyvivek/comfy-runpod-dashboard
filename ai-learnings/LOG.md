@@ -1482,3 +1482,10 @@ Next time: run every code marker against the compiled source before a build, and
 - Numbers: 12 main steps (avg 62.7k, 80% cache), 1 Hydrogen Low helper (10 steps, avg 42.4k, 86% cache), 6m 17s, 0 polling, 0 foreground waits >60s, 1 background build.
 - Misses: None major. Minor: `.agents/hooks/weekly_usage_audit.js` was edited while waiting for the helper and committed only after the stop guard reminded us.
 - Strategy for next time: Commit small main-chat hook/rule edits immediately after editing instead of waiting for the helper to finish.
+
+## 2027-01-01 — Claude Code — Session lag and tidy-up, part 1
+
+Task: session lag, wrong-session pod card, plan card model list, looks (part 1, not built). Main 17 steps at 108k average, 3 implementers (107-122k) and 1 investigator (69k), 21 minutes, all four in parallel on separate files.
+Good: contract file first, no file shared between helpers, each item committed after it finished, the "missing reply" disproved before anyone fixed it.
+Misses: a diff of two test files with different line endings printed both whole files; three helpers passed 100k average; one helper briefly removed a block of ah_create.js with a wrong anchor; the screen part was committed without a main review because of the cutoff.
+Next time: compare files with line endings ignored and a line cap; keep a whole-module rewrite and its tests in separate helpers.
