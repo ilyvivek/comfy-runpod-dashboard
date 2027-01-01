@@ -7487,14 +7487,46 @@ async def list_outputs(caller: str = "") -> list[dict[str, Any]]:
     return results
 
 
+def _resolve_output_id(result_id: str) -> Path:
+    """The output file behind a result ID the AI is shown. Exact match only.
+
+    Two kinds of ID: an experiment IMAGE ID, or a queue job id whose job saved
+    exactly one file. Unknown or ambiguous -> 404 (no picture is guessed).
+    """
+    if not re.fullmatch(r"[A-Za-z0-9_]{4,64}", result_id or ""):
+        raise HTTPException(status_code=400, detail="Invalid result ID.")
+    from backend.experiments import load_history
+    from backend.generation_queue import generation_queue
+    wanted = result_id.upper()
+    hits = {
+        (str(img.get("date") or ""), str(img.get("filename") or ""))
+        for group in load_history().get("groups") or []
+        for img in group.get("images") or []
+        if str(img.get("image_id") or "").upper() == wanted
+    }
+    if not hits:
+        files = next((j.get("output_files") or [] for j in generation_queue.list_jobs() if j.get("job_id") == result_id), [])
+        if len(files) == 1:
+            p = Path(files[0])
+            hits = {(p.parent.name, p.name)}
+    if len(hits) != 1:
+        raise HTTPException(status_code=404, detail=f"No single output file has the ID {result_id}.")
+    date, filename = hits.pop()
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", date) and filename and Path(filename).name == filename:
+        dated = OUTPUT_DIR / date / filename
+        if dated.is_file():
+            return dated
+    return _resolve_output_file(filename)
+
+
 @app.get("/api/outputs/one")
-async def output_one(name: str) -> dict[str, Any]:
-    """One output's gallery entry by bare filename (same shape as /api/outputs).
+async def output_one(name: str = "", id: str = "") -> dict[str, Any]:
+    """One output's gallery entry by bare filename or result ID (same shape as /api/outputs).
 
     The homepage result card resolves ONLY the image it needs instead of
     rescanning the whole library (report "Image display issues pt 2").
     """
-    path = await asyncio.to_thread(_resolve_output_file, name)
+    path = await asyncio.to_thread(_resolve_output_id, id) if id else await asyncio.to_thread(_resolve_output_file, name)
     return await asyncio.to_thread(_output_entry, path)
 
 

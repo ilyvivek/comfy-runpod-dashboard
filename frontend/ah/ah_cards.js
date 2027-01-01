@@ -353,15 +353,21 @@
     };
 
     /* ---------- result pictures: shown only when the file really resolves ---------- */
-    const found = new Map();   // file name -> promise of the gallery entry (or null)
-    function lookup(name) {
-        const base = String(name).replace(/\\/g, "/").split("/").pop();
-        if (!/\.(png|jpe?g|webp|gif|mp4|webm|mov)$/i.test(base)) return Promise.resolve(null);
-        if (!found.has(base)) {
-            found.set(base, fetch(`/api/outputs/one?name=${encodeURIComponent(base)}`)
-                .then((r) => (r.ok ? r.json() : null)).catch(() => null));
+    const found = new Map();   // request query -> promise of the gallery entry (or null)
+    function lookup(value) {
+        const base = String(value).replace(/\\/g, "/").split("/").pop();
+        const isFile = /\.(png|jpe?g|webp|gif|mp4|webm|mov)$/i.test(base);
+        // not a file name: a result ID (experiment image ID or queue job id), matched exactly by the app
+        if (!isFile && !/^[A-Za-z0-9_]{4,64}$/.test(value)) return Promise.resolve(null);
+        const query = isFile ? `name=${encodeURIComponent(base)}` : `id=${encodeURIComponent(value)}`;
+        if (!found.has(query)) {
+            // a miss for an ID (its job may still be running) and a failed request are asked again next time
+            const forget = () => { found.delete(query); return null; };
+            found.set(query, fetch(`/api/outputs/one?${query}`)
+                .then((r) => (r.ok ? r.json() : isFile && r.status < 500 ? null : forget()))
+                .catch(forget));
         }
-        return found.get(base);
+        return found.get(query);
     }
     function hydrate(root) {
         if (!root.querySelectorAll) return;
