@@ -1451,3 +1451,11 @@ Three-dots session menu (both halves), pod gaps, review of the feature. Main 25 
 Good: two helpers ran beside each other; main reviewed while part 2 was written; an own undefined-name scan found a crash in the single Antigravity picture route that no test covered.
 Misses: main chat passed the cutoff before the build; menu helper part 1 carried a 60-check page test as well as the code; the feature-wide review printed whole classes.
 Next time: page tests for a large menu go to their own helper; the whole-feature review starts in a fresh chat.
+
+## 2027-01-01 — Claude Code — Parallel sessions review, part 2
+
+Task: personal review of parallel sessions (menu part 2, app.js, agent loop, assistant, films, estimates, pod logs, providers) and fixes.
+Numbers: 12 main steps, 92% batched, 137k average context (1.65M sent), 0 helpers, 0 builds, one 3m 7s foreground wait for the page checks.
+Misses: average context over the 100k limit, because five ~30k-character diff prints came in two steps; the review stopped before runpod_manager.py and the gallery.
+Found: a plan for a background session replaced the open session's last plan; Save chat and two exports used a download the app window may not have; a struct relied on another module importing ctypes.wintypes.
+Next time: review at most two large files per chat, and start the page checks in the background while reading on.
