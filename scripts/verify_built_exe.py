@@ -1236,6 +1236,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("artistic style criterion (2026-09-25)", "artistic_style", "string"),
         ("physique label rename (2026-09-25)", "Body proportions / physique", "string"),
     ],
+    "backend.session_store": [
+        ("one file per session, one-time move (2027-01-01)", "MOVING THE SESSIONS INTO", "string"),
+    ],
     "backend.sessions_api": [
         ("general feedback restore (2027-01-01)", "[Sessions] General feedback restore: restored %d, already stored %d, skipped %d%s.", "string"),
         ("Gallery pictures kept in their own list (add_thumbs, 2027-01-01)", "[Sessions] Gallery pictures for session %s: %d sent, %d new to it.", "string"),
@@ -1750,6 +1753,8 @@ def main() -> int:
         # 2027-01-01 three-dots session menu, Save As window and the session view of the Gallery
         ("frontend/ah/ah_create.js", "const SESSION_MENU = ["),
         ("frontend/ah/ah_create.js", "async function clearSessionChat"),
+        ("frontend/ah/ah_create.js", "async function runSwitches"),
+        ("frontend/ah/ah_create.js", "opens to the right, left edges lined up"),
         ("frontend/app.js", "window.crdSaveTextFile"),
         ("frontend/ah/ah_gallery.js", "window.crdGalleryShowSession"),
         ("frontend/ah/ah_create.js", "This result: ${esc(it.value)}"),
