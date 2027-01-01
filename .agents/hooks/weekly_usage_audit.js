@@ -138,8 +138,10 @@ try {
     '(4) re-evaluate the chat-size and step-count reminder thresholds (currently 30-step heads-up, 40-step hard auto-handoff, 35 helper steps, 100k avg context): ' +
     'compare them against the actual step counts and context sizes that completed chats needed to finish their goals effectively; ' +
     '(5) perform a general weekly analysis of how everything went in terms of efficiency and effectiveness, ' +
-    'scan for chats where the agent was frustrating the user, and evaluate how effective the hand-offs to new chats were. ' +
-    'Present the findings and concrete proposed adjustments to GEMINI.md, .agents/hooks/, or ai-learnings/LEARNINGS.md, then STOP and wait for the user\'s approval before making any edits.';
+    'scan for chats where the agent was frustrating the user, and evaluate how effective the hand-offs to new chats were; ' +
+    '(6) analyze the past week\'s pod boot logs (dist\\pod_logs\\* and dist\\dashboard.log) to find bottlenecks, failures, or slow steps, and identify concrete ways to make pod boots faster and more reliable; ' +
+    '(7) evaluate whether the GPU scoring system (backend\\gpu_stats.py / backend\\dc_stats.py / gpu_preferences.py and recent pod logs) is actually achieving its goals — optimizing for reliability, generation speed, and lowest cost — and propose concrete improvements to the scoring and formula if it is not. ' +
+    'Present the findings and concrete proposed adjustments to GEMINI.md, .agents/hooks/, ai-learnings/LEARNINGS.md, or the app (boot/GPU scoring), then STOP and wait for the user\'s approval before making any edits.';
 
   const logFile = path.join(stateDir, '.weekly_audit_hook.log');
   const BANNER_COOLDOWN_MS = 6 * 60 * 60 * 1000;
