@@ -68,12 +68,13 @@
         } catch (e) { /* logging must never break the UI */ }
     }
 
-    function renderProposal(p) {
+    function renderProposal(p, sid) {
         if (!p || typeof p !== "object" || !p.id || cards[p.id]) return;
         if (p.status && p.status !== "pending") return;
         // An approval card belongs in the chat beside the AI's "approve the card below" reply, like every
         // other action card (fix 2026-12-22: it went to the generation side panel and was not on screen).
-        const dest = document.getElementById("assistant-messages");
+        const owner = sid || p.session_id || "";
+        const dest = owner && window.__chatBoxFor ? window.__chatBoxFor(owner) : document.getElementById("assistant-messages");
         if (!dest) return;
         const card = el("div", "action-card dm-card");
         card.dataset.proposalId = p.id;
@@ -127,7 +128,7 @@
         if (!ev || typeof ev !== "object") return;
         try {
             if (ev.type === "default_models_proposal") {
-                renderProposal(ev.proposal || (ev.data && ev.data.proposal));
+                renderProposal(ev.proposal || (ev.data && ev.data.proposal), ev.session_id || (ev.data && ev.data.session_id));
             } else if (ev.type === "default_models_proposal_resolved") {
                 const d = (ev.data && typeof ev.data === "object") ? ev.data : ev;
                 const card = cards[d.id];
@@ -142,7 +143,7 @@
     async function loadPending() {
         try {
             const r = await apiCall("/api/default-models/proposals");
-            asList(r && r.proposals).forEach(renderProposal);
+            asList(r && r.proposals).forEach((p) => renderProposal(p));
         } catch (e) { /* endpoint missing: nothing pending */ }
     }
 

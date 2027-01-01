@@ -1380,3 +1380,10 @@ Next time: small fixes go to their own helper; read the code that sends an event
 - Miss: a log search that did not filter the 30-second "Pod scan" line filled a whole output.
 - Miss: a 4-item UI brief in app.js again averaged over 100k context.
 - Next time: filter Pod scan at the first search; give the plan-writer panel its own helper.
+
+## 2027-01-01 — Claude Code — Parallel sessions stage 1
+
+Task: stage 1 of parallel chat sessions (backend per-session state, screen per-session chats and form, refusal code). 4 Sonnet helpers, 16 main steps, 121k average context; helpers 117k-167k average.
+Good: one shared foundation module and a written contract first, so three helpers ran in parallel with no clash; every part reviewed by diff and tests rerun before each commit; no build, as the user asked.
+Misses: main chat crossed the cutoff at 12 steps because two review steps printed about 600 and 330 diff lines; every helper passed 100k average context (big files, four to six items each); a running helper could not be messaged because the size guard blocks it.
+Next time: see new rules.

@@ -1175,6 +1175,7 @@
                 body: JSON.stringify(payload),
             });
             S.lastSavedSig = sig;
+            if (payload.chat_meta && payload.chat_meta.ai_config_id) savedAiCfg.set(id, payload.chat_meta.ai_config_id);
             clog(`Saved session ${id} (${why || "change"}): ${(payload.history || []).length} AI-memory entries, ${payload.messages.length} chat lines, ${payload.outputs.length} output records.`);
             // keep the rail in step (thumbs, counts) without a full reload
             const cur = S.sessions.find((s) => s.id === id);
@@ -1196,6 +1197,13 @@
             clog("Could not save the session: " + (e && e.message || e), "warn");
         }
     }
+
+    // Before a chat request: the open session's AI configuration must already be saved on the backend.
+    const savedAiCfg = new Map();
+    window.__ahEnsureAiConfigSaved = async () => {
+        const cid = typeof window.__getActiveAiConfigId === "function" ? window.__getActiveAiConfigId() : "";
+        if (cid && S.activeId && savedAiCfg.get(S.activeId) !== cid) await saveSessionNow("AI configuration before a message");
+    };
 
     // Only the chat of a hidden session: its outputs, ratings and cost were saved when it was left.
     function hiddenSavePayload(sid) {
@@ -1410,25 +1418,8 @@
         return !!(window.__chatState && window.__chatState.busy && window.__chatState.busy());
     }
 
-    // True while an agent run is still working through its plan (proposing / running its steps: set_prompt,
-    // add_model, build_workflow, enqueue). Switching sessions calls Clear (reset_agent_context), which must never
-    // happen mid-plan. Jobs that are already queued are safe. If the status cannot be read we do not block.
-    async function agentRunQueuing() {
-        try {
-            const j = await apiJson("/api/agent/runs");
-            const runs = (j && j.runs) || [];
-            const live = runs.filter((r) => r && (r.status === "running" || r.status === "proposing"));
-            if (live.length) clog(`Session switch blocked: agent run ${live.map((r) => r.run_id + " (" + r.status + ")").join(", ")} is still queuing its plan.`, "warn");
-            return live.length > 0;
-        } catch (e) {
-            clog("Could not read the agent run status (" + (e && e.message || e) + ") - not blocking the session switch.", "warn");
-            return false;
-        }
-    }
-
     async function createNewSession(isExperiment = false) {
         if (S.sessionBusy) return;
-        if (await agentRunQueuing()) { AH.toast("Wait a moment — the agent is still queuing your plan", "error"); return; }
         S.sessionBusy = true;
         try {
             await saveSessionNow("before new session");
@@ -1445,7 +1436,7 @@
                 S.restored = true;
                 // A new session starts completely empty: chat, AI memory and outputs.
                 if (!stayed) {
-                    if (window.__ahControls && typeof window.__ahControls.reset === "function") window.__ahControls.reset();
+                    if (window.__chatState && window.__chatState.dropForm) window.__chatState.dropForm(res.session.id);
                     applySessionLocal({ id: res.session.id, outputs: [], experiment_state: {} });
                 }
                 if (window.__chatState && typeof window.__chatState.syncSendButton === "function") window.__chatState.syncSendButton();
@@ -1472,7 +1463,6 @@
 
     async function switchSession(id) {
         if (!id || id === S.activeId || S.sessionBusy) return;
-        if (await agentRunQueuing()) { AH.toast("Wait a moment — the agent is still queuing your plan", "error"); return; }
         S.sessionBusy = true;
         try {
             await saveSessionNow("before switching");
@@ -5615,6 +5605,8 @@
             getPayload: ctrlBuildPayload,
             getSummaryPills: ctrlSummaryPills,
             reset: ctrlReset,
+            get: () => Object.assign({}, CTRL),
+            set: (v) => { Object.assign(CTRL, CTRL_DEFAULTS, v); ctrlSyncUI(); },
         };
         ctrlSyncUI();
     }

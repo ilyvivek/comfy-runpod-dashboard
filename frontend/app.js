@@ -1221,11 +1221,13 @@ function renderTrainingPods(runs) {
    This reuses the character-page row renderer (_trainingPodRow) so both show identical
    state/GPU/cost/progress/log, and updates in place every poll (no flicker). */
 function _renderChatTrainingCard(runs) {
-    const box = $("assistant-messages");
-    if (!box) return;
     const active = runs.filter((r) => _TRAIN_ACTIVE.includes(r.status));
     const show = active.length ? active : runs.slice(0, 2);
-    let card = $("chat-training-card");
+    // the card stays in the chat of the session the training was started from
+    if (show.length && !window.__trainSid) window.__trainSid = show[0].session_id || currentChatSessionId();
+    const box = (chatContexts.get(window.__trainSid) || firstChat()).box;
+    if (!box) return;
+    let card = box.querySelector("#chat-training-card");
     if (!show.length) { if (card) card.hidden = true; return; }
     if (!card) {
         card = document.createElement("div");
@@ -1241,7 +1243,7 @@ function _renderChatTrainingCard(runs) {
         box.appendChild(card);
     }
     card.hidden = false;
-    const list = $("chat-training-list");
+    const list = card.querySelector("#chat-training-list");
     const json = JSON.stringify(show);
     if (list.dataset.json === json) return;
     list.dataset.json = json;
@@ -1493,7 +1495,9 @@ function makeChatContext(sid, box) {
     box.classList.add("chat-box");
     return {
         sid, box, assistantHistory: [], transcriptLines: [], inlineImages: [], pendingCards: new Set(),
-        parked: [],       // approval cards waiting to go back into the generation panel
+        parked: document.createElement("div"),   // this session's generation-panel cards while it is hidden
+        genBlock: null, actionsBody: null,        // its current plan block while it is hidden
+        pendingFeedback: null,                    // a rating form asked for while it was hidden
         saved: null,      // this session's chat fields of `state` while it is hidden
         gen: 0, loaded: false, unsaved: false, lastShown: Date.now(), scrollTop: 0, atBottom: true, aiConfigId: "",
     };
@@ -1533,6 +1537,137 @@ function chatForEvent(data, what) {
     }
     if (cur.sid === sid) return cur;
     return chatContexts.get(sid) || newChatContext(sid);
+}
+
+/* The container generation-panel cards of one session go into: the panel for the session on screen,
+   its parked holder for a hidden one; the chat itself in a narrow window. */
+function genHome(cc) {
+    if (!genPanelActive()) return cc.box;
+    return cc === visibleChat ? $("chat-gen-list") : cc.parked;
+}
+/* Which session's chat or panel holds this element (null when it was removed). */
+function chatOfElement(el) {
+    if (!el) return null;
+    for (const cc of chatContexts.values()) {
+        const panel = cc === visibleChat ? $("chat-gen-list") : cc.parked;
+        if (cc.box.contains(el) || (panel && panel.contains(el))) return cc;
+    }
+    return null;
+}
+/* The chat a pod / queue event belongs to: its session_id, else its queue job's, else the generation card's. */
+function chatForJob(data) {
+    let sid = (data && data.session_id) || "";
+    if (!sid && data) {
+        const file = String(data.file || "").replace(/\\/g, "/").split("/").pop();
+        const job = (Array.isArray(state.queue) ? state.queue : []).find((j) =>
+            (data.prompt_id && j.prompt_id === data.prompt_id) || (data.job_id && j.job_id === data.job_id)
+            || (file && (j.output_files || []).some((f) => String(f).replace(/\\/g, "/").split("/").pop() === file)));
+        sid = (job && job.session_id) || "";
+    }
+    if (sid) return chatForEvent({ session_id: sid }, "result");
+    return chatOfElement(activeProgressCard && activeProgressCard.root) || firstChat();
+}
+/* Where a finished result of one session goes: its current plan block, else its container. */
+function genBoxOf(cc) {
+    const block = cc === visibleChat ? activeGenBlock : cc.genBlock;
+    return block && chatOfElement(block) === cc ? block : genHome(cc);
+}
+/* A hidden session's chat or cards changed: have it saved. */
+function noteHiddenChange(cc) {
+    if (cc === visibleChat) return;
+    cc.unsaved = true;
+    tellSessionTag("ah-chat-turn", { sid: cc.sid });
+}
+window.__chatBoxFor = (sid) => (sid ? chatForEvent({ session_id: sid }, "card").box : firstChat().box);
+
+/* RUN SETTINGS PER SESSION. The visible session's form is the page itself; hidden sessions keep
+   theirs as plain data here (a key that is missing was never set). */
+const sessionForms = new Map();  // sessionId -> form data
+const FORM_INPUTS = {
+    prompt: "prompt-input", negative: "negative-input", seed: "seed-input", steps: "steps-input",
+    cfg: "cfg-input", trigger: "trigger-input", loraStrength: "lora-strength-input", nodes: "nodes-input", workflow: "workflow-select",
+};
+const FORM_NUMBERS = ["seed", "steps", "cfg", "loraStrength"];
+const FORM_STATE_KEYS = ["sampler", "scheduler", "resolution"];
+function sessionForm(sid) {
+    if (!sessionForms.has(sid)) sessionForms.set(sid, {});
+    return sessionForms.get(sid);
+}
+function readVisibleForm() {
+    const f = { selectedRecipe: state.selectedRecipe || null };
+    for (const [key, id] of Object.entries(FORM_INPUTS)) f[key] = $(id) ? $(id).value : "";
+    for (const key of FORM_STATE_KEYS) f[key] = state[key] || "";
+    const rows = $("model-rows");
+    f.models = rows ? Array.from(rows.children).map((r) => ({ type: r.children[0].value, url: r.children[1].value, filename: r.dataset.filename || "", sizeMb: parseFloat(r.dataset.sizeMb) || 0 })) : [];
+    const hint = $("recipe-source-hint");
+    if (hint) { f.hint = hint.textContent; f.hintHidden = hint.hidden; }
+    if (window.__ahControls && window.__ahControls.get) f.controls = window.__ahControls.get();
+    return f;
+}
+function writeModelRows(models) {
+    const rows = $("model-rows");
+    if (!rows) return;
+    rows.innerHTML = "";
+    for (const m of models) addModelRow(m.type, m.url, m.filename, m.sizeMb);
+}
+function writeVisibleField(key, value) {
+    if (FORM_INPUTS[key]) $(FORM_INPUTS[key]).value = value;
+    else state[key] = value;
+}
+function writeVisibleForm(f) {
+    for (const key of Object.keys(FORM_INPUTS)) if (f[key] !== undefined && $(FORM_INPUTS[key])) $(FORM_INPUTS[key]).value = f[key];
+    for (const key of [...FORM_STATE_KEYS, "selectedRecipe"]) if (f[key] !== undefined) state[key] = f[key];
+    if (f.models !== undefined) writeModelRows(f.models);
+    const hint = $("recipe-source-hint");
+    if (hint && f.hint !== undefined) { hint.textContent = f.hint; hint.hidden = f.hintHidden; }
+}
+/* Store a value the way the matching form field would hold it. */
+function writeStoredField(form, key, value) {
+    let v = value === null ? "" : String(value);
+    if (FORM_NUMBERS.includes(key)) v = /^-?(\d+|\d*\.\d+)([eE][-+]?\d+)?$/.test(v) ? v : "";
+    else if (key === "trigger") v = v.replace(/[\r\n]/g, "");
+    else if (FORM_INPUTS[key]) v = v.replace(/\r\n?/g, "\n");
+    form[key] = v;
+}
+/* The plain form-fill actions, for either form (put writes one field). null = not one of them. */
+function applyFormAction(action, put) {
+    switch (action.type) {
+        // UNDEFINED GUARD (fix 2026-09-22, seen live 16:16 run): a plan step
+        // with a missing value used to set the prompt box to the literal
+        // string "undefined". Never write undefined/null into a form field.
+        case "set_prompt":
+            put("prompt", String(action.value ?? ""));
+            return action.value ? "Prompt updated." : "Prompt cleared (the step carried NO text — the AI must resend the prompt).";
+        case "set_negative_prompt":
+            put("negative", String(action.value ?? ""));
+            return "Negative prompt updated.";
+        case "set_seed": put("seed", action.value); return "Seed updated.";
+        case "set_steps": put("steps", action.value); return "Steps updated.";
+        case "set_cfg": put("cfg", action.value); return "CFG updated.";
+        case "set_lora_trigger": put("trigger", action.value); return "LoRA trigger updated.";
+        case "set_lora_strength": put("loraStrength", action.value); return "LoRA strength updated.";
+        case "set_sampler": put("sampler", String(action.value || "")); return "Sampler set (used when building a fresh workflow).";
+        case "set_scheduler": put("scheduler", String(action.value || "")); return "Scheduler set (used when building a fresh workflow).";
+        case "set_resolution": put("resolution", String(action.value || "")); return "Resolution set (used when building a fresh workflow).";
+        case "set_workflow": {
+            const opt = [...$("workflow-select").options].find((o) => o.value === action.value);
+            if (!opt) throw new Error(`Workflow '${action.value}' not found`);
+            put("workflow", action.value);
+            return "Workflow switched.";
+        }
+        default: return null;
+    }
+}
+/* The values sent back with a form-fill ack. Numbers go as numbers; unset ones are left out. */
+function formStateOf(sid) {
+    const f = sid === firstChat().sid ? readVisibleForm() : sessionForm(sid);
+    const num = (v) => { const n = parseFloat(v); return Number.isNaN(n) ? undefined : n; };
+    const int = (v) => { const n = parseInt(v, 10); return Number.isNaN(n) ? undefined : n; };
+    return {
+        prompt: f.prompt || "", negative_prompt: f.negative || "", steps: int(f.steps), cfg: num(f.cfg),
+        seed: int(f.seed), lora_strength: num(f.loraStrength),
+        sampler: f.sampler || "", scheduler: f.scheduler || "", resolution: f.resolution || "",
+    };
 }
 
 function currentChatSessionId() {
@@ -2475,17 +2610,31 @@ function updatePodUi(status) {
             state.gpuAutoSelected = false;
             log("Pod ended — cleared the auto-selected GPU so the next launch picks fresh (a GPU you picked yourself would have been kept).", "ok");
         }
-        const rows = $("model-rows");
-        if (rows) rows.innerHTML = "";
-        for (const id of ["prompt-input", "negative-input", "seed-input", "steps-input", "cfg-input", "trigger-input"]) {
-            const el = $(id);
-            if (el) el.value = "";
+        // the form that is reset is that of the session that launched the pod (the one on screen if unknown)
+        const launchSid = window.__podLaunchSid || "";
+        if (launchSid && launchSid !== currentChatSessionId()) {
+            Object.assign(sessionForm(launchSid), { models: [], prompt: "", negative: "", seed: "", steps: "", cfg: "", trigger: "" });
+        } else {
+            const rows = $("model-rows");
+            if (rows) rows.innerHTML = "";
+            for (const id of ["prompt-input", "negative-input", "seed-input", "steps-input", "cfg-input", "trigger-input"]) {
+                const el = $(id);
+                if (el) el.value = "";
+            }
         }
         log("[Dashboard] Pod parked or ended — form + model rows reset to a fresh state.", "ok");
         // Also reset the server-side agent context (form state, workflow,
         // recipe) so nothing stale leaks into the next run.
-        try { api("/api/assistant/clear-context", { method: "POST" }); } catch (e) { /* best-effort */ }
+        const body = { body: JSON.stringify({ reason: "pod_ended", session_id: launchSid && launchSid !== "default" ? launchSid : "" }) };
+        try { api("/api/assistant/clear-context", { method: "POST", ...body }); } catch (e) { /* best-effort */ }
     }
+}
+
+/* The open session's id for a chat request, once its AI configuration is saved on the backend. */
+async function ownSessionId() {
+    const sid = currentChatSessionId();
+    if (window.__ahEnsureAiConfigSaved) await window.__ahEnsureAiConfigSaved();
+    return sid === "default" ? "" : sid;
 }
 
 async function pollStatus() {
@@ -2951,9 +3100,11 @@ function _trackQueueForActiveCard() {
         // create one and snap the setup column green (user request 2026-09-26).
         const anyRunning = (Array.isArray(state.queue) ? state.queue : []).find((j) => j.status === "generating");
         if (!anyRunning) return;
-        createProgressCard(window.__lastPlanCard || null);
+        const owner = chatForJob(anyRunning);
+        const anchor = chatOfElement(window.__lastPlanCard) === owner ? window.__lastPlanCard : null;
+        createProgressCard(anchor, owner);
         if (activeProgressCard) {
-            activeProgressCard.runId = (window.__lastPlanCard && window.__lastPlanCard._runId) || "";
+            activeProgressCard.runId = (anchor && anchor._runId) || "";
         }
         _snapSetupGreen();
     }
@@ -2969,18 +3120,20 @@ function _trackQueueForActiveCard() {
 /* PLAN IMAGE STATUS (user report 2026-11-28, "Proposed plan indicator"): the
    per-image ⏳/✅/❌ marks on the plan card follow the ACTIVE card's jobs (the
    queue runs ONE job at a time, so completion order == plan order). */
-function _planCardForRun() {
+function _planCardForRun(sid = "") {
+    const mine = (c) => !sid || !c._sid || c._sid === sid;
     const runId = activeProgressCard && activeProgressCard.runId;
     if (runId && window.__agentPlanCards) {
-        for (const [card] of window.__agentPlanCards) if (card._runId === runId) return card;
+        for (const [card] of window.__agentPlanCards) if (card._runId === runId && mine(card)) return card;
     }
     if (window.__agentPlanCards) {
         for (const [card] of window.__agentPlanCards) {
             const total = card._imageJobs ? card._imageJobs.length : 0;
-            if (total > 0 && (card._imageResolved || 0) < total) return card;
+            if (total > 0 && (card._imageResolved || 0) < total && mine(card)) return card;
         }
     }
-    return (window.__lastPlanCard && window.__lastPlanCard._imageJobs) ? window.__lastPlanCard : null;
+    const last = window.__lastPlanCard;
+    return (last && last._imageJobs && mine(last)) ? last : null;
 }
 
 const _nbHandledDoneKeys = new Set();
@@ -2999,14 +3152,15 @@ function _handleNanoBananaDone(data) {
         _nbHandledDoneKeys.add(key);
         if (_nbHandledDoneKeys.size > 200) _nbHandledDoneKeys.clear();
     }
-    _markNextPlanImage(true, data && data.nb_plan_index);
+    const cc = chatForJob(data);
+    _markNextPlanImage(true, data && data.nb_plan_index, cc.sid);
     if (Array.isArray(data && data.files) && data.files.length) {
-        appendInlineImageCards(data.files, data.experiment_image_ids, data.post_title, data.nb_batch_id, data.nb_plan_index);
+        appendInlineImageCards(data.files, data.experiment_image_ids, data.post_title, data.nb_batch_id, data.nb_plan_index, cc);
     }
 }
 
-function _markNextPlanImage(ok, planIndex) {
-    const card = _planCardForRun();
+function _markNextPlanImage(ok, planIndex, sid = "") {
+    const card = _planCardForRun(sid);
     if (!card) return;
     const slots = Array.from(card.querySelectorAll(".plan-image"));
     let pending = null;
@@ -3065,7 +3219,7 @@ function wireProgressCard(root) {
 
 /* Create a fresh progress card for a new generation, inserted below the plan
    card (anchorEl) or appended to the conversation when there is no anchor. */
-function createProgressCard(anchorEl) {
+function createProgressCard(anchorEl, cc = null) {
     _logFlashDiag("createProgressCard", anchorEl ? "with-anchor" : "no-anchor");
     const template = document.getElementById("status-card");
     if (!template) return null;
@@ -3086,7 +3240,7 @@ function createProgressCard(anchorEl) {
     if (anchorEl && anchorEl.parentNode) {
         anchorEl.parentNode.insertBefore(card, anchorEl.nextSibling);
     } else {
-        const dest = genDestination();
+        const dest = genHome(cc || firstChat());
         if (dest) dest.appendChild(card);
         if (dest && dest.id === "chat-gen-list") openGenPanel();
     }
@@ -3180,11 +3334,15 @@ function clearGenerationPanel() {
         }
     }
     closeGenPanel();
-    if (activeProgressCard && activeProgressCard.timer) clearInterval(activeProgressCard.timer);
-    activeProgressCard = null;
+    // cards a hidden session owns stay tracked
+    const elsewhere = (el) => { const c = chatOfElement(el); return !!c && c !== visibleChat; };
+    if (!elsewhere(activeProgressCard && activeProgressCard.root)) {
+        if (activeProgressCard && activeProgressCard.timer) clearInterval(activeProgressCard.timer);
+        activeProgressCard = null;
+    }
     activeGenBlock = null;
     activeAgentActionsBody = null;
-    window.__lastPlanCard = null;
+    if (!elsewhere(window.__lastPlanCard)) window.__lastPlanCard = null;
     if (clearedNames.length) _logOutputsPanel("CLEAR", clearedNames, "clear_panel");
 }
 /* The chatbox narrows from the LEFT only while the Current Generations panel is
@@ -3733,7 +3891,8 @@ async function retryFailedLaunch() {
     // back into the chat box. Lift the SAME card out before the clear and
     // re-home it after, reset to a fresh-looking state.
     const preservedCard = window.__lastPlanCard || null;
-    if (preservedCard && preservedCard.isConnected) preservedCard.remove();
+    const planChat = chatOfElement(preservedCard) || firstChat();
+    if (preservedCard && chatOfElement(preservedCard)) preservedCard.remove();
     clearGenerationPanel();
     log("[Dashboard] Retry requested — clearing the failed launch and re-running the same plan.", "warn");
     try { await terminatePod(); } catch (err) { log(`[Dashboard] Retry: terminate failed (continuing): ${err?.message || err}`, "warn"); }
@@ -3759,11 +3918,11 @@ async function retryFailedLaunch() {
         const retryBlock = document.createElement("div");
         retryBlock.className = "gen-block";
         retryBlock.appendChild(preservedCard);
-        genDestination().appendChild(retryBlock);
-        openGenPanel();
-        activeGenBlock = retryBlock;
+        genHome(planChat).appendChild(retryBlock);
+        if (planChat === visibleChat) openGenPanel();
+        if (planChat === visibleChat) activeGenBlock = retryBlock; else planChat.genBlock = retryBlock;
         window.__lastPlanCard = preservedCard;
-        activeAgentActionsBody = preservedCard._agentActionsBody || null;
+        if (planChat === visibleChat) activeAgentActionsBody = preservedCard._agentActionsBody || null;
         window.__agentPlanCards = window.__agentPlanCards || new Map();
         window.__agentPlanCards.delete(preservedCard);
         window.__agentPlanCards.set(preservedCard, { plan: (last && last.plan) || [], card: preservedCard });
@@ -3779,7 +3938,7 @@ async function retryFailedLaunch() {
                 setPlanStatusLine(preservedCard._planStatus, "started", "Agent run started");
                 const runLine = makePlanStatusLine("sending", "Plan running...");
                 preservedCard._runLine = runLine;
-                genDestination().appendChild(runLine);
+                genHome(planChat).appendChild(runLine);
             }
             toast("Retrying the same plan on a fresh launch…", "info");
             log(`[Dashboard] Retry: re-running the agent plan (run ${res.run_id}).`, "ok");
@@ -4174,7 +4333,7 @@ function handleProgressEvent(event) {
         // Leave the main Gallery tab untouched.
         const _sfile = (data && data.file) || "";
         const _sbase = _sfile ? String(_sfile).replace(/\\/g, "/").split("/").pop() : "";
-        keepOnlyInlineImageCard(_sbase);
+        keepOnlyInlineImageCard(_sbase, chatForJob(data));
         if (viewActive("gallery")) refreshGallery();
         if (_sfile) {
             log(`Scene film ready: ${_sfile}`, "ok");
@@ -4217,7 +4376,14 @@ function handleProgressEvent(event) {
         // and is not tied to a run.
         const _earlyStart = data && data.source === "ai-early";
         window.__earlyPodActive = _earlyStart;
-        createProgressCard(_earlyStart ? null : (window.__lastPlanCard || null));
+        // which session launched it: its own id, else the one replying (early start), the plan's run, or the one on screen
+        const src0 = String((data && data.source) || "");
+        window.__podLaunchSid = (data && data.session_id)
+            || (_earlyStart && activeChatRuns.size === 1 ? activeChatRuns.keys().next().value : "")
+            || (src0.startsWith("ai") ? window.__lastAgentRunSid : "") || currentChatSessionId();
+        const launchChat = chatForEvent({ session_id: window.__podLaunchSid }, "pod launch");
+        const anchor = !_earlyStart && chatOfElement(window.__lastPlanCard) === launchChat ? window.__lastPlanCard : null;
+        createProgressCard(anchor, launchChat);
         // Scope the card to its run so it only tracks ITS OWN jobs.
         if (activeProgressCard) {
             activeProgressCard.runId = _earlyStart ? "" : ((window.__lastPlanCard && window.__lastPlanCard._runId) || "");
@@ -4368,7 +4534,8 @@ function handleProgressEvent(event) {
             _setJobLight(4, "done", "Queue exhausted. All generations complete.");
             freezeProgressCard("done");
         }
-        _markNextPlanImage(true, data && data.nb_plan_index);
+        const resultChat = chatForJob(data);
+        _markNextPlanImage(true, data && data.nb_plan_index, resultChat.sid);
         log(`Generation finished: ${data.files.length} file(s) downloaded.`, "ok");
         // INLINE IMAGE RESULTS (UI overhaul 2026-09-26; SPEED 2026-11-24): the
         // finished image is appended to the conversation card FIRST, then the
@@ -4378,7 +4545,7 @@ function handleProgressEvent(event) {
         // card uses the already-saved file URL and needs no gallery data.
         // IMAGE NAME (user report 2026-11-30): the job's post_title rides the
         // done event so the result card names the image like the plan does.
-        appendInlineImageCards(data.files, data.experiment_image_ids, data.post_title, data.nb_batch_id, data.nb_plan_index);
+        appendInlineImageCards(data.files, data.experiment_image_ids, data.post_title, data.nb_batch_id, data.nb_plan_index, resultChat);
         // REFRESH THE GALLERY ONLY WHEN IT IS ON SCREEN (user decision 2026-11-25,
         // report "Image display issues pt 2"): a background refresh made the app
         // scan ~1500 files for nothing while the user was on the homepage, and
@@ -4409,7 +4576,7 @@ function handleProgressEvent(event) {
         state.generating = false;
         // Mark the current job's active light failed (red) — user request.
         _markActiveJobFailed();
-        _markNextPlanImage(false);
+        _markNextPlanImage(false, undefined, chatForJob(data).sid);
         freezeProgressCard("failed");
         log(`Generation failed: ${data.error}`, "err");
         toast(`Generation failed: ${data.error}`, "error");
@@ -4425,8 +4592,10 @@ function handleProgressEvent(event) {
         pollStatus();
     } else if (type === "nano_banana_job_failed") {
         _logFlashDiag("ws.nano_banana_job_failed", `job_id=${(data && data.job_id) || "?"}`);
-        _markNextPlanImage(false, data && data.nb_plan_index);
-        const { box, panelList } = _getGenPanelBox();
+        const failChat = chatForJob(data);
+        _markNextPlanImage(false, data && data.nb_plan_index, failChat.sid);
+        const panelList = $("chat-gen-list");
+        const box = genBoxOf(failChat);
         if (box) {
             if (panelList && (box === panelList || panelList.contains(box))) openGenPanel();
             const row = document.createElement("div");
@@ -4488,6 +4657,7 @@ function handleProgressEvent(event) {
             } else {
                 box.appendChild(row);
             }
+            noteHiddenChange(failChat);
             scrollGenPanelToBottom(box, panelList);
         }
         log(`Nano Banana job failed: ${(data && data.error) || "unknown error"}`, "err");
@@ -4562,6 +4732,7 @@ function handleProgressEvent(event) {
     } else if (type === "agent_step_start") {
         const stepIdx = (data && data.step_index) ?? 0;
         const note = (data && data.note) || JSON.stringify((data && data.step && data.step.action) || {});
+        if (data && data.step && data.step.action && data.step.action.type === "train_lora") window.__trainSid = chatForEvent(data, type).sid;
         appendAgentLine(`▶ Step ${stepIdx + 1}: ${note}`, "", data);
     } else if (type === "agent_step_done") {
         if (data && data.fix) {
@@ -4628,11 +4799,20 @@ function handleProgressEvent(event) {
         // the backend broadcasts the current queue, rebuild the rows from it.
         const models = Array.isArray(data && data.models) ? data.models : [];
         log(`[Agent] Model queue updated by the agent (${models.length} queued). Syncing the Pod Control panel.`, "ok");
-        const container = $("model-rows");
-        if (container) container.innerHTML = "";
-        for (const m of models) {
-            const type = m.type === "models" ? "checkpoints" : (m.type || "checkpoints");
-            addModelRow(type, m.url || "", m.filename || "", parseFloat(m.size_mb) || 0);
+        const rows = models.map((m) => ({
+            type: m.type === "models" ? "checkpoints" : (m.type || "checkpoints"),
+            url: m.url || "", filename: m.filename || "", sizeMb: parseFloat(m.size_mb) || 0,
+        }));
+        const cc = chatForEvent(data, "model queue");
+        if (cc === visibleChat) {
+            writeModelRows(rows);
+        } else {
+            // same duplicate rule as addModelRow
+            const kept = [];
+            for (const m of rows) {
+                if (!kept.some((k) => (m.url && m.url.trim() === k.url.trim()) || (m.filename && m.filename.trim() === k.filename.trim()))) kept.push(m);
+            }
+            sessionForm(cc.sid).models = kept;
         }
     } else if (type === "agent_form_update") {
         // Form-fill bridge: apply the action via the existing applyAction path
@@ -4645,36 +4825,24 @@ function handleProgressEvent(event) {
         // the server's generate step had NO way to know the new values, so every
         // generation reused the workflow's baked-in baseline (4 identical images).
         // Send the full form state with the ack so the server can inject it into
-        // the next generate. Read AFTER applyFn so the new value is captured.
-        // Numeric fields are sent as NUMBERS (like the manual generate path)
-        // so ComfyUI's validation accepts them; undefined values are dropped
-        // by JSON.stringify.
-        const num = (el) => { const v = el ? parseFloat(el.value) : NaN; return Number.isNaN(v) ? undefined : v; };
-        const int = (el) => { const v = el ? parseInt(el.value, 10) : NaN; return Number.isNaN(v) ? undefined : v; };
-        const formState = () => ({
-            prompt: $("prompt-input") ? $("prompt-input").value : "",
-            negative_prompt: $("negative-input") ? $("negative-input").value : "",
-            steps: int($("steps-input")),
-            cfg: num($("cfg-input")),
-            seed: int($("seed-input")),
-            lora_strength: num($("lora-strength-input")),
-            sampler: state.sampler || "",
-            scheduler: state.scheduler || "",
-            resolution: state.resolution || "",
-        });
+        // the next generate. Read AFTER the action so the new value is captured.
+        // The form is the run's OWN session's: the page when it is on screen, else its stored data.
+        const sid = chatForEvent(data, "form fill").sid;
         (async () => {
+            const ack = (body) => api(`/api/agent/${encodeURIComponent(runId)}/form-result`, {
+                method: "POST",
+                body: JSON.stringify({ ...body, form_state: formStateOf(sid) }),
+            });
             try {
                 const applyFn = window.__applyAgentAction || (() => { throw new Error("Assistant panel not ready."); });
-                const result = await applyFn(action);
-                await api(`/api/agent/${encodeURIComponent(runId)}/form-result`, {
-                    method: "POST",
-                    body: JSON.stringify({ result: result || "done", form_state: formState() }),
-                });
+                let result = null;
+                if (sid !== firstChat().sid) {
+                    result = applyFormAction(action, (k, v) => writeStoredField(sessionForm(sid), k, v));
+                }
+                if (result === null) result = await applyFn({ ...action, _sid: sid });
+                await ack({ result: result || "done" });
             } catch (err) {
-                await api(`/api/agent/${encodeURIComponent(runId)}/form-result`, {
-                    method: "POST",
-                    body: JSON.stringify({ result: "", error: err?.message || String(err), form_state: formState() }),
-                });
+                await ack({ result: "", error: err?.message || String(err) });
             }
         })();
     } else if (type === "agent_run_done") {
@@ -4791,7 +4959,7 @@ function appendAgentLine(text, kind = "", data = null) {
         // step lines live inside the plan card's collapsed "Agent actions"
         // <details>; fall back to the generation block / chat box when no
         // plan card is active.
-        const target = runBody || (cc === visibleChat ? (activeAgentActionsBody || activeGenBlock || box) : box);
+        const target = runBody || (cc === visibleChat ? (activeAgentActionsBody || activeGenBlock || box) : (cc.actionsBody || cc.genBlock || box));
         // AUTO-SCROLL ONLY WHEN ALREADY AT THE BOTTOM (user request 2026-09-26):
         // forcing the panel to the bottom on every agent line prevented the
         // user from scrolling up to read earlier output.
@@ -5028,8 +5196,7 @@ function handleAgentApproval(data) {
     // the card belongs to its own session: shown now when that session is on screen, else kept for it
     if (chatOf !== visibleChat) {
         chatOf.unsaved = true;
-        if (genPanelActive()) chatOf.parked.push(card);
-        else chatOf.box.appendChild(card);
+        genHome(chatOf).appendChild(card);
         log(`[Sessions] Approval card for session ${chatOf.sid} is waiting there (not the session on screen).`);
         return;
     }
@@ -7880,6 +8047,7 @@ async function expAnalyzeTurn(text) {
                 message: clean,
                 history: safeHistory,
                 conversation_id: state.conversationId,
+                session_id: await ownSessionId(),
                 ...(expAnalyzeImages.length ? { image_data: expAnalyzeImages.slice() } : {}),
             }),
         });
@@ -8357,6 +8525,7 @@ async function sendViewerAnalyze(text) {
                 message: clean,
                 history: safeHistory,
                 conversation_id: state.conversationId,
+                session_id: await ownSessionId(),
                 ...(viewerAnalyzeImage ? { image_data: viewerAnalyzeImage } : {}),
             }),
         });
@@ -10916,9 +11085,9 @@ function scrollGenPanelToBottom(box, panelList) {
    (user mandate 2026-12-25): when scene_film fires, remove all other stills,
    intermediate clips, and prior outputs from #chat-gen-list (and
    #assistant-messages if narrow window) so only the final video remains. */
-function keepOnlyInlineImageCard(keepFilename) {
+function keepOnlyInlineImageCard(keepFilename, cc = visibleChat) {
     const keep = String(keepFilename || "");
-    const roots = [$("chat-gen-list"), $("assistant-messages")].filter(Boolean);
+    const roots = [cc === visibleChat ? $("chat-gen-list") : cc.parked, cc.box].filter(Boolean);
     const removedNames = [];
     roots.forEach((root) => {
         root.querySelectorAll(".msg.msg-image").forEach((card) => {
@@ -10939,7 +11108,7 @@ function keepOnlyInlineImageCard(keepFilename) {
 function removeInlineImageCards(names) {
     const wanted = new Set((Array.isArray(names) ? names : []).map((n) => String(n || "")));
     if (!wanted.size) return;
-    const roots = [$("chat-gen-list"), $("assistant-messages")].filter(Boolean);
+    const roots = [$("chat-gen-list"), ...Array.from(chatContexts.values()).flatMap((c) => [c.box, c.parked])].filter(Boolean);
     const removedNames = [];
     roots.forEach((root) => {
         root.querySelectorAll(".msg.msg-image").forEach((card) => {
@@ -10951,14 +11120,12 @@ function removeInlineImageCards(names) {
     if (removedNames.length) _logOutputsPanel("REMOVE", removedNames, "remove_inline_cards");
 }
 
-function appendInlineImageCards(files, imageIds, postTitle, nbBatchId, nbPlanIndex) {
+function appendInlineImageCards(files, imageIds, postTitle, nbBatchId, nbPlanIndex, cc = firstChat()) {
     // CURRENT GENERATIONS PANEL (user request 2026-11-24): a finished result
     // belongs with its generation in the panel, not in the chat transcript.
     // Fall back to the chat when the panel is unavailable (narrow window).
     const panelList = $("chat-gen-list");
-    const box = (activeGenBlock && activeGenBlock.isConnected)
-        ? activeGenBlock
-        : ((genPanelActive() && panelList) ? panelList : $("assistant-messages"));
+    const box = genBoxOf(cc);
     if (!box || !Array.isArray(files) || !files.length) return;
     // The panel owns these cards: open it whenever the destination is the panel
     // or lives inside it, so a finished result can never be appended into a
@@ -11170,14 +11337,15 @@ function appendInlineImageCards(files, imageIds, postTitle, nbBatchId, nbPlanInd
         // INCLUDE IMAGES IN MESSAGES (user request 2026-09-27): remember this
         // conversation's generated images (name + URL) so the option can attach
         // them without a gallery lookup.
-        if (!conversationInlineImages.some((x) => x.name === name)) {
-            conversationInlineImages.push({ name, url });
+        if (!cc.inlineImages.some((x) => x.name === name)) {
+            cc.inlineImages.push({ name, url });
         }
         addedNames.push(name);
         added += 1;
     }
     if (addedNames.length) _logOutputsPanel("INSERT", addedNames, "generation_done");
     if (!added) return;
+    noteHiddenChange(cc);
     scrollGenPanelToBottom(box, panelList);
     // If the user is looking at another view, flag the chat rail button.
     const chatView = $("view-chat");
@@ -12526,7 +12694,6 @@ async function init() {
         // A fresh chat: new conversation id (cost tracked apart), zero totals, no attachments.
         Object.assign(state, chatFields(null));
         renderAttachTray();
-        if (window.__ahControls && typeof window.__ahControls.reset === "function") window.__ahControls.reset();
         refreshTokenLine();
     }
 
@@ -12546,6 +12713,7 @@ async function init() {
         }
         syncAssistantSendButton();
         wipeVisibleChat();
+        if (window.__ahControls && typeof window.__ahControls.reset === "function") window.__ahControls.reset();
         cc.loaded = true;
         // The backend's log buffer, thinking history and agent launch state for THIS session go too.
         try {
@@ -12581,14 +12749,11 @@ async function init() {
         old.aiConfigId = typeof window.__getActiveAiConfigId === "function" ? window.__getActiveAiConfigId() : "";
         old.scrollTop = old.box.scrollTop;
         old.atBottom = old.box.scrollHeight - old.box.scrollTop - old.box.clientHeight < 90;
+        sessionForms.set(old.sid, readVisibleForm());
+        old.genBlock = activeGenBlock;
+        old.actionsBody = activeAgentActionsBody;
         const panelList = $("chat-gen-list");
-        if (panelList) {
-            for (const el of Array.from(panelList.querySelectorAll(".action-card[data-ses]"))) {
-                if (el.dataset.ses !== old.sid) continue;
-                el.remove();
-                old.parked.push(el);
-            }
-        }
+        if (panelList) old.parked.append(...panelList.children);
         const cc = chatContexts.get(sid) || newChatContext(sid);
         old.box.removeAttribute("id");
         cc.box.id = "assistant-messages";
@@ -12600,10 +12765,24 @@ async function init() {
         const actionbar = $("assistant-actionbar");
         if (actionbar) actionbar.innerHTML = "";
         renderAttachTray();
-        if (window.__ahControls && typeof window.__ahControls.reset === "function") window.__ahControls.reset();
+        // its own run settings; a session with none stored keeps the form as it is, with the locked controls reset
+        const form = sessionForms.get(sid) || {};
+        sessionForms.delete(sid);
+        writeVisibleForm(form);
+        if (window.__ahControls) {
+            if (form.controls) window.__ahControls.set(form.controls);
+            else window.__ahControls.reset();
+        }
         refreshTokenLine();
-        for (const card of cc.parked.splice(0)) {
-            if (genPanelActive()) { $("chat-gen-list").appendChild(card); openGenPanel(); } else cc.box.appendChild(card);
+        activeGenBlock = cc.genBlock;
+        activeAgentActionsBody = cc.actionsBody;
+        const home = genHome(cc);
+        home.append(...cc.parked.children);
+        if (genPanelActive() && home.querySelector(".gen-block, .gen-progress-card, .action-card, .msg-image")) openGenPanel();
+        else closeGenPanel();
+        if (cc.pendingFeedback) {
+            openFeedbackModal(...cc.pendingFeedback);
+            cc.pendingFeedback = null;
         }
         cc.box.scrollTop = cc.atBottom ? cc.box.scrollHeight : cc.scrollTop;
         syncAssistantSendButton();
@@ -12619,7 +12798,7 @@ async function init() {
             .filter((c) => c !== visibleChat)
             .sort((a, b) => b.lastShown - a.lastShown)
             .slice(7)
-            .filter((c) => !activeChatRuns.has(c.sid) && !c.unsaved && !c.pendingCards.size && !c.parked.length && !c.box.querySelector(".plan-status.sending"));
+            .filter((c) => !activeChatRuns.has(c.sid) && !c.unsaved && !c.pendingCards.size && !c.parked.childElementCount && !c.pendingFeedback && !c.box.querySelector(".plan-status.sending"));
         for (const c of spare) chatContexts.delete(c.sid);
     }
 
@@ -12670,6 +12849,8 @@ async function init() {
         },
         unsavedHidden() { return Array.from(chatContexts.values()).filter((c) => c !== visibleChat && c.loaded && c.unsaved).map((c) => c.sid); },
         markUnsaved(box) { for (const c of chatContexts.values()) if (c.box === box) { c.unsaved = true; return c === visibleChat || !c.loaded ? "" : c.sid; } return ""; },
+        // a session that is new: it starts from the form on screen
+        dropForm(sid) { sessionForms.delete(sid); },
         markSaved(sid) { const c = chatContexts.get(sid); if (c) c.unsaved = false; },
         // the session was deleted: stop its reply and forget its chat
         drop(sid) {
@@ -12677,6 +12858,7 @@ async function init() {
             if (ctrl) { try { ctrl.abort(); } catch (e) { /* ignore */ } activeChatRuns.delete(sid); }
             const cc = chatContexts.get(sid);
             if (cc && cc !== visibleChat) { cc.gen += 1; chatContexts.delete(sid); }
+            sessionForms.delete(sid);
             syncAssistantSendButton();
         },
         set(s) {
@@ -14327,30 +14509,9 @@ async function init() {
     /* Execute one approved action. Returns a human-readable result. */
     async function applyAction(action) {
         const resultBox = $("assistant-messages");  // results stay in the chat the action started in
+        const filled = applyFormAction(action, writeVisibleField);
+        if (filled !== null) return filled;
         switch (action.type) {
-            // UNDEFINED GUARD (fix 2026-09-22, seen live 16:16 run): a plan step
-            // with a missing value used to set the prompt box to the literal
-            // string "undefined". Never write undefined/null into a form field.
-            case "set_prompt":
-                $("prompt-input").value = String(action.value ?? "");
-                return action.value ? "Prompt updated." : "Prompt cleared (the step carried NO text — the AI must resend the prompt).";
-            case "set_negative_prompt":
-                $("negative-input").value = String(action.value ?? "");
-                return "Negative prompt updated.";
-            case "set_seed": $("seed-input").value = action.value; return "Seed updated.";
-            case "set_steps": $("steps-input").value = action.value; return "Steps updated.";
-            case "set_cfg": $("cfg-input").value = action.value; return "CFG updated.";
-            case "set_lora_trigger": $("trigger-input").value = action.value; return "LoRA trigger updated.";
-            case "set_lora_strength": $("lora-strength-input").value = action.value; return "LoRA strength updated.";
-            case "set_sampler": state.sampler = String(action.value || ""); return "Sampler set (used when building a fresh workflow).";
-            case "set_scheduler": state.scheduler = String(action.value || ""); return "Scheduler set (used when building a fresh workflow).";
-            case "set_resolution": state.resolution = String(action.value || ""); return "Resolution set (used when building a fresh workflow).";
-            case "set_workflow": {
-                const opt = [...$("workflow-select").options].find((o) => o.value === action.value);
-                if (!opt) throw new Error(`Workflow '${action.value}' not found`);
-                $("workflow-select").value = action.value;
-                return "Workflow switched.";
-            }
             case "set_gpu": {
                 // FORBIDDEN (user mandate 2026-08-31): the AI has NO GPU
                 // control. Only the user (dropdown) and the app (auto-pick)
@@ -14816,7 +14977,9 @@ async function init() {
                 // also pull any existing feedback to pre-fill the form.
                 const resolved = await resolveOutputUrl(output);
                 const url = resolved.url || outputUrlFromPath(output) || `/outputs/${output}`;
-                openFeedbackModal(output, url, resolved.feedback);
+                const asker = action._sid && chatContexts.get(action._sid);
+                if (asker && asker !== visibleChat) asker.pendingFeedback = [output, url, resolved.feedback];  // opens when that session is shown
+                else openFeedbackModal(output, url, resolved.feedback);
                 return "Feedback form opened — please rate the image.";
             }
             case "update_preferences": {
@@ -15306,17 +15469,16 @@ const summary = document.createElement("summary");
         const genBlock = document.createElement("div");
         genBlock.className = "gen-block";
         genBlock.appendChild(planCard);
-        const genDest = genPanelActive() ? $("chat-gen-list") : cc.box;
+        const genDest = genHome(cc);
         genDest.appendChild(genBlock);
         if (genDest && genDest.id === "chat-gen-list") openGenPanel();
-        activeGenBlock = genBlock;
+        if (cc === visibleChat) activeGenBlock = genBlock; else cc.genBlock = genBlock;
         // AGENT ACTIONS DROPDOWN (user request 2026-09-26): created NOW
         // (before the run starts) so the FIRST agent step line lands in
         // it — the run's step events can arrive before the
         // /api/agent/start response is processed. The "started" status
         // is inserted BEFORE this dropdown when the run starts, so the
         // order reads: sending → started → Agent actions → finished.
-        activeAgentActionsBody = null;
         const actionsDetails = document.createElement("details");
         actionsDetails.className = "agent-actions";
         const actionsSummary = document.createElement("summary");
@@ -15327,7 +15489,7 @@ const summary = document.createElement("summary");
         actionsDetails.appendChild(actionsBody);
         planCard.appendChild(actionsDetails);
         planCard._agentActionsBody = actionsBody;
-        activeAgentActionsBody = actionsBody;
+        if (cc === visibleChat) activeAgentActionsBody = actionsBody; else cc.actionsBody = actionsBody;
         window.__lastPlanCard = planCard;
         transcriptLines.push(`   [Proposed plan: ${plan.length} step(s) — sent to the agent engine]`);
         // Register so agent_run_started / agent_run_done can reach it.
@@ -16158,6 +16320,8 @@ const summary = document.createElement("summary");
             thisChatController = controller;
             activeChatRuns.set(runSessionId, controller);
             syncAssistantSendButton();
+            // the backend picks the AI by the session's saved configuration
+            if (window.__ahEnsureAiConfigSaved) await window.__ahEnsureAiConfigSaved();
             const resp = await fetch("/api/assistant/chat/stream", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
@@ -16362,6 +16526,8 @@ const summary = document.createElement("summary");
                     logEl.scrollTop = logEl.scrollHeight;
 
                     try {
+                        const owner = chatOfElement(logEl) || firstChat();
+                        if (owner === visibleChat && window.__ahEnsureAiConfigSaved) await window.__ahEnsureAiConfigSaved();
                         const resp = await fetch("/api/assistant/plan-writer/chat", {
                             method: "POST",
                             headers: { "Content-Type": "application/json" },
@@ -16371,6 +16537,7 @@ const summary = document.createElement("summary");
                                 context: ctx.context,
                                 stage1_reply: ctx.stage1_reply,
                                 original_request: ctx.original_request,
+                                session_id: owner.sid === "default" ? "" : owner.sid,
                             }),
                         });
                         const data = await resp.json();
