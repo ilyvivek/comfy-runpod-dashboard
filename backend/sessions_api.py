@@ -25,6 +25,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from backend import session_ctx
 from backend.data_paths import data_dir, data_file
 
 logger = logging.getLogger("Sessions")
@@ -480,6 +481,40 @@ def restore_general_feedback() -> dict[str, int]:
     return {"restored": restored, "present": present, "skipped": len(skipped)}
 
 
+def known_session_ids() -> tuple[set[str], str]:
+    """(every saved chat session id, the saved active one)."""
+    with _lock:
+        data = _load_unlocked()
+        return {s["id"] for s in data["sessions"]}, data["active_id"]
+
+
+_ai_cfg_cache: tuple[tuple, dict[str, str]] = (("", 0, 0), {})
+
+
+def session_ai_config_id(session_id: str) -> str:
+    """The AI configuration id saved on one chat session ('' if none). Read often, so it is
+    re-read only when sessions.json changed on disk."""
+    global _ai_cfg_cache
+    path = data_file(SESSIONS_FILE)
+    try:
+        with _lock:
+            st = path.stat()
+            key = (str(path), st.st_mtime_ns, st.st_size)
+            if _ai_cfg_cache[0] != key:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                found = {}
+                for s in raw.get("sessions") or []:
+                    meta = s.get("chat_meta") if isinstance(s, dict) else None
+                    if isinstance(meta, dict) and meta.get("ai_config_id"):
+                        found[str(s.get("id"))] = str(meta["ai_config_id"])
+                _ai_cfg_cache = (key, found)
+            return _ai_cfg_cache[1].get(session_id, "")
+    except (OSError, ValueError, AttributeError) as exc:
+        if path.exists():
+            logger.warning("[Sessions] Could not read the AI configuration of session '%s' (%s).", session_id, exc)
+        return ""
+
+
 def _apply_patch(found: dict[str, Any], req: "SessionPatchRequest") -> None:
     """Apply a save request to one session (caller holds the lock)."""
     if req.title is not None:
@@ -794,7 +829,8 @@ async def autoname_session(session_id: str, req: SessionAutonameRequest) -> dict
             raise HTTPException(status_code=404, detail=f"Session '{session_id}' was not found.")
         is_exp = bool(found.get("is_experiment"))
     # The AI call happens OUTSIDE the lock so other saves are never blocked by a slow reply.
-    title = await _ai_title(req.prompt)
+    with session_ctx.use(session_id):
+        title = await _ai_title(req.prompt)
     source = "ai"
     if not title:
         title = _smart_title_from_prompt(req.prompt, is_experiment=is_exp)
@@ -830,5 +866,6 @@ def delete_session(session_id: str) -> dict[str, Any]:
             ordered = sorted(data["sessions"], key=lambda s: float(s.get("created_at") or s.get("updated_at") or 0), reverse=True)
             data["active_id"] = ordered[0]["id"]
         _save_unlocked(data)
+        session_ctx.drop_session(session_id)
         logger.info("[Sessions] Deleted session %s; active session is now %s.", session_id, data["active_id"])
         return {"ok": True, "active_id": data["active_id"]}

@@ -26,6 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from backend import job_estimates
+from backend import session_ctx
 from backend.config import APP_HOST, APP_PORT, OUTPUT_DIR, missing_secrets
 from backend.comfy_client import ComfyClient
 from backend.face_identity import normalize_identities
@@ -573,11 +574,35 @@ async def _run_listener(listener: dict[str, Any], event: dict[str, Any]) -> None
         )
         # Start a run with an EMPTY plan: the loop's first self-correct call
         # asks the model to assemble the plan from the goal + live state.
-        result = await start_agent_run(goal, [], [])
+        # PARALLEL SESSIONS: a listener fires in the chat session that created it.
+        from backend.sessions_api import known_session_ids
+        known, active = known_session_ids()
+        sid = str(listener.get("session_id") or "")
+        if sid not in known:
+            logger.warning("[Server] Listener %s has no existing chat session (saved '%s') - it fires in the active session '%s'.",
+                           listener.get("id"), sid, active)
+            sid = active
+        with session_ctx.use(sid):
+            result = await start_agent_run(goal, [], [])
         logger.info("[Server] Listener %s fired -> agent run %s (visible in the UI).",
                     listener.get("id"), result.get("run_id"))
     except Exception as exc:
         logger.warning("[Server] Listener %s run failed: %s", listener.get("id"), exc)
+
+
+def _session_for_request(session_id: str, where: str) -> str:
+    """The chat session an HTTP request works for. Only used at the endpoint: an empty id
+    means the saved active session (logged), an unknown one is a 404."""
+    from backend.sessions_api import known_session_ids
+    known, active = known_session_ids()
+    sid = str(session_id or "").strip()
+    if not sid:
+        logger.warning("[Server] %s came without a session id - using the saved active session '%s'.", where, active)
+        return active
+    if sid not in known:
+        logger.warning("[Server] %s named session '%s', which does not exist (%d saved session(s)).", where, sid, len(known))
+        raise HTTPException(status_code=404, detail=f"Session '{sid}' was not found.")
+    return sid
 
 
 # ------------------------------------------------------------------ Models (request bodies)
@@ -1758,7 +1783,9 @@ async def studio_context_fetch(req: StudioContextFetchRequest) -> dict[str, Any]
     else:
         seen_map = {}
 
-    text, receipts = await run_fetches(req.fetches, sent_items=seen_map)
+    # Studio's session_id is its own, not a chat session: fetchers that act (start_pod) work for the active chat.
+    with session_ctx.use(_session_for_request("", "POST /api/studio/context-fetch")):
+        text, receipts = await run_fetches(req.fetches, sent_items=seen_map)
     logger.info(
         "[Server] Studio context-fetch: %d fetcher(s) -> %d char(s) (session=%s).",
         len(receipts), len(text), req.session_id or "none",
@@ -2068,16 +2095,22 @@ async def pod_early_start(request: Request) -> dict[str, Any]:
     exists yet). Same launch path as the start_pod fetcher; user-triggered only.
     The Retry button now sends the dropdown's launch preferences, so a retry uses the GPU
     currently picked (before: it reused the card of the last chat turn)."""
+    from backend import agent_loop as _al
     from backend.agent_loop import start_pod_early
     try:
         _body = await request.json()
     except Exception:
         _body = None
+    # The Retry button repeats the early start of the chat that asked for it.
+    _sid = str((_body or {}).get("session_id") or "") if isinstance(_body, dict) else ""
+    if not _sid and _al.EARLY_OWNER:
+        from backend.sessions_api import known_session_ids
+        _sid = _al.EARLY_OWNER if _al.EARLY_OWNER in known_session_ids()[0] else ""
+    session_ctx.bind(_session_for_request(_sid, "POST /api/pod/early-start"))
     _prefs = _body.get("launch_prefs") if isinstance(_body, dict) else None
     if isinstance(_prefs, dict) and _prefs:
-        from backend import agent_loop as _al
         _al.set_launch_prefs(str(_prefs.get("user_gpu_id") or ""), bool(_prefs.get("use_baked_image")),
-                             bool(_prefs.get("strict_gpu")), expected_queue_size=getattr(_al, "_server_expected_queue_size", 1))
+                             bool(_prefs.get("strict_gpu")), expected_queue_size=_al.S.server_expected_queue_size)
     result = await start_pod_early()
     logger.info("[Server] Early pod start re-run from the dashboard Retry button -> %s", result[:160])
     return {"ok": result.startswith("STARTED"), "result": result}
@@ -3329,8 +3362,9 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                     _rpm._woken_pod_ids.discard(_woken_id)
                     _rpm.state.queued_models = _saved_q
                     from backend.agent_loop import _execute_backend_action as _exec_backend
-                    await _exec_backend({"type": "launch_pod"})
-                    return await generate(req)
+                    with session_ctx.use(session_ctx.current() or _session_for_request("", "POST /api/generate")):
+                        await _exec_backend({"type": "launch_pod"})
+                        return await generate(req)
                 except HTTPException:
                     raise
                 except Exception as _rep_exc:
@@ -4696,6 +4730,7 @@ def _with_attached_image_context(message: str, filenames: list[str] | None) -> s
 
 class AssistantChatRequest(BaseModel):
     message: str
+    session_id: str = ""  # sessions.json id of the chat this turn belongs to
     history: list[dict[str, str]] = []
     ui_state: dict[str, Any] = {}
     # LAUNCH PREFERENCES (user request 2026-12-13): the user's GPU dropdown,
@@ -5085,6 +5120,7 @@ async def assistant_chat(req: AssistantChatRequest) -> dict[str, Any]:
 
     if not req.message.strip():
         raise HTTPException(status_code=400, detail="Message is empty.")
+    session_ctx.bind(_session_for_request(req.session_id, "POST /api/assistant/chat"))
     _apply_launch_prefs(req.launch_prefs, req.message)
     try:
         # assistant_reply returns {"reply": str, "actions": [...], "plan": [...]} — pass through as-is.
@@ -5115,9 +5151,13 @@ async def assistant_chat_stream(req: AssistantChatRequest) -> StreamingResponse:
 
     if not req.message.strip():
         raise HTTPException(status_code=400, detail="Message is empty.")
+    sid = _session_for_request(req.session_id, "POST /api/assistant/chat/stream")
+    session_ctx.bind(sid)
     _apply_launch_prefs(req.launch_prefs, req.message)
 
     async def event_source():
+        # The response body runs outside the endpoint's context, so it names its session again.
+        session_ctx.bind(sid)
         # _with_experiment_refs resolves any experiment IMAGE IDs the user typed
         # (e.g. "K7F2 was better") into full image descriptions for the AI.
         # _with_attached_image_context appends the experiment context of the
@@ -5544,6 +5584,7 @@ async def assistant_usage_summary(days: int = 7, limit: int = 50) -> dict[str, A
 class AgentRunStartRequest(BaseModel):
     """Start a server-side AgentLoop run from an already-proposed plan."""
     goal: str = ""
+    session_id: str = ""  # sessions.json id of the chat the run belongs to
     plan: list[dict[str, Any]] = []
     messages: list[dict[str, str]] = []
     # USER GPU CONTROL (user mandate 2026-08-31): the GPU the user selected in
@@ -5641,6 +5682,7 @@ async def agent_start(req: AgentRunStartRequest) -> dict[str, Any]:
                 "[Server] Agent run: applying character face reference '%s' (no explicit face chip set).",
                 _face_reference,
             )
+    session_ctx.bind(_session_for_request(req.session_id, "POST /api/agent/start"))
     result = await start_agent_run(
         _with_attachment_numbers_note(req.goal, req.attachments, req.chat_attachments), req.plan, req.messages,
         user_gpu_id=req.user_gpu_id,
@@ -5660,10 +5702,13 @@ async def agent_start(req: AgentRunStartRequest) -> dict[str, Any]:
 
 
 @app.get("/api/agent/runs")
-async def agent_runs() -> dict[str, Any]:
-    """List all in-flight agent runs (for the UI status panel)."""
+async def agent_runs(session_id: str = "") -> dict[str, Any]:
+    """List all in-flight agent runs (for the UI status panel), optionally one chat session's."""
     from backend.agent_loop import list_sessions
-    return {"ok": True, "runs": list_sessions()}
+    runs = list_sessions()
+    if session_id:
+        runs = [r for r in runs if r.get("session_id") == session_id]
+    return {"ok": True, "runs": runs}
 
 
 @app.get("/api/agent/status/{run_id}")
@@ -5673,7 +5718,7 @@ async def agent_run_status(run_id: str) -> dict[str, Any]:
     session = get_session(run_id)
     if not session:
         raise HTTPException(status_code=404, detail=f"No agent run '{run_id}'.")
-    return {"ok": True, "run": session.to_dict()}
+    return {"ok": True, "session_id": session.session_id, "run": session.to_dict()}
 
 
 @app.post("/api/agent/{run_id}/approval")
@@ -7186,8 +7231,14 @@ async def assistant_edit_apply(req: MemoryEditRequest) -> dict[str, Any]:
 # ---------------- END VISUAL TASTE ANALYSIS ----------------
 
 
+class ClearContextRequest(BaseModel):
+    session_id: str = ""
+    # "pod_ended": the shared pod was parked or ended (not a Clear Chat).
+    reason: str = ""
+
+
 @app.post("/api/assistant/clear-context")
-async def assistant_clear_context() -> dict[str, Any]:
+async def assistant_clear_context(req: ClearContextRequest | None = None) -> dict[str, Any]:
     """CLEAR-CHAT CONTEXT RESET (fix 2026-09-22, user mandate).
 
     Clear Chat must start a TRULY fresh conversation — NOTHING from the
@@ -7202,14 +7253,24 @@ async def assistant_clear_context() -> dict[str, Any]:
     Called by the frontend's Clear Chat button and on pod termination.
     """
     from backend.assistant import clear_recent_logs, set_last_generation_error, clear_thinking_history
-    from backend.agent_loop import reset_agent_context
+    from backend import agent_loop
 
-    clear_recent_logs()
-    clear_thinking_history()
-    reset_agent_context()
-    set_last_generation_error("")
-    logger.info("[Server] Assistant context cleared (log buffer + agent state + last generation error).")
-    return {"ok": True}
+    req = req or ClearContextRequest()
+    if req.reason == "pod_ended":
+        # The pod ended: reset the session whose run owned it, or every session when nobody did.
+        with_state = agent_loop.S.session_ids()
+        targets = [agent_loop.POD_OWNER] if agent_loop.POD_OWNER in with_state else with_state
+    else:
+        targets = [_session_for_request(req.session_id, "POST /api/assistant/clear-context")]
+    for sid in targets:
+        with session_ctx.use(sid):
+            clear_recent_logs()
+            clear_thinking_history()
+            agent_loop.reset_agent_context()
+            set_last_generation_error("")
+    logger.info("[Server] Assistant context cleared (log buffer + agent state + last generation error) for session(s) %s (reason: %s).",
+                ", ".join(targets) or "(none)", req.reason or "clear chat")
+    return {"ok": True, "sessions": targets}
 
 
 @app.websocket("/api/ws/progress")

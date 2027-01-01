@@ -411,7 +411,10 @@ async def live(conversation: str = "") -> dict[str, Any]:
     rows = [r for r in _ledger_tail() if r.get("status", "success") == "success" and r.get("record_type", "request") in ("request", "correction")]
     try:
         import backend.assistant as _a
-        conv = conversation or getattr(_a, "_active_conversation_id", "") or ""
+        conv = conversation
+        if not conv:
+            from backend.sessions_api import known_session_ids
+            conv = _a.A.peek(known_session_ids()[1], "active_conversation_id") or ""
     except Exception:
         conv = conversation
     # ONLY numbers that belong to the ACTIVE engine and THIS chat. Without this, a subscription

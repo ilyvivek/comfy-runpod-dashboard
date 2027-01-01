@@ -14,7 +14,9 @@ All log messages are prefixed with [Assistant] and written in plain English.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import difflib
+import itertools
 import json
 import logging
 import re
@@ -37,7 +39,7 @@ try:
 except Exception:  # pragma: no cover - app still works without the optional dep
     _repair_json = None
 
-from backend import turn_guard
+from backend import session_ctx, turn_guard
 from backend.config import CIVITAI_API_KEY, HF_TOKEN, OPENROUTER_MODEL
 from backend.config import openrouter_api_key as _openrouter_api_key  # FRESH re-read of dist\.env (fix 2026-09-24)
 from backend.runpod_manager import runpod_manager
@@ -99,10 +101,82 @@ def _fresh_refused_endpoints(model: str) -> set[str]:
     for slug in [k for k, ts in rec.items() if now - ts > REFUSAL_AVOID_SECONDS]:
         rec.pop(slug, None)
     return set(rec)
-# The CURRENT chat's conversation id (user report 2026-11-28, "Cost tracking"):
-# every ledger row written while a turn runs carries it, so whole-conversation
-# costs can be summed and averaged for the endpoint picker's new-chat estimate.
-_active_conversation_id: str = ""
+# PARALLEL SESSIONS: everything one chat turn remembers lives in `A`, one value
+# per chat session, so two sessions' replies and memory never mix. What stays
+# module-wide is the user's model/endpoint choice and what is known about the
+# PROVIDERS (last usage, sticky endpoint, refusing endpoints) - not about a chat.
+_event_seq = itertools.count(1)   # one order for log lines and errors, own and shared
+
+
+def _new_session_log() -> dict[str, Any]:
+    # "floor": shared lines up to this number were cleared by THIS session.
+    return {"lines": deque(maxlen=80), "floor": 0}
+
+
+A = session_ctx.PerSession(
+    "assistant",
+    active_conversation_id=str,   # cost ledger: whole-conversation totals
+    snapshot_user_message=str,    # the current user message (log-tail policy)
+    last_plan_extras=dict,        # script / shot_list of the newest plan
+    thinking_history=list,
+    recent_logs=_new_session_log,
+    last_generation_error=lambda: (0, ""),
+)
+
+
+def active_conversation_id() -> str:
+    """The running session's conversation id ('' when the code runs for no session)."""
+    return A.active_conversation_id if session_ctx.current() else ""
+
+
+def last_plan_extras() -> dict[str, Any]:
+    """A copy of the newest plan's extras for the running session."""
+    return dict(A.last_plan_extras) if session_ctx.current() else {}
+
+
+# REFUSAL CODE (parallel sessions): the model starts a reply with it when it declines.
+REFUSAL_CODE = "[[DECLINED]]"
+
+
+def _strip_refusal_code(text: str) -> tuple[str, bool]:
+    """(text without the leading refusal code, whether the reply started with it)."""
+    rest = (text or "").lstrip()
+    if not rest.startswith(REFUSAL_CODE):
+        return text, False
+    while rest.startswith(REFUSAL_CODE):
+        rest = rest[len(REFUSAL_CODE):].lstrip()
+    return rest, True
+
+
+class _RefusalCodeGate:
+    """Keeps the leading refusal code out of a streamed reply.
+
+    Holds back text only while it can still turn out to be the code."""
+
+    def __init__(self) -> None:
+        self._held = ""
+        self._open = False
+        self._coded = False
+
+    def feed(self, piece: str) -> str:
+        if self._open:
+            return piece
+        self._held += piece
+        rest = self._held.lstrip()
+        while rest.startswith(REFUSAL_CODE):
+            self._coded = True
+            rest = rest[len(REFUSAL_CODE):].lstrip()
+            self._held = rest
+        if REFUSAL_CODE.startswith(rest):   # empty, or still a possible start of the code
+            return ""
+        out = rest if self._coded else self._held
+        self._held, self._open = "", True
+        return out
+
+    def flush(self) -> str:
+        """The reply ended while text was still held back: it was not the code."""
+        out, self._held = self._held, ""
+        return out
 
 # PERSIST THE SELECTION (fix 2026-11-25, report "Not using selected endpoint"):
 # _active_selection is runtime-only, so on a fresh start it reset to "auto" and
@@ -169,16 +243,25 @@ CREATIVE_TEMPERATURE = 1.1
 # diagnose a failure even when the frontend's real-time error hook did not
 # fire (e.g. the error came back as an HTTP 502 that only logged/toasted).
 # Cleared on a successful generation. Plain text, secret-free.
-_last_generation_error: str = ""
+# Errors reported by code that runs for no session (queue worker, /api/generate):
+# every session sees them, unless its own entry is newer.
+_shared_generation_error: tuple[int, str] = (0, "")
 
 def set_last_generation_error(message: str) -> None:
     """Record the most recent generation error for the assistant snapshot."""
-    global _last_generation_error
-    _last_generation_error = (message or "").strip()
+    global _shared_generation_error
+    entry = (next(_event_seq), (message or "").strip())
+    if session_ctx.current():
+        A.last_generation_error = entry
+    else:
+        _shared_generation_error = entry
 
 def get_last_generation_error() -> str:
     """Return the most recent generation error ('' if none)."""
-    return _last_generation_error
+    entry = _shared_generation_error
+    if session_ctx.current():
+        entry = max(entry, A.last_generation_error, key=lambda e: e[0])
+    return entry[1]
 
 def _engine_for_log(has_images: bool) -> tuple[str, str]:
     """(engine name, model) that REALLY serves this turn, for the log line.
@@ -716,6 +799,9 @@ def _apply_md_edit(path: Path, find: str, replace: str, label: str) -> dict[str,
 class _RecentLogHandler(logging.Handler):
     """Keeps the last N formatted log lines in a ring buffer.
 
+    A line logged while code runs for a session goes to that session's buffer
+    (A.recent_logs); every other line goes to `shared`, which all sessions see.
+
     Attached to the ROOT logger so lines from every component ([Server],
     [PodManager], [ComfyClient], ...) are captured. Secrets never reach the
     log in the first place (runpod_manager redacts before logging), so the
@@ -724,11 +810,15 @@ class _RecentLogHandler(logging.Handler):
 
     def __init__(self, capacity: int = 80) -> None:
         super().__init__()
-        self.lines: deque[str] = deque(maxlen=capacity)
+        self.shared: deque[tuple[int, str]] = deque(maxlen=capacity)
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
-            self.lines.append(self.format(record))
+            entry = (next(_event_seq), self.format(record))
+            if session_ctx.current():
+                A.recent_logs["lines"].append(entry)
+            else:
+                self.shared.append(entry)
         except Exception:
             pass  # never let log capture break the app
 
@@ -745,7 +835,11 @@ logging.getLogger().addHandler(_log_capture)
 
 def get_recent_logs(limit: int = 50) -> list[str]:
     """Return up to `limit` most recent log lines (oldest first)."""
-    return list(_log_capture.lines)[-limit:]
+    entries = list(_log_capture.shared)
+    if session_ctx.current():
+        own = A.recent_logs
+        entries = sorted(list(own["lines"]) + [e for e in entries if e[0] > own["floor"]])
+    return [line for _, line in entries][-limit:]
 
 
 def clear_recent_logs() -> None:
@@ -757,44 +851,51 @@ def clear_recent_logs() -> None:
     sent to the assistant" told the AI an episode was attached even after
     Clear Chat. Clearing the buffer removes ALL prior-turn log evidence.
     """
-    _log_capture.lines.clear()
+    if session_ctx.current():
+        own = A.recent_logs
+        own["lines"].clear()
+        own["floor"] = next(_event_seq)   # hides older shared lines from this session only
+    else:
+        _log_capture.shared.clear()
     logger.info("[Assistant] Recent-log ring buffer cleared.")
 
 
 # THINKING HISTORY (user mandate 2026-10-02, Mods_to_make.md line 25): the AI's
-# own reasoning blocks for the ACTIVE session, kept in memory so the AI can
+# own reasoning blocks, kept PER SESSION, kept in memory so the AI can
 # OPTIONALLY fetch them when it decides it needs them. They are NEVER fed back
 # automatically (that caused a self-reinforcing refusal loop — see the
 # AI-behavior filter below); the fetch is strictly opt-in. Cleared on Clear Chat.
-_thinking_history: list[dict[str, Any]] = []
 _THINKING_HISTORY_MAX = 40
 
 
 def record_thinking(reasoning: str, reply: str = "") -> None:
     """Append one turn's reasoning block to the active-session thinking history."""
     text = (reasoning or "").strip()
-    if not text:
+    if not text or not session_ctx.current():
         return
-    _thinking_history.append({
-        "turn": len(_thinking_history) + 1,
+    history = A.thinking_history
+    history.append({
+        "turn": len(history) + 1,
         "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
         "reasoning": text,
         "reply_excerpt": (reply or "").strip(),
     })
-    if len(_thinking_history) > _THINKING_HISTORY_MAX:
-        del _thinking_history[: len(_thinking_history) - _THINKING_HISTORY_MAX]
+    if len(history) > _THINKING_HISTORY_MAX:
+        del history[: len(history) - _THINKING_HISTORY_MAX]
 
 
 def get_thinking_history(limit: int = 0) -> list[dict[str, Any]]:
     """Return the active-session thinking blocks (oldest first). limit=0 -> all."""
+    history = A.thinking_history if session_ctx.current() else []
     if limit and limit > 0:
-        return _thinking_history[-limit:]
-    return list(_thinking_history)
+        return history[-limit:]
+    return list(history)
 
 
 def clear_thinking_history() -> None:
     """Empty the thinking history (Clear Chat starts a truly fresh session)."""
-    _thinking_history.clear()
+    if session_ctx.current():
+        A.thinking_history.clear()
     logger.info("[Assistant] Thinking history cleared.")
 
 
@@ -1221,9 +1322,6 @@ def _filter_ai_behavior_logs(recent: list[str]) -> list[str]:
 # snapshot is built. Lets _needs_log_tail see bug-report phrasing without
 # changing _build_state_snapshot's signature (two call sites with different
 # callers would each need the parameter threaded through).
-_snapshot_user_message: str = ""
-
-
 async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
     """Collect a compact, secret-free summary of the app's current state.
 
@@ -1426,7 +1524,7 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
     # (a) a failed generation/agent run, or (b) a bug-report-style message.
     # No approval gate: the app decides (user correction 2026-09-23).
     recent: list[str] = []
-    if _needs_log_tail(_snapshot_user_message):
+    if _needs_log_tail(A.snapshot_user_message if session_ctx.current() else ""):
         # AI-BEHAVIOR FILTER (fix 2026-09-21): the AI must NEVER see its own
         # prior thinking/replies — feeding it its own logged reasoning caused a
         # self-reinforcing refusal loop after Clear Chat. App-activity lines stay.
@@ -2375,7 +2473,6 @@ def _diagnose_plan_block(raw: str) -> str:
 
 # Long-form 10: the newest plan's optional top-level "script" / "shot_list" (raw, unvalidated);
 # agent_loop.start_agent_run reads it to build the approval card. Mutated in place only.
-_LAST_PLAN_EXTRAS: dict[str, Any] = {}
 
 
 def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, list[dict[str, Any]], str]:
@@ -2401,6 +2498,7 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
         dropping the plan (2026-09-08 mandate: a dropped plan = no approval
         card = the user can't approve).
     """
+    reply = _strip_refusal_code(reply)[0]
     plan_blocks = _find_fenced_blocks(reply, _PLAN_FENCE)
     action_blocks = _find_fenced_blocks(reply, _ACTIONS_FENCE)
     # TRUNCATED-ACTIONS RECOVERY (seen live 2026-11-27): a self-correct fix can
@@ -2478,8 +2576,8 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
     error_text = ""
     raw_plan = ""
     _plan_repaired = False
-    if plan_blocks:
-        _LAST_PLAN_EXTRAS.clear()  # Long-form 10: script/shot_list belong to the newest plan only
+    if plan_blocks and session_ctx.current():
+        A.last_plan_extras.clear()  # Long-form 10: script/shot_list belong to the newest plan only
     for json_text, _span_s, _span_e in plan_blocks:
         raw_plan = json_text
         parsed_plan: Any = None
@@ -2506,10 +2604,10 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
             _steps = parsed_plan.get("plan") or []
             plan.extend(_steps)
             # Long-form 10: optional top-level "script" + "shot_list" ride along for the
-            # approval card (agent_loop reads them via _LAST_PLAN_EXTRAS; never required).
+            # approval card (agent_loop reads them via last_plan_extras(); never required).
             for _xk in ("script", "shot_list", "cast", "video_face_swap"):
-                if _xk in parsed_plan:
-                    _LAST_PLAN_EXTRAS[_xk] = parsed_plan.get(_xk)
+                if _xk in parsed_plan and session_ctx.current():
+                    A.last_plan_extras[_xk] = parsed_plan.get(_xk)
             logger.info("[Assistant] Reply proposes an agent PLAN with %d step(s).", len(_steps))
         elif isinstance(parsed_plan, list) and parsed_plan and all(isinstance(item, dict) for item in parsed_plan):
             # SHAPE-TOLERANT (2026-09-22): a bare JSON array of step objects
@@ -3490,7 +3588,7 @@ def _record_call_usage(
         "record_type": "request",
         "request_id": generation_id or uuid.uuid4().hex,
         "turn_id": turn_id,
-        "conversation_id": _active_conversation_id,
+        "conversation_id": active_conversation_id(),
         "attempt": attempt,
         "stream": bool(stream),
         "status": status,
@@ -3687,8 +3785,8 @@ async def _chat_inner(
     system = "".join(text for _label, text in _sys_parts)
     # LOG-TAIL POLICY: record the user's message (kept for the logs_tail fetcher
     # and diagnostics; the snapshot is no longer auto-attached to the prompt).
-    global _snapshot_user_message
-    _snapshot_user_message = message or ""
+    if session_ctx.current():
+        A.snapshot_user_message = message or ""
     # VISUAL ANALYSIS PROTOCOL (cache-friendly, user decision 2026-09-25): the
     # protocol rides on the USER-message side (not the SYSTEM message) so the
     # static Tier 0 prefix stays byte-identical for the provider's prompt cache.
@@ -3777,6 +3875,7 @@ async def _chat_inner(
         # they do NOT consume the 3 network retry attempts (context-fetch
         # redesign: the old shared counter capped in-turn rounds at ~2).
         attempt = 0
+        _req_n = 0   # model replies received this turn (the phrase refusal check needs it)
         while attempt < 3:
             attempt += 1
             _t0 = time.monotonic()
@@ -3832,6 +3931,10 @@ async def _chat_inner(
             except (KeyError, IndexError):
                 logger.error("[Assistant] Unexpected OpenRouter response shape: %s", str(data)[:500])
                 raise RuntimeError("OpenRouter returned an unexpected response.")
+            _req_n += 1
+            reply, _coded = _strip_refusal_code(reply)
+            if _coded:
+                logger.info("[Assistant] Reply of model request %d started with the refusal code %s (stripped).", _req_n, REFUSAL_CODE)
             # Capture the model's reasoning/thinking (OpenRouter reasoning
             # models return it in message.reasoning or message.reasoning_content).
             reasoning = msg.get("reasoning") or msg.get("reasoning_content") or ""
@@ -3977,7 +4080,7 @@ async def _chat_inner(
             # EMPTY-REPLY GUARD (seen live 2026-08-25): some models return
             # reasoning but zero visible content. One polite retry asking for
             # the actual answer.
-            if not clean_reply.strip() and not actions and not plan and not retried_empty:
+            if not clean_reply.strip() and not actions and not plan and not retried_empty and not _coded:
                 retried_empty = True
                 logger.warning("[Assistant] Reply was EMPTY (%d reasoning chars, no text/actions) — asking the model to send its actual answer.", len(reasoning))
                 messages.append({"role": "assistant", "content": reply})
@@ -4022,9 +4125,14 @@ async def _chat_inner(
             _log_ai_behavior(clean_reply, reasoning, actions, plan)
             _scan_reply_for_confusion(clean_reply)
             record_thinking(reasoning, clean_reply)
+            if _coded and (plan or actions):
+                logger.warning("[Assistant] The reply carries the refusal code AND a plan/actions block - code stripped, NOT treated as declined.")
+            _src = _refusal_source(reply, _coded, _req_n, bool(plan or actions))
             turn_guard.record_plan(message, plan)
             result: dict[str, Any] = {
                 "reply": clean_reply,
+                "refused": bool(_src),
+                "refusal_source": _src,
                 "actions": actions,
                 "plan": plan,
                 "plan_blocked": bool(_plan_blocked_reason),
@@ -4162,6 +4270,15 @@ def _is_stage1_refusal(reply: str, req_n: int) -> bool:
     return any(p in low for p in _REFUSAL_PHRASES)
 
 
+def _refusal_source(reply: str, coded: bool, req_n: int, has_work: bool) -> str:
+    """"code", "phrase" or "" - how the turn's final reply declined, if it did."""
+    if has_work:
+        return ""
+    if coded:
+        return "code"
+    return "phrase" if _is_stage1_refusal(reply, req_n) else ""
+
+
 def _strip_refusal_text(text: str) -> str:
     """Remove fenced handoff/fetch/notes blocks and any paragraph or sentence containing refusal phrases."""
     if not text:
@@ -4276,8 +4393,10 @@ async def _chat_stream_inner(
             err = res.get("error") or "Unknown error"
             parts.append(f"\n\nNano Banana error: {err}")
         reply = "".join(parts)
+        reply, _coded = _strip_refusal_code(reply)
         yield {"type": "content", "delta": reply}
-        yield {"type": "done", "reply": reply, "actions": [], "plan": None, "reasoning": ""}
+        yield {"type": "done", "reply": reply, "actions": [], "plan": None, "reasoning": "",
+               "refused": _coded, "refusal_source": "code" if _coded else ""}
         return
 
     _api_key = _openrouter_api_key()
@@ -4296,9 +4415,9 @@ async def _chat_stream_inner(
     system = "".join(text for _label, text in _sys_parts)
     # LOG-TAIL POLICY: record the user's message (kept for the logs_tail fetcher
     # and diagnostics; the snapshot is no longer auto-attached to the prompt).
-    global _snapshot_user_message, _active_conversation_id
-    _snapshot_user_message = message or ""
-    _active_conversation_id = str(conversation_id or "")
+    if session_ctx.current():
+        A.snapshot_user_message = message or ""
+        A.active_conversation_id = str(conversation_id or "")
     # VISUAL ANALYSIS PROTOCOL (cache-friendly, user decision 2026-09-25): the
     # protocol rides on the USER-message side (not the SYSTEM message) so the
     # static Tier 0 prefix stays byte-identical for the provider's prompt cache.
@@ -4407,6 +4526,7 @@ async def _chat_stream_inner(
             _stream_meta = {"id": None, "model": None, "provider": None}
             _last_call_usage = {}
             _stream_refused = False
+            _gate = _RefusalCodeGate()
             # A pass whose attempt number went UP is a network retry of the same
             # request; an in-turn round-trip (fetch / web tool / re-ask) decrements
             # `attempt` first, so it lands on the same number = a NEW request.
@@ -4527,8 +4647,15 @@ async def _chat_stream_inner(
                                     "[Assistant] The AI STARTED an app-plan block before a same-turn pod_state+queue_state read — aborting this request to re-read the live state first."
                                 )
                                 break
-                            yield {"type": "content", "delta": c}
-                    reply = "".join(reply_parts)
+                            _shown = _gate.feed(c)
+                            if _shown:
+                                yield {"type": "content", "delta": _shown}
+                    _held = _gate.flush()
+                    if _held and not _early_plan_refresh:
+                        yield {"type": "content", "delta": _held}
+                    reply, _coded = _strip_refusal_code("".join(reply_parts))
+                    if _coded:
+                        logger.info("[Assistant] Reply of model request %d started with the refusal code %s (stripped).", _req_n, REFUSAL_CODE)
                     reasoning = "".join(reasoning_parts).strip()
                     if _early_plan_refresh:
                         # One corrective round, sent IMMEDIATELY (the abort above
@@ -4541,7 +4668,7 @@ async def _chat_stream_inner(
                         _prompt_labels.append("Instruction — re-read pod/queue, re-send plan")
                         attempt -= 1
                         continue
-                    if _stream_refused and not reply:
+                    if _stream_refused and not reply and not _coded:
                         _bad_ep = str(_selection_info.get("endpoint") or "")
                         if _bad_ep and _selection_info.get("mode") != "pinned" and _refusal_reroutes < 2:
                             _refusal_reroutes += 1
@@ -4586,7 +4713,7 @@ async def _chat_stream_inner(
                         logger.info("[Assistant] AI THINKING (%d chars):\n%s", len(reasoning), reasoning)
                         logger.info("[Assistant] ===== END AI THINKING =====")
                     latency_ms = int((time.monotonic() - _t0) * 1000)
-                    if not reply and not reasoning:
+                    if not reply and not reasoning and not _coded:
                         # Possibly an error body was streamed; retry.
                         if attempt < 3:
                             await asyncio.sleep(2 * attempt)
@@ -4624,7 +4751,7 @@ async def _chat_stream_inner(
                             _all_receipts.extend(receipts)
                             _turn_fetch_keys |= _round_keys
                             _fetch_results_texts.append(results)
-                            if _two_stage_on:
+                            if _two_stage_on and not _coded:
                                 _s1_part = _strip_refusal_text(_reply_wo_fetch)
                                 if _s1_part:
                                     _stage1_healthy_parts.append(_s1_part)
@@ -4792,6 +4919,8 @@ async def _chat_stream_inner(
                             _nb_backend = "webview2" if get_agy_cooldown().get("active") else "antigravity"
                             _nb_subagent = get_nano_banana_subagent()
                             _nb_loop = asyncio.get_running_loop()
+                            # The callbacks run in the browser worker's thread: carry this session over.
+                            _nb_ctx = contextvars.copy_context()
                             _nb_batch_id = f"nb_batch_{int(time.time() * 1000)}"
                             _nb_pending = len(_nb_reqs)
                             _nb_done_ev = asyncio.Event()
@@ -4947,7 +5076,7 @@ async def _chat_stream_inner(
                                                         "signed_in": si,
                                                     },
                                                 })
-                                            )
+                                            ), context=_nb_ctx
                                         )
 
                                     def _on_done(ev: dict[str, Any]) -> None:
@@ -4957,7 +5086,7 @@ async def _chat_stream_inner(
                                             _nb_loop.call_soon_threadsafe(
                                                 lambda sp=saved, rp=req_prompt, pi=plan_idx, ri=req_item: asyncio.create_task(
                                                     _record_and_broadcast_nb(sp, rp, pi, ri)
-                                                )
+                                                ), context=_nb_ctx
                                             )
                                         with _nb_state_lock:
                                             _nb_all_files.extend(saved)
@@ -4999,7 +5128,7 @@ async def _chat_stream_inner(
                                                         "error": em,
                                                     },
                                                 })
-                                            )
+                                            ), context=_nb_ctx
                                         )
                                         with _nb_state_lock:
                                             _nb_errors.append(f"Prompt {plan_idx + 1}: {err_msg}")
@@ -5065,9 +5194,12 @@ async def _chat_stream_inner(
                                 "text": "\n".join(t for t in _nb_texts if t).strip(),
                                 "error": "; ".join(_nb_errors),
                             }
+                    if _coded and (plan or actions or _nb_reqs):
+                        logger.warning("[Assistant] The reply carries the refusal code AND a plan/actions block - code stripped, NOT treated as declined.")
+                        _coded = False
                     if _two_stage_on and _pw_rc and not plan and not actions:
                         _handoff_m = _HANDOFF_CMD_RE.search(reply)
-                        _refused_s1 = _is_stage1_refusal(reply, _req_n)
+                        _refused_s1 = _coded or _is_stage1_refusal(reply, _req_n)
                         _has_design = "```design" in reply.lower()
                         _fetched_safety_net = _req_n >= 2
                         if (_handoff_m or _refused_s1 or _has_design or _fetched_safety_net) if _active_has_own_pw else (_handoff_m or _refused_s1):
@@ -5086,7 +5218,7 @@ async def _chat_stream_inner(
                             yield {"type": "status", "message": f"Handing off to Plan-Writer ({_pw_rc.get('model')})..."}
                             _pw_ctx = "\n\n".join(_fetch_results_texts) if _fetch_results_texts else "(none)"
                             _s1_parts = list(_stage1_healthy_parts)
-                            if clean_reply and (not _s1_parts or _s1_parts[-1] != clean_reply):
+                            if clean_reply and not _coded and (not _s1_parts or _s1_parts[-1] != clean_reply):
                                 _s1_parts.append(clean_reply)
                             _raw_s1_combined = "\n\n".join(_s1_parts).strip()
                             _pw_stage1_clean = _strip_refusal_text(_raw_s1_combined)
@@ -5168,10 +5300,13 @@ async def _chat_stream_inner(
                                     _pw_reasoning = _pw_msg.get("reasoning") or _pw_msg.get("reasoning_content") or _pw_reasoning
                                 if _pw_reply.strip():
                                     logger.info("[Assistant] Plan-Writer: Stage 2 completed (%d chars).", len(_pw_reply))
-                                    reply = _pw_reply
+                                    reply, _coded = _strip_refusal_code(_pw_reply)
                                     clean_reply, actions, invalid_block, json_error, plan, _raw_plan = _extract_actions(reply)
                                     clean_reply = _HANDOFF_CMD_RE.sub("", clean_reply)
                                     clean_reply = _PLAN_NOTES_RE.sub("", clean_reply).strip()
+                                    if _coded and (plan or actions):
+                                        logger.warning("[Assistant] Plan-Writer reply carries the refusal code AND a plan/actions block - NOT treated as declined.")
+                                        _coded = False
                                     yield {
                                         "type": "plan_writer_done",
                                         "model": _pw_rc.get("model", ""),
@@ -5211,7 +5346,7 @@ async def _chat_stream_inner(
                     # is shown to the user exactly as the AI wrote it.
                     # EMPTY-REPLY GUARD (seen live 2026-08-25): reasoning-only,
                     # zero-content replies get ONE polite retry.
-                    if not clean_reply.strip() and not actions and not plan and not retried_empty:
+                    if not clean_reply.strip() and not actions and not plan and not retried_empty and not _coded:
                         retried_empty = True
                         logger.warning("[Assistant] Streamed reply was EMPTY (%d reasoning chars, no text/actions) — asking the model to send its actual answer.", len(reasoning))
                         messages.append({"role": "assistant", "content": reply})
@@ -5258,7 +5393,8 @@ async def _chat_stream_inner(
                     _scan_reply_for_confusion(clean_reply)
                     record_thinking(reasoning, clean_reply)
                     _safe_raw_reply = reply
-                    if _looks_like_refusal(reply):
+                    _src = _refusal_source(reply, _coded, _req_n, bool(plan or actions))
+                    if _coded or _looks_like_refusal(reply):
                         _stripped_raw = _strip_refusal_text(reply)
                         _safe_raw_reply = _stripped_raw if _stripped_raw else "[Previous turn declined]"
                         logger.info(
@@ -5276,6 +5412,8 @@ async def _chat_stream_inner(
                         # previous outputs (fetches, plans, edits) as context on
                         # later turns — not just the prose.
                         "raw_reply": _safe_raw_reply,
+                        "refused": bool(_src),
+                        "refusal_source": _src,
                         "actions": actions,
                         "plan": plan,
                         "plan_blocked": bool(_plan_blocked_reason),
@@ -5394,6 +5532,7 @@ async def chat_plan_writer_followup(
     _pw_msg = ((_pw_res.get("choices") or [{}])[0].get("message") or {})
     _pw_reply = _pw_msg.get("content") or ""
     _pw_reasoning = _pw_msg.get("reasoning") or _pw_msg.get("reasoning_content") or ""
+    _pw_reply, _coded = _strip_refusal_code(_pw_reply)
     clean_reply, actions, _invalid_block, _json_error, plan, _raw_plan = _extract_actions(_pw_reply)
     clean_reply = _HANDOFF_CMD_RE.sub("", clean_reply)
     clean_reply = _PLAN_NOTES_RE.sub("", clean_reply).strip()
@@ -5401,6 +5540,8 @@ async def chat_plan_writer_followup(
         "ok": True,
         "model": _pw_rc.get("model", ""),
         "reply": clean_reply,
+        "refused": _coded and not (plan or actions),
+        "refusal_source": "code" if _coded and not (plan or actions) else "",
         "reasoning": _pw_reasoning,
         "plan": plan,
         "actions": actions,

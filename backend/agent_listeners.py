@@ -34,6 +34,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from backend import session_ctx
+
 logger = logging.getLogger("AgentListeners")
 
 LISTENERS_FILENAME = "agent_listeners.json"
@@ -76,6 +78,8 @@ def add_listener(condition: dict[str, Any], response: str) -> dict[str, Any]:
         "id": f"lst_{uuid.uuid4().hex[:12]}",
         "condition": condition or {},
         "response": response or "",
+        # PARALLEL SESSIONS: the chat session that asked for this listener; it fires there.
+        "session_id": session_ctx.current(),
         "enabled": True,
         "created_ts": time.time(),
     }

@@ -52,6 +52,8 @@ class _LogCatcher(logging.Handler):
 async def _fakes(launch_s: float = 0.6, fail: str = ""):
     """Replace every pod-touching call with a fake. Yields a recorder dict."""
     import backend.agent_loop as ag
+    from backend import session_ctx
+    session_ctx.bind("ses_offline")
     import backend.default_models as dm
     from backend.runpod_manager import runpod_manager as rm
 
@@ -67,13 +69,13 @@ async def _fakes(launch_s: float = 0.6, fail: str = ""):
         "exec": ag._execute_backend_action, "resolve": dm.resolve, "terminate": rm.terminate_pod,
         "live": rm.download_models_live, "wait": rm.wait_until_comfy_ready,
         "state": (rm.state.pod_id, rm.state.status, rm.state.gpu_label, list(rm.state.queued_models), list(rm.state.boot_models)),
-        "creating": rm._creating, "early": dict(ag._EARLY_POD), "mainmod": sys.modules.get("backend.main"),
+        "creating": rm._creating, "early": dict(ag.S.early_pod), "mainmod": sys.modules.get("backend.main"),
     }
     orig_exec = ag._execute_backend_action
 
     async def fake_exec(action):
         t = asyncio.current_task()
-        if action.get("type") == "launch_pod" and t is ag._EARLY_POD.get("task"):
+        if action.get("type") == "launch_pod" and t is ag.S.early_pod.get("task"):
             rec["launch_calls"] += 1
             await asyncio.sleep(launch_s)
             if fail:
@@ -107,11 +109,11 @@ async def _fakes(launch_s: float = 0.6, fail: str = ""):
     rm.state.pod_id = ""; rm.state.status = "offline"; rm.state.gpu_label = ""; rm.state.queued_models = []; rm.state.boot_models = []
     rm._creating = False
     sys.modules["backend.main"] = stub
-    ag._EARLY_POD.update({"active": False, "started_ts": 0.0, "pod_id": "", "run_id": "", "task": None, "doomed": False, "doom_reason": "", "failed": ""})
+    ag.S.early_pod.update({"active": False, "started_ts": 0.0, "pod_id": "", "run_id": "", "task": None, "doomed": False, "doom_reason": "", "failed": ""})
     try:
         yield rec
     finally:
-        t = ag._EARLY_POD.get("task")
+        t = ag.S.early_pod.get("task")
         if t is not None and not t.done():
             with contextlib.suppress(BaseException):
                 await asyncio.wait_for(asyncio.shield(t), 5)
@@ -119,7 +121,7 @@ async def _fakes(launch_s: float = 0.6, fail: str = ""):
         rm.terminate_pod = saved["terminate"]; rm.download_models_live = saved["live"]; rm.wait_until_comfy_ready = saved["wait"]
         rm.state.pod_id, rm.state.status, rm.state.gpu_label, rm.state.queued_models, rm.state.boot_models = saved["state"]
         rm._creating = saved["creating"]
-        ag._EARLY_POD.clear(); ag._EARLY_POD.update(saved["early"])
+        ag.S.early_pod.clear(); ag.S.early_pod.update(saved["early"])
         if saved["mainmod"] is None:
             sys.modules.pop("backend.main", None)
         else:
@@ -134,6 +136,8 @@ def _has(rec, needle: str) -> bool:
 
 async def _check_background_return(harness: dict) -> dict:
     import backend.agent_loop as ag
+    from backend import session_ctx
+    session_ctx.bind("ses_offline")
     async with _fakes(launch_s=0.8) as rec:
         t0 = time.monotonic()
         res = await ag.start_pod_early()
@@ -147,7 +151,7 @@ async def _check_background_return(harness: dict) -> dict:
         res2 = await ag.start_pod_early()
         if not res2.startswith("NO ACTION") or rec["launch_calls"] > 1:
             return {"ok": False, "evidence": f"a second start_pod was not a no-op: {res2[:120]!r}, launch calls={rec['launch_calls']}"}
-        await asyncio.wait_for(asyncio.shield(ag._EARLY_POD["task"]), 5)
+        await asyncio.wait_for(asyncio.shield(ag.S.early_pod["task"]), 5)
         res3 = await ag.start_pod_early()
         if not res3.startswith("NO ACTION") or "already" not in res3:
             return {"ok": False, "evidence": f"start_pod with a pod already up was not 'NO ACTION': {res3[:120]!r}"}
@@ -160,6 +164,8 @@ async def _check_background_return(harness: dict) -> dict:
 
 async def _check_plan_waits_and_reuses(harness: dict) -> dict:
     import backend.agent_loop as ag
+    from backend import session_ctx
+    session_ctx.bind("ses_offline")
     from backend.runpod_manager import runpod_manager as rm
     async with _fakes(launch_s=0.7) as rec:
         await ag.start_pod_early()
@@ -185,6 +191,8 @@ async def _check_plan_waits_and_reuses(harness: dict) -> dict:
 
 async def _check_failed_race_falls_through(harness: dict) -> dict:
     import backend.agent_loop as ag
+    from backend import session_ctx
+    session_ctx.bind("ses_offline")
     from backend.runpod_manager import runpod_manager as rm
     async with _fakes(launch_s=0.2, fail="fake: no GPU available") as rec:
         await ag.start_pod_early()
@@ -195,9 +203,9 @@ async def _check_failed_race_falls_through(harness: dict) -> dict:
         except RuntimeError as exc:
             if "No models are queued" not in str(exc):
                 return {"ok": False, "evidence": f"unexpected error from the normal path: {exc}"}
-        if not ag._EARLY_POD.get("failed"):
+        if not ag.S.early_pod.get("failed"):
             return {"ok": False, "evidence": "the early task's failure was not recorded"}
-        if ag._EARLY_POD.get("active"):
+        if ag.S.early_pod.get("active"):
             return {"ok": False, "evidence": "the failed early start is still marked active"}
         if not _has(rec, "The early launch FAILED") or not _has(rec, "falling through to the normal launch"):
             return {"ok": False, "evidence": "failure / fall-through log lines missing"}
@@ -206,22 +214,24 @@ async def _check_failed_race_falls_through(harness: dict) -> dict:
 
 async def _turn_end_case(plan, *, in_flight: bool, started_before_turn: bool = False, reason: str = "test"):
     import backend.agent_loop as ag
+    from backend import session_ctx
+    session_ctx.bind("ses_offline")
     async with _fakes(launch_s=0.5) as rec:
         if started_before_turn:
             await ag.start_pod_early()
-            await asyncio.wait_for(asyncio.shield(ag._EARLY_POD["task"]), 5)
+            await asyncio.wait_for(asyncio.shield(ag.S.early_pod["task"]), 5)
             turn_started = time.time() + 1.0
         else:
             turn_started = time.time() - 0.01
             await ag.start_pod_early()
             if not in_flight:
-                await asyncio.wait_for(asyncio.shield(ag._EARLY_POD["task"]), 5)
+                await asyncio.wait_for(asyncio.shield(ag.S.early_pod["task"]), 5)
         await ag.early_pod_turn_end(turn_started, plan, reason)
         mid = list(rec["terminate_reasons"])
-        t = ag._EARLY_POD.get("task")
+        t = ag.S.early_pod.get("task")
         if t is not None:
             await asyncio.wait_for(asyncio.shield(t), 5)
-        return mid, list(rec["terminate_reasons"]), dict(ag._EARLY_POD), list(rec["log"])
+        return mid, list(rec["terminate_reasons"]), dict(ag.S.early_pod), list(rec["log"])
 
 
 async def _check_turn_end_rules(harness: dict) -> dict:
@@ -276,6 +286,8 @@ async def _check_deliberate_stop_marker(harness: dict) -> dict:
 
 async def _check_chat_paths_call_stop_rule(harness: dict) -> dict:
     import backend.agent_loop as ag
+    from backend import session_ctx
+    session_ctx.bind("ses_offline")
     import backend.assistant as asst
     calls: list[tuple] = []
     orig_rule = ag.early_pod_turn_end
@@ -349,6 +361,8 @@ async def _check_chat_paths_call_stop_rule(harness: dict) -> dict:
 
 async def _check_retry_endpoint(harness: dict) -> dict:
     import backend.agent_loop as ag
+    from backend import session_ctx
+    session_ctx.bind("ses_offline")
     # The Retry endpoint must be a thin wrapper over start_pod_early (the same background path).
     src = (ROOT / "backend" / "main.py").read_text(encoding="utf-8", errors="ignore")
     i = src.find('@app.post("/api/pod/early-start")')
@@ -359,7 +373,7 @@ async def _check_retry_endpoint(harness: dict) -> dict:
         res = await ag.start_pod_early()
         if not res.startswith("STARTED"):
             return {"ok": False, "evidence": f"the answer the endpoint reports on does not start with STARTED: {res[:80]!r}"}
-        await asyncio.wait_for(asyncio.shield(ag._EARLY_POD["task"]), 5)
+        await asyncio.wait_for(asyncio.shield(ag.S.early_pod["task"]), 5)
     js = (ROOT / "frontend" / "app.js").read_text(encoding="utf-8", errors="ignore")
     if "/api/pod/early-start" not in js:
         return {"ok": False, "evidence": "the frontend never calls /api/pod/early-start (Retry with no plan would crash or do nothing)"}

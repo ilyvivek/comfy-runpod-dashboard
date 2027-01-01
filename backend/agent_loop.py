@@ -47,6 +47,7 @@ from typing import Any
 import httpx
 
 from backend import job_estimates
+from backend import session_ctx
 from backend import turn_guard
 from backend.face_identity import normalize_identities
 
@@ -177,6 +178,8 @@ class AgentSession:
     status: str = "proposing"  # proposing|awaiting_approval|running|done|failed|cancelled
     consecutive_failures: int = 0
     created_ts: float = field(default_factory=time.time)
+    # PARALLEL SESSIONS: the chat session this run works for (sessions.json id).
+    session_id: str = ""
     # USER GPU CONTROL (user mandate 2026-08-31): the AI has NO GPU control.
     # These carry the GPU the USER selected in the dashboard dropdown (or "" if
     # they left it on auto). launch_pod uses ONLY these — never an AI-provided
@@ -204,6 +207,7 @@ class AgentSession:
     def to_dict(self) -> dict[str, Any]:
         return {
             "run_id": self.run_id,
+            "session_id": self.session_id,
             "goal": self.goal,
             "plan": self.plan,
             "step_index": self.step_index,
@@ -218,6 +222,15 @@ class AgentSession:
 
 _SESSIONS: dict[str, AgentSession] = {}
 _LOCK = asyncio.Lock()
+# run_id -> chat session id, kept after a run ends so late events still name their session.
+_RUN_SESSION: dict[str, str] = {}
+# The chat session that last started the shared pod, and the one that last asked for an early start.
+POD_OWNER = ""
+EARLY_OWNER = ""
+
+
+def run_session_id(run_id: str) -> str:
+    return _RUN_SESSION.get(run_id, "")
 
 
 def list_sessions() -> list[dict[str, Any]]:
@@ -231,6 +244,8 @@ def get_session(run_id: str) -> AgentSession | None:
 async def register_session(session: AgentSession) -> None:
     async with _LOCK:
         _SESSIONS[session.run_id] = session
+        if session.session_id:
+            _RUN_SESSION[session.run_id] = session.session_id
 
 
 async def drop_session(run_id: str) -> None:
@@ -242,8 +257,9 @@ async def cancel_session(run_id: str) -> dict[str, Any]:
     session = _SESSIONS.get(run_id)
     if not session:
         return {"ok": False, "error": f"No agent run '{run_id}'."}
-    session.cancelled_event.set()
-    session.status = "cancelled"
+    with session_ctx.use(session.session_id):
+        session.cancelled_event.set()
+        session.status = "cancelled"
     logger.info("[AgentLoop] Run %s cancelled by the user.", run_id)
     return {"ok": True}
 
@@ -253,6 +269,10 @@ async def cancel_session(run_id: str) -> dict[str, Any]:
 async def _broadcast(event: dict[str, Any]) -> None:
     """Send an agent_* event to every connected dashboard (imported lazily to
     avoid a circular import with main.py)."""
+    # PARALLEL SESSIONS: every agent event names the chat session it belongs to.
+    data = event.get("data")
+    if str(event.get("type") or "").startswith("agent_") and isinstance(data, dict) and not data.get("session_id"):
+        event = {**event, "data": {**data, "session_id": run_session_id(str(data.get("run_id") or "")) or session_ctx.current()}}
     try:
         from backend.main import broadcast
         await broadcast(event)
@@ -325,19 +345,21 @@ async def approve(run_id: str, approval_id: str, approved: bool) -> dict[str, An
     session = _SESSIONS.get(run_id)
     if not session:
         return {"ok": False, "error": f"No agent run '{run_id}'."}
-    if not session.approval_event or not session.approval_pending:
-        return {"ok": False, "error": "No approval is currently pending for this run."}
-    if session.approval_pending.get("approval_id") != approval_id:
-        return {"ok": False, "error": "Approval id mismatch — the card may be stale."}
-    session.approval_pending["approved"] = bool(approved)
-    if not approved:
-        turn_guard.run_status(run_id, "denied")
-    session.approval_event.set()
-    logger.info("[AgentLoop] Run %s approval %s %s.", run_id, approval_id, "APPROVED" if approved else "DENIED")
-    return {"ok": True}
+    with session_ctx.use(session.session_id):
+        if not session.approval_event or not session.approval_pending:
+            return {"ok": False, "error": "No approval is currently pending for this run."}
+        if session.approval_pending.get("approval_id") != approval_id:
+            return {"ok": False, "error": "Approval id mismatch — the card may be stale."}
+        session.approval_pending["approved"] = bool(approved)
+        if not approved:
+            turn_guard.run_status(run_id, "denied")
+        session.approval_event.set()
+        logger.info("[AgentLoop] Run %s approval %s %s.", run_id, approval_id, "APPROVED" if approved else "DENIED")
+        return {"ok": True}
 
 
-# ------------------------------------------------------------------ Model call
+    # ------------------------------------------------------------------ Model call
+
 
 async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
     """One non-streaming OpenRouter call for the loop's self-correction.
@@ -593,6 +615,7 @@ async def self_correct_generation_failure(job: dict[str, Any], error: str) -> di
     from backend.runpod_manager import runpod_manager
 
     session = AgentSession(
+        session_id=session_ctx.require(),
         run_id=f"sc_{uuid.uuid4().hex[:10]}",
         goal=str((job.get("params") or {}).get("prompt") or "fix a failed generation")[:200],
         plan=[],
@@ -676,7 +699,7 @@ async def self_correct_generation_failure(job: dict[str, Any], error: str) -> di
     #     persists while waiting, $0.00 idle cost).
     _plan_run_active = False
     try:
-        _plan_session = get_session(_active_run_id) if _active_run_id else None
+        _plan_session = get_session(S.active_run_id) if S.active_run_id else None
         if (
             _plan_session
             and _plan_session.status == "running"
@@ -711,7 +734,7 @@ async def self_correct_generation_failure(job: dict[str, Any], error: str) -> di
         if atype == "launch_pod" and _plan_run_active:
             logger.warning(
                 "[AgentLoop] self-correct: SKIPPING launch_pod — agent plan run %s is actively executing and owns pod launching; the job will use its pod (the queue persists while waiting, $0.00 idle).",
-                _active_run_id,
+                S.active_run_id,
             )
             executed.append({"action": a, "result": "Skipped: an agent plan run is active and owns pod launching.", "ok": True})
             continue
@@ -732,7 +755,7 @@ async def self_correct_generation_failure(job: dict[str, Any], error: str) -> di
         "reply": reply,
         "actions": executed,
         "models": [dict(m) for m in (runpod_manager.state.queued_models or [])],
-        "workflow": _server_workflow_id,
+        "workflow": S.server_workflow_id,
     }
 
 
@@ -784,15 +807,19 @@ async def report_form_result(run_id: str, result: str, error: str = "", form_sta
 
     form_state (fix 2026-09-20): the frontend sends the CURRENT form values
     (prompt/negative_prompt/steps/cfg/seed/sampler/scheduler/resolution/
-    lora_strength) with every ack. They are stored module-level so the next
+    lora_strength) with every ack. They are stored for the run's chat session so the next
     _execute_generate can inject them into the stored workflow — without this,
     set_prompt/set_steps only filled the form and every generation reused the
     workflow's baked-in baseline (the 4 identical experiment images).
     """
-    global _server_form_state
+    sid = run_session_id(run_id)
     if isinstance(form_state, dict) and form_state:
-        _server_form_state = {**_server_form_state, **{k: v for k, v in form_state.items() if v is not None and v != ""}}
-        logger.info("[AgentLoop] Form state updated (%d field(s) tracked): %s", len(_server_form_state), ", ".join(sorted(_server_form_state.keys())))
+        if sid:
+            with session_ctx.use(sid):
+                S.server_form_state = {**S.server_form_state, **{k: v for k, v in form_state.items() if v is not None and v != ""}}
+                logger.info("[AgentLoop] Form state updated for session %s (%d field(s) tracked): %s", sid, len(S.server_form_state), ", ".join(sorted(S.server_form_state.keys())))
+        else:
+            logger.warning("[AgentLoop] Form state from unknown run '%s' ignored (no chat session owns it).", run_id)
     session = _SESSIONS.get(run_id)
     if not session or not getattr(session, "_form_future", None):
         return {"ok": False, "error": "No form action is pending for this run."}
@@ -1382,19 +1409,20 @@ async def _preverify_model_urls(actions: list[dict[str, Any]]) -> None:
 # own. If the AI's turn then ends without a generation plan, the early pod is
 # terminated again (see early_pod_turn_end).
 
-_EARLY_POD: dict[str, Any] = {
-    "active": False, "started_ts": 0.0, "pod_id": "", "run_id": "",
-    # BACKGROUND LAUNCH (user request 2026-12-13): the launch runs as a task so the
-    # AI's next round never waits for it. "task" is the handle; "doomed" is set when
-    # the AI's turn ended without a generation plan while the race was still in
-    # flight (the task then terminates the pod the moment it lands); "failed" holds
-    # the reason when the early launch did not produce a pod.
-    "task": None, "doomed": False, "doom_reason": "", "failed": "",
-    # EARLY VIDEO START (user decision 2026-12-20): the kind of the last early start
-    # (video, draft), reused by the Retry button; "per_job" is the sizing hint the
-    # launch step turns into per-job model sets / canvases / frame counts.
-    "last_kind": None, "per_job": None,
-}
+def _new_early_pod() -> dict[str, Any]:
+    return {
+        "active": False, "started_ts": 0.0, "pod_id": "", "run_id": "",
+        # BACKGROUND LAUNCH (user request 2026-12-13): the launch runs as a task so the
+        # AI's next round never waits for it. "task" is the handle; "doomed" is set when
+        # the AI's turn ended without a generation plan while the race was still in
+        # flight (the task then terminates the pod the moment it lands); "failed" holds
+        # the reason when the early launch did not produce a pod.
+        "task": None, "doomed": False, "doom_reason": "", "failed": "",
+        # EARLY VIDEO START (user decision 2026-12-20): the kind of the last early start
+        # (video, draft), reused by the Retry button; "per_job" is the sizing hint the
+        # launch step turns into per-job model sets / canvases / frame counts.
+        "last_kind": None, "per_job": None,
+    }
 
 # No length given for an early video pod start -> size the GPU for this many seconds (user decision 2026-12-22,
 # adjust after testing). The frame count follows the model family's fps and frame grid.
@@ -1755,7 +1783,7 @@ async def _plan_largest_floor_gb() -> tuple[float, str]:
     """Read-only: the VRAM floor (GB) of the LARGEST single enqueue job in the active run's
     plan, with a short description of which job. (0.0, "") when there is no plan."""
     from backend.runpod_manager import runpod_manager, _vram_floor_for_set, _normalise_model_types
-    session = get_session(_active_run_id) if _active_run_id else None
+    session = get_session(S.active_run_id) if S.active_run_id else None
     if not session or not session.plan:
         return 0.0, ""
     steps = [(st.get("action") or {}) for st in session.plan]
@@ -1799,9 +1827,13 @@ async def _plan_largest_floor_gb() -> tuple[float, str]:
 
 
 def _early_task_in_flight() -> bool:
-    """True while the background early launch has not finished."""
-    t = _EARLY_POD.get("task")
-    return t is not None and not t.done()
+    """True while the background early launch has not finished, whichever chat session
+    asked for it (there is one pod)."""
+    for sid in S.session_ids():
+        t = (S.peek(sid, "early_pod") or {}).get("task")
+        if t is not None and not t.done():
+            return True
+    return False
 
 
 _NUMBER_WORDS: dict[str, int] = {
@@ -1836,10 +1868,9 @@ def _infer_queue_size_from_text(text: str) -> int:
 
 def set_expected_queue_size(queue_size: int) -> None:
     """Update the expected batch size for the current chat turn / plan."""
-    global _server_expected_queue_size
-    _server_expected_queue_size = max(1, int(queue_size or 1))
-    if _server_expected_queue_size > 1:
-        logger.info("[AgentLoop] Expected batch size set to %d job(s) for GPU ranking.", _server_expected_queue_size)
+    S.server_expected_queue_size = max(1, int(queue_size or 1))
+    if S.server_expected_queue_size > 1:
+        logger.info("[AgentLoop] Expected batch size set to %d job(s) for GPU ranking.", S.server_expected_queue_size)
 
 
 def set_launch_prefs(user_gpu_id: str, use_baked_image: bool, strict_gpu: bool, expected_queue_size: int = 1) -> None:
@@ -1847,15 +1878,14 @@ def set_launch_prefs(user_gpu_id: str, use_baked_image: bool, strict_gpu: bool, 
 
     Normally these arrive with an agent run; an early pod start happens BEFORE any
     run, so the chat request carries them too. The AI can never change them."""
-    global _server_user_gpu_id, _server_use_baked_image, _server_strict_gpu, _server_expected_queue_size
-    _server_user_gpu_id = str(user_gpu_id or "").strip()
-    _server_use_baked_image = bool(use_baked_image)
-    _server_strict_gpu = bool(strict_gpu)
-    _server_expected_queue_size = max(1, int(expected_queue_size or 1))
+    S.server_user_gpu_id = str(user_gpu_id or "").strip()
+    S.server_use_baked_image = bool(use_baked_image)
+    S.server_strict_gpu = bool(strict_gpu)
+    S.server_expected_queue_size = max(1, int(expected_queue_size or 1))
     logger.info(
         "[AgentLoop] Launch preferences received with the chat turn: GPU=%s, pre-built image %s, strict GPU %s, expected batch %d job(s).",
-        _server_user_gpu_id or "(auto — app picks)", "ON" if _server_use_baked_image else "OFF",
-        "ON" if _server_strict_gpu else "OFF", _server_expected_queue_size,
+        S.server_user_gpu_id or "(auto — app picks)", "ON" if S.server_use_baked_image else "OFF",
+        "ON" if S.server_strict_gpu else "OFF", S.server_expected_queue_size,
     )
 
 
@@ -1870,10 +1900,12 @@ def _pod_is_active() -> bool:
 
 def _early_pod_claimed_by_run(run_id: str) -> None:
     """A plan run reached its launch_pod step: the early pod now belongs to that run."""
-    if _EARLY_POD.get("active"):
-        logger.info("[AgentLoop] The early-started pod is now used by plan run %s — it will not be stopped by the turn-end rule.", run_id)
-        _EARLY_POD["active"] = False
-        _EARLY_POD["run_id"] = run_id
+    for sid in S.session_ids():
+        ep = S.peek(sid, "early_pod")
+        if ep and ep.get("active"):
+            logger.info("[AgentLoop] The early-started pod is now used by plan run %s — it will not be stopped by the turn-end rule.", run_id)
+            ep["active"] = False
+            ep["run_id"] = run_id
 
 
 def _parse_gpu_label_vram(gpu_label: str | None, fallback_vram: float = 0.0) -> float:
@@ -1938,7 +1970,7 @@ async def start_pod_early(video: bool | None = None, draft: bool = False, model_
         return "REFUSED: the default model stack is empty, so there is nothing to boot with. No pod was started."
     # A Retry (video=None) repeats the kind of the last early start (video/draft or plain image).
     if video is None:
-        _lk = _EARLY_POD.get("last_kind")
+        _lk = S.early_pod.get("last_kind")
         if _lk:
             video, draft = bool(_lk[0]), bool(_lk[1])
             if len(_lk) > 3:
@@ -2004,12 +2036,14 @@ async def start_pod_early(video: bool | None = None, draft: bool = False, model_
                     _vchoice, " (draft, 4-step turbo LoRA)" if _draft_on else "", _vsecs, _frames, _frames_eff, _w, _h, _floor,
                     len(_h3), ", ".join(str(m.get("filename") or "") for m in _h3), len(models))
     runpod_manager.state.queued_models = [dict(m) for m in models]
-    _EARLY_POD.update({"active": True, "started_ts": time.time(), "pod_id": "", "run_id": "",
+    global POD_OWNER, EARLY_OWNER
+    POD_OWNER = EARLY_OWNER = session_ctx.require()
+    S.early_pod.update({"active": True, "started_ts": time.time(), "pod_id": "", "run_id": "",
                        "doomed": False, "doom_reason": "", "failed": "",
                        "last_kind": (bool(video), bool(draft), _vchoice, _vsecs, bool(from_still)), "per_job": per_job})
     logger.info("[AgentLoop] start_pod: AI-requested early pod start with the %s stack (%d model(s)): %s — handing the launch to a BACKGROUND task, the AI does not wait for it.",
                 f"default + {_vchoice} video" if video else "default", len(models), ", ".join(str(m.get("filename") or "") for m in models))
-    _EARLY_POD["task"] = asyncio.create_task(_early_launch_task(models))
+    S.early_pod["task"] = asyncio.create_task(_early_launch_task(models))
     _clip_note = ""
     if video:
         _vram_assigned = 0.0
@@ -2021,7 +2055,7 @@ async def start_pod_early(video: bool | None = None, draft: bool = False, model_
             _gpu_lbl = str(getattr(_st, "gpu_label", "") or "")
             if _vram_assigned > 0 and _gpu_lbl:
                 break
-            if _EARLY_POD["task"].done():
+            if S.early_pod["task"].done():
                 break
             await asyncio.sleep(0.5)
         try:
@@ -2122,37 +2156,37 @@ async def _early_launch_task(models: list[dict[str, Any]]) -> None:
     """The background early launch (see start_pod_early). Never raises."""
     from backend.runpod_manager import runpod_manager
     t0 = time.monotonic()
-    _EARLY_POD["launching"] = True
+    S.early_pod["launching"] = True
     try:
-        await _execute_backend_action({"type": "launch_pod", "_early_per_job": _EARLY_POD.get("per_job")})
+        await _execute_backend_action({"type": "launch_pod", "_early_per_job": S.early_pod.get("per_job")})
     except asyncio.CancelledError:
         # Never cancelled on purpose; if it happens anyway, stop every pod the race registered.
         logger.warning("[AgentLoop] The early launch task was CANCELLED after %.1f s — terminating any pod it registered.", time.monotonic() - t0)
-        _EARLY_POD["active"] = False
+        S.early_pod["active"] = False
         try:
             await asyncio.shield(runpod_manager.terminate_pod(reason="early-started pod: the launch task was cancelled"))
         except BaseException as exc:
             logger.error("[PodManager] Could not terminate after the early launch was cancelled: %s", exc)
         raise
     except Exception as exc:
-        _EARLY_POD["active"] = False
-        _EARLY_POD["failed"] = str(exc) or type(exc).__name__
+        S.early_pod["active"] = False
+        S.early_pod["failed"] = str(exc) or type(exc).__name__
         if str(exc).startswith("GPU race stopped by"):
             logger.warning("[AgentLoop] The early launch was stopped by the user (%s) after %.1f s — no pod started.", str(exc).replace("GPU race stopped by ", "", 1), time.monotonic() - t0)
         else:
             logger.warning("[AgentLoop] The early launch FAILED after %.1f s: %s — the plan's own launch_pod step will start a pod the normal way.", time.monotonic() - t0, exc)
         return
     finally:
-        _EARLY_POD["launching"] = False
+        S.early_pod["launching"] = False
     st = runpod_manager.state
-    _EARLY_POD["pod_id"] = str(st.pod_id or "")
+    S.early_pod["pod_id"] = str(st.pod_id or "")
     logger.info("[AgentLoop] The early launch finished in %.1f s: GPU won = %s, pod id = %s.",
                 time.monotonic() - t0, st.gpu_label or st.gpu_id or "(unknown)", st.pod_id or "(none)")
     # No await between here and the end of the task: a turn-end that marks the
     # start "doomed" is either seen here or arrives after the task is done.
-    if _EARLY_POD.get("doomed"):
-        _EARLY_POD["active"] = False
-        await _early_pod_release(str(_EARLY_POD.get("doom_reason") or "the AI's turn ended without a generation plan"))
+    if S.early_pod.get("doomed"):
+        S.early_pod["active"] = False
+        await _early_pod_release(str(S.early_pod.get("doom_reason") or "the AI's turn ended without a generation plan"))
         return
     # Track boot readiness like the manual Launch button does (boot lights, ready toast).
     try:
@@ -2186,7 +2220,7 @@ async def early_pod_turn_end(turn_started_ts: float, plan: Any, reason: str) -> 
     background race is still in flight, the start is marked doomed and the launch
     task terminates the pod the moment it lands (the task is never cancelled, so no
     accepted pod can be left untracked)."""
-    if not _EARLY_POD.get("active") or float(_EARLY_POD.get("started_ts") or 0.0) < turn_started_ts:
+    if not S.early_pod.get("active") or float(S.early_pod.get("started_ts") or 0.0) < turn_started_ts:
         return
     steps = plan if isinstance(plan, list) else []
     has_generation = any(
@@ -2210,22 +2244,6 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
     """Execute ONE action server-side using the same code paths the endpoints
     use. Returns a human-readable result string. Raises on failure so the loop
     can self-correct."""
-    # GLOBAL DECLARATION (fix 2026-09-01, seen live 09:39 run): this function
-    # ASSIGNS to _server_selected_recipe / _server_workflow_id in the use_recipe
-    # and set_workflow handlers. Without a `global` declaration at the TOP of
-    # the function, Python treats them as LOCAL variables for the WHOLE
-    # function — so the READ at launch_pod ("if not models and
-    # _server_selected_recipe:") fails with "cannot access local variable
-    # '_server_selected_recipe' where it is not associated with a value" when
-    # launch_pod runs before use_recipe/set_workflow in the same call. That
-    # error propagated as "Object of type function is not JSON serializable"
-    # and killed the agent run.
-    global _server_selected_recipe, _server_workflow_id, _server_disk_gb_value, _server_batch_settings
-    # BUG-#5c (live-confirmed 2026-09-02): _server_disk_gb_value is set by the
-    # set_disk action handler below; without this global declaration Python
-    # treats any read as a local uninitialized variable, raising
-    # "cannot access local variable '_server_disk_gb_value' where it is not
-    # associated with a value" on the next launch_pod call.
     # SAME BUG CLASS (fix 2026-10-02, seen live 23:33 run ag_f163b907641b): the
     # launch_pod face-swap check READS generation_queue, while the
     # enqueue_generation handler below IMPORTS it mid-function. A mid-function
@@ -2523,7 +2541,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # EARLY RACE STILL IN FLIGHT (user request 2026-12-13): the AI's start_pod runs
         # in the background. Wait for that race instead of starting a second one; if it
         # FAILED, fall through to the normal launch below so the request still works.
-        _early_t = _EARLY_POD.get("task")
+        _early_t = S.early_pod.get("task")
         if _early_t is not None and not _early_t.done() and asyncio.current_task() is not _early_t:
             logger.info("[AgentLoop] launch_pod: waiting for the early race already in flight (started by the AI's start_pod) instead of starting a second one.")
             _w0 = time.monotonic()
@@ -2531,10 +2549,10 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                 await asyncio.shield(_early_t)
             except Exception as _early_exc:
                 logger.warning("[AgentLoop] launch_pod: the early race ended with an error (%s).", _early_exc)
-            if str(_EARLY_POD.get("failed") or "").startswith("GPU race stopped by"):
-                logger.warning("[AgentLoop] launch_pod: the early launch was stopped by the user (%s) after waiting %.1f s.", str(_EARLY_POD.get("failed")).replace("GPU race stopped by ", "", 1), time.monotonic() - _w0)
-            elif _EARLY_POD.get("failed"):
-                logger.warning("[AgentLoop] launch_pod: the early launch FAILED (%s) after waiting %.1f s — falling through to the normal launch.", _EARLY_POD.get("failed"), time.monotonic() - _w0)
+            if str(S.early_pod.get("failed") or "").startswith("GPU race stopped by"):
+                logger.warning("[AgentLoop] launch_pod: the early launch was stopped by the user (%s) after waiting %.1f s.", str(S.early_pod.get("failed")).replace("GPU race stopped by ", "", 1), time.monotonic() - _w0)
+            elif S.early_pod.get("failed"):
+                logger.warning("[AgentLoop] launch_pod: the early launch FAILED (%s) after waiting %.1f s — falling through to the normal launch.", S.early_pod.get("failed"), time.monotonic() - _w0)
             else:
                 logger.info("[AgentLoop] launch_pod: the early race finished after waiting %.1f s — reusing its pod.", time.monotonic() - _w0)
         # REUSE A POD THAT IS ALREADY STARTING OR RUNNING (user request 2026-12-13):
@@ -2561,7 +2579,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                 _total_disk_mb = 0.0
                 _disk_models = list(_chk.boot_models or []) + list(_chk.queued_models or [])
                 try:
-                    _pjs_sess = get_session(_active_run_id) if _active_run_id else None
+                    _pjs_sess = get_session(S.active_run_id) if S.active_run_id else None
                     if _pjs_sess and _pjs_sess.plan:
                         for _pjs_step in _pjs_sess.plan:
                             _pjs_a = _pjs_step.get("action") or {}
@@ -2626,8 +2644,8 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                         await runpod_manager.terminate_pod(reason="running pod too small for the plan's largest job")
                 finally:
                     runpod_manager.state.queued_models = _saved_queue   # the queue must survive the release
-                if _EARLY_POD.get("pod_id") == _old_id:
-                    _EARLY_POD["pod_id"] = ""
+                if S.early_pod.get("pod_id") == _old_id:
+                    S.early_pod["pod_id"] = ""
         if _pod_is_active():
             _st = runpod_manager.state
             runpod_manager.cancel_keep_warm("agent launch_pod")
@@ -2657,9 +2675,9 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # graph-referenced models so the launch is never blocked (seen live
         # 2026-08-29: terminate -> use_recipe -> launch stalled because
         # terminate cleared the queue and use_recipe only recorded the id).
-        if not models and _server_selected_recipe:
+        if not models and S.server_selected_recipe:
             from backend.recipe_library import get_recipe_full, load_library
-            recipe = get_recipe_full(_server_selected_recipe)
+            recipe = get_recipe_full(S.server_selected_recipe)
             if recipe:
                 lib_models = load_library().get("models", {})
                 graph_files = recipe.get("graph_model_filenames") or []
@@ -2695,7 +2713,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         per_job_resolutions: list[tuple[int, int] | None] | None = None
         per_job_frames: list[int | None] | None = None
         try:
-            session = get_session(_active_run_id) if _active_run_id else None
+            session = get_session(S.active_run_id) if S.active_run_id else None
             if session and session.plan:
                 # PER-JOB RESOLUTIONS (user decision 2026-10-01): each plan job
                 # may carry its own chosen width/height — gathered alongside the
@@ -2802,7 +2820,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         #   Normal mode: the ladder walks the user's pick, then the measured
         #   GPU performance order (proven pairs first, untested cheapest-first,
         #   poor last). Blacklisted GPU+cloud pairs are never attempted.
-        gpu_id = str(_server_user_gpu_id or "").strip()
+        gpu_id = str(S.server_user_gpu_id or "").strip()
         chosen = None
         candidates = await _build_launch_candidates()
         # BLACKLIST FILTER (user mandate 2026-09-24): blacklisted GPU+cloud
@@ -2891,7 +2909,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                 return "SECURE" if sp else str(cls[0])
 
             _pending_q = sum(1 for _j in generation_queue.list_jobs() if _j.get("status") in ("pending", "preparing", "generating"))
-            _al_qsize = max(1, len(per_job_sets or []), _pending_q, int(_server_expected_queue_size or 1))
+            _al_qsize = max(1, len(per_job_sets or []), _pending_q, int(S.server_expected_queue_size or 1))
             try:
                 from backend.gpu_stats import (
                     rank_key as _rank_key, pair_score as _pair_score,
@@ -2962,7 +2980,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # ever affected manual pod starts.
         logger.info(
             "[AgentLoop] launch_pod: pre-built ComfyUI image %s (user's persisted toggle; the AI cannot change it).",
-            "ON" if _server_use_baked_image else "OFF",
+            "ON" if S.server_use_baked_image else "OFF",
         )
         # STRICT GPU MODE (user report 2026-09-24): when the user turned ON
         # "Use ONLY my picked GPU", the ladder is restricted to the user's own
@@ -2970,7 +2988,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # silently deploying another GPU (the manual flow already behaved this
         # way; the agent flow now matches it).
         _fallback_strategy = "cheapest_fit"
-        if _server_strict_gpu and gpu_id:
+        if S.server_strict_gpu and gpu_id:
             _fallback_strategy = None
             logger.info(
                 "[AgentLoop] STRICT GPU MODE: only '%s' will be tried (the user's explicit pick; a sold-out pick fails instead of substituting another GPU).",
@@ -2983,7 +3001,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # now announces itself and shares the SAME module-level relays, so both
         # paths drive the identical dashboard UI.
         from backend.main import _relay_boot_stage, _relay_live_download, _relay_pod_launch_started
-        await _relay_pod_launch_started("ai-early" if _EARLY_POD.get("launching") else "ai-agent")
+        await _relay_pod_launch_started("ai-early" if S.early_pod.get("launching") else "ai-agent")
         logger.info("[AgentLoop] launch_pod: shared UI relays wired (boot lights + live downloads now track agent launches too).")
         # FACE SWAP (Stage 2, 2026-10-02): when this run (or a pending queue
         # job) carries a face reference, the pod needs the ReActor node pack +
@@ -2993,7 +3011,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # PSEUDO-HYBRID REFINE PACK (Long-form 15): the community refine node is installed only when a job asks for refine mode 'pack'
         # (untested option). If it is missing on the pod anyway, the server switches that job to the core mode (see main.py).
         try:
-            _pk_session = get_session(_active_run_id) if _active_run_id else None
+            _pk_session = get_session(S.active_run_id) if S.active_run_id else None
             _pk_modes = [str(((_st.get("action") or {}).get("params") or {}).get("pseudo_refine_mode") or "").strip().lower()
                          for _st in ((_pk_session.plan if _pk_session and _pk_session.plan else []) or [])
                          if str((_st.get("action") or {}).get("type") or "") == "enqueue_generation"
@@ -3009,7 +3027,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # a run (or pending job) that places real people's faces needs the same
         # ReActor node pack + face files at boot as a single face swap — an
         # identity generation is just a CHAIN of those swaps, one per person.
-        _face_wanted = _server_plan_needs_face or bool(_server_face_reference) or bool(_server_face_identities) or any(
+        _face_wanted = S.server_plan_needs_face or bool(S.server_face_reference) or bool(S.server_face_identities) or any(
             j.get("face_reference") or j.get("face_identities")
             for j in generation_queue.list_jobs()
         )
@@ -3018,7 +3036,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             models, _launch_custom_nodes = augment_launch_for_identity(models, _launch_custom_nodes)
         # CONTROLNET (Stage 4, 2026-10-02): a run (or pending job) with a pose
         # reference needs the Krea-2 control LoRA + its two node packs at boot.
-        _control_wanted = bool(_server_control_reference) or any(
+        _control_wanted = bool(S.server_control_reference) or any(
             j.get("control_reference") for j in generation_queue.list_jobs()
         )
         if _control_wanted:
@@ -3048,7 +3066,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             1,
             len(per_job_sets or []),
             sum(1 for _j in generation_queue.list_jobs() if _j.get("status") in ("pending", "preparing", "generating")),
-            int(_server_expected_queue_size or 1),
+            int(S.server_expected_queue_size or 1),
         )
         state = await runpod_manager.create_pod(
             gpu_id=chosen["id"],
@@ -3059,12 +3077,12 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             # FIX (live-confirmed BUG-#5, e2e 2026-09-02): _server_disk_gb is a
             # function (def rebinds the int 30). Use the int value the
             # set_disk action updated, or the module default.
-            container_disk_gb=int(_server_disk_gb_value),
+            container_disk_gb=int(S.server_disk_gb_value),
             gpu_candidates=candidates,
             on_boot=_relay_boot_stage,
             on_live_download=_relay_live_download,
             fallback_strategy=_fallback_strategy,
-            use_baked_image=_server_use_baked_image,
+            use_baked_image=S.server_use_baked_image,
             per_job_sets=per_job_sets,
             per_job_resolutions=per_job_resolutions,
             per_job_frames=per_job_frames,
@@ -3419,17 +3437,17 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # CARRY THE DEFAULT STRENGTHS INTO THE GRAPH SETTINGS: build_workflow
         # reads lora_strengths from the batch settings, so without this every
         # default LoRA would build at the shared 0.8 (areola 0.8 instead of -10).
-        if not isinstance(_server_batch_settings, dict):
-            _server_batch_settings = {}
+        if not isinstance(S.server_batch_settings, dict):
+            S.server_batch_settings = {}
         _default_strengths = {
             str(m.get("filename")): m.get("strength")
             for m in models
             if str(m.get("type") or "") == "loras" and m.get("strength") is not None
         }
         if _default_strengths:
-            _merged_strengths = dict(_server_batch_settings.get("lora_strengths") or {})
+            _merged_strengths = dict(S.server_batch_settings.get("lora_strengths") or {})
             _merged_strengths.update(_default_strengths)
-            _server_batch_settings["lora_strengths"] = _merged_strengths
+            S.server_batch_settings["lora_strengths"] = _merged_strengths
         logger.info(
             "[AgentLoop] use_default_models: queue seeded with the default stack + %d added - %d removed = %d model(s): %s",
             len(_add), len(_remove), len(models),
@@ -3516,9 +3534,9 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             from backend.recipe_library import DEFAULT_IMAGE_SETTINGS as _DEF_IMG
             for _k in ("steps", "cfg", "sampler", "scheduler"):
                 if params.get(_k) in (None, ""):
-                    params[_k] = _server_batch_settings.get(_k, _DEF_IMG[_k])
-            if params.get("seed") is None and _server_batch_settings.get("seed") is not None:
-                params["seed"] = _server_batch_settings["seed"]
+                    params[_k] = S.server_batch_settings.get(_k, _DEF_IMG[_k])
+            if params.get("seed") is None and S.server_batch_settings.get("seed") is not None:
+                params["seed"] = S.server_batch_settings["seed"]
             # PER-LORA STRENGTHS FILL (fix 2026-11-27, seen live 13:50): the AI
             # wrote lora_strengths on ONE job only, so the later jobs rebuilt
             # their graphs with NO strengths and every LoRA ran at the shared
@@ -3530,7 +3548,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             # Only LoRAs that are in THIS job's own model list are filled; a video-default job with no
             # LoRAs gets no fill at all.
             if not params.get("lora_strengths"):
-                _fill_ls = _server_batch_settings.get("lora_strengths")
+                _fill_ls = S.server_batch_settings.get("lora_strengths")
                 if isinstance(_fill_ls, dict) and _fill_ls:
                     _job_loras = {str(m.get("filename") or "") for m in models
                                   if isinstance(m, dict) and str(m.get("type") or "").lower() == "loras"}
@@ -3580,10 +3598,10 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             # rides in params so the generate endpoint can record WHICH run
             # generated each experiment image. A reused group id across two
             # runs then can never mix the images in the experiment view.
-            params["experiment_run_id"] = _active_run_id
+            params["experiment_run_id"] = S.active_run_id
             logger.info(
                 "[AgentLoop] enqueue_generation: experiment comparison job — group='%s' role=%s variable=%.80s run='%s'",
-                _exp_group, _exp_role, _exp_var, _active_run_id,
+                _exp_group, _exp_role, _exp_var, S.active_run_id,
             )
         elif _exp_group or _exp_role or _exp_var:
             logger.warning(
@@ -3596,12 +3614,12 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # and the per-plan video face swap override. Only fills gaps, never overrides.
         _cast_face = ""
         try:
-            _lf_sess = get_session(_active_run_id) if _active_run_id else None
+            _lf_sess = get_session(S.active_run_id) if S.active_run_id else None
             _lf_extras = (_lf_sess.plan_extras if _lf_sess else {}) or {}
             if _lf_extras.get("cast"):
                 _cast_face = _lf_cast_fill_job(
                     _lf_extras, params, models,
-                    str(action.get("face_reference") or "").strip(), str(_server_face_reference or "").strip())
+                    str(action.get("face_reference") or "").strip(), str(S.server_face_reference or "").strip())
             _vfs = _lf_extras.get("video_face_swap")
             if isinstance(_vfs, bool) and params.get("video_face_swap") is None:
                 params["video_face_swap"] = _vfs
@@ -3612,7 +3630,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # film record. add_job reads and removes this helper key; it never reaches the render.
         try:
             if str(params.get("scene_group") or "").strip() and int(params.get("frames") or 0) > 0:
-                _fx_sess = get_session(_active_run_id) if _active_run_id else None
+                _fx_sess = get_session(S.active_run_id) if S.active_run_id else None
                 _fx = (_fx_sess.plan_extras if _fx_sess else {}) or {}
                 _fx_shots = _lf_clean_shot_list(_fx.get("shot_list"))
                 try:
@@ -3631,8 +3649,8 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                 _add_svi_enq(models, _enq_frames, int(params.get("_video_segment_frames") or 81), where="enqueue_generation")
             elif _enq_frames == 0:
                 _is_vid_still = bool(str(params.get("scene_group") or "").strip())
-                if not _is_vid_still and _active_run_id:
-                    _ar = get_session(_active_run_id)
+                if not _is_vid_still and S.active_run_id:
+                    _ar = get_session(S.active_run_id)
                     for _st in ((_ar.plan if _ar else None) or []):
                         _sa = (_st.get("action") or {}) if isinstance(_st, dict) else {}
                         if str(_sa.get("type") or "") == "enqueue_generation":
@@ -3651,15 +3669,15 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             params=params,
             recipe_id=str(action.get("recipe_id") or ""),
             workflow=str(action.get("workflow") or ""),
-            run_id=_active_run_id,
+            run_id=S.active_run_id,
             reference_image=str(action.get("reference_image") or ""),
-            face_reference=str(action.get("face_reference") or _server_face_reference or _cast_face or ""),
-            control_reference=str(action.get("control_reference") or _server_control_reference or ""),
+            face_reference=str(action.get("face_reference") or S.server_face_reference or _cast_face or ""),
+            control_reference=str(action.get("control_reference") or S.server_control_reference or ""),
             # FACE IDENTITIES ("images with other people", user request 2026-10-02):
             # an action may name its own people; otherwise the run's attached
             # identities apply. Two identities put two real people in one image.
             face_identities=normalize_identities(
-                action.get("face_identities") or _server_face_identities
+                action.get("face_identities") or S.server_face_identities
             ),
         )
         return f"Enqueued generation job {job.job_id} (position {generation_queue.pending_count()}) — the pod will generate it when its turn comes."
@@ -3708,7 +3726,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             queued_names.add(filename)
             added += 1
         runpod_manager.state.queued_models = queued
-        _server_selected_recipe = recipe_id
+        S.server_selected_recipe = recipe_id
         # QUEUE-STATE LOGGING (user mandate 2026-08-31): log the recipe's
         # resulting queue so a later mismatch 409 is diagnosable from the log.
         logger.info(
@@ -3734,7 +3752,6 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         return f"Workflow saved to the library ({wid})."
 
     if action_type == "build_workflow":
-        global _server_workflow_id
 
         # WORKFLOW↔MODEL-SET GUARANTEE (fix 2026-08-31, seen live 2026-08-30
         # 23:54:31): build a FRESH graph from the EXACT queued model files so
@@ -3760,7 +3777,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # itself does not carry steps/cfg/sampler/scheduler, fall back to the
         # CURRENT FORM STATE first, and only then to turbo-appropriate
         # defaults (12 steps, cfg 1, euler/normal) — never the Flux-era 28/7.
-        _form = _server_form_state or {}
+        _form = S.server_form_state or {}
         steps = int(params.get("steps") or _form.get("steps") or _DEF_IMG["steps"])
         cfg = float(params.get("cfg") or _form.get("cfg") or _DEF_IMG["cfg"])
         sampler = str(params.get("sampler") or _form.get("sampler") or _DEF_IMG["sampler"])
@@ -3770,11 +3787,11 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # MERGE any strengths already set by use_default_models (user decision
         # 2026-11-30): build_workflow must not wipe the default stack's strengths.
         _batch_lora_strengths = params.get("lora_strengths")
-        _existing_batch_ls = _server_batch_settings.get("lora_strengths") if isinstance(_server_batch_settings, dict) else {}
+        _existing_batch_ls = S.server_batch_settings.get("lora_strengths") if isinstance(S.server_batch_settings, dict) else {}
         _merged_batch_ls = dict(_existing_batch_ls) if isinstance(_existing_batch_ls, dict) else {}
         if isinstance(_batch_lora_strengths, dict):
             _merged_batch_ls.update(_batch_lora_strengths)
-        _server_batch_settings = {"steps": steps, "cfg": cfg, "sampler": sampler, "scheduler": scheduler, "seed": seed, "lora_strengths": _merged_batch_ls}
+        S.server_batch_settings = {"steps": steps, "cfg": cfg, "sampler": sampler, "scheduler": scheduler, "seed": seed, "lora_strengths": _merged_batch_ls}
         denoise = float(params.get("denoise") or 1.0)
         graph = build_workflow_from_models(
             models=models,
@@ -3798,18 +3815,18 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             context=str(action.get("context") or "Built from the queued model set so the graph always matches the pod."),
             custom_nodes=action.get("custom_nodes") or [],
         )
-        _server_workflow_id = wid
+        S.server_workflow_id = wid
         # KEEP FORM STATE IN SYNC (same fix): the generate step merges the form
         # state over its own params, so the form must carry the SAME values the
         # workflow was just built with — otherwise the UI's 25/7 defaults leak
         # back into the submitted graph via ComfyClient's parameter injection.
         for _k, _v in (("steps", steps), ("cfg", cfg), ("sampler", sampler), ("scheduler", scheduler), ("seed", seed)):
-            _server_form_state[_k] = _v
+            S.server_form_state[_k] = _v
         logger.info(
             "[AgentLoop] build_workflow applied settings: steps=%s cfg=%s sampler=%s/%s (from action=%s form=%s defaults=only-if-missing).",
             steps, cfg, sampler, scheduler,
             {k: action.get("params", {}).get(k) for k in ("steps", "cfg", "sampler", "scheduler", "seed")},
-            {k: (_server_form_state or {}).get(k) for k in ("steps", "cfg")},
+            {k: (S.server_form_state or {}).get(k) for k in ("steps", "cfg")},
         )
         return f"Workflow built from the queued models and saved ({wid}) — it is now the active generation source."
 
@@ -3910,8 +3927,8 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         return "ComfyUI base image rebuild started in the background."
 
     if action_type == "set_disk":
-        _server_disk_gb_value = max(int(action.get("disk_gb") or action.get("value") or 30), 10)
-        return f"Container disk set to {_server_disk_gb_value} GB for the next launch."
+        S.server_disk_gb_value = max(int(action.get("disk_gb") or action.get("value") or 30), 10)
+        return f"Container disk set to {S.server_disk_gb_value} GB for the next launch."
 
     if action_type == "delete_recipe":
         from backend.recipe_library import delete_recipe
@@ -4048,14 +4065,14 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                 params["experiment_group"] = group
                 params["experiment_role"] = "variant"
                 params["experiment_variable"] = str(action.get("variable") or "training coverage").strip()
-                params["experiment_run_id"] = _active_run_id
+                params["experiment_run_id"] = S.active_run_id
             await generation_queue.add_job(
                 source="ai", models=models, params=params,
-                recipe_id="", workflow="", run_id=_active_run_id,
+                recipe_id="", workflow="", run_id=S.active_run_id,
                 reference_image=str(action.get("reference_image") or ""),
-                face_reference=str(action.get("face_reference") or _server_face_reference or ""),
-                control_reference=str(action.get("control_reference") or _server_control_reference or ""),
-                face_identities=normalize_identities(action.get("face_identities") or _server_face_identities),
+                face_reference=str(action.get("face_reference") or S.server_face_reference or ""),
+                control_reference=str(action.get("control_reference") or S.server_control_reference or ""),
+                face_identities=normalize_identities(action.get("face_identities") or S.server_face_identities),
             )
             added += 1
         _msg = f"Queued {added} training image(s) (group '{group or 'training'}') — the pod generates them in order and the set stays up until it drains."
@@ -4173,68 +4190,54 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
 
 # Module-level server-side launch state (mirror of the frontend's form inputs,
 # so a backend-driven plan does not depend on the DOM).
-_server_custom_nodes_list: list[str] = []
-_server_disk_gb: int = 30
 # BUG-#5b (live-confirmed 2026-09-02): _server_disk_gb_value must exist at
 # module level so launch_pod can read the value the set_disk action set.
-_server_disk_gb_value: int = 30
-_server_selected_recipe: str = ""
 # The workflow the agent last built/selected server-side (build_workflow /
 # set_workflow). Used as the generate source when no recipe is active.
-_server_workflow_id: str = ""
 # RUN ATTRIBUTION (generation queue, 2026-09-21): the run currently executing
 # backend actions. enqueue_generation tags its jobs with this so the queue
 # panel can show which agent run queued each job.
-_active_run_id: str = ""
 # CURRENT FORM STATE (fix 2026-09-20, seen live 16:37 experiment run): the
 # frontend sends the full form state (prompt/steps/seed/...) with every
 # form-fill ack. _execute_generate merges it into the generate payload's
 # params so set_prompt/set_steps/set_seed actually change the submitted
 # graph — previously every generation reused the workflow's baked-in
 # baseline (the 4 identical experiment images).
-_server_form_state: dict[str, Any] = {}
 # BATCH SETTINGS (user decision 2026-11-27): the settings the plan's OWN
 # build_workflow step was built with (steps/cfg/sampler/scheduler/seed). A
 # settings-less enqueue_generation job inherits THESE before any fixed default,
 # so a multi-image batch where the model dropped the settings from the later
 # jobs still renders on the batch's intended settings.
-_server_batch_settings: dict[str, Any] = {}
 # USER GPU CONTROL (user mandate 2026-08-31): the GPU the USER selected in the
 # dashboard dropdown, passed into start_agent_run. The AI can NEVER change it.
 # Empty = the user left it on auto — the app auto-picks (VRAM-aware).
-_server_user_gpu_id: str = ""
 
 # PERSISTED TOGGLE (2026-09-22, user request): the user's "Use pre-built
 # ComfyUI image" choice, sent by the frontend with every agent run. The AI can
 # NEVER change it — launch_pod uses ONLY this value (default False = the
 # classic full-bootstrap flow).
-_server_use_baked_image: bool = False
 
 # STRICT GPU MODE (user report 2026-09-24 "it still switched the GPU"): the
 # user's "Use ONLY my picked GPU" choice, persisted in the frontend and sent
 # with every agent run. When ON and the user picked a GPU, the deploy ladder is
 # restricted to that pick — a sold-out pick FAILS honestly instead of silently
 # deploying another GPU. The AI can NEVER change it.
-_server_strict_gpu: bool = False
 
 # FACE REFERENCE (Stage 2, user request 2026-10-02): the stored filename of a
 # picture whose FACE is swapped onto the generated image (ReActor post-process).
 # Sent with every agent run; a generation action may name its own. Empty = no
 # face swap.
-_server_face_reference: str = ""
 
 # FACE IDENTITIES (user request 2026-10-02, "images with other people"): the
 # stored filenames of the REAL PEOPLE to place in the generated image, in
 # face-slot order (the first picture goes on the first face, the second on the
 # second face, and so on). Sent with every agent run; a generation action may
 # name its own. Empty list = no identities. See backend/face_identity.py.
-_server_face_identities: list[str] = []
 
 # CONTROL REFERENCE (Stage 4, user request 2026-10-02): the stored filename of
 # a picture whose POSE the generation follows (Krea-2 pose ControlNet). Sent
 # with every agent run; a generation action may name its own. Empty = no pose
 # control.
-_server_control_reference: str = ""
 
 # FACE-SWAP ORDERING (user decision 2026-11-26): True when the run's PLAN names a
 # face reference/identities ANYWHERE, even in a step that runs AFTER launch_pod.
@@ -4242,8 +4245,29 @@ _server_control_reference: str = ""
 # up front means the step order can never leave the pod without ReActor (seen live
 # 2026-11-26: launch_pod came before the training step's face_reference and the job
 # 409'd with "ComfyUI is missing 1 custom node(s): ReActorFaceSwap").
-_server_plan_needs_face: bool = False
-_server_expected_queue_size: int = 1
+
+# PARALLEL SESSIONS: one value per chat session of everything above, plus the early-pod
+# record and the run currently executing backend actions.
+S = session_ctx.PerSession(
+    "agent_loop",
+    server_custom_nodes_list=list,
+    server_disk_gb=lambda: 30,
+    server_disk_gb_value=lambda: 30,
+    server_selected_recipe=str,
+    server_workflow_id=str,
+    active_run_id=str,
+    server_form_state=dict,
+    server_batch_settings=dict,
+    server_user_gpu_id=str,
+    server_use_baked_image=bool,
+    server_strict_gpu=bool,
+    server_face_reference=str,
+    server_face_identities=list,
+    server_control_reference=str,
+    server_plan_needs_face=bool,
+    server_expected_queue_size=lambda: 1,
+    early_pod=_new_early_pod,
+)
 
 
 def reset_agent_context() -> None:
@@ -4256,30 +4280,29 @@ def reset_agent_context() -> None:
     the next generation skipped add_model, then build_workflow failed with
     "No models are queued").
     """
-    global _server_form_state, _server_batch_settings, _server_workflow_id, _server_selected_recipe, _server_face_identities, _server_plan_needs_face, _server_expected_queue_size
-    _server_form_state = {}
-    _server_batch_settings = {}
-    _server_workflow_id = ""
-    _server_selected_recipe = ""
+    S.server_form_state = {}
+    S.server_batch_settings = {}
+    S.server_workflow_id = ""
+    S.server_selected_recipe = ""
     # FACE IDENTITIES (user request 2026-10-02): a stale identity list would put
     # the WRONG real person into the next image, so it is always cleared here.
-    _server_face_identities = []
-    _server_plan_needs_face = False
-    _server_expected_queue_size = 1
+    S.server_face_identities = []
+    S.server_plan_needs_face = False
+    S.server_expected_queue_size = 1
     logger.info("[AgentLoop] Agent context reset (form state, workflow, recipe, face identities cleared).")
 
 
 def _server_custom_nodes() -> list[str]:
-    return list(_server_custom_nodes_list)
+    return list(S.server_custom_nodes_list)
 
 
 def _server_custom_nodes_append(url: str) -> None:
-    if url and url not in _server_custom_nodes_list:
-        _server_custom_nodes_list.append(url)
+    if url and url not in S.server_custom_nodes_list:
+        S.server_custom_nodes_list.append(url)
 
 
 def _server_disk_gb_getter() -> int:
-    return _server_disk_gb_value
+    return S.server_disk_gb_value
 
 
 async def _execute_generate(action: dict[str, Any]) -> str:
@@ -4353,7 +4376,7 @@ async def _execute_generate(action: dict[str, Any]) -> str:
         from backend.comfy_client import ComfyClient
         from backend.recipe_library import get_recipe_full, get_workflow_full
         from backend.main import _LOADER_FIELD_TYPE
-        recipe_id = str(action.get("recipe_id") or _server_selected_recipe or "")
+        recipe_id = str(action.get("recipe_id") or S.server_selected_recipe or "")
         workflow = None
         if recipe_id:
             recipe = get_recipe_full(recipe_id)
@@ -4365,7 +4388,7 @@ async def _execute_generate(action: dict[str, Any]) -> str:
             # still carried a STALE workflow id (wf_900e844370777fd4), so the
             # freshly-built workflow was ignored and the old one was submitted.
             # The server-side _server_workflow_id is authoritative when set.
-            wf = get_workflow_full(str(_server_workflow_id or action.get("workflow") or _server_workflow_name()))
+            wf = get_workflow_full(str(S.server_workflow_id or action.get("workflow") or _server_workflow_name()))
             workflow = (wf or {}).get("graph")
         if workflow:
             required: dict[str, list[str]] = {}
@@ -4429,7 +4452,7 @@ async def _execute_generate(action: dict[str, Any]) -> str:
     # experiment images, all 1337.3 KB). Explicit action params win over the
     # form state; a "resolution" string ("WxH") is converted to width/height.
     _params = dict(action.get("params") or {})
-    for _k, _v in _server_form_state.items():
+    for _k, _v in S.server_form_state.items():
         _params.setdefault(_k, _v)
     # EXPERIMENT INTENT (user mandate 2026-09-20): the AI's experiment plan
     # puts a 1-2 sentence "intent" on each generate step (what THIS test
@@ -4459,10 +4482,10 @@ async def _execute_generate(action: dict[str, Any]) -> str:
         _params["experiment_variable"] = _exp_var
         # RUN BATCHING (fix 2026-09-24, wrong-image bug): same as the
         # enqueue path — the run id identifies the experiment batch.
-        _params["experiment_run_id"] = _active_run_id
+        _params["experiment_run_id"] = S.active_run_id
         logger.info(
             "[AgentLoop] generate: experiment comparison job — group='%s' role=%s variable=%.80s run='%s'",
-            _exp_group, _exp_role, _exp_var, _active_run_id,
+            _exp_group, _exp_role, _exp_var, S.active_run_id,
         )
     _res = str(_params.get("resolution") or "").strip().lower()
     if _res and "x" in _res and "width" not in _params and "height" not in _params:
@@ -4477,8 +4500,8 @@ async def _execute_generate(action: dict[str, Any]) -> str:
         # live 00:24 run): the plan's generate step can carry a STALE workflow
         # id from before the AI built its own. _server_workflow_id is
         # authoritative when set.
-        "workflow": str(_server_workflow_id or action.get("workflow") or _server_workflow_name()),
-        "recipe_id": str(action.get("recipe_id") or _server_selected_recipe or ""),
+        "workflow": str(S.server_workflow_id or action.get("workflow") or _server_workflow_name()),
+        "recipe_id": str(action.get("recipe_id") or S.server_selected_recipe or ""),
         "params": _params,
     }
     # WORKFLOW-SOURCE ATTRIBUTION (user mandate 2026-08-31): log exactly which
@@ -4489,7 +4512,7 @@ async def _execute_generate(action: dict[str, Any]) -> str:
     logger.info(
         "[AgentLoop] generate source: workflow=%s (server-side active=%s, plan-step field=%s, fallback=%s) recipe_id=%s",
         payload["workflow"],
-        _server_workflow_id or "(none)",
+        S.server_workflow_id or "(none)",
         str(action.get("workflow") or "(none)"),
         _server_workflow_name(),
         payload["recipe_id"] or "(none)",
@@ -4543,8 +4566,8 @@ async def _observe_generation(prompt_id: str, before_error: str) -> str:
 def _server_workflow_name() -> str:
     """Default workflow name — the agent's last built/selected workflow, else
     the library's first workflow."""
-    if _server_workflow_id:
-        return _server_workflow_id
+    if S.server_workflow_id:
+        return S.server_workflow_id
     try:
         from backend.recipe_library import load_library
         wf = load_library().get("workflows", {})
@@ -4570,9 +4593,8 @@ async def _execute_step(session: AgentSession, step: dict[str, Any]) -> str:
     # form-fill only touched the DOM, so a server-side generate fell back to
     # the library's first workflow — a mismatch source).
     if action_type == "set_workflow":
-        global _server_workflow_id, _server_selected_recipe
-        _server_workflow_id = str(action.get("value") or "").strip()
-        _server_selected_recipe = ""
+        S.server_workflow_id = str(action.get("value") or "").strip()
+        S.server_selected_recipe = ""
 
     # GUIDELINE EDITS REQUIRE USER APPROVAL (user mandate 2026-09-22): the ONE
     # action that is NOT autonomous. edit_guidelines changes the AI's learned
@@ -4612,11 +4634,12 @@ async def _execute_step(session: AgentSession, step: dict[str, Any]) -> str:
             if not (_pod_is_active() and not getattr(_rm.state, "ai_started", False)):
                 session.launched_pod = True
             _early_pod_claimed_by_run(session.run_id)
+            global POD_OWNER
+            POD_OWNER = session.session_id
         # RUN ATTRIBUTION (generation queue, 2026-09-21): remember which run is
         # executing so enqueue_generation can tag its jobs with the run_id (the
         # model's action payload never carries it).
-        global _active_run_id
-        _active_run_id = session.run_id
+        S.active_run_id = session.run_id
         result = await _execute_backend_action(action)
         return result
     if action_type in FORM_FILL_ONLY:
@@ -4654,17 +4677,16 @@ async def start_agent_run(
     that pick — a sold-out pick fails honestly instead of silently deploying
     another GPU. The AI has NO control over it.
     """
-    global _server_user_gpu_id, _server_use_baked_image, _server_strict_gpu, _server_face_reference, _server_face_identities, _server_control_reference, _server_plan_needs_face, _server_expected_queue_size
-    _server_user_gpu_id = str(user_gpu_id or "").strip()
-    _server_use_baked_image = bool(use_baked_image)
-    _server_strict_gpu = bool(strict_gpu)
-    _server_face_reference = str(face_reference or "").strip()
-    _server_face_identities = normalize_identities(face_identities)
-    _server_control_reference = str(control_reference or "").strip()
+    S.server_user_gpu_id = str(user_gpu_id or "").strip()
+    S.server_use_baked_image = bool(use_baked_image)
+    S.server_strict_gpu = bool(strict_gpu)
+    S.server_face_reference = str(face_reference or "").strip()
+    S.server_face_identities = normalize_identities(face_identities)
+    S.server_control_reference = str(control_reference or "").strip()
     # FACE-SWAP ORDERING (user decision 2026-11-26): scan the WHOLE plan now; if any
     # step names a face reference/identities, the launch must prepare face swap even
     # when that step runs AFTER launch_pod.
-    _server_plan_needs_face = False
+    S.server_plan_needs_face = False
     _plan_gen_count = 0
     for _s in (plan or []):
         _act = _s.get("action") if isinstance(_s, dict) else None
@@ -4686,25 +4708,26 @@ async def start_agent_run(
         _p = _act.get("params") if isinstance(_act.get("params"), dict) else {}
         if (_act.get("face_reference") or _act.get("face_identities")
                 or _p.get("face_reference") or _p.get("face_identities")):
-            _server_plan_needs_face = True
+            S.server_plan_needs_face = True
     if _plan_gen_count > 0:
-        _server_expected_queue_size = _plan_gen_count
+        S.server_expected_queue_size = _plan_gen_count
     run_id = f"ag_{uuid.uuid4().hex[:12]}"
     session = AgentSession(
         run_id=run_id,
+        session_id=session_ctx.require(),
         goal=str(goal or ""),
         plan=[_sanitize(dict(s)) for s in (plan or [])],
         messages=[dict(m) for m in (messages or [])],
-        user_gpu_id=_server_user_gpu_id,
+        user_gpu_id=S.server_user_gpu_id,
     )
     # Long-form 10: pick up the newest plan's script / shot_list (set by assistant._extract_actions).
     if plan:
         try:
-            from backend.assistant import _LAST_PLAN_EXTRAS
-            session.plan_extras = dict(_LAST_PLAN_EXTRAS)
+            from backend.assistant import last_plan_extras
+            session.plan_extras = last_plan_extras()
             # Long-form 11: a cast member with a face picture means the pod needs the ReActor pack + face files at boot.
             if any(c.get("face_reference") for c in _lf_clean_cast(session.plan_extras.get("cast"))):
-                _server_plan_needs_face = True
+                S.server_plan_needs_face = True
                 logger.info("[LongForm] The cast sheet names a face picture - the pod will get the face-swap files and ReActor pack at boot.")
         except Exception as exc:
             logger.warning("[Agent] Could not read the plan's script/shot list (%s) - the long-form card is skipped.", exc)
@@ -4713,8 +4736,8 @@ async def start_agent_run(
     asyncio.create_task(_run_agent(session))
     logger.info(
         "[AgentLoop] Run %s started (goal=%.80s, %d plan step(s), user GPU: %s, pre-built image: %s).",
-        run_id, session.goal, len(session.plan), _server_user_gpu_id or "(auto — app picks)",
-        "ON" if _server_use_baked_image else "OFF",
+        run_id, session.goal, len(session.plan), S.server_user_gpu_id or "(auto — app picks)",
+        "ON" if S.server_use_baked_image else "OFF",
     )
     # FULL-PLAN LOGGING (user mandate 2026-08-31): the complete plan (every
     # step's action type + compact payload) is written to dashboard.log at run
@@ -4722,11 +4745,13 @@ async def start_agent_run(
     # previously only the truncated 80-char goal appeared here and the full
     # plan lived only in the AI BEHAVIOR block.
     logger.info("[AgentLoop] Run %s FULL PLAN (%d step(s)): %s", run_id, len(session.plan), _safe_json(session.plan))
-    return {"ok": True, "run_id": run_id}
+    return {"ok": True, "run_id": run_id, "session_id": session.session_id}
 
 
 async def _run_agent(session: AgentSession) -> None:
     """Drive the execute→observe→decide→act loop."""
+    if session.session_id:
+        session_ctx.bind(session.session_id)
     try:
         await _broadcast({"type": "agent_run_started", "data": session.to_dict()})
 
@@ -4805,8 +4830,8 @@ async def _run_agent(session: AgentSession) -> None:
         # and any spending) show script + shot list + rough estimate; auto-approves after 30 s.
         if not await _lf_gate(session):
             session.status = "cancelled"
-            if _EARLY_POD.get("active"):
-                _EARLY_POD["active"] = False
+            if S.early_pod.get("active"):
+                S.early_pod["active"] = False
                 logger.info("[Agent] Long-form plan cancelled - releasing the early-started pod (it belongs to no plan).")
                 try:
                     await _early_pod_release("the user cancelled the long-form plan")

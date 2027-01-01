@@ -29,6 +29,7 @@ All log lines are prefixed [GenQueue] and written in plain English.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import re
 import time
@@ -38,7 +39,20 @@ from pathlib import Path
 from typing import Any
 
 from backend import job_estimates
+from backend import session_ctx
 from backend.face_identity import normalize_identities
+
+
+def _job_session_id() -> str:
+    """The chat session a new job belongs to. Jobs added from a screen outside any chat
+    turn (queue panel, film approval) go to the saved active session."""
+    sid = session_ctx.current()
+    if not sid:
+        from backend.sessions_api import known_session_ids
+        sid = known_session_ids()[1]
+        logger.warning("[GenQueue] A job was added outside any chat session - it belongs to the active session '%s'.", sid)
+    return sid
+
 
 logger = logging.getLogger("GenQueue")
 
@@ -199,6 +213,7 @@ class GenerationJob:
     exec_finished_at: float = 0.0
     exec_secs: float = 0.0
     run_id: str = ""                 # agent run that enqueued it (attribution)
+    session_id: str = ""             # chat session it belongs to; the worker runs it as that session
     # REFERENCE IMAGE (user request 2026-10-02): the stored filename of a
     # reference picture to start from (img2img). "" = normal text2img.
     reference_image: str = ""
@@ -252,6 +267,7 @@ class GenerationJob:
             "exec_secs": self.exec_secs,
             "step_s": job_estimates.step_s_for(self),
             "run_id": self.run_id,
+            "session_id": self.session_id,
             "reference_image": self.reference_image,
             "face_reference": self.face_reference,
             "face_identities": list(self.face_identities),
@@ -454,6 +470,7 @@ class GenerationQueue:
             recipe_id=str(recipe_id or ""),
             workflow=str(workflow or ""),
             run_id=str(run_id or ""),
+            session_id=_job_session_id(),
             reference_image=str(reference_image or ""),
             face_reference=str(face_reference or ""),
             control_reference=str(control_reference or ""),
@@ -575,6 +592,7 @@ class GenerationQueue:
             status="done",
             params={"prompt": prompt, "job_name": label, "post_title": label},
             output_files=[str(f) for f in files if f],
+            session_id=session_ctx.current(),
             created_at=now,
             started_at=now,
             finished_at=now,
@@ -610,6 +628,7 @@ class GenerationQueue:
             source=source,
             status="queued",
             params=job_params,
+            session_id=session_ctx.current(),
             created_at=now,
             nb_backend=nb_backend,
             nb_stage=nb_stage,
@@ -898,7 +917,8 @@ class GenerationQueue:
 
     def _ensure_worker(self) -> None:
         if self._worker_task is None or self._worker_task.done():
-            self._worker_task = asyncio.create_task(self._worker())
+            # An empty context: the worker must not keep the session of whoever enqueued first.
+            self._worker_task = asyncio.create_task(self._worker(), context=contextvars.Context())
 
     async def _worker(self) -> None:
         """Drain the queue one job at a time. Never dies on a job failure."""
@@ -913,106 +933,107 @@ class GenerationQueue:
                 except asyncio.TimeoutError:
                     pass
                 continue
-            try:
-                if str((job.params or {}).get("scene_group") or "").strip():
-                    from backend.film_store import on_job_start as _film_start
-                    await _film_start(job)
-                await self._process_job(job)
+            with session_ctx.use(job.session_id or _job_session_id()):
                 try:
-                    await self._maybe_join_scene_group(job)
+                    if str((job.params or {}).get("scene_group") or "").strip():
+                        from backend.film_store import on_job_start as _film_start
+                        await _film_start(job)
+                    await self._process_job(job)
+                    try:
+                        await self._maybe_join_scene_group(job)
+                    except Exception as exc:
+                        logger.warning("[GenQueue] Scene-film join check failed: %s", exc)
+                except asyncio.CancelledError:
+                    raise
                 except Exception as exc:
-                    logger.warning("[GenQueue] Scene-film join check failed: %s", exc)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                # DELIBERATE STOP (user report 2026-11-28, "Auto fix inappropriately"):
-                # a pod terminated ON PURPOSE during this job (the user's Terminate
-                # button, the boot-failure Retry button, the exit failsafe, the idle
-                # watchdog) must NOT be treated as a generation failure — mark the job
-                # cancelled and skip the AI self-correct entirely.
-                from backend.runpod_manager import runpod_manager as _rpm
-                if getattr(_rpm, "_last_terminate_ts", 0.0) >= (job.started_at or 0.0):
-                    job.status = "cancelled"
-                    job.error = "Cancelled - the pod was shut down on purpose, so this render was stopped (not a failure)."
+                    # DELIBERATE STOP (user report 2026-11-28, "Auto fix inappropriately"):
+                    # a pod terminated ON PURPOSE during this job (the user's Terminate
+                    # button, the boot-failure Retry button, the exit failsafe, the idle
+                    # watchdog) must NOT be treated as a generation failure — mark the job
+                    # cancelled and skip the AI self-correct entirely.
+                    from backend.runpod_manager import runpod_manager as _rpm
+                    if getattr(_rpm, "_last_terminate_ts", 0.0) >= (job.started_at or 0.0):
+                        job.status = "cancelled"
+                        job.error = "Cancelled - the pod was shut down on purpose, so this render was stopped (not a failure)."
+                        job.finished_at = time.time()
+                        logger.info(
+                            "[GenQueue] Job %s stopped because the pod was terminated on purpose — marked cancelled; the AI self-correct was skipped.",
+                            job.job_id,
+                        )
+                        if str((job.params or {}).get("scene_group") or "").strip():
+                            from backend.film_store import on_job_failed as _film_failed
+                            await _film_failed(job, job.error)
+                        await self._broadcast_queue()
+                        continue
+                    job.status = "failed"
+                    job.error = str(exc)
                     job.finished_at = time.time()
-                    logger.info(
-                        "[GenQueue] Job %s stopped because the pod was terminated on purpose — marked cancelled; the AI self-correct was skipped.",
-                        job.job_id,
-                    )
+                    logger.error("[GenQueue] Job %s FAILED: %s", job.job_id, exc)
+                    # Record the error for the assistant snapshot too.
+                    try:
+                        from backend.assistant import set_last_generation_error
+                        set_last_generation_error(f"Queued generation {job.job_id} failed: {exc}")
+                    except Exception:
+                        pass
+                    # AI SELF-CORRECT (user mandate 2026-09-22): the generation runs
+                    # HERE, after the agent run that enqueued it has finished — so a
+                    # failure never reached the AI's self-correct loop. Hand it to
+                    # the AI, apply its fix, and RETRY the job (capped).
+                    if self.autofix_enabled and job.source == "ai" and job.self_correct_attempts < MAX_JOB_SELF_CORRECT:
+                        job.self_correct_attempts += 1
+                        try:
+                            from backend.agent_loop import self_correct_generation_failure
+                            logger.info(
+                                "[GenQueue] Job %s failed — asking the AI to fix it (attempt %d/%d).",
+                                job.job_id, job.self_correct_attempts, MAX_JOB_SELF_CORRECT,
+                            )
+                            await self._broadcast({"type": "generation_self_correct", "data": {
+                                "job_id": job.job_id, "error": str(exc), "phase": "asking",
+                            }})
+                            fix = await self_correct_generation_failure(job.to_dict(), str(exc))
+                            if fix.get("ok"):
+                                if fix.get("models"):
+                                    job.models = [dict(m) for m in fix["models"]]
+                                if fix.get("workflow"):
+                                    job.workflow = str(fix["workflow"])
+                                job.status = "pending"
+                                job.error = ""
+                                job.prompt_id = ""
+                                job.finished_at = 0.0
+                                self._clear_exec_times(job)
+                                logger.info(
+                                    "[GenQueue] Job %s AI self-correct applied (%d fix action(s)) — retrying.",
+                                    job.job_id, len(fix.get("actions") or []),
+                                )
+                                await self._broadcast({"type": "generation_self_correct", "data": {
+                                    "job_id": job.job_id, "phase": "retrying",
+                                    "reply": fix.get("reply") or "",
+                                    "actions": [
+                                        str((a.get("action") or {}).get("type") or "?")
+                                        for a in (fix.get("actions") or [])
+                                    ],
+                                }})
+                                await self._broadcast_queue()
+                                continue
+                            logger.warning(
+                                "[GenQueue] Job %s AI self-correct produced no usable fix (%s) — leaving it failed.",
+                                job.job_id, fix.get("error") or fix.get("reply") or "no actions",
+                            )
+                            await self._broadcast({"type": "generation_self_correct", "data": {
+                                "job_id": job.job_id, "phase": "gave_up",
+                                "reply": fix.get("reply") or "", "error": fix.get("error") or "",
+                            }})
+                        except Exception as sce:
+                            logger.warning("[GenQueue] Job %s AI self-correct crashed: %s", job.job_id, sce)
                     if str((job.params or {}).get("scene_group") or "").strip():
                         from backend.film_store import on_job_failed as _film_failed
                         await _film_failed(job, job.error)
                     await self._broadcast_queue()
-                    continue
-                job.status = "failed"
-                job.error = str(exc)
-                job.finished_at = time.time()
-                logger.error("[GenQueue] Job %s FAILED: %s", job.job_id, exc)
-                # Record the error for the assistant snapshot too.
-                try:
-                    from backend.assistant import set_last_generation_error
-                    set_last_generation_error(f"Queued generation {job.job_id} failed: {exc}")
-                except Exception:
-                    pass
-                # AI SELF-CORRECT (user mandate 2026-09-22): the generation runs
-                # HERE, after the agent run that enqueued it has finished — so a
-                # failure never reached the AI's self-correct loop. Hand it to
-                # the AI, apply its fix, and RETRY the job (capped).
-                if self.autofix_enabled and job.source == "ai" and job.self_correct_attempts < MAX_JOB_SELF_CORRECT:
-                    job.self_correct_attempts += 1
-                    try:
-                        from backend.agent_loop import self_correct_generation_failure
-                        logger.info(
-                            "[GenQueue] Job %s failed — asking the AI to fix it (attempt %d/%d).",
-                            job.job_id, job.self_correct_attempts, MAX_JOB_SELF_CORRECT,
-                        )
-                        await self._broadcast({"type": "generation_self_correct", "data": {
-                            "job_id": job.job_id, "error": str(exc), "phase": "asking",
-                        }})
-                        fix = await self_correct_generation_failure(job.to_dict(), str(exc))
-                        if fix.get("ok"):
-                            if fix.get("models"):
-                                job.models = [dict(m) for m in fix["models"]]
-                            if fix.get("workflow"):
-                                job.workflow = str(fix["workflow"])
-                            job.status = "pending"
-                            job.error = ""
-                            job.prompt_id = ""
-                            job.finished_at = 0.0
-                            self._clear_exec_times(job)
-                            logger.info(
-                                "[GenQueue] Job %s AI self-correct applied (%d fix action(s)) — retrying.",
-                                job.job_id, len(fix.get("actions") or []),
-                            )
-                            await self._broadcast({"type": "generation_self_correct", "data": {
-                                "job_id": job.job_id, "phase": "retrying",
-                                "reply": fix.get("reply") or "",
-                                "actions": [
-                                    str((a.get("action") or {}).get("type") or "?")
-                                    for a in (fix.get("actions") or [])
-                                ],
-                            }})
-                            await self._broadcast_queue()
-                            continue
-                        logger.warning(
-                            "[GenQueue] Job %s AI self-correct produced no usable fix (%s) — leaving it failed.",
-                            job.job_id, fix.get("error") or fix.get("reply") or "no actions",
-                        )
-                        await self._broadcast({"type": "generation_self_correct", "data": {
-                            "job_id": job.job_id, "phase": "gave_up",
-                            "reply": fix.get("reply") or "", "error": fix.get("error") or "",
-                        }})
-                    except Exception as sce:
-                        logger.warning("[GenQueue] Job %s AI self-correct crashed: %s", job.job_id, sce)
-                if str((job.params or {}).get("scene_group") or "").strip():
-                    from backend.film_store import on_job_failed as _film_failed
-                    await _film_failed(job, job.error)
-                await self._broadcast_queue()
-            # After each job, if the queue is now empty, announce it and let the
-            # pod-lifecycle logic decide (AI-started pod auto-terminates).
-            if not self.has_pending():
-                await self._broadcast({"type": "queue_drained", "data": {"jobs": self.list_jobs()}})
-                await self._maybe_auto_terminate()
+                # After each job, if the queue is now empty, announce it and let the
+                # pod-lifecycle logic decide (AI-started pod auto-terminates).
+                if not self.has_pending():
+                    await self._broadcast({"type": "queue_drained", "data": {"jobs": self.list_jobs()}})
+                    await self._maybe_auto_terminate()
 
     @staticmethod
     def _clear_exec_times(job: GenerationJob) -> None:

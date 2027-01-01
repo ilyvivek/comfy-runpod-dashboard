@@ -34,10 +34,12 @@ async def teardown(harness: dict) -> None:
 
 async def check_early_video_start(harness: dict) -> dict:
     from backend import agent_loop as al
+    from backend import session_ctx
+    session_ctx.bind("ses_offline")
     from backend.runpod_manager import runpod_manager, _vram_floor_for_set
     probs = []
     saved_q = list(runpod_manager.state.queued_models or [])
-    saved_ep = dict(al._EARLY_POD)
+    saved_ep = dict(al.S.early_pod)
     orig_task, orig_active = al._early_launch_task, al._pod_is_active
     captured: dict = {}
 
@@ -47,10 +49,10 @@ async def check_early_video_start(harness: dict) -> dict:
     al._early_launch_task = fake_task
     al._pod_is_active = lambda: False
     try:
-        al._EARLY_POD["task"] = None
+        al.S.early_pod["task"] = None
         r1 = await al.start_pod_early(video=True, draft=False)
         await asyncio.sleep(0)
-        pj = al._EARLY_POD.get("per_job") or {}
+        pj = al.S.early_pod.get("per_job") or {}
         names = [m.get("filename") for m in captured.get("models", [])]
         if not r1.startswith("STARTED"):
             probs.append(f"video start answered: {r1[:80]}")
@@ -62,10 +64,10 @@ async def check_early_video_start(harness: dict) -> dict:
         if not (36.0 <= floor_video <= 40.5):
             probs.append(f"2K floor {floor_video:.1f} GB, expected about 38")
         # draft
-        al._EARLY_POD["task"] = None
+        al.S.early_pod["task"] = None
         await al.start_pod_early(video=True, draft=True)
         await asyncio.sleep(0)
-        pj2 = al._EARLY_POD.get("per_job") or {}
+        pj2 = al.S.early_pod.get("per_job") or {}
         names2 = [m.get("filename") for m in captured.get("models", [])]
         if pj2.get("res") != [None, (1344, 768)] or not any("turbo_4step" in str(n) for n in names2):
             probs.append(f"draft hint {pj2.get('res')} / turbo LoRA in set: {any('turbo_4step' in str(n) for n in names2)}")
@@ -73,19 +75,19 @@ async def check_early_video_start(harness: dict) -> dict:
         if floor_draft >= floor_video:
             probs.append(f"draft floor {floor_draft:.1f} GB is not below the 2K floor {floor_video:.1f} GB")
         # Retry repeats the last kind (draft video)
-        al._EARLY_POD["task"] = None
+        al.S.early_pod["task"] = None
         await al.start_pod_early()
-        if (al._EARLY_POD.get("per_job") or {}).get("res") != [None, (1344, 768)]:
+        if (al.S.early_pod.get("per_job") or {}).get("res") != [None, (1344, 768)]:
             probs.append("Retry did not repeat the last early start (draft video)")
         # a plain image start carries no video hint
-        al._EARLY_POD["task"] = None
+        al.S.early_pod["task"] = None
         await al.start_pod_early(video=False)
-        if al._EARLY_POD.get("per_job") is not None:
+        if al.S.early_pod.get("per_job") is not None:
             probs.append("a plain image start carries a video hint")
     finally:
         al._early_launch_task, al._pod_is_active = orig_task, orig_active
-        al._EARLY_POD.clear()
-        al._EARLY_POD.update(saved_ep)
+        al.S.early_pod.clear()
+        al.S.early_pod.update(saved_ep)
         runpod_manager.state.queued_models = saved_q
     if probs:
         return {"ok": False, "evidence": "; ".join(probs)}
@@ -94,6 +96,8 @@ async def check_early_video_start(harness: dict) -> dict:
 
 async def check_reuse_size(harness: dict) -> dict:
     from backend import agent_loop as al
+    from backend import session_ctx
+    session_ctx.bind("ses_offline")
     from backend.runpod_manager import runpod_manager as rm
     probs = []
     calls: list[str] = []

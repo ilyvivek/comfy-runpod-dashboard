@@ -34,11 +34,13 @@ async def teardown(harness: dict) -> None:
 
 async def check_early_per_choice(harness: dict) -> dict:
     from backend import agent_loop as al
+    from backend import session_ctx
+    session_ctx.bind("ses_offline")
     from backend.runpod_manager import runpod_manager, _vram_floor_for_set
     from backend.video_default_models import get_set
     probs, notes = [], []
     saved_q = list(runpod_manager.state.queued_models or [])
-    saved_ep = dict(al._EARLY_POD)
+    saved_ep = dict(al.S.early_pod)
     orig_task, orig_active = al._early_launch_task, al._pod_is_active
     cap: dict = {}
 
@@ -51,11 +53,11 @@ async def check_early_per_choice(harness: dict) -> dict:
         floors = {}
         for ch in CHOICES:
             for secs, tag in ((0.0, "fallback"), (8.0, "8s"), (60.0, "60s")):
-                al._EARLY_POD["task"] = None
+                al.S.early_pod["task"] = None
                 cap.clear()
                 r = await al.start_pod_early(video=True, draft=False, model_choice=ch, seconds=secs)
                 await asyncio.sleep(0)
-                pj = al._EARLY_POD.get("per_job") or {}
+                pj = al.S.early_pod.get("per_job") or {}
                 names = {str(m.get("filename")) for m in cap.get("models", [])}
                 if not str(r).startswith("STARTED"):
                     probs.append(f"{ch}/{tag}: answered {str(r)[:90]}")
@@ -85,8 +87,8 @@ async def check_early_per_choice(harness: dict) -> dict:
             notes.append(f"{ch}: 8 s {b} | 60 s {c}")
     finally:
         al._early_launch_task, al._pod_is_active = orig_task, orig_active
-        al._EARLY_POD.clear()
-        al._EARLY_POD.update(saved_ep)
+        al.S.early_pod.clear()
+        al.S.early_pod.update(saved_ep)
         runpod_manager.state.queued_models = saved_q
     return {"ok": not probs, "evidence": ("; ".join(probs) + " || " if probs else "") + " | ".join(notes)}
 

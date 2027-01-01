@@ -17,6 +17,7 @@ from typing import Any, Optional
 
 import httpx
 
+from backend import session_ctx
 from backend.ai_engines import limits as limits_mod
 from backend.ai_engines import store
 from backend.ai_engines.base import EngineError, EngineRequest, EngineResult, has_images, redact
@@ -27,7 +28,16 @@ LIVE: dict = {"last": {}, "last_error": None, "conversation": {}}
 
 
 def active_config() -> dict:
+    """The configuration saved on the running chat session when it still exists,
+    else the global active one."""
     try:
+        sid = session_ctx.current()
+        if sid:
+            from backend.sessions_api import session_ai_config_id
+            cid = session_ai_config_id(sid)
+            cfg = store.get(cid) if cid else None
+            if cfg:
+                return cfg
         return store.active()
     except Exception as exc:
         logger.warning("[AIEngine] Could not read the active configuration (%s); treating it as OpenRouter.", exc)
@@ -280,7 +290,7 @@ def _log_ledger(res: EngineResult, stream: bool) -> None:
         u = res.usage
         record_usage({
             "source": "dashboard-assistant", "record_type": "request", "request_id": uuid.uuid4().hex,
-            "conversation_id": getattr(_a, "_active_conversation_id", ""), "attempt": 1, "stream": bool(stream), "status": "success", "error": "",
+            "conversation_id": _a.active_conversation_id(), "attempt": 1, "stream": bool(stream), "status": "success", "error": "",
             "engine": u.get("engine"), "served_by": u.get("served_by"), "role": u.get("role"),
             "model_requested": u.get("model"), "model_resolved": u.get("model"), "provider": u.get("served_by"),
             "latency_ms": int(float(u.get("duration_s") or 0) * 1000),

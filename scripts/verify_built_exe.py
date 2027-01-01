@@ -498,7 +498,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("self-correct companion fix (2026-11-23)", "The error names required companion models", "string"),
         # 2026-10-02 ("images with other people"): the agent carries the ORDERED
         # list of real people into every generation of the run.
-        ("face-identities server state (2026-10-02)", "_server_face_identities", "name"),
+        ("face-identities server state (2026-10-02)", "server_face_identities", "name"),
         # 2026-09-25 (user-approved plan): visual-taste actions refused inside
         # autonomous plans (they are approval-gated cards).
         ("visual-taste plan refusal (2026-09-25)", "cannot run inside an autonomous plan", "string"),
@@ -1981,6 +1981,10 @@ def main() -> int:
         ("dist/assistant_knowledge.md", "JOB 1 = the OPENING STILL"),
         ("backend/tier0_rules.md", "EARLY POD START (HARD RULE)"),
         ("dist/tier0_rules.md", "EARLY POD START (HARD RULE)"),
+        # 2027-01-01 parallel sessions: the refusal code. The dist copy is updated at rebuild
+        # time by scripts/apply_parallel_ai_text.py (run it before building).
+        ("backend/tier0_rules.md", "begin your reply with exactly [[DECLINED]]"),
+        ("dist/tier0_rules.md", "begin your reply with exactly [[DECLINED]]"),
         ("backend/tier0_rules.md", "Before sending the plan, check its brackets"),
         ("dist/tier0_rules.md", "Before sending the plan, check its brackets"),
         ("backend/tier0_rules.md", "YOUR OWN RULES are the edit target `system_rules`"),
