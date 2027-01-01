@@ -154,14 +154,25 @@
         }
         return G.feeds[pid];
     }
-    function podIsReady() {
-        const st = S.podStatus || window.__lastPodStatus || {};
+    // The session a job belongs to (its own id, else the recorded owner). "" when unknown.
+    function jobSid(j) {
+        const sid = String((j && j.session_id) || "");
+        if (sid) return sid;
+        const o = jobOwner(j);
+        return o === "-" ? "" : o;
+    }
+    // The open session's jobs (jobs nobody can be named for stay visible, as before).
+    function openJobs() {
+        return (S.queueJobs || []).filter((j) => { const sid = jobSid(j); return !sid || !S.activeId || sid === S.activeId; });
+    }
+    function podIsReady(sid) {
+        const st = !sid || sid === S.activeId ? (S.podStatus || window.__lastPodStatus || {}) : ((TAGS.ses.get(sid) || {}).pod || {});
         return String(st.status || "").toLowerCase() === "running" && !!st.comfy_ready;
     }
     // Queued for the user: not started, or waiting for a pod that is not ready yet (Nano Banana has no pod).
     function isWaitingJob(j) {
         const st = String((j && j.status) || "pending").toLowerCase();
-        return st === "pending" || (st === "preparing" && j.source !== "nano_banana" && !podIsReady());
+        return st === "pending" || (st === "preparing" && j.source !== "nano_banana" && !podIsReady(jobSid(j)));
     }
 
     function esc(s) {
@@ -616,10 +627,8 @@
         problem: {},              // session id -> { why, pod }
         earlyFail: {},            // run id -> why, when the run failed before its session was known
         jobSeen: new Map(),       // job id -> last status looked at
-        launchSid: "",            // session the current pod launch is tagged to
         podSid: {},               // pod id -> session that launched or woke it
-        pod: null,                // last known pod status (kept across session switches)
-        waking: false, wakeSeen: false,
+        ses: new Map(),           // session id -> { pod, lastPs, waking, wakeSeen, launched } (one pod per session)
         fresh: new Set(),         // sessions with results not looked at yet
     };
     try { TAGS.fresh = new Set(JSON.parse(localStorage.getItem(NEW_RESULTS_KEY) || "[]").map(String)); } catch (e) { /* storage unavailable */ }
@@ -630,18 +639,25 @@
 
     // The session a job is tagged to: the one whose agent run made it, else its recorded owner. "" when unknown.
     function tagOwner(j) {
-        const sid = (j && j.run_id && (TAGS.runSid[j.run_id] || TAGS.runSid[aliasRun(j.run_id)])) || jobOwner(j);
+        const sid = String((j && j.session_id) || "") || (j && j.run_id && (TAGS.runSid[j.run_id] || TAGS.runSid[aliasRun(j.run_id)])) || jobOwner(j);
         return sid === "-" ? "" : sid;
     }
 
     const isBusyChat = (sid) => !!(window.__chatState && typeof window.__chatState.isSessionBusy === "function" && window.__chatState.isSessionBusy(sid));
     const liveJob = (j) => JOB_LIVE.includes(String(j.status || "").toLowerCase()) && !runEndedEarly(aliasRun(j.run_id));
 
-    // Sessions the current pod can be tied to: the one that launched it, and any with unfinished jobs.
+    function tagSes(sid) {
+        let e = TAGS.ses.get(sid);
+        if (!e) { e = { pod: null, lastPs: "", waking: false, wakeSeen: false, launched: false }; TAGS.ses.set(sid, e); }
+        return e;
+    }
+    const podUp = (pod) => /^(creating|starting|running)$/i.test(String((pod || {}).status || ""));
+
+    // Sessions a pod event without a session id can belong to: those with a launch or a pod, and those with unfinished jobs.
     function podSessions() {
         const out = new Set();
-        const launch = TAGS.launchSid || S.lastLaunchSid;
-        if (launch) out.add(launch);
+        for (const [sid, e] of TAGS.ses) if (e.launched || podUp(e.pod)) out.add(sid);
+        if (!out.size && S.lastLaunchSid) out.add(S.lastLaunchSid);
         for (const j of (S.queueJobs || [])) if (liveJob(j) && tagOwner(j)) out.add(tagOwner(j));
         return out;
     }
@@ -680,23 +696,25 @@
         if (freshChanged) saveFreshResults();
 
         const live = S.podStatus || window.__lastPodStatus;
-        if (live && live.status) TAGS.pod = live;
-        const pod = TAGS.pod || {};
-        const ps = String(pod.status || "offline").toLowerCase();
-        if (pod.pod_id && (ps === "creating" || ps === "starting" || ps === "running") && (TAGS.launchSid || S.lastLaunchSid)) TAGS.podSid[pod.pod_id] = TAGS.launchSid || S.lastLaunchSid;
-        if (ps === "error" && TAGS.lastPs !== "error") for (const sid of podSessions()) setProblem(sid, pod.error || "the pod reported an error", true);
-        TAGS.lastPs = ps;
-        const ready = ps === "running" && !!pod.comfy_ready;
-        if (ready) for (const sid of podSessions()) if (TAGS.problem[sid] && TAGS.problem[sid].pod) delete TAGS.problem[sid];
-        if (TAGS.waking) {
-            if (ready || ps === "error" || ps === "terminating" || (TAGS.wakeSeen && (ps === "offline" || ps === "idle"))) TAGS.waking = false;
-            else if (ps === "starting" || ps === "running") TAGS.wakeSeen = true;
+        if (live && live.status && S.activeId && (!live.session_id || live.session_id === S.activeId)) tagSes(S.activeId).pod = live;
+        for (const [sid, e] of TAGS.ses) {
+            const pod = e.pod || {};
+            const ps = String(pod.status || "offline").toLowerCase();
+            if (pod.pod_id && podUp(pod)) TAGS.podSid[pod.pod_id] = sid;
+            if (ps === "error" && e.lastPs !== "error") setProblem(sid, pod.error || "the pod reported an error", true);
+            e.lastPs = ps;
+            const ready = ps === "running" && !!pod.comfy_ready;
+            if (ready && TAGS.problem[sid] && TAGS.problem[sid].pod) delete TAGS.problem[sid];
+            if (e.waking) {
+                if (ready || ps === "error" || ps === "terminating" || (e.wakeSeen && (ps === "offline" || ps === "idle"))) e.waking = false;
+                else if (ps === "starting" || ps === "running") e.wakeSeen = true;
+            }
         }
     }
 
     // "Generating 2 of 5 · 43%": count and percent only when they are known.
     function generatingTag(sid) {
-        const pod = TAGS.pod || {};
+        const pod = (TAGS.ses.get(sid) || {}).pod || {};
         const booting = /^(creating|starting)$/i.test(String(pod.status || "")) || (String(pod.status || "").toLowerCase() === "running" && !pod.comfy_ready);
         const jobs = (S.queueJobs || []).filter((j) => tagOwner(j) === sid);
         const now = jobs.filter((j) => liveJob(j) && (String(j.status).toLowerCase() === "generating" || (String(j.status).toLowerCase() === "preparing" && !booting && !isWaitingJob(j))));
@@ -723,13 +741,13 @@
         if (isBusyChat(sid)) return tag("reply", "Replying", "The agent is writing its reply.");
         const gen = generatingTag(sid);
         if (gen) return gen;
-        const pod = TAGS.pod || {};
+        const e = TAGS.ses.get(sid) || {};
+        const pod = e.pod || {};
         const ps = String(pod.status || "offline").toLowerCase();
-        const mine = podSessions().has(sid) || (!!pod.pod_id && TAGS.podSid[pod.pod_id] === sid);
         const ready = ps === "running" && !!pod.comfy_ready;
-        if (mine && !TAGS.waking && (ps === "creating" || ps === "starting" || (ps === "running" && !pod.comfy_ready))) return tag("setup", "Pod setting up", "The pod for this session is starting up.");
-        if (mine && TAGS.waking) return tag("wake", "Waking", "A parked pod is being woken for this session.");
-        if (mine && ready) return tag("on", "Pod active", "The pod used by this session is running.");
+        if (!e.waking && (ps === "creating" || ps === "starting" || (ps === "running" && !pod.comfy_ready))) return tag("setup", "Pod setting up", "The pod for this session is starting up.");
+        if (e.waking) return tag("wake", "Waking", "A parked pod is being woken for this session.");
+        if (ready) return tag("on", "Pod active", "The pod used by this session is running.");
         const parked = ((S.parked && S.parked.parked_pods) || []).some((p) => {
             if (!p || !p.pod_id) return false;
             if (TAGS.podSid[p.pod_id]) return TAGS.podSid[p.pod_id] === sid;
@@ -786,8 +804,10 @@
         paintSessionTags();
     }
 
-    // Live events that change a session's status.
-    function tagFromEvent(type, d) {
+    // Live events that change a session's status. sid = the event's own session ("" = the event names none).
+    function tagFromEvent(type, d, sid, foreign) {
+        const targets = () => (sid ? [sid] : Array.from(podSessions()));
+        const clearPodProblem = (id) => { if (TAGS.problem[id] && TAGS.problem[id].pod) delete TAGS.problem[id]; };
         if (type === "agent_approval_needed") {
             if (d.approval_id && d.run_id) TAGS.approvals.set(d.approval_id, d.run_id);
         } else if (type === "agent_approval_resolved") {
@@ -801,28 +821,55 @@
                 else if (d.run_id) TAGS.earlyFail[d.run_id] = why;
             }
         } else if (type === "pod_launch_started") {
-            TAGS.pod = null; TAGS.lastPs = ""; TAGS.waking = false;
-            // an AI launch while exactly one other session is replying belongs to that session (tag only)
+            // without an id: an AI launch while exactly one other session is replying belongs to that session (tag only)
             const busy = S.sessions.filter((s) => isBusyChat(s.id)).map((s) => s.id);
-            TAGS.launchSid = /^ai/.test(String(d.source || "")) && busy.length === 1 ? busy[0] : S.activeId;
-            const bad = TAGS.problem[TAGS.launchSid];
-            if (bad) delete TAGS.problem[TAGS.launchSid];
+            const to = sid || (/^ai/.test(String(d.source || "")) && busy.length === 1 ? busy[0] : S.activeId);
+            if (!to) return;
+            const e = tagSes(to);
+            e.pod = foreign ? { status: "creating" } : null;
+            e.lastPs = ""; e.waking = false; e.launched = true;
+            delete TAGS.problem[to];
         } else if (type === "boot_stage") {
             const label = String(d.label || "");
-            // the launch is moving again after a failed attempt
-            if (d.status !== "failed") for (const sid of podSessions()) if (TAGS.problem[sid] && TAGS.problem[sid].pod) delete TAGS.problem[sid];
-            if (d.status === "failed") {
-                TAGS.waking = false;
-                if (Number(d.stage || 0) !== 2) for (const sid of podSessions()) setProblem(sid, label || "the pod did not start", true);
-            } else if (/^Resuming parked pod/i.test(label)) {
-                TAGS.waking = true; TAGS.wakeSeen = false;
-            } else if (Number(d.stage || 0) <= 1 && !/^Resum/i.test(label)) {
-                TAGS.waking = false;
+            const stage = Number(d.stage || 0);
+            for (const id of targets()) {
+                const e = tagSes(id);
+                // the launch is moving again after a failed attempt
+                if (d.status !== "failed") clearPodProblem(id);
+                if (d.status === "failed") {
+                    e.waking = false;
+                    if (stage !== 2) setProblem(id, label || "the pod did not start", true);
+                } else if (/^Resuming parked pod/i.test(label)) {
+                    e.waking = true; e.wakeSeen = false;
+                } else if (stage <= 1 && !/^Resum/i.test(label)) {
+                    e.waking = false;
+                }
+                if (foreign && d.status !== "failed" && !(e.pod && e.pod.pod_id)) e.pod = { status: stage >= 2 ? "starting" : "creating" };
             }
         } else if (type === "pod_ready") {
-            TAGS.waking = false;
-            if (!d.ready) for (const sid of podSessions()) setProblem(sid, "ComfyUI did not respond in time", true);
+            for (const id of targets()) {
+                const e = tagSes(id);
+                e.waking = false;
+                if (!d.ready) setProblem(id, "ComfyUI did not respond in time", true);
+                else if (foreign) e.pod = Object.assign({}, e.pod, { status: "running", comfy_ready: true });
+            }
         }
+    }
+
+    // The app's list of every session's live pod: the tags of sessions in the background come from this.
+    const LIVE_PODS = new Map();
+    function onLivePods(d) {
+        if (!Array.isArray(d.pods)) return;
+        LIVE_PODS.clear();
+        for (const p of d.pods) {
+            if (!p || !p.session_id) continue;
+            LIVE_PODS.set(p.session_id, p);
+            tagSes(p.session_id).pod = p;
+            const kept = POD_STASH.get(p.session_id);
+            if (kept && p.pod_id) kept.lastPod = p;   // for its pod card, if the pod is gone before the session is opened
+        }
+        for (const [sid, e] of TAGS.ses) if (sid !== S.activeId && !LIVE_PODS.has(sid) && e.pod && e.pod.status !== "offline") e.pod = { status: "offline" };
+        syncSessionTags();
     }
 
     function onAgentRunMapped(d) {
@@ -858,6 +905,7 @@
             S.sessions = Array.isArray(data.sessions) ? data.sessions : [];
             S.groups = Array.isArray(data.groups) ? data.groups : [];
             S.activeId = data.active_id || (S.sessions[0] && S.sessions[0].id) || "";
+            sessionChanged();
             rebuildOwnerMap();
             renderSessionsRail();
         } catch (err) {
@@ -995,6 +1043,7 @@
         for (const j of (S.queueJobs || [])) {
             const key = "job:" + j.job_id;
             if (jobOwner(j)) continue;
+            if (j.session_id && j.session_id !== S.activeId) continue;   // another session's job: never claimed or marked here
             const live = JOB_LIVE.includes(String(j.status || "").toLowerCase());
             const fresh = Number(j.created_at || 0) >= Number(ses.created_at || 0) - 2;
             // Only this session's own work is claimed: the job is already in this session's saved list, its plan run
@@ -1004,6 +1053,7 @@
             const runOwned = !!rid && S.outputs.some((r) => r.run_id && aliasRun(r.run_id) === rid);
             let why = "";
             if (ownedKeys.has(key)) why = "it is in this session's saved list";
+            else if (live && j.session_id === S.activeId) why = "the server says it is this session's job";
             else if (runOwned) why = "its plan run already belongs to this session";
             else if ((live || fresh) && Number(j.created_at || 0) >= PAGE_T0 - 2) why = "it was started from this session in this app window";
             S.owner[key] = why ? S.activeId : "-";
@@ -1320,11 +1370,88 @@
         clog(`Pod card data cleared (${why}): the next pod card only shows numbers from the pod of its own launch.`);
     }
 
+    // ---- each session keeps its own pod card data; the open one's lives in G / S ------------------------
+    const POD_G = ["setup", "boot", "bootAt", "liveDl", "stall", "race", "raceOpen", "lastCost", "lastDone", "podDoneAt", "queueDrained", "filesOpen", "stepMsg", "setupOpen", "skew", "slowBoot", "lastRunErr"];
+    const POD_S = ["podStatus", "gpu", "gpuNote", "gpuAt", "liveDownloads", "lastLaunchSid", "lastPodState", "lastPodError"];
+    const pick = (obj, keys) => { const out = {}; for (const k of keys) out[k] = obj[k]; return out; };
+    const freshPodG = () => ({
+        setup: { 1: null, 2: null, 3: null, 4: null }, boot: null, bootAt: 0, liveDl: { active: [], done: [], failed: [] }, stall: null,
+        race: null, raceOpen: false, lastCost: 0, lastDone: null, podDoneAt: 0, queueDrained: false, filesOpen: false,
+        stepMsg: {}, setupOpen: false, skew: null, slowBoot: false, lastRunErr: "",
+    });
+    const freshPodS = () => ({ podStatus: null, gpu: null, gpuNote: "", gpuAt: 0, liveDownloads: { active: [], done: [], failed: [] }, lastLaunchSid: "", lastPodState: "", lastPodError: "" });
+    const POD_STASH = new Map();   // session id -> { G, S, relaunchAt } of a session that is not open
+    const DEFERRED = new Map();    // session id -> events that can only be applied once its outputs are loaded
+    let shownSid = "";             // whose pod data G / S currently hold
+    function podStash(sid) {
+        let kept = POD_STASH.get(sid);
+        if (!kept) { kept = { G: freshPodG(), S: freshPodS(), relaunchAt: 0 }; POD_STASH.set(sid, kept); }
+        return kept;
+    }
+    // Runs fn with another session's pod data in G, so its events are kept without touching the open card.
+    function withPodData(sid, fn) {
+        const open = pick(G, POD_G), kept = podStash(sid);
+        Object.assign(G, kept.G);
+        try { fn(); } finally { kept.G = pick(G, POD_G); Object.assign(G, open); }
+    }
+    // Called whenever S.activeId may have changed.
+    function sessionChanged() {
+        const sid = S.activeId || "";
+        if (sid === shownSid) return;
+        if (shownSid) Object.assign(podStash(shownSid), { G: pick(G, POD_G), S: pick(S, POD_S) });
+        const kept = POD_STASH.get(sid) || (shownSid ? { G: freshPodG(), S: freshPodS() } : null);
+        if (kept) {
+            Object.assign(G, kept.G);
+            Object.assign(S, kept.S);
+            // with the app's per-session store, its value (window.__lastPodStatus) is used until the next refresh here
+            if (window.crdPodBySession) S.podStatus = null;
+            S.gpuAt = 0;
+            window.__lastPodStatus = null;   // app.js puts the open session's status back on the event below
+        }
+        shownSid = sid;
+        clog(`Pod card now shows session ${sid || "(none)"}.`);
+        window.dispatchEvent(new CustomEvent("crd-session-changed", { detail: { sid } }));
+        // a pod the app has only seen in its list of live pods: show it until its own poll answers
+        if (!window.__lastPodStatus && LIVE_PODS.has(sid)) window.__lastPodStatus = LIVE_PODS.get(sid);
+    }
+    // After a session's saved outputs are loaded: what happened to it while it was in the background.
+    function replayBackground() {
+        const sid = S.activeId;
+        const kept = POD_STASH.get(sid);
+        if (kept && kept.relaunchAt) {
+            const at = kept.relaunchAt;
+            kept.relaunchAt = 0;
+            const prev = openPod();
+            if (prev && prev.ts < at) {
+                const boot = G.boot;
+                G.boot = null;   // those download figures are the new launch's
+                closePodRecord(prev, "a new launch started");
+                G.boot = boot;
+            }
+            openPodRecord("pod launch started while another session was open");
+            const op = openPod();
+            if (op && op.ts >= at) {
+                op.ts = at; op.t_launch = at;
+                const seen = kept.lastPod;   // what the live list showed of it: a pod that ran is never a refused launch
+                if (seen) Object.assign(op, { pod_id: seen.pod_id, seen_live: true, gpu: seen.gpu_label || null, cloud: seen.cloud_type || null,
+                    provider: seen.provider || "", provider_label: seen.provider_label || "", rate: Number(seen.cost_per_hr) || null,
+                    cost: Number(seen.estimated_cost) || null, run_s: Number(seen.runtime_seconds) || 0 });
+            }
+            kept.lastPod = null;
+        }
+        const waiting = DEFERRED.get(sid);
+        if (waiting) {
+            DEFERRED.delete(sid);
+            for (const ev of waiting) onProgressEvent({ type: ev.type, data: ev.data, replay: true });
+        }
+    }
+
     function applySessionLocal(ses) {
         ses = ses || {};
-        try { resetPodGlobals("session switched"); } catch (e) { /* ignore */ }
-        G.lastRunErr = ""; S.sessErr = String(ses.last_error || "");
+        try { sessionChanged(); } catch (e) { clog("Could not swap the pod card data: " + (e && e.message || e), "warn"); }
+        S.sessErr = String(ses.last_error || "");
         const cs = window.__chatState;
+        const sesHas = !!(ses.chat_html || (ses.history && ses.history.length));
         // a chat already live in this page (maybe still replying) is shown as it is, not the stored copy
         if (!(cs && cs.show(ses.id))) {
             if (cs && sesHas) {
@@ -1378,6 +1505,8 @@
             el.classList.remove("ah-xfade"); void el.offsetWidth; el.classList.add("ah-xfade");
             clearTimeout(el._xfT); el._xfT = setTimeout(() => el.classList.remove("ah-xfade"), 320);
         }
+        // once the session is fully in place: what happened to it while it was in the background
+        setTimeout(() => { try { replayBackground(); } catch (e) { clog("Could not apply background events: " + (e && e.message || e), "warn"); } }, 0);
     }
 
     function waitForChatState(timeoutMs = 10000) {
@@ -1473,8 +1602,8 @@
             if (window.__chatState && typeof window.__chatState.syncSendButton === "function") window.__chatState.syncSendButton();
             await loadSessions();
             renderOutputsPanel();
-            // the switch cleared the pod numbers: with a pod up, fetch them now instead of waiting for the next poll
-            if (/^(creating|starting|running)$/i.test(String((TAGS.pod || {}).status || "")) && typeof pollStatus === "function") {
+            // app.js polls on "crd-session-changed"; without that store, fetch the pod numbers here
+            if (!window.crdPodBySession && typeof pollStatus === "function") {
                 try { pollStatus(); } catch (e) { /* ignore */ }
             }
             clog(`Switched to session "${ses.title || id}" — ${(ses.history || []).length} AI-memory entries and ${S.outputs.length} outputs restored (${(ses.outputs || []).length} records saved, ${S.outputs.filter((r) => r.carried).length} carried-in).`);
@@ -1729,15 +1858,96 @@
         }
     }
 
+    // Startup events, applied to whatever session's pod data is in G. sid = the session they belong to.
+    function applyBootEvent(type, d, sid) {
+        if (type === "boot_stage") {
+            const st = d.stage || 0;
+            if (Array.isArray(d.race_results) && d.race_results.length) {
+                // a launch can race several batches: keep adding until one batch has a winner
+                const before = G.race && !G.race.won && G.race.sid === sid ? G.race.rows : [];
+                G.race = { sid, rows: before.concat(d.race_results), won: d.race_results.some((x) => /^SELECTED/.test(String(x && x.outcome))) };
+            }
+            if (st <= 1) setLight(1, d.status === "failed" ? "failed" : "active", String(d.label || "Launching pod...").replace(/\s*—\s*kept .*$/, ""));
+            else if (st === 2) setLight(1, d.status === "failed" ? "failed" : "done", "Pod is running");
+            else if (st === 3) { if (d.status === "failed") setLight(4, "failed", d.label || "ComfyUI did not come online"); }
+            else if (st === 4) setLight(2, d.status === "failed" ? "failed" : "done", d.status === "failed" ? (d.label || "Models missing") : "All models downloaded");
+        } else if (type === "boot_progress") {
+            onBootProgress(d);
+        } else if (type === "live_download") {
+            onLiveDownload(d);
+        } else if (type === "pod_ready") {
+            if (d.ready) {
+                [[1, "Pod is running"], [2, "All models downloaded"], [3, "Custom nodes installed"], [4, "ComfyUI is ready"]].forEach(([n, l]) => {
+                    setLight(n, G.setup[n] && G.setup[n].state === "failed" ? "failed" : "done", G.setup[n] && G.setup[n].state === "failed" ? G.setup[n].label : l);
+                });
+                G.stall = null;
+            } else {
+                setLight(4, "failed", "ComfyUI did not respond in time");
+            }
+        }
+    }
+
+    const FEED_EVENTS = ["workflow_accepted", "executing", "progress", "gallery_download_started", "execution_success"];
+    // An event of a session that is NOT open. true = dealt with; false = safe to handle as usual (kept by job id).
+    function onForeignEvent(type, d, sid) {
+        if (type === "job_progress" || type === "parked_pods_updated" || type === "segment_ready" || type === "queue_updated") return false;
+        if (FEED_EVENTS.includes(type)) {
+            if (!d.prompt_id) return true;
+            const keep = [G.lastPid, G.resubPid];
+            const f = eventFeed(d);
+            [G.lastPid, G.resubPid] = keep;
+            return !f;
+        }
+        if (type === "pod_launch_started") {
+            const kept = podStash(sid);
+            kept.G = freshPodG();
+            kept.S = Object.assign(freshPodS(), { lastLaunchSid: sid });
+            kept.relaunchAt = Date.now() / 1000;
+            withPodData(sid, resetFeedForLaunch);
+        } else if (["boot_stage", "boot_progress", "live_download", "pod_ready"].includes(type)) {
+            withPodData(sid, () => applyBootEvent(type, d, sid));
+        } else if (type === "queue_drained") {
+            mergeSessionJobs(sid, d.jobs);
+            Object.assign(podStash(sid).G, { queueDrained: true, podDoneAt: Date.now() });
+        } else if (type === "agent_run_done") {
+            if (d.error && String(d.outcome || "done") !== "done") {
+                podStash(sid).G.lastRunErr = String(d.error);
+                if (d.run_id) { (S.runErr || (S.runErr = {}))[d.run_id] = String(d.error); }
+            }
+        } else if (/^nano_banana_/.test(type) || (type === "generation_done" && String(d.source || d.job_id || d.prompt_id || "").startsWith("nano_banana"))) {
+            // these write into the session's own saved cards: wait until it is open
+            const list = DEFERRED.get(sid) || [];
+            list.push({ type, data: d });
+            if (list.length > 300) list.shift();
+            DEFERRED.set(sid, list);
+        } else if (type === "generation_done") {
+            const files = Array.isArray(d.files) ? d.files : [];
+            const ids = Array.isArray(d.experiment_image_ids) ? d.experiment_image_ids : [];
+            files.forEach((f, i) => { if (ids[i]) S.expIds[baseName(f)] = String(ids[i]).toUpperCase(); });
+        }
+        return true;
+    }
+
+    // "queue_drained" lists only its own session's jobs: replace those, keep everyone else's.
+    function mergeSessionJobs(sid, jobs) {
+        if (!Array.isArray(jobs)) return false;
+        const next = sid ? (S.queueJobs || []).filter((j) => j.session_id !== sid).concat(jobs) : jobs;
+        S.queueJobs = next;
+        return true;
+    }
+
     function onProgressEvent(ev) {
         try {
             const type = ev && ev.type;
             const d = (ev && ev.data) || {};
             let render = true;
             if (type === "run_estimate") { acceptRunEstimate(d); return; }
-            tagFromEvent(type, d);
+            const sid = String((typeof window.crdEventSession === "function" ? window.crdEventSession(ev) : d.session_id) || "");
+            const foreign = !(ev && ev.replay) && !!sid && (typeof window.crdIsForeign === "function" ? window.crdIsForeign(ev) : sid !== S.activeId);
+            if (!(ev && ev.replay)) tagFromEvent(type, d, sid, foreign);
             // an approval or a step changes the plan's time without always sending a new estimate: ask again
             if (/^agent_/.test(String(type || "")) && d.run_id) fetchRunEstimate(aliasRun(d.run_id));
+            if (foreign && onForeignEvent(type, d, sid)) { syncSessionTags(); return; }
             if (type === "job_progress") {
                 render = false;   // only texts and widths change: no card is redrawn
                 const id = String(d.job_id || "");
@@ -1755,46 +1965,31 @@
                 resetFeedForLaunch();
                 resetPodGlobals("a new launch started");
                 G.lastRunErr = "";
-                G.feeds = {}; G.alias = {}; G.lastPid = ""; G.resubPid = "";
+                // other sessions' running jobs keep their progress
+                const others = new Set((S.queueJobs || []).filter((j) => jobSid(j) && jobSid(j) !== S.activeId).map((j) => j.prompt_id));
+                G.feeds = Object.fromEntries(Object.entries(G.feeds).filter(([pid]) => others.has(pid)));
+                G.alias = {}; G.lastPid = ""; G.resubPid = "";
                 G.lastDone = null;
                 G.race = null; G.raceOpen = false; G.filesOpen = false;
-                S.lastLaunchSid = S.activeId;
+                S.lastLaunchSid = sid || S.activeId;
                 const prevPod = openPod();
                 if (prevPod) closePodRecord(prevPod, "a new launch started");
                 openPodRecord("pod launch started");
-            } else if (type === "boot_stage") {
-                const st = d.stage || 0;
-                if (Array.isArray(d.race_results) && d.race_results.length) {
-                    // a launch can race several batches: keep adding until one batch has a winner
-                    const sid = S.lastLaunchSid || S.activeId;
-                    const before = G.race && !G.race.won && G.race.sid === sid ? G.race.rows : [];
-                    G.race = { sid, rows: before.concat(d.race_results), won: d.race_results.some((x) => /^SELECTED/.test(String(x && x.outcome))) };
-                }
-                if (st <= 1) setLight(1, d.status === "failed" ? "failed" : "active", String(d.label || "Launching pod...").replace(/\s*—\s*kept .*$/, ""));
-                else if (st === 2) setLight(1, d.status === "failed" ? "failed" : "done", "Pod is running");
-                else if (st === 3) { if (d.status === "failed") setLight(4, "failed", d.label || "ComfyUI did not come online"); }
-                else if (st === 4) setLight(2, d.status === "failed" ? "failed" : "done", d.status === "failed" ? (d.label || "Models missing") : "All models downloaded");
-            } else if (type === "boot_progress") {
-                onBootProgress(d);
-            } else if (type === "live_download") {
-                onLiveDownload(d);
-            } else if (type === "pod_ready") {
-                if (d.ready) {
-                    [[1, "Pod is running"], [2, "All models downloaded"], [3, "Custom nodes installed"], [4, "ComfyUI is ready"]].forEach(([n, l]) => {
-                        setLight(n, G.setup[n] && G.setup[n].state === "failed" ? "failed" : "done", G.setup[n] && G.setup[n].state === "failed" ? G.setup[n].label : l);
-                    });
-                    G.stall = null;
-                } else {
-                    setLight(4, "failed", "ComfyUI did not respond in time");
-                }
+            } else if (["boot_stage", "boot_progress", "live_download", "pod_ready"].includes(type)) {
+                applyBootEvent(type, d, sid || S.lastLaunchSid || S.activeId);
             } else if (type === "queue_updated" || type === "queue_drained") {
                 const jobs = Array.isArray(d.jobs) ? d.jobs : null;
                 if (jobs) {
-                    S.queueJobs = jobs;
+                    mergeSessionJobs(type === "queue_drained" ? sid : "", jobs);
                     renderSessionsRail();
                     // a job that went back to waiting starts over
                     for (const j of jobs) if ((j.status === "pending" || j.status === "preparing") && j.prompt_id) delete G.feeds[j.prompt_id];
-                    if (jobs.some((j) => JOB_LIVE.includes(String(j.status || "").toLowerCase()))) G.queueDrained = false;
+                    for (const j of jobs) {
+                        if (!JOB_LIVE.includes(String(j.status || "").toLowerCase())) continue;
+                        const own = jobSid(j);
+                        if (!own || own === S.activeId) G.queueDrained = false;
+                        else if (POD_STASH.has(own)) POD_STASH.get(own).G.queueDrained = false;
+                    }
                     syncOutputsRecords();
                 }
                 if (type === "queue_drained") {
@@ -1946,6 +2141,8 @@
         return !!(v && v.offsetParent !== null && !document.hidden);
     }
 
+    const sidQuery = (sid) => (sid ? `?session_id=${encodeURIComponent(sid)}` : "");
+
     // ------------------------------------------------------------------ Real GPU numbers
     async function pollGpuIfDue(force) {
         const st = S.podStatus || window.__lastPodStatus || {};
@@ -1957,11 +2154,14 @@
         const now = Date.now();
         if (!force && now - S.gpuAt < 5000) return;
         S.gpuAt = now;
+        const sid = S.activeId;
         try {
-            const res = await apiJson("/api/pod/gpu-live");
+            const res = await apiJson("/api/pod/gpu-live" + sidQuery(sid));
+            if (sid !== S.activeId) return;   // the reply is for the session that was open before
             if (res && res.available) { S.gpu = res; S.gpuNote = ""; }
             else { S.gpu = null; S.gpuNote = (res && res.reason) || "No GPU numbers from this machine."; }
         } catch (e) {
+            if (sid !== S.activeId) return;
             S.gpu = null;
             S.gpuNote = "The GPU numbers could not be read right now.";
         }
@@ -2040,7 +2240,7 @@
     function startupRows(P, st) {
         const status = String(st.status || "").toLowerCase();
         const hasPod = !!st.pod_id || status === "starting" || status === "running";
-        const jobsRunning = S.queueJobs.some((j) => j.status === "generating");
+        const jobsRunning = openJobs().some((j) => j.status === "generating");
         return P.steps.map((label, i) => {
             const tok = P.map[i];
             let state = "off";
@@ -2217,7 +2417,7 @@
     function trackPod() {
         if (!S.restored) return;
         const st = S.podStatus || window.__lastPodStatus;
-        if (!st) return;
+        if (!st || (st.session_id && st.session_id !== S.activeId)) return;
         const status = String(st.status || "offline").toLowerCase();
         const live = ["creating", "starting", "running", "ready", "terminating"].includes(status);
         const now = Date.now() / 1000;
@@ -2584,13 +2784,14 @@
         const host = $("ah-pod-card");
         if (!host) return;
         let st = S.podStatus || window.__lastPodStatus || { status: "offline" };
+        if (st.session_id && st.session_id !== S.activeId) st = { status: "offline" };
         let status = String(st.status || "offline").toLowerCase();
         // "Starting the pod" is only for a session that has a running launch (harness 2026-12-22: it showed in a fresh session before Approve)
         const launchHere = S.lastLaunchSid === S.activeId || (S.queueJobs || []).some((j) => jobOwner(j) === S.activeId && JOB_LIVE.includes(String(j.status || "").toLowerCase()));
         if (!launchHere && (status === "creating" || status === "starting" || (status === "running" && !st.comfy_ready))) { st = { status: "offline" }; status = "offline"; }
         const provKey = st.provider || "runpod_pod";
         const P = providerProfile(provKey);
-        const jobsAll = S.queueJobs || [];
+        const jobsAll = openJobs();
         // a job whose agent run already ended with an error is not "generating" any more (stale job record)
         const runDead = (j) => runEndedEarly(aliasRun(j.run_id));
         const activeJobs = jobsAll.filter((j) => (j.status === "preparing" || j.status === "generating") && !runDead(j));
@@ -5093,11 +5294,15 @@
     async function refreshOutputsData() {
         if (!AH.isOn()) return;
         try {
+            const sid = S.activeId;
             const [podRes, qRes] = await Promise.all([
-                apiJson("/api/pod/status").catch(() => window.__lastPodStatus || null),
-                apiJson("/api/queue").catch(() => null),
+                apiJson("/api/pod/status" + sidQuery(sid)).catch(() => (sid === S.activeId ? window.__lastPodStatus || null : null)),
+                apiJson("/api/queue").catch(() => null),   // every session's jobs: the session tags need them all
             ]);
-            if (podRes) S.podStatus = podRes;
+            if (podRes) {
+                if (sid === S.activeId) S.podStatus = podRes;
+                else podStash(sid).S.podStatus = podRes;
+            }
             if (qRes && Array.isArray(qRes.jobs)) {
                 S.queueJobs = qRes.jobs;
                 renderSessionsRail();
@@ -5110,7 +5315,10 @@
 
             const pst = String((S.podStatus && S.podStatus.status) || "offline").toLowerCase();
             if (pst === "starting" || (pst === "running" && !S.podStatus.comfy_ready)) {
-                S.liveDownloads = await apiJson("/api/pod/live-downloads").catch(() => ({ active: [], done: [], failed: [] }));
+                const asked = S.activeId;
+                const dl = await apiJson("/api/pod/live-downloads" + sidQuery(asked)).catch(() => ({ active: [], done: [], failed: [] }));
+                if (asked === S.activeId) S.liveDownloads = dl;
+                else podStash(asked).S.liveDownloads = dl;
             } else {
                 S.liveDownloads = { active: [], done: [], failed: [] };
             }
@@ -6994,7 +7202,7 @@
             if (!box || document.hidden || !createVisible() || !box.querySelector(".ah-plan-sheet, .ah-boot-note")) return;
             const st = S.podStatus || window.__lastPodStatus || {};
             const stN = String(st.status || "offline").toLowerCase();
-            const liveJobs = (S.queueJobs || []).filter((j) => JOB_LIVE.includes(String(j.status || "").toLowerCase())).length;
+            const liveJobs = openJobs().filter((j) => JOB_LIVE.includes(String(j.status || "").toLowerCase())).length;
             const active = !["offline", "idle"].includes(stN) || liveJobs > 0;
             const sig = `${stN}|${liveJobs}|${(S.outputs || []).length}`;
             if (active || sig !== _lastSkinSig) {
@@ -7511,7 +7719,7 @@
                     await apiJson("/api/queue", {
                         method: "POST",
                         headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ source: job.source || "user", models: job.models || [], params: Object.assign({}, job.params, { seed: Math.floor(Math.random() * 4294967295) }), recipe_id: job.recipe_id || "", workflow: job.workflow || null }),
+                        body: JSON.stringify({ session_id: S.activeId || "", source: job.source || "user", models: job.models || [], params: Object.assign({}, job.params, { seed: Math.floor(Math.random() * 4294967295) }), recipe_id: job.recipe_id || "", workflow: job.workflow || null }),
                     });
                     AH.toast("Queued again with a new seed");
                     refreshOutputsData();
@@ -8155,6 +8363,7 @@
                                 method: "POST",
                                 headers: { "Content-Type": "application/json" },
                                 body: JSON.stringify({
+                                    session_id: S.activeId || "",
                                     source: job.source || "user",
                                     models: job.models || [],
                                     params: job.params || {},
@@ -8373,6 +8582,7 @@
         window.addEventListener("ah-agent-busy-changed", () => renderSessionsRail());
         window.addEventListener("ah-agent-run", (e) => onAgentRunMapped(e.detail || {}));
         window.addEventListener("ah-session-chat", (e) => onSessionChat(e.detail || {}));
+        window.addEventListener("crd-live-pods", (e) => onLivePods(e.detail || {}));
         window.addEventListener("ah-approval-done", (e) => { TAGS.approvals.delete((e.detail || {}).approvalId); syncSessionTags(); });
         // Gallery: which empty sessions have come to life here, and "pictures were added to a session".
         window.__ahSessionRevealed = (id) => S.revealed.has(id);
@@ -8422,7 +8632,7 @@
             if (activeBootsList().length > 0 && !PP.open && (Date.now() - (PP.lastPoll || 0)) > 6000) { PP.lastPoll = Date.now(); refreshParkedPods(); }
             if (!createVisible()) return;
             const st = S.podStatus || window.__lastPodStatus || {};
-            const busy = (!["offline", "idle"].includes(String(st.status || "offline").toLowerCase())) || (S.queueJobs || []).some((j) => JOB_LIVE.includes(String(j.status || "").toLowerCase()));
+            const busy = (!["offline", "idle"].includes(String(st.status || "offline").toLowerCase())) || openJobs().some((j) => JOB_LIVE.includes(String(j.status || "").toLowerCase()));
             const tl = $("ah-outputs-timeline");
             if (tl && busy) {
                 tl.querySelectorAll("[data-exec-start]").forEach((el) => { el.textContent = fmtDuration(serverNow(S.podStatus) - Number(el.dataset.execStart)); });

@@ -1559,7 +1559,7 @@ function chatForJob(data) {
     let sid = (data && data.session_id) || "";
     if (!sid && data) {
         const file = String(data.file || "").replace(/\\/g, "/").split("/").pop();
-        const job = (Array.isArray(state.queue) ? state.queue : []).find((j) =>
+        const job = (window.crdAllJobs || []).find((j) =>
             (data.prompt_id && j.prompt_id === data.prompt_id) || (data.job_id && j.job_id === data.job_id)
             || (file && (j.output_files || []).some((f) => String(f).replace(/\\/g, "/").split("/").pop() === file)));
         sid = (job && job.session_id) || "";
@@ -1676,6 +1676,27 @@ function currentChatSessionId() {
     } catch (e) {
         return "default";
     }
+}
+
+/* Shared names for parallel sessions (each session has its own pod and queue). */
+window.crdPodBySession = {};   // { sid: latest pod status of that session }
+window.crdAllJobs = [];        // every session's jobs
+window.crdSessionId = () => { const s = currentChatSessionId(); return s === "default" ? "" : s; };
+window.crdJobSession = (id) => {
+    if (!id) return "";
+    const job = (window.crdAllJobs || []).find((j) => j && (j.job_id === id || j.prompt_id === id));
+    return (job && job.session_id) || "";
+};
+window.crdEventSession = (event) => {
+    const d = (event && event.data) || {};
+    return d.session_id || window.crdJobSession(d.job_id) || window.crdJobSession(d.prompt_id) || "";
+};
+window.crdIsForeign = (event) => { const s = window.crdEventSession(event); return !!s && s !== window.crdSessionId(); };
+
+/* The url with ?session_id= added (left alone when no session exists yet). */
+function withSid(url, sid) {
+    if (!sid || sid === "default") return url;
+    return url + (url.includes("?") ? "&" : "?") + "session_id=" + encodeURIComponent(sid);
 }
 
 /* Tell the sessions list what happened in one session's chat or agent run (its status tag). */
@@ -2344,7 +2365,9 @@ async function api(path, options = {}) {
         if (resp.status === 423 && parsed && parsed.locked) {
             showTimeLock(parsed.time_lock || {});
         }
-        throw new Error(detail);
+        const error = new Error(detail);
+        error.status = resp.status;
+        throw error;
     }
     return resp.json();
 }
@@ -2521,8 +2544,15 @@ const STATUS_LABELS = {
     running: "RUNNING", terminating: "TERMINATING", error: "ERROR",
 };
 
+/* The open session's status: draw it, then note whether its pod ended. */
 function updatePodUi(status) {
-    const prevStatus = (state.podStatus && state.podStatus.status) || "";
+    syncOpenSession();
+    renderPodUi(status, true);
+    notePodStatus(window.crdSessionId(), status);
+}
+
+/* Draw the open session's pod status. known=false: nothing heard for this session yet. */
+function renderPodUi(status, known) {
     state.podStatus = status;
     const pill = $("status-pill");
     const dot = $("status-dot");
@@ -2544,8 +2574,7 @@ function updatePodUi(status) {
     // a record when the pod stops (the two-column tracker keeps its final state).
     // "idle" = the pod is parked (stopped, no active pod) — same as offline here.
     const noActivePod = (status.status === "offline" || status.status === "idle");
-    const prevNoActivePod = (prevStatus === "offline" || prevStatus === "idle");
-    if (noActivePod) {
+    if (noActivePod && known) {
         if (activeProgressCard) freezeProgressCard("ended");
     }
 
@@ -2585,7 +2614,7 @@ function updatePodUi(status) {
         : `${String(status.runtime_minutes || 0).padStart(2, "0")}:00`;
     // Mods_to_make.md line 15 (2026-09-27): keep the active generation card's
     // GPU line in sync with the pod status.
-    window.__lastPodStatus = status;
+    window.__lastPodStatus = known ? status : null;
     _updateProgressGpuLine(status);
 
     // log a pod error ONCE per distinct message — this runs on every 5 s status poll (seen 2026-12-19: the same
@@ -2593,40 +2622,143 @@ function updatePodUi(status) {
     if (status.error && status.error !== window.__lastPodErrLogged) log(`Pod error: ${status.error}`, "err");
     window.__lastPodErrLogged = status.error || "";
 
-    // POD-TERMINATION RESET (fix 2026-09-22, seen live): when a pod stops, the
-    // server queue is cleared but the form rows were NOT — the AI's snapshot
-    // then showed stale "models queued" and the next generation skipped
-    // add_model, then build_workflow failed with "No models are queued". On
-    // the offline transition, reset the form + model rows to a fresh-app state
-    // so the next AI run behaves exactly like a fresh app start (the user's
-    // requested behavior: settings reset on pod termination).
-    if (noActivePod && prevStatus && !prevNoActivePod) {
-        // AUTO-SELECT RESET (user request 2026-09-27): if the dropdown GPU was
-        // chosen by the app's auto-selection, clear it when the pod ends so the
-        // NEXT launch auto-selects again. A GPU the user picked by hand stays.
-        if (state.gpuAutoSelected) {
-            const gsel = $("gpu-select");
-            if (gsel) gsel.value = "";
-            state.gpuAutoSelected = false;
-            log("Pod ended — cleared the auto-selected GPU so the next launch picks fresh (a GPU you picked yourself would have been kept).", "ok");
+}
+
+/* ---------------- Per-session pod state ---------------- */
+
+let _bagSid = "";        // the session the live card / flags below belong to
+const _bags = {};        // what the other sessions left behind
+const _podNotedAt = {};  // order of status notes, so an older live list cannot end a newer pod
+let _podSeq = 0;
+const _noPod = (st) => !st || !st.status || st.status === "offline" || st.status === "idle";
+const _SID_FLAGS = ["__earlyPodActive", "__podLaunchSid", "__lastPlanCard", "__manualPodStopAt", "__slowBootCounted", "__lastPodErrLogged"];
+
+/* The ONLY place a pod counts as ended: its own session's status went from a pod to none. */
+function notePodStatus(sid, status) {
+    if (!status) return;
+    const prev = window.crdPodBySession[sid];
+    window.crdPodBySession[sid] = status;
+    _podNotedAt[sid] = ++_podSeq;
+    if (_noPod(status) && !_noPod(prev)) podEnded(sid);
+}
+
+// POD-TERMINATION RESET (fix 2026-09-22, seen live): when a pod stops, the
+// server queue is cleared but the form rows were NOT — the AI's snapshot
+// then showed stale "models queued" and the next generation skipped
+// add_model, then build_workflow failed with "No models are queued". On
+// the offline transition, reset the form + model rows to a fresh-app state
+// so the next AI run behaves exactly like a fresh app start (the user's
+// requested behavior: settings reset on pod termination).
+function podEnded(sid) {
+    const isOpen = sid === window.crdSessionId();
+    const bag = isOpen ? null : _bags[sid];
+    // AUTO-SELECT RESET (user request 2026-09-27): if the dropdown GPU was
+    // chosen by the app's auto-selection, clear it when the pod ends so the
+    // NEXT launch auto-selects again. A GPU the user picked by hand stays.
+    if (isOpen && state.gpuAutoSelected) {
+        const gsel = $("gpu-select");
+        if (gsel) gsel.value = "";
+        state.gpuAutoSelected = false;
+        log("Pod ended — cleared the auto-selected GPU so the next launch picks fresh (a GPU you picked yourself would have been kept).", "ok");
+    }
+    if (bag) {
+        bag.gpuAuto = false;
+        if (bag.card) { _freezeCard(bag.card, "ended"); bag.card = null; }
+    }
+    if (isOpen) {
+        const rows = $("model-rows");
+        if (rows) rows.innerHTML = "";
+        for (const id of ["prompt-input", "negative-input", "seed-input", "steps-input", "cfg-input", "trigger-input"]) {
+            const el = $(id);
+            if (el) el.value = "";
         }
-        // the form that is reset is that of the session that launched the pod (the one on screen if unknown)
-        const launchSid = window.__podLaunchSid || "";
-        if (launchSid && launchSid !== currentChatSessionId()) {
-            Object.assign(sessionForm(launchSid), { models: [], prompt: "", negative: "", seed: "", steps: "", cfg: "", trigger: "" });
-        } else {
-            const rows = $("model-rows");
-            if (rows) rows.innerHTML = "";
-            for (const id of ["prompt-input", "negative-input", "seed-input", "steps-input", "cfg-input", "trigger-input"]) {
-                const el = $(id);
-                if (el) el.value = "";
-            }
-        }
-        log("[Dashboard] Pod parked or ended — form + model rows reset to a fresh state.", "ok");
-        // Also reset the server-side agent context (form state, workflow,
-        // recipe) so nothing stale leaks into the next run.
-        const body = { body: JSON.stringify({ reason: "pod_ended", session_id: launchSid && launchSid !== "default" ? launchSid : "" }) };
-        try { api("/api/assistant/clear-context", { method: "POST", ...body }); } catch (e) { /* best-effort */ }
+    } else {
+        Object.assign(sessionForm(sid), { models: [], prompt: "", negative: "", seed: "", steps: "", cfg: "", trigger: "" });
+    }
+    log("[Dashboard] Pod parked or ended — form + model rows reset to a fresh state.", "ok");
+    // Also reset the server-side agent context (form state, workflow,
+    // recipe) so nothing stale leaks into the next run.
+    const body = JSON.stringify({ reason: "pod_ended", session_id: sid });
+    api("/api/assistant/clear-context", { method: "POST", body }).catch(() => { /* best-effort */ });
+}
+
+/* The open session changed: put the old one's card and flags away, bring back the new one's. */
+function syncOpenSession() {
+    const sid = window.crdSessionId();
+    if (!sid || sid === _bagSid) return false;
+    if (!_bagSid) { _bagSid = sid; return false; }   // the first session keeps what is on screen
+    if (activeProgressCard && activeProgressCard.timer) clearInterval(activeProgressCard.timer);
+    const reopen = $("btn-stall-reopen");
+    const old = { card: activeProgressCard, gpuAuto: state.gpuAutoSelected, lastProgressStep, lastBootLogSig, lastJobProgress, currentStallModel,
+        reopenHidden: reopen ? reopen.hidden : true, flags: {} };
+    for (const k of _SID_FLAGS) old.flags[k] = window[k];
+    _bags[_bagSid] = old;
+    const bag = _bags[sid] || { flags: {}, reopenHidden: true };
+    delete _bags[sid];
+    _bagSid = sid;
+    activeProgressCard = bag.card || null;
+    state.gpuAutoSelected = !!bag.gpuAuto;
+    lastProgressStep = bag.lastProgressStep || "";
+    lastBootLogSig = bag.lastBootLogSig || "";
+    lastJobProgress = bag.lastJobProgress || null;
+    currentStallModel = bag.currentStallModel || null;
+    for (const k of _SID_FLAGS) window[k] = bag.flags[k];
+    hideStallPopup();
+    if (reopen) reopen.hidden = bag.reopenHidden;
+    const pre = $("pod-log");
+    if (pre) { pre.textContent = ""; pre.hidden = true; }
+    const known = window.crdPodBySession[sid];
+    renderPodUi(known || { status: "offline" }, !!known);
+    if (activeProgressCard) {
+        _startProgressTimer();
+        if (known && known.status === "running" && known.comfy_ready) _snapSetupGreen();
+    }
+    state.queue = (window.crdAllJobs || []).filter((j) => j && j.session_id === sid);
+    renderQueuePanel();
+    refreshQueue();
+    return true;
+}
+
+window.addEventListener("crd-session-changed", () => { syncOpenSession(); pollStatus(); setTimeout(_flushAutoFix, 0); });
+
+/* The queue jobs of the open session (all of them before any session exists). */
+function openJobs() {
+    const sid = window.crdSessionId();
+    const all = window.crdAllJobs || [];
+    return sid ? all.filter((j) => j && j.session_id === sid) : all;
+}
+
+let _asSid = "";   // set while a background session's event is being applied
+/* Apply a background session's event to ITS card, flags, jobs and pod status; the open session's are put back after. */
+function asSession(sid, fn) {
+    syncOpenSession();
+    const bag = _bags[sid] || (_bags[sid] = { flags: {}, reopenHidden: true });
+    const keep = { card: activeProgressCard, lastProgressStep, lastBootLogSig, lastJobProgress, queue: state.queue,
+        pod: state.podStatus, lastPod: window.__lastPodStatus, flags: {} };
+    for (const k of _SID_FLAGS) { keep.flags[k] = window[k]; window[k] = bag.flags[k]; }
+    _asSid = sid;
+    activeProgressCard = bag.card || null;
+    lastProgressStep = bag.lastProgressStep || "";
+    lastBootLogSig = bag.lastBootLogSig || "";
+    lastJobProgress = bag.lastJobProgress || null;
+    state.queue = (window.crdAllJobs || []).filter((j) => j && j.session_id === sid);
+    state.podStatus = window.crdPodBySession[sid] || null;
+    window.__lastPodStatus = state.podStatus;
+    try {
+        fn();
+    } finally {
+        // its timer must not tick while another card is the active one; syncOpenSession restarts it
+        if (activeProgressCard && activeProgressCard.timer) clearInterval(activeProgressCard.timer);
+        Object.assign(bag, { card: activeProgressCard, lastProgressStep, lastBootLogSig, lastJobProgress });
+        for (const k of _SID_FLAGS) { bag.flags[k] = window[k]; window[k] = keep.flags[k]; }
+        _asSid = "";
+        activeProgressCard = keep.card;
+        lastProgressStep = keep.lastProgressStep;
+        lastBootLogSig = keep.lastBootLogSig;
+        lastJobProgress = keep.lastJobProgress;
+        state.queue = keep.queue;
+        state.podStatus = keep.pod;
+        window.__lastPodStatus = keep.lastPod;
     }
 }
 
@@ -2640,12 +2772,57 @@ async function ownSessionId() {
     return sid === "default" ? "" : sid;
 }
 
-async function pollStatus() {
+/* One session's pod status. An id the server does not know means no pod. */
+async function fetchPodStatus(sid) {
     try {
-        updatePodUi(await api("/api/pod/status"));
+        return await api(withSid("/api/pod/status", sid));
+    } catch (err) {
+        if (err.status === 404) return { status: "offline" };
+        throw err;
+    }
+}
+
+async function pollStatus() {
+    syncOpenSession();
+    const sid = window.crdSessionId();
+    try {
+        const st = await fetchPodStatus(sid);
+        // a reply for a session that is no longer open is filed under that session only
+        if (sid === window.crdSessionId()) updatePodUi(st);
+        else if (sid) notePodStatus(sid, st);
     } catch (err) {
         console.warn(`[Dashboard] Status poll failed: ${err.message}`);
     }
+    await pollLivePods();
+}
+window.crdPollNow = () => pollStatus();
+
+/* Every session's live pod: keeps the background sessions' statuses and tags current. */
+async function pollLivePods() {
+    const sentAt = ++_podSeq;
+    let pods;
+    try {
+        const res = await api("/api/pod/live");
+        pods = res && res.pods;
+    } catch (err) {
+        console.warn(`[Dashboard] Live pods poll failed: ${err.message}`);
+        return;
+    }
+    if (!Array.isArray(pods)) return;
+    const open = window.crdSessionId();
+    const newer = (sid) => (_podNotedAt[sid] || 0) > sentAt;
+    const listed = new Set();
+    for (const p of pods) {
+        const sid = (p && p.session_id) || "";
+        if (!sid) continue;
+        listed.add(sid);
+        if (sid !== open && !newer(sid)) notePodStatus(sid, p);
+    }
+    for (const sid of Object.keys(window.crdPodBySession)) {
+        if (!sid || sid === open || listed.has(sid) || newer(sid)) continue;
+        if (!_noPod(window.crdPodBySession[sid])) notePodStatus(sid, { status: "offline" });
+    }
+    window.dispatchEvent(new CustomEvent("crd-live-pods", { detail: { pods } }));
 }
 
 /* RIGHT-COLUMN POD CARD (user request 2026-11-24): a compact, always-visible
@@ -2884,7 +3061,9 @@ function _resetSetupColumn() {
 /* Snap the LEFT column to all-green (pod already running / setup done). */
 function _snapSetupGreen() {
     window.__slowBootCounted = false;
-    for (const b of document.querySelectorAll(".boot-stall-banner")) b.hidden = true;
+    // a background session only clears its own card's banner
+    const scope = _asSid ? (activeProgressCard && activeProgressCard.root) : document;
+    for (const b of (scope ? scope.querySelectorAll(".boot-stall-banner") : [])) b.hidden = true;
     _setSetupLight(1, "done", "Pod is running");
     _setSetupLight(2, "done", "All models downloaded");
     // CUSTOM-NODES LIGHT (user decision 2026-12-01): a ready/reused pod's
@@ -3243,7 +3422,7 @@ function createProgressCard(anchorEl, cc = null) {
     if (anchorEl && anchorEl.parentNode) {
         anchorEl.parentNode.insertBefore(card, anchorEl.nextSibling);
     } else {
-        const dest = genHome(cc || firstChat());
+        const dest = genHome(cc || (_asSid ? chatForEvent({ session_id: _asSid }, "generation card") : firstChat()));
         if (dest) dest.appendChild(card);
         if (dest && dest.id === "chat-gen-list") openGenPanel();
     }
@@ -3469,8 +3648,13 @@ function _startProgressTimer() {
 /* Freeze the active card in place as a record and stop tracking it. */
 function freezeProgressCard(outcome = "done") {
     if (!activeProgressCard) return;
-    const card = activeProgressCard.root;
-    if (activeProgressCard.timer) clearInterval(activeProgressCard.timer);
+    _freezeCard(activeProgressCard, outcome);
+    activeProgressCard = null;
+}
+
+function _freezeCard(entry, outcome) {
+    const card = entry.root;
+    if (entry.timer) clearInterval(entry.timer);
     card.classList.add("frozen", `frozen-${outcome}`);
     const title = card.querySelector(".gen-progress-title");
     if (title) {
@@ -3479,7 +3663,6 @@ function freezeProgressCard(outcome = "done") {
             : "Generation ended";
         title.textContent = label;
     }
-    activeProgressCard = null;
 }
 
 /* Boot-stage events (stage 1-4) drive the LEFT setup column. */
@@ -3529,7 +3712,9 @@ let lastProgressStep = "";   // dedupe "Generating — step X of Y" log lines (f
    none exists. Used by BOTH the boot-progress path and the live-download path. */
 function ensureActiveProgressCardForSetup() {
     if (activeProgressCard) return;
-    const existing = document.querySelector(".gen-progress-card:not(.frozen)");
+    const held = new Set(Object.values(_bags).map((b) => b.card && b.card.root));   // other sessions' cards
+    // a background session never adopts a card off the screen: it may be the open session's
+    const existing = !_asSid && Array.from(document.querySelectorAll(".gen-progress-card:not(.frozen)")).find((c) => !held.has(c));
     if (existing) {
         activeProgressCard = { root: existing, startedAt: Date.now(), timer: null, runId: "", jobId: "" };
         log("[Dashboard] Re-adopted the existing generation card so download progress is visible again.", "warn");
@@ -3838,18 +4023,22 @@ async function onStallTerminate() {
    generation, so re-running the plan cannot double-generate). Already-queued
    models are de-duplicated by add_model, so queueing is not repeated. */
 async function retryFailedLaunch() {
+    // Retry acts on the session open NOW, even if another one is opened while it works.
+    const sid = window.crdSessionId() || await ownSessionId();
+    if (!sid) { toast("No session is open — there is nothing to retry.", "info"); return; }
     // EARLY POD (user request 2026-12-13): the pod the AI started while it was still
     // designing has no plan yet. Retry re-runs that early start instead of a plan.
     if (window.__earlyPodActive) {
         window.__slowBootCounted = false;
         for (const b of document.querySelectorAll(".boot-stall-banner")) b.hidden = true;
         log("[Dashboard] Retry requested for the AI's early-started pod — terminating the failed pod and starting the race again.", "warn");
-        try { await terminatePod(); } catch (err) { log(`[Dashboard] Retry: terminate failed (continuing): ${err?.message || err}`, "warn"); }
+        const prefs = {
+            user_gpu_id: $("gpu-select") ? $("gpu-select").value || "" : "",
+            use_baked_image: $("use-baked-image") ? $("use-baked-image").checked : false,
+            strict_gpu: $("strict-gpu") ? $("strict-gpu").checked : false };
+        try { await terminatePod(sid); } catch (err) { log(`[Dashboard] Retry: terminate failed (continuing): ${err?.message || err}`, "warn"); }
         try {
-            const res = await api("/api/pod/early-start", { method: "POST", body: JSON.stringify({ launch_prefs: {
-                user_gpu_id: $("gpu-select") ? $("gpu-select").value || "" : "",
-                use_baked_image: $("use-baked-image") ? $("use-baked-image").checked : false,
-                strict_gpu: $("strict-gpu") ? $("strict-gpu").checked : false } }) });
+            const res = await api("/api/pod/early-start", { method: "POST", body: JSON.stringify({ session_id: sid, launch_prefs: prefs }) });
             if (res && res.ok) {
                 toast("Starting the GPU race again…", "info");
                 log(`[Dashboard] Retry: early pod start re-run — ${res.result}`, "ok");
@@ -3865,7 +4054,7 @@ async function retryFailedLaunch() {
         }
         return;
     }
-    const last = window.__lastAgentRun;
+    const last = (window.__lastAgentRunBySession || {})[sid];
     if (!last || !Array.isArray(last.plan) || !last.plan.length) {
         toast("There is no agent plan to retry.", "info");
         return;
@@ -3881,8 +4070,8 @@ async function retryFailedLaunch() {
     // The redesigned Outputs panel drops the dead attempt's entries and keeps ONE plan entry (see ah_create.js onPlanRetry).
     try { window.dispatchEvent(new CustomEvent("ah-plan-retry", { detail: { phase: "start" } })); } catch (e) { /* panel not loaded */ }
     try {
-        await api("/api/queue/cancel-all", { method: "POST" });
-        await api("/api/queue/clear", { method: "POST" });
+        await api(withSid("/api/queue/cancel-all", sid), { method: "POST" });
+        await api(withSid("/api/queue/clear", sid), { method: "POST" });
         log("[Dashboard] Retry: cleared the failed attempt's queued jobs before re-running.", "warn");
     } catch (err) {
         log(`[Dashboard] Retry: could not clear the old queue (continuing): ${err?.message || err}`, "warn");
@@ -3893,12 +4082,19 @@ async function retryFailedLaunch() {
     // action cards then had no "Agent actions" section to live in and fell
     // back into the chat box. Lift the SAME card out before the clear and
     // re-home it after, reset to a fresh-looking state.
+    // Switched sessions meanwhile: the screen is another session's now, so stop the failed pod and leave it at that.
+    if (window.crdSessionId() !== sid) {
+        await terminatePod(sid);
+        log("[Dashboard] Retry stopped: another session was opened. The failed pod was terminated.", "warn");
+        toast("Retry stopped because you switched sessions. The failed pod was stopped — open that session and send the request again.", "error");
+        return;
+    }
     const preservedCard = window.__lastPlanCard || null;
     const planChat = chatOfElement(preservedCard) || firstChat();
     if (preservedCard && chatOfElement(preservedCard)) preservedCard.remove();
     clearGenerationPanel();
     log("[Dashboard] Retry requested — clearing the failed launch and re-running the same plan.", "warn");
-    try { await terminatePod(); } catch (err) { log(`[Dashboard] Retry: terminate failed (continuing): ${err?.message || err}`, "warn"); }
+    try { await terminatePod(sid); } catch (err) { log(`[Dashboard] Retry: terminate failed (continuing): ${err?.message || err}`, "warn"); }
     if (preservedCard) {
         // FRESH STATE for the re-run: every per-image mark back to ⏳, the old
         // run's status lines dropped, the old action lines emptied, and the
@@ -3924,7 +4120,8 @@ async function retryFailedLaunch() {
         genHome(planChat).appendChild(retryBlock);
         if (planChat === visibleChat) openGenPanel();
         if (planChat === visibleChat) activeGenBlock = retryBlock; else planChat.genBlock = retryBlock;
-        window.__lastPlanCard = preservedCard;
+        if (window.crdSessionId() === sid) window.__lastPlanCard = preservedCard;
+        else if (_bags[sid]) _bags[sid].flags.__lastPlanCard = preservedCard;
         if (planChat === visibleChat) activeAgentActionsBody = preservedCard._agentActionsBody || null;
         window.__agentPlanCards = window.__agentPlanCards || new Map();
         window.__agentPlanCards.delete(preservedCard);
@@ -3934,7 +4131,7 @@ async function retryFailedLaunch() {
     try {
         const res = await api("/api/agent/start", { method: "POST", body: JSON.stringify(last) });
         if (res && res.run_id) {
-            tellSessionTag("ah-agent-run", { runId: res.run_id, sid: window.__lastAgentRunSid || currentChatSessionId() });
+            tellSessionTag("ah-agent-run", { runId: res.run_id, sid });
             try { window.dispatchEvent(new CustomEvent("ah-plan-retry", { detail: { phase: "started", runId: res.run_id } })); } catch (e) { /* panel not loaded */ }
             if (preservedCard) {
                 preservedCard._runId = res.run_id;
@@ -4223,10 +4420,49 @@ function _jobProgressLight(p) {
 }
 
 function handleProgressEvent(event) {
-    const { type, data } = event;
     // AFTER HOURS Create page (2026-12-18): re-broadcast every live status / progress / download
     // payload so the Outputs pod card shows the SAME real data this card does, without scraping DOM.
     try { window.dispatchEvent(new CustomEvent("ah-progress-event", { detail: event })); } catch (e) { /* never block progress */ }
+    if (event.type !== "queue_updated" && window.crdIsForeign(event)) {
+        // the stall window and the live picture belong to the open session only
+        if (event.type === "hosting_progress" || event.type === "preview") return;
+        asSession(window.crdEventSession(event), () => applyProgressEvent(event));
+        return;
+    }
+    applyProgressEvent(event);
+}
+
+const _pendingAutoFix = new Map();  // sessionId -> error still to be sent to ITS assistant
+
+/* Send a kept auto-fix once its session's chat is on screen and idle; __assistantError applies the usual conditions. */
+function _flushAutoFix() {
+    const sid = window.crdSessionId();
+    if (!sid || !_pendingAutoFix.has(sid) || !window.__assistantError) return;
+    if (!visibleChat || visibleChat.sid !== sid || !visibleChat.loaded || activeChatRuns.has(sid)) return;
+    const msg = _pendingAutoFix.get(sid);
+    _pendingAutoFix.delete(sid);
+    const input = $("assistant-input");
+    const draft = input ? input.value : "";
+    window.__assistantError(msg);
+    if (draft) input.value = draft;   // what the user had typed stays
+}
+
+/* A background session's job failed: its red line goes to its own chat; the auto-message waits until it is opened. */
+function _noteBackgroundFailure(data) {
+    const msg = String(data.error || "unknown error");
+    if (/pod was terminated|terminated by user|cancelled|rejected the result request/i.test(msg)) return;
+    if (window.__manualPodStopAt && (Date.now() - window.__manualPodStopAt) < 30000) return;
+    const cc = chatForJob(data);
+    const line = document.createElement("div");
+    line.className = "msg msg-err";
+    line.textContent = `⚠ Generation failed: ${msg}. Ask the assistant to fix it (e.g. add a model) and retry.`;
+    cc.box.appendChild(line);
+    noteHiddenChange(cc);
+    _pendingAutoFix.set(cc.sid, msg);
+}
+
+function applyProgressEvent(event) {
+    const { type, data } = event;
     if (type === "progress") {
         // ComfyUI sends "value"/"max"; older field names kept as fallback.
         const step = data.step ?? data.value ?? 0;
@@ -4509,7 +4745,7 @@ function handleProgressEvent(event) {
             // is gone; the setup column's green lights already show readiness.
             // Wake any plan executor waiting for the pod (user report 2026-08-25:
             // it caused a long pause after "ready" because of the 10s poll gap).
-            if (window.__resolvePodReady) window.__resolvePodReady(true);
+            if (window.__resolvePodReady) window.__resolvePodReady(true, window.crdEventSession(event));
         } else {
             _setSetupLight(4, "failed", "ComfyUI did not respond in time");
             log("Pod started but ComfyUI did not become ready in time.", "err");
@@ -4523,7 +4759,7 @@ function handleProgressEvent(event) {
             pollStatus();
             return;
         }
-        state.generating = false;
+        if (!_asSid) state.generating = false;
         // SAFETY NET (user report 2026-09-26): the "Generated — all steps
         // complete" light could stay yellow if the final executing event was
         // missed — mark it done here too.
@@ -4576,7 +4812,7 @@ function handleProgressEvent(event) {
             // viewer/feedback form open on its own.
         }
     } else if (type === "generation_error") {
-        state.generating = false;
+        if (!_asSid) state.generating = false;
         // Mark the current job's active light failed (red) — user request.
         _markActiveJobFailed();
         _markNextPlanImage(false, undefined, chatForJob(data).sid);
@@ -4586,7 +4822,8 @@ function handleProgressEvent(event) {
         pollStatus();
         // Surface the error to the assistant panel so the agent can propose a
         // fix (e.g. add a model) instead of the plan silently stopping.
-        if (window.__assistantError) window.__assistantError(String(data.error || "unknown error"));
+        if (_asSid) _noteBackgroundFailure(data);
+        else if (window.__assistantError) window.__assistantError(String(data.error || "unknown error"));
     } else if (type === "nano_banana_job_done") {
         _logFlashDiag("ws.nano_banana_job_done", `job_id=${(data && data.job_id) || "?"}`);
         _handleNanoBananaDone(data || {});
@@ -4668,19 +4905,31 @@ function handleProgressEvent(event) {
     } else if (type === "queue_updated") {
         // GENERATION QUEUE (user mandate 2026-09-21): the worker broadcasts the
         // full job list on every change — re-render the panel.
-        state.queue = Array.isArray(data && data.jobs) ? data.jobs : [];
+        window.crdAllJobs = Array.isArray(data && data.jobs) ? data.jobs : [];
+        state.queue = openJobs();
         renderQueuePanel();
         // RIGHT column: reset + light "Submitting workflow..." for a new job.
         _trackQueueForActiveCard();
+        // and on the cards of the sessions in the background
+        const open = window.crdSessionId();
+        if (open) {
+            const busy = window.crdAllJobs.filter((j) => j.status === "generating" && j.session_id && j.session_id !== open);
+            for (const sid of new Set(busy.map((j) => j.session_id))) asSession(sid, _trackQueueForActiveCard);
+        }
     } else if (type === "queue_drained") {
         // The queue is empty — the pod may auto-stop (AI-started pods).
-        state.queue = Array.isArray(data && data.jobs) ? data.jobs : [];
+        // The list sent with it is that ONE session's jobs.
+        const drained = (data && data.session_id) || "";
+        const jobs = Array.isArray(data && data.jobs) ? data.jobs : [];
+        window.crdAllJobs = drained
+            ? (window.crdAllJobs || []).filter((j) => j && j.session_id !== drained).concat(jobs) : jobs;
+        if (!_asSid) state.queue = openJobs();
         renderQueuePanel();
         // RIGHT column: the last light goes green and the card freezes.
         _setJobLight(4, "done", "Queue exhausted. All generations complete.");
         freezeProgressCard("done");
         log("Generation queue drained — all queued images are done.", "ok");
-        toast("Queue drained — all queued images are done.", "success");
+        if (!_asSid) toast("Queue drained — all queued images are done.", "success");
         pollStatus();
     } else if (type === "workflow_accepted") {
         // RIGHT column: ComfyUI accepted the graph (user request 2026-09-26).
@@ -5215,7 +5464,7 @@ function handleAgentApproval(data) {
    Queues the download through the backend (which talks to the pod's port-8189
    reporter) so a model can be added AFTER launch (user mandate 2026-08-25:
    model selection is not a launch prerequisite). Returns a friendly string. */
-function triggerLiveDownload(action) {
+function triggerLiveDownload(action, sid = window.crdSessionId()) {
     const type = action.model_type || action.type || "checkpoints";
     const url = action.url || "";
     const filename = action.filename || "";
@@ -5225,13 +5474,14 @@ function triggerLiveDownload(action) {
     // live download NEVER fired when a model was added to a running pod — the
     // model was queued but never downloaded, and ComfyUI rejected the workflow
     // with "clip_name not in []" (seen live: qwen3vl text encoder).
-    const podStatus = (state.podStatus && state.podStatus.status) || "";
+    const pod = sid === window.crdSessionId() ? state.podStatus : window.crdPodBySession[sid];
+    const podStatus = (pod && pod.status) || "";
     const isPodActive = ["running", "starting", "creating"].includes(podStatus);
     if (!isPodActive || !url) return "";
     // Fire-and-forget: queue the download; the pod downloads in the background.
     api("/api/models/download", {
         method: "POST",
-        body: JSON.stringify({ models: [{ type, url, filename }] }),
+        body: JSON.stringify({ models: [{ type, url, filename }], session_id: sid }),
     }).then((res) => {
         if (res && res.ok) {
             log(`Live download started on the pod: ${res.started?.join(", ") || filename}`, "ok");
@@ -5450,10 +5700,16 @@ async function startPod(fallbackStrategy = null) {
     $("btn-start").disabled = true;
     resetBootStages();
     try {
+        payload.session_id = await ownSessionId();
         const res = await api("/api/pod/start", { method: "POST", body: JSON.stringify(payload) });
         // The selected GPU is sold out and the user hasn't chosen a fallback
         // strategy yet — show the modal so they can decide (fix 2026-08-27).
         if (res && res.status === "needs_choice") {
+            if (payload.session_id !== window.crdSessionId()) {
+                log("The GPU for the session you left is sold out — no pod was started. Open that session and launch again.", "warn");
+                pollStatus();
+                return;
+            }
             $("gpu-fallback-message").textContent =
                 `The GPU you selected (${res.sold_gpu || payload.gpu_label}) is sold out right now. How should I find an alternative?`;
             $("gpu-fallback-overlay").hidden = false;
@@ -5469,19 +5725,56 @@ async function startPod(fallbackStrategy = null) {
     pollStatus();
 }
 
-async function terminatePod() {
-    window.__manualPodStopAt = Date.now();
+/* Stop the OPEN session's pod. An empty id would stop EVERY session's pod, so it is never sent. */
+async function terminatePod(forSid) {
+    const named = typeof forSid === "string" ? forSid : "";   // buttons pass their click event here
+    if (!named || named === window.crdSessionId()) window.__manualPodStopAt = Date.now();
+    else if (_bags[named]) _bags[named].flags.__manualPodStopAt = Date.now();
+    const sid = named || window.crdSessionId() || await ownSessionId();
+    if (!sid) {
+        log("Terminate: no session is open, so nothing was terminated.", "warn");
+        toast("No session is open — nothing was terminated. Use Terminate all to stop every pod.", "error");
+        return;
+    }
     log("Terminate button pressed — killing the pod to stop billing.");
     try {
-        await api("/api/pod/terminate", { method: "POST" });
+        await api(withSid("/api/pod/terminate", sid), { method: "POST" });
         log("Pod terminated. Idle cost is now $0.00.", "ok");
         toast("Pod terminated — billing stopped.", "success");
     } catch (err) {
-        log(`Terminate failed: ${err.message} — CHECK THE RUNPOD CONSOLE to make sure the pod is gone!`, "err");
-        toast(`Terminate failed: ${err.message}`, "error");
+        if (err.status === 404) {
+            log("Terminate: this session has no pod.", "warn");
+        } else {
+            log(`Terminate failed: ${err.message} — CHECK THE RUNPOD CONSOLE to make sure the pod is gone!`, "err");
+            toast(`Terminate failed: ${err.message}`, "error");
+        }
     }
     pollStatus();
 }
+
+/* "Terminate all": the only call without a session id — every session's pod. */
+window.crdTerminateAll = async function () {
+    window.__manualPodStopAt = Date.now();
+    log("Terminate all pressed — killing every session's pod to stop billing.");
+    try {
+        await api("/api/pod/terminate", { method: "POST" });
+        log("All pods terminated.", "ok");
+        toast("All pods terminated — billing stopped.", "success");
+    } catch (err) {
+        log(`Terminate all failed: ${err.message} — CHECK THE RUNPOD CONSOLE to make sure every pod is gone!`, "err");
+        toast(`Terminate all failed: ${err.message}`, "error");
+    }
+    pollStatus();
+};
+
+/* Park the OPEN session's pod. Throws so the caller can show the failure. */
+window.crdParkPod = async function () {
+    const sid = window.crdSessionId() || await ownSessionId();
+    if (!sid) throw new Error("No session is open — nothing was parked.");
+    const res = await api(withSid("/api/pod/park", sid), { method: "POST" });
+    pollStatus();
+    return res;
+};
 
 /* ---------------- Pod Logs ---------------- */
 
@@ -5489,8 +5782,10 @@ async function refreshPodLog() {
     // Always fetch the merged "all" log (bootstrap + ComfyUI + downloads).
     const pre = $("pod-log");
     const hint = $("pod-log-hint");
+    const sid = window.crdSessionId();
     try {
-        const res = await api("/api/pod/logs?which=all");
+        const res = await api(withSid("/api/pod/logs?which=all", sid));
+        if (sid !== window.crdSessionId()) return;   // the open session changed meanwhile
         if (res && res.ok) {
             pre.textContent = res.logs || "(empty log)";
             pre.hidden = false;
@@ -5503,7 +5798,8 @@ async function refreshPodLog() {
             hint.hidden = true;
         }
     } catch (err) {
-        pre.textContent = `Could not fetch pod log: ${err?.message || String(err)}`;
+        if (sid !== window.crdSessionId()) return;
+        pre.textContent = err?.status === 404 ? "Pod log unavailable" : `Could not fetch pod log: ${err?.message || String(err)}`;
         pre.hidden = false;
         hint.hidden = true;
     }
@@ -5524,43 +5820,62 @@ function updatePodLogVisibility(status) {
 
 /* ---------------- Generation ---------------- */
 
+/* The queue payload from one session's form (the page for the open one, its stored form for another). null = refused. */
+function buildGeneratePayload(f) {
+    const models = (f.models || [])
+        .map((m) => ({ type: m.type, url: String(m.url || "").trim(), filename: m.filename || "", size_mb: m.sizeMb || 0 }))
+        .filter((m) => m.url);
+    const payload = {
+        workflow: f.workflow ?? $("workflow-select").value,
+        recipe_id: f.selectedRecipe || "",
+        models,
+        params: {
+            prompt: String(f.prompt || "").trim(),
+            negative_prompt: String(f.negative || "").trim(),
+            seed: parseInt(f.seed, 10) || 0,
+            steps: parseInt(f.steps, 10) || 12,
+            cfg: parseFloat(f.cfg) || 1,
+            lora_trigger: String(f.trigger || "").trim() || undefined,
+            lora_strength: parseFloat(f.loraStrength ?? $("lora-strength-input").value) || 0.8,
+            // AI-set settings carried through to the fresh-workflow builder
+            // (fix 2026-08-31): the AI may set sampler/scheduler/resolution via
+            // set_sampler/set_scheduler/set_resolution — pass them so a fresh
+            // workflow is built with the AI's chosen values.
+            sampler: f.sampler || undefined,
+            scheduler: f.scheduler || undefined,
+            ...(f.resolution ? {
+                width: parseResolution(f.resolution, 0),
+                height: parseResolution(f.resolution, 1),
+            } : {}),
+        },
+    };
+    if (!payload.params.prompt) { toast("Enter a prompt first.", "error"); return null; }
+    if (!models.length && !payload.recipe_id) { toast("Add at least one model (or select a recipe) before queuing.", "error"); return null; }
+
+    log(`Enqueuing generation: source=${payload.recipe_id ? `recipe:${payload.recipe_id}` : `workflow:${payload.workflow}`}, ${models.length} model(s), steps=${payload.params.steps}, cfg=${payload.params.cfg}, seed=${payload.params.seed}.`);
+    return payload;
+}
+
+/* A queue failure goes to its own session's assistant, never to the open one. */
+function reportQueueFailure(sid, msg) {
+    if (sid && sid !== window.crdSessionId()) asSession(sid, () => _noteBackgroundFailure({ session_id: sid, error: msg }));
+    else if (window.__assistantError) window.__assistantError(msg);
+}
+
 async function generate() {
     // GENERATION QUEUE (user mandate 2026-09-21): the Generate button now
     // ENQUEUES the image instead of submitting directly. The queue worker runs
     // jobs one after another on the SAME pod; each job carries its OWN model
     // set (the current model rows) + params, so later form changes never
     // affect already-queued jobs.
-    const models = collectModels();
-    const payload = {
-        workflow: $("workflow-select").value,
-        recipe_id: state.selectedRecipe || "",
-        models,
-        params: {
-            prompt: $("prompt-input").value.trim(),
-            negative_prompt: $("negative-input").value.trim(),
-            seed: parseInt($("seed-input").value, 10) || 0,
-            steps: parseInt($("steps-input").value, 10) || 12,
-            cfg: parseFloat($("cfg-input").value) || 1,
-            lora_trigger: $("trigger-input").value.trim() || undefined,
-            lora_strength: parseFloat($("lora-strength-input").value) || 0.8,
-            // AI-set settings carried through to the fresh-workflow builder
-            // (fix 2026-08-31): the AI may set sampler/scheduler/resolution via
-            // set_sampler/set_scheduler/set_resolution — pass them so a fresh
-            // workflow is built with the AI's chosen values.
-            sampler: state.sampler || undefined,
-            scheduler: state.scheduler || undefined,
-            ...(state.resolution ? {
-                width: parseResolution(state.resolution, 0),
-                height: parseResolution(state.resolution, 1),
-            } : {}),
-        },
-    };
-    if (!payload.params.prompt) { toast("Enter a prompt first.", "error"); return; }
-    if (!models.length && !payload.recipe_id) { toast("Add at least one model (or select a recipe) before queuing.", "error"); return; }
+    const payload = buildGeneratePayload(readVisibleForm());
+    if (payload) await submitGeneratePayload(payload, ownSessionId());
+}
 
-    log(`Enqueuing generation: source=${payload.recipe_id ? `recipe:${payload.recipe_id}` : `workflow:${payload.workflow}`}, ${models.length} model(s), steps=${payload.params.steps}, cfg=${payload.params.cfg}, seed=${payload.params.seed}.`);
-
+async function submitGeneratePayload(payload, sessionId) {
+    let sid = "";
     try {
+        sid = payload.session_id = await sessionId;
         const res = await api("/api/queue", { method: "POST", body: JSON.stringify(payload) });
         if (res && res.ok) {
             toast(`Image queued (job ${res.job_id}) — the pod will generate it when its turn comes.`, "ok");
@@ -5570,7 +5885,7 @@ log(`Image queued: job ${res.job_id} at position ${res.position}.`, "ok");
             const msg = (res && res.error) || "unknown error";
             toast(`Could not queue the image: ${msg}`, "error");
             log(`Queue add failed: ${msg}`, "err");
-            if (window.__assistantError) window.__assistantError(String(msg));
+            reportQueueFailure(sid, String(msg));
         }
     } catch (err) {
         const msg = err?.message || String(err || "unknown error");
@@ -5578,7 +5893,7 @@ log(`Image queued: job ${res.job_id} at position ${res.position}.`, "ok");
         log(`Queue add request error: ${msg}`, "err");
         // REAL-TIME AI DIAGNOSIS (fix 2026-08-27): surface queue failures to
         // the assistant so it can propose a fix plan in real time.
-        if (window.__assistantError) window.__assistantError(msg);
+        reportQueueFailure(sid, msg);
     }
 }
 
@@ -5590,9 +5905,8 @@ async function queueBatchPrompts() {
     if (!lines.length) { toast("No prompts found in the batch box.", "error"); return; }
     const models = collectModels();
     if (!models.length && !state.selectedRecipe) { toast("Add at least one model (or select a recipe) before queuing.", "error"); return; }
-    let ok = 0;
-    for (const prompt of lines) {
-        const payload = {
+    // every payload is read from the form before any wait, so a session switch cannot mix forms
+    const payloads = lines.map((prompt) => ({
             workflow: $("workflow-select").value,
             recipe_id: state.selectedRecipe || "",
             models,
@@ -5610,7 +5924,12 @@ async function queueBatchPrompts() {
                     height: parseResolution(state.resolution, 1),
                 } : {}),
             },
-        };
+        }));
+    const sid = await ownSessionId();
+    let ok = 0;
+    for (const payload of payloads) {
+        payload.session_id = sid;
+        const prompt = payload.params.prompt;
         try {
             const res = await api("/api/queue", { method: "POST", body: JSON.stringify(payload) });
             if (res && res.ok) { ok += 1; }
@@ -5637,9 +5956,13 @@ const QUEUE_STATUS_LABEL = {
 };
 
 async function refreshQueue() {
+    const sid = window.crdSessionId();
     try {
-        const res = await api("/api/queue");
-        state.queue = Array.isArray(res && res.jobs) ? res.jobs : [];
+        const res = await api(withSid("/api/queue", sid));
+        const jobs = Array.isArray(res && res.jobs) ? res.jobs : [];
+        window.crdAllJobs = sid ? (window.crdAllJobs || []).filter((j) => j && j.session_id !== sid).concat(jobs) : jobs;
+        if (sid !== window.crdSessionId()) return;   // filed above; the open session changed meanwhile
+        state.queue = jobs;
     } catch (err) {
         log(`Queue refresh failed: ${err?.message || err}`, "err");
         return;
@@ -6605,8 +6928,10 @@ async function queueJobAction(act, jobId) {
 }
 
 async function clearFinishedQueue() {
+    const sid = window.crdSessionId() || await ownSessionId();
+    if (!sid) { toast("No session is open — nothing was cleared.", "error"); return; }
     try {
-        const res = await api("/api/queue/clear", { method: "POST" });
+        const res = await api(withSid("/api/queue/clear", sid), { method: "POST" });
         if (res && res.ok) { toast(`Cleared ${res.removed || 0} finished job(s).`, "ok"); }
         else { toast(`Clear failed: ${(res && res.error) || "unknown"}`, "error"); }
     } catch (err) {
@@ -6619,8 +6944,10 @@ async function clearFinishedQueue() {
    click. The pod is left running (the user can terminate it, or the queue-drain
    auto-terminate fires once nothing is left). */
 async function cancelAllQueue() {
+    const sid = window.crdSessionId() || await ownSessionId();
+    if (!sid) { toast("No session is open — nothing was cancelled.", "error"); return; }
     try {
-        const res = await api("/api/queue/cancel-all", { method: "POST" });
+        const res = await api(withSid("/api/queue/cancel-all", sid), { method: "POST" });
         if (res && res.ok) { toast(`Cancelled ${res.cancelled || 0} queued job(s).`, "ok"); }
         else { toast(`Cancel all failed: ${(res && res.error) || "unknown"}`, "error"); }
     } catch (err) {
@@ -9194,16 +9521,30 @@ async function refreshRecipes() {
 // full current model-row list to /api/pod/models, which REPLACES the server
 // queue with it. Called after every queue mutation (Use / add_model /
 // clear_models). Fire-and-forget — a failed sync must never break the UI.
-function syncServerQueue() {
-    const rows = [...$("model-rows").children].map((r) => ({
-        type: r.children[0]?.value || "checkpoints",
-        url: r.children[1]?.value || "",
-        filename: r.dataset.filename || "",
-        size_mb: parseFloat(r.dataset.sizeMb) || 0,
-    })).filter((m) => m.url);
+/* A model row added to a hidden session's stored form (same duplicate rule as addModelRow). */
+function addStoredModel(sid, type, url, filename) {
+    const form = sessionForm(sid);
+    const list = form.models || (form.models = []);
+    const u = String(url || "").trim(), n = String(filename || "").trim();
+    if (!list.some((k) => (u && u === String(k.url || "").trim()) || (n && n === String(k.filename || "").trim()))) {
+        list.push({ type, url: url || "", filename: filename || "", sizeMb: 0 });
+    }
+}
+
+function syncServerQueue(forSid) {
+    const sid = typeof forSid === "string" ? forSid : window.crdSessionId();
+    const rows = (sid === window.crdSessionId()
+        ? [...$("model-rows").children].map((r) => ({
+            type: r.children[0]?.value || "checkpoints",
+            url: r.children[1]?.value || "",
+            filename: r.dataset.filename || "",
+            size_mb: parseFloat(r.dataset.sizeMb) || 0,
+        }))
+        : (sessionForm(sid).models || []).map((m) => ({ type: m.type || "checkpoints", url: m.url || "", filename: m.filename || "", size_mb: m.sizeMb || 0 }))
+    ).filter((m) => m.url);
     api("/api/pod/models", {
         method: "POST",
-        body: JSON.stringify({ models: rows }),
+        body: JSON.stringify({ models: rows, session_id: sid }),
     }).then((res) => {
         if (res && res.ok) {
             log(`Server model queue synced: ${res.count} model(s).`, "ok");
@@ -9216,7 +9557,7 @@ function syncServerQueue() {
 }
 
 // graph_model_filenames (older exe / version skew).
-function queueGraphModels(recipe) {
+function queueGraphModels(recipe, sid = window.crdSessionId()) {
     // ACCUMULATION BY DESIGN (user mandate 2026-08-29): rows remain from
     // previously "Use"d recipes so a single pod session can generate from
     // multiple recipes with different model sets. Name collisions are deduped
@@ -9234,7 +9575,8 @@ function queueGraphModels(recipe) {
     for (const m of wanted) {
         const libModel = models[m.filename] || {};
         const type = m.type === "models" ? "checkpoints" : (m.type || "checkpoints");
-        addModelRow(type, libModel.url || "", m.filename);
+        if (sid === window.crdSessionId()) addModelRow(type, libModel.url || "", m.filename);
+        else addStoredModel(sid, type, libModel.url || "", m.filename);
     }
     if (skipped > 0) {
         log(`Recipe "${recipe.name}": queued ${wanted.length} graph-referenced model(s), skipped ${skipped} the graph never loads (faster + cheaper boots).`);
@@ -9242,7 +9584,7 @@ function queueGraphModels(recipe) {
     // SERVER QUEUE SYNC (fix 2026-08-31): the server's queued_models must
     // mirror the DOM rows or a generate right after "Use" validates against a
     // stale queue (seen live 13:06 run).
-    syncServerQueue();
+    syncServerQueue(sid);
 }
 
 function openRecipeModal() {
@@ -13822,6 +14164,13 @@ async function init() {
     function renderActionCard(action, cc = visibleChat) {
         // the chat this card belongs to (a reply may finish while another session is on screen)
         const transcriptLines = cc.transcriptLines, pendingCards = cc.pendingCards, assistantHistory = cc.assistantHistory;
+        const applyHere = (a) => applyAction({ ...a, _sid: cc.sid });
+        // the "current" value of a field is the card's own session's, not whatever is on screen
+        const fieldValue = (id) => {
+            const key = cc === visibleChat ? "" : Object.keys(FORM_INPUTS).find((k) => FORM_INPUTS[k] === id);
+            const stored = key ? sessionForm(cc.sid)[key] : undefined;
+            return stored !== undefined ? stored : $(id).value;
+        };
         // TYPELESS-ACTION GUARD (fix 2026-09-25, seen live 11:51): the AI split
         // one update_visual_taste into {updates} + a typeless {reason, round};
         // the typeless object rendered an approvable card and Approve All died
@@ -13919,7 +14268,7 @@ async function init() {
                 }
                 let result;
                 try {
-                    result = await applyAction(actionToApply);
+                    result = await applyHere(actionToApply);
                 } catch (err) {
                     const msg = err?.message || String(err);
                     const _secs = Array.from(card.querySelectorAll(".edit-sec"));
@@ -13979,23 +14328,23 @@ async function init() {
         if (fieldMap[action.type]) {
             const [label, inputId] = fieldMap[action.type];
             // No-change proposals are pointless — skip them entirely.
-            if (String(action.value) === String($(inputId).value)) {
+            if (String(action.value) === String(fieldValue(inputId))) {
                 log(`Skipping no-change proposal: ${action.type} (value already "${action.value}").`);
                 return null;
             }
-            const current = $(inputId).value;
+            const current = fieldValue(inputId);
             card._summary = `set ${label} from "${current}" to "${action.value}"`;
             addEditableDiff(card, edits, "value", label, current, label, action.value,
-                (v) => applyAction({ ...action, value: v }), false);
+                (v) => applyHere({ ...action, value: v }), false);
         } else if (action.type === "set_workflow") {
-            if (String(action.value) === String($("workflow-select").value)) {
+            if (String(action.value) === String(fieldValue("workflow-select"))) {
                 log(`Skipping no-change proposal: set_workflow (already "${action.value}").`);
                 return null;
             }
-            const current = $("workflow-select").value;
+            const current = fieldValue("workflow-select");
             card._summary = `switch workflow from "${current}" to "${action.value}"`;
             addEditableDiff(card, edits, "value", "Workflow", current, "Workflow", action.value,
-                (v) => applyAction({ ...action, value: v }), false);
+                (v) => applyHere({ ...action, value: v }), false);
         } else if (action.type === "add_model") {
             // Type dropdown + editable URL.
             const typeLabel = document.createElement("div");
@@ -14014,7 +14363,7 @@ async function init() {
             edits.model_type = () => typeSel.value;
             card._summary = `add ${action.model_type || "checkpoints"} model from ${action.url}`;
             addEditableDiff(card, edits, "url", "Model URL", "", "Model URL", action.url,
-                (v) => applyAction({ ...action, url: v, model_type: typeSel.value }), false);
+                (v) => applyHere({ ...action, url: v, model_type: typeSel.value }), false);
         } else if (action.type === "add_custom_node") {
             // Editable pack name + git URL. Approving saves the pack→URL to the
             // custom-node registry AND appends it to the Custom Nodes box.
@@ -14029,7 +14378,7 @@ async function init() {
             const edits = { pack: () => packInput.value };
             card._summary = `add custom node pack "${action.pack || ""}" from ${action.url}`;
             addEditableDiff(card, edits, "url", "Git URL", "", "Git URL", action.url,
-                (v) => applyAction({ ...action, url: v, pack: packInput.value }), false);
+                (v) => applyHere({ ...action, url: v, pack: packInput.value }), false);
         } else if (action.type === "search_civitai") {
             const info = document.createElement("div");
             info.className = "diff-box";
@@ -14132,7 +14481,7 @@ async function init() {
                     addEditableDiff(card, edits, "text",
                         `Remove from '${section}'`, text,
                         "Question text (must match exactly)", text,
-                        (v) => applyAction({ ...action, text: v }), true,
+                        (v) => applyHere({ ...action, text: v }), true,
                         { fixedMode: "remove", title: `Experiment idea to remove from '${section}'` });
                 } else if (op === "replace") {
                     // UPDATE IN PLACE (user mandate 2026-11-28): one card that
@@ -14168,7 +14517,7 @@ async function init() {
                     addEditableDiff(card, edits, "new_text",
                         `Experiment idea to change in '${section}'`, text,
                         "New question text", newText,
-                        (v) => applyAction({ ...action, new_text: v }), true,
+                        (v) => applyHere({ ...action, new_text: v }), true,
                         { fixedMode: "change", title: `Experiment idea to change in '${section}'` });
                     edits.text = () => text;   // the old question must match exactly; only the new text is editable
                 } else {
@@ -14176,7 +14525,7 @@ async function init() {
                     addEditableDiff(card, edits, "text",
                         `Add to '${section}'${kind ? ` [${kind}]` : ""}`, "",
                         "Question text", text,
-                        (v) => applyAction({ ...action, text: v }), true,
+                        (v) => applyHere({ ...action, text: v }), true,
                         { title: `New experiment idea for '${section}'${kind ? ` (${kind})` : ""}` });
                 }
                 log(`[Dashboard] Edit card rendered (open question): op=${op}, section=${section}, kind=${kind}, text=${text.length} chars.`);
@@ -14192,7 +14541,7 @@ async function init() {
                 addEditableDiff(card, edits, "replace",
                     `Text to retire in the '${fieldName}' field`, action.find || "",
                     "Replacement text", action.replace || "",
-                    (v) => applyAction({ ...action, replace: v }), true,
+                    (v) => applyHere({ ...action, replace: v }), true,
                     { title: `Retire or replace text in the '${fieldName}' notes` });
                 edits.find = () => String(action.find || "");   // the retired segment must match exactly
                 log(`[Dashboard] Edit card rendered (supersede): target=${target}, field=${fieldName}, find=${String(action.find || "").length} chars, replace=${String(action.replace || "").length} chars.`);
@@ -14215,7 +14564,7 @@ async function init() {
                 addEditableDiff(card, edits, "append",
                     `Append to the '${fieldName}' field of the ${targetLabel}`, "",
                     "Text to append", action.append,
-                    (v) => applyAction({ ...action, append: v }), true,
+                    (v) => applyHere({ ...action, append: v }), true,
                     { title: `Add to the '${fieldName}' notes` });
                 log(`[Dashboard] Edit card rendered (structured append): target=${target}, field=${fieldName}, append=${String(action.append || "").length} chars, diff areas=${card.querySelectorAll(".diff-edit-area").length}, buttons=${card.querySelectorAll("button").length}.`);
                 if (Array.isArray(action.episodes) && action.episodes.length) {
@@ -14247,7 +14596,7 @@ async function init() {
                 addEditableDiff(card, edits, "replace",
                     `Text to replace in the ${targetLabel}`, action.find || "",
                     "New text", action.replace || "",
-                    (v) => applyAction({ ...action, replace: v }), true,
+                    (v) => applyHere({ ...action, replace: v }), true,
                     { title: _isDelete ? `Remove this from ${_editMeta ? _editMeta.fileLabel : targetLabel}` : (String(action.find || "").trim() ? `Change this in ${_editMeta ? _editMeta.fileLabel : targetLabel}` : `Add this to ${_editMeta ? _editMeta.fileLabel : targetLabel}`) });
             }
             // DIAGNOSTIC (2026-09-27): confirm the red/green diff actually
@@ -14465,7 +14814,7 @@ async function init() {
                     }
                     let result;
                 try {
-                    result = await applyAction(actionToApply);
+                    result = await applyHere(actionToApply);
                 } catch (err) {
                     const msg = err?.message || String(err);
                     const _secs = Array.from(card.querySelectorAll(".edit-sec"));
@@ -14517,8 +14866,14 @@ async function init() {
 
     /* Execute one approved action. Returns a human-readable result. */
     async function applyAction(action) {
-        const resultBox = $("assistant-messages");  // results stay in the chat the action started in
-        const filled = applyFormAction(action, writeVisibleField);
+        // the session the action belongs to (its card's / run's), which may no longer be open
+        const sid = action._sid && action._sid !== "default" ? action._sid : window.crdSessionId();
+        const away = () => !!sid && sid !== window.crdSessionId();
+        const needOpen = () => {
+            if (away()) throw new Error("This belongs to another session. Open that session and approve it there.");
+        };
+        const resultBox = sid ? window.__chatBoxFor(sid) : $("assistant-messages");  // results stay in the action's own chat
+        const filled = applyFormAction(action, away() ? (k, v) => writeStoredField(sessionForm(sid), k, v) : writeVisibleField);
         if (filled !== null) return filled;
         switch (action.type) {
             case "set_gpu": {
@@ -14537,12 +14892,13 @@ async function init() {
                 if (!/^https?:\/\//i.test(url)) {
                     throw new Error(`"${url.slice(0, 60) || "(empty)"}" is not a real download link. Pick a model from the browse result cards first — never approve a placeholder.`);
                 }
-                addModelRow(action.model_type || "checkpoints", url, action.filename || "");
+                if (away()) addStoredModel(sid, action.model_type || "checkpoints", url, action.filename || "");
+                else addModelRow(action.model_type || "checkpoints", url, action.filename || "");
                 // SERVER QUEUE SYNC (fix 2026-08-31): the server's queued_models
                 // must mirror the DOM rows or a generate right after add_model
                 // validates against a stale queue.
-                syncServerQueue();
-                return "Model row added." + (triggerLiveDownload(action) ? "" : "");
+                syncServerQueue(sid);
+                return "Model row added." + (triggerLiveDownload(action, sid) ? "" : "");
             }
             case "search_civitai": {
                 // The BACKEND runs the search against Civitai's API — the URLs
@@ -14598,7 +14954,7 @@ async function init() {
                 });
                 if (!res.ok) throw new Error(res.error || "Could not add the custom node to the registry.");
                 // Append to the Custom Nodes box (dedupe by URL).
-                const box = $("nodes-input");
+                const box = away() ? { get value() { return sessionForm(sid).nodes || ""; }, set value(v) { sessionForm(sid).nodes = v; } } : $("nodes-input");
                 const existing = (box.value || "").split("\n").map((s) => s.trim()).filter(Boolean);
                 if (!existing.includes(url)) {
                     existing.push(url);
@@ -14609,9 +14965,10 @@ async function init() {
                 return `Custom node pack "${pack}" added to the registry and the Custom Nodes box.`;
             }
             case "clear_models":
-                $("model-rows").replaceChildren();
+                if (away()) sessionForm(sid).models = [];
+                else $("model-rows").replaceChildren();
                 // SERVER QUEUE SYNC (fix 2026-08-31): empty the server queue too.
-                syncServerQueue();
+                syncServerQueue(sid);
                 return "Model list cleared.";
             case "browse_models": {
                 const res = await api("/api/models/browse", {
@@ -14810,6 +15167,16 @@ async function init() {
             case "use_recipe": {
                 // Mirror the "Use" button: load the recipe and fill the form.
                 const recipe = await api(`/api/recipes/${encodeURIComponent(action.value)}`);
+                if (away()) {
+                    const form = sessionForm(sid);
+                    writeStoredField(form, "prompt", recipe.prompt || "");
+                    writeStoredField(form, "negative", recipe.negative_prompt || "");
+                    if (recipe.settings?.steps) writeStoredField(form, "steps", recipe.settings.steps);
+                    if (recipe.settings?.cfg) writeStoredField(form, "cfg", recipe.settings.cfg);
+                    queueGraphModels(recipe, sid);
+                    Object.assign(form, { selectedRecipe: recipe.id, hint: `Using recipe "${recipe.name}" — its own graph will be submitted.`, hintHidden: false });
+                    return `Recipe "${recipe.name}" selected — its own graph will be submitted.`;
+                }
                 $("prompt-input").value = recipe.prompt || "";
                 $("negative-input").value = recipe.negative_prompt || "";
                 if (recipe.settings?.steps) $("steps-input").value = recipe.settings.steps;
@@ -14848,16 +15215,18 @@ async function init() {
                         params: action.params || {},
                         context: action.context || "",
                         custom_nodes: action.custom_nodes || [],
+                        session_id: sid,
                     }),
                 });
                 if (!res.ok) throw new Error(res.error || "Could not build workflow");
                 // Make it the active workflow in the dropdown.
                 const opt = [...$("workflow-select").options].find((o) => o.value === res.workflow_id);
-                if (opt) $("workflow-select").value = res.workflow_id;
+                if (opt && away()) sessionForm(sid).workflow = res.workflow_id;
+                else if (opt) $("workflow-select").value = res.workflow_id;
                 return `Workflow built from the queued models (${res.workflow_id}) and selected.`;
             }
-            case "launch_pod": await startPod(); return "Pod launch started.";
-            case "terminate_pod": await terminatePod(); return "Pod terminated.";
+            case "launch_pod": needOpen(); await startPod(); return "Pod launch started.";   // startPod reads the form on screen
+            case "terminate_pod": await terminatePod(sid); return "Pod terminated.";
             case "generate": {
                 // READINESS GATE (fix 2026-09-01, seen live 2026-08-31 23:11:53):
                 // the action-card path (individual Approve / Approve All) fired
@@ -14867,14 +15236,18 @@ async function init() {
                 // action never submits before ComfyUI is ready (the backend also
                 // waits, but the user may terminate the pod during the long
                 // pre-submission phase, which then 404s /prompt on the dead pod).
-                const st = await api("/api/pod/status");
+                // built now, from this session's form: the user may open another one during the wait
+                const payload = buildGeneratePayload(away() ? sessionForm(sid) : readVisibleForm());
+                if (!payload) return "Nothing was queued — see the message.";
+                const owner = sid || ownSessionId();
+                const st = await fetchPodStatus(sid);
                 if (!st || !st.comfy_ready) {
                     log("[Dashboard] Pod is not ready yet — waiting for setup to finish before generating...", "warn");
-                    const ready = await waitForPodReady(1500);
+                    const ready = await waitForPodReady(1500, sid);
                     if (!ready) throw new Error("The pod did not become ready in time — generation cancelled.");
                     log("[Dashboard] Pod is ready — generating now.", "ok");
                 }
-                await generate();
+                await submitGeneratePayload(payload, owner);
                 return "Image queued — the pod will generate it when its turn comes.";
             }
             case "edit": {
@@ -14912,6 +15285,7 @@ async function init() {
                 return (res.message || "Memory updated.") + marked + roundNote;
             }
             case "request_visual_log": {
+                needOpen();   // it answers with a chat message, which goes to the open session
                 // VISUAL TASTE ANALYSIS consent gate (user-approved plan
                 // 2026-09-25): approving fetches the calibration log ONCE and
                 // hands it to the AI as the next chat message.
@@ -14920,6 +15294,7 @@ async function init() {
                 if (action.limit) qs.set("limit", String(action.limit));
                 const res = await api(`/api/assistant/visual-taste/log${qs.toString() ? `?${qs}` : ""}`);
                 const logText = res?.log || "(the calibration log could not be loaded)";
+                needOpen();
                 setTimeout(() => {
                     $("assistant-input").value =
                         `[VISUAL CALIBRATION LOG — the user APPROVED your request${action.criterion ? ` (criterion: ${String(action.criterion)})` : ""}. Use this ONLY for the current request and do NOT treat it as durable memory; durable taste lines belong in the visual profile via edit (target: taste_profile).]\n\n` +
@@ -14929,11 +15304,13 @@ async function init() {
                 return "Visual calibration log approved — attaching it to the next message.";
             }
             case "request_raw_access": {
+                needOpen();
                 // USER PERMISSION GATE (user mandate 2026-08-25): raw data is
                 // NEVER attached automatically. Approving this action fetches a
                 // bounded digest ONCE and hands it to the AI as the next chat
                 // message; it is up to the AI to use it only for this request.
                 const data = await api("/api/tracking");
+                needOpen();
                 const gens = Array.isArray(data?.generations) ? data.generations.slice(-20) : [];
                 const base = (p) => String(p || "").replace(/^.*[\\\\/]/, "");
                 const digest = gens.map((g) => {
@@ -15159,16 +15536,18 @@ async function init() {
        the moment ComfyUI is up), so the plan does not sit idle waiting for
        the next poll after the pod becomes ready (user report 2026-08-25). */
     let _podReadyResolvers = [];
-    window.__resolvePodReady = (ready) => {
-        for (const r of _podReadyResolvers) r(ready);
-        _podReadyResolvers = [];
+    // a waiter wakes only for its own session's pod_ready (an event without an id wakes all)
+    window.__resolvePodReady = (ready, eventSid) => {
+        const woken = _podReadyResolvers.filter((w) => !eventSid || w.sid === eventSid);
+        _podReadyResolvers = _podReadyResolvers.filter((w) => !woken.includes(w));
+        for (const w of woken) w.resolve(ready);
     };
-    async function waitForPodReady(timeoutSec) {
+    async function waitForPodReady(timeoutSec, sid = window.crdSessionId()) {
         const deadline = Date.now() + timeoutSec * 1000;
-        await new Promise((resolve) => { _podReadyResolvers.push(resolve); });
+        await Promise.race([new Promise((resolve) => { _podReadyResolvers.push({ sid, resolve }); }), sleep(3000)]);
         while (Date.now() < deadline) {
             try {
-                const st = await api("/api/pod/status");
+                const st = await fetchPodStatus(sid);
                 if (st && st.status === "running" && st.comfy_ready) {
                     log(`[Dashboard] Pod is ready (status=${st.status}, comfy_ready=${st.comfy_ready}).`, "ok");
                     return true;
@@ -15191,12 +15570,13 @@ async function init() {
         // progress) and waits for the model to leave the "active" list (i.e.
         // the download finished) before returning.
         const deadline = Date.now() + timeoutSec * 1000;
+        const sid = window.crdSessionId();
         while (Date.now() < deadline) {
             try {
-                const st = await api("/api/pod/status");
+                const st = await fetchPodStatus(sid);
                 if (st && st.status === "running" && st.comfy_ready) {
                     // Check the live-download store: is this model still active?
-                    const dl = await api("/api/pod/live-downloads");
+                    const dl = await api(withSid("/api/pod/live-downloads", sid));
                     const active = (dl && Array.isArray(dl.active)) ? dl.active : [];
                     const done = (dl && Array.isArray(dl.done)) ? dl.done : [];
                     const failed = (dl && Array.isArray(dl.failed)) ? dl.failed : [];
@@ -15442,7 +15822,17 @@ const summary = document.createElement("summary");
 
     /* Render a received plan as the plan card and hand it to the server-side agent. The one launch path,
        used by a finished reply and by the plan writer's "Run updated plan" button. */
-    async function sendPlanToAgent(plan, { text, conceptNames, runSessionId, planTransientEl }) {
+    /* The user's launch choices as they are on screen right now. */
+    function readLaunchPicks() {
+        return {
+            user_gpu_id: $("gpu-select") ? $("gpu-select").value || "" : "",
+            use_baked_image: $("use-baked-image") ? $("use-baked-image").checked : false,
+            strict_gpu: $("strict-gpu") ? $("strict-gpu").checked : false,
+            active_character: activeCharacterId || "",
+        };
+    }
+
+    async function sendPlanToAgent(plan, { text, conceptNames, runSessionId, planTransientEl, picks = readLaunchPicks() }) {
         // the session that asked for the plan, which may not be the one on screen
         const cc = chatContexts.get(runSessionId) || firstChat();
         const transcriptLines = cc.transcriptLines, assistantHistory = cc.assistantHistory;
@@ -15527,7 +15917,7 @@ const summary = document.createElement("summary");
             // USER GPU CONTROL (user mandate 2026-08-31): send the GPU
             // the user has selected in the dropdown so the agent's
             // launch_pod uses it. The AI can never choose a GPU.
-            const userGpuId = $("gpu-select") ? $("gpu-select").value || "" : "";
+            const userGpuId = picks.user_gpu_id;
             // AUTO-SELECT TRACKING (fix 2026-09-27, seen live 18:46 run):
             // when the agent runs with NO GPU in the dropdown, the backend
             // auto-picks one and updatePodUi() then writes that GPU into
@@ -15535,16 +15925,18 @@ const summary = document.createElement("summary");
             // reset clears the dropdown and the NEXT run auto-selects
             // again. A GPU the user picked by hand (non-empty dropdown)
             // is preserved (flag stays false).
-            state.gpuAutoSelected = !userGpuId;
+            const askedSid = runSessionId === "default" ? "" : runSessionId;
+            if (askedSid === window.crdSessionId()) state.gpuAutoSelected = !userGpuId;
+            else if (_bags[askedSid]) _bags[askedSid].gpuAuto = !userGpuId;
             // PERSISTED TOGGLE (2026-09-22): send the user's pre-built
             // ComfyUI image choice with every agent run so the agent's
             // launch_pod uses the SAME image the user picked in the UI
             // (the AI can never change this — user preference only).
-            const useBakedImage = $("use-baked-image") ? $("use-baked-image").checked : false;
+            const useBakedImage = picks.use_baked_image;
             // STRICT GPU MODE (2026-09-24, user request): the user's
             // "Use ONLY my picked GPU" choice rides with every agent run
             // so a sold-out pick FAILS instead of being substituted.
-            const strictGpu = $("strict-gpu") ? $("strict-gpu").checked : false;
+            const strictGpu = picks.strict_gpu;
             // RELIABILITY NET (report "Image names in plan", 2026-11-25):
             // if a generation step has no post_title of its own, fill it
             // from the concept name the AI printed for that image (in
@@ -15581,14 +15973,18 @@ const summary = document.createElement("summary");
                 // view. The backend turns its stored face_reference
                 // into the run's face_reference when no face chip is
                 // set, so a character's face is applied automatically.
-                active_character: activeCharacterId || "",
+                active_character: picks.active_character,
             };
             // RETRY SUPPORT (report "Retrying failed GPU", 2026-11-27):
             // keep the EXACT run request so a failed pod launch can be
             // retried with the same plan and settings.
-            window.__lastAgentRun = agentPayload;
+            const runSid = runSessionId === "default" ? "" : runSessionId;
+            window.__lastAgentRunBySession = window.__lastAgentRunBySession || {};
+            window.__lastAgentRunBySession[runSid] = agentPayload;
             window.__lastAgentRunSid = runSessionId;
-            window.__earlyPodActive = false;   // the plan now owns the pod (Retry re-runs the plan)
+            // the plan now owns the pod (Retry re-runs the plan)
+            if (runSid === window.crdSessionId()) window.__earlyPodActive = false;
+            else if (_bags[runSid]) _bags[runSid].flags.__earlyPodActive = false;
             const res = await api("/api/agent/start", {
                 method: "POST",
                 body: JSON.stringify(agentPayload),
@@ -15765,6 +16161,7 @@ const summary = document.createElement("summary");
         // NOT routed through the server AgentLoop. New agent plans are sent to
         // /api/agent/start and approved via the agent_approval_needed card.
         approve.addEventListener("click", async () => {
+            const planSid = window.crdSessionId();   // the plan's pod is this session's
             approve.disabled = true;
             deny.disabled = true;
             try {
@@ -15783,10 +16180,10 @@ const summary = document.createElement("summary");
                         throw new Error("No model is queued. Add a model (add_model / use_recipe) before generating — a pod with no checkpoint rejects every image.");
                     }
                     if (action.type === "generate") {
-                        const st = await api("/api/pod/status");
+                        const st = await fetchPodStatus(planSid);
                         if (!st || !st.comfy_ready) {
                             markStatus("ok", "⏳ Pod is not ready yet — waiting for setup to finish before generating...");
-                            const ready = await waitForPodReady(1500);
+                            const ready = await waitForPodReady(1500, planSid);
                             if (!ready) throw new Error("The pod did not become ready in time — generation cancelled.");
                             markStatus("ok", "✓ Pod is ready — generating now.");
                         }
@@ -15796,26 +16193,26 @@ const summary = document.createElement("summary");
                         continue;
                     }
                     if (action.type === "launch_pod") {
-                        const st = await api("/api/pod/status");
+                        const st = await fetchPodStatus(planSid);
                         if (st && (st.status === "running" || st.status === "creating" || st.status === "starting")) {
                             markStatus("ok", "✓ Pod is already running — continuing the plan.");
-                            await waitForPodReady(900);
+                            await waitForPodReady(900, planSid);
                             continue;
                         }
                     }
-                    await applyAction(action);
+                    await applyAction({ ...action, _sid: planSid });
                     if (action.type === "launch_pod") {
-                        const st = await api("/api/pod/status");
+                        const st = await fetchPodStatus(planSid);
                         if (st && (st.status === "running" || st.status === "creating" || st.status === "starting")) {
                             markStatus("ok", "✓ Pod is already running — continuing the plan.");
                         } else {
                             markStatus("ok", "⏳ Waiting for the pod to boot and models to install...");
-                            const ready = await waitForPodReady(900);
+                            const ready = await waitForPodReady(900, planSid);
                             if (!ready) throw new Error("The pod did not become ready in time.");
                             markStatus("ok", "✓ Pod is ready — continuing the plan.");
                         }
                     } else if (action.type === "add_model") {
-                        const st = await api("/api/pod/status");
+                        const st = await fetchPodStatus(planSid);
                         if (st && st.status === "running") {
                             markStatus("ok", "⏳ Waiting for the new model to install...");
                             await waitForModelInstalled(action.filename || "", 300);
@@ -16276,6 +16673,7 @@ const summary = document.createElement("summary");
             }));
             // Snapshot of what the user has selected in the forms right now,
             // so the assistant can see e.g. the chosen GPU before launch.
+            const launchPicks = readLaunchPicks();
             const uiState = {
                 selected_gpu: $("gpu-select").selectedOptions[0]?.textContent || "",
                 disk_gb: $("disk-input").value,
@@ -16345,9 +16743,9 @@ const summary = document.createElement("summary");
                     // The user's GPU dropdown + pre-built-image + strict-GPU choices, so an
                     // AI-requested early pod start honours them like an agent run does.
                     launch_prefs: {
-                        user_gpu_id: $("gpu-select") ? $("gpu-select").value || "" : "",
-                        use_baked_image: $("use-baked-image") ? $("use-baked-image").checked : false,
-                        strict_gpu: $("strict-gpu") ? $("strict-gpu").checked : false,
+                        user_gpu_id: launchPicks.user_gpu_id,
+                        use_baked_image: launchPicks.use_baked_image,
+                        strict_gpu: launchPicks.strict_gpu,
                     },
                     ...(pendingAssistantImageData
                         ? { image_data: pendingAssistantImageData }
@@ -17139,7 +17537,7 @@ const summary = document.createElement("summary");
             // real approval id). The backend executes each step, observes
             // results, self-corrects on failure, and streams progress.
             if (plan.length) {
-                await sendPlanToAgent(plan, { text, conceptNames, runSessionId, planTransientEl });
+                await sendPlanToAgent(plan, { text, conceptNames, runSessionId, planTransientEl, picks: launchPicks });
             }
             // PER-REPLY ACTION GROUP (user request 2026-09-27): the action cards
             // produced by THIS reply are wrapped in one .action-group container
