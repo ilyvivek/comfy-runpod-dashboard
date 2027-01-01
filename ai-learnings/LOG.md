@@ -1434,3 +1434,13 @@ Numbers: main 23 steps, avg ~113k (over), helpers: costs 12 steps/102k, investig
 Real misses: the main chat started at ~80k (hand-off + contract + broad greps) and printed a 235-line diff plus the newchat/retro files; one runpod_manager.py helper again over 100k; both helpers stopped once at the 5-hour limit; the Park edit anchor was written before seeing the lines and cost one extra test run.
 Good: no build; RunPod limit verified live before the contract; AI text, hazards check, costs and backend ran side by side; every test suite run in parallel; a review caught a possible double count.
 Next time: see the exact lines before writing an edit script, and review a backend diff function by function.
+
+## 2027-01-01 — Claude Code — Parallel sessions: Stop fixes, delete question, menu backend
+
+- Numbers: main chat ~23 steps, avg ~110k context; 5 helpers, 11-21 steps, avg 89-128k. No builds, no harness.
+- Done: Stop during launch/wake/race spares, delete question, per-session stop controls, menu backend, Gallery view of one session.
+- Good: five helpers worked at once on separate files from one contract; every diff's risky hunks reviewed before commit.
+- Miss: main chat started at ~60k and passed the cutoff at step 16; the first look printed whole menu code and the session store.
+- Miss: the 5-item stop-fix helper averaged 128k on one large file.
+- Miss: a repo-wide grep walked node_modules and dist and ran slowly; a Windows TEMP path inside xargs sh -c broke, so one batch of checks did not run and was repeated.
+- Next time: search only backend/ frontend/ scripts/; use the /c/... scratch path for check output.
