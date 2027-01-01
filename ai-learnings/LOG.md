@@ -1426,3 +1426,11 @@ Numbers: main chat 17 steps, 107k average; helpers 17-23 steps, 103-126k average
 Worked: a contract with exact request places before launch meant three helpers' work fitted together first time; the main chat reviewed only named functions; all 11 offline sets ran at once.
 Misses: every code helper passed 100k average although each had under 25 steps (4 items each in app.js / ah_create.js); reading the whole hand-off plus map cost the main chat ~25k at the start.
 Next time: 2 items per helper in app.js or ah_create.js.
+
+## 2027-01-01 — Claude Code — Parallel sessions: costs per session, hourly spending limit
+
+Task: parallel sessions, rest of stage 4 (costs per session, page check) and stage 5 backend (hourly spending limit instead of a pod maximum).
+Numbers: main 23 steps, avg ~113k (over), helpers: costs 12 steps/102k, investigator 8/84k, spend limit 19/136k (over), page check ~20 steps.
+Real misses: the main chat started at ~80k (hand-off + contract + broad greps) and printed a 235-line diff plus the newchat/retro files; one runpod_manager.py helper again over 100k; both helpers stopped once at the 5-hour limit; the Park edit anchor was written before seeing the lines and cost one extra test run.
+Good: no build; RunPod limit verified live before the contract; AI text, hazards check, costs and backend ran side by side; every test suite run in parallel; a review caught a possible double count.
+Next time: see the exact lines before writing an edit script, and review a backend diff function by function.

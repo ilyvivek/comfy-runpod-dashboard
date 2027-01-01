@@ -230,3 +230,5 @@ helper** — the user never has to switch the main chat's model or thinking leve
 101. - A rewrite of one large module (e.g. generation_queue.py) goes to two helpers in sequence, code first and its test file second; one helper doing both averaged 147k context (repeat miss: bloated helper). (Claude Code, 2027-01-01)
 102. - A helper working in app.js or ah_create.js gets at most 2 items; five helpers with 4 items each averaged 103-126k context in under 25 steps (repeat miss: bloated helper). (Claude Code, 2027-01-01)
 103. - When a helper reports it dropped a behaviour to avoid a mix-up (e.g. no auto-fix for a background session), treat it as a gap and brief the replacement at once, not as done. (Claude Code, 2027-01-01)
+104. Look at the exact lines before writing an edit script for them; never put the first look and the edit in the same command (a guessed anchor failed and cost a full test re-run). (Claude Code, 2027-01-01)
+105. Never print newchat.md, retro.md and a full diff in the same late step; once the cutoff is near, read only the named risky hunks (repeat miss: long chat). (Claude Code, 2027-01-01)
