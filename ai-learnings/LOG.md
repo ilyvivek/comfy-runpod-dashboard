@@ -1467,3 +1467,10 @@ Numbers: main chat 26 steps at 183k average (user lifted the cutoff mid-chat); h
 Good: all offline and page checks run side by side; every bundled module and screen file compared with the source after the build.
 Misses: main chat far over the size limit (about 90k of diffs were read in 5 steps); the build stopped on an outdated marker (repeat of rule 71) because only data-file markers were checked before it, not code markers.
 Next time: run every code marker against the compiled source before a build, and check what the user sees when the helper launches the app.
+
+## 2027-01-01 — Antigravity — Remove model-baked GHCR images and optimize lean comfy-base
+
+- **Task:** Optimize and test model-baked GHCR images, then pivot to lean `comfy-base:latest` with RunPod layer cache reuse.
+- **Numbers:** Main 32 steps (avg 65k, 85% cache hit); 1 Hydrogen (Low) helper 11 steps (avg 43k, 86% cache hit); 0 foreground waits >60s; 1 background exe rebuild in helper.
+- **Misses:** Asked the user to trigger GitHub Actions manually before automating it via the GitHub API; initially added `force-compression=true` to `build-image.yml` before catching that it changes `runpod/pytorch` layer digests and breaks RunPod host cache reuse.
+- **Strategy for next time:** Always trigger and monitor GitHub Actions workflows via the GitHub API directly in a background script, and avoid `force-compression=true` on images built `FROM runpod/pytorch` so host layer caches stay valid.
