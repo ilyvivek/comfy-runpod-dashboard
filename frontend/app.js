@@ -126,14 +126,18 @@ function formatUsage(usage) {
     return s;
 }
 
-function updateTokenLine(usage) {
+function updateTokenLine(usage, cc) {
     if (!usage || typeof usage !== "object") return;
     const t = Number(usage.total_tokens) || 0;
     const ctx = Number(usage.context_tokens) || Number(usage.prompt_tokens) || 0;
     const cost = Number(usage.cost ?? usage.total_cost) || 0;
-    if (t) state.chatTokensTotal = (state.chatTokensTotal || 0) + t;
-    if (ctx) state.lastContextTokens = ctx;
-    if (cost) state.chatCostTotal = (state.chatCostTotal || 0) + cost;
+    // a reply in a hidden session counts towards that session, not the one on screen
+    const hidden = !!(cc && cc !== visibleChat);
+    const into = hidden ? (cc.saved || (cc.saved = {})) : state;
+    if (t) into.chatTokensTotal = (into.chatTokensTotal || 0) + t;
+    if (ctx) into.lastContextTokens = ctx;
+    if (cost) into.chatCostTotal = (into.chatCostTotal || 0) + cost;
+    if (hidden) return;
     const el = $("assistant-token-line");
     if (!el) return;
     const parts = [];
@@ -1473,13 +1477,63 @@ let assistantModelVision = true;   // assume vision until the model list loads
 // The filenames of images generated in THIS conversation (inline cards), in
 // order. Cleared on Clear chat. Used by the include-images feature.
 let conversationInlineImages = [];
-// Mods_to_make.md line 19 (2026-09-28): Clear must STOP the in-flight AI
-// connection. activeChatAbort aborts the current chat stream; chatAbortGen is
-// bumped on Clear so any late SSE event from the aborted request is ignored
-// (never streamed into the app, never added to the next request's history).
-let activeChatAbort = null;
-let chatAbortGen = 0;
+// Clear and Stop end the in-flight AI connection of their own session only.
+// Each context counts its own Clears (gen); a reply only stops for a Clear of its own session.
 const activeChatRuns = new Map(); // sessionId -> AbortController
+
+/* PARALLEL SESSIONS: every chat session has its own context and its own message box. Only the
+   visible box is in the page and carries id="assistant-messages"; hidden ones are kept detached,
+   so their replies, cards and timers go on. */
+const chatContexts = new Map();  // sessionId -> context
+const runChats = new Map();      // agent run id -> sessionId
+const chatBoxHooks = [];         // run once for every message box, present and future
+let visibleChat = null;
+
+function makeChatContext(sid, box) {
+    box.classList.add("chat-box");
+    return {
+        sid, box, assistantHistory: [], transcriptLines: [], inlineImages: [], pendingCards: new Set(),
+        parked: [],       // approval cards waiting to go back into the generation panel
+        saved: null,      // this session's chat fields of `state` while it is hidden
+        gen: 0, loaded: false, unsaved: false, lastShown: Date.now(), scrollTop: 0, atBottom: true, aiConfigId: "",
+    };
+}
+function firstChat() {
+    if (!visibleChat) {
+        visibleChat = makeChatContext("default", $("assistant-messages"));
+        visibleChat.inlineImages = conversationInlineImages;
+        chatContexts.set("default", visibleChat);
+    }
+    return visibleChat;
+}
+function newChatContext(sid) {
+    const box = firstChat().box.cloneNode(false);
+    box.removeAttribute("id");
+    box.className = "assistant-messages";
+    box.appendChild(chatEmptyEl());
+    const cc = makeChatContext(sid, box);
+    chatContexts.set(sid, cc);
+    for (const fn of chatBoxHooks) {
+        try { fn(box); } catch (e) { console.warn("[Chat] A message box hook failed:", e); }
+    }
+    return cc;
+}
+window.__onChatBox = (fn) => {
+    firstChat();
+    chatBoxHooks.push(fn);
+    for (const cc of chatContexts.values()) fn(cc.box);
+};
+/* The chat an agent event belongs to: its session_id, else the run id this page started. */
+function chatForEvent(data, what) {
+    const sid = (data && data.session_id) || (data && data.run_id && runChats.get(data.run_id)) || "";
+    const cur = firstChat();
+    if (!sid) {
+        console.warn(`[Sessions] Agent event "${what}" carries no session_id and no known run id - using the chat on screen.`);
+        return cur;
+    }
+    if (cur.sid === sid) return cur;
+    return chatContexts.get(sid) || newChatContext(sid);
+}
 
 function currentChatSessionId() {
     try {
@@ -3152,7 +3206,9 @@ function syncGenPanelHome() {
     if (!list || !box) return;
     if (genPanelActive()) {
         for (const el of Array.from(box.querySelectorAll(".gen-block, .gen-progress-card, .action-card, .msg-image"))) {
-            if (el.parentElement === box) list.appendChild(el);
+            if (el.parentElement !== box) continue;
+            if (el.classList.contains("action-card") && !el.dataset.ses) el.dataset.ses = firstChat().sid;
+            list.appendChild(el);
         }
         const has = list.querySelector(".gen-block, .gen-progress-card, .action-card, .msg-image") !== null;
         if (has) openGenPanel(); else closeGenPanel();
@@ -4497,7 +4553,7 @@ function handleProgressEvent(event) {
         const runId = data && data.run_id;
         if (runId && window.__agentPlanCards) {
             for (const [card] of window.__agentPlanCards) {
-                if (card._runId === undefined || card._runId === runId) {
+                if (card._runId === runId || (card._runId === undefined && (!data.session_id || card._sid === data.session_id))) {
                     card._runId = runId;
                 }
             }
@@ -4506,18 +4562,18 @@ function handleProgressEvent(event) {
     } else if (type === "agent_step_start") {
         const stepIdx = (data && data.step_index) ?? 0;
         const note = (data && data.note) || JSON.stringify((data && data.step && data.step.action) || {});
-        appendAgentLine(`▶ Step ${stepIdx + 1}: ${note}`);
+        appendAgentLine(`▶ Step ${stepIdx + 1}: ${note}`, "", data);
     } else if (type === "agent_step_done") {
         if (data && data.fix) {
             // SELF-CORRECT VISIBILITY (user request 2026-09-22): a fix step's
             // result is rendered with a wrench marker so the user can SEE the
             // AI diagnosing and fixing a failed step in real time.
-            appendAgentLine(`  🔧 AI self-correct fix: ${(data && data.result) || "done"}`, "ok");
+            appendAgentLine(`  🔧 AI self-correct fix: ${(data && data.result) || "done"}`, "ok", data);
         } else {
-            appendAgentLine(`  ✓ ${(data && data.result) || "done"}`);
+            appendAgentLine(`  ✓ ${(data && data.result) || "done"}`, "", data);
         }
     } else if (type === "agent_step_failed") {
-        appendAgentLine(`  ✕ ${(data && data.error) || "failed"}`, "err");
+        appendAgentLine(`  ✕ ${(data && data.error) || "failed"}`, "err", data);
         // DEAD-URL RESOLVE BUTTON (user mandate 2026-09-23): when an add_model
         // step fails because its URL is DEAD, offer a button that opens the
         // stall popup for that model (repair / replace URL / upload to HF /
@@ -4534,8 +4590,8 @@ function handleProgressEvent(event) {
                 url: failedAction.url || "",
                 type: failedAction.model_type || "",
             }));
-            appendAgentLine(`  → The link for '${failedAction.filename || "?"}' is dead. Click to repair/replace it.`, "warn");
-            const msgBox = $("assistant-messages");
+            appendAgentLine(`  → The link for '${failedAction.filename || "?"}' is dead. Click to repair/replace it.`, "warn", data);
+            const msgBox = chatForEvent(data, type).box;
             if (msgBox) {
                 msgBox.appendChild(btn);
                 msgBox.scrollTop = msgBox.scrollHeight;
@@ -4547,14 +4603,14 @@ function handleProgressEvent(event) {
         // user never thinks the app is stuck and closes it mid-fix.
         const phase = (data && data.phase) || "";
         if (phase === "asking") {
-            appendAgentLine(`  🔧 Step ${(data && data.step_num) || "?"} failed — asking the AI to fix it (this can take up to a minute)...`, "warn");
+            appendAgentLine(`  🔧 Step ${(data && data.step_num) || "?"} failed — asking the AI to fix it (this can take up to a minute)...`, "warn", data);
         } else if (phase === "reply") {
-            appendAgentLine(`  🔧 AI diagnosis received — applying the fix...`, "ok");
+            appendAgentLine(`  🔧 AI diagnosis received — applying the fix...`, "ok", data);
         }
     } else if (type === "url_repair_done") {
         // Background URL repair result (dead model link fixed for FUTURE runs).
         if (data && data.ok) {
-            appendAgentLine(`  🔧 Broken URL repaired for '${(data && data.filename) || "?"}' — a working link was found, verified, and saved to the recipe library.`, "ok");
+            appendAgentLine(`  🔧 Broken URL repaired for '${(data && data.filename) || "?"}' — a working link was found, verified, and saved to the recipe library.`, "ok", data);
             log(`[URLRepair] '${(data && data.filename) || "?"}' repaired — future runs will use the working URL.`, "ok");
         } else {
             appendAgentLine(`  ⚠ Could not find a working URL for '${(data && data.filename) || "?"}' (${(data && data.error) || "unknown reason"}). The model may need a manual link in the Recipe Library.`, "err");
@@ -4627,7 +4683,7 @@ function handleProgressEvent(event) {
         let msg = `[Agent] Run ${runId || "?"} finished: ${outcome}.`;
         if (outcome === "done" && data.done_count !== undefined) msg += ` (${data.done_count} step(s) succeeded)`;
         if (data && data.error) msg += ` Error: ${data.error}`;
-        appendAgentLine(msg, outcome === "done" ? "ok" : "err");
+        appendAgentLine(msg, outcome === "done" ? "ok" : "err", data);
         if (window.__agentPlanCards && runId) {
             for (const [card, meta] of window.__agentPlanCards) {
                 if (card._runId === runId) {
@@ -4712,9 +4768,14 @@ function setPlanStatusLine(el, kind, text) {
 }
 
 /* Agent live-run line appended into the assistant messages pane. */
-function appendAgentLine(text, kind = "") {
+function appendAgentLine(text, kind = "", data = null) {
     try {
-        const box = $("assistant-messages");
+        const cc = data ? chatForEvent(data, "step line") : firstChat();
+        const box = cc.box;
+        let runBody = null;
+        if (data && data.run_id && window.__agentPlanCards) {
+            for (const [pc] of window.__agentPlanCards) if (pc._runId === data.run_id) runBody = pc._agentActionsBody || null;
+        }
         const line = document.createElement("div");
         line.className = "msg msg-agent" + (kind === "err" ? " msg-err" : "");
         // TIMELINE DOT (UI refinement 2026-09-26): a small status dot so the
@@ -4730,7 +4791,7 @@ function appendAgentLine(text, kind = "") {
         // step lines live inside the plan card's collapsed "Agent actions"
         // <details>; fall back to the generation block / chat box when no
         // plan card is active.
-        const target = activeAgentActionsBody || activeGenBlock || box;
+        const target = runBody || (cc === visibleChat ? (activeAgentActionsBody || activeGenBlock || box) : box);
         // AUTO-SCROLL ONLY WHEN ALREADY AT THE BOTTOM (user request 2026-09-26):
         // forcing the panel to the bottom on every agent line prevented the
         // user from scrolling up to read earlier output.
@@ -4772,6 +4833,8 @@ function handleAgentApproval(data) {
     card.className = "action-card";
     card.dataset.runId = runId;
     card.dataset.approvalId = approvalId;
+    const chatOf = chatForEvent(data, "approval");
+    card.dataset.ses = chatOf.sid;
 
     const title = document.createElement("div");
     title.className = "action-title";
@@ -4937,7 +5000,7 @@ function handleAgentApproval(data) {
             // stays in sync.
             if (window.__agentPlanCards) {
                 for (const [pc] of window.__agentPlanCards) {
-                    if (!pc._runId) { pc._runId = runId; pc._pendingApprovalId = approvalId; }
+                    if (!pc._runId && (!pc._sid || pc._sid === card.dataset.ses)) { pc._runId = runId; pc._pendingApprovalId = approvalId; }
                 }
             }
         } catch (err) {
@@ -4962,6 +5025,14 @@ function handleAgentApproval(data) {
         }
     });
 
+    // the card belongs to its own session: shown now when that session is on screen, else kept for it
+    if (chatOf !== visibleChat) {
+        chatOf.unsaved = true;
+        if (genPanelActive()) chatOf.parked.push(card);
+        else chatOf.box.appendChild(card);
+        log(`[Sessions] Approval card for session ${chatOf.sid} is waiting there (not the session on screen).`);
+        return;
+    }
     const dest = genDestination();
     dest.appendChild(card);
     if (dest && dest.id === "chat-gen-list") openGenPanel();
@@ -12148,8 +12219,9 @@ async function init() {
 
     // ---- AI assistant panel (right-edge notch, full height) ----
     const panel = $("assistant-panel");
-    const assistantHistory = [];
-    const transcriptLines = [];  // full transcript incl. proposals, for the Copy button
+    // these four always point at the chat on screen (bindChat); a running reply keeps its own context
+    let assistantHistory = firstChat().assistantHistory;
+    let transcriptLines = firstChat().transcriptLines;  // full transcript incl. proposals, for the Copy button
 
     /* CHARACTERS & BODY TYPES (2026-09-27): the AI emits a create definition in
        several shapes — nested under "character"/"body_type", under "changes"
@@ -12413,25 +12485,31 @@ async function init() {
         }
     });
 
-    // ---- Clear chat button (2026-09-21): wipe the conversation and start fresh ----
-    $("assistant-clear")?.addEventListener("click", () => {
-        cancelRevert("chat cleared or session changed");
-        if (closeEditModal) closeEditModal("chat cleared");
-        // Mods_to_make.md line 19 (2026-09-28): STOP the in-flight AI connection.
-        // Abort the current stream and bump the generation so any late event from
-        // the aborted request is ignored (never streamed, never added to history).
-        chatAbortGen += 1;
-        const _curSid = currentChatSessionId();
-        const _curCtrl = activeChatRuns.get(_curSid);
-        if (_curCtrl) {
-            try { _curCtrl.abort(); } catch (e) { /* ignore */ }
-            activeChatRuns.delete(_curSid);
-        }
-        if (activeChatAbort) {
-            try { activeChatAbort.abort(); } catch (e) { /* ignore */ }
-            activeChatAbort = null;
-        }
-        syncAssistantSendButton();
+    // The chat fields of `state` that belong to one session.
+    function chatFields(from) {
+        const f = from || {};
+        return {
+            conversationId: f.conversationId || (crypto.randomUUID ? crypto.randomUUID() : `conv-${Date.now()}-${Math.random().toString(16).slice(2)}`),
+            chatTokensTotal: f.chatTokensTotal || 0,
+            lastContextTokens: f.lastContextTokens || 0,
+            chatCostTotal: f.chatCostTotal || 0,
+            attachCounter: f.attachCounter || 0,
+            attachments: f.attachments || [],
+            lastSentAttachments: f.lastSentAttachments || [],
+            chatAttachments: f.chatAttachments || [],
+            referenceImage: f.referenceImage || "",
+            lastUserRequest: f.lastUserRequest || "",
+        };
+    }
+
+    function refreshTokenLine() {
+        const el = $("assistant-token-line");
+        if (el) { el.textContent = ""; el.hidden = true; }
+        updateTokenLine({});
+    }
+
+    // Empty the chat on screen. Never stops a reply and never talks to the backend.
+    function wipeVisibleChat() {
         assistantHistory.length = 0;   // API history (sent with the next request)
         transcriptLines.length = 0;    // Copy-transcript buffer
         // INCLUDE IMAGES IN MESSAGES (user request 2026-09-27): a fresh chat has
@@ -12445,79 +12523,169 @@ async function init() {
         const actionbar = $("assistant-actionbar");
         if (actionbar) actionbar.innerHTML = "";
         pendingCards.clear();
-        // TRULY FRESH (fix 2026-09-22, user mandate): Clear Chat must start a
-        // new conversation with NOTHING from the previous chat — the backend's
-        // log ring buffer (which feeds the AI's snapshot) and the server-side
-        // agent state are cleared too, so no prior-turn log line or stale
-        // form/workflow/recipe state can leak into the next request.
-        try { api("/api/assistant/clear-context", { method: "POST" }); } catch (e) { /* best-effort */ }
-        // TOKEN USAGE (Mods_to_make.md line 23, 2026-10-02): a fresh chat resets
-        // the running total + context size.
-        state.chatTokensTotal = 0;
-        state.lastContextTokens = 0;
-        state.chatCostTotal = 0;
-        // CONVERSATION ID (user report 2026-11-28, "Cost tracking"): a fresh chat
-        // starts a NEW conversation so its cost is tracked separately.
-        state.conversationId = (crypto.randomUUID ? crypto.randomUUID() : `conv-${Date.now()}-${Math.random().toString(16).slice(2)}`);
-        // ATTACHMENTS (user report 2026-11-25): a fresh chat restarts the
-        // attachment numbering at 1 and clears the tray.
-        state.attachCounter = 0;
-        state.attachments = [];
-        state.lastSentAttachments = [];
-        state.chatAttachments = [];
-        state.referenceImage = "";
+        // A fresh chat: new conversation id (cost tracked apart), zero totals, no attachments.
+        Object.assign(state, chatFields(null));
         renderAttachTray();
         if (window.__ahControls && typeof window.__ahControls.reset === "function") window.__ahControls.reset();
-        const _tokEl = $("assistant-token-line");
-        if (_tokEl) { _tokEl.textContent = ""; _tokEl.hidden = true; }
+        refreshTokenLine();
+    }
+
+    // ---- Clear chat button (2026-09-21): wipe the conversation and start fresh ----
+    $("assistant-clear")?.addEventListener("click", () => {
+        cancelRevert("chat cleared");
+        if (closeEditModal) closeEditModal("chat cleared");
+        // STOP this session's in-flight reply only; bump its generation so any late
+        // event from the aborted request is ignored. Other sessions go on.
+        const cc = visibleChat;
+        cc.gen += 1;
+        const _curSid = currentChatSessionId();
+        const _curCtrl = activeChatRuns.get(_curSid);
+        if (_curCtrl) {
+            try { _curCtrl.abort(); } catch (e) { /* ignore */ }
+            activeChatRuns.delete(_curSid);
+        }
+        syncAssistantSendButton();
+        wipeVisibleChat();
+        cc.loaded = true;
+        // The backend's log buffer, thinking history and agent launch state for THIS session go too.
+        try {
+            api("/api/assistant/clear-context", { method: "POST", body: JSON.stringify({ session_id: _curSid === "default" ? "" : _curSid }) });
+        } catch (e) { /* best-effort */ }
         log("Chat cleared — history, transcript, pending cards, and backend context reset.", "ok");
-        if (!window.__chatSilentClear) toast("Chat cleared — starting fresh.", "success");
+        toast("Chat cleared — starting fresh.", "success");
     });
+
+    function bindChat(cc) {
+        visibleChat = cc;
+        assistantHistory = cc.assistantHistory;
+        transcriptLines = cc.transcriptLines;
+        pendingCards = cc.pendingCards;
+        conversationInlineImages = cc.inlineImages;
+    }
+
+    /* Put one session's chat on screen. Returns true when it was already live in this page
+       (nothing to restore), false when the caller must fill it from the saved copy (set). */
+    function showChat(sid) {
+        const old = firstChat();
+        if (!sid) return false;
+        if (old.sid === sid) return old.loaded;
+        if (old.sid === "default" && !chatContexts.has(sid)) {
+            chatContexts.delete("default");
+            old.sid = sid;
+            chatContexts.set(sid, old);
+            return old.loaded;
+        }
+        cancelRevert("session changed");
+        if (closeEditModal) closeEditModal("session switched");
+        old.saved = chatFields(state);
+        old.aiConfigId = typeof window.__getActiveAiConfigId === "function" ? window.__getActiveAiConfigId() : "";
+        old.scrollTop = old.box.scrollTop;
+        old.atBottom = old.box.scrollHeight - old.box.scrollTop - old.box.clientHeight < 90;
+        const panelList = $("chat-gen-list");
+        if (panelList) {
+            for (const el of Array.from(panelList.querySelectorAll(".action-card[data-ses]"))) {
+                if (el.dataset.ses !== old.sid) continue;
+                el.remove();
+                old.parked.push(el);
+            }
+        }
+        const cc = chatContexts.get(sid) || newChatContext(sid);
+        old.box.removeAttribute("id");
+        cc.box.id = "assistant-messages";
+        old.box.replaceWith(cc.box);
+        bindChat(cc);
+        cc.lastShown = Date.now();
+        Object.assign(state, chatFields(cc.saved));
+        cc.saved = null;
+        const actionbar = $("assistant-actionbar");
+        if (actionbar) actionbar.innerHTML = "";
+        renderAttachTray();
+        if (window.__ahControls && typeof window.__ahControls.reset === "function") window.__ahControls.reset();
+        refreshTokenLine();
+        for (const card of cc.parked.splice(0)) {
+            if (genPanelActive()) { $("chat-gen-list").appendChild(card); openGenPanel(); } else cc.box.appendChild(card);
+        }
+        cc.box.scrollTop = cc.atBottom ? cc.box.scrollHeight : cc.scrollTop;
+        syncAssistantSendButton();
+        window.dispatchEvent(new CustomEvent("ah-chat-box"));
+        window.dispatchEvent(new CustomEvent("ah-session-changed"));
+        freeOldChats();
+        return cc.loaded;
+    }
+
+    // Keep the 8 most recent chats live; older ones that are idle and saved are read back from disk later.
+    function freeOldChats() {
+        const spare = Array.from(chatContexts.values())
+            .filter((c) => c !== visibleChat)
+            .sort((a, b) => b.lastShown - a.lastShown)
+            .slice(7)
+            .filter((c) => !activeChatRuns.has(c.sid) && !c.unsaved && !c.pendingCards.size && !c.parked.length && !c.box.querySelector(".plan-status.sending"));
+        for (const c of spare) chatContexts.delete(c.sid);
+    }
+
+    function chatSnapshot(cc) {
+        const onScreen = cc === visibleChat;
+        const f = onScreen ? state : (cc.saved || {});
+        return {
+            history: cc.assistantHistory.map((h) => ({ role: h.role, content: typeof h.content === "string" ? h.content : JSON.stringify(h.content), ...(h.mid ? { mid: h.mid } : {}) })),
+            transcript: cc.transcriptLines.slice(),
+            html: cc.box ? chatHtmlForSave(cc.box) : "",
+            inline: cc.inlineImages.map((x) => ({ name: x.name, url: x.url })),
+            meta: {
+                conversation_id: f.conversationId || "",
+                tokens_total: f.chatTokensTotal || 0,
+                context_tokens: f.lastContextTokens || 0,
+                cost_total: f.chatCostTotal || 0,
+                ...(!onScreen && cc.aiConfigId ? { ai_config_id: cc.aiConfigId } : {}),
+            },
+        };
+    }
 
     /* SESSIONS HOOK (After Hours Create page, 2026-12-18): lets the Sessions rail save and restore
        a WHOLE conversation — the AI's own memory (assistantHistory), the transcript, the rendered
        chat (plan cards, images) and the include-images list — so a resumed session continues
        exactly where it stopped. get() reads, set() restores, reset() starts empty, busy() says
        whether the agent is still streaming a reply (a switch must wait for it). */
-    function _chatStateReset() {
-        if (closeEditModal) closeEditModal("chat reset or session switch");
-        const clr = $("assistant-clear");
-        window.__chatSilentClear = true;
-        try { if (clr) clr.click(); } finally { window.__chatSilentClear = false; }
-    }
     // collapse / expand of the plan writer and Nano Banana panels, delegated so it survives a restore
-    $("assistant-messages")?.addEventListener("click", (e) => {
+    window.__onChatBox((chatBox) => chatBox.addEventListener("click", (e) => {
         const head = e.target.closest(".pw-header");
         if (!head || (e.target.closest("button") && !e.target.closest(".pw-toggle"))) return;
         const card = head.closest(".pw-card");
         const collapsed = card.classList.toggle("is-collapsed");
         const btn = head.querySelector(".pw-toggle");
         if (btn) btn.textContent = collapsed ? "▸" : "▾";
-    });
+    }));
 
     window.__chatState = {
-        busy() { return activeChatRuns.size > 0 || !!activeChatAbort; },
+        busy() { return activeChatRuns.size > 0; },
         busySessions() { return Array.from(activeChatRuns.keys()); },
         isSessionBusy(id) { return !!id && activeChatRuns.has(id); },
         syncSendButton: syncAssistantSendButton,
-        get() {
-            const box = $("assistant-messages");
-            return {
-                history: assistantHistory.map((h) => ({ role: h.role, content: typeof h.content === "string" ? h.content : JSON.stringify(h.content), ...(h.mid ? { mid: h.mid } : {}) })),
-                transcript: transcriptLines.slice(),
-                html: box ? chatHtmlForSave(box) : "",
-                inline: conversationInlineImages.map((x) => ({ name: x.name, url: x.url })),
-                meta: {
-                    conversation_id: state.conversationId || "",
-                    tokens_total: state.chatTokensTotal || 0,
-                    context_tokens: state.lastContextTokens || 0,
-                    cost_total: state.chatCostTotal || 0,
-                },
-            };
+        get() { return chatSnapshot(firstChat()); },
+        show: showChat,
+        // a hidden session's live chat, for saving it; null when there is nothing safe to save
+        getHidden(sid) {
+            const cc = chatContexts.get(sid);
+            return cc && cc !== visibleChat && cc.loaded ? Object.assign(chatSnapshot(cc), { box: cc.box }) : null;
         },
-        reset() { _chatStateReset(); },
+        unsavedHidden() { return Array.from(chatContexts.values()).filter((c) => c !== visibleChat && c.loaded && c.unsaved).map((c) => c.sid); },
+        markUnsaved(box) { for (const c of chatContexts.values()) if (c.box === box) { c.unsaved = true; return c === visibleChat || !c.loaded ? "" : c.sid; } return ""; },
+        markSaved(sid) { const c = chatContexts.get(sid); if (c) c.unsaved = false; },
+        // the session was deleted: stop its reply and forget its chat
+        drop(sid) {
+            const ctrl = activeChatRuns.get(sid);
+            if (ctrl) { try { ctrl.abort(); } catch (e) { /* ignore */ } activeChatRuns.delete(sid); }
+            const cc = chatContexts.get(sid);
+            if (cc && cc !== visibleChat) { cc.gen += 1; chatContexts.delete(sid); }
+            syncAssistantSendButton();
+        },
         set(s) {
-            _chatStateReset();
+            cancelRevert("chat restored");
+            if (closeEditModal) closeEditModal("chat restored");
+            const cc = firstChat();
+            // cards that arrived before this chat was read from disk stay below the restored text
+            const late = cc.loaded ? [] : Array.from(cc.box.children).filter((el) => !el.classList.contains("chat-empty"));
+            wipeVisibleChat();
             s = s || {};
             for (const h of (Array.isArray(s.history) ? s.history : [])) {
                 if (h && (h.role === "user" || h.role === "assistant")) assistantHistory.push({ role: h.role, content: String(h.content || ""), ...(h.mid ? { mid: String(h.mid) } : {}) });
@@ -12546,6 +12714,9 @@ async function init() {
             state.chatTokensTotal = Number(m.tokens_total) || 0;
             state.lastContextTokens = Number(m.context_tokens) || 0;
             state.chatCostTotal = Number(m.cost_total) || 0;
+            cc.aiConfigId = m.ai_config_id || "";
+            cc.loaded = true;
+            if (late.length) { const empty = cc.box.querySelector(":scope > .chat-empty"); if (empty) empty.remove(); cc.box.append(...late); }
             log(`[Sessions] Restored a conversation: ${assistantHistory.length} AI-memory entries, ${transcriptLines.length} transcript lines, ${conversationInlineImages.length} images.`, "ok");
         },
     };
@@ -12758,7 +12929,7 @@ async function init() {
        already exists); the GREEN side is editable — Approve applies it.
        `edits` collects getter functions so Approve applies the EDITED values. */
     const DIFF_MAX_HEIGHT = 360;  // ~20 lines; beyond this the box scrolls
-    const pendingCards = new Set();  // cards awaiting Approve/Deny
+    let pendingCards = firstChat().pendingCards;  // cards awaiting Approve/Deny
 
     /* SIDE-BY-SIDE TEXT EDITS (2026-12-30): old text left, new editable text right, changed words
        marked. A textarea cannot colour words, so a hidden-text copy ("mirror") sits behind it and
@@ -13072,7 +13243,7 @@ async function init() {
        batch is complete. */
     function updateGroupBar(group) {
         if (!group || !group._bar) return;
-        const pending = group._cards.filter((c) => pendingCards.has(c));
+        const pending = group._cards.filter((c) => (group._chat || visibleChat).pendingCards.has(c));
         if (pending.length === 0) {
             group._bar.approveAll.disabled = true;
             group._bar.denyAll.disabled = true;
@@ -13457,7 +13628,9 @@ async function init() {
         });
     }
 
-    function renderActionCard(action) {
+    function renderActionCard(action, cc = visibleChat) {
+        // the chat this card belongs to (a reply may finish while another session is on screen)
+        const transcriptLines = cc.transcriptLines, pendingCards = cc.pendingCards, assistantHistory = cc.assistantHistory;
         // TYPELESS-ACTION GUARD (fix 2026-09-25, seen live 11:51): the AI split
         // one update_visual_taste into {updates} + a typeless {reason, round};
         // the typeless object rendered an approvable card and Approve All died
@@ -14153,6 +14326,7 @@ async function init() {
 
     /* Execute one approved action. Returns a human-readable result. */
     async function applyAction(action) {
+        const resultBox = $("assistant-messages");  // results stay in the chat the action started in
         switch (action.type) {
             // UNDEFINED GUARD (fix 2026-09-22, seen live 16:16 run): a plan step
             // with a missing value used to set the prompt box to the literal
@@ -14209,7 +14383,7 @@ async function init() {
                     body: JSON.stringify({ query: action.query, types: action.types }),
                 });
                 const results = Array.isArray(res.results) ? res.results : [];
-                const out = $("assistant-messages");
+                const out = resultBox;
                 if (!results.length) return "Search finished: Civitai returned no usable results.";
                 for (const r of results) {
                     const rc = document.createElement("div");
@@ -14281,7 +14455,7 @@ async function init() {
                     }),
                 });
                 const results = Array.isArray(res.results) ? res.results : [];
-                const out = $("assistant-messages");
+                const out = resultBox;
                 if (!results.length) return "Browse finished: no usable models found.";
                 // Group the top results into THREE curated combinations
                 // (checkpoint + LoRA + settings), each with one "Add this
@@ -14397,7 +14571,7 @@ async function init() {
                     body: JSON.stringify({ prompt: action.prompt || "", limit: 3 }),
                 });
                 const combos = Array.isArray(res.combos) ? res.combos : [];
-                const out = $("assistant-messages");
+                const out = resultBox;
                 if (!combos.length) return "The recipe library is empty — import recipes first (the library is the only source of models/settings).";
                 const heading = document.createElement("div");
                 heading.className = "action-title";
@@ -15097,8 +15271,12 @@ const summary = document.createElement("summary");
     /* Render a received plan as the plan card and hand it to the server-side agent. The one launch path,
        used by a finished reply and by the plan writer's "Run updated plan" button. */
     async function sendPlanToAgent(plan, { text, conceptNames, runSessionId, planTransientEl }) {
-        const box = $("assistant-messages");
+        // the session that asked for the plan, which may not be the one on screen
+        const cc = chatContexts.get(runSessionId) || firstChat();
+        const transcriptLines = cc.transcriptLines, assistantHistory = cc.assistantHistory;
+        const sent = cc === visibleChat ? state : (cc.saved || {});
         const planCard = renderPlanCard(plan, { conceptNames });
+        planCard._sid = cc.sid;
         // Strip the legacy Approve/Deny buttons (frontend execution is
         // replaced by the server loop — approving here would be wrong).
         // FIXED (2026-09-20, found by the test harness): `hidden = true`
@@ -15128,7 +15306,7 @@ const summary = document.createElement("summary");
         const genBlock = document.createElement("div");
         genBlock.className = "gen-block";
         genBlock.appendChild(planCard);
-        const genDest = genDestination();
+        const genDest = genPanelActive() ? $("chat-gen-list") : cc.box;
         genDest.appendChild(genBlock);
         if (genDest && genDest.id === "chat-gen-list") openGenPanel();
         activeGenBlock = genBlock;
@@ -15213,6 +15391,7 @@ const summary = document.createElement("summary");
                 }
             }
             const agentPayload = {
+                session_id: runSessionId === "default" ? "" : runSessionId,
                 goal: goalText,
                 plan,
                 messages: assistantHistory.slice(-12).map((h) => ({ role: h.role, content: h.content })),
@@ -15223,8 +15402,8 @@ const summary = document.createElement("summary");
                 // pictures/clips attached to this run; the AI decides
                 // how each is used and names the FILENAME it wants — the
                 // app never pre-decides a use.
-                attachments: (state.lastSentAttachments || []).map((a) => ({ number: a.number, filenames: a.filenames, kind: a.kind })),
-                chat_attachments: (state.chatAttachments || []).map((a) => ({ number: a.number, filenames: a.filenames, kind: a.kind })),
+                attachments: (sent.lastSentAttachments || []).map((a) => ({ number: a.number, filenames: a.filenames, kind: a.kind })),
+                chat_attachments: (sent.chatAttachments || []).map((a) => ({ number: a.number, filenames: a.filenames, kind: a.kind })),
                 face_identities: [],
                 // ACTIVE CHARACTER (Stage 5 gap fix, 2026-10-02): the
                 // character the user marked active in the Characters
@@ -15245,6 +15424,7 @@ const summary = document.createElement("summary");
             });
             if (res && res.run_id) {
                 planCard._runId = res.run_id;
+                runChats.set(res.run_id, cc.sid);
                 tellSessionTag("ah-agent-run", { runId: res.run_id, sid: runSessionId });
                 // AUTONOMOUS EXECUTION (user mandate 2026-09-21): no
                 // approval cards — the agent runs the whole plan on its
@@ -15267,8 +15447,7 @@ const summary = document.createElement("summary");
                 } else {
                     const runLine = makePlanStatusLine("sending", "Plan running...");
                     planCard._runLine = runLine;
-                    const _runMsgBox = $("assistant-messages");
-                    if (_runMsgBox) _runMsgBox.appendChild(runLine);
+                    cc.box.appendChild(runLine);
                 }
                 log(`[Dashboard] Agent run started: ${res.run_id} (${plan.length} step(s)).`, "ok");
             } else {
@@ -15553,7 +15732,6 @@ const summary = document.createElement("summary");
             const ctrl = activeChatRuns.get(runSessionId);
             try { ctrl.abort(); } catch (e) { /* ignore */ }
             activeChatRuns.delete(runSessionId);
-            if (activeChatAbort === ctrl) activeChatAbort = null;
             syncAssistantSendButton();
             return;
         }
@@ -15567,9 +15745,16 @@ const summary = document.createElement("summary");
             else cancelRevert("the app sent a message", { keepInput: true });
         }
         const messageId = newMessageId();
-        // Mods_to_make.md line 19 (2026-09-28): capture the abort generation so a
-        // Clear during this stream makes the catch ignore the aborted request.
-        const myGen = chatAbortGen;
+        // THIS reply's own session: the user may look at another one while it streams, so
+        // everything below uses these and never the chat on screen.
+        const cc = firstChat();
+        cc.loaded = true;
+        const box = cc.box;
+        const assistantHistory = cc.assistantHistory, transcriptLines = cc.transcriptLines;
+        const conversationInlineImages = cc.inlineImages, pendingCards = cc.pendingCards;
+        const turnSessionId = runSessionId === "default" ? "" : runSessionId;
+        // capture the abort generation so a Clear of this session makes the catch ignore the request
+        const myGen = cc.gen;
         input.value = "";
         tellSessionTag("ah-session-chat", { sid: runSessionId, what: "sent" });
         // Remember the latest user request — the browse_models prereq gate
@@ -15579,9 +15764,8 @@ const summary = document.createElement("summary");
         autoGrowInput();  // shrink back to the single-line height after sending
         transcriptLines.push(`You: ${text}`);
 
-        const box = $("assistant-messages");
         // Remove the fresh-chat empty state on the first message (UI refinement).
-        const empty = $("chat-empty");
+        const empty = box.querySelector(":scope > .chat-empty");
         if (empty) empty.remove();
         // A new message starts a new generation context; the plan card (if any)
         // sets activeGenBlock again below.
@@ -15735,6 +15919,7 @@ const summary = document.createElement("summary");
         const pendingFetchCards = []; // fetch cards awaiting their receipts
         // A refused round's words are left out of the chat (they move into the handoff line). The
         // text itself is untouched: history and what the models receive stay the same.
+        let turnRefused = false; // the done event's `refused`
         let roundStart = 0;      // where the current model request's text begins in replyText
         let hiddenRange = null;  // [from, to] of replyText that is not drawn
         const shownText = (raw) => {
@@ -15909,7 +16094,7 @@ const summary = document.createElement("summary");
             if (reasoningText) transcriptLines.push(`   [Thinking]\n${reasoningText}`);
             if (shown) transcriptLines.push(`Assistant: ${shown}`);
             transcriptLines.push("   [Stopped by the user]");
-            try { window.dispatchEvent(new CustomEvent("ah-chat-turn")); } catch (e) { /* Sessions autosave hook */ }
+            try { window.dispatchEvent(new CustomEvent("ah-chat-turn", { detail: { sid: runSessionId } })); } catch (e) { /* Sessions autosave hook */ }
             log(`[Chat] Reply stopped by the user: kept ${shown.length} reply characters, ${reasoningText.length} thinking characters, ${fetchReceipts.length} fetch receipt(s).`);
         };
         try {
@@ -15942,6 +16127,10 @@ const summary = document.createElement("summary");
                 active_character: activeCharacterId || "",
                 active_body_type: activeBodyTypeId || "",
             };
+            // read now: after an await `state` may hold another session's values
+            const turnConversationId = state.conversationId;
+            const turnSent = (state.lastSentAttachments || []).slice();
+            const turnChatFiles = (state.chatAttachments || []).slice();
 
             // INCLUDE IMAGES IN MESSAGES (user request 2026-09-27): when the
             // menu option is ON and this conversation has generated images,
@@ -15966,7 +16155,6 @@ const summary = document.createElement("summary");
             // Mods_to_make.md line 19 (2026-09-28): a fresh AbortController per
             // send; Clear aborts it so no further data is received or streamed.
             const controller = new AbortController();
-            activeChatAbort = controller;
             thisChatController = controller;
             activeChatRuns.set(runSessionId, controller);
             syncAssistantSendButton();
@@ -15978,7 +16166,8 @@ const summary = document.createElement("summary");
                     message: text,
                     history: safeHistory,
                     ui_state: uiState,
-                    conversation_id: state.conversationId,
+                    session_id: turnSessionId,
+                    conversation_id: turnConversationId,
                     ...(Object.keys(lockedPayload).length ? { locked_settings: lockedPayload } : {}),
                     // The user's GPU dropdown + pre-built-image + strict-GPU choices, so an
                     // AI-requested early pod start honours them like an agent run does.
@@ -15995,10 +16184,10 @@ const summary = document.createElement("summary");
                     // clips attached to this turn. The AI decides how each is used
                     // and names the FILENAME it wants in its action — the app never
                     // pre-decides a use.
-                    ...((state.lastSentAttachments || []).length ? { attachments: (state.lastSentAttachments || []).map((a) => ({ number: a.number, filenames: a.filenames, kind: a.kind })) } : {}),
+                    ...(turnSent.length ? { attachments: turnSent.map((a) => ({ number: a.number, filenames: a.filenames, kind: a.kind })) } : {}),
                     // PRIOR-TURN ATTACHMENTS (user decision 2026-11-26): every file
                     // sent earlier this chat, so the AI can name one by number.
-                    ...((state.chatAttachments || []).length ? { chat_attachments: (state.chatAttachments || []).map((a) => ({ number: a.number, filenames: a.filenames, kind: a.kind })) } : {}),
+                    ...(turnChatFiles.length ? { chat_attachments: turnChatFiles.map((a) => ({ number: a.number, filenames: a.filenames, kind: a.kind })) } : {}),
                 }),
             });
             pendingAssistantImageData = null;
@@ -16028,7 +16217,7 @@ const summary = document.createElement("summary");
             let handoffLine = null;   // the one line that says the request went to the plan writer
             let pwContext = null;
 
-            const buildHandoffLine = (refused, refusedText) => {
+            const buildHandoffLine = (refused, refusedText, handedOff = true) => {
                 const el = document.createElement(refusedText ? "details" : "div");
                 el.className = "pw-handoff";
                 const head = document.createElement(refusedText ? "summary" : "div");
@@ -16037,7 +16226,7 @@ const summary = document.createElement("summary");
                     const who = document.createElement("span");
                     who.className = "pw-handoff-who";
                     who.textContent = "The main model";
-                    head.append(who, " refused. Handed to the plan writer.");
+                    head.append(who, handedOff ? " refused. Handed to the plan writer." : " refused.");
                 } else {
                     head.textContent = "Handed to the plan writer.";
                 }
@@ -16257,7 +16446,7 @@ const summary = document.createElement("summary");
             while (true) {
                 // Mods_to_make.md line 19 (2026-09-28): if Clear happened, stop
                 // reading immediately — nothing more is streamed into the app.
-                if (myGen !== chatAbortGen) { try { await reader.cancel(); } catch (e) { /* ignore */ } break; }
+                if (myGen !== cc.gen) { try { await reader.cancel(); } catch (e) { /* ignore */ } break; }
                 const { value, done: streamDone } = await reader.read();
                 if (streamDone) break;
                 buffer += decoder.decode(value, { stream: true });
@@ -16556,6 +16745,7 @@ const summary = document.createElement("summary");
                         planBlockedReason = typeof evt.plan_blocked_reason === "string" ? evt.plan_blocked_reason : "";
                         // PROMPT VIEWER (user request 2026-09-26): stash the exact
                         // prompt parts on this user message's button.
+                        turnRefused = !!evt.refused;
                         if (Array.isArray(evt.prompt_parts)) userMsg._promptParts = evt.prompt_parts;
                         if (typeof evt.model === "string") userMsg._promptModel = evt.model;
                         const who = handoffLine && handoffLine.querySelector(".pw-handoff-who");
@@ -16568,7 +16758,7 @@ const summary = document.createElement("summary");
                         // counts from OpenRouter — update the panel + remember this turn.
                         if (evt.usage && typeof evt.usage === "object") {
                             turnUsage = evt.usage;
-                            updateTokenLine(evt.usage);
+                            updateTokenLine(evt.usage, cc);
                         }
                         // Safety: any fetch card that never received its receipts.
                         for (const card of pendingFetchCards) {
@@ -16601,7 +16791,7 @@ const summary = document.createElement("summary");
             // `done` can beat the last animation-frame redraw: draw the streamed text now so no
             // card is left as a placeholder (or the reply, if nothing was streamed at all)
             const lastText = streamSegs.length ? streamedText : replyText;
-            if (lastText && splitByFences(lastText).some((s) => s.type === "fence" && s.fenceType === "card")) renderStream(lastText);
+            if (lastText && (streamSegs.length || splitByFences(lastText).some((s) => s.type === "fence" && s.fenceType === "card"))) renderStream(lastText);
             for (let _i = 0; _i < streamSegs.length; _i++) {
                 const s = streamSegs[_i];
                 if (s.type !== "fence") continue;
@@ -16637,10 +16827,23 @@ const summary = document.createElement("summary");
                 // cards render below it.
                 finalizeTransientNote(s.el);
             }
+            // The model declined and no plan writer took over: one line that opens on click.
+            if (turnRefused && !pwCard) {
+                const declined = splitByFences(replyText.slice(roundStart))
+                    .filter((x) => x.type === "prose").map((x) => x.text).join("").trim();
+                if (declined) {
+                    hiddenRange = [roundStart, replyText.length];
+                    if (streamSegs.length) renderStream(replyText);
+                }
+                const line = buildHandoffLine(true, declined, false);
+                const who = line.querySelector(".pw-handoff-who");
+                if (who && userMsg._promptModel) who.textContent = userMsg._promptModel;
+                box.appendChild(line);
+            }
             const hasProse = streamSegs.some((s) => s.type === "prose" && s.el.textContent.trim());
             const hasFetchCard = streamSegs.some((s) => s.type === "fence" && s.fenceType === "context-fetch");
             const hasAgentCard = streamSegs.some((s) => s.fenceType === "card" && s.rendered);
-            if (!hasProse && !hasFetchCard && !hasAgentCard && !pwCard) {
+            if (!hasProse && !hasFetchCard && !hasAgentCard && !pwCard && !turnRefused) {
                 const el = document.createElement("div");
                 el.className = "msg msg-ai";
                 el.innerHTML = renderMarkdown(replyText || "(proposed an action below)");
@@ -16734,7 +16937,7 @@ const summary = document.createElement("summary");
                     : "");
             assistantHistory.push({ role: "assistant", content: historyContent, mid: messageId });
             tellSessionTag("ah-session-chat", { sid: runSessionId, what: "reply", text: rawReply || replyText });
-            try { window.dispatchEvent(new CustomEvent("ah-chat-turn")); } catch (e) { /* Sessions autosave hook */ }
+            try { window.dispatchEvent(new CustomEvent("ah-chat-turn", { detail: { sid: runSessionId } })); } catch (e) { /* Sessions autosave hook */ }
             console.log(`[Dashboard] Assistant replied (${replyText.length} chars, ${actions.length} proposed action(s), ${plan.length} plan step(s), ${reasoningText.length} reasoning chars).`);
             // Include the thinking block in the transcript copy (user request).
             if (reasoningText) {
@@ -16770,8 +16973,9 @@ const summary = document.createElement("summary");
             const actionGroup = document.createElement("div");
             actionGroup.className = "action-group";
             actionGroup._cards = [];
+            actionGroup._chat = cc;
             for (const action of actions) {
-                const card = renderActionCard(action);
+                const card = renderActionCard(action, cc);
                 if (!card) continue;  // no-change proposal — skipped
                 actionGroup.appendChild(card);
                 if (!card.classList.contains("edit-blocked")) {
@@ -16887,22 +17091,21 @@ const summary = document.createElement("summary");
             }
         } catch (err) {
             const msg = err?.message || String(err);
-            // The user pressed Stop (Clear bumps chatAbortGen and is handled below).
-            if (myGen === chatAbortGen && !done && (err?.name === "AbortError" || thisChatController?.signal.aborted)) {
-                const here = currentChatSessionId();
-                if (userMsg.isConnected && (here === runSessionId || runSessionId === "default")) keepStoppedReply();
-                else log("[Chat] Reply stopped, but its session is no longer on screen - nothing was added.", "warn");
+            // The user pressed Stop (Clear bumps the context generation and is handled below).
+            if (myGen === cc.gen && !done && (err?.name === "AbortError" || thisChatController?.signal.aborted)) {
+                if (box.contains(userMsg)) keepStoppedReply();
+                else log("[Chat] Reply stopped, but its message is no longer in the chat - nothing was added.", "warn");
                 box.scrollTop = box.scrollHeight;
                 return;
             }
-            const _wasAborted = myGen !== chatAbortGen || (err && err.name === "AbortError");
+            const _wasAborted = myGen !== cc.gen || (err && err.name === "AbortError");
             if (_wasAborted) { for (const r of reqLines) r.el.remove(); curReq = null; }
             else { settleReq("stopped"); for (const r of reqLines) if (r.el.dataset.state === "waiting" || r.el.dataset.state === "thinking") { r.el.dataset.state = "stopped"; reqSetText(r, `Request ${r.n} · stopped`); } }
             for (const t of thinkingBlocks) t.toggle.remove();
             for (const s of streamSegs) s.el.remove();
             // Mods_to_make.md line 19 (2026-09-28): a Clear-aborted stream is NOT
             // an error — clean up silently and add nothing to history.
-            if (myGen !== chatAbortGen || (err && err.name === "AbortError")) {
+            if (myGen !== cc.gen || (err && err.name === "AbortError")) {
                 console.log("[Dashboard] Chat stream aborted by Clear — no reply added.");
                 box.scrollTop = box.scrollHeight;
                 return;
@@ -16919,8 +17122,12 @@ const summary = document.createElement("summary");
             if (thisChatController && activeChatRuns.get(runSessionId) === thisChatController) {
                 activeChatRuns.delete(runSessionId);
             }
-            if (thisChatController && activeChatAbort === thisChatController) activeChatAbort = null;
             syncAssistantSendButton();
+            // a reply that ended while another session was on screen is saved to its own session
+            if (cc !== visibleChat && chatContexts.get(cc.sid) === cc && myGen === cc.gen) {
+                cc.unsaved = true;
+                window.dispatchEvent(new CustomEvent("ah-chat-turn", { detail: { sid: cc.sid } }));
+            }
         }
         box.scrollTop = box.scrollHeight;
     }

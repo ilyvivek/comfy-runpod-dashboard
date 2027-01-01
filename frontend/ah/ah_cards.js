@@ -384,13 +384,17 @@
             });
         });
     }
-    function watch() {
-        const box = document.getElementById("assistant-messages");
-        if (!box) return;
+    function watchBox(box) {
         hydrate(box);
         new MutationObserver((muts) => {
             for (const m of muts) for (const n of m.addedNodes) if (n.nodeType === 1) hydrate(n);
         }).observe(box, { childList: true });
+    }
+    // every chat session has its own message box
+    function watch() {
+        if (typeof window.__onChatBox === "function") { window.__onChatBox(watchBox); return; }
+        const box = document.getElementById("assistant-messages");
+        if (box) watchBox(box);
     }
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", watch);
     else watch();

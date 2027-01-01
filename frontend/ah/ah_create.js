@@ -865,8 +865,8 @@
         }
     }
 
-    function snapshotCurrentMessages() {
-        const box = $("assistant-messages");
+    function snapshotCurrentMessages(ofBox) {
+        const box = ofBox || $("assistant-messages");
         if (!box) return [];
         const out = [];
         box.querySelectorAll(":scope > .msg-user, :scope > .msg-ai").forEach((el) => {
@@ -1197,12 +1197,70 @@
         }
     }
 
+    // Only the chat of a hidden session: its outputs, ratings and cost were saved when it was left.
+    function hiddenSavePayload(sid) {
+        const cs = window.__chatState;
+        const chat = cs && cs.getHidden ? cs.getHidden(sid) : null;
+        if (!chat) return null;
+        const msgs = snapshotCurrentMessages(chat.box);
+        return {
+            messages: msgs,
+            messages_count: msgs.length,
+            history: chat.history,
+            transcript: chat.transcript,
+            chat_html: chat.html,
+            inline_images: chat.inline,
+            chat_meta: chat.meta,
+        };
+    }
+
+    async function saveHiddenSession(sid, why) {
+        if (!S.restored || sid === S.activeId) return;
+        const payload = hiddenSavePayload(sid);
+        if (!payload) return;
+        window.__chatState.markSaved(sid);
+        try {
+            await apiJson(`/api/sessions/${encodeURIComponent(sid)}`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload),
+            });
+            clog(`Saved hidden session ${sid} (${why}): ${payload.history.length} AI-memory entries, ${payload.messages.length} chat lines.`);
+        } catch (e) {
+            window.__chatState.markUnsaved(payload.box);
+            clog(`Could not save hidden session ${sid}: ` + (e && e.message || e), "warn");
+        }
+    }
+
+    // A hidden chat changed (agent step, approval card): save it within a few seconds.
+    const hiddenSaveTimers = new Map();
+    function hiddenChatChanged(box) {
+        const cs = window.__chatState;
+        const sid = cs && cs.markUnsaved ? cs.markUnsaved(box) : "";
+        if (!sid || hiddenSaveTimers.has(sid)) return;
+        hiddenSaveTimers.set(sid, setTimeout(() => {
+            hiddenSaveTimers.delete(sid);
+            // while its reply is still streaming, the end of the reply saves it
+            if (!cs.isSessionBusy(sid)) saveHiddenSession(sid, "the hidden chat changed");
+        }, 4000));
+    }
+
     // Last chance when the window closes or the page reloads: a beacon when small, a blocking request when large.
     function saveOnUnload() {
-        if (!S.restored || !S.activeId || S.sessionBusy || !S.dirty) return;
+        if (!S.restored) return;
+        const cs = window.__chatState;
+        for (const sid of (cs && cs.unsavedHidden ? cs.unsavedHidden() : [])) {
+            const payload = sid === S.activeId ? null : hiddenSavePayload(sid);
+            if (payload && sendOnUnload(sid, payload)) cs.markSaved(sid);
+        }
+        if (!S.activeId || S.sessionBusy || !S.dirty) return;
+        if (sendOnUnload(S.activeId, buildSavePayload())) S.dirty = false;
+    }
+
+    function sendOnUnload(sid, payload) {
         try {
-            const body = JSON.stringify(buildSavePayload());
-            const url = `/api/sessions/${encodeURIComponent(S.activeId)}/save`;
+            const body = JSON.stringify(payload);
+            const url = `/api/sessions/${encodeURIComponent(sid)}/save`;
             let sent = false;
             if (body.length < 60000 && navigator.sendBeacon) {
                 sent = navigator.sendBeacon(url, new Blob([body], { type: "application/json" }));
@@ -1213,8 +1271,8 @@
                 x.setRequestHeader("Content-Type", "application/json");
                 x.send(body);
             }
-            S.dirty = false;
-        } catch (e) { /* the window is closing anyway */ }
+            return true;
+        } catch (e) { return false; /* the window is closing anyway */ }
     }
 
     // ---- restoring --------------------------------------------------------------
@@ -1254,27 +1312,21 @@
         clog(`Pod card data cleared (${why}): the next pod card only shows numbers from the pod of its own launch.`);
     }
 
-    const liveChatCache = new Map(); // sessionId -> cs.get() snapshot
-
     function applySessionLocal(ses) {
         ses = ses || {};
         try { resetPodGlobals("session switched"); } catch (e) { /* ignore */ }
         G.lastRunErr = ""; S.sessErr = String(ses.last_error || "");
         const cs = window.__chatState;
-        const cached = ses.id ? liveChatCache.get(ses.id) : null;
-        const cachedHas = !!(cached && (cached.html || (cached.history && cached.history.length)));
-        const sesHas = !!(ses.chat_html || (ses.history && ses.history.length));
-        const sesBusy = !!(cs && typeof cs.isSessionBusy === "function" && ses.id && cs.isSessionBusy(ses.id));
-        const useCache = cachedHas && (sesBusy || !sesHas || ((cached.history || []).length > (ses.history || []).length));
-        if (cs && useCache) {
-            cs.set(cached);
-        } else if (cs && sesHas) {
-            cs.set({ history: ses.history, transcript: ses.transcript, html: ses.chat_html, inline: ses.inline_images, meta: ses.chat_meta });
-        } else {
-            if (cs) cs.reset();
-            if (Array.isArray(ses.messages) && ses.messages.length) restoreSessionMessages(ses.messages);
+        // a chat already live in this page (maybe still replying) is shown as it is, not the stored copy
+        if (!(cs && cs.show(ses.id))) {
+            if (cs && sesHas) {
+                cs.set({ history: ses.history, transcript: ses.transcript, html: ses.chat_html, inline: ses.inline_images, meta: ses.chat_meta });
+            } else {
+                if (cs) cs.set({});
+                if (Array.isArray(ses.messages) && ses.messages.length) restoreSessionMessages(ses.messages);
+            }
+            try { sealRestoredChat(); } catch (e) { /* chat skin not ready yet */ }
         }
-        try { sealRestoredChat(); } catch (e) { /* chat skin not ready yet */ }
         const savedCid = ses.chat_meta && ses.chat_meta.ai_config_id;
         if (savedCid && typeof window.__activateAiConfigId === "function") {
             window.__activateAiConfigId(savedCid);
@@ -1423,9 +1475,6 @@
         if (await agentRunQueuing()) { AH.toast("Wait a moment — the agent is still queuing your plan", "error"); return; }
         S.sessionBusy = true;
         try {
-            if (S.activeId && window.__chatState && typeof window.__chatState.get === "function") {
-                liveChatCache.set(S.activeId, window.__chatState.get());
-            }
             await saveSessionNow("before switching");
             const res = await apiJson(`/api/sessions/${encodeURIComponent(id)}/activate`, { method: "POST" });
             S.activeId = id;
@@ -1459,6 +1508,7 @@
                 S.activeId = res.active_id;
                 applySessionLocal(got.session || {});
             }
+            if (window.__chatState && typeof window.__chatState.drop === "function") window.__chatState.drop(id);
             await loadSessions();
             renderOutputsPanel();
             clog(`Deleted session ${id}.`);
@@ -6319,7 +6369,7 @@
         });
         // the "Writing" pulse sits on the newest agent header while a reply is streaming
         const all = Array.from(box.querySelectorAll(":scope > .ah-ag-head"));
-        const busy = !!(window.__chatState && window.__chatState.busy && window.__chatState.busy());
+        const busy = !!(window.__chatState && window.__chatState.isSessionBusy && window.__chatState.isSessionBusy(S.activeId || "default"));
         all.forEach((h, i) => {
             const live = h.querySelector(".ah-ag-live");
             if (live) live.hidden = !(busy && i === all.length - 1);
@@ -6916,18 +6966,31 @@
         if (sh.dataset.restored) sh.dataset.restored = "";
     }
 
+    // Each chat session has its own message box; run a setup step on all of them.
+    function onEveryChatBox(fn) {
+        if (typeof window.__onChatBox === "function") window.__onChatBox(fn);
+        else if ($("assistant-messages")) fn($("assistant-messages"));
+    }
+
     function initChatSkin() {
         const box = $("assistant-messages");
         if (!box || box._ahSkin) return;
         box._ahSkin = true;
-        wireChatActions(box);
-        box.addEventListener("click", (e) => {
-            const r = e.target.closest("[data-ah-bn='retry']");
-            if (!r) return;
-            const real = $("btn-stall-retry");
-            if (real) { clog("Boot-failure notice: Retry clicked; using the existing Retry."); real.click(); }
-            else if (typeof window.retryFailedLaunch === "function") window.retryFailedLaunch();
+        onEveryChatBox((chatBox) => {
+            wireChatActions(chatBox);
+            chatBox.addEventListener("click", (e) => {
+                const r = e.target.closest("[data-ah-bn='retry']");
+                if (!r) return;
+                const real = $("btn-stall-retry");
+                if (real) { clog("Boot-failure notice: Retry clicked; using the existing Retry."); real.click(); }
+                else if (typeof window.retryFailedLaunch === "function") window.retryFailedLaunch();
+            });
+            // note when a block arrived even while its session is hidden (the time labels use it)
+            if ("MutationObserver" in window) {
+                new MutationObserver(() => { if (chatBox.id !== "assistant-messages") stampNewChildren(chatBox); }).observe(chatBox, { childList: true });
+            }
         });
+        window.addEventListener("ah-chat-box", () => { scheduleChatSkin(); polishEmptyState(); });
         if ("MutationObserver" in window) {
             CHAT.obs = new MutationObserver(() => scheduleChatSkin());
             CHAT.obs.observe(box, OBS_OPTS);
@@ -6935,7 +6998,8 @@
         // live data (queue, progress) changes without touching the chat, so the sheet also refreshes on a slow beat
         let _lastSkinSig = "";
         setInterval(() => {
-            if (document.hidden || !createVisible() || !box.querySelector(".ah-plan-sheet, .ah-boot-note")) return;
+            const box = $("assistant-messages");
+            if (!box || document.hidden || !createVisible() || !box.querySelector(".ah-plan-sheet, .ah-boot-note")) return;
             const st = S.podStatus || window.__lastPodStatus || {};
             const stN = String(st.status || "offline").toLowerCase();
             const liveJobs = (S.queueJobs || []).filter((j) => JOB_LIVE.includes(String(j.status || "").toLowerCase())).length;
@@ -7610,11 +7674,11 @@
         mountParkedPill();
         polishEmptyState();
         initChatSkin();
-        const msgBox = $("assistant-messages");
-        if (msgBox && !msgBox._ahEmptyObs && "MutationObserver" in window) {
+        onEveryChatBox((msgBox) => {
+            if (msgBox._ahEmptyObs || !("MutationObserver" in window)) return;
             msgBox._ahEmptyObs = new MutationObserver(() => polishEmptyState());
             msgBox._ahEmptyObs.observe(msgBox, { childList: true });
-        }
+        });
         placeWhereToGenerate();
         // The old menu button is hidden by CSS; its nodes stay in the page because app.js still uses their ids.
 
@@ -8225,16 +8289,24 @@
             clearTimeout(wireEvents._genT);
             wireEvents._genT = setTimeout(() => { syncOutputsRecords(); if (createVisible()) renderOutputsPanel(); if (paintRunEst()) runProgTicker(); }, 150);
         });
-        watch($("assistant-messages"), () => {
+        onEveryChatBox((chatBox) => watch(chatBox, () => {
+            if (chatBox.id !== "assistant-messages") { hiddenChatChanged(chatBox); return; }
             if (CHAT && CHAT.busy) return;
             clearTimeout(wireEvents._snapT);
             wireEvents._snapT = setTimeout(() => scheduleSave("the chat changed"), 400);
-        });
+        }));
         // The same live events app.js receives (status, progress, downloads, queue) feed the pod card directly.
         window.addEventListener("ah-progress-event", (e) => onProgressEvent(e.detail));
         // Long-form 12: a film's shot progress changed -> redraw the Outputs cards (they show "Shot N of M rendering").
         window.addEventListener("ah-films-changed", () => scheduleLiveRender());
-        window.addEventListener("ah-chat-turn", () => setTimeout(() => saveSessionNow("a reply finished"), 900));
+        window.addEventListener("ah-chat-turn", (e) => {
+            const sid = e && e.detail && e.detail.sid;
+            setTimeout(() => {
+                // a reply that ended in a hidden session is saved to that session, never to the open one
+                if (sid && sid !== "default" && sid !== S.activeId) saveHiddenSession(sid, "a reply finished");
+                else saveSessionNow("a reply finished");
+            }, 900);
+        });
         window.addEventListener("pagehide", saveOnUnload);
         window.addEventListener("beforeunload", saveOnUnload);
         document.addEventListener("visibilitychange", () => { if (document.hidden) saveOnUnload(); });
