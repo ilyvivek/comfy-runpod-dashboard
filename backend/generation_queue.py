@@ -1330,7 +1330,20 @@ class GenerationQueue:
                                     _candidate_path = _img
                 # 2) Match by concept/title overlap if still unmatched
                 if not _candidate_path:
-                    _job_title = str(job.title or (job.params or {}).get("title") or (job.params or {}).get("concept") or "").strip().lower()
+                    def _job_title_text(_j) -> str:
+                        _p = getattr(_j, "params", None)
+                        _p_title = (
+                            (_p.get("title") or _p.get("video_post_title") or _p.get("concept") or _p.get("prompt"))
+                            if isinstance(_p, dict) else ""
+                        )
+                        return str(
+                            getattr(_j, "title", None)
+                            or getattr(_j, "label", None)
+                            or _p_title
+                            or ""
+                        ).strip().lower()
+
+                    _job_title = _job_title_text(job)
                     _job_words = {w for w in re.findall(r"[a-z0-9]+", _job_title) if len(w) >= 3 and w not in ("still", "video", "image", "scene", "clip", "opening")}
                     _best_overlap = 0
                     if _job_words:
@@ -1340,7 +1353,7 @@ class GenerationQueue:
                             _img = _first_image_file(_other)
                             if not _img:
                                 continue
-                            _other_title = str(_other.title or (_other.params or {}).get("title") or (_other.params or {}).get("concept") or "").strip().lower()
+                            _other_title = _job_title_text(_other)
                             _other_words = {w for w in re.findall(r"[a-z0-9]+", _other_title) if len(w) >= 3 and w not in ("still", "video", "image", "scene", "clip", "opening")}
                             _overlap = len(_job_words & _other_words)
                             if _overlap > _best_overlap:

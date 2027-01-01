@@ -220,7 +220,10 @@ async function waitForVideoReady(page, fileName) {
     if (state) {
       if (state.progress || state.busyText) sawProgress = true;
       if (state.video) sawVideo = true;
-      const ready = (state.card || (state.video && state.publishReady)) && !state.progress && !state.busyText;
+      const ready =
+        ((state.card && state.video && state.publishReady) ||
+          ((state.card || (state.video && state.publishReady)) && !state.progress)) &&
+        !state.busyText;
       if (ready) {
         if (!calmSince) calmSince = Date.now();
         // Longer calm needed when no progress was ever seen.
