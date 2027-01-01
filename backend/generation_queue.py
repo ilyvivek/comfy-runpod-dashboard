@@ -399,6 +399,7 @@ class GenerationQueue:
         self._lock = asyncio.Lock()
         self._workers: dict[str, asyncio.Task] = {}  # session id -> its worker
         self._correcting: set[str] = set()  # failed jobs the AI is fixing right now (still cancellable)
+        self._film_told: set[str] = set()  # cancelled film shots whose film was already told
         self._dl_status_unknown: dict[str, bool] = {}  # per session
         # POD DISK RECLAIM (user mandate 2026-09-21): between jobs, safely
         # delete pod-side model files no pending job needs (default ON; the
@@ -555,7 +556,9 @@ class GenerationQueue:
             # film shot needed was cleared just before that shot was added).
             self._jobs.append(job)
             _kept_ids = self._stills_needed_by_pending_videos(sid)
-            self._jobs = [j for j in self._jobs if j.session_id != sid or j.status in ("pending", "preparing", "generating") or j.job_id in _kept_ids]
+            # A failed job the AI is still fixing is kept, or its retry would be lost.
+            self._jobs = [j for j in self._jobs if j.session_id != sid or j.status in ("pending", "preparing", "generating")
+                          or j.job_id in _kept_ids or j.job_id in self._correcting]
             cleared = before + 1 - len(self._jobs)
         if cleared:
             logger.info("[GenQueue] Auto-cleared %d finished job(s) before enqueuing %s.", cleared, job.job_id)
@@ -677,6 +680,12 @@ class GenerationQueue:
                 raw_status = str(updates.pop("status") or "")
                 _status_map = {"running": "generating", "completed": "done"}
                 new_status = _status_map.get(raw_status, raw_status)
+                # A cancelled job stays cancelled when its render reports back late (a user's Retry may restart it).
+                if target.status == "cancelled" and (new_status in ("done", "failed")
+                                                     or (new_status == "generating" and "nb_retry_count" not in updates)):
+                    logger.info("[GenQueue] External job %s is cancelled; its late '%s' report does not change that.",
+                                queue_job_id, new_status)
+                    new_status = "cancelled"
                 target.status = new_status
                 now = time.time()
                 if new_status == "generating" and not target.started_at:
@@ -991,16 +1000,36 @@ class GenerationQueue:
             if late:
                 logger.warning("[GenQueue] %d of %d queue worker(s) did not stop within %.0f s.", len(late), len(tasks), timeout)
 
+    def unfinished_count(self, session_id: str) -> int:
+        """Jobs of one session that deleting it would stop (queued external and being-fixed ones too)."""
+        return sum(1 for j in self._jobs if j.session_id == session_id and j.status != "cancelled"
+                   and (j.status in ("pending", "preparing", "generating", "queued") or j.job_id in self._correcting))
+
     async def stop_session(self, session_id: str, reason: str) -> int:
         """Cancel one session's jobs and stop its worker. The pod is the caller's business."""
         if not session_id:
             return 0
         task = self._workers.pop(session_id, None)
+        # Film shots being worked on now: the cancelled worker can no longer tell their film.
+        shots = [j for j in self._jobs if j.session_id == session_id
+                 and (j.status in ("preparing", "generating") or j.job_id in self._correcting)
+                 and str((j.params or {}).get("scene_group") or "").strip()]
         if task:
             task.cancel()  # before any await: a stopping worker must not drain and park the pod
-        count = await self.cancel_all_pending(reason, session_id)
+        waiting = [j for j in self._jobs if j.session_id == session_id and j.status == "queued"]
+        for job in waiting:  # external jobs not started yet
+            job.status = "cancelled"
+            job.finished_at = time.time()
+        count = await self.cancel_all_pending(reason, session_id) + len(waiting)
+        if waiting:
+            await self._broadcast_queue()
         if task:
             await asyncio.wait({task}, timeout=5.0)
+        for job in shots:
+            if job.job_id not in self._film_told:
+                self._film_told.add(job.job_id)
+                from backend.film_store import on_job_failed as _film_failed
+                await _film_failed(job, job.error or "Cancelled - this render was stopped on purpose (not a failure).")
         logger.info("[GenQueue] Session %s stopped: %d job(s) cancelled (%s).", session_id, count, reason)
         return count
 
@@ -1019,6 +1048,7 @@ class GenerationQueue:
         job.finished_at = job.finished_at or time.time()
         logger.info("[GenQueue] Job %s (session %s) stopped because it was cancelled.", job.job_id, job.session_id)
         if str((job.params or {}).get("scene_group") or "").strip():
+            self._film_told.add(job.job_id)
             from backend.film_store import on_job_failed as _film_failed
             await _film_failed(job, job.error or "Cancelled - this render was stopped on purpose (not a failure).")
         await self._broadcast_queue()

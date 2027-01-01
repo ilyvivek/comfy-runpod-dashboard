@@ -2301,6 +2301,11 @@ async def pod_park(session_id: str = "") -> dict[str, Any]:
     or still launching) it is terminated instead, exactly like the Stop button."""
     _bind_pod_request(session_id, "POST /api/pod/park")
     logger.info("[Server] Park requested from the dashboard.")
+    return await _park_session_pod("dashboard park request")
+
+
+async def _park_session_pod(why: str) -> dict[str, Any]:
+    """Park (or, if it cannot be parked, delete) the pod of the session bound to this task."""
     cancel_readiness("pod parked")
     rm = runpod_manager
     deploying = rm._provider_deploy_task is not None and not rm._provider_deploy_task.done()
@@ -2322,10 +2327,73 @@ async def pod_park(session_id: str = "") -> dict[str, Any]:
         blockers.append("the pod has no id yet (still launching)")
     if blockers:
         logger.info("[Server] Pod cannot be parked (%s), so it is terminated instead.", "; ".join(blockers))
-        state = await rm.terminate_pod(reason="dashboard park request (not parkable)")
+        state = await rm.terminate_pod(reason=f"{why} (not parkable)")
     else:
-        state = await rm.stop_pod_to_pool(reason="dashboard park request")
+        state = await rm.stop_pod_to_pool(reason=why)
     return state.to_dict()
+
+
+# Agent replies being streamed, per chat session, so deleting a chat can stop its own.
+_reply_tasks: dict[str, set[asyncio.Task]] = {}
+
+
+def _session_manager(sid: str):
+    return next((m for m in pod_managers.all() if m.session_id == sid), None)
+
+
+def _early_start_task(sid: str):
+    """The session's AI-requested pod start that has not finished yet, or None."""
+    from backend import agent_loop as _al
+    with session_ctx.use(sid):
+        task = (_al.S.early_pod or {}).get("task")
+    return task if task is not None and not task.done() else None
+
+
+def session_pod_info(sid: str) -> dict[str, Any] | None:
+    """The session's live or still-starting pod, for the delete question. None = no pod."""
+    mgr = _session_manager(sid)
+    if not (mgr and mgr.is_live()) and _early_start_task(sid) is None:
+        return None
+    state = mgr.state if mgr else None
+    return {"status": state.status if state else "starting", "gpu": state.gpu_label if state else "",
+            "cost_per_hr": state.cost_per_hr if state else 0.0}
+
+
+async def release_session(sid: str, reason: str) -> str:
+    """Stop a session's agent reply and jobs and park (else delete) its pod, before it is deleted.
+    Returns "" when no pod is left, else what to tell the user (the session must then be kept)."""
+    from backend import agent_loop as _al
+    from backend.generation_queue import generation_queue
+    replies = [t for t in _reply_tasks.get(sid, ()) if not t.done()]
+    for task in replies:
+        task.cancel()
+    if replies:
+        await asyncio.wait(replies, timeout=10.0)
+    for run in list(_al._SESSIONS.values()):
+        if run.session_id == sid and run.status not in ("done", "failed", "cancelled"):
+            await _al.cancel_session(run.run_id)
+    await generation_queue.stop_session(sid, reason)
+    kept = "so this chat was kept. Check the RunPod console, then try again."
+    try:
+        with session_ctx.use(sid):
+            cancel_readiness(reason)
+            mgr = _session_manager(sid)
+            if mgr and mgr.is_live():
+                mgr._failed_deletes = []
+                await _park_session_pod(reason)
+                if mgr.is_live():   # e.g. still launching, which parking skips
+                    await _terminate_session_pod()
+                if mgr.is_live() or mgr._failed_deletes:
+                    return f"The pod of this chat could not be parked or deleted, {kept}"
+        early = _early_start_task(sid)
+        if early is not None:
+            await asyncio.wait({early}, timeout=10.0)   # only a wait; the start itself is left alone
+            if not early.done():
+                return f"A pod is still being started for this chat, {kept}"
+    except Exception as exc:
+        logger.error("[Server] Releasing session '%s' FAILED (%s: %s) - check the RunPod console.", sid, type(exc).__name__, exc)
+        return f"The pod of this chat could not be parked or deleted, {kept}"
+    return ""
 
 
 # In-flight guard so only ONE image rebuild runs at a time (a rebuild downloads
@@ -4244,8 +4312,14 @@ async def _generate_reserved(req: GenerateRequest, sid: str, held: dict[str, Any
                 logger.warning("[Server] Could not record generation to tracking: %s", exc)
         except Exception as exc:
             _outcome = {"ok": False, "error": str(exc)}
-            logger.error("[Server] Generation failed for prompt %s: %s", prompt_id, exc)
-            await broadcast({"type": "generation_error", "data": {"prompt_id": prompt_id, "error": str(exc)}})
+            from backend.comfy_client import _CANCELLED_PROMPTS
+            if str(prompt_id) in _CANCELLED_PROMPTS:
+                # Stopped on purpose: not a failure. The queue's own update tells the screen it ended.
+                _outcome = {"ok": False, "error": "the generation was cancelled", "cancelled": True}
+                logger.info("[Server] Generation of prompt %s stopped because it was cancelled (%s).", prompt_id, exc)
+            else:
+                logger.error("[Server] Generation failed for prompt %s: %s", prompt_id, exc)
+                await broadcast({"type": "generation_error", "data": {"prompt_id": prompt_id, "error": str(exc)}})
         finally:
             # Free the session BEFORE the completion event wakes the queue worker (no false 409).
             held["released"] = True
@@ -4254,8 +4328,9 @@ async def _generate_reserved(req: GenerateRequest, sid: str, held: dict[str, Any
             # this pod runs on (diagnostics only — nothing decides from it).
             try:
                 from backend.gpu_stats import record_generation
-                record_generation(runpod_manager.state.gpu_id, runpod_manager.state.cloud_type,
-                                  bool(_outcome.get("ok")))
+                if not _outcome.get("cancelled"):
+                    record_generation(runpod_manager.state.gpu_id, runpod_manager.state.cloud_type,
+                                      bool(_outcome.get("ok")))
             except Exception as exc:
                 logger.info("[Server] GPU stats generation record failed (%s) — stats only.", exc)
             await _gen_client.close()
@@ -4326,13 +4401,14 @@ class QueueAddRequest(BaseModel):
 class StillApproveRequest(BaseModel):
     """The user approved a scene group's stills (the film's video may proceed)."""
     group: str = ""
+    session_id: str = ""   # "" = every session waiting on this group
 
 
 @app.post("/api/video/still-approve")
 async def still_approve(req: StillApproveRequest) -> dict[str, Any]:
     """Approve a scene group's stills so its video render proceeds immediately."""
     from backend.generation_queue import generation_queue
-    return await generation_queue.approve_still_group(req.group)
+    return await generation_queue.approve_still_group(req.group, req.session_id)
 
 
 def _resolve_output_rel_path(rel_path: str) -> Path:
@@ -5343,8 +5419,27 @@ async def assistant_chat_stream(req: AssistantChatRequest) -> StreamingResponse:
             req.locked_settings,
         )
         _image_data = req.image_data or _vision_image_data(req.attachments, [])
-        async for evt in chat_stream(_msg, req.history, req.ui_state, _image_data, req.conversation_id):
-            yield f"data: {json.dumps(evt, ensure_ascii=False)}\n\n"
+        # The reply runs in its own task so that deleting the chat can stop it.
+        events: asyncio.Queue = asyncio.Queue()
+
+        async def _produce() -> None:
+            async for evt in chat_stream(_msg, req.history, req.ui_state, _image_data, req.conversation_id):
+                events.put_nowait(evt)
+
+        task = asyncio.create_task(_produce())
+        mine = _reply_tasks.setdefault(sid, set())
+        mine.add(task)
+        task.add_done_callback(lambda t: (mine.discard(t), events.put_nowait(None)))
+        try:
+            while (evt := await events.get()) is not None:
+                yield f"data: {json.dumps(evt, ensure_ascii=False)}\n\n"
+            if task.cancelled():
+                stopped = {"type": "error", "message": "The reply was stopped because this chat is being deleted."}
+                yield f"data: {json.dumps(stopped)}\n\n"
+            else:
+                task.result()   # an error in the reply surfaces as before
+        finally:
+            task.cancel()   # the screen closed the stream; no effect once the reply is done
 
     return StreamingResponse(
         event_source(),

@@ -850,8 +850,45 @@ async def autoname_session(session_id: str, req: SessionAutonameRequest) -> dict
         return {"ok": True, "title": found["title"], "source": source, "session": _public_session(found)}
 
 
+_delete_locks: dict[str, asyncio.Lock] = {}   # one delete of a session at a time
+
+
+def _busy_refusal(session_id: str) -> HTTPException | None:
+    """The 409 for a session that still has a pod or unfinished jobs, else None."""
+    from backend import main
+    from backend.generation_queue import generation_queue
+    pod, jobs = main.session_pod_info(session_id), generation_queue.unfinished_count(session_id)
+    if not pod and not jobs:
+        return None
+    return HTTPException(status_code=409, detail={"code": "session_busy", "pod": pod, "jobs": jobs})
+
+
 @router.delete("/{session_id}")
-def delete_session(session_id: str) -> dict[str, Any]:
+async def delete_session(session_id: str, confirm: bool = False) -> dict[str, Any]:
+    async with _delete_locks.setdefault(session_id, asyncio.Lock()):
+        if session_id not in known_session_ids()[0]:
+            raise HTTPException(status_code=404, detail=f"Session '{session_id}' was not found.")
+        from backend import main   # lazy: main imports this module
+        from backend.runpod_manager import pod_managers
+        if not confirm and (refusal := _busy_refusal(session_id)):
+            raise refusal
+        # Without confirm nothing is busy: this only stops an agent reply that is still running.
+        if confirm or any(not t.done() for t in main._reply_tasks.get(session_id, ())):
+            problem = await main.release_session(session_id, "the chat session is being deleted")
+            if problem:
+                raise HTTPException(status_code=502, detail=problem)
+        # A pod or job may have appeared meanwhile. No await from here to the end.
+        if refusal := _busy_refusal(session_id):
+            if not confirm:
+                raise refusal
+            raise HTTPException(status_code=502, detail="Something new started in this chat while it was being "
+                                                        "deleted, so it was kept. Try again.")
+        try:
+            pod_managers.drop(session_id)
+        except RuntimeError as exc:
+            logger.warning("[Sessions] Session %s kept: %s", session_id, exc)
+            raise HTTPException(status_code=502, detail="This chat still has a pod, so it was kept. "
+                                                        "Check the RunPod console, then try again.")
     with _lock:
         data = _load_unlocked()
         before = len(data["sessions"])

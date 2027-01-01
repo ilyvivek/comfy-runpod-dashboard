@@ -120,8 +120,12 @@ class PerSession:
             self._data.pop(session_id, None)
 
 
+DELETED: set[str] = set()   # ids are never reused: work still under way for one of these may not start a pod
+
+
 def drop_session(session_id: str) -> None:
     """Forget every per-session value of a deleted session."""
+    DELETED.add(session_id)
     for store in _STORES:
         store.drop(session_id)
     logger.info("[Sessions] Per-session state of '%s' dropped (%d store(s)).", session_id, len(_STORES))

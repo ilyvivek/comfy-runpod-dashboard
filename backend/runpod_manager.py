@@ -8734,6 +8734,8 @@ class PodManagers:
 
     def launch_block_reason(self, session_id: str) -> str:
         """"" if this session may launch, else why not. One pod in total for now."""
+        if session_id in session_ctx.DELETED:
+            return "This chat session was deleted, so no pod is started for it."
         others = [m for m in self.live() if m.session_id != session_id]
         if not others:
             return ""
