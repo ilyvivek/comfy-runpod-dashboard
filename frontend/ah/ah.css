@@ -595,11 +595,23 @@ html.ah .plan-image-status-fail { color: var(--danger); }
 /* Sessions rail activity indicators (agent thinking vs pod active) */
 .ah-ses-inds {
     display: inline-flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px;
+    margin-left: auto;
+}
+.ah-ses-badge {
+    display: inline-flex;
     align-items: center;
     gap: 5px;
-    flex: none;
-    margin-left: auto;
-    margin-right: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--field);
+    font-size: 10.5px;
+    line-height: 1.5;
+    color: var(--text);
+    white-space: nowrap;
 }
 .ah-ses-ind {
     width: 7px;

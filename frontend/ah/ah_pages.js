@@ -411,7 +411,18 @@
         if (at >= 0 && window.AHG && typeof window.AHG.openViewerWithList === "function") {
             const byName = new Map(cells.map((x) => [x.c.filename, x.c]));
             const opts = {
-                experiment: cells.map((x) => ({ name: x.c.filename, date: x.c.date, eid: x.c.image_id, label: [x.row.label, x.c.seed ? `seed ${x.c.seed}` : ""].filter(Boolean).join(" \u00b7 ") })),
+                experiment: cells.map((x) => {
+                    const role = String(x.c.role || "");
+                    const intent = String(x.c.intent || "").trim();
+                    const rowName = String(x.row.label || "");
+                    return {
+                        name: x.c.filename, date: x.c.date, eid: x.c.image_id,
+                        label: [rowName, x.c.seed ? `seed ${x.c.seed}` : ""].filter(Boolean).join(" \u00b7 "),
+                        role: role.charAt(0).toUpperCase() + role.slice(1), intent,
+                        variable: String(expStore.grid.variable || ""), value: "",   // the row name is only a shortened intent
+                        settings: [["Seed", x.c.seed]], fill: () => savedFacts(x.c),
+                    };
+                }),
                 feedback: viewerFeedback(byName, gid),
             };
             if (window.AHG.openViewerWithList(cells.map((x) => ({ name: x.c.filename, date: x.c.date })), at, opts)) {
@@ -421,6 +432,20 @@
         }
         plog(`Could not open ${cell.image_id} with the experiment's own list; using the gallery viewer.`, "warn");
         openImageInAppViewer(cell.filename, cell.date);
+    }
+
+    // Models and settings of one saved result, as rows for the viewer's experiment panel.
+    async function savedFacts(c) {
+        const row = await fetchJson(`/api/outputs/details?name=${encodeURIComponent(c.filename)}&date=${encodeURIComponent(c.date || "")}`);
+        const d = (row && row.details) || {};
+        const s = d.settings || {}, f = d.file || {};
+        const nice = (n) => String(n || "").replace(/\.(safetensors|ckpt|pt|pth|gguf|bin)$/i, "");
+        return {
+            models: (d.models || []).map((m) => [m.role || "Model", nice(m.name)])
+                .concat((d.loras || []).map((l) => ["LoRA", nice(l.name) + (l.strength != null ? ` \u00b7 strength ${l.strength}` : "")])),
+            settings: [["Resolution", f.width && f.height ? `${f.width} \u00d7 ${f.height}` : ""], ["Steps", s.steps], ["CFG", s.cfg],
+                ["Sampler", s.sampler], ["Scheduler", s.scheduler], ["Seed", s.seed != null ? s.seed : c.seed]],
+        };
     }
 
     function viewerFeedback(byName, gid) {

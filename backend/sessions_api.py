@@ -18,6 +18,7 @@ import threading
 import time
 import uuid
 from datetime import datetime
+from html.parser import HTMLParser
 from typing import Any
 
 from urllib.parse import quote
@@ -227,6 +228,86 @@ def _first_user_message(s: dict[str, Any]) -> str:
     return ""
 
 
+# ---- Empty sessions: nothing happened in them yet, so the list hides them and "New" reuses them. ----
+_DEFAULT_TITLES = ("", "New session", "New experiment")
+_VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+_last_hidden_logged: int | None = None
+
+
+class _NotWelcome(Exception):
+    pass
+
+
+class _WelcomeOnlyParser(HTMLParser):
+    """Stops at the first top-level element or text that is not the welcome block."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.depth = 0
+
+    def _check_top(self, attrs: list[tuple[str, str | None]]) -> None:
+        if self.depth == 0 and "chat-empty" not in str(dict(attrs).get("class") or "").split():
+            raise _NotWelcome
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._check_top(attrs)
+        if tag not in _VOID_TAGS:
+            self.depth += 1
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._check_top(attrs)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag not in _VOID_TAGS:
+            self.depth -= 1
+
+    def handle_data(self, data: str) -> None:
+        if self.depth <= 0 and data.strip():
+            raise _NotWelcome
+
+
+def _is_welcome_only(chat_html: Any) -> bool:
+    if not chat_html:
+        return True
+    try:
+        parser = _WelcomeOnlyParser()
+        parser.feed(str(chat_html))
+        parser.close()
+    except Exception:
+        return False
+    return True
+
+
+def _is_empty_session(s: dict[str, Any]) -> bool:
+    """True only when nothing at all happened in the session. Anything unfamiliar counts as "not empty"."""
+    if str(s.get("title") or "") not in _DEFAULT_TITLES:
+        return False
+    # Messages, AI memory, output/job/pod records and pictures (cost_usd is ignored: it is
+    # copied from whatever pod happens to be running, not from something done in this session).
+    for field in ("messages", "messages_count", "history", "transcript", "inline_images",
+                  "outputs", "outputs_deleted", "thumbs", "image_count", "video_count"):
+        if s.get(field):
+            return False
+    state = s.get("experiment_state") or {}
+    if not isinstance(state, dict):
+        return False
+    for key, value in state.items():
+        # exp_ids is a file-name -> image-ID lookup that the page carries from session to session.
+        if not value or key == "exp_ids":
+            continue
+        if key == "ratings_migrated" and isinstance(value, bool):
+            continue
+        if key == "ratings_scale" and value in (5, 10):
+            continue
+        return False
+    meta = s.get("chat_meta") or {}
+    if not isinstance(meta, dict):
+        return False
+    if any(value and key not in ("conversation_id", "ai_config_id") for key, value in meta.items()):
+        return False
+    return _is_welcome_only(s.get("chat_html"))
+
+
 def _public_session(s: dict[str, Any]) -> dict[str, Any]:
     thumbs, img_count, vid_count = _clean_thumbs_and_count(s)
     return {
@@ -243,6 +324,7 @@ def _public_session(s: dict[str, Any]) -> dict[str, Any]:
         "cost_usd": round(float(s.get("cost_usd") or 0.0), 4),
         "messages_count": int(s.get("messages_count") or len(s.get("messages") or [])),
         "outputs_count": len(s.get("outputs") or []),
+        "empty": _is_empty_session(s),
         "owned_keys": [str(o.get("k")) for o in (s.get("outputs") or []) if isinstance(o, dict) and o.get("k")][:MAX_OUTPUTS],
     }
 
@@ -483,10 +565,16 @@ def list_sessions() -> dict[str, Any]:
     with _lock:
         data = _load_unlocked()
         ordered = sorted(data["sessions"], key=lambda s: float(s.get("created_at") or s.get("updated_at") or 0), reverse=True)
+        public = [_public_session(s) for s in ordered]
+        global _last_hidden_logged
+        hidden = sum(1 for p in public if p["empty"] and p["id"] != data["active_id"])
+        if hidden != _last_hidden_logged:
+            logger.info("[Sessions] %d empty session(s) of %d are hidden from the list (kept on disk).", hidden, len(public))
+            _last_hidden_logged = hidden
         return {
             "ok": True,
             "active_id": data["active_id"],
-            "sessions": [_public_session(s) for s in ordered],
+            "sessions": public,
             "groups": _grouped_sessions(data["sessions"]),
         }
 
@@ -506,10 +594,19 @@ async def create_session(req: SessionCreateRequest) -> dict[str, Any]:
     with _lock:
         data = _load_unlocked()
         created = _new_session(title=req.title, is_experiment=req.is_experiment)
+        spare = [s for s in data["sessions"]
+                 if bool(s.get("is_experiment", False)) == created["is_experiment"] and _is_empty_session(s)]
+        reused = bool(spare)
+        if reused:
+            # An unused empty session of this kind becomes the "new" one: same id, everything else fresh.
+            old = max(spare, key=lambda s: float(s.get("created_at") or s.get("updated_at") or 0))
+            created["id"] = old["id"]
+            data["sessions"] = [s for s in data["sessions"] if s is not old]
         data["sessions"].insert(0, created)
         data["active_id"] = created["id"]
         _save_unlocked(data)
-        logger.info("[Sessions] Created session '%s' (%s, experiment=%s).", created["title"], created["id"], created["is_experiment"])
+        logger.info("[Sessions] %s session '%s' (%s, experiment=%s).",
+                    "Reused unused empty" if reused else "Created", created["title"], created["id"], created["is_experiment"])
         active_id = data["active_id"]
         pub_session = _public_session(created)
     try:
@@ -524,7 +621,7 @@ async def create_session(req: SessionCreateRequest) -> dict[str, Any]:
             asyncio.create_task(prepare_session(model_mode=mode or None, new_chat=True))
     except Exception as exc:
         logger.warning("[Sessions] Could not schedule Nano Banana prepare: %s", exc)
-    return {"ok": True, "active_id": active_id, "session": pub_session}
+    return {"ok": True, "active_id": active_id, "session": pub_session, "reused": reused}
 
 
 @router.post("/{session_id}/activate")

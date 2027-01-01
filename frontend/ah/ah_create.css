@@ -290,27 +290,49 @@ html.ah .ah-ses-row {
     width: 100%;
     cursor: pointer;
     display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 7px;
-    padding: 10px 12px;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 8px;
+    margin-bottom: 6px;
     border-radius: 18px;
-    border: 1px solid transparent;
+    border: 1px solid var(--line);
+    background: var(--hover);
     color: var(--text);
     position: relative;
     transition: background .18s var(--ease), border-color .18s var(--ease), transform .15s var(--ease);
 }
-html.ah .ah-ses-row:hover { background: var(--hover); }
+html.ah .ah-ses-row:hover { border-color: rgba(var(--accent-rgb), .45); }
+html.ah .ah-ses-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 html.ah .ah-ses-row.active {
     background: var(--ah-card-hi);
-    border: 1px solid rgba(var(--accent-rgb), 0.42);
-    box-shadow: inset 0 1px 0 var(--ah-hl);
+    border-color: rgba(var(--accent-rgb), .9);
+    box-shadow: 0 0 0 1px rgba(var(--accent-rgb), .55), inset 0 1px 0 var(--ah-hl);
 }
+html.ah .ah-ses-cover {
+    width: 52px;
+    height: 66px;
+    border-radius: 12px;
+    overflow: hidden;
+    background: var(--field);
+    flex: none;
+}
+html.ah .ah-ses-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+html.ah .ah-ses-cover-empty {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--accent);
+    background: linear-gradient(145deg, rgba(var(--accent-rgb), .22), var(--field));
+}
+html.ah .ah-ses-cover-empty svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+html.ah .ah-ses-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; text-align: left; }
+html.ah .ah-ses-none { padding: 18px 12px; font-size: 12.5px; color: var(--dim); text-align: center; }
 html.ah .ah-ses-row-top {
     display: flex;
     align-items: center;
     gap: 6px;
     font-size: 14px;
+    font-weight: 600;
     min-width: 0;
 }
 html.ah .ah-ses-flask {
@@ -339,9 +361,12 @@ html.ah .ah-ses-del {
     font-size: 11px;
     color: var(--dim);
     opacity: 0;
-    flex: none;
+    position: absolute;   /* over the corner, so the name has the whole width until it is needed */
+    top: 6px;
+    right: 6px;
     transition: opacity .16s, background .16s, color .16s;
 }
+html.ah .ah-ses-row:hover .ah-ses-row-top, html.ah .ah-ses-row:focus-within .ah-ses-row-top { padding-right: 22px; }
 html.ah .ah-ses-row:hover .ah-ses-del,
 html.ah .ah-ses-del:focus-visible { opacity: .8; }
 html.ah .ah-ses-del:hover { opacity: 1 !important; background: var(--danger-dim); color: var(--danger); }
@@ -349,6 +374,7 @@ html.ah .ah-ses-del:hover { opacity: 1 !important; background: var(--danger-dim)
 html.ah .ah-ses-row-bot {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 4px;
 }
 html.ah .ah-ses-thumb {
@@ -366,11 +392,15 @@ html.ah .ah-ses-thumb img {
     display: block;
 }
 html.ah .ah-ses-meta {
-    margin-left: auto;
-    font-size: 12px;
+    display: flex;
+    flex-wrap: wrap;
+    font-size: 11.5px;
+    line-height: 1.45;
     color: var(--dim);
-    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
 }
+html.ah .ah-ses-meta > span { white-space: nowrap; }
+html.ah .ah-ses-meta > span:not(:last-child)::after { content: "·"; margin: 0 4px; }
 
 /* Collapsed slim 68px rail */
 html.ah .ah-ses-slim {
@@ -1862,7 +1892,8 @@ html.ah #ah-ses-ctx[hidden] { display: none; }
     html.ah .ah-hv-btn { width: var(--hv, 40px); height: var(--hv, 40px); }
     html.ah #ah-hover-bar { width: auto; max-width: calc(100% - 12px); }
     html.ah .ah-hv-item, html.ah #assistant-panel .attach-item, html.ah #assistant-panel .attach-subitem { min-height: 44px; display: flex; align-items: center; }
-    html.ah .ah-ses-del { min-width: 40px; min-height: 40px; display: inline-flex; align-items: center; justify-content: center; }
+    html.ah .ah-ses-del { min-width: 40px; min-height: 40px; display: inline-flex; align-items: center; justify-content: center; top: 0; right: 0; }
+    html.ah .ah-ses-row .ah-ses-row-top { padding-right: 36px; }
     html.ah .ah-b { min-height: 40px; }
     html.ah #view-chat > .ah-create-hdl { width: 36px; margin-left: -18px; }
     html.ah #view-chat > .ah-create-hdl > span { opacity: .55; }
@@ -2320,29 +2351,49 @@ html.ah .ah-ps-pulse { width: 7px; height: 7px; border-radius: 999px; background
 html.ah .ah-ps-bar { height: 3px; background: var(--line); }
 html.ah .ah-ps-bar > i { display: block; height: 100%; background: var(--accent); transition: width .5s var(--ease, ease); }
 html.ah .ah-ps-rows { list-style: none; margin: 0; padding: 6px 8px 8px; }
-html.ah .ah-ps-row { display: flex; align-items: center; gap: 12px; padding: 6px 8px; border-radius: 12px; min-width: 0; }
+html.ah .ah-ps-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 6px 8px; border-radius: 12px; min-width: 0; }
 html.ah .ah-ps-row[data-st="live"] { background: var(--field); }
-html.ah .ah-ps-th { width: 34px; height: 34px; border-radius: 9px; flex: none; border: 1px dashed var(--line); background: transparent; padding: 0; overflow: hidden; }
-html.ah .ah-ps-th.cur { border-color: rgba(var(--accent-rgb), .5); }
-html.ah .ah-ps-th.has { border: 0; cursor: pointer; }
-html.ah .ah-ps-th.has img { width: 100%; height: 100%; object-fit: cover; display: block; }
+html.ah .ah-ps-slot { width: 48px; height: 48px; flex: none; display: grid; place-items: center; }
+html.ah .ah-ps-pic { position: relative; display: block; box-sizing: border-box; flex: none; border: 1px solid var(--line); border-radius: 9px; padding: 0; overflow: hidden; background: var(--field); color: var(--dim); }
+html.ah .ah-ps-pic.done { border: 0; cursor: pointer; }
+html.ah .ah-ps-pic.wait, html.ah .ah-ps-pic.nb { background: rgba(var(--accent-rgb), .1); }
+html.ah .ah-ps-pic.live { border-color: rgba(var(--accent-rgb), .5); }
+html.ah .ah-ps-pic.failed { border-color: var(--danger); color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
+html.ah .ah-ps-ph { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; }
+html.ah .ah-ps-ph svg { width: 16px; height: 16px; }
+html.ah .ah-ps-ph b { font: 500 10px/1.1 Jost, system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+html.ah .ah-ps-ring { width: 26px; height: 26px; display: grid; place-items: center; position: relative; }
+html.ah .ah-ps-ring::before { content: ""; position: absolute; inset: 0; border-radius: 999px; background: conic-gradient(var(--accent) calc(var(--p) * 1%), var(--line) 0); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px)); mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px)); }
+html.ah .ah-ps-ring b { position: relative; font-size: 8.5px; color: var(--text); }
+html.ah .ah-ps-pic.nb { background: linear-gradient(110deg, rgba(var(--accent-rgb), .08) 20%, rgba(var(--accent-rgb), .26) 45%, rgba(var(--accent-rgb), .08) 70%), var(--field); background-size: 220% 100%; animation: ahCreateShimmer 2.2s linear infinite; }
+html.ah .ah-ps-pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .3s var(--ease, ease); }
+html.ah .ah-ps-pic img.broken { visibility: hidden; }
+html.ah .ah-ps-pic.done:hover img { transform: scale(1.04); }
+html.ah .ah-ps-pic.tile { width: 100%; border-radius: 12px; }
+html.ah .ah-ps-pic.tile .ah-ps-ph svg { width: 22px; height: 22px; }
 html.ah .ah-ps-num { width: 34px; flex: none; text-align: center; font-size: 12.5px; color: var(--dim2); }
 html.ah .ah-ps-name { flex: 1; min-width: 0; font-size: 14px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.ah button.ah-ps-name { display: flex; align-items: center; gap: 6px; border: 0; background: transparent; padding: 6px 0; min-height: 32px; font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+html.ah button.ah-ps-name > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.ah button.ah-ps-name > svg { flex: none; color: var(--dim2); transition: transform .2s var(--ease, ease); }
+html.ah button.ah-ps-name:hover > svg { color: var(--text); }
+html.ah button.ah-ps-name[aria-expanded="true"] > svg { transform: rotate(180deg); }
+html.ah button.ah-ps-name[aria-expanded="true"] > span { white-space: normal; overflow-wrap: anywhere; }
+html.ah button.ah-ps-name:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+html.ah .ah-ps-info { flex: 0 0 100%; min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: 4px 4px 8px; }
+html.ah .ah-ps-info[hidden], html.ah .ah-ps-det > .ah-ps-item { display: none; }
+html.ah .ah-ps-info .ah-ps-models { margin: 2px 0; border: 1px solid var(--line); }
 html.ah .ah-ps-row[data-st="queued"] .ah-ps-name, html.ah .ah-ps-row[data-st="none"] .ah-ps-name { color: var(--dim); }
 html.ah .ah-ps-st { flex: none; font-size: 12.5px; color: var(--dim2); display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
 html.ah .ah-ps-st.done { color: var(--ah-ok); }
-html.ah .ah-ps-st.live { color: var(--accent); }
+html.ah .ah-ps-st.live { color: var(--accent); flex-direction: column; align-items: flex-end; gap: 4px; }
 html.ah .ah-ps-st.failed { color: var(--danger); }
 html.ah .ah-ps-st.dim { color: var(--dim2); }
 html.ah .ah-ps-mini { width: 54px; height: 3px; border-radius: 3px; background: var(--line); overflow: hidden; }
 html.ah .ah-ps-mini > i { display: block; height: 100%; background: var(--accent); transition: width .4s var(--ease, ease); }
-html.ah .ah-ps-thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); gap: 8px; padding: 0 16px; }
-html.ah .ah-ps-tn { aspect-ratio: 2 / 3; border-radius: 12px; overflow: hidden; border: 0; padding: 0; background: var(--field); cursor: pointer; display: block; }
-html.ah .ah-ps-tn.land { aspect-ratio: 3 / 2; }
-html.ah .ah-ps-tn img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .3s var(--ease, ease); }
-html.ah .ah-ps-tn:hover img { transform: scale(1.04); }
+html.ah .ah-ps-thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); gap: 8px; padding: 0 16px; align-items: center; }
 html.ah .ah-ps-note { margin: 12px 16px 14px; font-size: 13px; color: var(--dim); }
-html.ah .ah-ps-th.has:focus-visible, html.ah .ah-ps-tn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+html.ah .ah-ps-pic.done:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* models box: ONE model per line, strength on the right */
 html.ah .ah-ps-models { margin: 4px 16px 12px; padding: 12px 14px; border-radius: 14px; background: var(--field); display: flex; flex-direction: column; gap: 7px; }
 html.ah .ah-ps-k { margin: 0 0 2px; font-size: 11.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim2); }
@@ -2398,20 +2449,16 @@ html.ah .ah-bn-retry {
 }
 html.ah .ah-bn-retry:hover { background: var(--hover); border-color: rgba(var(--accent-rgb), .5); }
 
-/* ---------- empty state ---------- */
-html.ah #assistant-messages .chat-empty {
-    margin: auto; max-width: 440px; padding: 24px 28px 64px;
-    display: flex; flex-direction: column; align-items: center; text-align: center; gap: 14px;
-}
-html.ah #assistant-messages .chat-empty .chat-empty-icon {
-    width: 56px; height: 56px; border-radius: 999px; display: grid; place-items: center; font-size: 22px; margin: 0;
-    background: rgba(var(--accent-rgb), .14); border: 1px solid rgba(var(--accent-rgb), .32); color: var(--accent);
-}
-html.ah #assistant-messages .chat-empty h3 {
-    margin: 0; font-family: "Cormorant Garamond", Georgia, serif; font-style: italic; font-weight: 600; font-size: 30px; line-height: 1.15; color: var(--text);
-}
-html.ah #assistant-messages .chat-empty p { margin: 0; font-size: 14.5px; line-height: 1.6; color: var(--dim); }
-html.ah #assistant-messages .chat-empty .ah-empty-drop { margin-top: 6px; font-size: 12.5px; color: var(--dim2); }
+/* ---------- empty state: the twin of the empty Outputs panel (.ah-idle), with chat bubbles ---------- */
+html.ah #assistant-messages .chat-empty { margin: 0 auto; max-width: 440px; padding: calc(max(56px, 16vh) - 6px) 20px 40px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; }
+html.ah #assistant-messages .chat-empty .chat-empty-icon { position: relative; display: block; flex-shrink: 0; width: 132px; height: 96px; margin: 0 0 18px; padding: 0; border: 0; background: none; color: var(--accent); }
+html.ah #assistant-messages .chat-empty .chat-empty-icon i { position: absolute; top: 20px; left: 29px; width: 74px; height: 56px; border-radius: 18px 18px 18px 5px; border: 1px solid var(--line); background: var(--field); }
+html.ah #assistant-messages .chat-empty .chat-empty-icon i:nth-child(1) { transform: translateX(-29px) rotate(-10deg); }
+html.ah #assistant-messages .chat-empty .chat-empty-icon i:nth-child(2) { transform: translateX(29px) rotate(10deg); border-radius: 18px 18px 5px 18px; }
+html.ah #assistant-messages .chat-empty .chat-empty-icon i:nth-child(3) { top: 12px; display: grid; place-items: center; border-color: var(--accent); background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 30%, transparent), transparent 70%), var(--glass2); box-shadow: 0 10px 28px rgba(0, 0, 0, .28); }
+html.ah #assistant-messages .chat-empty h3 { margin: 0; font-size: 24px; font-weight: 400; line-height: 1.2; color: var(--text); }
+html.ah #assistant-messages .chat-empty p { margin: 0; font-size: 13px; line-height: 1.5; color: var(--dim); }
+html.ah #assistant-messages .chat-empty .ah-empty-drop { margin-top: 6px; font-size: 12px; color: var(--dim2); }
 
 /* ---------- composer capsule ---------- */
 html.ah #assistant-panel .assistant-input-row {
@@ -2538,7 +2585,7 @@ html.ah #assistant-panel .ah-composer-bar .ai-usage-pop { left: auto; right: 0; 
     html.ah #assistant-panel .ah-composer-bar .ai-cfg-pill:not(.ai-usage-pill), html.ah #assistant-panel .ah-composer-bar .ah-where #compute-provider-select, html.ah #assistant-panel .ah-composer-bar .ai-usage-pill { height: 36px; min-height: 36px; }
 }
 @media (prefers-reduced-motion: reduce) {
-    html.ah #assistant-messages > *, html.ah .ah-plan-sheet, html.ah .ah-ps-pulse, html.ah .ah-ps-det-wrap, html.ah .ah-ps-det > *,
+    html.ah #assistant-messages > *, html.ah .ah-plan-sheet, html.ah .ah-ps-pulse, html.ah .ah-ps-pic.nb, html.ah .ah-ps-pic img, html.ah button.ah-ps-name > svg, html.ah .ah-ps-det-wrap, html.ah .ah-ps-det > *,
     html.ah #assistant-messages .assistant-thinking-body, html.ah #assistant-messages .agent-activity-body,
     html.ah #assistant-messages .assistant-thinking.streaming .thinking-label { animation: none !important; transition: none !important; }
 }
@@ -3288,7 +3335,6 @@ html.ah .edit-confirm-acts .btn { padding: 5px 16px; font-size: 12px; border-rad
 
 /* ---------- Experiment view: ID tag, smaller result cards, folding feedback ---------- */
 html.ah .ah-xp-id { display: inline-block; margin-right: 6px; padding: 1px 7px; border-radius: 999px; background: var(--field); border: 1px solid var(--line); color: var(--text); font-size: 11px; font-weight: 600; letter-spacing: .06em; }
-html.ah .ah-ses-when { flex: 0 0 auto; font-size: 11px; color: var(--dim); white-space: nowrap; }
 html.ah #ah-exp-bar.closed .ah-exp-bar-row { display: none; }
 html.ah #ah-outputs-panel .ah-out-grid[data-xp-grid] { grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); }
 html.ah #ah-outputs-panel .ah-out-grid[data-xp-grid] .ah-out-card .ah-out-card-main { flex-direction: column; align-items: stretch; gap: 8px; }
@@ -3366,6 +3412,7 @@ html.ah.ah-scrolling .ah-st.active .ah-st-dot,
 html.ah.ah-scrolling .ah-setup-caption > i,
 html.ah.ah-scrolling .ah-out-thumb-placeholder.shimmer,
 html.ah.ah-scrolling .ah-ps-pulse,
+html.ah.ah-scrolling .ah-ps-pic.nb,
 html.ah.ah-scrolling #assistant-messages .assistant-thinking.streaming .thinking-label,
 html.ah.ah-scrolling #assistant-messages .agent-activity-transient.streaming::before,
 html.ah.ah-scrolling #assistant-messages .agent-req-line .agent-req-dot { animation-play-state: paused !important; }

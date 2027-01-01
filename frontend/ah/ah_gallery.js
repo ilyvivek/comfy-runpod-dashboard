@@ -1726,6 +1726,8 @@
     async function openSessionPopup(anchor, items) {
         let list = [];
         try { list = (await apiJson("/api/sessions")).sessions || []; } catch (err) { gtoast("Could not load sessions.", "error"); return; }
+        // sessions nothing has happened in are not listed (same rule as the Create page's list)
+        list = list.filter((s) => s.empty !== true || !!(window.__ahSessionRevealed && window.__ahSessionRevealed(s.id)));
         const rows = list.slice(0, 14).map((s) => `<button type="button" class="ah-pop-row-btn" data-ses="${esc(s.id)}" role="menuitem"><span class="ah-pop-lbl">${esc(s.title)}</span><span class="ah-pop-n">${s.image_count || 0}</span></button>`).join("");
         const p = openPopup(anchor, `<div class="ah-pop-title">Show in a session</div>${rows || '<div class="ah-pop-empty">No sessions yet.</div>'}<div class="ah-pop-note">Adds the pictures to that session's preview strip.</div>`);
         p.addEventListener("click", async (e) => {
@@ -1739,6 +1741,7 @@
             try {
                 await apiJson(`/api/sessions/${encodeURIComponent(s.id)}`, { method: "PATCH", body: JSON.stringify({ thumbs, image_count: (s.image_count || 0) + urls.length }) });
                 gtoast(`Added ${urls.length} image(s) to “${s.title}”.`);
+                window.dispatchEvent(new CustomEvent("ah-sessions-changed"));
                 glog(`Added ${urls.length} image(s) to session '${s.title}' (${s.id}).`);
             } catch (err) {
                 gtoast(`Could not update the session: ${err && err.message || err}`, "error");
@@ -2747,6 +2750,13 @@
         const v = $("ah-viewer");
         if (v) v.classList.toggle("has-exp", on);
         if (!on) return;
+        // A page that does not hold the models and settings itself gives a way to fetch them, once per picture.
+        if (typeof x.fill === "function") {
+            const fill = x.fill;
+            x.fill = null;
+            fill().then((more) => { Object.assign(x, more); if (expEntry(currentViewerItem()) === x) renderExpPanel(); })
+                .catch((err) => glog(`Could not load the models and settings of ${x.name}: ${err && err.message || err}`));
+        }
         const info = $("ah-v-exp-info"), html = expInfoHtml(x);
         if (info.__html !== html) { info.innerHTML = html; info.__html = html; }   // untouched when nothing changed, so a text selection stays
         const box = $("ah-v-exp-stars"), score = api.getScore(x.name, x.date);

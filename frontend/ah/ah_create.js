@@ -6238,7 +6238,7 @@
         const src = done ? r.thumb : (kind === "live" ? r.prev : "");
         const vid = done && isVideoThumb(src) ? ` draggable="false"` : "";
         const inner = `<span class="ah-ps-ph">${under}</span>` +
-            (src ? `<img src="${esc(src)}" alt="" loading="lazy"${vid} onload="this.classList.remove('broken')" onerror="this.classList.add('broken')">` : "");
+            (src ? `<img src="${esc(src)}" alt=""${done ? ` loading="lazy"` : ""}${vid} onload="this.classList.remove('broken')" onerror="this.classList.add('broken')">` : "");
         const cls = `ah-ps-pic ${kind}${grid ? " tile" : ""}`;
         if (done) return `<button type="button" class="${cls}" style="${size}" data-ah-open="${esc(r.file)}" aria-label="Open ${esc(r.name)} in the viewer">${inner}</button>`;
         const what = kind === "failed" ? "failed" : kind === "wait" ? "not made yet" : kind === "nb" ? "generating" : `generating, ${pct}%`;
@@ -6413,7 +6413,7 @@
         else if (snap && Array.isArray(snap.rows)) items = snap.rows.map((r) => ({ name: r.name, size: r.size || "", landscape: !!r.landscape, nbIndex: -1, w: r.ratio ? r.ratio[0] : 0, h: r.ratio ? r.ratio[1] : 0, video: !!r.video, prompt: "", avoid: "", settings: "", models: [] }));
         const rawRun = (pc && pc._runId) || (b.approval && b.approval.pc.dataset.runId) || (snap && snap.runId) || sh.dataset.run || "";
         const runId = aliasRun(rawRun);
-        if (runId) sh.dataset.run = runId;
+        if (runId && sh.dataset.run !== runId) sh.dataset.run = runId;
         let jobs = runId ? jobsAll.filter((j) => String(aliasRun(j.run_id)) === String(runId)) : [];
         if (!jobs.length && runId) {
             const nbJobs = _nbList().filter((c) => c && c.run_id && String(aliasRun(c.run_id)) === String(runId));
