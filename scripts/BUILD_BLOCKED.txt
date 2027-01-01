@@ -1,1 +1,0 @@
-Parallel chat sessions: the user ALLOWED the rebuild on 2027-01-01. Everything except the three-dots session menu on screen (frontend/ah/ah_create.js) is in the source. Delete this file when the menu is done and its checks pass, run scripts/apply_parallel_ai_text.py, then build.

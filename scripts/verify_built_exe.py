@@ -246,7 +246,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-10-02 (Mods_to_make.md line 17): terminate EVERY pod on the
         # account (session + strays) on app close / the 9pm lock.
         ("terminate-all-pods (2026-10-02)", "terminate_all_pods", "name"),
-        ("terminate-all-pods log (2026-10-02)", "terminate_all_pods (%s): terminated", "string"),
+        ("terminate-all-pods log (2026-10-02)", "terminate_everything (%s): terminated", "string"),
         # 2026-09-28 (Mods_to_make.md line 5): the GPU launch-order report for the
         # generation card's GPU button (the exact attempt order + the full ranked
         # catalog).
