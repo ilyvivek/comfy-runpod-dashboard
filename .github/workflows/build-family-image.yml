@@ -53,6 +53,7 @@ jobs:
           OWNER: ${{ steps.meta.outputs.owner }}
         run: |
           set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq aria2
           mkdir -p ./baked_models
 
           download_and_split() {
@@ -60,11 +61,11 @@ jobs:
             local mtype="$2"
             local filename="$3"
             local dest="./baked_models/${filename}"
-            echo "Downloading ${filename} (${mtype})..."
+            echo "Downloading ${filename} (${mtype}) with aria2c (16 connections + auto-resume)..."
             if [ -n "${CIVITAI_API_KEY:-}" ]; then
-              curl -fL --retry 3 -H "Authorization: Bearer ${CIVITAI_API_KEY}" -o "${dest}" "${url}"
+              aria2c -x 16 -s 16 -k 4M --max-tries=5 --retry-wait=5 --continue=true --summary-interval=15 --header="Authorization: Bearer ${CIVITAI_API_KEY}" -d "./baked_models" -o "${filename}" "${url}"
             else
-              curl -fL --retry 3 -o "${dest}" "${url}"
+              aria2c -x 16 -s 16 -k 4M --max-tries=5 --retry-wait=5 --continue=true --summary-interval=15 -d "./baked_models" -o "${filename}" "${url}"
             fi
             split -b 7G -d "${dest}" "${dest}.part_"
             rm -f "${dest}"
