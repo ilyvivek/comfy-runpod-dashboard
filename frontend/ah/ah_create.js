@@ -24,6 +24,7 @@
         sidebar: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><line x1="9" y1="4" x2="9" y2="20"/></svg>',
         plus: '<svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
         search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>',
+        chat: '<svg viewBox="0 0 24 24"><path d="M4 5h16v11H10l-5 4v-4H4z"/></svg>',
         flask: '<svg viewBox="0 0 24 24"><path d="M9 3h6M10 3v5.5L5.2 17.6A2 2 0 007 20.5h10a2 2 0 001.8-2.9L14 8.5V3"/><path d="M7.5 14.5h9"/></svg>',
         people: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5.5 20a6.5 6.5 0 0113 0"/></svg>',
         send: '<svg viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>',
@@ -67,6 +68,7 @@
         lastPodState: "",
         lastPodError: "",
         autonamedIds: new Set(),
+        revealed: new Set(), // sessions the server still calls empty, but something has happened in them here
         layoutFrac: null,
         draggingEdge: -1,
         // --- per-session ownership (2026-12-18): every job / image / plan card belongs to the
@@ -478,9 +480,33 @@
         return m ? m.text.replace(/\s+/g, " ").trim().slice(0, 80) : "";
     }
 
-    // Start time for sessions still carrying the default name, so those rows can be told apart. The saved name is untouched.
-    function sessionWhen(s, groupLabel) {
-        if (!isUnnamed(s)) return "";
+    // A session nothing has happened in yet is not listed. It stays in S.sessions (currentSessionObj needs it).
+    const isHiddenSession = (s) => !!s && s.empty === true && !S.revealed.has(s.id);
+
+    function revealSession(id, why) {
+        const s = S.sessions.find((x) => x.id === id);
+        if (!isHiddenSession(s)) return;
+        S.revealed.add(id);
+        clog(`Session ${id} is now listed (${why}).`);
+        renderSessionsRail();
+    }
+
+    // Has anything happened in the open session? Text still being typed in the chat box does not count.
+    function activeHasContent() {
+        return S.outputs.some((r) => !r.carried) || S.pods.length > 0 || (S.nbCards || []).length > 0
+            || Object.values(S.expNotes || {}).some((n) => String(n || "").trim())
+            || Object.keys(S.expSent || {}).length > 0 || Object.keys(S.expGeneralSent || {}).length > 0
+            || (S.expPinned || []).length > 0 || !!String(S.expGeneralNote || "").trim()
+            || snapshotCurrentMessages().some((m) => m.role === "user");
+    }
+
+    function revealActiveIfUsed(why) {
+        if (isHiddenSession(S.sessions.find((x) => x.id === S.activeId)) && activeHasContent()) revealSession(S.activeId, why);
+    }
+
+    // Start time of a session. Without `always`, only for sessions still carrying the default name (slim tooltips).
+    function sessionWhen(s, groupLabel, always) {
+        if (!always && !isUnnamed(s)) return "";
         const ts = Number(s.created_at || 0);
         if (!ts) return "";
         const d = new Date(ts * 1000);
@@ -496,45 +522,65 @@
 
         const q = S.searchQuery.trim().toLowerCase();
         const groups = S.groups.length ? S.groups : [{ label: "Tonight", sessions: S.sessions }];
+        // the group lists are separate copies: draw from S.sessions, which follows what happens between reloads
+        const byId = new Map(S.sessions.map((s) => [s.id, s]));
+        const agentBusyFor = (s) => !!(window.__chatState && typeof window.__chatState.isSessionBusy === "function" && window.__chatState.isSessionBusy(s.id));
+        const podBusyFor = (s) => !!(S.podRunning && (S.lastLaunchSid === s.id || (S.queueJobs || []).some((j) => jobOwner(j) === s.id && JOB_LIVE.includes(String(j.status || "").toLowerCase()))));
+        for (const s of S.sessions) {
+            if (isHiddenSession(s) && (agentBusyFor(s) || podBusyFor(s))) S.revealed.add(s.id);
+        }
         const rowsHtml = [];
         for (const g of groups) {
-            const matches = (g.sessions || []).filter((s) => !q || `${s.title || ""} ${s.first_message || ""}`.toLowerCase().includes(q));
+            const matches = (g.sessions || []).map((s) => byId.get(s.id) || s)
+                .filter((s) => !isHiddenSession(s) && (!q || `${s.title || ""} ${s.first_message || ""}`.toLowerCase().includes(q)));
             if (!matches.length) continue;
             rowsHtml.push(`<div class="ah-ses-group">${esc(g.label)}</div>`);
             for (const s of matches) {
                 const isAct = s.id === S.activeId;
-                const thumbs = (s.thumbs || []).slice(0, 3).map((u) =>
+                const pics = (s.thumbs || []).slice(0, 3);
+                const cover = pics.length
+                    ? `<span class="ah-ses-cover">${railThumbHtml(pics[0], "ah-hid-img")}</span>`
+                    : `<span class="ah-ses-cover ah-ses-cover-empty">${s.is_experiment ? ICONS.flask : ICONS.chat}</span>`;
+                const thumbs = pics.slice(1).map((u) =>
                     `<span class="ah-ses-thumb">${railThumbHtml(u, "ah-hid-img")}</span>`
                 ).join("");
-                const metaParts = [];
-                if (s.image_count > 0) metaParts.push(String(s.image_count));
+                const total = Number(s.image_count || 0);   // includes videos
+                const nVid = Math.min(total, Number(s.video_count) || 0);
+                const metaParts = [sessionWhen(s, g.label, true)];
+                if (total > 0) {
+                    const nImg = total - nVid;
+                    if (nImg > 0) metaParts.push(mediaCountText(nImg, 0));
+                    if (nVid > 0) metaParts.push(mediaCountText(0, nVid));
+                } else if (s.messages_count > 0) metaParts.push(`${s.messages_count} msg`);
                 if (s.cost_usd > 0) metaParts.push(`$${Number(s.cost_usd).toFixed(2)}`);
-                const meta = metaParts.join(" · ") || (s.messages_count > 0 ? `${s.messages_count} msg` : "");
-                const agentBusy = !!(window.__chatState && typeof window.__chatState.isSessionBusy === "function" && window.__chatState.isSessionBusy(s.id));
-                const podBusy = !!(S.podRunning && (S.lastLaunchSid === s.id || (S.queueJobs || []).some((j) => jobOwner(j) === s.id && JOB_LIVE.includes(String(j.status || "").toLowerCase()))));
+                const meta = metaParts.filter(Boolean).map((p) => `<span>${esc(p)}</span>`).join("");
+                const agentBusy = agentBusyFor(s);
+                const podBusy = podBusyFor(s);
                 const indsHtml = (agentBusy || podBusy)
                     ? `<span class="ah-ses-inds">` +
-                      (agentBusy ? `<span class="ah-ses-ind ah-ses-ind-agent" title="Agent is replying"></span>` : "") +
-                      (podBusy ? `<span class="ah-ses-ind ah-ses-ind-pod" title="Pod active"></span>` : "") +
+                      (agentBusy ? `<span class="ah-ses-badge" title="Agent is replying"><span class="ah-ses-ind ah-ses-ind-agent"></span>Replying</span>` : "") +
+                      (podBusy ? `<span class="ah-ses-badge" title="Pod active"><span class="ah-ses-ind ah-ses-ind-pod"></span>Pod on</span>` : "") +
                       `</span>`
                     : "";
-                const when = sessionWhen(s, g.label);
+                const name = sessionRowName(s);
                 rowsHtml.push(
-                    `<button type="button" class="ah-ses-row${isAct ? " active" : ""}" data-ses-id="${esc(s.id)}">` +
+                    `<button type="button" class="ah-ses-row${isAct ? " active" : ""}" data-ses-id="${esc(s.id)}"${isAct ? ` aria-current="true"` : ""}>` +
+                    cover +
+                    `<span class="ah-ses-body">` +
                     `<span class="ah-ses-row-top">` +
                     (s.is_experiment ? `<span class="ah-ses-flask" title="Experiment session">${ICONS.flask}</span>` : "") +
-                    `<span class="ah-ses-name">${esc(sessionRowName(s))}</span>` +
-                    (when ? `<span class="ah-ses-when">${esc(when)}</span>` : "") +
-                    indsHtml +
+                    `<span class="ah-ses-name" title="${esc(name)}">${esc(name)}</span>` +
                     `<span class="ah-ses-del" data-ses-del="${esc(s.id)}" title="Delete this session" role="button" tabindex="-1">✕</span>` +
                     `</span>` +
-                    `<span class="ah-ses-row-bot">${thumbs}<span class="ah-ses-meta">${esc(meta)}</span></span>` +
+                    `<span class="ah-ses-meta">${meta}</span>` +
+                    (thumbs || indsHtml ? `<span class="ah-ses-row-bot">${thumbs}${indsHtml}</span>` : "") +
+                    `</span>` +
                     `</button>`
                 );
             }
         }
         if (!rowsHtml.length) {
-            rowsHtml.push(`<div style="padding:18px 12px;font-size:12.5px;color:var(--dim);text-align:center">No matching sessions</div>`);
+            rowsHtml.push(`<div class="ah-ses-none">${q ? "No matching sessions" : "Your sessions will appear here"}</div>`);
         }
         // An unchanged list is left alone so its thumbnails do not blink.
         const listHtml = rowsHtml.join("");
@@ -552,7 +598,7 @@
         S.sesPrimed = true;
 
         // Collapsed slim rail thumbnails (up to 7)
-        const slimHtml = S.sessions.slice(0, 7).map((s) => {
+        const slimHtml = S.sessions.filter((s) => !isHiddenSession(s)).slice(0, 7).map((s) => {
             const isAct = s.id === S.activeId;
             const thumb = (s.thumbs && s.thumbs[0]) || "";
             return `<button type="button" class="ah-tile ah-ses-dot-tile${isAct ? " active" : ""}" data-ses-id="${esc(s.id)}" aria-label="${esc(sessionRowName(s))}" data-tip="${esc([sessionRowName(s), sessionWhen(s, "")].filter(Boolean).join(" · "))}">` +
@@ -814,12 +860,18 @@
     function refreshRailRow() {
         const cur = S.sessions.find((x) => x.id === S.activeId);
         if (!cur) return;
-        cur.thumbs = sessionThumbs();
-        cur.image_count = doneImages().length;
+        if (hasOwnOutputRecords()) {
+            cur.thumbs = sessionThumbs();
+            cur.image_count = doneImages().length;
+            cur.video_count = doneImages().filter((r) => isVideoName(r.name)).length;
+        }
+        revealActiveIfUsed("new output");
         renderSessionsRail();
     }
 
     // ---- saving ---------------------------------------------------------------
+    const hasOwnOutputRecords = () => S.outputs.length > 0 || S.deleted.size > 0;
+
     function buildSavePayload() {
         const cs = window.__chatState ? window.__chatState.get() : null;
         const msgs = snapshotCurrentMessages();
@@ -832,9 +884,12 @@
             outputs_deleted: Array.from(S.deleted).slice(-2000),
             thumbs,
             image_count: doneImages().length,
+            video_count: doneImages().filter((r) => isVideoName(r.name)).length,
             nb_cards: Array.isArray(S.nbCards) ? S.nbCards : [],
             experiment_state: { ratings: S.expRatings, ratings_scale: S.expRatingsScale, ratings_migrated: S.expRatingsMigrated, notes: S.expNotes, notes_ts: S.expNoteTs, pinned: S.expPinned, sent: S.expSent, general: S.expGeneralNote, general_sent: S.expGeneralSent, exp_ids: S.expIds },
         };
+        // Pictures added from the Gallery live only in the saved thumbs: a session without output records must not blank them.
+        if (!hasOwnOutputRecords()) { delete payload.thumbs; delete payload.image_count; delete payload.video_count; }
         if (cs) {
             payload.history = cs.history;
             payload.transcript = cs.transcript;
@@ -845,7 +900,8 @@
             if (cid) meta.ai_config_id = cid;
             payload.chat_meta = meta;
         }
-        if (pod && typeof pod.estimated_cost === "number" && pod.estimated_cost > 0) {
+        // only the session that used the pod carries its cost, not whichever one happens to be open
+        if (pod && typeof pod.estimated_cost === "number" && pod.estimated_cost > 0 && (S.pods.length > 0 || S.lastLaunchSid === S.activeId)) {
             const cur = currentSessionObj();
             payload.cost_usd = Math.max(pod.estimated_cost, (cur && cur.cost_usd) || 0);
         }
@@ -854,6 +910,7 @@
 
     function scheduleSave(why) {
         if (!S.restored || S.sessionBusy || !S.activeId) return;
+        revealActiveIfUsed(why || "change");
         S.dirty = true;
         clearTimeout(S.saveTimer);
         S.saveTimer = setTimeout(() => { saveSessionNow(why || "change"); }, 1500);
@@ -865,24 +922,26 @@
         if (!S.restored || !S.activeId) return;
         const id = S.activeId;
         const payload = buildSavePayload();
+        revealActiveIfUsed(why || "save");
         const sig = id + "|" + JSON.stringify(payload).length + "|" + (payload.history || []).length + "|" + payload.outputs.length + "|" + (payload.chat_html || "").length;
         S.dirty = false;
+        if (sig === S.lastSavedSig && why !== "force") return;
         try {
-            await apiJson(`/api/sessions/${encodeURIComponent(id)}`, {
+            const saved = await apiJson(`/api/sessions/${encodeURIComponent(id)}`, {
                 method: "PATCH",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(payload),
             });
-            if (sig !== S.lastSavedSig) {
-                S.lastSavedSig = sig;
-                clog(`Saved session ${id} (${why || "change"}): ${(payload.history || []).length} AI-memory entries, ${payload.messages.length} chat lines, ${payload.outputs.length} output records.`);
-            }
+            S.lastSavedSig = sig;
+            clog(`Saved session ${id} (${why || "change"}): ${(payload.history || []).length} AI-memory entries, ${payload.messages.length} chat lines, ${payload.outputs.length} output records.`);
             // keep the rail in step (thumbs, counts) without a full reload
             const cur = S.sessions.find((s) => s.id === id);
             if (cur) {
-                cur.thumbs = payload.thumbs; cur.image_count = payload.image_count; cur.video_count = Number(payload.video_count) || 0; cur.messages_count = payload.messages_count;
+                if (payload.thumbs) { cur.thumbs = payload.thumbs; cur.image_count = payload.image_count; cur.video_count = payload.video_count; }
+                cur.messages_count = payload.messages_count;
                 cur.owned_keys = S.outputs.concat(S.pods).map((r) => r.k);
                 if (payload.cost_usd) cur.cost_usd = payload.cost_usd;
+                if (cur.empty === true && saved && saved.session && saved.session.empty === false) { cur.empty = false; renderSessionsRail(); }
                 const first = firstUserText(payload.messages);
                 if (first !== (cur.first_message || "")) {
                     for (const s of [cur].concat(...S.groups.map((g) => g.sessions || []))) if (s.id === id) s.first_message = first;
@@ -1079,17 +1138,22 @@
                 body: JSON.stringify({ title: isExperiment ? "New experiment" : "New session", is_experiment: !!isExperiment }),
             });
             if (res && res.session) {
+                // The server hands back the unused session already open: leave the screen (and half-typed text) as it is.
+                const stayed = !!res.reused && res.session.id === S.activeId && S.restored;
+                if (res.reused && !stayed) S.revealed.delete(res.session.id);
                 S.activeId = res.session.id;
                 S.restored = true;
                 // A new session starts completely empty: chat, AI memory and outputs.
-                if (window.__ahControls && typeof window.__ahControls.reset === "function") window.__ahControls.reset();
-                applySessionLocal({ id: res.session.id, outputs: [], experiment_state: {} });
+                if (!stayed) {
+                    if (window.__ahControls && typeof window.__ahControls.reset === "function") window.__ahControls.reset();
+                    applySessionLocal({ id: res.session.id, outputs: [], experiment_state: {} });
+                }
                 if (window.__chatState && typeof window.__chatState.syncSendButton === "function") window.__chatState.syncSendButton();
                 await loadSessions();
                 const inp = $("assistant-input");
                 if (inp) inp.focus();
                 renderOutputsPanel();
-                clog(`Started new ${isExperiment ? "experiment " : ""}session "${res.session.title}" (${res.session.id}) — empty chat, empty AI memory, empty outputs.`);
+                clog(stayed ? `Kept the unused session ${res.session.id} open instead of making another.` : `Started new ${isExperiment ? "experiment " : ""}session "${res.session.title}" (${res.session.id}) — empty chat, empty AI memory, empty outputs.`);
                 if (isExperiment) {
                     // the same experiment flow the old menu item opened: the focus box above the composer
                     const box = $("assistant-experiment-box");
@@ -4107,16 +4171,17 @@
             const img = (it.hit && it.hit.img) || {};
             const grp = (it.hit && it.hit.grp) || S.experiments.find((g) => p.experiment_group && g.group_id === p.experiment_group) || {};
             const role = String(img.role || p.experiment_role || p.variant_label || "").toLowerCase();
-            const diff = [img.intent, p.intent, p.diff_label, p.variable_value].find((v) => typeof v === "string" && v.trim()) || "";
+            const diff = [img.intent, p.intent].find((v) => typeof v === "string" && v.trim()) || "";
             const applied = img.applied || {};
             const seed = applied.seed != null ? applied.seed : p.seed;
             it.roleTag = ["baseline", "variant", "confirm"].includes(role) ? role.charAt(0).toUpperCase() + role.slice(1) : "";
             it.intent = diff.trim();
             it.variable = String(p.experiment_variable || grp.variable || "").trim();
-            const about = [it.roleTag, it.intent];   // the seed stays in Details
+            // a tested value is not an intent: it has its own line
+            it.value = String([p.variable_value, p.diff_label].find((v) => v != null && String(v).trim() !== "") ?? "").trim();
+            const about = [it.roleTag, it.intent || it.value];   // the seed stays in Details
             it.label = about.concat(seed != null && seed !== "" ? `seed ${seed}` : "").filter(Boolean).join(" · ");
             it.seed = seed;
-            it.value = String([p.variable_value, p.diff_label].find((v) => v != null && String(v).trim() !== "") ?? "").trim();
             if (!byKey.has(it.roundKey)) byKey.set(it.roundKey, { key: it.roundKey, n: byKey.size + 1, variable: "", findings: "", total: 0, done: 0, generating: 0, items: [] });
             const r = byKey.get(it.roundKey);
             r.items.push(it);
@@ -4150,6 +4215,7 @@
         return `<section class="ah-xp-box" aria-label="Experiment intent">` +
             `<div class="ah-xp-box-head"><span class="ah-xp-title">Experiment intent</span>${tags ? `<span class="ah-xp-tags">${tags}</span>` : ""}</div>` +
             (it.variable ? `<p class="ah-xp-var">Testing: ${esc(it.variable)}</p>` : "") +
+            (it.value && it.value !== it.intent ? `<p class="ah-xp-var">This result: ${esc(it.value)}</p>` : "") +
             (it.intent ? `<div class="ah-xp-intent"><p class="ah-xp-text">${esc(it.intent)}</p>` +
                 `<button type="button" class="ah-xp-more" data-xp-more="${esc(key)}" aria-expanded="false" hidden>Show more</button></div>` : `<p class="ah-xp-none">The agent gave no intent</p>`) +
             xpRateHtml(it) +
@@ -5275,12 +5341,16 @@
         const box = document.querySelector("#assistant-messages .chat-empty");
         if (!box || box.dataset.ahPolished === "1") return;
         box.dataset.ahPolished = "1";
+        // Same artwork family as the empty Outputs panel (.ah-idle-art): three fanned chat bubbles, the star in the front one.
         const icon = box.querySelector(".chat-empty-icon");
-        if (icon) icon.innerHTML = '<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2z"/></svg>';
+        if (icon) {
+            icon.setAttribute("aria-hidden", "true");
+            icon.innerHTML = '<i></i><i></i><i><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2z"/></svg></i>';
+        }
         const h3 = box.querySelector("h3");
-        if (h3) h3.textContent = "What shall we make tonight?";
+        if (h3) { h3.textContent = "What shall we make tonight?"; h3.classList.add("ah-serif"); }
         const p = box.querySelector("p");
-        if (p) p.textContent = "Describe an image or a video. The agent plans it, starts a pod and shows each picture in Outputs as it lands.";
+        if (p) p.textContent = "Describe a picture or video and the agent will make it.";
         if (!box.querySelector(".ah-empty-drop")) {
             const hint = document.createElement("p");
             hint.className = "ah-empty-drop";
@@ -5946,6 +6016,8 @@
             }
             const open = e.target.closest("[data-ah-open]");
             if (open) { openOutputInViewer(open.dataset.ahOpen, {}); return; }
+            const nm = e.target.closest("[data-ah-ps-row]");
+            if (nm) { togglePlanRow(nm); return; }
             const tg = e.target.closest("[data-ah-ps-toggle]");
             if (tg) {
                 const sh = tg.closest(".ah-plan-sheet");
@@ -5953,7 +6025,7 @@
                 const on = sh.dataset.det !== "1";
                 sh.dataset.det = on ? "1" : "0";
                 tg.setAttribute("aria-expanded", on ? "true" : "false");
-                clog(`Plan sheet details ${on ? "opened" : "closed"}.`);
+                clog(`Plan sheet "About this plan" ${on ? "opened" : "closed"}.`);
                 return;
             }
             const ps = e.target.closest("[data-ah-ps]");
@@ -6047,8 +6119,15 @@
             (m.strength && isFinite(Number(m.strength)) ? `<span class="ah-ps-ml-s">${esc(Number(m.strength).toFixed(2))}</span>` : "") + `</div>`).join("") + `</div>`;
     }
 
+    // "16:9" -> [16, 9]
+    function aspectPair(text) {
+        const m = String(text || "").match(/^\s*(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)/);
+        return m && Number(m[1]) > 0 && Number(m[2]) > 0 ? [Number(m[1]), Number(m[2])] : null;
+    }
+
     function planCardItems(pc) {
         const details = Array.from(pc.querySelectorAll(":scope > details.plan-image"));
+        let nbCount = 0;
         return (pc._imageJobs || []).map((s, i) => {
             const act = (s && s.action) || {};
             const p = act.params || {};
@@ -6060,10 +6139,14 @@
             });
             const label = det ? String((det.querySelector(".plan-image-label") || {}).textContent || "").trim() : "";
             const w = Number(p.width || act.width) || 0, h = Number(p.height || act.height) || 0;
+            const shape = w && h ? [w, h] : (aspectPair(act.aspect_ratio || p.aspect_ratio) || [0, 0]);
             return {
+                // Nano Banana jobs are numbered among themselves by the server (plan_index)
+                nbIndex: act.type === "generate_nano_banana" ? nbCount++ : -1,
+                w: shape[0], h: shape[1], video: Number(p.frames || act.frames) > 0,
                 name: (act.job_name && String(act.job_name).trim()) || (act.post_title && String(act.post_title).trim()) || label || `Image ${i + 1}`,
                 size: w && h ? `${w} × ${h}` : (p.resolution ? String(p.resolution).replace(/x/i, " × ") : ""),
-                landscape: w && h ? w > h : false,
+                landscape: shape[0] > shape[1],
                 prompt: rows["Prompt"] || "", avoid: rows["Negative prompt"] || "", settings: rows["Settings"] || "",
                 models: parseModelLines(rows["Models"] || ""),
             };
@@ -6073,26 +6156,41 @@
     function approvalItems(card) {
         return Array.from(card.querySelectorAll(".plan-list li")).map((li, i) => {
             const t = li.firstChild ? String(li.firstChild.textContent || "").trim() : String(li.textContent || "").trim();
-            return { name: t.replace(/^\d+\.\s*/, "") || `Step ${i + 1}`, size: "", landscape: false, prompt: "", avoid: "", settings: "", models: [] };
+            return { name: t.replace(/^\d+\.\s*/, "") || `Step ${i + 1}`, nbIndex: -1, w: 0, h: 0, video: false, size: "", landscape: false, prompt: "", avoid: "", settings: "", models: [] };
         });
     }
 
-    function assignJobs(items, jobs) {
+    // Which job belongs to which plan row. Reliable keys first (the job id seen before, name + prompt, the Nano
+    // Banana number, name, prompt). Creation order is used only when the rows and jobs left over are equally many;
+    // otherwise a row stays waiting rather than showing another picture. `sure[i]` marks a reliable match.
+    function assignJobs(items, jobs, prior) {
         const used = new Set();
         const res = items.map(() => null);
-        items.forEach((it, i) => {
-            const j = jobs.find((x) => !used.has(x) && x.params && ((x.params.job_name && String(x.params.job_name).trim() === it.name) || (x.params.post_title && String(x.params.post_title).trim() === it.name)));
+        const norm = (t) => String(t || "").replace(/\s+/g, " ").trim();
+        const named = (x, it) => !!(x.params && ((x.params.job_name && String(x.params.job_name).trim() === it.name) || (x.params.post_title && String(x.params.post_title).trim() === it.name)));
+        const prompted = (x, it) => { const p = norm(it.prompt); return !!p && p !== "(not set)" && norm(x.params && x.params.prompt) === p; };
+        const pass = (ok) => items.forEach((it, i) => {
+            if (res[i]) return;
+            const j = jobs.find((x) => !used.has(x) && ok(x, it, i));
             if (j) { used.add(j); res[i] = j; }
         });
+        pass((x, it, i) => !!(prior && prior[i] && prior[i].jid && prior[i].name === it.name && x.job_id === prior[i].jid));
+        pass((x, it) => named(x, it) && prompted(x, it));
+        pass((x, it) => it.nbIndex >= 0 && x.source === "nano_banana" && x.plan_index === it.nbIndex);
+        pass(named);
+        pass(prompted);
+        res.sure = res.map((r) => !!r);
         const rest = jobs.filter((j) => !used.has(j)).sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
-        res.forEach((r, i) => { if (!r && rest.length) res[i] = rest.shift(); });
+        if (rest.length === res.filter((r) => !r).length) res.forEach((r, i) => { if (!r) res[i] = rest.shift(); });
         return res;
     }
 
     function runEndedEarly(runId) { return !!(runId && S.runErr && S.runErr[runId]); }
 
     function rowModel(it, job, alive) {
-        const r = { name: it.name, size: it.size, landscape: it.landscape, st: "none", text: "", pct: 0, thumb: "", file: "", date: "", dur: 0, error: "" };
+        const r = { name: it.name, size: it.size, landscape: it.landscape, st: "none", text: "", pct: 0, thumb: "", file: "", date: "", dur: 0, error: "",
+            ratio: (job && jobRatio(job)) || (it.w > 0 && it.h > 0 ? [it.w, it.h] : null),
+            video: !!(it.video || (job && isVideoJob(job))), nb: !!(job && job.source === "nano_banana") || it.nbIndex >= 0, prev: "", jid: "" };
         if (!job) { r.st = alive ? "queued" : "none"; r.text = alive ? "Queued" : "Not run"; return r; }
         const st = String(job.status || "").toLowerCase();
         const dur = genSecs(job);
@@ -6105,6 +6203,10 @@
             const d = liveDetail(job);
             r.st = "live"; r.pct = d.pct;
             r.text = d.step ? `Step ${d.step}` : (d.stage || "Working");
+            // the same live preview picture the Current job box and the Outputs cards use
+            if (!r.nb && job.prompt_id && providerProfile((S.podStatus || {}).provider).preview) {
+                r.prev = `/api/preview/latest?prompt_id=${encodeURIComponent(job.prompt_id)}&t=${Math.floor(Date.now() / 2000)}`;
+            }
         }
         else if (st === "failed" || st === "error" || st === "cancelled") {
             // stopped on purpose (the pod was shut down) is neutral, not a red failure
@@ -6115,18 +6217,88 @@
         return r;
     }
 
-    function sheetRowsHtml(rows, mode) {
+    const PS_ICO = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+    const PS_ICO_IMAGE = PS_ICO(`<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M4 18l5-5 4 4 3-3 4 4"/>`);
+    const PS_ICO_VIDEO = PS_ICO(`<rect x="3" y="6" width="13" height="12" rx="3"/><path d="M16 10l5-3v10l-5-3z"/>`);
+    const PS_ICO_WARN = PS_ICO(`<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/>`);
+    const PS_CHEV = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>`;
+
+    // The picture box of one row or finished tile, always in the picture's own shape (bounded): the finished picture,
+    // or a placeholder that says what is happening. A broken picture is hidden and the placeholder under it shows.
+    function picHtml(r, i, grid) {
+        const wh = r.ratio || (r.video ? [16, 9] : r.landscape ? [3, 2] : [1, 1]);
+        const q = Math.max(0.5625, Math.min(16 / 9, wh[0] / wh[1]));
+        const size = grid ? `aspect-ratio:${q.toFixed(4)}` : `width:${q >= 1 ? 48 : Math.round(48 * q)}px;height:${q >= 1 ? Math.round(48 / q) : 48}px`;
+        const done = r.st === "done" && !!r.thumb;
+        const kind = done ? "done" : r.st === "live" ? (r.nb ? "nb" : "live") : r.st === "failed" ? "failed" : "wait";
+        const pct = Math.max(0, Math.min(100, Math.round(r.pct || 0)));
+        const under = kind === "failed" ? PS_ICO_WARN
+            : kind === "live" ? `<span class="ah-ps-ring" style="--p:${pct}"><b>${pct}%</b></span>`
+            : `${r.video ? PS_ICO_VIDEO : PS_ICO_IMAGE}<b>${i + 1}</b>`;
+        const src = done ? r.thumb : (kind === "live" ? r.prev : "");
+        const vid = done && isVideoThumb(src) ? ` draggable="false"` : "";
+        const inner = `<span class="ah-ps-ph">${under}</span>` +
+            (src ? `<img src="${esc(src)}" alt="" loading="lazy"${vid} onload="this.classList.remove('broken')" onerror="this.classList.add('broken')">` : "");
+        const cls = `ah-ps-pic ${kind}${grid ? " tile" : ""}`;
+        if (done) return `<button type="button" class="${cls}" style="${size}" data-ah-open="${esc(r.file)}" aria-label="Open ${esc(r.name)} in the viewer">${inner}</button>`;
+        const what = kind === "failed" ? "failed" : kind === "wait" ? "not made yet" : kind === "nb" ? "generating" : `generating, ${pct}%`;
+        return `<span class="${cls}" style="${size}" role="img" aria-label="${esc(r.video ? "Video" : "Picture")} ${i + 1}: ${what}">${inner}</span>`;
+    }
+
+    // mode: "approval", "run", or "names" (the finished card, whose pictures are in the grid above).
+    // `ui` = { id, open: Set of row numbers, info: the per-image details html for each row }.
+    function sheetRowsHtml(rows, mode, ui) {
         return rows.map((r, i) => {
-            let th;
+            let th = "";
             if (mode === "approval") th = `<span class="ah-ps-num">${i + 1}</span>`;
-            else if (r.st === "done" && r.thumb) th = `<button type="button" class="ah-ps-th has" data-ah-open="${esc(r.file)}" aria-label="Open ${esc(r.name)} in the viewer">${planThumbHtml(r.thumb)}</button>`;
-            else th = `<span class="ah-ps-th ${r.st === "live" ? "cur" : ""}" aria-hidden="true"></span>`;
+            else if (mode !== "names") th = `<span class="ah-ps-slot">${picHtml(r, i, false)}</span>`;
             let st;
             if (mode === "approval") st = r.size ? `<span class="ah-ps-st dim">${esc(r.size)}</span>` : "";
             else if (r.st === "live") st = `<span class="ah-ps-st live"><span class="ah-ps-mini"><i style="width:${Math.max(4, Math.min(100, r.pct))}%"></i></span>${esc(r.text)}</span>`;
             else st = `<span class="ah-ps-st ${esc(r.st)}"${r.error ? ` title="${esc(r.error)}"` : ""}>${esc(r.text)}</span>`;
-            return `<li class="ah-ps-row" data-st="${esc(r.st)}">${th}<span class="ah-ps-name">${esc(r.name)}</span>${st}</li>`;
+            const info = ui.info[i] || "", open = !!info && ui.open.has(i), pid = `${ui.id}-${i}`;
+            const name = info
+                ? `<button type="button" class="ah-ps-name" data-ah-ps-row="${i}" aria-expanded="${open}" aria-controls="${pid}"><span>${esc(r.name)}</span>${PS_CHEV}</button>`
+                : `<span class="ah-ps-name">${esc(r.name)}</span>`;
+            return `<li class="ah-ps-row" data-st="${esc(r.st)}">${th}${name}${st}${info ? `<div class="ah-ps-info" id="${pid}"${open ? "" : " hidden"}>${info}</div>` : ""}</li>`;
         }).join("");
+    }
+
+    function openRows(sh) { return new Set(String(sh.dataset.open || "").split(",").filter(Boolean).map(Number)); }
+
+    function togglePlanRow(btn) {
+        const sh = btn.closest(".ah-plan-sheet");
+        if (!sh) return;
+        const i = Number(btn.dataset.ahPsRow), set = openRows(sh);
+        const on = !set.has(i);
+        if (on) set.add(i); else set.delete(i);
+        sh.dataset.open = Array.from(set).join(",");
+        btn.setAttribute("aria-expanded", String(on));
+        const panel = btn.parentElement.querySelector(".ah-ps-info");
+        if (panel) panel.hidden = !on;
+        sh._top = "";
+        clog(`Plan sheet: details of image ${i + 1} ${on ? "opened" : "closed"}.`);
+    }
+
+    // Brings `old`'s children to match `fresh`'s, keeping the nodes that did not change, so an open prompt, a text
+    // selection, focus and pictures survive the progress ticks. The run-time line is added from outside: left alone.
+    function morphKids(old, fresh) {
+        const have = Array.from(old.childNodes).filter((n) => !(n.classList && n.classList.contains("ah-run-eta")));
+        const want = Array.from(fresh.childNodes);
+        want.forEach((n, i) => {
+            const o = have[i];
+            if (!o) old.appendChild(n);
+            else if (o.nodeName !== n.nodeName) old.replaceChild(n, o);
+            else if (o.nodeType !== 1) { if (o.nodeValue !== n.nodeValue) o.nodeValue = n.nodeValue; }
+            else {
+                // a picture that failed stays hidden as long as it is the same picture
+                if (o.nodeName === "IMG" && o.classList.contains("broken") && o.getAttribute("src") === n.getAttribute("src")) n.setAttribute("class", o.getAttribute("class"));
+                Array.from(o.attributes).forEach((a) => { if (!n.hasAttribute(a.name)) o.removeAttribute(a.name); });
+                Array.from(n.attributes).forEach((a) => { if (o.getAttribute(a.name) !== a.value) o.setAttribute(a.name, a.value); });
+                morphKids(o, n);
+            }
+        });
+        have.slice(want.length).forEach((n) => n.remove());
     }
 
     function sheetDetailsHtml(items) {
@@ -6170,9 +6342,9 @@
         sh.setAttribute("aria-label", "Plan");
         sh.innerHTML =
             `<div class="ah-ps-top"></div>` +
-            `<button type="button" class="ah-ps-toggle" data-ah-ps-toggle aria-expanded="false">Prompts, models and settings<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>` +
+            `<button type="button" class="ah-ps-toggle" data-ah-ps-toggle aria-expanded="false" hidden>About this plan<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>` +
             `<div class="ah-ps-det-wrap"><div class="ah-ps-det"></div></div>`;
-        // the design cards the AI just wrote for this plan live inside the sheet's details (collapsed by default)
+        // the design cards the AI just wrote for this plan live under the sheet's "About this plan" (collapsed by default)
         const designs = [];
         let n = box.lastElementChild;
         while (n && !n.classList.contains("msg-user")) {
@@ -6230,11 +6402,15 @@
     }
 
     function updateSheet(sh, b, jobsAll) {
-        const pc = b.pc, snap = b.snap || null;
+        const pc = b.pc;
+        let saved = null;   // what this sheet last showed (travels with the saved chat)
+        try { saved = JSON.parse(sh.dataset.snap || "null"); } catch (e) { saved = null; }
+        // a restored plan card has lost its plan data: fall back to what the sheet saved
+        const snap = b.snap || (!b.approval && !(pc && pc._imageJobs && pc._imageJobs.length) ? saved : null);
         let items = [];
         if (pc && pc._imageJobs && pc._imageJobs.length) items = planCardItems(pc);
         else if (b.approval) items = approvalItems(b.approval.pc);
-        else if (snap && Array.isArray(snap.rows)) items = snap.rows.map((r) => ({ name: r.name, size: r.size || "", landscape: !!r.landscape, prompt: "", avoid: "", settings: "", models: [] }));
+        else if (snap && Array.isArray(snap.rows)) items = snap.rows.map((r) => ({ name: r.name, size: r.size || "", landscape: !!r.landscape, nbIndex: -1, w: r.ratio ? r.ratio[0] : 0, h: r.ratio ? r.ratio[1] : 0, video: !!r.video, prompt: "", avoid: "", settings: "", models: [] }));
         const rawRun = (pc && pc._runId) || (b.approval && b.approval.pc.dataset.runId) || (snap && snap.runId) || sh.dataset.run || "";
         const runId = aliasRun(rawRun);
         if (runId) sh.dataset.run = runId;
@@ -6248,6 +6424,7 @@
                     const files = Array.isArray(c.files) && c.files.length ? c.files : (c.relative_path ? [c.relative_path] : []);
                     return {
                         job_id: c.job_id || ("nb_" + c.plan_index),
+                        plan_index: Number(c.plan_index),
                         run_id: c.run_id,
                         source: "nano_banana",
                         status: mappedStatus,
@@ -6279,14 +6456,18 @@
         sh._approvalCard = b.approval ? b.approval.pc : null;
         const denied = !approving && !!(pc && pc._runId && Array.from(document.querySelectorAll(".action-card[data-run-id]")).some((c) => c.dataset.runId === pc._runId && c.querySelector(".action-status.no")));
         const alive = liveJobs || runActive || !!filmTxt;
-        const assigned = assignJobs(items, jobs);
-        let rows = items.map((it, i) => rowModel(it, assigned[i], alive));
+        const assigned = assignJobs(items, jobs, saved && saved.rows);
+        let rows = items.map((it, i) => {
+            const r = rowModel(it, assigned[i], alive);
+            r.jid = assigned.sure[i] ? assigned[i].job_id || "" : "";
+            return r;
+        });
         if (runEnded) {
             const why = String(S.runErr[runId] || "");
             rows = rows.map((r) => (r.st === "live" ? Object.assign({}, r, { st: "failed", text: "Stopped", pct: 0, error: why })
                 : r.st === "queued" || r.st === "none" ? Object.assign({}, r, { st: "none", text: "Not run", pct: 0, error: why }) : r));
         }
-        if (!pc && snap && Array.isArray(snap.rows) && !jobs.length) {
+        if (!(pc && pc._imageJobs && pc._imageJobs.length) && !approving && snap && Array.isArray(snap.rows) && !jobs.length) {
             // nothing live is known about this run: keep what was finished, call the rest "Not finished"
             rows = snap.rows.map((r) => (r.st === "done" ? Object.assign({}, r) : Object.assign({}, r, { st: r.st === "failed" ? "failed" : "none", text: r.st === "failed" ? "Failed" : "Not finished", pct: 0 })));
         }
@@ -6324,18 +6505,49 @@
         else if (state === "mixed") chip = `<span class="ah-ps-chip dim">Finished · ${nDone} of ${total}${nFail ? `, ${nFail} failed` : ""}</span>`;
         else chip = `<span class="ah-ps-chip dim">Plan ended</span>`;
         const pctAll = total ? Math.round(((nDone + (nLive ? 0.5 : 0)) / total) * 100) : 0;
+        // Per-image details: built from the plan card and kept (hidden) in .ah-ps-det, so a saved sheet keeps them.
+        // The same blocks are what older saved cards hold. Design cards are the "About this plan" part.
+        const toggle = sh.querySelector(".ah-ps-toggle");
+        const det = sh.querySelector(".ah-ps-det");
+        if (!sh._dw) sh._dw = det.querySelector(":scope > .ah-ps-designs");
+        if (pc && pc._imageJobs && pc._imageJobs.length) {
+            const dhtml = sheetDetailsHtml(items);
+            if (sh._designs && sh._designs.length && !sh._dw) {
+                sh._dw = document.createElement("div");
+                sh._dw.className = "ah-ps-designs";
+                sh._designs.forEach((n) => sh._dw.appendChild(n));
+            }
+            if (sh._dets !== dhtml) {
+                sh._dets = dhtml;
+                det.innerHTML = dhtml;
+                if (sh._dw) det.insertBefore(sh._dw, det.firstChild);
+            }
+        }
+        const hasAbout = !!det.querySelector(":scope > .ah-ps-designs");
+        if (toggle.firstChild && toggle.firstChild.nodeValue !== "About this plan") toggle.firstChild.nodeValue = "About this plan";
+        if (toggle.hidden === hasAbout) toggle.hidden = !hasAbout;
+        const wrap = sh.querySelector(".ah-ps-det-wrap");
+        if (wrap.hidden === hasAbout) wrap.hidden = !hasAbout;
+        const ui = {
+            id: `ahps-${sh.dataset.ahT || "0"}`,
+            open: openRows(sh),
+            info: Array.from(det.querySelectorAll(":scope > .ah-ps-item")).map((el) => {
+                const copy = el.cloneNode(true);
+                copy.querySelectorAll(".ah-ps-item-h").forEach((h) => h.remove());
+                return copy.innerHTML;
+            }),
+        };
         let top = "";
         if (state === "finished") {
             top += `<div class="ah-ps-head"><span class="ah-ps-okico">${SVG_CHECK}</span><span class="ah-ps-title">Plan finished</span><span class="ah-ps-meta right">${nDone} of ${total}${totalSecs ? " · " + esc(fmtTotal(totalSecs)) : ""}</span></div>`;
-            top += `<div class="ah-ps-thumbs">` + rows.map((r) => (r.thumb
-                ? `<button type="button" class="ah-ps-tn${r.landscape ? " land" : ""}" data-ah-open="${esc(r.file)}" aria-label="Open ${esc(r.name)} in the viewer">${planThumbHtml(r.thumb)}</button>`
-                : `<span class="ah-ps-tn${r.landscape ? " land" : ""}"></span>`)).join("") + `</div>`;
+            top += `<div class="ah-ps-thumbs">` + rows.map((r, i) => picHtml(r, i, true)).join("") + `</div>`;
+            top += `<ul class="ah-ps-rows">${sheetRowsHtml(rows, "names", ui)}</ul>`;
             top += `<p class="ah-ps-note">Pictures open in the viewer; full stats are on the pod card in Outputs.</p>`;
         } else {
             top += `<div class="ah-ps-head"><span class="ah-ps-title">Plan</span><span class="ah-ps-meta">${esc(meta)}</span>${chip}</div>`;
             if (state === "running") top += `<div class="ah-ps-bar" role="progressbar" aria-valuenow="${pctAll}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pctAll}%"></i></div>`;
             if (state === "running" && filmTxt) top += `<p class="ah-ps-note">${esc(filmTxt)}…</p>`;
-            if (total) top += `<ul class="ah-ps-rows">${sheetRowsHtml(rows, approving ? "approval" : "run")}</ul>`;
+            if (total) top += `<ul class="ah-ps-rows">${sheetRowsHtml(rows, approving ? "approval" : "run", ui)}</ul>`;
             if (!approving && (state === "failed" || state === "ended" || state === "mixed")) {
                 const why = (runId && S.runErr && S.runErr[runId]) || (!runId ? G.lastRunErr : "") || (state !== "mixed" ? S.sessErr : "") || "";
                 if (why) top += `<p class="ah-ps-note">Why it stopped: ${esc(why)}</p>`;
@@ -6350,29 +6562,15 @@
             }
         }
         const topEl = sh.querySelector(".ah-ps-top");
-        if (sh._top !== top) { sh._top = top; topEl.innerHTML = top; }
-        if (sh.dataset.state !== state) { sh.dataset.state = state; clog(`Plan sheet state is now "${state}" (${nDone} of ${total} done, ${nLive} running, ${nFail} failed${runId ? ", run " + runId : ""}).`); }
-        // details: built from the plan card; a saved sheet keeps the details it was saved with
-        const toggle = sh.querySelector(".ah-ps-toggle");
-        const det = sh.querySelector(".ah-ps-det");
-        if (pc && pc._imageJobs && pc._imageJobs.length) {
-            const dhtml = sheetDetailsHtml(items);
-            if (sh._designs && sh._designs.length && !sh._dw) {
-                sh._dw = document.createElement("div");
-                sh._dw.className = "ah-ps-designs";
-                sh._designs.forEach((n) => sh._dw.appendChild(n));
-            }
-            if (sh._dets !== dhtml) {
-                sh._dets = dhtml;
-                det.innerHTML = dhtml;
-                if (sh._dw) det.insertBefore(sh._dw, det.firstChild);
-            }
+        if (sh._top !== top) {
+            sh._top = top;
+            const t = document.createElement("template");
+            t.innerHTML = top;
+            morphKids(topEl, t.content);
         }
-        const hasDet = !!det.firstElementChild;
-        toggle.hidden = !hasDet;
-        sh.querySelector(".ah-ps-det-wrap").hidden = !hasDet;
+        if (sh.dataset.state !== state) { sh.dataset.state = state; clog(`Plan sheet state is now "${state}" (${nDone} of ${total} done, ${nLive} running, ${nFail} failed${runId ? ", run " + runId : ""}).`); }
         // snapshot for saving (the state is re-derived on restore; this only keeps names, sizes and finished pictures)
-        const snapNew = JSON.stringify({ runId, model, total: totalSecs, rows: rows.map((r) => ({ name: r.name, size: r.size, landscape: r.landscape, st: r.st, text: r.text, thumb: r.thumb, file: r.file, date: r.date })) });
+        const snapNew = JSON.stringify({ runId, model, total: totalSecs, rows: rows.map((r) => ({ name: r.name, size: r.size, landscape: r.landscape, st: r.st, text: r.text, thumb: r.thumb, file: r.file, date: r.date, ratio: r.ratio, video: r.video, nb: r.nb, jid: r.jid })) });
         if (sh.dataset.snap !== snapNew) sh.dataset.snap = snapNew;
         if (sh.dataset.restored) sh.dataset.restored = "";
     }
@@ -6394,7 +6592,19 @@
             CHAT.obs.observe(box, OBS_OPTS);
         }
         // live data (queue, progress) changes without touching the chat, so the sheet also refreshes on a slow beat
-        setInterval(() => { if (!document.hidden && createVisible() && box.querySelector(".ah-plan-sheet, .ah-boot-note")) scheduleChatSkin(); }, 1500);
+        let _lastSkinSig = "";
+        setInterval(() => {
+            if (document.hidden || !createVisible() || !box.querySelector(".ah-plan-sheet, .ah-boot-note")) return;
+            const st = S.podStatus || window.__lastPodStatus || {};
+            const stN = String(st.status || "offline").toLowerCase();
+            const liveJobs = (S.queueJobs || []).filter((j) => JOB_LIVE.includes(String(j.status || "").toLowerCase())).length;
+            const active = !["offline", "idle"].includes(stN) || liveJobs > 0;
+            const sig = `${stN}|${liveJobs}|${(S.outputs || []).length}`;
+            if (active || sig !== _lastSkinSig) {
+                _lastSkinSig = sig;
+                scheduleChatSkin();
+            }
+        }, 1500);
         sealRestoredChat();
         clog("Chat skin (Direction A) is active.");
     }
@@ -7252,6 +7462,8 @@
                             headers: { "Content-Type": "application/json" },
                             body: JSON.stringify({ title: val, named_by_ai: false }),
                         });
+                        const cur = currentSessionObj();
+                        if (cur && cur.title !== val) revealSession(S.activeId, "renamed");
                         await loadSessions();
                     } catch (e) { /* ignore */ }
                 }
@@ -7269,12 +7481,12 @@
         if (sendBtn && chatInput) {
             sendBtn.addEventListener("click", () => {
                 const text = (chatInput.value || "").trim();
-                if (text) maybeAutonameFromPrompt(text);
+                if (text) { revealSession(S.activeId, "message sent"); maybeAutonameFromPrompt(text); }
             }, true);
             chatInput.addEventListener("keydown", (e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                     const text = (chatInput.value || "").trim();
-                    if (text) maybeAutonameFromPrompt(text);
+                    if (text) { revealSession(S.activeId, "message sent"); maybeAutonameFromPrompt(text); }
                 }
             }, true);
         }
@@ -7664,6 +7876,7 @@
             wireEvents._genT = setTimeout(() => { syncOutputsRecords(); if (createVisible()) renderOutputsPanel(); if (paintRunEst()) runProgTicker(); }, 150);
         });
         watch($("assistant-messages"), () => {
+            if (CHAT && CHAT.busy) return;
             clearTimeout(wireEvents._snapT);
             wireEvents._snapT = setTimeout(() => scheduleSave("the chat changed"), 400);
         });
@@ -7744,6 +7957,9 @@
     function init() {
         window.__ahGetActiveSessionId = () => S.activeId || "";
         window.addEventListener("ah-agent-busy-changed", () => renderSessionsRail());
+        // Gallery: which empty sessions have come to life here, and "pictures were added to a session".
+        window.__ahSessionRevealed = (id) => S.revealed.has(id);
+        window.addEventListener("ah-sessions-changed", () => loadSessions());
         buildCreateDom();
         wireEvents();
         pauseLoopsWhileScrolling();
@@ -7788,10 +8004,15 @@
             // background boots change without a push: re-read the pool every ~6 s while any are running
             if (activeBootsList().length > 0 && !PP.open && (Date.now() - (PP.lastPoll || 0)) > 6000) { PP.lastPoll = Date.now(); refreshParkedPods(); }
             if (!createVisible()) return;
-            document.querySelectorAll("#ah-outputs-timeline [data-exec-start]").forEach((el) => { el.textContent = fmtDuration(serverNow(S.podStatus) - Number(el.dataset.execStart)); });
-            document.querySelectorAll("#ah-outputs-timeline [data-delete-at]").forEach((el) => { el.textContent = fmtMin(Number(el.dataset.deleteAt) - Date.now() / 1000); });
             const st = S.podStatus || window.__lastPodStatus || {};
             const busy = (!["offline", "idle"].includes(String(st.status || "offline").toLowerCase())) || (S.queueJobs || []).some((j) => JOB_LIVE.includes(String(j.status || "").toLowerCase()));
+            const tl = $("ah-outputs-timeline");
+            if (tl && busy) {
+                tl.querySelectorAll("[data-exec-start]").forEach((el) => { el.textContent = fmtDuration(serverNow(S.podStatus) - Number(el.dataset.execStart)); });
+            }
+            if (tl && (S.outputs || []).some((r) => r.delete_at || r.deleteAt)) {
+                tl.querySelectorAll("[data-delete-at]").forEach((el) => { el.textContent = fmtMin(Number(el.dataset.deleteAt) - Date.now() / 1000); });
+            }
             const stN = String(st.status || "offline").toLowerCase();
             if (stN === "creating" || stN === "starting" || stN === "running" || stN === "terminating") renderPodCard();   // search / billed clocks tick every second
             if (Date.now() - lastPoll >= (busy ? 2500 : 8000)) {
@@ -7812,7 +8033,7 @@
     setInterval(() => {
         if (document.hidden) return;
         const tl = document.getElementById("ah-outputs-timeline");
-        if (!tl) return;
+        if (!tl || tl.offsetParent === null) return;
         const cards = tl.querySelectorAll('.ah-nb-card[data-nb-running="1"]');
         if (!cards.length) return;
         cards.forEach((el) => {

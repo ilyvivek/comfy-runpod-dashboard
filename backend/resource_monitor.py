@@ -57,12 +57,43 @@ def _read_gpu_stats() -> Optional[str]:
     return None
 
 
-def _collect_snapshot(proc: psutil.Process) -> dict:
+def _collect_snapshot(proc: psutil.Process, children_cache: dict[int, psutil.Process]) -> dict:
     sys_cpu = psutil.cpu_percent(interval=None)
     proc_cpu = proc.cpu_percent(interval=None)
     mem_info = proc.memory_info()
-    ram_mb = mem_info.rss / (1024 * 1024)
+    py_ram_mb = mem_info.rss / (1024 * 1024)
     sys_ram_pct = psutil.virtual_memory().percent
+
+    ui_cpu = 0.0
+    ui_ram_mb = 0.0
+    try:
+        live_children = proc.children(recursive=True)
+        live_pids = {c.pid for c in live_children}
+        for dead_pid in [pid for pid in children_cache if pid not in live_pids]:
+            children_cache.pop(dead_pid, None)
+        for c in live_children:
+            if c.pid not in children_cache:
+                children_cache[c.pid] = c
+                try:
+                    c.cpu_percent(interval=None)
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    pass
+                try:
+                    ui_ram_mb += c.memory_info().rss / (1024 * 1024)
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    pass
+                continue
+            cached = children_cache[c.pid]
+            try:
+                ui_cpu += cached.cpu_percent(interval=None)
+                ui_ram_mb += cached.memory_info().rss / (1024 * 1024)
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                children_cache.pop(c.pid, None)
+    except Exception:
+        pass
+
+    app_cpu = proc_cpu + ui_cpu
+    ram_mb = py_ram_mb + ui_ram_mb
 
     batt_str = ""
     try:
@@ -79,6 +110,10 @@ def _collect_snapshot(proc: psutil.Process) -> dict:
     return {
         "sys_cpu": sys_cpu,
         "proc_cpu": proc_cpu,
+        "ui_cpu": ui_cpu,
+        "app_cpu": app_cpu,
+        "py_ram_mb": py_ram_mb,
+        "ui_ram_mb": ui_ram_mb,
         "ram_mb": ram_mb,
         "sys_ram_pct": sys_ram_pct,
         "batt_str": batt_str,
@@ -88,6 +123,7 @@ def _collect_snapshot(proc: psutil.Process) -> dict:
 
 async def _monitor_loop(get_activity_fn: Optional[Callable[[], str]] = None) -> None:
     proc = psutil.Process()
+    children_cache: dict[int, psutil.Process] = {}
     # Prime cpu_percent counters so the first real reading is accurate.
     psutil.cpu_percent(interval=None)
     proc.cpu_percent(interval=None)
@@ -98,10 +134,14 @@ async def _monitor_loop(get_activity_fn: Optional[Callable[[], str]] = None) -> 
     while True:
         try:
             await asyncio.sleep(_POLL_INTERVAL_S)
-            snap = _collect_snapshot(proc)
+            snap = _collect_snapshot(proc, children_cache)
             now = time.monotonic()
 
-            is_spike = snap["sys_cpu"] >= _CPU_SPIKE_PCT or snap["ram_mb"] >= _RAM_SPIKE_MB
+            is_spike = (
+                snap["sys_cpu"] >= _CPU_SPIKE_PCT
+                or snap["app_cpu"] >= _CPU_SPIKE_PCT
+                or snap["ram_mb"] >= _RAM_SPIKE_MB
+            )
             due_heartbeat = (now - last_heartbeat) >= _HEARTBEAT_INTERVAL_S
 
             if (is_spike and (now - last_spike) >= _SPIKE_COOLDOWN_S) or due_heartbeat:
@@ -114,11 +154,15 @@ async def _monitor_loop(get_activity_fn: Optional[Callable[[], str]] = None) -> 
                 act_part = f" | Activity: {activity}" if activity else ""
                 tag = "SPIKE" if is_spike else "HEARTBEAT"
                 logger.info(
-                    "[ResourceMonitor] %s CPU %.1f%% (app %.1f%%) | RAM %.0fMB (sys %.0f%%)%s%s%s",
+                    "[ResourceMonitor] %s CPU %.1f%% (app %.1f%%: py %.1f%% + ui %.1f%%) | RAM %.0fMB (py %.0fMB + ui %.0fMB, sys %.0f%%)%s%s%s",
                     tag,
                     snap["sys_cpu"],
+                    snap["app_cpu"],
                     snap["proc_cpu"],
+                    snap["ui_cpu"],
                     snap["ram_mb"],
+                    snap["py_ram_mb"],
+                    snap["ui_ram_mb"],
                     snap["sys_ram_pct"],
                     snap["gpu_part"],
                     snap["batt_str"],
