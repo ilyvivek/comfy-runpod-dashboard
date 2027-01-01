@@ -1326,3 +1326,10 @@ Numbers: main chat 13 steps, 109k average context (9 min); investigator 7 steps 
 Good: review, tests and exe markers were done while the helper worked; new requests got an evidence-based plan and waited for approval; finished batch committed (dc62dd1) before hand-off.
 Misses: the main chat printed whole backend and frontend diffs in one step (about 50k context), so the cutoff came at step 9. The 3-item UI helper passed 100k average because ah_create.js and ah_gallery.js were both in one brief.
 Next time: review large diffs only as suspect hunks, and split a UI brief that touches both ah_create.js and ah_gallery.js.
+
+## 2027-01-01 — Antigravity — Fix idle CPU/battery drain and track WebView2 in ResourceMonitor
+
+- **Task:** Checked `5919f7e` test status in `dist/dashboard.log`, investigated and fixed idle CPU/battery drain (`ah_create.js` chat-skin/MutationObserver/auto-save loop + idle 1s timers, WebView2 child tracking in `resource_monitor.py`), rebuilt exe, and pushed (`53f28fd`).
+- **Numbers:** 8m 22s total. Main chat: 11 API steps, avg 43.6k/step (78% cache hit), 0 main-model builds/log-reads/polling. 3 Hydrogen Low helpers: 4 steps (25.9k avg), 9 steps (27.7k avg), 12 steps (36.6k avg). Total 81% cache hit, 1 background build.
+- **Misses:** None significant — clean delegation, parallel investigation, one-shot implementer brief, and single rebuild.
+- **Strategy for next time:** Keep splitting log verification and code investigation into parallel Hydrogen Low helpers and giving exact line ranges in implementer briefs.
