@@ -1092,6 +1092,10 @@ def _spend_done() -> None:
         pod_managers.shared.spend.release(held.pop())
 
 
+# terminate_pod reasons that are the user's Stop (also used by a deleted session and Terminate all).
+USER_STOP_REASONS = ("dashboard request", "user request", "agent plan", "app close", "server shutdown", "terminate-all endpoint")
+_RESUME_STOPPED_MSG = "GPU race stopped by terminate: the parked pod's wake-up was cancelled."
+
 STOPPING_MSG = "The app is stopping all pods (closing or Terminate all) — no new pod can be started."
 
 
@@ -1113,6 +1117,11 @@ class RunPodManager:
         # GPU-RACE CANCEL (2026-12-20): set by terminate / terminate-all / agent cancel / shutdown so a running race stops at once.
         self._race_cancel_reason = ""
         self._race_batches_run = 0
+        # A launch remembers these numbers at its start, so a Stop still counts after a relaunch cleared the flag.
+        self._launch_no = 0
+        self._cancel_seq = 0      # every race cancel
+        self._cancel_kind = ""
+        self._user_stop_seq = 0   # the user's Stop only
         # TRAINING MANAGER (2026-11-26): a per-training-pod instance. It never
         # starts the idle watchdog (see create_pod) — a training run is a long,
         # user-started session with no generation activity to reset the timer.
@@ -1591,6 +1600,21 @@ class RunPodManager:
         if self._creating and not self._race_cancel_reason:
             logger.warning("[PodManager] GPU race: stop requested by %s (reason text: %s) — the race will stop before its next batch.", kind, reason)
         self._race_cancel_reason = kind
+        self._cancel_kind = kind
+        self._cancel_seq += 1
+
+    def _user_stopped_since(self, stop_seq: int) -> bool:
+        """The user pressed Stop (or the session was deleted) after stop_seq was read."""
+        return self._user_stop_seq != stop_seq or self.session_id in session_ctx.DELETED
+
+    def _cancel_runner_ups(self) -> None:
+        """Stop: cancel this session's race runner-ups. Their ids join the session's pods so the
+        confirmed delete covers them too (also a task that never got to run)."""
+        for pid, task in list(self._runner_up_tasks.items()):
+            if task is not None and not task.done():
+                self._all_pod_ids.add(pid)
+                task.cancel()
+                logger.warning("[PodManager] Stop (session '%s'): cancelled the background race runner-up %s.", self.session_id, pid)
 
     async def terminate_all_pods(self, reason: str = "app close") -> dict[str, Any]:
         """Same as pod_managers.terminate_everything."""
@@ -2784,7 +2808,7 @@ class RunPodManager:
             "python3 -c \"import base64,gzip;open('/tmp/boot.sh','wb').write(gzip.decompress(base64.b64decode(open('/tmp/boot.b64').read())))\" && bash /tmp/boot.sh",
         ])
         payload = {
-            "name": f"Comfy Ephemeral {int(time.time())}",
+            "name": f"Comfy Ephemeral {int(time.time())} {uuid.uuid4().hex[:6]}",
             "image": image_name or BASE_IMAGE,
             "ports": [f"{COMFYUI_PORT}/http", f"{STATUS_PORT}/http"],
             "disk": _container_disk_gb,
@@ -3009,6 +3033,17 @@ class RunPodManager:
         self._boot_clock = _BootClock(time.time())  # boot step times: the GPU search starts now
         self._race_cancel_reason = ""   # a new launch starts with the cancel flag cleared
         self._race_batches_run = 0
+        self._launch_no += 1
+        _my_launch, _my_cancel_seq, _my_stop_seq = self._launch_no, self._cancel_seq, self._user_stop_seq
+        _my_pods: set[str] = set()   # pods THIS launch asked RunPod for
+
+        def _cancel_why() -> str:
+            """Why this launch is cancelled, or "". A later launch cannot undo it."""
+            return self._race_cancel_reason or (self._cancel_kind if self._cancel_seq != _my_cancel_seq else "")
+
+        def _superseded() -> bool:
+            """Cancelled AND a newer launch owns the state now: touch nothing of it."""
+            return self._launch_no != _my_launch and bool(_cancel_why())
         # CONCURRENT-ADD MERGE (fix 2026-09-24, seen live 23:41 run): models can
         # be queued WHILE this launch is starting (an agent plan's add_model
         # steps, a queue job's models). Merge anything already queued into the
@@ -3250,11 +3285,13 @@ class RunPodManager:
                     on_boot=on_boot,
                     on_live_download=on_live_download,
                     purpose=_req_purpose,
+                    stop_seq=_my_stop_seq,
                 )
                 if _resumed_state is not None:
                     return _resumed_state
             except RuntimeError:
-                self._creating = False
+                if not _superseded():
+                    self._creating = False
                 raise
             except Exception as _res_exc:
                 logger.warning("[PodManager] Parked-pod resume flow failed (%s) — launching a fresh pod.", _res_exc)
@@ -3972,7 +4009,7 @@ class RunPodManager:
             # each row carries that SAME value so the in-app race table shows
             # exactly why each GPU was attempted (user report 2026-11-28, "GPU
             # race selection").
-            if self._race_cancel_reason:
+            if _cancel_why():
                 for _g, _c in _race_candidates:
                     pod_managers.shared.spend.release(_race_held.pop((_g["id"], _c), None))
                 return None
@@ -4035,7 +4072,7 @@ class RunPodManager:
                         _body["mounts"] = {"network": [{"volumeId": self._fast_boot_volume.get("id"), "path": "/workspace"}]}
                     elif _park_persist:
                         _body["mounts"] = {"persistent": {"size": max(10, int(disk_gb)), "path": "/workspace"}}
-                    if self._stopping():
+                    if self._stopping() or _cancel_why():
                         return None
                     with self._inflight():
                         async with httpx.AsyncClient(timeout=RACE_REQUEST_TIMEOUT_S) as client:
@@ -4059,14 +4096,15 @@ class RunPodManager:
                         # REGISTER IMMEDIATELY so the exit failsafe owns this pod from
                         # the instant it exists — no orphan can survive a crash.
                         self._all_pod_ids.add(pid)
+                        _my_pods.add(pid)
                         _SESSION_POD_IDS.add(pid)
                         cost = pod.get("cost") if isinstance(pod.get("cost"), (int, float)) else gpu.get("cost_per_hr", 0)
                         proxy = f"https://{pid}-{COMFYUI_PORT}.proxy.runpod.net"
                         # Billing from now on; stays in the sum until it is the session pod, parked or deleted.
                         pod_managers.shared.background_rates[pid] = float(cost or 0) or _pair_price(gpu, cloud_type)
-                        if self._stopping():
-                            # The reply arrived after stop-everything began: delete it at once.
-                            logger.warning("[PodManager] RACE: pod %s was accepted after the app began stopping all pods — deleting it now.", pid)
+                        if self._stopping() or _cancel_why():
+                            # The reply arrived after a stop: delete it at once.
+                            logger.warning("[PodManager] RACE: pod %s was accepted after the launch was stopped (%s) — deleting it now.", pid, _cancel_why() or "app stopping all pods")
                             if await self._delete_one_pod(pid):
                                 self._all_pod_ids.discard(pid)
                             return None
@@ -4080,10 +4118,10 @@ class RunPodManager:
 
             _race_results = await asyncio.gather(*[_race_attempt(g, c) for g, c in _race_candidates], return_exceptions=True)
             _accepted = [r for r in _race_results if isinstance(r, tuple) and r]
-            if _accepted and self._race_cancel_reason:
+            if _accepted and _cancel_why():
                 # Cancelled while this batch was in flight: every pod it created must go ($0 idle).
                 logger.warning("[PodManager] RACE: cancelled (%s) while a batch was in flight — terminating the %d pod(s) it just created.",
-                               self._race_cancel_reason, len(_accepted))
+                               _cancel_why(), len(_accepted))
                 await asyncio.gather(*[self._delete_one_pod(a[2]) for a in _accepted], return_exceptions=True)
                 for a in _accepted:
                     self._all_pod_ids.discard(a[2])
@@ -4116,7 +4154,7 @@ class RunPodManager:
                     # within the window (120 s), else deleted. With the setting OFF all losers are deleted (old behaviour).
                     _keep_ups: list = []
                     _can_keep = (self.park_enabled and not self._is_training_pod and not self._fast_boot_volume
-                                 and not self._shutting_down and not self._race_cancel_reason)
+                                 and not self._shutting_down and not _cancel_why())
                     logger.info("[PodManager] RACE: decided - %d loser(s); park_enabled=%s, park_race_losers=%s, can_keep=%s.",
                                 len(_losers), self.park_enabled, self.park_race_losers, _can_keep)
                     if _can_keep and self.park_race_losers:
@@ -4145,10 +4183,13 @@ class RunPodManager:
                         dc_stats.record_race_waste(_waste, len(_losers), _longest)
                     except Exception as _rw_exc:
                         logger.info("[DcStats] race-waste record failed (%s) — stats only.", _rw_exc)
-            elif self._race_cancel_reason:
-                logger.info("[PodManager] RACE: batch of %d — none accepted; the race was stopped by %s, not racing another batch.", len(_race_candidates), self._race_cancel_reason)
+            elif _cancel_why():
+                logger.info("[PodManager] RACE: batch of %d — none accepted; the race was stopped by %s, not racing another batch.", len(_race_candidates), _cancel_why())
             else:
                 logger.warning("[PodManager] RACE: batch of %d — none accepted. Racing the next batch of GPUs.", len(_race_candidates))
+
+            if _superseded():
+                return None   # the race table belongs to the newer launch
 
             # GPU RACE RESULT RELAY (user report 2026-11-27, "GPU race table"):
             # report WHICH pod won and why every other candidate did not, so the
@@ -4194,7 +4235,7 @@ class RunPodManager:
                 _fb_hop_dcs = list(await self._rank_fast_boot_dcs(gpu_candidates))
                 _fb_hop_tried = [self._fast_boot_dc] if self._fast_boot_dc else []
             while True:
-                if self._race_cancel_reason:
+                if _cancel_why():
                     _race_winner = None
                     break
                 if self._shutting_down:
@@ -4206,14 +4247,14 @@ class RunPodManager:
                 _fb_max_batches = FAST_BOOT_DC_CYCLES * max(
                     1, (len(options) + RACE_MAX_PODS - 1) // max(1, RACE_MAX_PODS)
                 )
-                while _race_winner is None and not self._race_cancel_reason and (
+                while _race_winner is None and not _cancel_why() and (
                     _fb_batches < _fb_max_batches
                     if self._fast_boot_volume
                     else time.time() < _race_deadline
                 ):
                     _sweep = list(options)
                     while _sweep:
-                        if _race_winner is not None or self._race_cancel_reason:
+                        if _race_winner is not None or _cancel_why():
                             break
                         if self._fast_boot_volume and _fb_batches >= _fb_max_batches:
                             break
@@ -4222,6 +4263,8 @@ class RunPodManager:
                         _batch, _sweep = await _race_take(_sweep)
                         _spend_blocked = False
                         if not _batch:
+                            if _cancel_why():
+                                break
                             _spend_need = min(_pair_price(g, c) for g, c in options)
                             _gate = pod_managers.shared.spend
                             if _spend_need > _gate.room(pod_managers.app_spend_rate()) + 1e-9:
@@ -4231,15 +4274,15 @@ class RunPodManager:
                             break
                         _race_winner = await _race_batch(_batch)
                         _fb_batches += 1
-                    if _race_winner is None and (_spend_blocked or (not self._fast_boot_volume and time.time() < _race_deadline)):
+                    if _race_winner is None and not _cancel_why() and (_spend_blocked or (not self._fast_boot_volume and time.time() < _race_deadline)):
                         if _spend_blocked and time.time() >= _race_deadline:
                             await self._spend_refused(_spend_need, on_boot)
                         # interruptible 2 s pause: a cancel ends it within 0.2 s
                         for _ in range(10):
-                            if self._race_cancel_reason:
+                            if _cancel_why():
                                 break
                             await asyncio.sleep(0.2)
-                if _race_winner is not None or self._race_cancel_reason:
+                if _race_winner is not None or _cancel_why():
                     break
                 if _spend_blocked:
                     await self._spend_refused(_spend_need, on_boot)
@@ -4316,9 +4359,19 @@ class RunPodManager:
                 _pending_options = list(options_full)
                 break
 
-        if self._race_cancel_reason:
+        if _superseded():
+            # Stopped, and a newer launch is under way: delete only what this launch created.
+            _why = _cancel_why()
+            _left = [pid for pid in _my_pods if pid in self._all_pod_ids]
+            _res = await asyncio.gather(*[self._delete_one_pod(pid) for pid in _left], return_exceptions=True)
+            for pid, ok in zip(_left, _res):
+                if ok is True:
+                    self._all_pod_ids.discard(pid)
+            logger.warning("[PodManager] Old GPU race (stopped by %s) ended; the newer launch is left alone.", _why)
+            raise RuntimeError(f"GPU race stopped by {_why}")
+        if _cancel_why():
             # STOPPED BY THE USER / SHUTDOWN: leave nothing behind, then abort this launch.
-            _why = self._race_cancel_reason
+            _why = _cancel_why()
             _left = [pid for pid in list(self._all_pod_ids) if pid != (self.state.pod_id or "")]
             if _left:
                 await asyncio.gather(*[self._delete_one_pod(pid) for pid in _left], return_exceptions=True)
@@ -4336,17 +4389,21 @@ class RunPodManager:
         attempt_idx = 0
         _spend_deadline = 0.0
         while _pending_options and _race_winner is None and not _race_enabled:
-            if self._race_cancel_reason:
-                _why2 = self._race_cancel_reason
+            if _cancel_why():
+                _why2 = _cancel_why()
                 logger.warning("[PodManager] GPU launch stopped by %s before attempt %d — no pod left running (%d pod id(s) tracked).", _why2, attempt_idx + 1, len(self._all_pod_ids))
-                self._creating = False
-                self.state.status = "offline"
+                if not _superseded():
+                    self._creating = False
+                    self.state.status = "offline"
                 raise RuntimeError(f"GPU race stopped by {_why2}")
             gpu, cloud_type = _pending_options.pop(0)
             # SPENDING LIMIT: hold room before this attempt; a dearer card is skipped, cheaper ones still tried.
             _spend_done()
             _price = _pair_price(gpu, cloud_type)
             await self._spend_refresh()
+            if _cancel_why():
+                _pending_options.insert(0, (gpu, cloud_type))
+                continue   # the check at the top ends the launch
             if not _spend_take(_price):
                 _gate = pod_managers.shared.spend
                 _room = _gate.room(pod_managers.app_spend_rate())
@@ -4432,6 +4489,8 @@ class RunPodManager:
                 # session 67: same defensive _sanitize as the templates-API above (httpx json= has no default hook).
                 if self._stopping():
                     raise _LaunchStopped(STOPPING_MSG)
+                if _cancel_why():   # stopped during the progress callback
+                    raise _LaunchStopped(f"GPU race stopped by {_cancel_why()}")
                 with self._inflight():
                     async with httpx.AsyncClient(timeout=30.0) as client:
                         resp = await client.post(f"{REST_URL}/pods", json=_sanitize_payload(body), headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
@@ -4439,6 +4498,19 @@ class RunPodManager:
                             logger.warning("[PodManager] RunPod rejected gpu.minCudaVersion (%s) — retrying without it.", _redact(resp.text[:200]))
                             _body_fallback = {**body, "gpu": {k: v for k, v in body["gpu"].items() if k != "minCudaVersion"}}
                             resp = await client.post(f"{REST_URL}/pods", json=_sanitize_payload(_body_fallback), headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
+                    if _cancel_why() and not self._stopping():
+                        # Stop was pressed while RunPod was answering: delete what it made.
+                        _late = resp.json() if resp.status_code < 400 else {}
+                        _lid = _late.get("id")
+                        if _lid:
+                            logger.warning("[PodManager] Pod %s was created after the launch was stopped (%s) — deleting it now.", _lid, _cancel_why())
+                            self._all_pod_ids.add(_lid)
+                            _SESSION_POD_IDS.add(_lid)
+                            # counted under the spending limit until the delete is confirmed
+                            pod_managers.shared.background_rates[_lid] = float(_late.get("cost") or 0) or _price
+                            if await self._delete_one_pod(_lid):
+                                self._all_pod_ids.discard(_lid)
+                        raise _LaunchStopped(f"GPU race stopped by {_cancel_why()}")
                     if resp.status_code >= 400:
                         # FULL ERROR CAPTURE (fix 2026-09-01, seen live 08:50 run):
                         # the old [:300] truncation cut off RunPod's "problems" detail
@@ -4502,11 +4574,15 @@ class RunPodManager:
                 last_error = ""
                 break
             except _LaunchStopped:
-                self._creating = False
-                self.state.status = "offline"
+                if not _superseded():
+                    self._creating = False
+                    self.state.status = "offline"
                 raise
             except RuntimeError as exc:
                 _spend_done()
+                if _cancel_why():
+                    _pending_options.insert(0, (gpu, cloud_type))
+                    continue   # the check at the top ends the launch
                 last_error = str(exc)
                 self.state.status = "error"
                 self.state.error = _redact(last_error)
@@ -4566,6 +4642,10 @@ class RunPodManager:
                 self._creating = False
                 raise RuntimeError(_redact(last_error))
             except Exception as exc:
+                if _cancel_why():
+                    logger.warning("[PodManager] Deploy call failed after the launch was stopped (%s) — check the RunPod console if a pod appears.", _redact(str(exc)))
+                    _pending_options.insert(0, (gpu, cloud_type))
+                    continue
                 self.state.status = "error"
                 self.state.error = _redact(str(exc))
                 logger.error("[PodManager] Pod creation FAILED on attempt %d: %s", attempt_idx, _redact(str(exc)))
@@ -5665,8 +5745,12 @@ class RunPodManager:
         self._last_pod_end_ts = time.time()
         self.request_race_cancel(reason)
         self.cancel_keep_warm(f"pod terminated ({reason})")
-        if reason in ("dashboard request", "user request", "agent plan", "app close", "server shutdown", "terminate-all endpoint"):
+        if reason in USER_STOP_REASONS:
             self._manual_terminate_ts = time.time()
+            self._user_stop_seq += 1
+            if self._creating:
+                self._last_terminate_ts = time.time()   # a launch stopped before its pod exists is a real stop too
+            self._cancel_runner_ups()
         if self.state.status == "terminating":
             logger.info("[PodManager] Termination already in progress.")
             return self.state
@@ -6184,10 +6268,9 @@ class RunPodManager:
             logger.warning("[PodManager] RACE RUNNER-UP %s: task cancelled — deleting the pod.", pid)
             self._bg_boot_set(pid, stage="deleted", result_text="Cancelled - deleted")
             try:
-                await asyncio.shield(self._delete_one_pod(pid))
+                await asyncio.shield(self._delete_one_pod(pid))   # forgets the id only once confirmed
             except BaseException:
                 pass
-            _SESSION_POD_IDS.discard(pid)
             raise
         except Exception as exc:
             logger.error("[PodManager] RACE RUNNER-UP %s could not be parked (%s) — terminating it to guarantee $0 idle cost.", pid, exc)
@@ -6452,12 +6535,13 @@ class RunPodManager:
             return True
         return False
 
-    async def _wake_claimed(self, pid: str, on_boot: Optional[Any]) -> Optional[tuple[dict[str, Any], float]]:
+    async def _wake_claimed(self, pid: str, on_boot: Optional[Any], stop_seq: Optional[int] = None) -> Optional[tuple[dict[str, Any], float]]:
         """Claim one parked pod and ask RunPod to start it.
 
         Returns (pod, request time) once it runs with a GPU; the caller adopts it with no await
         in between. None = try the next one (the pod went back to the pool, or is gone).
         Raises when the parked pods were cleared meanwhile: that pod is deleted first.
+        Raises when the user pressed Stop: the pod goes back to parked (deleted if it cannot).
         """
         self._refuse_if_stopping()
         entry = self._shared.claim(pid, self.session_id)
@@ -6466,10 +6550,19 @@ class RunPodManager:
             return None
         seq = self._terminate_all_parked_seq
         start_requested = False
+        if stop_seq is None:
+            stop_seq = self._user_stop_seq
 
         async def _stop_if_cleared() -> None:
             if self._terminate_all_parked_seq == seq and not self._stopping():
-                return
+                if not self._user_stopped_since(stop_seq):
+                    return
+                logger.warning("[PodManager] Stop was pressed while pod %s was being woken for session '%s' — not adopting it.", pid, self.session_id)
+                if start_requested:
+                    await asyncio.shield(_abandon())
+                else:
+                    self._shared.release(pid, put_back=True)
+                raise RuntimeError(_RESUME_STOPPED_MSG)
             logger.warning("[PodManager] Parked pods were cleared while pod %s was being woken for session '%s' — deleting it.", pid, self.session_id)
             ok = await self._delete_one_pod(pid)
             self._shared.release(pid, put_back=ok is not True)
@@ -6500,10 +6593,13 @@ class RunPodManager:
                 _SESSION_POD_IDS.discard(pid)
             elif code >= 400 or self._terminate_all_parked_seq != seq or self._stopping():
                 ok = await self._delete_one_pod(pid)
+                if ok is not True:
+                    pod_managers.shared.background_rates[pid] = float(entry.get("cost_per_hr") or 0.0)   # may still bill
                 self._shared.release(pid, put_back=ok is not True)
                 if ok is True:
                     _SESSION_POD_IDS.discard(pid)
             else:
+                pod_managers.shared.background_rates.pop(pid, None)
                 self._shared.release(pid, put_back=True)
             await self._broadcast_parked_updated()
 
@@ -6626,6 +6722,7 @@ class RunPodManager:
         on_boot: Optional[Any] = None,
         on_live_download: Optional[Any] = None,
         purpose: str = "image",
+        stop_seq: Optional[int] = None,
     ) -> Optional[PodState]:
         """Try resuming a parked pod matching VRAM + model overlap; return ready PodState or None.
         Only parked pods whose purpose matches the request's purpose are considered (user decision 2026-12-21)."""
@@ -6638,6 +6735,7 @@ class RunPodManager:
                 models=models, per_job_sets=per_job_sets, per_job_resolutions=per_job_resolutions,
                 per_job_frames=per_job_frames, min_vram_gb=min_vram_gb, min_disk_gb=min_disk_gb,
                 on_boot=on_boot, on_live_download=on_live_download, purpose=purpose,
+                stop_seq=self._user_stop_seq if stop_seq is None else stop_seq,
             )
         finally:
             self._resuming -= 1
@@ -6654,6 +6752,7 @@ class RunPodManager:
         on_boot: Optional[Any],
         on_live_download: Optional[Any],
         purpose: str,
+        stop_seq: int,
     ) -> Optional[PodState]:
         eff_min_vram = await self._compute_vram_floor(
             models=models,
@@ -6759,7 +6858,7 @@ class RunPodManager:
             pid = str(entry.get("pod_id") or "")
             if not pid:
                 continue
-            woken = await self._wake_claimed(pid, on_boot)
+            woken = await self._wake_claimed(pid, on_boot, stop_seq)
             if woken is None:
                 continue
             started_pod, _wake_req_ts = woken
@@ -6799,6 +6898,7 @@ class RunPodManager:
                 parkable=True,
             )
             _spend_done()   # the woken pod counts through the session state now
+            pod_managers.shared.background_rates.pop(pid, None)
             if self._boot_clock is not None:
                 self._boot_clock.attach(pid, time.time(), _wake_req_ts)
                 self._boot_clock.running(pid, time.time())
@@ -6817,6 +6917,8 @@ class RunPodManager:
                 except Exception:
                     pass
             await self._broadcast_parked_updated()
+            if self._user_stopped_since(stop_seq):
+                raise RuntimeError(_RESUME_STOPPED_MSG)   # the Stop already deleted the adopted pod
             self._start_session_tasks(on_live_download)
             logger.info(
                 "[PodManager] Resumed parked pod %s (%s): %d requested model(s) already on /workspace, %d to live-download.",

@@ -4029,6 +4029,11 @@ async function retryFailedLaunch() {
     // EARLY POD (user request 2026-12-13): the pod the AI started while it was still
     // designing has no plan yet. Retry re-runs that early start instead of a plan.
     if (window.__earlyPodActive) {
+        // another session may be open by the time the start is refused: clear the flag of the one that asked
+        const clearEarly = () => {
+            if (sid === window.crdSessionId()) window.__earlyPodActive = false;
+            else if (_bags[sid]) _bags[sid].flags.__earlyPodActive = false;
+        };
         window.__slowBootCounted = false;
         for (const b of document.querySelectorAll(".boot-stall-banner")) b.hidden = true;
         log("[Dashboard] Retry requested for the AI's early-started pod — terminating the failed pod and starting the race again.", "warn");
@@ -4043,12 +4048,12 @@ async function retryFailedLaunch() {
                 toast("Starting the GPU race again…", "info");
                 log(`[Dashboard] Retry: early pod start re-run — ${res.result}`, "ok");
             } else {
-                window.__earlyPodActive = false;
+                clearEarly();
                 toast(`Could not restart the pod: ${(res && res.result) || "unknown reason"}`, "error");
                 log(`[Dashboard] Retry: early pod start did not start a pod — ${(res && res.result) || "unknown reason"}`, "err");
             }
         } catch (err) {
-            window.__earlyPodActive = false;
+            clearEarly();
             toast(`Retry failed: ${err?.message || err}`, "error");
             log(`[Dashboard] Retry FAILED: ${err?.message || err}`, "err");
         }

@@ -9,6 +9,7 @@ All log lines use the [Sessions] prefix in plain English.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import os
@@ -66,6 +67,7 @@ MAX_ADDED_THUMBS = 200      # pictures added to a session from the Gallery
 class SessionCreateRequest(BaseModel):
     title: str = Field(default="New session", max_length=120)
     is_experiment: bool = Field(default=False)
+    like: str | None = None   # session id whose AI setup the new session takes over
 
 
 class SessionPatchRequest(BaseModel):
@@ -86,6 +88,12 @@ class SessionPatchRequest(BaseModel):
     outputs: list[dict[str, Any]] | None = None
     outputs_deleted: list[str] | None = None
     chat_meta: dict[str, Any] | None = None
+    pinned: bool | None = None
+    archived: bool | None = None
+
+
+# A save holding only these does not change the session's "last used" time.
+_QUIET_PATCH_FIELDS = {"pinned", "archived", "title", "named_by_ai"}
 
 
 class SessionAutonameRequest(BaseModel):
@@ -114,6 +122,8 @@ def _new_session(title: str = "New session", is_experiment: bool = False) -> dic
         "outputs": [],
         "outputs_deleted": [],
         "chat_meta": {},
+        "pinned": False,
+        "archived": False,
     }
 
 
@@ -330,6 +340,8 @@ def _is_empty_session(s: dict[str, Any]) -> bool:
     """True only when nothing at all happened in the session. Anything unfamiliar counts as "not empty"."""
     if str(s.get("title") or "") not in _DEFAULT_TITLES:
         return False
+    if s.get("pinned") or s.get("archived"):   # the user filed it: never hidden or reused
+        return False
     # Messages, AI memory, output/job/pod records and pictures (cost_usd is ignored: it is
     # copied from whatever pod happens to be running, not from something done in this session).
     for field in ("messages", "messages_count", "history", "transcript", "inline_images",
@@ -366,6 +378,8 @@ def _public_session(s: dict[str, Any]) -> dict[str, Any]:
         "created_at": float(s.get("created_at") or time.time()),
         "updated_at": float(s.get("updated_at") or s.get("created_at") or time.time()),
         "is_experiment": bool(s.get("is_experiment", False)),
+        "pinned": bool(s.get("pinned", False)),
+        "archived": bool(s.get("archived", False)),
         "thumbs": thumbs,
         "added_thumbs": _added_thumbs(s),
         "image_count": img_count,   # all finished outputs (videos included)
@@ -571,7 +585,17 @@ def _apply_patch(found: dict[str, Any], req: "SessionPatchRequest") -> None:
         found["outputs_deleted"] = [str(n)[:200] for n in list(req.outputs_deleted)[-2000:] if n]
     if req.chat_meta is not None:
         found["chat_meta"] = dict(req.chat_meta)
-    found["updated_at"] = time.time()
+    if req.pinned is not None:
+        found["pinned"] = bool(req.pinned)
+        if req.pinned:
+            found["archived"] = False
+    if req.archived is not None:
+        found["archived"] = bool(req.archived)
+        if req.archived:
+            found["pinned"] = False
+    sent_fields = {name for name, value in req if value is not None}
+    if not sent_fields or sent_fields - _QUIET_PATCH_FIELDS:
+        found["updated_at"] = time.time()
 
 
 def _group_label(ts: float, now_dt: datetime) -> str:
@@ -684,6 +708,13 @@ async def create_session(req: SessionCreateRequest) -> dict[str, Any]:
     with _lock:
         data = _load_unlocked()
         created = _new_session(title=req.title, is_experiment=req.is_experiment)
+        if req.like is not None:
+            source = next((s for s in data["sessions"] if s["id"] == req.like), None)
+            if not source:
+                raise HTTPException(status_code=404, detail=f"Session '{req.like}' was not found.")
+            meta = source.get("chat_meta")
+            if isinstance(meta, dict) and meta.get("ai_config_id"):
+                created["chat_meta"] = {"ai_config_id": str(meta["ai_config_id"])}
         spare = [s for s in data["sessions"]
                  if bool(s.get("is_experiment", False)) == created["is_experiment"] and _is_empty_session(s)]
         reused = bool(spare)
@@ -699,6 +730,8 @@ async def create_session(req: SessionCreateRequest) -> dict[str, Any]:
                     "Reused unused empty" if reused else "Created", created["title"], created["id"], created["is_experiment"])
         active_id = data["active_id"]
         pub_session = _public_session(created)
+        if req.like is not None:
+            pub_session["chat_meta"] = dict(created["chat_meta"])
     try:
         import asyncio
         from backend.ai_engines import router as _ai_router
@@ -758,6 +791,85 @@ def save_session_beacon(session_id: str, req: SessionPatchRequest) -> dict[str, 
     """Same as PATCH, but reachable by navigator.sendBeacon (which can only POST) so the
     window closing or the page reloading never loses the last reply."""
     return patch_session(session_id, req)
+
+
+_COPY_SUFFIX_RE = re.compile(r"(?:\s*\(copy(?: \d+)?\))+$")
+# Attributes in the saved chat that tie a card to a waiting approval or to the session it was made in.
+_LIVE_HTML_ATTR_RE = re.compile(r"""\sdata-(?:approval-id|ses)=(?:"[^"<>]*"|'[^'<>]*')""")
+_FINISHED_OUTPUT = (None, "", "done", "failed", "error", "cancelled")
+
+
+def _copy_title(title: str, taken: set[str]) -> str:
+    """'<title> (copy)', then '(copy 2)' and so on, within 120 characters."""
+    base = _COPY_SUFFIX_RE.sub("", title).strip() or "New session"
+    number = 1
+    while True:
+        suffix = " (copy)" if number == 1 else f" (copy {number})"
+        candidate = base[:120 - len(suffix)].rstrip() + suffix
+        if candidate not in taken:
+            return candidate
+        number += 1
+
+
+def _find_unlocked(data: dict[str, Any], session_id: str) -> dict[str, Any]:
+    found = next((s for s in data["sessions"] if s["id"] == session_id), None)
+    if not found:
+        raise HTTPException(status_code=404, detail=f"Session '{session_id}' was not found.")
+    return found
+
+
+@router.post("/{session_id}/duplicate")
+def duplicate_session(session_id: str) -> dict[str, Any]:
+    """A new saved session with this one's chat and finished pictures. Nothing live is copied
+    (conversation, pod cards, unfinished jobs, waiting approvals) and no file is touched."""
+    with _lock:
+        data = _load_unlocked()
+        found = _find_unlocked(data, session_id)
+        dup = copy.deepcopy(found)
+        now = time.time()
+        dup.pop("last_error", None)
+        dup.update(id=_new_session()["id"], created_at=now, updated_at=now, pinned=False, archived=False, cost_usd=0.0,
+                   title=_copy_title(str(found.get("title") or "New session"),
+                                     {str(s.get("title") or "") for s in data["sessions"]}))
+        # Finished results only. Their run id stays: experiment rounds and general comments are grouped by it.
+        outputs = []
+        for record in dup.get("outputs") or []:
+            if isinstance(record, dict) and record.get("kind") != "pod" and record.get("status") in _FINISHED_OUTPUT:
+                record.pop("pod_k", None)
+                record.pop("pod_id", None)
+                outputs.append(record)
+        dup["outputs"] = outputs
+        meta = dup.get("chat_meta")
+        meta = meta if isinstance(meta, dict) else {}
+        meta.pop("conversation_id", None)
+        meta.pop("cost_total", None)   # the copy has spent nothing
+        dup["chat_meta"] = meta
+        dup["chat_html"] = _LIVE_HTML_ATTR_RE.sub("", str(dup.get("chat_html") or ""))
+        data["sessions"].insert(0, dup)
+        _save_unlocked(data)
+        logger.info("[Sessions] Duplicated session %s as %s ('%s'): %d of %d output record(s) copied.",
+                    session_id, dup["id"], dup["title"], len(outputs), len(found.get("outputs") or []))
+        return {"ok": True, "session": _public_session(dup)}
+
+
+@router.post("/{session_id}/clear-chat")
+def clear_session_chat(session_id: str) -> dict[str, Any]:
+    """Empty one session's chat. Title, pictures, results, ratings, cost and AI setup stay."""
+    with _lock:
+        data = _load_unlocked()
+        found = _find_unlocked(data, session_id)
+        lines = len(found.get("messages") or [])
+        found.update(messages=[], messages_count=0, history=[], transcript=[], chat_html="")
+        meta = found.get("chat_meta")
+        meta = dict(meta) if isinstance(meta, dict) else {}
+        meta.pop("conversation_id", None)
+        meta.pop("context_tokens", None)   # the AI's memory of this chat is empty now
+        found["chat_meta"] = meta
+        found["updated_at"] = time.time()
+        _save_unlocked(data)
+        logger.info("[Sessions] Cleared the chat of session %s (%d chat line(s) removed); pictures and results kept.",
+                    session_id, lines)
+        return {"ok": True, "session": _public_session(found)}
 
 
 _TITLE_PROMPT = (
@@ -895,12 +1007,13 @@ async def delete_session(session_id: str, confirm: bool = False) -> dict[str, An
         data["sessions"] = [s for s in data["sessions"] if s["id"] != session_id]
         if len(data["sessions"]) == before:
             raise HTTPException(status_code=404, detail=f"Session '{session_id}' was not found.")
-        if not data["sessions"]:
+        visible = [s for s in data["sessions"] if not s.get("archived")]   # an archived one is never opened by itself
+        if not data["sessions"] or (data["active_id"] == session_id and not visible):
             fresh = _new_session("New session", False)
-            data["sessions"] = [fresh]
+            data["sessions"].insert(0, fresh)
             data["active_id"] = fresh["id"]
         elif data["active_id"] == session_id:
-            ordered = sorted(data["sessions"], key=lambda s: float(s.get("created_at") or s.get("updated_at") or 0), reverse=True)
+            ordered = sorted(visible, key=lambda s: float(s.get("created_at") or s.get("updated_at") or 0), reverse=True)
             data["active_id"] = ordered[0]["id"]
         _save_unlocked(data)
         session_ctx.drop_session(session_id)

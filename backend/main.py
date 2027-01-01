@@ -2223,7 +2223,7 @@ async def _terminate_session_pod() -> dict[str, Any]:
     cancel_readiness("pod terminated")
     rm = runpod_manager
     deploying = rm._provider_deploy_task is not None and not rm._provider_deploy_task.done()
-    if not rm._all_pod_ids and not rm.state.pod_id and not deploying and not rm._creating:
+    if not rm._all_pod_ids and not rm.state.pod_id and not deploying and not rm._creating and not rm._runner_up_tasks:
         logger.info("[Server] No pod exists, so there is nothing to terminate (cost is $0.00).")
         return rm.state.to_dict()
     state = await rm.terminate_pod(reason="dashboard request")
