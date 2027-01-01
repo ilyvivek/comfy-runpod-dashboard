@@ -13,22 +13,23 @@
 FROM runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404
 
 # Download & system tools (aria2 for boot-time model downloads, git, curl, uv).
-RUN apt-get update -qq && apt-get install -y -qq aria2 git curl >/dev/null 2>&1 || true \
-    && pip install -q uv
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends aria2 git curl >/dev/null 2>&1 || true \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir -q uv
 
 # ---- ComfyUI itself (cloned + pip-installed so the pod skips this floor) ----
 # The marker file /ComfyUI/requirements.txt.installed tells the bootstrap that
 # pip is already done, so a baked pod skips the pip re-run (see
 # runpod_manager.generate_bootstrap_script).
 RUN git clone --depth 1 https://github.com/comfyanonymous/ComfyUI /ComfyUI \
-    && pip install -q -r /ComfyUI/requirements.txt \
+    && pip install --no-cache-dir -q -r /ComfyUI/requirements.txt \
     && touch /ComfyUI/requirements.txt.installed
 
 # ---- Core custom-node packs (lean set baked so the pod never clones them) ----
 RUN git clone --depth 1 https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite /ComfyUI/custom_nodes/ComfyUI-VideoHelperSuite \
-    && (if [ -f /ComfyUI/custom_nodes/ComfyUI-VideoHelperSuite/requirements.txt ]; then pip install -q -r /ComfyUI/custom_nodes/ComfyUI-VideoHelperSuite/requirements.txt; fi || true)
+    && (if [ -f /ComfyUI/custom_nodes/ComfyUI-VideoHelperSuite/requirements.txt ]; then pip install --no-cache-dir -q -r /ComfyUI/custom_nodes/ComfyUI-VideoHelperSuite/requirements.txt; fi || true)
 RUN git clone --depth 1 https://github.com/rgthree/rgthree-comfy /ComfyUI/custom_nodes/rgthree-comfy \
-    && (if [ -f /ComfyUI/custom_nodes/rgthree-comfy/requirements.txt ]; then pip install -q -r /ComfyUI/custom_nodes/rgthree-comfy/requirements.txt; fi || true)
+    && (if [ -f /ComfyUI/custom_nodes/rgthree-comfy/requirements.txt ]; then pip install --no-cache-dir -q -r /ComfyUI/custom_nodes/rgthree-comfy/requirements.txt; fi || true)
 
 # ---- Pod status helper (baked to a known path) ----
 COPY pod_status_helper.py /opt/pod_status_helper.py
