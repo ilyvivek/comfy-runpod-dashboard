@@ -1762,7 +1762,7 @@ function renderMarkdown(text) {
    "agent activity" cards (Roo-Code style). The plan / action cards still render
    from the parsed `done` event exactly as before.
    ========================================================================== */
-const _FENCE_OPEN_RE = /```(context-fetch|app-plan|app-actions|web-tool|concepts|design|plan-notes|handoff-plan-writer|handoff-nano-banana)\b/g;
+const _FENCE_OPEN_RE = /```(context-fetch|app-plan|app-actions|web-tool|concepts|design|card|plan-notes|handoff-plan-writer|handoff-nano-banana)\b/g;
 
 /* Split raw streamed text into ordered segments. A segment is either
    {type:"prose", text} or {type:"fence", fenceType, content, closed}. An
@@ -1798,11 +1798,12 @@ function splitByFences(text) {
 }
 
 /* Strip every fenced block (and an unterminated trailing one) from text — used
-   by the Vision / Experiment panes which render a single reply bubble. */
+   by the Vision / Experiment panes which render a single reply bubble. A finished
+   ```card block holds reply content, so it stays as plain text. */
 function stripFencedBlocks(text) {
     return splitByFences(text)
-        .filter((s) => s.type === "prose")
-        .map((s) => s.text)
+        .map((s) => s.type === "prose" ? s.text
+            : s.fenceType === "card" && s.closed ? `\n\n${window.cardToText(s.content)}\n\n` : "")
         .join("")
         .replace(/\n{3,}/g, "\n\n")
         .trim();
@@ -1925,12 +1926,13 @@ function createTransientActivity(fenceType) {
     el.className = "agent-activity agent-activity-transient streaming";
     const icon = fenceType === "app-plan" ? AGENT_ICON_PLAN
         : fenceType === "app-actions" ? AGENT_ICON_EDIT
-        : fenceType === "concepts" || fenceType === "design" ? AGENT_ICON_CARDS
+        : fenceType === "concepts" || fenceType === "design" || fenceType === "card" ? AGENT_ICON_CARDS
         : AGENT_ICON_WEB;
     const label = fenceType === "app-plan" ? "Preparing a plan…"
         : fenceType === "app-actions" ? "Preparing edits…"
         : fenceType === "concepts" ? "Writing the concept pass…"
         : fenceType === "design" ? "Finalizing the image designs…"
+        : fenceType === "card" ? "Writing the reply…"
         : "Looking something up…";
     el.innerHTML = `<span class="agent-activity-icon">${icon}</span>`
         + `<span class="agent-activity-label">${label}</span>`
@@ -12345,7 +12347,7 @@ async function init() {
                 const t = ((body && body.textContent) || "").trim();
                 if (t) parts.push(`   [Thinking]\n${t}`);
             } else if (el.classList.contains("msg-ai") && !el.classList.contains("assistant-status")) {
-                const t = (el.innerText || el.textContent || "").trim();
+                const t = (el.dataset.acText || el.innerText || el.textContent || "").trim();
                 if (t) parts.push(`Assistant: ${t}`);
             } else if (el.classList.contains("action-card")) {
                 const t = (el.innerText || "").trim();
@@ -12950,6 +12952,7 @@ async function init() {
         const inert = document.implementation.createHTMLDocument("");
         const copy = inert.importNode(box, true);
         writeFieldValues(box, copy);
+        copy.querySelectorAll(".ac-skel").forEach((el) => el.remove());   // a half-written card is not saved
         // a card shown in the large window is saved in its own place in the chat, not the placeholder
         const spots = copy.querySelectorAll(".edit-card-home");
         box.querySelectorAll(".edit-card-home").forEach((home, i) => {
@@ -14929,16 +14932,16 @@ const summary = document.createElement("summary");
         body.className = "plan-image-body";
         const params = (genAction && genAction.params) || {};
         let models = Array.isArray(genAction && genAction.models) ? genAction.models.slice() : [];
-        // Fall back to the plan's own set_prompt / set_negative_prompt /
-        // add_model steps when the enqueue job does not repeat them.
+        // Fall back to the plan's own set_prompt / set_negative_prompt steps
+        // when the enqueue job does not repeat them. Models are never borrowed
+        // from other steps: the server works out each job's full set.
         let prompt = params.prompt || (genAction && genAction.prompt) || "";
         let negative = params.negative_prompt || "";
-        if (!prompt || !negative || !models.length) {
+        if (!prompt || !negative) {
             for (const step of (allSteps || [])) {
                 const a = (step && step.action) || {};
                 if (!prompt && a.type === "set_prompt") prompt = a.value || a.prompt || a.text || "";
                 if (!negative && a.type === "set_negative_prompt") negative = a.value || a.negative_prompt || "";
-                if (!models.length && a.type === "add_model") models.push({ filename: a.filename, type: a.model_type, url: a.url });
             }
         }
         const addRow = (key, value) => {
@@ -14980,6 +14983,15 @@ const summary = document.createElement("summary");
             if (!_modelBases.has(_loraBase(fn))) modelLines.push(`${fn} [loras] @${st}`);
         }
         addRow("Models", modelLines.length ? modelLines.join("\n") : "(none)");
+        const modelsVal = body.lastChild.querySelector(".plan-image-val");
+        // The server's full list for this job (name, kind, strength) replaces
+        // the step's own partial one; one "name [kind] @strength" line each.
+        details._setModels = (list) => {
+            if (!Array.isArray(list) || !list.length) return;
+            modelsVal.textContent = list.map((m) =>
+                `${m.name || "(name unknown)"}${m.kind ? ` [${m.kind}]` : ""}${m.strength != null ? ` @${m.strength}` : ""}`).join("\n");
+        };
+        details._setModels(genAction && genAction.resolved_models);
         const settings = [];
         if (params.steps !== undefined) settings.push(`steps=${params.steps}`);
         if (params.cfg !== undefined) settings.push(`cfg=${params.cfg}`);
@@ -15009,6 +15021,23 @@ const summary = document.createElement("summary");
         // 2026-11-28: no separate "LoRA strengths" section.)
         details.appendChild(body);
         return details;
+    }
+
+    // Display only: ask the server which models each job will really use. The
+    // answer goes onto the card, never onto the plan that gets run. On any
+    // failure the card keeps the models the step itself names.
+    async function fillPlanModels(card, plan, imageJobs) {
+        const slots = Array.from(card.querySelectorAll(":scope > details.plan-image"));
+        if (!slots.length) return;
+        try {
+            const res = await api("/api/plan/resolve-models", { method: "POST", body: JSON.stringify({ plan }) });
+            const steps = (res && res.steps) || [];
+            imageJobs.forEach((s, i) => {
+                if (slots[i] && slots[i]._setModels) slots[i]._setModels(steps[plan.indexOf(s)]);
+            });
+        } catch (err) {
+            log(`[Dashboard] Plan card: could not get the model list (${err?.message || err}).`, "warn");
+        }
     }
 
     function renderPlanCard(plan, opts = {}) {
@@ -15046,6 +15075,7 @@ const summary = document.createElement("summary");
             const name = postTitle || conceptName || `Image ${i + 1}`;
             card.appendChild(buildPlanImageDetails(name, act, plan));
         });
+        fillPlanModels(card, plan, imageJobs);
         // Per-image status bookkeeping (one image per enqueue_job, in plan order).
         card._imageJobs = imageJobs.slice();
         card._imageResolved = 0;
@@ -15491,6 +15521,14 @@ const summary = document.createElement("summary");
                         cur.el = rendered;
                         cur.rendered = true;
                     }
+                    // an agent card replaces its placeholder once, then is never redrawn
+                    if (seg.type === "fence" && seg.fenceType === "card" && seg.closed && !cur.rendered) {
+                        const rendered = window.buildAgentCardEl(seg.content || "");
+                        cur.el.replaceWith(rendered);
+                        window.agentCardEnter(rendered);
+                        cur.el = rendered;
+                        cur.rendered = true;
+                    }
                     continue;
                 }
                 let el;
@@ -15509,6 +15547,9 @@ const summary = document.createElement("summary");
                         ? renderConceptsBlock(seg.content || "")
                         : renderDesignCards(seg.content || "");
                     renderedNow = true;
+                } else if (seg.fenceType === "card") {
+                    el = seg.closed ? window.buildAgentCardEl(seg.content || "") : window.buildAgentCardSkeleton();
+                    renderedNow = seg.closed;
                 } else if (seg.fenceType === "plan-notes" || seg.fenceType === "handoff-plan-writer" || seg.fenceType === "handoff-nano-banana") {
                     el = document.createElement("span");
                     el.hidden = true;
@@ -15522,6 +15563,7 @@ const summary = document.createElement("summary");
                 if (nextEl) box.insertBefore(el, nextEl);
                 else box.appendChild(el);
                 if (cur && cur.el) cur.el.remove();
+                if (wantFence === "card" && renderedNow) window.agentCardEnter(el);
                 streamSegs[i] = { type: wantType, el, fenceType: wantFence, content: seg.content || "", rendered: renderedNow };
             }
             // Drop any extra trailing segments (defensive — should not happen).
@@ -15556,6 +15598,7 @@ const summary = document.createElement("summary");
         let fetchResultsText = "";
         let fetchReceipts = [];
         let priorText = "";   // text shown before a plan restart reset replyText
+        let streamedText = "";   // everything streamed, kept when `done` replaces replyText
         let done = false;
 
         // USER STOP: keep everything shown so far, in its finished form, and
@@ -15568,7 +15611,7 @@ const summary = document.createElement("summary");
                 t.toggle.classList.remove("streaming");
                 if (!t.body.textContent.trim()) t.toggle.remove();
             }
-            const keepBlock = (s) => (s.type === "fence" && s.closed && (s.fenceType === "concepts" || s.fenceType === "design"))
+            const keepBlock = (s) => (s.type === "fence" && s.closed && (s.fenceType === "concepts" || s.fenceType === "design" || s.fenceType === "card"))
                 ? `\n\n\`\`\`${s.fenceType}${s.content}\`\`\`\n\n` : "";
             const parts = splitByFences(replyText);
             const shown = (priorText + parts.map((s) => (s.type === "prose" ? s.text : keepBlock(s))).join(""))
@@ -15576,7 +15619,7 @@ const summary = document.createElement("summary");
             const unfinished = parts.some((s) => s.type === "fence" && !s.closed);
             streamSegs.forEach((s, i) => {
                 if (s.type !== "fence" || s.fenceType === "context-fetch" || s.rendered) return;
-                if (s.fenceType === "concepts" || s.fenceType === "design") {
+                if (s.fenceType === "concepts" || s.fenceType === "design" || s.fenceType === "card") {
                     const note = createTransientActivity(s.fenceType);
                     finalizeTransientNote(note);
                     s.el.replaceWith(note);
@@ -16042,6 +16085,13 @@ const summary = document.createElement("summary");
                         for (const s of streamSegs) {
                             if (s.type !== "fence") continue;
                             if (s.fenceType === "context-fetch") continue;
+                            if (s.fenceType === "card") {
+                                if (s.rendered) continue;
+                                const note = createTransientActivity("card");   // half-written: never shown
+                                s.el.replaceWith(note);
+                                finalizeTransientNote(note);
+                                continue;
+                            }
                             if (s.fenceType === "concepts" || s.fenceType === "design") {
                                 const rendered = s.rendered ? null : (s.fenceType === "concepts"
                                     ? renderConceptsBlock(s.content || "")
@@ -16218,6 +16268,7 @@ const summary = document.createElement("summary");
                         // reply; capture them from the ACCUMULATED text BEFORE
                         // replyText is replaced by the final reply.
                         conceptNames = extractConceptNames(replyText || "");
+                        streamedText = replyText || "";
                         replyText = typeof evt.reply === "string" ? evt.reply : (replyText || "");
                         // Mods_to_make.md line 3 (2026-09-27): keep the AI's FULL
                         // raw output (prose + fetch/plan/action blocks) for history.
@@ -16272,6 +16323,10 @@ const summary = document.createElement("summary");
             // spinning forever, then everything vanished when the plan landed).
             // Fetch cards stay; stray working-cards become static notes.
             const doneSegs = splitByFences(replyText || "");
+            // `done` can beat the last animation-frame redraw: draw the streamed text now so no
+            // card is left as a placeholder (or the reply, if nothing was streamed at all)
+            const lastText = streamSegs.length ? streamedText : replyText;
+            if (lastText && splitByFences(lastText).some((s) => s.type === "fence" && s.fenceType === "card")) renderStream(lastText);
             for (let _i = 0; _i < streamSegs.length; _i++) {
                 const s = streamSegs[_i];
                 if (s.type !== "fence") continue;
@@ -16290,6 +16345,14 @@ const summary = document.createElement("summary");
                     s.rendered = true;
                     continue;
                 }
+                if (s.fenceType === "card") {
+                    if (s.rendered) continue;
+                    const note = createTransientActivity("card");   // never closed: no half-written card
+                    s.el.replaceWith(note);
+                    finalizeTransientNote(note);
+                    s.el = note;
+                    continue;
+                }
                 // The app-plan block becomes the RUN LINE (user decision
                 // 2026-11-29): keep it live (spinner) so the plan-send code can
                 // drive "Preparing a plan…" → "Plan running..." → completed/failed.
@@ -16301,7 +16364,8 @@ const summary = document.createElement("summary");
             }
             const hasProse = streamSegs.some((s) => s.type === "prose" && s.el.textContent.trim());
             const hasFetchCard = streamSegs.some((s) => s.type === "fence" && s.fenceType === "context-fetch");
-            if (!hasProse && !hasFetchCard) {
+            const hasAgentCard = streamSegs.some((s) => s.fenceType === "card" && s.rendered);
+            if (!hasProse && !hasFetchCard && !hasAgentCard) {
                 const el = document.createElement("div");
                 el.className = "msg msg-ai";
                 el.innerHTML = renderMarkdown(replyText || "(proposed an action below)");

@@ -6810,6 +6810,17 @@ async def resolve_default_models_endpoint(req: DefaultModelsResolveRequest) -> d
     return {"ok": True, "models": resolved, "notes": notes}
 
 
+class PlanModelsRequest(BaseModel):
+    plan: list[Any] = []
+
+
+@app.post("/api/plan/resolve-models")
+async def resolve_plan_models_endpoint(req: PlanModelsRequest) -> dict[str, Any]:
+    """Display only: the models each generation step of a proposed plan will use, for the plan card."""
+    from backend.agent_loop import resolve_plan_models
+    return {"ok": True, "steps": resolve_plan_models(req.plan)}
+
+
 @app.post("/api/models/browse")
 async def browse_models(req: ModelBrowseRequest) -> dict[str, Any]:
     """AI-driven model discovery: search Civitai and HuggingFace for best models/LoRAs.

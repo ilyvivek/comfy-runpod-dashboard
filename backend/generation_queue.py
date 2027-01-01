@@ -331,6 +331,46 @@ def _reserve_experiment_ids(job: "GenerationJob", others: list["GenerationJob"])
         logger.warning("[GenQueue] Job %s: could not reserve experiment image ids (%s) - they are assigned when the file is saved.", job.job_id, exc)
 
 
+def augment_job_models(
+    models: list[dict[str, Any]] | None,
+    params: dict[str, Any] | None,
+    *,
+    reference_image: str = "",
+    face_reference: str = "",
+    control_reference: str = "",
+    face_identities: Any = None,
+    log: bool = True,
+) -> list[dict[str, Any]]:
+    """A COPY of `models` with what add_job puts on a job on top of its own set (face-swap files, control LoRA, the
+    WanH3-with-a-still swap). add_job and the plan card (agent_loop.resolve_plan_models) both use it."""
+    job_models = [dict(m) for m in (models or [])]
+    # FACE-SWAP MODELS (Stage 2, 2026-10-02): a job with a face reference
+    # needs the two ReActor model files on the pod. Add them to the job's
+    # model set so _ensure_models live-downloads them on a running pod (and
+    # the launch path can size the disk for them).
+    _identities = normalize_identities(face_identities)
+    if _identities or str(face_reference or "").strip():
+        from backend.face_identity import augment_launch_for_identity
+        job_models, _ = augment_launch_for_identity(job_models, [])
+    # CONTROLNET MODELS (Stage 4, 2026-10-02): a job with a control (pose)
+    # reference needs the Krea-2 control LoRA on the pod.
+    if str(control_reference or "").strip():
+        from backend.control_net import augment_launch_for_control
+        job_models, _ = augment_launch_for_control(job_models, [])
+    # WANH3 HYBRID WITH A STILL (2026-12-24): a WanH3 job that starts from a still (a given reference picture or auto-first-frame)
+    # swaps its Wan T2V pair for the Wan I2V pair and marks the I2V pair "wanh3_still" - the explicit family marker that keeps the
+    # job a WanH3 Hybrid everywhere (builder, VRAM floor, pack install, segments) instead of the pseudo-hybrid. The I2V files
+    # download live on the pod when the job runs. No still = nothing changes.
+    if str(reference_image or "").strip() or (params or {}).get("auto_first_frame"):
+        try:
+            from backend.recipe_library import wanh3_still_swap_models
+            if wanh3_still_swap_models(job_models):
+                (logger.info if log else logger.debug)("[GenQueue] WanH3 Hybrid job starts from a still: the Wan T2V pair was swapped for the Wan I2V pair (%d model(s) now) and the job is marked as a WanH3-with-still job.", len(job_models))
+        except Exception as _wh_exc:
+            logger.warning("[GenQueue] WanH3 still check failed (%s) - the job keeps its model set.", _wh_exc)
+    return job_models
+
+
 class GenerationQueue:
     """The job list + the single worker that drains it."""
 
@@ -403,31 +443,9 @@ class GenerationQueue:
         face_identities: list[str] | None = None,
     ) -> GenerationJob:
         """Append a job to the queue and wake the worker. Returns the job."""
-        job_models = [dict(m) for m in (models or [])]
-        # FACE-SWAP MODELS (Stage 2, 2026-10-02): a job with a face reference
-        # needs the two ReActor model files on the pod. Add them to the job's
-        # model set so _ensure_models live-downloads them on a running pod (and
-        # the launch path can size the disk for them).
-        _identities = normalize_identities(face_identities)
-        if _identities or str(face_reference or "").strip():
-            from backend.face_identity import augment_launch_for_identity
-            job_models, _ = augment_launch_for_identity(job_models, [])
-        # CONTROLNET MODELS (Stage 4, 2026-10-02): a job with a control (pose)
-        # reference needs the Krea-2 control LoRA on the pod.
-        if str(control_reference or "").strip():
-            from backend.control_net import augment_launch_for_control
-            job_models, _ = augment_launch_for_control(job_models, [])
-        # WANH3 HYBRID WITH A STILL (2026-12-24): a WanH3 job that starts from a still (a given reference picture or auto-first-frame)
-        # swaps its Wan T2V pair for the Wan I2V pair and marks the I2V pair "wanh3_still" - the explicit family marker that keeps the
-        # job a WanH3 Hybrid everywhere (builder, VRAM floor, pack install, segments) instead of the pseudo-hybrid. The I2V files
-        # download live on the pod when the job runs. No still = nothing changes.
-        if str(reference_image or "").strip() or (params or {}).get("auto_first_frame"):
-            try:
-                from backend.recipe_library import wanh3_still_swap_models
-                if wanh3_still_swap_models(job_models):
-                    logger.info("[GenQueue] WanH3 Hybrid job starts from a still: the Wan T2V pair was swapped for the Wan I2V pair (%d model(s) now) and the job is marked as a WanH3-with-still job.", len(job_models))
-            except Exception as _wh_exc:
-                logger.warning("[GenQueue] WanH3 still check failed (%s) - the job keeps its model set.", _wh_exc)
+        job_models = augment_job_models(
+            models, params, reference_image=reference_image, face_reference=face_reference,
+            control_reference=control_reference, face_identities=face_identities)
         job = GenerationJob(
             job_id=f"qj_{uuid.uuid4().hex[:12]}",
             source=source,
@@ -439,7 +457,7 @@ class GenerationQueue:
             reference_image=str(reference_image or ""),
             face_reference=str(face_reference or ""),
             control_reference=str(control_reference or ""),
-            face_identities=_identities,
+            face_identities=normalize_identities(face_identities),
         )
         # LONG-VIDEO SEGMENTATION (2026-11-24, user mandate): a long H3 video is
         # generated as several short segments that each fit a CHEAPER card (see

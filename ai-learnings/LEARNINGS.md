@@ -216,3 +216,5 @@ helper** — the user never has to switch the main chat's model or thinking leve
 87. - A "nothing changed, skip the save" check must compare content, never only lengths or counts; a changed rating digit has the same length. (Claude Code, 2027-01-01) (Claude Code, 2027-01-01)
 88. - When reviewing another session's "only refresh when X" speed-up, grep that the field X reads is really set on that object; a guard on a field that never exists silently freezes the display. (Claude Code, 2027-01-01)
 89. - Before a mock page supplies a data field, grep that real code writes that field; a mock that invents it makes a line that can never appear look finished. (Claude Code, 2027-01-01)
+90. - When AI instructions ask for a new output block the running exe cannot draw, change only the backend templates and keep a tested script that updates the dist copies at rebuild time. (Claude Code, 2027-01-01)
+91. - After the investigations of a 4+ part redesign, write the contract and hand off to a new chat before launching implementers (repeat miss: main chat over cutoff). (Claude Code, 2027-01-01)

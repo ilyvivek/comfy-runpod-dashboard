@@ -1434,6 +1434,206 @@ def _h3_early_model_set(draft: bool) -> tuple[list[dict[str, Any]], list[str]]:
     return out, missing
 
 
+def _job_model_stack(action: dict[str, Any], queued: list[dict[str, Any]] | None, log: bool = True) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """(params, models) for one enqueue_generation step: its own model list, or the default image stack / video default
+    set it names (+ add_models - remove_models), or, when it names nothing, the `queued` set. The ONE place this is
+    decided: the enqueue and the plan card both use it. log=False is the plan card's quiet, display-only read."""
+    _info = logger.info if log else logger.debug
+    _action_params = action.get("params") if isinstance(action.get("params"), dict) else {}
+    _raw_models = action.get("models") or _action_params.get("models")
+    # ACCEPT THE FLAG IN EITHER PLACE (seen live 2026-11-29 20:37): the model
+    # wrote "use_default_models": true INSIDE "params" instead of at the
+    # action top level, so the job looked empty and was refused. The queue
+    # was already seeded correctly; this check must find the flag anywhere.
+    _uses_default = (
+        bool(action.get("use_default_models"))
+        or bool(_action_params.get("use_default_models"))
+        or (isinstance(_raw_models, str) and _raw_models.strip().lower() in ("__default__", "default", "@default"))
+    )
+    # VIDEO DEFAULT SET (user decision 2026-12-22): the job names only its model choice; the app resolves the saved
+    # video set for that choice (+ add_models - remove_models for THIS job only; the saved set is never changed).
+    _uses_video_default = bool(action.get("use_video_default_models")) or bool(_action_params.get("use_video_default_models"))
+    _video_choice = ""
+    if _uses_video_default:
+        from backend.video_default_models import normalise_choice as _vd_choice, DEFAULT_VIDEO_CHOICE as _vd_dflt
+        _raw_choice = action.get("model_choice") or _action_params.get("model_choice") or ""
+        _video_choice = _vd_choice(str(_raw_choice)) or _vd_dflt
+        if not _vd_choice(str(_raw_choice)) and log:
+            logger.warning("[AgentLoop] enqueue_generation use_video_default_models: model_choice '%s' is missing or unknown - using the default video model '%s'.", _raw_choice, _vd_dflt)
+        _uses_default = False
+    if isinstance(_raw_models, str) and not _uses_default and not _uses_video_default:
+        raise RuntimeError(
+            f"enqueue_generation 'models' was the string '{_raw_models[:40]}' — use the sentinel "
+            "'__DEFAULT__' / use_default_models for the standing stack, or a real list of model objects."
+        )
+    if isinstance(_raw_models, (list, tuple)):
+        models = [dict(m) for m in _raw_models if isinstance(m, dict)]
+        from backend.runpod_manager import _normalise_model_types
+        _normalise_model_types(models)
+    else:
+        models = []
+    params = dict(action.get("params") or {})
+    params.pop("use_default_models", None)
+    params.pop("use_video_default_models", None)
+    if _uses_video_default:
+        params.pop("model_choice", None)
+    if isinstance(params.get("models"), str):
+        params.pop("models", None)
+    # DEFAULT MODEL STACK (user decision 2026-11-30): resolve the sentinel
+    # HERE so the job carries the COMPLETE set (the queue worker rebuilds a
+    # job from its own models alone). Additions are never dropped; a
+    # duplicate filename keeps the added strength; removals are honored.
+    if _uses_default:
+        from backend.default_models import resolve as _resolve_defaults
+        _add = [dict(m) for m in (action.get("add_models") or []) if isinstance(m, dict)]
+        _remove = [str(x) for x in (action.get("remove_models") or []) if str(x).strip()]
+        models, _default_notes = _resolve_defaults(
+            add_models=_add,
+            remove_models=_remove,
+            strengths=dict(action.get("lora_strengths") or {}),
+        )
+        _info(
+            "[AgentLoop] enqueue_generation used the DEFAULT MODEL STACK + %d added - %d removed = %d model(s).",
+            len(_add), len(_remove), len(models),
+        )
+        for _note in (_default_notes if log else []):
+            logger.warning("[AgentLoop] enqueue_generation default stack: %s", _note)
+        _resolved_strengths = {
+            str(m.get("filename")): m.get("strength")
+            for m in models
+            if str(m.get("type") or "") == "loras" and m.get("strength") is not None
+        }
+        if _resolved_strengths:
+            _ls = dict(params.get("lora_strengths") or {})
+            for _fn, _st in _resolved_strengths.items():
+                _ls.setdefault(_fn, _st)
+            params["lora_strengths"] = _ls
+    if _uses_video_default:
+        from backend.video_default_models import resolve as _resolve_video_defaults
+        _add = [dict(m) for m in (action.get("add_models") or []) if isinstance(m, dict)]
+        _remove = [str(x) for x in (action.get("remove_models") or []) if str(x).strip()]
+        models, _vnotes = _resolve_video_defaults(
+            _video_choice, add_models=_add, remove_models=_remove, strengths=dict(action.get("lora_strengths") or {}),
+        )
+        _info(
+            "[AgentLoop] enqueue_generation used the VIDEO DEFAULT SET '%s' + %d added - %d removed = %d model(s): %s",
+            _video_choice, len(_add), len(_remove), len(models), ", ".join(str(m.get("filename") or "") for m in models),
+        )
+        for _note in (_vnotes if log else []):
+            logger.warning("[AgentLoop] enqueue_generation video default set: %s", _note)
+        _vstr = {str(m.get("filename")): m.get("strength") for m in models
+                 if str(m.get("type") or "") == "loras" and m.get("strength") is not None}
+        if _vstr:
+            _ls = dict(params.get("lora_strengths") or {})
+            for _fn, _st in _vstr.items():
+                _ls.setdefault(_fn, _st)
+            params["lora_strengths"] = _ls
+    if not models and not action.get("recipe_id"):
+        # ROBUST FALLBACK (seen live 2026-11-29 20:37): after a
+        # use_default_models step the model may emit a bare
+        # enqueue_generation that names no models at all. The queue already
+        # holds the exact resolved set that build_workflow used (default
+        # stack + any add_model extras), so copy it onto the job. The job
+        # stays self-contained and the graph always matches the queue.
+        _queued_fallback = [dict(m) for m in (queued or []) if isinstance(m, dict)]
+        if _queued_fallback:
+            models = _queued_fallback
+            _info(
+                "[AgentLoop] enqueue_generation named no models — copied the %d queued model(s) onto the job (the exact set build_workflow used).",
+                len(models),
+            )
+    return params, models
+
+
+_MODEL_KINDS = {
+    "checkpoints": "checkpoint", "models": "checkpoint", "diffusion_models": "diffusion", "unet": "diffusion",
+    "text_encoders": "text_encoder", "clip": "text_encoder", "vae": "vae", "loras": "lora", "lora": "lora",
+    "controlnet": "controlnet", "model_patches": "controlnet", "upscale_models": "upscaler",
+}
+
+
+def resolve_plan_models(plan: list[Any]) -> list[list[dict[str, Any]] | None]:
+    """DISPLAY ONLY (plan card): for each plan step, the models its generation job will carry, or None (not a
+    generation step, or it could not be worked out). Replays the plan's model-queue steps on a COPY of the queue and
+    reuses the enqueue's own resolvers. Changes nothing: not the plan, not the pod queue, needs no pod."""
+    from backend.runpod_manager import runpod_manager, _normalise_model_types
+    from backend.generation_queue import augment_job_models
+
+    plan = json.loads(json.dumps(plan or []))
+    queue: list[dict[str, Any]] | None = [dict(m) for m in (runpod_manager.state.queued_models or []) if isinstance(m, dict)]
+    batch_strengths: dict[str, Any] = {}
+    out: list[list[dict[str, Any]] | None] = []
+
+    def _base(name: Any) -> str:
+        return str(name or "").replace("\\", "/").split("/")[-1]
+
+    for number, step in enumerate(plan, start=1):
+        out.append(None)
+        action = step.get("action") if isinstance(step, dict) else None
+        if not isinstance(action, dict):
+            continue
+        kind = str(action.get("type") or "")
+        try:
+            if kind == "clear_models":
+                queue = []
+            elif kind == "add_model" and queue is not None:
+                url = str(action.get("url") or "").strip()
+                name = str(action.get("filename") or "").strip() or url.split("?")[0].rsplit("/", 1)[-1]
+                if name and not any(str(m.get("filename") or "") == name for m in queue):
+                    queue.append({"filename": name, "type": action.get("model_type") or "", "url": url,
+                                  "strength": action.get("strength")})
+            elif kind in ("use_default_models", "use_video_default_models"):
+                flag = "use_default_models" if kind == "use_default_models" else "use_video_default_models"
+                queue = None  # unknown until the set resolves
+                queue = _job_model_stack({**action, flag: True, "params": {}}, [], log=False)[1]
+                batch_strengths.update({str(m.get("filename")): m.get("strength") for m in queue
+                                        if kind == "use_default_models" and m.get("strength") is not None})
+            elif kind == "build_workflow":
+                own = (action.get("params") or {}).get("lora_strengths")
+                if isinstance(own, dict):
+                    batch_strengths.update(own)
+            elif kind in ("enqueue_generation", "generate"):
+                params, models = _job_model_stack(action, queue, log=False)
+                if not models:
+                    continue
+                _normalise_model_types(models)
+                for key in ("frames", "auto_first_frame"):  # the enqueue moves these from the action into params
+                    if params.get(key) in (None, "") and action.get(key) not in (None, ""):
+                        params[key] = action.get(key)
+                if not _lenient_int(params.get("frames")):
+                    _w, _h, frames, how = _plan_job_video_fields(action, [], [])
+                    if frames > 0 and "seconds" in how:
+                        params["frames"] = frames
+                if _lenient_int(params.get("frames")) > 81:
+                    from backend.video_segments import add_svi_models_for_job
+                    add_svi_models_for_job(models, _lenient_int(params.get("frames")),
+                                           _lenient_int(params.get("_video_segment_frames")) or 81, where="plan card")
+                models = augment_job_models(
+                    models, params,
+                    reference_image=str(action.get("reference_image") or ""),
+                    face_reference=str(action.get("face_reference") or ""),
+                    control_reference=str(action.get("control_reference") or ""),
+                    face_identities=action.get("face_identities"), log=False)
+                strengths = params.get("lora_strengths") or batch_strengths
+                strengths = {_base(k): v for k, v in strengths.items()} if isinstance(strengths, dict) else {}
+                shown: list[dict[str, Any]] = []
+                for m in models:
+                    mtype = str(m.get("type") or "").lower()
+                    name = str(m.get("filename") or "").strip() or str(m.get("url") or "").split("?")[0].rsplit("/", 1)[-1]
+                    strength = None
+                    if _MODEL_KINDS.get(mtype) == "lora":
+                        strength = strengths.get(_base(name), m.get("strength"))
+                        try:
+                            strength = None if strength is None else float(strength)
+                        except (TypeError, ValueError):
+                            strength = None
+                    shown.append({"name": name, "kind": _MODEL_KINDS.get(mtype, "other"), "strength": strength})
+                out[-1] = shown
+        except Exception as exc:
+            logger.warning("[AgentLoop] Plan card: could not work out the models for plan step %d (%s): %s - the card shows only what the step itself names.", number, kind, exc)
+    return out
+
+
 def _video_default_job_set(action: dict[str, Any]) -> list[dict[str, Any]]:
     """The resolved VIDEO default set for a job step that says use_video_default_models (saved set for its model choice
     + add_models - remove_models), or [] when the step does not use it or the set cannot be resolved. Read-only, used
@@ -3259,109 +3459,9 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # (generation_queue is imported ONCE at the top of this function —
         # a second mid-function import would re-trigger the UnboundLocalError
         # fixed 2026-10-02.)
-        _action_params = action.get("params") if isinstance(action.get("params"), dict) else {}
-        _raw_models = action.get("models") or _action_params.get("models")
-        # ACCEPT THE FLAG IN EITHER PLACE (seen live 2026-11-29 20:37): the model
-        # wrote "use_default_models": true INSIDE "params" instead of at the
-        # action top level, so the job looked empty and was refused. The queue
-        # was already seeded correctly; this check must find the flag anywhere.
-        _uses_default = (
-            bool(action.get("use_default_models"))
-            or bool(_action_params.get("use_default_models"))
-            or (isinstance(_raw_models, str) and _raw_models.strip().lower() in ("__default__", "default", "@default"))
-        )
-        # VIDEO DEFAULT SET (user decision 2026-12-22): the job names only its model choice; the app resolves the saved
-        # video set for that choice (+ add_models - remove_models for THIS job only; the saved set is never changed).
-        _uses_video_default = bool(action.get("use_video_default_models")) or bool(_action_params.get("use_video_default_models"))
-        _video_choice = ""
-        if _uses_video_default:
-            from backend.video_default_models import normalise_choice as _vd_choice, DEFAULT_VIDEO_CHOICE as _vd_dflt
-            _raw_choice = action.get("model_choice") or _action_params.get("model_choice") or ""
-            _video_choice = _vd_choice(str(_raw_choice)) or _vd_dflt
-            if not _vd_choice(str(_raw_choice)):
-                logger.warning("[AgentLoop] enqueue_generation use_video_default_models: model_choice '%s' is missing or unknown - using the default video model '%s'.", _raw_choice, _vd_dflt)
-            _uses_default = False
-        if isinstance(_raw_models, str) and not _uses_default and not _uses_video_default:
-            raise RuntimeError(
-                f"enqueue_generation 'models' was the string '{_raw_models[:40]}' — use the sentinel "
-                "'__DEFAULT__' / use_default_models for the standing stack, or a real list of model objects."
-            )
-        if isinstance(_raw_models, (list, tuple)):
-            models = [dict(m) for m in _raw_models if isinstance(m, dict)]
-            from backend.runpod_manager import _normalise_model_types
-            _normalise_model_types(models)
-        else:
-            models = []
-        params = dict(action.get("params") or {})
-        params.pop("use_default_models", None)
-        params.pop("use_video_default_models", None)
-        if _uses_video_default:
-            params.pop("model_choice", None)
-        if isinstance(params.get("models"), str):
-            params.pop("models", None)
-        # DEFAULT MODEL STACK (user decision 2026-11-30): resolve the sentinel
-        # HERE so the job carries the COMPLETE set (the queue worker rebuilds a
-        # job from its own models alone). Additions are never dropped; a
-        # duplicate filename keeps the added strength; removals are honored.
-        if _uses_default:
-            from backend.default_models import resolve as _resolve_defaults
-            _add = [dict(m) for m in (action.get("add_models") or []) if isinstance(m, dict)]
-            _remove = [str(x) for x in (action.get("remove_models") or []) if str(x).strip()]
-            models, _default_notes = _resolve_defaults(
-                add_models=_add,
-                remove_models=_remove,
-                strengths=dict(action.get("lora_strengths") or {}),
-            )
-            logger.info(
-                "[AgentLoop] enqueue_generation used the DEFAULT MODEL STACK + %d added - %d removed = %d model(s).",
-                len(_add), len(_remove), len(models),
-            )
-            for _note in _default_notes:
-                logger.warning("[AgentLoop] enqueue_generation default stack: %s", _note)
-            _resolved_strengths = {
-                str(m.get("filename")): m.get("strength")
-                for m in models
-                if str(m.get("type") or "") == "loras" and m.get("strength") is not None
-            }
-            if _resolved_strengths:
-                _ls = dict(params.get("lora_strengths") or {})
-                for _fn, _st in _resolved_strengths.items():
-                    _ls.setdefault(_fn, _st)
-                params["lora_strengths"] = _ls
-        if _uses_video_default:
-            from backend.video_default_models import resolve as _resolve_video_defaults
-            _add = [dict(m) for m in (action.get("add_models") or []) if isinstance(m, dict)]
-            _remove = [str(x) for x in (action.get("remove_models") or []) if str(x).strip()]
-            models, _vnotes = _resolve_video_defaults(
-                _video_choice, add_models=_add, remove_models=_remove, strengths=dict(action.get("lora_strengths") or {}),
-            )
-            logger.info(
-                "[AgentLoop] enqueue_generation used the VIDEO DEFAULT SET '%s' + %d added - %d removed = %d model(s): %s",
-                _video_choice, len(_add), len(_remove), len(models), ", ".join(str(m.get("filename") or "") for m in models),
-            )
-            for _note in _vnotes:
-                logger.warning("[AgentLoop] enqueue_generation video default set: %s", _note)
-            _vstr = {str(m.get("filename")): m.get("strength") for m in models
-                     if str(m.get("type") or "") == "loras" and m.get("strength") is not None}
-            if _vstr:
-                _ls = dict(params.get("lora_strengths") or {})
-                for _fn, _st in _vstr.items():
-                    _ls.setdefault(_fn, _st)
-                params["lora_strengths"] = _ls
-        if not models and not action.get("recipe_id"):
-            # ROBUST FALLBACK (seen live 2026-11-29 20:37): after a
-            # use_default_models step the model may emit a bare
-            # enqueue_generation that names no models at all. The queue already
-            # holds the exact resolved set that build_workflow used (default
-            # stack + any add_model extras), so copy it onto the job. The job
-            # stays self-contained and the graph always matches the queue.
-            _queued_fallback = [dict(m) for m in (runpod_manager.state.queued_models or []) if isinstance(m, dict)]
-            if _queued_fallback:
-                models = _queued_fallback
-                logger.info(
-                    "[AgentLoop] enqueue_generation named no models — copied the %d queued model(s) onto the job (the exact set build_workflow used).",
-                    len(models),
-                )
+        # The job's model stack is worked out by _job_model_stack, which the plan card uses too
+        # (resolve_plan_models), so the card can never show a different set than the job gets.
+        params, models = _job_model_stack(action, runpod_manager.state.queued_models)
         # TOP-LEVEL VIDEO FIELDS (fix 2026-11-27, seen live 14:59): the model
         # sometimes writes the video fields on the ACTION instead of inside
         # "params" (seen live: "auto_first_frame": true at the top level). The

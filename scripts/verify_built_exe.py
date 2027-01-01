@@ -917,8 +917,8 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("visual analysis protocol (2026-09-28)", "VISUAL ANALYSIS PROTOCOL (images are attached)", "string"),
         # 2026-09-25 (user-approved format rework): three-part analysis —
         # verdict+grade / flowing paragraph / worth-your-attention.
-        ("three-part analysis format (2026-09-25)", "OVERALL VERDICT (1-2 sentences max)", "string"),
-        ("worth-your-attention part (2026-09-25)", "WORTH YOUR ATTENTION", "string"),
+        ("three-part analysis format (2026-09-25)", "the review card's verdict (1-2 sentences max)", "string"),
+        ("worth-your-attention part (2026-09-25)", "in the review card's fix list", "string"),
         # 2026-09-25 (user mandates after the live salvage): silent agreement +
         # mandatory approval cards before any save claim.
         # 2026-09-28 (Mods_to_make.md line 33): the SILENT AGREEMENT rule was
@@ -1725,6 +1725,9 @@ def main() -> int:
         ("frontend/ah/ah_gallery.js", "ahRatingsScale"),
         ("frontend/ah/ah_gallery.js", "ah-stars10"),
         ("frontend/ah/ah_gallery.js", "The file may be missing or damaged."),
+        ("frontend/ah/ah_cards.js", "W.renderAgentCard"),
+        ("frontend/ah/ah_cards.css", ".agent-card-host"),
+        ("frontend/app.js", "window.buildAgentCardEl"),
         ("frontend/ah/ah_create.js", "ah-xp-rate"),
         ("frontend/ah/ah_create.js", "function morphTimeline"),
         ("frontend/ah/ah_create.js", "ah-prog-now"),
@@ -2270,8 +2273,8 @@ def main() -> int:
         ('dist/assistant_knowledge.md', 'COMPARISON VARIANTS ALWAYS SHARE THE SEED'),
         ('backend/tier0_creative_process.md', 'The 5-minute generation budget is shared between'),
         ('dist/tier0_creative_process.md', 'The 5-minute generation budget is shared between'),
-        ('backend/tier0_creative_process.md', 'Selected concept:'),
-        ('dist/tier0_creative_process.md', 'Selected concept:'),
+        ('backend/tier0_creative_process.md', 'the design block carries it'),
+        ('dist/tier0_creative_process.md', 'the design block carries it'),
         ('backend/tier0_creative_process.md', 'the feeling the image should leave in the viewer'),
         ('dist/tier0_creative_process.md', 'the feeling the image should leave in the viewer'),
         ('backend/assistant_knowledge.md', 'FIT TO THE VIBE COMES FIRST'),
@@ -2327,8 +2330,8 @@ def main() -> int:
         ('dist/assistant_knowledge.md', 'EXPERIMENTS ARE INDEPENDENT (HARD RULE'),
         ('backend/tier0_rules.md', 'A TEST IS A TWO-PART CHECK'),
         ('dist/tier0_rules.md', 'A TEST IS A TWO-PART CHECK'),
-        ('backend/tier0_rules.md', 'Held constant this batch:'),
-        ('dist/tier0_rules.md', 'Held constant this batch:'),
+        ('backend/tier0_rules.md', 'CARD BLOCKS (HARD RULE'),
+        ('dist/tier0_rules.md', 'CARD BLOCKS (HARD RULE'),
         ('backend/tier0_rules.md', 'PREFERENCE-REGRESSION LESSON'),
         ('dist/tier0_rules.md', 'PREFERENCE-REGRESSION LESSON'),
         ('backend/assistant_knowledge.md', 'NEVER ANNOUNCE OR RECORD A RUNNING EXPERIMENT'),

@@ -1350,3 +1350,10 @@ Next time: commit our own finished item as soon as its review passes, so a paral
 - Misses: the review printed about 35k tokens of code and diffs into the main chat in the second look-up, which set the high average. All three helpers passed 100k average. The computer went idle for about 8 hours in the middle of a helper's check.
 - Next time: review a large diff by function with a helper naming the suspect hunks.
 - Scorecard note: "build 3 in main" is a false hit (read-only pre-build check and file listings); the 7h53m wait was the computer being idle.
+
+## 2027-01-01 — Claude Code — Agent reply cards, job card pills, plan card models
+
+Redesigned agent replies as JSON cards, one-line job stage pills with node list, real models on the plan card. 22 main steps, 115k avg context; 8 helpers, four of them 104-125k avg. No build, no pod.
+Misses: main chat passed the cutoff because full diffs and five long helper reports came back into it; implementer helpers were again over 100k average.
+Good: one written data contract let five helpers work at the same time without clashing; live AI text was kept out of dist until the rebuild.
+Next time: for a 4+ part redesign, hand off to a new chat right after the investigations.

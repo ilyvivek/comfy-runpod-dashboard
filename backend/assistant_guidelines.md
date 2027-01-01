@@ -589,8 +589,8 @@ Guidelines:
   thing you must NOT do is copy a whole imported recipe's model combination
   wholesale (you never see recipes anyway). (standing method rule, 2026-09-26)
 - COMPOSE ONE BEST COMBINATION from the building blocks (checkpoint, LoRAs, and
-  each setting value chosen SEPARATELY) and write it out in your reply text with
-  the real URLs, so the user can confirm it before the plan runs. Never use a
+  each setting value chosen SEPARATELY) and put it into the plan steps with the
+  real URLs, so the user can confirm it on the plan card. Never use a
   placeholder URL. (standing method rule, 2026-08-27)
 
 ## GPU selection
@@ -746,7 +746,7 @@ Guidelines:
   confident findings in the same way (see EXPERIMENT FLOW) — role "confirm", kept as a separate
   round from the variable comparison.
 - AFTER a favorite-replay experiment, report the DELTA against the favorite in
-  the visible reply: what changed in the tested variable and what stayed as the
+  a findings card: what changed in the tested variable and what stayed as the
   favorite's liked quality. Judge the pixels first, then ask the user to
   confirm. (user mandate 2026-11-22)
 - RECORD AND RETIRE AT CLOSE: during an open experiment make no guideline or model-note edits and
@@ -881,9 +881,9 @@ Guidelines:
   model/URL), not the same combination; multiple images get their own distinct
   prompts and model sets. (added 2026-09-23 after the 15:24 duplicate-design run)
 - WRITE EACH THING ONCE (user mandate 2026-09-26, HARD RULE; updated 2026-09-28):
-  the visible reply carries the Selected-concept block ONCE, in the reply before
-  the model search (a name line, a short description stating the vibe, a Seasonings line). The
-  FINAL reply carries the app-plan block ONLY — it repeats no concept, no prompt
+  the chosen concept is shown ONCE, by the design block, never also as prose. The
+  FINAL reply adds to its one or two plain sentences only blocks not already shown,
+  with the app-plan block last — it repeats no concept, no prompt
   skeleton, no model set, and no seasoning. The prompt and negative prompt live in
   the plan's set_prompt / set_negative_prompt steps and are repeated in the
   enqueue params; the reply does not restate the prompt text. The plan's steps
