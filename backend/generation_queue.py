@@ -983,7 +983,8 @@ class GenerationQueue:
                     # pod-lifecycle logic decide (AI-started pod auto-terminates).
                     if not self.has_pending(session_id):
                         await self._broadcast({"type": "queue_drained", "data": {"session_id": session_id, "jobs": self.list_jobs(session_id)}})
-                        await self._maybe_auto_terminate()
+                        if not self.has_pending(session_id):   # a job may have been added during the broadcast
+                            await self._maybe_auto_terminate()
         finally:
             if self._workers.get(session_id) is asyncio.current_task():
                 del self._workers[session_id]

@@ -1148,21 +1148,6 @@ class NanoBananaAntigravitySubagent:
                         break
                 else:
                     idle_since = None
-
-            if len(done_indices) < len(jobs) and not self._stop_event.is_set():
-                parent_brain = Path.home() / ".gemini" / "antigravity" / "brain" / conv_id
-                if parent_brain.exists():
-                    exts = {".png", ".jpg", ".jpeg", ".webp"}
-                    unclaimed = [
-                        p for p in parent_brain.rglob("*")
-                        if p.is_file() and p.suffix.lower() in exts and p.stat().st_size > 0
-                        and str(p) not in claimed_paths and self._is_complete_image(p)
-                    ]
-                    unclaimed.sort(key=lambda p: p.stat().st_mtime)
-                    remaining_idxs = [i for i in range(len(jobs)) if i not in done_indices]
-                    for p, idx in zip(unclaimed, remaining_idxs):
-                        claimed_paths.add(str(p))
-                        _complete_job(idx, p)
             else:
                 if self._stop_event.is_set():
                     raise RuntimeError("Antigravity image generation was cancelled.")
