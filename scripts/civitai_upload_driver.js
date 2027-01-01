@@ -178,11 +178,16 @@ async function waitForVideoReady(page, fileName) {
   let sawProgress = false;
   let sawVideo = false;
   let calmSince = 0;
+  let lastLogAt = 0;
   while (Date.now() - start < T.processing) {
     const state = await page
       .evaluate((name) => {
         const shown = (el) => !!el && el.getClientRects().length > 0;
-        const bars = Array.from(document.querySelectorAll('[role="progressbar"]')).filter(shown);
+        const bars = Array.from(document.querySelectorAll('[role="progressbar"]')).filter((b) => {
+          if (!shown(b)) return false;
+          const val = b.getAttribute("aria-valuenow");
+          return val !== "100";
+        });
         const busyText = Array.from(document.querySelectorAll("p,span,div,h1,h2,h3,h4")).some(
           (el) =>
             el.children.length === 0 &&
@@ -192,6 +197,13 @@ async function waitForVideoReady(page, fileName) {
         const card = Array.from(document.querySelectorAll("button")).some(
           (b) => shown(b) && /^\s*edit\s*$/i.test(b.textContent || "")
         );
+        const publishReady = Array.from(document.querySelectorAll("button")).some(
+          (b) =>
+            shown(b) &&
+            !b.disabled &&
+            b.getAttribute("aria-disabled") !== "true" &&
+            /^\s*publish(\s+post)?\s*$/i.test(b.textContent || "")
+        );
         const video = Array.from(document.querySelectorAll("video")).some(
           (v) => shown(v) || v.getAttribute("aria-label") === name
         );
@@ -200,6 +212,7 @@ async function waitForVideoReady(page, fileName) {
           percent: bars.length ? bars[0].getAttribute("aria-valuenow") : null,
           busyText,
           card,
+          publishReady,
           video,
         };
       }, fileName)
@@ -207,19 +220,29 @@ async function waitForVideoReady(page, fileName) {
     if (state) {
       if (state.progress || state.busyText) sawProgress = true;
       if (state.video) sawVideo = true;
-      if (state.card && !state.progress && !state.busyText) {
+      const ready = (state.card || (state.video && state.publishReady)) && !state.progress && !state.busyText;
+      if (ready) {
         if (!calmSince) calmSince = Date.now();
         // Longer calm needed when no progress was ever seen.
         const need = sawProgress ? 3000 : 12000;
         if (Date.now() - calmSince >= need) {
           log(
             `Upload finished after ${Math.round((Date.now() - start) / 1000)}s ` +
-              `(progress seen: ${sawProgress ? "yes" : "no"}, video preview seen: ${sawVideo ? "yes" : "no"})`
+              `(progress seen: ${sawProgress ? "yes" : "no"}, video preview seen: ${sawVideo ? "yes" : "no"}, ` +
+              `card: ${state.card}, publishReady: ${state.publishReady})`
           );
           return true;
         }
       } else {
         calmSince = 0;
+        if (Date.now() - lastLogAt >= 30000) {
+          lastLogAt = Date.now();
+          log(
+            `Still waiting (${Math.round((Date.now() - start) / 1000)}s): ` +
+              `progress=${state.progress}(${state.percent}) busy=${state.busyText} ` +
+              `card=${state.card} video=${state.video} publishReady=${state.publishReady}`
+          );
+        }
       }
     }
     await sleep(500);

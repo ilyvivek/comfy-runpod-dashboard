@@ -762,6 +762,13 @@ Guidelines:
   lighting, composition and seed — context and seed ALWAYS varied → confidence means a consistent
   reading across both → ask "record or keep testing" once, at confidence and only after the confirmatory round has run, been rated and held → close produces the full
   write-up with edits and the next round as open questions.
+- DEFAULT EXPERIMENT DESIGN (WITHIN vs. BETWEEN BATCHES, no prompting needed): within a single
+  batch, hold the scene, concept, context, prompt framing, and seed constant and change ONLY the
+  tested variable so variants compare cleanly against that batch's baseline. Between batches (every
+  subsequent batch or round), start a fresh round with a completely different concept, scene,
+  context, prompting, positions, angles, views, and seed so rounds do not carry over the biases of
+  the previous context and every variable is automatically stress-tested across diverse contexts
+  from the start.
 - DEEP-DIVE OVER SWEEP (user decision 2026-11-29): when a topic is being explored, sink many
   rounds into that ONE topic until confident — never mix a second topic into the same experiment.
   The round-robin sweep across sections applies only to an unattended queue-clearing session.

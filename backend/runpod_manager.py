@@ -2017,8 +2017,13 @@ class RunPodManager:
             # torch), so run it in the BACKGROUND and let the downloads proceed;
             # BOTH are awaited before ComfyUI launches. Expected saving: the
             # whole pip time on most nodes.
-            'echo "$(date +%s)|Installing ComfyUI Python dependencies" > "$COMFY_PHASE_FILE"',
-            'python3 /tmp/pod_status.py detail "Installing ComfyUI Python dependencies (pip, overlapped with the downloads)" 2>/dev/null || true',
+            'if [ "$PERSIST_MODE" = "1" ] && [ "$USE_VENV" = "1" ] && [ -n "$VENV_TAR" ] && [ -f "$VENV_TAR" ]; then '
+            'echo "$(date +%s)|Restoring saved environment" > "$COMFY_PHASE_FILE"; '
+            'python3 /tmp/pod_status.py detail "Restoring saved Python environment" 2>/dev/null || true; '
+            'else '
+            'echo "$(date +%s)|Installing ComfyUI Python dependencies" > "$COMFY_PHASE_FILE"; '
+            'python3 /tmp/pod_status.py detail "Installing ComfyUI Python dependencies (pip, overlapped with the downloads)" 2>/dev/null || true; '
+            'fi',
             # PER-GPU-FAMILY VENV (2026-11-29): ONLY for cu13 (Blackwell) — the base image
             # has no CUDA-13 torch, so that family installs torch 2.9.0+cu130 +
             # ComfyUI deps into a venv ON THE VOLUME, once per volume, in the
@@ -5755,6 +5760,17 @@ class RunPodManager:
                 _swap_data = self.state.to_dict()
                 _swap_data["message"] = f"Swapped to {label} — it finished booting first."
                 await self._broadcast_event({"type": "pod_status", "data": _swap_data})
+                await self._broadcast_event({
+                    "type": "pod_progress",
+                    "data": {
+                        "pod_id": pid,
+                        "phase": "ready",
+                        "stage": "ready",
+                        "detail": f"Swapped to {label} — pod startup complete.",
+                        "percent": 100,
+                        "done": True,
+                    },
+                })
                 if (self.park_enabled and self.park_race_losers and not self._is_training_pod
                         and not self._fast_boot_volume and not self._shutting_down):
                     _old_loser = ({"id": old_gpu_id, "label": old_gpu_label}, old_cloud, old_pid, old_cost, old_proxy)

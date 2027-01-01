@@ -798,6 +798,30 @@ async def on_startup() -> None:
         logger.warning("[Server] Provider startup orphan sweep failed (%s).", exc)
     try:
         asyncio.create_task(runpod_manager._volume_idle_watchdog())
+    except Exception as exc:
+        logger.warning("[Server] Volume idle watchdog could not start (%s).", exc)
+    try:
+        from backend.resource_monitor import start_resource_monitor
+
+        def _get_resource_activity() -> str:
+            parts: list[str] = []
+            try:
+                pod_id = getattr(runpod_manager, "active_pod_id", None)
+                parts.append(f"pod={pod_id or 'none'}")
+            except Exception:
+                pass
+            try:
+                from backend.generation_queue import generation_queue
+                jobs = generation_queue.list_jobs()
+                active = sum(1 for j in jobs if j.get("status") in ("pending", "preparing", "generating"))
+                parts.append(f"queue={active}/{len(jobs)}")
+            except Exception:
+                pass
+            return ", ".join(parts)
+
+        start_resource_monitor(_get_resource_activity)
+    except Exception as exc:
+        logger.warning("[Server] Resource monitor could not start (%s).", exc)
         logger.info("[Server] Fast-boot volume idle watchdog started (default timeout 60 min).")
     except Exception as exc:
         logger.warning("[Server] Fast-boot volume idle watchdog could not start (%s).", exc)
@@ -840,6 +864,11 @@ async def on_shutdown() -> None:
     """Server shutting down — kill any live pod so idle cost is $0.00, cancel
     any in-flight agent runs, and back up the user's live data files so a
     lost/corrupt file never costs them their library."""
+    try:
+        from backend.resource_monitor import stop_resource_monitor
+        stop_resource_monitor()
+    except Exception:
+        pass
     logger.info("[Server] Shutdown event: firing pod termination failsafe (ALL pods on the account)...")
     try:
         result = await asyncio.wait_for(runpod_manager.terminate_all_pods(reason="server shutdown"), timeout=25.0)

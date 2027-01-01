@@ -191,6 +191,12 @@ like, so the user's preferences are held CONSTANT and only the tested variable c
   the level of explicitness), hold every OTHER preference element constant and vary only that one.
   The user's gold-standard stack is a preference constant even though a PAST EXPERIMENT's stack
   never is.
+- DEFAULT BATCH DESIGN (NO PROMPTING NEEDED): within a single batch, hold the scene, concept,
+  context, prompt framing, and seed constant and change ONLY the tested variable so variants compare
+  cleanly against that batch's baseline. Between batches (every subsequent batch or round), start a
+  FRESH round with a completely different concept, scene, context, prompting, positions, angles,
+  views, and seed so rounds do not carry over the biases of the previous context and every variable
+  is automatically stress-tested across diverse contexts from the start.
 - A TEST IS A TWO-PART CHECK: it passes only if (a) the variable visibly moves the quality it
   TARGETS and (b) it does NOT degrade a liked quality (face, body shape, skin texture,
   explicitness, framing, overall taste). A variable that hits its target but breaks a preference is

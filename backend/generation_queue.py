@@ -1249,21 +1249,83 @@ class GenerationQueue:
             _image_exts = (".png", ".jpg", ".jpeg", ".webp")
             _candidate_ts = -1.0
             _candidate_path = ""
-            for _other in self._jobs:
-                if _other is job or _other.status != "done":
-                    continue
-                if _scene_group:
+
+            def _first_image_file(_j) -> str:
+                for _f in (_j.output_files or []):
+                    if str(_f).lower().endswith(_image_exts):
+                        return str(_f)
+                return ""
+
+            if _scene_group:
+                for _other in self._jobs:
+                    if _other is job or _other.status != "done":
+                        continue
                     _other_group = str((_other.params or {}).get("scene_group") or "").strip()
                     _other_scene = int((_other.params or {}).get("scene_index") or 0)
                     if _other_group != _scene_group or _other_scene != _scene_index:
                         continue
-                for _f in (_other.output_files or []):
-                    if str(_f).lower().endswith(_image_exts):
+                    _img = _first_image_file(_other)
+                    if _img:
                         _ts = float(_other.finished_at or 0.0)
                         if _ts >= _candidate_ts:
                             _candidate_ts = _ts
-                            _candidate_path = str(_f)
-                        break
+                            _candidate_path = _img
+            else:
+                # Multi-concept / ungrouped still matching:
+                # 1) Match by scene_index if set
+                if _scene_index > 0:
+                    for _other in self._jobs:
+                        if _other is job or _other.status != "done":
+                            continue
+                        if int((_other.params or {}).get("scene_index") or 0) == _scene_index:
+                            _img = _first_image_file(_other)
+                            if _img:
+                                _ts = float(_other.finished_at or 0.0)
+                                if _ts >= _candidate_ts:
+                                    _candidate_ts = _ts
+                                    _candidate_path = _img
+                # 2) Match by concept/title overlap if still unmatched
+                if not _candidate_path:
+                    _job_title = str(job.title or (job.params or {}).get("title") or (job.params or {}).get("concept") or "").strip().lower()
+                    _job_words = {w for w in re.findall(r"[a-z0-9]+", _job_title) if len(w) >= 3 and w not in ("still", "video", "image", "scene", "clip", "opening")}
+                    _best_overlap = 0
+                    if _job_words:
+                        for _other in self._jobs:
+                            if _other is job or _other.status != "done":
+                                continue
+                            _img = _first_image_file(_other)
+                            if not _img:
+                                continue
+                            _other_title = str(_other.title or (_other.params or {}).get("title") or (_other.params or {}).get("concept") or "").strip().lower()
+                            _other_words = {w for w in re.findall(r"[a-z0-9]+", _other_title) if len(w) >= 3 and w not in ("still", "video", "image", "scene", "clip", "opening")}
+                            _overlap = len(_job_words & _other_words)
+                            if _overlap > _best_overlap:
+                                _best_overlap = _overlap
+                                _candidate_path = _img
+                # 3) Nearest preceding done image job in queue order
+                if not _candidate_path:
+                    try:
+                        _my_idx = self._jobs.index(job)
+                    except ValueError:
+                        _my_idx = len(self._jobs)
+                    for _other in reversed(self._jobs[:_my_idx]):
+                        if _other.status != "done":
+                            continue
+                        _img = _first_image_file(_other)
+                        if _img:
+                            _candidate_path = _img
+                            break
+                # 4) Single-scene fallback: most recently finished done image job
+                if not _candidate_path:
+                    for _other in self._jobs:
+                        if _other is job or _other.status != "done":
+                            continue
+                        _img = _first_image_file(_other)
+                        if _img:
+                            _ts = float(_other.finished_at or 0.0)
+                            if _ts >= _candidate_ts:
+                                _candidate_ts = _ts
+                                _candidate_path = _img
             _remembered = str(job.params.get("_first_frame_still") or "")
             if _remembered and _Path(_remembered).is_file():
                 if _candidate_path != _remembered:
