@@ -1444,3 +1444,10 @@ Next time: see the exact lines before writing an edit script, and review a backe
 - Miss: the 5-item stop-fix helper averaged 128k on one large file.
 - Miss: a repo-wide grep walked node_modules and dist and ran slowly; a Windows TEMP path inside xargs sh -c broke, so one batch of checks did not run and was repeated.
 - Next time: search only backend/ frontend/ scripts/; use the /c/... scratch path for check output.
+
+## 2027-01-01 — Claude Code — Three-dots session menu, pod gaps, feature review
+
+Three-dots session menu (both halves), pod gaps, review of the feature. Main 25 steps at 116k average; helpers 36 steps/156k, 21/135k, 16/~100k.
+Good: two helpers ran beside each other; main reviewed while part 2 was written; an own undefined-name scan found a crash in the single Antigravity picture route that no test covered.
+Misses: main chat passed the cutoff before the build; menu helper part 1 carried a 60-check page test as well as the code; the feature-wide review printed whole classes.
+Next time: page tests for a large menu go to their own helper; the whole-feature review starts in a fresh chat.

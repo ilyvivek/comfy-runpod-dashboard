@@ -233,3 +233,5 @@ helper** — the user never has to switch the main chat's model or thinking leve
 104. Look at the exact lines before writing an edit script for them; never put the first look and the edit in the same command (a guessed anchor failed and cost a full test re-run). (Claude Code, 2027-01-01)
 105. Never print newchat.md, retro.md and a full diff in the same late step; once the cutoff is near, read only the named risky hunks (repeat miss: long chat). (Claude Code, 2027-01-01)
 106. Limit every repo search to backend/, frontend/ and scripts/ (a whole-repo grep walks node_modules and dist), and write check output to the /c/... scratch path, never $TEMP inside xargs or sh -c. (Claude Code, 2027-01-01)
+107. - Before a feature-wide review or a build, run an undefined-name scan over backend/ (symtable based; no linter is installed); a syntax check misses names pasted from another function, which crash only when that line runs. (Claude Code, 2027-01-01)
+108. - A user request to review a whole feature personally starts in a fresh chat, file by file; starting it after coordinating helpers passes the cutoff before the build (repeat miss: long chat). (Claude Code, 2027-01-01)
