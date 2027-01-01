@@ -6,6 +6,7 @@ function swallows its own errors so a progress bug can never affect a generation
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import logging
 import statistics
@@ -14,7 +15,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from backend import job_progress
+from backend import job_progress, session_ctx
 
 logger = logging.getLogger("dashboard")
 
@@ -339,7 +340,18 @@ def _entry(job: Any) -> _Entry:
     return e
 
 
+def _as_session(session_id: Any):
+    """Read that session's pod; with no id, stay with the current one (unbound = no pod known)."""
+    sid = str(session_id or "")
+    return session_ctx.use(sid) if sid else contextlib.nullcontext()
+
+
 def _sync(job: Any) -> Optional[_Entry]:
+    with _as_session(getattr(job, "session_id", "")):
+        return _sync_job(job)
+
+
+def _sync_job(job: Any) -> Optional[_Entry]:
     """Bring the tracker in line with the job's status (covers every cancel / failure / retry path)."""
     status = job.status
     e = _ENTRIES.get(job.job_id)
@@ -418,7 +430,8 @@ def bind(prompt_id: str, graph: dict[str, Any], exec_id: str = "") -> None:
         if e is None:
             return
         feat = features(job.params, job.models, graph)
-        pod = _pod_id()
+        with _as_session(getattr(job, "session_id", "")):
+            pod = _pod_id()
         if e.prompt_id != prompt_id:  # a resubmission of the same prompt keeps what was true at the start
             e.warm = bool(pod) and _LAST_MODEL.get(pod) == feat["model"]
             e.first = not pod or pod not in _LAST_MODEL
@@ -427,7 +440,8 @@ def bind(prompt_id: str, graph: dict[str, Any], exec_id: str = "") -> None:
         e.feat, e.prompt_id = feat, prompt_id
         e.exec_ids = {exec_id or prompt_id}
         _PROMPTS[prompt_id] = _PROMPTS[exec_id or prompt_id] = e
-        est = guess_for(feat, e.warm, e.first)
+        with _as_session(getattr(job, "session_id", "")):
+            est = guess_for(feat, e.warm, e.first)  # reads this job's pod GPU
         e.tracker.set_graph(dict(graph), est, feat["steps"])
         e.start_est, e.start_basis = e.tracker.guess_total(), str(est.get("basis") or "")
         logger.info("[Progress] Job %s: stages %s; expected about %.0f s once it starts (%s).", job.job_id,
@@ -576,12 +590,13 @@ _DOWNLOADS: dict[str, tuple[float, float]] = {}  # source -> (seconds left, note
 
 
 def note_downloads(source: str, seconds_left: Any) -> None:
-    _DOWNLOADS[source] = (_num(seconds_left), time.time())
+    _DOWNLOADS[(session_ctx.current(), source)] = (_num(seconds_left), time.time())  # each session's pod apart
 
 
 def downloads_left(now: Optional[float] = None) -> float:
     now = now or time.time()
-    return max([secs - (now - at) for secs, at in _DOWNLOADS.values() if now - at < 60.0] + [0.0])
+    mine = ("", session_ctx.current())
+    return max([secs - (now - at) for (sid, _), (secs, at) in _DOWNLOADS.items() if sid in mine and now - at < 60.0] + [0.0])
 
 
 _GEN_ACTIONS = ("enqueue_generation", "generate", "generate_training_set", "generate_nano_banana")
@@ -652,6 +667,8 @@ def _boot_left(session: Any, now: float) -> tuple[Optional[float], bool]:
     """(seconds of pod start-up still to come or None, pod is booting right now)."""
     from backend import gpu_stats
     from backend.runpod_manager import runpod_manager
+    if not session_ctx.current():
+        return None, False  # no chat session: no pod is known
     state = runpod_manager.state
     if state.comfy_ready:
         return None, False
@@ -683,9 +700,10 @@ def run_estimate(run_id: str) -> dict[str, Any]:
         if session:
             open_run = status in ("proposing", "awaiting_approval", "running")
             history = _load_history()
-            gpu = _gpu_name()
+            owner = getattr(session, "session_id", "")
+            with _as_session(owner):
+                gpu, pod = _gpu_name(), _pod_id()
             nano_batch: list[float] = []
-            pod = _pod_id()
             prev = _LAST_MODEL.get(pod) if pod else None  # the model loaded when the planned steps start
             for j in every:
                 if j.get("source") != "nano_banana" and j.get("status") not in ("done", "failed", "cancelled"):
@@ -710,8 +728,9 @@ def run_estimate(run_id: str) -> dict[str, Any]:
         work_left = bool(planned) or any(j.get("status") not in ("done", "failed", "cancelled") for j in jobs)
         needs_pod = work_left and (any(j.get("source") != "nano_banana" for j in jobs) or any(p["eta_s"] is not None for p in planned))
         if needs_pod:
-            pod_s, _booting = _boot_left(session, now)
-            dl = downloads_left(now) - (pod_s or 0.0)  # downloads inside the start-up time are counted once
+            with _as_session(getattr(session, "session_id", "")):
+                pod_s, _booting = _boot_left(session, now)
+                dl = downloads_left(now) - (pod_s or 0.0)  # downloads inside the start-up time are counted once
             downloads_s = round(dl, 1) if dl > 0 else None
         # Pod jobs run one after another in queue order: other runs' jobs in front of this run's last one go first.
         ahead = []

@@ -286,18 +286,7 @@ def _collect_pod_sessions(now_local: datetime, month_start: datetime) -> dict[st
     catalog_rates = _load_gpu_catalog_rates()
     stat_pairs = _load_gpu_stats_pairs()
 
-    live_pod_id = ""
-    live_rate = 0.0
-    live_gpu_label = ""
-    try:
-        from backend.runpod_manager import runpod_manager
-        st = runpod_manager.state
-        if st.pod_id and st.status in ("creating", "starting", "running"):
-            live_pod_id = str(st.pod_id)
-            live_rate = float(st.cost_per_hr or 0.0)
-            live_gpu_label = str(st.gpu_label or st.gpu_id or "")
-    except Exception:
-        pass
+    live = {p["pod_id"]: p for p in _live_pods()}
 
     today_usd = 0.0
     week_usd = 0.0
@@ -352,7 +341,7 @@ def _collect_pod_sessions(now_local: datetime, month_start: datetime) -> dict[st
                         end_ts = mt
             except OSError:
                 pass
-            if pod_id == live_pod_id:
+            if pod_id in live:
                 end_ts = max(end_ts, now_local.timestamp())
 
             duration_s = max(0.0, min(end_ts - start_ts, 24 * 3600.0))
@@ -361,9 +350,9 @@ def _collect_pod_sessions(now_local: datetime, month_start: datetime) -> dict[st
             rate_hr = 0.0
             gpu_label = ""
             cloud = ""
-            if pod_id == live_pod_id and live_rate > 0:
-                rate_hr = live_rate
-                gpu_label = live_gpu_label
+            if pod_id in live and live[pod_id]["cost_per_hr"] > 0:
+                rate_hr = live[pod_id]["cost_per_hr"]
+                gpu_label = live[pod_id]["gpu"]
             else:
                 best_pair = None
                 best_diff = 900.0
@@ -470,6 +459,30 @@ def _collect_pod_sessions(now_local: datetime, month_start: datetime) -> dict[st
     }
 
 
+def _live_pods() -> list[dict[str, Any]]:
+    """Every chat session's pod that is starting or running now; `cost` is its spend so far."""
+    out: list[dict[str, Any]] = []
+    try:
+        from backend.runpod_manager import pod_managers
+        for mgr in pod_managers.all():
+            try:
+                st = mgr.state
+                if not st.pod_id or st.status not in ("creating", "starting", "running"):
+                    continue
+                out.append({
+                    "session_id": mgr.session_id,
+                    "pod_id": str(st.pod_id),
+                    "gpu": str(st.gpu_label or st.gpu_id or ""),
+                    "cost": round(float(st.to_dict().get("estimated_cost") or 0.0), 4),
+                    "cost_per_hr": float(st.cost_per_hr or 0.0),
+                })
+            except Exception as exc:
+                logger.warning("[Spending] Could not read the pod of session %s: %s", mgr.session_id, exc)
+    except Exception as exc:
+        logger.warning("[Spending] Could not list the running pods: %s", exc)
+    return out
+
+
 def _build_summary() -> dict[str, Any]:
     now_local = datetime.now().astimezone()
     month_start = now_local.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
@@ -554,6 +567,7 @@ def _build_summary() -> dict[str, Any]:
     return {
         "ok": True,
         "tiles": tiles,
+        "live_pods": _live_pods(),
         "sessions": sessions_out,
         "billing_links": BILLING_LINKS,
         "note": (
@@ -579,6 +593,7 @@ async def spending_summary() -> dict[str, Any]:
                 "month": {"label": "This month", "total_usd": 0.0, "gpu_usd": 0.0, "ai_usd": 0.0, "total_text": "$0.00", "split_text": "GPU $0.00 · AI $0.00"},
             },
             "sessions": [],
+            "live_pods": [],
             "billing_links": BILLING_LINKS,
             "note": "No spending history recorded yet.",
         }

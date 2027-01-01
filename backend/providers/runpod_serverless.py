@@ -232,7 +232,8 @@ class RunPodServerlessProvider(ComputeProvider):
             extra["env"] = env
             logger.info("[RPServerless] Passing token env vars to the worker: %s (values not logged).", sorted(tokens))
         t0 = time.time()
-        if not await _set_workers(eid, 1, extra):
+        self.record(req.owner, eid)   # ONE endpoint, maybe several sessions
+        if not await self._scale_up(req.owner, eid, extra):
             # Not a capacity problem: RunPod rejected the endpoint update itself
             # (the exact HTTP error is logged by _set_workers). Fail clearly instead
             # of retrying as if the GPUs were sold out.
@@ -278,7 +279,7 @@ class RunPodServerlessProvider(ComputeProvider):
                         stuck, THROTTLE_REPLACE_S, replacements, THROTTLE_MAX_REPLACEMENTS)
                     await _set_workers(eid, 0)
                     await asyncio.sleep(5)
-                    if not await _set_workers(eid, 1, extra):
+                    if not await self._scale_up(req.owner, eid, extra):
                         raise RuntimeError("RunPod rejected the serverless endpoint update during re-placement (see the log).")
                     throttled_since = None
                     if req.on_boot:
@@ -288,7 +289,8 @@ class RunPodServerlessProvider(ComputeProvider):
             if time.time() - t0 > DEPLOY_WAIT_CAP_S:
                 logger.error("[RPServerless] No worker became ready within %.0f s - scaling the endpoint back to 0.",
                              DEPLOY_WAIT_CAP_S)
-                await _set_workers(eid, 0)
+                if not self.release_shared(req.owner, eid):
+                    await _set_workers(eid, 0)
                 raise ProviderUnavailable("The serverless worker never became ready (no GPU available or the image failed to start).")
             await asyncio.sleep(PING_POLL_S)
         logger.info("[RPServerless] Worker ready in %.0f s on %s (%s, about $%.2f/hr).", time.time() - t0, eid, label, cost)
@@ -299,6 +301,35 @@ class RunPodServerlessProvider(ComputeProvider):
             headers={"Authorization": f"Bearer {config.RUNPOD_API_KEY}"},
             gpu_label=label, gpu_id="runpod-serverless", cost_per_hr=cost,
             detail={"endpoint_id": eid, "ready_seconds": round(time.time() - t0, 1)})
+
+    def release_shared(self, owner: str, handle: str) -> bool:
+        owned = self._owned_map()
+        owned.pop(owner, None)
+        return any(handle in items for items in owned.values())
+
+    async def _scale_up(self, owner: str, eid: str, extra: dict) -> bool:
+        call = asyncio.ensure_future(_set_workers(eid, 1, extra))
+        try:
+            return await asyncio.shield(call)
+        except asyncio.CancelledError:
+            # Terminate during this call: wait for it to land, then scale back down unless others use it.
+            await asyncio.wait([call])
+            if not self.release_shared(owner, eid):
+                await _set_workers(eid, 0)
+            raise
+
+    async def terminate_owned(self, owner: str, reason: str = "") -> int:
+        items = list(self._owned_map().get(owner, ()))
+        n = 0
+        for eid in items:
+            if self.release_shared(owner, eid):
+                logger.warning("[RPServerless] Endpoint %s stays up: another chat session is using it.", eid)
+            elif await self.terminate(eid, reason):
+                n += 1
+            else:
+                self.record(owner, eid)
+                raise RuntimeError(f"could not stop endpoint {eid}")
+        return n
 
     async def status(self, handle: str) -> str:
         try:
@@ -329,5 +360,6 @@ class RunPodServerlessProvider(ComputeProvider):
             was_up = 1 if int((ep.get("workers") or {}).get("max") or 0) > 0 else 0
         except Exception as exc:
             logger.warning("[RPServerless] Could not read endpoint %s before stopping it: %s", eid, exc)
+        self._owned_map().clear()
         await self.terminate(eid, reason or "terminate_all")
         return was_up

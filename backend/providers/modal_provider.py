@@ -189,8 +189,17 @@ class ModalProvider(ComputeProvider):
                 "min_vram_gb": req.min_vram_gb,
                 "gpu": cand,
             }
+            self.record(req.owner, sid)   # we made the id, so it is ours before Modal even answers
             try:
-                started = await self._req("POST", cfg["start_url"], cfg, json_body=body, timeout=120.0)
+                post = asyncio.ensure_future(self._req("POST", cfg["start_url"], cfg, json_body=body, timeout=120.0))
+                try:
+                    started = await asyncio.shield(post)
+                except asyncio.CancelledError:
+                    # Terminate during the start call: wait for Modal's answer, then stop that session.
+                    await asyncio.wait([post])
+                    post.exception()
+                    await self.terminate(sid, "deploy cancelled")
+                    raise
             except Exception as exc:
                 last_err = f"{cand} start error: {exc}"
                 attempts.append({"gpu_id": cand, "cloud": "MODAL", "price": all_in_price, "ok": False, "error": str(exc)[:160]})
@@ -289,6 +298,7 @@ class ModalProvider(ComputeProvider):
             try:
                 res = await self._req("POST", cfg["stop_url"], cfg, json_body={"session_id": handle}, timeout=60.0)
                 logger.info("[Modal] Terminated session %s (%s): %s", handle, reason or "no reason given", res)
+                self.forget(handle)
                 return True
             except Exception as exc:
                 logger.warning("[Modal] Terminate of %s failed (attempt %d/3): %s", handle, attempt, exc)

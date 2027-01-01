@@ -289,9 +289,15 @@ _TURN_SELECTION: contextvars.ContextVar[tuple[str, dict[str, Any]] | None] = con
 _selection_by_model: dict[str, dict[str, Any]] = {}   # last choice made per model (keeps a pin)
 
 
+_READING_CHOICE: contextvars.ContextVar[bool] = contextvars.ContextVar("crd_reading_choice", default=False)
+
+
 def _session_selection() -> dict[str, Any]:
     """The model+endpoint choice of the running session (the selector's when it has no own one)."""
-    if session_ctx.current():
+    # First start: the engine store asks for the current model while it builds itself, which
+    # would come straight back here for ever.
+    if session_ctx.current() and not _READING_CHOICE.get():
+        reading = _READING_CHOICE.set(True)
         try:
             from backend.ai_engines import store as _ai_store
             cfg = _ai_router.active_config()
@@ -303,6 +309,8 @@ def _session_selection() -> dict[str, Any]:
                     "model": model, "mode": "auto", "provider": None, "quantization": None, "allow_fallbacks": True})
         except Exception as exc:
             logger.warning("[Assistant] Could not read this chat's own model choice (%s); using the selector's.", exc)
+        finally:
+            _READING_CHOICE.reset(reading)
     return dict(_active_selection)
 
 
@@ -943,7 +951,11 @@ def build_debug_state(ui_state: dict[str, Any] | None = None) -> dict[str, Any]:
 
     Used by the assistant (real-time awareness) and by GET /api/debug/state.
     """
-    pod = runpod_manager.state.to_dict()
+    if session_ctx.current():
+        pod = runpod_manager.state.to_dict()
+    else:  # no chat session (debug page, listeners): no pod is known
+        from backend.runpod_manager import PodState
+        pod = PodState().to_dict()
 
     workflows: list[str] = []
     try:
@@ -1015,7 +1027,7 @@ def _needs_log_tail(message: str | None) -> bool:
     except Exception:
         pass
     try:
-        from backend.runpod_manager import state as _rm_state
+        _rm_state = runpod_manager.state  # this chat session's pod
         last_run = getattr(_rm_state, "last_agent_run_status", "") or ""
         if str(last_run).lower() in ("failed", "error", "cancelled"):
             return True

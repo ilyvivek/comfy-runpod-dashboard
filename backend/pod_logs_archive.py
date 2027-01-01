@@ -32,10 +32,10 @@ LIFECYCLE:
 - `start(pod_id)` — called from `RunPodManager.create_pod` once the
   pod is created. Creates the folder, writes `meta.json`, kicks off
   a background task that polls every 10 s and appends.
-- `flush_now()` — called from `_dump_pod_diagnostics` and from
+- `flush_now(pod_id)` — called from `_dump_pod_diagnostics` and from
   `terminate_pod` so the last words of a failed/dying pod are
   captured before the pod disappears.
-- `stop()` — cancels the background task and writes one final
+- `stop(pod_id)` — cancels the background task and writes one final
   snapshot. Idempotent.
 - `stop_all()` — called from `main.py` shutdown.
 
@@ -53,6 +53,8 @@ import sys
 import time
 from pathlib import Path
 from typing import Any, Optional
+
+from backend import session_ctx
 
 logger = logging.getLogger("PodLogsArchive")
 
@@ -247,8 +249,9 @@ class _PodArchive:
         _auth = None
         _is_runpod_pod = True
         try:
-            from backend.runpod_manager import runpod_manager as _rm  # lazy: avoid a cycle
-            if str(_rm.state.pod_id or "") == str(self.pod_id):
+            from backend.runpod_manager import pod_managers  # lazy: avoid a cycle
+            _rm = pod_managers.by_pod_id(self.pod_id)
+            if _rm is not None and str(_rm.state.pod_id or "") == str(self.pod_id):
                 base = _rm.status_base()
                 _auth = _rm.state.auth_headers or None
                 _is_runpod_pod = _rm.state.provider == "runpod_pod"
@@ -494,13 +497,53 @@ class _PodArchive:
             logger.warning("[PodLogsArchive] Could not write meta.json for pod %s: %s", self.pod_id, exc)
 
 
-# ------------------------------------------------------------- module singleton
+# ------------------------------------------------------------- one archive per pod
 
-# The whole app has at most one pod at a time (AGENTS.md §4), so a single
-# _active instance is correct. start() replaces the previous one (and stops
-# it cleanly) so a back-to-back pod launch doesn't leak the old task.
-_active: Optional[_PodArchive] = None
-_lock = asyncio.Lock() if hasattr(asyncio, "Lock") else None  # type: ignore[assignment]
+# Each chat session runs its own pod, so archives are kept by pod id: one pod's
+# archive never stops another's.
+_archives: dict[str, _PodArchive] = {}
+_owners: dict[str, str] = {}  # pod id -> the chat session that started its archive
+_stopping: set = set()  # keeps background stop tasks referenced
+
+
+def _targets(pod_id: str = "") -> list[str]:
+    """The archived pod ids meant: the one given, else the current session's pod."""
+    if pod_id:
+        return [pod_id] if pod_id in _archives else []
+    sid = session_ctx.current()
+    if not sid:
+        if _archives:
+            logger.warning("[PodLogsArchive] No pod id and no chat session given — no archive touched (running: %s).",
+                           ", ".join(_archives))
+        return []
+    try:
+        from backend.runpod_manager import pod_managers  # lazy: avoid a cycle
+        own = str(pod_managers.get(sid).state.pod_id or "")
+    except Exception as exc:
+        logger.warning("[PodLogsArchive] Could not read session %s's pod: %s", sid, exc)
+        own = ""
+    if own:
+        return [own] if own in _archives else []
+    return [pid for pid, owner in _owners.items() if owner == sid]  # the pod id is already cleared
+
+
+def _retire(pod_id: str) -> None:
+    """Stop one archive in the background."""
+    old = _archives.pop(pod_id, None)
+    _owners.pop(pod_id, None)
+    if old is None:
+        return
+    try:
+        loop = asyncio.get_event_loop()
+        if loop.is_running():
+            task = loop.create_task(old.stop(), name=f"pod-archive-stop-{pod_id}")
+            _stopping.add(task)
+            task.add_done_callback(_stopping.discard)
+        else:
+            # No loop running (e.g. unit test): drop the old instance.
+            old._stopped = True  # noqa: SLF001
+    except RuntimeError:
+        old._stopped = True  # noqa: SLF001
 
 
 def start(pod_id: str) -> None:
@@ -509,51 +552,52 @@ def start(pod_id: str) -> None:
     Safe to call from sync code (it schedules the background task on
     the current event loop). Does NOT block on the first fetch.
     """
-    global _active
-    if _active is not None and _active.pod_id == pod_id and _active.started:
+    current = _archives.get(pod_id)
+    if current is not None and current.started:
         logger.info("[PodLogsArchive] Archive already running for pod %s — no-op.", pod_id)
         return
-    if _active is not None:
-        # Back-to-back pod launch: stop the old archive before starting the new.
-        try:
-            loop = asyncio.get_event_loop()
-            if loop.is_running():
-                loop.create_task(_active.stop(), name=f"pod-archive-stop-{_active.pod_id}")
-            else:
-                # No loop running (e.g. unit test): drop the old instance.
-                _active._stopped = True  # noqa: SLF001
-        except RuntimeError:
-            _active._stopped = True  # noqa: SLF001
-    _active = _PodArchive(pod_id)
-    _active.start()
+    sid = session_ctx.current()
+    if sid:
+        # Back-to-back launch in ONE session: its older pod's archive stops.
+        for old_id in [p for p, owner in _owners.items() if owner == sid and p != pod_id]:
+            _retire(old_id)
+    archive = _PodArchive(pod_id)
+    _archives[pod_id] = archive
+    _owners[pod_id] = sid
+    archive.start()
 
 
-def record_prompt_id(prompt_id: str) -> None:
+def record_prompt_id(prompt_id: str, pod_id: str = "") -> None:
     """Note that a generation was attempted with this prompt_id."""
-    if _active is not None:
-        _active.record_prompt_id(prompt_id)
+    for pid in _targets(pod_id):
+        _archives[pid].record_prompt_id(prompt_id)
 
 
-async def flush_now() -> None:
+async def flush_now(pod_id: str = "") -> None:
     """One extra snapshot NOW, on demand. Used by terminate / diag dump."""
-    if _active is not None:
-        await _active.flush_now()
+    for archive in [_archives[pid] for pid in _targets(pod_id)]:
+        await archive.flush_now()
 
 
-async def stop() -> None:
+async def _stop_ids(ids: list[str]) -> None:
+    found = [_archives.pop(pid) for pid in ids if pid in _archives]
+    for pid in ids:
+        _owners.pop(pid, None)
+    if found:
+        await asyncio.gather(*(a.stop() for a in found))
+
+
+async def stop(pod_id: str = "") -> None:
     """Cancel the polling task, do one final snapshot, mark stopped."""
-    global _active
-    if _active is None:
-        return
-    await _active.stop()
-    _active = None
+    await _stop_ids(_targets(pod_id))
 
 
 async def stop_all() -> None:
-    """Called from main.py shutdown. Same as stop() for the single-active design."""
-    await stop()
+    """Called from main.py shutdown: every pod's archive."""
+    await _stop_ids(list(_archives))
 
 
 def active_pod_id() -> Optional[str]:
-    """The pod id currently being archived (or None). For diagnostics only."""
-    return _active.pod_id if _active is not None else None
+    """The current session's archived pod id, or the only one there is. For diagnostics only."""
+    ids = _targets() if session_ctx.current() else list(_archives)
+    return ids[0] if len(ids) == 1 else None

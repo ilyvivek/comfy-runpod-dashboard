@@ -25,6 +25,7 @@ from typing import Any
 
 import httpx
 
+from backend import session_ctx
 from backend.civitai import is_civitai_url
 from backend.config import CIVITAI_API_KEY, HF_TOKEN
 
@@ -227,19 +228,33 @@ async def auto_repair_failed_models(failed_names: list[str], queued_models: list
         result = await repair_model_url(name, match.get("type") or "checkpoints", old_url)
         repairs.append(result)
         if result.get("ok"):
-            # Re-download the repaired model onto the RUNNING pod (live).
-            try:
-                from backend.runpod_manager import runpod_manager
-                if runpod_manager.state.status in ("running", "starting", "creating"):
-                    await runpod_manager.download_models_live([
-                        {"filename": name, "url": result["new_url"], "type": match.get("type") or "checkpoints"}
-                    ])
-                    logger.info("[URLRepair] Re-downloading repaired model '%s' onto the running pod.", name)
-            except Exception as exc:
-                logger.warning("[URLRepair] Live re-download of repaired model '%s' failed: %s", name, exc)
+            # Re-download the repaired model onto every RUNNING pod that wants it (live).
+            await _redownload_live(name, result["new_url"], match.get("type") or "checkpoints")
         else:
             logger.warning("[URLRepair] Could not auto-repair '%s': %s", name, result.get("error"))
     return repairs
+
+
+async def _redownload_live(name: str, url: str, mtype: str) -> None:
+    """Send the repaired file to each session's live pod that has it queued."""
+    try:
+        from backend.runpod_manager import pod_managers
+        managers = pod_managers.live()
+    except Exception as exc:
+        logger.warning("[URLRepair] Could not look for running pods for '%s': %s", name, exc)
+        return
+    for mgr in managers:
+        try:
+            if mgr.state.status not in ("running", "starting", "creating"):
+                continue
+            if not any(m.get("filename") == name for m in mgr.state.queued_models or []):
+                continue
+            with session_ctx.use(mgr.session_id):
+                await mgr.download_models_live([{"filename": name, "url": url, "type": mtype}])
+            logger.info("[URLRepair] Re-downloading repaired model '%s' onto the pod of session %s.", name, mgr.session_id)
+        except Exception as exc:
+            logger.warning("[URLRepair] Live re-download of repaired model '%s' (session %s) failed: %s",
+                           name, mgr.session_id, exc)
 
 
 async def preflight_validate_models(models: list[dict[str, Any]]) -> dict[str, Any]:

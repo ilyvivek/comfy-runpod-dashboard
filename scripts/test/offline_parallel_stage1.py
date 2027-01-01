@@ -180,13 +180,12 @@ async def run_tests() -> None:
     check([(p, s) for p, s, _ in ran] == [("ja", A), ("jb", B)], f"worker runs each job as its session: {ran}")
     check([j["session_id"] for j in generation_queue.list_jobs()][-2:] == [A, B], "job dicts carry session_id")
 
-    # Pod ended: only the owner is reset; deleting a session drops its state
+    # Pod ended: only the named session is reset; deleting a session drops its state
     for sid in (A, B):
         with session_ctx.use(sid):
             al.S.server_workflow_id = "wf"
-    al.POD_OWNER = B
-    r = await http.post("/api/assistant/clear-context", json={"reason": "pod_ended"})
-    check(r.json()["sessions"] == [B] and al.S.peek(A, "server_workflow_id") == "wf" and al.S.peek(B, "server_workflow_id") == "", f"pod end resets the owner only: {r.text}")
+    r = await http.post("/api/assistant/clear-context", json={"reason": "pod_ended", "session_id": B})
+    check(r.json()["sessions"] == [B] and al.S.peek(A, "server_workflow_id") == "wf" and al.S.peek(B, "server_workflow_id") == "", f"pod end resets the named session only: {r.text}")
     await http.delete(f"/api/sessions/{B}")
     check(B not in al.S.session_ids() and A in al.S.session_ids(), "delete drops that session's state only")
     await http.aclose()

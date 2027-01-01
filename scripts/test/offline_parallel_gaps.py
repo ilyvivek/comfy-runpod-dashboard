@@ -221,11 +221,9 @@ async def events(A, B) -> None:
     check(got["nano_banana_job_status"]["session_id"] == B, "a given session id is never overwritten")
 
     sock.events.clear()
-    al.POD_OWNER = al.EARLY_OWNER = B
-    await send(A, "pod_ready", {})
+    await send(B, "pod_ready", {})
     await send(A, "pod_launch_started", {})
-    check([e["data"].get("session_id") for e in sock.events] == [B, A], "pod events: owner / launching session")
-    al.POD_OWNER = al.EARLY_OWNER = ""
+    check([e["data"].get("session_id") for e in sock.events] == [B, A], "pod events: the session of the task that sends them")
 
     # a retried Nano Banana job: its callbacks arrive on a plain thread
     class Sub:

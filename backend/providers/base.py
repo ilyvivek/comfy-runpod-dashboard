@@ -56,6 +56,7 @@ class DeployRequest:
     media: str = "image"
     queue_size: int = 1
     strict_gpu: bool = False
+    owner: str = ""                      # tag (session + launch) the created items are recorded under
 
 
 @dataclass
@@ -97,3 +98,34 @@ class ComputeProvider:
     async def terminate_all(self, reason: str = "") -> int:
         """Stop everything this app started on this provider. Returns how many were stopped."""
         raise NotImplementedError
+
+    # -- which launch started what (in this process only) --------------------
+    def _owned_map(self) -> dict[str, set[str]]:
+        return self.__dict__.setdefault("_owned", {})
+
+    def record(self, owner: str, item: str) -> None:
+        self._owned_map().setdefault(owner, set()).add(str(item))
+
+    def forget(self, item: str) -> None:
+        owned = self._owned_map()
+        for tag in list(owned):
+            owned[tag].discard(str(item))
+            if not owned[tag]:
+                del owned[tag]
+
+    def release_shared(self, owner: str, handle: str) -> bool:
+        """True = other launches still use this handle, so it must stay up (this owner lets go)."""
+        return False
+
+    async def terminate_owned(self, owner: str, reason: str = "") -> int:
+        """Stop only what this launch started. Raises if any of it could not be stopped."""
+        n, failed = 0, []
+        for item in list(self._owned_map().get(owner, ())):
+            if await self.terminate(item, reason):
+                n += 1
+                self.forget(item)
+            else:
+                failed.append(item)
+        if failed:
+            raise RuntimeError(f"could not stop {', '.join(failed)}")
+        return n

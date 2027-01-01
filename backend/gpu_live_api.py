@@ -29,7 +29,7 @@ _LINE_RE = re.compile(
     r"(?P<used>\d+(?:\.\d+)?)\s*,\s*(?P<total>\d+(?:\.\d+)?)\s*$"
 )
 
-_last_sig: tuple = ()
+_last_sig: dict = {}  # pod id -> last logged sample
 
 
 def parse_gpu_log(text: str) -> dict[str, Any] | None:
@@ -60,10 +60,10 @@ def _unavailable(reason: str) -> dict[str, Any]:
 
 
 @router.get("/gpu-live")
-async def gpu_live() -> dict[str, Any]:
-    """Newest GPU utilization / temperature / VRAM sample of the running pod."""
-    global _last_sig
+async def gpu_live(session_id: str = "") -> dict[str, Any]:
+    """Newest GPU utilization / temperature / VRAM sample of a session's running pod."""
     from backend import main as _main  # late import: main includes this router
+    _main._bind_pod_request(session_id, "GET /api/pod/gpu-live")
 
     mgr = _main.runpod_manager
     st = mgr.state
@@ -84,8 +84,8 @@ async def gpu_live() -> dict[str, Any]:
     if sample is None:
         return _unavailable("This machine has not reported GPU numbers yet.")
     sig = (sample["sample_clock_utc"], round(sample["util_pct"]), round(sample["temp_c"]))
-    if sig != _last_sig:
-        _last_sig = sig
+    if sig != _last_sig.get(st.pod_id):
+        _last_sig[st.pod_id] = sig
         logger.info(
             "[PodGPU] GPU now %s%% busy, %s C, VRAM %s / %s MB (sample at %s UTC, provider %s).",
             sample["util_pct"], sample["temp_c"], sample["vram_used_mb"], sample["vram_total_mb"],

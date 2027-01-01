@@ -31,7 +31,7 @@ from backend import session_ctx
 from backend.config import APP_HOST, APP_PORT, OUTPUT_DIR, missing_secrets
 from backend.comfy_client import ComfyClient
 from backend.face_identity import normalize_identities
-from backend.runpod_manager import PodSoldOutError, runpod_manager
+from backend.runpod_manager import PodSoldOutError, pod_managers, runpod_manager
 
 # Importing the assistant at startup attaches its recent-log ring buffer to
 # the root logger, so the last-50-lines tail (assistant awareness +
@@ -195,7 +195,7 @@ async def pods_terminate_all() -> dict[str, Any]:
     """Terminate EVERY pod on the account (app close / 9:00pm lock)."""
     logger.info("[Server] Terminate-ALL requested (app close or time-lock).")
     try:
-        return await runpod_manager.terminate_all_pods(reason="terminate-all endpoint")
+        return await pod_managers.terminate_everything(reason="terminate-all endpoint")
     except Exception as exc:
         logger.error("[Server] Terminate-all failed: %s", exc)
         return {"ok": False, "error": str(exc)}
@@ -242,13 +242,7 @@ def _stamp_session(event: dict[str, Any]) -> dict[str, Any]:
     kind, data = str(event.get("type") or ""), event.get("data")
     if kind not in _SESSION_EVENTS or not isinstance(data, dict) or data.get("session_id"):
         return event
-    sid = session_ctx.current()
-    if kind.startswith("pod_"):
-        from backend import agent_loop
-        if kind == "pod_ready":   # the waiter may not be the session that owns the pod
-            sid = agent_loop.POD_OWNER or agent_loop.EARLY_OWNER or sid
-        else:
-            sid = sid or agent_loop.EARLY_OWNER or agent_loop.POD_OWNER
+    sid = session_ctx.current()   # pod events are sent by tasks bound to the pod's session
     return {**event, "data": {**data, "session_id": sid}} if sid else event
 
 
@@ -631,6 +625,51 @@ def _session_for_request(session_id: str, where: str) -> str:
     return sid
 
 
+_last_pod_choice = ""   # polls arrive every few seconds: the no-id choice is logged only when it changes
+
+
+def _bind_pod_request(session_id: str, where: str) -> str:
+    """Bind a pod endpoint to its chat session. An empty id means the one session with a
+    live pod, else the saved active session."""
+    global _last_pod_choice
+    sid = str(session_id or "").strip()
+    if sid:
+        sid = _session_for_request(sid, where)
+    else:
+        live = pod_managers.live()
+        if len(live) == 1:
+            sid, why = live[0].session_id, "the only session with a live pod"
+        else:
+            from backend.sessions_api import known_session_ids
+            sid, why = known_session_ids()[1], f"the saved active session ({len(live)} live pod(s))"
+        if sid != _last_pod_choice:
+            _last_pod_choice = sid
+            logger.info("[Server] %s came without a session id - using '%s', %s.", where, sid, why)
+    session_ctx.bind(sid)
+    return sid
+
+
+# One pod-readiness waiter per chat session (a new start / terminate replaces only its own,
+# so stale loops never race - fix 2026-08-29, seen live: duplicate "COMFYUI FULLY BOOTED" lines).
+_readiness = session_ctx.PerSession("main.readiness", task=lambda: None)
+
+
+def cancel_readiness(why: str) -> None:
+    """Cancel this session's pod-readiness waiter, if one is running."""
+    task = _readiness.task
+    if task and not task.done():
+        task.cancel()
+        logger.info("[Server] Cancelled the pod-readiness waiter of session '%s' (%s).", session_ctx.current(), why)
+    _readiness.task = None
+
+
+def start_readiness(coro) -> asyncio.Task:
+    """Replace this session's pod-readiness waiter with a new one."""
+    cancel_readiness("a new waiter is starting")
+    _readiness.task = asyncio.create_task(coro)
+    return _readiness.task
+
+
 # ------------------------------------------------------------------ Models (request bodies)
 
 class ModelDownload(BaseModel):
@@ -675,9 +714,11 @@ class PodStartRequest(BaseModel):
     # image is used when available (fix 2026-08-28: the stale image EXITED
     # ~2s after create; the toggle lets the user bypass it entirely).
     use_baked_image: bool = False
+    session_id: str = ""
 
 
 class GenerateRequest(BaseModel):
+    session_id: str = ""
     workflow: str = Field(description="Filename of a workflow JSON inside workflows/")
     recipe_id: str = Field(default="", description="Optional recipe id — when set, the recipe's OWN stored graph is used instead of the workflow template")
     params: dict[str, Any] = {}
@@ -826,7 +867,7 @@ async def on_startup() -> None:
                 "its exit failsafe never ran. Terminating every leftover RunPod pod now so nothing keeps billing.",
                 pod_watchdog.marker_path(),
             )
-            asyncio.create_task(runpod_manager.terminate_all_pods(reason="terminate-all: previous session did not close cleanly"))
+            asyncio.create_task(pod_managers.terminate_everything(reason="terminate-all: previous session did not close cleanly"))
         else:
             logger.info("[Server] Previous session closed cleanly (no session marker found).")
         pod_watchdog.write_marker()
@@ -864,8 +905,8 @@ async def on_startup() -> None:
         def _get_resource_activity() -> str:
             parts: list[str] = []
             try:
-                pod_id = getattr(runpod_manager, "active_pod_id", None)
-                parts.append(f"pod={pod_id or 'none'}")
+                pod_ids = [m.state.pod_id for m in pod_managers.live() if m.state.pod_id]
+                parts.append(f"pod={','.join(pod_ids) or 'none'}")
             except Exception:
                 pass
             try:
@@ -912,7 +953,8 @@ async def on_startup() -> None:
                 "[Server] Time-lock: %s (source=%s, window=%s).",
                 "LOCKED" if st.get("locked") else "unlocked", st.get("source"), st.get("window"),
             )
-            asyncio.create_task(time_lock.watchdog(runpod_manager.terminate_all_pods))
+            # closing=True: the lock keeps new launches refused after the deletes.
+            asyncio.create_task(time_lock.watchdog(lambda why: pod_managers.terminate_everything(why, closing=True)))
     except Exception as exc:
         logger.warning("[Server] Time-lock watchdog could not start: %s", exc)
 
@@ -927,9 +969,31 @@ async def on_shutdown() -> None:
         stop_resource_monitor()
     except Exception:
         pass
+    # Stop whatever could still launch or drive a pod BEFORE deleting them. Bounded so it
+    # cannot eat the delete time.
+    try:
+        from backend.agent_loop import cancel_all_runs
+        from backend.generation_queue import generation_queue
+
+        async def _cancel_work() -> None:
+            worker = generation_queue._worker_task
+            if worker and not worker.done():
+                worker.cancel()
+            await cancel_all_runs()
+            if worker:
+                await asyncio.gather(worker, return_exceptions=True)
+
+        stopper = asyncio.create_task(_cancel_work())
+        done, _ = await asyncio.wait({stopper}, timeout=5.0)
+        if done:
+            stopper.result()
+        else:
+            logger.warning("[Server] Agent runs / queue worker did not stop within 5 s - deleting the pods now.")
+    except Exception as exc:
+        logger.warning("[Server] Could not cancel in-flight agent runs / queue worker on shutdown: %s", exc)
     logger.info("[Server] Shutdown event: firing pod termination failsafe (ALL pods on the account)...")
     try:
-        result = await asyncio.wait_for(runpod_manager.terminate_all_pods(reason="server shutdown"), timeout=25.0)
+        result = await asyncio.wait_for(pod_managers.terminate_everything(reason="server shutdown", closing=True), timeout=25.0)
         logger.info("[Server] Shutdown terminate-all result: %s", result)
         if isinstance(result, dict) and result.get("ok"):
             from backend import pod_watchdog
@@ -942,11 +1006,6 @@ async def on_shutdown() -> None:
             logger.info("[Server] Shutdown parked-pod terminate-all result: %s", parked_res)
     except Exception as exc:
         logger.error("[Server] Shutdown parked-pod terminate-all FAILED: %s", exc)
-    try:
-        from backend.agent_loop import cancel_all_runs
-        await cancel_all_runs()
-    except Exception as exc:
-        logger.warning("[Server] Could not cancel in-flight agent runs on shutdown: %s", exc)
     try:
         from backend.nano_banana_browser import close_nano_banana_browser
         close_nano_banana_browser()
@@ -1417,8 +1476,16 @@ async def set_gpu_cooldown(req: GpuCooldownSetRequest) -> dict[str, Any]:
 
 
 @app.get("/api/pod/status")
-async def pod_status() -> dict[str, Any]:
+async def pod_status(session_id: str = "") -> dict[str, Any]:
+    _bind_pod_request(session_id, "GET /api/pod/status")
     return runpod_manager.state.to_dict()
+
+
+@app.get("/api/pod/live")
+async def pod_live() -> dict[str, Any]:
+    """Every session's live pod (tray, app exit). Needs no session."""
+    pods = [{"session_id": m.session_id, **m.state.to_dict()} for m in pod_managers.live()]
+    return {"count": len(pods), "pods": pods}
 
 
 @app.get("/api/pre-build-state")
@@ -1426,19 +1493,15 @@ async def pre_build_state() -> dict[str, Any]:
     """Fast, read-only local snapshot used by scripts/pre_build_check.py."""
     pod_info: dict[str, Any] = {"active": False, "status": "idle", "pod_id": None, "gpu": None}
     try:
-        st = runpod_manager.state.to_dict()
-        status_str = str(st.get("status") or "idle").lower()
-        # "offline" is the app's normal no-pod state; it only counts as active if a
-        # pod id is still attached.
-        pod_active = status_str not in ("offline", "idle", "stopped", "terminated", "error", "failed", "")
-        if status_str == "offline" and st.get("pod_id"):
-            pod_active = True
-        pod_info = {
-            "active": pod_active,
-            "status": status_str,
-            "pod_id": st.get("pod_id") or None,
-            "gpu": st.get("gpu") or st.get("gpu_name") or None,
-        }
+        live = pod_managers.live()   # any session with a pod counts
+        if live:
+            st = live[0].state.to_dict()
+            pod_info = {
+                "active": True,
+                "status": str(st.get("status") or "idle").lower(),
+                "pod_id": st.get("pod_id") or None,
+                "gpu": st.get("gpu") or st.get("gpu_name") or None,
+            }
     except Exception as exc:
         logger.debug("[PreBuild] pod state lookup failed: %s", exc)
 
@@ -1628,6 +1691,7 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
     missing = missing_secrets()
     if missing:
         raise HTTPException(status_code=400, detail=f"Missing configuration: {', '.join(missing)}. Copy .env.example to .env and fill it in.")
+    _bind_pod_request(req.session_id, "POST /api/pod/start")
     logger.info("[Server] Pod start requested: gpu=%s, %d model(s), %d custom node(s).", req.gpu_label or req.gpu_id, len(req.models), len(req.custom_nodes))
 
     # 0-MODEL GUARD (fix 2026-08-27, seen live): the AI once launched a pod with
@@ -1793,21 +1857,12 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
     # one left the OLD waiter running alongside the new one, producing duplicate
     # "COMFYUI FULLY BOOTED" lines and racing boot-progress events. Cancel any
     # previous waiter before starting a new one.
-    global _readiness_task
-    if _readiness_task and not _readiness_task.done():
-        _readiness_task.cancel()
-        logger.info("[Server] Cancelled the previous pod-readiness waiter before starting a new one.")
     if state.comfy_ready:
+        cancel_readiness("the pod is already ready")
         await _relay_pod_ready(True)
     else:
-        _readiness_task = asyncio.create_task(_wait_ready())
+        start_readiness(_wait_ready())
     return state.to_dict()
-
-
-# The background pod-readiness waiter started by /api/pod/start (cancelled and
-# replaced on every new start / terminate so stale loops never race — fix
-# 2026-08-29, seen live: duplicate "COMFYUI FULLY BOOTED" lines).
-_readiness_task: asyncio.Task | None = None
 
 
 _STUDIO_FETCH_SEEN: dict[str, dict[str, set[str]]] = {}
@@ -1851,11 +1906,13 @@ class StudioLaunchPodRequest(BaseModel):
     custom_nodes: list[str] = []
     container_disk_gb: int = 30
     use_default_models: bool = False
+    session_id: str = ""
 
 
 @app.post("/api/studio/launch-pod")
 async def studio_launch_pod(req: StudioLaunchPodRequest) -> dict[str, Any]:
     """Launch (or reuse) an ephemeral GPU pod for the Studio MCP workflow."""
+    _bind_pod_request(req.session_id, "POST /api/studio/launch-pod")
     missing = missing_secrets()
     if missing:
         raise HTTPException(
@@ -2131,14 +2188,11 @@ async def studio_launch_pod(req: StudioLaunchPodRequest) -> dict[str, Any]:
         )
         await _relay_pod_ready(ready)
 
-    global _readiness_task
-    if _readiness_task and not _readiness_task.done():
-        _readiness_task.cancel()
-        logger.info("[Server] Cancelled the previous pod-readiness waiter before starting a new one.")
     if state.comfy_ready:
+        cancel_readiness("the pod is already ready")
         await _relay_pod_ready(True)
     else:
-        _readiness_task = asyncio.create_task(_wait_ready())
+        start_readiness(_wait_ready())
     return {"ok": True, "reused": bool(state.comfy_ready), "pod": state.to_dict()}
 
 
@@ -2156,9 +2210,6 @@ async def pod_early_start(request: Request) -> dict[str, Any]:
         _body = None
     # The Retry button repeats the early start of the chat that asked for it.
     _sid = str((_body or {}).get("session_id") or "") if isinstance(_body, dict) else ""
-    if not _sid and _al.EARLY_OWNER:
-        from backend.sessions_api import known_session_ids
-        _sid = _al.EARLY_OWNER if _al.EARLY_OWNER in known_session_ids()[0] else ""
     session_ctx.bind(_session_for_request(_sid, "POST /api/pod/early-start"))
     _prefs = _body.get("launch_prefs") if isinstance(_body, dict) else None
     if isinstance(_prefs, dict) and _prefs:
@@ -2169,20 +2220,58 @@ async def pod_early_start(request: Request) -> dict[str, Any]:
     return {"ok": result.startswith("STARTED"), "result": result}
 
 
-@app.post("/api/pod/terminate")
-async def pod_terminate() -> dict[str, Any]:
-    logger.info("[Server] Terminate requested from the dashboard (or app exit failsafe).")
-    global _readiness_task
-    if _readiness_task and not _readiness_task.done():
-        _readiness_task.cancel()
-        logger.info("[Server] Cancelled the pod-readiness waiter (pod terminated).")
-        _readiness_task = None
-    if (not runpod_manager._all_pod_ids and not runpod_manager.state.pod_id
-            and not (runpod_manager._provider_deploy_task is not None and not runpod_manager._provider_deploy_task.done())):
+async def _terminate_session_pod() -> dict[str, Any]:
+    """Stop the pod of the session bound to this task."""
+    cancel_readiness("pod terminated")
+    rm = runpod_manager
+    deploying = rm._provider_deploy_task is not None and not rm._provider_deploy_task.done()
+    if not rm._all_pod_ids and not rm.state.pod_id and not deploying and not rm._creating:
         logger.info("[Server] No pod exists, so there is nothing to terminate (cost is $0.00).")
-        state = runpod_manager.state
+        return rm.state.to_dict()
+    state = await rm.terminate_pod(reason="dashboard request")
+    return state.to_dict()
+
+
+async def _terminate_all_session_pods() -> dict[str, Any]:
+    """No session named (tray, app exit): stop every live session's pod, all at once."""
+    sids = [m.session_id for m in pod_managers.live()]
+
+    async def _one(sid: str) -> dict[str, Any]:
+        with session_ctx.use(sid):
+            return await _terminate_session_pod()
+
+    results = await asyncio.gather(*(_one(sid) for sid in sids), return_exceptions=True)
+    shown = _bind_pod_request("", "POST /api/pod/terminate")
+    stopped: list[str] = []
+    errors: list[str] = []
+    out: dict[str, Any] = {}
+    for sid, res in zip(sids, results):
+        if isinstance(res, BaseException):
+            logger.error("[Server] Stopping the pod of session '%s' FAILED (%s: %s) - check the RunPod console.",
+                         sid, type(res).__name__, res)
+            errors.append(f"{sid}: {res}")
+            continue
+        stopped.append(sid)
+        if sid == shown or not out:
+            out = res
+    if not sids:
+        out = await _terminate_session_pod()   # nothing live: same reply as before
+    elif not out:
+        out = runpod_manager.state.to_dict()
+    out = {**out, "stopped": stopped}
+    if errors:
+        out["errors"] = errors
+    return out
+
+
+@app.post("/api/pod/terminate")
+async def pod_terminate(session_id: str = "") -> dict[str, Any]:
+    logger.info("[Server] Terminate requested from the dashboard (or app exit failsafe).")
+    if str(session_id or "").strip():
+        _bind_pod_request(session_id, "POST /api/pod/terminate")
+        result = await _terminate_session_pod()
     else:
-        state = await runpod_manager.terminate_pod(reason="dashboard request")
+        result = await _terminate_all_session_pods()
     # QUEUE PERSISTS ACROSS TERMINATION (user mandate 2026-09-23, SUPERSEDES the
     # 2026-09-21 "cancel on manual termination" mandate): terminating the pod
     # must NOT cancel the queued jobs — the queue persists and picks up where
@@ -2204,20 +2293,17 @@ async def pod_terminate() -> dict[str, Any]:
     # AUTO-REBUILD REMOVED (user mandate 2026-09-21): the base image is NEVER
     # rebuilt automatically — the user builds it manually via the Baked Image
     # card's Rebuild button (POST /api/image/rebuild) or scripts/build_image.bat.
-    return state.to_dict()
+    return result
 
 
 @app.post("/api/pod/park")
-async def pod_park() -> dict[str, Any]:
+async def pod_park(session_id: str = "") -> dict[str, Any]:
     """Park the pod (stop it, keep its files) instead of deleting it. If the pod cannot be
     parked (park setting off, fast-boot volume, training pod, non-RunPod provider, not parkable,
     or still launching) it is terminated instead, exactly like the Stop button."""
+    _bind_pod_request(session_id, "POST /api/pod/park")
     logger.info("[Server] Park requested from the dashboard.")
-    global _readiness_task
-    if _readiness_task and not _readiness_task.done():
-        _readiness_task.cancel()
-        logger.info("[Server] Cancelled the pod-readiness waiter (pod parked).")
-        _readiness_task = None
+    cancel_readiness("pod parked")
     rm = runpod_manager
     deploying = rm._provider_deploy_task is not None and not rm._provider_deploy_task.done()
     if not rm._all_pod_ids and not rm.state.pod_id and not deploying:
@@ -2310,13 +2396,14 @@ async def image_rebuild() -> dict[str, Any]:
 
 
 @app.get("/api/pod/logs")
-async def pod_logs(which: str = "all") -> dict[str, Any]:
+async def pod_logs(which: str = "all", session_id: str = "") -> dict[str, Any]:
     """Fetch a pod-side log (bootstrap, comfyui, download, gpu, ls, or all).
 
     User request 2026-08-26: the pod produces full logs on port 8189 but the
     dashboard never surfaced them. This bridges them to the UI so every logger
     and service on the pod is visible. `which` selects the log; default 'all'.
     """
+    _bind_pod_request(session_id, "GET /api/pod/logs")
     result = await runpod_manager.fetch_pod_logs(which=which)
     if not result.get("ok"):
         logger.warning("[Server] Pod log fetch '%s' failed: %s", which, result.get("error"))
@@ -2324,7 +2411,7 @@ async def pod_logs(which: str = "all") -> dict[str, Any]:
 
 
 @app.get("/api/pod/live-downloads")
-async def pod_live_downloads() -> dict[str, Any]:
+async def pod_live_downloads(session_id: str = "") -> dict[str, Any]:
     """Fetch the pod's LIVE-DOWNLOAD progress (models added to a running pod).
 
     LIVE-DOWNLOAD VISIBILITY (fix 2026-09-01, seen live 08:20 run): a model
@@ -2334,6 +2421,7 @@ async def pod_live_downloads() -> dict[str, Any]:
     hanging silently). Returns {active, done, failed} with per-file
     downloaded_mb/total_mb/speed_mbs/stalled.
     """
+    _bind_pod_request(session_id, "GET /api/pod/live-downloads")
     data = await runpod_manager._poll_live_downloads()
     if data is None:
         return {"active": [], "done": [], "failed": []}
@@ -2944,6 +3032,9 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
         req.workflow or "(none)", req.recipe_id or "(none)",
         {k: (str(v)[:80] if k in ("prompt", "negative_prompt") else v) for k, v in (req.params or {}).items()},
     )
+
+    if not session_ctx.current():   # the queue worker calls this already bound to the job's session
+        _bind_pod_request(req.session_id, "POST /api/generate")
 
     # READINESS GATE (fix 2026-08-31, seen live 2026-08-30 23:51:10): the AI
     # proposed launch_pod + generate as separate action cards and the frontend
@@ -5454,13 +5545,11 @@ async def pods_parked_settings_set(req: ParkedPodSettingsRequest) -> dict[str, A
         keep_warm_minutes=req.keep_warm_minutes,
         parked_idle_terminate_minutes=req.parked_idle_terminate_minutes,
     )
-    if (
-        was_kw_enabled
-        and not runpod_manager.keep_warm_enabled
-        and runpod_manager._keep_warm_deadline > 0
-        and runpod_manager.state.status == "running"
-    ):
-        asyncio.create_task(runpod_manager.stop_pod_to_pool(reason="keep-warm turned off"))
+    if was_kw_enabled and not runpod_manager.keep_warm_enabled:
+        for mgr in pod_managers.all():   # every session's kept-warm pod is parked, as itself
+            if mgr._keep_warm_deadline > 0 and mgr.state.status == "running":
+                with session_ctx.use(mgr.session_id):
+                    asyncio.create_task(mgr.stop_pod_to_pool(reason="keep-warm turned off"))
     await broadcast({"type": "parked_pods_updated", "data": status})
     return status
 
@@ -5560,8 +5649,10 @@ async def compute_provider_set(req: ComputeProviderRequest) -> dict[str, Any]:
     key = str(req.provider or "").strip()
     if key not in registry.PROVIDERS:
         raise HTTPException(status_code=400, detail=f"Unknown option '{key}'. Choose one of: {', '.join(registry.PROVIDERS)}.")
-    if runpod_manager.state.status in ("creating", "starting", "running") or runpod_manager._creating:
-        logger.warning("[Server] Where-to-generate change to %s refused: a session is active (status=%s).", key, runpod_manager.state.status)
+    live = pod_managers.live()
+    if live:
+        logger.warning("[Server] Where-to-generate change to %s refused: a pod is live (%s).", key,
+                       ", ".join(f"session '{m.session_id}' status={m.state.status}" for m in live))
         raise HTTPException(
             status_code=409,
             detail="A machine is running or starting right now. Terminate it first, then change where to generate.",
@@ -5908,6 +5999,7 @@ async def frontend_log(req: FrontendLogRequest) -> dict[str, Any]:
 
 class ModelsDownloadRequest(BaseModel):
     models: list[dict[str, Any]]
+    session_id: str = ""
 
 
 @app.post("/api/models/download")
@@ -5926,6 +6018,7 @@ async def models_download(req: ModelsDownloadRequest) -> dict[str, Any]:
     that are not queued". Now every model downloaded here is ALSO added to the
     server queue, so the generate-time workflow↔model validation sees it.
     """
+    _bind_pod_request(req.session_id, "POST /api/models/download")
     if runpod_manager.state.status not in ("running", "starting", "creating", "ready"):
         raise HTTPException(status_code=409, detail=f"Pod is not available for downloads (status: {runpod_manager.state.status}). Start a pod first.")
     result = await runpod_manager.download_models_live([m for m in (req.models or []) if isinstance(m, dict)])
@@ -5962,6 +6055,7 @@ async def models_download(req: ModelsDownloadRequest) -> dict[str, Any]:
 
 class PodModelsRequest(BaseModel):
     models: list[dict[str, Any]]
+    session_id: str = ""
 
 
 @app.post("/api/pod/models")
@@ -5992,6 +6086,7 @@ async def pod_models_sync(req: PodModelsRequest) -> dict[str, Any]:
             "filename": str(m.get("filename") or "").strip(),
             "size_mb": float(m.get("size_mb") or 0),
         })
+    _bind_pod_request(req.session_id, "POST /api/pod/models")
     runpod_manager.state.queued_models = models
     logger.info(
         "[Server] Server model queue SYNCED from the frontend — queue now %d model(s): %s",
@@ -7304,18 +7399,15 @@ async def assistant_clear_context(req: ClearContextRequest | None = None) -> dic
       - the server-side agent launch state (form state, workflow id, recipe
         selection) so a stale queue/workflow never leaks into the next run;
       - the last-generation error.
-    Called by the frontend's Clear Chat button and on pod termination.
+    Called by the frontend's Clear Chat button and on pod termination. One session only:
+    the one named, else the saved active one.
     """
     from backend.assistant import clear_recent_logs, set_last_generation_error, clear_thinking_history
     from backend import agent_loop
 
     req = req or ClearContextRequest()
-    if req.reason == "pod_ended":
-        # The pod ended: reset the session whose run owned it, or every session when nobody did.
-        with_state = agent_loop.S.session_ids()
-        targets = [agent_loop.POD_OWNER] if agent_loop.POD_OWNER in with_state else with_state
-    else:
-        targets = [_session_for_request(req.session_id, "POST /api/assistant/clear-context")]
+    # Only ever one session: the given id (a pod that ended names its own), else the active one.
+    targets = [_session_for_request(req.session_id, "POST /api/assistant/clear-context")]
     for sid in targets:
         with session_ctx.use(sid):
             clear_recent_logs()
@@ -9443,6 +9535,7 @@ class BuildWorkflowRequest(BaseModel):
     params: dict[str, Any] = Field(default={}, description="Generation params (prompt, steps, cfg, sampler, scheduler, width, height, seed, denoise)")
     context: str = Field(default="", description="Plain-English description of the prompt/use-case this workflow was built for")
     custom_nodes: list[str] = Field(default=[], description="Custom node packs the graph requires")
+    session_id: str = ""
 
 
 @app.post("/api/workflows/build-from-models")
@@ -9460,6 +9553,7 @@ async def build_workflow_from_models(req: BuildWorkflowRequest) -> dict[str, Any
     """
     from backend.recipe_library import build_workflow_from_models as _build, save_ai_workflow
 
+    _bind_pod_request(req.session_id, "POST /api/workflows/build-from-models")
     models = [dict(m) for m in (runpod_manager.state.queued_models or [])]
     if not models:
         raise HTTPException(status_code=422, detail="No models are queued — build a workflow from the queued model set first.")

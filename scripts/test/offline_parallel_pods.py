@@ -56,6 +56,10 @@ class FakeApi:
         self.gates: dict[str, asyncio.Event] = {}
         self.entered: dict[str, asyncio.Event] = {}
         self.delete_code = 204
+        self.bad_deletes: set[str] = set()
+        self.account: list[dict] = []          # pods the account listing shows
+        self.created: list[str] = []
+        self.started: list[str] = []           # pod ids whose delete has been sent
 
     def hold(self, what: str):
         self.gates[what], self.entered[what] = asyncio.Event(), asyncio.Event()
@@ -76,6 +80,13 @@ class FakeApi:
                 return False
 
             async def post(self, url, json=None, headers=None):
+                if url.endswith("/templates"):
+                    return FakeResp(201, {"id": "tpl"})
+                if url.endswith("/pods"):
+                    await api._pass("create")
+                    pid = f"new{len(api.created)}"
+                    api.created.append(pid)
+                    return FakeResp(201, {"id": pid, "cost": 0.5})
                 pid = url.split("/pods/")[1].split("/")[0]
                 api.calls.append(("post", pid, json["action"]))
                 await api._pass(json["action"])
@@ -90,10 +101,12 @@ class FakeApi:
             async def delete(self, url, headers=None):
                 if "/pods/" in url:
                     pid = url.rsplit("/", 1)[1]
+                    api.started.append(pid)
                     await api._pass("delete")
-                    if api.delete_code < 300:
+                    code = 500 if pid in api.bad_deletes else api.delete_code
+                    if code < 300:
                         api.deleted.append(pid)
-                    return FakeResp(api.delete_code)
+                    return FakeResp(code)
                 return FakeResp(204)
 
         return C()
@@ -116,8 +129,48 @@ async def _no_archive(*a, **k):
     return None
 
 
-pod_logs_archive.start = lambda pid: None
+pod_logs_archive.start = lambda pid: None   # (flush_now / stop take a pod id)
 pod_logs_archive.flush_now = _no_archive
+
+
+async def _account_list():
+    return {"ok": True, "pods": [p for p in API.account if p["id"] not in API.deleted]}
+
+
+async def _no_volumes(reason):
+    return None
+
+
+pod_managers.app.list_all_pods = _account_list
+pod_managers.app._fast_boot_cleanup = _no_volumes
+
+from backend.providers import registry                           # noqa: E402
+from backend.providers.base import ComputeProvider               # noqa: E402
+
+
+class FakeProv(ComputeProvider):
+    def __init__(self):
+        self.live: set[str] = set()
+
+    def configured(self):
+        return True, ""
+
+    def start(self, owner, item):
+        self.live.add(item)
+        self.record(owner, item)
+
+    async def terminate(self, handle, reason=""):
+        self.live.discard(handle)
+        return True
+
+    async def terminate_all(self, reason=""):
+        n = len(self.live)
+        self.live.clear()
+        return n
+
+
+PROV = FakeProv()
+registry.get_provider = lambda key: PROV if key == "modal" else None
 pod_logs_archive.stop = _no_archive
 
 
@@ -330,6 +383,131 @@ async def run_tests():
     check(res["ok"] and sorted(res["terminated"]) == ["p9", "pa"], f"everything: {res}")
     check(gb._race_cancel_reason == "terminate-all" and not pod_managers.shared.shutting_down, "races cancelled, flag cleared")
     check(not ga.is_live() and ga.state.status == "offline", "A was reset")
+
+
+    await exit_tests(ga, gb)
+
+
+def running(m, pid):
+    m.state = PodState(pod_id=pid, status="running")
+    m._all_pod_ids.add(pid)
+
+
+def pod(pid):
+    return {"id": pid, "name": pid, "desired_status": "RUNNING"}
+
+
+async def exit_tests(ga, gb):
+    everything = pod_managers.terminate_everything
+    flag = lambda: pod_managers.shared.shutting_down
+
+    # ---- two sessions + parked + training + provider item + a stray, one delete failing
+    reset("p1")
+    PROV.__init__()
+    PROV.start("x", "item")
+    training = rpm.RunPodManager(training=True)
+    running(ga, "pa"); running(gb, "pb"); running(training, "tr")
+    API.account = [pod("pa"), pod("stray")]
+    API.bad_deletes = {"pb"}
+    API.hold("delete")
+    task = asyncio.ensure_future(everything("server shutdown", closing=True))
+    await _real_sleep(0.1)
+    check({"pa", "pb", "tr", "p1", "stray"} <= set(API.started) and not task.done(), f"all deletes sent before any replied: {API.started}")
+    check(flag() and training._stopping(), "flag set for sessions and training")
+    API.gates["delete"].set()
+    res = await task
+    check(sorted(res["terminated"]) == ["p1", "pa", "stray", "tr"] and res["failed"] == ["pb"] and not res["ok"], f"one failure reported, rest ended: {res}")
+    check(PROV.live == set() and training.state.status == "offline" and not ga.is_live() and not gb.is_live(), "provider, training, sessions ended")
+    check(flag(), "close leaves launches blocked")
+    for name, coro in (("create", ga.create_pod("g", "G", 1.0, [], [])),
+                       ("resume", ga._try_resume_parked_pod(models=[])),
+                       ("wake", gb._wake_claimed("p1", None)),
+                       ("training create", rpm.RunPodManager(training=True).create_pod("g", "G", 1.0, [], []))):
+        _, exc = await outcome(asyncio.ensure_future(coro))
+        check(isinstance(exc, RuntimeError) and str(exc) == rpm.STOPPING_MSG, f"{name} refused: {exc!r}")
+
+    # ---- button alone reopens; button finishing around a close does not
+    pod_managers.reopen()
+    check(not flag() and not training._shutting_down, "reopen clears")
+    reset()
+    await everything("terminate-all endpoint")
+    check(not flag(), "button reopens")
+    for first in ("button", "close"):
+        reset()
+        running(ga, "pa")
+        API.hold("delete")
+        one = asyncio.ensure_future(everything("terminate-all endpoint" if first == "button" else "app close"))
+        await _real_sleep(0.05)
+        two = asyncio.ensure_future(everything("app close" if first == "button" else "terminate-all endpoint"))
+        await _real_sleep(0.05)
+        API.gates["delete"].set()
+        await asyncio.gather(one, two)
+        check(flag(), f"{first} first: close keeps the flag")
+
+    # ---- a wake request that replies after the flag is waited for, and its pod deleted
+    reset("p5")
+    API.hold("start")
+    wake = resume(A)
+    await API.entered["start"].wait()
+    stop = asyncio.ensure_future(everything("app close"))
+    await _real_sleep(0.1)
+    check(not stop.done(), "waits for the in-flight wake")
+    API.gates["start"].set()
+    res = await stop
+    _, exc = await outcome(wake)
+    check("p5" in API.deleted and isinstance(exc, RuntimeError) and not ga._inflight_creates, f"woken pod deleted: {API.deleted} {exc!r}")
+
+    # ---- a create that replies after the flag deletes its pod at once
+    async def boot(*a, **k):
+        return "true"
+
+    for racing in (True, False):
+        reset()
+        ga.generate_bootstrap_script = boot
+        ga.park_enabled = False
+        API.hold("create")
+        cands = [{"id": "NVIDIA A40", "label": "A40", "vram_gb": 48, "cost_per_hr": 0.4}]
+        # a bootstrap override switches the race off: the one-at-a-time ladder
+        extra = {} if racing else {"bootstrap_override": "echo"}
+        make = asyncio.ensure_future(ga.create_pod("NVIDIA A40", "A40", 0.4, [], [], gpu_candidates=cands, **extra))
+        try:
+            await asyncio.wait_for(API.entered["create"].wait(), 10)
+        except asyncio.TimeoutError:
+            check(False, f"create never sent: {await outcome(make)}")
+            continue
+        stop = asyncio.ensure_future(everything("app close"))
+        await _real_sleep(0.1)
+        check(not stop.done(), "waits for the in-flight create")
+        API.gates["create"].set()
+        res = await stop
+        _, exc = await outcome(make)
+        check((len(API.created) > 1) == racing and API.created and set(API.created) <= set(API.deleted), f"late pod deleted: {API.created} {API.deleted}")
+        check(isinstance(exc, RuntimeError) and not ga._all_pod_ids and not ga._inflight_creates, f"create ended: {exc!r}")
+
+    # ---- ending A's provider start leaves B's item
+    reset()
+    PROV.__init__()
+    PROV.start("own-a", "item-a")
+    PROV.start("own-b", "item-b")
+    ga._provider_deploy_task = asyncio.ensure_future(_real_sleep(30))
+    ga._provider_deploy_key, ga._provider_owner = "modal", "own-a"
+    await ga.terminate_pod(reason="dashboard request")
+    check(PROV.live == {"item-b"} and ga._provider_deploy_task.cancelled(), f"only A's item ended: {PROV.live}")
+    ga._provider_deploy_task = None
+
+    # ---- the one serverless endpoint stays up while another session uses it
+    from backend.providers import runpod_serverless as rs
+    calls = []
+
+    async def set_workers(eid, mx, extra=None):
+        calls.append(mx)
+        return True
+
+    rs._set_workers = set_workers
+    sp = rs.RunPodServerlessProvider()
+    sp.record("own-a", "ep"); sp.record("own-b", "ep")
+    check(await sp.terminate_owned("own-a") == 0 and calls == [], "B still uses it: not scaled down")
+    check(await sp.terminate_owned("own-b") == 1 and calls == [0], f"last one scales down: {calls}")
 
 
 if __name__ == "__main__":

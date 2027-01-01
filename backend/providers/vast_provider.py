@@ -366,7 +366,8 @@ class VastProvider(ComputeProvider):
                 logger.info("[Vast] skipping %d offer(s) on %d host(s) that were unreachable in the last %d h", skipped, len(bad), BAD_HOST_SKIP_S // 3600)
             offers = keep or offers
         obj, url = await self._upload_bootstrap(req.bootstrap)
-        label = f"{LABEL_PREFIX}{int(time.time())}"
+        label = f"{LABEL_PREFIX}{int(time.time())}-{uuid.uuid4().hex[:6]}"
+        self.__dict__.setdefault("_labels", {}).setdefault(req.owner, set()).add(label)
         body = {
             "image": IMAGE,
             "disk": int(req.container_disk_gb),
@@ -392,10 +393,21 @@ class VastProvider(ComputeProvider):
                 gpu = str(offer.get("gpu_name") or "GPU")
                 vram_gb = int(round(float(offer.get("gpu_ram") or 0) / 1024.0))
                 logger.info("[Vast] trying offer %s: %s %d GB, compute_cap %s, inet_down %s Mb/s, reliability %s, $%.3f/hr", oid, gpu, vram_gb, offer.get("compute_cap"), round(float(offer.get("inet_down") or 0)), offer.get("reliability"), float(offer.get("dph_total") or 0))
-                iid, reason = await self._create(int(oid), body)
+                create = asyncio.ensure_future(self._create(int(oid), body))
+                try:
+                    iid, reason = await asyncio.shield(create)
+                except asyncio.CancelledError:
+                    # Terminate during the create call: wait for Vast's answer, then destroy that instance.
+                    await asyncio.wait([create])
+                    if not create.exception() and create.result()[0]:
+                        late = create.result()[0]
+                        self.record(req.owner, late)
+                        await self.terminate(late, "deploy cancelled")
+                    raise
                 if not iid:
                     logger.warning("[Vast] offer %s rejected: %s", oid, reason)
                     continue
+                self.record(req.owner, iid)
                 self._boot_objects[iid] = obj
                 if req.on_boot:
                     await req.on_boot(1, f"{gpu} on Vast.ai accepted - booting", "active")
@@ -538,6 +550,8 @@ class VastProvider(ComputeProvider):
             except Exception as exc:
                 logger.warning("[Vast] destroy of %s attempt %d failed: %s", handle, attempt + 1, exc)
             await asyncio.sleep(2)
+        if ok:
+            self.forget(handle)
         obj = self._boot_objects.pop(handle, None)
         if obj:
             await self._delete_bootstrap(obj)
@@ -570,6 +584,15 @@ class VastProvider(ComputeProvider):
             raise RuntimeError(f"Vast instance list failed: HTTP {status} {_redact(json.dumps(data)[:200])}")
         insts = data if isinstance(data, list) else (data.get("instances") or data.get("instances_found") or [])
         return [i for i in insts if isinstance(i, dict) and str(i.get("label") or "").startswith(LABEL_PREFIX)]
+
+    async def terminate_owned(self, owner: str, reason: str = "") -> int:
+        """This launch's instances: the ids we got, plus any carrying its label (id never reached us)."""
+        labels = self.__dict__.get("_labels", {}).get(owner, set())
+        if labels and self._api_key():
+            for inst in await self.list_own():
+                if str(inst.get("label") or "") in labels:
+                    self.record(owner, str(inst.get("id")))
+        return await super().terminate_owned(owner, reason)
 
     async def terminate_all(self, reason: str = "") -> int:
         if not self._api_key():

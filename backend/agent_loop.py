@@ -225,9 +225,6 @@ _SESSIONS: dict[str, AgentSession] = {}
 _LOCK = asyncio.Lock()
 # run_id -> chat session id, kept after a run ends so late events still name their session.
 _RUN_SESSION: dict[str, str] = {}
-# The chat session that last started the shared pod, and the one that last asked for an early start.
-POD_OWNER = ""
-EARLY_OWNER = ""
 
 
 def run_session_id(run_id: str) -> str:
@@ -1830,13 +1827,9 @@ async def _plan_largest_floor_gb() -> tuple[float, str]:
 
 
 def _early_task_in_flight() -> bool:
-    """True while the background early launch has not finished, whichever chat session
-    asked for it (there is one pod)."""
-    for sid in S.session_ids():
-        t = (S.peek(sid, "early_pod") or {}).get("task")
-        if t is not None and not t.done():
-            return True
-    return False
+    """True while THIS chat session's background early launch has not finished."""
+    t = S.early_pod.get("task")
+    return t is not None and not t.done()
 
 
 _NUMBER_WORDS: dict[str, int] = {
@@ -1903,12 +1896,11 @@ def _pod_is_active() -> bool:
 
 def _early_pod_claimed_by_run(run_id: str) -> None:
     """A plan run reached its launch_pod step: the early pod now belongs to that run."""
-    for sid in S.session_ids():
-        ep = S.peek(sid, "early_pod")
-        if ep and ep.get("active"):
-            logger.info("[AgentLoop] The early-started pod is now used by plan run %s — it will not be stopped by the turn-end rule.", run_id)
-            ep["active"] = False
-            ep["run_id"] = run_id
+    ep = S.early_pod          # this session's only; another session's early pod is not ours
+    if ep.get("active"):
+        logger.info("[AgentLoop] The early-started pod is now used by plan run %s — it will not be stopped by the turn-end rule.", run_id)
+        ep["active"] = False
+        ep["run_id"] = run_id
 
 
 def _parse_gpu_label_vram(gpu_label: str | None, fallback_vram: float = 0.0) -> float:
@@ -1962,6 +1954,12 @@ async def start_pod_early(video: bool | None = None, draft: bool = False, model_
         return (f"NO ACTION: a pod is already {st.status}"
                 + (f" ({st.gpu_label})" if st.gpu_label else "")
                 + ". Do not start another; your plan's normal steps will reuse it." + _clip_note)
+    # Another session's pod: say so now, not "started" followed by a failed background launch.
+    from backend.runpod_manager import pod_managers
+    _blocked = pod_managers.launch_block_reason(session_ctx.require())
+    if _blocked:
+        logger.info("[AgentLoop] start_pod REFUSED for session %s: %s", session_ctx.current(), _blocked)
+        return f"REFUSED: {_blocked} No pod was started."
     try:
         from backend.default_models import resolve as _resolve_defaults
         models, _notes = _resolve_defaults(add_models=[], remove_models=[], strengths={})
@@ -2039,8 +2037,6 @@ async def start_pod_early(video: bool | None = None, draft: bool = False, model_
                     _vchoice, " (draft, 4-step turbo LoRA)" if _draft_on else "", _vsecs, _frames, _frames_eff, _w, _h, _floor,
                     len(_h3), ", ".join(str(m.get("filename") or "") for m in _h3), len(models))
     runpod_manager.state.queued_models = [dict(m) for m in models]
-    global POD_OWNER, EARLY_OWNER
-    POD_OWNER = EARLY_OWNER = session_ctx.require()
     S.early_pod.update({"active": True, "started_ts": time.time(), "pod_id": "", "run_id": "",
                        "doomed": False, "doom_reason": "", "failed": "",
                        "last_kind": (bool(video), bool(draft), _vchoice, _vsecs, bool(from_still)), "per_job": per_job})
@@ -2115,7 +2111,10 @@ async def _early_pod_release(reason: str) -> None:
                     return
                 try:
                     from backend.generation_queue import generation_queue
-                    if generation_queue.has_pending():
+                    # Only this session's jobs can use this pod.
+                    _sid = session_ctx.current()
+                    if any(j.get("status") in ("pending", "preparing", "generating") and (j.get("session_id") or _sid) == _sid
+                           for j in generation_queue.list_jobs()):
                         logger.info("[PodManager] Early-started pod %s: a job was queued meanwhile - keeping it for that job (no park/terminate).", pid)
                         runpod_manager._bg_boot_set(pid, stage="parked", result_text="Kept: a job was queued and is using it")
                         return
@@ -2206,9 +2205,7 @@ async def _early_launch_task(models: list[dict[str, Any]]) -> None:
                 timeout=float(est_seconds), on_boot=_main._relay_boot_stage, on_progress=_main._relay_boot_progress)
             await _main._relay_pod_ready(ready)
 
-        if _main._readiness_task and not _main._readiness_task.done():
-            _main._readiness_task.cancel()
-        _main._readiness_task = asyncio.create_task(_wait_ready())
+        _main.start_readiness(_wait_ready())    # this session's waiter; the task keeps the session
     except Exception as exc:
         logger.warning("[AgentLoop] start_pod: could not start the readiness waiter (the plan's generate step still waits for ComfyUI): %s", exc)
 
@@ -4639,8 +4636,6 @@ async def _execute_step(session: AgentSession, step: dict[str, Any]) -> str:
             if not (_pod_is_active() and not getattr(_rm.state, "ai_started", False)):
                 session.launched_pod = True
             _early_pod_claimed_by_run(session.run_id)
-            global POD_OWNER
-            POD_OWNER = session.session_id
         # RUN ATTRIBUTION (generation queue, 2026-09-21): remember which run is
         # executing so enqueue_generation can tag its jobs with the run_id (the
         # model's action payload never carries it).

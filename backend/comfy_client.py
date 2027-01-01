@@ -9,6 +9,7 @@ with actual values, per AGENTS.md.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import re
@@ -22,7 +23,7 @@ from typing import Any, Callable, Optional
 import httpx
 import websockets
 
-from backend import job_estimates
+from backend import job_estimates, session_ctx
 from backend.config import OUTPUT_DIR
 from backend.video_stitch import segment_index, stitch_segments
 
@@ -138,7 +139,7 @@ def get_prompt_times(prompt_id: str) -> dict[str, float]:
     if not (start and end) and (pod_start or pod_end):
         try:
             from backend.runpod_manager import boot_clock_offset
-            offset = boot_clock_offset()
+            offset = boot_clock_offset(rec.get("pod_id", ""))
         except Exception:
             offset = None
         if not start:
@@ -229,6 +230,25 @@ DEAD_EVIDENCE_SECONDS = 60.0
 _GPU_BUSY_PCT = 5.0
 
 
+def _manager_for(base_url: str) -> Any:
+    """The pod manager a ComfyUI address belongs to, else the current session's; None when neither."""
+    try:
+        from backend.runpod_manager import pod_managers  # lazy: avoid a cycle
+        mgr = pod_managers.by_base_url(base_url)
+        if mgr is None and session_ctx.current():
+            mgr = pod_managers.get(session_ctx.current())
+        return mgr
+    except Exception as exc:
+        logger.warning("[ComfyClient] Could not find the pod for %s: %s", base_url, exc)
+        return None
+
+
+def _as_manager(mgr: Any):
+    """Run a block as the session that manager belongs to."""
+    sid = str(getattr(mgr, "session_id", "") or "")
+    return session_ctx.use(sid) if sid else contextlib.nullcontext()
+
+
 class _PodEvidence:
     """Samples the pod's own gpu.log and ComfyUI log to tell 'working' from 'stuck'.
 
@@ -236,7 +256,8 @@ class _PodEvidence:
     ComfyUI log grew. check() returns (state, detail) where state is "alive", "dead"
     (nothing for DEAD_EVIDENCE_SECONDS) or "unreadable" (gpu.log could not be read)."""
 
-    def __init__(self) -> None:
+    def __init__(self, base_url: str = "") -> None:
+        self.base_url = base_url
         self.last_alive_ts: Optional[float] = None
         self.prev_mem: Optional[float] = None
         self.first_mem: Optional[float] = None
@@ -249,10 +270,13 @@ class _PodEvidence:
 
     async def check(self) -> tuple[str, str]:
         from backend.gpu_live_api import parse_gpu_log
-        from backend.runpod_manager import runpod_manager as _rm
+        _rm = _manager_for(self.base_url)
+        if _rm is None:
+            return "unreadable", "no pod is known for this generation"
         now = time.time()
         try:
-            res = await _rm.fetch_pod_logs(which="gpu")
+            with _as_manager(_rm):
+                res = await _rm.fetch_pod_logs(which="gpu")
         except Exception as exc:
             return "unreadable", f"{exc.__class__.__name__}: {exc}"
         if not res.get("ok"):
@@ -265,7 +289,8 @@ class _PodEvidence:
         self.util, self.mem_mb = util, mem
         log_grew = False
         try:
-            cres = await _rm.fetch_pod_logs(which="comfyui")
+            with _as_manager(_rm):
+                cres = await _rm.fetch_pod_logs(which="comfyui")
             if cres.get("ok"):
                 text = str(cres.get("logs") or "")
                 nl = text.count("\n")
@@ -310,13 +335,13 @@ class ComfyClient:
         self.client_id = str(uuid.uuid4())
         # WHERE-TO-GENERATE (2026-12-15): some providers (RunPod Serverless, Modal)
         # need auth headers on every request. When the caller passes none and this
-        # client points at the CURRENT session's ComfyUI URL, use that session's
+        # client points at a session's ComfyUI URL, use that session's
         # headers — so every existing `ComfyClient(runpod_manager.state.proxy_base_url)`
         # caller is covered. RunPod pods have no headers (nothing changes).
         if headers is None:
             try:
-                from backend.runpod_manager import runpod_manager as _rm  # lazy: avoid a cycle
-                if _rm.state.proxy_base_url and _rm.state.proxy_base_url.rstrip("/") == self.base_url:
+                _rm = _manager_for(self.base_url)
+                if _rm is not None and _rm.state.proxy_base_url and _rm.state.proxy_base_url.rstrip("/") == self.base_url:
                     headers = _rm.state.auth_headers
             except Exception:
                 headers = None
@@ -1203,12 +1228,15 @@ class ComfyClient:
             raise RuntimeError("ComfyUI did not return a prompt_id")
         logger.info("[ComfyClient] Workflow submitted. prompt_id=%s, %d node(s) in graph.", prompt_id, len(workflow))
         note_prompt_event(prompt_id, "accepted", seen_ts=time.time())
+        _mgr = _manager_for(self.base_url)
+        _pod = str(getattr(getattr(_mgr, "state", None), "pod_id", "") or "")
+        _times_record(prompt_id)["pod_id"] = _pod  # the pod whose clock stamps this prompt
         # POD-SIDE LOG ARCHIVE (2026-09-01, user mandate): record the prompt_id
         # in the archive's meta.json so a postmortem can correlate the
         # submitted graph with the pod's logs.
         try:
             from backend.pod_logs_archive import record_prompt_id as _archive_record
-            _archive_record(prompt_id)
+            _archive_record(prompt_id, _pod)
         except Exception:
             pass  # archive is best-effort; never block a submit
         return prompt_id
@@ -1349,7 +1377,7 @@ class ComfyClient:
             Returns (stuck, dead-evidence text for the error message)."""
             ev = _ev_box["ev"]
             if ev is None:
-                ev = _ev_box["ev"] = _PodEvidence()
+                ev = _ev_box["ev"] = _PodEvidence(self.base_url)
             state, why = await ev.check()
             if state == "unreadable":
                 if not _ev_box["unread_logged"]:
@@ -1800,10 +1828,9 @@ class ComfyClient:
         unchanged across two polls AND it has not been touched for a few seconds,
         so a half-written mp4 is never grabbed. Returns how many were saved.
         """
-        from backend.runpod_manager import runpod_manager
-
         if not self._submitted_at:
             return 0
+        runpod_manager = _manager_for(self.base_url)
         pod_id = getattr(getattr(runpod_manager, "state", None), "pod_id", "") or ""
         if not pod_id:
             return 0
@@ -1879,8 +1906,7 @@ class ComfyClient:
         reporter is a SEPARATE process, so it still answers after a ComfyUI
         crash and lists/serves those files.
         """
-        from backend.runpod_manager import runpod_manager
-
+        runpod_manager = _manager_for(self.base_url)
         pod_id = getattr(getattr(runpod_manager, "state", None), "pod_id", "") or ""
         if not pod_id:
             logger.error("[ComfyClient] No pod is recorded, so nothing can be rescued (%s).", why)

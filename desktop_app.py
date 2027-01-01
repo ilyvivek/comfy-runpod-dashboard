@@ -878,6 +878,7 @@ class _Tray:
         self.quitting = False
         self.status_text = "Starting..."
         self.pod_billing = False
+        self.pod_count = 0
         self._ready = threading.Event()
 
     def _image(self, icon_id: str, png=None):
@@ -893,7 +894,8 @@ class _Tray:
             menu = pystray.Menu(
                 pystray.MenuItem("Show Comfy", lambda icon, item: self.show(), default=True),
                 pystray.MenuItem(lambda item: self.status_text, None, enabled=False),
-                pystray.MenuItem("Stop the pod now", lambda icon, item: self.stop_pod(),
+                pystray.MenuItem(lambda item: "Stop all pods now" if self.pod_count > 1 else "Stop the pod now",
+                                 lambda icon, item: self.stop_pod(),
                                  enabled=lambda item: self.pod_billing),
                 pystray.MenuItem("Quit Comfy", lambda icon, item: self.quit()),
             )
@@ -930,11 +932,12 @@ class _Tray:
         last = None
         while not self.quitting:
             try:
-                r = httpx.get(f"{_API_BASE}/api/pod/status", timeout=5.0)
-                text, billing = tray_status_text(r.json() if r.status_code == 200 else None)
+                r = httpx.get(f"{_API_BASE}/api/pod/live", timeout=5.0)
+                text, billing, count = _tray_pods_text(r.json() if r.status_code == 200 else None, tray_status_text)
             except Exception:
                 text, billing = tray_status_text(None)
-            self.status_text, self.pod_billing = text, billing
+                count = 0
+            self.status_text, self.pod_billing, self.pod_count = text, billing, count
             if text != last:
                 logger.info("[DesktopApp] Tray: status now %r (billing=%s).", text, billing)
                 last = text
@@ -984,7 +987,8 @@ class _Tray:
             _main_window.hide()
             logger.info("[DesktopApp] Tray: window hidden (tray mode ON, billing=%s).", self.pod_billing)
             if self.pod_billing and self.icon is not None:
-                self.icon.notify("Comfy is still running in the tray \u2014 a pod is billing. "
+                what = f"{self.pod_count} pods are" if self.pod_count > 1 else "a pod is"
+                self.icon.notify(f"Comfy is still running in the tray \u2014 {what} billing. "
                                  "Quit from the tray icon to stop everything.", "Comfy is still running")
         except Exception as exc:
             logger.warning("[DesktopApp] Tray: hide failed (%s) - showing the window instead.", exc)
@@ -996,6 +1000,11 @@ class _Tray:
                 import httpx
                 r = httpx.post(f"{_API_BASE}/api/pod/terminate", timeout=60.0)
                 logger.info("[DesktopApp] Tray: 'Stop the pod now' -> terminate returned HTTP %d.", r.status_code)
+                reply = r.json() if r.status_code == 200 else {}
+                logger.info("[DesktopApp] Tray: sessions stopped: %s.", reply.get("stopped") or "none")
+                if reply.get("errors") or r.status_code != 200:
+                    logger.warning("[DesktopApp] Tray: stopping pods FAILED: %s", reply.get("errors") or f"HTTP {r.status_code}")
+                    self.notify("Comfy", "A pod may still be running. Open Comfy and check.")
             except Exception as exc:
                 logger.warning("[DesktopApp] Tray: stop-pod request failed: %s", exc)
         threading.Thread(target=_go, daemon=True).start()
@@ -1018,6 +1027,25 @@ class _Tray:
 
 
 _TRAY = _Tray()
+
+
+def _tray_pods_text(live, describe) -> tuple[str, bool, int]:
+    """(text, billing, pod count) for the tray from GET /api/pod/live (every session's pod)."""
+    if not isinstance(live, dict) or not isinstance(live.get("pods"), list):
+        return (*describe(None), 0)
+    pods = [p for p in live["pods"] if p.get("pod_id") or str(p.get("status") or "offline") != "offline"]
+    if len(pods) < 2:
+        return (*describe(pods[0] if pods else {"status": "offline"}), len(pods))
+    cost = 0.0
+    for p in pods:
+        try:
+            cost += float(p.get("estimated_cost") or 0.0)
+        except (TypeError, ValueError):
+            pass
+    text = f"{len(pods)} pods \u00b7 ${cost:.2f} so far"
+    if any(p.get("status") == "error" for p in pods):
+        text += " - one has an error, check the app"
+    return text, any(describe(p)[1] for p in pods), len(pods)
 
 
 def _tray_set_image(icon_id: str, png=None) -> None:

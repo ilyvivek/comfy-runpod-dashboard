@@ -19,6 +19,7 @@ import re
 import shlex
 import sys
 import time
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
@@ -1050,6 +1051,13 @@ def _session_bound(fn):
     return wrapper
 
 
+STOPPING_MSG = "The app is stopping all pods (closing or Terminate all) — no new pod can be started."
+
+
+class _LaunchStopped(RuntimeError):
+    """A launch ended because stop-everything began."""
+
+
 class RunPodManager:
     """Owns ONE chat session's ephemeral pod (training runs use their own instance too)."""
 
@@ -1078,6 +1086,9 @@ class RunPodManager:
         # running (double-cost bug fixed 2026-08-25).
         self._all_pod_ids: set[str] = set()
         self._creating = False  # in-flight guard against concurrent create_pod
+        self._inflight_creates = 0   # create / wake requests sent, reply not yet handled
+        self._failed_deletes: list[str] = []   # what the last terminate_pod could not delete
+        self._provider_owner = ""    # tag on the items this manager's provider start creates
         # Live boot-progress / stall tracking (reset on every create_pod).
         self._boot_last_bytes = 0.0      # last seen downloaded MB total
         self._boot_last_growth = 0.0     # unix time of the last byte growth
@@ -1152,6 +1163,24 @@ class RunPodManager:
         """Start a background task that stays with this manager's session."""
         with self._bound():
             return asyncio.ensure_future(coro)
+
+    def _stopping(self) -> bool:
+        """App close / Terminate all is running: nothing new may be started."""
+        return bool(self._shutting_down or (self._is_training_pod and pod_managers.shared.shutting_down))
+
+    def _refuse_if_stopping(self) -> None:
+        if self._stopping():
+            logger.warning("[PodManager] Refusing to start a pod (session '%s'): expected the app to be running, found it stopping all pods.", self.session_id)
+            raise RuntimeError(STOPPING_MSG)
+
+    @contextlib.contextmanager
+    def _inflight(self):
+        """Wraps one request that can start billing, so terminate-everything waits for its reply."""
+        self._inflight_creates += 1
+        try:
+            yield
+        finally:
+            self._inflight_creates -= 1
 
     def _peers(self) -> list["RunPodManager"]:
         """This manager and every other one sharing its pool (training managers: only itself)."""
@@ -1523,130 +1552,50 @@ class RunPodManager:
         self._race_cancel_reason = kind
 
     async def terminate_all_pods(self, reason: str = "app close") -> dict[str, Any]:
-        """Wrapper: runs the real sweep, then clears the shutdown flag when the app keeps
-        running (only the Terminate-all button; app close / server shutdown / time-lock
-        keep it set because the app really is going away or locked)."""
-        try:
-            return await self._terminate_all_pods_inner(reason)
-        finally:
-            if "terminate-all" in str(reason or "").lower():
-                self._shutting_down = False
-                logger.info("[PodManager] Terminate-all finished (reason: %s) — app keeps running, shutdown flag cleared.", reason)
-
-    async def _terminate_all_pods_inner(self, reason: str = "app close") -> dict[str, Any]:
-        """Terminate EVERY pod on the account (session + strays) — best effort.
-
-        USER MANDATE 2026-10-02 (Mods_to_make.md line 17): when the app closes
-        (or the 9:00pm time-lock fires) NO pod may be left running anywhere on
-        the account, so no money is spent while the user is not using the app.
-        The session pod goes through terminate_pod (full state cleanup); every
-        other pod goes through _delete_one_pod. Bounded and best-effort: a
-        failure on one pod never stops the others.
-        """
-        terminated: list[str] = []
-        failed: list[str] = []
-        # SHUTDOWN FLAG (2026-11-29, seen live): set it FIRST so the DC-hop loop
-        # stops creating volumes the moment close begins — a volume created after
-        # this line is a volume nothing will clean up.
-        self._shutting_down = True
-        # Every session's race and keep-warm timer stops BEFORE anything is deleted.
-        peers = self._peers()
-        for mgr in peers:
-            mgr.request_race_cancel(reason)
-            mgr.cancel_keep_warm("terminate_all_pods")
-        # 1) Each session's own pod and background runner-ups.
-        for mgr in peers:
-            await mgr._terminate_own(reason, terminated, failed)
-        # 1a) Any parked pods in the pool — parallel termination.
-        if self._parked_pods or self._shared.claimed or self._shared.parking_pod_ids:
-            try:
-                _park_res = await self.terminate_all_parked_pods(reason=reason)
-                for _pid in (_park_res.get("terminated") or []):
-                    if _pid not in terminated:
-                        terminated.append(_pid)
-                for _pid in (_park_res.get("failed") or []):
-                    if _pid not in failed:
-                        failed.append(_pid)
-            except Exception as exc:
-                logger.error("[PodManager] terminate_all_pods: parked pod cleanup failed: %s", exc)
-        # 1b) WHERE-TO-GENERATE (2026-12-15): $0-IDLE for the other providers. Runs
-        # BEFORE the RunPod listing so a RunPod API problem (or no RunPod key) can
-        # never skip it; each provider has its own try + timeout inside.
-        if not self._is_training_pod:
-            try:
-                from backend.providers.registry import terminate_all_configured
-                _prov_results = await terminate_all_configured(reason)
-                logger.warning("[PodManager] terminate_all_pods (%s): other-provider sweep result: %s", reason, _prov_results or "no configured non-RunPod provider")
-            except Exception as exc:
-                logger.error("[PodManager] terminate_all_pods: other-provider sweep FAILED: %s — check Modal / Vast / RunPod Serverless consoles.", exc)
-        # 2) Every other pod on the account.
-        try:
-            listing = await self.list_all_pods()
-        except Exception as exc:
-            logger.error("[PodManager] terminate_all_pods: could not list pods: %s", exc)
-            return {"ok": False, "terminated": terminated, "failed": failed, "error": str(exc)}
-        if not listing.get("ok"):
-            return {"ok": False, "terminated": terminated, "failed": failed, "error": listing.get("error")}
-        for p in listing.get("pods", []):
-            pid = str(p.get("id") or "")
-            if not pid or pid in {str(m.state.pod_id) for m in self._peers() if m.state.pod_id}:
-                continue
-            # Skip pods that are already gone (unless it is a leftover comfy-parked-* pod).
-            _st_up = str(p.get("desired_status", "")).upper()
-            _pname = str(p.get("name") or "")
-            if _st_up == "TERMINATED":
-                continue
-            if _st_up == "EXITED" and not _pname.startswith("comfy-parked-"):
-                continue
-            try:
-                ok = await self._delete_one_pod(pid)
-                (terminated if ok else failed).append(pid)
-                if ok:
-                    for mgr in self._peers():
-                        mgr._all_pod_ids.discard(pid)
-            except Exception as exc:
-                logger.error("[PodManager] terminate_all_pods: pod %s failed: %s", pid, exc)
-                failed.append(pid)
-        logger.warning(
-            "[PodManager] terminate_all_pods (%s): terminated %d pod(s) %s; %d failed %s.",
-            reason, len(terminated), terminated, len(failed), failed,
-        )
-        # FAST-BOOT CLEANUP (2026-11-29): app close / time-lock / explicit
-        # terminate-all also deletes the session network volume — idle cost is
-        # $0.00 when nothing is running, including storage. 2026-11-29 FIX: the
-        # gate was `if self._fast_boot_volume:` — during a DC hop the CURRENT
-        # volume is temporarily None (it was retired and the next one was still
-        # being created), so a close mid-hop SKIPPED cleanup entirely and every
-        # retired volume stayed billing. Now this ALWAYS runs: it is one cheap
-        # account-wide list + delete that is a no-op when no crdfb- volume
-        # exists, and it also catches volumes created in the close race that
-        # never made it into either in-memory map.
-        try:
-            await self._fast_boot_cleanup(reason)
-        except Exception as exc:
-            logger.warning("[PodManager] FAST BOOT: volume cleanup failed (%s).", exc)
-        return {"ok": not failed, "terminated": terminated, "failed": failed, "error": None}
+        """Same as pod_managers.terminate_everything."""
+        return await pod_managers.terminate_everything(reason)
 
     async def _terminate_own(self, reason: str, terminated: list[str], failed: list[str]) -> None:
-        """This manager's part of terminate-all: its session pod, then its background runner-ups."""
-        pid = self.state.pod_id
-        if pid:
-            try:
-                await self.terminate_pod(reason=reason)
-                terminated.append(pid)
-            except Exception as exc:
-                logger.error("[PodManager] terminate_all_pods: session pod %s (session '%s') failed: %s", pid, self.session_id, exc)
-                failed.append(pid)
+        """This manager's part of terminate-everything: its pods or provider start, and its runner-ups."""
+        runner_ups = list(self._runner_up_tasks.items())
         # Race runner-ups still booting in the background: cancel (the task deletes its pod).
-        for _ru_pid, _ru_task in list(self._runner_up_tasks.items()):
+        for _ru_pid, _ru_task in runner_ups:
+            if _ru_task is not None and not _ru_task.done():
+                _ru_task.cancel()
+            logger.warning("[PodManager] terminate_everything: cancelled the background race runner-up %s.", _ru_pid)
+
+        async def _session() -> None:
+            pid = self.state.pod_id
+            if pid:
+                self._all_pod_ids.add(pid)
+            ids = list(self._all_pod_ids)
+            deploying = self._provider_deploy_task is not None and not self._provider_deploy_task.done()
+            if not ids and not deploying:
+                return
             try:
-                if _ru_task is not None and not _ru_task.done():
-                    _ru_task.cancel()
-                logger.warning("[PodManager] terminate_all_pods: cancelled the background race runner-up %s.", _ru_pid)
-                if await self._delete_one_pod(_ru_pid):
-                    terminated.append(_ru_pid)
+                if ids and self.state.status == "terminating":
+                    # Another terminate is already under way: send the deletes again (already gone = success).
+                    res = await asyncio.gather(*[self._delete_one_pod(i) for i in ids], return_exceptions=True)
+                    bad = [i for i, ok in zip(ids, res) if ok is not True]
+                else:
+                    self._failed_deletes = []
+                    await self.terminate_pod(reason=reason)
+                    bad = list(self._failed_deletes)
+                terminated.extend(i for i in ids if i not in bad)
+                failed.extend(bad)
             except Exception as exc:
-                logger.error("[PodManager] terminate_all_pods: runner-up %s failed: %s", _ru_pid, exc)
+                logger.error("[PodManager] terminate_everything: session pod %s (session '%s') failed: %s", pid, self.session_id, exc)
+                failed.extend(ids or [f"session {self.session_id}"])
+
+        async def _runner_up(ru_pid: str) -> None:
+            try:
+                ok = await self._delete_one_pod(ru_pid)
+            except Exception as exc:
+                logger.error("[PodManager] terminate_everything: runner-up %s failed: %s", ru_pid, exc)
+                ok = False
+            (terminated if ok else failed).append(ru_pid)
+
+        await asyncio.gather(_session(), *[_runner_up(p) for p, _ in runner_ups])
 
     # ------------------------------------------------------------------ Bootstrap script
 
@@ -2900,6 +2849,7 @@ class RunPodManager:
         """
         if self._is_app:
             raise RuntimeError("A pod can only be launched for a chat session.")
+        self._refuse_if_stopping()
         # KEEP-WARM REUSE: if a pod is already running in the Keep-Warm window,
         # cancel the timer and reuse it immediately (zero wait).
         if (
@@ -2943,6 +2893,7 @@ class RunPodManager:
             logger.warning("[PodManager] Refusing to create pod: a pod is already active or being created (pod=%s, status=%s, creating=%s).",
                            self.state.pod_id, self.state.status, self._creating)
             raise RuntimeError("A pod is already running or launching. Terminate it first — never launch two pods at once (double cost).")
+        self._refuse_if_stopping()
         # ONE POD IN TOTAL: no await may sit between this check and self._creating = True.
         if self.session_id:
             _blocked = pod_managers.launch_block_reason(self.session_id)
@@ -4010,32 +3961,41 @@ class RunPodManager:
                         _body["mounts"] = {"network": [{"volumeId": self._fast_boot_volume.get("id"), "path": "/workspace"}]}
                     elif _park_persist:
                         _body["mounts"] = {"persistent": {"size": max(10, int(disk_gb)), "path": "/workspace"}}
-                    async with httpx.AsyncClient(timeout=RACE_REQUEST_TIMEOUT_S) as client:
-                        resp = await client.post(f"{REST_URL}/pods", json=_sanitize_payload(_body), headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
-                        if resp.status_code in (400, 422) and ("mincudaversion" in resp.text.lower() or "allowedcudaversions" in resp.text.lower()):
-                            logger.warning("[PodManager] RACE: RunPod rejected gpu.minCudaVersion (%s) — retrying without it.", _redact(resp.text[:200]))
-                            _body_fallback = {**_body, "gpu": {k: v for k, v in _body["gpu"].items() if k != "minCudaVersion"}}
-                            resp = await client.post(f"{REST_URL}/pods", json=_sanitize_payload(_body_fallback), headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
-                    if resp.status_code >= 400:
-                        logger.info("[PodManager] RACE: %s @%s rejected (HTTP %d): %s", gpu["label"], cloud_type, resp.status_code, _redact(resp.text[:300]))
-                        _race_reasons[(gpu["label"], cloud_type)] = f"rejected by RunPod (HTTP {resp.status_code})"
-                        self._record_dc_rejected(gpu, cloud_type)
+                    if self._stopping():
                         return None
-                    pod = resp.json()
-                    pid = pod.get("id")
-                    if not pid:
-                        logger.warning("[PodManager] RACE: %s @%s returned no pod id — ignoring.", gpu["label"], cloud_type)
-                        _race_reasons[(gpu["label"], cloud_type)] = "no pod id returned"
-                        self._record_dc_rejected(gpu, cloud_type)
-                        return None
-                    # REGISTER IMMEDIATELY so the exit failsafe owns this pod from
-                    # the instant it exists — no orphan can survive a crash.
-                    self._all_pod_ids.add(pid)
-                    _SESSION_POD_IDS.add(pid)
-                    cost = pod.get("cost") if isinstance(pod.get("cost"), (int, float)) else gpu.get("cost_per_hr", 0)
-                    proxy = f"https://{pid}-{COMFYUI_PORT}.proxy.runpod.net"
-                    logger.info("[PodManager] RACE: %s @%s ACCEPTED — pod id %s ($%.4f/hr).", gpu["label"], cloud_type, pid, float(cost or 0))
-                    return (gpu, cloud_type, pid, float(cost or 0), proxy, time.time())
+                    with self._inflight():
+                        async with httpx.AsyncClient(timeout=RACE_REQUEST_TIMEOUT_S) as client:
+                            resp = await client.post(f"{REST_URL}/pods", json=_sanitize_payload(_body), headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
+                            if resp.status_code in (400, 422) and ("mincudaversion" in resp.text.lower() or "allowedcudaversions" in resp.text.lower()):
+                                logger.warning("[PodManager] RACE: RunPod rejected gpu.minCudaVersion (%s) — retrying without it.", _redact(resp.text[:200]))
+                                _body_fallback = {**_body, "gpu": {k: v for k, v in _body["gpu"].items() if k != "minCudaVersion"}}
+                                resp = await client.post(f"{REST_URL}/pods", json=_sanitize_payload(_body_fallback), headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
+                        if resp.status_code >= 400:
+                            logger.info("[PodManager] RACE: %s @%s rejected (HTTP %d): %s", gpu["label"], cloud_type, resp.status_code, _redact(resp.text[:300]))
+                            _race_reasons[(gpu["label"], cloud_type)] = f"rejected by RunPod (HTTP {resp.status_code})"
+                            self._record_dc_rejected(gpu, cloud_type)
+                            return None
+                        pod = resp.json()
+                        pid = pod.get("id")
+                        if not pid:
+                            logger.warning("[PodManager] RACE: %s @%s returned no pod id — ignoring.", gpu["label"], cloud_type)
+                            _race_reasons[(gpu["label"], cloud_type)] = "no pod id returned"
+                            self._record_dc_rejected(gpu, cloud_type)
+                            return None
+                        # REGISTER IMMEDIATELY so the exit failsafe owns this pod from
+                        # the instant it exists — no orphan can survive a crash.
+                        self._all_pod_ids.add(pid)
+                        _SESSION_POD_IDS.add(pid)
+                        cost = pod.get("cost") if isinstance(pod.get("cost"), (int, float)) else gpu.get("cost_per_hr", 0)
+                        proxy = f"https://{pid}-{COMFYUI_PORT}.proxy.runpod.net"
+                        if self._stopping():
+                            # The reply arrived after stop-everything began: delete it at once.
+                            logger.warning("[PodManager] RACE: pod %s was accepted after the app began stopping all pods — deleting it now.", pid)
+                            if await self._delete_one_pod(pid):
+                                self._all_pod_ids.discard(pid)
+                            return None
+                        logger.info("[PodManager] RACE: %s @%s ACCEPTED — pod id %s ($%.4f/hr).", gpu["label"], cloud_type, pid, float(cost or 0))
+                        return (gpu, cloud_type, pid, float(cost or 0), proxy, time.time())
                 except Exception as exc:
                     logger.warning("[PodManager] RACE: %s @%s deploy call failed: %s", gpu["label"], cloud_type, exc)
                     _race_reasons[(gpu["label"], cloud_type)] = f"deploy call failed ({exc})"
@@ -4359,20 +4319,32 @@ class RunPodManager:
             )
             try:
                 # session 67: same defensive _sanitize as the templates-API above (httpx json= has no default hook).
-                async with httpx.AsyncClient(timeout=30.0) as client:
-                    resp = await client.post(f"{REST_URL}/pods", json=_sanitize_payload(body), headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
-                    if resp.status_code in (400, 422) and ("mincudaversion" in resp.text.lower() or "allowedcudaversions" in resp.text.lower()):
-                        logger.warning("[PodManager] RunPod rejected gpu.minCudaVersion (%s) — retrying without it.", _redact(resp.text[:200]))
-                        _body_fallback = {**body, "gpu": {k: v for k, v in body["gpu"].items() if k != "minCudaVersion"}}
-                        resp = await client.post(f"{REST_URL}/pods", json=_sanitize_payload(_body_fallback), headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
-                if resp.status_code >= 400:
-                    # FULL ERROR CAPTURE (fix 2026-09-01, seen live 08:50 run):
-                    # the old [:300] truncation cut off RunPod's "problems" detail
-                    # ("At /pods/properties...") that names the exact invalid
-                    # field, so a schema rejection was undiagnosable. Capture up
-                    # to 2000 chars (redacted) so the failing field is visible.
-                    raise RuntimeError(f"HTTP {resp.status_code}: {_redact(resp.text[:2000])}")
+                if self._stopping():
+                    raise _LaunchStopped(STOPPING_MSG)
+                with self._inflight():
+                    async with httpx.AsyncClient(timeout=30.0) as client:
+                        resp = await client.post(f"{REST_URL}/pods", json=_sanitize_payload(body), headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
+                        if resp.status_code in (400, 422) and ("mincudaversion" in resp.text.lower() or "allowedcudaversions" in resp.text.lower()):
+                            logger.warning("[PodManager] RunPod rejected gpu.minCudaVersion (%s) — retrying without it.", _redact(resp.text[:200]))
+                            _body_fallback = {**body, "gpu": {k: v for k, v in body["gpu"].items() if k != "minCudaVersion"}}
+                            resp = await client.post(f"{REST_URL}/pods", json=_sanitize_payload(_body_fallback), headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
+                    if resp.status_code >= 400:
+                        # FULL ERROR CAPTURE (fix 2026-09-01, seen live 08:50 run):
+                        # the old [:300] truncation cut off RunPod's "problems" detail
+                        # ("At /pods/properties...") that names the exact invalid
+                        # field, so a schema rejection was undiagnosable. Capture up
+                        # to 2000 chars (redacted) so the failing field is visible.
+                        raise RuntimeError(f"HTTP {resp.status_code}: {_redact(resp.text[:2000])}")
                 pod = resp.json()
+                if self._stopping():
+                    # The reply arrived after stop-everything began: delete it at once.
+                    logger.warning("[PodManager] Pod %s was created after the app began stopping all pods — deleting it now.", pod["id"])
+                    self._all_pod_ids.add(pod["id"])
+                    _SESSION_POD_IDS.add(pod["id"])
+                    with self._inflight():
+                        if await self._delete_one_pod(pod["id"]):
+                            self._all_pod_ids.discard(pod["id"])
+                    raise _LaunchStopped(STOPPING_MSG)
                 self.state.pod_id = pod["id"]
                 self._all_pod_ids.add(pod["id"])
                 _SESSION_POD_IDS.add(pod["id"])
@@ -4417,6 +4389,10 @@ class RunPodManager:
                     logger.warning("[PodManager] Could not start pod-side log archive for pod %s: %s (archiving disabled; rest of the app is unaffected).", self.state.pod_id, exc)
                 last_error = ""
                 break
+            except _LaunchStopped:
+                self._creating = False
+                self.state.status = "offline"
+                raise
             except RuntimeError as exc:
                 last_error = str(exc)
                 self.state.status = "error"
@@ -4784,6 +4760,9 @@ class RunPodManager:
             min_vram_gb=float(min_vram_gb or 0.0), container_disk_gb=disk_gb, env=env_map, on_boot=on_boot,
             gpu_order=gpu_order, media=media, queue_size=max(1, int(queue_size or 1)), strict_gpu=strict_gpu,
         )
+        self._refuse_if_stopping()
+        self._provider_owner = f"{self.session_id or 'training'}:{uuid.uuid4().hex[:8]}"
+        req.owner = self._provider_owner
         logger.info("[PodManager] %s deploy request: min VRAM %.0f GB, disk %d GB, %d model(s), %d custom node(s), %d env var(s).",
                     label, req.min_vram_gb, disk_gb, len(req.models), len(req.custom_nodes), len(env_map))
         self.state.provider = provider_key
@@ -4829,7 +4808,7 @@ class RunPodManager:
                     pass
             logger.error("[PodManager] %s deploy FAILED: %s", label, _redact(str(exc)))
             try:
-                n = await asyncio.wait_for(prov.terminate_all("deploy failed"), timeout=30.0)
+                n = await asyncio.wait_for(prov.terminate_owned(self._provider_owner, "deploy failed"), timeout=30.0)
                 logger.warning("[PodManager] %s: cleaned up %s item(s) after the failed deploy.", label, n)
             except Exception as _cx:
                 logger.error("[PodManager] %s: cleanup after the failed deploy ALSO failed (%s) — check the provider's console for running items.", label, _cx)
@@ -4842,6 +4821,13 @@ class RunPodManager:
         handle = str(res.handle)
         self._all_pod_ids.add(handle)
         self._provider_handles[handle] = provider_key
+        if self._stopping():
+            logger.warning("[PodManager] %s session %s became ready after the app began stopping all pods — stopping it now.", label, handle)
+            with self._inflight():
+                if await self._terminate_provider_handle(provider_key, handle):
+                    self._all_pod_ids.discard(handle)
+            self.state.status = "offline"
+            raise RuntimeError(STOPPING_MSG)
         _merged = _merge_model_sets(models, self.state.queued_models)
         _eff_gpu_id = str(res.gpu_id or res.gpu_label or label)
         _container_start = float((res.detail or {}).get("container_start_ts") or time.time())
@@ -5092,8 +5078,9 @@ class RunPodManager:
         body = {"name": name, "size": int(size_gb), "dataCenter": dc}
         try:
             async with httpx.AsyncClient(timeout=60.0) as client:
-                resp = await client.post(f"{REST_URL}/network-volumes", json=_sanitize_payload(body),
-                                         headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
+                with self._inflight():
+                    resp = await client.post(f"{REST_URL}/network-volumes", json=_sanitize_payload(body),
+                                             headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
             text = resp.text or ""
             if resp.status_code >= 400:
                 avail = _parse_available_volume_dcs(text)
@@ -5508,6 +5495,11 @@ class RunPodManager:
         if prov is None:
             logger.error("[PodManager] Cannot stop %s session %s: provider module unavailable — MANUAL CHECK REQUIRED in that provider's console!", label, handle)
             return False
+        release = getattr(prov, "release_shared", None)
+        if release is not None and release(self._provider_owner, handle):
+            logger.warning("[PodManager] %s %s is still in use by another chat session: leaving it running for them.", label, handle)
+            self._provider_handles.pop(handle, None)
+            return True
         for attempt in (1, 2):
             try:
                 ok = await asyncio.wait_for(prov.terminate(handle, "session end"), timeout=60.0)
@@ -5565,10 +5557,15 @@ class RunPodManager:
                 from backend.providers import registry as _reg
                 _prov = _reg.get_provider(_pk)
                 if _prov is not None:
-                    _n = await asyncio.wait_for(_prov.terminate_all(f"terminate during start ({reason})"), timeout=60.0)
+                    # Only what THIS manager's start created. Twice: once now, once after the start has wound down.
+                    _why = f"terminate during start ({reason})"
+                    _n = await asyncio.wait_for(_prov.terminate_owned(self._provider_owner, _why), timeout=60.0)
+                    await asyncio.wait([_dtask], timeout=60.0)
+                    _n += await asyncio.wait_for(_prov.terminate_owned(self._provider_owner, _why), timeout=60.0)
                     logger.info("[PodManager] %s: stopped %s item(s) after cancelling the in-flight start. Billing stopped.", _pk, _n)
             except Exception as exc:
                 logger.error("[PodManager] %s: stopping the in-flight start FAILED (%s) — check the provider's console for running items.", _pk, exc)
+                self._failed_deletes = [f"{_pk} start"]
             self.state.status = "offline"
             return self.state
         if not pod_ids:
@@ -5592,16 +5589,16 @@ class RunPodManager:
         # already on disk; losing a few final lines of pod logs is a far better
         # outcome than leaking a paying pod. The DELETE now goes out FIRST, and
         # the archive flush afterwards is capped so it can never delay anything.
-        for pod_id in pod_ids:
-            await self._delete_one_pod(pod_id)
+        _res = await asyncio.gather(*[self._delete_one_pod(p) for p in pod_ids], return_exceptions=True)
+        self._failed_deletes = [p for p, ok in zip(pod_ids, _res) if ok is not True]
 
         # POD-SIDE LOG ARCHIVE FLUSH (2026-09-01, user mandate): one last
         # snapshot + stop the poller, now that billing is already stopped.
         # Hard-capped: this is a nicety, never a blocker.
         try:
             from backend.pod_logs_archive import flush_now as _archive_flush, stop as _archive_stop
-            await asyncio.wait_for(_archive_flush(), timeout=5.0)
-            await asyncio.wait_for(_archive_stop(), timeout=5.0)
+            await asyncio.wait_for(asyncio.gather(*[_archive_flush(p) for p in pod_ids]), timeout=5.0)
+            await asyncio.wait_for(asyncio.gather(*[_archive_stop(p) for p in pod_ids]), timeout=5.0)
         except asyncio.TimeoutError:
             logger.warning(
                 "[PodManager] Pod-side log archive did not finish within 5 s; skipping it. "
@@ -6207,8 +6204,8 @@ class RunPodManager:
 
         try:
             from backend.pod_logs_archive import flush_now as _archive_flush, stop as _archive_stop
-            await asyncio.wait_for(_archive_flush(), timeout=3.0)
-            await asyncio.wait_for(_archive_stop(), timeout=3.0)
+            await asyncio.wait_for(_archive_flush(pid), timeout=3.0)
+            await asyncio.wait_for(_archive_stop(pid), timeout=3.0)
         except Exception:
             pass
 
@@ -6322,6 +6319,7 @@ class RunPodManager:
         in between. None = try the next one (the pod went back to the pool, or is gone).
         Raises when the parked pods were cleared meanwhile: that pod is deleted first.
         """
+        self._refuse_if_stopping()
         entry = self._shared.claim(pid, self.session_id)
         if entry is None:
             logger.info("[PodManager] Parked pod %s is already taken or gone — trying the next one (session '%s').", pid, self.session_id)
@@ -6330,7 +6328,7 @@ class RunPodManager:
         start_requested = False
 
         async def _stop_if_cleared() -> None:
-            if self._terminate_all_parked_seq == seq:
+            if self._terminate_all_parked_seq == seq and not self._stopping():
                 return
             logger.warning("[PodManager] Parked pods were cleared while pod %s was being woken for session '%s' — deleting it.", pid, self.session_id)
             ok = await self._delete_one_pod(pid)
@@ -6360,7 +6358,7 @@ class RunPodManager:
             if code == 404:
                 self._shared.release(pid, put_back=False)
                 _SESSION_POD_IDS.discard(pid)
-            elif code >= 400 or self._terminate_all_parked_seq != seq:
+            elif code >= 400 or self._terminate_all_parked_seq != seq or self._stopping():
                 ok = await self._delete_one_pod(pid)
                 self._shared.release(pid, put_back=ok is not True)
                 if ok is True:
@@ -6377,25 +6375,26 @@ class RunPodManager:
                     pass
             await _stop_if_cleared()
             _wake_req_ts = time.time()
-            try:
-                start_requested = True
-                async with httpx.AsyncClient(timeout=20.0) as client:
-                    resp = await client.post(
-                        f"{REST_URL}/pods/{pid}/action",
-                        json={"action": "start"},
-                        headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"},
-                    )
-            except Exception as exc:
-                logger.warning("[PodManager] Parked pod %s GPU busy — leaving parked and trying next (%s).", pid, exc)
-                await _stop_if_cleared()
-                return None
+            with self._inflight():
+                try:
+                    start_requested = True
+                    async with httpx.AsyncClient(timeout=20.0) as client:
+                        resp = await client.post(
+                            f"{REST_URL}/pods/{pid}/action",
+                            json={"action": "start"},
+                            headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"},
+                        )
+                except Exception as exc:
+                    logger.warning("[PodManager] Parked pod %s GPU busy — leaving parked and trying next (%s).", pid, exc)
+                    await _stop_if_cleared()
+                    return None
 
-            if resp.status_code == 404:
-                logger.info("[PodManager] Parked pod %s no longer exists (404) — removing from parked pool.", pid)
-                self._shared.release(pid, put_back=False)
-                _SESSION_POD_IDS.discard(pid)
-                await self._broadcast_parked_updated()
-                return None
+                if resp.status_code == 404:
+                    logger.info("[PodManager] Parked pod %s no longer exists (404) — removing from parked pool.", pid)
+                    self._shared.release(pid, put_back=False)
+                    _SESSION_POD_IDS.discard(pid)
+                    await self._broadcast_parked_updated()
+                    return None
             await _stop_if_cleared()
             if resp.status_code >= 400:
                 logger.warning("[PodManager] Parked pod %s GPU busy — leaving parked and trying next (HTTP %d: %s).", pid, resp.status_code, _redact(resp.text[:200]))
@@ -6481,6 +6480,7 @@ class RunPodManager:
     ) -> Optional[PodState]:
         """Try resuming a parked pod matching VRAM + model overlap; return ready PodState or None.
         Only parked pods whose purpose matches the request's purpose are considered (user decision 2026-12-21)."""
+        self._refuse_if_stopping()
         if not self._parked_pods:
             return None
         self._resuming += 1
@@ -8618,7 +8618,7 @@ class RunPodManager:
         # even if the pod is about to be terminated.
         try:
             from backend.pod_logs_archive import flush_now as _archive_flush
-            await _archive_flush()
+            await _archive_flush(self.state.pod_id or "")
         except Exception as exc:
             logger.warning("[PodManager] Archive flush_now during diagnostic dump FAILED: %s (archive is best-effort).", exc)
         # Each log is fetched with a fresh per-call client (the shared
@@ -8681,6 +8681,8 @@ class PodManagers:
         self._by_session: dict[str, RunPodManager] = {}
         self.app = RunPodManager(shared=self.shared)   # shared work only: it can never launch a pod
         self.app._is_app = True
+        self._closing_running = 0   # terminate_everything calls for app close still running
+        self._closing_seq = 0       # how many of those have ever started
 
     def get(self, session_id: str) -> RunPodManager:
         sid = str(session_id or "").strip()
@@ -8738,9 +8740,130 @@ class PodManagers:
         return ("Another chat session already has a pod running or launching. Only one pod can run at a time: "
                 "stop that pod, or wait for it to finish, then try again.")
 
-    async def terminate_everything(self, reason: str = "app close") -> dict[str, Any]:
-        """Every session's pod, the parked pool and everything else on the account."""
-        return await self.app.terminate_all_pods(reason)
+    def _everyone(self) -> list[RunPodManager]:
+        """Every manager that can own a pod: the sessions', the app one and the training ones."""
+        mine = list(self.shared.managers)
+        return mine + [m for m in list(_ALL_MANAGERS) if m._is_training_pod and m not in mine]
+
+    def reopen(self) -> None:
+        """Allow launches again (after the Terminate-all button)."""
+        self.shared.shutting_down = False
+        for m in self._everyone():
+            m._shutting_down = False
+
+    async def terminate_everything(self, reason: str = "app close", closing: Optional[bool] = None) -> dict[str, Any]:
+        """Every session's pod, training, the parked pool, providers, volumes and everything else on the account.
+
+        closing=True leaves launches blocked. Not given: only a "terminate-all" reason reopens them.
+        """
+        if closing is None:
+            closing = "terminate-all" not in str(reason or "").lower()
+        if closing:
+            self._closing_seq += 1
+            self._closing_running += 1
+        seq = self._closing_seq
+        try:
+            return await self._stop_everything(reason)
+        finally:
+            if closing:
+                self._closing_running -= 1
+            elif not self._closing_running and self._closing_seq == seq:
+                self.reopen()
+                logger.info("[PodManager] Terminate-all finished (reason: %s) — app keeps running, shutdown flag cleared.", reason)
+
+    async def _stop_everything(self, reason: str) -> dict[str, Any]:
+        app = self.app
+        managers = self._everyone()
+        # 1) Flag first: every race and launch checks it. 2) Races and keep-warm stop before any delete.
+        self.shared.shutting_down = True
+        for m in managers:
+            m._shutting_down = True
+        for m in managers:
+            m.request_race_cancel(reason)
+            m.cancel_keep_warm("terminate_everything")
+        terminated: list[str] = []
+        failed: list[str] = []
+        listing_error: list[Optional[str]] = [None]
+
+        def _busy() -> bool:
+            return any(m._inflight_creates for m in self._everyone())
+
+        async def _parked() -> None:
+            if app._parked_pods or self.shared.claimed or self.shared.parking_pod_ids:
+                res = await app.terminate_all_parked_pods(reason=reason)
+                terminated.extend(res.get("terminated") or [])
+                failed.extend(res.get("failed") or [])
+
+        async def _providers() -> None:
+            from backend.providers.registry import terminate_all_configured
+            res = await terminate_all_configured(reason)
+            logger.warning("[PodManager] terminate_everything (%s): other-provider sweep result: %s", reason, res or "no configured non-RunPod provider")
+            failed.extend(f"{k}: {v}" for k, v in (res or {}).items() if isinstance(v, str))
+
+        async def _account() -> None:
+            """Delete every other pod on the account, all at once."""
+            try:
+                listing = await app.list_all_pods()
+            except Exception as exc:
+                listing = {"ok": False, "error": str(exc)}
+            if not listing.get("ok"):
+                listing_error[0] = str(listing.get("error"))
+                logger.error("[PodManager] terminate_everything: could not list pods: %s", listing_error[0])
+                return
+            listing_error[0] = None
+            ids = []
+            for p in listing.get("pods", []):
+                pid = str(p.get("id") or "")
+                status = str(p.get("desired_status", "")).upper()
+                # Skip pods that are already gone (unless it is a leftover comfy-parked-* pod).
+                if not pid or pid in terminated or status == "TERMINATED":
+                    continue
+                if status == "EXITED" and not str(p.get("name") or "").startswith("comfy-parked-"):
+                    continue
+                ids.append(pid)
+            res = await asyncio.gather(*[app._delete_one_pod(i) for i in ids], return_exceptions=True)
+            for pid, ok in zip(ids, res):
+                (terminated if ok is True else failed).append(pid)
+                if ok is True:
+                    for m in self._everyone():
+                        m._all_pod_ids.discard(pid)
+
+        async def _run(*steps) -> None:
+            for res in await asyncio.gather(*steps, return_exceptions=True):
+                if isinstance(res, BaseException):
+                    logger.error("[PodManager] terminate_everything: a clean-up step FAILED: %r — check the RunPod and provider consoles.", res)
+                    failed.append(f"clean-up step: {res}")
+
+        async def _wait_creates(limit: Optional[float]) -> None:
+            start = time.monotonic()
+            while _busy() and (limit is None or time.monotonic() - start < limit):
+                await asyncio.sleep(0.2)
+
+        was_busy = _busy()
+        # 3) + first half of 4): every delete goes out together, so a caller's time limit cuts off none of them.
+        await _run(*[m._terminate_own(reason, terminated, failed) for m in managers],
+                   _parked(), _providers(), app._fast_boot_cleanup(reason), _account())
+        # 4) List again once in-flight creates have replied. If one is slow (its own request limit bounds it),
+        #    list now anyway and once more when it is back.
+        await _wait_creates(RACE_REQUEST_TIMEOUT_S)
+        await _run(_account())
+        if _busy():
+            await _wait_creates(None)
+            await _run(_account())
+        if was_busy:
+            await _run(app._fast_boot_cleanup(reason))
+        # 5) Reset every manager.
+        for m in self._everyone():
+            if m.state.pod_id or m.state.status in ("creating", "starting", "running", "terminating"):
+                m.state = PodState(status="offline")
+            m._all_pod_ids.clear()
+            m._runner_up_tasks.clear()
+            m._current_pod_models = []
+        done = list(dict.fromkeys(terminated))
+        bad = [p for p in dict.fromkeys(failed) if p not in done]
+        logger.warning("[PodManager] terminate_everything (%s): terminated %d pod(s) %s; %d failed %s; listing error: %s.",
+                       reason, len(done), done, len(bad), bad, listing_error[0])
+        return {"ok": not bad and listing_error[0] is None, "terminated": done, "failed": bad, "error": listing_error[0]}
 
 
 pod_managers = PodManagers()
