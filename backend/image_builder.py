@@ -318,24 +318,35 @@ def select_image_for_models(models: list[dict[str, Any]]) -> dict[str, Any]:
     """
     if not GHCR_ENABLED or not GHCR_USER:
         return {"image": None, "manifest": None, "baked": [], "to_download": [m.get("filename") for m in models]}
+    fallback_image = f"ghcr.io/{GHCR_USER.lower()}/{GHCR_IMAGE_PREFIX}-base:{GHCR_TAG}"
     manifest = load_manifest()
     base_manifest = manifest.get("base")
 
     # Use the ComfyUI-only base image for EVERY launch when it exists. No
     # models are baked, so every queued model downloads at boot.
     if base_manifest and base_manifest.get("image"):
-        # DOCKERFILE-FINGERPRINT STALENESS (2026-08-28, seen live): if the
-        # Dockerfile generation changed since the image was built (e.g. the
-        # ENTRYPOINT [] fix), the recorded image is STALE and must NOT be used —
-        # launching it would EXIT ~2s after create (the NVIDIA entrypoint
-        # wrapper runs first and conflicts with our bootstrap). Fall back to the
-        # default base image + full bootstrap instead of launching a broken pod.
+        image = base_manifest["image"]
         recorded_fp = base_manifest.get("dockerfile_fp")
         if recorded_fp and recorded_fp != _dockerfile_fp():
-            logger.error("[ImageBuilder] Base image %s is STALE (Dockerfile fingerprint %s != current %s) — falling back to the default base image + full bootstrap. Rebuild with scripts\\build_image.bat.",
-                         image, recorded_fp, _dockerfile_fp())
-            return {"image": None, "manifest": None, "baked": [], "to_download": [m.get("filename") for m in models]}
-        image = base_manifest["image"]
+            logger.info(
+                "[ImageBuilder] Local manifest base image %s has older dockerfile_fp (%s != %s); "
+                "using configured GHCR base image %s built via GitHub Actions.",
+                image, recorded_fp, _dockerfile_fp(), fallback_image,
+            )
+            return {
+                "image": fallback_image,
+                "manifest": {
+                    "family": "base",
+                    "image": fallback_image,
+                    "models": [],
+                    "custom_nodes": [
+                        "https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite",
+                        "https://github.com/rgthree/rgthree-comfy",
+                    ],
+                },
+                "baked": [],
+                "to_download": [m.get("filename") for m in models],
+            }
         logger.info("[ImageBuilder] Using the ComfyUI-only base image %s for %d queued model(s); all %d download at boot (no models baked).",
                     image, len(models), len(models))
         return {
@@ -345,16 +356,27 @@ def select_image_for_models(models: list[dict[str, Any]]) -> dict[str, Any]:
             "to_download": [m.get("filename") for m in models],
         }
 
-    # No base image built — the pod uses the default base image + full bootstrap.
-    # LOUD (2026-09-22, seen live): this used to be SILENT, so a toggle-ON launch
-    # that fell back to a full ComfyUI bootstrap looked like the toggle was
-    # ignored with no explanation in the log.
-    logger.warning(
-        "[ImageBuilder] No base image is recorded in the manifest — the pod will do a FULL ComfyUI "
-        "bootstrap (clone + pip install). If you built the base image, press Rebuild (or run "
-        "scripts\\build_image.bat) to record it."
+    # No base image recorded in dist/image_manifest.json — use the configured
+    # GHCR base image built via GitHub Actions.
+    logger.info(
+        "[ImageBuilder] No base image in dist\\image_manifest.json; "
+        "using configured GHCR base image %s built via GitHub Actions.",
+        fallback_image,
     )
-    return {"image": None, "manifest": None, "baked": [], "to_download": [m.get("filename") for m in models]}
+    return {
+        "image": fallback_image,
+        "manifest": {
+            "family": "base",
+            "image": fallback_image,
+            "models": [],
+            "custom_nodes": [
+                "https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite",
+                "https://github.com/rgthree/rgthree-comfy",
+            ],
+        },
+        "baked": [],
+        "to_download": [m.get("filename") for m in models],
+    }
 
 
 def is_stale() -> bool:

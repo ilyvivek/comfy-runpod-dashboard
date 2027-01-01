@@ -23,6 +23,7 @@ RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends aria2 g
 # runpod_manager.generate_bootstrap_script).
 RUN git clone --depth 1 https://github.com/comfyanonymous/ComfyUI /ComfyUI \
     && pip install --no-cache-dir -q -r /ComfyUI/requirements.txt \
+    && (pip install --no-cache-dir -q sageattention==1.0.6 || true) \
     && touch /ComfyUI/requirements.txt.installed
 
 # ---- Core custom-node packs (lean set baked so the pod never clones them) ----
