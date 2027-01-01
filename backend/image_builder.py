@@ -1,29 +1,19 @@
-"""Tiered GHCR boot-acceleration image builder (user-approved design 2026-08-27).
+"""Lean, model-free GHCR boot-acceleration image builder.
 
-The app can pre-bake ComfyUI + the custom-node packs + the commonly-used
-1-10 GB models into PUBLIC GitHub Container Registry images, so a pod skips the
-~1.5-3 min ComfyUI clone + pip + custom-node install floor at boot.
+The app pre-bakes ONLY the lean model-free `base` image into a PUBLIC GitHub
+Container Registry image:
+  - aria2, git, curl, uv
+  - ComfyUI + its pip dependencies (/ComfyUI/requirements.txt.installed)
+  - pod_status_helper.py (/opt/pod_status_helper.py)
+  - The 2 lean core custom nodes (ComfyUI-VideoHelperSuite, rgthree-comfy)
 
-TIERED DESIGN (from plans/boot_speed_plan.md, FINAL TIERED DESIGN):
-  Tier 1  - <1 GB (LoRAs, VAEs, embeddings, small nodes): ALWAYS downloaded at
-            boot, exactly as today. Never baked.
-  Tier 2  - 1 GB to <10 GB: AUTOMATICALLY baked into a per-family GHCR image as
-    a single layer (fits under the 10 GB layer cap). E.g. SD15/SDXL checkpoints,
-    the qwen3vl text encoder (~5 GB).
-  Tier 3  - >=10 GB (e.g. the 12.8 GB krea2 diffusion model): CANNOT be a single
-    GHCR layer. Fetched at boot as today. The chunked-layer trick is a FUTURE
-    optimization — this module leaves the seam for it but does NOT implement it.
-
-PER-FAMILY images (user decision 2026-08-27): each model family gets its own
-image "<prefix>-<family>:<tag>" so each image stays lean and a recipe only
-references the image that carries its base models.
+Models are NEVER baked into Docker layers; they always download at boot via
+aria2c while the lean image skips apt + ComfyUI + pip + core nodes.
 
 GHCR facts (VERIFIED 2026-08-27, do not re-research):
   - GHCR is currently 100% free for BOTH public AND private images.
-  - Hard limits: 10 GB per image LAYER; 10-minute push timeout; public images
-    cannot revert to private (delete + re-publish only).
   - Public = worldwide-visible. NEVER bake secrets. Tokens are pod ENV VARS at
-    runtime, never baked. A pre-push secret scan is mandatory (AGENTS.md rule 15).
+    runtime, never baked. A pre-push secret scan is mandatory.
 
 $0-idle is untouched: pods stay 100% ephemeral (volume=0, terminate-on-end);
 the image lives on GHCR (free) and is pulled into the pod's ephemeral container
@@ -89,20 +79,11 @@ _SECRET_PATTERNS = [
     r"(hf_|rpa_|sk-or-|ghp_|gho_|github_pat_)[A-Za-z0-9_\-]+",
 ]
 
-# The custom-node packs baked into EVERY family image (the well-known set from
-# the registry seed). A pod using a baked image skips cloning these at boot.
+# The 2 lean core custom-node packs baked into the model-free base image.
+# A pod using the baked image skips cloning these at boot.
 BAKED_CUSTOM_NODES: list[str] = [
-    "https://github.com/rgthree/rgthree-comfy",
     "https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite",
-    "https://github.com/ltdrdata/ComfyUI-Manager",
-    "https://github.com/ltdrdata/ComfyUI-Impact-Pack",
-    "https://github.com/Suzie1/ComfyUI_Comfyroll_CustomNodes",
-    "https://github.com/WASasquatch/was-node-suite-comfyui",
-    "https://github.com/ssitu/ComfyUI_UltimateSDUpscale",
-    "https://github.com/cubiq/ComfyUI_essentials",
-    "https://github.com/Kosinkadink/ComfyUI-Advanced-ControlNet",
-    "https://github.com/Kosinkadink/ComfyUI-AnimateDiff-Evolved",
-    "https://github.com/jamesWalker55/comfyui-various",
+    "https://github.com/rgthree/rgthree-comfy",
 ]
 
 # The base image the baked images are built FROM (must match BASE_IMAGE in
@@ -616,119 +597,14 @@ def _docker_available() -> bool:
 
 
 def build_and_push(family: str, models: list[dict[str, Any]]) -> dict[str, Any]:
-    """Build + push ONE per-family image to GHCR (public).
+    """Build + push the lean model-free base image to GHCR (public).
 
-    Steps:
-      1. Download each tier-2 model into a temp build context.
-      2. Generate the Dockerfile (base + ComfyUI + nodes + helper + per-model
-         COPY layers + manifest).
-      3. Secret-scan the context; abort if any secret is found.
-      4. `docker build` then `docker push` (public). Fail loudly on any layer
-         >10 GB or a push that exceeds 10 minutes.
-      5. Record the family in the manifest (with per-file sha256) and clear the
-         stale flag.
-
-    Returns {"ok": bool, "image": str, "error": str?}.
+    Models are never baked into Docker layers; they always download at boot via
+    aria2c. Regardless of `family`/`models`, this builds only the lean `base`
+    image via `build_base_image()`.
     """
-    if not GHCR_ENABLED or not GHCR_USER:
-        return {"ok": False, "error": "GHCR is not enabled (set GHCR_ENABLED=1 and GHCR_USER in .env)."}
-    if not GHCR_TOKEN:
-        return {"ok": False, "error": "GHCR_TOKEN is not set in .env — needed to push to GHCR."}
-    if shutil.which("docker") is None:
-        return {"ok": False, "error": "Docker CLI not found on this machine — install Docker Desktop and ensure 'docker' is on PATH."}
-    if not _docker_available():
-        return {"ok": False, "error": "Docker is not running — start Docker Desktop and try again. (The build was skipped; no terminal window was opened.)"}
-
-    image = f"ghcr.io/{_ghcr_user()}/{GHCR_IMAGE_PREFIX}-{family}:{GHCR_TAG}"
-    tier2 = [m for m in models if _is_tier2(m.get("size_mb"))]
-    if not tier2:
-        return {"ok": False, "error": f"Family '{family}' has no tier-2 (1-10 GB) models to bake."}
-
-    with tempfile.TemporaryDirectory(prefix="comfy-image-") as tmp:
-        ctx = Path(tmp)
-        # 1. Download tier-2 models into the context.
-        baked_entries: list[dict[str, Any]] = []
-        for m in tier2:
-            filename = m.get("filename")
-            mtype = m.get("type") or "models"
-            url = m.get("url") or ""
-            if not filename or not url:
-                continue
-            dest = ctx / "models" / mtype / filename
-            try:
-                _download_model(url, dest)
-            except Exception as exc:
-                logger.error("[ImageBuilder] Failed to download %s for baking: %s", filename, exc)
-                return {"ok": False, "error": f"Could not download '{filename}' for baking: {exc}"}
-            baked_entries.append({
-                "filename": filename,
-                "type": mtype,
-                "url": url,
-                "size_mb": round(dest.stat().st_size / (1024 * 1024), 1),
-                "sha256": _sha256(dest),
-            })
-
-        # 2. Generate the Dockerfile.
-        dockerfile = _generate_dockerfile(baked_entries)
-        (ctx / "Dockerfile").write_text(dockerfile, encoding="utf-8")
-        # The Dockerfile does `COPY pod_status_helper.py /opt/pod_status_helper.py`,
-        # so the helper's source must be INSIDE the build context (bug 2026-08-27:
-        # the build failed with "/pod_status_helper.py: not found").
-        helper_src = _pod_status_helper_source()
-        if helper_src:
-            (ctx / "pod_status_helper.py").write_text(helper_src, encoding="utf-8")
-        else:
-            logger.error("[ImageBuilder] pod_status_helper.py source unavailable — the baked image will lack the boot-progress reporter.")
-            (ctx / "pod_status_helper.py").write_text("# placeholder - helper unavailable\n", encoding="utf-8")
-        # Write the manifest into the context so it lands at POD_MANIFEST_PATH.
-        (ctx / "image_manifest.json").write_text(
-            json.dumps({"family": family, "models": baked_entries}, indent=2), encoding="utf-8")
-
-        # 3. Secret scan.
-        secrets = _secret_scan(ctx)
-        if secrets:
-            return {"ok": False, "error": "Secret scan failed — refusing to build a public image: " + "; ".join(secrets[:3])}
-
-        # 4. Build + push. The build is retried on TRANSIENT daemon connection
-        # drops ("rpc error: EOF") that happen when pushing a multi-GB context
-        # (seen live 2026-08-27). A real Dockerfile error is NOT retried.
-        try:
-            build = _run_with_retry(["docker", "build", "-t", image, ctx], timeout=900)
-        except subprocess.TimeoutExpired:
-            return {"ok": False, "error": "docker build exceeded 15 min on every attempt — aborting."}
-        if build.returncode != 0:
-            logger.error("[ImageBuilder] docker build FAILED:\n%s", (build.stderr or "")[-2000:])
-            return {"ok": False, "error": f"docker build failed: {(build.stderr or '')[-500:]}"}
-
-        # Login to GHCR with the PAT (public image push).
-        try:
-            login = _run(["docker", "login", "ghcr.io", "-u", GHCR_USER, "--password-stdin"], 60)
-        except subprocess.TimeoutExpired:
-            return {"ok": False, "error": "docker login timed out."}
-        if login.returncode != 0:
-            logger.error("[ImageBuilder] docker login FAILED:\n%s", login.stderr[-1000:])
-            return {"ok": False, "error": f"docker login failed: {login.stderr[-300:]}"}
-
-        try:
-            push = _run(["docker", "push", image], 1800)
-        except subprocess.TimeoutExpired:
-            return {"ok": False, "error": "docker push exceeded 30 min — the image may be too large or the upload is very slow."}
-        if push.returncode != 0:
-            logger.error("[ImageBuilder] docker push FAILED:\n%s", push.stderr[-2000:])
-            return {"ok": False, "error": f"docker push failed: {push.stderr[-500:]}"}
-
-    # 5. Record the manifest + clear stale.
-    manifest = load_manifest()
-    manifest.setdefault("families", {})[family] = {
-        "image": image,
-        "built_at": time.time(),
-        "stale": False,
-        "models": baked_entries,
-        "custom_nodes": BAKED_CUSTOM_NODES,
-    }
-    save_manifest(manifest)
-    logger.info("[ImageBuilder] Built + pushed image %s with %d baked model(s).", image, len(baked_entries))
-    return {"ok": True, "image": image, "baked": len(baked_entries)}
+    logger.info("[ImageBuilder] Model-free lean image mode: building base image instead of per-family '%s'.", family)
+    return build_base_image()
 
 
 def build_base_image() -> dict[str, Any]:
@@ -1080,21 +956,23 @@ def _dockerfile_fp() -> str:
     return hashlib.sha256(_generate_dockerfile([]).encode("utf-8")).hexdigest()[:16]
 
 
-def _generate_dockerfile(baked_entries: list[dict[str, Any]]) -> str:
-    """Generate the Dockerfile for one family image.
+def _generate_dockerfile(baked_entries: list[dict[str, Any]] | None = None) -> str:
+    """Generate the lean, model-free Dockerfile for the `base` image.
 
-    Base = runpod/pytorch (matches BASE_IMAGE). Installs aria2/git, clones
-    ComfyUI + pip installs, clones + installs the baked custom-node packs,
-    copies pod_status_helper.py to /opt/, adds each tier-2 model as its own
-    COPY layer (each <10 GB), and writes the manifest to POD_MANIFEST_PATH.
+    Base = runpod/pytorch (matches BASE_IMAGE). Installs aria2, git, curl, uv,
+    clones ComfyUI + pip installs, clones + installs the 2 lean core custom-node
+    packs, copies pod_status_helper.py to /opt/, and writes the manifest to
+    POD_MANIFEST_PATH. Models are never baked; they always download at boot via
+    aria2c.
     """
     lines = [
         f"FROM {BASE_IMAGE}",
         "",
-        "# Tiered GHCR boot-acceleration image (generated by backend/image_builder.py)",
+        "# Lean, model-free GHCR boot-acceleration image (generated by backend/image_builder.py)",
         "# Public image: NEVER bake secrets. Tokens are pod ENV VARS at runtime.",
         "",
-        "RUN apt-get update -qq && apt-get install -y -qq aria2 git >/dev/null 2>&1 || true",
+        "RUN apt-get update -qq && apt-get install -y -qq aria2 git curl >/dev/null 2>&1 || true \\",
+        "    && pip install -q uv",
         "",
         "# ---- ComfyUI itself (cloned + pip-installed so the pod skips this floor) ----",
         "# The marker file tells the bootstrap pip is already done (baked pod skips it).",
@@ -1102,7 +980,7 @@ def _generate_dockerfile(baked_entries: list[dict[str, Any]]) -> str:
         "    && pip install -q -r /ComfyUI/requirements.txt \\",
         "    && touch /ComfyUI/requirements.txt.installed",
         "",
-        "# ---- Custom-node packs (baked so the pod never clones them) ----",
+        "# ---- Core custom-node packs (lean set baked so the pod never clones them) ----",
     ]
     for url in BAKED_CUSTOM_NODES:
         name = url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
@@ -1114,14 +992,6 @@ def _generate_dockerfile(baked_entries: list[dict[str, Any]]) -> str:
         "",
         "# ---- Pod status helper (baked to a known path) ----",
         "COPY pod_status_helper.py /opt/pod_status_helper.py",
-        "",
-        "# ---- Tier-2 model layers (one per model, each < 10 GB) ----",
-    ]
-    for m in baked_entries:
-        src = f"models/{m.get('type')}/{m.get('filename')}"
-        dest = f"/ComfyUI/models/{m.get('type')}/{m.get('filename')}"
-        lines.append(f"COPY {src} {dest}")
-    lines += [
         "",
         "# ---- Baked manifest (the boot-time verifier reads this) ----",
         "COPY image_manifest.json /opt/image_manifest.json",

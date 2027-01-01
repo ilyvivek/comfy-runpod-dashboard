@@ -1522,6 +1522,7 @@ class RunPodManager:
         baked_manifest: Optional[dict[str, Any]] = None,
         fast_boot: bool = False,
         park_persist: bool = False,
+        priority_models: Optional[set[str]] = None,
     ) -> str:
         # FAST-BOOT: lives on /workspace/ComfyUI directly (network volume).
         # PARK-PERSIST: cold boot downloads onto fast local SSD (/ComfyUI) so
@@ -1718,7 +1719,8 @@ class RunPodManager:
             '  U_T0=$(date +%s)',
             '  if timeout 900 "$1" -m pip install -q uv > /tmp/pip_uv.log 2>&1; then',
             '    echo "[bootstrap] TORCH: uv installer ready in $(( $(date +%s) - U_T0 )) s"',
-            '    if timeout 900 "$1" -m uv pip install --python "$1" --index-url "$TORCH_INDEX" $TORCH_PKGS > "$3" 2>&1; then TORCH_INSTALLER="uv"; return 0; fi',
+            '    mkdir -p /tmp/uv_cache',
+            '    if timeout 900 env UV_CACHE_DIR=/tmp/uv_cache "$1" -m uv pip install --python "$1" --index-url "$TORCH_INDEX" $TORCH_PKGS > "$3" 2>&1; then TORCH_INSTALLER="uv"; return 0; fi',
             '    echo "[bootstrap] WARNING: uv torch install FAILED - falling back to pip. Last lines:"; tail -n 8 "$3"',
             '  else echo "[bootstrap] WARNING: uv could not be installed - using pip for torch. Last lines:"; tail -n 5 /tmp/pip_uv.log; fi',
             '  TORCH_INSTALLER="pip fallback"',
@@ -1727,7 +1729,10 @@ class RunPodManager:
             'if [ "$TORCH_VARIANT" != "cu13" ]; then',
             '  DRV_CUDA="$(nvidia-smi 2>/dev/null | grep -o "CUDA Version: [0-9][0-9]*\\.[0-9]*" | head -n 1 | sed "s/CUDA Version: //" || true)"',
             '  DRV_MAJ="${DRV_CUDA%%.*}"',
-            '  if [ -n "$DRV_MAJ" ] && [ "$DRV_MAJ" -ge 13 ] 2>/dev/null; then TORCH_VARIANT="cu13"; TORCH_AUTO13="1"; TORCH_PKGS="torch==2.9.0 torchvision==0.24.0 torchaudio==2.9.0"; TORCH_NOTE="driver CUDA $DRV_CUDA >= 13.0, switching to cu130 torch (expected torch 2.9.0+cu130)";',
+            '  GPU_CC="$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -n 1 | tr -d "[:space:]" || true)"',
+            '  GPU_CC_MAJ="${GPU_CC%%.*}"',
+            '  if [ -n "$DRV_MAJ" ] && [ "$DRV_MAJ" -ge 13 ] 2>/dev/null && [ -n "$GPU_CC_MAJ" ] && [ "$GPU_CC_MAJ" -ge 9 ] 2>/dev/null; then TORCH_VARIANT="cu13"; TORCH_AUTO13="1"; TORCH_PKGS="torch==2.9.0 torchvision==0.24.0 torchaudio==2.9.0"; TORCH_NOTE="driver CUDA $DRV_CUDA >= 13.0 and GPU compute cap $GPU_CC >= 9.0, switching to cu130 torch (expected torch 2.9.0+cu130)";',
+            '  elif [ -n "$DRV_MAJ" ] && [ "$DRV_MAJ" -ge 13 ] 2>/dev/null; then TORCH_NOTE="GPU compute cap ${GPU_CC:-unknown} < 9.0, staying on base cu128 torch";',
             '  else TORCH_NOTE="driver CUDA ${DRV_CUDA:-unknown} < 13.0 (or unreadable), staying on cu128"; fi',
             'fi',
             'if [ "$PERSIST_MODE" = "1" ]; then',
@@ -1869,12 +1874,12 @@ class RunPodManager:
             'if [ "$PERSIST_MODE" = "1" ] && [ -f "$FAST_BOOT_MARKER" ]; then',
             '  echo "[bootstrap] PERSIST MODE: /workspace ready — skipping blocking apt"',
             '  if [ "$PARK_PERSIST" = "1" ] && ! command -v aria2c >/dev/null 2>&1; then',
-            '    (apt-get update -qq && apt-get install -y -qq aria2 git curl ca-certificates >/dev/null 2>&1 && update-ca-certificates >/dev/null 2>&1 || true) &',
+            '    (apt-get -o Acquire::Languages=none -o Acquire::GzipIndexes=true update -qq && apt-get install -y -qq --no-install-recommends aria2 git curl ca-certificates >/dev/null 2>&1 && update-ca-certificates >/dev/null 2>&1 || true) &',
             '  fi',
             'elif command -v aria2c >/dev/null 2>&1 && command -v git >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then',
-            '  echo "[bootstrap] Download tools already installed — skipping apt"',
+            '  echo "[bootstrap] Download tools already installed — skipping apt (0s)"',
             "else",
-            "  apt-get update -qq && apt-get install -y -qq aria2 git curl ca-certificates >/dev/null 2>&1 && update-ca-certificates >/dev/null 2>&1 || true",
+            "  apt-get -o Acquire::Languages=none -o Acquire::GzipIndexes=true update -qq && apt-get install -y -qq --no-install-recommends aria2 git curl ca-certificates >/dev/null 2>&1 && update-ca-certificates >/dev/null 2>&1 || true",
             "fi",
             # TIMING DIAGNOSTIC (2026-09-23): the apt install runs BEFORE the
             # tarball, but no TIMING line covered it — a slow apt phase was
@@ -2116,7 +2121,16 @@ class RunPodManager:
             "DL_LOGS=()",
             "DL_DESTS=()",
             "DL_WATCHES=()",
+            "DL_PRIO_WATCHES=()",
+            "DL_BG_WATCHES=()",
         ]
+
+        _prio_set = {p for p in (priority_models or set()) if p}
+        if _prio_set:
+            resolved_models = sorted(
+                resolved_models,
+                key=lambda m: 0 if (m.get("filename") or m.get("url", "").rsplit("/", 1)[-1] or "model.bin") in _prio_set else 1,
+            )
 
         for m in resolved_models:
             mtype = m.get("type", "checkpoints")
@@ -2204,6 +2218,11 @@ class RunPodManager:
                 f'DL_LOGS[$DL_N]="$DL_LOG"\n'
                 f'DL_DESTS[$DL_N]="$DL_DEST"\n'
                 f'DL_WATCHES[$DL_N]="$DL_WATCH"\n'
+                + (
+                    f'DL_PRIO_WATCHES+=("$DL_WATCH")\n'
+                    if (not _prio_set or filename in _prio_set)
+                    else f'DL_BG_WATCHES+=("$DL_WATCH")\n'
+                )
             )
         # SPLICE THE MODEL-DOWNLOAD BLOCK IN after the download tools (apt) and
         # BEFORE the ComfyUI source fetch (reorder 2026-11-26). The marker sits
@@ -2479,11 +2498,21 @@ class RunPodManager:
             f'( for _i in $(seq 1 900); do if curl -sf -m 2 -o /dev/null http://127.0.0.1:{COMFYUI_PORT}/system_stats; then python3 /tmp/pod_status.py mark "ComfyUI answering"; break; fi; sleep 1; done ) >/dev/null 2>&1 &',
             'echo "[bootstrap] TIMING: ComfyUI launched in background (overlapped with model downloads) at $(( $(date +%s) - BOOT_T0 )) s"',
             "",
-            "# ---- Wait for all parallel downloads ----",
-            'echo "[bootstrap] All downloads launched in parallel — waiting for them to finish..."',
-            "for i in $(seq 1 $DL_N); do",
-            '  wait "${DL_WATCHES[$i]}" 2>/dev/null || true',
-            "done",
+            "# ---- Wait for parallel downloads (priority first if staged) ----",
+            'echo "[bootstrap] All downloads launched in parallel — waiting for priority/required downloads..."',
+            'if [ "${#DL_PRIO_WATCHES[@]}" -gt 0 ]; then',
+            '  for _pw in "${DL_PRIO_WATCHES[@]}"; do',
+            '    wait "$_pw" 2>/dev/null || true',
+            '  done',
+            'else',
+            '  for i in $(seq 1 $DL_N); do',
+            '    wait "${DL_WATCHES[$i]}" 2>/dev/null || true',
+            '  done',
+            'fi',
+            'if [ "${#DL_BG_WATCHES[@]}" -gt 0 ]; then',
+            '  echo "[bootstrap] Priority models ready — ${#DL_BG_WATCHES[@]} non-priority model(s) continuing in background"',
+            '  ( for _bw in "${DL_BG_WATCHES[@]}"; do wait "$_bw" 2>/dev/null || true; done; echo "[bootstrap] Background non-priority model downloads finished at $(( $(date +%s) - BOOT_T0 )) s" ) &',
+            'fi',
             "for i in $(seq 1 $DL_N); do",
             '  dest="${DL_DESTS[$i]}"',
             '  if [ ! -f "$dest" ] || [ -f "$dest.aria2" ]; then',
