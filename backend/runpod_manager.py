@@ -2687,14 +2687,6 @@ class RunPodManager:
             _spd_lines.append('echo "[bootstrap] SPEED: ComfyUI speed switches in use: ${SPEED_FLAGS:-(none)}"')
         lines += _spd_lines
         lines += [
-            'for p in /ComfyUI/models/*/*.part_00; do',
-            '  [ -f "$p" ] || continue',
-            '  target="${p%.part_00}"',
-            '  if [ ! -f "$target" ]; then',
-            '    echo "[Bootstrap] Reassembling baked model $(basename "$target")..."',
-            '    cat "${target}".part_* > "$target" && rm -f "${target}".part_*',
-            '  fi',
-            'done',
             'python3 /tmp/pod_status.py stage "Launching ComfyUI" 2>/dev/null || true',
             'python3 /tmp/pod_status.py detail "Starting ComfyUI (overlapped with model downloads)" 2>/dev/null || true',
             f'echo "[bootstrap] Launching ComfyUI on port {COMFYUI_PORT}"',
@@ -8058,19 +8050,6 @@ class RunPodManager:
                             # SAME failure trial for the DC/GPU-universe (binary by
                             # threshold — identical to gpu_stats semantics).
                             self._record_dc_boot(None, False)
-                            if getattr(self, "_launch_use_baked_image", False):
-                                try:
-                                    from backend.image_builder import record_boot_image_outcome
-                                    record_boot_image_outcome(
-                                        self.state.gpu_label or self.state.gpu_id or "",
-                                        self.state.cloud_type or "",
-                                        getattr(self, "_launch_image_mode", "lean"),
-                                        success=False,
-                                        total_boot_s=None,
-                                        family=getattr(self, "_launch_image_family", ""),
-                                    )
-                                except Exception:
-                                    pass
                         except Exception as _cd_exc:
                             logger.info("[PodManager] GPU cooldown threshold record failed (%s) — cooldowns only.", _cd_exc)
                 if on_progress and _emit_slow_boot:
@@ -8263,19 +8242,6 @@ class RunPodManager:
                                     # only, never generation time).
                                     self._record_dc_boot(_boot_elapsed_s, True,
                                                          float(self.state.cost_per_hr or 0.0))
-                                    if getattr(self, "_launch_use_baked_image", False):
-                                        try:
-                                            from backend.image_builder import record_boot_image_outcome
-                                            record_boot_image_outcome(
-                                                self.state.gpu_label or self.state.gpu_id or "",
-                                                self.state.cloud_type or "",
-                                                getattr(self, "_launch_image_mode", "lean"),
-                                                success=True,
-                                                total_boot_s=_boot_elapsed_s,
-                                                family=getattr(self, "_launch_image_family", ""),
-                                            )
-                                        except Exception:
-                                            pass
                                     # The session volume is now filled: every later pod of
                                     # this session mounts it and skips setup + downloads.
                                     if self._fast_boot_volume:
