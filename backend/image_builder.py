@@ -301,24 +301,178 @@ def group_library_by_family(lib: dict[str, Any]) -> dict[str, list[dict[str, Any
 
 # ------------------------------------------------------------------ selection
 
-def select_image_for_models(models: list[dict[str, Any]]) -> dict[str, Any]:
-    """Pick the baked image for a set of queued models.
+FAMILY_BAKED_MODELS: dict[str, list[dict[str, str]]] = {
+    "image": [{"filename": "krea2_turbo_fp8_scaled.safetensors", "type": "diffusion_models"}],
+    "video": [{"filename": "minimax_h3_fl2va_pruned_fp8_scaled.safetensors", "type": "checkpoints"}],
+}
+
+_BOOT_IMAGE_STATS_FILENAME = "boot_image_stats.json"
+_BOOT_IMAGE_ROLLING_LIMIT = 20
+_GHCR_EXISTS_TTL_S = 600.0
+_ghcr_exists_cache: dict[tuple[str, str], tuple[bool, float]] = {}
+
+
+def _boot_image_stats_path() -> Path:
+    from backend.data_paths import data_file
+    return data_file(_BOOT_IMAGE_STATS_FILENAME)
+
+
+def _load_boot_image_stats() -> dict[str, Any]:
+    path = _boot_image_stats_path()
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (json.JSONDecodeError, OSError):
+        return {}
+
+
+def _save_boot_image_stats(data: dict[str, Any]) -> None:
+    path = _boot_image_stats_path()
+    try:
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(path)
+    except OSError as exc:
+        logger.warning("[ImageBuilder] Could not write %s: %s", path, exc)
+
+
+def record_boot_image_outcome(
+    gpu_type: str,
+    cloud_type: str,
+    image_mode: str,
+    success: bool,
+    total_boot_s: float | None,
+) -> None:
+    """Record a lean vs baked boot outcome for a (gpu_type, cloud_type) pair."""
+    mode = "baked" if image_mode == "baked" else "lean"
+    key = f"{(gpu_type or '').strip() or 'unknown'}|{(cloud_type or 'unknown').strip().lower() or 'unknown'}"
+    stats = _load_boot_image_stats()
+    bucket = stats.setdefault(key, {"lean": [], "baked": [], "total_runs": 0})
+    entries = bucket.setdefault(mode, [])
+    if not isinstance(entries, list):
+        entries = []
+        bucket[mode] = entries
+    entries.append({
+        "ok": bool(success),
+        "boot_s": round(float(total_boot_s), 1) if total_boot_s is not None else None,
+        "ts": time.time(),
+    })
+    if len(entries) > _BOOT_IMAGE_ROLLING_LIMIT:
+        bucket[mode] = entries[-_BOOT_IMAGE_ROLLING_LIMIT:]
+    bucket["total_runs"] = int(bucket.get("total_runs") or 0) + 1
+    _save_boot_image_stats(stats)
+
+
+def _median_boot_s(entries: list[dict[str, Any]]) -> float | None:
+    vals = sorted(
+        float(e["boot_s"])
+        for e in entries
+        if e.get("ok") and e.get("boot_s") is not None
+    )
+    if not vals:
+        return None
+    mid = len(vals) // 2
+    if len(vals) % 2 == 1:
+        return vals[mid]
+    return (vals[mid - 1] + vals[mid]) / 2.0
+
+
+def choose_image_mode(gpu_type: str, cloud_type: str) -> tuple[str, str]:
+    """Choose 'lean' or 'baked' for (gpu_type, cloud_type) based on recorded boot stats."""
+    key = f"{(gpu_type or '').strip() or 'unknown'}|{(cloud_type or 'unknown').strip().lower() or 'unknown'}"
+    stats = _load_boot_image_stats()
+    bucket = stats.get(key) or {}
+    lean = bucket.get("lean") or []
+    baked = bucket.get("baked") or []
+    total_runs = int(bucket.get("total_runs") or (len(lean) + len(baked)))
+
+    if len(lean) < 3 or len(baked) < 3:
+        if len(baked) <= len(lean):
+            return "baked", f"exploring (baked={len(baked)}/3, lean={len(lean)}/3)"
+        return "lean", f"exploring (lean={len(lean)}/3, baked={len(baked)}/3)"
+
+    lean_rate = sum(1 for e in lean if e.get("ok")) / len(lean)
+    baked_rate = sum(1 for e in baked if e.get("ok")) / len(baked)
+    lean_med = _median_boot_s(lean)
+    baked_med = _median_boot_s(baked)
+
+    if abs(baked_rate - lean_rate) > 0.10:
+        winner = "baked" if baked_rate > lean_rate else "lean"
+    elif baked_med is not None and lean_med is not None:
+        winner = "baked" if baked_med <= lean_med else "lean"
+    else:
+        winner = "baked" if baked_rate >= lean_rate else "lean"
+
+    if total_runs > 0 and total_runs % 10 == 0:
+        recheck = "lean" if winner == "baked" else "baked"
+        return (
+            recheck,
+            f"periodic 1-in-10 re-check of {recheck} (run #{total_runs}; "
+            f"baked={baked_rate:.0%} med={baked_med}s, lean={lean_rate:.0%} med={lean_med}s)",
+        )
+
+    return (
+        winner,
+        f"exploit {winner} (baked={baked_rate:.0%} n={len(baked)} med={baked_med}s, "
+        f"lean={lean_rate:.0%} n={len(lean)} med={lean_med}s)",
+    )
+
+
+def select_image_for_models(
+    models: list[dict[str, Any]],
+    gpu_type: str = "",
+    cloud_type: str = "",
+) -> dict[str, Any]:
+    """Pick the baked image (family or lean base) for a set of queued models.
 
     Returns {"image": <ref or None>, "manifest": <manifest or None>,
-    "baked": [filenames baked], "to_download": [filenames not baked]}.
-
-    (2026-08-27, user decision): ONLY the ComfyUI-only BASE image is used. It
-    carries ComfyUI + pip + the baked custom-node packs + pod_status_helper but
-    NO models, so EVERY model downloads at pod start (exactly as before the
-    image existed). The base image only removes the network-bound ComfyUI clone
-    + pip install floor — the main source of node-variance in boot time.
-
-    Returns image=None when GHCR is disabled or the base image is not built
-    (the pod then uses the default base image and does the full bootstrap).
+    "baked": [filenames baked], "to_download": [filenames not baked],
+    "image_mode": "lean" | "baked"}.
     """
+    all_filenames = [m.get("filename") for m in models]
     if not GHCR_ENABLED or not GHCR_USER:
-        return {"image": None, "manifest": None, "baked": [], "to_download": [m.get("filename") for m in models]}
-    fallback_image = f"ghcr.io/{GHCR_USER.lower()}/{GHCR_IMAGE_PREFIX}-base:{GHCR_TAG}"
+        return {
+            "image": None,
+            "manifest": None,
+            "baked": [],
+            "to_download": all_filenames,
+            "image_mode": "lean",
+        }
+
+    queued_names = {str(m.get("filename") or "").strip() for m in models if m.get("filename")}
+    matched_family: str | None = None
+    for fam in ("video", "image"):
+        fam_models = FAMILY_BAKED_MODELS.get(fam) or []
+        if any(fm["filename"] in queued_names for fm in fam_models):
+            matched_family = fam
+            break
+
+    if matched_family:
+        fam_repo = f"{_ghcr_user()}/{GHCR_IMAGE_PREFIX}-{matched_family}"
+        if _ghcr_image_exists(fam_repo, GHCR_TAG):
+            mode, reason = choose_image_mode(gpu_type, cloud_type)
+            logger.info("[ImageBuilder] %s (%s): picked %s — %s",
+                        gpu_type or "unknown", cloud_type or "unknown", mode, reason)
+            if mode == "baked":
+                fam_image = f"ghcr.io/{fam_repo}:{GHCR_TAG}"
+                fam_models = FAMILY_BAKED_MODELS[matched_family]
+                baked_set = {fm["filename"] for fm in fam_models}
+                return {
+                    "image": fam_image,
+                    "manifest": {
+                        "family": matched_family,
+                        "image": fam_image,
+                        "models": list(fam_models),
+                        "custom_nodes": list(BAKED_CUSTOM_NODES),
+                    },
+                    "baked": [fn for fn in all_filenames if fn in baked_set],
+                    "to_download": [fn for fn in all_filenames if fn not in baked_set],
+                    "image_mode": "baked",
+                }
+
+    fallback_image = f"ghcr.io/{_ghcr_user()}/{GHCR_IMAGE_PREFIX}-base:{GHCR_TAG}"
     manifest = load_manifest()
     base_manifest = manifest.get("base")
 
@@ -339,13 +493,11 @@ def select_image_for_models(models: list[dict[str, Any]]) -> dict[str, Any]:
                     "family": "base",
                     "image": fallback_image,
                     "models": [],
-                    "custom_nodes": [
-                        "https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite",
-                        "https://github.com/rgthree/rgthree-comfy",
-                    ],
+                    "custom_nodes": list(BAKED_CUSTOM_NODES),
                 },
                 "baked": [],
-                "to_download": [m.get("filename") for m in models],
+                "to_download": all_filenames,
+                "image_mode": "lean",
             }
         logger.info("[ImageBuilder] Using the ComfyUI-only base image %s for %d queued model(s); all %d download at boot (no models baked).",
                     image, len(models), len(models))
@@ -353,7 +505,8 @@ def select_image_for_models(models: list[dict[str, Any]]) -> dict[str, Any]:
             "image": image,
             "manifest": base_manifest,
             "baked": [],
-            "to_download": [m.get("filename") for m in models],
+            "to_download": all_filenames,
+            "image_mode": "lean",
         }
 
     # No base image recorded in dist/image_manifest.json — use the configured
@@ -369,13 +522,11 @@ def select_image_for_models(models: list[dict[str, Any]]) -> dict[str, Any]:
             "family": "base",
             "image": fallback_image,
             "models": [],
-            "custom_nodes": [
-                "https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite",
-                "https://github.com/rgthree/rgthree-comfy",
-            ],
+            "custom_nodes": list(BAKED_CUSTOM_NODES),
         },
         "baked": [],
-        "to_download": [m.get("filename") for m in models],
+        "to_download": all_filenames,
+        "image_mode": "lean",
     }
 
 
@@ -789,8 +940,13 @@ def _ghcr_image_exists(repo: str, tag: str) -> bool:
     """True if a PUBLIC GHCR image `repo:tag` exists (anonymous pull token).
 
     Read-only, no auth needed for public images. Never raises — returns False on
-    any error (offline, private, missing).
+    any error (offline, private, missing). Cached in-memory for 10 minutes.
     """
+    now = time.time()
+    cached = _ghcr_exists_cache.get((repo, tag))
+    if cached is not None and (now - cached[1]) < _GHCR_EXISTS_TTL_S:
+        return cached[0]
+    exists = False
     try:
         with httpx.Client(timeout=20.0) as client:
             tok = client.get(
@@ -802,12 +958,14 @@ def _ghcr_image_exists(repo: str, tag: str) -> bool:
             r = client.get(f"https://ghcr.io/v2/{repo}/tags/list", headers=headers)
             if r.status_code != 200:
                 logger.info("[ImageBuilder] GHCR tags/list for %s returned HTTP %s.", repo, r.status_code)
-                return False
-            tags = (r.json() or {}).get("tags") or []
-            return tag in tags
+            else:
+                tags = (r.json() or {}).get("tags") or []
+                exists = tag in tags
     except Exception as exc:
         logger.info("[ImageBuilder] GHCR check for %s:%s failed (%s).", repo, tag, exc)
-        return False
+        exists = False
+    _ghcr_exists_cache[(repo, tag)] = (exists, now)
+    return exists
 
 
 # Compressed -> extracted size factor for a pytorch/ComfyUI image. The registry
