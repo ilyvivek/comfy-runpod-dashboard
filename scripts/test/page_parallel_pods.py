@@ -1,4 +1,4 @@
-"""Two (then ten) sessions that each have a pod, against a mock server. Companion of page_parallel_sessions.py."""
+"""Two (then ten) sessions that each have a pod (with the session menu and delete question), against a mock server. Companion of page_parallel_sessions.py."""
 import json, mimetypes, re, sys, threading, time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlsplit, parse_qs
@@ -9,6 +9,7 @@ TEN = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"]
 sessions, active = {}, ["A"]
 PODS, JOBS = {}, []
 patches, posts, gets = [], [], []   # (sid, body) / (path, id in query, body) / (path, id)
+GONE, BROKEN, deletes = set(), set(), []   # deleted ids / ids whose delete answers 502 / (id, confirmed)
 for s in TEN:
     sessions[s] = {"id": s, "title": "Ses " + s, "outputs": [], "history": [], "chat_html": "", "messages": [], "experiment_state": {}, "messages_count": 0}
 T0 = time.time()
@@ -41,7 +42,7 @@ class H(BaseHTTPRequestHandler):
             try: data = open(FE + p[8:], "rb").read()
             except Exception: return self.send({}, 404)
             return self.send(data, ctype=mimetypes.guess_type(p)[0] or "application/octet-stream")
-        if p == "/api/sessions": return self.send({"sessions": [sessions[i] for i in TEN], "groups": [], "active_id": active[0]})
+        if p == "/api/sessions": return self.send({"sessions": [sessions[i] for i in TEN if i not in GONE], "groups": [], "active_id": active[0]})
         if p.startswith("/api/sessions/"): return self.send({"session": sessions.get(p.split("/")[3], {})})
         if p == "/api/pod/status":
             gets.append((p, sid))
@@ -52,6 +53,17 @@ class H(BaseHTTPRequestHandler):
             return self.send({"count": len(live), "pods": live})
         if p == "/api/queue": return self.send({"ok": True, "jobs": [j for j in JOBS if not sid or j["session_id"] == sid]})
         return self.send({})
+    def do_DELETE(self):
+        p, _ = self.parts(); sid = p.split("/")[3]
+        yes = parse_qs(urlsplit(self.path).query).get("confirm", [""])[0] == "1"
+        deletes.append((sid, yes))
+        pd = PODS.get(sid); n = sum(1 for j in JOBS if j["session_id"] == sid and j["status"] in ("pending", "preparing", "generating"))
+        if (pd or n) and not yes:
+            return self.send({"detail": {"code": "session_busy", "pod": pd and {"status": pd["status"], "gpu": pd["gpu_label"], "cost_per_hr": pd["cost_per_hr"]}, "jobs": n}}, 409)
+        if sid in BROKEN: return self.send({"detail": "The pod of this session could not be stopped."}, 502)
+        GONE.add(sid); PODS.pop(sid, None); JOBS[:] = [j for j in JOBS if j["session_id"] != sid]
+        if active[0] == sid: active[0] = next(i for i in TEN if i not in GONE)
+        self.send({"ok": True, "active_id": active[0]})
     def do_PATCH(self):
         b = self.body(); sid = self.path.split("/")[3]
         patches.append((sid, json.loads(json.dumps(b)))); sessions[sid].update(b); self.send({"session": sessions[sid]})
@@ -226,6 +238,73 @@ with sync_playwright() as pw:
           (sessions["B"].get("cost_usd"), [(r.get("pod_id"), r.get("open"), r.get("cost")) for r in recs]))
     go("A")
     check("5 A's saved cost untouched", abs(sessions["A"].get("cost_usd", 0) - 0.11) < 0.001, sessions["A"].get("cost_usd"))
+    # ---- check 6: the session menu acts on its own session, without opening it ----
+    go("A")
+    PODS["A"] = pod("A"); PODS["B"] = pod("B", "running", True, 2.22, 2.0)
+    JOBS[:] = [job("B", "generating")]
+    ev("queue_updated", {"jobs": JOBS}); poll(1500)
+    row = lambda sid: "#ah-ses-list .ah-ses-row[data-ses-id='%s']" % sid
+    def menu(sid):
+        pg.keyboard.press("Escape")
+        pg.click(row(sid), button="right", force=True, timeout=5000)
+        return pg.evaluate("[...document.querySelectorAll('#ah-ses-ctx [data-ctx]')].map(b => b.dataset.ctx)")
+    def pick(ctx):
+        n = len(posts)
+        pg.click("#ah-ses-ctx [data-ctx='%s']" % ctx, timeout=5000); pg.wait_for_timeout(900)
+        return [(p, i) for p, i, _ in posts[n:] if p.startswith(("/api/pod/", "/api/queue/"))]
+    got = menu("B")
+    check("6 background B with pod and job: its entries", got == ["rename", "cancel-jobs", "park-pod", "stop-pod", "delete"], got)
+    inside = pg.evaluate("() => { const r = document.getElementById('ah-ses-ctx').getBoundingClientRect(); return r.bottom <= innerHeight && r.right <= innerWidth }")
+    check("6 the menu is inside the window", inside)
+    mark = pg.evaluate("window.__manualPodStopAt || 0")
+    for ctx, path in (("cancel-jobs", "/api/queue/cancel-all"), ("park-pod", "/api/pod/park"), ("stop-pod", "/api/pod/terminate")):
+        menu("B"); sent = pick(ctx)
+        check("6 B %s sends B's id only" % ctx, sent == [(path, "B")], sent)
+    check("6 B's Stop never marked the open session as stopped by hand", (pg.evaluate("window.__manualPodStopAt || 0")) == mark)
+    check("6 the open session stayed A", pg.evaluate("window.__ahGetActiveSessionId()") == "A")
+    got = menu("D")
+    check("6 idle D: only Rename and Delete", got == ["rename", "delete"], got)
+    # a reply running in the background (app.js's stop is stubbed)
+    pg.evaluate("() => { const c = window.__chatState; window.__stopped = []; window.__wasBusy = c.isSessionBusy; window.__hadStop = c.stopReply; c.isSessionBusy = id => id === 'D'; delete c.stopReply; }")
+    got = menu("D")
+    check("6 no background Stop reply without app.js's stopReply", got == ["rename", "delete"], got)
+    pg.evaluate("() => { window.__chatState.stopReply = id => window.__stopped.push(id); }")
+    got = menu("D"); pick("stop-reply") if "stop-reply" in got else None
+    check("6 Stop the reply stops D's only", pg.evaluate("window.__stopped") == ["D"], (got, pg.evaluate("window.__stopped")))
+    pg.evaluate("() => { const c = window.__chatState; c.isSessionBusy = window.__wasBusy; if (window.__hadStop) c.stopReply = window.__hadStop; else delete c.stopReply; }")
+    menu("A"); sent = pick("stop-pod")
+    check("6 the open session's Stop its pod sends A", sent == [("/api/pod/terminate", "A")], sent)
+    every = [(p, i) for p, i, _ in posts if p in ("/api/pod/terminate", "/api/pod/park", "/api/queue/cancel-all")]
+    check("6 still no stop call without an id", all(i for _, i in every), every)
+
+    # ---- check 7: deleting a session asks only when it is busy ----
+    PODS["A"] = pod("A"); PODS["B"] = pod("B", "running", True, 2.22, 2.0); PODS.pop("C", None)
+    JOBS[:] = [job("B", "generating")]
+    ev("queue_updated", {"jobs": JOBS}); poll(1500)
+    asks = lambda: pg.evaluate("[...document.querySelectorAll('.ah-ask:not(.ah-fade-out)')].map(e => e.innerText)")
+    def x(sid, times=1):
+        n = len(deletes)
+        pg.evaluate("a => { for (let i = 0; i < a[1]; i++) document.querySelector(a[0] + ' [data-ses-del]').click(); }", [row(sid), times])
+        pg.wait_for_timeout(900)
+        return deletes[n:]
+    sent = x("B", 2); q = asks()
+    check("7 a busy session asks once, even when clicked twice", len(q) == 1 and sent == [("B", False)], (q, sent))
+    check("7 the question names the GPU, price, job and buttons", q and all(m in q[0] for m in ("GPUBBB", "$2.00", "1 job", "parks the pod", "Keep it", "Delete session")), q)
+    n = len(deletes)
+    pg.click(".ah-ask .ah-ask-cancel"); pg.wait_for_timeout(900)
+    check("7 Keep it: no confirmed delete, row stays", not deletes[n:] and pg.query_selector(row("B")) and not pg.query_selector(row("B") + ".leaving"), deletes[n:])
+    BROKEN.add("B"); x("B"); pg.click(".ah-ask .ah-ask-ok"); pg.wait_for_timeout(1200)
+    body = pg.inner_text("body")
+    check("7 502 keeps the row and shows the message", pg.query_selector(row("B")) and not pg.query_selector(row("B") + ".leaving") and "could not be stopped" in body, deletes[-2:])
+    BROKEN.clear(); n, m = len(deletes), len(posts)
+    x("B"); pg.click(".ah-ask .ah-ask-ok"); pg.wait_for_timeout(1500)
+    check("7 Yes sends confirm=1 and the row goes", deletes[n:] == [("B", False), ("B", True)] and not pg.query_selector(row("B")), deletes[n:])
+    check("7 A's pod untouched", "A" in PODS and not [p for p, _, _ in posts[m:] if p in ("/api/pod/terminate", "/api/pod/park")], posts[m:])
+    sent = x("C")
+    check("7 an idle session is deleted at once, no question", sent == [("C", False)] and not asks() and not pg.query_selector(row("C")), (sent, asks()))
+    x("A"); pg.click(".ah-ask .ah-ask-ok"); pg.wait_for_timeout(2000)
+    now = pg.evaluate("window.__ahGetActiveSessionId()")
+    check("7 deleting the open session opens another one", now == active[0] != "A" and not pg.query_selector(row("A")), now)
     check("no page error in the whole run", not errs, errs[:5])
     br.close()
 srv.shutdown()

@@ -173,6 +173,7 @@
         ratings: ratingsReady ? loadJsonMap(STORAGE_RATINGS) : {},
         moreUsage: loadJsonMap(STORAGE_MORE_USAGE),
         tab: "all",
+        session: null,             // set only by crdGalleryShowSession; dropped on leaving the Gallery
         query: "",
         groupBy: "session",
         renderLimit: PAGE_SIZE,
@@ -341,11 +342,107 @@
         return "Unsorted session";
     }
 
+    // ------------------------------------------------------------- one session's files (three-dots menu)
+    const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+    function addSessionFile(f, date, name) {
+        if (!name) return;
+        if (date) { f.dated.add(`${date}|${name}`); f.datedNames.add(name); }
+        else f.bare.add(name);
+    }
+
+    function addSessionUrl(f, url) {
+        try {
+            const u = new URL(String(url || ""), location.origin);
+            if (!/^https?:$/.test(u.protocol)) return;
+            const name = u.searchParams.get("name");
+            if (name) { addSessionFile(f, u.searchParams.get("date") || "", name); return; }
+            const p = u.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+            if (p.length >= 2) addSessionFile(f, DAY_RE.test(p[p.length - 2]) ? p[p.length - 2] : "", p[p.length - 1]);
+        } catch { /* not a picture address */ }
+    }
+
+    // A name known with its day matches that day only; a name known without one matches any day.
+    function inSession(f, it) {
+        return (it.pieces || [it]).some((p) => f.dated.has(K(p)) || (f.bare.has(p.name) && !f.datedNames.has(p.name)));
+    }
+
+    // "job:" keys carry no file name, and the thumbs cover only a few files: the saved session
+    // (and, for a job that saved several files, the queue) says which files the keys mean.
+    async function resolveSessionFiles(f, keys) {
+        const sid = encodeURIComponent(f.id);
+        const hasJobs = keys.some((k) => k.startsWith("job:"));
+        const [ses, queue] = await Promise.allSettled([
+            apiJson(`/api/sessions/${sid}`),
+            hasJobs ? apiJson(`/api/queue?session_id=${sid}`) : Promise.resolve(null),
+        ]);
+        const s = ses.status === "fulfilled" && ses.value && ses.value.session;
+        if (s) {
+            for (const r of (s.outputs || [])) if (r && r.kind !== "pod") addSessionFile(f, r.date || "", r.name || "");
+            for (const u of [...(s.thumbs || []), ...(s.added_thumbs || [])]) addSessionUrl(f, u);
+        } else {
+            glog(`Could not read session ${f.id}; showing only the files its keys and thumbnails name.`, "warn");
+        }
+        const mine = new Set(keys);
+        const jobs = queue.status === "fulfilled" && queue.value && queue.value.jobs;
+        for (const j of (jobs || [])) {
+            if (!mine.has("job:" + j.job_id)) continue;
+            for (const raw of (j.output_files || [])) {
+                const p = String(raw).replace(/\\/g, "/").split("/");
+                const name = p.pop();
+                addSessionFile(f, DAY_RE.test(p[p.length - 1] || "") ? p[p.length - 1] : "", name);
+            }
+        }
+        f.pending = false;
+        if (state.session !== f) return;
+        const n = state.items.filter((it) => inSession(f, it)).length;
+        glog(`Session filter "${f.title}": ${keys.length} saved key(s), ${n} of ${state.items.length} gallery item(s) match.`);
+        renderGallery();
+    }
+
+    function showSession(o) {
+        if (!o || !o.id || !isAhOn()) return;
+        const keys = (o.keys || []).map(String);
+        const f = { id: String(o.id), title: String(o.title || "New session"), dated: new Set(), datedNames: new Set(), bare: new Set(), pending: true };
+        for (const k of keys) if (k.startsWith("img:")) addSessionFile(f, "", k.slice(4));
+        for (const u of (o.thumbs || [])) addSessionUrl(f, u);
+        state.session = f;
+        state.tab = "all";
+        state.query = "";
+        state.renderLimit = PAGE_SIZE;
+        state.selected.clear();
+        setSelecting(false);
+        const input = $("ah-gal-search-input");
+        if (input) { input.value = ""; $("ah-gal-search-clear").hidden = true; }
+        renderTabs();
+        const view = $("view-gallery");
+        const wasOpen = !!(view && view.classList.contains("active"));
+        if (AH() && typeof AH().goView === "function") AH().goView("gallery");
+        renderGallery();
+        if (wasOpen) refreshData(false);   // otherwise entering the view refreshes by itself
+        resolveSessionFiles(f, keys);
+    }
+    window.crdGalleryShowSession = showSession;
+
+    function clearSessionFilter() {
+        if (!state.session) return;
+        state.session = null;
+        state.renderLimit = PAGE_SIZE;
+    }
+
+    function updateSessionBar() {
+        const bar = $("ah-gal-sesbar");
+        if (!bar) return;
+        bar.hidden = !state.session;
+        if (state.session) $("ah-gal-ses-name").textContent = `Session: ${state.session.title}`;
+    }
+
     function filteredItems() {
         const q = state.query.trim().toLowerCase();
         const toks = q ? q.split(/\s+/).filter(Boolean) : [];
         return state.items.filter((it) => {
             if (state.pendingDeletes.has(K(it))) return false;
+            if (state.session && !inSession(state.session, it)) return false;
             const isFav = state.favorites.has(it.name);
             const isExp = state.expKeys.has(K(it));
             const isTrain = !!it.training;
@@ -645,6 +742,10 @@
             '<button type="button" class="ah-gal-btn" id="ah-gal-review-btn" data-tip="Swipe through the images shown here and keep, favourite or delete · R">Quick review</button>' +
             '<button type="button" class="ah-gal-btn" id="ah-gal-select-btn" data-tip="Pick several images, then act on them together · Ctrl+A selects all shown">Select</button>' +
             "</div>" +
+            '<div class="ah-gal-colctl" id="ah-gal-sesbar" hidden>' +
+            '<span class="ah-gal-ses-chip"><span class="ah-gal-ses-name" id="ah-gal-ses-name"></span>' +
+            '<button type="button" class="ah-gal-search-clear" id="ah-gal-ses-x" aria-label="Show all pictures" data-tip="Show all pictures again">✕</button></span>' +
+            "</div>" +
             '<div class="ah-gal-colctl" id="ah-gal-colctl" hidden>' +
             '<span class="ah-gal-colctl-name" id="ah-gal-colctl-name"></span>' +
             '<button type="button" class="ah-gal-btn" id="ah-gal-col-rename" data-tip="Rename this collection">Rename</button>' +
@@ -712,6 +813,11 @@
             state.renderLimit = PAGE_SIZE;
             renderGallery();
             searchInput.focus();
+        });
+
+        $("ah-gal-ses-x").addEventListener("click", () => {
+            clearSessionFilter();
+            renderGallery();
         });
 
         $("ah-gal-groupby").addEventListener("change", (e) => {
@@ -958,6 +1064,7 @@
         if (!body) return;
         updateBatchBar();
         updateColCtl();
+        updateSessionBar();
 
         const items = filteredItems();
         state.visList = items;
@@ -966,11 +1073,16 @@
             if (state.hoverBar) state.hoverBar.remove();
             state.hoverTile = null;
             const inCol = state.tab.startsWith("col:");
-            if (state.loading && !state.items.length) {
+            const ses = state.session;
+            const sesWaiting = ses && (ses.pending || (!state.loadedOnce && !state.loadError));
+            if ((state.loading && !state.items.length) || sesWaiting) {
                 body.innerHTML = `<div class="ah-gal-empty ah-gal-loading" role="status">Loading gallery…<div class="ah-gal-grid" aria-hidden="true">${'<span class="ah-gal-ghost"></span>'.repeat(8)}</div></div>`;
             } else if (state.loadError && !state.items.length) {
                 body.innerHTML = `<div class="ah-gal-empty" role="alert">Could not load the gallery (${esc(state.loadError)}). <button type="button" class="ah-gal-btn" id="ah-gal-retry">Try again</button></div>`;
                 $("ah-gal-retry").addEventListener("click", () => refreshData(true));
+            } else if (ses) {
+                const has = state.items.some((it) => inSession(ses, it));
+                body.innerHTML = `<div class="ah-gal-empty">${has ? "Nothing from this session matches the search or tab." : "This session has no pictures or videos in the Gallery."}</div>`;
             } else {
                 body.innerHTML = `<div class="ah-gal-empty">${state.query ? "No images match your search." : (inCol ? "This collection is empty. Select images and use “Collection” to add them." : "No outputs yet — generated images and videos will appear here.")}</div>`;
             }
@@ -4397,6 +4509,7 @@
                 const isActive = gv.classList.contains("active");
                 const entered = isActive && !wasActive;
                 wasActive = isActive;
+                if (!isActive) clearSessionFilter();
                 if (!isAhOn() || !entered) return;
                 buildGalleryShell();
                 refreshData(!state.loadedOnce);

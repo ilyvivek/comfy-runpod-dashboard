@@ -1,1 +1,1 @@
-Parallel chat sessions: stages 1-3, most of stage 4 and the stage 5 hourly spending limit are in the source. Still missing: the delete question and per-session stop buttons (stage 4), and the Stop-during-launch fixes. Delete this file when those are done and the user has allowed a build.
+Parallel chat sessions: the user ALLOWED the rebuild on 2027-01-01. Everything except the three-dots session menu on screen (frontend/ah/ah_create.js) is in the source. Delete this file when the menu is done and its checks pass, run scripts/apply_parallel_ai_text.py, then build.

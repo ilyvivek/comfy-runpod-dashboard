@@ -76,6 +76,7 @@
         owner: {},
         outputs: [],          // saved output records of the ACTIVE session (persisted in sessions.json)
         sessionBusy: false,   // a switch / new session is in progress
+        deleting: false,      // a delete (or its question) is in progress
         saveTimer: 0,
         lastSavedSig: "",
         searchOpen: false,
@@ -189,7 +190,10 @@
         try { data = await res.json(); } catch (e) { data = null; }
         if (!res.ok) {
             const detail = (data && (data.detail || data.error)) || `HTTP ${res.status}`;
-            throw new Error(detail);
+            const err = new Error(detail);
+            err.status = res.status;
+            err.detail = detail;
+            throw err;
         }
         return data || {};
     }
@@ -1719,14 +1723,51 @@
         }
     }
 
+    // The server refused to delete a busy session: say what is running and ask. True = delete it.
+    async function askDeleteBusy(id, busy) {
+        if (typeof askUser !== "function") return false;
+        const pod = busy.pod, n = Number(busy.jobs) || 0;
+        const ses = S.sessions.find((x) => x.id === id);
+        const lines = [];
+        if (pod) {
+            const rate = Number(pod.cost_per_hr) || 0;
+            lines.push(`A pod is running for this session${pod.gpu ? ` on ${pod.gpu}` : ""}${rate > 0 ? `, costing $${rate.toFixed(2)} an hour` : ""}.`);
+        }
+        if (n) lines.push(n === 1 ? "1 job is not finished." : `${n} jobs are not finished.`);
+        const will = [];
+        if (n) will.push(n === 1 ? "cancels the job" : "cancels the jobs");
+        if (pod) will.push("parks the pod (or stops it if parking is off)");
+        lines.push(will.length ? `Deleting the session ${will.join(" and ")}.` : "This session is still busy.");
+        const before = new Set(document.querySelectorAll(".ah-ask"));
+        const answer = askUser({ title: `Delete "${(ses && ses.title) || "this session"}"?`, text: lines.join("\n\n"), confirmLabel: "Delete session", danger: true });
+        for (const box of document.querySelectorAll(".ah-ask")) {
+            const keep = !before.has(box) && box.querySelector(".ah-ask-cancel");
+            if (keep) keep.textContent = "Keep it";
+        }
+        return answer;
+    }
+
     async function deleteSession(id) {
-        if (S.sessionBusy) return;
+        if (S.sessionBusy || S.deleting) return;   // one delete (and one question) at a time
+        S.deleting = true;
         S.sessionBusy = true;
+        let locked = true;   // whether sessionBusy is ours to release
         try {
+            const url = `/api/sessions/${encodeURIComponent(id)}`;
+            let wasActive = id === S.activeId, res;
+            try {
+                res = await apiJson(url, { method: "DELETE" });
+            } catch (err) {
+                if (!(err.status === 409 && err.detail && err.detail.code === "session_busy")) throw err;
+                S.sessionBusy = locked = false;   // the other sessions stay usable while the question is open
+                if (!(await askDeleteBusy(id, err.detail))) { clog(`Kept session ${id}.`); return; }
+                if (S.sessionBusy) { AH.toast("Another session change is still running - try Delete again.", "error"); return; }
+                S.sessionBusy = locked = true;
+                wasActive = id === S.activeId;   // the open session may have changed meanwhile
+                res = await apiJson(`${url}?confirm=1`, { method: "DELETE" });
+            }
             const rowEl = document.querySelector(`#ah-ses-list .ah-ses-row[data-ses-id="${CSS.escape(id)}"]`);
             if (rowEl) { rowEl.classList.add("leaving"); await new Promise((r) => setTimeout(r, 170)); }
-            const wasActive = id === S.activeId;
-            const res = await apiJson(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
             if (wasActive && res.active_id) {
                 const got = await apiJson(`/api/sessions/${encodeURIComponent(res.active_id)}/activate`, { method: "POST" });
                 S.activeId = res.active_id;
@@ -1738,8 +1779,10 @@
             clog(`Deleted session ${id}.`);
         } catch (err) {
             AH.toast("Could not delete session: " + (err && err.message || err), "error");
+            clog(`Delete of session ${id} failed: ${err && err.message || err}`, "warn");
         } finally {
-            S.sessionBusy = false;
+            if (locked) S.sessionBusy = false;
+            S.deleting = false;
         }
     }
 
@@ -8066,7 +8109,62 @@
         initCreateHandles();
     }
 
-    // Long-press (touch) or right-click on a session row: a small Rename / Delete menu.
+    // What is going on in ONE session right now (open or in the background).
+    function sessionActivity(sid) {
+        const cs = window.__chatState;
+        const open = typeof window.crdSessionId === "function" && window.crdSessionId() === sid;
+        const by = window.crdPodBySession;
+        const st = (by && by[sid]) || LIVE_PODS.get(sid);
+        return {
+            open,
+            // a background reply can only be stopped if app.js offers stopReply
+            reply: !!(cs && cs.isSessionBusy && cs.isSessionBusy(sid) && (open || typeof cs.stopReply === "function")),
+            jobs: (window.crdAllJobs || []).filter((j) => j && j.session_id === sid && ["pending", "preparing", "generating"].includes(j.status)).length,
+            pod: !!(st && ["creating", "starting", "running"].includes(st.status)),
+        };
+    }
+
+    // A stop action from the session menu. It never opens the session and never sends an empty id
+    // (an empty id on terminate stops EVERY session's pod).
+    async function sessionAction(sid, what) {
+        if (!sid) { AH.toast("No session was picked - nothing was done.", "error"); return; }
+        const now = sessionActivity(sid);
+        const ses = S.sessions.find((x) => x.id === sid);
+        const name = `"${(ses && ses.title) || sid}"`;
+        const post = async (path) => {
+            const res = await apiJson(`${path}?session_id=${encodeURIComponent(sid)}`, { method: "POST" });
+            if (res && res.ok === false) throw new Error(res.error || "the server refused");
+            return res;
+        };
+        clog(`Session menu: ${what} for ${sid}${now.open ? " (open)" : " (background)"}.`);
+        try {
+            if (what === "stop-reply") {
+                if (!now.reply) { AH.toast(`No reply is running in ${name}.`, "success"); return; }
+                if (now.open) $("assistant-send").click();   // the Send button is Stop while a reply runs
+                else window.__chatState.stopReply(sid);
+                AH.toast(`Reply stopped in ${name}.`, "success");
+            } else if (what === "cancel-jobs") {
+                if (now.open && typeof cancelAllQueue === "function") { await cancelAllQueue(); return; }
+                const res = await post("/api/queue/cancel-all");
+                AH.toast(`Cancelled ${res.cancelled || 0} job(s) in ${name}.`, "success");
+            } else if (what === "park-pod") {
+                if (now.open && typeof window.crdParkPod === "function") await window.crdParkPod();
+                else await post("/api/pod/park");
+                AH.toast(`Pod of ${name} parked (or deleted if it could not be parked) - billing stopped.`, "success");
+            } else if (what === "stop-pod") {
+                // app.js's own Stop: toasts the result, and marks the manual stop for that session only
+                if (typeof terminatePod === "function") await terminatePod(sid);
+                else { await post("/api/pod/terminate"); AH.toast(`Pod of ${name} stopped - billing stopped.`, "success"); }
+            }
+        } catch (err) {
+            const warn = what === "park-pod" || what === "stop-pod" ? " - CHECK THE RUNPOD CONSOLE to make sure the pod is stopped!" : "";
+            AH.toast(`That did not work for ${name}: ${err && err.message || err}${warn}`, "error");
+            clog(`Session menu ${what} for ${sid} failed: ${err && err.message || err}${warn}`, "error");
+        }
+        if (typeof window.crdPollNow === "function") window.crdPollNow();
+    }
+
+    // Long-press (touch) or right-click on a session row: Rename, the session's stop controls, Delete.
     function wireSessionContextMenu() {
         const list = $("ah-ses-list");
         if (!list || list._ctxWired) return;
@@ -8075,14 +8173,19 @@
         if (!menu) {
             menu = document.createElement("div");
             menu.id = "ah-ses-ctx"; menu.hidden = true; menu.setAttribute("role", "menu");
-            menu.innerHTML = `<button type="button" class="ah-hv-item" data-ctx="rename" role="menuitem">Rename</button>` +
-                `<button type="button" class="ah-hv-item" data-ctx="delete" role="menuitem">Delete session</button>`;
             document.body.appendChild(menu);
         }
         let timer = null, startX = 0, startY = 0, targetId = "";
         const close = () => { menu.hidden = true; };
+        const item = (ctx, label) => `<button type="button" class="ah-hv-item" data-ctx="${ctx}" role="menuitem">${label}</button>`;
         const openAt = (id, x, y) => {
             targetId = id;
+            const now = sessionActivity(id);
+            menu.innerHTML = item("rename", "Rename") +
+                (now.reply ? item("stop-reply", "Stop the reply") : "") +
+                (now.jobs ? item("cancel-jobs", "Cancel its jobs") : "") +
+                (now.pod ? item("park-pod", "Park its pod") + item("stop-pod", "Stop its pod") : "") +
+                item("delete", "Delete session");
             menu.hidden = false;
             const w = menu.offsetWidth || 180, h = menu.offsetHeight || 96;
             menu.style.left = Math.max(8, Math.min(x, window.innerWidth - w - 8)) + "px";
@@ -8115,6 +8218,7 @@
             if (!b) return;
             const id = targetId; close();
             if (b.dataset.ctx === "delete") { deleteSession(id); return; }
+            if (b.dataset.ctx !== "rename") { sessionAction(id, b.dataset.ctx); return; }
             if (id !== S.activeId) { try { await switchSession(id); } catch (err) { return; } }
             const t = $("ah-session-title");
             if (t) t.click();

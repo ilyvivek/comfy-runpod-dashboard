@@ -1166,6 +1166,8 @@ html.ah .ah-gal-tab.add { min-width: 36px; padding: 0 10px; font-size: 18px; col
 html.ah .ah-gal-colctl { display: flex; align-items: center; gap: 8px; padding: 8px 24px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
 html.ah .ah-gal-colctl[hidden] { display: none !important; }
 html.ah .ah-gal-colctl-name { margin-right: auto; font-size: 13.5px; color: var(--text); font-weight: 500; }
+html.ah .ah-gal-ses-chip { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; padding: 3px 5px 3px 14px; border-radius: 999px; border: 1px solid rgba(var(--accent-rgb), .38); background: var(--field); font: 500 13.5px Jost, system-ui, sans-serif; color: var(--text); }
+html.ah .ah-gal-ses-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html.ah .ah-gal-btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, transparent); }
 html.ah .ah-gal-btn.danger-fill { background: var(--danger); color: #fff; border-color: transparent; }
 html.ah #ah-gallery-shell { position: relative; }

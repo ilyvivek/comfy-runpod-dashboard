@@ -13195,6 +13195,15 @@ async function init() {
         busy() { return activeChatRuns.size > 0; },
         busySessions() { return Array.from(activeChatRuns.keys()); },
         isSessionBusy(id) { return !!id && activeChatRuns.has(id); },
+        // Stop one session's reply, also in the background; false when none is running there.
+        stopReply(sid) {
+            const ctrl = activeChatRuns.get(sid);
+            if (!ctrl) return false;
+            try { ctrl.abort(); } catch (e) { /* ignore */ }
+            activeChatRuns.delete(sid);
+            syncAssistantSendButton();
+            return true;
+        },
         syncSendButton: syncAssistantSendButton,
         get() { return chatSnapshot(firstChat()); },
         show: showChat,
