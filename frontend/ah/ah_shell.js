@@ -91,8 +91,7 @@
             const b = $("ah-btn-park");
             b.disabled = true;
             try {
-                const r = await fetch("/api/pod/park", { method: "POST" });
-                if (!r.ok) throw new Error("HTTP " + r.status);
+                await window.crdParkPod();   // the open session's pod, never another's; throws when refused
                 AH.log("Park request accepted.", "ok");
                 AH.toast("Pod parked (or deleted if it could not be parked) - billing stopped.", "success");
             } catch (err) {
