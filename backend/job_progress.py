@@ -29,6 +29,17 @@ _PRE_SHARE = {"load": 0.6, "loras": 0.05, "prompt": 0.3, "inputs": 0.05}
 _POST_SHARE = {"decode": 0.6, "audio": 0.15, "faces": 0.3, "upscale": 0.8, "smooth": 0.4, "encode": 0.15}
 _OUTPUT_CLASSES = ("SaveImage", "PreviewImage", "VHS_VideoCombine", "SaveVideo", "SaveAnimatedWEBP")
 LONG_UNKNOWN_S = 20.0
+_VIDEO_WRITERS = ("VHS_VideoCombine", "SaveVideo", "SaveWEBM", "SaveAnimatedWEBP")
+MAX_NODES_SHOWN = 80
+
+
+def _unit(cls: str, key: str) -> str:
+    """What a node's progress counter counts; "" when its class does not say."""
+    if key == "sample":
+        return "steps"
+    if cls in _VIDEO_WRITERS:
+        return "frames"
+    return "tiles" if "tiled" in cls.lower() else ""
 
 
 def classify(class_type: str) -> str:
@@ -132,11 +143,20 @@ def join_expected(graph: dict[str, Any]) -> bool:
 
 
 class _Node:
-    __slots__ = ("key", "est", "lead", "steps", "done", "start", "secs")
+    __slots__ = ("key", "est", "lead", "steps", "done", "start", "secs",
+                 "count", "total", "seq", "spoke", "cached", "timed")
 
     def __init__(self, key: str) -> None:
         self.key, self.est, self.lead, self.steps = key, 0.0, 0.0, 0
         self.done, self.start, self.secs = False, None, 0.0
+        self.cached, self.timed = False, False
+        self.reset_counter()
+
+    def reset_counter(self) -> None:
+        # The progress numbers ComfyUI itself reported for this node (None = it gave none).
+        self.count: Optional[int] = None
+        self.total: Optional[int] = None
+        self.seq, self.spoke = 0, False
 
 
 class JobProgress:
@@ -167,6 +187,7 @@ class JobProgress:
         self.value_at = 0.0
         self.intervals: list[float] = []
         self.sub: tuple[int, int] = (0, 0)
+        self.seq = 0
         self.frozen: Optional[dict[str, Any]] = None
 
     # -------------------------------------------------------------- set-up
@@ -251,6 +272,7 @@ class JobProgress:
         if node.start is not None:
             node.secs += max(0.0, self.clock() - node.start)
             node.start = None
+            node.timed = True
         node.done = True
 
     def _enter(self, nid: str) -> None:
@@ -272,7 +294,8 @@ class JobProgress:
             seen.add(src)
             self._finish_node(src)
             stack.extend(s for s, _ in _links(self.graph.get(src) or {}))
-        node.done = False
+        node.done = node.cached = False
+        node.reset_counter()
         node.start = self.clock()
         self.current = nid
         self.value = self.max = 0
@@ -290,6 +313,11 @@ class JobProgress:
             self.keys.insert(at, "other")
         self.stage_key = "other"
 
+    def _count(self, node: _Node, value: int, top: int) -> None:
+        if top > 0:
+            self.seq += 1
+            node.count, node.total, node.seq = value, top, self.seq
+
     def on_event(self, etype: str, data: dict[str, Any]) -> None:
         if self.state in ("done", "failed", "cancelled") or not self.graph or self.comfy_done_at:
             return
@@ -299,6 +327,9 @@ class JobProgress:
         elif etype == "execution_cached":
             self._run()
             for nid in data.get("nodes") or []:
+                node = self.nodes.get(str(nid))
+                if node is not None and not node.done:
+                    node.cached = True
                 self._finish_node(str(nid))
         elif etype == "executing":
             self._run()
@@ -323,8 +354,10 @@ class JobProgress:
             node = self.nodes[self.current]
             if not node.key and top > 1:
                 self._make_other()
+            node.spoke = True
             if node.key != "sample":
                 self.sub = (value, top)
+                self._count(node, value, top)
                 return
             now = self.clock()
             if value > self.value and self.value >= 1:
@@ -334,6 +367,18 @@ class JobProgress:
                 self.value, self.value_at = value, now
             self.max = top or node.steps
             node.steps = self.max
+            self._count(node, self.value, self.max)
+        elif etype == "progress_state":
+            # Fallback only: numbers for the running node when no "progress" message came for it.
+            # Never for sampling, and it does not feed the time estimate.
+            node = self.nodes.get(self.current or "")
+            entries = data.get("nodes")
+            entry = entries.get(self.current) if node is not None and isinstance(entries, dict) else None
+            if not isinstance(entry, dict) or node.spoke or node.key == "sample" or entry.get("state") != "running":
+                return
+            value, top = _int(entry.get("value")), _int(entry.get("max"))
+            if top > 1 and (value, top) != (node.count, node.total):  # 0 of 1 is ComfyUI's placeholder
+                self._count(node, value, top)
 
     def comfy_done(self) -> None:
         """ComfyUI finished: what is left is joining / saving on this PC."""
@@ -470,10 +515,48 @@ class JobProgress:
                     state = "part"  # some of it has run, e.g. one loader of several
             if key == self.stage_key and self.state == "running":
                 state = "active"
+            current = self.nodes.get(self.current or "")
+            if state == "active" and current is not None and current.key == key:
+                counted = current  # a new pass / node must not show the previous one's numbers
+            else:
+                counted = max((n for n in members if n.total is not None), key=lambda n: n.seq, default=None)
+            done = counted.count if counted else None
+            unit = ""
+            if counted is not None and done is not None:
+                unit = _unit(self._cls(next(i for i, n in self.nodes.items() if n is counted)), key)
             out.append({"key": key, "label": label, "state": state,
+                        "done": done, "total": counted.total if counted else None, "unit": unit,
                         "est_s": None if est is None else round(est, 1),
                         "secs": None if secs is None else round(secs, 1)})
         return out
+
+    def _cls(self, nid: str) -> str:
+        return str((self.graph.get(nid) or {}).get("class_type") or "")
+
+    def _node_info(self, nid: str) -> dict[str, Any]:
+        meta = (self.graph.get(nid) or {}).get("_meta")
+        title = str(meta.get("title") or "") if isinstance(meta, dict) else ""
+        return {"id": nid, "cls": self._cls(nid), "title": title, "stage": self.nodes[nid].key}
+
+    def _node_fields(self) -> dict[str, Any]:
+        """The node running now and every node of the workflow, in run order."""
+        ids = self.order + [n for n in self.nodes if n not in self.order]
+        ids = [n for n in ids if n in self.nodes and self._cls(n) != "__work__"]  # not a ComfyUI node
+        running = self.current if self.state == "running" and self.current in ids else None
+        at = ids.index(running) if running else 0
+        start = max(0, min(at - MAX_NODES_SHOWN // 2, len(ids) - MAX_NODES_SHOWN))
+        rows = []
+        for nid in ids[start:start + MAX_NODES_SHOWN]:
+            n = self.nodes[nid]
+            state = "active" if nid == running else "cached" if n.cached else "done" if n.done else "todo"
+            rows.append({**self._node_info(nid), "state": state,
+                         "secs": round(n.secs, 1) if state == "done" and n.timed else None})
+        now_node = None
+        if running:
+            n = self.nodes[running]
+            now_node = {**self._node_info(running), "done": n.count, "total": n.total}
+        return {"node": now_node, "node_i": sum(1 for n in ids if self.nodes[n].done and n != running),
+                "node_n": len(ids), "nodes": rows}
 
     def snapshot(self) -> dict[str, Any]:
         self.rev += 1
@@ -518,6 +601,7 @@ class JobProgress:
             "basis": self.estimate.get("basis"),
             "as_of": round(now, 2),
             "started_at": self.started_at,
+            **self._node_fields(),
         }
         if self.state in ("failed", "cancelled"):
             snap["eta_s"] = None

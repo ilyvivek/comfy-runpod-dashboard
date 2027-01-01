@@ -2566,6 +2566,7 @@
     const PROG = {};         // job id -> newest progress snapshot seen
     const PROG_SHOWN = {};   // job id -> {attempt, pct}: the bar never goes back within one attempt
     const PROG_JOBS = {};    // job id -> the job object its card was drawn from
+    const PROG_OPEN = {};    // job id -> true while its "All nodes" list is open (survives ticks and redraws)
     let progTimer = null;
 
     // A lower rev of the same attempt is old news (for example a queue refresh that was asked for before the last event).
@@ -2608,12 +2609,13 @@
         const note = job.source === "nano_banana" && busy ? String(job.nb_message || (job.nb_stage ? _nbStageLabel(job.nb_stage) : "")) : "";
         if (!p || p.state === "failed" || p.state === "cancelled") {
             // nothing known: the plain old text with a moving bar, and no invented numbers
-            return busy ? { what: note || liveDetail(job).text, right: "", pct: null, idle: false, stages: [], now: "", note: "" } : null;
+            return busy ? { id, what: note || liveDetail(job).text, right: "", pct: null, idle: false, stages: [], now: "", node: null, nodes: [], note: "" } : null;
         }
         const running = p.state === "running";
         if (running) runProgTicker();
         const stages = (Array.isArray(p.stages) ? p.stages : []).map((s) => ({
             key: String(s.key), label: String(s.label || s.key), state: s.state === "done" || s.state === "active" || s.state === "part" ? s.state : "todo",
+            done: s.done, total: s.total, unit: String(s.unit || ""), secs: s.secs, est: s.est_s,
         }));
         const active = stages[p.stage] || null;
         const left = liveLeft(p.eta_s, p.as_of, running);
@@ -2631,24 +2633,82 @@
         PROG_SHOWN[id] = { attempt: p.attempt, pct };
         // not started: words only, no empty bars
         const idle = p.state === "waiting" && !(pct > 0);
-        let steps = "";
-        if (running && p.step != null && p.steps) {
-            steps = (p.passes > 1 ? `Pass ${p.pass} of ${p.passes}, ` : "") + `${p.step} of ${p.steps} steps done`;
-        }
         pct = Math.min(100, pct);
-        const rate = running && Number(p.step_s) > 0 ? fmtStepSecs(Number(p.step_s)) : "";
-        const now = [active ? active.label : running ? "Working" : "", steps, rate].filter(Boolean).join(" · ");
-        return { what, right: idle ? "" : `${Math.floor(pct)}%`, pct, idle, stages: idle ? [] : stages, now, note };
+        // the numbers of the stage that is running now; no counter = no numbers
+        const sampling = running && !!active && active.key === "sample";
+        let count = active && active.done != null && Number(active.total) > 0 ? [Number(active.done), Number(active.total)] : null;
+        if (!count && sampling && p.step != null && Number(p.steps) > 0) count = [Number(p.step), Number(p.steps)];
+        if (active) active.fill = count ? Math.max(0, Math.min(100, (100 * count[0]) / count[1])) : null;
+        let nums = "";
+        if (running && active) {
+            if (sampling) {
+                nums = [p.passes > 1 ? `pass ${p.pass} of ${p.passes}` : "", count ? `step ${count[0]} of ${count[1]}` : ""].filter(Boolean).join(", ");
+                if (nums) nums = nums.charAt(0).toUpperCase() + nums.slice(1);
+            } else if (count) nums = `${count[0]} of ${count[1]}` + (active.unit === "frames" ? " frames written" : "");
+        }
+        const rate = sampling && Number(p.step_s) > 0 ? fmtStepSecs(Number(p.step_s)) : "";
+        const now = [active ? active.label : running ? "Working" : "", nums, rate].filter(Boolean).join(" · ");
+        const nodes = (Array.isArray(p.nodes) ? p.nodes : []).filter(Boolean);
+        const node = running && p.node ? p.node : null;
+        return { id, what, right: idle ? "" : `${Math.floor(pct)}%`, pct, idle, stages: idle ? [] : stages, now, node: nodeLine(node, p), nodes: idle ? [] : nodes, note };
+    }
+
+    // "node title (class)"; the class alone when it has no title of its own.
+    function nodeName(n) {
+        const cls = String(n.cls || ""), title = String(n.title || "");
+        return title && title !== cls ? (cls ? `${title} (${cls})` : title) : cls || `Node ${n.id}`;
+    }
+
+    // "KSampler · node 7 of 12"; null = this job reports no running node (no line at all).
+    function nodeLine(node, p) {
+        if (!node) return Array.isArray(p.nodes) && p.nodes.length ? "" : null;
+        const all = Number(p.node_n) || 0;
+        const at = all && p.node_i != null ? `node ${Math.min(all, Number(p.node_i) + 1)} of ${all}` : "";
+        return [nodeName(node), at].filter(Boolean).join(" · ");
+    }
+
+    function fmtNodeSecs(v) {
+        if (v == null || !isFinite(v)) return "";
+        const s = Number(v);
+        if (s < 59.5) return `${s.toFixed(s < 10 ? 1 : 0)} s`;
+        const r = Math.round(s);
+        return `${Math.floor(r / 60)} min ${r % 60} s`;
+    }
+
+    const NODE_WORD = { todo: "Waiting", active: "Running", done: "Done", cached: "Reused" };
+    const nodeState = (n) => (NODE_WORD[n.state] ? n.state : "todo");
+    const nodeStateText = (n) => [NODE_WORD[nodeState(n)], nodeState(n) === "done" ? fmtNodeSecs(n.secs) : ""].filter(Boolean).join(" · ");
+    const nodesKey = (v) => v.nodes.map((n) => `${n.id}:${n.stage}:${n.cls}:${n.title}`).join("|");
+
+    // Every node in run order, grouped under its stage.
+    function nodeListHtml(v) {
+        const groups = new Map();
+        v.nodes.forEach((n, i) => {
+            const k = String(n.stage || "");
+            if (!groups.has(k)) groups.set(k, []);
+            groups.get(k).push([n, i]);
+        });
+        return Array.from(groups, ([key, list]) => {
+            const st = v.stages.find((s) => s.key === key);
+            return `<li class="ah-prog-group">${esc(st ? st.label : "Other")}</li>` + list.map(([n, i]) =>
+                `<li class="ah-prog-n ${nodeState(n)}" data-n="${i}"><span class="ah-prog-n-name" title="${esc(nodeName(n))}">${esc(nodeName(n))}</span><span class="ah-prog-n-st">${esc(nodeStateText(n))}</span></li>`).join("");
+        }).join("");
     }
 
     const SEG_WORD = { todo: "not started", active: "now", done: "done", part: "partly done" };
     const segWord = (s) => (s.state === "part" && s.key === "load" ? "partly loaded" : SEG_WORD[s.state]);
-    // The stage name is always on screen; a partly run stage says so in words too.
-    const segText = (s) => (s.state === "part" ? `${s.label} (${segWord(s)})` : s.label);
+    // The stage name is not in the line itself: it is on hover (and read aloud), with the state and the time.
+    function segTip(s) {
+        const time = s.state === "done" && s.secs != null ? `took ${fmtNodeSecs(s.secs)}`
+            : s.state !== "done" && Number(s.est) > 0 ? `estimated ${fmtAbout(Number(s.est)).replace(/^About/, "about")}` : "";
+        return [`${s.label}: ${segWord(s)}`, time].filter(Boolean).join(", ");
+    }
+    const segClass = (s) => `ah-seg ${s.state}${s.state === "active" && s.fill == null ? " unknown" : ""}`;
+    const segFill = (s) => (s.state === "active" && s.fill != null ? `${s.fill.toFixed(1)}%` : "0%");
 
     // The parts a block is made of; texts and widths change in place while this stays the same.
     function progShape(v) {
-        return v ? `${v.idle ? "w" : v.pct == null ? "u" : "k"}|${v.stages.map((s) => s.key).join(",")}|${v.note ? 1 : 0}` : "";
+        return v ? `${v.idle ? "w" : v.pct == null ? "u" : "k"}|${v.stages.map((s) => s.key).join(",")}|${v.note ? 1 : 0}|${v.node == null ? 0 : 1}|${v.nodes.length ? 1 : 0}` : "";
     }
 
     function progInnerHtml(v) {
@@ -2656,13 +2716,18 @@
         const bar = v.idle ? "" : v.pct == null
             ? `<div class="ah-bar live ah-prog-unknown" role="progressbar" aria-label="Overall progress"><i></i></div>`
             : `<div class="ah-bar live" role="progressbar" aria-label="Overall progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(v.pct)}"><i style="width:${v.pct.toFixed(1)}%"></i></div>`;
-        const segs = v.stages.map((s) => {
-            const tip = `${s.label}: ${segWord(s)}`;
-            return `<span class="ah-seg ${s.state}" role="listitem" title="${esc(tip)}" aria-label="${esc(tip)}"><i></i><b>${esc(segText(s))}</b></span>`;
-        }).join("");
+        const segs = v.stages.map((s) =>
+            `<span class="${segClass(s)}" role="listitem" title="${esc(segTip(s))}" aria-label="${esc(segTip(s))}"><i style="width:${segFill(s)}"></i></span>`).join("");
+        const open = !!PROG_OPEN[v.id], lid = `ah-nodes-${v.id}`;
+        const all = v.nodes.length
+            ? `<button type="button" class="ah-prog-nodes-btn" data-ah-nodes="${esc(v.id)}" aria-expanded="${open}" aria-controls="${esc(lid)}"><span>All nodes (${v.nodes.length})</span>${PS_CHEV}</button>` +
+              `<div class="ah-prog-nodes-wrap${open ? " open" : ""}" id="${esc(lid)}"><div class="ah-prog-nodes-clip"><ul class="ah-prog-nodes" data-key="${esc(nodesKey(v))}">${nodeListHtml(v)}</ul></div></div>`
+            : "";
         return `<div class="ah-prog-line"><span class="ah-prog-what" title="${esc(v.what)}">${esc(v.what)}</span><span class="ah-prog-pct">${esc(v.right)}</span></div>` +
             bar +
-            (segs ? `<div class="ah-prog-stages" role="list">${segs}</div><div class="ah-prog-now">${esc(v.now)}</div>` : "") +
+            (segs ? `<div class="ah-prog-stages" role="list" style="--n:${v.stages.length}">${segs}</div><div class="ah-prog-now">${esc(v.now)}</div>` : "") +
+            (v.node == null ? "" : `<div class="ah-prog-node" title="${esc(v.node)}">${esc(v.node)}</div>`) +
+            all +
             (v.note ? `<div class="ah-prog-note">${esc(v.note)}</div>` : "");
     }
 
@@ -2693,14 +2758,24 @@
             const w = `${v.pct.toFixed(1)}%`;
             if (fill && fill.style.width !== w) { fill.style.width = w; bar.setAttribute("aria-valuenow", String(Math.round(v.pct))); }
         }
+        put(".ah-prog-node", v.node || "", v.node || "");
         el.querySelectorAll(".ah-seg").forEach((n, i) => {
             const s = v.stages[i];
-            const cls = `ah-seg ${s.state}`;
-            if (n.className === cls) return;
-            n.className = cls;
-            n.title = `${s.label}: ${segWord(s)}`;
-            n.setAttribute("aria-label", n.title);
-            n.querySelector("b").textContent = segText(s);
+            const cls = segClass(s), tip = segTip(s), w = segFill(s);
+            if (n.className !== cls) n.className = cls;
+            if (n.title !== tip) { n.title = tip; n.setAttribute("aria-label", tip); }
+            const fill = n.firstElementChild;
+            if (fill && fill.style.width !== w) fill.style.width = w;
+        });
+        const list = el.querySelector(".ah-prog-nodes");
+        if (!list) return;
+        const key = nodesKey(v);
+        if (list.dataset.key !== key) { list.dataset.key = key; list.innerHTML = nodeListHtml(v); return; }
+        list.querySelectorAll(".ah-prog-n").forEach((li) => {
+            const n = v.nodes[Number(li.dataset.n)];
+            const cls = `ah-prog-n ${nodeState(n)}`, text = nodeStateText(n);
+            if (li.className !== cls) li.className = cls;
+            if (li.lastElementChild.textContent !== text) li.lastElementChild.textContent = text;
         });
     }
 
@@ -3728,8 +3803,6 @@
         else if (t.isRunning && Number(j.exec_started_at) > 0 && !(Number(j.exec_finished_at) > 0)) {
             parts.push(`<span class="ah-out-time">Running for <span data-exec-start="${Number(j.exec_started_at)}">${esc(fmtDuration(serverNow(S.podStatus) - j.exec_started_at))}</span></span>`);
         }
-        const step = t.isDone ? stepSecs(j) : 0;
-        if (step) parts.push(`<span>${esc(fmtStepSecs(step))}</span>`);
         const size = (p.width && p.height) ? `${p.width} × ${p.height}` : String(j.resolution || "");
         if (size) parts.push(`<span>${esc(size)}</span>`);
         return parts.join("");
@@ -6275,7 +6348,7 @@
             const name = info
                 ? `<button type="button" class="ah-ps-name" data-ah-ps-row="${i}" aria-expanded="${open}" aria-controls="${pid}"><span>${esc(r.name)}</span>${PS_CHEV}</button>`
                 : `<span class="ah-ps-name">${esc(r.name)}</span>`;
-            return `<li class="ah-ps-row" data-st="${esc(r.st)}">${th}${name}${st}${info ? `<div class="ah-ps-info" id="${pid}"${open ? "" : " hidden"}>${info}</div>` : ""}</li>`;
+            return `<li class="ah-ps-row" data-st="${esc(r.st)}">${th}${name}${st}${info ? `<div class="ah-ps-info${open ? " open" : ""}" id="${pid}"><div class="ah-ps-info-clip"><div class="ah-ps-info-in">${info}</div></div></div>` : ""}</li>`;
         }).join("");
     }
 
@@ -6290,7 +6363,7 @@
         sh.dataset.open = Array.from(set).join(",");
         btn.setAttribute("aria-expanded", String(on));
         const panel = btn.parentElement.querySelector(".ah-ps-info");
-        if (panel) panel.hidden = !on;
+        if (panel) panel.classList.toggle("open", on);
         sh._top = "";
         clog(`Plan sheet: details of image ${i + 1} ${on ? "opened" : "closed"}.`);
     }
@@ -7696,6 +7769,15 @@
                 onParkedPanelClick(e);
                 renderOutputsPanel();
                 setTimeout(renderOutputsPanel, 3600);
+                return;
+            }
+            const nodesBtn = e.target.closest("[data-ah-nodes]");
+            if (nodesBtn) {
+                const id = nodesBtn.dataset.ahNodes;
+                PROG_OPEN[id] = !PROG_OPEN[id];
+                const wrap = nodesBtn.nextElementSibling;   // no rebuild: the list slides open / closed
+                if (wrap) wrap.classList.toggle("open", !!PROG_OPEN[id]);
+                nodesBtn.setAttribute("aria-expanded", String(!!PROG_OPEN[id]));
                 return;
             }
             const detBtn = e.target.closest("[data-ah-toggle-details]");

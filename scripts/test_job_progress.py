@@ -266,6 +266,79 @@ def main() -> int:
     t.finish("done")
     check(t.snapshot()["pct"] == 100.0, "unknown graph done")
 
+    # node details: the encode counts 124 frames, a new node starts with no counter
+    t, c = new(VIDEO, VFEAT)
+    order = jp.topo_order(VIDEO)
+    enc = next(n for n in order if VIDEO[n]["class_type"] == "VHS_VideoCombine")
+    dec = next(n for n in order if VIDEO[n]["class_type"].startswith("VAEDecode") and "Audio" not in VIDEO[n]["class_type"])
+    smp = next(n for n in order if jp.classify(VIDEO[n]["class_type"]) == "sample")
+
+    def stage_of(s, key):
+        return next(x for x in s["stages"] if x["key"] == key)
+
+    s = t.snapshot()
+    check(s["node"] is None and s["node_i"] == 0 and s["node_n"] == len(order) == len(s["nodes"]), "nodes before start")
+    t.on_event("executing", {"node": smp})
+    s = t.snapshot()
+    check(stage_of(s, "sample")["done"] is None and stage_of(s, "sample")["unit"] == "", "no steps invented")
+    t.on_event("progress", {"value": 3, "max": 8, "node": smp})
+    s = t.snapshot()
+    x = stage_of(s, "sample")
+    check((x["done"], x["total"], x["unit"], s["step"], s["steps"]) == (3, 8, "steps", 3, 8), f"steps {x}")
+    t.on_event("executing", {"node": dec})
+    s = t.snapshot()
+    check((s["node"]["done"], s["node"]["total"]) == (None, None), "node reset")
+    check((stage_of(s, "sample")["done"], stage_of(s, "sample")["total"]) == (3, 8), "finished stage keeps numbers")
+    entry = {dec: {"value": 2, "max": 5, "state": "running"}}
+    t.on_event("progress_state", {"nodes": entry})
+    check(t.snapshot()["node"]["done"] == 2, "progress_state fallback")
+    t.on_event("progress", {"value": 3, "max": 5, "node": dec})
+    t.on_event("progress_state", {"nodes": entry})
+    check(t.snapshot()["node"]["done"] == 3, "progress beats progress_state")
+    t.on_event("executing", {"node": enc})
+    for v in range(1, 125):
+        c.t += 0.1
+        t.on_event("progress", {"value": v, "max": 124, "node": enc})
+    s = t.snapshot()
+    x = stage_of(s, "encode")
+    check((x["done"], x["total"], x["unit"]) == (124, 124, "frames"), f"encode frames {x}")
+    check((s["node"]["id"], s["node"]["cls"], s["node"]["stage"], s["node"]["done"]) == (enc, "VHS_VideoCombine", "encode", 124),
+          f"encode node {s['node']}")
+    t.on_event("executing", {"node": None})
+    s = t.snapshot()
+    check(s["node"] is None and s["node_i"] == s["node_n"] and all(n["state"] == "done" for n in s["nodes"]), "nodes all done")
+    check(stage_of(s, "encode")["done"] == 124, "encode numbers kept")
+    check(next(n for n in s["nodes"] if n["id"] == enc)["secs"] == 12.4, "node seconds")
+
+    # cached nodes count as finished; _meta title is optional
+    titled = {k: {kk: vv for kk, vv in v.items() if kk != "_meta"} for k, v in IMAGE.items()}
+    order = jp.topo_order(titled)
+    titled[order[-1]]["_meta"] = {"title": "My saver"}
+    t, c = new(titled, IFEAT)
+    t.on_event("execution_cached", {"nodes": order[:2]})
+    s = t.snapshot()
+    check(s["node_i"] == 2 and [n["state"] for n in s["nodes"][:3]] == ["cached", "cached", "todo"], f"cached {s['nodes'][:3]}")
+    check(s["nodes"][0]["title"] == "" and s["nodes"][0]["secs"] is None and s["nodes"][-1]["title"] == "My saver", "titles")
+
+    # the sender: a new node goes out at once, counters are held to one a second, the last one goes out
+    entry_obj = SimpleNamespace(tracker=new(VIDEO, VFEAT)[0], job_id="qj_send", prompt_id="p", sent=(), sent_at=0.0)
+
+    def sent(etype, data):
+        entry_obj.tracker.on_event(etype, data)
+        return je._event(entry_obj) is not None
+
+    check(sent("executing", {"node": dec}) and sent("executing", {"node": enc}), "node change sent at once")
+    sent("progress", {"value": 1, "max": 124, "node": enc})
+    check(not sent("progress", {"value": 2, "max": 124, "node": enc}), "counter throttled")
+    check(sent("progress", {"value": 124, "max": 124, "node": enc}), "last counter sent")
+
+    # the "image" job of another service has no ComfyUI nodes
+    nano = jp.JobProgress()
+    nano.set_graph({"1": {"class_type": "__work__"}}, je.nano_estimate([]))
+    nano.on_event("executing", {"node": "1"})
+    s = nano.snapshot()
+    check(s["node"] is None and s["nodes"] == [] and s["node_n"] == 0, "no pseudo node")
+
     # empty history: rough guesses
     for feat in (VFEAT, IFEAT, je.features({}, [])):
         check(je.estimate(feat, "", [])["basis"] == "rough", "rough with no history")

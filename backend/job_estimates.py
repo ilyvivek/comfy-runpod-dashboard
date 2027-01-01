@@ -438,10 +438,13 @@ def bind(prompt_id: str, graph: dict[str, Any], exec_id: str = "") -> None:
 
 def _event(e: _Entry, force: bool = False) -> Optional[dict[str, Any]]:
     snap = e.tracker.snapshot()
-    stage_key = (snap["state"], snap["stage"], snap["attempt"])
-    key = stage_key + (snap["step"], snap["pass"], int(snap["pct"]))
+    node = snap.get("node") or {}
+    # Sent at once: a new stage or node, and a node's counter reaching its end. The rest: 1 per second.
+    stage_key = (snap["state"], snap["stage"], snap["attempt"], node.get("id"),
+                 node.get("total") is not None and node.get("done") == node.get("total"))
+    key = stage_key + (snap["step"], snap["pass"], int(snap["pct"]), node.get("done"))
     now = time.time()
-    if not force and (key == e.sent or (key[:3] == e.sent[:3] and now - e.sent_at < 1.0)):
+    if not force and (key == e.sent or (key[:5] == e.sent[:5] and now - e.sent_at < 1.0)):
         return None
     if e.sent[:2] != key[:2]:
         logger.info("[Progress] Job %s: %s, stage %s, %.0f%%, about %s s left.", e.job_id, snap["state"],
