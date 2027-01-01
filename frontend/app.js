@@ -2052,6 +2052,32 @@ function renderConceptsBlock(content) {
     return details;
 }
 
+/* The one renderer for the finished blocks that are part of a reply (main reply and plan writer). */
+function buildReplyFence(fenceType, content) {
+    if (fenceType === "concepts") return renderConceptsBlock(content || "");
+    if (fenceType === "design") return renderDesignCards(content || "");
+    if (fenceType === "card") return window.buildAgentCardEl(content || "");
+    return null;
+}
+
+/* A whole, already finished reply as chat elements: prose, cards and designs. Machine blocks are left out. */
+function appendFinishedReply(host, text) {
+    for (const seg of splitByFences(text || "")) {
+        if (seg.type === "prose") {
+            const el = document.createElement("div");
+            el.className = "msg msg-ai";
+            el.innerHTML = renderMarkdown(seg.text);
+            host.appendChild(el);
+            continue;
+        }
+        if (!seg.closed) continue;
+        const el = buildReplyFence(seg.fenceType, seg.content);
+        if (!el) continue;
+        host.appendChild(el);
+        if (seg.fenceType === "card") window.agentCardEnter(el);
+    }
+}
+
 function renderDesignCards(content) {
     const outer = document.createElement("div");
     outer.className = "design-cards";
@@ -12357,6 +12383,14 @@ async function init() {
             } else if (el.classList.contains("msg-ai") && !el.classList.contains("assistant-status")) {
                 const t = (el.dataset.acText || el.innerText || el.textContent || "").trim();
                 if (t) parts.push(`Assistant: ${t}`);
+            } else if (el.classList.contains("pw-handoff")) {
+                const t = ((el.querySelector(".pw-handoff-line") || {}).textContent || "").trim();
+                if (t) parts.push(`   [${t}]`);
+            } else if (el.classList.contains("pw-card")) {
+                el.querySelectorAll(".msg-ai").forEach((m) => {
+                    const t = (m.dataset.acText || m.innerText || m.textContent || "").trim();
+                    if (t) parts.push(`Plan writer: ${t}`);
+                });
             } else if (el.classList.contains("action-card")) {
                 const t = (el.innerText || "").trim();
                 if (t) parts.push(`   [Action card]\n${t}`);
@@ -12451,6 +12485,16 @@ async function init() {
         window.__chatSilentClear = true;
         try { if (clr) clr.click(); } finally { window.__chatSilentClear = false; }
     }
+    // collapse / expand of the plan writer and Nano Banana panels, delegated so it survives a restore
+    $("assistant-messages")?.addEventListener("click", (e) => {
+        const head = e.target.closest(".pw-header");
+        if (!head || (e.target.closest("button") && !e.target.closest(".pw-toggle"))) return;
+        const card = head.closest(".pw-card");
+        const collapsed = card.classList.toggle("is-collapsed");
+        const btn = head.querySelector(".pw-toggle");
+        if (btn) btn.textContent = collapsed ? "▸" : "▾";
+    });
+
     window.__chatState = {
         busy() { return activeChatRuns.size > 0 || !!activeChatAbort; },
         busySessions() { return Array.from(activeChatRuns.keys()); },
@@ -12492,6 +12536,8 @@ async function init() {
                 box.querySelectorAll(".action-card").forEach((c) => c.classList.add("agent-readonly"));
                 box.querySelectorAll(".action-buttons button, .action-card button").forEach((b) => { b.disabled = true; });
                 restoreEditCards(box);   // view-only buttons stay usable
+                // the plan writer's reply box and Run button need the page that made them
+                box.querySelectorAll(".pw-input-row, .pw-run-btn").forEach((el) => { el.hidden = true; });
                 if (!box.children.length) box.appendChild(chatEmptyEl());
                 box.scrollTop = box.scrollHeight;
             }
@@ -15048,6 +15094,191 @@ const summary = document.createElement("summary");
         }
     }
 
+    /* Render a received plan as the plan card and hand it to the server-side agent. The one launch path,
+       used by a finished reply and by the plan writer's "Run updated plan" button. */
+    async function sendPlanToAgent(plan, { text, conceptNames, runSessionId, planTransientEl }) {
+        const box = $("assistant-messages");
+        const planCard = renderPlanCard(plan, { conceptNames });
+        // Strip the legacy Approve/Deny buttons (frontend execution is
+        // replaced by the server loop — approving here would be wrong).
+        // FIXED (2026-09-20, found by the test harness): `hidden = true`
+        // alone is OVERRIDDEN by the CSS rule `.action-buttons { display:
+        // flex }` (style.css), so the buttons stayed VISIBLE and a user
+        // could click "Approve Plan" on the read-only card, firing the
+        // legacy client-side executor in parallel with the server
+        // AgentLoop (the run then stuck at 'awaiting_approval' while the
+        // legacy executor created the pod). Set display:none too.
+        const btns = planCard.querySelector(".action-buttons");
+        if (btns) {
+            btns.hidden = true;
+            btns.style.display = "none";
+        }
+        planCard.classList.add("agent-readonly");
+        // PLAN STATUS LINE (user request 2026-09-28): the green "sending"
+        // card is replaced by a Thinking-style line on the card
+        // background — green text + a spinner. It is transformed into
+        // the grey "Agent run started" line when the run starts.
+        const planStatusEl = makePlanStatusLine("sending", "Sending plan to engine");
+        planCard._planStatus = planStatusEl;
+        planCard.appendChild(planStatusEl);
+        // GENERATION BLOCK (UI refinement 2026-09-26): wrap this plan in a
+        // .gen-block so the progress card, the agent step timeline, and the
+        // result image all group under it as ONE discrete generation. This
+        // is what makes MULTIPLE generations in one chat read cleanly.
+        const genBlock = document.createElement("div");
+        genBlock.className = "gen-block";
+        genBlock.appendChild(planCard);
+        const genDest = genDestination();
+        genDest.appendChild(genBlock);
+        if (genDest && genDest.id === "chat-gen-list") openGenPanel();
+        activeGenBlock = genBlock;
+        // AGENT ACTIONS DROPDOWN (user request 2026-09-26): created NOW
+        // (before the run starts) so the FIRST agent step line lands in
+        // it — the run's step events can arrive before the
+        // /api/agent/start response is processed. The "started" status
+        // is inserted BEFORE this dropdown when the run starts, so the
+        // order reads: sending → started → Agent actions → finished.
+        activeAgentActionsBody = null;
+        const actionsDetails = document.createElement("details");
+        actionsDetails.className = "agent-actions";
+        const actionsSummary = document.createElement("summary");
+        actionsSummary.textContent = "Agent actions";
+        actionsDetails.appendChild(actionsSummary);
+        const actionsBody = document.createElement("div");
+        actionsBody.className = "agent-actions-body";
+        actionsDetails.appendChild(actionsBody);
+        planCard.appendChild(actionsDetails);
+        planCard._agentActionsBody = actionsBody;
+        activeAgentActionsBody = actionsBody;
+        window.__lastPlanCard = planCard;
+        transcriptLines.push(`   [Proposed plan: ${plan.length} step(s) — sent to the agent engine]`);
+        // Register so agent_run_started / agent_run_done can reach it.
+        window.__agentPlanCards = window.__agentPlanCards || new Map();
+        window.__agentPlanCards.set(planCard, { plan, card: planCard });
+        try {
+            // The run's "goal" should be the user's SUBSTANTIVE request,
+            // not the throwaway confirmation that just got sent. Use the
+            // last real user goal in history when the latest message is a
+            // short ack like "sounds good" / "yes" / "ok" (seen live:
+            // the run's goal was literally "Sounds good").
+            let goalText = String(text || "").trim();
+            const isShortAck = /^(yes|yep|yeah|ok|okay|sounds? good|perfect|great|go ahead|do it|sure)\b/i.test(goalText) && goalText.split(/\s+/).length <= 4;
+            if (isShortAck) {
+                for (let i = assistantHistory.length - 1; i >= 0; i--) {
+                    const h = assistantHistory[i];
+                    if (h && h.role === "user" && typeof h.content === "string") {
+                        const c = h.content.trim();
+                        if (c && c.length > 20 && !/^\[FEEDBACK/.test(c)) {
+                            goalText = c.slice(0, 500);
+                            break;
+                        }
+                    }
+                }
+            }
+            // USER GPU CONTROL (user mandate 2026-08-31): send the GPU
+            // the user has selected in the dropdown so the agent's
+            // launch_pod uses it. The AI can never choose a GPU.
+            const userGpuId = $("gpu-select") ? $("gpu-select").value || "" : "";
+            // AUTO-SELECT TRACKING (fix 2026-09-27, seen live 18:46 run):
+            // when the agent runs with NO GPU in the dropdown, the backend
+            // auto-picks one and updatePodUi() then writes that GPU into
+            // the dropdown. Mark it as auto-selected so the termination
+            // reset clears the dropdown and the NEXT run auto-selects
+            // again. A GPU the user picked by hand (non-empty dropdown)
+            // is preserved (flag stays false).
+            state.gpuAutoSelected = !userGpuId;
+            // PERSISTED TOGGLE (2026-09-22): send the user's pre-built
+            // ComfyUI image choice with every agent run so the agent's
+            // launch_pod uses the SAME image the user picked in the UI
+            // (the AI can never change this — user preference only).
+            const useBakedImage = $("use-baked-image") ? $("use-baked-image").checked : false;
+            // STRICT GPU MODE (2026-09-24, user request): the user's
+            // "Use ONLY my picked GPU" choice rides with every agent run
+            // so a sold-out pick FAILS instead of being substituted.
+            const strictGpu = $("strict-gpu") ? $("strict-gpu").checked : false;
+            // RELIABILITY NET (report "Image names in plan", 2026-11-25):
+            // if a generation step has no post_title of its own, fill it
+            // from the concept name the AI printed for that image (in
+            // order), so the image still carries a real, short name into
+            // the plan card AND the saved PNG (the Civitai post title).
+            if (Array.isArray(conceptNames) && conceptNames.length) {
+                let _ci = 0;
+                for (const _st of plan) {
+                    const _a = _st && _st.action;
+                    if (!_a || (_a.type !== "enqueue_generation" && _a.type !== "generate_nano_banana")) continue;
+                    if (!(_a.post_title && String(_a.post_title).trim()) && conceptNames[_ci]) {
+                        _a.post_title = String(conceptNames[_ci]).trim().slice(0, 60);
+                    }
+                    _ci++;
+                }
+            }
+            const agentPayload = {
+                goal: goalText,
+                plan,
+                messages: assistantHistory.slice(-12).map((h) => ({ role: h.role, content: h.content })),
+                user_gpu_id: userGpuId,
+                use_baked_image: useBakedImage,
+                strict_gpu: strictGpu,
+                // ATTACHMENTS (user mandate 2026-11-25): the numbered
+                // pictures/clips attached to this run; the AI decides
+                // how each is used and names the FILENAME it wants — the
+                // app never pre-decides a use.
+                attachments: (state.lastSentAttachments || []).map((a) => ({ number: a.number, filenames: a.filenames, kind: a.kind })),
+                chat_attachments: (state.chatAttachments || []).map((a) => ({ number: a.number, filenames: a.filenames, kind: a.kind })),
+                face_identities: [],
+                // ACTIVE CHARACTER (Stage 5 gap fix, 2026-10-02): the
+                // character the user marked active in the Characters
+                // view. The backend turns its stored face_reference
+                // into the run's face_reference when no face chip is
+                // set, so a character's face is applied automatically.
+                active_character: activeCharacterId || "",
+            };
+            // RETRY SUPPORT (report "Retrying failed GPU", 2026-11-27):
+            // keep the EXACT run request so a failed pod launch can be
+            // retried with the same plan and settings.
+            window.__lastAgentRun = agentPayload;
+            window.__lastAgentRunSid = runSessionId;
+            window.__earlyPodActive = false;   // the plan now owns the pod (Retry re-runs the plan)
+            const res = await api("/api/agent/start", {
+                method: "POST",
+                body: JSON.stringify(agentPayload),
+            });
+            if (res && res.run_id) {
+                planCard._runId = res.run_id;
+                tellSessionTag("ah-agent-run", { runId: res.run_id, sid: runSessionId });
+                // AUTONOMOUS EXECUTION (user mandate 2026-09-21): no
+                // approval cards — the agent runs the whole plan on its
+                // own (launch_pod → generate → image), and any pod it
+                // starts is auto-terminated when the plan completes.
+                // Insert the "started" status BEFORE the Agent actions
+                // dropdown so the order reads: sending → started →
+                // Agent actions → finished.
+                // TRANSFORM the "sending" line into "Agent run started"
+                // (user request 2026-09-28) — no separate card.
+                setPlanStatusLine(planCard._planStatus, "started", "Agent run started");
+                // MERGED RUN LINE (user decision 2026-11-29): the app-plan
+                // block that read "Preparing a plan…" is reused as the plan
+                // run line — it switches to "Plan running..." now that the
+                // Proposed plan card is rendered, then to completed/failed
+                // when the run ends (setPlanStatusLine drives it in place).
+                if (planTransientEl) {
+                    planCard._runLine = planTransientEl;
+                    setPlanStatusLine(planTransientEl, "sending", "Plan running...");
+                } else {
+                    const runLine = makePlanStatusLine("sending", "Plan running...");
+                    planCard._runLine = runLine;
+                    const _runMsgBox = $("assistant-messages");
+                    if (_runMsgBox) _runMsgBox.appendChild(runLine);
+                }
+                log(`[Dashboard] Agent run started: ${res.run_id} (${plan.length} step(s)).`, "ok");
+            } else {
+                planCard._markStatus("fail", `⚠ Could not start the agent run: ${(res && res.error) || "unknown error"}`);
+            }
+        } catch (err) {
+            planCard._markStatus("fail", `⚠ Could not start the agent run: ${err?.message || err}`);
+        }
+    }
+
     function renderPlanCard(plan, opts = {}) {
         const serverDriven = !!opts.serverDriven;
         const card = document.createElement("div");
@@ -15502,8 +15733,19 @@ const summary = document.createElement("summary");
         let streamFinalized = false;  // set at `done` — blocks late rAF re-renders
         let planTransientEl = null;   // the app-plan note — becomes the run line
         const pendingFetchCards = []; // fetch cards awaiting their receipts
+        // A refused round's words are left out of the chat (they move into the handoff line). The
+        // text itself is untouched: history and what the models receive stay the same.
+        let roundStart = 0;      // where the current model request's text begins in replyText
+        let hiddenRange = null;  // [from, to] of replyText that is not drawn
+        const shownText = (raw) => {
+            if (!hiddenRange || raw.length < hiddenRange[1]) return raw;
+            const kept = splitByFences(raw.slice(hiddenRange[0], hiddenRange[1]))
+                .filter((x) => x.type === "fence" && x.closed)
+                .map((x) => `\n\n\`\`\`${x.fenceType}${x.content}\`\`\`\n\n`).join("");
+            return raw.slice(0, hiddenRange[0]) + kept + raw.slice(hiddenRange[1]);
+        };
         const renderStream = (rawText) => {
-            const segs = splitByFences(rawText);
+            const segs = splitByFences(shownText(rawText));
             // RECONCILE BY INDEX (bug fix 2026-09-28, seen live): while the model
             // is still typing a fence opener (e.g. "```context-fet"), the partial
             // marker is briefly parsed as PROSE. When the fence completes, the
@@ -15523,16 +15765,14 @@ const summary = document.createElement("summary");
                     if (seg.type === "fence"
                         && (seg.fenceType === "concepts" || seg.fenceType === "design")
                         && seg.closed && !cur.rendered) {
-                        const rendered = seg.fenceType === "concepts"
-                            ? renderConceptsBlock(seg.content || "")
-                            : renderDesignCards(seg.content || "");
+                        const rendered = buildReplyFence(seg.fenceType, seg.content);
                         cur.el.replaceWith(rendered);
                         cur.el = rendered;
                         cur.rendered = true;
                     }
                     // an agent card replaces its placeholder once, then is never redrawn
                     if (seg.type === "fence" && seg.fenceType === "card" && seg.closed && !cur.rendered) {
-                        const rendered = window.buildAgentCardEl(seg.content || "");
+                        const rendered = buildReplyFence("card", seg.content);
                         cur.el.replaceWith(rendered);
                         window.agentCardEnter(rendered);
                         cur.el = rendered;
@@ -15552,12 +15792,10 @@ const summary = document.createElement("summary");
                     // RENDER THE MOMENT THE FENCE CLOSES (user request 2026-11-29):
                     // like the fetch cards, the concept-pass and design blocks
                     // appear as soon as they are complete — not only at `done`.
-                    el = seg.fenceType === "concepts"
-                        ? renderConceptsBlock(seg.content || "")
-                        : renderDesignCards(seg.content || "");
+                    el = buildReplyFence(seg.fenceType, seg.content);
                     renderedNow = true;
                 } else if (seg.fenceType === "card") {
-                    el = seg.closed ? window.buildAgentCardEl(seg.content || "") : window.buildAgentCardSkeleton();
+                    el = seg.closed ? buildReplyFence("card", seg.content) : window.buildAgentCardSkeleton();
                     renderedNow = seg.closed;
                 } else if (seg.fenceType === "plan-notes" || seg.fenceType === "handoff-plan-writer" || seg.fenceType === "handoff-nano-banana") {
                     el = document.createElement("span");
@@ -15787,22 +16025,46 @@ const summary = document.createElement("summary");
             let renderPending = false;   // one renderStream per animation frame (app-freeze fix)
             let turnUsage = null;   // Mods_to_make.md line 23 (2026-10-02): exact tokens for this turn
             let pwCard = null;
+            let handoffLine = null;   // the one line that says the request went to the plan writer
             let pwContext = null;
+
+            const buildHandoffLine = (refused, refusedText) => {
+                const el = document.createElement(refusedText ? "details" : "div");
+                el.className = "pw-handoff";
+                const head = document.createElement(refusedText ? "summary" : "div");
+                head.className = "pw-handoff-line";
+                if (refused) {
+                    const who = document.createElement("span");
+                    who.className = "pw-handoff-who";
+                    who.textContent = "The main model";
+                    head.append(who, " refused. Handed to the plan writer.");
+                } else {
+                    head.textContent = "Handed to the plan writer.";
+                }
+                el.appendChild(head);
+                if (refusedText) {
+                    const body = document.createElement("div");
+                    body.className = "pw-handoff-body";
+                    body.textContent = refusedText;
+                    el.appendChild(body);
+                }
+                return el;
+            };
 
             const createPlanWriterCard = (ctx) => {
                 const root = document.createElement("div");
                 root.className = "pw-card";
 
                 const header = document.createElement("div");
-                header.className = "pw-header";
+                header.className = "pw-header ac-head";
 
                 const titleWrap = document.createElement("div");
                 titleWrap.className = "pw-title-wrap";
                 const badge = document.createElement("span");
-                badge.className = "pw-badge";
-                badge.textContent = "Plan-Writer (Stage 2)";
+                badge.className = "pw-badge ac-kind";
+                badge.textContent = "Plan writer";
                 const modelEl = document.createElement("span");
-                modelEl.className = "pw-model";
+                modelEl.className = "pw-model ac-title";
                 modelEl.textContent = ctx.model || "";
                 const statusEl = document.createElement("span");
                 statusEl.className = "pw-status is-working";
@@ -15813,7 +16075,7 @@ const summary = document.createElement("summary");
                 toggleBtn.type = "button";
                 toggleBtn.className = "pw-toggle";
                 toggleBtn.textContent = "▾";
-                toggleBtn.title = "Collapse / expand Plan-Writer";
+                toggleBtn.title = "Collapse / expand the plan writer";
 
                 header.append(titleWrap, toggleBtn);
 
@@ -15825,7 +16087,7 @@ const summary = document.createElement("summary");
 
                 const spinnerRow = document.createElement("div");
                 spinnerRow.className = "pw-spinner-row";
-                spinnerRow.innerHTML = `<span class="pw-spinner"></span><span>Drafting Stage 2 plan…</span>`;
+                spinnerRow.innerHTML = `<span class="pw-spinner"></span><span>Writing the plan…</span>`;
                 logEl.appendChild(spinnerRow);
 
                 const inputRow = document.createElement("div");
@@ -15833,7 +16095,7 @@ const summary = document.createElement("summary");
                 const input = document.createElement("input");
                 input.type = "text";
                 input.className = "pw-input";
-                input.placeholder = "Reply to Plan-Writer...";
+                input.placeholder = "Reply to the plan writer...";
                 input.disabled = true;
                 const sendBtn = document.createElement("button");
                 sendBtn.type = "button";
@@ -15845,54 +16107,45 @@ const summary = document.createElement("summary");
                 body.append(logEl, inputRow);
                 root.append(header, body);
 
-                let collapsed = false;
-                const setCollapsed = (next) => {
-                    collapsed = !!next;
-                    root.classList.toggle("is-collapsed", collapsed);
-                    toggleBtn.textContent = collapsed ? "▸" : "▾";
-                };
-                header.addEventListener("click", (e) => {
-                    if (e.target.closest("button") && e.target !== toggleBtn) return;
-                    setCollapsed(!collapsed);
-                });
-
                 const appendThinking = (reasoning) => {
                     if (!reasoning || !String(reasoning).trim()) return;
                     const det = document.createElement("details");
-                    det.className = "pw-thinking";
+                    det.className = "assistant-thinking";
                     const sum = document.createElement("summary");
-                    sum.textContent = "Stage 2 thinking";
-                    const pre = document.createElement("pre");
-                    pre.className = "pw-thinking-body";
-                    pre.textContent = String(reasoning).trim();
-                    det.append(sum, pre);
+                    sum.innerHTML = BRAIN_ICON_SVG + '<span class="thinking-label">Thought</span>';
+                    const body = document.createElement("div");
+                    body.className = "assistant-thinking-body";
+                    body.textContent = String(reasoning).trim();
+                    det.append(sum, body);
                     logEl.appendChild(det);
                 };
 
                 const appendReply = (reply, planArr) => {
                     const msg = document.createElement("div");
-                    msg.className = "pw-msg pw-msg-ai";
-                    const clean = stripFencedBlocks(reply || "").trim();
-                    msg.innerHTML = renderMarkdown(clean || (Array.isArray(planArr) && planArr.length ? "Updated plan ready." : "(no text)"));
-                    if (Array.isArray(planArr) && planArr.length) {
+                    msg.className = "pw-reply";
+                    appendFinishedReply(msg, reply);
+                    const hasPlan = Array.isArray(planArr) && planArr.length > 0;
+                    if (!msg.children.length) appendFinishedReply(msg, hasPlan ? "Updated plan ready." : "(no text)");
+                    if (hasPlan) {
                         const runBtn = document.createElement("button");
                         runBtn.type = "button";
                         runBtn.className = "pw-run-btn";
                         runBtn.textContent = `Run updated plan (${planArr.length} step${planArr.length === 1 ? "" : "s"})`;
-                        runBtn.addEventListener("click", () => {
+                        // only ever started by this click
+                        runBtn.addEventListener("click", async () => {
                             runBtn.disabled = true;
-                            if (typeof runPlan === "function") {
-                                runPlan(planArr);
-                            } else if (typeof executePlanSteps === "function") {
-                                executePlanSteps(planArr);
-                            } else {
-                                runBtn.textContent = "Plan ready — use main Approve button";
-                            }
+                            runBtn.textContent = "Plan sent";
+                            await sendPlanToAgent(planArr, {
+                                text: ctx.original_request,
+                                conceptNames: extractConceptNames(reply),
+                                runSessionId: ctx.sid,
+                                planTransientEl: null,
+                            });
                         });
                         msg.appendChild(runBtn);
                     }
                     logEl.appendChild(msg);
-                    logEl.scrollTop = logEl.scrollHeight;
+                    followScroll();
                 };
 
                 const setBusy = (busy) => {
@@ -15915,7 +16168,7 @@ const summary = document.createElement("summary");
 
                     const busyEl = document.createElement("div");
                     busyEl.className = "pw-spinner-row";
-                    busyEl.innerHTML = `<span class="pw-spinner"></span><span>Plan-Writer thinking…</span>`;
+                    busyEl.innerHTML = `<span class="pw-spinner"></span><span>The plan writer is thinking…</span>`;
                     logEl.appendChild(busyEl);
                     logEl.scrollTop = logEl.scrollHeight;
 
@@ -15942,12 +16195,12 @@ const summary = document.createElement("summary");
                         appendReply(data.reply || "", data.plan);
                         const steps = Array.isArray(data.plan) ? data.plan.length : 0;
                         statusEl.className = "pw-status is-ready";
-                        statusEl.textContent = steps ? `Plan ready (${steps} steps)` : "Done";
+                        statusEl.textContent = steps ? `Plan ready (${steps} step${steps === 1 ? "" : "s"})` : "Done";
                     } catch (err) {
                         busyEl.remove();
                         const errEl = document.createElement("div");
                         errEl.className = "pw-msg pw-msg-err";
-                        errEl.textContent = `Plan-Writer error: ${err.message || err}`;
+                        errEl.textContent = `Plan writer error: ${err.message || err}`;
                         logEl.appendChild(errEl);
                         statusEl.className = "pw-status is-err";
                         statusEl.textContent = "Error";
@@ -15980,7 +16233,7 @@ const summary = document.createElement("summary");
                     if (evt.model) modelEl.textContent = evt.model;
                     const steps = Number(evt.plan_steps || 0);
                     statusEl.className = "pw-status is-ready";
-                    statusEl.textContent = evt.has_plan ? `Plan ready (${steps} steps)` : "Done";
+                    statusEl.textContent = evt.has_plan ? `Plan ready (${steps} step${steps === 1 ? "" : "s"})` : "Done";
                     appendThinking(evt.reasoning);
                     if (evt.reply) {
                         ctx.history.push({ role: "assistant", content: evt.reply });
@@ -16020,7 +16273,9 @@ const summary = document.createElement("summary");
                     let evt;
                     try { evt = JSON.parse(data); } catch { continue; }
                     if (evt.type === "status") {
+                        const reqCount = reqLines.length;
                         onReqStatus(evt);
+                        if (reqLines.length > reqCount) roundStart = replyText.length;
                         followScroll();
                     } else if (evt.type === "reasoning") {
                         settleReq("answered");
@@ -16113,6 +16368,7 @@ const summary = document.createElement("summary");
                         streamSegs.length = 0;
                         priorText += splitByFences(replyText).map((s) => (s.type === "prose" ? s.text : "")).join("") + "\n\n";
                         replyText = "";
+                        roundStart = 0;
                         settleReq("answered");
                         if (currentThinking) { currentThinking.toggle.classList.remove("streaming"); currentThinking = null; }
                     } else if (evt.type === "plan_writer_start") {
@@ -16125,7 +16381,20 @@ const summary = document.createElement("summary");
                             stage1_reply: evt.stage1_reply || "",
                             original_request: evt.original_request || text,
                             history: [],
+                            sid: runSessionId,
                         };
+                        // Only this reason means the main model refused (backend/assistant.py).
+                        const refused = /^Stage 1 declined\b/.test(pwContext.reason);
+                        let refusedText = "";
+                        if (refused) {
+                            refusedText = splitByFences(replyText.slice(roundStart))
+                                .filter((x) => x.type === "prose").map((x) => x.text).join("").trim();
+                            if (refusedText) hiddenRange = [roundStart, replyText.length];
+                        }
+                        // draw what has arrived now, so a late frame cannot land below the plan writer
+                        if (replyText) renderStream(replyText);
+                        handoffLine = buildHandoffLine(refused, refusedText);
+                        box.appendChild(handoffLine);
                         pwCard = createPlanWriterCard(pwContext);
                         box.appendChild(pwCard.root);
                         followScroll();
@@ -16137,6 +16406,7 @@ const summary = document.createElement("summary");
                                 stage1_reply: "",
                                 original_request: text,
                                 history: [],
+                                sid: runSessionId,
                             };
                             pwCard = createPlanWriterCard(pwContext);
                             box.appendChild(pwCard.root);
@@ -16149,14 +16419,14 @@ const summary = document.createElement("summary");
                         const nbRoot = document.createElement("div");
                         nbRoot.className = "pw-card";
                         const nbHeader = document.createElement("div");
-                        nbHeader.className = "pw-header";
+                        nbHeader.className = "pw-header ac-head";
                         const nbTitleWrap = document.createElement("div");
                         nbTitleWrap.className = "pw-title-wrap";
                         const nbBadge = document.createElement("span");
-                        nbBadge.className = "pw-badge";
-                        nbBadge.textContent = "Nano Banana Subagent";
+                        nbBadge.className = "pw-badge ac-kind";
+                        nbBadge.textContent = "Nano Banana";
                         const nbModelEl = document.createElement("span");
-                        nbModelEl.className = "pw-model";
+                        nbModelEl.className = "pw-model ac-title";
                         nbModelEl.textContent = evt.model_mode && evt.model_mode !== "default" ? evt.model_mode : "Gemini Web";
                         const nbStatusEl = document.createElement("span");
                         nbStatusEl.className = "pw-status is-working";
@@ -16186,13 +16456,6 @@ const summary = document.createElement("summary");
                         }
                         nbBody.appendChild(nbLog);
                         nbRoot.append(nbHeader, nbBody);
-                        let nbCollapsed = false;
-                        nbHeader.addEventListener("click", (e) => {
-                            if (e.target.closest("button") && e.target !== nbToggle) return;
-                            nbCollapsed = !nbCollapsed;
-                            nbRoot.classList.toggle("is-collapsed", nbCollapsed);
-                            nbToggle.textContent = nbCollapsed ? "▸" : "▾";
-                        });
                         box.appendChild(nbRoot);
                         box._nbCard = { root: nbRoot, statusEl: nbStatusEl, modelEl: nbModelEl, logEl: nbLog, spinner: nbSpinner };
                         followScroll();
@@ -16202,14 +16465,14 @@ const summary = document.createElement("summary");
                             const nbRoot = document.createElement("div");
                             nbRoot.className = "pw-card";
                             const nbHeader = document.createElement("div");
-                            nbHeader.className = "pw-header";
+                            nbHeader.className = "pw-header ac-head";
                             const nbTitleWrap = document.createElement("div");
                             nbTitleWrap.className = "pw-title-wrap";
                             const nbBadge = document.createElement("span");
-                            nbBadge.className = "pw-badge";
-                            nbBadge.textContent = "Nano Banana Subagent";
+                            nbBadge.className = "pw-badge ac-kind";
+                            nbBadge.textContent = "Nano Banana";
                             const nbModelEl = document.createElement("span");
-                            nbModelEl.className = "pw-model";
+                            nbModelEl.className = "pw-model ac-title";
                             const nbStatusEl = document.createElement("span");
                             nbStatusEl.className = "pw-status";
                             nbTitleWrap.append(nbBadge, nbModelEl, nbStatusEl);
@@ -16295,6 +16558,8 @@ const summary = document.createElement("summary");
                         // prompt parts on this user message's button.
                         if (Array.isArray(evt.prompt_parts)) userMsg._promptParts = evt.prompt_parts;
                         if (typeof evt.model === "string") userMsg._promptModel = evt.model;
+                        const who = handoffLine && handoffLine.querySelector(".pw-handoff-who");
+                        if (who && evt.model) who.textContent = evt.model;
                         if (Array.isArray(evt.fetch_receipts) && evt.fetch_receipts.length) fetchReceipts = evt.fetch_receipts;
                         if (Array.isArray(evt.fetch_results) && evt.fetch_results.length) {
                             fetchResultsText = evt.fetch_results.filter((t) => typeof t === "string" && t.trim()).join("\n\n");
@@ -16331,7 +16596,8 @@ const summary = document.createElement("summary");
             // text would delete the earlier rounds' blocks (seen live 2026-11-29:
             // spinning forever, then everything vanished when the plan landed).
             // Fetch cards stay; stray working-cards become static notes.
-            const doneSegs = splitByFences(replyText || "");
+            // after a handoff `reply` is the plan writer's own text, already shown in its panel
+            const doneSegs = splitByFences((pwCard ? streamedText : replyText) || "");
             // `done` can beat the last animation-frame redraw: draw the streamed text now so no
             // card is left as a placeholder (or the reply, if nothing was streamed at all)
             const lastText = streamSegs.length ? streamedText : replyText;
@@ -16374,7 +16640,7 @@ const summary = document.createElement("summary");
             const hasProse = streamSegs.some((s) => s.type === "prose" && s.el.textContent.trim());
             const hasFetchCard = streamSegs.some((s) => s.type === "fence" && s.fenceType === "context-fetch");
             const hasAgentCard = streamSegs.some((s) => s.fenceType === "card" && s.rendered);
-            if (!hasProse && !hasFetchCard && !hasAgentCard) {
+            if (!hasProse && !hasFetchCard && !hasAgentCard && !pwCard) {
                 const el = document.createElement("div");
                 el.className = "msg msg-ai";
                 el.innerHTML = renderMarkdown(replyText || "(proposed an action below)");
@@ -16494,185 +16760,7 @@ const summary = document.createElement("summary");
             // real approval id). The backend executes each step, observes
             // results, self-corrects on failure, and streams progress.
             if (plan.length) {
-                const planCard = renderPlanCard(plan, { conceptNames });
-                // Strip the legacy Approve/Deny buttons (frontend execution is
-                // replaced by the server loop — approving here would be wrong).
-                // FIXED (2026-09-20, found by the test harness): `hidden = true`
-                // alone is OVERRIDDEN by the CSS rule `.action-buttons { display:
-                // flex }` (style.css), so the buttons stayed VISIBLE and a user
-                // could click "Approve Plan" on the read-only card, firing the
-                // legacy client-side executor in parallel with the server
-                // AgentLoop (the run then stuck at 'awaiting_approval' while the
-                // legacy executor created the pod). Set display:none too.
-                const btns = planCard.querySelector(".action-buttons");
-                if (btns) {
-                    btns.hidden = true;
-                    btns.style.display = "none";
-                }
-                planCard.classList.add("agent-readonly");
-                // PLAN STATUS LINE (user request 2026-09-28): the green "sending"
-                // card is replaced by a Thinking-style line on the card
-                // background — green text + a spinner. It is transformed into
-                // the grey "Agent run started" line when the run starts.
-                const planStatusEl = makePlanStatusLine("sending", "Sending plan to engine");
-                planCard._planStatus = planStatusEl;
-                planCard.appendChild(planStatusEl);
-                // GENERATION BLOCK (UI refinement 2026-09-26): wrap this plan in a
-                // .gen-block so the progress card, the agent step timeline, and the
-                // result image all group under it as ONE discrete generation. This
-                // is what makes MULTIPLE generations in one chat read cleanly.
-                const genBlock = document.createElement("div");
-                genBlock.className = "gen-block";
-                genBlock.appendChild(planCard);
-                const genDest = genDestination();
-                genDest.appendChild(genBlock);
-                if (genDest && genDest.id === "chat-gen-list") openGenPanel();
-                activeGenBlock = genBlock;
-                // AGENT ACTIONS DROPDOWN (user request 2026-09-26): created NOW
-                // (before the run starts) so the FIRST agent step line lands in
-                // it — the run's step events can arrive before the
-                // /api/agent/start response is processed. The "started" status
-                // is inserted BEFORE this dropdown when the run starts, so the
-                // order reads: sending → started → Agent actions → finished.
-                activeAgentActionsBody = null;
-                const actionsDetails = document.createElement("details");
-                actionsDetails.className = "agent-actions";
-                const actionsSummary = document.createElement("summary");
-                actionsSummary.textContent = "Agent actions";
-                actionsDetails.appendChild(actionsSummary);
-                const actionsBody = document.createElement("div");
-                actionsBody.className = "agent-actions-body";
-                actionsDetails.appendChild(actionsBody);
-                planCard.appendChild(actionsDetails);
-                planCard._agentActionsBody = actionsBody;
-                activeAgentActionsBody = actionsBody;
-                window.__lastPlanCard = planCard;
-                transcriptLines.push(`   [Proposed plan: ${plan.length} step(s) — sent to the agent engine]`);
-                // Register so agent_run_started / agent_run_done can reach it.
-                window.__agentPlanCards = window.__agentPlanCards || new Map();
-                window.__agentPlanCards.set(planCard, { plan, card: planCard });
-                try {
-                    // The run's "goal" should be the user's SUBSTANTIVE request,
-                    // not the throwaway confirmation that just got sent. Use the
-                    // last real user goal in history when the latest message is a
-                    // short ack like "sounds good" / "yes" / "ok" (seen live:
-                    // the run's goal was literally "Sounds good").
-                    let goalText = String(text || "").trim();
-                    const isShortAck = /^(yes|yep|yeah|ok|okay|sounds? good|perfect|great|go ahead|do it|sure)\b/i.test(goalText) && goalText.split(/\s+/).length <= 4;
-                    if (isShortAck) {
-                        for (let i = assistantHistory.length - 1; i >= 0; i--) {
-                            const h = assistantHistory[i];
-                            if (h && h.role === "user" && typeof h.content === "string") {
-                                const c = h.content.trim();
-                                if (c && c.length > 20 && !/^\[FEEDBACK/.test(c)) {
-                                    goalText = c.slice(0, 500);
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                    // USER GPU CONTROL (user mandate 2026-08-31): send the GPU
-                    // the user has selected in the dropdown so the agent's
-                    // launch_pod uses it. The AI can never choose a GPU.
-                    const userGpuId = $("gpu-select") ? $("gpu-select").value || "" : "";
-                    // AUTO-SELECT TRACKING (fix 2026-09-27, seen live 18:46 run):
-                    // when the agent runs with NO GPU in the dropdown, the backend
-                    // auto-picks one and updatePodUi() then writes that GPU into
-                    // the dropdown. Mark it as auto-selected so the termination
-                    // reset clears the dropdown and the NEXT run auto-selects
-                    // again. A GPU the user picked by hand (non-empty dropdown)
-                    // is preserved (flag stays false).
-                    state.gpuAutoSelected = !userGpuId;
-                    // PERSISTED TOGGLE (2026-09-22): send the user's pre-built
-                    // ComfyUI image choice with every agent run so the agent's
-                    // launch_pod uses the SAME image the user picked in the UI
-                    // (the AI can never change this — user preference only).
-                    const useBakedImage = $("use-baked-image") ? $("use-baked-image").checked : false;
-                    // STRICT GPU MODE (2026-09-24, user request): the user's
-                    // "Use ONLY my picked GPU" choice rides with every agent run
-                    // so a sold-out pick FAILS instead of being substituted.
-                    const strictGpu = $("strict-gpu") ? $("strict-gpu").checked : false;
-                    // RELIABILITY NET (report "Image names in plan", 2026-11-25):
-                    // if a generation step has no post_title of its own, fill it
-                    // from the concept name the AI printed for that image (in
-                    // order), so the image still carries a real, short name into
-                    // the plan card AND the saved PNG (the Civitai post title).
-                    if (Array.isArray(conceptNames) && conceptNames.length) {
-                        let _ci = 0;
-                        for (const _st of plan) {
-                            const _a = _st && _st.action;
-                            if (!_a || (_a.type !== "enqueue_generation" && _a.type !== "generate_nano_banana")) continue;
-                            if (!(_a.post_title && String(_a.post_title).trim()) && conceptNames[_ci]) {
-                                _a.post_title = String(conceptNames[_ci]).trim().slice(0, 60);
-                            }
-                            _ci++;
-                        }
-                    }
-                    const agentPayload = {
-                        goal: goalText,
-                        plan,
-                        messages: assistantHistory.slice(-12).map((h) => ({ role: h.role, content: h.content })),
-                        user_gpu_id: userGpuId,
-                        use_baked_image: useBakedImage,
-                        strict_gpu: strictGpu,
-                        // ATTACHMENTS (user mandate 2026-11-25): the numbered
-                        // pictures/clips attached to this run; the AI decides
-                        // how each is used and names the FILENAME it wants — the
-                        // app never pre-decides a use.
-                        attachments: (state.lastSentAttachments || []).map((a) => ({ number: a.number, filenames: a.filenames, kind: a.kind })),
-                        chat_attachments: (state.chatAttachments || []).map((a) => ({ number: a.number, filenames: a.filenames, kind: a.kind })),
-                        face_identities: [],
-                        // ACTIVE CHARACTER (Stage 5 gap fix, 2026-10-02): the
-                        // character the user marked active in the Characters
-                        // view. The backend turns its stored face_reference
-                        // into the run's face_reference when no face chip is
-                        // set, so a character's face is applied automatically.
-                        active_character: activeCharacterId || "",
-                    };
-                    // RETRY SUPPORT (report "Retrying failed GPU", 2026-11-27):
-                    // keep the EXACT run request so a failed pod launch can be
-                    // retried with the same plan and settings.
-                    window.__lastAgentRun = agentPayload;
-                    window.__lastAgentRunSid = runSessionId;
-                    window.__earlyPodActive = false;   // the plan now owns the pod (Retry re-runs the plan)
-                    const res = await api("/api/agent/start", {
-                        method: "POST",
-                        body: JSON.stringify(agentPayload),
-                    });
-                    if (res && res.run_id) {
-                        planCard._runId = res.run_id;
-                        tellSessionTag("ah-agent-run", { runId: res.run_id, sid: runSessionId });
-                        // AUTONOMOUS EXECUTION (user mandate 2026-09-21): no
-                        // approval cards — the agent runs the whole plan on its
-                        // own (launch_pod → generate → image), and any pod it
-                        // starts is auto-terminated when the plan completes.
-                        // Insert the "started" status BEFORE the Agent actions
-                        // dropdown so the order reads: sending → started →
-                        // Agent actions → finished.
-                        // TRANSFORM the "sending" line into "Agent run started"
-                        // (user request 2026-09-28) — no separate card.
-                        setPlanStatusLine(planCard._planStatus, "started", "Agent run started");
-                        // MERGED RUN LINE (user decision 2026-11-29): the app-plan
-                        // block that read "Preparing a plan…" is reused as the plan
-                        // run line — it switches to "Plan running..." now that the
-                        // Proposed plan card is rendered, then to completed/failed
-                        // when the run ends (setPlanStatusLine drives it in place).
-                        if (planTransientEl) {
-                            planCard._runLine = planTransientEl;
-                            setPlanStatusLine(planTransientEl, "sending", "Plan running...");
-                        } else {
-                            const runLine = makePlanStatusLine("sending", "Plan running...");
-                            planCard._runLine = runLine;
-                            const _runMsgBox = $("assistant-messages");
-                            if (_runMsgBox) _runMsgBox.appendChild(runLine);
-                        }
-                        log(`[Dashboard] Agent run started: ${res.run_id} (${plan.length} step(s)).`, "ok");
-                    } else {
-                        planCard._markStatus("fail", `⚠ Could not start the agent run: ${(res && res.error) || "unknown error"}`);
-                    }
-                } catch (err) {
-                    planCard._markStatus("fail", `⚠ Could not start the agent run: ${err?.message || err}`);
-                }
+                await sendPlanToAgent(plan, { text, conceptNames, runSessionId, planTransientEl });
             }
             // PER-REPLY ACTION GROUP (user request 2026-09-27): the action cards
             // produced by THIS reply are wrapped in one .action-group container

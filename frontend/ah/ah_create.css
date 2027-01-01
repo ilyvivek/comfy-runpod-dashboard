@@ -610,24 +610,44 @@ html.ah #assistant-messages .fetch-receipt {
     color: var(--text);
     animation: none;
 }
+/* image cards, same shape as the agent reply cards: small accent label, title, label / value rows */
+html.ah #assistant-messages .design-card { container-type: inline-size; }
 html.ah #assistant-messages .design-card-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 10px;
     padding: 10px 14px;
     border-bottom: 1px solid var(--line);
-    color: var(--text);
-    font-size: 13px;
+    color: var(--accent);
+    font-size: 11px;
+    font-weight: 400;
+    letter-spacing: .08em;
+    text-transform: uppercase;
 }
 html.ah #assistant-messages .design-card-name {
-    color: var(--accent);
+    min-width: 0;
+    color: var(--text);
+    font-size: 13.5px;
     font-weight: 600;
+    letter-spacing: normal;
+    text-transform: none;
+    overflow-wrap: anywhere;
 }
 html.ah #assistant-messages .design-card-grid {
-    padding: 10px 14px;
-    gap: 6px 14px;
+    grid-template-columns: max-content minmax(0, 1fr);
+    padding: 12px 14px;
+    gap: 8px 14px;
     font-size: 12.5px;
     line-height: 1.5;
 }
-html.ah #assistant-messages .design-card-label { color: var(--dim); }
-html.ah #assistant-messages .design-card-value { color: var(--text); }
+html.ah #assistant-messages .design-card-label { padding-top: 2px; color: var(--dim2); font-size: 10.5px; letter-spacing: .05em; text-transform: uppercase; }
+html.ah #assistant-messages .design-card-value { color: var(--text); overflow-wrap: anywhere; }
+@container (max-width: 380px) {
+    html.ah #assistant-messages .design-card-grid { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+    html.ah #assistant-messages .design-card-label:not(:first-child) { margin-top: 2px; }
+    html.ah #assistant-messages .design-card-value { margin-bottom: 6px; }
+}
 
 html.ah #assistant-messages .assistant-thinking {
     padding: 2px 12px;
@@ -1358,7 +1378,11 @@ html.ah .ah-out-progress:empty { display: none; }
 html.ah .ah-prog-line { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; font-size: 12px; line-height: 1.4; font-variant-numeric: tabular-nums; }
 html.ah .ah-prog-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 html.ah .ah-prog-pct { flex: none; white-space: nowrap; color: var(--dim); }
-html.ah .ah-out-progress .ah-bar { flex: none; }
+/* the overall bar looks like the running stage's pill */
+html.ah .ah-out-progress .ah-bar { flex: none; height: 8px; border-radius: 4px; background: rgba(var(--accent-rgb), .24); }
+html.ah .ah-out-progress .ah-bar > i { border-radius: 4px; transition: width .5s var(--ease, ease); }
+html.ah .ah-out-progress .ah-bar.live > i::after { content: none; }
+html.ah .ah-out-progress .ah-bar.ah-prog-unknown > i { transition: none; }
 /* one named part per stage: a 3px line with its name under it; the parts wrap on a narrow card instead of cutting names */
 /* one line of pills: equal small ones, and the running stage takes about two thirds and fills like a bar */
 html.ah .ah-prog-stages { display: flex; flex-wrap: nowrap; gap: 3px; min-width: 0; }
@@ -1392,10 +1416,9 @@ html.ah .ah-prog-n.active .ah-prog-n-st { color: var(--accent); }
 html.ah .ah-bar.ah-prog-unknown > i { width: 35%; animation: ahProgSlide 1.6s ease-in-out infinite alternate; }
 @keyframes ahProgSlide { from { transform: translateX(0); } to { transform: translateX(186%); } }
 @media (prefers-reduced-motion: reduce) {
-    html.ah .ah-seg.active.unknown > i, html.ah .ah-bar.ah-prog-unknown > i, html.ah .ah-out-progress .ah-bar.live > i::after { animation: none; }
-    html.ah .ah-seg.active.unknown > i { width: 100% !important; opacity: .45; }
-    html.ah .ah-seg, html.ah .ah-seg > i, html.ah .ah-prog-nodes-wrap, html.ah .ah-prog-nodes-wrap.open, html.ah .ah-prog-nodes-btn > svg { transition: none; }
-    html.ah .ah-out-progress .ah-bar.live > i::after { display: none; }
+    html.ah .ah-seg.active.unknown > i, html.ah .ah-bar.ah-prog-unknown > i { animation: none; }
+    html.ah .ah-seg.active.unknown > i, html.ah .ah-out-progress .ah-bar.ah-prog-unknown > i { width: 100% !important; opacity: .45; }
+    html.ah .ah-seg, html.ah .ah-seg > i, html.ah .ah-out-progress .ah-bar > i, html.ah .ah-prog-nodes-wrap, html.ah .ah-prog-nodes-wrap.open, html.ah .ah-prog-nodes-btn > svg { transition: none; }
 }
 
 html.ah .ah-out-chips {

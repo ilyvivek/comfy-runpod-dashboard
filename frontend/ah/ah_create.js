@@ -6168,7 +6168,7 @@
     // Agent header rows, time dividers, "Thought for N s", the plan sheet and the boot-failure notice are all built here
     // from the chat that app.js already renders. Nothing here changes what is sent to the AI.
     const CHAT = { obs: null, timer: 0, busy: false };
-    const AI_SEL = ".msg-ai, .agent-activity, .assistant-thinking, .design-cards, .ah-plan-sheet, .msg-image, .action-group, .fetch-receipt, .ah-boot-note, .action-card, .agent-req-line, .edit-card-home";
+    const AI_SEL = ".msg-ai, .agent-activity, .assistant-thinking, .design-cards, .ah-plan-sheet, .msg-image, .action-group, .fetch-receipt, .ah-boot-note, .action-card, .agent-req-line, .edit-card-home, .pw-handoff, .pw-card";
     const OBS_OPTS = { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "hidden", "open"] };
 
     function fmtClock(ts) {
@@ -6336,7 +6336,7 @@
                 const turn = [];
                 for (let n = head.nextElementSibling; n && !n.matches(".msg-user, .ah-ag-head, .ah-day-div"); n = n.nextElementSibling) turn.push(n);
                 if (act === "copy") {
-                    const text = turn.filter((n) => n.classList.contains("msg-ai")).map((n) => (n.innerText || n.textContent || "").trim()).filter(Boolean).join("\n\n");
+                    const text = turn.flatMap((n) => n.classList.contains("msg-ai") ? [n] : n.classList.contains("pw-card") ? Array.from(n.querySelectorAll(".msg-ai")) : []).map((n) => (n.innerText || n.textContent || "").trim()).filter(Boolean).join("\n\n");
                     if (!text) { AH.toast("There is no reply text to copy in this turn.", "error"); return; }
                     const done = () => { AH.toast("Reply copied.", "success"); clog(`Copied the agent reply (${text.length} characters).`); };
                     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => AH.toast("Could not copy the reply.", "error"));
@@ -6689,6 +6689,7 @@
         let n = box.lastElementChild;
         while (n && !n.classList.contains("msg-user")) {
             if (n.classList.contains("design-cards")) designs.unshift(n);
+            else if (n.classList.contains("pw-card")) designs.unshift(...n.querySelectorAll(".design-cards"));
             n = n.previousElementSibling;
         }
         box.appendChild(sh);
