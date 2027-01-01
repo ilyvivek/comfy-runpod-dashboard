@@ -240,6 +240,11 @@ def _fetch_legacy_app_state() -> dict[str, Any] | None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # A note in this file means the source is half-finished and cannot start; no override.
+    blocked = Path(__file__).resolve().parent / "BUILD_BLOCKED.txt"
+    if blocked.exists():
+        print("STOP: " + blocked.read_text(encoding="utf-8").strip())
+        return 1
     args = argv if argv is not None else sys.argv[1:]
     # AI assistants must NEVER set --force or CRD_FORCE_BUILD=1 without explicit user go-ahead.
     force = ("--force" in args) or (os.environ.get("CRD_FORCE_BUILD", "").strip() == "1")

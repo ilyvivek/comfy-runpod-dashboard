@@ -22,7 +22,7 @@ import httpx                                                     # noqa: E402
 from backend import agent_loop as al, assistant as asst, main, session_ctx, sessions_api  # noqa: E402
 from backend.ai_engines import router, store                     # noqa: E402
 from backend.generation_queue import generation_queue            # noqa: E402
-from backend.runpod_manager import runpod_manager                # noqa: E402
+from backend.runpod_manager import pod_managers                # noqa: E402
 
 logging.getLogger().setLevel(logging.CRITICAL)
 FAILS: list[str] = []
@@ -194,6 +194,6 @@ async def run_tests() -> None:
 
 if __name__ == "__main__":
     asyncio.run(asyncio.wait_for(run_tests(), 90))
-    check(runpod_manager.state.pod_id in (None, ""), "no pod was touched")
+    check(not pod_managers.live(), "no pod was touched")
     print(f"offline_parallel_stage1: {CHECKS - len(FAILS)}/{CHECKS} checks passed" + ("" if not FAILS else " - FAILED"))
     sys.exit(1 if FAILS else 0)

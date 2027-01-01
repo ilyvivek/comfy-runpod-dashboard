@@ -1,0 +1,338 @@
+"""Offline: one pod manager per chat session, one shared parked pool.
+
+Fake RunPod API, temp data folder, no network, no pod, never touches dist/.
+Run: venv/Scripts/python.exe scripts/test/offline_parallel_pods.py
+"""
+from __future__ import annotations
+
+import asyncio
+import inspect
+import logging
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+TMP = Path(tempfile.mkdtemp(prefix="crd_pods_"))
+from backend import data_paths                                   # noqa: E402
+data_paths.data_dir = lambda: TMP                                # before anything reads a data file
+
+from backend import session_ctx                                  # noqa: E402
+from backend import runpod_manager as rpm                        # noqa: E402
+from backend import pod_logs_archive                             # noqa: E402
+from backend.runpod_manager import pod_managers, runpod_manager, PodState  # noqa: E402
+
+logging.getLogger().setLevel(logging.CRITICAL)
+logging.getLogger("PodManager").setLevel(logging.CRITICAL)
+FAILS: list[str] = []
+CHECKS = 0
+EVENTS: list[dict] = []
+A, B = "sess-a", "sess-b"
+
+
+def check(ok: bool, what: str) -> None:
+    global CHECKS
+    CHECKS += 1
+    if not ok:
+        FAILS.append(what)
+        print("FAIL:", what)
+
+
+class FakeResp:
+    def __init__(self, code=200, body=None):
+        self.status_code, self._body, self.text = code, body or {}, ""
+
+    def json(self):
+        return self._body
+
+
+class FakeApi:
+    """The RunPod REST calls the pool uses. gate holds a call until the test releases it."""
+
+    def __init__(self):
+        self.calls: list[tuple[str, str, str]] = []
+        self.deleted: list[str] = []
+        self.gates: dict[str, asyncio.Event] = {}
+        self.entered: dict[str, asyncio.Event] = {}
+        self.delete_code = 204
+
+    def hold(self, what: str):
+        self.gates[what], self.entered[what] = asyncio.Event(), asyncio.Event()
+
+    async def _pass(self, what: str):
+        if what in self.gates:
+            self.entered[what].set()
+            await self.gates[what].wait()
+
+    def client(self, *a, **k):
+        api = self
+
+        class C:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *x):
+                return False
+
+            async def post(self, url, json=None, headers=None):
+                pid = url.split("/pods/")[1].split("/")[0]
+                api.calls.append(("post", pid, json["action"]))
+                await api._pass(json["action"])
+                return FakeResp(200)
+
+            async def get(self, url, headers=None, params=None):
+                if url.endswith("/pods"):
+                    return FakeResp(200, {"pods": []})
+                await api._pass("get")
+                return FakeResp(200, {"status": "RUNNING", "gpu": {"count": 1}, "cost": 0.5})
+
+            async def delete(self, url, headers=None):
+                if "/pods/" in url:
+                    pid = url.rsplit("/", 1)[1]
+                    await api._pass("delete")
+                    if api.delete_code < 300:
+                        api.deleted.append(pid)
+                    return FakeResp(api.delete_code)
+                return FakeResp(204)
+
+        return C()
+
+
+API = FakeApi()
+rpm.httpx.AsyncClient = API.client
+rpm.RUNPOD_API_KEY = "fake"
+_real_sleep = asyncio.sleep
+
+
+async def _fast_sleep(delay, result=None):
+    return await _real_sleep(0.001 if delay else 0, result)
+
+
+asyncio.sleep = _fast_sleep
+
+
+async def _no_archive(*a, **k):
+    return None
+
+
+pod_logs_archive.start = lambda pid: None
+pod_logs_archive.flush_now = _no_archive
+pod_logs_archive.stop = _no_archive
+
+
+def entry(pid: str) -> dict:
+    return {"pod_id": pid, "gpu_id": "g", "gpu_label": "G", "vram_gb": 48, "disk_gb": 500,
+            "models": [], "parked_at": 1.0, "cost_per_hr": 0.5, "purpose": "image", "hourly_storage_usd": 0.01}
+
+
+def stub(mgr):
+    async def floor(**k):
+        return 0.0
+
+    async def ready(**k):
+        return True
+
+    mgr._compute_vram_floor = floor
+    mgr.wait_until_comfy_ready = ready
+    mgr._start_session_tasks = lambda cb: None
+    return mgr
+
+
+def reset(*pids):
+    """Fresh registry state between scenarios."""
+    for sid in (A, B):
+        m = pod_managers.get(sid)
+        m.state = PodState()
+        m._all_pod_ids.clear()
+        m._creating = False
+        stub(m)
+    pod_managers.shared._parked_pods = [entry(p) for p in pids]
+    pod_managers.shared.shutting_down = False
+    API.__init__()
+    EVENTS.clear()
+
+
+def resume(sid):
+    return asyncio.ensure_future(pod_managers.get(sid)._try_resume_parked_pod(models=[]))
+
+
+async def fake_event(event):
+    EVENTS.append(event)
+
+
+def pool() -> list[str]:
+    return [p["pod_id"] for p in pod_managers.shared._parked_pods]
+
+
+async def outcome(task):
+    try:
+        return await task, None
+    except BaseException as exc:
+        return None, exc
+
+
+async def run_tests():
+    from backend import main
+    main.broadcast = fake_event
+    ga, gb = pod_managers.get(A), pod_managers.get(B)
+
+    # ---- proxy
+    with session_ctx.use(A):
+        runpod_manager.state = PodState(pod_id="pa", status="running")
+        runpod_manager._creating = True
+    with session_ctx.use(B):
+        check(runpod_manager.state.pod_id is None and not runpod_manager._creating, "B does not see A's pod")
+    check(ga.state.pod_id == "pa" and ga._creating, "proxy set reached A's manager")
+    for name in ("state", "create_pod", "terminate_pod", "_creating", "cancel_keep_warm", "touch_activity"):
+        try:
+            getattr(runpod_manager, name)
+            check(False, f"{name} without a session should raise")
+        except session_ctx.MissingSession:
+            check(True, name)
+    for name in sorted(rpm.APP_WIDE):
+        check(getattr(runpod_manager, name) is not None or name.startswith("_"), f"app-wide {name} works without a session")
+    check(runpod_manager.terminate_all_pods == pod_managers.terminate_everything, "terminate_all_pods means everything")
+
+    # ---- training manager and shared settings
+    training = rpm.RunPodManager(training=True)
+    training._parked_pods = [entry("train")]
+    check(pool() == [] and training._shared is not pod_managers.shared, "training manager has its own pool")
+    check(training not in ga._peers(), "training manager is not a session peer")
+    old = ga.keep_warm_minutes
+    ga.keep_warm_minutes = old + 7
+    with session_ctx.use(B):
+        check(runpod_manager.keep_warm_minutes == old + 7, "settings are shared")
+    check(pod_managers.get("sess-c").keep_warm_minutes == old + 7, "a new manager does not reload settings")
+    pod_managers.drop("sess-c")
+    try:
+        pod_managers.drop(A)
+        check(False, "a live manager cannot be dropped")
+    except RuntimeError:
+        check(True, "drop refused")
+
+    # ---- one pod in total
+    args = dict(gpu_id="g", gpu_label="G", cost_per_hr=1.0, models=[], custom_nodes=[])
+    _, exc = await outcome(gb.create_pod(**args))
+    check(isinstance(exc, RuntimeError) and "Another chat session" in str(exc), f"B blocked while A is live: {exc!r}")
+    _, exc = await outcome(pod_managers.app.create_pod(**args))
+    check(isinstance(exc, RuntimeError), "app manager can never launch")
+    check(pod_managers.launch_block_reason(A) == "", "A is not blocked by itself")
+    src = inspect.getsource(rpm.RunPodManager.create_pod)
+    gap = src[src.index("pod_managers.launch_block_reason"):src.index("self._creating = True", src.index("pod_managers.launch_block_reason"))]
+    check("await " not in gap, "no await between the block check and marking as creating")
+
+    # ---- events and boot clocks
+    reset()
+    original = {"type": "pod_status", "data": {"status": "x"}}
+    await ga._broadcast_event(original)
+    await gb._broadcast_event({"type": "pod_progress", "data": {}})
+    await ga._broadcast_event({"type": "parked_pods_updated", "data": {}})
+    check([e["data"].get("session_id") for e in EVENTS] == [A, B, None], f"event session ids {EVENTS}")
+    check("session_id" not in original["data"], "caller's event dict is untouched")
+
+    async def who():
+        return session_ctx.current()
+
+    with session_ctx.use(A):
+        check(await gb._task(who()) == B and session_ctx.current() == A, "a manager's task runs for its own session")
+    ga._boot_clock, gb._boot_clock = rpm._BootClock(1.0), rpm._BootClock(2.0)
+    ga._boot_clock.attach("pa", 1.0)
+    gb._boot_clock.attach("pb", 2.0)
+    ga._boot_clock.offset, gb._boot_clock.offset = 11.0, 22.0
+    check(rpm.boot_clock_offset("pa") == 11.0 and rpm.boot_clock_offset("pb") == 22.0, "clock by pod id")
+    with session_ctx.use(B):
+        check(rpm.boot_clock_offset() == 22.0, "clock of the current session")
+    check(rpm.boot_clock_offset() is None, "no session, no clock")
+    ga.state = PodState(pod_id="pa", status="running")
+    gb.state = PodState(pod_id="pb", status="running")
+    check(ga.state.to_dict()["step_times"] != gb.state.to_dict()["step_times"] or ga._boot_clock is not gb._boot_clock, "separate clocks")
+
+    # ---- two sessions resume the same parked pod
+    reset("p1")
+    ra, rb = resume(A), resume(B)
+    (sa, ea), (sb, eb) = await outcome(ra), await outcome(rb)
+    winners = [s for s in (sa, sb) if s is not None]
+    check(len(winners) == 1 and not ea and not eb, f"exactly one wins: {sa} {sb} {ea} {eb}")
+    check(sum(m._all_pod_ids == {"p1"} for m in (ga, gb)) == 1 and pool() == [], "only one owns it")
+    check(sum(1 for c in API.calls if c[2] == "start") == 1 and not pod_managers.shared.claimed, "started once, claim ended")
+
+    # ---- resume vs terminate-all parked, at several points
+    for stage in ("start", "get"):
+        reset("p1")
+        API.hold(stage)
+        task = resume(A)
+        await API.entered[stage].wait()
+        status = pod_managers.app.get_parked_status()
+        check([p.get("waking") for p in status["parked_pods"]] == [True], f"waking pod stays listed ({stage})")
+        res = await pod_managers.app.terminate_all_parked_pods("test")
+        check(res["terminated"] == [], "claimed pod is left to its holder")
+        API.gates[stage].set()
+        _, exc = await outcome(task)
+        check(isinstance(exc, RuntimeError) and API.deleted == ["p1"], f"resume deletes it and fails ({stage}): {exc!r}")
+        check(pool() == [] and not ga._all_pod_ids and not pod_managers.shared.claimed and not ga.is_live(), "nothing left behind")
+
+    # ---- resume vs delete-one
+    reset("p1")
+    API.hold("get")
+    task = resume(A)
+    await API.entered["get"].wait()
+    res = await pod_managers.app.terminate_one_parked_pod("p1")
+    check(not res["ok"] and "woken" in res["error"] and API.deleted == [], f"delete-one refused while waking: {res}")
+    API.gates["get"].set()
+    st, exc = await outcome(task)
+    check(st is not None and ga.state.pod_id == "p1", "resume then succeeds")
+    reset("p1")
+    API.hold("delete")
+    deleting = asyncio.ensure_future(pod_managers.app.terminate_one_parked_pod("p1"))
+    await API.entered["delete"].wait()
+    st, exc = await outcome(resume(A))
+    check(st is None and exc is None and not any(c[2] == "start" for c in API.calls), "a pod being deleted cannot be woken")
+    API.gates["delete"].set()
+    check((await deleting)["ok"] and pool() == [], "deleted")
+    reset("p1")
+    API.delete_code = 500
+    res = await pod_managers.app.terminate_one_parked_pod("p1")
+    check(not res["ok"] and pool() == ["p1"] and not pod_managers.shared.claimed, "failed delete puts it back")
+
+    # ---- cancelled resume
+    reset("p1")
+    API.hold("get")
+    task = resume(A)
+    await API.entered["get"].wait()
+    task.cancel()
+    _, exc = await outcome(task)
+    check(isinstance(exc, asyncio.CancelledError) and ("post", "p1", "stop") in API.calls, "cancel stops the pod again")
+    check(pool() == ["p1"] and API.deleted == [] and not pod_managers.shared.claimed and not ga.is_live(), "and keeps it parked")
+
+    # ---- watchdog leaves a claimed pod alone
+    reset("p1", "p2")
+    pod_managers.shared._last_park_activity_ts = 1.0
+    pod_managers.shared.claim("p1", A)
+    dog = asyncio.ensure_future(pod_managers.app._parked_idle_watchdog(1))
+    await _real_sleep(0.1)
+    check(API.deleted == [] and pool() == ["p2"], "watchdog waits while a pod is claimed")
+    pod_managers.shared.release("p1", put_back=True)
+    gb._creating = True
+    await _real_sleep(0.1)
+    check(API.deleted == [], "watchdog waits while any session is live")
+    gb._creating = False
+    await _real_sleep(0.2)
+    check(sorted(API.deleted) == ["p1", "p2"], f"then deletes as before: {API.deleted}")
+    dog.cancel()
+
+    # ---- terminate-all while another session parks, and everything
+    reset("p9")
+    ga.state = PodState(pod_id="pa", status="running")
+    ga._all_pod_ids.add("pa")
+    gb._race_cancel_reason = ""
+    res = await runpod_manager.terminate_all_pods(reason="terminate-all endpoint")
+    check(res["ok"] and sorted(res["terminated"]) == ["p9", "pa"], f"everything: {res}")
+    check(gb._race_cancel_reason == "terminate-all" and not pod_managers.shared.shutting_down, "races cancelled, flag cleared")
+    check(not ga.is_live() and ga.state.status == "offline", "A was reset")
+
+
+if __name__ == "__main__":
+    asyncio.run(asyncio.wait_for(run_tests(), 60))
+    print(f"offline_parallel_pods: {CHECKS - len(FAILS)}/{CHECKS} checks passed" + ("" if not FAILS else " - FAILED"))
+    sys.exit(1 if FAILS else 0)

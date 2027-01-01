@@ -1,0 +1,1 @@
+Parallel chat sessions, stage 2 is half done: backend/main.py does not yet name a session for every pod action, so the app would not start. Delete this file when stage 2 part B is finished and the user has allowed a build.

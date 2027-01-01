@@ -9,6 +9,10 @@ with the actual values involved, per AGENTS.md.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import functools
+import threading
+import weakref
 import json
 import logging
 import re
@@ -21,6 +25,7 @@ from typing import Any, Optional
 
 import httpx
 
+from backend import session_ctx
 from backend.config import CIVITAI_API_KEY, HF_TOKEN, RUNPOD_API_KEY
 from backend.civitai import is_civitai_url, resolve_final_download_url
 from backend.agent_loop import _sanitize as _sanitize_payload  # session 67: defense-in-depth for httpx json=
@@ -102,6 +107,9 @@ async def resolve_hf_download_url(download_url: str) -> str:
     return download_url
 
 logger = logging.getLogger("PodManager")
+
+# Every RunPodManager that exists (session managers, the app one, training ones): lets a pod id find its boot clock.
+_ALL_MANAGERS: "weakref.WeakSet[Any]" = weakref.WeakSet()
 
 GRAPHQL_URL = "https://api.runpod.io/graphql"
 # REST API v2 base (runpod.io retired REST v1 on 2026-11-15 — rest.runpod.io has
@@ -387,12 +395,22 @@ class _BootClock:
         return result
 
 
-_BOOT_CLOCK: Optional[_BootClock] = None  # the current launch's clock (None until a launch starts)
+def boot_clock_offset(pod_id: str = "") -> Optional[float]:
+    """This computer's clock minus a pod's clock, or None when it was not measured.
 
-
-def boot_clock_offset() -> Optional[float]:
-    """This computer's clock minus the current pod's clock, or None when it was not measured."""
-    return _BOOT_CLOCK.offset if _BOOT_CLOCK is not None else None
+    By pod id when given, else the current session's pod (None without a session).
+    """
+    if pod_id:
+        for mgr in list(_ALL_MANAGERS):
+            clock = mgr._boot_clock
+            if clock is not None and clock.pod_id == pod_id:
+                return clock.offset
+        return None
+    sid = session_ctx.current()
+    if not sid:
+        return None
+    clock = pod_managers.get(sid)._boot_clock
+    return clock.offset if clock is not None else None
 
 
 @dataclass
@@ -470,7 +488,12 @@ class PodState:
             runtime_hours = max(0.0, (now - self.running_since) / 3600)
         # The launch clock belongs to this state only while it is the same pod (or the GPU search
         # that has no pod yet). A pod this app did not launch itself has none: 0 / empty.
-        clock = _BOOT_CLOCK
+        # The clock of the manager that owns this state (each session has its own launch clock).
+        managers = list(_ALL_MANAGERS)
+        clock = next((m._boot_clock for m in managers if m.state is self), None)
+        if clock is None and self.pod_id:
+            clock = next((m._boot_clock for m in managers
+                          if m._boot_clock is not None and m._boot_clock.pod_id == self.pod_id), None)
         if clock is not None and not (
             (self.pod_id and clock.pod_id == self.pod_id)
             or (not self.pod_id and clock.pod_id is None and self.status in ("creating", "starting"))
@@ -931,12 +954,43 @@ def _save_parked_pod_settings(settings: dict[str, Any]) -> None:
         logger.warning("[PodManager] Could not save parked_pod_settings.json: %s", exc)
 
 
-class RunPodManager:
-    """Singleton that owns the single ephemeral pod session."""
+class SharedPods:
+    """What every session's pod manager shares: the parked pool and its settings, the
+    shutdown flag, app-run totals, the fast-boot volume and small caches. One object for
+    the whole app; each training manager gets a private one of its own."""
 
-    def __init__(self, training: bool = False) -> None:
-        self.state = PodState()
-        # FAST-BOOT NETWORK VOLUME (2026-11-29): session-scoped volume state. The
+    def __init__(self) -> None:
+        self.managers: "weakref.WeakSet[RunPodManager]" = weakref.WeakSet()  # everyone using this object
+        # PARKED-POD POOL + KEEP-WARM (2026-12-19):
+        # Stop idle pods instead of terminating so /workspace persists across
+        # sessions, with optional Keep-Warm window before parking and automatic
+        # idle / shutdown termination.
+        _ps = _load_parked_pod_settings()
+        self.park_enabled: bool = bool(_ps["park_enabled"])
+        self.park_race_losers: bool = bool(_ps.get("park_race_losers", True))
+        self.race_swap_enabled: bool = bool(_ps.get("race_swap_enabled", True))
+        self.keep_warm_enabled: bool = bool(_ps["keep_warm_enabled"])
+        self.keep_warm_minutes: int = int(_ps["keep_warm_minutes"])
+        self.parked_idle_terminate_minutes: int = int(_ps["parked_idle_terminate_minutes"])
+        self._parked_pods: list[dict[str, Any]] = []
+        # Parked pods taken out of the pool by a running wake-up or delete: pod id -> session id.
+        self.claimed: dict[str, str] = {}
+        self.claimed_entries: dict[str, dict[str, Any]] = {}
+        self.deleting: set[str] = set()
+        self.parking_pod_ids: set[str] = set()   # session pods being stopped into the pool right now
+        self._terminate_all_parked_seq: int = 0
+        self._last_park_activity_ts: float = 0.0
+        # SHUTDOWN FLAG (2026-11-29, seen live: 7 orphaned volumes): app close /
+        # terminate-all sets this; the DC-hop loop checks it before creating a
+        # NEW volume, so a shutdown in the middle of a hop cannot spawn another
+        # volume that nothing will ever clean up.
+        self.shutting_down = False
+        # Totals for this run of the app.
+        self._session_pod_count = 0
+        self._session_dc_rejection_recorded = False  # one availability trial per app run
+        self._session_dc_stats: dict[str, Any] = {"attempts": 0, "accepted": 0, "rejected": 0, "boots_ok": 0}
+        self._last_pod_end_ts = 0.0
+        # FAST-BOOT NETWORK VOLUME (2026-11-29): app-scoped volume state. The
         # volume exists only while a fast-boot burst is active; it is deleted on
         # app close, on the idle timeout, and by the startup sweep.
         try:
@@ -950,22 +1004,66 @@ class RunPodManager:
         self._fast_boot_volume: Optional[dict[str, Any]] = None   # {"id","dc","size"}
         self._fast_boot_dc = ""
         self._fast_boot_retired: dict[str, dict] = {}  # dc -> volume kept for reuse
-        # SHUTDOWN FLAG (2026-11-29, seen live: 7 orphaned volumes): app close /
-        # terminate-all sets this; the DC-hop loop checks it before creating a
-        # NEW volume, so a shutdown in the middle of a hop cannot spawn another
-        # volume that nothing will ever clean up.
-        self._shutting_down = False
-        # GPU-RACE CANCEL (2026-12-20): set by terminate / terminate-all / agent cancel / shutdown so a running race stops at once.
-        self._race_cancel_reason = ""
-        self._race_batches_run = 0
+        self._fast_boot_filled = False        # the session volume has ComfyUI+models
+        # Account-wide lookups and caches.
         self._nv_available_dcs: list[str] = []  # learned from the API's 400 hint
         self._live_dc_avail: dict[str, Any] = {}   # catalog stock snapshot
         self._live_dc_avail_ts = 0.0
-        self._session_pod_count = 0
-        self._fast_boot_filled = False        # the session volume has ComfyUI+models
-        self._session_dc_rejection_recorded = False  # one availability trial per session
-        self._session_dc_stats: dict[str, Any] = {"attempts": 0, "accepted": 0, "rejected": 0, "boots_ok": 0}
-        self._last_pod_end_ts = 0.0
+        self._model_size_cache: Optional[dict] = None
+        self._resolved_url_cache: Optional[dict] = None
+        self._last_account_email: Optional[str] = None
+        self.last_launch_order: list[dict[str, Any]] = []  # newest ladder of any session (display only)
+
+    def claim(self, pod_id: str, session_id: str = "", deleting: bool = False) -> Optional[dict[str, Any]]:
+        """Take one parked pod out of the pool for a wake-up or a delete. Synchronous: call it
+        BEFORE the first await on that pod. Returns the pool entry, or None if it is not free."""
+        pid = str(pod_id or "")
+        if not pid or pid in self.claimed:
+            return None
+        entry = next((p for p in self._parked_pods if str(p.get("pod_id") or "") == pid), None)
+        if entry is None:
+            return None
+        self._parked_pods = [p for p in self._parked_pods if str(p.get("pod_id") or "") != pid]
+        self.claimed[pid] = session_id
+        self.claimed_entries[pid] = entry
+        if deleting:
+            self.deleting.add(pid)
+        return entry
+
+    def release(self, pod_id: str, put_back: bool) -> None:
+        """End a claim. put_back returns the pod to the pool. Does nothing without a claim."""
+        pid = str(pod_id or "")
+        entry = self.claimed_entries.pop(pid, None)
+        self.claimed.pop(pid, None)
+        self.deleting.discard(pid)
+        if entry is not None and put_back:
+            self._parked_pods = [p for p in self._parked_pods if str(p.get("pod_id") or "") != pid] + [entry]
+
+
+def _session_bound(fn):
+    """Run a manager coroutine bound to the manager's own session, so everything under it
+    (callbacks, tasks, events) works for that session even when another one called."""
+    @functools.wraps(fn)
+    async def wrapper(self, *args, **kwargs):
+        with self._bound():
+            return await fn(self, *args, **kwargs)
+    return wrapper
+
+
+class RunPodManager:
+    """Owns ONE chat session's ephemeral pod (training runs use their own instance too)."""
+
+    def __init__(self, session_id: str = "", shared: Optional[SharedPods] = None, training: bool = False) -> None:
+        self.session_id = str(session_id or "")
+        self._is_app = False   # True only for the session-less app-wide manager: it can never launch
+        self._shared = shared if shared is not None else SharedPods()
+        self.state = PodState()
+        self._boot_clock: Optional[_BootClock] = None  # the current launch's clock
+        self._parking_pod_id: Optional[str] = None
+        self._resuming = 0   # parked-pod wake-ups running for this manager
+        # GPU-RACE CANCEL (2026-12-20): set by terminate / terminate-all / agent cancel / shutdown so a running race stops at once.
+        self._race_cancel_reason = ""
+        self._race_batches_run = 0
         # TRAINING MANAGER (2026-11-26): a per-training-pod instance. It never
         # starts the idle watchdog (see create_pod) — a training run is a long,
         # user-started session with no generation activity to reset the timer.
@@ -1029,27 +1127,48 @@ class RunPodManager:
         # provider, so a Terminate during the start can never leave it billing.
         self._provider_deploy_task: Optional[asyncio.Task] = None
         self._provider_deploy_key: str = ""
-        # PARKED-POD POOL + KEEP-WARM (2026-12-19):
-        # Stop idle pods instead of terminating so /workspace persists across
-        # sessions, with optional Keep-Warm window before parking and automatic
-        # idle / shutdown termination.
-        _ps = _load_parked_pod_settings()
-        self.park_enabled: bool = bool(_ps["park_enabled"])
-        self.park_race_losers: bool = bool(_ps.get("park_race_losers", True))
-        self.race_swap_enabled: bool = bool(_ps.get("race_swap_enabled", True))
-        self.keep_warm_enabled: bool = bool(_ps["keep_warm_enabled"])
-        self.keep_warm_minutes: int = int(_ps["keep_warm_minutes"])
-        self.parked_idle_terminate_minutes: int = int(_ps["parked_idle_terminate_minutes"])
-        self._parked_pods: list[dict[str, Any]] = []
         self._runner_up_tasks: dict[str, Any] = {}   # race runner-ups booting in the background (pod_id -> task)
         self._pod_purpose: str = "image"             # "image" or "video": what the CURRENT pod was started for (set in create_pod)
         self._deliberate_park_ts: float = 0.0        # when the app last parked a pod on purpose (crash-watch guard)
         self._background_boots: dict[str, dict[str, Any]] = {}   # race runner-up / early pod background boots shown in the parked panel
         self._keep_warm_task: Optional[asyncio.Task] = None
         self._keep_warm_deadline: float = 0.0
-        self._last_park_activity_ts: float = 0.0
         self._current_pod_models: list[str] = []
         self._manual_terminate_ts: float = 0.0
+        self._shared.managers.add(self)
+        _ALL_MANAGERS.add(self)
+
+    # ------------------------------------------------------------------ Sessions
+
+    @contextlib.contextmanager
+    def _bound(self):
+        if self.session_id and session_ctx.current() != self.session_id:
+            with session_ctx.use(self.session_id):
+                yield
+        else:
+            yield
+
+    def _task(self, coro) -> asyncio.Task:
+        """Start a background task that stays with this manager's session."""
+        with self._bound():
+            return asyncio.ensure_future(coro)
+
+    def _peers(self) -> list["RunPodManager"]:
+        """This manager and every other one sharing its pool (training managers: only itself)."""
+        return list(self._shared.managers)
+
+    def is_live(self) -> bool:
+        """True while this manager owns, is creating, parking or waking a pod."""
+        deploying = self._provider_deploy_task is not None and not self._provider_deploy_task.done()
+        return bool(
+            self._creating or self.state.pod_id or self._all_pod_ids or self._parking_pod_id
+            or self._resuming or deploying
+            or self.state.status in ("creating", "starting", "running")
+        )
+
+    def owns_pod(self, pod_id: str) -> bool:
+        return bool(pod_id) and (self.state.pod_id == pod_id or pod_id in self._all_pod_ids
+                                 or pod_id in self._runner_up_tasks or self._parking_pod_id == pod_id)
 
     def status_base(self) -> str:
         """Base URL of the pod status helper for the CURRENT session: the
@@ -1241,7 +1360,11 @@ class RunPodManager:
                 "est_cost_1_img": round(c1, 4),
                 "est_cost_5_img": round(c5, 4),
             })
-        return {"provider": prov, "attempt_order": list(self._last_launch_order), "ranked": ranked}
+        # The asking session's own ladder; without a session, the newest one (display only).
+        sid = session_ctx.current()
+        order = (pod_managers.get(sid)._last_launch_order if sid and self._is_app
+                 else (self._shared.last_launch_order if self._is_app else self._last_launch_order))
+        return {"provider": prov, "attempt_order": list(order), "ranked": ranked}
 
     async def get_account(self) -> dict[str, Any]:
         """Verify the API key's account link.
@@ -1313,7 +1436,7 @@ class RunPodManager:
                     items = page_raw.get("pods") if isinstance(page_raw, dict) else page_raw
                     if isinstance(items, list):
                         collected.extend(items)
-                    pag = page_raw.get("pagination") if isinstance(page_raw, dict) else {}
+                    pag = (page_raw.get("pagination") if isinstance(page_raw, dict) else None) or {}
                     if not pag.get("hasNextPage") or not pag.get("nextCursor"):
                         break
                     resp = await client.get(
@@ -1367,7 +1490,7 @@ class RunPodManager:
         logger.info(
             "[PodManager] Pod scan: %d pod(s) on the account, %d RUNNING (mine: %s).",
             len(pods), len(running),
-            self.state.pod_id or "none",
+            ", ".join(sorted(str(m.state.pod_id) for m in self._peers() if m.state.pod_id)) or "none",
         )
         return {"ok": True, "pods": pods, "error": None}
 
@@ -1426,28 +1549,16 @@ class RunPodManager:
         # stops creating volumes the moment close begins — a volume created after
         # this line is a volume nothing will clean up.
         self._shutting_down = True
-        self.request_race_cancel(reason)
-        # 1) The session pod (if any) — full state cleanup.
-        self.cancel_keep_warm("terminate_all_pods")
-        if self.state.pod_id:
-            try:
-                await self.terminate_pod(reason=reason)
-                terminated.append(self.state.pod_id)
-            except Exception as exc:
-                logger.error("[PodManager] terminate_all_pods: session pod %s failed: %s", self.state.pod_id, exc)
-                failed.append(self.state.pod_id)
-        # 1aa) Race runner-ups still booting in the background: cancel (the task deletes its pod).
-        for _ru_pid, _ru_task in list(self._runner_up_tasks.items()):
-            try:
-                if _ru_task is not None and not _ru_task.done():
-                    _ru_task.cancel()
-                logger.warning("[PodManager] terminate_all_pods: cancelled the background race runner-up %s.", _ru_pid)
-                if await self._delete_one_pod(_ru_pid):
-                    terminated.append(_ru_pid)
-            except Exception as exc:
-                logger.error("[PodManager] terminate_all_pods: runner-up %s failed: %s", _ru_pid, exc)
+        # Every session's race and keep-warm timer stops BEFORE anything is deleted.
+        peers = self._peers()
+        for mgr in peers:
+            mgr.request_race_cancel(reason)
+            mgr.cancel_keep_warm("terminate_all_pods")
+        # 1) Each session's own pod and background runner-ups.
+        for mgr in peers:
+            await mgr._terminate_own(reason, terminated, failed)
         # 1a) Any parked pods in the pool — parallel termination.
-        if self._parked_pods:
+        if self._parked_pods or self._shared.claimed or self._shared.parking_pod_ids:
             try:
                 _park_res = await self.terminate_all_parked_pods(reason=reason)
                 for _pid in (_park_res.get("terminated") or []):
@@ -1478,7 +1589,7 @@ class RunPodManager:
             return {"ok": False, "terminated": terminated, "failed": failed, "error": listing.get("error")}
         for p in listing.get("pods", []):
             pid = str(p.get("id") or "")
-            if not pid or pid == str(self.state.pod_id or ""):
+            if not pid or pid in {str(m.state.pod_id) for m in self._peers() if m.state.pod_id}:
                 continue
             # Skip pods that are already gone (unless it is a leftover comfy-parked-* pod).
             _st_up = str(p.get("desired_status", "")).upper()
@@ -1490,6 +1601,9 @@ class RunPodManager:
             try:
                 ok = await self._delete_one_pod(pid)
                 (terminated if ok else failed).append(pid)
+                if ok:
+                    for mgr in self._peers():
+                        mgr._all_pod_ids.discard(pid)
             except Exception as exc:
                 logger.error("[PodManager] terminate_all_pods: pod %s failed: %s", pid, exc)
                 failed.append(pid)
@@ -1512,6 +1626,27 @@ class RunPodManager:
         except Exception as exc:
             logger.warning("[PodManager] FAST BOOT: volume cleanup failed (%s).", exc)
         return {"ok": not failed, "terminated": terminated, "failed": failed, "error": None}
+
+    async def _terminate_own(self, reason: str, terminated: list[str], failed: list[str]) -> None:
+        """This manager's part of terminate-all: its session pod, then its background runner-ups."""
+        pid = self.state.pod_id
+        if pid:
+            try:
+                await self.terminate_pod(reason=reason)
+                terminated.append(pid)
+            except Exception as exc:
+                logger.error("[PodManager] terminate_all_pods: session pod %s (session '%s') failed: %s", pid, self.session_id, exc)
+                failed.append(pid)
+        # Race runner-ups still booting in the background: cancel (the task deletes its pod).
+        for _ru_pid, _ru_task in list(self._runner_up_tasks.items()):
+            try:
+                if _ru_task is not None and not _ru_task.done():
+                    _ru_task.cancel()
+                logger.warning("[PodManager] terminate_all_pods: cancelled the background race runner-up %s.", _ru_pid)
+                if await self._delete_one_pod(_ru_pid):
+                    terminated.append(_ru_pid)
+            except Exception as exc:
+                logger.error("[PodManager] terminate_all_pods: runner-up %s failed: %s", _ru_pid, exc)
 
     # ------------------------------------------------------------------ Bootstrap script
 
@@ -2730,6 +2865,7 @@ class RunPodManager:
 
     # ------------------------------------------------------------------ Pod lifecycle
 
+    @_session_bound
     async def create_pod(
         self,
         gpu_id: str,
@@ -2762,6 +2898,8 @@ class RunPodManager:
         emitted here (template created); stages 2-4 come from
         wait_until_comfy_ready.
         """
+        if self._is_app:
+            raise RuntimeError("A pod can only be launched for a chat session.")
         # KEEP-WARM REUSE: if a pod is already running in the Keep-Warm window,
         # cancel the timer and reuse it immediately (zero wait).
         if (
@@ -2805,6 +2943,12 @@ class RunPodManager:
             logger.warning("[PodManager] Refusing to create pod: a pod is already active or being created (pod=%s, status=%s, creating=%s).",
                            self.state.pod_id, self.state.status, self._creating)
             raise RuntimeError("A pod is already running or launching. Terminate it first — never launch two pods at once (double cost).")
+        # ONE POD IN TOTAL: no await may sit between this check and self._creating = True.
+        if self.session_id:
+            _blocked = pod_managers.launch_block_reason(self.session_id)
+            if _blocked:
+                logger.warning("[PodManager] Refusing to create a pod for session '%s': %s", self.session_id, _blocked)
+                raise RuntimeError(_blocked)
         # VIDEO PACK ALWAYS-INSTALL (fix 2026-11-23, seen live): the app's own
         # text-to-video graphs end in VHS_VideoCombine, provided by the
         # ComfyUI-VideoHelperSuite pack. A launch that omits it used to make
@@ -2869,8 +3013,7 @@ class RunPodManager:
         except Exception as _svi_exc:
             logger.info("[PodManager] Stable Video Infinity pack check skipped (%s).", _svi_exc)
         self._creating = True
-        global _BOOT_CLOCK
-        _BOOT_CLOCK = _BootClock(time.time())  # boot step times: the GPU search starts now
+        self._boot_clock = _BootClock(time.time())  # boot step times: the GPU search starts now
         self._race_cancel_reason = ""   # a new launch starts with the cancel flag cleared
         self._race_batches_run = 0
         # CONCURRENT-ADD MERGE (fix 2026-09-24, seen live 23:41 run): models can
@@ -3756,6 +3899,7 @@ class RunPodManager:
                  "price": round(_pair_price(g, c), 2), "vram_gb": g.get("vram_gb")}
                 for g, c in options
             ]
+            self._shared.last_launch_order = self._last_launch_order
         except Exception as _lo_exc:
             logger.info("[PodManager] Could not record the launch attempt order (%s).", _lo_exc)
         last_error = "unknown error"
@@ -3944,7 +4088,7 @@ class RunPodManager:
                             _ru_limit_s = float(boot_failure_threshold_video_s() if _req_purpose == "video" else boot_failure_threshold_s())
                             logger.info("[PodManager] RACE: parking is ON - keeping loser %s @%s (pod %s) to boot in the background; it is parked if ComfyUI is ready within %.0f s, else terminated.",
                                         _keep_up[0]["label"], _keep_up[1], _keep_up[2], _ru_limit_s)
-                            self._runner_up_tasks[_keep_up[2]] = asyncio.create_task(self._runner_up_boot_and_park(
+                            self._runner_up_tasks[_keep_up[2]] = self._task(self._runner_up_boot_and_park(
                                 _keep_up, disk_gb=disk_gb, models_list=[
                                     str(m.get("filename") or (m.get("url") or "").rsplit("/", 1)[-1]).strip() for m in (models or [])],
                                 template_id=template_id, purpose=_req_purpose))
@@ -4252,8 +4396,8 @@ class RunPodManager:
                 # FAST-BOOT DC TRACKING (2026-11-29): the FIRST pod of a burst is
                 # the FILL pod (it pays the one-time ~21 GB setup); every later
                 # pod mounts the ready volume (~30-60 s).
-                if _BOOT_CLOCK is not None:
-                    _BOOT_CLOCK.attach(pod["id"], time.time())
+                if self._boot_clock is not None:
+                    self._boot_clock.attach(pod["id"], time.time())
                 self._session_pod_count += 1
                 self._record_dc_accepted(gpu, cloud_type)
                 logger.info("[PodManager] Pod created on attempt %d: cloud=%s, gpu=%s, id=%s, actual cost $%.4f/hr, ComfyUI will be at %s (session pods so far: %d).",
@@ -4356,8 +4500,8 @@ class RunPodManager:
                 parkable=_park_persist,
             )
             self.state.pod_id = _wpid
-            if _BOOT_CLOCK is not None:
-                _BOOT_CLOCK.attach(_wpid, time.time(), _waccepted_ts)
+            if self._boot_clock is not None:
+                self._boot_clock.attach(_wpid, time.time(), _waccepted_ts)
             self.state.proxy_base_url = _wproxy
             self.state.gpu_id = _wgpu.get("id", "")
             self.state.cloud_type = _wcloud
@@ -4450,14 +4594,14 @@ class RunPodManager:
         self._boot_active_since = None
 
         # Start background poller + idle watchdog.
-        self._poll_task = asyncio.create_task(self._poll_loop())
+        self._poll_task = self._task(self._poll_loop())
         if not self._is_training_pod:
-            self._watchdog_task = asyncio.create_task(self._idle_watchdog())
+            self._watchdog_task = self._task(self._idle_watchdog())
         # LIVE-DOWNLOAD WATCHER (fix 2026-09-01, seen live 08:20 run): polls
         # the pod's /downloads endpoint while the pod is up so a model added to
         # a running pod shows live progress and a stalled live download fires
         # the stall popup (previously invisible — the generate hung silently).
-        self._live_dl_task = asyncio.create_task(self._watch_live_downloads_loop(on_progress=on_live_download))
+        self._live_dl_task = self._task(self._watch_live_downloads_loop(on_progress=on_live_download))
         self._creating = False
         return self.state
 
@@ -4531,6 +4675,7 @@ class RunPodManager:
 
         try:
             self._last_launch_order = []
+            self._shared.last_launch_order = self._last_launch_order
             for g in ordered:
                 gid = g["id"]
                 pr = float(g.get("cost_per_hr") or 0.0)
@@ -4641,7 +4786,7 @@ class RunPodManager:
                     label, req.min_vram_gb, disk_gb, len(req.models), len(req.custom_nodes), len(env_map))
         self.state.provider = provider_key
         self._provider_deploy_key = provider_key
-        self._provider_deploy_task = asyncio.ensure_future(prov.deploy(req))
+        self._provider_deploy_task = self._task(prov.deploy(req))
         try:
             res = await self._provider_deploy_task
         except asyncio.CancelledError:
@@ -4716,8 +4861,8 @@ class RunPodManager:
             boot_via_live=(provider_key == "runpod_serverless" or (res.detail or {}).get("runs_bootstrap") is False),
         )
         self.state.pod_id = handle
-        if _BOOT_CLOCK is not None:
-            _BOOT_CLOCK.attach(handle, time.time(), _container_start)
+        if self._boot_clock is not None:
+            self._boot_clock.attach(handle, time.time(), _container_start)
         self.state.proxy_base_url = str(res.comfy_url or "").rstrip("/")
         self._session_pod_count += 1
         if cloud_tag:
@@ -4752,7 +4897,7 @@ class RunPodManager:
                     await self.download_models_live([dict(m) for m in models])
                 except Exception as exc:
                     logger.warning("[PodManager] %s: boot-model live download request failed (%s) — each job still downloads its own models.", label, exc)
-            asyncio.create_task(_kick_boot_downloads())
+            self._task(_kick_boot_downloads())
         return _state
 
     async def _poll_loop(self, interval: float = 10.0) -> None:
@@ -4805,8 +4950,8 @@ class RunPodManager:
                                 except (ValueError, TypeError):
                                     pass
                         self.state.running_since = running_since
-                        if _BOOT_CLOCK is not None:
-                            _BOOT_CLOCK.running(self.state.pod_id, time.time())
+                        if self._boot_clock is not None:
+                            self._boot_clock.running(self.state.pod_id, time.time())
                         logger.info("[PodManager] Pod %s is RUNNING. Billing is active at $%.4f/hr.", self.state.pod_id, self.state.cost_per_hr)
                 elif desired in ("EXITED", "FAILED", "ERROR", "TERMINATED"):
                     logger.error("[PodManager] Pod %s reports status=%s (expected RUNNING) — marking error.", self.state.pod_id, desired)
@@ -4845,8 +4990,8 @@ class RunPodManager:
                 self.state.status = "running"
                 if not self.state.running_since:
                     self.state.running_since = time.time()
-                if _BOOT_CLOCK is not None:
-                    _BOOT_CLOCK.running(self.state.pod_id, time.time())
+                if self._boot_clock is not None:
+                    self._boot_clock.running(self.state.pod_id, time.time())
                 logger.info("[PodManager] %s session %s is RUNNING. Billing is active at about $%.4f/hr.", label, handle, self.state.cost_per_hr)
         elif st == "gone":
             logger.warning("[PodManager] %s session %s no longer exists (expected after termination) — marking offline.", label, handle)
@@ -4897,7 +5042,7 @@ class RunPodManager:
                     # PARK INSTEAD OF DELETE (user decision 2026-12-21): parking is ON, so the idle pod is
                     # stopped and kept in the pool. Run it as its own task: parking cancels this watchdog task.
                     logger.info("[PodManager] Idle limit reached and parking is ON — parking pod %s instead of deleting it.", self.state.pod_id)
-                    asyncio.create_task(self.stop_pod_to_pool(reason="idle watchdog"))
+                    self._task(self.stop_pod_to_pool(reason="idle watchdog"))
                     return
                 logger.info("[PodManager] Idle limit reached; park_enabled=%s, parkable=%s, training=%s, provider=%s — terminating pod %s.",
                             self.park_enabled, self.state.parkable, self._is_training_pod, self.state.provider, self.state.pod_id)
@@ -5229,7 +5374,7 @@ class RunPodManager:
                 if not self._fast_boot_volume:
                     continue
                 timeout_min = float(self.fast_boot_timeout_min or FAST_BOOT_DEFAULT_TIMEOUT_MIN)
-                active_pods = [p for p in getattr(self, "_all_pod_ids", set())] or [self.state.pod_id] if self.state.pod_id else []
+                active_pods = [m.session_id for m in self._peers() if m.is_live()]
                 if active_pods:
                     continue
                 try:
@@ -5374,6 +5519,7 @@ class RunPodManager:
         logger.error("[PodManager] BOTH terminate attempts failed for %s session %s — MANUAL CHECK REQUIRED in that provider's console!", label, handle)
         return False
 
+    @_session_bound
     async def terminate_pod(self, reason: str = "user request") -> PodState:
         """Destroy EVERY pod created this session. Idempotent — safe to call multiple times.
         CRITICAL (fixed 2026-08-25): a race could create more than one pod
@@ -5517,6 +5663,9 @@ class RunPodManager:
         return 0.0
 
     async def _broadcast_event(self, event: dict[str, Any]) -> None:
+        # Pod events name their session (a copy: the caller's dict is never changed).
+        if self.session_id and event.get("type") != "parked_pods_updated" and isinstance(event.get("data"), dict):
+            event = {**event, "data": {"session_id": self.session_id, **event["data"]}}
         try:
             from backend.main import broadcast
             await broadcast(event)
@@ -5529,19 +5678,20 @@ class RunPodManager:
     def get_parked_status(self) -> dict[str, Any]:
         now = time.time()
         kw_rem = 0
-        if (
-            self._keep_warm_deadline > now
-            and self.state.status == "running"
-            and self._keep_warm_task is not None
-            and not self._keep_warm_task.done()
-        ):
-            kw_rem = max(0, int(round(self._keep_warm_deadline - now)))
+        peers = self._peers()
+        for mgr in peers:
+            if (
+                mgr._keep_warm_deadline > now
+                and mgr.state.status == "running"
+                and mgr._keep_warm_task is not None
+                and not mgr._keep_warm_task.done()
+            ):
+                kw_rem = max(kw_rem, int(round(mgr._keep_warm_deadline - now)))
         # Idle-delete time (parked-idle timer; same rule as _parked_idle_watchdog): None while the timer is skipped.
         _idle_at: Optional[float] = None
         try:
             _timer_skipped = bool(
-                self.state.pod_id or self._all_pod_ids or self.state.status in ("creating", "starting", "running")
-                or self._last_park_activity_ts <= 0
+                any(m.is_live() for m in peers) or self._shared.claimed or self._last_park_activity_ts <= 0
             )
             if not _timer_skipped:
                 from backend.generation_queue import generation_queue as _gq
@@ -5566,8 +5716,10 @@ class RunPodManager:
                 "cloud_type": p.get("cloud_type", ""),
                 "hourly_storage_usd": p.get("hourly_storage_usd", 0.0),
                 "compute_per_hr": float(p.get("cost_per_hr") or 0.0),  # display only
+                "waking": str(p.get("pod_id")) in self._shared.claimed and str(p.get("pod_id")) not in self._shared.deleting,
             }
-            for p in self._parked_pods
+            # Pods being woken or deleted stay listed until that finishes.
+            for p in self._parked_pods + list(self._shared.claimed_entries.values())
         ]
         total_storage = round(sum(float(p.get("hourly_storage_usd") or 0.0) for p in parked), 4)
         return {
@@ -5642,6 +5794,7 @@ class RunPodManager:
                 pass
         return had_timer
 
+    @_session_bound
     async def park_or_keep_warm(self, reason: str = "work complete") -> PodState:
         """Keep the pod warm for the configured window or park/terminate it."""
         if (
@@ -5689,7 +5842,7 @@ class RunPodManager:
                 except Exception as exc:
                     logger.warning("[PodManager] Keep-Warm task error for pod %s: %s", pod_id, exc)
 
-            self._keep_warm_task = asyncio.create_task(_kw_wait())
+            self._keep_warm_task = self._task(_kw_wait())
             await self._broadcast_parked_updated()
             return self.state
 
@@ -5710,11 +5863,14 @@ class RunPodManager:
             pass
 
     def background_boots_snapshot(self) -> list[dict[str, Any]]:
-        """Background boots for the panel; finished ones are dropped after _BG_BOOT_KEEP_S."""
+        """Background boots (all sessions) for the panel; finished ones are dropped after _BG_BOOT_KEEP_S."""
         now = time.time()
-        for _pid in [k for k, v in self._background_boots.items() if v.get("ended_at") and now - float(v["ended_at"]) > self._BG_BOOT_KEEP_S]:
-            self._background_boots.pop(_pid, None)
-        return [dict(v) for v in self._background_boots.values()]
+        out: list[dict[str, Any]] = []
+        for mgr in self._peers():
+            for _pid in [k for k, v in mgr._background_boots.items() if v.get("ended_at") and now - float(v["ended_at"]) > self._BG_BOOT_KEEP_S]:
+                mgr._background_boots.pop(_pid, None)
+            out.extend(dict(v) for v in mgr._background_boots.values())
+        return out
 
 
     async def _runner_up_boot_and_park(self, loser: tuple, *, disk_gb: int, models_list: list[str], template_id: Any, purpose: str = "image") -> None:
@@ -5819,12 +5975,12 @@ class RunPodManager:
                 if (self.park_enabled and self.park_race_losers and not self._is_training_pod
                         and not self._fast_boot_volume and not self._shutting_down):
                     _old_loser = ({"id": old_gpu_id, "label": old_gpu_label}, old_cloud, old_pid, old_cost, old_proxy)
-                    self._runner_up_tasks[old_pid] = asyncio.create_task(self._runner_up_boot_and_park(
+                    self._runner_up_tasks[old_pid] = self._task(self._runner_up_boot_and_park(
                         _old_loser, disk_gb=disk_gb, models_list=models_list, template_id=template_id, purpose=purpose,
                     ))
                 else:
                     self._all_pod_ids.discard(old_pid)
-                    asyncio.create_task(self._delete_one_pod(old_pid))
+                    self._task(self._delete_one_pod(old_pid))
                 return
             self._bg_boot_set(pid, stage="parking", result_text=f"Ready after {_el:.0f} s - parking it")
             logger.info("[PodManager] RACE RUNNER-UP %s (%s): ComfyUI ready after %.0f s (limit %.0f s) — parking it.", pid, label, _el, _limit_s)
@@ -5939,8 +6095,19 @@ class RunPodManager:
                        pid, found, time.monotonic() - t_start)
         return "unconfirmed"
 
+    @_session_bound
     async def stop_pod_to_pool(self, reason: str = "parked", setup_deadline: float | None = None) -> PodState:
         """Stop the active RunPod pod (preserving /workspace) and record it in _parked_pods."""
+        parking: list[str] = []   # the pod this call marked as parking
+        try:
+            return await self._park_active_pod(reason, setup_deadline, parking)
+        finally:
+            for _pid in parking:
+                self._shared.parking_pod_ids.discard(_pid)
+                if self._parking_pod_id == _pid:
+                    self._parking_pod_id = None
+
+    async def _park_active_pod(self, reason: str, setup_deadline: float | None, parking: list[str]) -> PodState:
         self.cancel_keep_warm(f"parking ({reason})")
         pid = self.state.pod_id
         if not pid or self.state.status in ("offline", "idle", "terminating"):
@@ -5968,6 +6135,8 @@ class RunPodManager:
 
         _park_seq_start = int(getattr(self, "_terminate_all_parked_seq", 0))
         self._parking_pod_id = pid
+        self._shared.parking_pod_ids.add(pid)
+        parking.append(pid)
         self._deliberate_park_ts = time.time()   # the boot watcher must not call this park a crash
         # PRE-PARK GUARD: never park a pod whose custom-node installation is still running.
         _setup = await self._wait_setup_complete_before_park(
@@ -6042,7 +6211,8 @@ class RunPodManager:
             pass
 
         self._all_pod_ids.discard(pid)
-        if getattr(self, "_parking_pod_id", None) == pid:
+        self._shared.parking_pod_ids.discard(pid)
+        if self._parking_pod_id == pid:
             self._parking_pod_id = None
         if int(getattr(self, "_terminate_all_parked_seq", 0)) != _park_seq_start:
             logger.info("[PodManager] Terminate-all parked ran while pod %s was parking — terminating %s instead of keeping it parked.", pid, pid)
@@ -6143,6 +6313,157 @@ class RunPodManager:
             return True
         return False
 
+    async def _wake_claimed(self, pid: str, on_boot: Optional[Any]) -> Optional[tuple[dict[str, Any], float]]:
+        """Claim one parked pod and ask RunPod to start it.
+
+        Returns (pod, request time) once it runs with a GPU; the caller adopts it with no await
+        in between. None = try the next one (the pod went back to the pool, or is gone).
+        Raises when the parked pods were cleared meanwhile: that pod is deleted first.
+        """
+        entry = self._shared.claim(pid, self.session_id)
+        if entry is None:
+            logger.info("[PodManager] Parked pod %s is already taken or gone — trying the next one (session '%s').", pid, self.session_id)
+            return None
+        seq = self._terminate_all_parked_seq
+        start_requested = False
+
+        async def _stop_if_cleared() -> None:
+            if self._terminate_all_parked_seq == seq:
+                return
+            logger.warning("[PodManager] Parked pods were cleared while pod %s was being woken for session '%s' — deleting it.", pid, self.session_id)
+            ok = await self._delete_one_pod(pid)
+            self._shared.release(pid, put_back=ok is not True)
+            if ok is True:
+                _SESSION_POD_IDS.discard(pid)
+            await self._broadcast_parked_updated()
+            raise RuntimeError("Pod resume cancelled: the parked pods were cleared." if ok is True else
+                               f"Pod resume cancelled, but pod {pid} could not be deleted — check the RunPod console.")
+
+        async def _stop_action() -> int:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                resp = await client.post(
+                    f"{REST_URL}/pods/{pid}/action",
+                    json={"action": "stop"},
+                    headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"},
+                )
+            return resp.status_code
+
+        async def _abandon() -> None:
+            # Cancelled mid wake-up: stop it again and keep it parked; delete it if it will not stop.
+            try:
+                code = await _stop_action()
+            except Exception as exc:
+                logger.warning("[PodManager] Could not stop pod %s after a cancelled wake-up (%s).", pid, exc)
+                code = 599
+            if code == 404:
+                self._shared.release(pid, put_back=False)
+                _SESSION_POD_IDS.discard(pid)
+            elif code >= 400 or self._terminate_all_parked_seq != seq:
+                ok = await self._delete_one_pod(pid)
+                self._shared.release(pid, put_back=ok is not True)
+                if ok is True:
+                    _SESSION_POD_IDS.discard(pid)
+            else:
+                self._shared.release(pid, put_back=True)
+            await self._broadcast_parked_updated()
+
+        try:
+            if on_boot:
+                try:
+                    await on_boot(1, f"Resuming parked pod {entry.get('gpu_label') or pid}…", "active")
+                except Exception:
+                    pass
+            await _stop_if_cleared()
+            _wake_req_ts = time.time()
+            try:
+                start_requested = True
+                async with httpx.AsyncClient(timeout=20.0) as client:
+                    resp = await client.post(
+                        f"{REST_URL}/pods/{pid}/action",
+                        json={"action": "start"},
+                        headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"},
+                    )
+            except Exception as exc:
+                logger.warning("[PodManager] Parked pod %s GPU busy — leaving parked and trying next (%s).", pid, exc)
+                await _stop_if_cleared()
+                return None
+
+            if resp.status_code == 404:
+                logger.info("[PodManager] Parked pod %s no longer exists (404) — removing from parked pool.", pid)
+                self._shared.release(pid, put_back=False)
+                _SESSION_POD_IDS.discard(pid)
+                await self._broadcast_parked_updated()
+                return None
+            await _stop_if_cleared()
+            if resp.status_code >= 400:
+                logger.warning("[PodManager] Parked pod %s GPU busy — leaving parked and trying next (HTTP %d: %s).", pid, resp.status_code, _redact(resp.text[:200]))
+                return None
+            started_pod: Optional[dict[str, Any]] = None
+            gone = False
+            zero_gpu_running = False
+            for _ in range(10):
+                await asyncio.sleep(2.0)
+                await _stop_if_cleared()
+                try:
+                    async with httpx.AsyncClient(timeout=15.0) as client:
+                        gresp = await client.get(
+                            f"{REST_URL}/pods/{pid}",
+                            headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"},
+                        )
+                    if gresp.status_code == 404:
+                        gone = True
+                        break
+                    if gresp.status_code >= 400:
+                        continue
+                    pod = gresp.json()
+                    desired = str(pod.get("status") or pod.get("desiredStatus") or "").upper()
+                    if desired == "TERMINATED":
+                        gone = True
+                        break
+                    if desired == "RUNNING":
+                        gpu_obj = pod.get("gpu")
+                        gpu_cnt = gpu_obj.get("count") if isinstance(gpu_obj, dict) else pod.get("gpuCount")
+                        has_gpu = (gpu_cnt is None or int(gpu_cnt) > 0) and (gpu_obj is not None or pod.get("gpuCount", 1) != 0)
+                        if has_gpu:
+                            started_pod = pod
+                            break
+                        zero_gpu_running = True
+                        break
+                    if desired in ("ERROR", "FAILED"):
+                        break
+                except Exception:
+                    continue
+
+            if gone:
+                logger.info("[PodManager] Parked pod %s no longer exists — removing from parked pool.", pid)
+                self._shared.release(pid, put_back=False)
+                _SESSION_POD_IDS.discard(pid)
+                await self._broadcast_parked_updated()
+                return None
+            await _stop_if_cleared()
+
+            if started_pod is None:
+                if zero_gpu_running:
+                    logger.warning("[PodManager] Parked pod %s started with 0 GPUs — stopping it back into parked pool.", pid)
+                logger.warning("[PodManager] Parked pod %s GPU busy — leaving parked and trying next.", pid)
+                try:
+                    await _stop_action()
+                except Exception:
+                    pass
+                await _stop_if_cleared()
+                return None
+
+            self._shared.release(pid, put_back=False)   # adopted by the caller
+            return started_pod, _wake_req_ts
+        except asyncio.CancelledError:
+            if start_requested and pid in self._shared.claimed:
+                await asyncio.shield(_abandon())
+            raise
+        finally:
+            # Any other way out leaves the pod parked (no effect once the claim has ended).
+            self._shared.release(pid, put_back=True)
+
+    @_session_bound
     async def _try_resume_parked_pod(
         self,
         *,
@@ -6160,6 +6481,29 @@ class RunPodManager:
         Only parked pods whose purpose matches the request's purpose are considered (user decision 2026-12-21)."""
         if not self._parked_pods:
             return None
+        self._resuming += 1
+        try:
+            return await self._resume_from_pool(
+                models=models, per_job_sets=per_job_sets, per_job_resolutions=per_job_resolutions,
+                per_job_frames=per_job_frames, min_vram_gb=min_vram_gb, min_disk_gb=min_disk_gb,
+                on_boot=on_boot, on_live_download=on_live_download, purpose=purpose,
+            )
+        finally:
+            self._resuming -= 1
+
+    async def _resume_from_pool(
+        self,
+        *,
+        models: list[dict[str, str]],
+        per_job_sets: list[list[dict[str, Any]]] | None,
+        per_job_resolutions: list[tuple[int, int] | None] | None,
+        per_job_frames: list[int | None] | None,
+        min_vram_gb: float,
+        min_disk_gb: float,
+        on_boot: Optional[Any],
+        on_live_download: Optional[Any],
+        purpose: str,
+    ) -> Optional[PodState]:
         eff_min_vram = await self._compute_vram_floor(
             models=models,
             per_job_sets=per_job_sets,
@@ -6264,91 +6608,11 @@ class RunPodManager:
             pid = str(entry.get("pod_id") or "")
             if not pid:
                 continue
-            if on_boot:
-                try:
-                    await on_boot(1, f"Resuming parked pod {entry.get('gpu_label') or pid}…", "active")
-                except Exception:
-                    pass
-            _wake_req_ts = time.time()
-            try:
-                async with httpx.AsyncClient(timeout=20.0) as client:
-                    resp = await client.post(
-                        f"{REST_URL}/pods/{pid}/action",
-                        json={"action": "start"},
-                        headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"},
-                    )
-            except Exception as exc:
-                logger.warning("[PodManager] Parked pod %s GPU busy — leaving parked and trying next (%s).", pid, exc)
+            woken = await self._wake_claimed(pid, on_boot)
+            if woken is None:
                 continue
+            started_pod, _wake_req_ts = woken
 
-            if resp.status_code == 404:
-                logger.info("[PodManager] Parked pod %s no longer exists (404) — removing from parked pool.", pid)
-                self._parked_pods = [p for p in self._parked_pods if p.get("pod_id") != pid]
-                _SESSION_POD_IDS.discard(pid)
-                await self._broadcast_parked_updated()
-                continue
-            if resp.status_code >= 400:
-                logger.warning("[PodManager] Parked pod %s GPU busy — leaving parked and trying next (HTTP %d: %s).", pid, resp.status_code, _redact(resp.text[:200]))
-                continue
-
-            started_pod: Optional[dict[str, Any]] = None
-            gone = False
-            zero_gpu_running = False
-            for _ in range(10):
-                await asyncio.sleep(2.0)
-                try:
-                    async with httpx.AsyncClient(timeout=15.0) as client:
-                        gresp = await client.get(
-                            f"{REST_URL}/pods/{pid}",
-                            headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"},
-                        )
-                    if gresp.status_code == 404:
-                        gone = True
-                        break
-                    if gresp.status_code >= 400:
-                        continue
-                    pod = gresp.json()
-                    desired = str(pod.get("status") or pod.get("desiredStatus") or "").upper()
-                    if desired == "TERMINATED":
-                        gone = True
-                        break
-                    if desired == "RUNNING":
-                        gpu_obj = pod.get("gpu")
-                        gpu_cnt = gpu_obj.get("count") if isinstance(gpu_obj, dict) else pod.get("gpuCount")
-                        has_gpu = (gpu_cnt is None or int(gpu_cnt) > 0) and (gpu_obj is not None or pod.get("gpuCount", 1) != 0)
-                        if has_gpu:
-                            started_pod = pod
-                            break
-                        zero_gpu_running = True
-                        break
-                    if desired in ("ERROR", "FAILED"):
-                        break
-                except Exception:
-                    continue
-
-            if gone:
-                logger.info("[PodManager] Parked pod %s no longer exists — removing from parked pool.", pid)
-                self._parked_pods = [p for p in self._parked_pods if p.get("pod_id") != pid]
-                _SESSION_POD_IDS.discard(pid)
-                await self._broadcast_parked_updated()
-                continue
-
-            if started_pod is None:
-                if zero_gpu_running:
-                    logger.warning("[PodManager] Parked pod %s started with 0 GPUs — stopping it back into parked pool.", pid)
-                logger.warning("[PodManager] Parked pod %s GPU busy — leaving parked and trying next.", pid)
-                try:
-                    async with httpx.AsyncClient(timeout=15.0) as client:
-                        await client.post(
-                            f"{REST_URL}/pods/{pid}/action",
-                            json={"action": "stop"},
-                            headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"},
-                        )
-                except Exception:
-                    pass
-                continue
-
-            self._parked_pods = [p for p in self._parked_pods if p.get("pod_id") != pid]
             self._all_pod_ids.add(pid)
             _SESSION_POD_IDS.add(pid)
             self._node_classes_present.pop(pid, None)
@@ -6383,9 +6647,9 @@ class RunPodManager:
                 boot_via_live=bool(missing_from_pod) and not already_on_pod,
                 parkable=True,
             )
-            if _BOOT_CLOCK is not None:
-                _BOOT_CLOCK.attach(pid, time.time(), _wake_req_ts)
-                _BOOT_CLOCK.running(pid, time.time())
+            if self._boot_clock is not None:
+                self._boot_clock.attach(pid, time.time(), _wake_req_ts)
+                self._boot_clock.running(pid, time.time())
             self._current_pod_models = list(existing_models_list)
             self._pod_purpose = str(entry.get("purpose") or purpose or "image")
             self._last_park_activity_ts = time.time()
@@ -6444,11 +6708,11 @@ class RunPodManager:
                 self._woken_pod_ids.discard(pid)
                 self._current_pod_models = []
                 self.state = PodState(status="offline")
+                self._creating = True   # the launch goes on: other sessions stay blocked
                 await self._broadcast_event({"type": "pod_status", "data": self.state.to_dict()})
                 await self._broadcast_parked_updated()
-                self._creating = True
-                if _BOOT_CLOCK is not None:
-                    _BOOT_CLOCK.forget_pod()  # the woken pod is gone: the GPU search goes on
+                if self._boot_clock is not None:
+                    self._boot_clock.forget_pod()  # the woken pod is gone: the GPU search goes on
                 continue
             if missing_from_pod:
                 try:
@@ -6465,15 +6729,21 @@ class RunPodManager:
     async def terminate_one_parked_pod(self, pod_id: str, reason: str = "manual delete") -> dict[str, Any]:
         """Manual user action: terminate ONE parked pod and drop it from the pool."""
         pid = str(pod_id or "").strip()
-        entry = next((p for p in self._parked_pods if str(p.get("pod_id") or "") == pid), None)
+        if pid in self._shared.claimed and pid not in self._shared.deleting:
+            logger.info("[PodManager] Delete parked pod %s requested (%s), but session '%s' is waking it.", pid, reason, self._shared.claimed[pid])
+            return {"ok": False, "error": "That parked pod is being woken right now.", "pod_id": pid}
+        entry = self._shared.claim(pid, "", deleting=True)   # no wake-up can take it while it is deleted
         if entry is None:
             logger.info("[PodManager] Delete parked pod %s requested (%s), but it is not in the parked pool (pool has: %s).",
                         pid, reason, [p.get("pod_id") for p in self._parked_pods])
             return {"ok": False, "error": "not in the parked pool", "pod_id": pid}
         logger.info("[PodManager] Deleting parked pod %s (%s) — %s.", pid, entry.get("gpu_label") or entry.get("gpu_id") or "?", reason)
-        ok = await self._delete_one_pod(pid)
+        ok = False
+        try:
+            ok = await self._delete_one_pod(pid)
+        finally:
+            self._shared.release(pid, put_back=ok is not True)
         if ok is True:
-            self._parked_pods = [p for p in self._parked_pods if str(p.get("pod_id") or "") != pid]
             _SESSION_POD_IDS.discard(pid)
             tid = str(entry.get("template_id") or "")
             if tid:
@@ -6492,10 +6762,11 @@ class RunPodManager:
         self._terminate_all_parked_seq = int(getattr(self, "_terminate_all_parked_seq", 0)) + 1
         parked = list(self._parked_pods)
         self._parked_pods = []
-        in_flight = getattr(self, "_parking_pod_id", None)
         pids = [str(p.get("pod_id") or "") for p in parked if p.get("pod_id")]
-        if in_flight and in_flight not in pids:
-            pids.append(in_flight)
+        # Pods any session is parking right now. (Claimed pods are deleted by whoever holds them.)
+        for in_flight in list(self._shared.parking_pod_ids):
+            if in_flight not in pids:
+                pids.append(in_flight)
         if not pids:
             await self._broadcast_parked_updated()
             return {"ok": True, "terminated": [], "failed": []}
@@ -6528,7 +6799,7 @@ class RunPodManager:
             try:
                 if not self._parked_pods:
                     continue
-                if self.state.pod_id or self._all_pod_ids or self.state.status in ("creating", "starting", "running"):
+                if self._shared.claimed or any(m.is_live() for m in self._peers()):
                     continue
                 try:
                     from backend.generation_queue import generation_queue
@@ -6570,8 +6841,9 @@ class RunPodManager:
                 pid
                 and pname.startswith("comfy-parked-")
                 and desired in ("EXITED", "STOPPED", "PAUSED")
-                and pid not in self._all_pod_ids
-                and pid != (self.state.pod_id or "")
+                and not any(m.owns_pod(pid) for m in self._peers())
+                and pid not in self._shared.claimed
+                and pid not in self._shared.parking_pod_ids
                 and pid not in parked_known
             ):
                 targets.append(pid)
@@ -7083,8 +7355,8 @@ class RunPodManager:
                 logger.debug("[PodManager] Boot-progress endpoint returned HTTP %d (expected 200).", resp.status_code)
                 return None
             data = resp.json()
-            if _BOOT_CLOCK is not None:
-                _BOOT_CLOCK.report(self.state.pod_id, data, _sent, _recv)
+            if self._boot_clock is not None:
+                self._boot_clock.report(self.state.pod_id, data, _sent, _recv)
             return data
         except Exception as exc:
             logger.debug("[PodManager] Boot-progress fetch failed (reporter may not be up yet): %s", exc)
@@ -7176,8 +7448,8 @@ class RunPodManager:
         # measured on the pod's own clock (offset-free), keyed by stage label.
         _st = progress.get("stage_times") if isinstance(progress.get("stage_times"), dict) else {}
         _st = {k: v for k, v in _st.items() if isinstance(v, (int, float)) and k not in _BootClock.EXTRA_LABELS}
-        if _BOOT_CLOCK is not None and _BOOT_CLOCK.pod_id and _BOOT_CLOCK.pod_id == self.state.pod_id:
-            event["step_times"] = _BOOT_CLOCK.snapshot()
+        if self._boot_clock is not None and self._boot_clock.pod_id and self._boot_clock.pod_id == self.state.pod_id:
+            event["step_times"] = self._boot_clock.snapshot()
         if _st:
             _base = min(_st.values())
             event["stage_secs"] = {k: round(v - _base, 1) for k, v in sorted(_st.items(), key=lambda kv: kv[1])}
@@ -7225,6 +7497,7 @@ class RunPodManager:
         except Exception as exc:
             logger.debug("[PodManager] Could not send the final boot step times: %s", exc)
 
+    @_session_bound
     async def wait_until_comfy_ready(
         self,
         timeout: float = 900.0,
@@ -7420,7 +7693,7 @@ class RunPodManager:
                     _orig_pod_id, self.state.pod_id,
                 )
                 self._all_pod_ids.discard(_orig_pod_id)
-                asyncio.create_task(self._delete_one_pod(_orig_pod_id))
+                self._task(self._delete_one_pod(_orig_pod_id))
                 return True
             if self.state.status not in ("starting", "running", "creating"):
                 if self.state.terminate_requested or self.state.status == "terminating":
@@ -7539,9 +7812,9 @@ class RunPodManager:
                             await asyncio.sleep(2.0)
                             continue
                     self.state.comfy_ready = True
-                    if _BOOT_CLOCK is not None and _BOOT_CLOCK.ready_at is None:
-                        _BOOT_CLOCK.ready(self.state.pod_id, time.time())
-                        self._boot_clock_task = asyncio.create_task(self._finish_boot_clock())
+                    if self._boot_clock is not None and self._boot_clock.ready_at is None:
+                        self._boot_clock.ready(self.state.pod_id, time.time())
+                        self._boot_clock_task = self._task(self._finish_boot_clock())
                     # CLEAR BOOT-COMPLETE MARKER (user request 2026-08-26): this
                     # is the ONE unambiguous line that means ComfyUI is fully
                     # booted and answering HTTP. It fires ONLY when the health
@@ -7746,7 +8019,7 @@ class RunPodManager:
                         except Exception:
                             pass
                         await _emit(4, "ComfyUI sees none of the queued models — terminating to stop billing", "failed")
-                        asyncio.create_task(self.terminate_pod(reason="0 checkpoints visible despite queued models"))
+                        self._task(self.terminate_pod(reason="0 checkpoints visible despite queued models"))
                         return False
                     else:
                         logger.warning("[PodManager] Could not confirm models via object_info (no models queued) — continuing anyway.")
@@ -7927,6 +8200,7 @@ class RunPodManager:
 
     # ------------------------------------------------------------------ Post-launch model downloads
 
+    @_session_bound
     async def download_models_live(self, models: list[dict[str, str]], retry: bool = False) -> dict[str, Any]:
         """Download ONE or MORE models onto the ALREADY-RUNNING pod (user mandate 2026-08-25).
 
@@ -8375,4 +8649,127 @@ class RunPodManager:
 
 
 # Single shared instance for the whole app.
-runpod_manager = RunPodManager()
+# Shared attributes keep their old names on every manager.
+def _shared_property(name: str, target: str) -> property:
+    return property(lambda self: getattr(self._shared, target),
+                    lambda self, value: setattr(self._shared, target, value))
+
+
+_SHARED_ATTRS = (
+    "park_enabled", "park_race_losers", "race_swap_enabled", "keep_warm_enabled", "keep_warm_minutes",
+    "parked_idle_terminate_minutes", "_parked_pods", "_terminate_all_parked_seq", "_last_park_activity_ts",
+    "_session_pod_count", "_session_dc_rejection_recorded", "_session_dc_stats", "_last_pod_end_ts",
+    "fast_boot_enabled", "fast_boot_timeout_min", "_fast_boot_volume", "_fast_boot_dc", "_fast_boot_retired",
+    "_fast_boot_filled", "_nv_available_dcs", "_live_dc_avail", "_live_dc_avail_ts", "_model_size_cache",
+    "_resolved_url_cache", "_last_account_email",
+)
+for _name in _SHARED_ATTRS:
+    setattr(RunPodManager, _name, _shared_property(_name, _name))
+RunPodManager._shutting_down = _shared_property("_shutting_down", "shutting_down")
+
+
+class PodManagers:
+    """One RunPodManager per chat session, all sharing one SharedPods."""
+
+    def __init__(self) -> None:
+        self.shared = SharedPods()
+        self._lock = threading.RLock()
+        self._by_session: dict[str, RunPodManager] = {}
+        self.app = RunPodManager(shared=self.shared)   # shared work only: it can never launch a pod
+        self.app._is_app = True
+
+    def get(self, session_id: str) -> RunPodManager:
+        sid = str(session_id or "").strip()
+        if not sid:
+            raise session_ctx.MissingSession("This step needs a chat session, but none was given.")
+        with self._lock:
+            mgr = self._by_session.get(sid)
+            if mgr is None:
+                mgr = self._by_session[sid] = RunPodManager(session_id=sid, shared=self.shared)
+            return mgr
+
+    def current(self) -> RunPodManager:
+        return self.get(session_ctx.require())
+
+    def all(self) -> list[RunPodManager]:
+        with self._lock:
+            return list(self._by_session.values())
+
+    def live(self) -> list[RunPodManager]:
+        return [m for m in self.all() if m.is_live()]
+
+    def by_pod_id(self, pod_id: str) -> Optional[RunPodManager]:
+        pid = str(pod_id or "")
+        return next((m for m in self.all() if m.owns_pod(pid)), None)
+
+    def by_base_url(self, url: str) -> Optional[RunPodManager]:
+        want = str(url or "").rstrip("/")
+        if not want:
+            return None
+        for m in self.all():
+            if m.state.pod_id and want in (str(m.state.proxy_base_url or "").rstrip("/"), m.status_base()):
+                return m
+        return None
+
+    def owner_of(self, pod_id: str) -> str:
+        mgr = self.by_pod_id(pod_id)
+        return mgr.session_id if mgr else self.shared.claimed.get(str(pod_id or ""), "")
+
+    def drop(self, session_id: str) -> None:
+        with self._lock:
+            mgr = self._by_session.get(session_id)
+            if mgr is None:
+                return
+            if mgr.is_live() or any(not t.done() for t in mgr._runner_up_tasks.values()):
+                raise RuntimeError("This chat session still has a pod. Stop it before deleting the session.")
+            del self._by_session[session_id]
+        self.shared.managers.discard(mgr)
+        _ALL_MANAGERS.discard(mgr)
+
+    def launch_block_reason(self, session_id: str) -> str:
+        """"" if this session may launch, else why not. One pod in total for now."""
+        others = [m for m in self.live() if m.session_id != session_id]
+        if not others:
+            return ""
+        return ("Another chat session already has a pod running or launching. Only one pod can run at a time: "
+                "stop that pod, or wait for it to finish, then try again.")
+
+    async def terminate_everything(self, reason: str = "app close") -> dict[str, Any]:
+        """Every session's pod, the parked pool and everything else on the account."""
+        return await self.app.terminate_all_pods(reason)
+
+
+pod_managers = PodManagers()
+
+
+# Names that work without a chat session (account, prices, the shared parked pool, app-wide upkeep).
+APP_WIDE = frozenset(_SHARED_ATTRS) | frozenset({
+    "_shutting_down", "auth_headers", "_graphql", "get_account", "list_gpu_types", "launch_order_report",
+    "list_all_pods", "terminate_foreign_pod", "get_parked_status", "update_parked_settings",
+    "terminate_one_parked_pod", "terminate_all_parked_pods", "_broadcast_parked_updated",
+    "background_boots_snapshot", "sweep_leftover_parked_pods", "_parked_idle_watchdog",
+    "_volume_idle_watchdog", "fast_boot_startup_sweep", "_infer_vram_gb", "_provider_cloud",
+    "_resolve_floor_sizes", "_fill_known_model_fields", "_model_download_size_mb",
+})
+
+
+class _ManagerProxy:
+    """`runpod_manager`: the current session's manager, or the app one for APP_WIDE names."""
+
+    @staticmethod
+    def _target(name: str) -> RunPodManager:
+        return pod_managers.app if name in APP_WIDE or name == "terminate_all_pods" else pod_managers.current()
+
+    def __getattr__(self, name: str) -> Any:
+        if name == "terminate_all_pods" and name not in vars(pod_managers.app):
+            return pod_managers.terminate_everything
+        return getattr(self._target(name), name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        setattr(self._target(name), name, value)
+
+    def __delattr__(self, name: str) -> None:
+        delattr(self._target(name), name)
+
+
+runpod_manager = _ManagerProxy()
