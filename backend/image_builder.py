@@ -338,16 +338,24 @@ def _save_boot_image_stats(data: dict[str, Any]) -> None:
         logger.warning("[ImageBuilder] Could not write %s: %s", path, exc)
 
 
+def _boot_image_bucket_key(gpu_type: str, cloud_type: str, family: str = "") -> str:
+    gpu = (gpu_type or "").strip() or "unknown"
+    cloud = (cloud_type or "unknown").strip().lower() or "unknown"
+    fam = (family or "").strip().lower() or "default"
+    return f"{gpu}|{cloud}|{fam}"
+
+
 def record_boot_image_outcome(
     gpu_type: str,
     cloud_type: str,
     image_mode: str,
     success: bool,
     total_boot_s: float | None,
+    family: str = "",
 ) -> None:
-    """Record a lean vs baked boot outcome for a (gpu_type, cloud_type) pair."""
+    """Record a lean vs baked boot outcome for a (gpu_type, cloud_type, family) tuple."""
     mode = "baked" if image_mode == "baked" else "lean"
-    key = f"{(gpu_type or '').strip() or 'unknown'}|{(cloud_type or 'unknown').strip().lower() or 'unknown'}"
+    key = _boot_image_bucket_key(gpu_type, cloud_type, family)
     stats = _load_boot_image_stats()
     bucket = stats.setdefault(key, {"lean": [], "baked": [], "total_runs": 0})
     entries = bucket.setdefault(mode, [])
@@ -379,9 +387,9 @@ def _median_boot_s(entries: list[dict[str, Any]]) -> float | None:
     return (vals[mid - 1] + vals[mid]) / 2.0
 
 
-def choose_image_mode(gpu_type: str, cloud_type: str) -> tuple[str, str]:
-    """Choose 'lean' or 'baked' for (gpu_type, cloud_type) based on recorded boot stats."""
-    key = f"{(gpu_type or '').strip() or 'unknown'}|{(cloud_type or 'unknown').strip().lower() or 'unknown'}"
+def choose_image_mode(gpu_type: str, cloud_type: str, family: str = "") -> tuple[str, str]:
+    """Choose 'lean' or 'baked' for (gpu_type, cloud_type, family) based on recorded boot stats."""
+    key = _boot_image_bucket_key(gpu_type, cloud_type, family)
     stats = _load_boot_image_stats()
     bucket = stats.get(key) or {}
     lean = bucket.get("lean") or []
@@ -439,6 +447,7 @@ def select_image_for_models(
             "baked": [],
             "to_download": all_filenames,
             "image_mode": "lean",
+            "family": "",
         }
 
     queued_names = {str(m.get("filename") or "").strip() for m in models if m.get("filename")}
@@ -452,9 +461,9 @@ def select_image_for_models(
     if matched_family:
         fam_repo = f"{_ghcr_user()}/{GHCR_IMAGE_PREFIX}-{matched_family}"
         if _ghcr_image_exists(fam_repo, GHCR_TAG):
-            mode, reason = choose_image_mode(gpu_type, cloud_type)
-            logger.info("[ImageBuilder] %s (%s): picked %s — %s",
-                        gpu_type or "unknown", cloud_type or "unknown", mode, reason)
+            mode, reason = choose_image_mode(gpu_type, cloud_type, family=matched_family)
+            logger.info("[ImageBuilder] %s (%s, %s): picked %s — %s",
+                        gpu_type or "unknown", cloud_type or "unknown", matched_family, mode, reason)
             if mode == "baked":
                 fam_image = f"ghcr.io/{fam_repo}:{GHCR_TAG}"
                 fam_models = FAMILY_BAKED_MODELS[matched_family]
@@ -470,6 +479,7 @@ def select_image_for_models(
                     "baked": [fn for fn in all_filenames if fn in baked_set],
                     "to_download": [fn for fn in all_filenames if fn not in baked_set],
                     "image_mode": "baked",
+                    "family": matched_family,
                 }
 
     fallback_image = f"ghcr.io/{_ghcr_user()}/{GHCR_IMAGE_PREFIX}-base:{GHCR_TAG}"
@@ -498,6 +508,7 @@ def select_image_for_models(
                 "baked": [],
                 "to_download": all_filenames,
                 "image_mode": "lean",
+                "family": matched_family or "",
             }
         logger.info("[ImageBuilder] Using the ComfyUI-only base image %s for %d queued model(s); all %d download at boot (no models baked).",
                     image, len(models), len(models))
@@ -507,6 +518,7 @@ def select_image_for_models(
             "baked": [],
             "to_download": all_filenames,
             "image_mode": "lean",
+            "family": matched_family or "",
         }
 
     # No base image recorded in dist/image_manifest.json — use the configured
@@ -527,6 +539,7 @@ def select_image_for_models(
         "baked": [],
         "to_download": all_filenames,
         "image_mode": "lean",
+        "family": matched_family or "",
     }
 
 

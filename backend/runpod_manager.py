@@ -3077,6 +3077,7 @@ class RunPodManager:
         baked_manifest: Optional[dict[str, Any]] = None
         self._launch_use_baked_image = bool(use_baked_image)
         self._launch_image_mode = "lean"
+        self._launch_image_family = ""
         if use_baked_image:
             try:
                 from backend.image_builder import select_image_for_models
@@ -3089,6 +3090,7 @@ class RunPodManager:
                 baked_image = sel.get("image")
                 baked_manifest = sel.get("manifest")
                 self._launch_image_mode = sel.get("image_mode") or "lean"
+                self._launch_image_family = sel.get("family") or ""
             except Exception as exc:
                 logger.warning("[PodManager] Baked-image selection failed (%s) — falling back to the default base image.", exc)
                 baked_image = None
@@ -7670,6 +7672,7 @@ class RunPodManager:
                                         getattr(self, "_launch_image_mode", "lean"),
                                         success=False,
                                         total_boot_s=None,
+                                        family=getattr(self, "_launch_image_family", ""),
                                     )
                                 except Exception:
                                     pass
@@ -7874,6 +7877,7 @@ class RunPodManager:
                                                 getattr(self, "_launch_image_mode", "lean"),
                                                 success=True,
                                                 total_boot_s=_boot_elapsed_s,
+                                                family=getattr(self, "_launch_image_family", ""),
                                             )
                                         except Exception:
                                             pass
