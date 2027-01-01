@@ -1,4 +1,4 @@
-"""Create-view chat sessions API (`sessions.json` in the unified live data folder).
+"""Create-view chat sessions API (stored by session_store in `sessions/`, beside the old `sessions.json`).
 
 Manages session metadata, date grouping (`Tonight`, `Yesterday`, date, `Earlier`),
 active session switching, instant smart auto-naming from the first prompt, and
@@ -9,12 +9,10 @@ All log lines use the [Sessions] prefix in plain English.
 from __future__ import annotations
 
 import asyncio
-import copy
 import json
 import logging
 import os
 import re
-import shutil
 import threading
 import time
 import uuid
@@ -26,7 +24,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from backend import session_ctx
+from backend import session_ctx, session_store
 from backend.data_paths import data_dir, data_file
 
 logger = logging.getLogger("Sessions")
@@ -127,67 +125,55 @@ def _new_session(title: str = "New session", is_experiment: bool = False) -> dic
     }
 
 
-def _load_unlocked() -> dict[str, Any]:
-    path = data_file(SESSIONS_FILE)
-    data: dict[str, Any] = {"version": 1, "active_id": "", "sessions": []}
-    if path.exists():
-        last_exc: Exception | None = None
-        for attempt, delay in enumerate((0.08, 0.16, 0.32)):
-            try:
-                raw = json.loads(path.read_text(encoding="utf-8"))
-                if isinstance(raw, dict) and isinstance(raw.get("sessions"), list):
-                    data["active_id"] = str(raw.get("active_id") or "")
-                    data["sessions"] = [s for s in raw["sessions"] if isinstance(s, dict) and s.get("id")]
-                last_exc = None
-                break
-            except Exception as exc:
-                last_exc = exc
-                logger.warning("[Sessions] Read attempt %d/3 failed for %s (%s: %s)", attempt + 1, path, type(exc).__name__, exc)
-                time.sleep(delay)
-        if last_exc is not None and path.exists():
-            import shutil
-            ts_tag = time.strftime("%Y%m%d_%H%M%S")
-            corrupt_bak = path.with_name(f"{path.name}.corrupt_{ts_tag}")
-            try:
-                shutil.copy2(path, corrupt_bak)
-                logger.error("[Sessions] Unreadable %s after 3 attempts (%s: %s); backed up to %s before starting fresh.", path, type(last_exc).__name__, last_exc, corrupt_bak)
-            except Exception as bak_exc:
-                logger.error("[Sessions] Unreadable %s after 3 attempts (%s: %s); backup to %s also failed (%s).", path, type(last_exc).__name__, last_exc, corrupt_bak, bak_exc)
+_store: session_store.SessionStore | None = None
 
-    if not data["sessions"]:
+
+def _store_unlocked() -> session_store.SessionStore:
+    """The in-memory sessions (caller holds the lock), loaded on first use. There is always at
+    least one session and the open one always exists."""
+    global _store
+    path = data_file(SESSIONS_FILE)
+    store = _store
+    if store is None or store.key != str(path):
+        store = session_store.SessionStore(path)
+        store.open()
+    if not store.sessions:
         first = _new_session("New session", False)
-        data["sessions"] = [first]
-        data["active_id"] = first["id"]
-        _save_unlocked(data)
+        store.save({"active_id": first["id"], "sessions": [first]})
         logger.info("[Sessions] Created default initial session %s.", first["id"])
-    elif not any(s["id"] == data["active_id"] for s in data["sessions"]):
-        data["active_id"] = data["sessions"][0]["id"]
-        _save_unlocked(data)
+    elif not any(s["id"] == store.active for s in store.sessions):
+        store.save({"active_id": store.sessions[0]["id"], "sessions": store.sessions})
+    _store = store
+    return store
 
-    return data
+
+def _load_unlocked() -> dict[str, Any]:
+    """A private copy of everything, free to change and hand to _save_unlocked."""
+    store = _store_unlocked()
+    return {"version": 1, "active_id": store.active, "sessions": session_store.clone(store.sessions)}
 
 
-def _save_unlocked(data: dict[str, Any]) -> None:
-    path = data_file(SESSIONS_FILE)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".json.tmp")
-    # Write the whole file to a temp name, flush it to disk, then swap it in with one
-    # rename: a crash or a closed window can never leave a half-written sessions.json.
-    with open(tmp, "w", encoding="utf-8") as fh:
-        fh.write(json.dumps(data, indent=1))
-        fh.flush()
-        try:
-            os.fsync(fh.fileno())
-        except OSError:
-            pass
-    for attempt in range(5):
-        try:
-            tmp.replace(path)
-            return
-        except (PermissionError, OSError):
-            if attempt == 4:
-                raise
-            time.sleep(0.05 * (attempt + 1))
+def _save_unlocked(data: dict[str, Any], changed: set[str] | None = None) -> None:
+    """Store `data`. Name the `changed` session ids so the others are not even compared."""
+    _store_unlocked().save(data, changed)
+
+
+def _edit_unlocked(session_id: str) -> tuple[session_store.SessionStore, dict[str, Any], dict[str, Any]]:
+    """One session to change: (store, a private copy of it, the data to save afterwards)."""
+    store = _store_unlocked()
+    original = _find_unlocked(store.dump(), session_id)
+    found = session_store.clone(original)
+    data = {"active_id": store.active, "sessions": [found if s is original else s for s in store.sessions]}
+    return store, found, data
+
+
+def _snapshot() -> tuple[frozenset, str, dict[str, str]]:
+    """(ids, open id, AI configuration per id) from memory; never waits behind a file write."""
+    store = _store
+    if store is None or store.key != str(data_file(SESSIONS_FILE)):
+        with _lock:
+            store = _store_unlocked()
+    return store.snapshot
 
 
 def _thumb_key(url: str) -> tuple[str, str]:
@@ -340,6 +326,8 @@ def _is_empty_session(s: dict[str, Any]) -> bool:
     """True only when nothing at all happened in the session. Anything unfamiliar counts as "not empty"."""
     if str(s.get("title") or "") not in _DEFAULT_TITLES:
         return False
+    if s.get(session_store.DAMAGED_FLAG):   # its content could not be read: never hidden or reused
+        return False
     if s.get("pinned") or s.get("archived"):   # the user filed it: never hidden or reused
         return False
     # Messages, AI memory, output/job/pod records and pictures (cost_usd is ignored: it is
@@ -442,6 +430,7 @@ def restore_general_feedback() -> dict[str, int]:
             images[(str(img.get("image_id") or ""), str(img.get("filename") or ""))] = img
     restored = present = 0
     skipped: list[str] = []
+    changed: set[str] = set()
     with _lock:
         data = _load_unlocked()
         for session in data["sessions"]:
@@ -484,12 +473,13 @@ def restore_general_feedback() -> dict[str, int]:
                 state["general_sent"] = {**sent, run_id: bucket}
                 session["experiment_state"] = state
                 restored += 1
+                changed.add(session["id"])
         if restored:
             path = data_file(SESSIONS_FILE)
             backup = path.with_name(path.name + ".before_feedback_restore")
-            if path.exists() and not backup.exists():
-                shutil.copy2(path, backup)
-            _save_unlocked(data)
+            if not backup.exists():   # what is saved now, before this change
+                session_store.write_text_safely(backup, json.dumps(_store_unlocked().dump()))
+            _save_unlocked(data, changed)
     logger.info("[Sessions] General feedback restore: restored %d, already stored %d, skipped %d%s.",
                 restored, present, len(skipped), (" (" + "; ".join(skipped) + ")") if skipped else "")
     return {"restored": restored, "present": present, "skipped": len(skipped)}
@@ -497,35 +487,16 @@ def restore_general_feedback() -> dict[str, int]:
 
 def known_session_ids() -> tuple[set[str], str]:
     """(every saved chat session id, the saved active one)."""
-    with _lock:
-        data = _load_unlocked()
-        return {s["id"] for s in data["sessions"]}, data["active_id"]
-
-
-_ai_cfg_cache: tuple[tuple, dict[str, str]] = (("", 0, 0), {})
+    ids, active, _configs = _snapshot()
+    return set(ids), active
 
 
 def session_ai_config_id(session_id: str) -> str:
-    """The AI configuration id saved on one chat session ('' if none). Read often, so it is
-    re-read only when sessions.json changed on disk."""
-    global _ai_cfg_cache
-    path = data_file(SESSIONS_FILE)
+    """The AI configuration id saved on one chat session ('' if none)."""
     try:
-        with _lock:
-            st = path.stat()
-            key = (str(path), st.st_mtime_ns, st.st_size)
-            if _ai_cfg_cache[0] != key:
-                raw = json.loads(path.read_text(encoding="utf-8"))
-                found = {}
-                for s in raw.get("sessions") or []:
-                    meta = s.get("chat_meta") if isinstance(s, dict) else None
-                    if isinstance(meta, dict) and meta.get("ai_config_id"):
-                        found[str(s.get("id"))] = str(meta["ai_config_id"])
-                _ai_cfg_cache = (key, found)
-            return _ai_cfg_cache[1].get(session_id, "")
-    except (OSError, ValueError, AttributeError) as exc:
-        if path.exists():
-            logger.warning("[Sessions] Could not read the AI configuration of session '%s' (%s).", session_id, exc)
+        return _snapshot()[2].get(session_id, "")
+    except (OSError, ValueError) as exc:
+        logger.warning("[Sessions] Could not read the AI configuration of session '%s' (%s).", session_id, exc)
         return ""
 
 
@@ -677,36 +648,34 @@ def _smart_title_from_prompt(prompt: str, is_experiment: bool = False) -> str:
 @router.get("")
 def list_sessions() -> dict[str, Any]:
     with _lock:
-        data = _load_unlocked()
-        ordered = sorted(data["sessions"], key=lambda s: float(s.get("created_at") or s.get("updated_at") or 0), reverse=True)
-        public = [_public_session(s) for s in ordered]
-        global _last_hidden_logged
-        hidden = sum(1 for p in public if p["empty"] and p["id"] != data["active_id"])
-        if hidden != _last_hidden_logged:
-            logger.info("[Sessions] %d empty session(s) of %d are hidden from the list (kept on disk).", hidden, len(public))
-            _last_hidden_logged = hidden
-        return {
-            "ok": True,
-            "active_id": data["active_id"],
-            "sessions": public,
-            "groups": _grouped_sessions(data["sessions"]),
-        }
+        store = _store_unlocked()
+        sessions, active = list(store.sessions), store.active   # saved dicts are never changed in place
+    ordered = sorted(sessions, key=lambda s: float(s.get("created_at") or s.get("updated_at") or 0), reverse=True)
+    public = [_public_session(s) for s in ordered]
+    global _last_hidden_logged
+    hidden = sum(1 for p in public if p["empty"] and p["id"] != active)
+    if hidden != _last_hidden_logged:
+        logger.info("[Sessions] %d empty session(s) of %d are hidden from the list (kept on disk).", hidden, len(public))
+        _last_hidden_logged = hidden
+    return {
+        "ok": True,
+        "active_id": active,
+        "sessions": public,
+        "groups": _grouped_sessions(sessions),
+    }
 
 
 @router.get("/{session_id}")
 def get_session(session_id: str) -> dict[str, Any]:
     with _lock:
-        data = _load_unlocked()
-        found = next((s for s in data["sessions"] if s["id"] == session_id), None)
-        if not found:
-            raise HTTPException(status_code=404, detail=f"Session '{session_id}' was not found.")
-        return {"ok": True, "session": _full_session(found)}
+        found = session_store.clone(_find_unlocked(_store_unlocked().dump(), session_id))
+    return {"ok": True, "session": _full_session(found)}
 
 
-@router.post("")
-async def create_session(req: SessionCreateRequest) -> dict[str, Any]:
+def _create(req: SessionCreateRequest) -> tuple[str, dict[str, Any], bool]:
     with _lock:
-        data = _load_unlocked()
+        store = _store_unlocked()
+        data = {"active_id": store.active, "sessions": list(store.sessions)}
         created = _new_session(title=req.title, is_experiment=req.is_experiment)
         if req.like is not None:
             source = next((s for s in data["sessions"] if s["id"] == req.like), None)
@@ -725,15 +694,20 @@ async def create_session(req: SessionCreateRequest) -> dict[str, Any]:
             data["sessions"] = [s for s in data["sessions"] if s is not old]
         data["sessions"].insert(0, created)
         data["active_id"] = created["id"]
-        _save_unlocked(data)
+        _save_unlocked(data, {created["id"]})
         logger.info("[Sessions] %s session '%s' (%s, experiment=%s).",
                     "Reused unused empty" if reused else "Created", created["title"], created["id"], created["is_experiment"])
         active_id = data["active_id"]
         pub_session = _public_session(created)
         if req.like is not None:
             pub_session["chat_meta"] = dict(created["chat_meta"])
+    return active_id, pub_session, reused
+
+
+@router.post("")
+async def create_session(req: SessionCreateRequest) -> dict[str, Any]:
+    active_id, pub_session, reused = await asyncio.to_thread(_create, req)
     try:
-        import asyncio
         from backend.ai_engines import router as _ai_router
         t = (_ai_router.active_config().get("thinking") or {})
         if (t.get("engine") or "") == "gemini_web":
@@ -750,26 +724,21 @@ async def create_session(req: SessionCreateRequest) -> dict[str, Any]:
 @router.post("/{session_id}/activate")
 def activate_session(session_id: str) -> dict[str, Any]:
     with _lock:
-        data = _load_unlocked()
-        found = next((s for s in data["sessions"] if s["id"] == session_id), None)
-        if not found:
-            raise HTTPException(status_code=404, detail=f"Session '{session_id}' was not found.")
-        data["active_id"] = session_id
-        _save_unlocked(data)
+        store = _store_unlocked()
+        found = _find_unlocked(store.dump(), session_id)
+        _save_unlocked({"active_id": session_id, "sessions": store.sessions}, set())
         logger.info("[Sessions] Activated session '%s' (%s).", found.get("title"), session_id)
-        return {"ok": True, "active_id": session_id, "session": _full_session(found)}
+        found = session_store.clone(found)
+    return {"ok": True, "active_id": session_id, "session": _full_session(found)}
 
 
 @router.patch("/{session_id}")
 def patch_session(session_id: str, req: SessionPatchRequest) -> dict[str, Any]:
     with _lock:
-        data = _load_unlocked()
-        found = next((s for s in data["sessions"] if s["id"] == session_id), None)
-        if not found:
-            raise HTTPException(status_code=404, detail=f"Session '{session_id}' was not found.")
+        _, found, data = _edit_unlocked(session_id)
         before = _clean_thumbs_and_count(found)[1] if req.add_thumbs is not None else 0
         _apply_patch(found, req)
-        _save_unlocked(data)
+        _save_unlocked(data, {session_id})
         added_new = None
         if req.add_thumbs is not None:
             added_new = max(0, _clean_thumbs_and_count(found)[1] - before)
@@ -823,9 +792,10 @@ def duplicate_session(session_id: str) -> dict[str, Any]:
     """A new saved session with this one's chat and finished pictures. Nothing live is copied
     (conversation, pod cards, unfinished jobs, waiting approvals) and no file is touched."""
     with _lock:
-        data = _load_unlocked()
-        found = _find_unlocked(data, session_id)
-        dup = copy.deepcopy(found)
+        store = _store_unlocked()
+        found = _find_unlocked(store.dump(), session_id)
+        data = {"active_id": store.active, "sessions": list(store.sessions)}
+        dup = session_store.clone(found)
         now = time.time()
         dup.pop("last_error", None)
         dup.update(id=_new_session()["id"], created_at=now, updated_at=now, pinned=False, archived=False, cost_usd=0.0,
@@ -846,7 +816,7 @@ def duplicate_session(session_id: str) -> dict[str, Any]:
         dup["chat_meta"] = meta
         dup["chat_html"] = _LIVE_HTML_ATTR_RE.sub("", str(dup.get("chat_html") or ""))
         data["sessions"].insert(0, dup)
-        _save_unlocked(data)
+        _save_unlocked(data, {dup["id"]})
         logger.info("[Sessions] Duplicated session %s as %s ('%s'): %d of %d output record(s) copied.",
                     session_id, dup["id"], dup["title"], len(outputs), len(found.get("outputs") or []))
         return {"ok": True, "session": _public_session(dup)}
@@ -856,8 +826,7 @@ def duplicate_session(session_id: str) -> dict[str, Any]:
 def clear_session_chat(session_id: str) -> dict[str, Any]:
     """Empty one session's chat. Title, pictures, results, ratings, cost and AI setup stay."""
     with _lock:
-        data = _load_unlocked()
-        found = _find_unlocked(data, session_id)
+        _, found, data = _edit_unlocked(session_id)
         lines = len(found.get("messages") or [])
         found.update(messages=[], messages_count=0, history=[], transcript=[], chat_html="")
         meta = found.get("chat_meta")
@@ -866,7 +835,7 @@ def clear_session_chat(session_id: str) -> dict[str, Any]:
         meta.pop("context_tokens", None)   # the AI's memory of this chat is empty now
         found["chat_meta"] = meta
         found["updated_at"] = time.time()
-        _save_unlocked(data)
+        _save_unlocked(data, {session_id})
         logger.info("[Sessions] Cleared the chat of session %s (%d chat line(s) removed); pictures and results kept.",
                     session_id, lines)
         return {"ok": True, "session": _public_session(found)}
@@ -912,7 +881,9 @@ async def _ai_title(prompt: str) -> str:
                 {"role": "user", "content": _TITLE_PROMPT + str(prompt or "")[:600]},
             ],
             "temperature": 0.7,
-            "max_tokens": 200,
+            # A reasoning model's hidden thinking counts against this budget: too small = empty reply.
+            "max_tokens": 1500,
+            **_assistant._reasoning_effort_payload(),
         }
         async def _call() -> str:
             async with _router.make_client(25.0) as client:
@@ -920,7 +891,12 @@ async def _ai_title(prompt: str) -> str:
             if resp.status_code != 200:
                 raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:160]}")
             data = resp.json()
-            return str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
+            choice = (data.get("choices") or [{}])[0]
+            content = str((choice.get("message") or {}).get("content") or "")
+            if not content:
+                logger.warning("[Sessions] AI naming: empty reply (finish reason %r, usage %s).",
+                               choice.get("finish_reason"), str(data.get("usage"))[:300])
+            return content
         raw = await asyncio.wait_for(_call(), timeout=30)
         title = _clean_ai_title(raw)
         cfg = _router.active_config()
@@ -932,14 +908,27 @@ async def _ai_title(prompt: str) -> str:
         return ""
 
 
+def _is_experiment(session_id: str) -> bool:
+    with _lock:
+        return bool(_find_unlocked(_store_unlocked().dump(), session_id).get("is_experiment"))
+
+
+def _apply_title(session_id: str, title: str, source: str) -> dict[str, Any]:
+    with _lock:
+        _, found, data = _edit_unlocked(session_id)
+        # Do not overwrite a title the user typed while the AI was thinking.
+        if found.get("named_by_ai") or str(found.get("title") or "") in ("New session", "New experiment", ""):
+            found["title"] = title
+            found["named_by_ai"] = True
+            found["updated_at"] = time.time()
+            _save_unlocked(data, {session_id})
+        logger.info("[Sessions] Auto-named session %s -> '%s' (%s).", session_id, found["title"], source)
+        return {"ok": True, "title": found["title"], "source": source, "session": _public_session(found)}
+
+
 @router.post("/{session_id}/autoname")
 async def autoname_session(session_id: str, req: SessionAutonameRequest) -> dict[str, Any]:
-    with _lock:
-        data = _load_unlocked()
-        found = next((s for s in data["sessions"] if s["id"] == session_id), None)
-        if not found:
-            raise HTTPException(status_code=404, detail=f"Session '{session_id}' was not found.")
-        is_exp = bool(found.get("is_experiment"))
+    is_exp = await asyncio.to_thread(_is_experiment, session_id)
     # The AI call happens OUTSIDE the lock so other saves are never blocked by a slow reply.
     with session_ctx.use(session_id):
         title = await _ai_title(req.prompt)
@@ -947,19 +936,7 @@ async def autoname_session(session_id: str, req: SessionAutonameRequest) -> dict
     if not title:
         title = _smart_title_from_prompt(req.prompt, is_experiment=is_exp)
         source = "heuristic"
-    with _lock:
-        data = _load_unlocked()
-        found = next((s for s in data["sessions"] if s["id"] == session_id), None)
-        if not found:
-            raise HTTPException(status_code=404, detail=f"Session '{session_id}' was not found.")
-        # Do not overwrite a title the user typed while the AI was thinking.
-        if found.get("named_by_ai") or str(found.get("title") or "") in ("New session", "New experiment", ""):
-            found["title"] = title
-            found["named_by_ai"] = True
-            found["updated_at"] = time.time()
-            _save_unlocked(data)
-        logger.info("[Sessions] Auto-named session %s -> '%s' (%s).", session_id, found["title"], source)
-        return {"ok": True, "title": found["title"], "source": source, "session": _public_session(found)}
+    return await asyncio.to_thread(_apply_title, session_id, title, source)
 
 
 _delete_locks: dict[str, asyncio.Lock] = {}   # one delete of a session at a time
@@ -1001,11 +978,15 @@ async def delete_session(session_id: str, confirm: bool = False) -> dict[str, An
             logger.warning("[Sessions] Session %s kept: %s", session_id, exc)
             raise HTTPException(status_code=502, detail="This chat still has a pod, so it was kept. "
                                                         "Check the RunPod console, then try again.")
-    with _lock:
-        data = _load_unlocked()
-        before = len(data["sessions"])
-        data["sessions"] = [s for s in data["sessions"] if s["id"] != session_id]
-        if len(data["sessions"]) == before:
+    # Removal stays on the main loop: no pod or job may start between the check above and the
+    # removal, and it writes only small files. Only the wait for another save is spent off it.
+    while not _lock.acquire(blocking=False):
+        await asyncio.sleep(0.005)
+    try:
+        store = _store_unlocked()
+        data = {"active_id": store.active,
+                "sessions": [s for s in store.sessions if s["id"] != session_id]}
+        if len(data["sessions"]) == len(store.sessions):
             raise HTTPException(status_code=404, detail=f"Session '{session_id}' was not found.")
         visible = [s for s in data["sessions"] if not s.get("archived")]   # an archived one is never opened by itself
         if not data["sessions"] or (data["active_id"] == session_id and not visible):
@@ -1015,7 +996,9 @@ async def delete_session(session_id: str, confirm: bool = False) -> dict[str, An
         elif data["active_id"] == session_id:
             ordered = sorted(visible, key=lambda s: float(s.get("created_at") or s.get("updated_at") or 0), reverse=True)
             data["active_id"] = ordered[0]["id"]
-        _save_unlocked(data)
+        _save_unlocked(data, set())
         session_ctx.drop_session(session_id)
         logger.info("[Sessions] Deleted session %s; active session is now %s.", session_id, data["active_id"])
         return {"ok": True, "active_id": data["active_id"]}
+    finally:
+        _lock.release()

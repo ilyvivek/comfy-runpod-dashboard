@@ -6,6 +6,7 @@ Run: venv/Scripts/python.exe scripts/test/offline_session_menu.py
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -40,13 +41,20 @@ api = TestClient(app)
 
 
 def stored(sid: str) -> dict:
-    raw = json.loads((TMP / sessions_api.SESSIONS_FILE).read_text(encoding="utf-8"))
-    return next(s for s in raw["sessions"] if s["id"] == sid)
+    sessions_api._store = None          # read back from disk
+    with sessions_api._lock:
+        return next(s for s in sessions_api._load_unlocked()["sessions"] if s["id"] == sid)
 
 
 def write(*sessions: dict, active: str = "") -> None:
+    shutil.rmtree(TMP / "sessions", ignore_errors=True)
+    sessions_api._store = None
     (TMP / sessions_api.SESSIONS_FILE).write_text(
         json.dumps({"version": 1, "active_id": active, "sessions": list(sessions)}), encoding="utf-8")
+
+
+def snap() -> dict:
+    return {p.name: p.read_bytes() for p in (TMP / "sessions").iterdir()}
 
 
 def every_public(sid: str) -> list[dict]:
@@ -109,9 +117,9 @@ again = api.post("/api/sessions", json={"like": src["id"]}).json()
 check(again["reused"] is True and again["session"]["chat_meta"] == {"ai_config_id": "cfg1"}, "reused reply has chat_meta too")
 plain = api.post("/api/sessions", json={"like": made["session"]["id"]}).json()   # like = the spare being reused
 check(plain["reused"] is True and plain["session"]["chat_meta"] == {"ai_config_id": "cfg1"}, "like the reused spare itself")
-before = (TMP / sessions_api.SESSIONS_FILE).read_bytes()
+before = snap()
 r = api.post("/api/sessions", json={"like": "ses_nope"})
-check(r.status_code == 404 and (TMP / sessions_api.SESSIONS_FILE).read_bytes() == before, "unknown like = 404, nothing created")
+check(r.status_code == 404 and snap() == before, "unknown like = 404, nothing created")
 
 # ---- duplicate ----
 picture = TMP / "a.png"
