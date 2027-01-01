@@ -5059,8 +5059,16 @@ html.ah #assistant-messages .pw-log .msg-ai { align-self: stretch; max-width: 10
 .pw-thinking, .pw-msg-ai { padding: 8px 10px; border-radius: 10px; background: var(--field); border: 1px solid var(--line); }
 .pw-thinking summary { cursor: pointer; color: var(--dim); }
 .pw-thinking-body { margin-top: 6px; white-space: pre-wrap; font-family: inherit; color: var(--dim); max-height: 160px; overflow-y: auto; }
-.pw-msg-user { align-self: flex-end; max-width: 85%; padding: 8px 11px; border-radius: 10px; background: rgba(var(--accent-rgb), .18); border: 1px solid rgba(var(--accent-rgb), .3); }
-.pw-msg-err { padding: 8px 11px; border-radius: 10px; background: var(--danger-dim); color: var(--danger); }
+/* .chat-skin = the analysis chats (experiment, picture analysis): same shapes as the plan writer.
+   The second error selectors are the main chat's and the analysis chats' error lines. */
+.pw-msg-user, .chat-skin .msg.msg-user { align-self: flex-end; max-width: 85%; padding: 8px 11px; border-radius: 10px; background: rgba(var(--accent-rgb), .18); border: 1px solid rgba(var(--accent-rgb), .3); box-shadow: none; color: var(--text); }
+.chat-skin .msg.msg-user.msg-user-clickable:hover { background: rgba(var(--accent-rgb), .28); border-color: rgba(var(--accent-rgb), .6); }
+.pw-msg-err, html body .msg.msg-err, html.ah #assistant-messages .msg.msg-err { padding: 8px 11px; border: 0; border-radius: 10px; background: var(--danger-dim); color: var(--danger); box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; line-height: 1.5; overflow-wrap: anywhere; }
+.chat-skin.viewer-analyze-convo, .chat-skin.ah-v-vision-log { background: var(--ah-card, rgba(255, 255, 255, .05)); border: 1px solid var(--ah-card-border, rgba(255, 255, 255, .12)); border-radius: 16px; box-shadow: inset 0 1px 0 var(--ah-hl, transparent); padding: 12px 14px; gap: 10px; color: var(--text); }
+.chat-skin .msg { font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+html.ah .chat-skin .msg.msg-ai { align-self: stretch; max-width: 100%; margin: 0; padding: 0; background: transparent; border: 0; border-radius: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; color: var(--text); animation: none; }
+.chat-skin .msg.msg-ai:empty { display: none; }
+.chat-skin .msg.viewer-analyze-status { align-self: flex-start; padding: 0; font-size: 12.5px; color: var(--dim, var(--text-2)); }
 .pw-run-btn {
     align-self: flex-start;
     border: 1px solid var(--accent);
@@ -5078,6 +5086,10 @@ html.ah #assistant-messages .pw-log .msg-ai { align-self: stretch; max-width: 10
 .pw-input-row[hidden], .pw-run-btn[hidden] { display: none; }
 .pw-input { flex: 1; min-width: 0; background: var(--field); border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; color: var(--text); font: inherit; font-size: 12.5px; }
 .pw-input:focus { outline: none; border-color: var(--accent); }
+/* the analysis chats' multi-line boxes: same box as the plan writer's */
+html body textarea.chat-note.chat-note { flex: none; width: 100%; min-height: 38px; resize: vertical; line-height: 1.45; }
+html body textarea.chat-note.chat-note:focus { outline: none; border-color: var(--accent); background: var(--field); }
+.viewer-details-actions > .pw-send, .ah-v-sub-actions > .pw-send { margin-left: auto; }
 .pw-send { border: 1px solid var(--line); background: var(--field); color: var(--text); border-radius: 10px; padding: 7px 13px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
 .pw-send:hover:not(:disabled) { border-color: var(--accent); }
 .pw-send:disabled { opacity: 0.45; cursor: default; }

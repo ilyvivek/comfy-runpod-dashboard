@@ -3728,10 +3728,10 @@
             box.innerHTML =
                 '<div class="ah-v-sub-head"><h3 class="ah-v-sub-title">AI Vision analysis</h3>' +
                 '<button type="button" class="ah-v-btn" id="ah-v-sub-x">Close</button></div>' +
-                '<div class="ah-v-vision-log" id="ah-v-vision-log"></div>' +
-                '<textarea class="ah-v-textarea" id="ah-v-vision-note" rows="2" placeholder="Refine the analysis or ask follow-up…"></textarea>' +
+                '<div class="ah-v-vision-log chat-skin" id="ah-v-vision-log"></div>' +
+                '<textarea class="pw-input chat-note" id="ah-v-vision-note" rows="2" placeholder="Refine the analysis or ask follow-up…"></textarea>' +
                 '<div class="ah-v-sub-actions">' +
-                '<button type="button" class="ah-gal-btn accent" id="ah-v-vision-send">Send</button>' +
+                '<button type="button" class="pw-send" id="ah-v-vision-send">Send</button>' +
                 "</div>";
             $("ah-v-sub-x").addEventListener("click", closeSubpanel);
             $("ah-v-vision-send").addEventListener("click", () => {
@@ -3744,7 +3744,10 @@
                 startAhVisionAnalysis(it);
             } else {
                 const logEl = $("ah-v-vision-log");
-                state.vVisionHistory.forEach((m) => appendVisionMsg(logEl, m.role === "user" ? "You" : "AI", m.content, m.role === "user"));
+                state.vVisionHistory.forEach((m) => {
+                    const el = appendVisionMsg(logEl, m.role === "user" ? "You" : "AI", m.shown || m.content, m.role === "user");
+                    if (m.role !== "user") setVisionReply(el, m.content);
+                });
             }
         }
     }
@@ -3842,11 +3845,23 @@
     function appendVisionMsg(container, who, text, isUser) {
         if (!container) return null;
         const d = document.createElement("div");
-        d.className = "ah-v-vision-msg" + (isUser ? " user" : "");
+        d.className = "ah-v-vision-msg" + (isUser ? " user pw-msg-user" : "");
         d.textContent = text;
         container.appendChild(d);
         container.scrollTop = container.scrollHeight;
         return d;
+    }
+
+    // A reply drawn like the other chats (bold, lists); code blocks for the app are left out.
+    function setVisionReply(el, text) {
+        if (!el) return;
+        const clean = typeof stripFencedBlocks === "function" ? stripFencedBlocks(text) : text;
+        if (typeof renderMarkdown === "function") {
+            el.classList.add("md");
+            el.innerHTML = renderMarkdown(clean || "(no analysis returned)");
+        } else {
+            el.textContent = clean || "(no analysis returned)";
+        }
     }
 
     async function startAhVisionAnalysis(it) {
@@ -3854,7 +3869,10 @@
         if (logEl) appendVisionMsg(logEl, "AI", "Preparing image for AI Vision…", false);
         const imageData = typeof downscaleImageToDataUrl === "function" ? await downscaleImageToDataUrl(it.url) : "";
         if (!imageData) {
-            if (logEl) logEl.lastElementChild.textContent = "Could not prepare the image for Vision analysis.";
+            if (logEl) {
+                logEl.lastElementChild.textContent = "Could not prepare the image for Vision analysis.";
+                logEl.lastElementChild.classList.add("pw-msg-err");
+            }
             return;
         }
         state.vVisionImage = imageData;
@@ -3877,8 +3895,10 @@
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                     message: text,
-                    history: state.vVisionHistory.slice(),
-                    conversation_id: (typeof state !== "undefined" && window.state && window.state.conversationId) || undefined,
+                    history: state.vVisionHistory.map((m) => ({ role: m.role, content: m.content })),
+                    // this session's own AI configuration and memory
+                    session_id: typeof ownSessionId === "function" ? await ownSessionId() : "",
+                    conversation_id: (typeof window.currentConversationId === "function" && window.currentConversationId()) || undefined,
                     ...(state.vVisionImage ? { image_data: state.vVisionImage } : {}),
                 }),
             });
@@ -3900,7 +3920,7 @@
                     try { evt = JSON.parse(line.slice(5).trim()); } catch { continue; }
                     if (evt.type === "content") {
                         reply += evt.delta || "";
-                        aiEl.textContent = typeof stripFencedBlocks === "function" ? stripFencedBlocks(reply) : reply;
+                        setVisionReply(aiEl, reply);
                         logEl.scrollTop = logEl.scrollHeight;
                     } else if (evt.type === "done") {
                         reply = typeof evt.reply === "string" ? evt.reply : reply;
@@ -3909,12 +3929,13 @@
                     }
                 }
             }
-            const clean = typeof stripFencedBlocks === "function" ? stripFencedBlocks(reply) : reply;
-            aiEl.textContent = clean || "(no analysis returned)";
-            state.vVisionHistory.push({ role: "user", content: text });
+            setVisionReply(aiEl, reply);
+            state.vVisionHistory.push({ role: "user", content: text, shown: displayUser || text });
             state.vVisionHistory.push({ role: "assistant", content: reply });
         } catch (err) {
             aiEl.textContent = `Vision analysis failed: ${err && err.message || err}`;
+            aiEl.classList.remove("md");
+            aiEl.classList.add("pw-msg-err");
         } finally {
             state.vVisionBusy = false;
         }

@@ -1883,7 +1883,7 @@ function toast(message, kind = "", opts) {
    inline code, bullet/numbered lists). Input is HTML-escaped first, so the
    output is safe to insert. */
 function escapeHtml(s) {
-    return String(s).replace(/&/g, "&").replace(/</g, "<").replace(/>/g, ">");
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
 function renderMarkdown(text) {
@@ -2631,6 +2631,9 @@ function updatePodUi(status) {
 }
 
 /* The open session's id for a chat request, once its AI configuration is saved on the backend. */
+// For the Gallery script, whose own "state" hides this one.
+window.currentConversationId = () => state.conversationId;
+
 async function ownSessionId() {
     const sid = currentChatSessionId();
     if (window.__ahEnsureAiConfigSaved) await window.__ahEnsureAiConfigSaved();
@@ -8140,6 +8143,9 @@ async function expAnalyzeTurn(text) {
         log(`[Dashboard] Experiment AI Vision reply for group '${expAnalyzeGroupId}' (${replyText.length} chars, ${actions.length} action(s)).`, "ok");
     } catch (err) {
         statusEl.remove();
+        // a fold left over from a failed turn must not keep "streaming" (or sit empty)
+        thinkingToggle.classList.remove("streaming");
+        if (thinkingToggle.hidden) thinkingToggle.remove();
         const errMsg = document.createElement("div");
         errMsg.className = "msg msg-err";
         errMsg.textContent = `Analysis failed: ${err?.message || err}`;
@@ -8624,6 +8630,9 @@ async function sendViewerAnalyze(text) {
         log(`[Dashboard] AI Vision analysis reply for ${viewerAnalyzeOutput} (${replyText.length} chars, ${actions.length} action(s)).`, "ok");
     } catch (err) {
         statusEl.remove();
+        // a fold left over from a failed turn must not keep "streaming" (or sit empty)
+        thinkingToggle.classList.remove("streaming");
+        if (thinkingToggle.hidden) thinkingToggle.remove();
         const errMsg = document.createElement("div");
         errMsg.className = "msg msg-err";
         errMsg.textContent = `Analysis failed: ${err?.message || err}`;

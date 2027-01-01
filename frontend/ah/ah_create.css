@@ -582,9 +582,8 @@ html.ah #assistant-messages .msg-ai td {
 }
 html.ah #assistant-messages .msg-ai.msg-err {
     background: var(--danger-dim) !important;
-    border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent) !important;
-    border-radius: 16px;
-    padding: 10px 14px;
+    border-radius: 10px;
+    padding: 8px 11px;
 }
 
 /* Structured AI message blocks: Image brief cards, thinking, tool fetches, plan status, token footer */
@@ -598,6 +597,7 @@ html.ah #assistant-messages .agent-activity,
 html.ah #assistant-messages .action-card,
 html.ah #edit-modal-body .action-card,
 html.ah #assistant-messages .assistant-thinking,
+html.ah .chat-skin .assistant-thinking,
 html.ah #assistant-messages .msg-image,
 html.ah #assistant-messages .fetch-receipt {
     max-width: 100%;
@@ -649,14 +649,17 @@ html.ah #assistant-messages .design-card-value { color: var(--text); overflow-wr
     html.ah #assistant-messages .design-card-value { margin-bottom: 6px; }
 }
 
+html.ah .chat-skin .assistant-thinking,
 html.ah #assistant-messages .assistant-thinking {
     padding: 2px 12px;
 }
+html.ah .chat-skin .assistant-thinking summary,
 html.ah #assistant-messages .assistant-thinking summary {
     padding: 7px 2px;
     font-size: 12.5px;
     color: var(--dim);
 }
+html.ah .chat-skin .assistant-thinking summary:hover,
 html.ah #assistant-messages .assistant-thinking summary:hover { color: var(--text); }
 html.ah #assistant-messages .thinking-copy-btn {
     background: var(--field);
@@ -665,6 +668,7 @@ html.ah #assistant-messages .thinking-copy-btn {
     color: var(--dim);
     padding: 3px 9px;
 }
+html.ah .chat-skin .assistant-thinking-body,
 html.ah #assistant-messages .assistant-thinking-body {
     padding: 8px 2px 10px;
     border-top: 1px solid var(--line);
@@ -2307,23 +2311,31 @@ html.ah #assistant-messages .msg-ai p:last-child { margin-bottom: 0; }
 html.ah #assistant-messages .msg-token-line { font-size: 11.5px; color: var(--dim2); padding: 0; opacity: .8; }
 
 /* thinking: one quiet line */
+html.ah .chat-skin .assistant-thinking,
 html.ah #assistant-messages .assistant-thinking {
     align-self: flex-start;
     width: auto; max-width: 100%;
     background: transparent; border: 0; box-shadow: none; padding: 0; border-radius: 0;
 }
+html.ah .chat-skin .assistant-thinking summary,
 html.ah #assistant-messages .assistant-thinking summary {
     display: inline-flex; align-items: center; gap: 8px;
     padding: 6px 12px 6px 10px; border-radius: 999px; border: 1px solid var(--line);
     font: 500 12.5px Jost, system-ui, sans-serif; color: var(--dim); cursor: pointer;
     transition: background var(--dur-fast, 140ms) var(--ease, ease), border-color var(--dur-fast, 140ms) var(--ease, ease);
 }
+html.ah .chat-skin .assistant-thinking summary:hover,
 html.ah #assistant-messages .assistant-thinking summary:hover { background: var(--field); color: var(--text); }
+html.ah .chat-skin .assistant-thinking[open],
 html.ah #assistant-messages .assistant-thinking[open] { width: 100%; }
+html.ah .chat-skin .assistant-thinking[open] summary,
 html.ah #assistant-messages .assistant-thinking[open] summary { border-color: rgba(var(--accent-rgb), .35); }
+html.ah .chat-skin .assistant-thinking.streaming summary,
 html.ah #assistant-messages .assistant-thinking.streaming summary { color: var(--accent); }
+html.ah .chat-skin .assistant-thinking.streaming .thinking-label,
 html.ah #assistant-messages .assistant-thinking.streaming .thinking-label { animation: ahQuietPulse 1.6s ease-in-out infinite; }
 @keyframes ahQuietPulse { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
+html.ah .chat-skin .assistant-thinking-body,
 html.ah #assistant-messages .assistant-thinking-body {
     margin-top: 8px; padding: 10px 14px; border-radius: 16px; border: 1px solid var(--line); background: var(--field);
     color: var(--dim); font-size: 13.5px; line-height: 1.6; animation: ahInnerIn .26s var(--ease-out, ease) both;

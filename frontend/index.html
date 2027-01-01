@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Comfy RunPod Dashboard</title>
-    <link rel="stylesheet" href="/static/style.css?v=2027-01-01b">
+    <link rel="stylesheet" href="/static/style.css?v=2027-01-01c">
     <link rel="stylesheet" href="/static/agent_mode.css">
     <link rel="stylesheet" href="/static/live_preview.css?v=2026-12-17c">
     <!-- AFTER HOURS look (2026-12-17): decided BEFORE first paint so there is no flash.
@@ -25,9 +25,9 @@
     <link rel="stylesheet" href="/static/ah/ah.css?v=2026-12-31b">
     <link rel="stylesheet" href="/static/ah/app_icon_picker.css?v=2026-12-17g">
     <link rel="stylesheet" href="/static/ah/ai_config.css?v=2026-12-18d">
-    <link rel="stylesheet" href="/static/ah/ah_create.css?v=2027-01-01b">
+    <link rel="stylesheet" href="/static/ah/ah_create.css?v=2027-01-01c">
     <link rel="stylesheet" href="/static/ah/ah_cards.css?v=2027-01-01a">
-    <link rel="stylesheet" href="/static/ah/ah_gallery.css?v=2026-12-30g">
+    <link rel="stylesheet" href="/static/ah/ah_gallery.css?v=2027-01-01a">
     <link rel="stylesheet" href="/static/ah/ah_details.css?v=2026-12-30d">
     <link rel="stylesheet" href="/static/ah/ah_player.css?v=2026-12-30g">
     <link rel="stylesheet" href="/static/ah/ah_timeline.css?v=2026-12-22a">
@@ -1225,11 +1225,11 @@
                 <div class="viewer-rate-pane" id="viewer-analyze-pane" hidden>
                     <div class="viewer-details-head">AI Vision analysis</div>
                     <div class="viewer-rate-target" id="viewer-analyze-target">—</div>
-                    <div class="viewer-analyze-convo" id="viewer-analyze-convo"></div>
+                    <div class="viewer-analyze-convo chat-skin" id="viewer-analyze-convo"></div>
                     <label class="field-label" for="viewer-analyze-note">Refine the analysis — your verdict teaches the AI your visual taste</label>
-                    <textarea id="viewer-analyze-note" class="input" rows="4" placeholder="e.g. The lighting prediction is right, but I dislike how stiff the pose looks."></textarea>
+                    <textarea id="viewer-analyze-note" class="pw-input chat-note" rows="4" placeholder="e.g. The lighting prediction is right, but I dislike how stiff the pose looks."></textarea>
                     <div class="viewer-details-actions">
-                        <button class="btn btn-primary" id="viewer-analyze-send">Send refinement</button>
+                        <button class="pw-send" id="viewer-analyze-send">Send refinement</button>
                     </div>
                 </div>
             </div>
@@ -1266,11 +1266,11 @@
                     <div class="viewer-details-head">Experiment details</div>
                     <div class="viewer-compare-variable" id="exp-variable" hidden></div>
                     <button class="btn btn-primary" id="exp-analyze-vision" title="Send ALL the experiment's images + details to the AI Vision analysis">📤 Send Experiment to AI Vision</button>
-                    <div class="viewer-analyze-convo" id="exp-analyze-convo"></div>
+                    <div class="viewer-analyze-convo chat-skin" id="exp-analyze-convo"></div>
                     <label class="field-label" for="exp-analyze-note">Refine the analysis — your verdict teaches the AI your visual taste</label>
-                    <textarea id="exp-analyze-note" class="input" rows="4" placeholder="e.g. The baseline keeps the better skin texture — the variant lost detail."></textarea>
+                    <textarea id="exp-analyze-note" class="pw-input chat-note" rows="4" placeholder="e.g. The baseline keeps the better skin texture — the variant lost detail."></textarea>
                     <div class="viewer-details-actions">
-                        <button class="btn btn-primary" id="exp-analyze-send">Send refinement</button>
+                        <button class="pw-send" id="exp-analyze-send">Send refinement</button>
                     </div>
                     <!-- EXPERIMENT FEEDBACK (user decision 2026-09-25): ONE
                          textbox for the whole run batch — the per-image boxes
@@ -1649,7 +1649,7 @@
 
     <script src="/static/ui_tracking.js?v=2026-12-17b"></script>
     <script src="/static/ah/ah_cards.js?v=2027-01-01c"></script>
-    <script src="/static/app.js?v=2027-01-01d"></script>
+    <script src="/static/app.js?v=2027-01-01e"></script>
     <script src="/static/ah/ah_shell.js?v=2026-12-30a"></script>
     <script src="/static/ah/ah_appearance.js?v=2026-12-30a"></script>
     <script src="/static/ah/app_icon_picker.js?v=2026-12-17e"></script>
@@ -1660,7 +1660,7 @@
     <script src="/static/default_models.js?v=2027-01-01d"></script>
     <script src="/static/ah/ah_film_clips.js?v=2026-12-30g"></script>
     <script src="/static/ah/ah_details.js?v=2026-12-30g"></script>
-    <script src="/static/ah/ah_gallery.js?v=2026-12-30g"></script>
+    <script src="/static/ah/ah_gallery.js?v=2027-01-01a"></script>
     <script src="/static/ah/ah_pages.js?v=2026-12-30a"></script>
 </body>
 </html>
