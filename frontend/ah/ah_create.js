@@ -55,6 +55,7 @@
         expPinned: [],  // up to 2 output file names picked to compare
         expSent: {},    // output file name -> the score|note already sent to the agent
         expGeneralNote: "",
+        expGeneralSent: {},  // round key (run id) -> [{ text, ts, restored? }]: general feedback already sent, append only
         dropFile: null,
         dropUrl: "",
         dropDims: "",
@@ -657,13 +658,15 @@
             fin: Number(j.finished_at || 0),
             pod_k: S.jobPod[j.job_id] || "",
             dur: genSecs(j), gen: genSecs(j) ? 1 : 0, tm: jobTimes(j),   // generation only (2026-12-30)
-            exp_id: S.expIds[u.name] || "",
+            exp_id: expIdFor(j, u.name, 0),
+            step_s: stepSecs(j),
             is_video: isVideoJob(j),
             p: {
                 post_title: p.post_title || "", job_name: p.job_name || "", plan_title: p.plan_title || "", seed: p.seed, width: p.width, height: p.height,
                 steps: p.steps, cfg: p.cfg, sampler: p.sampler, scheduler: p.scheduler,
                 prompt: String(p.prompt || "").slice(0, 600), negative_prompt: String(p.negative_prompt || "").slice(0, 300),
-                ...Object.fromEntries(["experiment_group", "experiment_role", "experiment_variable", "intent"].filter((k) => p[k]).map((k) => [k, String(p[k]).slice(0, 300)])),
+                ...Object.fromEntries(["experiment_group", "experiment_role", "experiment_variable", "intent"].filter((k) => p[k]).map((k) => [k, String(p[k]).slice(0, k === "intent" ? 2000 : 300)])),
+                ...Object.fromEntries(["experiment_image_ids", "planned_width", "planned_height"].filter((k) => p[k]).map((k) => [k, p[k]])),
             },
             models: (j.models || []).slice(0, 12).map((m) => ({ type: m.type, filename: m.filename, strength: m.strength })),
         };
@@ -830,7 +833,7 @@
             thumbs,
             image_count: doneImages().length,
             nb_cards: Array.isArray(S.nbCards) ? S.nbCards : [],
-            experiment_state: { ratings: S.expRatings, ratings_scale: S.expRatingsScale, ratings_migrated: S.expRatingsMigrated, notes: S.expNotes, notes_ts: S.expNoteTs, pinned: S.expPinned, sent: S.expSent, general: S.expGeneralNote, exp_ids: S.expIds },
+            experiment_state: { ratings: S.expRatings, ratings_scale: S.expRatingsScale, ratings_migrated: S.expRatingsMigrated, notes: S.expNotes, notes_ts: S.expNoteTs, pinned: S.expPinned, sent: S.expSent, general: S.expGeneralNote, general_sent: S.expGeneralSent, exp_ids: S.expIds },
         };
         if (cs) {
             payload.history = cs.history;
@@ -988,6 +991,7 @@
         S.expNoteTs = Object.assign({}, ex.notes_ts || {});
         S.expPinned = Array.isArray(ex.pinned) ? ex.pinned.slice(0, 2) : [];
         S.expGeneralNote = ex.general || "";
+        S.expGeneralSent = Object.assign({}, ex.general_sent || {});
         if (ex.exp_ids) Object.assign(S.expIds, ex.exp_ids);
         S.expSent = Object.assign({}, ex.sent || {});
         S.expRatingsMigrated = !!ex.ratings_migrated;
@@ -2443,17 +2447,39 @@
         return { pct: d.pct, text: d.text };
     }
 
-    function jobAspect(job) {
+    // [width, height] the job renders at (the planned canvas first), or null when nothing says.
+    function jobRatio(job) {
         const p = job.params || {};
-        const w = Number(p.width || 0);
-        const h = Number(p.height || 0);
-        if (w > 0 && h > 0) return w > h;
-        const res = String(job.resolution || "");
-        const m = res.match(/(\d+)\s*[x×]\s*(\d+)/i);
-        if (m) return Number(m[1]) > Number(m[2]);
+        const pairs = [[p.planned_width, p.planned_height], [p.width, p.height]];
+        const m = String(job.resolution || "").match(/(\d+)\s*[x×]\s*(\d+)/i);
+        if (m) pairs.push([m[1], m[2]]);
+        const hit = pairs.find((x) => Number(x[0]) > 0 && Number(x[1]) > 0);
+        return hit ? [Number(hit[0]), Number(hit[1])] : null;
+    }
+
+    // true = landscape.
+    function jobAspect(job) {
+        const r = jobRatio(job);
+        if (r) return r[0] > r[1];
         // A video with no size of its own renders on the family's landscape render canvas (never portrait).
-        if (typeof isVideoJob === "function" && isVideoJob(job)) return true;
-        return false;
+        return typeof isVideoJob === "function" && isVideoJob(job);
+    }
+
+    // Measured seconds per sampling step; 0 = unknown (then nothing is shown).
+    function stepSecs(j) {
+        const id = String(j.job_id || "");
+        const p = PROG[id] || j.progress;
+        const v = Number(j.step_s) || Number(p && p.state === "done" && p.step_s) || 0;
+        return v > 0 ? v : 0;
+    }
+    function fmtStepSecs(v) {
+        return `${Number(v.toFixed(v < 10 ? 2 : 1))} s per step`;
+    }
+
+    // The experiment ID of a job's file number i: the saved file's own, else the one reserved when the job was queued.
+    function expIdFor(j, name, i) {
+        const ids = (j.params && j.params.experiment_image_ids) || [];
+        return String((name && S.expIds[name]) || (i === 0 && j._expId) || (Array.isArray(ids) && ids[i]) || "").toUpperCase();
     }
 
     // ------------------------------------------------------------------ job progress on the cards
@@ -2503,12 +2529,12 @@
         const note = job.source === "nano_banana" && busy ? String(job.nb_message || (job.nb_stage ? _nbStageLabel(job.nb_stage) : "")) : "";
         if (!p || p.state === "failed" || p.state === "cancelled") {
             // nothing known: the plain old text with a moving bar, and no invented numbers
-            return busy ? { what: note || liveDetail(job).text, right: "", pct: null, idle: false, stages: [], now: "", tip: "", note: "" } : null;
+            return busy ? { what: note || liveDetail(job).text, right: "", pct: null, idle: false, stages: [], now: "", note: "" } : null;
         }
         const running = p.state === "running";
         if (running) runProgTicker();
         const stages = (Array.isArray(p.stages) ? p.stages : []).map((s) => ({
-            key: String(s.key), label: String(s.label || s.key), state: s.state === "done" || s.state === "active" ? s.state : "todo",
+            key: String(s.key), label: String(s.label || s.key), state: s.state === "done" || s.state === "active" || s.state === "part" ? s.state : "todo",
         }));
         const active = stages[p.stage] || null;
         const left = liveLeft(p.eta_s, p.as_of, running);
@@ -2531,11 +2557,15 @@
             steps = (p.passes > 1 ? `Pass ${p.pass} of ${p.passes}, ` : "") + `${p.step} of ${p.steps} steps done`;
         }
         pct = Math.min(100, pct);
-        const now = [active ? active.label : running ? "Working" : "", steps].filter(Boolean).join(" · ");
-        return { what, right: idle ? "" : `${Math.floor(pct)}%`, pct, idle, stages: idle ? [] : stages, now, tip: steps && p.step_s ? `${p.step_s} s per step` : "", note };
+        const rate = running && Number(p.step_s) > 0 ? fmtStepSecs(Number(p.step_s)) : "";
+        const now = [active ? active.label : running ? "Working" : "", steps, rate].filter(Boolean).join(" · ");
+        return { what, right: idle ? "" : `${Math.floor(pct)}%`, pct, idle, stages: idle ? [] : stages, now, note };
     }
 
-    const SEG_WORD = { todo: "not started", active: "now", done: "done" };
+    const SEG_WORD = { todo: "not started", active: "now", done: "done", part: "partly done" };
+    const segWord = (s) => (s.state === "part" && s.key === "load" ? "partly loaded" : SEG_WORD[s.state]);
+    // The stage name is always on screen; a partly run stage says so in words too.
+    const segText = (s) => (s.state === "part" ? `${s.label} (${segWord(s)})` : s.label);
 
     // The parts a block is made of; texts and widths change in place while this stays the same.
     function progShape(v) {
@@ -2548,12 +2578,12 @@
             ? `<div class="ah-bar live ah-prog-unknown" role="progressbar" aria-label="Overall progress"><i></i></div>`
             : `<div class="ah-bar live" role="progressbar" aria-label="Overall progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(v.pct)}"><i style="width:${v.pct.toFixed(1)}%"></i></div>`;
         const segs = v.stages.map((s) => {
-            const tip = `${s.label}: ${SEG_WORD[s.state]}`;
-            return `<span class="ah-seg ${s.state}" role="listitem" title="${esc(tip)}" aria-label="${esc(tip)}"></span>`;
+            const tip = `${s.label}: ${segWord(s)}`;
+            return `<span class="ah-seg ${s.state}" role="listitem" title="${esc(tip)}" aria-label="${esc(tip)}"><i></i><b>${esc(segText(s))}</b></span>`;
         }).join("");
         return `<div class="ah-prog-line"><span class="ah-prog-what" title="${esc(v.what)}">${esc(v.what)}</span><span class="ah-prog-pct">${esc(v.right)}</span></div>` +
             bar +
-            (segs ? `<div class="ah-prog-stages" role="list">${segs}</div><div class="ah-prog-now" title="${esc(v.tip)}">${esc(v.now)}</div>` : "") +
+            (segs ? `<div class="ah-prog-stages" role="list">${segs}</div><div class="ah-prog-now">${esc(v.now)}</div>` : "") +
             (v.note ? `<div class="ah-prog-note">${esc(v.note)}</div>` : "");
     }
 
@@ -2576,7 +2606,7 @@
         };
         put(".ah-prog-what", v.what, v.what);
         put(".ah-prog-pct", v.right);
-        put(".ah-prog-now", v.now, v.tip);
+        put(".ah-prog-now", v.now);
         put(".ah-prog-note", v.note);
         if (v.pct != null) {
             const bar = el.querySelector(".ah-bar");
@@ -2589,8 +2619,9 @@
             const cls = `ah-seg ${s.state}`;
             if (n.className === cls) return;
             n.className = cls;
-            n.title = `${s.label}: ${SEG_WORD[s.state]}`;
+            n.title = `${s.label}: ${segWord(s)}`;
             n.setAttribute("aria-label", n.title);
+            n.querySelector("b").textContent = segText(s);
         });
     }
 
@@ -2616,7 +2647,7 @@
         const id = String((d && d.run_id) || "");
         if (!id || !d.state) return;
         const old = RUNEST[id];
-        if (old && Number(d.as_of || 0) < Number(old.as_of || 0)) return;   // an older answer never replaces a newer one
+        if (old && d.as_of != null && Number(d.as_of) < Number(old.as_of || 0)) return;   // an older answer never replaces a newer one
         RUNEST[id] = d;
         if (!old || old.state !== d.state) clog(`Plan time for run ${id}: state is now "${d.state}", seconds left ${d.eta_s == null ? "unknown" : d.eta_s}.`);
         if (paintRunEst()) runProgTicker();
@@ -2644,6 +2675,15 @@
         return "";
     }
 
+    // A "waiting" or standing-still figure is out of date once a job of that run is generating: ask again (at most every 5 s).
+    function runEstStale(id, d) {
+        if (!d || !(d.state === "needs_approval" || (d.state === "running" && !d.ticking))) return false;
+        if (!S.queueJobs.some((j) => aliasRun(j.run_id) === id && String(j.status || "").toLowerCase() === "generating")) return false;
+        const req = RUNEST_REQ[id] || (RUNEST_REQ[id] = { busy: false, again: false });
+        if (!req.busy && Date.now() - (req.staleAt || 0) > 5000) { req.staleAt = Date.now(); fetchRunEstimate(id); }
+        return true;
+    }
+
     // Writes the line on every plan card (After Hours plan sheet, or the classic plan card). true = a time is counting down.
     function paintRunEst() {
         let counting = false;
@@ -2654,7 +2694,8 @@
             const skip = sheet ? /^(finished|failed|denied)$/.test(el.dataset.state || "") : AH.isOn();
             if (id && !skip && !(id in RUNEST)) fetchRunEstimate(id);
             const d = id && !skip ? RUNEST[id] : null;
-            const text = d ? runEstText(d) : "";
+            // stale: never keep the old "waiting" or frozen figure on screen while the run is generating
+            const text = d && !runEstStale(id, d) ? runEstText(d) : "";
             let line = el.querySelector(".ah-run-eta");
             if (!text) { if (line) line.remove(); return; }
             if (d.state === "running" && d.ticking && liveLeft(d.eta_s, d.as_of, true) >= 1) counting = true;
@@ -2836,6 +2877,7 @@
             finished_at: Number(r.fin) || 0,   // dur is generation time only; no stored finish time = none shown
             exec_secs: r.gen ? r.dur : 0,   // records saved before 2026-12-30 held queue + setup time: show none
             _tm: r.tm || null,
+            step_s: Number(r.step_s) || 0,
             _thumbUrl: r.name ? u.thumbUrl : "",
             _fullUrl: r.name ? u.fullUrl : "",
             _stored: true,
@@ -3449,7 +3491,7 @@
             expBar.hidden = !xp;
             if (xp) updateExpBottomBar(xp);
         }
-        const xpSig = xp ? "::XP::" + JSON.stringify(xp.rounds.map((r) => [r.n, r.variable, r.findings, r.done, r.total, r.items.map((it) => [it.j.job_id, it.eid, it.label, it.finished])])) : "";
+        const xpSig = xp ? "::XP::" + JSON.stringify(xp.rounds.map((r) => [r.n, r.variable, r.findings, r.done, r.total, r.items.map((it) => [it.j.job_id, it.eid, it.label, it.variable, it.finished])])) + JSON.stringify(S.expGeneralSent) : "";
         const hasPreviewCap = providerProfile((S.podStatus || {}).provider).preview;
         const sesNow = currentSessionObj();
         const nbFailList = (sesNow && Array.isArray(sesNow.nb_failures)) ? sesNow.nb_failures : [];
@@ -3607,6 +3649,8 @@
         else if (t.isRunning && Number(j.exec_started_at) > 0 && !(Number(j.exec_finished_at) > 0)) {
             parts.push(`<span class="ah-out-time">Running for <span data-exec-start="${Number(j.exec_started_at)}">${esc(fmtDuration(serverNow(S.podStatus) - j.exec_started_at))}</span></span>`);
         }
+        const step = t.isDone ? stepSecs(j) : 0;
+        if (step) parts.push(`<span>${esc(fmtStepSecs(step))}</span>`);
         const size = (p.width && p.height) ? `${p.width} × ${p.height}` : String(j.resolution || "");
         if (size) parts.push(`<span>${esc(size)}</span>`);
         return parts.join("");
@@ -3632,24 +3676,36 @@
         }).observe(root, { attributes: true, attributeFilter: ["class"] });
     }
 
+    function jobSettingRows(p, j, seed) {
+        const size = (p.width && p.height) ? `${p.width} × ${p.height}` : String(j.resolution || "");
+        return [["Resolution", size || "Default"], ["Steps", p.steps || "Default"], ["CFG", p.cfg != null ? p.cfg : "Default"],
+            ["Sampler", p.sampler || "Default"], ["Scheduler", p.scheduler || "Default"], ["Seed", seed != null && seed !== "" ? seed : "random"]];
+    }
+
+    function jobModelRows(models) {
+        return (models || []).filter((m) => m && m.filename).map((m) => {
+            const nice = String(m.filename).replace(/\.(safetensors|ckpt|pt|pth|gguf|bin)$/i, "");
+            const str = (m.strength != null && m.strength !== "") ? ` · strength ${m.strength}` : "";
+            return [modelTypeLabel(m.type), nice + str];
+        });
+    }
+
     function cardDetailsHtml(j, xpIt, name) {
         const p = j.params || {};
-        const eid = String((xpIt && xpIt.eid) || j._expId || S.expIds[name] || "");
+        const eid = String((xpIt && xpIt.eid) || expIdFor(j, name, 0));
         const made = Number(j._stored ? j.finished_at : (j.finished_at || j.created_at)) || 0;
         const note = String(S.expNotes[name] || p.feedback || "").trim();
         const tm = jobTimes(j);
         const took = (v) => (v == null ? "—" : fmtStatDur(v));
         const grid = (rows) => `<div class="ah-out-details-grid">` + rows.filter((r) => r[1] !== "" && r[1] != null)
             .map((r) => `<span class="ah-out-details-k">${esc(r[0])}</span><span>${esc(r[1])}</span>`).join("") + `</div>`;
-        const size = (p.width && p.height) ? `${p.width} × ${p.height}` : String(j.resolution || "");
         return grid([["File", name], ["ID", eid], ["Intent", p.intent || ""], ["Variable", p.experiment_variable || ""], ["Role", p.experiment_role || ""],
                 ["Feedback", note], ["Made", made && j.status === "done" ? new Date(made * 1000).toLocaleString() : ""]]) +
             (p.prompt ? `<div><span class="ah-out-details-k">Prompt · </span>${esc(p.prompt)}</div>` : "") +
             (p.negative_prompt ? `<div><span class="ah-out-details-k">Avoid · </span>${esc(p.negative_prompt)}</div>` : "") +
             `<div class="ah-out-details-sec">Models</div>` + modelsDetailHtml(j.models) +
             `<div class="ah-out-details-sec">Settings</div>` +
-            grid([["Resolution", size || "Default"], ["Steps", p.steps || "Default"], ["CFG", p.cfg != null ? p.cfg : "Default"],
-                ["Sampler", p.sampler || "Default"], ["Scheduler", p.scheduler || "Default"], ["Seed", p.seed != null ? p.seed : "random"]]) +
+            grid(jobSettingRows(p, j, p.seed)) +
             `<div class="ah-out-details-sec">Time</div>` +
             grid([["Waited in queue", took(tm.q)], ["Getting ready", took(tm.r)], ["Generating", took(tm.g)], ["Saving to gallery", took(tm.s)]]);
     }
@@ -3713,10 +3769,13 @@
         try {
             const files = (j.output_files || []).slice(1);
             if (!files.length) return "";
-            const minis = files.map((f) => {
+            const minis = files.map((f, i) => {
                 const u = buildOutputUrls(String(f), j.date, j.finished_at || j.created_at);
                 if (!u.name) return "";
-                return `<button type="button" class="ah-tile ah-out-mini" data-ah-open-output="${esc(u.name)}" title="${esc(u.name)}" aria-label="${esc(u.name)}">` +
+                const eid = expIdFor(j, u.name, i + 1);
+                const label = eid ? `${eid} · ${u.name}` : u.name;
+                return `<button type="button" class="ah-tile ah-out-mini" data-ah-open-output="${esc(u.name)}" title="${esc(label)}" aria-label="${esc(label)}">` +
+                    (eid ? `<span class="ah-out-mini-id">${esc(eid)}</span>` : "") +
                     `<img src="${esc(u.thumbUrl)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">${isVideoName(u.name) ? '<span class="ah-out-mini-play">&#9654;</span>' : ""}</button>`;
             }).join("");
             return minis ? `<span class="ah-out-detail-txt">${files.length} more file${files.length === 1 ? "" : "s"} from this job</span><div class="ah-out-minis">${minis}</div>` : "";
@@ -3815,6 +3874,12 @@
         const shownFilms = new Set();
         let gi = -1;
         const shownFindings = new Set();
+        // A round can span several pods' sections: count its groups so the sent feedback goes after the last one, once.
+        const roundGroupsLeft = new Map();
+        if (xp) (sections || [{ pod: null, groups }]).forEach((sec) => sec.groups.forEach((g) => {
+            const first = g.jobs.map((j) => xp.items.get(j)).find(Boolean);
+            if (first) roundGroupsLeft.set(first.round.key, (roundGroupsLeft.get(first.round.key) || 0) + 1);
+        }));
         (sections || [{ pod: null, groups }]).forEach((sec) => {
             if (sec.pod) out.push(sec.pod.open ? `<div id="ah-pod-slot"></div>` : podSummaryHtml(sec.pod));
             sec.groups.forEach((g) => {
@@ -3834,6 +3899,7 @@
                 const xpIt = xp ? xp.items.get(j) : null;
                 const { isWaiting, isRunning, isLoading, isFailed, isDone, p } = t;
                 const land = jobAspect(j);
+                const ratio = jobRatio(j);
                 const rawOut = (j.output_files && j.output_files[0]) ? String(j.output_files[0]) : "";
                 const outUrls = buildOutputUrls(rawOut, j.date, j.finished_at || j.created_at);
                 const firstOut = outUrls.name;
@@ -3916,9 +3982,9 @@
                 const xpBox = xpBoxHtml(xpIt, key);
                 const footHtml = `<div class="ah-out-actions ah-out-foot">${actHtml}</div>`;
                 out.push(
-                    `<article class="ah-gs ah-out-card${land ? " land" : ""}${(!imgSrc && !isVidOut && !isRunning && !isLoading) ? " nopic" : ""}" data-job-key="${esc(key)}" data-out-name="${esc(firstOut)}" data-out-date="${esc(outUrls.date)}">` +
+                    `<article class="ah-gs ah-out-card${land ? " land" : ""}${(!imgSrc && !isVidOut && !isRunning && !isLoading && !(isWaiting && ratio)) ? " nopic" : ""}" data-job-key="${esc(key)}" data-out-name="${esc(firstOut)}" data-out-date="${esc(outUrls.date)}">` +
                     `<div class="ah-out-card-main">` +
-                    `<button type="button" class="ah-tile ah-out-thumb" data-ah-open-output="${esc(firstOut)}" aria-label="${esc(title)}"${isVidOut ? ` data-vid-src="${esc(fallbackUrl)}" onmouseenter="${esc(vidHoverOn)}" onmouseleave="${esc(vidHoverOff)}"` : ""}>` +
+                    `<button type="button" class="ah-tile ah-out-thumb" data-ah-open-output="${esc(firstOut)}" aria-label="${esc(title)}"${ratio ? ` style="aspect-ratio: ${ratio[0]} / ${ratio[1]}"` : ""}${isVidOut ? ` data-vid-src="${esc(fallbackUrl)}" onmouseenter="${esc(vidHoverOn)}" onmouseleave="${esc(vidHoverOff)}"` : ""}>` +
                     thumbInner +
                     (isWaiting ? `<div class="ah-out-thumb-overlay"></div>` : "") +
                     (isFailed ? `<div class="ah-out-thumb-overlay fail"></div>` : "") +
@@ -3956,6 +4022,10 @@
             if (round && round.findings && !shownFindings.has(round.key)) {
                 shownFindings.add(round.key);
                 out.push(`<div class="ah-gs ah-exp-findings"><h3 class="ah-serif">Findings so far</h3><p>${esc(round.findings)}</p></div>`);
+            }
+            if (round) {
+                roundGroupsLeft.set(round.key, roundGroupsLeft.get(round.key) - 1);
+                if (!roundGroupsLeft.get(round.key)) out.push(sentFeedbackHtml(round.key));
             }
             });
         });
@@ -4014,7 +4084,7 @@
             const p = j.params || {};
             const rawOut = (j.output_files && j.output_files[0]) ? String(j.output_files[0]) : "";
             const urls = buildOutputUrls(rawOut, j.date, j.finished_at || j.created_at);
-            const eid = String(j._expId || S.expIds[urls.name] || "").toUpperCase();
+            const eid = expIdFor(j, urls.name, 0);
             const hit = findExpImage(eid) || findExpByFile(urls.name, urls.date);
             if (!(j.source === "experiment" || p.experiment_group || eid || hit)) continue;
             const st = String(j.status || "pending").toLowerCase();
@@ -4042,8 +4112,11 @@
             const seed = applied.seed != null ? applied.seed : p.seed;
             it.roleTag = ["baseline", "variant", "confirm"].includes(role) ? role.charAt(0).toUpperCase() + role.slice(1) : "";
             it.intent = diff.trim();
+            it.variable = String(p.experiment_variable || grp.variable || "").trim();
             const about = [it.roleTag, it.intent];   // the seed stays in Details
             it.label = about.concat(seed != null && seed !== "" ? `seed ${seed}` : "").filter(Boolean).join(" · ");
+            it.seed = seed;
+            it.value = String([p.variable_value, p.diff_label].find((v) => v != null && String(v).trim() !== "") ?? "").trim();
             if (!byKey.has(it.roundKey)) byKey.set(it.roundKey, { key: it.roundKey, n: byKey.size + 1, variable: "", findings: "", total: 0, done: 0, generating: 0, items: [] });
             const r = byKey.get(it.roundKey);
             r.items.push(it);
@@ -4058,15 +4131,27 @@
         return { items, list, rounds: Array.from(byKey.values()) };
     }
 
+    // General feedback already sent for a round. A restored entry's time is only a guess, so none is shown for it.
+    function sentFeedbackHtml(key) {
+        const list = (S.expGeneralSent && Array.isArray(S.expGeneralSent[key])) ? S.expGeneralSent[key] : [];
+        if (!list.length) return "";
+        const when = (e) => e.restored || !Number(e.ts) ? "Sent earlier"
+            : `Sent ${new Date(Number(e.ts) * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`;
+        return `<div class="ah-gs ah-exp-findings ah-exp-sent"><h3 class="ah-serif">Your general feedback</h3>` +
+            list.map((e) => `<div class="ah-exp-sent-item"><p class="ah-exp-sent-text">${esc(e.text)}</p><span class="ah-exp-sent-when">${esc(when(e))}</span></div>`).join("") +
+            `</div>`;
+    }
+
     // The "Experiment intent" box: role and four-character ID as small tags, then the intent, then the score and note.
     function xpBoxHtml(it, key) {
-        if (!it || !(it.eid || it.roleTag || it.intent || it.finished)) return "";
+        if (!it) return "";
         const tags = (it.roleTag ? `<span class="ah-xp-role">${esc(it.roleTag)}</span>` : "") +
             (it.eid ? `<span class="ah-xp-id">${esc(it.eid)}</span>` : "");
         return `<section class="ah-xp-box" aria-label="Experiment intent">` +
             `<div class="ah-xp-box-head"><span class="ah-xp-title">Experiment intent</span>${tags ? `<span class="ah-xp-tags">${tags}</span>` : ""}</div>` +
+            (it.variable ? `<p class="ah-xp-var">Testing: ${esc(it.variable)}</p>` : "") +
             (it.intent ? `<div class="ah-xp-intent"><p class="ah-xp-text">${esc(it.intent)}</p>` +
-                `<button type="button" class="ah-xp-more" data-xp-more="${esc(key)}" aria-expanded="false" hidden>Show more</button></div>` : "") +
+                `<button type="button" class="ah-xp-more" data-xp-more="${esc(key)}" aria-expanded="false" hidden>Show more</button></div>` : `<p class="ah-xp-none">The agent gave no intent</p>`) +
             xpRateHtml(it) +
             `</section>`;
     }
@@ -4158,6 +4243,8 @@
             const lbl = round ? `Send Round ${round.n} to agent` : "Send to agent";
             if (sendBtn.dataset.lbl !== lbl) { sendBtn.dataset.lbl = lbl; sendBtn.innerHTML = ICONS.send + esc(lbl); }
         }
+        const clearBtn = $("ah-exp-clear-btn");
+        if (clearBtn) clearBtn.hidden = !S.expPinned.length;   // also for a pick that is no longer in the list
         if (cmpBtn) {
             const n = S.expPinned.filter((name) => xp.list.some((it) => it.name === name)).length;
             cmpBtn.disabled = n !== 2;
@@ -4198,11 +4285,13 @@
             inp.dispatchEvent(new Event("input", { bubbles: true }));
         }
         for (const it of picked) S.expSent[it.name] = xpFeedbackSig(it);
+        if (gen && round) S.expGeneralSent[round.key] = (S.expGeneralSent[round.key] || []).concat({ text: gen, ts: Date.now() / 1000 });
         S.expGeneralNote = "";
         const gEl = $("ah-exp-general-note");
         if (gEl) gEl.value = "";
         scheduleSave("experiment feedback sent");
         updateExpBottomBar(xp);
+        if (gen && round) renderOutputsTimeline();
         clog(`Sent experiment feedback to the agent: ${round ? `round ${round.n}, ${picked.length} result(s)` : "general comment only"}.`);
     }
 
@@ -6658,7 +6747,10 @@
         const at = results.findIndex((x) => x.name === name);
         if (at >= 0 && window.AHG && typeof window.AHG.openViewerWithList === "function") {
             const items = results.map((x) => ({ name: x.name, date: x.date, url: x.src, thumb: x.poster }));
-            const experiment = results.map((x) => ({ name: x.name, date: x.date, label: x.label, eid: x.eid }));
+            const experiment = results.map((x) => ({
+                name: x.name, date: x.date, label: x.label, eid: x.eid, role: x.roleTag, intent: x.intent, variable: x.variable, value: x.value,
+                models: jobModelRows(x.j.models), settings: jobSettingRows(x.p, x.j, x.seed),
+            }));
             if (window.AHG.openViewerWithList(items, at, { ...(opts || {}), experiment })) {
                 clog(`Opened ${name} in the viewer with this experiment's ${results.length} finished result(s).`);
                 return;
@@ -6996,6 +7088,7 @@
                 `<div class="ah-exp-bar-top">` +
                 `<span id="ah-exp-summary">No experiment results yet</span>` +
                 `<button type="button" class="ah-b ah-outline" id="ah-exp-compare-btn" disabled style="min-height:32px;padding:0 12px;font-size:12.5px">Tick 2 results to compare</button>` +
+                `<button type="button" class="ah-b ah-outline" id="ah-exp-clear-btn" aria-label="Clear the selected jobs" title="Clear the selected jobs" hidden>✕</button>` +
                 `<button type="button" class="ah-b" id="ah-exp-fold-btn" aria-expanded="true" style="min-height:32px;padding:0 10px;font-size:12.5px;color:var(--dim)">Hide feedback</button>` +
                 `</div>` +
                 `<div class="ah-exp-bar-row">` +
@@ -7228,6 +7321,13 @@
             clog(`Experiment mode ${S.expOverride ? "ON" : "OFF"}.`);
         });
         $("ah-exp-compare-btn")?.addEventListener("click", openExperimentCompare);
+        $("ah-exp-clear-btn")?.addEventListener("click", () => {
+            S.expPinned = [];
+            scheduleSave("experiment pins");
+            const tl = $("ah-outputs-timeline");
+            if (tl) hydrateExpCards(tl);
+            updateExpBottomBar();
+        });
         // Folding only hides the comment box and Send button, so anything typed stays in place. Not saved.
         $("ah-exp-fold-btn")?.addEventListener("click", (e) => {
             const bar = $("ah-exp-bar");

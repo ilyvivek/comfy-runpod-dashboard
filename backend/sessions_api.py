@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import threading
 import time
 import uuid
@@ -261,6 +262,94 @@ def _full_session(s: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _merge_general_sent(stored: Any, incoming: Any) -> dict[str, list[dict[str, Any]]]:
+    """Union of two general_sent maps ({run_id: [{"text", "ts", "restored"?}]}), without duplicate entries."""
+    merged: dict[str, list[dict[str, Any]]] = {}
+    for source in (stored, incoming):
+        if not isinstance(source, dict):
+            continue
+        for key, entries in source.items():
+            bucket = merged.setdefault(str(key), [])
+            seen = {(e.get("text"), e.get("ts")) for e in bucket}
+            for entry in entries if isinstance(entries, list) else []:
+                if not isinstance(entry, dict) or not str(entry.get("text") or "").strip():
+                    continue
+                mark = (entry.get("text"), entry.get("ts"))
+                if mark not in seen:
+                    seen.add(mark)
+                    bucket.append(dict(entry))
+    return {k: v for k, v in merged.items() if v}
+
+
+_FEEDBACK_LINE_RE = re.compile(r"^- (.+?) \(ID (\w+)\)", re.M)
+
+
+def restore_general_feedback() -> dict[str, int]:
+    """One-time, repeat-safe restore of general round comments typed before they were stored.
+
+    Reads the user's "Experiment feedback ... General comments:" chat messages and files each comment under the
+    run id of the images it was about, only when every listed image is in the experiment history under one and
+    the same run id. Chat history is never changed; sessions.json is backed up once before the first write."""
+    from backend.experiments import load_history
+    images: dict[tuple[str, str], dict[str, Any]] = {}
+    for group in load_history().get("groups") or []:
+        for img in group.get("images") or []:
+            images[(str(img.get("image_id") or ""), str(img.get("filename") or ""))] = img
+    restored = present = 0
+    skipped: list[str] = []
+    with _lock:
+        data = _load_unlocked()
+        for session in data["sessions"]:
+            texts: list[str] = []
+            for field, body in (("history", "content"), ("messages", "text")):
+                for msg in session.get(field) or []:
+                    text = str(msg.get(body) or "") if isinstance(msg, dict) and msg.get("role") == "user" else ""
+                    if text.startswith("Experiment feedback") and re.search(r"\bRound \d+", text) and "\nGeneral comments:" in text:
+                        texts.append(text.strip())
+            seen: set[tuple[str, str]] = set()
+            for text in texts:
+                head, comment = text.split("\nGeneral comments:", 1)
+                comment = comment.strip()
+                listed = _FEEDBACK_LINE_RE.findall(head)
+                mark = (str(listed), comment[:200])
+                if not comment or mark in seen:
+                    continue
+                seen.add(mark)
+                found = [images.get((iid, name)) for name, iid in listed]
+                runs = {str((i or {}).get("run_id") or "").strip() for i in found}
+                if not listed or None in found or len(runs) != 1 or "" in runs:
+                    skipped.append(f"{session['id']}: {len(listed)} image(s), {found.count(None)} not in the experiment history, run ids {sorted(runs)}")
+                    continue
+                run_id = runs.pop()
+                state = session.get("experiment_state")
+                state = state if isinstance(state, dict) else {}
+                sent = state.get("general_sent") if isinstance(state.get("general_sent"), dict) else {}
+                bucket = list(sent.get(run_id) or [])
+                if any(str(e.get("text") or "").strip() == comment for e in bucket if isinstance(e, dict)):
+                    present += 1
+                    continue
+                # The chat keeps no send time: use the time of the round's last picture (file name and day folder).
+                stamps = []
+                for img in found:
+                    try:
+                        stamps.append(time.mktime(time.strptime(f"{img['date']} {str(img['filename'])[:6]}", "%Y-%m-%d %H%M%S")))
+                    except (KeyError, ValueError, OverflowError):
+                        pass
+                bucket.append({"text": comment, "ts": float(max(stamps)) if stamps else float(session.get("created_at") or 0.0), "restored": True})
+                state["general_sent"] = {**sent, run_id: bucket}
+                session["experiment_state"] = state
+                restored += 1
+        if restored:
+            path = data_file(SESSIONS_FILE)
+            backup = path.with_name(path.name + ".before_feedback_restore")
+            if path.exists() and not backup.exists():
+                shutil.copy2(path, backup)
+            _save_unlocked(data)
+    logger.info("[Sessions] General feedback restore: restored %d, already stored %d, skipped %d%s.",
+                restored, present, len(skipped), (" (" + "; ".join(skipped) + ")") if skipped else "")
+    return {"restored": restored, "present": present, "skipped": len(skipped)}
+
+
 def _apply_patch(found: dict[str, Any], req: "SessionPatchRequest") -> None:
     """Apply a save request to one session (caller holds the lock)."""
     if req.title is not None:
@@ -283,7 +372,12 @@ def _apply_patch(found: dict[str, Any], req: "SessionPatchRequest") -> None:
     if req.messages_count is not None:
         found["messages_count"] = max(0, int(req.messages_count))
     if req.experiment_state is not None:
-        found["experiment_state"] = dict(req.experiment_state)
+        state = dict(req.experiment_state)
+        # GENERAL FEEDBACK is append-only: a save without it (or with an older copy) must never wipe what is stored.
+        sent = _merge_general_sent((found.get("experiment_state") or {}).get("general_sent"), state.get("general_sent"))
+        if sent:
+            state["general_sent"] = sent
+        found["experiment_state"] = state
     if req.history is not None:
         hist: list[dict[str, Any]] = []
         for h in list(req.history)[-MAX_HISTORY:]:

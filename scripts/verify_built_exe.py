@@ -32,6 +32,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
     # new agent_loop/assistant markers were added to the FIRST entry and the
     # build gate never ran them). Each module key now appears EXACTLY ONCE.
     "backend.generation_queue": [
+        ("experiment ids at queue time (2027-01-01)", "[GenQueue] Job %s reserved experiment image id(s) %s.", "string"),
         # 2026-10-02 (reference-image feature): a job carries a reference image.
         ("reference-image job field (2026-10-02)", "reference_image", "string"),
         ("AI-designed colour grade step (2026-12-21)", "[VideoGrade] Job %s: %s -> %s", "string"),
@@ -563,6 +564,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
     ],
     "backend.job_estimates": [
         ("whole-plan estimate", "[Progress] Could not estimate run %s: %s", "string"),
+        ("live plan-card time (2027-01-01)", "[Progress] Could not refresh the plan estimates: %s", "string"),
     ],
     "backend.stall_history": [
         # 2026-09-26 (user mandate): the stall history was REDESIGNED — a URL is
@@ -1231,6 +1233,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("artistic style criterion (2026-09-25)", "artistic_style", "string"),
         ("physique label rename (2026-09-25)", "Body proportions / physique", "string"),
     ],
+    "backend.sessions_api": [
+        ("general feedback restore (2027-01-01)", "[Sessions] General feedback restore: restored %d, already stored %d, skipped %d%s.", "string"),
+    ],
     "backend.experiments": [
         # 2026-09-24 (Mods_to_make.md "Now"): comparison-experiment history +
         # short user-typable image IDs. BLINDING REMOVED (user decision
@@ -1723,6 +1728,12 @@ def main() -> int:
         ("frontend/ah/ah_create.js", "function morphTimeline"),
         ("frontend/ah/ah_create.js", "ah-prog-now"),
         ("frontend/ah/ah_create.js", "function paintRunEst"),
+        ("frontend/ah/ah_create.js", "function runEstStale"),
+        ("frontend/ah/ah_gallery.js", "function expInfoHtml(x)"),
+        ("frontend/ah/ah_create.js", "ah-exp-clear-btn"),
+        ("frontend/ah/ah_create.js", "Your general feedback"),
+        ("frontend/ah/ah_create.js", "The agent gave no intent"),
+        ("frontend/ah/ah_create.js", "partly loaded"),
         ("frontend/ah/ah_create.js", "data-xp-star"),
         ("frontend/ah/ah_create.js", "keep what was half-typed in the chat box"),
         # 2026-12-31: the Civitai upload driver ships inside the exe.

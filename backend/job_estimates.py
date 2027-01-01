@@ -106,7 +106,7 @@ def history_from_facts(data: dict[str, Any]) -> list[dict[str, Any]]:
             "width": int(_num(timing.get("width"))), "height": int(_num(timing.get("height"))), "frames": frames,
             "steps": int(_num(timing.get("steps") or params.get("steps"))), "warm": timing.get("warm"),
             "gen": gen, "save": save, "stages": timing.get("stages") or {}, "step_s": timing.get("step_s"),
-            "lead_s": timing.get("sample_lead_s"), "join_s": timing.get("join_s"),
+            "lead_s": timing.get("sample_lead_s"), "join_s": timing.get("join_s"), "first": timing.get("first"),
         })
     return rows
 
@@ -126,8 +126,29 @@ def _ratio(want: float, had: float) -> float:
     return want / had if want > 0 and had > 0 else 1.0
 
 
+def _pre_lead(r: dict[str, Any]) -> Optional[float]:
+    """Measured seconds before sampler step 1 of a finished job (None = not measured)."""
+    st = r.get("stages") or {}
+    if not st.get("sample"):
+        return None
+    return sum(_num(st.get(k)) for k in job_progress.PRE_KEYS) + _num(r.get("lead_s"))
+
+
+def _load_extra(pool: list[dict[str, Any]], gpu: str) -> float:
+    """Extra start-up seconds a job pays when its model is not loaded yet, from cold jobs of the same kind."""
+    cold = [r for r in pool if r["warm"] is False and _pre_lead(r) is not None]
+    cold = [r for r in cold if gpu and r["gpu"] == gpu] or cold
+    extras = []
+    for r in cold:
+        warm = [r2 for r2 in pool if r2["warm"] and _pre_lead(r2) is not None]
+        warm = [r2 for r2 in warm if r2["model"] == r["model"]] or warm
+        if warm:
+            extras.append(max(0.0, _pre_lead(r) - statistics.median(_pre_lead(r2) for r2 in warm)))
+    return statistics.median(extras) if extras else 0.0
+
+
 def estimate(feat: dict[str, Any], gpu: str, history: list[dict[str, Any]], warm: Optional[bool] = None,
-             gpu_factor: float = 1.0) -> dict[str, Any]:
+             gpu_factor: float = 1.0, first: bool = False) -> dict[str, Any]:
     """Median of the most similar finished jobs, scaled by steps, pixels and frames; rough otherwise."""
     kind = feat.get("kind") or "image"
     rough = ROUGH[kind]
@@ -139,6 +160,7 @@ def estimate(feat: dict[str, Any], gpu: str, history: list[dict[str, Any]], warm
     tiers = (
         lambda r: model and r["model"] == model and gpu and r["gpu"] == gpu,
         lambda r: gpu and r["gpu"] == gpu and r["model"] in ("", model),
+        lambda r: model and gpu and r["model"] == model,  # this GPU has no history: borrow another's
         lambda r: model and r["model"] == model and not gpu,
         lambda r: not gpu and r["model"] in ("", model),
     )
@@ -147,8 +169,20 @@ def estimate(feat: dict[str, Any], gpu: str, history: list[dict[str, Any]], warm
         rows = [r for r in pool if match(r)]
         if rows:
             break
+    borrowed = bool(gpu and rows) and all(r["gpu"] != gpu for r in rows)
+    extra = 0.0
     same_warm = [r for r in rows if warm is not None and r["warm"] == warm]
-    if len(same_warm) >= 2:
+    if warm is False:  # cold: the pod still has to load the model
+        firsts = [r for r in same_warm if r.get("first")]
+        if first and len(firsts) >= 2:
+            rows = firsts
+        elif len(same_warm) >= 2:
+            rows = same_warm
+        else:
+            loaded = [r for r in rows if r["warm"]]
+            if loaded:
+                rows, extra = loaded, _load_extra(pool, gpu)
+    elif len(same_warm) >= 2:
         rows = same_warm
     if not rows:
         scale = _ratio(pixels, 0) * _ratio(frames, rough["frames"]) * gpu_factor
@@ -157,9 +191,12 @@ def estimate(feat: dict[str, Any], gpu: str, history: list[dict[str, Any]], warm
                 "steps": steps, "stages": {}, "basis": "rough"}
     base_total = rough["lead_s"] + rough["step_s"] * rough["steps"] + rough["post_s"]
     leads, samples, posts, saves, joins = [], [], [], [], []
+    mine = _known_gpu_factor(gpu, kind) if borrowed else None
     stages: dict[str, list[float]] = {}
     for r in rows:
         r_steps = r["steps"] or rough["steps"]
+        theirs = _known_gpu_factor(r["gpu"], kind) if mine else None
+        speed = mine / theirs if mine and theirs else 1.0  # only when both GPUs' speeds are known
         work = _ratio(pixels, r["width"] * r["height"]) * _ratio(frames, r["frames"])
         st = r["stages"]
         if st.get("sample"):
@@ -168,28 +205,30 @@ def estimate(feat: dict[str, Any], gpu: str, history: list[dict[str, Any]], warm
                 lead = 0.0
             sample = max(0.0, st["sample"] - _num(lead))
             pre = sum(_num(st.get(k)) for k in job_progress.PRE_KEYS)
-            leads.append(pre + _num(lead))
-            posts.append(sum(_num(st.get(k)) for k in job_progress.POST_KEYS) * work)
+            leads.append((pre + _num(lead)) * speed)
+            posts.append(sum(_num(st.get(k)) for k in job_progress.POST_KEYS) * work * speed)
             for k, v in st.items():
                 if k in job_progress.POST_KEYS:
-                    stages.setdefault(k, []).append(_num(v) * work)
+                    stages.setdefault(k, []).append(_num(v) * work * speed)
                 elif k in job_progress.PRE_KEYS:
-                    stages.setdefault(k, []).append(_num(v))
+                    stages.setdefault(k, []).append(_num(v) * speed)
         else:  # only the whole render time is known: split it like the rough figures
             share = r["gen"] / base_total if kind == "video" else r["gen"] / (rough["lead_s"] + rough["step_s"] * r_steps + rough["post_s"])
             per_job_steps = rough["step_s"] * (rough["steps"] if kind == "video" else r_steps)
-            leads.append(rough["lead_s"] * share)
+            leads.append(rough["lead_s"] * share * speed)
             sample = per_job_steps * share
-            posts.append(rough["post_s"] * share * work)
-        samples.append(sample * steps / r_steps * work)
+            posts.append(rough["post_s"] * share * work * speed)
+        samples.append(sample * steps / r_steps * work * speed)
         if r["save"] is not None:
             saves.append(_num(r["save"]))
         if r["join_s"] is not None:
             joins.append(_num(r["join_s"]))
     med = statistics.median
-    return {"lead_s": med(leads), "sample_s": med(samples), "post_s": med(posts),
+    if extra:  # the measured start-up stages are from loaded jobs: share out the whole lead instead
+        stages = {k: v for k, v in stages.items() if k not in job_progress.PRE_KEYS}
+    return {"lead_s": med(leads) + extra, "sample_s": med(samples), "post_s": med(posts),
             "save_s": med(saves) if saves else rough["save_s"], "join_s": med(joins) if joins else rough["join_s"],
-            "steps": steps, "stages": {k: med(v) for k, v in stages.items()}, "basis": "history"}
+            "steps": steps, "stages": {k: med(v) for k, v in stages.items()}, "basis": "rough" if borrowed else "history"}
 
 
 def nano_estimate(history: list[dict[str, Any]]) -> dict[str, Any]:
@@ -210,8 +249,15 @@ def _gpu_name() -> str:
 
 def _gpu_factor(gpu: str, kind: str) -> float:
     """How much slower/faster this GPU is than the A40, from the timings the app already keeps."""
-    if not gpu or gpu == ROUGH_GPU:
+    return _known_gpu_factor(gpu, kind) or 1.0
+
+
+def _known_gpu_factor(gpu: str, kind: str) -> Optional[float]:
+    """The same figure, or None when nothing is known about this GPU."""
+    if gpu == ROUGH_GPU:
         return 1.0
+    if not gpu:
+        return None
     try:
         from backend import gpu_stats
         samples: dict[str, list[float]] = {}
@@ -224,12 +270,12 @@ def _gpu_factor(gpu: str, kind: str) -> float:
             return max(0.3, min(3.0, statistics.median(mine) / statistics.median(ref)))
     except Exception:
         pass
-    return 1.0
+    return None
 
 
-def guess_for(feat: dict[str, Any], warm: Optional[bool] = None) -> dict[str, Any]:
+def guess_for(feat: dict[str, Any], warm: Optional[bool] = None, first: bool = False) -> dict[str, Any]:
     gpu = _gpu_name()
-    return estimate(feat, gpu, _load_history(), warm, _gpu_factor(gpu, feat.get("kind") or "image"))
+    return estimate(feat, gpu, _load_history(), warm, _gpu_factor(gpu, feat.get("kind") or "image"), first)
 
 
 # ------------------------------------------------------------------ job registry
@@ -237,6 +283,9 @@ def guess_for(feat: dict[str, Any], warm: Optional[bool] = None) -> dict[str, An
 class _Entry:
     def __init__(self, job: Any) -> None:
         self.job_id = job.job_id
+        self.first = False
+        self.start_est: Optional[float] = None
+        self.start_basis = ""
         self.tracker = job_progress.JobProgress()
         self.started_at = 0.0
         self.prompt_id = ""
@@ -260,6 +309,22 @@ def _pod_id() -> str:
         return str(runpod_manager.state.pod_id or "")
     except Exception:
         return ""
+
+
+def _warm_guess(job: Any, model: str) -> tuple[bool, bool]:
+    """(the model will already be loaded, no job has used this pod before) for a job not submitted yet."""
+    pod = _pod_id()
+    prev = _LAST_MODEL.get(pod) if pod else None
+    try:
+        from backend.generation_queue import generation_queue
+        for other in generation_queue._jobs:
+            if other.job_id == job.job_id:
+                break
+            if other.source != "nano_banana" and other.status not in ("done", "failed", "cancelled"):
+                prev = features(other.params, other.models)["model"]
+    except Exception:
+        pass
+    return prev == model, prev is None
 
 
 def _entry(job: Any) -> _Entry:
@@ -296,15 +361,16 @@ def _sync(job: Any) -> Optional[_Entry]:
     if nano:
         if not t.graph:
             t.set_graph({"1": {"class_type": "__work__"}}, nano_estimate(_load_history()))
+            e.start_est, e.start_basis = t.guess_total(), str(t.estimate.get("basis") or "")
         if status == "generating":
             t.on_event("executing", {"node": "1"})
     elif not t.graph:
-        key = (status, _gpu_name(), str(job.params.get("frames")), str(job.params.get("steps")))
+        feat = features(job.params, job.models)
+        warm, first = _warm_guess(job, feat["model"])
+        key = (status, _gpu_name(), str(job.params.get("frames")), str(job.params.get("steps")), warm, first)
         if e.guess_key != key:
             e.guess_key = key
-            feat = features(job.params, job.models)
-            pod = _pod_id()
-            t.set_guess(guess_for(feat, bool(pod) and _LAST_MODEL.get(pod) == feat["model"]), feat["kind"] == "video")
+            t.set_guess(guess_for(feat, warm, first), feat["kind"] == "video")
     return e
 
 
@@ -315,12 +381,28 @@ def snapshot_for(job: Any) -> Optional[dict[str, Any]]:
         if e is None:  # finished before this run of the app, or recorded from outside
             took = job.exec_secs or (job.finished_at - job.started_at if job.finished_at and job.started_at else 0.0)
             return {"v": 1, "attempt": 1, "rev": 1, "state": "done", "stages": [], "stage": -1, "step": None,
-                    "steps": None, "pass": None, "passes": None, "step_s": None, "pct": 100.0, "pct_cap": 100.0,
+                    "steps": None, "pass": None, "passes": None, "step_s": step_s_for(job), "pct": 100.0, "pct_cap": 100.0,
                     "eta_s": 0.0, "total_s": round(took, 1) if took > 0 else None, "basis": None,
                     "as_of": round(job.finished_at or time.time(), 2), "started_at": job.started_at or None}
         return e.tracker.snapshot()
     except Exception as exc:
         logger.warning("[Progress] Could not work out the progress of job %s: %s", getattr(job, "job_id", "?"), exc)
+        return None
+
+
+def step_s_for(job: Any) -> Optional[float]:
+    """Measured seconds per sampler step of a finished job; None = unknown."""
+    try:
+        if job.status != "done":
+            return None
+        e = _ENTRIES.get(job.job_id)
+        value = e.tracker.recorded().get("step_s") if e is not None else None
+        if not value and job.output_files:
+            from backend import generation_facts
+            value = ((generation_facts.get(job.output_files[0]) or {}).get("timing") or {}).get("step_s")
+        return round(float(value), 2) if value else None
+    except Exception as exc:
+        logger.info("[Progress] Could not read the step time of job %s: %s", getattr(job, "job_id", "?"), exc)
         return None
 
 
@@ -337,14 +419,17 @@ def bind(prompt_id: str, graph: dict[str, Any], exec_id: str = "") -> None:
             return
         feat = features(job.params, job.models, graph)
         pod = _pod_id()
-        e.warm = bool(pod) and _LAST_MODEL.get(pod) == feat["model"]
+        if e.prompt_id != prompt_id:  # a resubmission of the same prompt keeps what was true at the start
+            e.warm = bool(pod) and _LAST_MODEL.get(pod) == feat["model"]
+            e.first = not pod or pod not in _LAST_MODEL
         if pod:
             _LAST_MODEL[pod] = feat["model"]
         e.feat, e.prompt_id = feat, prompt_id
         e.exec_ids = {exec_id or prompt_id}
         _PROMPTS[prompt_id] = _PROMPTS[exec_id or prompt_id] = e
-        est = guess_for(feat, e.warm)
+        est = guess_for(feat, e.warm, e.first)
         e.tracker.set_graph(dict(graph), est, feat["steps"])
+        e.start_est, e.start_basis = e.tracker.guess_total(), str(est.get("basis") or "")
         logger.info("[Progress] Job %s: stages %s; expected about %.0f s once it starts (%s).", job.job_id,
                     " > ".join(e.tracker.keys), e.tracker.guess_total() or 0, est.get("basis"))
     except Exception as exc:
@@ -410,11 +495,20 @@ def finish(job: Any) -> None:
         if e is None:
             return
         e.tracker.finish("done")
+        t = e.tracker
+        actual = t.finished_at - t.started_at if t.finished_at and t.started_at else 0.0
+        if e.start_est and actual > 0:
+            logger.info("[Progress] Job %s finished: predicted %.0f s, actual %.0f s, error %+.0f%%, %s, %s, basis %s.",
+                        job.job_id, e.start_est, actual, 100.0 * (e.start_est - actual) / actual,
+                        "warm" if e.warm else "cold (first job on the pod)" if e.first else "cold",
+                        _gpu_name() or "unknown GPU", e.start_basis or "unknown")
         files = [str(f) for f in job.output_files or []]
         if job.source == "nano_banana" or not e.tracker.graph or not files:
             return
         timing = {**e.tracker.recorded(), **{k: e.feat.get(k) for k in ("width", "height", "model", "frames", "steps")},
-                  "loras": e.feat.get("loras", 0), "warm": e.warm}
+                  "loras": e.feat.get("loras", 0), "warm": e.warm,
+                  "first": e.first, "est_s": None if e.start_est is None else round(e.start_est, 1),
+                  "est_basis": e.start_basis}
         from backend import generation_facts
         for f in files:
             generation_facts.record(f, {"timing": {k: v for k, v in timing.items() if v not in (None, "", {})}})
@@ -588,6 +682,11 @@ def run_estimate(run_id: str) -> dict[str, Any]:
             history = _load_history()
             gpu = _gpu_name()
             nano_batch: list[float] = []
+            pod = _pod_id()
+            prev = _LAST_MODEL.get(pod) if pod else None  # the model loaded when the planned steps start
+            for j in every:
+                if j.get("source") != "nano_banana" and j.get("status") not in ("done", "failed", "cancelled"):
+                    prev = features(j.get("params") or {}, j.get("models") or [])["model"]
             for index, step in enumerate(session.plan or []):
                 for spec in plan_jobs((step or {}).get("action") or {}):
                     total += 1
@@ -599,7 +698,8 @@ def run_estimate(run_id: str) -> dict[str, Any]:
                         planned.append({"eta_s": None, "basis": est["basis"]})
                         continue
                     feat = features(spec["params"], spec["models"])
-                    est = estimate(feat, gpu, history, None, _gpu_factor(gpu, feat["kind"]))
+                    est = estimate(feat, gpu, history, prev == feat["model"], _gpu_factor(gpu, feat["kind"]), prev is None)
+                    prev = feat["model"]
                     planned.append({"eta_s": sum(est[k] for k in ("lead_s", "sample_s", "post_s", "save_s")), "basis": est["basis"]})
             if nano_batch:  # Nano Banana pictures are made side by side
                 planned[-1]["eta_s"] = (planned[-1]["eta_s"] or 0.0) + max(nano_batch)
@@ -626,22 +726,61 @@ def run_estimate(run_id: str) -> dict[str, Any]:
                 "jobs_left": 0, "jobs_total": 0}
 
 
-_RUN_SENT: dict[str, tuple] = {}
+_RUN_SENT: dict[str, dict[str, Any]] = {}  # run id -> the plan figure last sent and last logged
+_RUN_TRIED: dict[str, float] = {}
+RUN_EVERY_S = 2.0
+
+
+def _run_event(run_id: str) -> Optional[dict[str, Any]]:
+    """The run_estimate event, or None when what the card already counts down to is still right."""
+    data = run_estimate(run_id)
+    now, eta = time.time(), data["eta_s"]
+    key = (data["state"], data["jobs_left"], data["jobs_total"], data["ticking"], eta is None)
+    last = _RUN_SENT.get(run_id)
+    if last and last["key"] == key:
+        if eta is None:
+            return None
+        shown = max(0.0, last["eta"] - (now - last["at"])) if data["ticking"] else last["eta"]
+        if abs(eta - shown) < 3.0:
+            return None
+    logged = (last or {}).get("logged")
+    if logged is None or logged[0] != data["state"] or (eta is None) != (logged[1] is None) \
+            or (eta is not None and abs(eta - logged[1]) >= 30.0):
+        logger.info("[Progress] Plan card %s: %s, about %s s left, %s of %s job(s) to go.", run_id, data["state"],
+                    "unknown" if eta is None else round(eta), data["jobs_left"], data["jobs_total"])
+        logged = (data["state"], eta)
+    _RUN_SENT[run_id] = {"key": key, "eta": eta, "at": now, "logged": logged}
+    return {"type": "run_estimate", "data": data}
 
 
 def run_events(run_ids: Optional[list[str]] = None) -> list[dict[str, Any]]:
-    """run_estimate events for runs whose state or counts changed (called on job / status changes)."""
+    """run_estimate events for runs whose figure, state or counts changed (called on job / status changes)."""
     out = []
     try:
         if run_ids is None:
             from backend.generation_queue import generation_queue
             run_ids = [j.run_id for j in generation_queue._jobs if j.run_id]
         for run_id in dict.fromkeys(r for r in run_ids if r):
-            data = run_estimate(run_id)
-            key = (data["state"], data["jobs_left"], data["jobs_total"], data["ticking"], int(_num(data["eta_s"]) / 10))
-            if _RUN_SENT.get(run_id) != key:
-                _RUN_SENT[run_id] = key
-                out.append({"type": "run_estimate", "data": data})
+            event = _run_event(run_id)
+            if event:
+                out.append(event)
     except Exception as exc:
         logger.warning("[Progress] Could not prepare the plan estimates: %s", exc)
     return out
+
+
+def progress_run_events() -> list[dict[str, Any]]:
+    """Called when a job reports progress: refresh the plan cards, at most once per 2 s per run."""
+    try:
+        from backend.generation_queue import generation_queue
+        now = time.time()
+        due = []
+        for job in generation_queue._jobs:
+            run_id = job.run_id
+            if run_id and job.status not in ("done", "failed", "cancelled") and now - _RUN_TRIED.get(run_id, 0.0) >= RUN_EVERY_S:
+                _RUN_TRIED[run_id] = now
+                due.append(run_id)
+        return run_events(due) if due else []
+    except Exception as exc:
+        logger.warning("[Progress] Could not refresh the plan estimates: %s", exc)
+        return []

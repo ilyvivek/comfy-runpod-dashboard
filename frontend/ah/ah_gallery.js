@@ -2426,9 +2426,10 @@
             // Only shown when the viewer was opened from an experiment.
             '<aside class="ah-v-exp" id="ah-v-exp" aria-label="Your rating for this experiment result" hidden>' +
             '<div class="ah-v-details-head">Your rating</div>' +
-            '<div class="ah-v-exp-label" id="ah-v-exp-label"></div>' +
+            '<div id="ah-v-exp-info"></div>' +
             '<div id="ah-v-exp-stars"></div>' +
-            '<textarea class="ah-v-textarea" id="ah-v-exp-note" rows="6" placeholder="Your note…" aria-label="Your note on this result"></textarea>' +
+            '<div class="ah-v-dkey ah-v-exp-fbkey">Feedback</div>' +
+            '<textarea class="ah-v-textarea" id="ah-v-exp-note" rows="3" placeholder="Your note…" aria-label="Your note on this result"></textarea>' +
             '<p class="ah-v-hint">Saved as you type, on the experiment card too. Nothing is sent until you press Send on the experiment.</p>' +
             "</aside>" +
             "</div>" +
@@ -2746,7 +2747,8 @@
         const v = $("ah-viewer");
         if (v) v.classList.toggle("has-exp", on);
         if (!on) return;
-        $("ah-v-exp-label").textContent = [x.eid ? `ID ${x.eid}` : "", x.label].filter(Boolean).join(" · ") || x.name;
+        const info = $("ah-v-exp-info"), html = expInfoHtml(x);
+        if (info.__html !== html) { info.innerHTML = html; info.__html = html; }   // untouched when nothing changed, so a text selection stays
         const box = $("ah-v-exp-stars"), score = api.getScore(x.name, x.date);
         if (!box.firstChild) box.innerHTML = starsHtml(score);
         else paintStars(box.firstChild, score);
@@ -2757,6 +2759,32 @@
             if (note.value !== text) note.value = text;
             note.dataset.xpFor = x.name;
         }
+        if (moved) pane.scrollTop = 0;
+        growExpNote();
+    }
+    // The opening page's separate fields; a page that only has a one-line label shows it under "What is being tested".
+    function expInfoHtml(x) {
+        const sec = (title, body) => body ? `<section class="ah-v-exp-sec"><div class="ah-v-dkey">${esc(title)}</div>${body}</section>` : "";
+        const text = (t) => `<div class="ah-v-dval">${esc(t)}</div>`;
+        const rows = (list) => {
+            const kept = (list || []).filter((r) => r[1] !== "" && r[1] != null);
+            return kept.length ? `<div class="ah-v-exp-grid">` + kept.map((r) => `<span class="ah-v-exp-k">${esc(r[0])}</span><span class="ah-v-exp-v">${esc(r[1])}</span>`).join("") + `</div>` : "";
+        };
+        const tags = (x.role ? `<span class="ah-v-exp-tag">${esc(x.role)}</span>` : "") + (x.eid ? `<span class="ah-v-exp-tag">ID ${esc(x.eid)}</span>` : "");
+        const full = x.intent !== undefined;
+        return `<div class="ah-v-exp-tags">${tags || `<span class="ah-v-exp-tag">${esc(x.name)}</span>`}</div>` +
+            (full ? sec("Intent", x.intent ? text(x.intent) : `<div class="ah-v-dval ah-v-exp-none">The agent gave no intent</div>`) : "") +
+            sec("What is being tested", full ? rows([["Testing", x.variable], ["This result", x.value]]) : (x.label ? text(x.label) : "")) +
+            sec("Models", rows(x.models)) + sec("Settings", rows(x.settings));
+    }
+    // CSS grows the note box by itself where it can (field-sizing); elsewhere its height follows the text here.
+    function growExpNote() {
+        const note = $("ah-v-exp-note"), pane = $("ah-v-exp");
+        if (!note || !pane || (window.CSS && CSS.supports && CSS.supports("field-sizing", "content"))) return;
+        const top = pane.scrollTop;
+        note.style.height = "auto";
+        if (note.scrollHeight) note.style.height = `${note.scrollHeight + 2}px`;
+        pane.scrollTop = top;
     }
     function wireExpPanel() {
         $("ah-v-exp-stars").addEventListener("click", (e) => {
@@ -2769,11 +2797,11 @@
             syncViewerChrome();
         });
         const note = $("ah-v-exp-note");
-        note.addEventListener("input", () => { const api = expApi(); if (api && note.dataset.xpFor) api.setNote(note.dataset.xpFor, note.value); });
+        note.addEventListener("input", () => { growExpNote(); const api = expApi(); if (api && note.dataset.xpFor) api.setNote(note.dataset.xpFor, note.value); });
         // a note typed on the experiment card shows here at once
         document.addEventListener("input", (e) => {
             const el = e.target;
-            if (el && el.matches && el.matches("[data-xp-note]") && el.dataset.xpNote === note.dataset.xpFor) note.value = el.value;
+            if (el && el.matches && el.matches("[data-xp-note]") && el.dataset.xpNote === note.dataset.xpFor) { note.value = el.value; growExpNote(); }
         });
     }
 

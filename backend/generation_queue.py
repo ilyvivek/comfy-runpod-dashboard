@@ -250,6 +250,7 @@ class GenerationJob:
             "exec_started_at": self.exec_started_at,
             "exec_finished_at": self.exec_finished_at,
             "exec_secs": self.exec_secs,
+            "step_s": job_estimates.step_s_for(self),
             "run_id": self.run_id,
             "reference_image": self.reference_image,
             "face_reference": self.face_reference,
@@ -289,6 +290,45 @@ def _resolve_still_path(path: str) -> str:
     except Exception as exc:
         logger.warning("[GenQueue] Could not look up a moved copy of still %s (%s).", p, exc)
     return ""
+
+
+def _set_planned_canvas(job: "GenerationJob") -> None:
+    """Set params planned_width / planned_height to the canvas the renderer will use; absent when it cannot be known."""
+    job.params.pop("planned_width", None)
+    job.params.pop("planned_height", None)
+    try:
+        from backend.recipe_library import planned_canvas
+        canvas = planned_canvas(job.models, job.params, recipe_id=job.recipe_id, workflow=job.workflow,
+                                reference_image=job.reference_image)
+        if canvas:
+            job.params["planned_width"], job.params["planned_height"] = int(canvas[0]), int(canvas[1])
+            logger.info("[GenQueue] Job %s planned canvas %dx%d (job asked for %sx%s).", job.job_id, canvas[0], canvas[1],
+                        job.params.get("width") or "no width", job.params.get("height") or "no height")
+    except Exception as exc:
+        logger.warning("[GenQueue] Job %s: planned canvas unknown (%s) - the card shows no shape in advance.", job.job_id, exc)
+
+
+def _reserve_experiment_ids(job: "GenerationJob", others: list["GenerationJob"]) -> None:
+    """Give an experiment job its image ids now (params experiment_image_ids), one per expected output file."""
+    p = job.params
+    if not str(p.get("experiment_group") or "").strip() or str(p.get("experiment_role") or "").strip().lower() not in ("baseline", "variant", "confirm"):
+        p.pop("experiment_image_ids", None)
+        return
+    try:
+        from backend.experiments import reserve_image_ids
+        held: set[str] = set()
+        for other in others:
+            if other is not job and other.status in ("pending", "preparing", "generating"):
+                held.update(str(i) for i in (other.params.get("experiment_image_ids") or []))
+        try:
+            count = min(64, max(1, int(p.get("batch_size") or 1)))
+        except (TypeError, ValueError):
+            count = 1
+        p["experiment_image_ids"] = reserve_image_ids(p.get("experiment_image_ids"), count, held)
+        logger.info("[GenQueue] Job %s reserved experiment image id(s) %s.", job.job_id, ",".join(p["experiment_image_ids"]))
+    except Exception as exc:
+        p.pop("experiment_image_ids", None)
+        logger.warning("[GenQueue] Job %s: could not reserve experiment image ids (%s) - they are assigned when the file is saved.", job.job_id, exc)
 
 
 class GenerationQueue:
@@ -446,7 +486,11 @@ class GenerationQueue:
             _film_group = _film_register(job)
         except Exception as _film_exc:
             logger.warning("[Film] Film registration failed for job %s (%s) - it runs anyway.", job.job_id, _film_exc)
+        # PLANNED CANVAS (display only, never read by the graph builder): the job card draws the right shape before rendering.
+        _set_planned_canvas(job)
         async with self._lock:
+            # EXPERIMENT IDS AT QUEUE TIME: reserved under the queue lock, so jobs queued together never share one.
+            _reserve_experiment_ids(job, self._jobs)
             # AUTO-CLEAR FINISHED JOBS (user request 2026-10-01): finished
             # (done/failed/cancelled) jobs used to sit in the queue forever, so
             # every new generation started behind stale "done" rows and the user
@@ -1369,6 +1413,7 @@ class GenerationQueue:
             )
 
         # 5) SUBMIT via the shared generate endpoint (per-job model set).
+        _set_planned_canvas(job)  # again: a starting picture attached just above can change an image job's canvas
         job.status = "generating"
         await self._broadcast_queue()
         _cur_pod_id = str(runpod_manager.state.pod_id or "")
@@ -1441,6 +1486,8 @@ class GenerationQueue:
             raise RuntimeError(str(outcome.get("error") or "Generation failed."))
 
         job.output_files = [str(p) for p in (outcome.get("files") or [])]
+        if outcome.get("experiment_image_ids"):
+            job.params["experiment_image_ids"] = [str(i) for i in outcome["experiment_image_ids"]]
         if not job.output_files:
             # A job that expected a picture or clip must never end DONE with nothing (seen live
             # 2026-12-20: a finished 2K video was counted done with 0 files). Fail it plainly and

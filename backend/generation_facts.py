@@ -15,6 +15,7 @@ import re
 import shutil
 import threading
 import time
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -118,12 +119,32 @@ def get(path: Path | str) -> dict[str, Any] | None:
         return None
 
 
+def _timing_only(entry: dict[str, Any]) -> dict[str, Any] | None:
+    """The anonymous numbers of a deleted render: no prompt, names, references or file contents."""
+    timing = entry.get("timing") or {}
+    if not (timing or entry.get("gen_secs") or (entry.get("machine") or {}).get("provider") == "Google"):
+        return None
+    kept = {k: entry[k] for k in ("requested_at", "started_at", "finished_at", "saved_at", "gen_secs") if k in entry}
+    for field, names in (("machine", ("gpu", "provider")), ("params", ("steps", "frames"))):
+        values = {k: v for k, v in (entry.get(field) or {}).items() if k in names}
+        if values:
+            kept[field] = values
+    if timing:
+        kept["timing"] = dict(timing)
+    kept["deleted"] = True
+    return kept
+
+
 def remove(path: Path | str) -> None:
     try:
         key = key_for(path)
         with _LOCK:
             data = dict(_load_unlocked())
-            if data.pop(key, None) is not None:
+            entry = data.pop(key, None)
+            if entry is not None:
+                kept = _timing_only(entry)
+                if kept:  # the time estimates still learn from a deleted render
+                    data[f"_deleted/{uuid.uuid4().hex}{Path(key).suffix.lower()}"] = kept
                 _save_unlocked(data)
                 logger.info("[GenFacts] Removed the entry of %s.", key)
     except Exception as exc:

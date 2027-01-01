@@ -676,6 +676,13 @@ async def on_startup() -> None:
     except Exception as exc:
         logger.warning("[Server] Startup AI-workflow prune failed: %s", exc)
 
+    # GENERAL ROUND FEEDBACK typed before it was stored is filed back from the chat history (one-time, repeat-safe).
+    try:
+        from backend.sessions_api import restore_general_feedback
+        restore_general_feedback()
+    except Exception as exc:
+        logger.warning("[Server] Could not restore older general feedback: %s", exc)
+
     # THUMBNAIL CLEANUP (user request 2026-12-13): remove cached thumbnails whose
     # picture was deleted. Runs on a background thread so startup never waits.
     try:
@@ -3812,6 +3819,8 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             _progress = job_estimates.feed(prompt_id, e)
             if _progress:
                 asyncio.create_task(broadcast(_progress))
+                for _plan in job_estimates.progress_run_events():
+                    asyncio.create_task(broadcast(_plan))
 
         try:
             try:
@@ -3848,6 +3857,8 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             _progress = job_estimates.saving(prompt_id)
             if _progress:
                 await broadcast(_progress)
+                for _plan in job_estimates.progress_run_events():
+                    await broadcast(_plan)
             saved = await _active_client.download_outputs(_exec_prompt_id)
             # VIDEO / NON-PNG RECIPE (user request 2026-11-24): an MP4 cannot carry
             # a PNG text chunk, so the recipe is written in a sidecar JSON beside
@@ -3966,12 +3977,15 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                                 _applied.setdefault("lora_strengths", {})[_inputs["lora_name"]] = _inputs.get("strength_model")
                     except Exception:
                         pass
-                    for _p in saved:
+                    # Ids reserved when the job was queued (shown on its card while it runs); extra files get fresh ones.
+                    _exp_reserved = params.get("experiment_image_ids")
+                    _exp_reserved = list(_exp_reserved) if isinstance(_exp_reserved, list) else []
+                    for _idx, _p in enumerate(saved):
                         _group = _experiments.record_experiment_image(
                             group_id=_exp_group_raw,
                             role=_exp_role,
                             variable=_exp_variable,
-                            image_id=_experiments.assign_image_id(),
+                            image_id=_experiments.take_image_id(_exp_reserved, _idx),
                             filename=Path(_p).name,
                             date=Path(_p).parent.name,
                             intent=_intent,

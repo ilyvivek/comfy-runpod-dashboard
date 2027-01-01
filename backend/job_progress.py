@@ -313,9 +313,9 @@ class JobProgress:
             self._run()
             self.comfy_done()
         elif etype == "progress":
+            self._run()  # the job's own progress proves it is running, even if execution_start was lost
             nid = data.get("node")
             if nid is not None and str(nid) in self.nodes:
-                self._run()
                 self._enter(str(nid))
             if self.state != "running" or self.current is None:
                 return
@@ -444,6 +444,7 @@ class JobProgress:
 
     def _stage_list(self) -> list[dict[str, Any]]:
         out = []
+        sampling_started = any(n.key == "sample" and (n.done or n.start is not None or n.secs) for n in self.nodes.values())
         for key in self.keys:
             members = [n for n in self.nodes.values() if n.key == key]
             label = LABELS.get(key, "")
@@ -465,6 +466,8 @@ class JobProgress:
                 state = "done" if members and all(n.done for n in members) else "todo"
                 if state == "done":
                     secs = sum(n.secs for n in members)
+                elif any(n.done or n.secs for n in members) or (key == "load" and sampling_started):
+                    state = "part"  # some of it has run, e.g. one loader of several
             if key == self.stage_key and self.state == "running":
                 state = "active"
             out.append({"key": key, "label": label, "state": state,

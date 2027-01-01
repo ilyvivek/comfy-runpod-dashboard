@@ -1665,6 +1665,80 @@ _VIDEO_FAMILY_DEFAULTS: dict[str, dict[str, Any]] = {
 }
 
 
+def video_render_canvas(family: str, width: int, height: int) -> tuple[int, int]:
+    """The canvas a video of this family renders at: the asked size stepped UP to the family's pixel grid, or the
+    family's own canvas when the job names no full size. Used by the graph builder and planned_canvas()."""
+    vd = _VIDEO_FAMILY_DEFAULTS.get(family, {})
+    step = int(vd.get("step") or 16)
+    if width and height:
+        return int(math.ceil(width / step) * step), int(math.ceil(height / step) * step)
+    return int(vd.get("width") or 832), int(vd.get("height") or 480)
+
+
+def _graph_canvas(graph: Any) -> tuple[int, int] | None:
+    """The one literal width x height a stored graph's latent / video nodes name, or None when there is no single one."""
+    sizes: set[tuple[int, int]] = set()
+    for node in (graph or {}).values():
+        if not isinstance(node, dict):
+            continue
+        cls = str(node.get("class_type") or "")
+        if "Latent" not in cls and "ToVideo" not in cls:
+            continue
+        inputs = node.get("inputs") or {}
+        w, h = inputs.get("width"), inputs.get("height")
+        if isinstance(w, int) and isinstance(h, int) and w > 0 and h > 0:
+            sizes.add((w, h))
+    return sizes.pop() if len(sizes) == 1 else None
+
+
+def planned_canvas(models: list[dict[str, Any]] | None, params: dict[str, Any], recipe_id: str = "",
+                   workflow: str = "", reference_image: str = "") -> tuple[int, int] | None:
+    """The canvas /api/generate will render this job at, or None when it cannot be known. Display only.
+
+    Follows the same order as the endpoint: the agent's own graph, then a recipe's stored graph, then a library
+    workflow (their sizes are submitted as stored), else the freshly built graph."""
+    inline = params.get("_inline_graph")
+    if isinstance(inline, dict) and inline:
+        return _graph_canvas(inline)
+    if recipe_id:
+        return _graph_canvas((get_recipe_full(recipe_id) or {}).get("workflow_graph"))
+    if workflow:
+        stored = get_workflow_full(workflow) or get_recipe_full(workflow) or {}
+        return _graph_canvas(stored.get("workflow_graph") or stored.get("graph"))
+    diffusion: list[dict[str, Any]] = []
+    checkpoints: list[dict[str, Any]] = []
+    for m in models or []:
+        if not isinstance(m, dict) or m.get("svi_extra"):
+            continue
+        mtype = str(m.get("type") or "").lower()
+        fn = str(m.get("filename") or "").strip() or str(m.get("url") or "").rsplit("/", 1)[-1]
+        if not fn:
+            continue
+        if mtype == "diffusion_models" or (mtype in ("checkpoints", "models") and _is_krea2_diffusion(fn)):
+            diffusion.append({**m, "filename": fn})
+        elif mtype in ("checkpoints", "models"):
+            checkpoints.append({**m, "filename": fn})
+    if not (diffusion or checkpoints):
+        return None
+    width, height = int(params.get("width") or 0), int(params.get("height") or 0)
+    if int(params.get("frames") or 0) > 0:
+        family = ""
+        for group in (diffusion or checkpoints, diffusion + checkpoints):
+            found = _detect_video_family([m["filename"] for m in group], wanh3_still=models_have_wanh3_still(group))
+            if not family or found in ("wanh3", "wani2vh3"):
+                family = found
+        return video_render_canvas(family, width, height) if family else None
+    if reference_image:
+        # A still that starts from a picture takes the picture's shape (same two calls as /api/generate).
+        from backend.reference_images import canvas_for_reference, image_dimensions, resolve_reference_path
+        local = resolve_reference_path(reference_image)
+        dims = image_dimensions(local) if local else None
+        if dims:
+            width, height = canvas_for_reference(dims)
+    base = (diffusion or checkpoints)[0]
+    return validate_ai_resolution(base, width, height) if width and height else model_max_resolution(base)
+
+
 _VIDEO_UPSCALERS = ("flashvsr", "seedvr2", "lanczos", "off")
 _FLASHVSR_PRESETS = ("Fast (2x Speed)", "Balanced (2x Quality)", "Long Video (Low VRAM)", "High Quality (Best)")
 _SEEDVR2_DEFAULT_DIT = "seedvr2_ema_3b_fp8_e4m3fn.safetensors"
@@ -3190,8 +3264,7 @@ def build_workflow_from_models(
         _vstep = int(_vd.get("step") or 16)
         if width and height:
             _ow, _oh = width, height
-            width = int(math.ceil(width / _vstep) * _vstep)
-            height = int(math.ceil(height / _vstep) * _vstep)
+            width, height = video_render_canvas(_video_family, width, height)
             if (width, height) != (_ow, _oh):
                 logger.warning(
                     "[VideoSpeed] Video %s canvas %dx%d stepped UP to the %s pixel grid: %dx%d.",
@@ -3209,8 +3282,7 @@ def build_workflow_from_models(
                     _video_family, width, height, _vd.get("width"), _vd.get("height"), upscale,
                 )
         else:
-            width = int(_vd.get("width") or 832)
-            height = int(_vd.get("height") or 480)
+            width, height = video_render_canvas(_video_family, 0, 0)
             _canvas_defaulted = True
         logger.info(
             "[RecipeLib] Video %s generation canvas: %dx%d at %.1f fps (family default fps; override via the fps param).",

@@ -39,6 +39,7 @@ import logging
 import re
 import secrets
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -120,19 +121,66 @@ def normalize_role(raw: Any) -> str:
     return text if text in _VALID_ROLE else ""
 
 
-def assign_image_id() -> str:
-    """Generate a fresh 4-character IMAGE ID that is not used by any image
-    already in the experiment history (all groups, all images)."""
+# IDs handed out by this app session (reserved for queued jobs or minted at save time), so two jobs can never get the same one.
+_minted_ids: set[str] = set()
+_mint_lock = threading.Lock()
+
+
+def saved_image_ids() -> set[str]:
+    """Every IMAGE ID already in the experiment history (all groups, all images)."""
     used: set[str] = set()
     for group in load_history().get("groups") or []:
         for img in group.get("images") or []:
             used.add(str(img.get("image_id") or "").upper())
-    for _ in range(200):
-        candidate = "".join(secrets.choice(_IMAGE_ID_ALPHABET) for _ in range(_IMAGE_ID_LEN))
-        if candidate not in used:
-            return candidate
-    # Practically unreachable (26k+ combinations) — extend to 5 chars as a fallback.
-    return "".join(secrets.choice(_IMAGE_ID_ALPHABET) for _ in range(_IMAGE_ID_LEN + 1))
+    return used
+
+
+def assign_image_id(used: set[str] | None = None) -> str:
+    """Generate a fresh 4-character IMAGE ID that is not used by any image in the experiment history
+    and was not handed out earlier in this app session (reserved for a queued job)."""
+    taken = set(saved_image_ids() if used is None else used)
+    with _mint_lock:
+        taken |= _minted_ids
+        for _ in range(200):
+            candidate = "".join(secrets.choice(_IMAGE_ID_ALPHABET) for _ in range(_IMAGE_ID_LEN))
+            if candidate not in taken:
+                break
+        else:
+            # Practically unreachable (26k+ combinations) — extend to 5 chars as a fallback.
+            candidate = "".join(secrets.choice(_IMAGE_ID_ALPHABET) for _ in range(_IMAGE_ID_LEN + 1))
+        _minted_ids.add(candidate)
+    return candidate
+
+
+def reserve_image_ids(wanted: Any, count: int, held: set[str]) -> list[str]:
+    """The IMAGE IDs a job being queued will use, one per expected output file.
+
+    An id the job already carries (a retried or re-queued job) is kept while no saved image uses it and no
+    other waiting or running job holds it (`held`); otherwise a fresh one is handed out."""
+    saved = saved_image_ids()
+    carried = [str(i or "").strip().upper() for i in wanted] if isinstance(wanted, (list, tuple)) else []
+    taken = saved | {str(i).upper() for i in held}
+    ids: list[str] = []
+    for i in range(max(1, int(count or 1))):
+        cand = carried[i] if i < len(carried) else ""
+        valid = len(cand) >= _IMAGE_ID_LEN and all(c in _IMAGE_ID_ALPHABET for c in cand)
+        if not valid or cand in taken:
+            cand = assign_image_id(saved)
+        with _mint_lock:
+            _minted_ids.add(cand)
+        taken.add(cand)
+        ids.append(cand)
+    return ids
+
+
+def take_image_id(reserved: list[str], index: int) -> str:
+    """The id for saved file number `index`: the reserved one while it is still unused, else a fresh one."""
+    saved = saved_image_ids()
+    if 0 <= index < len(reserved):
+        cand = str(reserved[index] or "").strip().upper()
+        if cand and cand not in saved:
+            return cand
+    return assign_image_id(saved)
 
 
 def record_experiment_image(

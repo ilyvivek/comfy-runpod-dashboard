@@ -186,7 +186,7 @@ user-visible behaviour is only added after the user approved it in a plan.
 
 - `dist\dashboard.log` is the first stop (source runs: root `dashboard.log`). For a pod
   that "did not become ready", read the pod-side log under `dist\pod_logs\<pod>\` first.
-- Log times are UTC; the machine is local Central time — check before calling something stale.
+- Log times are local Central time (each line says CST/CDT), not UTC — check before calling something stale.
 - The built-in AI logs its uncertainties to `dist\ai_confusions.jsonl` and
   `[Assistant] CONFUSION:` log lines; when a task touches the AI's behaviour, check them
   and propose fixes for what you find.
