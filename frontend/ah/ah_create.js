@@ -28,6 +28,7 @@
         flask: '<svg viewBox="0 0 24 24"><path d="M9 3h6M10 3v5.5L5.2 17.6A2 2 0 007 20.5h10a2 2 0 001.8-2.9L14 8.5V3"/><path d="M7.5 14.5h9"/></svg>',
         people: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5.5 20a6.5 6.5 0 0113 0"/></svg>',
         send: '<svg viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>',
+        dots: '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>',
         close: '<svg viewBox="0 0 24 24"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>',
         down: '<svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>',
     };
@@ -39,6 +40,9 @@
         activeId: "",
         railOpen: localStorage.getItem("ahRailOpen") !== "0",
         searchQuery: "",
+        archOpen: false,    // the "Archived (n)" line at the bottom of the list
+        renaming: null,     // { id, start } while a title is edited in its list row
+        naming: new Set(),  // sessions waiting for a suggested name
         expOverride: null, // null = follow session/queue; boolean = manual override
         podStatus: null,
         liveDownloads: { active: [], done: [], failed: [] },
@@ -462,7 +466,7 @@
 
     // ------------------------------------------------------------------ Sessions API & Rail
     function currentSessionObj() {
-        return S.sessions.find((s) => s.id === S.activeId) || S.sessions[0] || null;
+        return S.sessions.find((s) => s.id === S.activeId) || S.sessions.find((s) => !s.archived) || null;
     }
 
     function updateChatSessionHeader() {
@@ -529,6 +533,60 @@
         return groupLabel && groupLabel !== "Earlier" ? time : `${d.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
     }
 
+    // Archived sessions leave the list and the slim rail, but not while a pod, job or reply of theirs is still going.
+    function isFiled(s) {
+        if (!s || !s.archived) return false;
+        const a = sessionActivity(s.id);
+        return !(isBusyChat(s.id) || a.jobs || a.pod);
+    }
+    const filedSig = () => S.sessions.filter(isFiled).map((s) => s.id).join(",");
+    let shownFiled = "";
+
+    const newestFirst = (a, b) => Number(b.created_at || 0) - Number(a.created_at || 0);
+
+    function sessionRowHtml(s, groupLabel) {
+        const isAct = s.id === S.activeId;
+        const pics = (s.thumbs || []).slice(0, 3);
+        const cover = pics.length
+            ? `<span class="ah-ses-cover">${railThumbHtml(pics[0], "ah-hid-img")}</span>`
+            : `<span class="ah-ses-cover ah-ses-cover-empty">${s.is_experiment ? ICONS.flask : ICONS.chat}</span>`;
+        const thumbs = pics.slice(1).map((u) =>
+            `<span class="ah-ses-thumb">${railThumbHtml(u, "ah-hid-img")}</span>`
+        ).join("");
+        const total = Number(s.image_count || 0);   // includes videos
+        const nVid = Math.min(total, Number(s.video_count) || 0);
+        const metaParts = [sessionWhen(s, groupLabel, true)];
+        if (total > 0) {
+            const nImg = total - nVid;
+            if (nImg > 0) metaParts.push(mediaCountText(nImg, 0));
+            if (nVid > 0) metaParts.push(mediaCountText(0, nVid));
+        } else if (s.messages_count > 0) metaParts.push(`${s.messages_count} msg`);
+        if (s.cost_usd > 0) metaParts.push(`$${Number(s.cost_usd).toFixed(2)}`);
+        const meta = metaParts.filter(Boolean).map((p) => `<span>${esc(p)}</span>`).join("");
+        const name = sessionRowName(s);
+        const editing = !!(S.renaming && S.renaming.id === s.id);
+        const shown = S.naming.has(s.id) ? "Suggesting a name\u2026" : name;
+        // an input may not sit inside a button, so a row being renamed is a plain box
+        const tag = editing ? "div" : "button";
+        return `<div class="ah-ses-wrap">` +
+            `<${tag}${editing ? "" : ` type="button"`} class="ah-ses-row${isAct ? " active" : ""}${editing ? " renaming" : ""}" data-ses-id="${esc(s.id)}"${isAct ? ` aria-current="true"` : ""}>` +
+            cover +
+            `<span class="ah-ses-body">` +
+            `<span class="ah-ses-row-top">` +
+            (s.is_experiment ? `<span class="ah-ses-flask" title="Experiment session">${ICONS.flask}</span>` : "") +
+            (editing
+                ? `<input type="text" class="ah-ses-rename-input" maxlength="120" aria-label="Rename session" value="${esc(S.renaming.start)}">`
+                : `<span class="ah-ses-name${S.naming.has(s.id) ? " naming" : ""}" title="${esc(name)}">${esc(shown)}</span>`) +
+            `</span>` +
+            `<span class="ah-ses-meta">${meta}</span>` +
+            // the status tag is filled after drawing, so a changing percent never rebuilds the thumbnails
+            `<span class="ah-ses-row-bot"${thumbs ? ` data-thumbs="1"` : " hidden"}>${thumbs}<span class="ah-ses-inds" data-ses-tag="${esc(s.id)}" hidden></span></span>` +
+            `</span>` +
+            `</${tag}>` +
+            (editing ? "" : `<button type="button" class="ah-ses-more" data-ses-more="${esc(s.id)}" aria-label="${esc("Options for " + name)}" aria-haspopup="menu">${ICONS.dots}</button>`) +
+            `</div>`;
+    }
+
     function renderSessionsRail() {
         const list = $("ah-ses-list");
         const slim = $("ah-ses-slim-dots");
@@ -543,54 +601,41 @@
             if (isHiddenSession(s) && sessionTag(s.id)) S.revealed.add(s.id);
         }
         const rowsHtml = [];
+        const wanted = (s) => !q || `${s.title || ""} ${s.first_message || ""}`.toLowerCase().includes(q);
+        const listed = (s) => !isHiddenSession(s) && wanted(s);
+        const section = (label, rows) => {
+            if (!rows.length) return;
+            rowsHtml.push(`<div class="ah-ses-group">${esc(label)}</div>`);
+            for (const s of rows) rowsHtml.push(sessionRowHtml(s, label === "Pinned" ? "" : label));
+        };
+        section("Pinned", S.sessions.filter((s) => s.pinned && !s.archived && listed(s)).sort(newestFirst));
         for (const g of groups) {
-            const matches = (g.sessions || []).map((s) => byId.get(s.id) || s)
-                .filter((s) => !isHiddenSession(s) && (!q || `${s.title || ""} ${s.first_message || ""}`.toLowerCase().includes(q)));
-            if (!matches.length) continue;
-            rowsHtml.push(`<div class="ah-ses-group">${esc(g.label)}</div>`);
-            for (const s of matches) {
-                const isAct = s.id === S.activeId;
-                const pics = (s.thumbs || []).slice(0, 3);
-                const cover = pics.length
-                    ? `<span class="ah-ses-cover">${railThumbHtml(pics[0], "ah-hid-img")}</span>`
-                    : `<span class="ah-ses-cover ah-ses-cover-empty">${s.is_experiment ? ICONS.flask : ICONS.chat}</span>`;
-                const thumbs = pics.slice(1).map((u) =>
-                    `<span class="ah-ses-thumb">${railThumbHtml(u, "ah-hid-img")}</span>`
-                ).join("");
-                const total = Number(s.image_count || 0);   // includes videos
-                const nVid = Math.min(total, Number(s.video_count) || 0);
-                const metaParts = [sessionWhen(s, g.label, true)];
-                if (total > 0) {
-                    const nImg = total - nVid;
-                    if (nImg > 0) metaParts.push(mediaCountText(nImg, 0));
-                    if (nVid > 0) metaParts.push(mediaCountText(0, nVid));
-                } else if (s.messages_count > 0) metaParts.push(`${s.messages_count} msg`);
-                if (s.cost_usd > 0) metaParts.push(`$${Number(s.cost_usd).toFixed(2)}`);
-                const meta = metaParts.filter(Boolean).map((p) => `<span>${esc(p)}</span>`).join("");
-                const name = sessionRowName(s);
-                rowsHtml.push(
-                    `<button type="button" class="ah-ses-row${isAct ? " active" : ""}" data-ses-id="${esc(s.id)}"${isAct ? ` aria-current="true"` : ""}>` +
-                    cover +
-                    `<span class="ah-ses-body">` +
-                    `<span class="ah-ses-row-top">` +
-                    (s.is_experiment ? `<span class="ah-ses-flask" title="Experiment session">${ICONS.flask}</span>` : "") +
-                    `<span class="ah-ses-name" title="${esc(name)}">${esc(name)}</span>` +
-                    `<span class="ah-ses-del" data-ses-del="${esc(s.id)}" title="Delete this session" role="button" tabindex="-1">✕</span>` +
-                    `</span>` +
-                    `<span class="ah-ses-meta">${meta}</span>` +
-                    // the status tag is filled after drawing, so a changing percent never rebuilds the thumbnails
-                    `<span class="ah-ses-row-bot"${thumbs ? ` data-thumbs="1"` : " hidden"}>${thumbs}<span class="ah-ses-inds" data-ses-tag="${esc(s.id)}" hidden></span></span>` +
-                    `</span>` +
-                    `</button>`
-                );
-            }
+            section(g.label, (g.sessions || []).map((s) => byId.get(s.id) || s)
+                .filter((s) => !s.pinned && !isFiled(s) && listed(s)));
         }
-        if (!rowsHtml.length) {
+        const filed = S.sessions.filter((s) => isFiled(s) && wanted(s)).sort(newestFirst);
+        if (!rowsHtml.length && !filed.length) {
             rowsHtml.push(`<div class="ah-ses-none">${q ? "No matching sessions" : "Your sessions will appear here"}</div>`);
         }
-        // An unchanged list is left alone so its thumbnails do not blink.
+        if (filed.length) {
+            const open = !!q || S.archOpen;   // a search also looks inside the archive
+            rowsHtml.push(`<button type="button" class="ah-ses-arch" data-ses-arch aria-expanded="${open}">Archived (${filed.length})<span aria-hidden="true">${open ? "\u25be" : "\u25b8"}</span></button>`);
+            if (open) for (const s of filed) rowsHtml.push(sessionRowHtml(s, ""));
+        }
+        shownFiled = filedSig();
+        // An unchanged list is left alone so its thumbnails do not blink; one with a title being typed is never rebuilt.
         const listHtml = rowsHtml.join("");
-        if (list.__ahHtml !== listHtml || list.querySelector(".leaving")) { list.__ahHtml = listHtml; list.innerHTML = listHtml; }
+        const typing = !!(S.renaming && list.querySelector(".ah-ses-rename-input"));
+        if (!typing && (list.__ahHtml !== listHtml || list.querySelector(".leaving"))) {
+            const had = list.contains(document.activeElement) ? document.activeElement : null;
+            const keep = had && (had.dataset.sesMore ? `[data-ses-more="${CSS.escape(had.dataset.sesMore)}"]`
+                : had.dataset.sesId ? `.ah-ses-row[data-ses-id="${CSS.escape(had.dataset.sesId)}"]`
+                    : had.hasAttribute("data-ses-arch") ? "[data-ses-arch]" : "");
+            list.__ahHtml = listHtml;
+            list.innerHTML = listHtml;
+            const back = keep && list.querySelector(keep);
+            if (back) back.focus({ preventScroll: true });
+        }
         // Newly appeared sessions glide in (transform-only); the first render just records the rows.
         if (!S.seenSes) S.seenSes = new Set();
         const firstPaint = !S.sesPrimed;
@@ -604,7 +649,7 @@
         S.sesPrimed = true;
 
         // Collapsed slim rail thumbnails (up to 7)
-        const slimHtml = S.sessions.filter((s) => !isHiddenSession(s)).slice(0, 7).map((s) => {
+        const slimHtml = S.sessions.filter((s) => !isHiddenSession(s) && !isFiled(s)).slice(0, 7).map((s) => {
             const isAct = s.id === S.activeId;
             const thumb = (s.thumbs && s.thumbs[0]) || "";
             const tip = [sessionRowName(s), sessionWhen(s, "")].filter(Boolean).join(" · ");
@@ -804,7 +849,7 @@
     function syncSessionTags() {
         if (!$("ah-ses-list")) return;
         observeSessionTags();
-        if (S.sessions.some((s) => isHiddenSession(s) && sessionTag(s.id))) { renderSessionsRail(); return; }
+        if (filedSig() !== shownFiled || S.sessions.some((s) => isHiddenSession(s) && sessionTag(s.id))) { renderSessionsRail(); return; }
         paintSessionTags();
     }
 
@@ -1002,7 +1047,7 @@
             const data = await apiJson("/api/sessions");
             S.sessions = Array.isArray(data.sessions) ? data.sessions : [];
             S.groups = Array.isArray(data.groups) ? data.groups : [];
-            S.activeId = data.active_id || (S.sessions[0] && S.sessions[0].id) || "";
+            S.activeId = data.active_id || (S.sessions.find((s) => !s.archived) || {}).id || "";
             sessionChanged();
             rebuildOwnerMap();
             renderSessionsRail();
@@ -1660,6 +1705,12 @@
         if (S.sessionBusy) return;
         S.sessionBusy = true;
         try {
+            // Right after start-up the chat may not be ready: a session made then would get its cards in an unseen chat.
+            if (!window.__chatState && !(await waitForChatState(60000))) {
+                clog("New session not created: the chat was still not ready after 60 seconds.", "warn");
+                AH.toast("The chat is still loading - try New again in a moment.", "error");
+                return;
+            }
             await saveSessionNow("before new session");
             const res = await apiJson("/api/sessions", {
                 method: "POST",
@@ -1723,8 +1774,8 @@
         }
     }
 
-    // The server refused to delete a busy session: say what is running and ask. True = delete it.
-    async function askDeleteBusy(id, busy) {
+    // Says what is running in the session (if anything) and asks. True = delete it.
+    async function askDeleteBusy(id, busy, replying) {
         if (typeof askUser !== "function") return false;
         const pod = busy.pod, n = Number(busy.jobs) || 0;
         const ses = S.sessions.find((x) => x.id === id);
@@ -1734,12 +1785,16 @@
             lines.push(`A pod is running for this session${pod.gpu ? ` on ${pod.gpu}` : ""}${rate > 0 ? `, costing $${rate.toFixed(2)} an hour` : ""}.`);
         }
         if (n) lines.push(n === 1 ? "1 job is not finished." : `${n} jobs are not finished.`);
+        if (replying) lines.push("A reply is still being written.");
         const will = [];
+        if (replying) will.push("stops the reply");
         if (n) will.push(n === 1 ? "cancels the job" : "cancels the jobs");
         if (pod) will.push("parks the pod (or stops it if parking is off)");
-        lines.push(will.length ? `Deleting the session ${will.join(" and ")}.` : "This session is still busy.");
+        const last = will.pop();
+        lines.push(last ? `Deleting the session ${will.length ? `${will.join(", ")} and ` : ""}${last}.`
+            : "This removes the session and its chat. Pictures and videos stay on disk.");
         const before = new Set(document.querySelectorAll(".ah-ask"));
-        const answer = askUser({ title: `Delete "${(ses && ses.title) || "this session"}"?`, text: lines.join("\n\n"), confirmLabel: "Delete session", danger: true });
+        const answer = askUser({ title: `Delete "${(ses && sessionRowName(ses)) || "this session"}"?`, text: lines.join("\n\n"), confirmLabel: "Delete session", danger: true });
         for (const box of document.querySelectorAll(".ah-ask")) {
             const keep = !before.has(box) && box.querySelector(".ah-ask-cancel");
             if (keep) keep.textContent = "Keep it";
@@ -1754,18 +1809,34 @@
         let locked = true;   // whether sessionBusy is ours to release
         try {
             const url = `/api/sessions/${encodeURIComponent(id)}`;
-            let wasActive = id === S.activeId, res;
+            const ses = S.sessions.find((x) => x.id === id);
+            const act = sessionActivity(id), replying = isBusyChat(id);
+            const ask = async (busy) => {
+                S.sessionBusy = locked = false;   // the other sessions stay usable while the question is open
+                if (!(await askDeleteBusy(id, busy, replying))) { clog(`Kept session ${id}.`); return false; }
+                if (S.sessionBusy) { AH.toast("Another session change is still running - try Delete again.", "error"); return false; }
+                S.sessionBusy = locked = true;
+                return true;
+            };
+            // only a session nothing ever happened in goes without a question
+            const empty = !!ses && ses.empty === true && !replying && !act.jobs && !act.pod && !(id === S.activeId && activeHasContent());
+            let shown = null, res;
+            if (!empty) {
+                const by = window.crdPodBySession;
+                const st = act.pod ? ((by && by[id]) || LIVE_PODS.get(id)) : null;
+                shown = { pod: st ? { gpu: st.gpu_label, cost_per_hr: st.cost_per_hr } : null, jobs: act.jobs };
+                if (!(await ask(shown))) return;
+            }
             try {
                 res = await apiJson(url, { method: "DELETE" });
             } catch (err) {
                 if (!(err.status === 409 && err.detail && err.detail.code === "session_busy")) throw err;
-                S.sessionBusy = locked = false;   // the other sessions stay usable while the question is open
-                if (!(await askDeleteBusy(id, err.detail))) { clog(`Kept session ${id}.`); return; }
-                if (S.sessionBusy) { AH.toast("Another session change is still running - try Delete again.", "error"); return; }
-                S.sessionBusy = locked = true;
-                wasActive = id === S.activeId;   // the open session may have changed meanwhile
+                // ask again only when the server knows of something the question did not mention
+                const said = shown && (!err.detail.pod || shown.pod) && (Number(err.detail.jobs) || 0) <= shown.jobs;
+                if (!said && !(await ask(err.detail))) return;
                 res = await apiJson(`${url}?confirm=1`, { method: "DELETE" });
             }
+            const wasActive = id === S.activeId;   // the open session may have changed while the question was open
             const rowEl = document.querySelector(`#ah-ses-list .ah-ses-row[data-ses-id="${CSS.escape(id)}"]`);
             if (rowEl) { rowEl.classList.add("leaving"); await new Promise((r) => setTimeout(r, 170)); }
             if (wasActive && res.active_id) {
@@ -1784,6 +1855,110 @@
             if (locked) S.sessionBusy = false;
             S.deleting = false;
         }
+    }
+
+    // ---- organising sessions (rename, suggest a name, pin, archive) -----------
+    function patchSession(id, body) {
+        return apiJson(`/api/sessions/${encodeURIComponent(id)}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+        });
+    }
+
+    // Changes the row at once; a refused change is put back and explained.
+    async function changeSession(id, body, failText) {
+        const s = S.sessions.find((x) => x.id === id);
+        if (!s) return false;
+        const was = {};
+        for (const k of Object.keys(body)) was[k] = s[k];
+        const flags = { pinned: s.pinned, archived: s.archived };
+        Object.assign(s, body);
+        if (body.pinned) s.archived = false;
+        if (body.archived) s.pinned = false;
+        renderSessionsRail();
+        try {
+            await patchSession(id, body);
+        } catch (err) {
+            Object.assign(S.sessions.find((x) => x.id === id) || {}, was, flags);
+            renderSessionsRail();
+            AH.toast(`${failText}: ${err && err.message || err}`, "error");
+            clog(`${failText} (${id}): ${err && err.message || err}`, "warn");
+            return false;
+        }
+        await loadSessions();
+        return true;
+    }
+
+    function startRowRename(id) {
+        const s = S.sessions.find((x) => x.id === id);
+        const list = $("ah-ses-list");
+        if (!s || !list) return;
+        if (S.renaming) finishRowRename(true);
+        S.renaming = { id, start: sessionRowName(s) || "" };
+        renderSessionsRail();
+        const inp = list.querySelector(".ah-ses-rename-input");
+        if (inp) { inp.focus(); inp.select(); } else S.renaming = null;
+    }
+
+    function finishRowRename(save, refocus) {
+        const edit = S.renaming;
+        if (!edit) return;
+        const inp = document.querySelector("#ah-ses-list .ah-ses-rename-input");
+        const val = ((inp && inp.value) || "").trim();
+        S.renaming = null;
+        renderSessionsRail();
+        if (refocus) document.querySelector(`#ah-ses-list [data-ses-more="${CSS.escape(edit.id)}"]`)?.focus();
+        if (!save || !val || val === edit.start) return;
+        changeSession(edit.id, { title: val, named_by_ai: false }, "Could not rename the session")
+            .then((ok) => { if (ok) revealSession(edit.id, "renamed"); });
+    }
+
+    async function suggestSessionName(id) {
+        const s = S.sessions.find((x) => x.id === id);
+        if (!s || S.naming.has(id)) return;
+        const url = `/api/sessions/${encodeURIComponent(id)}`;
+        const userNamed = !s.named_by_ai && !isUnnamed(s);
+        let allowed = false;
+        S.naming.add(id);
+        renderSessionsRail();
+        try {
+            let prompt = s.first_message || "";
+            if (!prompt) prompt = firstUserText((((await apiJson(url)) || {}).session || {}).messages);
+            if (!prompt) { AH.toast("There is nothing to name this session from yet - send a message in it first.", "error"); return; }
+            // the server only replaces a default or AI-given name, so hand a typed one back to it first
+            if (userNamed) { await patchSession(id, { named_by_ai: true }); allowed = true; }
+            const res = await apiJson(`${url}/autoname`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ prompt: String(prompt).slice(0, 4000) }),
+            });
+            allowed = false;
+            clog(`Suggested name for ${id}: "${res && res.title}" (${res && res.source}).`);
+            AH.toast(res && res.source === "ai" ? `Renamed to "${res.title}".` : `The AI was not available, so a quick name was used: "${res && res.title}".`, "success");
+        } catch (err) {
+            if (allowed) { try { await patchSession(id, { named_by_ai: false }); } catch (e) { clog(`Could not restore the name setting of ${id}: ${e && e.message || e}`, "warn"); } }
+            AH.toast("Could not suggest a new name: " + (err && err.message || err), "error");
+            clog(`Suggest a name for ${id} failed: ${err && err.message || err}`, "warn");
+        } finally {
+            S.naming.delete(id);
+            await loadSessions();
+            renderSessionsRail();
+        }
+    }
+
+    // The session to open when the open one leaves the list.
+    function otherSession(id) {
+        return S.sessions.filter((x) => x.id !== id && !x.archived && !isHiddenSession(x)).sort(newestFirst)[0] || null;
+    }
+
+    async function archiveSession(id) {
+        const leaving = id === S.activeId;
+        if (leaving && S.sessionBusy) { AH.toast("Another session change is still running - try Archive again.", "error"); return; }
+        if (!(await changeSession(id, { archived: true }, "Could not archive the session")) || !leaving || id !== S.activeId) return;
+        const next = otherSession(id);
+        if (next) await switchSession(next.id);
+        else await createNewSession(false);
     }
 
     async function maybeAutonameFromPrompt(prompt) {
@@ -8164,7 +8339,23 @@
         if (typeof window.crdPollNow === "function") window.crdPollNow();
     }
 
-    // Long-press (touch) or right-click on a session row: Rename, the session's stop controls, Delete.
+    // The session menu: one list, shown by the dots, a right-click or a long press. Groups are drawn in this order.
+    const SESSION_MENU_GROUPS = ["organise", "copy", "running", "remove"];
+    const SESSION_MENU = [
+        { key: "rename", label: "Rename", group: "organise", run: (s) => startRowRename(s.id) },
+        { key: "suggest", label: "Suggest a new name", group: "organise", show: (s) => !S.naming.has(s.id) && !!(s.first_message || s.messages_count > 0), run: (s) => suggestSessionName(s.id) },
+        { key: "pin", label: "Pin", group: "organise", show: (s) => !s.pinned, run: (s) => changeSession(s.id, { pinned: true }, "Could not pin the session") },
+        { key: "unpin", label: "Unpin", group: "organise", show: (s) => !!s.pinned, run: (s) => changeSession(s.id, { pinned: false }, "Could not unpin the session") },
+        { key: "archive", label: "Archive", group: "organise", show: (s) => !s.archived, run: (s) => archiveSession(s.id) },
+        { key: "unarchive", label: "Unarchive", group: "organise", show: (s) => !!s.archived, run: (s) => changeSession(s.id, { archived: false }, "Could not unarchive the session") },
+        { key: "stop-reply", label: "Stop the reply", group: "running", show: (s) => sessionActivity(s.id).reply, run: (s) => sessionAction(s.id, "stop-reply") },
+        { key: "cancel-jobs", label: "Cancel its jobs", group: "running", show: (s) => !!sessionActivity(s.id).jobs, run: (s) => sessionAction(s.id, "cancel-jobs") },
+        { key: "park-pod", label: "Park its pod", group: "running", show: (s) => sessionActivity(s.id).pod, run: (s) => sessionAction(s.id, "park-pod") },
+        { key: "stop-pod", label: "Stop its pod", group: "running", show: (s) => sessionActivity(s.id).pod, run: (s) => sessionAction(s.id, "stop-pod") },
+        { key: "delete", label: "Delete session", group: "remove", danger: true, run: (s) => deleteSession(s.id) },
+    ];
+
+    // Dots, right-click or long-press on a session row open the menu.
     function wireSessionContextMenu() {
         const list = $("ah-ses-list");
         if (!list || list._ctxWired) return;
@@ -8176,25 +8367,38 @@
             document.body.appendChild(menu);
         }
         let timer = null, startX = 0, startY = 0, targetId = "";
-        const close = () => { menu.hidden = true; };
-        const item = (ctx, label) => `<button type="button" class="ah-hv-item" data-ctx="${ctx}" role="menuitem">${label}</button>`;
-        const openAt = (id, x, y) => {
+        const dotsOf = (id) => list.querySelector(`[data-ses-more="${CSS.escape(id)}"]`);
+        const items = () => Array.from(menu.querySelectorAll("[data-ctx]"));
+        const close = (refocus) => {
+            if (menu.hidden) return;
+            menu.hidden = true;
+            const dots = dotsOf(targetId);
+            if (dots) dots.setAttribute("aria-expanded", "false");
+            if (refocus && dots) dots.focus({ preventScroll: true });
+        };
+        const openAt = (id, x, y, right) => {
+            const s = S.sessions.find((v) => v.id === id);
+            if (!s) return;
+            close(false);
             targetId = id;
-            const now = sessionActivity(id);
-            menu.innerHTML = item("rename", "Rename") +
-                (now.reply ? item("stop-reply", "Stop the reply") : "") +
-                (now.jobs ? item("cancel-jobs", "Cancel its jobs") : "") +
-                (now.pod ? item("park-pod", "Park its pod") + item("stop-pod", "Stop its pod") : "") +
-                item("delete", "Delete session");
+            menu.innerHTML = SESSION_MENU_GROUPS.map((g) => SESSION_MENU
+                .filter((e) => e.group === g && (!e.show || e.show(s)))
+                .map((e) => `<button type="button" class="ah-hv-item${e.danger ? " danger" : ""}" data-ctx="${e.key}" role="menuitem" tabindex="-1">${e.icon || ""}${e.label}</button>`)
+                .join("")).filter(Boolean).join(`<div class="ah-ses-ctx-sep" role="separator"></div>`);
             menu.hidden = false;
             const w = menu.offsetWidth || 180, h = menu.offsetHeight || 96;
+            if (right) x -= w;   // under the dots, right edges lined up
             menu.style.left = Math.max(8, Math.min(x, window.innerWidth - w - 8)) + "px";
             menu.style.top = Math.max(8, Math.min(y, window.innerHeight - h - 8)) + "px";
+            const dots = dotsOf(id);
+            if (dots) dots.setAttribute("aria-expanded", "true");
+            items()[0]?.focus({ preventScroll: true });
             clog(`Session menu opened for ${id}.`);
         };
+        const rowId = (target) => target.closest(".ah-ses-wrap")?.querySelector(".ah-ses-row:not(.renaming)")?.dataset.sesId || "";
         list.addEventListener("pointerdown", (e) => {
             if (e.pointerType !== "touch") return;
-            const row = e.target.closest(".ah-ses-row");
+            const row = e.target.closest(".ah-ses-row:not(.renaming)");
             if (!row) return;
             startX = e.clientX; startY = e.clientY;
             clearTimeout(timer);
@@ -8205,26 +8409,65 @@
         list.addEventListener("pointerup", cancel);
         list.addEventListener("pointercancel", cancel);
         list.addEventListener("contextmenu", (e) => {
-            const row = e.target.closest(".ah-ses-row");
-            if (!row) return;
+            const id = rowId(e.target);
+            if (!id) return;
             e.preventDefault();
-            openAt(row.dataset.sesId, e.clientX, e.clientY);
+            const r = e.target.getBoundingClientRect();   // the keyboard's menu key sends no position
+            openAt(id, e.clientX || r.left + 12, e.clientY || r.bottom);
         });
         list.addEventListener("click", (e) => {
-            if (list._suppressClick) { list._suppressClick = false; e.stopPropagation(); e.preventDefault(); }
+            if (list._suppressClick) { list._suppressClick = false; e.stopPropagation(); e.preventDefault(); return; }
+            const dots = e.target.closest("[data-ses-more]");
+            if (dots) {
+                e.stopPropagation();
+                const id = dots.dataset.sesMore;
+                if (!menu.hidden && targetId === id) { close(true); return; }
+                const r = dots.getBoundingClientRect();
+                openAt(id, r.right, r.bottom + 4, true);
+                return;
+            }
+            if (e.target.closest(".ah-ses-row.renaming")) { e.stopPropagation(); return; }
+            if (e.target.closest("[data-ses-arch]")) { S.archOpen = !S.archOpen; renderSessionsRail(); }
         }, true);
-        menu.addEventListener("click", async (e) => {
+        list.addEventListener("keydown", (e) => {
+            if (!e.target.classList.contains("ah-ses-rename-input")) return;
+            e.stopPropagation();
+            if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); finishRowRename(true, true); }
+            else if (e.key === "Escape") { e.preventDefault(); finishRowRename(false, true); }
+        });
+        // Saving redraws the list: when the focus left because of a click, wait for that click to land first.
+        let pressing = false;
+        document.addEventListener("pointerdown", () => { pressing = true; }, true);
+        for (const t of ["pointerup", "pointercancel"]) document.addEventListener(t, () => { pressing = false; }, true);
+        list.addEventListener("focusout", (e) => {
+            if (!e.target.classList.contains("ah-ses-rename-input")) return;
+            if (!pressing) { finishRowRename(true); return; }
+            const done = () => { document.removeEventListener("pointerup", done, true); document.removeEventListener("pointercancel", done, true); setTimeout(() => finishRowRename(true), 0); };
+            document.addEventListener("pointerup", done, true);
+            document.addEventListener("pointercancel", done, true);
+        });
+        menu.addEventListener("click", (e) => {
             const b = e.target.closest("[data-ctx]");
             if (!b) return;
-            const id = targetId; close();
-            if (b.dataset.ctx === "delete") { deleteSession(id); return; }
-            if (b.dataset.ctx !== "rename") { sessionAction(id, b.dataset.ctx); return; }
-            if (id !== S.activeId) { try { await switchSession(id); } catch (err) { return; } }
-            const t = $("ah-session-title");
-            if (t) t.click();
+            const entry = SESSION_MENU.find((x) => x.key === b.dataset.ctx);
+            const s = S.sessions.find((x) => x.id === targetId);
+            close(true);
+            if (entry && s) entry.run(s);
         });
-        document.addEventListener("pointerdown", (e) => { if (!menu.hidden && !e.target.closest("#ah-ses-ctx")) close(); }, true);
-        document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+        menu.addEventListener("keydown", (e) => {
+            const all = items(), at = all.indexOf(document.activeElement);
+            const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: all.length - 1 }[e.key];
+            if (to !== undefined) { e.preventDefault(); all[(to + all.length) % all.length]?.focus(); }
+            else if (e.key === "Tab") { e.preventDefault(); close(true); }
+        });
+        document.addEventListener("pointerdown", (e) => {
+            if (menu.hidden || e.target.closest("#ah-ses-ctx") || e.target.closest("[data-ses-more]")) return;
+            close(false);
+        }, true);
+        document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !menu.hidden) { e.preventDefault(); e.stopPropagation(); close(true); } }, true);
+        // scrolling the list (or the page) moves the row away from its menu; the chat scrolling does not
+        document.addEventListener("scroll", (e) => { const t = e.target; if (t === document || (t !== menu && (t.contains(list) || list.contains(t)))) close(false); }, true);
+        window.addEventListener("resize", () => close(false));
     }
 
     function wireEvents() {
@@ -8247,12 +8490,6 @@
             searchInp.addEventListener("blur", () => { setTimeout(() => { if (S.searchOpen && !searchInp.value.trim() && document.activeElement !== searchInp) setSessionSearch(false); }, 160); });
         }
         $("ah-sessions-panel")?.addEventListener("click", (e) => {
-            const del = e.target.closest("[data-ses-del]");
-            if (del) {
-                e.stopPropagation();
-                deleteSession(del.dataset.sesDel);
-                return;
-            }
             const row = e.target.closest("[data-ses-id]");
             if (row) switchSession(row.dataset.sesId);
         });

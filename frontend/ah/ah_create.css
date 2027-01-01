@@ -349,28 +349,45 @@ html.ah .ah-ses-name {
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-html.ah .ah-ses-del {
+html.ah .ah-ses-wrap { position: relative; }
+html.ah .ah-ses-more {
     all: unset;
+    box-sizing: border-box;
     cursor: pointer;
-    width: 22px;
-    height: 22px;
+    width: 24px;
+    height: 24px;
     border-radius: 50%;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-size: 11px;
     color: var(--dim);
     opacity: 0;
-    position: absolute;   /* over the corner, so the name has the whole width until it is needed */
+    position: absolute;   /* a sibling of the row button, over its corner */
     top: 6px;
     right: 6px;
     transition: opacity .16s, background .16s, color .16s;
 }
-html.ah .ah-ses-row:hover .ah-ses-row-top, html.ah .ah-ses-row:focus-within .ah-ses-row-top { padding-right: 22px; }
-html.ah .ah-ses-row:hover .ah-ses-del,
-html.ah .ah-ses-del:focus-visible { opacity: .8; }
-html.ah .ah-ses-del:hover { opacity: 1 !important; background: var(--danger-dim); color: var(--danger); }
-
+html.ah .ah-ses-more svg { width: 16px; height: 16px; fill: currentColor; stroke: none; }
+html.ah .ah-ses-wrap:hover .ah-ses-more,
+html.ah .ah-ses-wrap:focus-within .ah-ses-more,
+html.ah .ah-ses-row.active + .ah-ses-more,
+html.ah .ah-ses-more[aria-expanded="true"] { opacity: .85; }
+html.ah .ah-ses-more:hover, html.ah .ah-ses-more[aria-expanded="true"] { opacity: 1; background: var(--hover); color: var(--accent); }
+html.ah .ah-ses-more:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+html.ah .ah-ses-row.leaving + .ah-ses-more { opacity: 0; }
+html.ah .ah-ses-row-top { padding-right: 24px; }   /* always kept free, so a name never shifts */
+html.ah .ah-ses-name.naming { color: var(--dim); font-style: italic; }
+html.ah .ah-ses-row.renaming { cursor: default; -webkit-user-select: text; user-select: text; }
+html.ah .ah-ses-rename-input {
+    flex: 1; min-width: 0; width: 100%; box-sizing: border-box; padding: 2px 8px; border-radius: 10px;
+    border: 1px solid var(--accent); background: var(--glass2); color: var(--text); font: inherit; outline: none;
+}
+html.ah .ah-ses-arch {
+    all: unset; box-sizing: border-box; display: flex; justify-content: space-between; width: 100%; cursor: pointer;
+    font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); padding: 14px 12px 8px;
+}
+html.ah .ah-ses-arch:hover { color: var(--text); }
+html.ah .ah-ses-arch:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 12px; }
 html.ah .ah-ses-row-bot[hidden] { display: none; }
 html.ah .ah-ses-row-bot {
     display: flex;
@@ -1928,15 +1945,21 @@ html.ah #ah-ses-ctx {
     position: fixed; z-index: 2200; min-width: 170px; padding: 6px; border-radius: 18px;
     background: var(--glass2); border: 1px solid var(--line); box-shadow: 0 22px 60px var(--ah-shadow);
     display: flex; flex-direction: column;
+    max-height: calc(100vh - 16px); overflow-y: auto;
+    -webkit-backdrop-filter: blur(var(--blur, 24px)) saturate(1.4); backdrop-filter: blur(var(--blur, 24px)) saturate(1.4);
 }
 html.ah #ah-ses-ctx[hidden] { display: none; }
+html.ah #ah-ses-ctx .ah-hv-item { flex: none; }
+html.ah #ah-ses-ctx .ah-hv-item.danger { color: var(--danger); }
+html.ah #ah-ses-ctx .ah-hv-item.danger:hover, html.ah #ah-ses-ctx .ah-hv-item.danger:focus-visible { background: var(--danger-dim); color: var(--danger); }
+html.ah .ah-ses-ctx-sep { flex: none; height: 1px; margin: 5px 8px; background: var(--line); }
 @media (pointer: coarse) {
     html.ah .ah-b.ah-ses-ibtn { width: 40px; min-width: 40px; height: 40px; min-height: 40px; }
     html.ah .ah-ses-head { padding-right: 6px; }
     html.ah .ah-hv-btn { width: var(--hv, 40px); height: var(--hv, 40px); }
     html.ah #ah-hover-bar { width: auto; max-width: calc(100% - 12px); }
     html.ah .ah-hv-item, html.ah #assistant-panel .attach-item, html.ah #assistant-panel .attach-subitem { min-height: 44px; display: flex; align-items: center; }
-    html.ah .ah-ses-del { min-width: 40px; min-height: 40px; display: inline-flex; align-items: center; justify-content: center; top: 0; right: 0; }
+    html.ah .ah-ses-more { width: 40px; height: 40px; top: 0; right: 0; opacity: .85; }
     html.ah .ah-ses-row .ah-ses-row-top { padding-right: 36px; }
     html.ah .ah-b { min-height: 40px; }
     html.ah #view-chat > .ah-create-hdl { width: 36px; margin-left: -18px; }
