@@ -1459,3 +1459,11 @@ Numbers: 12 main steps, 92% batched, 137k average context (1.65M sent), 0 helper
 Misses: average context over the 100k limit, because five ~30k-character diff prints came in two steps; the review stopped before runpod_manager.py and the gallery.
 Found: a plan for a background session replaced the open session's last plan; Save chat and two exports used a download the app window may not have; a struct relied on another module importing ctypes.wintypes.
 Next time: review at most two large files per chat, and start the page checks in the background while reading on.
+
+## 2027-01-01 — Claude Code — Parallel sessions: last review, rebuild and bundle check
+
+Finished the personal review of parallel sessions, fixed 2 money gaps in pod waking/racing plus a serverless stop clash, one rebuild, checked the built app against the source.
+Numbers: main chat 26 steps at 183k average (user lifted the cutoff mid-chat); helper 18 steps at 71k; one build.
+Good: all offline and page checks run side by side; every bundled module and screen file compared with the source after the build.
+Misses: main chat far over the size limit (about 90k of diffs were read in 5 steps); the build stopped on an outdated marker (repeat of rule 71) because only data-file markers were checked before it, not code markers.
+Next time: run every code marker against the compiled source before a build, and check what the user sees when the helper launches the app.

@@ -167,7 +167,13 @@ async def _set_workers(endpoint_id: str, mx: int, extra: dict | None = None) -> 
     body: dict[str, Any] = {"workers": {"min": 0, "max": mx}}
     if extra:
         body.update(extra)
-    r = await _api("PATCH", f"/serverless/{endpoint_id}", body)
+    for attempt in (1, 2, 3):
+        r = await _api("PATCH", f"/serverless/{endpoint_id}", body)
+        # Two saves of one endpoint at the same moment: RunPod refuses one and asks to try again.
+        if r.status_code != 400 or "changed during this save" not in r.text or attempt == 3:
+            break
+        logger.info("[RPServerless] Endpoint %s was being saved by another request (attempt %d of 3) - trying again.", endpoint_id, attempt)
+        await asyncio.sleep(1.0)
     if r.status_code == 404:
         logger.info("[RPServerless] Endpoint %s no longer exists - nothing to scale.", endpoint_id)
         return True
