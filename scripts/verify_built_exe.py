@@ -1985,6 +1985,8 @@ def main() -> int:
         # time by scripts/apply_parallel_ai_text.py (run it before building).
         ("backend/tier0_rules.md", "begin your reply with exactly [[DECLINED]]"),
         ("dist/tier0_rules.md", "begin your reply with exactly [[DECLINED]]"),
+        ("backend/tier0_rules.md", "There is no maximum number of pods"),
+        ("dist/tier0_rules.md", "There is no maximum number of pods"),
         ("backend/tier0_rules.md", "Before sending the plan, check its brackets"),
         ("dist/tier0_rules.md", "Before sending the plan, check its brackets"),
         ("backend/tier0_rules.md", "YOUR OWN RULES are the edit target `system_rules`"),

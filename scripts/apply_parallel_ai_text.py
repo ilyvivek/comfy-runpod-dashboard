@@ -25,12 +25,21 @@ _PLAN_WRITER_LINE = (
 _DECLINE_RULE = (
     "DECLINING (HARD RULE): When you decline the user's request, begin your reply with exactly [[DECLINED]] "
     "before any other text. Never write that code otherwise. Asking a question, reporting an error and "
-    "reporting that the account is full are not declining."
+    "reporting that the hourly spending limit is reached are not declining."
+)
+_PODS_RULE = (
+    "PODS AND CHAT SESSIONS (HARD RULE): Every chat session runs its own pod, queue and plan at the same time "
+    "as the others, one running pod per session. There is no maximum number of pods: the only limit is the "
+    "RunPod account's hourly spending limit, which covers all running pods together, LoRA training included. "
+    "When start_pod, a launch or a generation is refused because that limit would be passed, start nothing and"
+    " include no launch step; tell the user in plain words that the hourly spending limit is reached and ask "
+    "them to try again later. Never offer to wait in line, and never stop, park or reuse another session's pod"
+    " to make room."
 )
 
 # (file name, anchor, replacement). The replacement must not occur before applying.
 EDITS: list[tuple[str, str, str]] = [
-    ("tier0_rules.md", _PLAN_WRITER_LINE, _PLAN_WRITER_LINE + "\n\n" + _DECLINE_RULE),
+    ("tier0_rules.md", _PLAN_WRITER_LINE, _PLAN_WRITER_LINE + "\n\n" + _DECLINE_RULE + "\n\n" + _PODS_RULE),
 ]
 
 
