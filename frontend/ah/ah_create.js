@@ -856,10 +856,104 @@
         }
     }
 
+    // What every pod of every session cost: sid -> Map("pod id|billing start" -> figures last seen).
+    const LEDGER = new Map();
+    const podKey = (podId, billingAt) => podId + "|" + Math.round(Number(billingAt) || 0);
+    function noteCost(sid, podId, billingAt, cost) {
+        if (!sid || !podId) return null;
+        let m = LEDGER.get(sid);
+        if (!m) LEDGER.set(sid, (m = new Map()));
+        const start = Math.round(Number(billingAt) || 0);
+        // the start can be unknown at first or corrected by some seconds: still the same run, counted once
+        let e = Array.from(m.values()).filter((x) => x.pod_id === podId && (!start || !x.start || Math.abs(x.start - start) <= 120)).pop();
+        if (e && start && !e.start) e.start = start;
+        if (!e) m.set(podKey(podId, start), (e = { start, pod_id: podId, cost: 0, last: null, first_at: 0, at: 0, ready_at: 0, gone: false }));
+        e.cost = Math.max(e.cost, Number(cost) || 0);
+        return e;
+    }
+    function ledgerCost(sid) {
+        let sum = 0;
+        for (const e of (LEDGER.get(sid) || new Map()).values()) sum += e.cost;
+        return Math.round(sum * 10000) / 10000;
+    }
+    // The open session's own pod status, never another session's.
+    function ownPodStatus(sid) {
+        const by = window.crdPodBySession;
+        const st = by ? (by[sid] || LIVE_PODS.get(sid)) : (S.podStatus || window.__lastPodStatus);
+        return st && st.session_id && st.session_id !== sid ? null : st;
+    }
+    function noteLivePods(pods) {
+        const now = Date.now() / 1000;
+        const listed = new Set();
+        for (const p of pods) {
+            if (!p || !p.session_id || !p.pod_id) continue;
+            const e = noteCost(p.session_id, p.pod_id, p.billing_started_at, p.estimated_cost);
+            listed.add(e);
+            Object.assign(e, { last: p, at: now, gone: false });
+            if (!e.first_at) e.first_at = now;
+            if (p.comfy_ready && !e.ready_at) e.ready_at = now;
+            const kept = p.session_id !== S.activeId && POD_STASH.get(p.session_id);
+            if (kept && Number(p.estimated_cost) > 0) kept.G.lastCost = Number(p.estimated_cost);
+        }
+        for (const [sid, m] of LEDGER) {
+            for (const e of m.values()) {
+                if (!e.last || e.gone || listed.has(e)) continue;
+                e.gone = true;
+                if (sid !== S.activeId) saveBackgroundCost(sid);
+            }
+        }
+    }
+    // A background session's pod has ended: save only its cost, without loading the session.
+    async function saveBackgroundCost(sid) {
+        const row = S.sessions.find((s) => s.id === sid);
+        const total = ledgerCost(sid);
+        if (!S.restored || sid === S.activeId || !row || !(total > (Number(row.cost_usd) || 0) + 0.00005)) return;
+        try {
+            await apiJson(`/api/sessions/${encodeURIComponent(sid)}`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ cost_usd: total }),
+            });
+            for (const s of [row].concat(...S.groups.map((g) => g.sessions || []))) if (s.id === sid) s.cost_usd = total;
+            renderSessionsRail();
+            clog(`Saved the pod cost of background session ${sid}: $${total.toFixed(4)}.`);
+        } catch (e) {
+            clog(`Could not save the pod cost of session ${sid}: ` + (e && e.message || e), "warn");
+        }
+    }
+    // The open session's pod cards catch up with what the live list showed while it was in the background.
+    function applySeenPods(sid, relaunchAt) {
+        for (const e of (LEDGER.get(sid) || new Map()).values()) {
+            const p = e.last;
+            if (!p) continue;
+            const billed = Number(p.billing_started_at) || 0;
+            let rec = S.pods.filter((r) => r.pod_id === e.pod_id).pop();
+            // launched while this session was open, got its pod id after it was left
+            if (!rec) rec = S.pods.find((r) => r.open && !r.pod_id && e.at >= r.ts && (!relaunchAt || e.first_at < relaunchAt));
+            if (!rec || !rec.open) continue;
+            const had = rec.bill_at || rec.billing_at || 0;
+            if (had && billed && Math.round(had) !== Math.round(billed)) continue;   // an earlier run of the same pod
+            Object.assign(rec, { pod_id: e.pod_id, seen_live: true });
+            if (p.gpu_label) rec.gpu = p.gpu_label;
+            if (p.cloud_type) rec.cloud = p.cloud_type;
+            if (p.provider) rec.provider = p.provider;
+            if (p.provider_label) rec.provider_label = p.provider_label;
+            if (Number(p.cost_per_hr) > 0) rec.rate = Number(p.cost_per_hr);
+            if (e.cost > (rec.cost || 0)) rec.cost = e.cost;
+            if (Number(p.runtime_seconds) > (rec.run_s || 0)) rec.run_s = Number(p.runtime_seconds);
+            if (billed) { rec.bill_at = billed; if (!rec.billing_at) rec.billing_at = billed; }
+            if (Number(p.launch_started_at) > 0 && !rec.launch_at) rec.launch_at = Number(p.launch_started_at);
+            if (e.ready_at && !rec.t_ready) rec.t_ready = e.ready_at;
+            if (e.gone) closePodRecord(rec, "its pod ended while another session was open", e.at);
+            else scheduleSave("its pod card caught up");
+        }
+    }
+
     // The app's list of every session's live pod: the tags of sessions in the background come from this.
     const LIVE_PODS = new Map();
     function onLivePods(d) {
         if (!Array.isArray(d.pods)) return;
+        noteLivePods(d.pods);
         LIVE_PODS.clear();
         for (const p of d.pods) {
             if (!p || !p.session_id) continue;
@@ -1026,7 +1120,7 @@
         const op = openPod();
         if (!op) return;
         for (const j of (S.queueJobs || [])) {
-            if (S.jobPod[j.job_id] || jobOwner(j) !== S.activeId) continue;
+            if (S.jobPod[j.job_id] || jobOwner(j) !== S.activeId || (j.session_id && j.session_id !== S.activeId)) continue;
             const st = String(j.status || "").toLowerCase();
             if (!JOB_LIVE.includes(st) && Number(j.finished_at || 0) && Number(j.finished_at) < op.ts) continue; // finished before this pod existed
             S.jobPod[j.job_id] = op.k;
@@ -1166,7 +1260,7 @@
     function buildSavePayload() {
         const cs = window.__chatState ? window.__chatState.get() : null;
         const msgs = snapshotCurrentMessages();
-        const pod = S.podStatus || window.__lastPodStatus || {};
+        const pod = ownPodStatus(S.activeId) || {};
         const thumbs = sessionThumbs();
         const payload = {
             messages: msgs,
@@ -1191,10 +1285,18 @@
             if (cid) meta.ai_config_id = cid;
             payload.chat_meta = meta;
         }
-        // only the session that used the pod carries its cost, not whichever one happens to be open
-        if (pod && typeof pod.estimated_cost === "number" && pod.estimated_cost > 0 && (S.pods.length > 0 || S.lastLaunchSid === S.activeId)) {
+        // Only this session's own pods: the sum over every pod it used (one pod run counts once), never below what is saved.
+        for (const r of S.pods) noteCost(S.activeId, r.pod_id, r.bill_at || r.billing_at, r.cost);
+        let current = 0;
+        if (Number(pod.estimated_cost) > 0 && (S.pods.length > 0 || S.lastLaunchSid === S.activeId)) {
+            current = Number(pod.estimated_cost);
+            const op = openPod();
+            noteCost(S.activeId, pod.pod_id, (op && op.pod_id === pod.pod_id && (op.bill_at || op.billing_at)) || pod.billing_started_at, current);
+        }
+        const total = Math.max(current, ledgerCost(S.activeId));
+        if (total > 0) {
             const cur = currentSessionObj();
-            payload.cost_usd = Math.max(pod.estimated_cost, (cur && cur.cost_usd) || 0);
+            payload.cost_usd = Math.max(total, (cur && cur.cost_usd) || 0);
         }
         return payload;
     }
@@ -1418,6 +1520,8 @@
     function replayBackground() {
         const sid = S.activeId;
         const kept = POD_STASH.get(sid);
+        const relaunch = (kept && kept.relaunchAt) || 0;
+        if (relaunch) applySeenPods(sid, relaunch);   // the older card is brought up to date before it is closed
         if (kept && kept.relaunchAt) {
             const at = kept.relaunchAt;
             kept.relaunchAt = 0;
@@ -1439,6 +1543,7 @@
             }
             kept.lastPod = null;
         }
+        applySeenPods(sid, 0);
         const waiting = DEFERRED.get(sid);
         if (waiting) {
             DEFERRED.delete(sid);
@@ -2352,7 +2457,7 @@
         // everything still unfinished in this session (queued jobs of the plan) runs on this pod
         let claimed = 0;
         for (const j of (S.queueJobs || [])) {
-            if (jobOwner(j) !== S.activeId || S.jobPod[j.job_id]) continue;
+            if (jobOwner(j) !== S.activeId || S.jobPod[j.job_id] || (j.session_id && j.session_id !== S.activeId)) continue;
             const st = String(j.status || "").toLowerCase();
             if (st === "done" || st === "failed" || st === "cancelled" || st === "error") continue;
             S.jobPod[j.job_id] = rec.k; claimed++;
@@ -2362,12 +2467,12 @@
         scheduleSave("a pod card was added");
     }
 
-    function closePodRecord(rec, why) {
+    function closePodRecord(rec, why, endedAt) {
         if (!rec || !rec.open) return;
         syncOutputsRecords();
         const now = Date.now() / 1000;
         rec.open = false;
-        rec.t_end = now;
+        rec.t_end = endedAt || now;
         const mine = S.outputs.filter((r) => r.pod_k === rec.k);
         const done = mine.filter((r) => r.status === "done" && r.name).concat(rec.gone || []);   // results deleted meanwhile were still made by this pod
         const failed = mine.filter((r) => r.status === "failed");
@@ -2426,7 +2531,11 @@
         if (op && live && st.pod_id && op.pod_id && op.pod_id !== st.pod_id) {
             if (isSwap || !op.t_ready) {
                 clog(`Pod card swapped in-place (${op.pod_id} -> ${st.pod_id}: ${st.gpu_label || "new GPU"}).`);
+                // the card keeps the higher of the two figures, so the replaced pod is not added a second time
+                const seen = LEDGER.get(S.activeId) || new Map();
+                for (const [k, e] of seen) if (e.pod_id === op.pod_id) seen.delete(k);
                 op.pod_id = st.pod_id;
+                op.bill_at = 0;
             } else {
                 closePodRecord(op, "a different pod took over");
                 op = null;
@@ -2449,6 +2558,7 @@
                 if (Number(st.cost_per_hr) > 0) op.rate = Number(st.cost_per_hr);
                 const c = Number(st.estimated_cost || 0); if (c > (op.cost || 0)) op.cost = c;
                 const rs = Number(st.runtime_seconds || 0); if (rs > (op.run_s || 0)) op.run_s = rs;
+                if (Number(st.billing_started_at) > 0) op.bill_at = Number(st.billing_started_at);   // which run of the pod the cost is from
             }
             if (Number(st.launch_started_at) > 0 && !op.launch_at) op.launch_at = Number(st.launch_started_at);
             if (Number(st.billing_started_at) > 0 && !op.billing_at) {
