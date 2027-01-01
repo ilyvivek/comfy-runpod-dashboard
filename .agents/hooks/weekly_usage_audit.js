@@ -140,7 +140,8 @@ try {
     '(5) perform a general weekly analysis of how everything went in terms of efficiency and effectiveness, ' +
     'scan for chats where the agent was frustrating the user, and evaluate how effective the hand-offs to new chats were; ' +
     '(6) analyze the past week\'s pod boot logs (dist\\pod_logs\\* and dist\\dashboard.log) to find bottlenecks, failures, or slow steps, and identify concrete ways to make pod boots faster and more reliable; ' +
-    '(7) evaluate whether the GPU scoring system (backend\\gpu_stats.py / backend\\dc_stats.py / gpu_preferences.py and recent pod logs) is actually achieving its goals — optimizing for reliability, generation speed, and lowest cost — and propose concrete improvements to the scoring and formula if it is not. ' +
+    '(7) evaluate whether the GPU scoring system (backend\\gpu_stats.py / backend\\dc_stats.py / gpu_preferences.py and recent pod logs) is actually achieving its goals — optimizing for reliability, generation speed, and lowest cost — and propose concrete improvements to the scoring and formula if it is not; ' +
+    '(8) check all the features and fixes that were implemented that week and see if there is anything that was not completed, still needs to be implemented or finished, or anything that was implemented but not verified as working and needs follow-up. ' +
     'Present the findings and concrete proposed adjustments to GEMINI.md, .agents/hooks/, ai-learnings/LEARNINGS.md, or the app (boot/GPU scoring), then STOP and wait for the user\'s approval before making any edits.';
 
   const logFile = path.join(stateDir, '.weekly_audit_hook.log');
