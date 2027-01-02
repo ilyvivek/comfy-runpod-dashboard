@@ -1630,3 +1630,11 @@ Next time: Remind every investigator brief to batch git + file checks in 1-2 tur
 - **What went well:** Delegated full log/code investigation and multi-file bug fix + relaunch to tiny Hydrogen (Low) helpers; both finished in 6–10 steps with exact evidence and clean diffs.
 - **Misses:** Helper `538da233` included a brief wait after relaunching; earlier in the chat, `python.exe` was used once before the permanent `launch_dashboard.vbs` rule was added.
 - **Next time:** Always launch via `scripts\launch_dashboard.vbs` from the first attempt (now codified in `.agents/rules/active-preferences.md`).
+
+## 2027-01-02 — Antigravity — LoRA training fixes, Nano Banana stale-draft fix, and Character card prototype
+
+- Tool: Antigravity (Gemini Neon Low main + 9 Gemini Hydrogen Low helpers)
+- Task: LoRA training audit, backend/AI-guide fixes, Nano Banana stale-draft fix, GEMINI.md source-launch update, and Character card prototype v2
+- Numbers: Main 42 API steps (avg 75k, 92% cache); 9 helpers all 4-19 steps (avg 26k-44k); 0 foreground waits >60s; 0 polling/timers.
+- Misses: Ran an unnecessary exe rebuild before updating GEMINI.md §6 to reflect source-run via launch_dashboard.vbs; main chat had one 3-step run of single look-only calls.
+- Strategy: GEMINI.md §6 is now updated to skip exe rebuilds by default; keep batching look-ups and hand off at the 40-step cutoff.
