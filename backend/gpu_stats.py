@@ -54,7 +54,9 @@ logger = logging.getLogger("gpu_stats")
 STATS_FILENAME = "gpu_stats.json"
 MAX_SAMPLES = 20          # rolling window of timing samples kept per pair
 MAX_BOOT_SAMPLES = MAX_SAMPLES
-DOLLAR_WEIGHT = 6.0       # ranking penalty points per expected USD per run
+DOLLAR_WEIGHT = 6.0       # ranking penalty points per expected USD per run (image)
+DOLLAR_WEIGHT_VIDEO = 2.0 # gentler USD penalty for video (runs cost ~5-6x more than image)
+MIN_COLD_BOOT_S = 25.0    # ignore parked-pod instant wakes (<25s) in cold-boot averages
 EXPLORATION_BONUS = 0.05  # starting boost for untried GPUs (0 boots, 0 fails)
 SPEED_WEIGHT = 0.25       # ranking bonus/penalty for normalized generation speed vs baseline
 STD_IMAGE_STEPS = 12.0
@@ -305,13 +307,16 @@ def record_boot(gpu_id: str, cloud: str, boot_seconds: float, media: str = "imag
     boots = p["boot_seconds"]
     boots.append(round(float(boot_seconds), 1))
     del boots[:-MAX_SAMPLES]
-    bsamp = p["boot_samples"]
-    bsamp.append(round(float(boot_seconds), 2))
-    del bsamp[:-MAX_SAMPLES]
     m = _norm_media(media)
-    m_boots = p.setdefault(f"{m}_boot_samples", [])
-    m_boots.append(round(float(boot_seconds), 2))
-    del m_boots[:-MAX_SAMPLES]
+    if float(boot_seconds) >= MIN_COLD_BOOT_S:
+        bsamp = p["boot_samples"]
+        bsamp.append(round(float(boot_seconds), 2))
+        del bsamp[:-MAX_SAMPLES]
+        m_boots = p.setdefault(f"{m}_boot_samples", [])
+        m_boots.append(round(float(boot_seconds), 2))
+        del m_boots[:-MAX_SAMPLES]
+    else:
+        bsamp = p["boot_samples"]
     outcomes = p.setdefault(f"{m}_boot_outcomes", [])
     outcomes.append(True)
     del outcomes[:-MAX_SAMPLES]
@@ -556,6 +561,30 @@ def _avg(lst: Any) -> float | None:
     return (sum(vals) / len(vals)) if vals else None
 
 
+def _avg_cold_boot(lst: Any) -> float | None:
+    """Average boot time excluding parked-pod instant wakes (< MIN_COLD_BOOT_S)."""
+    vals = [float(x) for x in (lst or []) if x is not None and float(x) >= MIN_COLD_BOOT_S]
+    return (sum(vals) / len(vals)) if vals else None
+
+
+def _media_boot_counts(p: dict[str, Any] | None, m: str) -> tuple[int, int]:
+    """Return (boots_ok, boot_failures) strictly for media `m` ('image' or 'video').
+    Falls back to legacy combined counters ONLY if neither media list has any entries."""
+    if not isinstance(p, dict):
+        return (0, 0)
+    outcomes = p.get(f"{m}_boot_outcomes")
+    if isinstance(outcomes, list) and len(outcomes) > 0:
+        return (sum(1 for x in outcomes if x), sum(1 for x in outcomes if not x))
+    other = "video" if m == "image" else "image"
+    other_outcomes = p.get(f"{other}_boot_outcomes")
+    if isinstance(other_outcomes, list) and len(other_outcomes) > 0:
+        return (0, 0)
+    return (
+        int(p.get("boots_ok") or len(p.get("boot_seconds") or [])),
+        int(p.get("boot_failures") or 0),
+    )
+
+
 def provider_for_cloud(cloud: str) -> str:
     return CLOUD_TO_PROVIDER.get(str(cloud or "").strip().upper(), "runpod_pod")
 
@@ -651,7 +680,7 @@ def expected_session_seconds(
         base_b, base_f, base_e = _provider_baseline(store, prov, m)
     p = (store.get("pairs") or {}).get(_key(gpu_id, cloud))
     p = p if isinstance(p, dict) else {}
-    pair_b = _avg(p.get(f"{m}_boot_samples")) or _avg(p.get("boot_samples") or p.get("boot_seconds"))
+    pair_b = _avg_cold_boot(p.get(f"{m}_boot_samples")) or _avg_cold_boot(p.get("boot_samples") or p.get("boot_seconds"))
     if m == "video" and pl:
         vp = (p.get("video_pipeline_samples") or {}).get(pl) or {}
         pair_f = _avg(vp.get("first"))
@@ -709,22 +738,17 @@ def corrected_score(
     n = max(1, int(queue_size or 1))
     p = (store.get("pairs") or {}).get(_key(gpu_id, cloud))
     if isinstance(p, dict):
-        outcomes = p.get(f"{m}_boot_outcomes")
-        if isinstance(outcomes, list) and len(outcomes) > 0:
-            s = sum(1 for x in outcomes if x)
-            f = sum(1 for x in outcomes if not x)
-        else:
-            s = int(p.get("boots_ok") or len(p.get("boot_seconds") or []))
-            f = int(p.get("boot_failures") or 0)
+        s, f = _media_boot_counts(p, m)
         gen_ok = int(p.get("generations_ok") or 0)
         gen_bad = int(p.get("generations_bad") or 0)
     else:
         s, f, gen_ok, gen_bad = 0, 0, 0, 0
 
     boot_rel = _score_for(s, f)
-    if gen_ok + gen_bad > 0:
-        gen_rel = _score_for(gen_ok, gen_bad)
-        rel = boot_rel * gen_rel
+    # Only penalize actual generation failures; never shrink a 100%-successful GPU for few samples.
+    if gen_bad > 0:
+        gen_fail_pen = 0.25 * (gen_bad / (gen_ok + gen_bad + 2.0))
+        rel = max(0.0, boot_rel - gen_fail_pen)
     else:
         rel = boot_rel
 
@@ -736,14 +760,15 @@ def corrected_score(
         cost *= 1.25
         speed_bonus = 0.0
     else:
-        _, base_f, base_e = _provider_baseline(store, provider_for_cloud(cloud), m)
-        base_gen_s = base_f + (n - 1) * base_e
-        gen_s = float(exp["first_s"]) + (n - 1) * float(exp["extra_s"])
-        speed_ratio = (base_gen_s - gen_s) / max(1.0, base_gen_s)
+        base_b, base_f, base_e = _provider_baseline(store, provider_for_cloud(cloud), m)
+        base_total_s = base_b + base_f + (n - 1) * base_e
+        total_s = float(exp["expected_s"])
+        speed_ratio = (base_total_s - total_s) / max(1.0, base_total_s)
         speed_bonus = SPEED_WEIGHT * max(-1.0, min(1.0, speed_ratio))
 
     per_job_cost = cost / float(n)
-    return rel + speed_bonus + (EXPLORATION_BONUS if untried else 0.0) - DOLLAR_WEIGHT * per_job_cost
+    dollar_weight = DOLLAR_WEIGHT_VIDEO if m == "video" else DOLLAR_WEIGHT
+    return rel + speed_bonus + (EXPLORATION_BONUS if untried else 0.0) - dollar_weight * per_job_cost
 
 
 def prior_runs_for_media(
@@ -822,15 +847,9 @@ def summary(price_lookup: dict[Any, float] | None = None, media: str = "image", 
         boots = p.get("boot_samples") or p.get("boot_seconds") or []
         gpu_id, cloud = key.split("|", 1) if "|" in key else (key, "")
         price = float(plook.get((gpu_id, cloud.upper())) or plook.get(gpu_id) or 0.0)
-        outcomes = p.get(f"{m}_boot_outcomes")
-        if isinstance(outcomes, list) and len(outcomes) > 0:
-            boots_ok = sum(1 for x in outcomes if x)
-            boot_fail = sum(1 for x in outcomes if not x)
-        else:
-            boots_ok = int(p.get("boots_ok") or len(boots))
-            boot_fail = int(p.get("boot_failures", 0))
+        boots_ok, boot_fail = _media_boot_counts(p, m)
         rel = _score_for(boots_ok, boot_fail)
-        avg_b = _avg(boots)
+        avg_b = _avg_cold_boot(p.get(f"{m}_boot_samples")) or _avg_cold_boot(boots)
         avg_fi = _avg(p.get("image_first_samples"))
         avg_ei = _avg(p.get("image_extra_samples"))
         avg_fv = _avg(p.get("video_first_samples"))
