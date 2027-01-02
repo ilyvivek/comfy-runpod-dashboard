@@ -3860,6 +3860,11 @@ function handleBootProgress(data) {
     // Previously the flag was set AFTER this block, so the banner lagged one
     // boot-progress event behind the bottom-of-screen notification.
     if (window.__slowBootCounted === undefined) window.__slowBootCounted = false;
+    if (data.auto_retry) {
+        window.__slowBootCounted = false;
+        for (const b of document.querySelectorAll(".boot-stall-banner")) b.hidden = true;
+        for (const n of document.querySelectorAll(".ah-boot-note")) n.remove();
+    }
     if (data.slow_boot) window.__slowBootCounted = true;
     const banner = getProgressEl(".boot-stall-banner");
     const bannerText = getProgressEl(".boot-stall-text");
@@ -10860,11 +10865,15 @@ async function refreshGpuStats() {
         }
         const nums = document.createElement("div");
         nums.className = "gpu-stat-nums";
+        const isVid = gpuStatsMedia === "video";
+        const firstS = isVid ? p.avg_first_video_s : p.avg_first_image_s;
+        const extraS = isVid ? p.avg_extra_video_s : p.avg_extra_image_s;
+        const unit = isVid ? "vid" : "img";
         const boot = p.avg_boot_s != null ? `${p.avg_boot_s}s boot` : "no boot time yet";
-        const img1Txt = p.avg_first_image_s != null ? `${p.avg_first_image_s}s 1st img` : "no 1st-img time yet";
-        const imgExTxt = p.avg_extra_image_s != null ? `${p.avg_extra_image_s}s extra img` : "no extra-img time yet";
+        const img1Txt = firstS != null ? `${firstS}s 1st ${unit}` : `no 1st-${unit} time yet`;
+        const imgExTxt = extraS != null ? `${extraS}s extra ${unit}` : `no extra-${unit} time yet`;
         const estCostTxt = (p.est_cost_1_img != null)
-            ? `est $${Number(p.est_cost_1_img).toFixed(3)} / 1-img · $${Number(p.est_cost_5_img ?? p.est_cost_1_img).toFixed(3)} / 5-img`
+            ? `est $${Number(p.est_cost_1_img).toFixed(3)} / 1-${unit} · $${Number(p.est_cost_5_img ?? p.est_cost_1_img).toFixed(3)} / 5-${unit}`
             : "";
         const scoreTxt = p.score != null ? `${(Number(p.score) * 100).toFixed(0)} score` : "no data";
         const corrVal = (p.corrected_score != null && Number.isFinite(Number(p.corrected_score)))

@@ -525,9 +525,26 @@ async def maybe_auto_retry_failed_boot(sid: str, reason: str) -> bool:
     async def _run_retry() -> None:
         session_ctx.bind(sid)
         try:
+            await _broadcast_ws({
+                "type": "boot_progress",
+                "session_id": sid,
+                "stage": 1,
+                "message": f"Auto-retrying boot ({count}/2)…",
+                "status": "running",
+                "auto_retry": True,
+            })
+        except Exception:
+            pass
+        try:
             await runpod_manager.terminate_pod(reason=f"Auto-retry {count}/2 after boot failure")
         except Exception as exc:
             logger.warning("[PodManager] Auto-retry %d/2 terminate failed (continuing): %s", count, exc)
+        # Keep status as "starting" across the terminate -> relaunch gap so the UI never flickers to "No pod running"
+        try:
+            runpod_manager.state.status = "starting"
+            runpod_manager.state.gpu_label = ""
+        except Exception:
+            pass
         try:
             if kind == "agent":
                 try:

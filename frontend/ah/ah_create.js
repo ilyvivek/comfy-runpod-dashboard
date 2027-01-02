@@ -7793,6 +7793,13 @@
         try { filmTxt = (!runEndedEarly(runId) && filmGroups.length && window.AHTimeline && window.AHTimeline.activityText) ? window.AHTimeline.activityText(filmGroups) : ""; } catch (e) { filmTxt = ""; }
         // The agent run itself ended with an error (agent_run_done): nothing of this plan is still going to run, whatever a
         // stale job or the film timeline still says. Unfinished rows say Failed / Not run instead of "Rendering…".
+        // If auto-retry recovered the run and created live or completed jobs, clear the stale runErr so the sheet updates.
+        if (runId && S.runErr && S.runErr[runId] && jobs.some((j) => {
+            const st = String(j.status || "").toLowerCase();
+            return JOB_LIVE.includes(st) || st === "done";
+        })) {
+            delete S.runErr[runId];
+        }
         const runEnded = !!(runId && S.runErr && S.runErr[runId]);
         const liveJobs = !runEnded && jobs.some((j) => JOB_LIVE.includes(String(j.status || "").toLowerCase()));
         const runActive = !runEnded && !!(pc && window.__agentPlanCards && window.__agentPlanCards.has(pc));
