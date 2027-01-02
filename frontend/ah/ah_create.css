@@ -3104,25 +3104,29 @@ html.ah .edit-sec-head {
     border-bottom: 1px solid var(--line);
     min-width: 0;
 }
-html.ah .char-create-card .char-grid {
+html.ah .char-create-card .char-grid,
+html.ah .edit-sec .char-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px 12px;
     padding: 10px 12px;
     background: rgba(16, 185, 129, 0.04);
 }
-html.ah .char-create-card .field {
+html.ah .char-create-card .field,
+html.ah .edit-sec .char-grid .field {
     display: flex;
     flex-direction: column;
     gap: 3px;
 }
-html.ah .char-create-card .field label {
+html.ah .char-create-card .field label,
+html.ah .edit-sec .char-grid .field label {
     font-size: 10.5px;
     color: var(--muted);
     text-transform: uppercase;
     letter-spacing: 0.35px;
 }
-html.ah .char-create-card .field input {
+html.ah .char-create-card .field input,
+html.ah .edit-sec .char-grid .field input {
     background: rgba(0, 0, 0, 0.35);
     border: 1px solid var(--line);
     border-radius: 6px;
@@ -3131,18 +3135,21 @@ html.ah .char-create-card .field input {
     font-size: 12px;
     font-family: inherit;
 }
-html.ah .char-create-card .field input:disabled {
+html.ah .char-create-card .field input:disabled,
+html.ah .edit-sec .char-grid .field input:disabled {
     background: transparent;
     border-color: transparent;
     padding-left: 0;
     color: var(--text);
     cursor: default;
 }
-html.ah .char-create-card .field input:focus {
+html.ah .char-create-card .field input:focus,
+html.ah .edit-sec .char-grid .field input:focus {
     outline: none;
     border-color: var(--accent);
 }
-html.ah .char-create-card .edit-sec-actions {
+html.ah .char-create-card .edit-sec-actions,
+html.ah .edit-sec .edit-sec-actions {
     display: flex;
     align-items: center;
     gap: 8px;

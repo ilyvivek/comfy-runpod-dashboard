@@ -978,10 +978,17 @@ class NanoBananaAntigravitySubagent:
                         pass
             else:
                 logger.warning("[NanoBananaAntigravity] Batch job %s (#%d) did not complete in AGY; falling back to WebView2.", j["job_id"], idx + 1)
-                _fb_single(
-                    j,
-                    "Antigravity limit reached — switching to Gemini Web..." if quota_hit else "Antigravity unavailable/refused — trying WebView2...",
+                fb_reason = (
+                    "Antigravity limit reached — switching to Gemini Web..."
+                    if quota_hit
+                    else "Antigravity unavailable/refused — trying WebView2..."
                 )
+                threading.Thread(
+                    target=_fb_single,
+                    args=(j, fb_reason),
+                    daemon=True,
+                    name=f"NB-AGY-FB-{j['job_id']}",
+                ).start()
 
     def _run_job_thread(
         self,
