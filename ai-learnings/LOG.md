@@ -1497,3 +1497,10 @@ Next time: compare files with line endings ignored and a line cap; keep a whole-
 - Numbers: 2 Hydrogen Low helpers total (~10 steps each, <50k avg), 0 polling, 0 foreground waits >60s, clean 2-file fix + rebuild.
 - Misses: None.
 - Strategy for next time: Keep delegating targeted 1-2 file fixes + rebuilds to fresh Hydrogen Low helpers with exact line ranges.
+
+## 2027-01-01 — Claude Code — Session lag and tidy-up, part 2
+
+- Numbers: main 18 steps, average context ~120k (over the 100k limit); one page-check helper, ~96k average at 16 steps. 2 code commits, no build by this chat (Antigravity built at 17:46 with these fixes inside).
+- Done: review of f065647 (no faults found), menu opens right, Current job wording, cheaper session list redraw, verifier markers, session move compared with its backup (150 of 150).
+- Misses: the main chat printed the whole review diff, long function listings and the verifier's marker list, so it passed the cutoff by step 10. The "Current job" fix left a blank 64 px band because the preview box takes space with no picture; it shipped in Antigravity's build. The session backup was first made of sessions.json, which was already frozen, because another tool had built and moved the sessions before this chat noticed.
+- Next time: check the exe time and dist/_internal first when others also build; look at a changed card in a page before committing it; run independent slow checks side by side.
