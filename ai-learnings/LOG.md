@@ -1614,3 +1614,11 @@ Next time: Remind every investigator brief to batch git + file checks in 1-2 tur
 - Numbers: 10m 22s total; main 25 API steps (avg 75k, 91% cache); helper 1 (10 steps, avg 39k), helper 2 (12 steps, avg 29k); 1 background build (2m 1s, down from 6m 4s); 0 polling loops; 0 foreground waits >60s.
 - Misses: 1) Two PowerShell quoting retries when checking/terminating RunPod pods inline before using a scratch Python script; 2) 3 sequential log-filter commands when diagnosing the crashed race.
 - Strategy for next time: Use a scratch `.py` file immediately for any GraphQL/JSON Python call on PowerShell 5.1; filter `uvicorn.access` and `[Server]` noise on the first log grep.
+
+## 2027-01-01 — Antigravity — Fix splash CORS redirect in desktop_app.py
+
+- **Task:** Fix parallel-startup splash screen stuck on "Starting..." in `desktop_app.py` (WebView2 CORS blocked JS `fetch()`), verify 0-second direct launcher startup (`3.81s` total), and provide 1-step manual test for Explore mode Option A.
+- **Numbers:** 10 main API steps, 0 helpers, avg 48k prompt/step (77% cache hit), 38% batched, 0 foreground waits >60s.
+- **What went well:** Batched hand-off read + `LEARNINGS.md` + `desktop_app.py` + RunPod pod check in turn 1; clean 1-file fix with lock-guarded navigation; verified live `3.81s` startup with `dist\` data loaded.
+- **Misses:** One PowerShell `Where-Object { $_.CommandLine -like '*desktop_app.py*' }` accidentally matched its own command line; a short Python poll script in `run_command` was flagged as main-chat polling.
+- **Next time:** Always filter by process name (`$_.Name -like 'python*'`) when stopping Python processes, and avoid inline sleep loops in main-chat verification commands.

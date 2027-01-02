@@ -1517,6 +1517,23 @@ def main() -> None:
         except Exception as exc:
             logger.warning("[DesktopApp] Could not record startup timing: %s", exc)
 
+    _nav_lock = threading.Lock()
+    _nav_state = {"server_ready": False, "splash_loaded": False, "navigated": False}
+
+    def _maybe_navigate_to_dashboard() -> None:
+        with _nav_lock:
+            if _nav_state["navigated"] or not (_nav_state["server_ready"] and _nav_state["splash_loaded"]):
+                return
+            win = _main_window
+            if win is None:
+                return
+            _nav_state["navigated"] = True
+        try:
+            logger.info("[DesktopApp] Server ready & splash loaded — navigating to %s", _target_url)
+            win.load_url(_target_url)
+        except Exception as exc:
+            logger.error("[DesktopApp] Failed to navigate window to %s: %s", _target_url, exc)
+
     def _watch_server_ready() -> None:
         if not _wait_for_server(APP_HOST, APP_PORT, timeout=30.0):
             logger.error("[DesktopApp] Backend failed to start within 30 seconds — see log lines above.")
@@ -1524,25 +1541,21 @@ def main() -> None:
         _STARTUP_METRICS["server_ready_s"] = round(time.perf_counter() - _PROCESS_START_PERF, 3)
         logger.info("[DesktopApp] Backend is up in %.2fs.", _STARTUP_METRICS["server_ready_s"])
         _record_startup_summary()
+        with _nav_lock:
+            _nav_state["server_ready"] = True
+        _maybe_navigate_to_dashboard()
 
     threading.Thread(target=_watch_server_ready, name="server-ready-watch", daemon=True).start()
 
     logger.info("[DesktopApp] Opening the native window immediately (maximized), screen build stamp %s...", _build_stamp)
     global _main_window
-    _splash_html = f"""<!doctype html>
+    _splash_html = """<!doctype html>
 <html>
 <head><meta charset="utf-8"><style>
-html,body{{margin:0;height:100%;background:#0b0d12;color:#cbd5e1;font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;}}
-.box{{text-align:center;font-size:14px;opacity:0.85;}}
+html,body{margin:0;height:100%;background:#0b0d12;color:#cbd5e1;font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;}
+.box{text-align:center;font-size:14px;opacity:0.85;}
 </style></head>
-<body><div class="box">Starting Comfy RunPod Dashboard…</div>
-<script>
-(function poll(){{
-  fetch("{_health_url}", {{cache: "no-store"}})
-    .then(function(r){{ if(r.ok) window.location.replace("{_target_url}"); else setTimeout(poll, 100); }})
-    .catch(function(){{ setTimeout(poll, 100); }});
-}})();
-</script></body></html>"""
+<body><div class="box">Starting Comfy RunPod Dashboard…</div></body></html>"""
     _main_window = webview.create_window(
         APP_WINDOW_TITLE,
         html=_splash_html,
@@ -1577,6 +1590,9 @@ html,body{{margin:0;height:100%;background:#0b0d12;color:#cbd5e1;font-family:sys
             return
         _STARTUP_METRICS["window_shown_s"] = round(time.perf_counter() - _PROCESS_START_PERF, 3)
         _record_startup_summary()
+        with _nav_lock:
+            _nav_state["splash_loaded"] = True
+        _maybe_navigate_to_dashboard()
 
     try:
         _main_window.events.loaded += _on_first_loaded
