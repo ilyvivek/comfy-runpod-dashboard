@@ -183,7 +183,7 @@ if defined CRD_BUILD_THEN_TEST (
     echo [INFO] Not opening the app: the harness will open it.
 ) else (
     echo [INFO] Launching the dashboard ...
-    start "" "dist\ComfyRunPodDashboard.exe"
+    explorer.exe "%CD%\dist\ComfyRunPodDashboard.exe"
 )
 REM BUILD-THEN-TEST (user decision 2026-12-22): when CRD_BUILD_THEN_TEST names harness cases (space-separated), run them
 REM now - only reached after the bundle check passed. The harness restarts the app by design. Output goes to
