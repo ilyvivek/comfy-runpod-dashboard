@@ -54,6 +54,28 @@
         window.addEventListener("pagehide", () => flush(true));
         window.addEventListener("beforeunload", () => flush(true));
 
+        window.addEventListener("error", (ev) => {
+            try {
+                const msg = clean(ev && ev.message ? ev.message : "Unknown error", 240);
+                const rawFile = (ev && ev.filename) ? String(ev.filename) : "";
+                const file = rawFile ? rawFile.split(/[\\/]/).pop() : "unknown";
+                const line = (ev && ev.lineno) || 0;
+                const col = (ev && ev.colno) || 0;
+                note(`[UI-ERROR] ${msg} (${file}:${line}:${col}, view=${currentView()})`);
+                flush(false);
+            } catch (e) { /* never break the app */ }
+        });
+
+        window.addEventListener("unhandledrejection", (ev) => {
+            try {
+                const r = ev ? ev.reason : null;
+                const raw = (r && typeof r === "object" && r.message) ? r.message : String(r ?? "Unknown rejection");
+                const msg = clean(raw, 240);
+                note(`[UI-ERROR] Unhandled promise rejection: ${msg} (view=${currentView()})`);
+                flush(false);
+            } catch (e) { /* never break the app */ }
+        });
+
         // ------------------------------------------------------------ helpers
         function currentView() {
             try {

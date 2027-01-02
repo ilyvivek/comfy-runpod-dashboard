@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -112,17 +113,28 @@ def load_tracking() -> dict[str, Any]:
         return _empty_store()
 
 
+_SAVE_LOCK = threading.Lock()
+
+
 def save_tracking(data: dict[str, Any]) -> None:
-    """Write the tracking store to disk (atomic-ish: write temp then rename)."""
+    """Write the tracking store to disk (atomic-ish: write temp then rename) on a background thread."""
     path = _tracking_path()
-    try:
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(path)
-        logger.info("[Tracking] Saved %d generation(s), %d feedback item(s) to %s.",
-                    len(data.get("generations", [])), len(data.get("feedback", [])), path)
-    except OSError as exc:
-        logger.error("[Tracking] Could not write %s: %s", path, exc)
+    payload = json.dumps(data, indent=2, ensure_ascii=False)
+    gen_count = len(data.get("generations", []))
+    fb_count = len(data.get("feedback", []))
+
+    def _write() -> None:
+        with _SAVE_LOCK:
+            try:
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text(payload, encoding="utf-8")
+                tmp.replace(path)
+                logger.info("[Tracking] Saved %d generation(s), %d feedback item(s) to %s.",
+                            gen_count, fb_count, path)
+            except OSError as exc:
+                logger.error("[Tracking] Could not write %s: %s", path, exc)
+
+    threading.Thread(target=_write, daemon=True, name="tracking-save").start()
 
 
 def record_generation(entry: dict[str, Any]) -> dict[str, Any]:

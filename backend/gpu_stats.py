@@ -120,14 +120,22 @@ def load() -> dict[str, Any]:
 
 
 def save(data: dict[str, Any]) -> None:
-    """Write the stats store to disk (write temp file, then rename)."""
+    """Write the stats store to disk (write temp file, then rename) on a background thread."""
+    import threading
     path = _stats_path()
-    try:
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(path)
-    except OSError as exc:
-        logger.error("[GpuStats] Could not write %s: %s", path, exc)
+    payload = json.dumps(data, indent=2, ensure_ascii=False)
+    lock = globals().setdefault("_SAVE_LOCK", threading.Lock())
+
+    def _write() -> None:
+        with lock:
+            try:
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text(payload, encoding="utf-8")
+                tmp.replace(path)
+            except OSError as exc:
+                logger.error("[GpuStats] Could not write %s: %s", path, exc)
+
+    threading.Thread(target=_write, daemon=True, name="gpu-stats-save").start()
 
 
 def _key(gpu_id: str, cloud: str) -> str:
