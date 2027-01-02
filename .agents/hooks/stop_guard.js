@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // stop_guard.js - Antigravity Stop hook.
-// 1. Keeps dist\ComfyRunPodDashboard.exe open when a turn finishes idle (zero AI tokens).
-//    Skips launching if the exe, a build, or the test harness is already running.
-// 2. Forgot-to-commit / forgot-to-rebuild guard (fires at most once per turn via continuationActive):
+// 1. Keeps the dashboard open via scripts\launch_dashboard.vbs (pythonw.exe, hidden) when a turn finishes idle (zero AI tokens).
+//    Skips launching if the app (desktop_app.py or exe), a build, or the test harness is already running.
+// 2. Forgot-to-commit guard (fires at most once per turn via continuationActive):
 //    checks only files edited/written in THIS chat's transcript.
 // Never fails the turn: any error -> emits {} and exits 0.
 'use strict';
@@ -50,7 +50,7 @@ function isAppOrBuildOrHarnessRunning() {
       [
         '-NoProfile',
         '-Command',
-        "Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessId -ne $PID -and ($_.Name -match 'pyinstaller' -or ($_.CommandLine -and $_.CommandLine -match 'build_exe\\.bat|scripts[\\\\/]test[\\\\/]run\\.py|pyinstaller')) } | Select-Object -First 1 -ExpandProperty ProcessId"
+        "Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessId -ne $PID -and ($_.Name -match 'pyinstaller' -or ($_.CommandLine -and $_.CommandLine -match 'desktop_app\\.py|build_exe\\.bat|scripts[\\\\/]test[\\\\/]run\\.py|pyinstaller')) } | Select-Object -First 1 -ExpandProperty ProcessId"
       ],
       { encoding: 'utf8', timeout: 4000, windowsHide: true }
     );
@@ -62,15 +62,15 @@ function isAppOrBuildOrHarnessRunning() {
 function maybeLaunchApp(fullyIdle) {
   if (fullyIdle === false) return;
   if (process.env.CRD_HOOK_NO_LAUNCH === '1') return;
-  const exePath = path.join(REPO_ROOT, 'dist', 'ComfyRunPodDashboard.exe');
-  if (!fs.existsSync(exePath)) return;
+  const vbsPath = path.join(REPO_ROOT, 'scripts', 'launch_dashboard.vbs');
+  if (!fs.existsSync(vbsPath)) return;
   if (isAppOrBuildOrHarnessRunning()) return;
   try {
-    const child = spawn(exePath, [], {
-      cwd: path.join(REPO_ROOT, 'dist'),
+    const child = spawn('wscript.exe', [vbsPath], {
+      cwd: REPO_ROOT,
       detached: true,
       stdio: 'ignore',
-      windowsHide: false
+      windowsHide: true
     });
     child.unref();
   } catch (e) { /* fail silently */ }
@@ -165,14 +165,13 @@ try {
 
   const info = inspectTranscript(input.transcriptPath);
 
-  // Part A: keep the packaged app open when idle (never costs AI tokens).
-  // Skip launching if bundled code has uncommitted edits or still needs a rebuild,
-  // so the app is never opened prematurely before scripts\build_exe.bat runs.
-  if (!info.needsBuild && !hasPendingBundledChanges()) {
+  // Part A: keep the dashboard open via scripts\launch_dashboard.vbs when idle (never costs AI tokens).
+  if (!hasPendingBundledChanges()) {
     maybeLaunchApp(input.fullyIdle);
   }
 
-  // Part B: forgot-to-rebuild / forgot-to-commit guard (at most once per turn).
+  // Part B: forgot-to-commit guard (at most once per turn).
+  // (No PyInstaller rebuild guard — the app launches directly via scripts\launch_dashboard.vbs.)
   if (input.continuationActive === true) emit({});
   const lastUser = String(input.lastUserInput || '').toLowerCase();
   if (/(^|\s)(\/newchat|new\s+chat|\/switchcoders|switch\s+coders)\b/.test(lastUser)) emit({});
@@ -180,21 +179,6 @@ try {
   if (!info.edited.length) emit({});
 
   const uncommitted = getUncommitted(info.edited);
-  if (info.needsBuild && uncommitted.length) {
-    emit({
-      decision: 'continue',
-      reason: 'Stop guard: you changed bundled app file(s) (' + info.bundledEdited.slice(0, 5).join(', ') +
-        ') without running scripts\\build_exe.bat afterwards, and file(s) are still uncommitted (' +
-        uncommitted.slice(0, 5).join(', ') + '). Rebuild via a Hydrogen implementer helper (verify RESULT: ALL MARKERS IN BUNDLE), then commit and push before finishing.'
-    });
-  }
-  if (info.needsBuild) {
-    emit({
-      decision: 'continue',
-      reason: 'Stop guard: you changed bundled app file(s) (' + info.bundledEdited.slice(0, 5).join(', ') +
-        ') without running scripts\\build_exe.bat afterwards. Rebuild via a Hydrogen implementer helper and verify RESULT: ALL MARKERS IN BUNDLE before finishing.'
-    });
-  }
   if (uncommitted.length) {
     emit({
       decision: 'continue',
