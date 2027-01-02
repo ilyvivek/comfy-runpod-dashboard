@@ -9,6 +9,7 @@ The router is included in main.py with one line. All log lines start with
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -334,7 +335,9 @@ def _album_image_path(image: Dict[str, Any]) -> Path | None:
 
 @router.get("/api/appearance/albums")
 async def list_albums() -> JSONResponse:
-    albums = [_favorites_album()] + list(load_settings().get("albums", []))
+    # Checking every starred picture on disk took 1.7 s at app start (2027-01-01); a thread keeps
+    # the server answering meanwhile.
+    albums = await asyncio.to_thread(lambda: [_favorites_album()] + list(load_settings().get("albums", [])))
     return JSONResponse({"albums": [dict(_album_summary(a), images=a.get("images", []), builtin=bool(a.get("builtin"))) for a in albums]})
 
 

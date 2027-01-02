@@ -118,6 +118,12 @@ def list_listeners() -> list[dict[str, Any]]:
     return load_listeners()
 
 
+def has_listener_for(event_type: str) -> bool:
+    """True when an enabled listener waits for this event (cheap: needs no app snapshot)."""
+    return any(l.get("enabled") and (l.get("condition") or {}).get("event") == event_type
+               for l in load_listeners())
+
+
 def matching_listeners(event_type: str, state: dict[str, Any]) -> list[dict[str, Any]]:
     """Return the enabled listeners whose condition matches the given event.
 

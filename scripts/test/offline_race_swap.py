@@ -19,6 +19,7 @@ data_paths.data_dir = lambda: TMP                                # before anythi
 
 from backend import generation_facts, gpu_cooldowns, gpu_preferences, gpu_stats, loop_lag, session_ctx, sessions_api  # noqa: E402
 from backend import runpod_manager as rpm                        # noqa: E402
+import backend.main                                              # noqa: E402,F401  (loaded now: it takes seconds, and case 1 has a 1.5 s limit)
 from backend.runpod_manager import PodState, pod_managers        # noqa: E402
 
 logging.getLogger().setLevel(logging.CRITICAL)

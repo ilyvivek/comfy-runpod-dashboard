@@ -568,7 +568,7 @@ def _fire_listeners_for_event(event: dict[str, Any]) -> None:
     must not break the broadcast.
     """
     try:
-        from backend.agent_listeners import matching_listeners
+        from backend.agent_listeners import has_listener_for, matching_listeners
         from backend.assistant import build_debug_state
 
         etype = event.get("type", "")
@@ -579,6 +579,10 @@ def _fire_listeners_for_event(event: dict[str, Any]) -> None:
         }
         cond_event = event_map.get(etype)
         if not cond_event:
+            return
+        # The app snapshot reads the whole tracking file (a 1.0 s freeze on 2027-01-01), so it is
+        # only built when a listener is waiting for this event.
+        if not has_listener_for(cond_event):
             return
         state = build_debug_state()
         matches = matching_listeners(cond_event, state)

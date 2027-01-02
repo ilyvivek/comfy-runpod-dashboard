@@ -220,10 +220,57 @@ async def vram_checks() -> None:
           f"same sample recorded, got {recorded}")
 
 
+async def small_pause_checks() -> None:
+    from backend import agent_listeners, appearance, assistant
+    real_fav, real_state = appearance._favorites_album, assistant.build_debug_state
+
+    def slow_fav():
+        time.sleep(0.4)
+        return {"id": "fav", "name": "Favorites", "images": [], "builtin": True}
+
+    replies: list = []
+
+    async def albums():
+        replies.append(json.loads((await appearance.list_albums()).body))
+
+    appearance._favorites_album = slow_fav
+    try:
+        gap = await longest_freeze(albums)
+    finally:
+        appearance._favorites_album = real_fav
+    check(gap < 0.2, f"album list froze the loop {gap:.3f} s")
+    check([a["id"] for a in replies[0]["albums"]][:1] == ["fav"], "album list still starts with Favorites")
+
+    built: list[int] = []
+    ran: list[str] = []
+
+    async def fake_run(listener, event):
+        ran.append(listener["id"])
+
+    real_run, main._run_listener = main._run_listener, fake_run
+    assistant.build_debug_state = lambda *a, **k: built.append(1) or {}
+    try:
+        main._fire_listeners_for_event({"type": "generation_done"})
+        check(not built, "no listener: app snapshot not built")
+        lst = agent_listeners.add_listener({"event": "generation_done"}, "x")
+        main._fire_listeners_for_event({"type": "pod_ready"})
+        check(not built, "listener for another event: app snapshot not built")
+        main._fire_listeners_for_event({"type": "generation_done"})
+        await asyncio.sleep(0.01)
+        check(built == [1] and ran == [lst["id"]], "matching listener still fires")
+        agent_listeners.set_enabled(lst["id"], False)
+        main._fire_listeners_for_event({"type": "generation_done"})
+        await asyncio.sleep(0.01)
+        check(built == [1] and len(ran) == 1, "switched-off listener stays quiet")
+    finally:
+        main._run_listener, assistant.build_debug_state = real_run, real_state
+
+
 async def run() -> None:
     await tls_checks()
     await registry_checks()
     await vram_checks()
+    await small_pause_checks()
 
 
 try:
