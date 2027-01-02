@@ -180,6 +180,7 @@ html.ah .ah-gal-search-clear {
     font-size: 13px;
 }
 
+html.ah .ah-gal-search-clear[hidden] { display: none; }
 html.ah .ah-gal-search-clear:hover {
     background: var(--hover);
     color: var(--text);
@@ -187,6 +188,23 @@ html.ah .ah-gal-search-clear:hover {
 
 html.ah .ah-gal-spacer {
     flex: 1 1 0;
+}
+
+/* Wider than a phone: the search box shrinks (and the spacer gives way) so the header stays on one row. */
+@media (min-width: 721px) {
+    html.ah .ah-gal-search { flex: 100 1 0; min-width: 120px; }
+}
+@media (min-width: 721px) and (max-width: 1150px) {
+    html.ah .ah-gal-head { gap: 8px; padding-left: 14px; padding-right: 12px; }
+    html.ah .ah-gal-spacer { display: none; }
+}
+@media (min-width: 721px) and (max-width: 1060px) {
+    html.ah .ah-gal-head { gap: 6px; padding-left: 10px; padding-right: 8px; }
+    html.ah .ah-gal-title { font-size: 22px; }
+    html.ah .ah-gal-tab { padding: 0 7px; }
+    html.ah .ah-gal-tab.add { min-width: 28px; padding: 0 6px; }
+    html.ah .ah-gal-tab-n { margin-left: 4px; }
+    html.ah .ah-gal-head .ah-gal-groupby, html.ah .ah-gal-head .ah-gal-btn { padding-left: 9px; padding-right: 9px; }
 }
 
 html.ah .ah-gal-groupby {

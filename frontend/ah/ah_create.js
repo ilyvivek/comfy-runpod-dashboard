@@ -943,7 +943,7 @@
             listed.add(e);
             Object.assign(e, { last: p, at: now, gone: false });
             if (!e.first_at) e.first_at = now;
-            if (p.comfy_ready && !e.ready_at) e.ready_at = now;
+            if (p.comfy_ready && !e.ready_at) { e.ready_at = Number(p.ready_at) > 0 ? Number(p.ready_at) : now; e.ready_seen = now; }
             const kept = p.session_id !== S.activeId && POD_STASH.get(p.session_id);
             if (kept && Number(p.estimated_cost) > 0) kept.G.lastCost = Number(p.estimated_cost);
         }
@@ -973,6 +973,16 @@
             clog(`Could not save the pod cost of session ${sid}: ` + (e && e.message || e), "warn");
         }
     }
+    // Where this card's launch began: the backend's launch time when the page only made the card later.
+    function podStartBase(rec) {
+        const launched = Number(rec.launch_at) || 0;
+        return launched && launched < rec.t_launch ? launched : rec.t_launch;
+    }
+    // The backend's own ready time, unless it is from before this launch (an earlier run of the pod).
+    function podReadyTime(rec, readyAt, fallback) {
+        const at = Number(readyAt) || 0;
+        return at > 0 && at >= podStartBase(rec) ? at : fallback;
+    }
     // The open session's pod cards catch up with what the live list showed while it was in the background.
     function applySeenPods(sid, relaunchAt) {
         for (const e of (LEDGER.get(sid) || new Map()).values()) {
@@ -995,7 +1005,7 @@
             if (Number(p.runtime_seconds) > (rec.run_s || 0)) rec.run_s = Number(p.runtime_seconds);
             if (billed) { rec.bill_at = billed; if (!rec.billing_at) rec.billing_at = billed; }
             if (Number(p.launch_started_at) > 0 && !rec.launch_at) rec.launch_at = Number(p.launch_started_at);
-            if (e.ready_at && !rec.t_ready) rec.t_ready = e.ready_at;
+            if (e.ready_at && !rec.t_ready) rec.t_ready = podReadyTime(rec, e.ready_at, e.ready_seen);
             if (e.gone) closePodRecord(rec, "its pod ended while another session was open", e.at);
             else scheduleSave("its pod card caught up");
         }
@@ -1241,6 +1251,8 @@
                 changed = true;
             }
         }
+        // A running job of this session has no output file name yet, so an unmatched picture may still be its result.
+        const unfinished = (S.queueJobs || []).some((j) => JOB_LIVE.includes(String(j.status || "").toLowerCase()) && jobOwner(j) === S.activeId);
         // finished images shown by the classic panel that no job record covers
         document.querySelectorAll("#chat-gen-list .msg-image, #assistant-messages .msg-image").forEach((card) => {
             const img = card.querySelector("img, video");
@@ -1250,7 +1262,7 @@
             const covered = Array.from(byKey.values()).some((r) => r.name === name);
             if (!S.owner[key]) {
                 if (covered || new Set(ses.owned_keys || []).has(key)) { S.owner[key] = S.activeId; claimed++; }
-                else {
+                else if (!unfinished) {   // left undecided while a job runs; a later pass decides
                     S.owner[key] = "-";
                     clog(`Image ${name} is NOT counted in session "${ses.title}" (${S.activeId}): it is not in this session's own list and none of this session's jobs made it.`);
                 }
@@ -3043,7 +3055,7 @@
         const durs = timed.map((r) => (r.gen ? Number(r.dur) || 0 : 0)).filter(Boolean);
         // A card opened long after the pod started billing (a pod that was already running) cannot say this.
         const basis = rec.billing_at || rec.launch_at || 0;
-        const basisOk = basis > 0 && basis >= (rec.t_launch || 0) - 30 && fins.length && Math.min(...fins) >= basis;
+        const basisOk = basis > 0 && basis >= (podStartBase(rec) || 0) - 30 && fins.length && Math.min(...fins) >= basis;
         const c1 = chatCostNow();
         const aiCost = (rec.chat0 != null && c1 != null) ? Math.max(0, c1 - rec.chat0) : null;
         // no pod id was ever reported for this launch: nothing was created, so nothing is billed and no old pod numbers may appear
@@ -3052,7 +3064,7 @@
         const gb = refused ? null : G.boot;
         const st = {
             gpu: rec.gpu || null, cloud: rec.cloud || null, provider: rec.provider || "", provider_label: rec.provider_label || "", rate: rec.rate != null ? rec.rate : null,
-            start_s: rec.t_ready ? Math.max(0, Math.round(rec.t_ready - rec.t_launch)) : null,
+            start_s: rec.t_ready ? Math.max(0, Math.round(rec.t_ready - podStartBase(rec))) : null,
             run_s: rec.run_s ? Math.round(rec.run_s) : null,
             cost: rec.cost != null ? rec.cost : null,
             done_n: done.length, fail_n: failed.length,
@@ -3125,7 +3137,7 @@
                 clog(`Pod billing started at ${new Date(op.billing_at * 1000).toLocaleTimeString()} (launch started ${Number(st.launch_started_at) > 0 ? new Date(st.launch_started_at * 1000).toLocaleTimeString() : "not reported"}).`);
                 scheduleSave("billing started");
             }
-            if (st.pod_id && (status === "ready" || (status === "running" && st.comfy_ready)) && !op.t_ready) { op.t_ready = now; clog(`Pod ready ${Math.round(now - op.t_launch)} s after the GPU race started.`); scheduleSave("the pod became ready"); }
+            if (st.pod_id && (status === "ready" || (status === "running" && st.comfy_ready)) && !op.t_ready) { op.t_ready = podReadyTime(op, st.ready_at, now); clog(`Pod ready ${Math.round(op.t_ready - podStartBase(op))} s after the GPU race started.`); scheduleSave("the pod became ready"); }
         } else if (op.seen_live || now - op.t_launch > 90) {
             closePodRecord(op, "the pod is " + status);
         }

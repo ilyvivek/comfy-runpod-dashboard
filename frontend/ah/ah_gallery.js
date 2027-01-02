@@ -395,9 +395,12 @@
         }
         f.pending = false;
         if (state.session !== f) return;
-        const n = state.items.filter((it) => inSession(f, it)).length;
-        glog(`Session filter "${f.title}": ${keys.length} saved key(s), ${n} of ${state.items.length} gallery item(s) match.`);
         renderGallery();
+        // Count only against the list loaded after the filter was set: wait for a load still in flight (it never rejects).
+        for (let i = 0; i < 3 && _refreshPromise; i++) await _refreshPromise.catch(() => {});
+        const n = state.items.filter((it) => inSession(f, it)).length;
+        const failed = state.loadError ? ` The gallery list failed to load (${state.loadError}), so the count uses what was already loaded.` : "";
+        glog(`Session filter "${f.title}": ${keys.length} saved key(s), ${n} of ${state.items.length} gallery item(s) match.${failed}`);
     }
 
     function showSession(o) {
