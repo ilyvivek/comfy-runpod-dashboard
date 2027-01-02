@@ -177,10 +177,12 @@ async def run(req: EngineRequest, stream: bool = True) -> AsyncIterator[dict]:
         limits = await limits_mod.agy_limits(req.model)
         if not limits:
             limits = limits_mod.last_limits(ENGINE_ID + ":" + limits_mod.agy_family(req.model))
+        cache_read = int(u.get("cache_read_tokens") or 0)
         usage = make_usage(
             ENGINE_ID, init.get("model") or req.model,
-            input_tokens=int(u.get("input_tokens") or 0), output_tokens=int(u.get("output_tokens") or 0),
-            cached_tokens=int(u.get("cache_read_tokens") or 0), thinking_tokens=int(u.get("thinking_tokens") or 0),
+            # this CLI counts cached input apart; everywhere else the input total includes it
+            input_tokens=int(u.get("input_tokens") or 0) + cache_read, output_tokens=int(u.get("output_tokens") or 0),
+            cached_tokens=cache_read, thinking_tokens=int(u.get("thinking_tokens") or 0),
             context_window=limits_mod.known_context_window(req.model), duration_s=float(result.get("duration_seconds") or dur),
             limits=limits, role=req.role, served_by="Google plan (Antigravity)",
         )

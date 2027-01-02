@@ -83,7 +83,15 @@ def _save_unlocked(data: dict[str, Any]) -> None:
     tmp = f.with_name(f.name + ".tmp")
     _CACHE["stamp"] = None
     tmp.write_text(json.dumps(data, ensure_ascii=False, default=str), encoding="utf-8")
-    os.replace(tmp, f)
+    for attempt in range(5):   # another program (a virus scanner, a backup) can hold the file for a moment
+        try:
+            os.replace(tmp, f)
+            break
+        except OSError as exc:
+            if attempt == 4:
+                raise
+            logger.info("[GenFacts] %s is busy (%s); trying again (%d of 5).", f.name, exc, attempt + 2)
+            time.sleep(0.05 * (attempt + 1))
 
 
 def record(path: Path | str, facts: dict[str, Any], replace: bool = False) -> bool:

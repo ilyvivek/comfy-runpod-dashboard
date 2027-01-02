@@ -156,7 +156,18 @@ async def _actor_log_middleware(request, call_next):
             logger.info("[Actor] %s %s %s%s", actor, request.method, request.url.path, extra)
     except Exception:
         pass
-    return await call_next(request)
+    # Session calls should answer at once (naming waits for the AI): a slow one is logged to find what holds it up.
+    path = request.url.path
+    if not path.startswith("/api/sessions") or path.endswith("/autoname"):
+        return await call_next(request)
+    started = time.monotonic()
+    response = await call_next(request)
+    took = time.monotonic() - started
+    if took >= 1.0:
+        from backend import loop_lag
+        logger.warning("[Timing] %s %s took %.1f s (expected under 1 s); longest server pause meanwhile %.1f s.",
+                       request.method, path, took, loop_lag.worst_since(started))
+    return response
 
 
 @app.middleware("http")
@@ -765,6 +776,8 @@ async def on_startup() -> None:
     dropdown never shows dead entries (user mandate 2026-09-22). Recipe
     workflows are never touched. Also pruned on every /api/workflows call and
     after every successful generation."""
+    from backend import loop_lag
+    loop_lag.start()
     try:
         from backend.recipe_library import prune_ai_workflows
         prune_ai_workflows()

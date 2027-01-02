@@ -913,12 +913,21 @@ def _is_experiment(session_id: str) -> bool:
         return bool(_find_unlocked(_store_unlocked().dump(), session_id).get("is_experiment"))
 
 
+def _free_title(title: str, taken: set[str]) -> str:
+    """The title itself, or '<title> (2)', '(3)' and so on when another session already has it."""
+    used = {t.strip().lower() for t in taken}
+    out, n = title, 2
+    while out.strip().lower() in used:
+        out, n = f"{title[:110]} ({n})", n + 1
+    return out
+
+
 def _apply_title(session_id: str, title: str, source: str) -> dict[str, Any]:
     with _lock:
         _, found, data = _edit_unlocked(session_id)
         # Do not overwrite a title the user typed while the AI was thinking.
         if found.get("named_by_ai") or str(found.get("title") or "") in ("New session", "New experiment", ""):
-            found["title"] = title
+            found["title"] = _free_title(title, {str(s.get("title") or "") for s in data["sessions"] if s.get("id") != session_id})
             found["named_by_ai"] = True
             found["updated_at"] = time.time()
             _save_unlocked(data, {session_id})

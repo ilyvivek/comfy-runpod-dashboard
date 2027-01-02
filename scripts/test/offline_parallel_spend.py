@@ -158,6 +158,7 @@ async def outcome(task):
 
 
 def reset(limit=80.0):
+    rpm._ENDED_POD_IDS.clear()   # the fake API reuses pod ids, RunPod does not
     for m in pod_managers.all():
         m.state, m._creating = PodState(), False
         m._all_pod_ids.clear()

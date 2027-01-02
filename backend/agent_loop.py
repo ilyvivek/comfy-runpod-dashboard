@@ -470,7 +470,7 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
                 data = resp.json()
                 if "error" in data:
                     return {"error": str(data.get("error"))}
-                turn_guard.note_call_size(_size_track, messages, data.get("usage"), get_active_model())
+                turn_guard.note_call_size(_size_track, messages, data.get("usage"), data.get("model") or get_active_model())
                 try:
                     _msg = data["choices"][0]["message"]
                     reply = _msg.get("content") or ""

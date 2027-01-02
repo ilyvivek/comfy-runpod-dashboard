@@ -3974,7 +3974,7 @@ async def _chat_inner(
                     await asyncio.sleep(2 * attempt)
                 continue
             _apply_usage_meta(_last_usage, data, _selection_info)
-            turn_guard.note_call_size(_size_track, messages, data.get("usage"), get_active_model())
+            turn_guard.note_call_size(_size_track, messages, data.get("usage"), data.get("model") or get_active_model())
             _record_call_usage(data, _selection_info, attempt=attempt, turn_id=_turn_id, latency_ms=latency_ms, stream=False, image_count=_image_count)
             try:
                 msg = data["choices"][0]["message"]
@@ -4777,7 +4777,7 @@ async def _chat_stream_inner(
                         )
                     _call_data = {"id": _stream_meta.get("id"), "model": _stream_meta.get("model"), "provider": _stream_meta.get("provider"), "usage": _last_call_usage}
                     _apply_usage_meta(_last_usage, _call_data, _selection_info)
-                    turn_guard.note_call_size(_size_track, messages, _last_call_usage, get_active_model())
+                    turn_guard.note_call_size(_size_track, messages, _last_call_usage, _call_data.get("model") or get_active_model())
                     _record_call_usage(_call_data, _selection_info, attempt=attempt, turn_id=_turn_id, latency_ms=latency_ms, stream=True, image_count=_image_count)
                     clean_reply, actions, invalid_block, json_error, plan, _raw_plan = _extract_actions(reply)
                     logger.info("[Assistant] Streamed reply received (%d characters, %d proposed action(s), %d plan step(s), %d reasoning chars) on attempt %d.", len(clean_reply), len(actions), len(plan), len(reasoning), attempt)
