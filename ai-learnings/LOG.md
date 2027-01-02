@@ -1575,3 +1575,11 @@ Next time: give the pod-file part its own chat, and cap code prints to the named
 - What went well: Batched initial reads + web research + CLI check in turn 1; installed both skills in parallel with reading existing rules/tokens in turn 2; wrote DESIGN.md and updated all 3 rule files in parallel in turn 4.
 - Misses: None — clean, fast, zero protected files touched, no unnecessary rebuild.
 - Strategy for next time: Keep batching independent installs, reads, and rule edits into single turns.
+
+## 2027-01-01 — Antigravity — Fix uv binary invocation in bootstrap and allow unselecting GPU back to Auto
+
+- **Task:** Fix `uv` binary invocation in `backend/runpod_manager.py` (both parked-venv and non-persist branches) and allow unselecting GPU back to Auto in `frontend/app.js`.
+- **Numbers:** 39 main API steps total across chat (avg 88k/step, 90% cache); 7 Hydrogen Low helpers (5–11 steps each; 1 investigator `e1ec67da` averaged 129k in 6 steps from reading boot logs, implementer `30838a8b` took 11 steps at avg 33k). 0 foreground waits >60s, 0 polling, 0 protected files touched.
+- **What went well:** Clean 2-file fix (`0520a99`), background build passed (`RESULT: ALL MARKERS IN BUNDLE`), app left running.
+- **Misses:** Investigator `e1ec67da` averaged 129k in 6 steps (likely printed a large log slice before filtering).
+- **Next time:** Remind investigators to cap `Select-String` / log outputs strictly to <=80 lines per command.
