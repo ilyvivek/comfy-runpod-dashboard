@@ -174,11 +174,25 @@ def _progress_from_log(tail: str) -> str:
     return ""
 
 
+def _default_training_steps(lora_type: str, steps: int | None) -> int:
+    """Return clamped steps if explicitly set, or a smart default by lora_type."""
+    raw = int(steps or 0)
+    if raw > 0:
+        return max(100, min(raw, 10000))
+    lt = str(lora_type or "").strip().lower()
+    if lt in ("face", "part"):
+        return 1000
+    if lt in ("body_type", "character"):
+        return 1400
+    return 1500
+
+
 def build_training_config(
     name: str,
     trigger_word: str,
     steps: int,
     caption: str,
+    lora_type: str = "",
 ) -> str:
     """The ai-toolkit YAML config for a Krea-2-Turbo person LoRA.
 
@@ -186,7 +200,7 @@ def build_training_config(
     with the VERIFIED arch "krea2". Sampling is disabled (every sample costs
     pod minutes; the user tests the LoRA in the app after training).
     """
-    steps = max(100, min(int(steps or 2000), 10000))
+    steps = _default_training_steps(lora_type, steps)
     trig = str(trigger_word or "").strip()
     cap = str(caption or "").strip() or trig
     # The dataset captions are written by the training command; this default
@@ -334,11 +348,11 @@ def build_training_bootstrap() -> str:
         f"if [ -f {COMFYUI_DIR}/requirements.txt ] && [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then timeout 600 pip install -q -r {COMFYUI_DIR}/requirements.txt && touch {COMFYUI_DIR}/requirements.txt.installed || echo '[bootstrap] WARNING: ComfyUI pip FAILED'; fi",
         # ai-toolkit (the trainer).
         'python3 /tmp/pod_status.py stage "Installing the LoRA trainer (ai-toolkit)" 2>/dev/null || true',
-        "if [ ! -d /ai-toolkit ]; then timeout 300 git clone --depth 1 https://github.com/ostris/ai-toolkit /ai-toolkit || echo '[bootstrap] WARNING: ai-toolkit clone FAILED'; fi",
-        "if [ -d /ai-toolkit ]; then cd /ai-toolkit && (timeout 900 pip install -q -r requirements.txt && echo '[bootstrap] ai-toolkit pip OK' || echo '[bootstrap] WARNING: ai-toolkit pip FAILED (training will report the error)'); fi",
+        "if [ ! -d /ai-toolkit ]; then timeout 300 git clone --depth 1 https://github.com/ostris/ai-toolkit /ai-toolkit || { echo '[bootstrap] FATAL: ai-toolkit clone FAILED'; exit 1; }; fi",
+        "if [ -d /ai-toolkit ]; then cd /ai-toolkit && (timeout 900 pip install -q -r requirements.txt && echo '[bootstrap] ai-toolkit pip OK' || { echo '[bootstrap] FATAL: ai-toolkit pip FAILED'; exit 1; }); fi",
         # DIAGNOSTIC (fix 2026-11-26): record whether the trainer entrypoint
         # exists, so a failed clone is visible in the bootstrap log.
-        'if [ -f /ai-toolkit/run.py ]; then echo "[bootstrap] ai-toolkit run.py present"; else echo "[bootstrap] WARNING: /ai-toolkit/run.py is MISSING — the clone failed"; fi',
+        'if [ -f /ai-toolkit/run.py ]; then echo "[bootstrap] ai-toolkit run.py present"; else echo "[bootstrap] FATAL: /ai-toolkit/run.py is MISSING — the clone failed"; exit 1; fi',
         'echo "[bootstrap] TIMING: trainer ready at $(( $(date +%s) - BOOT_T0 )) s"',
         # ---- ComfyUI dependency repair (fix 2026-11-26, revised after a live
         # failure). Current ComfyUI imports `av.video.reformatter.ColorPrimaries`
@@ -443,6 +457,7 @@ async def start_training(
         unique_name = f"{safe_name}_{_n}"
         _n += 1
 
+    resolved_steps = _default_training_steps(lora_type, steps)
     run_id = _new_run_id()
     manager = RunPodManager(training=True)
     run: dict[str, Any] = {
@@ -450,7 +465,7 @@ async def start_training(
         "status": "launching",
         "name": unique_name,
         "trigger_word": trig,
-        "steps": int(steps or 2000),
+        "steps": resolved_steps,
         "photo_count": len(photos),
         "pod_id": "",
         "gpu_label": "",
@@ -477,8 +492,8 @@ async def start_training(
         _runs[run_id] = run
 
     logger.info(
-        "[LoRATrain] Run %s STARTED by the user: name='%s' trigger='%s' steps=%d photos=%d (GPU auto-picked, >= %d GB).",
-        run_id, unique_name, trig, int(steps or 2000), len(photos), TRAINING_MIN_VRAM_GB,
+        "[LoRATrain] Run %s STARTED by the user: name='%s' trigger='%s' steps=%d photos=%d (GPU %s, >= %d GB).",
+        run_id, unique_name, trig, resolved_steps, len(photos), gpu_id or "auto-picked", TRAINING_MIN_VRAM_GB,
     )
     try:
         # GPU AUTO-PICK (user request 2026-11-26): training uses the SAME ladder
@@ -487,15 +502,18 @@ async def start_training(
         # 12B trainer) via min_vram_gb; the ladder then picks from the catalog.
         catalog = await manager.list_gpu_types()
         candidates = [g for g in catalog if (g.get("vram_gb") or 0) >= TRAINING_MIN_VRAM_GB]
-        if not candidates:
+        if not gpu_id:
+            # Prefer fast 24 GB+ cards (e.g. RTX 4090) when auto-picking.
+            candidates.sort(key=lambda g: 0 if "4090" in str(g.get("id") or g.get("label") or "") else 1)
+        if not candidates and not gpu_id:
             raise RuntimeError(
                 "No GPU with at least 24 GB of VRAM is available right now — training a 12B model "
                 "needs a big card. Try again later."
             )
         state = await manager.create_pod(
-            gpu_id="",
-            gpu_label="",
-            cost_per_hr=0.0,
+            gpu_id=str(gpu_id or "").strip(),
+            gpu_label=str(gpu_label or "").strip(),
+            cost_per_hr=float(cost_per_hr or 0.0),
             models=[],           # the trainer downloads the base model itself from HF
             custom_nodes=[],
             container_disk_gb=TRAINING_DISK_GB,
@@ -503,6 +521,7 @@ async def start_training(
             fallback_strategy="cheapest_fit",
             min_vram_gb=TRAINING_MIN_VRAM_GB,
             bootstrap_override=build_training_bootstrap(),
+            user_picked=bool(str(gpu_id or "").strip()),
         )
         _chosen = next((g for g in catalog if g.get("id") == (state.gpu_id or "")), None)
         # CANCELLED DURING DEPLOY (fix 2026-11-26): if the user cancelled while the
@@ -523,7 +542,7 @@ async def start_training(
                  boot_stage="Pod launched — installing ComfyUI and the trainer…")
         logger.info("[LoRATrain] Run %s pod GPU: %s ($%.2f/hr).", run_id, run["gpu_label"] or state.gpu_id or "?", run["cost_per_hr"])
         task = asyncio.create_task(_drive_training(
-            run_id, photos, unique_name, trig, caption, int(steps or 2000),
+            run_id, photos, unique_name, trig, caption, resolved_steps,
             captions=captions, lora_type=lora_type, target_kind=target_kind,
             target_id=target_id, base_model=base_model, note=note, started_by=started_by,
         ))

@@ -5206,13 +5206,14 @@ class RunPodManager:
         except ProviderUnavailable as exc:
             if cloud_tag:
                 _fail_gpu = gpu_order[0] if gpu_order else (preferred_gpu_id or label)
-                try:
-                    from backend.gpu_stats import record_boot_failure
-                    from backend.gpu_cooldowns import record_outcome
-                    record_boot_failure(_fail_gpu, cloud_tag, None)
-                    record_outcome(_fail_gpu, cloud_tag, ok=False, reason=str(exc)[:160])
-                except Exception:
-                    pass
+                if not self._is_training_pod:
+                    try:
+                        from backend.gpu_stats import record_boot_failure
+                        from backend.gpu_cooldowns import record_outcome
+                        record_boot_failure(_fail_gpu, cloud_tag, None)
+                        record_outcome(_fail_gpu, cloud_tag, ok=False, reason=str(exc)[:160])
+                    except Exception:
+                        pass
             friendly = (
                 f"{label} had no capacity right now ({_redact(str(exc))[:200]}). This is normal at busy times — "
                 "try again in a few minutes, or pick another option under Settings > Where to generate."
@@ -5223,13 +5224,14 @@ class RunPodManager:
         except Exception as exc:
             if cloud_tag and (gpu_order or preferred_gpu_id):
                 _fail_gpu = gpu_order[0] if gpu_order else preferred_gpu_id
-                try:
-                    from backend.gpu_stats import record_boot_failure
-                    from backend.gpu_cooldowns import record_outcome
-                    record_boot_failure(_fail_gpu, cloud_tag, None)
-                    record_outcome(_fail_gpu, cloud_tag, ok=False, reason=str(exc)[:160])
-                except Exception:
-                    pass
+                if not self._is_training_pod:
+                    try:
+                        from backend.gpu_stats import record_boot_failure
+                        from backend.gpu_cooldowns import record_outcome
+                        record_boot_failure(_fail_gpu, cloud_tag, None)
+                        record_outcome(_fail_gpu, cloud_tag, ok=False, reason=str(exc)[:160])
+                    except Exception:
+                        pass
             logger.error("[PodManager] %s deploy FAILED: %s", label, _redact(str(exc)))
             try:
                 n = await asyncio.wait_for(prov.terminate_owned(self._provider_owner, "deploy failed"), timeout=30.0)
@@ -6350,7 +6352,7 @@ class RunPodManager:
                 return
             if not ready:
                 logger.info("[PodManager] RACE RUNNER-UP %s (%s): ComfyUI not ready after %.0f s (limit %.0f s) — terminating it.", pid, label, _el, _limit_s)
-                if not self._shutting_down:
+                if not self._is_training_pod and not self._shutting_down:
                     try:
                         from backend.gpu_stats import record_boot_failure
                         from backend.gpu_cooldowns import record_outcome
@@ -6408,14 +6410,15 @@ class RunPodManager:
                 self._background_boots.pop(pid, None)
                 self._runner_up_tasks.pop(pid, None)
                 self._parked_pods = [e for e in self._parked_pods if e.get("pod_id") != pid]
-                try:
-                    from backend.gpu_stats import record_boot
-                    from backend.gpu_cooldowns import record_outcome
-                    record_boot(gpu.get("id"), cloud_type, _el, media=purpose or "image")
-                    record_outcome(gpu.get("id"), cloud_type, ok=True,
-                                   reason=f"runner-up promoted: ready in {_el:.0f} s")
-                except Exception as _gs_exc:
-                    logger.info("[PodManager] Promoted runner-up gpu_stats record failed (%s) — stats only.", _gs_exc)
+                if not self._is_training_pod:
+                    try:
+                        from backend.gpu_stats import record_boot
+                        from backend.gpu_cooldowns import record_outcome
+                        record_boot(gpu.get("id"), cloud_type, _el, media=purpose or "image")
+                        record_outcome(gpu.get("id"), cloud_type, ok=True,
+                                       reason=f"runner-up promoted: ready in {_el:.0f} s")
+                    except Exception as _gs_exc:
+                        logger.info("[PodManager] Promoted runner-up gpu_stats record failed (%s) — stats only.", _gs_exc)
                 # The replaced pod gets its new owner here, before the first await: this is the only place that decides
                 # whether it boots on and parks (parking on) or is deleted.
                 if (self.park_enabled and self.park_race_losers and not self._is_training_pod
@@ -6452,14 +6455,15 @@ class RunPodManager:
             logger.info("[PodManager] RACE RUNNER-UP %s (%s): ComfyUI ready after %.0f s (limit %.0f s) — parking it.", pid, label, _el, _limit_s)
             if pid not in self._boot_recorded_pod_ids:
                 self._boot_recorded_pod_ids.add(pid)
-                try:
-                    from backend.gpu_stats import record_boot
-                    from backend.gpu_cooldowns import record_outcome
-                    record_boot(gpu.get("id"), cloud_type, _el, media=purpose or "image")
-                    record_outcome(gpu.get("id"), cloud_type, ok=True,
-                                   reason=f"runner-up ready in {_el:.0f} s and parked")
-                except Exception as _gs_exc:
-                    logger.info("[PodManager] Runner-up gpu_stats record failed (%s) — stats only.", _gs_exc)
+                if not self._is_training_pod:
+                    try:
+                        from backend.gpu_stats import record_boot
+                        from backend.gpu_cooldowns import record_outcome
+                        record_boot(gpu.get("id"), cloud_type, _el, media=purpose or "image")
+                        record_outcome(gpu.get("id"), cloud_type, ok=True,
+                                       reason=f"runner-up ready in {_el:.0f} s and parked")
+                    except Exception as _gs_exc:
+                        logger.info("[PodManager] Runner-up gpu_stats record failed (%s) — stats only.", _gs_exc)
             # PRE-PARK GUARD: custom-node installation must be complete; the runner-up window still applies.
             _setup = await self._wait_setup_complete_before_park(pid, deadline_mono=t0 + _limit_s)
             if _setup == "aborted":
@@ -8028,11 +8032,12 @@ class RunPodManager:
                     self._boot_speed_recorded_for = self.state.pod_id
                     logger.info("[PodManager] Model downloads on this pod: %.0f MB in %.0f s = %.1f MB/s average (%s, %s cloud). For reference: Secure data-center pods measured ~350-520 MB/s, Community machines ~60-120 MB/s (network probe 2026-12-19).",
                                 total, _dl1 - _dl0, _avg, self.state.gpu_label or self.state.gpu_id, self.state.cloud_type or "?")
-                    try:
-                        from backend.gpu_stats import record_download_speed
-                        record_download_speed(self.state.gpu_id, self.state.cloud_type, _avg, total, _dl1 - _dl0)
-                    except Exception as exc:
-                        logger.warning("[PodManager] Could not record the download speed: %s", exc)
+                    if not self._is_training_pod:
+                        try:
+                            from backend.gpu_stats import record_download_speed
+                            record_download_speed(self.state.gpu_id, self.state.cloud_type, _avg, total, _dl1 - _dl0)
+                        except Exception as exc:
+                            logger.warning("[PodManager] Could not record the download speed: %s", exc)
         if event.get("stage"):
             self._boot_last_stage = str(event["stage"])
         if event.get("stage_secs") and event["stage_secs"] != getattr(self, "_boot_last_stage_secs", None):
@@ -8231,19 +8236,20 @@ class RunPodManager:
                             "[PodManager] BOOT FAILURE recorded at the %.0f s mark (user %s threshold %.0f s) — ComfyUI was not ready in time. The failure counts for this GPU+cloud pair no matter what happens next (the pod keeps booting and may still generate).",
                             _elapsed, _thr_kind, _fail_threshold_s,
                         )
-                        try:
-                            from backend.gpu_cooldowns import record_outcome
-                            from backend.gpu_stats import record_boot_failure
-                            record_outcome(self.state.gpu_id, self.state.cloud_type, ok=False,
-                                           reason=f"ComfyUI was not ready at the {_fail_threshold_s:.0f} s mark (still booting)")
-                            record_boot_failure(self.state.gpu_id, self.state.cloud_type, None,
-                                                media=getattr(self.state, "media", "image") or "image")
-                            # FAST-BOOT (2026-11-29): over-threshold OR never-ready is the
-                            # SAME failure trial for the DC/GPU-universe (binary by
-                            # threshold — identical to gpu_stats semantics).
-                            self._record_dc_boot(None, False)
-                        except Exception as _cd_exc:
-                            logger.info("[PodManager] GPU cooldown threshold record failed (%s) — cooldowns only.", _cd_exc)
+                        if not self._is_training_pod:
+                            try:
+                                from backend.gpu_cooldowns import record_outcome
+                                from backend.gpu_stats import record_boot_failure
+                                record_outcome(self.state.gpu_id, self.state.cloud_type, ok=False,
+                                               reason=f"ComfyUI was not ready at the {_fail_threshold_s:.0f} s mark (still booting)")
+                                record_boot_failure(self.state.gpu_id, self.state.cloud_type, None,
+                                                    media=getattr(self.state, "media", "image") or "image")
+                                # FAST-BOOT (2026-11-29): over-threshold OR never-ready is the
+                                # SAME failure trial for the DC/GPU-universe (binary by
+                                # threshold — identical to gpu_stats semantics).
+                                self._record_dc_boot(None, False)
+                            except Exception as _cd_exc:
+                                logger.info("[PodManager] GPU cooldown threshold record failed (%s) — cooldowns only.", _cd_exc)
                 if on_progress and _emit_slow_boot:
                     try:
                         await on_progress({
@@ -8297,24 +8303,26 @@ class RunPodManager:
                             "[PodManager] Pod CRASHED before the %.0f s threshold (pod is now '%s', no terminate was requested) — recording an ERROR on this GPU+cloud pair.",
                             _fail_threshold_s, self.state.status,
                         )
-                        try:
-                            from backend.gpu_stats import record_generation
-                            record_generation(self.state.gpu_id, self.state.cloud_type, ok=False)
-                        except Exception as _gs_exc:
-                            logger.info("[PodManager] GPU stats crash-error record failed (%s) — stats only.", _gs_exc)
+                        if not self._is_training_pod:
+                            try:
+                                from backend.gpu_stats import record_generation
+                                record_generation(self.state.gpu_id, self.state.cloud_type, ok=False)
+                            except Exception as _gs_exc:
+                                logger.info("[PodManager] GPU stats crash-error record failed (%s) — stats only.", _gs_exc)
                     else:
                         logger.warning(
                             "[PodManager] %s session ended unexpectedly before ComfyUI ready (status='%s') — recording boot failure.",
                             self.state.provider, self.state.status,
                         )
-                        try:
-                            from backend.gpu_cooldowns import record_outcome
-                            from backend.gpu_stats import record_boot_failure
-                            record_outcome(self.state.gpu_id, self.state.cloud_type, ok=False,
-                                           reason=f"session crashed ({self.state.status}) before ComfyUI ready")
-                            record_boot_failure(self.state.gpu_id, self.state.cloud_type, None)
-                        except Exception as _gs_exc:
-                            logger.info("[PodManager] Provider crash boot-failure record failed (%s).", _gs_exc)
+                        if not self._is_training_pod:
+                            try:
+                                from backend.gpu_cooldowns import record_outcome
+                                from backend.gpu_stats import record_boot_failure
+                                record_outcome(self.state.gpu_id, self.state.cloud_type, ok=False,
+                                               reason=f"session crashed ({self.state.status}) before ComfyUI ready")
+                                record_boot_failure(self.state.gpu_id, self.state.cloud_type, None)
+                            except Exception as _gs_exc:
+                                logger.info("[PodManager] Provider crash boot-failure record failed (%s).", _gs_exc)
                 return False
             if not stage2_done and self.state.status == "running":
                 # Boot stage 2 of 4: RunPod reports the pod as RUNNING.
@@ -8423,7 +8431,7 @@ class RunPodManager:
                             # already counted it, so it must NOT also be recorded as a
                             # successful boot, and its late time must NOT enter the
                             # average boot time.
-                            if not _failure_recorded:
+                            if not _failure_recorded and not self._is_training_pod:
                                 try:
                                     from backend.gpu_stats import record_boot
                                     record_boot(self.state.gpu_id, self.state.cloud_type,
@@ -8474,7 +8482,7 @@ class RunPodManager:
                                 self._boot_recorded_pod_ids.add(_boot_pod_id)
                             _boot_clock_start = self.state.running_since if self.state.running_since > 0 else (self.state.created_at or t_start)
                             _boot_elapsed_s = max(0.0, time.time() - _boot_clock_start)
-                            if self.state.gpu_id and self.state.cloud_type:
+                            if self.state.gpu_id and self.state.cloud_type and not self._is_training_pod:
                                 try:
                                     from backend.gpu_stats import record_boot
                                     from backend.gpu_cooldowns import record_outcome
@@ -8727,15 +8735,16 @@ class RunPodManager:
         # always below this budget), so record NOTHING here — double-recording
         # would double the failure count and skip a cooldown cycle.
         if not _failure_recorded and (self.state.pod_id or "") not in self._woken_pod_ids:
-            try:
-                from backend.gpu_cooldowns import record_outcome
-                from backend.gpu_stats import record_boot_failure
-                record_outcome(self.state.gpu_id, self.state.cloud_type, ok=False,
-                               reason=f"ComfyUI never became ready within {timeout:.0f} s")
-                record_boot_failure(self.state.gpu_id, self.state.cloud_type, None,
-                                    media=getattr(self.state, "media", "image") or "image")
-            except Exception as _cd_exc:
-                logger.info("[PodManager] GPU cooldown boot-failure record failed (%s) — cooldowns only.", _cd_exc)
+            if not self._is_training_pod:
+                try:
+                    from backend.gpu_cooldowns import record_outcome
+                    from backend.gpu_stats import record_boot_failure
+                    record_outcome(self.state.gpu_id, self.state.cloud_type, ok=False,
+                                   reason=f"ComfyUI never became ready within {timeout:.0f} s")
+                    record_boot_failure(self.state.gpu_id, self.state.cloud_type, None,
+                                        media=getattr(self.state, "media", "image") or "image")
+                except Exception as _cd_exc:
+                    logger.info("[PodManager] GPU cooldown boot-failure record failed (%s) — cooldowns only.", _cd_exc)
         # This terminate is the PRE-EXISTING $0-idle safety (never generates =
         # never idles); the cooldown itself never kills anything.
         # DIAGNOSTIC DUMP (user request 2026-08-27): the app used to go blind
