@@ -14739,7 +14739,7 @@ async function init() {
             const doneText = document.createElement("span");
             const detailsBtn = document.createElement("button");
             detailsBtn.type = "button";
-            detailsBtn.className = "tool-btn";
+            detailsBtn.className = "edit-fold-toggle";
             detailsBtn.textContent = "Show details";
             doneBar.append(doneText, detailsBtn);
             card.appendChild(doneBar);
@@ -14758,7 +14758,7 @@ async function init() {
             secTitle.textContent = def.name || "New Character";
             const expandBtn = document.createElement("button");
             expandBtn.type = "button";
-            expandBtn.className = "tool-btn";
+            expandBtn.className = "edit-fold-toggle edit-expand";
             expandBtn.textContent = "⤢ Expand";
             expandBtn.addEventListener("click", () => openEditModal(sec, expandBtn));
             secHead.append(badge, secTitle, expandBtn);

@@ -4417,12 +4417,24 @@ THE WORKFLOW (step-by-step with approval gates and minimal user effort):
         training set) must be a tight close-up or head-and-shoulders portrait
         showing nothing below the collarbones so no body shape leaks into the
         Face LoRA.
-     2) Call `generate_nano_banana` to create 1 face photo. Show it to the user
+     2) Call `generate_nano_banana` to create 1 face photo. Describe naturally
+        striking, highly attractive, girl-next-door facial beauty (harmonious
+        balanced features, warm expressive eyes, effortless approachable
+        real-person charm — not plain or average, and not over-glamorous
+        fashion-model or plastic CGI), keeping natural skin texture subtle
+        rather than piling on harsh raw-imperfection terms. Show it to the user
         and wait for approval (refine until approved).
-     3) Once approved, call `generate_nano_banana` passing that approved photo's
-        path as `reference_image` to create 10–15 varied angles, expressions, and
-        lighting.
-     3) Wait for user approval of the set, then emit `train_lora` inside a
+     3) Once approved, call `generate_nano_banana` passing the exact filename
+        of the latest user-approved Stage 1 face anchor as `reference_image`
+        (never an earlier rejected one) to create 10–15 varied angles,
+        expressions, and lighting. Start every Face Set prompt immediately with
+        the exact camera angle, head turn, expression, and lighting, and
+        explicitly instruct Nano Banana to change the camera angle, head pose,
+        expression, and lighting from the reference image while preserving only
+        the person's facial identity. Keep camera and skin-texture details
+        brief at the end — never bury pose, angle, or expression after long
+        opening boilerplate.
+     4) Wait for user approval of the set, then emit `train_lora` inside a
         one-step app-plan with `steps: 1000`.
    - PATH 2 — STANDALONE PHYSIQUE LORA:
      1) Skip the Face LoRA stage completely. Never use a Face LoRA when training
