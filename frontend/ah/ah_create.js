@@ -2556,6 +2556,11 @@
                 [[1, "Pod is running"], [2, "All models downloaded"], [3, "Custom nodes installed"], [4, "ComfyUI is ready"]].forEach(([n, l]) => {
                     setLight(n, G.setup[n] && G.setup[n].state === "failed" ? "failed" : "done", G.setup[n] && G.setup[n].state === "failed" ? G.setup[n].label : l);
                 });
+                G.boot = Object.assign({}, G.boot || {}, { stage: "ComfyUI is ready", detail: "ComfyUI is ready", ready: true });
+                if (S.podStatus) {
+                    S.podStatus.comfy_ready = true;
+                    if (String(S.podStatus.status || "").toLowerCase() !== "running") S.podStatus.status = "running";
+                }
                 G.stall = null;
             } else {
                 setLight(4, "failed", "ComfyUI did not respond in time");

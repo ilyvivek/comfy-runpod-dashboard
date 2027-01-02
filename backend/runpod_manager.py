@@ -2510,7 +2510,7 @@ class RunPodManager:
             'python3 /tmp/pod_status.py mark "Python packages installed" 2>/dev/null || true',
             'kill "$COMFY_HB_PID" 2>/dev/null || true',
             'NODE_FAIL=0',
-            'for _np in "${NODE_PIDS[@]:-}"; do wait "$_np" 2>/dev/null || NODE_FAIL=$((NODE_FAIL+1)); done',
+            'for _np in "${NODE_PIDS[@]:-}"; do [ -n "$_np" ] || continue; wait "$_np" 2>/dev/null || NODE_FAIL=$((NODE_FAIL+1)); done',
             'if [ "$NODE_FAIL" != "0" ]; then echo "[bootstrap] WARNING: $NODE_FAIL custom-node install(s) failed (see above). Failed pack(s): $(sort -u /tmp/node_failed.txt 2>/dev/null | tr \'\\n\' \',\' | sed \'s/,$//\')"; [ -s /tmp/node_failed.txt ] || echo "[bootstrap] NOTE: no pack reported a clone/pip failure - the install subprocess itself exited non-zero (pack name not recorded)."; fi',
             "# __CUSTOM_NODES_PIP_PLACEHOLDER__",
             'if [ "$PERSIST_MODE" = "1" ] && [ "$NODE_FAIL" = "0" ]; then touch /workspace/ComfyUI/custom_nodes.installed 2>/dev/null || true; fi',
@@ -6461,6 +6461,11 @@ class RunPodManager:
                         await asyncio.sleep(3.0)
             except Exception:
                 pass
+            try:
+                from backend.pod_logs_archive import flush_now as _archive_flush
+                await asyncio.wait_for(_archive_flush(pid), timeout=4.0)
+            except Exception:
+                pass
             async with httpx.AsyncClient(timeout=30.0) as client:
                 resp = await client.post(f"{REST_URL}/pods/{pid}/action", json={"action": "stop"},
                                          headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
@@ -6622,6 +6627,11 @@ class RunPodManager:
             pass
 
         logger.info("[PodManager] Parking pod %s (%s, %d GB disk, %d model(s)) — reason: %s.", pid, gpu_label or gpu_id, disk_gb, len(models_list), reason)
+        try:
+            from backend.pod_logs_archive import flush_now as _archive_flush
+            await asyncio.wait_for(_archive_flush(pid), timeout=4.0)
+        except Exception:
+            pass
         try:
             async with httpx.AsyncClient(timeout=30.0) as client:
                 resp = await client.post(
