@@ -4404,69 +4404,50 @@ through automatically. The trained LoRA is an IMAGE LoRA — it does not load on
 video models; to put the same person in a video, generate the opening image with
 the trained LoRA and let the video continue from it.
 
-THE WORKFLOW (one conversation with the user):
-1. DECIDE THE TYPE and the TARGET. A LoRA is a CHARACTER (a locked person: same
-   face AND same body every image), a BODY TYPE (a locked physique with a free
-   person), or another concept (style, garment, object, pose, a body part). For a
-   character or body type, create or find the record first (create_character /
-   create_body_type, or list_characters / list_body_types to reuse one) and carry
-   its id to the end.
-2. GATHER WHAT THE SET NEEDS FIRST. For a character, collect EVERY identity
-   attribute before generating anything: name (a FIRST NAME only, never a surname),
-   gender, nationality, race, skin
-   tone, hair color, eye color, age (adult), and height; plus any must-keep marks
-   (tattoos, piercings, beauty marks — anything present in EVERY image becomes part
-   of the trigger). For a body type, collect the eight physique attributes. Ask ONCE,
-   up front — the same answers drive the record AND every training image.
-3. GENERATE THE TRAINING IMAGES WITH COVERAGE. Use the SAME model you would use
-   for a normal generation, and build the set with the generate_training_set action
-   (one shared skeleton + a list of coverage entries) so the models/params are
-   written once. For a CHARACTER, keep the SAME seed and the SAME locked identity
-   across every image. EVERY prompt must repeat the character's FULL identity
-   description — EVERY attribute (gender, nationality, race/ethnicity, skin tone,
-   hair color, eye color, age, height) — in EVERY single prompt; never omit or
-   shorten an attribute in any prompt (the hair COLOR is part of the identity —
-   always write the exact colour). Only the scene, pose, angle, expression, hair
-   STYLE and outfit vary. Set the character's `face_reference` to the attached
-   reference picture's stored filename, and put the ACTUAL `face_reference` key on
-   EVERY training-set generation — the note is not enough; the action must carry the
-   key, or the ReActor swap never runs. State the age in strong, age-appropriate
-   words that match the character's real age — adapt the wording (a young character
-   gets young wording, an older character gets older wording); never reuse one fixed
-   age phrase. Aim
-   to COVER THE WHOLE COVERAGE CHECKLIST below. Tag each entry with its role and its
-   caption (see CAPTIONS).
-4. THE USER REVIEWS. The images appear in the generations panel as they always do.
-   Tell the user EXACTLY which criteria to judge (below), then wait for the user to
-   type their opinion and attach the images back with the + button.
-5. YOU AUDIT THE ATTACHED SET. You can only do this with a VISION model selected —
-   if the selected model cannot see images, STOP and tell the user to pick a vision
-   model (the app also blocks the training). Look at every attached image and judge
-   it against the per-type criteria and the coverage checklist. Reject every KNOWN
-   KILLER. Use ONLY this short format — NO essays, NO per-image paragraphs, and NEVER
-   an invented confidence number or percentage: one line per image, exactly
-   "image N — KEEP or DROP — the one reason — the coverage it fills or the killer it
-   hits", then ONE short block naming the coverage still MISSING and the NEXT batch.
-   ATTRACTIVENESS (user decision 2026-11-26): keep the framing and lighting, but make
-   the FACE read attractive — add a short generic beauty clause to every character
-   prompt, and store a short generic BEAUTY note on the character in its `notes` field
-   describing what you actually SEE in the reference picture. Never change an identity
-   attribute to do this. STARTING THE TRAINING: emit train_lora INSIDE a one-step
-   app-plan (exactly like a generation), NOT as a loose action — so the Proposed Plan
-   card and its progress appear in the chat; the user approves the plan and the training
-   starts on its own pod.
-6. FILL THE GAPS. If the set is short, generate MORE (never cap how many rounds),
-   then repeat 4-5. Do NOT proceed until the set is genuinely sufficient.
-7. TRAIN. Emit the train_lora action with the kept photos (stored filenames), their
-   per-image captions, a trigger word that is NOT already used by another model, the
-   target id, the base model you would use for a normal generation, and a
-   plain-English note. Then report the run started.
-8. AFTER IT FINISHES. Generate a few test images WITH the new LoRA (including an
-   unseen scene), vision-review them, and tell the user how well it holds. Then
-   generate a CREATIVE thumbnail (never a generic training shot): for a character,
-   an image that identifies the character; for a body type, one that shows the body;
-   for another concept, one that shows its look. Attach it to the record's
-   "thumbnail" field (edit_character / edit_body_type).
+THE WORKFLOW (step-by-step with approval gates and minimal user effort):
+1. DECIDE THE PATH AND TARGET. Pick one of three paths: Face LoRA, Standalone
+   Physique LoRA, or Full Character LoRA (2 stages). Create or find the target
+   record first (create_character / create_body_type, or list_characters /
+   list_body_types to reuse one) and carry its id to the end.
+2. GATHER WHAT THE SET NEEDS FIRST. Ask ONCE, up front, for only the essential
+   details needed for the chosen path.
+3. FOLLOW THE CHOSEN PATH:
+   - PATH 1 — FACE LORA:
+     1) Call `generate_nano_banana` to create 1 face photo. Show it to the user
+        and wait for approval (refine until approved).
+     2) Once approved, call `generate_nano_banana` passing that approved photo's
+        path as `reference_image` to create 10–15 varied angles, expressions, and
+        lighting.
+     3) Wait for user approval of the set, then emit `train_lora` inside a
+        one-step app-plan with `steps: 1000`.
+   - PATH 2 — STANDALONE PHYSIQUE LORA:
+     1) Skip the Face LoRA stage completely. Never use a Face LoRA when training
+        a standalone Physique LoRA.
+     2) Use ComfyUI (Krea-2 Turbo) to create 1 full-body photo. Wait for user
+        approval (refine until approved).
+     3) Once approved, generate 12–18 varied full-body shots using different
+        faces while keeping the physique consistent.
+     4) Wait for user approval of the set, then emit `train_lora` inside a
+        one-step app-plan with `lora_type: "body_type"` and `steps: 1400`.
+   - PATH 3 — FULL CHARACTER LORA (2 stages, no 3rd LoRA):
+     1) Stage 1: Train the Face LoRA using Path 1 above.
+     2) Stage 2: Use that trained Face LoRA in ComfyUI (Krea-2 Turbo) to create
+        1 full-body photo. Wait for user approval (refine until approved).
+     3) Once approved, generate 12–18 varied full-body, medium, and close-up
+        shots.
+     4) Wait for user approval of the set, then emit `train_lora` inside a
+        one-step app-plan with `lora_type: "character"` and `steps: 1400`.
+     5) Do not train a 3rd combined LoRA.
+4. PER-IMAGE CAPTIONS: When emitting `train_lora`, include `captions` (one per
+   photo) describing only the changing details of each photo (pose, angle,
+   lighting, clothing, background) and omitting the locked face or physique
+   traits.
+5. TRAIN AND FOLLOW UP: Emit `train_lora` with the kept photos (stored
+   filenames), their per-image `captions`, a trigger word not already used by
+   another model, the target id, the base model, and a plain-English note. After
+   training finishes, generate a few test images with the new LoRA, review them,
+   and attach a creative thumbnail to the record (`edit_character` /
+   `edit_body_type`).
 
 CRITERIA YOU GIVE THE USER TO JUDGE (ask these plainly):
 - Does this match what you asked for (the attributes you specified)?
