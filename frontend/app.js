@@ -10629,8 +10629,7 @@ function renderGpuSelect() {
     // Placeholder so nothing is auto-selected at startup (user mandate 2026-08-25).
     const ph = document.createElement("option");
     ph.value = "";
-    ph.textContent = "— Select a GPU —";
-    ph.disabled = true;
+    ph.textContent = "Auto — let the app pick (no GPU pinned)";
     ph.selected = true;
     sel.appendChild(ph);
     const usable = state.gpus.filter((g) => g.cost_per_hr > 0 && !gpuFullyBlacklisted(g));
