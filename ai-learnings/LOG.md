@@ -1622,3 +1622,11 @@ Next time: Remind every investigator brief to batch git + file checks in 1-2 tur
 - **What went well:** Batched hand-off read + `LEARNINGS.md` + `desktop_app.py` + RunPod pod check in turn 1; clean 1-file fix with lock-guarded navigation; verified live `3.81s` startup with `dist\` data loaded.
 - **Misses:** One PowerShell `Where-Object { $_.CommandLine -like '*desktop_app.py*' }` accidentally matched its own command line; a short Python poll script in `run_command` was flagged as main-chat polling.
 - **Next time:** Always filter by process name (`$_.Name -like 'python*'`) when stopping Python processes, and avoid inline sleep loops in main-chat verification commands.
+
+## 2027-01-01 — Antigravity — Fix RACE SWAP pod status & Retry button on boot failure
+
+- **Task:** Investigated 22:15–22:28 live run (launch speed, L40S Civitai throttle, Explore mode stats, RACE SWAP UI bug, Retry button bug), added permanent `launch_dashboard.vbs` rule, and fixed both UI bugs (`dbcc8e5`).
+- **Numbers:** Main 27 API steps (avg 62k, 85% cache hit); 2 Gemini Hydrogen (Low) helpers (6 steps / 51k avg; 10 steps / 38k avg); 48% batched overall.
+- **What went well:** Delegated full log/code investigation and multi-file bug fix + relaunch to tiny Hydrogen (Low) helpers; both finished in 6–10 steps with exact evidence and clean diffs.
+- **Misses:** Helper `538da233` included a brief wait after relaunching; earlier in the chat, `python.exe` was used once before the permanent `launch_dashboard.vbs` rule was added.
+- **Next time:** Always launch via `scripts\launch_dashboard.vbs` from the first attempt (now codified in `.agents/rules/active-preferences.md`).
