@@ -4277,7 +4277,7 @@ class RunPodManager:
                 # accepted is the highest-scoring pod that took the race — never
                 # the one that merely answered first, and never the cheapest.
                 from backend.gpu_preferences import explore_new_gpus as _race_explore_fn
-                from backend.gpu_stats import load_stats as _race_load_stats, prior_runs_for_media as _race_prior_runs, rank_key as _race_rk
+                from backend.gpu_stats import load as _race_load_stats, prior_runs_for_media as _race_prior_runs, rank_key as _race_rk
                 _race_explore = _race_explore_fn()
                 if _race_explore:
                     _race_stats = _race_load_stats()
@@ -4420,7 +4420,23 @@ class RunPodManager:
                             break
                         if not self._fast_boot_volume and time.time() >= _race_deadline:
                             break
-                        _batch, _sweep = await _race_take(_sweep)
+                        from backend.gpu_preferences import explore_new_gpus as _exp_fn
+                        if _exp_fn() and _sweep:
+                            from backend.gpu_stats import load as _exp_load, prior_runs_for_media as _exp_runs
+                            _exp_stats = _exp_load()
+                            _exp_media = media or "image"
+                            _min_runs = min(_exp_runs(g.get("id", ""), c, _exp_media, _exp_stats) for g, c in _sweep)
+                            _tier = [(g, c) for g, c in _sweep if _exp_runs(g.get("id", ""), c, _exp_media, _exp_stats) == _min_runs]
+                            _rest = [(g, c) for g, c in _sweep if _exp_runs(g.get("id", ""), c, _exp_media, _exp_stats) != _min_runs]
+                            _batch, _tier_rem = await _race_take(_tier)
+                            _sweep = _tier_rem + _rest
+                            if _rest:
+                                logger.info(
+                                    "[PodManager] Explore mode: racing %d GPU(s) in least-used tier (prior_runs=%d); %d more-used GPU(s) held back as fallback.",
+                                    len(_batch), _min_runs, len(_rest),
+                                )
+                        else:
+                            _batch, _sweep = await _race_take(_sweep)
                         _spend_blocked = False
                         if not _batch:
                             if _cancel_why():
