@@ -10,8 +10,8 @@ a = Analysis(
     hookspath=['F:/Stash/comfy-runpod-dashboard/scripts/pyinstaller_hooks'],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
-    noarchive=True,
+    excludes=['tkinter', '_tkinter', 'unittest', 'pydoc', 'doctest', 'pytest'],
+    noarchive=False,
     optimize=0,
 )
 pyz = PYZ(a.pure)

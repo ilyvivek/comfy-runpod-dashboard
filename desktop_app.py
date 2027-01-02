@@ -18,6 +18,9 @@ import socket
 import sys
 import threading
 import time
+_PROCESS_START_PERF = time.perf_counter()
+_STARTUP_METRICS: dict[str, float] = {}
+_STARTUP_RECORDED = False
 from pathlib import Path
 
 # POD GUARD MODES (2026-12-23): when started with --pod-watchdog / --pod-guard-launch this process is
@@ -136,6 +139,7 @@ def _start_server() -> None:
     t0 = time.perf_counter()
     import uvicorn
     from backend.main import app
+    _STARTUP_METRICS["imports_s"] = round(time.perf_counter() - _PROCESS_START_PERF, 3)
     logger.info("[DesktopApp] Backend + uvicorn imported in %.2fs; starting server on http://%s:%d/", time.perf_counter() - t0, APP_HOST, APP_PORT)
     uvicorn.run(app, host=APP_HOST, port=APP_PORT, log_level="info", log_config=None)
 
@@ -1472,6 +1476,7 @@ def main() -> None:
         sys.exit(1)
 
     # BUILD STAMP IN THE URL (2026-12-17): a new address per build means WebView2 can
+    _STARTUP_METRICS["server_ready_s"] = round(time.perf_counter() - _PROCESS_START_PERF, 3)
     # never show a cached screen from an older build (seen live: the old app.js ran
     # after a rebuild). The stamp is the exe's (or index.html's) modified time.
     try:
@@ -1508,6 +1513,45 @@ def main() -> None:
         _main_window.events.loaded += _make_process_failed_hook(_main_window, f"http://{APP_HOST}:{APP_PORT}/?build={_build_stamp}")
     except Exception as exc:
         logger.warning("[FlashDiag] Could not subscribe to loaded for ProcessFailed hook: %s", exc)
+
+    # Record startup timing once when the initial window finishes loading.
+    def _on_first_loaded() -> None:
+        global _STARTUP_RECORDED
+        if _STARTUP_RECORDED:
+            return
+        _STARTUP_RECORDED = True
+        try:
+            import json
+            from datetime import datetime, timezone
+            window_shown_s = round(time.perf_counter() - _PROCESS_START_PERF, 3)
+            imports_s = _STARTUP_METRICS.get("imports_s", 0.0)
+            server_ready_s = _STARTUP_METRICS.get("server_ready_s", 0.0)
+            logger.info(
+                "[DesktopApp] Startup summary: total=%.2fs (imports=%.2fs, server_ready=%.2fs, window_shown=%.2fs)",
+                window_shown_s,
+                imports_s,
+                server_ready_s,
+                window_shown_s,
+            )
+            entry = {
+                "timestamp_local": datetime.now().astimezone().isoformat(timespec="seconds"),
+                "timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "frozen": bool(getattr(sys, "frozen", False)),
+                "total_s": window_shown_s,
+                "imports_s": imports_s,
+                "server_ready_s": server_ready_s,
+                "window_shown_s": window_shown_s,
+            }
+            timings_path = LOG_PATH.parent / "startup_timings.jsonl"
+            with timings_path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(entry) + "\n")
+        except Exception as exc:
+            logger.warning("[DesktopApp] Could not record startup timing: %s", exc)
+
+    try:
+        _main_window.events.loaded += _on_first_loaded
+    except Exception as exc:
+        logger.warning("[DesktopApp] Could not subscribe to loaded for startup timing: %s", exc)
 
     # Prevent WebView2 from throttling hidden/background Gemini worker windows
     os.environ.setdefault(

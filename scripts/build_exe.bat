@@ -13,12 +13,15 @@ if not exist "venv\Scripts\python.exe" (
     exit /b 1
 )
 
+for /f %%i in ('.\venv\Scripts\python.exe -c "import time; print(time.time())"') do set _T0=%%i
+
 echo [INFO] Running pre-build safety check ...
 .\venv\Scripts\python.exe scripts\pre_build_check.py %*
 if errorlevel 1 (
     echo [BLOCKED] Pre-build safety check failed. Build aborted without closing the app.
     exit /b 1
 )
+for /f %%i in ('.\venv\Scripts\python.exe -c "import time; print(time.time())"') do set _T1=%%i
 
 REM Close a running instance - Windows cannot overwrite a running exe.
 taskkill /F /IM ComfyRunPodDashboard.exe >nul 2>&1
@@ -59,6 +62,7 @@ if errorlevel 1 (
     echo [ERROR] Build failed.
     exit /b 1
 )
+for /f %%i in ('.\venv\Scripts\python.exe -c "import time; print(time.time())"') do set _T2=%%i
 
 REM FLATTEN the onedir output into dist\ so the exe path and the data store
 REM stay exactly where they are: dist\ComfyRunPodDashboard.exe + dist\_internal.
@@ -165,6 +169,7 @@ if not exist "dist\_internal\python314.dll" (
     exit /b 1
 )
 rmdir /S /Q "dist_onedir" >nul 2>&1
+for /f %%i in ('.\venv\Scripts\python.exe -c "import time; print(time.time())"') do set _T3=%%i
 
 echo.
 echo [INFO] Verifying the bundled exe contains the session-66 httpx-payload _sanitize patch...
@@ -176,8 +181,10 @@ if errorlevel 1 (
     echo         Fix: delete build\ComfyRunPodDashboard\localpycs, or the whole build\ tree, and re-run.
     exit /b 1
 )
+for /f %%i in ('.\venv\Scripts\python.exe -c "import time; print(time.time())"') do set _T4=%%i
 echo.
 echo [OK] Build complete: dist\ComfyRunPodDashboard.exe (session-66 patch VERIFIED in the bundle)
+.\venv\Scripts\python.exe scripts\record_build_timing.py %_T0% %_T1% %_T2% %_T3% %_T4%
 echo      Run scripts\create_shortcuts.ps1 to create Desktop / Start Menu shortcuts.
 if defined CRD_BUILD_THEN_TEST (
     echo [INFO] Not opening the app: the harness will open it.
