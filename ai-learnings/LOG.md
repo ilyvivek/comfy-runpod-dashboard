@@ -1536,3 +1536,11 @@ Numbers: main 20 steps, 133k average context, over the cutoff by step 12; page h
 Good: one batch of reads found the whole swap path; a new offline test (24 checks) runs swap, park, delete and false-failure cases; both existing-test failures were traced to test fakes, not the app.
 Misses: several overlapping code prints of runpod_manager.py filled the chat early; an edit script matched the wrong "reset" function and cost a re-run; another session committed the pod changes under its own message while they were still untested.
 Next time: give the pod-file part its own chat, and cap code prints to the named functions.
+
+## 2027-01-01 — Antigravity — Fix Blackwell PERSIST_MODE cu13 venv skip + in-chat weekly audit
+
+- **Task:** Fix Blackwell `PERSIST_MODE=1` cu13 venv rebuild bug + simplify `weekly_usage_audit.js` to trigger in chat instead of HTTP sidebar creation.
+- **Numbers:** 19 main API steps total across chat (avg 66k/step, 86% cache); 3 Hydrogen Low helpers (11 / 8 / 10 steps, avg 40–75k/step). 0 foreground waits >60s, 0 polling, 0 protected files touched.
+- **What went well:** Investigator helper pinpointed both the 114 s image-pull wait and the `PERSIST_MODE=1` cu13 venv bug in 8 steps; Hydrogen Low implementer fixed both files, rebuilt (`RESULT: ALL MARKERS IN BUNDLE`), committed (`f9cfd86`), and pushed in 10 steps.
+- **Misses:** First Blackwell boot fix missed the `PERSIST_MODE=1` (`USE_VENV=1`) branch in `backend/runpod_manager.py`, requiring a second fix + rebuild.
+- **Next time:** When adding a skip-check to a bootstrap branch in `runpod_manager.py`, check BOTH `PERSIST_MODE=1` and `PERSIST_MODE=0` paths in the first pass.
