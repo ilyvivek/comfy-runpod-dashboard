@@ -1931,6 +1931,7 @@
             }
             clog(`Switched to session "${ses.title || id}" — ${(ses.history || []).length} AI-memory entries and ${S.outputs.length} outputs restored (${(ses.outputs || []).length} records saved, ${S.outputs.filter((r) => r.carried).length} carried-in).`);
             loadSessions();   // quietly, behind the new chat
+            scheduleUiStateLog();
         } catch (err) {
             AH.toast("Could not switch session: " + (err && err.message || err), "error");
             clog(`Switch to session ${id} failed: ${err && err.message || err}`, "warn");
@@ -3558,6 +3559,7 @@
         // While the pod shuts down its gauges only showed dashes, so they are left out (2026-12-18).
         if (isReady || (isBooting && status !== "creating")) {
             bodyHtml += gaugesHtml(st, P);
+            scheduleUiStateLog();
             if (!S.gpu && S.gpuNote) bodyHtml += `<div class="ah-pod-hint">${esc(S.gpuNote)}</div>`;
         }
         if (isBooting || isStopping || isError) bodyHtml += stallHtml();
@@ -7192,7 +7194,50 @@
         } finally {
             CHAT.busy = false;
             if (CHAT.obs) CHAT.obs.observe(box, OBS_OPTS);
+            scheduleUiStateLog();
         }
+    }
+
+    let uiStateTimer = 0;
+    let lastUiStateSig = "";
+    function scheduleUiStateLog() {
+        if (uiStateTimer) clearTimeout(uiStateTimer);
+        uiStateTimer = setTimeout(() => {
+            uiStateTimer = 0;
+            try {
+                const sid = S.activeId || "";
+                const ses = (S.sessions || []).find((s) => s.id === sid);
+                const title = String((ses && ses.title) || "").replace(/\s+/g, " ").trim().slice(0, 40);
+
+                const podHost = $("ah-pod-card");
+                const podShown = !!(podHost && !podHost.hidden && podHost.innerHTML.trim());
+                const podTitle = podShown ? String((podHost.querySelector(".ah-pod-title, h3, strong") || {}).textContent || "").replace(/\s+/g, " ").trim() : "";
+                const podSub = podShown ? String((podHost.querySelector(".ah-pod-sub") || {}).textContent || "").replace(/\s+/g, " ").trim().slice(0, 50) : "";
+                const st = S.podStatus || {};
+                const podGpu = String(st.gpu_label || "").split(" · ")[0].trim();
+                const podReady = !!(st.comfy_ready || /\b(ready|started|generating|done)\b/i.test(podTitle));
+
+                const box = $("assistant-messages");
+                const note = box ? box.querySelector(":scope > .ah-boot-note") : null;
+                const noteVis = !!(note && !note.hidden);
+                const noteTxt = noteVis ? String((note.querySelector(".ah-bn-txt") || note).textContent || "").replace(/\s+/g, " ").trim().slice(0, 60) : "";
+                const noteRetry = !!(noteVis && note.querySelector(".ah-bn-retry"));
+
+                const sheets = box ? Array.from(box.querySelectorAll(".ah-plan-sheet")) : [];
+                const sheetStates = sheets.map((sh) => sh.dataset.state || "unknown");
+                const jobs = (S.queueJobs || []).filter((j) => jobOwner(j) === sid);
+                const jobStates = jobs.map((j) => j.status || "unknown");
+
+                const modalEls = Array.from(document.querySelectorAll("#ah-drop-modal:not([hidden]), #ah-cv-dlg.on, #ah-qr-modal.on, .ah-modal.on, [role=\"dialog\"]:not([hidden])"));
+                const modals = [...new Set(modalEls.map((el) => el.id || el.className.split(/\s+/)[0] || "dialog"))];
+
+                const sig = `ses=${sid}("${title}") | pod=${podShown ? `${podTitle}${podGpu ? `@${podGpu}` : ""}${podReady ? "[ready]" : ""}:${podSub}` : "hidden"} | bootNote=${noteVis ? `yes(retry=${noteRetry}):${noteTxt}` : "no"} | sheets=${sheets.length}[${sheetStates.join(",")}] | jobs=${jobs.length}[${jobStates.join(",")}] | modals=[${modals.join(",")}]`;
+                if (sig !== lastUiStateSig) {
+                    lastUiStateSig = sig;
+                    AH.log("[UIState] " + sig);
+                }
+            } catch (e) { /* ignore UIState logger errors */ }
+        }, 250);
     }
 
     function stampNewChildren(box) {
