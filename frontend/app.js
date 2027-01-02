@@ -12525,6 +12525,8 @@ async function init() {
             if (vidInput) vidInput.value = vidCap;
             const exploreEl = $("explore-new-gpus");
             if (exploreEl) exploreEl.checked = Boolean(prefs?.explore_new_gpus);
+            const autoRetryEl = $("auto-retry-failed-boots");
+            if (autoRetryEl) autoRetryEl.checked = Boolean(prefs?.auto_retry_failed_boots);
             log(`GPU preferences loaded (${prov}): threshold ${thrInput ? thrInput.value : 3} min; caps img ${imgCap > 0 ? "$" + imgCap.toFixed(2) + "/hr" : "none"}, vid ${vidCap > 0 ? "$" + vidCap.toFixed(2) + "/hr" : "none"}.`);
         } catch (err) {
             log(`Could not load GPU preferences (${err?.message || String(err)}).`, "err");
@@ -12549,6 +12551,27 @@ async function init() {
             } catch (err) {
                 toast(`Could not save explore setting: ${err?.message || String(err)}`, "error");
                 exploreToggle.checked = !exploreToggle.checked;
+            }
+        });
+    }
+    const autoRetryToggle = $("auto-retry-failed-boots");
+    if (autoRetryToggle) {
+        autoRetryToggle.addEventListener("change", async () => {
+            try {
+                const res = await api("/api/gpu/preferences", {
+                    method: "POST",
+                    body: JSON.stringify({ action: "set_auto_retry_failed_boots", enabled: autoRetryToggle.checked }),
+                });
+                if (!res || res.ok === false) {
+                    toast(`Could not save auto-retry setting: ${res?.error || "unknown error"}`, "error");
+                    autoRetryToggle.checked = !autoRetryToggle.checked;
+                    return;
+                }
+                log(`Automatically retry failed boots ${res.auto_retry_failed_boots ? "ON" : "OFF"}.`, "ok");
+                toast(`Automatically retry failed boots ${res.auto_retry_failed_boots ? "enabled" : "disabled"}.`, "success");
+            } catch (err) {
+                toast(`Could not save auto-retry setting: ${err?.message || String(err)}`, "error");
+                autoRetryToggle.checked = !autoRetryToggle.checked;
             }
         });
     }

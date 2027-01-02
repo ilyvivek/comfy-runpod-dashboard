@@ -8256,6 +8256,13 @@ class RunPodManager:
                         })
                     except Exception as exc:
                         logger.warning("[PodManager] Slow-boot callback failed: %s", exc)
+                    try:
+                        from backend.main import maybe_auto_retry_failed_boot
+                        from backend import session_ctx
+                        if await maybe_auto_retry_failed_boot(session_ctx.current(), f"boot exceeded {_fail_threshold_s:.0f} s"):
+                            return False
+                    except Exception as _ar_exc:
+                        logger.warning("[PodManager] Auto-retry check on slow_boot failed: %s", _ar_exc)
             if self.state.status not in ("starting", "running", "creating"):
                 if self.state.terminate_requested or self.state.status == "terminating":
                     logger.info("[PodManager] Health check stopped — pod was deliberately terminated (status=%s).", self.state.status)
@@ -8746,6 +8753,12 @@ class RunPodManager:
         # diagnostic dump above already captured the reason.
         logger.error("[PodManager] ComfyUI failed to boot — auto-terminating pod %s to stop billing (it cannot generate).", self.state.pod_id)
         await self.terminate_pod(reason="ComfyUI failed to boot within budget")
+        try:
+            from backend.main import maybe_auto_retry_failed_boot
+            from backend import session_ctx
+            await maybe_auto_retry_failed_boot(session_ctx.current(), "ComfyUI did not become ready in time")
+        except Exception as _ar_exc:
+            logger.warning("[PodManager] Auto-retry check on boot timeout failed: %s", _ar_exc)
         return False
 
     # ------------------------------------------------------------------ Post-launch model downloads

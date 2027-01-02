@@ -483,7 +483,68 @@ async def _relay_pod_ready(ready: bool) -> None:
             logger.info("[Server] Pod-ready already announced for this launch — skipping duplicate broadcast.")
             return
         _launch_relay.pod_ready_announced = True
+        try:
+            reset_session_retry(session_ctx.current())
+        except Exception:
+            pass
     await broadcast({"type": "pod_ready", "data": {"ready": ready, "comfy_url": runpod_manager.state.proxy_base_url}})
+
+
+_SESSION_RETRY_STATE: dict[str, dict[str, Any]] = {}
+
+
+def record_session_launch(sid: str, kind: str, payload: Any, is_auto_retry: bool = False) -> None:
+    """Remember the latest launch payload for a session; reset retry count on fresh user launches."""
+    if not sid:
+        return
+    prev = _SESSION_RETRY_STATE.get(sid) or {}
+    count = int(prev.get("count") or 0) if is_auto_retry else 0
+    _SESSION_RETRY_STATE[sid] = {"count": count, "kind": kind, "payload": payload}
+
+
+def reset_session_retry(sid: str) -> None:
+    """Reset the auto-retry counter once ComfyUI is ready."""
+    if sid and sid in _SESSION_RETRY_STATE:
+        _SESSION_RETRY_STATE[sid]["count"] = 0
+
+
+async def maybe_auto_retry_failed_boot(sid: str, reason: str) -> bool:
+    """If auto_retry_failed_boots is ON and this launch has < 2 retries, trigger the exact Retry path."""
+    from backend.gpu_preferences import auto_retry_failed_boots
+    if not auto_retry_failed_boots():
+        return False
+    state = _SESSION_RETRY_STATE.get(sid)
+    if not state or int(state.get("count") or 0) >= 2:
+        return False
+    state["count"] = int(state.get("count") or 0) + 1
+    count = state["count"]
+    kind = state["kind"]
+    payload = state["payload"]
+    logger.warning("[PodManager] Auto-retry %d/2 for session %s (%s).", count, sid, reason)
+
+    async def _run_retry() -> None:
+        session_ctx.bind(sid)
+        try:
+            await runpod_manager.terminate_pod(reason=f"Auto-retry {count}/2 after boot failure")
+        except Exception as exc:
+            logger.warning("[PodManager] Auto-retry %d/2 terminate failed (continuing): %s", count, exc)
+        try:
+            if kind == "agent":
+                try:
+                    await cancel_all_queue(session_id=sid)
+                    await clear_queue(session_id=sid)
+                except Exception:
+                    pass
+                await agent_start(payload, _is_auto_retry=True)
+            elif kind == "early":
+                await _pod_early_start_impl(payload, _is_auto_retry=True)
+            elif kind == "manual":
+                await pod_start(payload, _is_auto_retry=True)
+        except Exception as exc:
+            logger.error("[PodManager] Auto-retry %d/2 for session %s failed to re-launch: %s", count, sid, exc)
+
+    asyncio.create_task(_run_retry())
+    return True
 
 
 async def _relay_live_download(data: dict[str, Any]) -> None:
@@ -1308,7 +1369,7 @@ def _describe_submit_error(exc: BaseException) -> str:
 async def get_gpu_preferences(provider: str = "") -> dict[str, Any]:
     """The user's GPU blacklist + boot-failure threshold + provider-scoped price caps (USER-ONLY)."""
     from backend.providers import registry
-    from backend.gpu_preferences import load as load_prefs, boot_failure_threshold_s, boot_failure_threshold_video_s, max_price_hr, explore_new_gpus
+    from backend.gpu_preferences import load as load_prefs, boot_failure_threshold_s, boot_failure_threshold_video_s, max_price_hr, explore_new_gpus, auto_retry_failed_boots
     prov = str(provider or "").strip().lower() or registry.get_selected()
     data = load_prefs()
     logger.info("[Server] GPU preferences requested (provider=%s): %d blacklisted pair(s).",
@@ -1325,6 +1386,7 @@ async def get_gpu_preferences(provider: str = "") -> dict[str, Any]:
         "max_price_hr_video": vid_cap,
         "max_price_hr": img_cap,
         "explore_new_gpus": explore_new_gpus(),
+        "auto_retry_failed_boots": auto_retry_failed_boots(),
     }
 
 
@@ -1347,6 +1409,8 @@ async def set_gpu_preference(req: GpuPreferenceRequest) -> dict[str, Any]:
         result = gp.set_max_price_hr(req.value or 0.0, media=req.media, provider=prov)
     elif action == "set_explore_new_gpus":
         result = gp.set_explore_new_gpus(bool(req.enabled or req.value))
+    elif action == "set_auto_retry_failed_boots":
+        result = gp.set_auto_retry_failed_boots(bool(req.enabled or req.value))
     else:
         result = {"ok": False, "error": f"Unknown action '{req.action}' (use blacklist/unblacklist/set_threshold/set_max_price)."}
     if result.get("ok"):
@@ -1709,11 +1773,12 @@ async def runpod_pod_terminate(req: ForeignPodTerminateRequest) -> dict[str, Any
 
 
 @app.post("/api/pod/start")
-async def pod_start(req: PodStartRequest) -> dict[str, Any]:
+async def pod_start(req: PodStartRequest, _is_auto_retry: bool = False) -> dict[str, Any]:
     missing = missing_secrets()
     if missing:
         raise HTTPException(status_code=400, detail=f"Missing configuration: {', '.join(missing)}. Copy .env.example to .env and fill it in.")
     _bind_pod_request(req.session_id, "POST /api/pod/start")
+    record_session_launch(session_ctx.current(), "manual", req, is_auto_retry=_is_auto_retry)
     logger.info("[Server] Pod start requested: gpu=%s, %d model(s), %d custom node(s).", req.gpu_label or req.gpu_id, len(req.models), len(req.custom_nodes))
 
     # 0-MODEL GUARD (fix 2026-08-27, seen live): the AI once launched a pod with
@@ -2224,15 +2289,20 @@ async def pod_early_start(request: Request) -> dict[str, Any]:
     exists yet). Same launch path as the start_pod fetcher; user-triggered only.
     The Retry button now sends the dropdown's launch preferences, so a retry uses the GPU
     currently picked (before: it reused the card of the last chat turn)."""
-    from backend import agent_loop as _al
-    from backend.agent_loop import start_pod_early
     try:
         _body = await request.json()
     except Exception:
         _body = None
+    return await _pod_early_start_impl(_body, _is_auto_retry=False)
+
+
+async def _pod_early_start_impl(_body: Any, _is_auto_retry: bool = False) -> dict[str, Any]:
+    from backend import agent_loop as _al
+    from backend.agent_loop import start_pod_early
     # The Retry button repeats the early start of the chat that asked for it.
     _sid = str((_body or {}).get("session_id") or "") if isinstance(_body, dict) else ""
     session_ctx.bind(_session_for_request(_sid, "POST /api/pod/early-start"))
+    record_session_launch(session_ctx.current(), "early", _body, is_auto_retry=_is_auto_retry)
     _prefs = _body.get("launch_prefs") if isinstance(_body, dict) else None
     if isinstance(_prefs, dict) and _prefs:
         _al.set_launch_prefs(str(_prefs.get("user_gpu_id") or ""), bool(_prefs.get("use_baked_image")),
@@ -5948,10 +6018,12 @@ class AgentFormResultRequest(BaseModel):
 
 
 @app.post("/api/agent/start")
-async def agent_start(req: AgentRunStartRequest) -> dict[str, Any]:
+async def agent_start(req: AgentRunStartRequest, _is_auto_retry: bool = False) -> dict[str, Any]:
     """Start a new AgentLoop run. The plan is proposed for approval; the user
     approves once, then guarded steps get their own per-step cards."""
     from backend.agent_loop import start_agent_run
+    session_ctx.bind(_session_for_request(req.session_id, "POST /api/agent/start"))
+    record_session_launch(session_ctx.current(), "agent", req, is_auto_retry=_is_auto_retry)
 
     # PLAN-OR-ACTIONS SAFETY NET (live-confirmed BUG-#1, e2e 2026-09-02): when
     # the user types a generation request and the model emits actions (not a

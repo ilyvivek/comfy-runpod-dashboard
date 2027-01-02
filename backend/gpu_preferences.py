@@ -59,6 +59,7 @@ def _empty_store() -> dict[str, Any]:
         "max_price_hr_video": 0.0,
         "provider_max_price_hr": {},
         "explore_new_gpus": False,
+        "auto_retry_failed_boots": False,
     }
 
 
@@ -150,6 +151,20 @@ def set_explore_new_gpus(enabled: bool) -> dict[str, Any]:
     save(data)
     logger.info("[GpuPrefs] Explore new / least-used GPUs set to %s.", "ON" if data["explore_new_gpus"] else "OFF")
     return {"ok": True, "explore_new_gpus": data["explore_new_gpus"]}
+
+
+def auto_retry_failed_boots() -> bool:
+    """Whether to automatically retry launching up to 2 times if a pod fails to boot."""
+    return bool(load().get("auto_retry_failed_boots", False))
+
+
+def set_auto_retry_failed_boots(enabled: bool) -> dict[str, Any]:
+    """Enable or disable automatic retry on failed pod boots."""
+    data = load()
+    data["auto_retry_failed_boots"] = bool(enabled)
+    save(data)
+    logger.info("[GpuPrefs] Automatically retry failed boots set to %s.", "ON" if data["auto_retry_failed_boots"] else "OFF")
+    return {"ok": True, "auto_retry_failed_boots": data["auto_retry_failed_boots"]}
 
 
 def pair_key(gpu_id: str, cloud: str) -> str:

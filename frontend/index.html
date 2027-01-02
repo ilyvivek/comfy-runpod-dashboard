@@ -656,6 +656,12 @@
                         </label>
                         <p class="hint">Race GPUs with zero or the fewest prior runs first to gather speed &amp; reliability data.</p>
 
+                        <label class="toggle-row" for="auto-retry-failed-boots" title="Automatically retry launching up to 2 times if a pod fails to boot, even in background sessions.">
+                            <input type="checkbox" id="auto-retry-failed-boots">
+                            <span class="toggle-label">Automatically retry failed boots</span>
+                        </label>
+                        <p class="hint">Automatically retry launching up to 2 times if a pod fails to boot, even in background sessions.</p>
+
                         <label class="field-label" for="disk-input">Disk size (GB)</label>
                         <input id="disk-input" class="input" type="number" value="30" min="10" max="200">
 
