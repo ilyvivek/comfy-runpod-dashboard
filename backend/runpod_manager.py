@@ -56,6 +56,7 @@ _LIVE_DL_INFLIGHT_WINDOW_S = 15.0
 # must consult this SHARED set — otherwise the app's own training pods are
 # wrongly flagged as strays.
 _SESSION_POD_IDS: set[str] = set()
+_ENDED_POD_IDS: set[str] = set()   # pods whose delete RunPod confirmed: a boot watcher stops on these and records no failure
 
 
 class PodSoldOutError(RuntimeError):
@@ -128,6 +129,7 @@ REST_URL = "https://api.runpod.io/v2"
 # (2026-08) — it is the same image the RunPod console offers as "Pytorch 2.8".
 TEMPLATE_NAME = "Comfy RunPod Ephemeral"
 BASE_IMAGE = "runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404"
+BLACKWELL_BASE_IMAGE = "runpod/pytorch:3.1.1-cu1300-torch290-ubuntu2404"
 
 # LEGACY v1 GPU filter (kept unchanged on the v2 migration, 2026-11-21): REST v1's
 # PodCreateInput.gpuTypeIds enum rejected these ids. REST v2's CreatePodRequest
@@ -436,6 +438,7 @@ class PodState:
     terminate_requested: bool = False
     proxy_base_url: str = ""         # https://{pod_id}-8188.proxy.runpod.net
     comfy_ready: bool = False        # True once ComfyUI answered a health check
+    ready_at: float = 0.0            # unix seconds when that happened (0 = not yet)
     # Models queued for download at launch (type/url/filename each). Kept so
     # generation can wire LoRA loaders for exactly what was requested.
     queued_models: list[dict[str, str]] = field(default_factory=list)
@@ -504,6 +507,7 @@ class PodState:
             clock = None
         return {
             "billing_started_at": self.running_since or 0,
+            "ready_at": self.ready_at or 0,
             "server_now": now,
             "launch_started_at": clock.launch_t0 if clock else 0,
             "step_times": clock.snapshot() if clock else {},
@@ -1919,10 +1923,15 @@ class RunPodManager:
             'TORCH_INSTALLER="pip"',
             'torch_install() {',
             '  U_T0=$(date +%s)',
-            '  if timeout 900 "$1" -m pip install -q uv > /tmp/pip_uv.log 2>&1; then',
+            '  if command -v uv >/dev/null 2>&1; then',
+            '    echo "[bootstrap] TORCH: uv already installed ($(command -v uv))"',
+            '    mkdir -p /tmp/uv_cache',
+            '    if timeout 900 env UV_CACHE_DIR=/tmp/uv_cache uv pip install --no-compile --python "$1" --index-url "$TORCH_INDEX" $TORCH_PKGS > "$3" 2>&1; then TORCH_INSTALLER="uv"; return 0; fi',
+            '    echo "[bootstrap] WARNING: uv torch install FAILED - falling back to pip. Last lines:"; tail -n 8 "$3"',
+            '  elif timeout 900 "$1" -m pip install -q uv > /tmp/pip_uv.log 2>&1; then',
             '    echo "[bootstrap] TORCH: uv installer ready in $(( $(date +%s) - U_T0 )) s"',
             '    mkdir -p /tmp/uv_cache',
-            '    if timeout 900 env UV_CACHE_DIR=/tmp/uv_cache "$1" -m uv pip install --python "$1" --index-url "$TORCH_INDEX" $TORCH_PKGS > "$3" 2>&1; then TORCH_INSTALLER="uv"; return 0; fi',
+            '    if timeout 900 env UV_CACHE_DIR=/tmp/uv_cache "$1" -m uv pip install --no-compile --python "$1" --index-url "$TORCH_INDEX" $TORCH_PKGS > "$3" 2>&1; then TORCH_INSTALLER="uv"; return 0; fi',
             '    echo "[bootstrap] WARNING: uv torch install FAILED - falling back to pip. Last lines:"; tail -n 8 "$3"',
             '  else echo "[bootstrap] WARNING: uv could not be installed - using pip for torch. Last lines:"; tail -n 5 /tmp/pip_uv.log; fi',
             '  TORCH_INSTALLER="pip fallback"',
@@ -2280,11 +2289,14 @@ class RunPodManager:
             f"  else PIP_BIN=\"$VENV_PIP\"; fi; "
             f"elif [ ! -f {_cdir}/requirements.txt.installed ]; then "
             f"  ( {{ if [ \"$TORCH_VARIANT\" = \"cu13\" ]; then "
-            f"      T13_T0=$(date +%s); echo \"[bootstrap] TORCH: cu130 over the base python - started (expected torch 2.9.0+cu130)\"; "
-            f"      if torch_install python pip /tmp/pip_torch13.log; then "
-            f"        echo \"[bootstrap] TORCH: cu130 over the base python - finished in $(( $(date +%s) - T13_T0 )) s via $TORCH_INSTALLER, torch=$(python -c 'import torch;print(torch.__version__)' 2>&1 | tail -n 1)\"; "
-            f"      else echo \"[bootstrap] WARNING: cu130 torch install FAILED (expected torch 2.9.0+cu130) - FALLING BACK to the image's cu128 torch. Last lines:\"; tail -n 15 /tmp/pip_torch13.log; "
-            f"        timeout 900 pip install torch==2.8.0 torchvision==0.23.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cu128 > /tmp/pip_torch128.log 2>&1 || tail -n 10 /tmp/pip_torch128.log; fi; fi; "
+            f"      if python -c \"import torch; v=torch.__version__; raise SystemExit(0 if v.startswith('2.9.') and '+cu13' in v else 1)\" 2>/dev/null; then "
+            f"        echo \"[bootstrap] TORCH: base image already has $(python -c 'import torch;print(torch.__version__)' 2>&1 | tail -n 1) - skipping cu130 reinstall\"; "
+            f"      else "
+            f"        T13_T0=$(date +%s); echo \"[bootstrap] TORCH: cu130 over the base python - started (expected torch 2.9.0+cu130)\"; "
+            f"        if torch_install python pip /tmp/pip_torch13.log; then "
+            f"          echo \"[bootstrap] TORCH: cu130 over the base python - finished in $(( $(date +%s) - T13_T0 )) s via $TORCH_INSTALLER, torch=$(python -c 'import torch;print(torch.__version__)' 2>&1 | tail -n 1)\"; "
+            f"        else echo \"[bootstrap] WARNING: cu130 torch install FAILED (expected torch 2.9.0+cu130) - FALLING BACK to the image's cu128 torch. Last lines:\"; tail -n 15 /tmp/pip_torch13.log; "
+            f"          timeout 900 pip install torch==2.8.0 torchvision==0.23.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cu128 > /tmp/pip_torch128.log 2>&1 || tail -n 10 /tmp/pip_torch128.log; fi; fi; fi; "
             f"    if (command -v uv >/dev/null 2>&1 || python3 -m pip install -q uv >/dev/null 2>&1) && timeout 600 env UV_CACHE_DIR=/tmp/uv_cache python3 -m uv pip install --system --no-compile -r {_cdir}/requirements.txt > /tmp/pip_requirements.log 2>&1; then "
             f"      echo \"[bootstrap] ComfyUI Python dependencies installed via uv\"; "
             f"    elif timeout 600 pip install --no-compile -r {_cdir}/requirements.txt > /tmp/pip_requirements.log 2>&1; then "
@@ -3485,6 +3497,19 @@ class RunPodManager:
         if _template_held is not None:
             _template_held.update(id=template_id, pods=_my_pods, before=set(self._all_pod_ids))
 
+        blackwell_template_id: Optional[str] = None
+        _blackwell_tpl_lock = asyncio.Lock()
+
+        async def _template_id_for_gpu(gpu_id: str) -> str:
+            nonlocal blackwell_template_id
+            if baked_image is None and _torch_variant_for_gpu(gpu_id) == "cu13":
+                async with _blackwell_tpl_lock:
+                    if blackwell_template_id is None:
+                        logger.info("[PodManager] Creating Blackwell CUDA 13 / PyTorch 2.9 template (%s) for GPU %s.", BLACKWELL_BASE_IMAGE, gpu_id)
+                        blackwell_template_id = await self._create_ephemeral_template(bootstrap, disk_gb, image_name=BLACKWELL_BASE_IMAGE)
+                return blackwell_template_id
+            return template_id
+
         # Boot stage 1 of 4: the launch template now exists.
         if on_boot:
             try:
@@ -4146,9 +4171,10 @@ class RunPodManager:
 
             async def _race_request(gpu: dict[str, Any], cloud_type: str) -> Optional[tuple[dict[str, Any], str, str, float, str]]:
                 try:
+                    leg_template_id = await _template_id_for_gpu(str(gpu.get("id") or ""))
                     _body = {
                         "name": (f"comfy-parked-{int(time.time())}-{gpu['id'][:8]}" if _park_persist else f"comfy-race-{int(time.time() * 1000)}-{gpu['id'][:8]}"),
-                        "templateId": template_id,
+                        "templateId": leg_template_id,
                         "gpu": {"id": gpu["id"], "count": 1, "minCudaVersion": _min_cuda_version_for_gpu(str(gpu.get("id") or ""))},
                         "cloud": "SECURE" if self._fast_boot_volume else cloud_type,
                         "disk": disk_gb,
@@ -4265,7 +4291,7 @@ class RunPodManager:
                             self._runner_up_tasks[_keep_up[2]] = self._task(self._runner_up_boot_and_park(
                                 _keep_up, disk_gb=disk_gb, models_list=[
                                     str(m.get("filename") or (m.get("url") or "").rsplit("/", 1)[-1]).strip() for m in (models or [])],
-                                template_id=template_id, purpose=_req_purpose))
+                                template_id=(blackwell_template_id if (baked_image is None and _torch_variant_for_gpu(str(_keep_up[0].get("id") or "")) == "cu13" and blackwell_template_id) else template_id), purpose=_req_purpose))
                     _losers = [l for l in _losers if not any(l is k for k in _keep_ups)]
                     for _l in _losers:
                         _secs = max(0.0, _now - float(_l[5] if len(_l) > 5 else _now))
@@ -4543,9 +4569,10 @@ class RunPodManager:
             # REJECTS unknown fields with 422 — the ephemeral guarantee is
             # simply "omit mounts" (no persistent storage). gpu.id takes the
             # catalog id strings (same as the GraphQL gpuTypes catalog).
+            leg_template_id = await _template_id_for_gpu(str(gpu.get("id") or ""))
             body = {
                 "name": (f"comfy-parked-{int(time.time())}" if _park_persist else f"comfy-ephemeral-{int(time.time())}"),
-                "templateId": template_id,
+                "templateId": leg_template_id,
                 "gpu": {"id": gpu["id"], "count": 1, "minCudaVersion": _min_cuda_version_for_gpu(str(gpu.get("id") or ""))},
                 "cloud": "SECURE" if self._fast_boot_volume else cloud_type,
                 "disk": disk_gb,
@@ -4582,7 +4609,7 @@ class RunPodManager:
                 cost_per_hr=gpu.get("cost_per_hr", 0),
                 created_at=time.time(),
                 last_activity=time.time(),
-                template_id=template_id,
+                template_id=leg_template_id,
                 queued_models=attempt_merged,
                 boot_models=list(models),
                 disk_alloc_gb=float(disk_gb),
@@ -4763,13 +4790,18 @@ class RunPodManager:
             # terminated. Record it exactly like a normal single-pod success.
             _wgpu, _wcloud, _wpid, _wcost, _wproxy, _waccepted_ts = _race_winner
             _winner_merged = _merge_model_sets(models, self.state.queued_models)
+            _w_template_id = (
+                blackwell_template_id
+                if (baked_image is None and _torch_variant_for_gpu(str(_wgpu.get("id") or "")) == "cu13" and blackwell_template_id)
+                else template_id
+            )
             self.state = PodState(
                 status="starting",
                 gpu_label=_wgpu["label"],
                 cost_per_hr=_wcost,
                 created_at=time.time(),
                 last_activity=time.time(),
-                template_id=template_id,
+                template_id=_w_template_id,
                 queued_models=_winner_merged,
                 boot_models=list(models),
                 disk_alloc_gb=float(disk_gb),
@@ -5800,6 +5832,7 @@ class RunPodManager:
                 if resp.status_code in (200, 202, 204):
                     logger.info("[PodManager] Pod %s terminated successfully (HTTP %d). Billing stopped for this pod.", pod_id, resp.status_code)
                     _SESSION_POD_IDS.discard(pod_id)
+                    _ENDED_POD_IDS.add(pod_id)
                     pod_managers.shared.background_rates.pop(pod_id, None)
                     return True
                 if resp.status_code in (404, 410):
@@ -5809,6 +5842,7 @@ class RunPodManager:
                         pod_id, resp.status_code, resp.text[:200],
                     )
                     _SESSION_POD_IDS.discard(pod_id)
+                    _ENDED_POD_IDS.add(pod_id)
                     pod_managers.shared.background_rates.pop(pod_id, None)
                     return True
                 raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:300]}")
@@ -5820,6 +5854,7 @@ class RunPodManager:
                         await self._graphql('mutation { podTerminate(input: {podId: "%s"}) }' % pod_id)
                         logger.warning("[PodManager] Pod %s terminated through the GraphQL fallback address (the REST address %s was unreachable). Billing stopped for this pod.", pod_id, REST_URL)
                         _SESSION_POD_IDS.discard(pod_id)
+                        _ENDED_POD_IDS.add(pod_id)
                         pod_managers.shared.background_rates.pop(pod_id, None)
                         return True
                     except Exception as exc2:
@@ -6239,7 +6274,7 @@ class RunPodManager:
         try:
             async with httpx.AsyncClient(timeout=5.0) as hc:
                 while time.monotonic() - t0 < _limit_s:
-                    if self._shutting_down:
+                    if self._shutting_down or pid in _ENDED_POD_IDS:
                         break
                     try:
                         r = await hc.get(f"{proxy}/api/system_stats")
@@ -6250,6 +6285,11 @@ class RunPodManager:
                         pass
                     await asyncio.sleep(3.0)
             _el = time.monotonic() - t0
+            if not ready and pid in _ENDED_POD_IDS:
+                logger.info("[PodManager] RACE RUNNER-UP %s (%s): the pod was ended on purpose after %.0f s - no boot failure recorded.", pid, label, _el)
+                self._all_pod_ids.discard(pid)
+                self._bg_boot_set(pid, stage="deleted", result_text="Ended before it was ready")
+                return
             if not ready:
                 logger.info("[PodManager] RACE RUNNER-UP %s (%s): ComfyUI not ready after %.0f s (limit %.0f s) — terminating it.", pid, label, _el, _limit_s)
                 if not self._shutting_down:
@@ -6291,6 +6331,7 @@ class RunPodManager:
                 self.state.proxy_base_url = proxy
                 self.state.status = "ready"
                 self.state.comfy_ready = True
+                self.state.ready_at = time.time()
                 self.state.created_at = _swap_started
                 self.state.running_since = _swap_started
                 self.state.vram_gb = self._infer_vram_gb(str(gpu.get("id") or ""), label)
@@ -6307,30 +6348,37 @@ class RunPodManager:
                                    reason=f"runner-up promoted: ready in {_el:.0f} s")
                 except Exception as _gs_exc:
                     logger.info("[PodManager] Promoted runner-up gpu_stats record failed (%s) — stats only.", _gs_exc)
-                await self._broadcast_parked_updated()
-                _swap_data = self.state.to_dict()
-                _swap_data["message"] = f"Swapped to {label} — it finished booting first."
-                await self._broadcast_event({"type": "pod_status", "data": _swap_data})
-                await self._broadcast_event({
-                    "type": "pod_progress",
-                    "data": {
-                        "pod_id": pid,
-                        "phase": "ready",
-                        "stage": "ready",
-                        "detail": f"Swapped to {label} — pod startup complete.",
-                        "percent": 100,
-                        "done": True,
-                    },
-                })
+                # The replaced pod gets its new owner here, before the first await: this is the only place that decides
+                # whether it boots on and parks (parking on) or is deleted.
                 if (self.park_enabled and self.park_race_losers and not self._is_training_pod
                         and not self._fast_boot_volume and not self._shutting_down):
+                    logger.info("[PodManager] RACE SWAP: parking is ON - the replaced pod %s (%s) keeps booting in the background, then parks.", old_pid, old_gpu_label)
                     _old_loser = ({"id": old_gpu_id, "label": old_gpu_label}, old_cloud, old_pid, old_cost, old_proxy)
                     self._runner_up_tasks[old_pid] = self._task(self._runner_up_boot_and_park(
                         _old_loser, disk_gb=disk_gb, models_list=models_list, template_id=template_id, purpose=purpose,
                     ))
                 else:
+                    logger.info("[PodManager] RACE SWAP: park_enabled=%s, park_race_losers=%s - deleting the replaced pod %s (%s).", self.park_enabled, self.park_race_losers, old_pid, old_gpu_label)
                     self._all_pod_ids.discard(old_pid)
                     self._task(self._delete_one_pod(old_pid))
+                try:
+                    await self._broadcast_parked_updated()
+                    _swap_data = self.state.to_dict()
+                    _swap_data["message"] = f"Swapped to {label} — it finished booting first."
+                    await self._broadcast_event({"type": "pod_status", "data": _swap_data})
+                    await self._broadcast_event({
+                        "type": "pod_progress",
+                        "data": {
+                            "pod_id": pid,
+                            "phase": "ready",
+                            "stage": "ready",
+                            "detail": f"Swapped to {label} — pod startup complete.",
+                            "percent": 100,
+                            "done": True,
+                        },
+                    })
+                except Exception as _bc_exc:   # a display problem must not reach the delete handler below
+                    logger.warning("[PodManager] RACE SWAP: could not tell the page about the swap to %s: %s", pid, _bc_exc)
                 return
             self._bg_boot_set(pid, stage="parking", result_text=f"Ready after {_el:.0f} s - parking it")
             logger.info("[PodManager] RACE RUNNER-UP %s (%s): ComfyUI ready after %.0f s (limit %.0f s) — parking it.", pid, label, _el, _limit_s)
@@ -8027,6 +8075,24 @@ class RunPodManager:
         _orig_pod_id = self.state.pod_id or ""
         _fill_log_last = 0.0  # throttle: the fill "still setting up" line once per 60 s
         while time.time() < deadline:
+            # First check of every round: everything below reads self.state, which belongs to another pod after a swap.
+            if self.state.pod_id and _orig_pod_id and self.state.pod_id != _orig_pod_id:
+                # The race swap hands the replaced pod to its own background watcher (or deletes it), and a
+                # park or terminate takes its pod out of the session set. Only a pod nobody took is deleted here.
+                if _orig_pod_id in self._all_pod_ids and _orig_pod_id not in self._runner_up_tasks:
+                    logger.warning(
+                        "[PodManager] Pod %s was replaced by %s and nothing else looks after it - deleting it so it cannot keep billing.",
+                        _orig_pod_id, self.state.pod_id,
+                    )
+                    self._all_pod_ids.discard(_orig_pod_id)
+                    self._task(self._delete_one_pod(_orig_pod_id))
+                else:
+                    logger.info(
+                        "[PodManager] Pod %s was replaced by %s - its health check stops here; the replaced pod is %s.",
+                        _orig_pod_id, self.state.pod_id,
+                        "booting in the background, then parked" if _orig_pod_id in self._runner_up_tasks else "already parked or deleted",
+                    )
+                return True
             # Watchdog: cross the threshold while still booting -> ONE failure.
             # CLOCK (user request 2026-09-24): use the SAME clock the top
             # panel's active-time display uses — running_since (billing
@@ -8092,14 +8158,6 @@ class RunPodManager:
                         })
                     except Exception as exc:
                         logger.warning("[PodManager] Slow-boot callback failed: %s", exc)
-            if self.state.pod_id and _orig_pod_id and self.state.pod_id != _orig_pod_id:
-                logger.info(
-                    "[PodManager] Original race winner %s was superseded by promoted runner-up %s — terminating superseded pod without touching active pod.",
-                    _orig_pod_id, self.state.pod_id,
-                )
-                self._all_pod_ids.discard(_orig_pod_id)
-                self._task(self._delete_one_pod(_orig_pod_id))
-                return True
             if self.state.status not in ("starting", "running", "creating"):
                 if self.state.terminate_requested or self.state.status == "terminating":
                     logger.info("[PodManager] Health check stopped — pod was deliberately terminated (status=%s).", self.state.status)
@@ -8217,6 +8275,7 @@ class RunPodManager:
                             await asyncio.sleep(2.0)
                             continue
                     self.state.comfy_ready = True
+                    self.state.ready_at = self.state.ready_at or time.time()
                     if self._boot_clock is not None and self._boot_clock.ready_at is None:
                         self._boot_clock.ready(self.state.pod_id, time.time())
                         self._boot_clock_task = self._task(self._finish_boot_clock())
