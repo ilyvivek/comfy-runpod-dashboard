@@ -2929,7 +2929,10 @@
                 state = status === "creating" ? "off" : hasPod ? "done" : "off";
             } else if (tok === "pod") {
                 state = status === "running" ? "done" : status === "starting" ? "active" : "off";
-                msg = state === "done" ? "Machine is running" : state === "active" ? "Machine is starting" : "";
+                const pullingImage = state === "done" && !st.comfy_ready && lightFor(1, st).state === "off" && lightFor(2, st).state === "off";
+                msg = state === "done"
+                    ? (pullingImage ? "Machine is running · pulling container image on RunPod…" : "Machine is running")
+                    : state === "active" ? "Machine is starting" : "";
             } else if (/^L[1-4]$/.test(tok)) {
                 const l = lightFor(Number(tok.slice(1)), st);
                 state = l.state;
@@ -3335,7 +3338,12 @@
             let msg = G.stepMsg[k] || "";
             if (light && light.label && light.label !== SETUP_DEFAULTS[lightIdx[k]] && (!msg || light.state === "failed")) msg = light.label;
             if (k === "race") msg = state === "done" ? "GPU found" : ((G.setup[1] && G.setup[1].label) || "Trying GPUs from your launch order");
-            if (k === "pod") msg = state === "done" ? "Machine is running" : "Machine is starting · billing has started";
+            if (k === "pod") {
+                const toolsStarted = !!(T.tools.start || T.tools.end || T.source.start || T.models.start || T.nodes.start || T.launch.start || readyNow);
+                msg = state === "done"
+                    ? (!toolsStarted ? "Machine is running · pulling container image on RunPod…" : "Machine is running")
+                    : "Machine is starting · billing has started";
+            }
             if (skipped) msg = "already done";
             if (k === "models" && filesIn && state === "done" && !skipped) msg = `All ${nTotal} models downloaded`;
             let timeTxt = "";

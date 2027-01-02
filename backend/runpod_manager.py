@@ -2277,11 +2277,7 @@ class RunPodManager:
             f"              echo \"[bootstrap] TORCH: cu130 over the base python - finished in $(( $(date +%s) - T13_T0 )) s via $TORCH_INSTALLER, torch=$(\"$VENV_PY\" -c 'import torch;print(torch.__version__)' 2>&1 | tail -n 1)\"; "
             f"            else echo \"[bootstrap] WARNING: cu130 torch install FAILED (expected torch 2.9.0+cu130) - FALLING BACK to the image's cu128 torch. Last lines:\"; tail -n 15 /tmp/pip_torch13.log; "
             f"              timeout 900 \"$VENV_PIP\" install torch==2.8.0 torchvision==0.23.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cu128 > /tmp/pip_torch128.log 2>&1 || tail -n 10 /tmp/pip_torch128.log; fi; fi; "
-            f"          if command -v uv >/dev/null 2>&1; then "
-            f"            timeout 600 env UV_CACHE_DIR=/tmp/uv_cache uv pip install --no-compile --python \"$VENV_PY\" -r {_cdir}/requirements.txt; "
-            f"          else "
-            f"            timeout 600 \"$VENV_PIP\" install --no-compile -q -r {_cdir}/requirements.txt; "
-            f"          fi; }} "
+            f"          if (command -v uv >/dev/null 2>&1 || python3 -m pip install -q uv >/dev/null 2>&1) && timeout 600 env UV_CACHE_DIR=/tmp/uv_cache python3 -m uv pip install --no-compile --python \"$VENV_PY\" -r {_cdir}/requirements.txt; then echo \"[bootstrap] ComfyUI Python dependencies installed via uv\"; else timeout 600 \"$VENV_PIP\" install --no-compile -q -r {_cdir}/requirements.txt; fi; }} "
             f"        && {{ mkdir -p \"$(dirname \"$VENV_MARKER\")\" 2>/dev/null; touch \"$VENV_MARKER\" 2>/dev/null || true; }} && touch /tmp/venv_reqs_ok ) & "
             f"        PIP_PID=$!; fi; "
             f"    else "
@@ -3088,9 +3084,15 @@ class RunPodManager:
         # (image_builder.BAKED_CUSTOM_NODES), so the bootstrap skips the clone
         # for those; this only costs one small clone on the base-image path.
         _VIDEO_PACK_URL = "https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite"
-        if _VIDEO_PACK_URL not in custom_nodes:
-            custom_nodes = [*custom_nodes, _VIDEO_PACK_URL]
-            logger.info("[PodManager] ComfyUI-VideoHelperSuite appended to the launch custom-nodes list (video pack always installed).")
+        _is_video_pod = any((_f or 0) > 0 for _f in (per_job_frames or [])) or any(
+            str(_m.get("media") or "").lower() == "video" for _m in (models or [])
+        )
+        if _is_video_pod:
+            if _VIDEO_PACK_URL not in custom_nodes:
+                custom_nodes = [*custom_nodes, _VIDEO_PACK_URL]
+                logger.info("[PodManager] ComfyUI-VideoHelperSuite appended to the launch custom-nodes list (video pod).")
+        else:
+            logger.info("[PodManager] Skipping ComfyUI-VideoHelperSuite on image-only pod")
         # AI VIDEO UPSCALER PACK (Long-form 7, 2026-12-22): a launch that renders video gets the FlashVSR
         # pack (the default upscaler). Small pure-python clone; image-only launches do not install it.
         # SeedVR2 is installed only when it is in the custom-nodes list (the AI/user adds it on request).
