@@ -45,6 +45,13 @@ no jargon without a one-line explanation. Cite files as clickable links only whe
    a plan file inside the repo; the full plan must always be in the chat.
    Not gated: answering a question, a read-only investigation, or a step the user explicitly
    told you to just do in the same message.
+   **Interactive UI prototype-first loop (user mandate 2027-01-01):** before changing or
+   refining ANY UI in the app (`frontend/`), you MUST first consult `DESIGN.md` plus the
+   `frontend-design` and `ui-ux-pro-max` skills and build a live **interactive UI
+   prototype** (using `generative_ui` as an HTML artifact so the user can click and
+   inspect it) and wait for the user's approval/feedback. If the user requests changes,
+   create a NEW updated interactive UI prototype and repeat the loop until the user
+   explicitly approves — NEVER edit `frontend/` code before the prototype is approved.
 4. **Do** — implement the approved plan in one pass, rebuild (§6), commit and push (§7).
    When the user explicitly says to implement or proceed in their message, start implementing
    immediately — never re-ask or stall.

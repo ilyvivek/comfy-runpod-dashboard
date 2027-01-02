@@ -6,10 +6,23 @@ description: "Frontend UI glassmorphic aesthetic, CSS overlay/flex traps, image 
 
 # The user interface (frontend/app.js, index.html, style.css)
 
-## Design
-- Every new element matches the existing glassmorphic dark look: frosted-glass surfaces,
-  20px panel gaps, the accent palette, border/radius tokens, and typography in `style.css`.
-  A bolted-on look is unfinished work.
+## Design & Prototype-First Workflow
+- **Mandatory interactive prototype loop (2027-01-01):** before changing or refining ANY UI
+  in `frontend/`, you MUST:
+  1. Read `DESIGN.md` and invoke the `frontend-design` and `ui-ux-pro-max` skills to plan
+     layout hierarchy, spacing, typography, and interaction states.
+  2. Build a live **interactive UI prototype** using the `generative_ui` skill (HTML
+     artifact styled to match `DESIGN.md`'s glassmorphic dark tokens) so the user can click
+     through and inspect it. (For brand-new screen explorations, you may also offer a
+     Nano Banana `image-generator` visual mockup alongside it.)
+  3. Wait for the user's approval or requested changes. If the user asks for changes,
+     create a NEW updated interactive UI prototype and repeat until explicitly approved.
+  4. Only AFTER the user approves the prototype, implement the actual `frontend/` code.
+- Every new element matches `DESIGN.md` and the existing glassmorphic dark look in
+  `style.css`: frosted-glass surfaces, 8pt spacing rhythm (20px panel gaps), 60–30–10 color
+  budget with `--accent`, uniform `--radius`/`--radius-sm`, max 4 text sizes and 2 weights,
+  and no neon gradients, heavy shadows, or raw unstyled HTML controls. A bolted-on look is
+  unfinished work.
 - "It looks wrong" is a visual bug: capture a screenshot, open the image with `read_file`,
   and describe what you actually see. Switch to the view you photograph and take a close-up;
   an element in an inactive view photographs what is behind it.

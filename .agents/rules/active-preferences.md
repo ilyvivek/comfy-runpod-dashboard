@@ -62,4 +62,5 @@ the user changes a preference.
   prompts in fenced code blocks + what to check).
 - **Plain-English generation explanations:** when explaining ComfyUI/generation internals,
   use everyday words and explain what each step actually does instead of unexplained jargon.
-- **UI aesthetic consistency (2026-12-25):** Whenever creating or modifying UI elements and designs, they must always match the aesthetic, colors, spacing, typography, and component style of the rest of the app.
+- **UI aesthetic consistency (2026-12-25):** Whenever creating or modifying UI elements and designs, they must always match the aesthetic, colors, spacing, typography, and component style of the rest of the app (see `DESIGN.md`).
+- **Interactive UI prototype-first loop (2027-01-01):** Before changing or refining ANY UI in the app, always create an interactive UI prototype first (`generative_ui` HTML artifact) and get the user's approval/feedback. If the user requests changes, create another interactive UI prototype and repeat until the user approves before making actual `frontend/` code changes.

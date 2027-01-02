@@ -1566,3 +1566,12 @@ Next time: give the pod-file part its own chat, and cap code prints to the named
 - Good: live pod seen, so no rebuild; the failed pod swap test was traced before committing.
 - Miss: tests first ran one after another; the swap test was compared on four old commits before its imports were timed. The cause was a 6 s first load of backend.main inside a case with a 1.5 s limit.
 - Next time: time a test's slow imports first when it fails the same way on old code.
+
+## 2027-01-01 — Antigravity — UI design skills, DESIGN.md, and prototype-first rules
+
+- Tool: Antigravity (Gemini Neon Low)
+- Task: Set up UI design skills (frontend-design, ui-ux-pro-max), DESIGN.md contract, and mandatory interactive prototype-first workflow rules.
+- Numbers: 5 main steps, 80% batched, 0 subagents, avg 51,657 tokens/step (76% cache hit), 1m 27s.
+- What went well: Batched initial reads + web research + CLI check in turn 1; installed both skills in parallel with reading existing rules/tokens in turn 2; wrote DESIGN.md and updated all 3 rule files in parallel in turn 4.
+- Misses: None — clean, fast, zero protected files touched, no unnecessary rebuild.
+- Strategy for next time: Keep batching independent installs, reads, and rule edits into single turns.
