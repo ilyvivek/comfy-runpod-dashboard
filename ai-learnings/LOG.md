@@ -1606,3 +1606,11 @@ Next time: Remind every investigator brief to batch git + file checks in 1-2 tur
 - What went well: Every helper stayed under 16 steps and 54k avg context; pre_build_check.py safely paused both builds while parked pods were active; all Python/JS bundle markers passed.
 - Misses: Unrelated live dist/assistant_guidelines.md had 4 missing verify_built_exe.py markers (not touched by this chat).
 - Strategy for next time: Continue keeping helpers lean (<20 steps, <55k avg) with exact line-range briefs.
+
+## 2027-01-01 — Antigravity — Fast rebuilds, build/startup timing logs, and Explore mode Option A
+
+- Tool: Antigravity (Gemini Neon Low + 2 Gemini Hydrogen Low helpers)
+- Task: Revert noarchive=True for fast rebuilds, add rebuild + app startup timing logs, fix explore_new_gpus load_stats crash and race only least-used GPU tier first (Option A)
+- Numbers: 10m 22s total; main 25 API steps (avg 75k, 91% cache); helper 1 (10 steps, avg 39k), helper 2 (12 steps, avg 29k); 1 background build (2m 1s, down from 6m 4s); 0 polling loops; 0 foreground waits >60s.
+- Misses: 1) Two PowerShell quoting retries when checking/terminating RunPod pods inline before using a scratch Python script; 2) 3 sequential log-filter commands when diagnosing the crashed race.
+- Strategy for next time: Use a scratch `.py` file immediately for any GraphQL/JSON Python call on PowerShell 5.1; filter `uvicorn.access` and `[Server]` noise on the first log grep.
