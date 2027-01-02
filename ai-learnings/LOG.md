@@ -1591,3 +1591,10 @@ Next time: give the pod-file part its own chat, and cap code prints to the named
 - What went well: Clean delegation to 3 lean helpers (all <50k avg), pre_build_check.py caught 2 parked pods before rebuild, single background build after user closed app, explicit git staging.
 - Misses: 3 single-command dashboard.log checks in main chat (date-format mismatch on first grep) that could have been asked of the first investigator helper or batched into one command.
 - Strategy for next time: Include exact pod-creation/termination lines in the investigator brief so the main chat needs 0 follow-up log greps.
+
+## 2027-01-01 — Antigravity — Audit Claude UI work and implement reliability batch
+
+Task: Audit Claude Code's 2026-12-31/2027-01-01 UI work, implement reliability & smoothness batch (live guidelines sync, global JS error catcher, background thread-safe saves for model_tracking and gpu_stats), rebuild exe, and audit overall UI/UX against DESIGN.md.
+Numbers: Main chat 13 API steps (avg 58k, 83% batched, 89% cache hit); 5 Gemini Hydrogen (Low) helpers (3-11 steps each, 27-38k avg); 1 background build in implementer helper; 0 foreground waits >60s.
+Misses: Subagent 693c5059 ran 5 single look-only steps in a row; verify_built_exe.py still has 4 old dist/assistant_guidelines.md markers left from commit a4b46eb.
+Next time: Remind every investigator brief to batch git + file checks in 1-2 turns, and check verify_built_exe.py markers whenever syncing a live dist/ text file.
