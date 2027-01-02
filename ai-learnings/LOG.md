@@ -1559,3 +1559,10 @@ Next time: give the pod-file part its own chat, and cap code prints to the named
 - Numbers: main ~14 steps at 110k average context; 1 implementer (18 steps, 108k average). Plan before edits, one helper build planned.
 - Misses: two look-ups printed too much (session code, start-up log); helper passed 100k average; the ledger freeze was found only after the first commit, so a second rebuild is needed.
 - Next time: for a freeze, scan async endpoints for file reads and polling as well as network calls before planning.
+
+## 2027-01-01 — Claude Code — Leftover server pauses
+
+- Task: check server freezes after 25ba31f; fix two leftover pauses (ae19ae1). Main chat only, no helper, about 92k average context (long hand-off and rules load).
+- Good: live pod seen, so no rebuild; the failed pod swap test was traced before committing.
+- Miss: tests first ran one after another; the swap test was compared on four old commits before its imports were timed. The cause was a 6 s first load of backend.main inside a case with a 1.5 s limit.
+- Next time: time a test's slow imports first when it fails the same way on old code.
