@@ -1512,3 +1512,12 @@ Next time: compare files with line endings ignored and a line cap; keep a whole-
 - Numbers: 3 Hydrogen Low helpers total (all <=12 steps, <50k avg), 0 polling, 0 foreground waits >60s, clean 2-file fix + rebuild.
 - Misses: None.
 - Strategy for next time: Continue keeping each follow-up fix brief targeted to 1-2 files with exact line ranges.
+
+## 2027-01-01 — Claude Code — Session tags, parked pill, pod card ready check
+
+- Task: new-results / parked tags, parked pods pill in Outputs, pod card ready check, log review of parallel sessions.
+- Numbers: main ~18 steps, ~140k average context; 1 investigator (9 steps, 78k). No build. Page tests and 133 offline pod checks passed.
+- Miss: committed a prepared copy of two files while another session had just committed the same files; the commit undid four of its lines. Noticed from the small diffstat, restored within minutes.
+- Miss: first read steps printed whole functions, CSS blocks and hand-off scripts (main chat over the cutoff after 8 steps).
+- Good: the mock page test exposed the other session's line that made a booting pod look ready.
+- Next time: check HEAD right before an index-only commit; split reading of ah_create.js areas.

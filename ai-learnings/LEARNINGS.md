@@ -240,3 +240,4 @@ helper** — the user never has to switch the main chat's model or thinking leve
 111. - Compare two files with `diff --strip-trailing-cr` and a `head` cap; different line endings made one diff print both files in full. (Claude Code, 2027-01-01) (Claude Code, 2027-01-01)
 112. - At the start of any task that ends in a rebuild, compare the exe's time and dist/_internal with the last commits first: another tool may already have built the code and run its one-time data moves. (Claude Code, 2027-01-01)
 113. - When text is removed from a card, check what else in that row still takes space (a preview picture hidden with visibility keeps its box), and look at it in a page before committing. (Claude Code, 2027-01-01)
+114. - Before committing a prepared copy of a file (index-only commit), confirm HEAD is still the commit that copy was made from, and read the staged diffstat before committing; another session's commit in between was silently undone. (Claude Code, 2027-01-01)
