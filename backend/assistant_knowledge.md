@@ -4413,9 +4413,13 @@ THE WORKFLOW (step-by-step with approval gates and minimal user effort):
    details needed for the chosen path.
 3. FOLLOW THE CHOSEN PATH:
    - PATH 1 — FACE LORA:
-     1) Call `generate_nano_banana` to create 1 face photo. Show it to the user
+     1) Every Face LoRA image (both the initial approval photo and the 10–15
+        training set) must be a tight close-up or head-and-shoulders portrait
+        showing nothing below the collarbones so no body shape leaks into the
+        Face LoRA.
+     2) Call `generate_nano_banana` to create 1 face photo. Show it to the user
         and wait for approval (refine until approved).
-     2) Once approved, call `generate_nano_banana` passing that approved photo's
+     3) Once approved, call `generate_nano_banana` passing that approved photo's
         path as `reference_image` to create 10–15 varied angles, expressions, and
         lighting.
      3) Wait for user approval of the set, then emit `train_lora` inside a

@@ -637,9 +637,12 @@ _JS_ADAPTIVE_SETUP_AND_SUBMIT = r"""
       const ed = findEditor();
       let curText = ed ? (ed.innerText || ed.value || '').trim() : '';
       const expectedPrefix = String(optsObj.prompt || '').trim().slice(0, 40);
-      if (ed && expectedPrefix && !curText.includes(expectedPrefix)) {
+      if (ed && expectedPrefix && !curText.startsWith(expectedPrefix)) {
         setEditorPrompt(ed, optsObj.prompt || '');
-        await waitFor(() => getEditorLen() > 0, 1000);
+        await waitFor(() => {
+          const t = (ed.innerText || ed.value || '').trim();
+          return t.startsWith(expectedPrefix);
+        }, 1000);
         curText = (ed.innerText || ed.value || '').trim();
       }
       const sentPreview = curText.slice(0, 60);
