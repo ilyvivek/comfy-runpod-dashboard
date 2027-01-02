@@ -2910,17 +2910,19 @@
         const g = G.setup[n];
         if (g) return g;
         const status = String(st.status || "").toLowerCase();
-        if (status === "running" && st.comfy_ready) {
+        const isRunning = status === "running" || status === "ready";
+        if (isRunning && st.comfy_ready) {
             return { state: "done", label: { 1: "Pod is running", 2: "All models downloaded", 3: "Custom nodes installed", 4: "ComfyUI is ready" }[n] };
         }
-        if (n === 1 && status === "running") return { state: "done", label: "Pod is running" };
+        if (n === 1 && isRunning) return { state: "done", label: "Pod is running" };
         if (n === 1 && status === "starting") return { state: "active", label: "Pod is starting..." };
         return { state: "off", label: SETUP_DEFAULTS[n] };
     }
 
     function startupRows(P, st) {
         const status = String(st.status || "").toLowerCase();
-        const hasPod = !!st.pod_id || status === "starting" || status === "running";
+        const isRunning = status === "running" || status === "ready";
+        const hasPod = !!st.pod_id || status === "starting" || isRunning;
         const jobsRunning = openJobs().some((j) => j.status === "generating");
         return P.steps.map((label, i) => {
             const tok = P.map[i];
@@ -2933,7 +2935,7 @@
             } else if (tok === "gpu2") {
                 state = status === "creating" ? "off" : hasPod ? "done" : "off";
             } else if (tok === "pod") {
-                state = status === "running" ? "done" : status === "starting" ? "active" : "off";
+                state = isRunning ? "done" : status === "starting" ? "active" : "off";
                 const pullingImage = state === "done" && !st.comfy_ready && lightFor(1, st).state === "off" && lightFor(2, st).state === "off";
                 msg = state === "done"
                     ? (pullingImage ? "Machine is running · pulling container image on RunPod…" : "Machine is running")
@@ -3315,7 +3317,7 @@
         const now = serverNow(st);
         const status = String(st.status || "").toLowerCase();
         const T = stepTimes(st);
-        const readyNow = status === "running" && !!st.comfy_ready;
+        const readyNow = (status === "running" || status === "ready") && !!st.comfy_ready;
         const stage = String((G.boot && G.boot.stage) || "").toLowerCase();
         const stageKey = /preparing pod/.test(stage) ? "tools" : /downloading comfyui/.test(stage) ? "source" : /models/.test(stage) ? "models"
             : /custom nodes/.test(stage) ? "nodes" : /launching comfyui/.test(stage) ? "launch" : "";
@@ -7347,12 +7349,17 @@
         const st = S.podStatus || {};
         const stStatus = String(st.status || "").toLowerCase();
         let note = box.querySelector(":scope > .ah-boot-note");
-        if (st.comfy_ready === true || ["offline", "idle", "terminating"].includes(stStatus)) {
+        if (st.comfy_ready === true) {
             if (note) note.remove();
             return;
         }
         const banner = Array.from(document.querySelectorAll(".boot-stall-banner")).find((b) => !b.hidden);
-        if (!banner) { if (note) note.remove(); return; }
+        if (!banner) {
+            // Keep an existing boot-failure notice visible after the pod terminates (offline/idle/terminating)
+            // so the Retry button stays clickable; only clear when a new pod starts booting cleanly.
+            if (note && !["offline", "idle", "terminating"].includes(stStatus)) note.remove();
+            return;
+        }
         const raw = String((banner.querySelector(".boot-stall-text") || {}).textContent || "").replace(/^[^A-Za-z0-9]+/, "").trim();
         if (!raw) { if (note) note.remove(); return; }
         const gpu = String(st.gpu_label || "").split(" · ")[0];

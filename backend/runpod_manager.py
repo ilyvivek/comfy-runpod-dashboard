@@ -6397,7 +6397,7 @@ class RunPodManager:
                 self.state.cloud_type = cloud_type
                 self.state.cost_per_hr = cost
                 self.state.proxy_base_url = proxy
-                self.state.status = "ready"
+                self.state.status = "running"
                 self.state.comfy_ready = True
                 self.state.ready_at = time.time()
                 self.state.created_at = _swap_started
